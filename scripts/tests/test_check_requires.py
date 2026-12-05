@@ -60,6 +60,9 @@ class CheckPayloadTest(unittest.TestCase):
     def test_unknown_change_is_skipped(self) -> None:
         self.assertEqual(errors('gamma group 7 ("Anything")'), [])
 
+    def test_title_with_several_groups_is_an_error_for_an_absent_change(self) -> None:
+        self.assertNotEqual(errors('gamma groups 1, 2 ("Anything")'), [])
+
     def test_empty_payload_is_an_error(self) -> None:
         self.assertNotEqual(errors("  "), [])
 
@@ -75,6 +78,15 @@ class MainTest(unittest.TestCase):
             self.assertIn("alpha/tasks.md:3: alpha has no group 2", out.getvalue())
             (changes / "alpha" / "tasks.md").write_text('## 1. Only group\n\nRequires: alpha group 1 ("Only group")\n')
             self.assertEqual(check_requires.main(changes), 0)
+
+    def test_archive_lookup_matches_the_whole_change_name(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            changes = Path(tmp)
+            for name, heading in (("2026-01-01-alpha", "Alpha"), ("2026-02-01-beta-alpha", "Beta")):
+                (changes / "archive" / name).mkdir(parents=True)
+                (changes / "archive" / name / "tasks.md").write_text(f"## 1. {heading}\n")
+            self.assertEqual(check_requires.groups_in(changes, "alpha"), {1: "Alpha"})
+            self.assertEqual(check_requires.groups_in(changes, "beta-alpha"), {1: "Beta"})
 
 
 if __name__ == "__main__":

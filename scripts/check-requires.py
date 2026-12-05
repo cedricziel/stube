@@ -31,10 +31,13 @@ Lookup = Callable[[str], Optional[dict]]
 def groups_in(changes: Path, change: str) -> dict[int, str] | None:
     tasks = changes / change / "tasks.md"
     if not tasks.is_file():
-        archived = sorted((changes / "archive").glob(f"*-{change}/tasks.md"))
-        if not archived:
+        exact = re.compile(rf"\d{{4}}-\d{{2}}-\d{{2}}-{re.escape(change)}")
+        archived = sorted(
+            d for d in (changes / "archive").glob(f"*-{change}") if exact.fullmatch(d.name)
+        )
+        if not archived or not (archived[-1] / "tasks.md").is_file():
             return None
-        tasks = archived[-1]
+        tasks = archived[-1] / "tasks.md"
     found = {}
     for line in tasks.read_text().splitlines():
         if m := HEADING.match(line):
@@ -89,13 +92,13 @@ def check_payload(payload: str, lookup: Lookup) -> list[str]:
         except ValueError as error:
             errors.append(f"{change}: {error}")
             continue
+        if title and len(wanted) > 1:
+            errors.append(f"{change}: a title needs a single group, got {spec}")
+            continue
         target = lookup(change)
         if target is None:
             # The referenced change may not exist yet in this branch of a stack.
             print(f"note: `{change}` not present, skipped", file=sys.stderr)
-            continue
-        if title and len(wanted) > 1:
-            errors.append(f"{change}: a title needs a single group, got {spec}")
             continue
         for n in wanted:
             if n not in target:
