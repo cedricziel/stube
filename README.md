@@ -15,7 +15,13 @@ curl http://127.0.0.1:8080/.well-known/stube
 
 ## Develop
 
-Requires stable Rust and the Dart SDK (Flutter for the apps).
+Requires stable Rust, the Dart SDK (Flutter for the apps), Python 3.9 or later, and Node.js for the OpenSpec CLI that `make check` runs:
+
+```bash
+npm install -g @fission-ai/openspec@2.3.0
+```
+
+Then run everything CI runs:
 
 ```bash
 make check
