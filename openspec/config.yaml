@@ -9,6 +9,7 @@ context: |
   Standards first: OAuth 2.1/OIDC with PKCE, passkeys, RFC 9457 errors, UUIDv7 IDs, CloudEvents, JMAP-style change cursors for sync, IETF resumable uploads, XMP sidecars for photo metadata. No OCS or other vendor dialect in the core; compatibility layers are separate, removable adapter modules.
   User data must stay readable without Stube: plain files plus standard metadata on disk.
   Clients: one Flutter workspace in `clients/`; apps share `stube_core` (auth, sync), `stube_ui` (design system) and a Dart API client generated from the server's OpenAPI document.
+  Tenancy: one instance hosts many households. Accounts are instance-wide and join households through memberships; every tenant-scoped row carries `household_id` under Postgres row-level security, and every request and authorization check acts in exactly one household.
   Storage: PostgreSQL (pgvector for embeddings), one schema per module; blobs content-addressed by BLAKE3 via the `object_store` crate.
 
 rules:
