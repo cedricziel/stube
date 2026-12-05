@@ -1,0 +1,164 @@
+# Spec Delta
+
+## Purpose
+
+Defines what people see and do in the Music app of the web desktop: browsing the library, managing the queue and playlists, and a mini-player that keeps playing while they use other apps.
+
+## ADDED Requirements
+
+### Requirement: Module bundle and surfaces
+
+The module SHALL ship a web bundle that implements the client-architecture module contract (`mount(el, ctx) -> { unmount() }`), uses only `ModuleContext` and the module's REST API, imports neither the shell nor another module, and reads every visual value from design tokens. It SHALL declare a `ClientSurface` with nav entry "Music", routes for the library views, album, artist, playlist, track, queue and `/music/play/file/{id}`, and an `open_with` handler for `audio/*`.
+
+#### Scenario: Open from the dock
+
+- **WHEN** a member opens Music from the dock
+- **THEN** a Music window shows the albums view of the member's visible library
+
+#### Scenario: Open an audio file from Files
+
+- **WHEN** a member chooses "Open with Music" on an indexed FLAC file in a Files window
+- **THEN** the track starts playing in the mini-player and a Music window shows the track
+
+#### Scenario: Module disabled
+
+- **WHEN** Music is disabled for the household
+- **THEN** the dock shows no Music entry and the mini-player is not registered
+
+#### Scenario: Session expired
+
+- **WHEN** the browser session expires and the window's next request gets 401 `urn:stube:problem:unauthenticated`
+- **THEN** the window hands control to the shell's sign-in flow and shows no library data
+
+### Requirement: Library views
+
+The Music window SHALL offer albums (artwork grid), artists (grouped by initial), tracks (virtualised, sortable table), genres, playlists, favourites and history views, album, artist and playlist detail pages, and a filter box, all showing only what the module's API returns for the signed-in member, with empty, loading, error and populated states. Errors SHALL be shown from the problem `title` and `detail`, keyed by problem `type`.
+
+#### Scenario: Large library
+
+- **WHEN** a member opens the tracks view of a 50000-track library
+- **THEN** the first screen renders without loading all tracks and scrolling pages in further tracks through the API cursor
+
+#### Scenario: Album detail
+
+- **WHEN** a member opens an album
+- **THEN** the page shows artwork, album artists, year, discs with disc subtitles, tracks with durations, and actions play, shuffle, play next, add to queue, add to playlist and star
+
+#### Scenario: Another member's private music
+
+- **WHEN** member B opens the deep link `/music/album/{id}` of an album only in A's private folder
+- **THEN** the window shows the not-found state and no album data
+
+#### Scenario: Empty library
+
+- **WHEN** a household has no audio files
+- **THEN** the albums view explains that music appears when audio files are added to Files
+
+#### Scenario: Live update
+
+- **WHEN** a new album is indexed while the albums view is open
+- **THEN** the view shows it after the client event `dev.stube.music.album.created` arrives, without a manual reload
+
+### Requirement: Persistent mini-player as a background surface
+
+The module SHALL register a background surface `player` that the shell keeps for the whole session, independent of Music windows. It SHALL own the only audio element and the queue, render the mini-player in the shell's mini-player host, and stop only on pause, sign-out, household switch or module disable. On phone-width layouts it SHALL dock above the shell's bottom navigation in every app.
+
+#### Scenario: Keep playing across windows
+
+- **WHEN** a member starts an album, closes every Music window and works in Files and Photos windows
+- **THEN** playback continues without interruption and the mini-player stays visible
+
+#### Scenario: Household switch
+
+- **WHEN** the member switches to another household in the shell
+- **THEN** playback stops and the mini-player shows nothing from the previous household
+
+#### Scenario: Phone layout
+
+- **WHEN** the shell is in its one-app-at-a-time phone layout and the member switches from Music to Files
+- **THEN** the mini-player stays docked above the bottom navigation and playback continues
+
+#### Scenario: Second browser tab
+
+- **WHEN** the member starts playback in a second tab of the same account
+- **THEN** playback in the first tab pauses
+
+### Requirement: Mini-player controls
+
+The mini-player SHALL show artwork, title and artist and offer play/pause, previous, next, seek with elapsed and remaining time, volume, shuffle, repeat, a queue popover and an action that opens or focuses a Music window at the current track, and SHALL integrate with the Media Session API for operating-system media controls.
+
+#### Scenario: Open in Music
+
+- **WHEN** no Music window is open and the member activates the mini-player's title
+- **THEN** a Music window opens at the current track
+
+#### Scenario: Media keys
+
+- **WHEN** the member presses the keyboard's next-track media key
+- **THEN** the next track in the queue plays
+
+### Requirement: Format selection and playback errors
+
+The player SHALL request the original when the browser reports it can play the track's MIME type and the account's `max_bitrate_kbps` allows it; otherwise the account's `stream_format`, else Opus, AAC or MP3 in that order of browser support. Seeking in a transcoded track SHALL reload with `offset`. On `transcoder-busy` it SHALL retry after `Retry-After`; on `not-found` or `source-unavailable` it SHALL skip to the next track and show a toast.
+
+#### Scenario: Safari and FLAC
+
+- **WHEN** a browser without FLAC support plays a FLAC track and the account setting is `auto`
+- **THEN** the player requests the first transcode format the browser supports
+
+#### Scenario: Track became invisible
+
+- **WHEN** the next queued track's file was moved to a folder the member cannot view
+- **THEN** the stream request gets 404 `urn:stube:problem:not-found` and the player skips to the following track with a toast
+
+### Requirement: Queue and plays
+
+The player SHALL support play now, play next, add to queue, reorder by drag or keyboard, remove, clear, shuffle with the current track first, and repeat off, all or one. It SHALL save the queue with `PUT /api/music/v1/queue` two seconds after the last change, on pause and on page hide, restore it on load without autoplay, and submit a play after half the track or four minutes, whichever comes first, with a now-playing update at the start.
+
+#### Scenario: Resume after reload
+
+- **WHEN** the member reloads the page mid-track
+- **THEN** the mini-player shows the same queue, track and position, paused
+
+#### Scenario: Short skip is not a play
+
+- **WHEN** the member skips a five-minute track after one minute
+- **THEN** no play is recorded for it
+
+#### Scenario: Queue from a Subsonic client
+
+- **WHEN** the member saved a play queue on a phone with a Subsonic client and then opens the web desktop
+- **THEN** the mini-player restores that queue and position
+
+### Requirement: Drag and drop between windows
+
+Tracks, albums, artists and playlists SHALL be draggable as `application/x-stube-object` global ids; the queue, the mini-player and playlist views SHALL accept them, expanding albums and artists to their tracks in order. Audio files dragged from a Files window SHALL be resolved to their tracks and queued; other objects SHALL be refused with a visible hint.
+
+#### Scenario: Drag an album to the mini-player
+
+- **WHEN** the member drags an album from a Music window onto the mini-player
+- **THEN** the album's tracks are added after the current track
+
+#### Scenario: Drag a file from Files
+
+- **WHEN** the member drags an indexed MP3 from a Files window onto the queue
+- **THEN** its track is appended to the queue
+
+#### Scenario: Drag a photo
+
+- **WHEN** the member drags a photo onto the queue
+- **THEN** nothing is added and the drop target shows that only music can be dropped
+
+### Requirement: Accessible controls
+
+Every control of the Music window and mini-player SHALL have an accessible name and keyboard operation: Space toggles playback when the mini-player has focus, arrow keys move through lists, Enter plays the focused item, Alt+Up and Alt+Down move queue entries, and track changes SHALL be announced through a polite live region.
+
+#### Scenario: Keyboard-only playback
+
+- **WHEN** a member uses only the keyboard to focus an album, press Enter, then focus the mini-player and press Space
+- **THEN** the album starts and then pauses
+
+#### Scenario: Screen reader announcement
+
+- **WHEN** the next track starts
+- **THEN** the live region announces its title and artist
