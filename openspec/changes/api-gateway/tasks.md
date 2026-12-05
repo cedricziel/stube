@@ -1,0 +1,121 @@
+# Tasks
+
+Each group is one PR (under ~500 changed lines). Within a task, write the named test first and watch it fail. Groups 1 to 17 need only core-foundation; groups 18 to 20 wait for the change named in their `Requires:` lines.
+
+## 1. stube-sdk: extractors and route contracts (scope `core`)
+
+- [ ] 1.1 Add `http`, `futures`, `utoipa` (with `macros`, R65, re-exported as `stube_sdk::openapi`); `cargo tree -p stube-sdk -e normal` shows no crate outside R5/R65 plus core-foundation's list.
+- [ ] 1.2 `FromRequestParts` for core-foundation's `Principal`, `Option<Principal>` and `HouseholdPrincipal`; failing tests `principal_extractor_rejects_anonymous_with_401_problem`, `principal_extractor_reads_principal_from_extensions`, `household_principal_without_household_is_403_household_required`.
+- [ ] 1.3 `IntoResponse for Problem`; failing test `problem_response_has_problem_json_content_type_and_status`.
+- [ ] 1.4 `RouteSpec`, `ProtocolSpec`, `RouteMeta` (defaults by method), `Deprecation`, registered as R25 contribution types; failing tests `route_meta_defaults_write_for_post`, `deprecation_shorter_than_180_days_is_rejected`.
+
+## 2. stube-sdk: conditional requests and pagination types (scope `core`)
+
+- [ ] 2.1 `ETag`, `IfMatch`, `IfNoneMatch`, `NotModified` with coding-suffix stripping; failing tests `if_match_mismatch_returns_412_precondition_failed`, `if_match_star_matches_existing`, `if_match_accepts_gzip_suffixed_etag`, `if_none_match_hit_returns_304_with_etag`.
+- [ ] 2.2 `PageRequest`, `Page<T>`, `Cursors` and `Changes` service traits, `ChangeFilter` trait, `SyncState` encoding, `Idempotency` trait and types; failing tests `limit_defaults_to_50_and_clamps_to_200`, `page_serializes_next_cursor_null`, `sync_state_round_trips_epoch_and_seq`, `garbage_sync_state_is_rejected`.
+
+## 3. stube-gateway: route table and mounts (scope `server`)
+
+- [ ] 3.1 Crate `stube-gateway`, `RouteTable::build` from contributions, mount REST at `/api/v<n>` and `/api/<id>/v<n>`, protocol at `/dav/<id>/`; failing tests `module_route_is_mounted_under_module_prefix`, `module_v2_routes_mount_beside_v1`, `unknown_api_path_is_404_problem`, `propfind_reaches_protocol_handler`.
+- [ ] 3.2 Startup validation; failing tests `module_id_v2_fails_startup`, `protocol_route_outside_dav_fails_startup`, `duplicate_route_fails_startup`, `raw_error_format_on_rest_route_fails_startup`, `streaming_route_with_replay_idempotency_fails_startup`.
+- [ ] 3.3 `RouteLookup` layer (fail closed) and well-known redirects; failing tests `matched_route_without_metadata_is_500_and_handler_not_called`, `known_path_with_unregistered_method_is_405_with_allow`, `propfind_well_known_caldav_redirects_301`, `unclaimed_well_known_is_404`.
+
+## 4. stube-gateway: outer layers (scope `server`)
+
+- [ ] 4.1 Request id and trace layers; failing tests `response_carries_generated_uuidv7_request_id`, `inbound_request_id_is_echoed_on_errors`.
+- [ ] 4.2 CORS from `[server.cors]` (section registered by the gateway); failing tests `preflight_from_allowed_origin_needs_no_token`, `preflight_allows_if_match_and_idempotency_key`, `expose_headers_include_etag_and_request_id`, `unlisted_origin_gets_no_cors_headers`, `unknown_server_cors_key_fails_startup`.
+- [ ] 4.3 Compression with ETag coding suffix; failing tests `gzip_applied_to_large_json_with_suffixed_etag`, `event_stream_not_compressed`.
+
+## 5. stube-gateway: error rendering, limits, timeout, wiring (scope `server`)
+
+- [ ] 5.1 Error rendering by `ErrorFormat`; failing tests `handler_500_text_body_becomes_internal_without_detail`, `handler_400_text_body_becomes_validation_problem`, `panic_returns_500_internal_without_message`, `wrong_method_returns_405_method_not_allowed_with_allow`, `malformed_json_is_validation_400`, `raw_route_handler_error_passes_through`, `raw_route_pipeline_error_has_empty_body`.
+- [ ] 5.2 Body limit and timeout; failing tests `oversized_content_length_is_413_before_verifier_call`, `oversized_chunked_body_is_413`, `streaming_route_is_not_buffered`, `slow_handler_times_out_with_500_internal`, `streaming_route_has_no_timeout`.
+- [ ] 5.3 Switch `stube::app()` to the gateway with `DenyAll` verifiers; existing discovery and health tests stay green; new test `discovery_links_openapi`.
+
+## 6. stube-gateway: authentication and scopes (scope `server`)
+
+- [ ] 6.1 `Authenticate` with bearer/basic dispatch; `FakeVerifier`, `FakeAppPasswordVerifier`; failing tests `accepted_token_yields_principal`, `link_principal_has_no_account`, `verifier_rejection_is_401_invalid_token`, `rejected_token_on_public_route_is_401`, `missing_token_on_protected_route_is_401`, `app_password_on_protocol_route_yields_principal`, `app_password_on_api_route_is_401`, `protocol_401_challenges_basic_and_bearer`, `startup_fails_without_verifiers`.
+- [ ] 6.2 `RequireScope` from `RouteMeta`; failing tests `post_with_only_read_scope_is_403_insufficient_scope`, `admin_route_without_core_admin_is_403`, `get_with_read_scope_reaches_handler`.
+
+## 7. stube-gateway: household binding and module enablement (scope `server`)
+
+- [ ] 7.1 `HouseholdBinding` (household active, module enabled via `core.household_modules`, 30 s cache, `Principal` into extensions); Postgres integration tests `deleted_household_token_is_401`, `unknown_household_token_is_401`, `module_disabled_for_household_is_404_before_handler`, `module_enabled_in_other_household_is_served`, `module_disabled_protocol_route_is_bare_404`, `cached_result_expires_after_30s`.
+- [ ] 7.2 Cross-household isolation through the pipeline with a test module using `ctx.begin(&TxScope::from(&principal))`; integration test `other_household_object_is_404`.
+
+## 8. stube-gateway: rate limiting and deprecation headers (scope `server`)
+
+- [ ] 8.1 `IpRateLimit` and `PrincipalRateLimit` (`[server.rate_limit]`, trusted proxies, eviction, map bound); failing tests `garbage_tokens_hit_ip_429_without_verifier_calls`, `ipv6_addresses_in_one_slash64_share_a_bucket`, `exceeding_client_limit_returns_429_with_retry_after`, `second_client_of_same_account_is_not_limited`, `account_aggregate_caps_many_clients`, `link_principals_are_keyed_by_link`, `untrusted_x_forwarded_for_is_ignored`.
+- [ ] 8.2 `Deprecation` layer; failing tests `deprecated_route_sends_deprecation_and_sunset`, `deprecated_route_error_keeps_deprecation_header`.
+
+## 9. Idempotency store (scope `server`)
+
+- [ ] 9.1 Migration `0001_idempotency_keys.sql` (forward-only); failing tests `idempotency_table_is_household_isolated`, `instance_scope_can_select_and_delete_but_not_insert`, and core-foundation's startup policy check passes.
+- [ ] 9.2 REST fingerprint; failing tests `fingerprint_ignores_user_agent`, `fingerprint_changes_with_one_body_byte`, `fingerprint_fields_are_length_prefixed`.
+- [ ] 9.3 `PgIdempotency::begin/complete/abandon`; integration tests `first_begin_executes`, `completed_same_fingerprint_replays`, `different_fingerprint_is_422_before_takeover`, `live_lock_is_409_conflict`, `lapsed_lock_same_fingerprint_is_taken_over`, `superseded_ticket_complete_is_ignored`, `superseded_ticket_abandon_keeps_new_record`, `expired_record_is_ignored`, `key_value_is_stored_only_as_hash`.
+
+## 10. Idempotency layer, sealing and sweeper (scope `server`)
+
+- [ ] 10.1 Idempotency layer; integration tests `identical_retry_replays_201_with_location_and_replayed_header`, `retry_of_denied_404_replays_404`, `unquoted_key_is_validation_400`, `key_on_get_creates_no_record`, `anonymous_post_with_key_creates_no_record`, `instance_admin_without_household_creates_no_record`, `500_response_is_not_stored`, `timed_out_request_is_not_stored`, `same_key_other_account_executes_independently`, `protocol_route_ignores_key`.
+- [ ] 10.2 `ReplaySealed` via `Sealer::derive("stube/idempotency/v1", …)`; failing tests `sealed_body_contains_no_plaintext_token`, `sealed_replay_returns_original_token`, `sealed_body_cannot_be_opened_with_other_key`.
+- [ ] 10.3 Expiry sweeper on `InstanceTx`; failing test `sweeper_deletes_only_expired_rows`.
+
+## 11. Sealed cursors (scope `server`)
+
+- [ ] 11.1 `SealedCursors` over `Sealer::derive("stube/cursor/v1", …)`, registered as the `Cursors` service; failing tests `cursor_round_trips_for_same_caller_and_query`, `cursor_from_other_account_is_validation_400`, `cursor_with_changed_filter_is_validation_400`, `cursor_from_other_operation_is_validation_400`, `tampered_cursor_is_validation_400`.
+- [ ] 11.2 End-to-end paging through a test module; integration tests `walk_120_items_in_pages_of_50`, `invisible_items_never_appear_in_pages`.
+
+## 12. Changes (scope `server`)
+
+- [ ] 12.1 Migration `0002_changes.sql`; failing tests `change_tables_are_household_isolated`, `instance_scope_can_prune_change_log`.
+- [ ] 12.2 `PgChanges::record/since` with epoch source defaulting to 0; integration tests `created_then_updated_reports_created_only`, `created_then_destroyed_reports_neither`, `concurrent_transaction_committing_late_is_not_skipped`, `truncates_on_transaction_boundary_with_has_more`, `single_transaction_larger_than_max_is_410`, `max_changes_zero_is_validation_400`, `state_older_than_retention_is_410`, `epoch_mismatch_is_410_cannot_calculate_changes`.
+- [ ] 12.3 Retention sweeper; failing test `change_log_entries_older_than_30_days_are_pruned`.
+- [ ] 12.4 Seal `SyncState` with `Sealer::derive("stube/sync-state/v1", household)`, AAD (account or link id, household, collection); failing tests `edited_state_with_current_epoch_and_older_seq_is_410`, `state_from_other_account_is_410`, `state_from_other_collection_is_410`, `state_does_not_expose_epoch_or_seq_in_plaintext`.
+- [ ] 12.5 `ChangeFilter` passed to `PgChanges::since`, applied to `created`/`updated` (`visible`) and `destroyed` (`was_visible`) after truncation; integration tests through a test module `hidden_created_updated_and_destroyed_ids_are_omitted`, `visible_and_hidden_updates_in_one_delta_return_only_visible`, `destroyed_visible_object_is_reported`, `filtered_page_keeps_has_more_and_new_state`.
+
+## 13. OpenAPI document (scope `server`)
+
+- [ ] 13.1 `compose()` from the route table; failing tests `module_paths_are_prefixed_and_tagged`, `component_collision_fails_with_both_owner_names`, `post_operation_has_idempotency_key_scopes_and_problem_responses`, `deprecated_route_is_flagged`, `protocol_routes_are_not_documented`, `instance_disabled_module_is_omitted_from_served_document`.
+- [ ] 13.2 Serve `GET /api/openapi.json` and add `stube openapi`; failing tests `openapi_json_is_served_anonymously_as_3_1`, `cli_document_has_version_0_0_0_dev`, `cli_equals_served_with_all_enabled_except_version`, `generation_is_byte_identical_twice`, `cli_runs_without_database_or_config`.
+- [ ] 13.3 Add `make openapi`, commit `server/openapi.json`; `make openapi && git diff --exit-code server/openapi.json` passes; bumping the crate version alone leaves the file unchanged.
+
+## 14. Dart generator: fixtures and models (scope `sdk`)
+
+- [ ] 14.1 Test-only crate `stube-openapi-fixtures` writing `clients/tools/stube_api_gen/test/fixtures/utoipa.json`; failing test `fixture_is_up_to_date` (diff against committed file).
+- [ ] 14.2 Create `clients/tools/stube_api_gen`; model emission for the supported shapes; golden tests `nullable_ref_oneof_golden`, `externally_tagged_enum_golden`, `internally_tagged_enum_golden`, `nullable_primitive_golden`, `string_enum_golden`, and `rejects_unsupported_construct_with_json_pointer`.
+
+## 15. Dart generator: operations (scope `sdk`)
+
+- [ ] 15.1 Operation emission (one file per tag, `ifMatch` argument, ETag on models, page streams for `{items, next_cursor}`); golden test `operations_golden` on a fixture with GET list, POST and PATCH.
+
+## 16. stube_api runtime (scope `sdk`)
+
+- [ ] 16.1 `clients/packages/stube_api` runtime with fake `http.Client`; failing tests `problem_json_becomes_stube_problem`, `non_problem_error_becomes_about_blank`, `retry_after_parsed`, `retry_after_dropped_connection_reuses_key`, `caller_key_is_sent_quoted`, `page_stream_follows_cursor_three_requests`, `stale_if_match_throws_412_problem`, `decodes_externally_tagged_enum_from_fixture`.
+
+## 17. Client generation, stube_core switch, CI (scopes `sdk`, `ci`)
+
+- [ ] 17.1 Add `make api-client` and `make api-check` (temp-dir diff of document, fixture and client); regenerate `stube_api`; `make api-client` on a clean tree leaves `git status` clean.
+- [ ] 17.2 `stube_core` depends on `stube_api` and builds `ServerInfo` from the generated discovery model; failing test `discover_reports_version_and_files_module`; existing `server_info_test.dart` moved to the new entry point.
+- [ ] 17.3 Add `stube_api` and generator tests to `dart-check`, `api-check` to `check`, CI job `api` (SHA-pinned) to `ci.needs`; verify by pushing a branch with a hand-edited `server/openapi.json` and seeing `api` fail.
+- [ ] 17.4 Update `CLAUDE.md` Layout and Commands for `stube-gateway`, `stube_api`, `make api-client`.
+- [ ] 17.5 Run `make check` and the project `verify` skill for groups 1 to 17; both pass.
+
+## 18. Membership check and identity verifiers (scope `server`)
+
+Requires: identity group 2 ("Accounts, household settings and memberships storage"); identity group 14 ("Token verifier, revocation, introspection"); identity group 15 ("Personal access tokens and app passwords")
+
+- [ ] 18.1 Add the unconditional membership clause to `HouseholdBinding`; integration tests `removed_membership_token_is_401_invalid_token`, `service_principal_skips_membership_check`.
+- [ ] 18.2 Register identity's `TokenVerifier` and `AppPasswordVerifier` in `stube` in place of `DenyAll`; test `identity_verifiers_are_registered`. Regenerate `server/openapi.json` and `stube_api` with `make api-client` if identity's routes changed the document.
+
+## 19. Permission epoch for /changes (scope `server`)
+
+Requires: authorization group 3 ("Tuple store, RLS and writes")
+
+- [ ] 19.1 Read the epoch from `Authz::acl_epoch` in `PgChanges::since`; integration test `sharing_an_object_invalidates_state_with_410`.
+- [ ] 19.2 `AuthzChangeFilter` (`visible` = `Authz::check(view)`, `was_visible` = `view` against the destroyed object's retained tuples); integration tests `changes_omit_ids_of_objects_the_member_cannot_view`, `changes_report_destroyed_id_only_to_former_viewers`.
+
+## 20. Household purge of gateway tables (scope `server`)
+
+Requires: jobs-and-events group 13 ("Router and delivery lanes")
+
+- [ ] 20.1 `dev.stube.core.household.deleted` subscriber deleting the household's rows from `core.idempotency_keys`, `core.change_counters` and `core.change_log` in an `InstanceTx`; failing test `household_deleted_event_purges_gateway_rows`.
+- [ ] 20.2 Run `make check` and the project `verify` skill; both pass.
