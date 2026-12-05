@@ -55,12 +55,17 @@ A request to a path no route matches SHALL get `404` with type `urn:stube:proble
 
 ### Requirement: Internal failures do not leak details
 
-An unexpected error or a panic in a handler SHALL produce `500` with type `urn:stube:problem:internal`, no `detail` derived from the error, and a `trace_id` extension member matching the trace ID in the server log entry for the failure.
+An unexpected error or a panic in a handler SHALL produce `500` with type `urn:stube:problem:internal`, no `detail` derived from the error, and a `trace_id` extension member matching the trace ID in the server log entry for the failure. The log entry SHALL carry the error or panic message with every configured secret value and every URL credential replaced by `[redacted]`.
 
 #### Scenario: Handler panics
 
-- **WHEN** a handler panics with the message "connection string postgres://u:p@db"
+- **WHEN** a handler panics with the message "query failed"
 - **THEN** the response is `500` with problem type `urn:stube:problem:internal`, the body does not contain the panic message, and the server log has the message under the same `trace_id`
+
+#### Scenario: Panic message contains a secret
+
+- **WHEN** `database.url` is `postgres://u:p@db` and a handler panics with the message "connection string postgres://u:p@db"
+- **THEN** the response is `500` with problem type `urn:stube:problem:internal` and no panic message, and the server log entry under the same `trace_id` reads "connection string postgres://[redacted]@db" and contains neither `u:p` nor the configured URL
 
 ### Requirement: Validation problems point at the invalid fields
 

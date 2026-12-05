@@ -344,7 +344,7 @@ Problem types (complete core registry, R11; other changes add only `urn:stube:pr
 | `not-ready` | 503 |
 | `insufficient-storage` | 507 |
 
- `household-required` is 403: the caller is authenticated but its token is not bound to a household. The router sets `fallback` and `method_not_allowed_fallback` to problem responses and wraps everything in `CatchPanicLayer` producing `internal`. A response middleware adds `trace_id` to every `internal` problem.
+ `household-required` is 403: the caller is authenticated but its token is not bound to a household. The router sets `fallback` and `method_not_allowed_fallback` to problem responses and wraps everything in `CatchPanicLayer` producing `internal`. A response middleware adds `trace_id` to every `internal` problem. The panic handler and the `internal` error path log the message only after `Redactor::scrub`: the `Redactor` is built after configuration loads from every registered secret value (core and module `secret_keys`, after `_FILE` resolution) and replaces each occurrence with `[redacted]`, and it also replaces the userinfo of any `scheme://user:pass@` URL, so a credential the configuration does not know is still removed. The log entry keeps `trace_id`, the panic location and the scrubbed message.
 
 
 
