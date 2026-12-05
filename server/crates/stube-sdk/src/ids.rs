@@ -11,7 +11,18 @@ use std::marker::PhantomData;
 
 use uuid::Uuid;
 
-/// The module and type a typed [`Id`] belongs to. Declare kinds with [`id_kind!`](crate::id_kind!).
+/// The module and type a typed [`Id`] belongs to. Both must match `[a-z][a-z0-9-]*` (at
+/// most 32 characters); using an `Id` of a kind that does not fails to compile. Declare
+/// kinds with [`id_kind!`](crate::id_kind!).
+///
+/// ```compile_fail
+/// enum Photo {}
+/// impl stube_sdk::IdKind for Photo {
+///     const MODULE: &'static str = "Photos";
+///     const TYPE: &'static str = "photo";
+/// }
+/// let _ = stube_sdk::Id::<Photo>::new();
+/// ```
 pub trait IdKind {
     /// The `<module>` segment, e.g. `core`.
     const MODULE: &'static str;
@@ -38,7 +49,7 @@ pub enum IdError {
     /// The UUID segment is not a lowercase hyphenated UUID.
     #[error("the uuid segment must be a lowercase hyphenated uuid")]
     Uuid,
-    /// The UUID is not a version 7 UUID.
+    /// The UUID is not an RFC 9562 version 7 UUID.
     #[error("the uuid is not a version 7 uuid")]
     NotV7,
     /// The ID is well formed but names another module or type.
@@ -74,7 +85,9 @@ pub const fn is_valid_segment(segment: &str) -> bool {
 }
 
 fn require_v7(uuid: Uuid) -> Result<Uuid, IdError> {
-    if uuid.get_version_num() == 7 {
+    if uuid.get_version() == Some(uuid::Version::SortRand)
+        && uuid.get_variant() == uuid::Variant::RFC4122
+    {
         Ok(uuid)
     } else {
         Err(IdError::NotV7)
@@ -104,6 +117,17 @@ fn parse_parts(s: &str) -> Result<(&str, &str, Uuid), IdError> {
     }
     let uuid = Uuid::try_parse(uuid).map_err(|_| IdError::Uuid)?;
     Ok((module, ty, require_v7(uuid)?))
+}
+
+/// Fails compilation wherever an `Id<K>` is created or rendered if `K` was implemented
+/// by hand with a non-canonical module or type.
+const fn assert_kind<K: IdKind>() {
+    const {
+        assert!(
+            is_valid_segment(K::MODULE) && is_valid_segment(K::TYPE),
+            "IdKind: module and type must match `[a-z][a-z0-9-]*`, at most 32 characters"
+        );
+    }
 }
 
 fn write_id(f: &mut fmt::Formatter<'_>, module: &str, ty: &str, uuid: Uuid) -> fmt::Result {
@@ -172,6 +196,7 @@ impl fmt::Debug for GlobalId {
 
 impl<K: IdKind> From<Id<K>> for GlobalId {
     fn from(id: Id<K>) -> Self {
+        assert_kind::<K>();
         Self {
             module: K::MODULE.into(),
             ty: K::TYPE.into(),
@@ -227,6 +252,7 @@ impl<K: IdKind> Id<K> {
     /// one process-wide `ContextV7`.
     #[must_use]
     pub fn new() -> Self {
+        assert_kind::<K>();
         Self(Uuid::now_v7(), PhantomData)
     }
 
@@ -236,6 +262,7 @@ impl<K: IdKind> Id<K> {
     ///
     /// Returns [`IdError::NotV7`] unless `uuid` is a version 7 UUID.
     pub fn from_uuid(uuid: Uuid) -> Result<Self, IdError> {
+        assert_kind::<K>();
         Ok(Self(require_v7(uuid)?, PhantomData))
     }
 
@@ -282,6 +309,7 @@ impl<K: IdKind> Hash for Id<K> {
 
 impl<K: IdKind> fmt::Display for Id<K> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        assert_kind::<K>();
         write_id(f, K::MODULE, K::TYPE, self.0)
     }
 }
@@ -463,6 +491,10 @@ mod tests {
                 IdError::NotV7,
             ),
             (
+                "stube:files:file:0193a4f2-7c1e-7b3a-0f00-4d2c1a7e5b10".to_owned(),
+                IdError::NotV7,
+            ),
+            (
                 "stube:files:file:0193a4f27c1e7b3a9f004d2c1a7e5b10".to_owned(),
                 IdError::Uuid,
             ),
@@ -512,6 +544,26 @@ mod tests {
             "{error}"
         );
         assert!(serde_json::from_str::<GlobalId>("\"stube:files:file\"").is_err());
+    }
+
+    #[test]
+    fn stored_uuid_must_be_version_7() {
+        use sqlx::postgres::PgHasArrayType;
+        use sqlx::{Postgres, Type};
+
+        let v4 = Uuid::parse_str("0193a4f2-7c1e-4b3a-9f00-4d2c1a7e5b10").unwrap();
+        assert_eq!(HouseholdId::from_uuid(v4), Err(IdError::NotV7));
+        assert_eq!(HouseholdId::from_uuid(Uuid::nil()), Err(IdError::NotV7));
+        assert!(HouseholdId::from_uuid(Uuid::parse_str(UUID).unwrap()).is_ok());
+
+        assert_eq!(
+            <HouseholdId as Type<Postgres>>::type_info(),
+            <Uuid as Type<Postgres>>::type_info()
+        );
+        assert_eq!(
+            <HouseholdId as PgHasArrayType>::array_type_info(),
+            <Uuid as PgHasArrayType>::array_type_info()
+        );
     }
 
     #[test]
