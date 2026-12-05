@@ -4,7 +4,7 @@ Modular, self-hosted home server: a thin Rust core, feature modules, Flutter app
 
 ## Commands
 
-- `make check`: everything CI runs (rustfmt, clippy with `-D warnings`, Rust tests, `dart format`, `dart analyze --fatal-infos`, Dart tests).
+- `make check`: everything CI runs (rustfmt, clippy with `-D warnings`, rustdoc, Rust tests, `cargo deny`, `scripts/check-architecture.py`, `dart format`, `dart analyze --fatal-infos`, Dart tests).
 - `make fmt`: format Rust and Dart.
 - `cargo run -p stube`: run the server (`STUBE_LISTEN`, default `127.0.0.1:8080`).
 - Run the project `verify` skill before opening a PR.
@@ -20,6 +20,8 @@ Modular, self-hosted home server: a thin Rust core, feature modules, Flutter app
 ## Rules
 
 - Non-trivial work starts as an OpenSpec change (`/openspec-propose`).
-- Modules depend on `stube-core` only, never on another module.
+- Modules never depend on another module or on core internals; they use the public SDK and helper crates only.
+- Every workspace crate declares `[package.metadata.stube] kind = "core|sdk|helper|module|bin"`; `scripts/check-architecture.py` enforces which kinds may depend on which (modules may use only `sdk` and `helper` crates, never core internals).
+- Lint suppressions must be `#[expect(..., reason = "...")]` (Rust) or a fix; `#[allow]` is denied. Fix violations rather than silencing them.
 - Commit scopes: `core`, `mcp`, `server`, `files`, `photos`, `ml`, `sdk`, `ui`, `app-files`, `app-photos`, `openspec`, `ci`, `deps`.
 - Pin GitHub Actions to full commit SHAs with the version as a trailing comment.

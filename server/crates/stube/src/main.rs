@@ -1,3 +1,5 @@
+//! Stube server entry point.
+
 use stube_core::Registry;
 use tracing_subscriber::EnvFilter;
 

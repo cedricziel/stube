@@ -1,0 +1,82 @@
+from __future__ import annotations
+
+import importlib.util
+import unittest
+from pathlib import Path
+from typing import Any, Optional
+
+_spec = importlib.util.spec_from_file_location(
+    "check_architecture", Path(__file__).resolve().parents[1] / "check-architecture.py"
+)
+assert _spec is not None and _spec.loader is not None
+check_architecture = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(check_architecture)
+
+
+def package(
+    name: str, kind: Optional[str], deps: Optional[list[tuple[str, str]]] = None
+) -> dict[str, Any]:
+    """A minimal `cargo metadata` package; deps are (name, kind) pairs."""
+    meta = {"stube": {"kind": kind}} if kind else None
+    return {
+        "id": name,
+        "name": name,
+        "metadata": meta,
+        "dependencies": [
+            {"name": n, "kind": None if k == "normal" else k} for n, k in deps or []
+        ],
+    }
+
+
+def metadata(*packages: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "workspace_members": [p["id"] for p in packages],
+        "packages": list(packages),
+    }
+
+
+class CheckArchitectureTest(unittest.TestCase):
+    def test_clean_graph_passes(self) -> None:
+        md = metadata(
+            package("helper", "helper"),
+            package("sdk", "sdk", [("helper", "normal")]),
+            package("files", "module", [("sdk", "normal"), ("helper", "build")]),
+            package("core", "core", [("sdk", "normal")]),
+            package("server", "bin", [("core", "normal"), ("files", "normal")]),
+        )
+        self.assertEqual(check_architecture.check(md), [])
+
+    def test_module_depending_on_core_is_rejected(self) -> None:
+        md = metadata(
+            package("core", "core"),
+            package("files", "module", [("core", "normal")]),
+        )
+        errors = check_architecture.check(md)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("files", errors[0])
+        self.assertIn("core", errors[0])
+
+    def test_dev_dependencies_are_exempt(self) -> None:
+        md = metadata(
+            package("core", "core"),
+            package("files", "module", [("core", "dev")]),
+        )
+        self.assertEqual(check_architecture.check(md), [])
+
+    def test_missing_kind_is_rejected(self) -> None:
+        errors = check_architecture.check(metadata(package("files", None)))
+        self.assertEqual(len(errors), 1)
+        self.assertIn("missing", errors[0])
+
+    def test_unknown_kind_is_rejected(self) -> None:
+        errors = check_architecture.check(metadata(package("files", "plugin")))
+        self.assertEqual(len(errors), 1)
+        self.assertIn("unknown kind", errors[0])
+
+    def test_external_dependencies_are_ignored(self) -> None:
+        md = metadata(package("core", "core", [("serde", "normal")]))
+        self.assertEqual(check_architecture.check(md), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
