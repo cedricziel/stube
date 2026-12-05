@@ -1,7 +1,9 @@
 //! The public Stube SDK: the module contract and the registry that holds modules.
 
+pub mod ids;
 mod module;
 mod registry;
 
+pub use ids::{AccountId, HouseholdId, Id, IdError, IdKind, SessionId};
 pub use module::{Manifest, Module};
 pub use registry::{Registry, RegistryError};
