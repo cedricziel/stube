@@ -2,7 +2,7 @@
 
 ## Context
 
-`stube-core` today holds only `Module { manifest() }` and `Registry`. Implementation order: core-foundation (1), api-gateway (2), identity (3), this change (4), jobs-and-events (5), mcp-host (6). From earlier changes this one uses: `Principal`, `Role`, `GlobalId`, `TxScope`, `ctx.begin(&scope) -> HouseholdTx`, `InstanceTx` (core crates only), the RLS helpers `core.enable_tenant_isolation`, `core.enable_instance_scope`, `core.current_household()`, `core.in_instance_scope()`, the typed `Contributions` registry, the `CoreModule` pseudo-module, `ObjectResolver` (core-foundation); `RouteSpec`/`RouteMeta`, idempotency modes, the sealed-cursor helper and the `/changes` helper (api-gateway); `core.accounts`, `core.memberships` and token signing/verification (identity). Event emission waits for jobs-and-events and MCP tools for mcp-host (D15). Motivation: proposal.md.
+`stube-sdk` today holds only `Module { manifest() }` and `Registry`. Implementation order: core-foundation (1), api-gateway (2), identity (3), this change (4), jobs-and-events (5), mcp-host (6). From earlier changes this one uses: `Principal`, `Role`, `GlobalId`, `TxScope`, `ctx.begin(&scope) -> HouseholdTx`, `InstanceTx` (core crates only), the RLS helpers `core.enable_tenant_isolation`, `core.enable_instance_scope`, `core.current_household()`, `core.in_instance_scope()`, the typed `Contributions` registry, the `CoreModule` pseudo-module, `ObjectResolver` (core-foundation); `RouteSpec`/`RouteMeta`, idempotency modes, the sealed-cursor helper and the `/changes` helper (api-gateway); `core.accounts`, `core.memberships` and token signing/verification (identity). Event emission waits for jobs-and-events and MCP tools for mcp-host (D15). Motivation: proposal.md.
 
 ## Goals / Non-Goals
 
@@ -22,7 +22,7 @@
 
 ### D1. Crates and contracts
 
-- `stube-core` (contracts only): `Authz` trait, `LinkTokenIssuer` trait, `AuthzTypeDef` (a `Contribution` type, `#[non_exhaustive]`, builder), `ObjectRef`, `SubjectRef`, `TupleKey`, `TupleWrite`, `Access`, `AuthzError`, `ListedObjects`. Modules reach the engine through `ctx.authz() -> Result<&dyn Authz, Problem>`, which requires the manifest capability `authz` (R50).
+- `stube-sdk` (contracts only): `Authz` trait, `LinkTokenIssuer` trait, `AuthzTypeDef` (a `Contribution` type, `#[non_exhaustive]`, builder), `ObjectRef`, `SubjectRef`, `TupleKey`, `TupleWrite`, `Access`, `AuthzError`, `ListedObjects`. Modules reach the engine through `ctx.authz() -> Result<&dyn Authz, Problem>`, which requires the manifest capability `authz` (R50).
 - `stube-authz` (core crate, never a module dependency): `schema`, `store`, `engine`, `cache`, `sharing`, `links`, `groups`, `audit`, `http` (route specs), `mcp` (tool specs), `migrations/`. Its own declarations (`core/household`, `core/group`, `core/account`, `core/link`), routes, tools, events, jobs and the `[authz]` config section are contributed through `CoreModule`.
 - `stube-identity` implements `LinkTokenIssuer` and accepts link tokens in its `/api` verifier (R37). `stube-authz` implements core-foundation's `LinkLookup` (R61), which that verifier calls. The binary wires both directions.
 

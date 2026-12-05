@@ -6,7 +6,7 @@ The contract says every REST handler and MCP tool calls `check` and that there i
 
 ## What Changes
 
-- New core crate `stube-authz` implementing the `Authz` trait (consuming the `LinkTokenIssuer` trait that identity implements, and implementing the `LinkLookup` trait identity's verifier calls) that this change adds to `stube-core`: Zanzibar-style relationship tuples in Postgres, written in the caller's transaction, under row-level security.
+- New core crate `stube-authz` implementing the `Authz` trait (consuming the `LinkTokenIssuer` trait that identity implements, and implementing the `LinkLookup` trait identity's verifier calls) that this change adds to `stube-sdk`: Zanzibar-style relationship tuples in Postgres, written in the caller's transaction, under row-level security.
 - New contribution type `AuthzTypeDef`: modules declare object types, relations and permissions as plain data (a Rust builder produces it; it maps 1:1 to WIT records). Rewrites: direct relation, union, computed userset, tuple-to-userset, and household permission terms. The server validates every declaration at startup.
 - Built-in types: `core/household` (roles `owner`/`admin`/`member`/`guest` resolved virtually from identity's `core.memberships`, not mirrored as tuples; permissions `view`, `edit`, `manage`, `own` and the `manage_*`/`view_*` set other changes check), `core/group` (`member` with nested groups, `manager`), `core/account` and `core/link` (subject-only).
 - `check`, `check_batch`, `access`, `list_objects` (sealed cursors), `list_subjects`, `write`, `remove_object`, `acl_epoch`; depth limit 32, cycle-safe evaluation, optional tuple expiry.
@@ -51,7 +51,7 @@ None.
 
 ## Impact
 
-- `server/crates/stube-core`: `Authz` and `LinkTokenIssuer` traits, `ObjectRef`, `SubjectRef`, the `AuthzTypeDef` contribution type and builder, `ModuleCtx::authz()` behind the `authz` capability.
+- `server/crates/stube-sdk`: `Authz` and `LinkTokenIssuer` traits, `ObjectRef`, `SubjectRef`, the `AuthzTypeDef` contribution type and builder, `ModuleCtx::authz()` behind the `authz` capability.
 - New `server/crates/stube-authz`: engine, Postgres store, cache, sharing service, routes, migrations in schema `core`; deps `moka`, `argon2`, `sha2`, `rand`.
 - `server/crates/stube`: wires `stube-authz` into `ModuleCtx` and `CoreModule`, and hands it identity's `LinkTokenIssuer`.
 - Forward-only migrations add `core.authz_tuples`, `core.authz_revisions`, `core.authz_type_revisions`, `core.share_links`, `core.authz_audit`, `core.groups` and triggers on identity's memberships table.

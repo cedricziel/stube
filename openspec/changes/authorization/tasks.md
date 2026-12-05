@@ -2,11 +2,11 @@
 
 Each `##` group is one PR (< ~500 changed lines). This is change 4; groups 1–12 need only core-foundation, api-gateway and identity. Groups with a `Requires:` line wait for the named group of a later change (design D15). Every task starts with the named test failing.
 
-## 1. Contracts in stube-core
+## 1. Contracts in stube-sdk
 
-- [ ] 1.1 Add `AuthzTypeDef` (`#[non_exhaustive]`, a `Contribution` type), `RelationDef`, `SubjectType`, `PermissionDef`, `Term` (`Ref`, `Arrow`, `Household`), `ShareRole` and the builder parsing `"rel"`, `"rel->perm"` and `"household:perm"`; test first: `stube-core` `authz::tests::builder_parses_union_with_arrow_and_household` and `builder_rejects_malformed_term` (`"parent->"`).
+- [ ] 1.1 Add `AuthzTypeDef` (`#[non_exhaustive]`, a `Contribution` type), `RelationDef`, `SubjectType`, `PermissionDef`, `Term` (`Ref`, `Arrow`, `Household`), `ShareRole` and the builder parsing `"rel"`, `"rel->perm"` and `"household:perm"`; test first: `stube-sdk` `authz::tests::builder_parses_union_with_arrow_and_household` and `builder_rejects_malformed_term` (`"parent->"`).
 - [ ] 1.2 Add `ObjectRef`/`SubjectRef` with conversion from and to `GlobalId`; test first: `authz::tests::object_ref_round_trips_global_id` and `rejects_non_global_id`.
-- [ ] 1.3 Add the `Authz` trait (`BoxFuture`, `&mut HouseholdTx`, including `check_batch`, `access`, `remove_object`, `acl_epoch`), `LinkTokenIssuer`, `TupleWrite`, `ListedObjects`, `Access`, `AuthzError`, `ModuleCtx::authz()` gated by the `authz` capability, and `server/crates/stube-core/wit/authz.wit` from design D1; test first: `authz::tests::access_maps_to_problem_types` and `ctx::tests::authz_without_capability_is_error`.
+- [ ] 1.3 Add the `Authz` trait (`BoxFuture`, `&mut HouseholdTx`, including `check_batch`, `access`, `remove_object`, `acl_epoch`), `LinkTokenIssuer`, `TupleWrite`, `ListedObjects`, `Access`, `AuthzError`, `ModuleCtx::authz()` gated by the `authz` capability, and `server/crates/stube-sdk/wit/authz.wit` from design D1; test first: `authz::tests::access_maps_to_problem_types` and `ctx::tests::authz_without_capability_is_error`.
 
 ## 2. Schema compiler, built-ins and configuration
 
