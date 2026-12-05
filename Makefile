@@ -1,6 +1,6 @@
-.PHONY: check fmt lint test rust-check dart-check
+.PHONY: check fmt rust-check dart-check spec-check
 
-check: rust-check dart-check
+check: rust-check dart-check spec-check
 
 rust-check:
 	cargo fmt --all --check
@@ -12,6 +12,10 @@ dart-check:
 	cd clients && dart format --set-exit-if-changed .
 	cd clients && dart analyze --fatal-infos
 	cd clients/packages/stube_core && dart test
+
+spec-check:
+	openspec validate --all --strict
+	python3 scripts/check-requires.py
 
 fmt:
 	cargo fmt --all
