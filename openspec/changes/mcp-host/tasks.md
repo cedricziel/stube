@@ -1,0 +1,96 @@
+# Tasks
+
+Each group is one PR of under ~500 changed lines. Each task starts by writing the named failing test. Commit scopes: `core` (`stube-sdk`), `mcp` (`stube-mcp`), `server` (wiring).
+
+All dependencies are earlier changes (core-foundation, api-gateway, identity, authorization, jobs-and-events), so no group carries a `Requires:` line. Other changes cite groups 1, 5, 6, 9 and 10 (design D15); keep those numbers stable.
+
+## 1. Contribution contract in stube-sdk
+
+- [ ] 1.1 Add `stube-sdk::mcp`: `ToolSpec`, `ToolAnnotations`, `Exposure`, `OutputTrust`, `ResourceSpec`, `PromptSpec` and `ParityExemption`, all `#[non_exhaustive]` with builders and registered as `Contributions` types; failing test `mcp::tests::tool_spec_builder_requires_all_annotations`.
+- [ ] 1.2 Add `Module::call_tool`, `read_resource` and `get_prompt` (`BoxFuture`) with default bodies that return `not-found`, and `ToolCallCtx`; failing test `module::tests::module_without_contributions_reports_not_found_for_any_tool`.
+- [ ] 1.3 Add the `ConsentExtension` trait (`applies_to`, `needs_consent(account, client, household)`, `sections`, `on_granted`) and its types; failing test `consent::tests::extension_applies_only_to_its_resource`.
+
+## 2. Contribution validation and transport skeleton (disabled by default)
+
+- [ ] 2.1 Add the `Contributions` validation hook with these rules: action regex, name ≤ 64 characters, `core_` reserved, duplicates, read-only plus destructive, exposure requires destructive, 2020-12 meta-schema, external `$ref`, object root, reserved `idempotency_key`. It collects all errors. Failing tests `validate::rejects_duplicate_tool`, `rejects_contradictory_annotations`, `rejects_exposing_tool_without_destructive`, `rejects_external_ref`, `rejects_reserved_idempotency_key`, `collects_every_error_before_failing`.
+- [ ] 2.2 Create crate `stube-mcp` with rmcp `~3.12` and a `StubeMcp: ServerHandler` (versions `[2026-07-28, 2025-11-25]`) mounted at `/mcp` when `mcp.enabled`. Failing tests `endpoint::server_discover_lists_both_versions_and_subscribe`, `endpoint::unknown_version_returns_32022_with_supported_list`, `endpoint::missing_protocol_header_returns_32020`, `endpoint::mcp_name_mismatch_returns_32020`, `endpoint::base64_mcp_name_is_decoded`, `endpoint::initialize_with_older_version_negotiates_2025_11_25`.
+- [ ] 2.3 Add the Origin/Host guard (403 `forbidden`), and 405 `method-not-allowed` for GET or DELETE without a session. Ignore `Mcp-Session-Id` on modern requests. Add the top-level `mcp` member to `/.well-known/stube`. Failing tests `endpoint::foreign_origin_is_403_problem`, `absent_origin_passes`, `get_without_session_is_405_problem`, `modern_request_never_echoes_session_id`, and `discovery_document_lists_mcp_endpoint` (in `stube`).
+- [ ] 2.4 Add `server/crates/stube-sdk/wit/mcp.wit` from design D3, versioned like `MODULE_CONTRACT_VERSION`; failing test `wit::tests::mcp_wit_parses_with_contract_version`.
+
+## 3. Resource-server authentication and rate limits
+
+- [ ] 3.1 Serve `/.well-known/oauth-protected-resource/mcp`, listing every grantable scope and neither `offline_access` nor `instance:admin`; failing test `auth::prm_lists_grantable_scopes_only`.
+- [ ] 3.2 Add the header-only bearer layer behind the gateway's per-IP limiter: `TokenVerifier`, `aud ∋ /mcp`, `kind = Agent` only, gateway household binding, and 401 challenges. Failing tests `auth::missing_token_is_401_with_challenge`, `expired_token_has_invalid_token_error`, `api_audience_token_is_rejected`, `pat_is_rejected`, `query_string_token_is_ignored`, `token_without_hh_is_rejected`, `removed_member_is_rejected`, `service_kind_token_is_rejected`, `link_kind_token_is_rejected`, `unauthenticated_body_is_never_read`, and `mcp_token_is_rejected_by_rest_api` (in `stube`).
+- [ ] 3.3 Add per-(household, client) and per-account `governor` limiters placed before the body is read; failing tests `limits::burst_of_31_tool_calls_throttles_the_31st`, `limits::other_client_unaffected`, `limits::account_cap_spans_clients`.
+- [ ] 3.4 Add the 413 body limit and `RpcPeek`, and the scope gate with `write ⊇ read` and `extra_scopes`, returning 403 `insufficient_scope`. Failing tests `auth::oversized_chunked_body_is_413_problem`, `auth::read_token_cannot_call_write_tool`, `auth::admin_tool_challenge_lists_core_admin`.
+
+## 4. Approvals and consent
+
+- [ ] 4.1 Add migration `0001_mcp_approvals` (RLS through helpers, partial unique index); failing test `migrations::approvals_rls_hides_other_households`.
+- [ ] 4.2 Add the request-time approval lookup (30 s cache) and the tool-snapshot filter; failing tests `auth::revoked_approval_is_rejected_within_30_seconds` (paused clock) and `auth::tool_added_after_approval_is_hidden_and_unknown`.
+- [ ] 4.3 Implement `ConsentExtension` for `/mcp`: `needs_consent` when no active approval exists or the snapshot changed; sections with tools by scope and destructive flag; the unattended choice hidden for guests; `on_granted` inserting the approval and emitting `dev.stube.core.mcp-approval.created`. Failing tests `consent::needs_consent_without_active_approval`, `consent::needs_consent_after_catalog_change`, `consent::lists_tools_for_requested_scopes`, `consent::guest_gets_no_unattended_choice`.
+
+## 5. Tool pipeline
+
+- [ ] 5.1 Create the dev-only crate `stube-testkit` with the `demo` module (get, create, rename, delete and resource type `item`, all through shared service functions); failing test `demo::tests::rest_and_service_agree_on_create`.
+- [ ] 5.2 Aggregate contributions into an immutable catalog sorted by name (`ttlMs` 300000, `cacheScope` `private`), filtered by scopes, per-household enablement (30 s cache) and approval snapshot. Failing tests `catalog::tools_list_is_sorted_and_stable`, `catalog::tools_list_is_filtered_by_scope`, `catalog::write_scope_implies_read`, `catalog::disabled_module_is_hidden_and_unknown`, `catalog::other_household_unaffected`.
+- [ ] 5.3 Validate arguments before dispatch, returning a 400 `validation` problem with JSON pointers. Produce structured output plus a mirrored text block, and enforce `outputSchema`. Failing tests `pipeline::invalid_arguments_do_not_dispatch`, `pipeline::result_is_structured_and_mirrored`, `pipeline::non_conforming_output_is_internal_error`.
+- [ ] 5.4 Map problems to `isError` results with `_meta["dev.stube/problem"]`, panics to `-32603`, and unknown tools to `-32602`. Mark `UserControlled` output untrusted. Failing tests `pipeline::precondition_failed_maps_to_tool_error`, `pipeline::panic_hides_detail`, `pipeline::unknown_tool_is_32602`, `pipeline::hidden_object_is_not_found`, `pipeline::visible_readonly_object_is_forbidden`, `pipeline::user_controlled_output_carries_provenance`.
+
+## 6. Core tools and parity harness
+
+- [ ] 6.1 Build the parity runner in `server/crates/stube/tests/parity/` (`ParityCase` with projection, REST and MCP drivers, throwaway database) and the coverage test (case or exemption per tool, `extra_scopes` equal to the route's). Failing tests `parity::demo_get_matches_rest`, `parity::demo_denied_matches_rest`, `parity::every_tool_has_case_or_exemption`, `parity::extra_scopes_match_routes`.
+- [ ] 6.2 Add `core_whoami` (equal to `GET /api/v1/me/session`) and `core_list_households` (equal to `GET /api/v1/me/households`); failing tests `parity::whoami_matches_rest`, `parity::households_match_rest`, `core_tools::lists_memberships_and_marks_current`, `core_tools::left_household_is_absent`, `core_tools::whoami_without_core_read_is_403`.
+- [ ] 6.3 Add `core_resolve` (≤ 100 IDs, limited to scope and enablement, untrusted output) using the `/api/v1/objects/resolve` service; failing tests `core_tools::resolve_returns_visible_objects_only`, `core_tools::resolve_rejects_101_ids`, `parity::resolve_matches_rest`.
+
+## 7. Approvals REST
+
+- [ ] 7.1 Add `GET /api/v1/mcp/approvals` and `DELETE /api/v1/mcp/approvals/{id}` as `RouteSpec`s (`Replay` idempotency; own, or `view_audit`/`manage`; `Agent` rejected), emitting `dev.stube.core.mcp-approval.deleted`. Failing tests `approvals_api::member_revokes_own`, `member_cannot_revoke_others_404`, `admin_revokes_member_approval_by_id`, `repeated_delete_with_same_key_returns_stored_204`, `agent_principal_is_403`, `revoke_forces_consent_again`.
+- [ ] 7.2 Regenerate `server/openapi.json` and the Dart client, and update affected apps (none yet); proven by the OpenAPI snapshot test failing until regenerated, then `make dart-check` passing.
+
+## 8. Audit log
+
+- [ ] 8.1 Add migration `0002_mcp_audit` (RLS through helpers, instance-scope DELETE, indexes); failing test `migrations::audit_rls_hides_other_households`.
+- [ ] 8.2 Write one row per dispatched `tools/call` in its own `HouseholdTx`, with HMAC over the JCS arguments. Add the per-minute aggregator for throttled and scope-denied calls. Failing tests `audit::successful_call_is_recorded`, `audit::denied_call_records_not_found_problem`, `audit::key_order_does_not_change_hash`, `audit::rolled_back_call_is_still_recorded`, `audit::arguments_are_not_stored`, `audit::throttled_calls_aggregate_into_one_row`.
+- [ ] 8.3 Add `GET /api/v1/mcp/audit` (sealed cursor, newest first, own or `view_audit`, `Agent` rejected), hourly retention pruning in `InstanceTx`, and a `household.deleted` purge subscriber for approvals and audit. Failing tests `audit_api::admin_sees_all_members`, `member_sees_own_only`, `agent_principal_is_403`, `entries_older_than_retention_are_pruned`, `household_deleted_purges_mcp_rows`.
+- [ ] 8.4 Regenerate `server/openapi.json` and the Dart client for the audit endpoint; proven by the OpenAPI snapshot test, then `make dart-check`.
+
+## 9. Confirmation of destructive tools
+
+- [ ] 9.1 Add migration `0003_mcp_confirmations`. Implement the confirmation decision, the fixed-template message, and `InputRequired` with a `requestState` sealed by `Sealer::derive("mcp/confirmation-state/v1", household)` whose nonce is consumed in the tool's transaction. Failing tests `confirm::destructive_call_asks_first`, `confirm::accepted_retry_runs_tool`, `confirm::decline_is_409_mcp_problem_and_audited`, `confirm::state_with_other_args_reasks`, `confirm::state_from_other_client_reasks`, `confirm::expired_state_reasks`, `confirm::state_used_twice_reasks`, `confirm::message_contains_no_user_text`.
+- [ ] 9.2 Add legacy inline `elicitation/create`, the unattended-write bypass, the `mcp:confirmation-required` fallback, and the expired-nonce sweep. Failing tests `confirm::legacy_session_elicits_inline`, `confirm::unattended_approval_skips_question`, `confirm::unattended_approval_does_not_skip_exposing_tool` (demo tool with `Exposure::ExposesOutsideHousehold`), `confirm::client_without_elicitation_gets_confirmation_required`, `confirm::expired_nonces_are_swept`.
+
+## 10. Idempotency over MCP
+
+- [ ] 10.1 Inject `idempotency_key` into the schemas of tools that are not read-only (required on destructive ones), strip it before dispatch, and give `_meta` precedence; failing tests `idem::schema_has_key_for_mutating_tools_only`, `idem::destructive_call_without_key_is_validation_error`.
+- [ ] 10.2 Route the key through the gateway's `Idempotency` trait (fingerprint tool + args HMAC; `InputRequired` never stored); failing tests `idem::retry_with_same_key_returns_stored_result`, `idem::same_key_other_args_is_422`, `idem::concurrent_same_key_is_409`, `idem::confirmed_retry_executes_once`, `parity::demo_create_idempotency_matches_rest`.
+- [ ] 10.3 Store results sealed when the tool's REST counterpart is `ReplaySealed` (`IdemKey.sealed = true`, `Sealer::derive("stube/idempotency/v1", household ‖ principal ‖ client ‖ key value)`), and make the parity coverage test fail on an unsealed store for a sealed route. Failing tests `idem::sealed_route_row_holds_no_plaintext_secret` (testkit `demo_issue_secret`), `idem::sealed_replay_returns_secret_to_same_client`, `idem::denied_sealed_call_stores_nothing`, `parity::demo_issue_secret_replay_matches_rest`, `parity::sealed_route_with_unsealed_mcp_store_fails`.
+
+## 11. Resources and prompts
+
+- [ ] 11.1 Implement `resources/read` for global IDs (scope, enablement, `Authz` `view`, then module contents or resolver summary), mapping errors to `-32602` (`-32002` for legacy). Failing tests `resources::readable_household`, `resources::summary_for_types_without_spec`, `resources::other_member_account_is_not_found`, `resources::foreign_scheme_is_not_found`, `resources::cross_household_is_not_found`.
+- [ ] 11.2 Implement `resources/templates/list` and `resources/list` (listable types, `Authz::list_objects`, sealed cursor, resolver titles marked untrusted); failing test `resources::list_shows_only_shared_items`.
+- [ ] 11.3 Implement `prompts/list` and `prompts/get`, with argument validation and untrusted marking; failing test `prompts::missing_required_argument_is_32602`.
+
+## 12. Progress and cancellation
+
+- [ ] 12.1 Implement `ToolCallCtx::progress` (sent only with a token, strictly increasing); failing tests `progress::reaches_caller_on_sse`, `progress::no_token_means_json_response`.
+- [ ] 12.2 Implement cancellation on stream close and on legacy `notifications/cancelled` (roll back, audit `cancelled`); failing tests `cancel::closing_stream_rolls_back_demo_create`, `cancel::legacy_cancel_notification_stops_call`.
+
+## 13. Subscriptions and stream re-validation
+
+- [ ] 13.1 Implement `accepted_subscription_filter` and `listen`: each URI passes the catalog gate and `Authz` `view`, events fan out from `Events`, and `view` is re-checked per event. Failing tests `subs::update_is_pushed_with_subscription_id`, `subs::out_of_scope_uri_is_dropped_from_ack`, `subs::access_lost_stops_updates`.
+- [ ] 13.2 Add the stream registry: close at `exp`, re-validate every 60 s, and re-validate at once on `dev.stube.core.membership.removed`, `dev.stube.core.token.revoked` and `…mcp-approval.deleted` events. Failing tests `streams::listen_closes_at_token_exp`, `streams::approval_revocation_closes_listen_within_a_second`, `streams::removed_member_stream_closes`, `streams::token_revoked_event_closes_matching_sid`.
+- [ ] 13.3 Make stream re-validation read `core.mcp_approvals` instead of the moka cache, and evict the (household, account, client) cache entry in the `mcp-approval.deleted` handler before re-validating. Failing tests `streams::approval_revocation_closes_listen_within_a_second` (listen stream opened inside the 30 s cache window before the revoke), `streams::ticker_ignores_pre_revocation_cache_entry`, `auth::revoked_approval_401_before_cache_ttl`.
+
+## 14. Legacy sessions
+
+- [ ] 14.1 Bind sessions in memory to (account, client, household) from the `initialize` response, with the 60-min idle sweeper and DELETE handling. Failing tests `legacy::session_of_other_client_is_404`, `legacy::deleted_session_is_404`, `legacy::idle_session_expires_after_60_minutes`, `legacy::restart_ends_sessions_and_reinitialize_works`.
+- [ ] 14.2 Support resumability with `Last-Event-ID` (5 min / 1000 events) and legacy `resources/subscribe` on the GET stream. Failing tests `legacy::reconnect_replays_missed_events`, `legacy::stale_event_id_replays_nothing`, `subs::legacy_subscribe_pushes_on_get_stream`.
+
+## 15. Enablement and verification
+
+- [ ] 15.1 Add the `stube admin mcp approve --household <id> --account <id> --client <id> --scope … [--unattended-writes]` operator command, so that tokens minted with `stube admin token --kind agent` have an approval; failing test `cli::admin_mcp_approve_creates_active_approval`.
+- [ ] 15.2 Default `[mcp] enabled` to `true` and document `stube-mcp` and `stube-testkit` in `CLAUDE.md`'s layout; failing test `config::mcp_enabled_by_default`.
+- [ ] 15.3 Extend `.claude/skills/verify/SKILL.md`. Mint a token with `stube admin token --household <id> --account <id> --scope core:read --kind agent` and approve it with `stube admin mcp approve`. Then check: the PRM document; a 401 challenge for unauthenticated `/mcp`; a 403 for a foreign `Origin`; a legacy `initialize` (2025-11-25) returning `Mcp-Session-Id`, followed by `tools/list` containing `core_whoami`; and a modern `server/discover` plus `tools/list` (2026-07-28 headers and `_meta`) containing `core_whoami`. Proven by running the skill and seeing `verify: ok`.
+- [ ] 15.4 Run `make check` and the project `verify` skill; both pass.
