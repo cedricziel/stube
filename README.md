@@ -2,4 +2,27 @@
 
 # Stube
 
-Created in [T3 Code](https://t3.codes).
+A modular, self-hosted home server. Stube has a thin Rust core that owns identity, permissions, storage, jobs and search, and feature modules that plug into it. Flutter apps are the mobile clients, and every capability is also exposed to AI agents over the Model Context Protocol (MCP).
+
+Stube is at an early stage: the core skeleton exists, and Files and Photos are the first planned modules.
+
+## Run it
+
+```bash
+cargo run -p stube
+curl http://127.0.0.1:8080/.well-known/stube
+```
+
+## Develop
+
+Requires stable Rust and the Dart SDK (Flutter for the apps).
+
+```bash
+make check
+```
+
+Changes are planned as [OpenSpec](https://github.com/Fission-AI/OpenSpec) changes under `openspec/`.
+
+## License
+
+[AGPL-3.0](LICENSE)
