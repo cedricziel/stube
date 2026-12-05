@@ -15,6 +15,7 @@ dart-check:
 
 spec-check:
 	openspec validate --all --strict
+	python3 -m unittest discover -s scripts/tests
 	python3 scripts/check-requires.py
 
 fmt:

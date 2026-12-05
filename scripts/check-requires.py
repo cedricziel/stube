@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Check that every `Requires:` line in OpenSpec tasks.md files points at a real task group.
 
-A reference looks like `<change> group <n> ("<title>")`; several may share one line.
-The title is optional, but when present it must match the target group's heading.
+A reference looks like `<change> group <n> ("<title>")` or `<change> groups 1, 3–5`.
+References are separated by `;`, `,` or `and`; a final `.` is allowed and nothing else.
+The title is optional and needs a single group; when present it must equal the target
+group's heading after normalization. Text after the quoted title inside the parentheses
+is a free note.
 """
 
 from __future__ import annotations
@@ -10,20 +13,25 @@ from __future__ import annotations
 import re
 import sys
 from pathlib import Path
+from typing import Callable, Optional
 
 CHANGES = Path(__file__).resolve().parent.parent / "openspec" / "changes"
 HEADING = re.compile(r"^##\s+(\d+)\.\s+(.+?)\s*$")
 REFERENCE = re.compile(
-    r"\b([a-z][a-z0-9-]*)\s+groups?\s+([\d,\s–-]+?)"
-    r"(?:\s*\((?:\s*[\"“]([^\"”]+)[\"”][^)]*|([^)]*))\))?"
-    r"(?=[;,.]|\s+and\b|\s*$)"
+    r"\s*([a-z][a-z0-9-]*)\s+groups?\s+"
+    r"([\d–-]+(?:\s*,\s*[\d–-]+)*)"
+    r"(?:\s*\(\s*[\"“]([^\"”]+)[\"”][^)]*\))?"
 )
+SEPARATOR = re.compile(r"\s*(?:;|,|\band\b)")
+END = re.compile(r"\s*\.?\s*$")
+
+Lookup = Callable[[str], Optional[dict]]
 
 
-def groups_of(change: str) -> dict[int, str] | None:
-    tasks = CHANGES / change / "tasks.md"
+def groups_in(changes: Path, change: str) -> dict[int, str] | None:
+    tasks = changes / change / "tasks.md"
     if not tasks.is_file():
-        archived = sorted((CHANGES / "archive").glob(f"*-{change}/tasks.md"))
+        archived = sorted((changes / "archive").glob(f"*-{change}/tasks.md"))
         if not archived:
             return None
         tasks = archived[-1]
@@ -35,14 +43,18 @@ def groups_of(change: str) -> dict[int, str] | None:
 
 
 def numbers(spec: str) -> list[int]:
+    """Expand `1, 3–5` into group numbers; raise ValueError on a malformed or descending part."""
     result = []
-    for part in re.split(r"[,\s]+", spec.strip()):
-        if not part:
-            continue
+    for part in (p.strip() for p in spec.split(",")):
         if m := re.fullmatch(r"(\d+)[–-](\d+)", part):
-            result.extend(range(int(m.group(1)), int(m.group(2)) + 1))
+            low, high = int(m.group(1)), int(m.group(2))
+            if low > high:
+                raise ValueError(f"descending range `{part}`")
+            result.extend(range(low, high + 1))
         elif part.isdigit():
             result.append(int(part))
+        else:
+            raise ValueError(f"invalid group number `{part}`")
     return result
 
 
@@ -50,31 +62,58 @@ def normalize(title: str) -> str:
     return re.sub(r"\W+", " ", title).strip().lower()
 
 
-def main() -> int:
+def check_payload(payload: str, lookup: Lookup) -> list[str]:
+    """Return the errors in the text after `Requires:`; `lookup` maps a change to its groups."""
     errors = []
-    for tasks in sorted(CHANGES.glob("*/tasks.md")):
+    refs = []
+    pos = 0
+    while True:
+        ref = REFERENCE.match(payload, pos)
+        if ref is None:
+            errors.append(f"unparseable reference at `{payload[pos:].strip()}`")
+            break
+        refs.append(ref)
+        pos = ref.end()
+        if END.fullmatch(payload, pos):
+            break
+        sep = SEPARATOR.match(payload, pos)
+        if sep is None:
+            errors.append(f"unexpected text `{payload[pos:].strip()}` after a reference")
+            break
+        pos = sep.end()
+
+    for ref in refs:
+        change, spec, title = ref.group(1), ref.group(2), ref.group(3)
+        try:
+            wanted = numbers(spec)
+        except ValueError as error:
+            errors.append(f"{change}: {error}")
+            continue
+        target = lookup(change)
+        if target is None:
+            # The referenced change may not exist yet in this branch of a stack.
+            print(f"note: `{change}` not present, skipped", file=sys.stderr)
+            continue
+        if title and len(wanted) > 1:
+            errors.append(f"{change}: a title needs a single group, got {spec}")
+            continue
+        for n in wanted:
+            if n not in target:
+                errors.append(f"{change} has no group {n}")
+            elif title and normalize(title) != normalize(target[n]):
+                errors.append(f'{change} group {n} is "{target[n]}", not "{title}"')
+    return errors
+
+
+def main(changes: Path = CHANGES) -> int:
+    errors = []
+    for tasks in sorted(changes.glob("*/tasks.md")):
         for lineno, line in enumerate(tasks.read_text().splitlines(), 1):
             if not line.lstrip().startswith("Requires:"):
                 continue
-            refs = list(REFERENCE.finditer(line.split("Requires:", 1)[1]))
-            if not refs:
-                errors.append(f"{tasks.relative_to(CHANGES)}:{lineno}: unparseable Requires line")
-            for ref in refs:
-                change, spec = ref.group(1), ref.group(2)
-                title = ref.group(3) or ref.group(4)
-                target = groups_of(change)
-                if target is None:
-                    # The referenced change may not exist yet in this branch of a stack.
-                    print(f"note: {tasks.relative_to(CHANGES)}:{lineno}: `{change}` not present, skipped", file=sys.stderr)
-                    continue
-                for n in numbers(spec):
-                    if n not in target:
-                        errors.append(f"{tasks.relative_to(CHANGES)}:{lineno}: {change} has no group {n}")
-                    elif title and len(numbers(spec)) == 1 and normalize(title) not in normalize(target[n]):
-                        errors.append(
-                            f"{tasks.relative_to(CHANGES)}:{lineno}: {change} group {n} is "
-                            f'"{target[n]}", not "{title}"'
-                        )
+            payload = line.split("Requires:", 1)[1]
+            for error in check_payload(payload, lambda change: groups_in(changes, change)):
+                errors.append(f"{tasks.relative_to(changes)}:{lineno}: {error}")
     for error in errors:
         print(error)
     return 1 if errors else 0
