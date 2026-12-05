@@ -66,7 +66,8 @@ Each numbered group is one PR (< ~500 changed lines). Write the named test first
 - [ ] 10.1 Seed `stube-app` (no loopback redirect) and `stube-cli` (no redirects, no grants); prove with `tests/clients.rs::first_party_client_cannot_be_deleted` and `tests/clients.rs::stube_app_has_no_loopback_redirect`
 - [ ] 10.2 Redirect URI validation and matching (exact, loopback port exempt for clients that registered loopback); prove with `oauth::redirect::tests::trailing_slash_does_not_match` and `oauth::redirect::tests::loopback_port_may_differ`
 - [ ] 10.3 `POST /oauth/register` rejecting `client_credentials`, `token-exchange`, `jwks_uri`; 10/h per IP; sweep of unused dynamic clients; prove with `tests/dcr.rs::client_credentials_registration_rejected` and `tests/dcr.rs::eleventh_registration_rate_limited`
-- [ ] 10.4 Seed `stube-app` with the claimed `https://app.stube.dev/oauth/callback` redirect next to the private-use one (RFC 8252 §7.2) and record which redirect is claimed; prove with failing test `tests/clients.rs::stube_app_registers_claimed_https_redirect`
+- [ ] 10.4 Seed `stube-app` with the claimed `https://stube.58lab.org/oauth/app-callback` redirect next to the private-use one (RFC 8252 §7.2) and record which redirect is claimed; prove with failing test `tests/clients.rs::stube_app_registers_claimed_https_redirect`
+- [ ] 10.5 Serve `/.well-known/assetlinks.json` and `/.well-known/apple-app-site-association` from `[identity.app_links]` (404 when unset); prove with failing tests `pages::tests::assetlinks_lists_configured_fingerprints` and `pages::tests::aasa_names_app_callback_path`
 
 ## 11. Client ID Metadata Documents
 
@@ -194,7 +195,7 @@ Requires: jobs-and-events group 13 ("Router and delivery lanes", subscribers and
 
 - [ ] 30.1 Annotate `/api/v1` identity routes for the generated OpenAPI document; prove with `api-gateway` snapshot test `openapi_includes_identity_paths`
 - [ ] 30.2 Regenerate the Dart API client in `clients/` and update `stube_core` for the new paths; prove with `dart analyze --fatal-infos` and `stube_core` tests passing
-- [ ] 30.3 `stube_core` uses the claimed `https://app.stube.dev/oauth/callback` redirect on Android and iOS and the private-use one only on desktop; prove with failing `stube_core` test `auth_redirect_uses_claimed_https_on_mobile`
+- [ ] 30.3 `stube_core` uses the claimed `https://stube.58lab.org/oauth/app-callback` redirect on Android and iOS and the private-use one only on desktop; prove with failing `stube_core` test `auth_redirect_uses_claimed_https_on_mobile`
 
 ## 31. Final verification
 

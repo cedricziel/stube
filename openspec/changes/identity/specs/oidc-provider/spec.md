@@ -55,7 +55,7 @@ The server SHALL sign access tokens with Ed25519 keys (`EdDSA`) and ID tokens wi
 
 ### Requirement: Preregistered first-party clients
 
-The server SHALL preregister the public client `stube-app` (Flutter apps) with the claimed redirect `https://app.stube.dev/oauth/callback` and the private-use redirect `dev.stube.app:/oauth/callback` (no loopback), and `stube-cli` with no redirect URIs and no grants. Because a public client's identity cannot be verified (RFC 8252 §8.6), `stube-app` SHALL never get a code without the person signing in or confirming a "Continue as <name>" page. First-party clients cannot be deleted.
+The server SHALL preregister the public client `stube-app` (Flutter apps) with the claimed redirect `https://stube.58lab.org/oauth/app-callback` and the private-use redirect `dev.stube.app:/oauth/callback` (no loopback), and `stube-cli` with no redirect URIs and no grants. Because a public client's identity cannot be verified (RFC 8252 §8.6), `stube-app` SHALL never get a code without the person signing in or confirming a "Continue as <name>" page. First-party clients cannot be deleted.
 
 #### Scenario: First-party login
 
@@ -83,7 +83,7 @@ The server SHALL preregister the public client `stube-app` (Flutter apps) with t
 
 #### Scenario: Admin scope on the claimed https redirect
 
-- **WHEN** an instance admin authorizes `stube-app` with `redirect_uri=https://app.stube.dev/oauth/callback`, scope `instance:admin` and `max_age=0`
+- **WHEN** an instance admin authorizes `stube-app` with `redirect_uri=https://stube.58lab.org/oauth/app-callback`, scope `instance:admin` and `max_age=0`
 - **THEN** after re-authentication a confirmation page names `instance:admin`, and the code is issued only after the person confirms it
 
 ### Requirement: Dynamic client registration
@@ -469,3 +469,17 @@ The `/oauth/*` endpoints SHALL ignore `Idempotency-Key`; replays are handled by 
 
 - **WHEN** a token request with a code is sent twice with the same `Idempotency-Key`
 - **THEN** the second request is treated as code replay and returns 400 `invalid_grant`
+
+### Requirement: App-link association files
+
+The server SHALL serve `/.well-known/assetlinks.json` and `/.well-known/apple-app-site-association` built from `[identity.app_links]` so the first-party apps can claim the `https://stube.58lab.org/oauth/app-callback` redirect, and SHALL answer 404 `not-found` for both paths when the section is unset.
+
+#### Scenario: Configured app links
+
+- **WHEN** `[identity.app_links]` names the Android package with one signing fingerprint and the iOS team and bundle ids
+- **THEN** `GET /.well-known/assetlinks.json` returns that package and fingerprint with the `delegate_permission/common.handle_all_urls` relation, and `GET /.well-known/apple-app-site-association` lists the app id for the path `/oauth/app-callback`
+
+#### Scenario: App links not configured
+
+- **WHEN** `[identity.app_links]` is absent
+- **THEN** both paths return 404 with problem type `urn:stube:problem:not-found`
