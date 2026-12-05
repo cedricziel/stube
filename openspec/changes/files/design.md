@@ -1,0 +1,497 @@
+# Design: files
+
+## Context
+
+The eight core changes are specified; Files is the first module built on them and the source of truth for bytes (MVP brief, decision 2). From the core it uses: the module contract, `ModuleCtx`, `TxScope`, `HouseholdTx`, RLS helpers, migrations, `ObjectResolver`, `ClientSurface`, `SettingsSchema`, `Exporter`, `SnapshotSource` (core-foundation); `RouteSpec`, `ProtocolSpec`, `RouteMeta`, ETags, sealed cursors, `Changes`, idempotency (api-gateway); `AppPasswordVerifier` (identity); `Authz`, `AuthzTypeDef`, shares and share links (authorization); `JobKind`, `RecurringJob`, `EventType`, `EventSubscriber`, the outbox and backfill (jobs-and-events); `ToolSpec`, `ResourceSpec`, `ParityCase`, confirmation (mcp-host); `Blobs`, resumable uploads (blob-storage); `SearchSource`, `Activity` (search-and-activity). The core-foundation appendix "Module walkthroughs" sketches Files; this design follows it and lists the differences under "Amends". Motivation: proposal.md.
+
+## Goals / Non-Goals
+
+**Goals:**
+
+- Everything a family needs from a file manager, over REST, MCP, WebDAV and the web desktop, with one service layer and one authorization check per operation.
+- Photos and Music can rely on `dev.stube.files.file.*` (with backfill) for every file, managed or external, and can read every file's bytes without calling Files.
+- External storage that can never expose anything outside its configured root, never writes, and never mass-deletes derived libraries because a disk was unmounted.
+- Data stays readable without Stube: managed bytes are blobs with path hints in blob storage's manifest, and the export writes plain files.
+
+**Non-Goals:** see proposal.md (versions, writable mounts, editable links, WebDAV sync, compatibility dialects, thumbnails).
+
+## Decisions
+
+### D1. Crates and manifest
+
+| crate         | kind     | owns                                                                                                                                                                   |
+| ------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `stube-files` | `module` | manifest, migrations, service layer (`service::*`), REST routes, WebDAV handlers, MCP tools, jobs, subscribers, external mount opener and scanner, embedded web bundle |
+| `stube-dav`   | `helper` | RFC 4918 XML (quick-xml): PROPFIND/PROPPATCH/LOCK request parsing, multistatus writer, `Depth`, `Destination`, `Overwrite`, `If` header grammar, `Timeout`            |
+
+`stube-files` depends on `stube-sdk`, `stube-dav`, and pure crates (`quick-xml`, `unicode-normalization`, `caseless`, `async_zip`, `mime_guess`, `rustix` for `openat2`/`fstat`, `notify` for inotify). It never enables `core-mint`. The web bundle is built by the client workspace and embedded with `include_bytes!` from a build artifact path that client-architecture defines.
+
+```rust
+Manifest::new("files", env!("CARGO_PKG_VERSION"))
+    .contract("^1.1")                      // needs ContentSource (D15)
+    .capabilities(&[Db, Blobs, Search, Activity, Jobs, Events, Mcp, Authz])
+    .protocols(&["webdav"])
+    .default_enabled(true)
+    .secret_keys(&[])
+```
+
+### D2. Schema `m_files` (migration `0001_files.sql`, forward-only)
+
+```sql
+CREATE TABLE spaces (
+  household_id uuid NOT NULL, id uuid NOT NULL,
+  kind text NOT NULL CHECK (kind IN ('home','shared')),
+  account_id uuid,                                   -- home owner; NULL for shared
+  name text NOT NULL, name_key text NOT NULL,        -- shared: display name; home: '' (rendered per viewer)
+  root_id uuid NOT NULL,
+  orphaned_from uuid,                                -- home of a removed member, handed to the owner (D20)
+  created_at timestamptz NOT NULL DEFAULT now(), created_by uuid,
+  PRIMARY KEY (household_id, id),
+  CHECK ((kind = 'home') = (account_id IS NOT NULL OR orphaned_from IS NOT NULL)));
+CREATE UNIQUE INDEX spaces_home ON spaces (household_id, account_id) WHERE kind = 'home' AND account_id IS NOT NULL;
+CREATE UNIQUE INDEX spaces_shared_name ON spaces (household_id, name_key) WHERE kind = 'shared';
+
+CREATE TABLE nodes (
+  household_id uuid NOT NULL, id uuid NOT NULL,
+  kind text NOT NULL CHECK (kind IN ('folder','file')),
+  space_id uuid NOT NULL,
+  parent_id uuid,                                    -- NULL only for space roots
+  name text NOT NULL CHECK (octet_length(name) BETWEEN 1 AND 255),
+  name_key text NOT NULL,                            -- NFC + default case fold (D4)
+  origin text NOT NULL CHECK (origin IN ('managed','external')),
+  mount_id uuid,                                     -- external rows and the mount folder
+  ext_path text,                                     -- relative path inside the mount, '/'-joined; '' for the mount folder
+  ext_dev bigint, ext_ino bigint, ext_mtime_ns bigint, ext_seen_scan bigint,
+  blob_hash bytea CHECK (blob_hash IS NULL OR octet_length(blob_hash) = 32),
+  size bigint NOT NULL DEFAULT 0 CHECK (size >= 0),
+  media_type text,
+  version bigint NOT NULL DEFAULT 1,                 -- bumped on every change of the row; ETag and subjectversion
+  content_version bigint NOT NULL DEFAULT 1,         -- bumped on content change; content ETag
+  created_at timestamptz NOT NULL DEFAULT now(), created_by uuid,
+  modified_at timestamptz NOT NULL DEFAULT now(), modified_by uuid,
+  trashed_at timestamptz, trashed_by uuid, trash_parent_id uuid, trash_name text,
+  purging boolean NOT NULL DEFAULT false,            -- set when a permanent delete was accepted (D9)
+  PRIMARY KEY (household_id, id),
+  FOREIGN KEY (household_id, parent_id) REFERENCES nodes (household_id, id),
+  FOREIGN KEY (household_id, space_id) REFERENCES spaces (household_id, id),
+  CHECK (kind = 'folder' OR origin = 'external' OR blob_hash IS NOT NULL),
+  CHECK (kind = 'file' OR blob_hash IS NULL),
+  CHECK ((origin = 'external') = (ext_path IS NOT NULL)),
+  CHECK (trashed_at IS NULL OR origin = 'managed'));
+CREATE UNIQUE INDEX nodes_name ON nodes (household_id, parent_id, name_key)
+  WHERE trashed_at IS NULL AND origin = 'managed';
+CREATE UNIQUE INDEX nodes_ext ON nodes (household_id, mount_id, ext_path) WHERE origin = 'external';
+CREATE INDEX nodes_children ON nodes (household_id, parent_id, kind, name_key, id) WHERE trashed_at IS NULL;
+CREATE INDEX nodes_trash ON nodes (household_id, space_id, trashed_at) WHERE trashed_at IS NOT NULL;
+CREATE INDEX nodes_blob ON nodes (household_id, blob_hash) WHERE blob_hash IS NOT NULL;
+
+CREATE TABLE mounts (
+  household_id uuid NOT NULL, id uuid NOT NULL,      -- stube:files:mount:<id>
+  config_id text NOT NULL,                           -- key of [modules.files.external_mounts.<id>]
+  folder_id uuid NOT NULL,                           -- the node that represents the mount
+  state text NOT NULL CHECK (state IN ('scanning','ready','unavailable','removal_held','detaching')),
+  root_dev bigint, root_ino bigint,                  -- identity of the root directory at attach
+  scan_generation bigint NOT NULL DEFAULT 0,
+  held_removals bigint, last_scan_at timestamptz, last_scan jsonb, unavailable_since timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now(), created_by uuid NOT NULL,
+  PRIMARY KEY (household_id, id), UNIQUE (household_id, config_id));
+
+CREATE TABLE dav_props (
+  household_id uuid NOT NULL, node_id uuid NOT NULL, namespace text NOT NULL, name text NOT NULL,
+  value text NOT NULL CHECK (octet_length(value) <= 4096),
+  PRIMARY KEY (household_id, node_id, namespace, name),
+  FOREIGN KEY (household_id, node_id) REFERENCES nodes (household_id, id) ON DELETE CASCADE);
+
+CREATE TABLE dav_locks (
+  household_id uuid NOT NULL, token uuid NOT NULL, node_id uuid NOT NULL,
+  depth_infinity boolean NOT NULL, account_id uuid NOT NULL, owner_xml text,
+  expires_at timestamptz NOT NULL,
+  PRIMARY KEY (household_id, token),
+  FOREIGN KEY (household_id, node_id) REFERENCES nodes (household_id, id) ON DELETE CASCADE);
+CREATE INDEX dav_locks_node ON dav_locks (household_id, node_id);
+
+SELECT core.enable_tenant_isolation(t) FROM unnest(ARRAY[
+  'spaces','nodes','mounts','dav_props','dav_locks']::regclass[]) t;
+```
+
+The `FOREIGN KEY (household_id, parent_id)` self-reference and the RLS policy keep a node inside one household. Rows never cross households: every write uses the request's `HouseholdTx`. No `enable_instance_scope`: Files has no instance-scope work (D20). Rollback: restore the pre-upgrade backup and start the previous binary (R23); a later migration is expand/contract across two releases.
+
+### D3. Spaces
+
+- **Home.** `GET /spaces` (and the WebDAV root, and the MCP tool) creates the caller's home space in the request's transaction if missing (`INSERT … ON CONFLICT DO NOTHING` on `spaces_home`), with a root folder and the tuple `(root, owner, core/account:<id>)`. Only `User` and `Agent` principals of a member get a home; `Link` and `Service` principals get none. A home has no name; clients render "Home".
+- **Shared.** `POST /spaces {name, audience: members|everyone, role: editor|viewer}` needs `core/household#manage`. It writes the root folder and the tuple `(root, <role>, core/household:H#edit)` for `members` or `#view` for `everyone`. Admins change access afterwards with ordinary shares on the root. `PATCH` renames (`manage`); `DELETE` needs `manage` and an empty root (no live children and an empty trash), else 409 `files:space-not-empty`.
+- **Visibility.** `GET /spaces` returns the caller's home, every shared space whose root the caller can `view` (`check_batch` over all shared roots of the household, at most a few dozen), and orphaned homes the caller can view. Spaces are not an authorization type; access is always the root folder's.
+
+### D4. Names
+
+Input names are normalized to NFC and validated: 1–255 bytes of UTF-8; no `/`, `\`, NUL or C0/C1 control characters; not `.` or `..`; no leading or trailing whitespace. `name_key` = NFC(default case fold(NFC(name))). Managed siblings are unique by `name_key` (index `nodes_name`), which keeps case-insensitive WebDAV clients (Finder, Explorer) consistent. External rows keep the host's exact names and are unique by `ext_path`; two host entries that differ only in case are both shown. Names that are not valid UTF-8 on the host are skipped by the scanner and counted in `last_scan.skipped_names`.
+
+Conflict policy on create, copy, move and restore: `on_conflict` = `fail` (default; 409 `files:name-conflict` with extension `existing` = the sibling's global ID), `rename` (append ` (n)` before the extension, smallest free n ≥ 1, at most 1000 tries then 409), or `replace` (files only, only for create/upload; the existing file gets new content and keeps its ID).
+
+### D5. Tree operations and concurrency
+
+- **Ancestors.** One recursive CTE over the primary key returns a node's chain to its root; maximum depth 64 (create or move beyond it: 409 `files:too-deep`). It also answers "is this node live" (no trashed ancestor) and builds breadcrumbs and paths.
+- **Liveness.** A node is live when neither it nor any ancestor has `trashed_at`. Every endpoint except the trash endpoints treats a non-live node as 404 `not-found`.
+- **Locking.** Mutations lock the affected rows with `SELECT … FOR UPDATE` in ascending `id` order (node, old parent, new parent), so two moves cannot deadlock. A move first checks that the destination is not the node or one of its descendants by walking the destination's ancestors inside the locked transaction (409 `files:cycle`).
+- **Versions.** Every write to a row increments `version` (metadata ETag, `subjectversion`). Content changes also increment `content_version` (content ETag). `If-Match` on PATCH, PUT and DELETE compares against `version`; the gateway's `IfMatch::check` runs after authorization (404 before 412).
+- **Moves are metadata only.** Moving or renaming a folder changes one row; descendants keep their `parent_id`. Paths are computed, never stored (except `ext_path` for host lookups, which a managed move never touches because external subtrees cannot be moved, D14).
+- **Managed and external.** Writing into, moving into or renaming inside an external subtree, and moving an external node out, fail with 403 `files:read-only`. Copying out of an external subtree into managed space is allowed (D8). The mount folder itself can be renamed or moved by a household admin within managed space: it is the mount's attachment point, not a host entry.
+
+### D6. Authorization types
+
+```rust
+c.add(AuthzTypeDef::new("folder")
+    .relation("parent", [S::type_("files/folder")])
+    .relation("owner", [S::ACCOUNT])
+    .relation("editor", S::SHAREES)                      // account, group#member, household#edit, household#view
+    .relation("viewer", S::SHAREES_AND_LINK)
+    .permission("edit",   ["owner", "editor", "parent->edit"])
+    .permission("view",   ["viewer", "edit", "parent->view"])
+    .permission("delete", ["edit", "parent->delete"])
+    .permission("share",  ["owner", "parent->share", "household:manage"])
+    .visibility("view").share_role("viewer", "view").share_role("editor", "edit"));
+c.add(AuthzTypeDef::new("file")                           // same relations without owner
+    .relation("parent", [S::type_("files/folder")])
+    .relation("editor", S::SHAREES).relation("viewer", S::SHAREES_AND_LINK)
+    .permission("edit",   ["editor", "parent->edit"])
+    .permission("view",   ["viewer", "edit", "parent->view"])
+    .permission("delete", ["edit", "parent->delete"])
+    .permission("share",  ["parent->share", "household:manage"])
+    .visibility("view").share_role("viewer", "view").share_role("editor", "edit"));
+c.add(AuthzTypeDef::new("mount")
+    .relation("folder", [S::type_("files/folder")])
+    .permission("view", ["household:manage"]).permission("manage", ["household:manage"])
+    .visibility("view"));
+```
+
+- Every node except a space root has exactly one `parent` tuple, written in the transaction that creates or moves it (`Authz::write` with add and remove). Only home roots have `owner`; nothing else writes `owner`, so in shared spaces only household admins can share (`household:manage`), and a member's uploads into a shared space do not make them its sharer.
+- `delete` equals `edit` today; it is a separate permission so a later "upload-only" role can differ.
+- Operation table (all checks on the current tuples, inside the request's transaction):
+
+| operation                                 | permission                                                          |
+| ----------------------------------------- | ------------------------------------------------------------------- |
+| list, stat, path, download, archive       | `view` on the node (archive entries filtered by `check_batch`)      |
+| create folder or file, upload into        | `edit` on the parent                                                |
+| replace content, rename                   | `edit` on the node                                                  |
+| move                                      | `delete` on the node and `edit` on the destination                  |
+| copy                                      | `view` on the source and `edit` on the destination                  |
+| trash                                     | `delete` on the node                                                |
+| list trash                                | `view` on the space root; items filtered by `view`                  |
+| restore                                   | `delete` on the item and `edit` on the restore target               |
+| delete permanently, empty trash           | `delete` on each item                                               |
+| `/changes`                                | `view` on the space root                                            |
+| attach, detach, rescan, list mounts       | `core/household#manage` (`manage` on `files/mount` for one mount)   |
+| create, rename, delete shared space       | `core/household#manage`                                             |
+
+- Denials use `Authz::access`: invisible → 404 `not-found`, visible but not permitted → 403 `forbidden`.
+- Deleting a node permanently calls `Authz::remove_object` for it (authorization D11), which also revokes its share links.
+
+### D7. Content: create, replace, download, archive
+
+**Create from an upload (REST).** The client uploads with blob-storage's resumable upload API (`/api/v1/uploads`, scope `core:write`) and then calls `POST /files {parent, name, blob: <blake3>, media_type?, on_conflict?, modified_at?}` (scopes `files:write` + `core:write`). In one `HouseholdTx`: check `edit` on the parent, validate the name, lock the parent, insert the node, write the `parent` tuple, call `Blobs::reference(tx, principal, hash, file_gid, Grant::Claim, hint)`, record the change, publish `file.created`, record the activity and enqueue indexing. `Grant::Claim` fails with `NotFound` unless the caller's account holds a claim on that blob, so a client cannot attach a hash it never uploaded (blob-storage review finding 4). The blob's `media_type` is used when the request has none; otherwise `mime_guess` from the name; otherwise `application/octet-stream`. The reference hint is `<space name or "home-<account uuid>">/<path>`; it is refreshed by a debounced job after renames and moves (D10).
+
+**Replace.** `PUT /files/{id}/content {blob}` with optional `If-Match`; references the new blob, releases the old one (`Blobs::release(tx, file_gid, Some(old))` unless equal), bumps `content_version`, publishes `file.updated` with `changed: ["content"]`.
+
+**Server-side writes** (MCP `files_write`, WebDAV `PUT`, copy from external) stream into `Blobs::put(scope, body, None, media_type)` outside any transaction and attach with `Grant::Receipt`. Quotas apply through `put`'s reservation (507 `insufficient-storage`).
+
+**Download.** `GET /files/{id}/content` (`streaming: true`): check `view`, then managed files read with `Blobs::read(scope, file_gid, hash, range)`, external files through the mount opener (D14). Headers:
+
+- `ETag` strong, from `content_version` (managed) or from `(dev, ino, size, mtime_ns)` hashed to `u64` (external); `Last-Modified`; `Accept-Ranges: bytes`; single ranges and `If-Range` per RFC 9110; 416 maps to blob-storage's `blobs:range-not-satisfiable`.
+- `Content-Disposition`: `attachment; filename="<ascii fallback>"; filename*=UTF-8''<pct-encoded>` (RFC 6266). `?disposition=inline` is honoured only for an allow list (`image/png|jpeg|gif|webp|avif`, `audio/*`, `video/*`, `application/pdf`, `text/plain`); `text/html`, `image/svg+xml`, XML and anything else are always `attachment`.
+- Always `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox; default-src 'none'; img-src 'self'; media-src 'self'`, `Cross-Origin-Resource-Policy: same-origin`, `Cache-Control: private, no-cache`. The shell shares the origin, so a stored file must never run script there.
+
+**Archive.** `GET /folders/{id}/archive` streams a ZIP (stored entries, ZIP64, UTF-8 names, data descriptors) built while walking the subtree in batches of 500 with `check_batch(view)`; entries the caller cannot view are left out silently, external entries that fail to open are left out and listed in a trailing `_stube-skipped.txt`. Disposition `attachment; filename="<folder>.zip"`. No `Content-Length`, no ranges.
+
+### D8. Copy
+
+`POST /nodes/{id}/copy {parent, name?, on_conflict?}`:
+
+- **Managed file** → new node, same blob, `Blobs::reference(…, Grant::Via(source_gid))` (no bytes move; the acting account is charged as blob-storage decides). 201.
+- **External file** → bytes through the opener into `Blobs::put`, then `Grant::Receipt`. 201 when the file is ≤ 64 MiB, otherwise 202 with a job.
+- **Folder** with ≤ 500 live descendants (counted with a bounded recursive query) → copied in the request transaction, 201. Larger → the top folder is created in the request transaction and a `files.copy-tree` job (dedup key `copy:<new folder id>`) copies the rest in batches of 500 nodes per transaction; response 202 `{folder, job}`. The copy is visible while it fills; each batch records changes and publishes `created` events. Entries the caller can no longer view when the job reaches them are skipped (the job runs with the requesting principal's identity snapshot: account ID, re-checked through `Authz::check` with a principal minted for the job's `TxScope`, see Cross-change needs).
+
+Copies never carry shares: the new nodes inherit from their new parent only.
+
+### D9. Trash
+
+- **Trash** (`DELETE /nodes/{id}`, `If-Match` optional): sets `trashed_at`, `trashed_by`, `trash_parent_id = parent_id`, `trash_name = name` on that one row. The `parent` tuple stays, so authorization still evaluates the trashed subtree and the original sharers keep seeing their trash. Space roots and mount folders cannot be trashed (409 `files:not-trashable`; a mount is detached instead). External nodes cannot be trashed (403 `files:read-only`).
+- **List** (`GET /spaces/{space_id}/trash`): explicitly trashed nodes of the space, newest first, sealed cursor, filtered by `view`; each item has `original_path` (computed from `trash_parent_id`, "…/" for invisible ancestors) and `purge_at`.
+- **Restore** (`POST /trash/{id}/restore {parent?, on_conflict?}`): target is `parent`, else `trash_parent_id` if it is live, else the space root. Name conflicts follow D4 (`rename` is the default here). Clears the trash columns.
+- **Delete permanently** (`DELETE /trash/{id}`) and **empty** (`DELETE /spaces/{space_id}/trash`): a `files.purge` job deletes the subtree bottom-up in batches of 500 per transaction: for each node `Authz::remove_object`, `Blobs::release(owner, None)`, `Search::remove`, publish `deleted`, delete the row. Single files and folders with ≤ 500 descendants are purged in the request (204); larger ones answer 202 `{job}` and are hidden from the trash listing at once: the request sets `purging = true` on the trashed root, and the listing excludes such rows.
+- **Retention.** Household setting `trash_retention_days` (1–365, default 30). A per-household `RecurringJob` `files.trash-retention` (daily) enqueues `files.purge` for items with `trashed_at` older than the retention.
+- **Subtree effects.** Trashing or restoring a folder enqueues `files.subtree-sync` (D10) so files below it get per-file events and search updates.
+
+### D10. Events and the snapshot source
+
+Declared `EventType`s, all `client_visible: true` with `read_permission: "view"`:
+
+| type                                                 | when                                                       |
+| ---------------------------------------------------- | ---------------------------------------------------------- |
+| `dev.stube.files.file.created` / `folder.created`    | create, upload, copy, a scan found a new entry             |
+| `dev.stube.files.file.updated` / `folder.updated`    | rename (`changed: ["name"]`), content replace or external change (`["content"]`), media type |
+| `dev.stube.files.file.moved` / `folder.moved`        | parent or space changed                                    |
+| `dev.stube.files.file.trashed` / `folder.trashed`    | node trashed, or file below a trashed folder (subtree sync) |
+| `dev.stube.files.file.restored` / `folder.restored`  | node restored, or file below a restored folder             |
+| `dev.stube.files.file.deleted` / `folder.deleted`    | permanent deletion, external entry gone, mount detached    |
+| `dev.stube.files.mount.created` / `updated` / `deleted` | attach; state change (`ready`, `unavailable`, `removal_held`); detach |
+
+`created` for a restore is never emitted; restore is `restored`. File event `data`:
+
+```json
+{ "id": "stube:files:file:0190…", "space": "0190…", "parent": "stube:files:folder:0190…",
+  "name": "IMG_0042.HEIC", "path": "Photos/Pixel 9/IMG_0042.HEIC",
+  "media_type": "image/heic", "size": 2345678, "modified_at": "2026-12-05T10:00:00Z",
+  "origin": "managed", "blake3": "3fa9…", "mount": null,
+  "content_version": 3, "live": true, "changed": ["content"] }
+```
+
+- `origin: "external"` rows have `blake3: null` and `mount` set; their bytes are read through `ctx.content()` (D15). Managed rows are read through `Blobs::read` after `reference(…, Grant::Via(file))`, as the Photos walkthrough describes, or through `ctx.content()`.
+- `path` is informative at event time; an ancestor's rename or move emits no per-file event. Subscribers key on `id`.
+- `subject_version` = the row's `version`; `collection` = `files/folder:<space root uuid>` and `collection_state` = the new `/changes` state (D11), so SSE `StateChange` works.
+- **Subtree sync job** `files.subtree-sync {folder}` (dedup `subtree:<folder>`) walks the subtree in batches of 500 files per transaction, bumps each file's `version`, and publishes `trashed` or `restored` according to the file's current liveness (`live` in data), plus search removal or reindex. Because it reads current state, a trash quickly followed by a restore converges. Ancestor moves enqueue it only for search reindex (no events), and a debounced `files.blob-hints` job refreshes blob reference hints.
+- **Snapshot source** for prefix `dev.stube.files.file`: pages live files (managed and external) in `(id)` order with an opaque `after` = last UUID, 500 per page; record data equals the `created` data above. Folder events have no snapshot source (no subscriber needs one).
+- **Consumed:** `dev.stube.core.membership.removed` (D20), `dev.stube.core.module.enabled` for `files` (re-arm watchers, D14), `dev.stube.core.share.created|deleted` is not consumed.
+
+### D11. Changes (sync)
+
+One collection per space: `files/folder:<root uuid>`. Every transaction that creates, updates, moves, trashes, restores or deletes nodes calls `Changes::record(tx, collection, [(gid, kind)])` once per affected space: create and restore → `created` (folding gives `created` for a node the client never saw), rename/move within the space/content → `updated`, trash, permanent delete of a live node and move out of the space → `destroyed`, move into the space → `created`. Only the node itself is recorded; a client that receives `created` for a folder it does not hold lists that folder, and on `destroyed` drops the local subtree. That rule is in the spec so large moves and trashes stay one entry.
+
+`GET /spaces/{space_id}/changes?since=&max_changes=` checks `view` on the root (404 otherwise) and delegates to `Changes::since` with Files' own `ChangeFilter`. The gateway's `AuthzChangeFilter` answers `was_visible` only from tuples of removed objects, but a trashed node and a node moved to another space keep their live tuples, so that filter would drop their `destroyed` entries and clients would keep stale nodes. `FilesChangeFilter` therefore answers `visible` with `Authz::check(view)` and `was_visible` as follows: a node that still exists (trashed or moved out) was visible, because every node of a space inherits `view` from the root the handler just checked, and nothing in Files can deny an inherited permission; a permanently deleted node is checked with `Authz::check_removed(view)`, as the core filter does; list responses of folders in a space carry the space's current `state`. Large copies, purges and scans write at most 500 entries per transaction, below the typical `max_changes`. A client that receives 410 `cannot-calculate-changes` re-lists. The household ACL epoch inside the state forces that after any visibility change (R31, R70).
+
+Shared items outside one's own spaces ("shared with me") have no `/changes` collection in the MVP; clients list them live (Open Questions).
+
+### D12. Sharing and link principals
+
+- Shares and links use authorization's endpoints and tools unchanged (link creation is REST-only there, so no MCP path ever returns a link token) with object IDs `stube:files:file:…` and `stube:files:folder:…`. Space roots are shareable; mount folders too (their content is read-only anyway).
+- Files' read routes (`GET /nodes/{id}`, `/nodes/{id}/path`, `/folders/{id}/children`, `/files/{id}/content`, `/folders/{id}/archive`, `POST /nodes/stat`) accept `Link` principals; `/spaces`, `/changes`, `/search`, trash, mounts and every write route refuse them with 403 `forbidden`. Breadcrumbs for a link stop at the linked object.
+- Link roles: Files declares `viewer` on `core/link`; `editor` does not accept `core/link`, so every link is view-only and its token carries `files:read` only.
+- The public share page at `/s/#<token>` is rendered by client-architecture's shell, which redeems the token and mounts the Files bundle in link mode (Cross-change needs).
+
+### D13. WebDAV (`ProtocolSpec`s under `/dav/files/`)
+
+Layout: `/dav/files/` (collection of spaces) → `home/`, `spaces/<shared space name>/`, `spaces/<orphaned home label>/`. Space names are percent-encoded path segments; names containing `/` cannot exist (D4).
+
+- **Auth.** `RouteMeta.auth = Bearer | AppPassword`; Basic with the account username and an app password scoped `files:read` (and `files:write` to write). Link principals and tokens without a household are refused by the gateway or with 403.
+- **Methods.** `OPTIONS` (`DAV: 1, 2`, `Allow`, `MS-Author-Via: DAV`), `PROPFIND` (Depth 0 and 1; `infinity` → 403 with `<DAV:propfind-finite-depth/>`; `allprop`, `propname`, `prop`; live properties `resourcetype`, `displayname`, `getcontentlength`, `getcontenttype`, `getetag`, `getlastmodified`, `creationdate`, `supportedlock`, `lockdiscovery`, plus `stube:id` (`https://stube.dev/ns`) with the global ID), `PROPPATCH` (dead properties stored in `dav_props`, ≤ 64 per resource, ≤ 4 KiB each; live properties → 403 per property), `GET`/`HEAD` (same handler as REST download, ranges included), `PUT` (streams into `Blobs::put`; creates or replaces; `If-Match`/`If-None-Match: *`), `MKCOL`, `DELETE` (to trash), `COPY` and `MOVE` (`Destination` must be under `/dav/files/` on the same host, else 502; `Overwrite: F` → 412 when the target exists; `Overwrite: T` trashes the existing target first), `LOCK`/`UNLOCK`.
+- **Errors** are raw WebDAV responses (`ErrorFormat::Raw`): 207 multistatus for partial failures, 403 (permission visible, read-only mount), 404 (invisible), 409 (missing parent), 412, 423 Locked, 507 (quota), 502 (foreign destination), each with an RFC 4918 `DAV:error` body where one is defined.
+- **Locks.** Exclusive write locks only (Finder and Explorer need them to write). `Timeout` capped at 3600 s, default 600 s; tokens `urn:uuid:<uuid>`; stored in `dav_locks`; expired rows swept by an hourly `files.dav-lock-sweep`. A lock on an unmapped URL creates an empty file (RFC 4918 §7.3). Writes to a locked node over WebDAV need the token in `If`; REST and MCP writes to a node locked by another account fail with 409 `files:locked`; the lock owner's REST writes pass.
+- **Copy and move.** MOVE is the metadata move of D5. COPY of a folder runs D8's copy synchronously in batches of 500 (each batch commits); above 10 000 nodes it answers 403 with `<stube:copy-too-large/>` before copying anything, so a client never sees a partial copy reported as success. Partial failures report 207.
+- **Hidden files.** `.DS_Store`, `._*`, `Thumbs.db` and `desktop.ini` are stored like any file; the web UI hides dot-files unless the account setting `show_hidden` is on.
+- **Discovery.** Manifest `protocols: ["webdav"]`. No `WellKnownClaim` (there is no well-known name for plain WebDAV).
+
+### D14. External mounts
+
+**Configuration** (`[modules.files.external_mounts.<id>]`, validated in `validate_config` before any listener binds):
+
+```toml
+[modules.files.external_mounts.media]
+path = "/mnt/tank/media"          # absolute host path, as seen by the stube process
+read_only = true                  # required; false fails startup ("writable mounts are not supported")
+households = ["0190…", "0191…"]   # household UUIDs, or ["*"] for every household
+scan_interval = "6h"              # 15m … 7d, default 6h
+watch = true                      # inotify where available
+one_filesystem = true             # do not descend into other filesystems
+```
+
+Validation: `id` matches `[a-z0-9][a-z0-9-]{0,31}`; `path` is absolute and canonical (no `..`, no symlink components at startup, checked with `realpath` equality); it must not equal, contain or be inside `server.data_dir`, `blobs.path`, `blobs.staging_dir` or the directory of `server.master_key_file` (which Files reads from the configuration it can see; see Cross-change needs) or `/proc`, `/sys`, `/dev`; a path missing at startup only warns (the mount starts `unavailable`).
+
+**Attach** (`POST /mounts {config_id, parent, name}`, `core/household#manage` and `edit` on `parent`, `Idempotency-Key`): the household must be in the mount's `households` (else 404 `not-found`, so other households cannot learn its id); one attachment per (household, config id) (409 `files:already-attached`). Creates the mount row (`scanning`), a managed-tree folder node with `origin = 'external'`, `ext_path = ''`, `mount_id`, its `parent` tuple, the `files/mount` tuple `(mount, folder, folder)`, records `root_dev`/`root_ino`, publishes `folder.created` and `mount.created`, and enqueues `files.mount-scan`. `GET /mounts/available` lists configured ids the household may attach (with `attached` and a sanitized label, never the host path). Mount objects and the host path are visible only to household admins; members just see a folder.
+
+**Opener** (`ExternalFs`, one per configured mount, holding an `O_PATH | O_DIRECTORY` fd of the root opened at startup or on recovery):
+
+- Linux: `openat2(root_fd, rel, {flags: O_RDONLY|O_NOFOLLOW|O_CLOEXEC, resolve: RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS | (one_filesystem ? RESOLVE_NO_XDEV : 0)})`. `EXDEV`, `ELOOP` and escapes refused by `RESOLVE_BENEATH` become `NotFound`.
+- Other platforms (developer machines): component-by-component `openat` with `O_NOFOLLOW | O_DIRECTORY` and an `fstat` device check per component; `..` and `.` components are rejected before any syscall.
+- `rel` comes only from `nodes.ext_path`, which only the scanner writes from `readdir` names; API input never contains host paths. Each component is re-validated (D4 rules plus "no `/`") before use.
+- After open, `fstat` must show a regular file (or directory for listing); its `(dev, ino)` must equal the row's, else the read fails with 404 and enqueues a rescan of the parent directory. Size and mtime differences are served (current bytes) but trigger the same targeted rescan.
+- All reads are `O_RDONLY`; the process never opens external paths for writing, and no API maps to a host write.
+
+**Scan job** `files.mount-scan {mount, dir?}` (dedup `scan:<mount>:<dir or *>`): walks with `getdents` through the opener, never following symlinks (they are skipped and counted), skipping non-regular, non-directory entries (FIFOs, sockets, devices) and, with `one_filesystem`, directories on another `st_dev`. It compares each entry with the rows by `ext_path`: new → insert (`file.created`/`folder.created`); changed `(size, mtime_ns, ino)` → `content_version += 1`, `file.updated` (`changed: ["content"]`); same inode at a new path inside the mount → `moved`; rows not seen in this generation → candidates for removal. It writes at most 500 rows per transaction, records changes, publishes events, enqueues indexing, and stores progress in the job payload so a retry resumes. Media type comes from `mime_guess` of the name plus a 512-byte magic sniff for files without an extension.
+
+**Removal and loss.** Before deleting the unseen rows of a full scan the job checks:
+
+1. **Root present**: the root fd is still valid, `fstat` of the configured path equals `root_dev`/`root_ino`, and the root lists at least one entry when the last scan had entries. If not, the mount becomes `unavailable` (`unavailable_since`, `mount.updated`), nothing is deleted, reads answer 503 `files:mount-unavailable` with `Retry-After: 300`, listing works from rows (marked `available: false`), and a recovery check runs every 5 minutes; when the root reappears with the same `(dev, ino)` a full scan runs. A different `(dev, ino)` keeps the mount `unavailable` until a household admin confirms with `POST /mounts/{id}/scan {accept_new_root: true}`.
+2. **Mass-removal guard**: if the scan would remove more than 25 % of the mount's rows and more than 100 rows, the mount becomes `removal_held` with `held_removals = n`, nothing is deleted, `mount.updated` is published and admins see it in the mount status (the web UI shows a banner). `POST /mounts/{id}/scan {confirm_removals: n}` (the exact count from the status, 409 `files:removal-count-changed` if it differs) applies them.
+3. Otherwise unseen rows are deleted in batches like a purge (`deleted` events, `remove_object`, search removal).
+
+**Watching.** With `watch = true` on Linux, a per-mount watcher (started in `Module::start` and on `module.enabled`) adds inotify watches per directory (`IN_CREATE|IN_DELETE|IN_MOVED_*|IN_CLOSE_WRITE|IN_ATTRIB|IN_DELETE_SELF|IN_UNMOUNT`), debounces 2 s per directory and enqueues a targeted `files.mount-scan {dir}` for every household that attached the mount. When the watch limit (`ENOSPC`) is hit, it logs once, sets `stube_files_mount_watch_degraded{mount}`, and relies on the periodic scan. `IN_UNMOUNT`/`IN_DELETE_SELF` on the root trigger the root check. Changes made by other hosts (NFS, SMB servers) are only seen by periodic scans.
+
+**Detach** (`DELETE /mounts/{id}`, `manage`, `Idempotency-Key`): state `detaching`, 202 `{job}`; `files.mount-detach` deletes the rows in batches (events `deleted`, `remove_object`), then the folder node and the mount row, and publishes `mount.deleted`. The host directory is untouched.
+
+**Quotas.** External files consume no blob storage and count against no quota.
+
+**Instance changes.** A mount removed from the configuration, or a household removed from its `households`, makes existing attachments `unavailable` at startup (data kept; reads 503); the admin detaches them. Rows are never deleted because of a configuration change.
+
+### D15. Object content (SDK addition, amends core-foundation and blob-storage)
+
+Photos and Music build their libraries from `files.file.*` events and must read bytes of external files, which have no blob, without calling Files. The SDK grows one contribution kind and one service:
+
+```rust
+// stube-sdk::content
+#[non_exhaustive] pub struct ContentMeta { pub size: u64, pub media_type: Option<String>,
+    pub etag: String, pub modified_at: OffsetDateTime }
+#[non_exhaustive] pub struct ContentRead { pub meta: ContentMeta, pub range: Range<u64>, pub body: ByteStream }
+pub trait ContentSource: Send + Sync {                       // Contribution, key = object type
+    fn object_type(&self) -> &'static str;                   // "files/file"
+    fn open<'a>(&'a self, ctx: &'a ModuleCtx, scope: &'a TxScope, id: &'a GlobalId, range: ByteRange)
+        -> BoxFuture<'a, Result<ContentRead, Problem>>;      // must not check authz; the service did
+}
+pub trait Content: Send + Sync {                             // ctx.content(); capability `blobs`
+    fn read<'a>(&'a self, scope: &'a TxScope, object: &'a GlobalId, range: ByteRange)
+        -> BoxFuture<'a, Result<ContentRead, Problem>>;
+}
+```
+
+The core service (in `stube-blobs`, next to `Blobs`) does, in order: find the source for the object's type (unknown → 404); refuse when the owning module is disabled for the scope's household (404); authorize — a `Principal` actor needs `Authz::check(view)`; a `Job` or `Event` actor is allowed only when the calling module declares an `EventSubscriber` whose patterns match the type's event prefix (`dev.stube.<module>.<type>.*`), i.e. a declared consumer of that object type, else 403 `forbidden`; then call `open` with a fresh scope of the same household. The source runs in its own module's `ModuleCtx`, so Files' opener and RLS apply. Errors other than `not-found`, `range-not-satisfiable` and `files:mount-unavailable` map to `internal`.
+
+Contract: additive (new contribution kind, new service accessor, new types) → `MODULE_CONTRACT_VERSION` 1.1.0. WIT:
+
+```wit
+interface content {                                   // host import
+  use types.{tx-scope, problem};
+  record content-meta { size: u64, media-type: option<string>, etag: string, modified-at: string }
+  variant byte-range { full, from(u64), bounded(tuple<u64, u64>), suffix(u64) }
+  record content-read { meta: content-meta, first: u64, last-exclusive: u64, body: wasi:io/streams.input-stream }
+  read: func(scope: borrow<tx-scope>, object: string, range: byte-range) -> result<content-read, problem>;
+}
+// guest export added to `module`:
+//   open-content: func(scope: borrow<tx-scope>, object: string, range: byte-range) -> result<content-read, problem>;
+// contribution record: content-source { object-type: string }
+```
+
+### D16. Search and activity
+
+- `SearchSource`s `files/file` and `files/folder` (permission `view`, no embedding spaces). `IndexDocument`: `title` = name; `body` = space-relative path, plus for `text/*`, `application/json`, Markdown and CSV files up to 1 MiB the first 256 KiB of UTF-8 text (invalid UTF-8 dropped); `revision` = `version`; facets `kind` (`file|folder`), `media` (major type), `space` (space UUID), `origin`, `ancestors` (UUIDs of all ancestor folders, ≤ 64 values). Indexing runs in a `files.index` job (dedup per node) so text extraction never runs in a request. Trashed nodes are removed; restored ones re-indexed (subtree sync). `DocumentSource` pages live nodes for reindex.
+- `GET /search?q=&folder=&media=&cursor=` and `files_search` call `ctx.search().query` with types `files/*` and the facet `ancestors=<folder>` when given (after `view` on the folder), so results stay authz-filtered by the core.
+- Activities (actor = the principal's account; none for scans and jobs): create → `Create`; content replace and rename → `Update`; move → `Move` (origin old parent, target new parent); trash → `Delete` (origin parent); restore → `Add` (target parent); copy → `Create` of the new node. Folder uploads of many files aggregate at read time (search-and-activity D7).
+
+### D17. Resolver, client surface, settings
+
+- `ObjectResolver`s for `files/file`, `files/folder`, `files/mount`: `title` = name (home roots: "Home"), `subtitle` = space name and parent path, `icon` from the `stube_ui` file-type icon set by media type, `mime`, `deep_link` `/files/file/{id}` or `/files/folder/{id}`, `web_url` `<public_url>/#/files/…` per client-architecture. Trashed nodes resolve as not found.
+- `ClientSurface`: nav `{name: "Files", icon: "folder"}`; routes `/files`, `/files/space/{id}`, `/files/folder/{id}`, `/files/file/{id}`, `/files/trash/{space}`, `/files/shared`, `/files/mounts`, `/files/save`; `open_with: [{mime: "*/*", route: "/files/file/{id}"}]` (fallback viewer); `share_targets: [{mime: "*/*", route: "/files/save"}]`.
+- `SettingsSchema`: household `{trash_retention_days: integer 1–365 = 30}`; account `{default_view: "list"|"grid" = "list", show_hidden: boolean = false, sort: "name"|"modified"|"size" = "name"}`.
+
+### D18. MCP tools
+
+All tools are `ToolSpec`s with `rest_counterpart` and a `ParityCase`; outputs are `UserControlled` (names are user text). Read-only tools: `readOnlyHint`, idempotent.
+
+| tool                       | annotations / exposure                        | REST counterpart                       |
+| -------------------------- | --------------------------------------------- | -------------------------------------- |
+| `files_list_spaces`        | read-only                                     | `GET /spaces`                          |
+| `files_list`               | read-only                                     | `GET /folders/{id}/children`           |
+| `files_stat`               | read-only (`id` or `ids`, includes `path`)    | `GET /nodes/{id}`, `POST /nodes/stat`  |
+| `files_search`             | read-only                                     | `GET /search`                          |
+| `files_read`               | read-only; text ≤ 1 MiB as text, else base64 ≤ 1 MiB, larger → 413 `payload-too-large` with `detail` pointing at the REST URL | `GET /files/{id}/content` |
+| `files_create_folder`      | idempotent                                    | `POST /folders`                        |
+| `files_write`              | `content` text or `content_base64` ≤ 3 MiB decoded; create (`parent`, `name`) or replace (`id`, `if_match`) | `POST /files`, `PUT /files/{id}/content` |
+| `files_move`               | rename and/or move                            | `PATCH /nodes/{id}`                    |
+| `files_copy`               |                                               | `POST /nodes/{id}/copy`                |
+| `files_trash`              | not destructive (reversible), idempotent      | `DELETE /nodes/{id}`                   |
+| `files_list_trash`         | read-only                                     | `GET /spaces/{id}/trash`               |
+| `files_restore`            |                                               | `POST /trash/{id}/restore`             |
+| `files_delete_permanently` | destructive, `DeletesData`                    | `DELETE /trash/{id}`                   |
+| `files_empty_trash`        | destructive, `DeletesData`                    | `DELETE /spaces/{id}/trash`            |
+
+`files_write` and `files_copy` with external sources go through `Blobs::put`; the MCP request size limit (`max_request_bytes`, 4 MiB) bounds `files_write`. Parity for `files_write` compares the resulting node (REST side: upload then `POST /files`). The `ResourceSpec` `files/file` (`listable: false`) returns text or blob contents up to 4 MiB, else `-32602` with a `payload-too-large` problem. REST-only by design: spaces administration, mounts (household administration, R43 reasoning as for module toggles), `/changes` (client sync), archive (binary stream). Sharing uses the core tools; share-link creation has no MCP tool at all (authorization).
+
+### D19. Portability (`Exporter`)
+
+Format `{name: "files", standard: "plain files", ext: "*"}`. Household export writes, for every space, `files/<space dir>/<path>` with original bytes (managed only), where `<space dir>` is the shared space's name or `home-<username>`; account export writes the account's home only. Names are already safe path segments (D4); collisions after export path sanitising (case-insensitive file systems are not assumed) cannot occur because siblings are unique by `name_key`. `files/index.json` lists every exported node `{id, path, media_type, size, blake3, created_at, modified_at}` and every external mount `{id, config_id, folder_path}` without host paths; external content is not exported (it already is a plain directory on the host). Trash is not exported. Modification times are set in the ZIP entries. Blob storage's per-household `manifest.jsonl` keeps working as the no-Stube recovery path because every reference carries a path hint (D7).
+
+### D20. Purge, membership hand-over, household deletion
+
+- **Module purge** (R51): Files uses the default purge (all `m_files` tables in reverse FK order). Blob references, tuples, search documents and activities are purged by their owners' `module.purged` subscribers. Host directories of mounts are never touched.
+- **Member leaves** (`dev.stube.core.membership.removed`, household subscriber `files.member-removed`): the departed account's home space is handed to the household owner (the `owner` membership with the earliest `created_at`, read through the event data or `list_subjects` of `core/household#own`, see Cross-change needs): `account_id = NULL`, `orphaned_from = <account>`, root `owner` tuple replaced by the household owner. The space appears to household owners as "Home of <former member>"; they can move content out or delete it. The departed account's WebDAV locks are deleted. Blob charges move to the owner by blob-storage's own subscriber.
+- **Household deletion:** `m_files` rows of a deleted household must be removed by the core (Cross-change needs).
+
+### D21. Web UI bundle
+
+Behaviour is specified in `files-web-ui`; implementation follows client-architecture's module UI contract (ES module `mount(el, ctx) -> { unmount() }`, served at `/ui/modules/files/<hash>.js`, framework-neutral; Files uses Svelte 5 through the import map). Key choices:
+
+- **Views:** sidebar (Home, shared spaces, Shared with me, Trash per space, Mounts for admins), main pane (list or grid, sortable columns name/modified/size/kind, virtualised for 10 000+ rows, paging with the sealed cursor), breadcrumb bar, details panel (metadata, sharing, activity for the node), upload queue.
+- **Live updates:** subscribes to `StateChange` through the shell and calls `/changes` for the displayed space.
+- **Upload:** drag-and-drop of files and folders from the OS (DataTransfer items, `webkitGetAsEntry` directory traversal, created as `POST /folders` ensure-path then uploads), the picker, and paste; resumable through the shell SDK's upload client (or a Files-local client implementing blob-storage's protocol if the SDK has none); 3 parallel uploads, BLAKE3 computed in a worker for `Stube-Blake3`; the queue is a background surface that keeps running when the window closes and shows progress in the shell's notification tray.
+- **Drag between windows:** dragging nodes sets `application/x-stube-object` with global IDs; dropping onto a folder moves (copy with Ctrl/Option); dropping `stube:files:file:*` IDs from other windows works the same; other object types are refused with a visible hint.
+- **Keyboard:** WAI-ARIA grid for the list, tree for the sidebar; the full key map is in the spec.
+- **Open with:** Enter or double click opens a folder in place and a file through the shell's open-object, which chooses the module whose `open_with` matches the media type (Photos for images, Music for audio); Files' own viewer handles text, PDF, images, audio and video natively with the download endpoint, otherwise offers download.
+- **Link mode:** mounted by the shell's share page with a link principal: read-only, no sidebar, the linked node as root, download and folder ZIP.
+- **Phone collapse:** single pane with a back stack, long press to select, an action sheet instead of context menus.
+
+### D22. Problem types
+
+| type                                          | status | when                                                                 |
+| --------------------------------------------- | ------ | -------------------------------------------------------------------- |
+| `urn:stube:problem:files:name-conflict`       | 409    | sibling with the same `name_key` and `on_conflict: fail`; extension `existing` |
+| `urn:stube:problem:files:cycle`               | 409    | move into itself or a descendant                                      |
+| `urn:stube:problem:files:too-deep`            | 409    | resulting depth > 64                                                  |
+| `urn:stube:problem:files:not-a-folder`        | 409    | parent, destination or listing target is a file                       |
+| `urn:stube:problem:files:not-trashable`       | 409    | space root or mount folder                                            |
+| `urn:stube:problem:files:space-not-empty`     | 409    | deleting a shared space with content or trash                         |
+| `urn:stube:problem:files:locked`              | 409    | REST/MCP write to a node WebDAV-locked by another account             |
+| `urn:stube:problem:files:read-only`           | 403    | write into, rename in, trash in or move out of an external subtree    |
+| `urn:stube:problem:files:mount-unavailable`   | 503    | reading from a mount that is `unavailable`; `Retry-After: 300`        |
+| `urn:stube:problem:files:already-attached`    | 409    | second attachment of one configured mount in a household              |
+| `urn:stube:problem:files:removal-count-changed` | 409  | `confirm_removals` differs from the held count                        |
+| `urn:stube:problem:validation`                | 400    | invalid name, missing fields, bad `on_conflict`, bad cursor           |
+| `urn:stube:problem:not-found`                 | 404    | invisible, missing, trashed (outside trash routes), unknown blob claim |
+| `urn:stube:problem:forbidden`                 | 403    | visible but not permitted; link principal on a refused route          |
+| `urn:stube:problem:precondition-failed`       | 412    | `If-Match` mismatch                                                   |
+| `urn:stube:problem:payload-too-large`         | 413    | MCP content limits                                                    |
+| `urn:stube:problem:insufficient-storage`      | 507    | quota on server-side writes (`scope` from blob-storage)               |
+| `urn:stube:problem:cannot-calculate-changes`  | 410    | `/changes` state too old or from another epoch                        |
+| `urn:stube:problem:idempotency-key-reused`    | 422    | same key, different request                                           |
+| `urn:stube:problem:blobs:range-not-satisfiable` | 416  | download range outside the content                                    |
+
+### D23. Owned data, events, configuration, spec rules
+
+- **Owned:** schema `m_files` with tables `spaces`, `nodes`, `mounts`, `dav_props`, `dav_locks`.
+- **Emitted:** D10 table. **Consumed:** `dev.stube.core.membership.removed`, `dev.stube.core.module.enabled` (files only).
+- **Jobs:** `files.index`, `files.copy-tree`, `files.purge`, `files.subtree-sync`, `files.blob-hints`, `files.mount-scan`, `files.mount-detach`, `files.mount-recover` (recurring 5 min, per household with unavailable mounts), `files.mount-periodic` (recurring 15 min, enqueues scans whose `scan_interval` has elapsed), `files.trash-retention` (daily, per household), `files.dav-lock-sweep` (hourly, per household).
+- **Configuration:** `[modules.files]` `enabled`, `external_mounts.<id>.*` (D14), `max_text_index_bytes` (default 1 MiB), `copy_sync_limit` (default 500).
+- **Metrics:** `stube_files_mount_state{mount,state}`, `stube_files_mount_scan_duration_seconds`, `stube_files_mount_entries{mount}`, `stube_files_mount_watch_degraded{mount}`, `stube_files_dav_requests_total{method,status}`.
+- **Spec rules:** every read and write requirement has an authorization-denied scenario; each MCP tool has a parity scenario; each mutation has an `Idempotency-Key` retry scenario (REST through the gateway's `Replay` mode, MCP through `idempotency_key`); WebDAV routes carry no idempotency (protocol routes, api-gateway) and rely on `If-Match`/locks.
+- **OpenAPI:** every REST route is documented; the Dart client is regenerated (tasks group 31).
+
+## Amends
+
+- **core-foundation, appendix "Module walkthroughs", Files:**
+  - "`JobKind` thumbnailing" is dropped: derived data belongs to the deriving module (brief decision 2); Files has no thumbnails in the MVP.
+  - Events are `created|updated|moved|trashed|restored|deleted` for `file` and `folder` (not only `created|updated|deleted`), plus `mount` events.
+  - "WebDAV sync tokens embed `acl_epoch`" is not needed: the MVP implements no RFC 6578 sync; `/changes` states carry the epoch through the gateway.
+  - Tools are the D18 set; `files_search` and `files_read` keep their names.
+  - `Exporter` writes the tree under `files/<space>/` (not the bare original tree) because spaces can share names with paths.
+  - Contract range `^1.1` because of D15.
+- **core-foundation D3 and blob-storage D1:** new contribution kind `ContentSource` and service `Content` (D15), contract 1.1.0, implemented in this change's groups 1–2.
+
+## Cross-change needs
+
+- **photos, music:** subscribe to `dev.stube.files.file.*` with `backfill: true`, treat `trashed` and `deleted` as removal and `restored` as (re)appearance, honour `subjectversion`, and read external files (`origin: "external"`, `blake3: null`) through `ctx.content().read` (D15); decide per module whether managed files are read through `Grant::Via` references or also through `ctx.content()`. Drags of photos or tracks should also carry the underlying `stube:files:file:*` ID so dropping on Files works.
+- **mobile-apps:** the Photos app's backup uses `POST /api/files/v1/folders {space: "home", path: "Photos/<device name>", ensure: true}`, then uploads and `POST /files` with `on_conflict: "rename"`; it needs `files:write` and `core:write` scopes.
+- **client-architecture:** the module UI contract members Files relies on (window title and badge setters, open other objects by global ID with open-with dispatch by MIME type, `application/x-stube-object` drag and drop, background surfaces for the upload queue, notifications tray progress, `StateChange` subscription, link mode on the public share page `/s/#<token>` that redeems the token and mounts the Files bundle with a link principal) and a resumable upload client in the TypeScript SDK; where the bundle source lives in the repository and how the crate embeds it.
+- **distribution:** the TrueNAS app maps each external mount's host dataset read-only into the container at the configured `path`, and documents raising `fs.inotify.max_user_watches`.
+- **notifications-and-outbound:** none required; optional later "share notice" mail.
+- **core (identity or core-foundation):** delete `m_<module>` rows of a hard-deleted household (no module can run instance-scope work); jobs-and-events: a way for a job enqueued by a request to re-check permissions as the requesting account (`files.copy-tree`), or Files records the requesting account in the payload and the job checks `view` with a principal the host mints for that account in the job's household. Files needs the household owner for D20: `dev.stube.core.membership.removed` data or an SDK read of the owner membership.
+- **core-foundation:** a module needs read access to `server.data_dir`, `blobs.path`, `blobs.staging_dir` and `server.master_key_file` to refuse overlapping mount paths (D14); either `validate_config` receives them or the core performs this check for any module-declared host path.
+
+## Risks / Trade-offs
+
+- [Recursive ancestor queries on every request] → bounded at depth 64 by primary-key probes; authorization walks the same chain and caches it.
+- [Subtree events after trash are asynchronous] → Photos may show a trashed photo for seconds; the subtree job is deduplicated and resumable, and current-state events converge after a fast restore.
+- [Copies via `Grant::Via` are charged without a quota reservation] → blob-storage charges the account but `reference` does not check the quota; a member can exceed their account quota by copying shared files. Accepted for the MVP; noted for blob-storage.
+- [Mass-removal guard can hold legitimate large deletions] → admins confirm with one call; the threshold (25 % and > 100 rows) is documented.
+- [`(dev, ino)` of a ZFS dataset root may change across pool imports] → the mount goes `unavailable` until an admin accepts the new root; no data is deleted.
+- [inotify does not see changes made on other hosts] → periodic scans (default 6 h) cover them.
+- [WebDAV clients differ (Finder needs locks, Explorer needs `MS-Author-Via`, some send `Depth: infinity`)] → interop tests per client against recorded request transcripts.
+- [Download same-origin with the shell] → strict disposition allow list, sandbox CSP and `nosniff` on every content response.
+- [Case-insensitive uniqueness rejects names a case-sensitive user expects] → consistent behaviour across Finder, Explorer and Linux clients is worth more; external mounts keep host names.
+
+## Migration Plan
+
+- Forward: migration `m_files/0001_files.sql` creates the schema. Enabling the `files` feature (default) and the module (default enabled per household) needs no data migration.
+- Rollback: restore the pre-upgrade database backup and start the previous binary (R23). Blobs written after the backup become orphans and blob-storage's scrub removes them. External directories are never modified, so they need no rollback.
+- Ordering: groups 1–2 (SDK addition) land first; module groups carry `Requires:` lines on the core change groups they use; web UI groups also need client-architecture (stated in tasks.md).
+
+## Open Questions
+
+- `/changes` for "shared with me" subtrees (per-share collections) after the MVP.
+- Editable share links (file drop) need link principals with `core:write` for uploads, which authorization and blob-storage currently refuse.
+- File versions: cheap to add later by keeping released blobs referenced from a `versions` table.
