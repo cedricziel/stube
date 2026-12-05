@@ -7,6 +7,9 @@ repository.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[package.metadata.stube]
+kind = "bin"
+
 [dependencies]
 axum = "0.8.9"
 serde_json = "1.0.154"

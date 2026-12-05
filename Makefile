@@ -1,11 +1,19 @@
-.PHONY: check fmt rust-check dart-check spec-check
+.PHONY: check fmt lint test rust-check dart-check deny architecture spec-check
 
-check: rust-check dart-check spec-check
+check: rust-check deny architecture dart-check spec-check
 
 rust-check:
 	cargo fmt --all --check
 	cargo clippy --workspace --all-targets --locked -- -D warnings
+	RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace --locked
 	cargo test --workspace --locked
+
+architecture:
+	python3 -m unittest discover -s scripts/tests
+	python3 scripts/check-architecture.py
+
+deny:
+	cargo deny --locked check
 
 dart-check:
 	cd clients && dart pub get

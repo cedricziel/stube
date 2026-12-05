@@ -8,6 +8,7 @@ use axum::{Json, Router};
 use serde_json::{Value, json};
 use stube_core::Registry;
 
+/// Builds the HTTP router serving the given modules.
 pub fn app(registry: Registry) -> Router {
     Router::new()
         .route("/healthz", get(|| async { Json(json!({"status": "ok"})) }))

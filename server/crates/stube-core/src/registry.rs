@@ -1,7 +1,11 @@
+use std::fmt;
+
 use crate::{Manifest, Module};
 
+/// Why a module could not be registered.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum RegistryError {
+    /// Another module with the same manifest id is already registered.
     #[error("module `{0}` is already registered")]
     Duplicate(&'static str),
 }
@@ -12,7 +16,18 @@ pub struct Registry {
     modules: Vec<Box<dyn Module>>,
 }
 
+impl fmt::Debug for Registry {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_list().entries(self.manifests()).finish()
+    }
+}
+
 impl Registry {
+    /// Adds a module to the registry.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RegistryError::Duplicate`] if a module with the same id is registered.
     pub fn register(&mut self, module: Box<dyn Module>) -> Result<(), RegistryError> {
         let id = module.manifest().id;
         if self.modules.iter().any(|m| m.manifest().id == id) {
@@ -22,6 +37,8 @@ impl Registry {
         Ok(())
     }
 
+    /// Manifests of all registered modules, in registration order.
+    #[must_use]
     pub fn manifests(&self) -> Vec<Manifest> {
         self.modules.iter().map(|m| m.manifest()).collect()
     }
