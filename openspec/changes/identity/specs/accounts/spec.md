@@ -1,0 +1,486 @@
+# Spec Delta: accounts
+
+## Purpose
+
+Defines who exists on a Stube instance and how people belong to households: instance-wide accounts, household memberships with roles, invitations, service accounts, instance administrators and the first-run bootstrap.
+
+## ADDED Requirements
+
+### Requirement: Instance-wide accounts
+
+The system SHALL model each person as one instance-wide account with a global ID `stube:core:account:<uuidv7>`, a unique lowercase `username`, a `display_name`, an optional `email` with an `email_verified` flag, a `status` of `active` or `disabled`, and a `kind` of `person` or `service`. Accounts are created only by bootstrap, invitation acceptance, a federated login a join rule admits, or service account creation; there is no open self-registration.
+
+#### Scenario: Read own account
+
+- **WHEN** an authenticated account calls `GET /api/v1/me`
+- **THEN** the response is 200 with its global ID, username, display name, email, email_verified and instance_admin flag
+
+#### Scenario: Unauthenticated read
+
+- **WHEN** a request without a valid bearer token calls `GET /api/v1/me`
+- **THEN** the response is 401 with problem type `urn:stube:problem:unauthenticated`
+
+#### Scenario: Username already taken
+
+- **WHEN** an account accepting an invitation chooses a username that another account already uses
+- **THEN** the response is 409 with problem type `urn:stube:problem:conflict` and no account is created
+
+### Requirement: Account profile update
+
+An account SHALL be able to change its own `display_name` and `username` through `PATCH /api/v1/me` with `If-Match`; it SHALL NOT be able to set `email_verified`, `status`, `kind` or `instance_admin` this way.
+
+#### Scenario: Rename self
+
+- **WHEN** an account sends `PATCH /api/v1/me` with a new display name and the current ETag
+- **THEN** the response is 200 with the new display name and a new ETag
+
+#### Scenario: Attempt to self-promote
+
+- **WHEN** an account sends `PATCH /api/v1/me` setting `instance_admin` to true
+- **THEN** the response is 422 with problem type `urn:stube:problem:validation` and the flag is unchanged
+
+#### Scenario: Stale ETag
+
+- **WHEN** the `If-Match` value does not match the current account version
+- **THEN** the response is 412 with problem type `urn:stube:problem:precondition-failed`
+
+#### Scenario: Retried profile update
+
+- **WHEN** the same `PATCH /api/v1/me` is sent twice with the same `Idempotency-Key`
+- **THEN** the second response repeats the first status and body and the account version advances once
+
+### Requirement: Account deletion
+
+An account SHALL be able to delete itself through `DELETE /api/v1/me` after step-up authentication, unless it is the last owner of any household or the last instance admin. Deletion revokes all its sessions and tokens, removes its memberships (emitting one `dev.stube.core.membership.removed` per household), and erases its credentials.
+
+#### Scenario: Delete self
+
+- **WHEN** an account that owns no household alone calls `DELETE /api/v1/me` with a token whose `auth_time` is within 10 minutes
+- **THEN** the response is 204 and its refresh tokens, sessions and personal access tokens no longer authenticate
+
+#### Scenario: Last owner cannot delete self
+
+- **WHEN** the only owner of a household calls `DELETE /api/v1/me`
+- **THEN** the response is 409 with problem type `urn:stube:problem:conflict` naming the household
+
+#### Scenario: Last instance admin cannot delete self
+
+- **WHEN** the only instance admin calls `DELETE /api/v1/me`
+- **THEN** the response is 409 with problem type `urn:stube:problem:conflict`
+
+#### Scenario: Deletion leaves every household
+
+- **WHEN** an account that belongs to households A and B deletes itself
+- **THEN** one `dev.stube.core.membership.removed` event is committed for A and one for B
+
+#### Scenario: Retried deletion
+
+- **WHEN** `DELETE /api/v1/me` is retried with the same `Idempotency-Key` after succeeding
+- **THEN** the stored 204 response is returned
+
+### Requirement: Account data export
+
+An account SHALL be able to export its own profile, memberships, linked upstream identities, consent grants and token metadata as one JSON document from `GET /api/v1/me/export`. The export never contains credential secrets, password hashes, TOTP seeds, recovery codes or token values.
+
+#### Scenario: Export own data
+
+- **WHEN** an account calls `GET /api/v1/me/export`
+- **THEN** the response is 200 JSON containing its profile, memberships with roles, and no secret material
+
+#### Scenario: Export without authentication
+
+- **WHEN** a request without a valid token calls `GET /api/v1/me/export`
+- **THEN** the response is 401 with problem type `urn:stube:problem:unauthenticated`
+
+### Requirement: Households
+
+A household SHALL have a global ID `stube:core:household:<uuidv7>`, a name and a status of `active` or `suspended`. The account that creates a household becomes its first `owner`. Household creation through `POST /api/v1/households` is open to instance admins, and to every account when the instance setting `identity.household_creation` is `anyone`.
+
+#### Scenario: Instance admin creates a household
+
+- **WHEN** an instance admin calls `POST /api/v1/households` with a name
+- **THEN** the response is 201 with the new household and the caller holds the `owner` membership
+
+#### Scenario: Ordinary account denied household creation
+
+- **WHEN** `identity.household_creation` is `admins` and a non-admin account calls `POST /api/v1/households`
+- **THEN** the response is 403 with problem type `urn:stube:problem:forbidden`
+
+#### Scenario: Retried household creation
+
+- **WHEN** `POST /api/v1/households` is retried with the same `Idempotency-Key`
+- **THEN** exactly one household exists and the second response repeats the first
+
+### Requirement: List own households
+
+An account SHALL be able to list the households it is a member of through `GET /api/v1/me/households`, independent of the household its token is bound to. Each item carries the household global ID, name, the caller's role and `current: true` for the household of the presented token, `false` otherwise.
+
+#### Scenario: Member of two households
+
+- **WHEN** an account with memberships in households A and B calls `GET /api/v1/me/households` with a token bound to A
+- **THEN** the response lists A with `current: true` and B with `current: false`, each with the caller's role, and nothing about other households
+
+#### Scenario: Unauthenticated listing
+
+- **WHEN** the request carries no valid token
+- **THEN** the response is 401 with problem type `urn:stube:problem:unauthenticated`
+
+### Requirement: Current session
+
+`GET /api/v1/me/session` SHALL return exactly `{account_id, household_id, role, client_id, scopes, kind}` for the presented token. The MCP tool `core_whoami` (served by `mcp-host`) returns the same object for the same principal.
+
+#### Scenario: Session of a household token
+
+- **WHEN** a `member` of household H calls `GET /api/v1/me/session` with a `stube-app` token
+- **THEN** the response is 200 with H's global ID, role `member`, client `stube-app`, the token's scopes and kind `user`
+
+#### Scenario: REST and MCP parity
+
+- **WHEN** the same account in the same household calls `GET /api/v1/me/session` and, through an MCP client, `core_whoami`
+- **THEN** both return the same `account_id`, `household_id` and `role`; `client_id`, `scopes` and `kind` differ only as the two tokens differ
+
+#### Scenario: Instance-admin token
+
+- **WHEN** a token with only `instance:admin` calls `GET /api/v1/me/session`
+- **THEN** the response is 200 with `household_id: null` and `role: null`
+
+### Requirement: Household management
+
+Owners SHALL be able to rename the current household (`PATCH /api/v1/household`) and delete it (`DELETE /api/v1/household`, step-up required); admins MAY rename it. Deletion sets `core.households.deleted_at`, revokes every token bound to the household and emits `dev.stube.core.household.deleted` so every data-owning crate purges its rows and blobs.
+
+#### Scenario: Owner renames household
+
+- **WHEN** an owner sends `PATCH /api/v1/household` with a new name and the current ETag
+- **THEN** the response is 200 with the new name
+
+#### Scenario: Member cannot rename
+
+- **WHEN** a `member` sends `PATCH /api/v1/household`
+- **THEN** the response is 403 with problem type `urn:stube:problem:forbidden`
+
+#### Scenario: Owner deletes household
+
+- **WHEN** an owner with recent authentication calls `DELETE /api/v1/household`
+- **THEN** the response is 204 and access tokens bound to that household are rejected with 401 `urn:stube:problem:unauthenticated`
+
+#### Scenario: Retried rename
+
+- **WHEN** the rename is retried with the same `Idempotency-Key`
+- **THEN** the stored response is returned and the household version advances once
+
+### Requirement: Household purge
+
+After a household is deleted, identity SHALL delete its own household-bound rows (memberships, invitations, join rules and blocks, consent grants, refresh families, PATs, app passwords) in an instance-scope job, and SHALL hard-delete the `core.households` row only when both `[identity] household_purge_after_days` (default 30) have passed since `deleted_at` and `Events::lanes_passed` is true for its `household.deleted` event.
+
+#### Scenario: Identity rows purged
+
+- **WHEN** the purge job runs for a deleted household H
+- **THEN** no membership, invitation, join rule, consent grant, refresh family, PAT or app password of H remains
+
+#### Scenario: Hard delete after the grace period
+
+- **WHEN** 30 days have passed since H's `deleted_at` and every subscriber lane has passed H's `household.deleted` event
+- **THEN** the `core.households` row of H is deleted and H's global ID resolves to 404 `urn:stube:problem:not-found` everywhere
+
+#### Scenario: Not yet due
+
+- **WHEN** H was deleted 10 days ago
+- **THEN** the `core.households` row of H still exists with `deleted_at` set
+
+#### Scenario: Subscriber still behind
+
+- **WHEN** 40 days have passed but one subscriber lane has not passed H's `household.deleted` event
+- **THEN** the `core.households` row of H still exists
+
+### Requirement: Membership roles
+
+Each membership SHALL carry exactly one role: `owner`, `admin`, `member` or `guest`. Owners manage all roles; admins manage `member` and `guest` memberships only; members and guests manage none. A household SHALL always keep at least one owner.
+
+#### Scenario: Owner promotes member to admin
+
+- **WHEN** an owner sends `PATCH /api/v1/household/members/{account}` with role `admin`
+- **THEN** the response is 200 and the member's role is `admin`
+
+#### Scenario: Admin cannot promote to admin
+
+- **WHEN** an admin sends `PATCH /api/v1/household/members/{account}` with role `admin` or `owner`
+- **THEN** the response is 403 with problem type `urn:stube:problem:forbidden`
+
+#### Scenario: Last owner cannot be demoted
+
+- **WHEN** the only owner is changed to any other role
+- **THEN** the response is 409 with problem type `urn:stube:problem:conflict` and the role is unchanged
+
+#### Scenario: Unknown member
+
+- **WHEN** a caller targets an account that is not a member of the current household
+- **THEN** the response is 404 with problem type `urn:stube:problem:not-found`
+
+#### Scenario: Retried role change
+
+- **WHEN** the role change is retried with the same `Idempotency-Key`
+- **THEN** the second response repeats the first
+
+### Requirement: List household members
+
+Every member of the current household, including guests, SHALL be able to list its members with global ID, display name and role through `GET /api/v1/household/members`. Email addresses SHALL be visible to owners and admins only.
+
+#### Scenario: Member lists members
+
+- **WHEN** a `member` calls `GET /api/v1/household/members`
+- **THEN** the response is 200 with every member's global ID, display name and role and no email addresses
+
+#### Scenario: Non-member cannot list
+
+- **WHEN** a token bound to a household the account no longer belongs to calls `GET /api/v1/household/members`
+- **THEN** the response is 401 with problem type `urn:stube:problem:unauthenticated`
+
+### Requirement: Leaving and removing members
+
+A member SHALL be able to leave the current household (`DELETE /api/v1/household/members/{own id}`); owners and admins SHALL be able to remove members they may manage. Leaving or removal deletes the membership, emits `dev.stube.core.membership.removed`, and immediately invalidates the account's tokens bound to that household.
+
+#### Scenario: Admin removes a guest
+
+- **WHEN** an admin calls `DELETE /api/v1/household/members/{guest}`
+- **THEN** the response is 204 and the guest's next request with a token bound to that household returns 401
+
+#### Scenario: Member cannot remove another member
+
+- **WHEN** a `member` calls `DELETE` on another member's membership
+- **THEN** the response is 403 with problem type `urn:stube:problem:forbidden`
+
+#### Scenario: Last owner cannot leave
+
+- **WHEN** the only owner tries to leave
+- **THEN** the response is 409 with problem type `urn:stube:problem:conflict`
+
+#### Scenario: Retried removal
+
+- **WHEN** the removal is retried with the same `Idempotency-Key`
+- **THEN** the stored 204 response is returned
+
+### Requirement: Invitations
+
+Owners and admins SHALL be able to create invitation links for the current household with a role they may grant, an expiry (default 7 days, maximum 30 days) and a maximum use count (default 1). The token is shown once at creation as `<public_url>/invite/<token>`; only its hash is stored.
+
+#### Scenario: Admin invites a member
+
+- **WHEN** an admin calls `POST /api/v1/household/invitations` with role `member`
+- **THEN** the response is 201 with the invitation ID, expiry and one-time URL
+
+#### Scenario: Admin cannot invite an owner
+
+- **WHEN** an admin creates an invitation with role `owner` or `admin`
+- **THEN** the response is 403 with problem type `urn:stube:problem:forbidden`
+
+#### Scenario: Guest cannot invite
+
+- **WHEN** a `guest` calls `POST /api/v1/household/invitations`
+- **THEN** the response is 403 with problem type `urn:stube:problem:forbidden`
+
+#### Scenario: Retried invitation creation
+
+- **WHEN** the creation is retried with the same `Idempotency-Key`
+- **THEN** exactly one invitation exists and the stored response, kept sealed under the master key and including the same URL, is returned
+
+### Requirement: Invitation acceptance
+
+An invitation SHALL be accepted at `/invite/<token>` or through `POST /api/v1/invitations/accept`. A signed-in account gains a membership with the invited role; a visitor without an account creates one by enrolling a passkey, password plus TOTP, or an allowed federated login. Expired, revoked, exhausted or unknown tokens behave identically.
+
+#### Scenario: Existing account accepts
+
+- **WHEN** a signed-in account opens a valid invitation and confirms
+- **THEN** it becomes a member with the invited role and the invitation's use count increases by one
+
+#### Scenario: Invalid invitation
+
+- **WHEN** a token is expired, revoked, used up or unknown
+- **THEN** `POST /api/v1/invitations/accept` returns 404 with problem type `urn:stube:problem:not-found` and the page shows the same generic message
+
+#### Scenario: Already a member
+
+- **WHEN** an account accepts an invitation to a household it already belongs to
+- **THEN** the response is 409 with problem type `urn:stube:problem:conflict` and its role is unchanged
+
+#### Scenario: Retried acceptance
+
+- **WHEN** `POST /api/v1/invitations/accept` is retried with the same `Idempotency-Key`
+- **THEN** the stored response is returned and the use count increases once
+
+### Requirement: Invitation revocation and listing
+
+Owners and admins SHALL be able to list pending invitations (without tokens) and revoke them through `DELETE /api/v1/household/invitations/{id}`.
+
+#### Scenario: Revoke invitation
+
+- **WHEN** an admin revokes a pending invitation
+- **THEN** the response is 204 and the link no longer admits anyone
+
+#### Scenario: Member cannot list invitations
+
+- **WHEN** a `member` calls `GET /api/v1/household/invitations`
+- **THEN** the response is 403 with problem type `urn:stube:problem:forbidden`
+
+#### Scenario: Retried revocation
+
+- **WHEN** the revocation is retried with the same `Idempotency-Key`
+- **THEN** the stored 204 response is returned
+
+### Requirement: Service accounts
+
+Owners and admins SHALL be able to create service accounts in the current household with role `member` or `guest`, receive a client ID and a client secret shown once, rotate the secret and delete the service account. A service account cannot log in interactively and belongs to exactly one household.
+
+#### Scenario: Create service account
+
+- **WHEN** an admin calls `POST /api/v1/household/service-accounts` with role `member`
+- **THEN** the response is 201 with the service account global ID, client ID and secret
+
+#### Scenario: Service account role too high
+
+- **WHEN** a service account is requested with role `admin` or `owner`
+- **THEN** the response is 422 with problem type `urn:stube:problem:validation`
+
+#### Scenario: Member cannot create service accounts
+
+- **WHEN** a `member` calls `POST /api/v1/household/service-accounts`
+- **THEN** the response is 403 with problem type `urn:stube:problem:forbidden`
+
+#### Scenario: Retried creation
+
+- **WHEN** the creation is retried with the same `Idempotency-Key`
+- **THEN** one service account exists and the stored response, kept sealed under the master key, returns the same secret
+
+### Requirement: Instance administrators
+
+An account flag `instance_admin` SHALL grant management of the instance through `/api/v1/admin/*`: listing accounts (ID, username, display name, email, status, last login), disabling and enabling accounts, granting and revoking the flag, listing, creating, suspending and resuming households, managing upstream identity providers and join-rule approvals, and listing or deleting registered clients. Calls require the `instance:admin` scope; mutations also require step-up.
+
+#### Scenario: Disable an account
+
+- **WHEN** an instance admin with an `instance:admin` token and recent authentication sends `PATCH /api/v1/admin/accounts/{id}` with `status: disabled`
+- **THEN** the account's sessions and tokens stop authenticating and new logins fail with the generic login error
+
+#### Scenario: Non-admin calls admin API
+
+- **WHEN** an account without the flag calls any `/api/v1/admin/` endpoint
+- **THEN** the response is 403 with problem type `urn:stube:problem:forbidden`
+
+#### Scenario: Household token on admin API
+
+- **WHEN** an instance admin calls `/api/v1/admin/accounts` with a token that has `core:admin` but not `instance:admin`
+- **THEN** the response is 403 with problem type `urn:stube:problem:forbidden`
+
+#### Scenario: Admin mutation without step-up
+
+- **WHEN** the `instance:admin` token's `auth_time` is older than 10 minutes and it calls a mutating admin endpoint
+- **THEN** the response is 401 with problem type `urn:stube:problem:step-up-required`
+
+#### Scenario: Suspend household
+
+- **WHEN** an instance admin suspends a household
+- **THEN** tokens bound to it are rejected with 401 and authorization requests for it end with OAuth error `access_denied`
+
+#### Scenario: Idempotency-Key on admin endpoints
+
+- **WHEN** a mutating admin request is sent twice with the same `Idempotency-Key`
+- **THEN** the header is ignored because the token has no household, and each admin mutation is a full-state set (`status`, `instance_admin`, `suspended`) so the second request leaves the same state
+
+### Requirement: At least one instance admin
+
+The instance SHALL always keep at least one active instance admin: the last one cannot clear its flag, be disabled or delete itself.
+
+#### Scenario: Remove last instance admin
+
+- **WHEN** the only instance admin clears its own flag
+- **THEN** the response is 409 with problem type `urn:stube:problem:conflict`
+
+#### Scenario: Disable last instance admin
+
+- **WHEN** the only instance admin sets its own `status` to `disabled`
+- **THEN** the response is 409 with problem type `urn:stube:problem:conflict`
+
+### Requirement: Instance admins have no household data access
+
+Being an instance admin SHALL NOT grant membership, tokens, or visibility into a household's members, groups, shares, invitations, join rules or module data. Instance admins SHALL NOT read credentials, password hashes, TOTP seeds, recovery codes, session or token values or consent grants, and SHALL NOT act as an account except through the audited recovery link. The admin household listing shows only ID, name, status, creation time and member count.
+
+#### Scenario: Admin lists households
+
+- **WHEN** an instance admin calls `GET /api/v1/admin/households`
+- **THEN** each item contains ID, name, status, created_at and member_count and no member identities
+
+#### Scenario: Admin requests a token for a foreign household
+
+- **WHEN** an instance admin who is not a member of household H exchanges a token for H
+- **THEN** the token endpoint returns OAuth error `invalid_target` and no token is issued
+
+#### Scenario: Admin authorizes for a foreign household
+
+- **WHEN** the same admin sends an authorization request with `household` = H
+- **THEN** the client is redirected with OAuth error `access_denied`
+
+### Requirement: Admin-issued account recovery
+
+An instance admin SHALL be able to issue a one-time recovery link for another account, valid 24 hours. This lets the admin take over that account, and the spec accepts it as the price of family-run recovery. Using the link revokes all sessions, refresh families, PATs, app passwords, passkeys, password, TOTP, recovery codes and federated links of the account, then requires a new credential. An audit entry is visible to the account and to the owners and admins of its households.
+
+#### Scenario: Recovery link used
+
+- **WHEN** the account holder opens a valid recovery link and enrolls a new passkey
+- **THEN** all previous credentials, recovery codes, federated links and tokens are invalid and the new passkey signs in
+
+#### Scenario: Recovery is visible to household owners
+
+- **WHEN** an admin issues a recovery link for a member of household H
+- **THEN** H's owners and admins see an audit entry naming the admin, the account and the time in `GET /api/v1/household/audit/recoveries`
+
+#### Scenario: Member cannot read recovery audit
+
+- **WHEN** a `member` of H calls `GET /api/v1/household/audit/recoveries`
+- **THEN** the response is 403 with problem type `urn:stube:problem:forbidden`
+
+#### Scenario: Recovery link reused
+
+- **WHEN** a recovery link that was already used is opened
+- **THEN** the page shows the generic invalid-link message and nothing changes
+
+#### Scenario: Non-admin issues a recovery link
+
+- **WHEN** an account without the flag calls `POST /api/v1/admin/accounts/{id}/recovery-link`
+- **THEN** the response is 403 with problem type `urn:stube:problem:forbidden`
+
+### Requirement: First-run bootstrap
+
+While no instance admin exists, the server SHALL generate a one-time setup token at startup, log the `/setup` URL containing it and write it to `<server.data_dir>/setup-token` with mode 0600. `/setup` with that token creates the first account with a credential, sets `instance_admin`, creates the first household with that account as owner, and then disables `/setup`.
+
+#### Scenario: First start
+
+- **WHEN** the server starts against an empty database
+- **THEN** the log contains a `/setup?token=` URL and `/setup` with that token renders the setup form
+
+#### Scenario: Wrong setup token
+
+- **WHEN** `/setup` is requested with a wrong or missing token
+- **THEN** the response is 404 and the failure counts toward the setup rate limit
+
+#### Scenario: Setup completed
+
+- **WHEN** setup succeeds
+- **THEN** the account is an instance admin and owner of the new household, the setup-token file is deleted, and later `/setup` requests return 404
+
+#### Scenario: Setup submitted twice
+
+- **WHEN** two setup submissions race with the same token
+- **THEN** exactly one account and one household are created and the other submission gets the setup-unavailable page
+
+### Requirement: Identity change events
+Identity SHALL emit household-scoped CloudEvents (`source` = `/households/<id>/core`) in the transaction that makes the change: `dev.stube.core.household.created`, `dev.stube.core.household.deleted`, `dev.stube.core.membership.created`, `dev.stube.core.membership.updated` (role change) and `dev.stube.core.membership.removed`. Event data carries global IDs and roles, never credentials or email addresses. Account deletion emits one `membership.removed` per household.
+
+#### Scenario: Member added
+- **WHEN** an invitation acceptance creates a membership in household H
+- **THEN** one `dev.stube.core.membership.created` event with `subject` = the account global ID and `household` = H is committed with the membership
+
+#### Scenario: Member removed
+- **WHEN** an admin removes a member from household H
+- **THEN** one `dev.stube.core.membership.removed` event is committed with the deletion, and none is written if the transaction rolls back
+
+#### Scenario: Household deleted
+- **WHEN** an owner deletes household H
+- **THEN** one `dev.stube.core.household.deleted` event with `household` = H is committed with the soft delete

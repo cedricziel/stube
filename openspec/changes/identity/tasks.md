@@ -1,0 +1,201 @@
+# Tasks
+
+Each numbered group is one PR (< ~500 changed lines). Write the named test first and watch it fail. Test paths are relative to `server/crates/stube-identity/`; database tests use `stube_db::testing::TestDb`. This change is third in the implementation order, after `core-foundation` and `api-gateway`; groups 1–21 need only those. Groups that need a later change carry a `Requires:` line (design.md Decision 11). Migrations are forward-only; there are no down migrations.
+
+## 1. Crate scaffold, configuration and opaque tokens
+
+- [ ] 1.1 Add `stube-identity` to the workspace with the `Identity` skeleton and the `[identity]` config section (`household_creation`, `household_purge_after_days`) registered with the config registry; prove with `config::tests::household_creation_defaults_to_admins` and `config::tests::unknown_identity_key_fails_startup`
+- [ ] 1.2 Opaque token generation and hashing for `stube_rt_`, `stube_pat_`, `stube_app_`, `stube_cs_` with constant-time verify; prove with `crypto::tests::token_has_prefix_and_256_bits` and `crypto::tests::hash_lookup_rejects_one_bit_change`
+
+## 2. Accounts, household settings and memberships storage
+
+- [ ] 2.1 Migration `0001_accounts` (accounts, household_settings, memberships, join_blocks, invitations, recovery_audit) declared through `core.enable_instance_scope` and, for memberships and invitations, `core.enable_tenant_isolation`; prove with `tests/rls.rs::household_tx_sees_only_own_memberships` and `tests/rls.rs::household_tx_cannot_read_accounts`
+- [ ] 2.2 Account and household service: create household through `Households::create` with creator as owner, username uniqueness; prove with `tests/accounts.rs::creator_becomes_owner` and `tests/accounts.rs::duplicate_username_conflicts`
+- [ ] 2.3 Invariants: last owner, last active instance admin (flag, disable, delete), last sign-in method, under concurrency; prove with `tests/accounts.rs::last_owner_cannot_be_demoted_concurrently`, `tests/accounts.rs::last_instance_admin_cannot_disable_self` and `tests/accounts.rs::admin_cannot_grant_admin`
+- [ ] 2.4 Leaving or removal writes a `join_blocks` row (`left`/`removed`); prove with `tests/accounts.rs::leaving_creates_join_block`
+
+## 3. Password, TOTP and recovery codes
+
+- [ ] 3.1 Migration `0002_credentials` (password_credentials, recovery_codes, one_time_links); Argon2id with dummy-hash timing for unknown users; TOTP secret sealed with `Sealer`; prove with `tests/password.rs::unknown_user_still_hashes` and `tests/password.rs::totp_secret_is_sealed_at_rest`
+- [ ] 3.2 TOTP enrol/verify with ±1 step and replay rejection; prove with `authn::totp::tests::same_step_code_rejected_twice` and `authn::totp::tests::two_steps_drift_rejected`
+- [ ] 3.3 Password rules (12–128 chars, TOTP mandatory); prove with `tests/password.rs::password_without_totp_rejected`
+- [ ] 3.4 Recovery codes: 10 × 12 Crockford base32 chars, replace previous set, single use; prove with `tests/recovery.rs::code_consumed_once`, `tests/recovery.rs::regeneration_invalidates_old_set` and `authn::recovery::tests::code_has_60_bits`
+- [ ] 3.5 Store recovery codes as `DerivedKey::mac` tags (`identity/recovery-code/v1`, context = account ID) in `code_mac`, verify by scanning the account's unused rows with `verify_mac`; prove with failing tests `tests/recovery.rs::stored_value_is_keyed_mac_not_sha256`, `tests/recovery.rs::code_verifies_after_master_key_rotation` and `tests/recovery.rs::other_accounts_code_rejected`
+
+## 4. Throttling and client IP
+
+- [ ] 4.1 Migration `0003_rate_limits` and fixed-window limiter keyed by submitted username and IP; prove with `tests/throttle.rs::sixth_username_failure_is_rate_limited`, `tests/throttle.rs::unknown_username_limited_identically` and `tests/throttle.rs::window_expiry_resets`
+- [ ] 4.2 Passkey failures count only per IP; prove with `tests/throttle.rs::password_throttle_does_not_block_passkey`
+- [ ] 4.3 Client IP from peer, forwarded headers only from `server.trusted_proxies`; 429 as `urn:stube:problem:rate-limited` with `Retry-After`; prove with `authn::ip::tests::forwarded_header_ignored_from_untrusted_peer` and `tests/throttle.rs::rate_limited_problem_has_retry_after`
+- [ ] 4.4 `authn::ip::client_ip` takes the right-most `Forwarded`/`X-Forwarded-For` hop not in `trusted_proxies` (RFC 7239), left-most when all are trusted, TCP peer on an unparseable hop, using the gateway's test vectors; prove with failing tests `authn::ip::tests::rightmost_untrusted_xff_hop_wins`, `authn::ip::tests::forwarded_header_skips_trusted_hops`, `authn::ip::tests::obfuscated_hop_falls_back_to_peer` and `tests/throttle.rs::forged_xff_prefix_does_not_reset_login_ip_bucket`
+
+## 5. Passkeys
+
+- [ ] 5.1 Add `webauthn-rs` with state serialisation; migration `0004_passkeys` (passkeys, webauthn_ceremonies); registration with RP ID from `public_url`; prove with `tests/passkeys.rs::registration_round_trip_with_soft_authenticator`
+- [ ] 5.2 Discoverable authentication with user verification required; prove with `tests/passkeys.rs::usernameless_login_resolves_account` and `tests/passkeys.rs::deleted_credential_fails_generically`
+- [ ] 5.3 Counter regression flags `possibly_cloned` and fails; prove with `tests/passkeys.rs::counter_regression_flags_clone`
+- [ ] 5.4 A `possibly_cloned` passkey rejects every later assertion, a counter-0 authenticator stays exempt, and a flagged passkey can be deleted even as the last credential (WebAuthn L3 §6.1.1); prove with failing tests `tests/passkeys.rs::flagged_passkey_rejects_higher_counter`, `tests/passkeys.rs::zero_counter_passkey_not_flagged`, `tests/passkeys.rs::flagged_last_passkey_can_be_deleted` and `tests/passkeys.rs::foreign_flagged_passkey_delete_is_404`
+
+## 6. Sessions and login pages
+
+- [ ] 6.1 Migration `0005_sessions`; session create/lookup by hash, 7 d idle / 30 d absolute, `__Host-` cookie attributes; prove with `tests/sessions.rs::idle_session_expires` and `tests/sessions.rs::cookie_attributes_are_strict`
+- [ ] 6.2 askama base layout, CSP with `frame-ancestors 'none'`, CSRF token + Origin check; prove with `tests/pages.rs::foreign_origin_post_is_403` and `tests/pages.rs::pages_send_csp`
+- [ ] 6.3 `/login`, `/login/password`, `/login/recovery` (restricted session), `/logout` with generic failure text; prove with `tests/pages.rs::wrong_totp_and_unknown_user_render_same_body` and `tests/pages.rs::restricted_session_only_reaches_account_security`
+- [ ] 6.4 Session cookie never authenticates `/api` or `/mcp`; prove with `tests/sessions.rs::cookie_is_not_a_bearer`
+
+## 7. Session-backed credential page
+
+- [ ] 7.1 `/account/security`: passkey registration/deletion, password + TOTP, recovery codes; restricted sessions may add a first credential and then become full; full sessions need `auth_time` ≤ 10 min for changes; prove with `tests/pages.rs::restricted_session_enrolls_passkey_and_upgrades`, `tests/pages.rs::restricted_session_cannot_delete_passkey` and `tests/pages.rs::stale_full_session_reauthenticates`
+
+## 8. First-run bootstrap
+
+- [ ] 8.1 Setup token while no instance admin exists, logged URL, `<server.data_dir>/setup-token` 0600; prove with `tests/bootstrap.rs::empty_database_writes_setup_token`
+- [ ] 8.2 `/setup` creates admin account, first household and a restricted session that continues on `/account/security`, deletes the token file, then 404s; prove with `tests/bootstrap.rs::setup_creates_admin_and_household_once` and `tests/bootstrap.rs::concurrent_setup_creates_one_account`
+- [ ] 8.3 Wrong token is 404 and counts toward `setup:ip`; prove with `tests/bootstrap.rs::wrong_token_is_rate_limited`
+- [ ] 8.4 Wire `Identity::start`, `protocol_router` and `routes()` into the `stube` binary (the token verifier is wired in 14.4); prove with `stube` test `setup_page_reachable_on_fresh_start`
+
+## 9. Signing keys, JWKS, discovery and resource metadata
+
+- [ ] 9.1 Migration `0006_oauth` (all OAuth tables in design.md §3, `consent_grants` tenant-isolated); EdDSA and RS256 key generation sealed with `Sealer`; prove with `tests/keys.rs::first_boot_creates_one_active_key_per_alg`
+- [ ] 9.2 Rotation per design.md §9 with a fake clock; prove with `tests/keys.rs::hourly_checks_create_one_pending_key`, `tests/keys.rs::next_key_published_before_use` and `tests/keys.rs::retired_key_still_in_jwks_for_24h`
+- [ ] 9.3 `/oauth/jwks.json`, `/.well-known/oauth-authorization-server`, `/.well-known/openid-configuration` (RS256 + EdDSA ID token algs, prompt values); prove with `tests/discovery.rs::metadata_lists_s256_only_and_no_implicit` and `tests/discovery.rs::id_token_algs_include_rs256`
+- [ ] 9.4 `/.well-known/oauth-protected-resource` for `/api` and `links` in `/.well-known/stube`; prove with `tests/discovery.rs::api_resource_metadata_points_at_issuer` and `tests/discovery.rs::stube_discovery_has_oauth_links`
+
+## 10. Client registry and dynamic registration
+
+- [ ] 10.1 Seed `stube-app` (no loopback redirect) and `stube-cli` (no redirects, no grants); prove with `tests/clients.rs::first_party_client_cannot_be_deleted` and `tests/clients.rs::stube_app_has_no_loopback_redirect`
+- [ ] 10.2 Redirect URI validation and matching (exact, loopback port exempt for clients that registered loopback); prove with `oauth::redirect::tests::trailing_slash_does_not_match` and `oauth::redirect::tests::loopback_port_may_differ`
+- [ ] 10.3 `POST /oauth/register` rejecting `client_credentials`, `token-exchange`, `jwks_uri`; 10/h per IP; sweep of unused dynamic clients; prove with `tests/dcr.rs::client_credentials_registration_rejected` and `tests/dcr.rs::eleventh_registration_rate_limited`
+- [ ] 10.4 Seed `stube-app` with the claimed `https://app.stube.dev/oauth/callback` redirect next to the private-use one (RFC 8252 §7.2) and record which redirect is claimed; prove with failing test `tests/clients.rs::stube_app_registers_claimed_https_redirect`
+
+## 11. Client ID Metadata Documents
+
+- [ ] 11.1 SSRF-safe egress client (`no_proxy()`, non-global IPs incl. 0/8, 100.64/10, IPv4-mapped, NAT64 dropped after DNS; port 443; no redirects; 5 s; 5 KB); prove with `egress::tests::private_address_is_refused_before_connect` and `egress::tests::ipv4_mapped_and_cgnat_refused`
+- [ ] 11.2 CIMD fetch, `client_id` equality, cache 5 min–24 h, 1000-document LRU cap, 20 fetches/h per IP; prove with `tests/cimd.rs::mismatched_client_id_is_invalid_client`, `tests/cimd.rs::cache_respects_max_age_bounds` and `tests/cimd.rs::store_is_capped`
+
+## 12. Authorization endpoint, prompt and consent
+
+- [ ] 12.1 `/oauth/authorize` validation (response_type, PKCE S256 only, error page before redirect validation, `iss` in response); prove with `tests/authorize.rs::plain_pkce_is_invalid_request` and `tests/authorize.rs::unknown_client_renders_error_page`
+- [ ] 12.2 Household selection, `instance:admin` requests without household, `resource` validation; prove with `tests/authorize.rs::non_member_household_is_access_denied`, `tests/authorize.rs::instance_admin_token_has_no_hh` and `tests/authorize.rs::unknown_resource_is_invalid_target`
+- [ ] 12.3 `prompt=none|login|consent` and `max_age`; first-party "Continue as" interaction; prove with `tests/authorize.rs::max_age_zero_forces_reauth_and_new_auth_time`, `tests/authorize.rs::first_party_prompt_none_is_interaction_required`
+- [ ] 12.4 Consent page and grants (grant written in a `HouseholdTx` of the bound household), scope rules (`core:read|write|admin`, `instance:admin` first-party only, module scopes); prove with `tests/consent.rs::scope_beyond_grant_prompts_again`, `tests/consent.rs::deny_redirects_access_denied` and `tests/authorize.rs::dcr_client_cannot_get_instance_admin`
+- [ ] 12.5 `instance:admin` only on a claimed redirect, and the "Continue as" page names `instance:admin` and `core:admin` and issues them only after confirmation; prove with failing tests `tests/authorize.rs::private_use_redirect_instance_admin_is_invalid_scope`, `tests/authorize.rs::continue_as_names_core_admin_before_issuing` and `tests/authorize.rs::cancelled_admin_confirmation_is_access_denied`
+
+## 13. Token endpoint: code, refresh, ID token
+
+- [ ] 13.1 Access token minting per design.md §4 (`at+jwt`, `hh`, `kind`, `sid`, never `link`); prove with `tokens::jwt::tests::access_token_claims_match_spec` and `tests/token.rs::link_kind_request_is_invalid_request`
+- [ ] 13.2 `authorization_code` grant with verifier check; code replay revokes the family and its `sid`; prove with `tests/token.rs::wrong_verifier_is_invalid_grant` and `tests/token.rs::code_replay_revokes_family_sid`
+- [ ] 13.3 `refresh_token` grant: atomic rotation (`UPDATE … WHERE rotated_at IS NULL`), reuse revokes family and `sid`, client binding, membership check, expiry, `offline_access`; prove with `tests/refresh.rs::concurrent_refresh_one_wins`, `tests/refresh.rs::reuse_of_rotated_token_revokes_family` and `tests/refresh.rs::removed_member_cannot_refresh`
+- [ ] 13.4 RS256/EdDSA ID token and `/oauth/userinfo`; client authentication with per-client failure block; prove with `tests/token.rs::id_token_is_rs256_by_default`, `tests/token.rs::id_token_echoes_nonce` and `tests/token.rs::confidential_client_without_secret_is_invalid_client`
+
+## 14. Token verifier, revocation, introspection
+
+- [ ] 14.1 `impl TokenVerifier` per resource (audience, kid, skew, `revoked_jti`, `revoked_sids` cache ≤ 30 s, live role, `token_id`, `session_id`, `auth_time`); prove with `tests/verifier.rs::role_read_from_membership_not_token`, `tests/verifier.rs::revoked_sid_rejected_within_30s` and `tests/verifier.rs::api_verifier_rejects_mcp_audience`
+- [ ] 14.2 `POST /oauth/revoke` (refresh → family + sid, access → jti; PATs and foreign tokens no-op 200); prove with `tests/revoke.rs::logout_reaches_access_tokens` and `tests/revoke.rs::foreign_client_revocation_is_noop`
+- [ ] 14.3 `POST /oauth/introspect` limited to the caller's own tokens; prove with `tests/introspect.rs::foreign_token_is_inactive`
+- [ ] 14.4 Wire `token_verifier(Api)` into the gateway's authentication layer in the `stube` binary; prove with `stube` test `api_accepts_identity_issued_token`
+
+## 15. Personal access tokens and app passwords
+
+- [ ] 15.1 PAT service: step-up, ≤ 365 d, scopes ≤ role, never `instance:admin`, `/api` only (kind `user`), resolve by hash, account/household/membership checks, revoke; prove with `tests/pat.rs::pat_authenticates_in_its_household_only`, `tests/pat.rs::pat_rejected_at_mcp`, `tests/pat.rs::instance_admin_pat_rejected`, `tests/pat.rs::disabled_account_pat_rejected` and `tests/pat.rs::suspended_household_pat_rejected`
+- [ ] 15.2 Migration `0007_app_passwords`; app password service and `impl stube_sdk::AppPasswordVerifier` (Basic on `/dav/` only, hash lookup first, failures-only `app_password:*` buckets, account and household checks); prove with `tests/app_passwords.rs::basic_auth_yields_user_principal`, `tests/app_passwords.rs::rejected_on_api_route`, `tests/app_passwords.rs::sixth_failure_rate_limited`, `tests/app_passwords.rs::valid_password_ignores_login_throttle`, `tests/app_passwords.rs::disabled_account_rejected` and `tests/app_passwords.rs::suspended_household_rejected`
+
+## 16. Device authorization grant
+
+- [ ] 16.1 `POST /oauth/device_authorization` with user code alphabet and format; prove with `oauth::device::tests::user_code_uses_restricted_alphabet`
+- [ ] 16.2 Polling with `authorization_pending`, `slow_down` (+5 s), `access_denied`, `expired_token`; prove with `tests/device.rs::fast_poll_gets_slow_down`
+- [ ] 16.3 `/device` page with household choice, consent and 10/15 min guess limit; prove with `tests/device.rs::approved_code_yields_household_bound_tokens` and `tests/device.rs::eleventh_wrong_code_rate_limited`
+
+## 17. Token exchange and service accounts
+
+- [ ] 17.1 RFC 8693 exchange: same client only; inherit `sid`, `auth_time`, absolute expiry; access-token `exp` capped at the subject's; refresh tokens rotate and re-bind their family; prove with `tests/exchange.rs::other_client_cannot_exchange`, `tests/exchange.rs::exchanged_token_does_not_outlive_subject`, `tests/exchange.rs::refresh_exchange_rotates_and_rebinds` and `tests/exchange.rs::revoked_sid_cannot_exchange`
+- [ ] 17.2 Consent and membership checks on exchange (`consent_required`, `invalid_target`, scope only shrinks); prove with `tests/exchange.rs::instance_admin_cannot_exchange_into_foreign_household` and `tests/exchange.rs::widening_scope_is_invalid_scope`
+- [ ] 17.3 Service account service (role member/guest, client of kind `service`, secret rotation) and `client_credentials` grant; prove with `tests/service_accounts.rs::client_credentials_token_is_service_kind` and `tests/service_accounts.rs::admin_role_rejected`
+- [ ] 17.4 Exchange scope = requested ∩ subject ∩ target consent grant (non-first-party), `core:admin` only for live owner/admin, audience kept unless consent ran for it, narrowed scope and resource persisted on the re-bound family (RFC 8693 §2.1); prove with failing tests `tests/exchange.rs::target_grant_narrower_than_subject_is_consent_required`, `tests/exchange.rs::core_admin_dropped_for_member_role`, `tests/exchange.rs::rebound_family_persists_narrowed_scope` and `tests/exchange.rs::audience_change_without_consent_is_refused`
+
+## 18. Federation login and linking
+
+- [ ] 18.1 Add `openidconnect`; migration `0008_federation`; provider service with discovery validation through the egress client and sealed client secret; prove with `tests/federation.rs::issuer_mismatch_rejected` against a mock OP
+- [ ] 18.2 `/login/federated/{slug}` + callback with PKCE, nonce and `state` bound to the `__Host-stube_fed` cookie; prove with `tests/federation.rs::state_mismatch_fails` and `tests/federation.rs::callback_in_other_browser_fails`
+- [ ] 18.3 `/account/link/{slug}` with step-up and confirmation page; linking only by (`iss`, `sub`); prove with `tests/federation.rs::same_email_does_not_link`, `tests/federation.rs::link_requires_recent_auth` and `tests/federation.rs::link_csrf_creates_nothing`
+
+## 19. Join rules and auto-join offers
+
+- [ ] 19.1 Join rule service: rules start `pending`, only `trusted_for_auto_join` providers, admin approval sets `active`; prove with `tests/join_rules.rs::pending_rule_admits_nobody` and `tests/join_rules.rs::untrusted_provider_rejected`
+- [ ] 19.2 Account-creation gate and `/join` offer page (confirm creates membership, decline writes `declined` block, `email_verified` required for domain rules, blocks respected); prove with `tests/join_rules.rs::confirmed_offer_creates_membership`, `tests/join_rules.rs::declined_offer_never_repeats`, `tests/join_rules.rs::unverified_email_gets_no_offer` and `tests/join_rules.rs::member_who_left_is_not_offered`
+
+## 20. `stube admin token` CLI
+
+- [ ] 20.1 `stube admin token --household --account --scope [--kind agent] [--resource api|mcp]` reading `stube.toml` and the database directly; prove with `tests/cli_token.rs::minted_agent_token_verifies_for_mcp` and `tests/cli_token.rs::non_member_account_is_refused`
+- [ ] 20.2 Refuse `--kind service|link` and `instance:admin`; exit non-zero without database access; prove with `tests/cli_token.rs::link_kind_refused` and `tests/cli_token.rs::unreachable_database_prints_no_token`
+
+## 21. `/api/v1/me` endpoints
+
+- [ ] 21.1 `GET|PATCH|DELETE /me` (deletion emits nothing yet, see group 27), `GET /me/export`, `GET /me/session`, `GET /me/households` with `current`; prove with `tests/api_me.rs::self_promotion_is_validation_error`, `tests/api_me.rs::export_contains_no_secrets`, `tests/api_me.rs::session_matches_principal` and `tests/api_me.rs::current_household_flagged`
+- [ ] 21.2 `/me/sessions`, `/me/passkeys`, `/me/password`, `/me/recovery-codes` with `step-up-required`; prove with `tests/api_me.rs::stale_auth_time_requires_step_up` and `tests/api_me.rs::third_party_client_cannot_change_password`
+- [ ] 21.3 `/me/tokens`, `/me/app-passwords`, `/me/federated-identities` registered with `ReplaySealed`; prove with `tests/api_me.rs::pat_replay_body_is_sealed`, `tests/api_me.rs::retried_app_password_create_returns_same_value` and `tests/api_me.rs::unlinking_only_sign_in_conflicts`
+
+## 22. `/api/v1/household`: household, members, invitations
+
+Requires: authorization group 7 ("Membership hooks, wiring and performance gate")
+
+- [ ] 22.1 `POST /households`, `GET|PATCH|DELETE /household` checking `view`, `manage`, `delete` (soft delete via `deleted_at`, sids of the household's families revoked); prove with `tests/api_household.rs::non_admin_cannot_create_household_when_admins_only` and `tests/api_household.rs::deleted_household_tokens_rejected`
+- [ ] 22.2 Members list (`view_members`), role change and removal (`manage_members`, `manage_owners`), email visibility by role; `household-required` for `instance:admin` tokens; prove with `tests/api_household.rs::member_sees_no_emails`, `tests/api_household.rs::admin_cannot_grant_admin_is_403` and `tests/api_household.rs::instance_admin_token_is_household_required`
+- [ ] 22.3 Invitations create (`ReplaySealed`)/list/revoke, `/invite/{token}` page and `POST /invitations/accept`; prove with `tests/api_invitations.rs::expired_and_unknown_tokens_are_indistinguishable` and `tests/api_invitations.rs::retried_accept_counts_once`
+
+## 23. `/api/v1/household`: join rules, service accounts, recovery audit
+
+Requires: authorization group 7 ("Membership hooks, wiring and performance gate")
+
+- [ ] 23.1 Join rules API (`manage_join_rules`); prove with `tests/api_join_rules.rs::new_rule_is_pending` and `tests/api_join_rules.rs::member_is_403`
+- [ ] 23.2 Service accounts API (`manage_service_accounts`, `ReplaySealed`) including secret rotation; prove with `tests/api_service_accounts.rs::retried_create_returns_same_secret` and `tests/api_service_accounts.rs::member_is_403`
+- [ ] 23.3 `GET /household/audit/recoveries` (`view_audit`); prove with `tests/api_household.rs::owner_sees_recovery_audit` and `tests/api_household.rs::member_cannot_read_recovery_audit`
+
+## 24. `/api/v1/admin` instance administration
+
+- [ ] 24.1 Admin guard: `instance:admin` scope + flag, step-up on mutations; accounts list/disable/flag; prove with `tests/api_admin.rs::core_admin_token_is_403`, `tests/api_admin.rs::mutation_without_step_up_is_401` and `tests/api_admin.rs::disabled_account_tokens_rejected`
+- [ ] 24.2 Households list (ID, name, status, created_at, member_count only), create, suspend/resume; join-rule approvals; prove with `tests/api_admin.rs::household_listing_has_no_member_identities` and `tests/api_admin.rs::approval_activates_rule`
+- [ ] 24.3 Recovery links and `/recover/{token}` revoking sessions, families (sids), PATs, app passwords, passkeys, password/TOTP, recovery codes and federated links, plus `recovery_audit` row; prove with `tests/api_admin.rs::recovery_link_revokes_everything_once` and `tests/api_admin.rs::recovery_unlinks_federated_identities`
+- [ ] 24.4 Identity providers CRUD with write-only secret, client list/delete; prove with `tests/api_admin.rs::provider_secret_never_returned` and `tests/api_admin.rs::non_admin_gets_403`
+
+## 25. Share-link tokens
+
+Requires: authorization group 1 ("Contracts in stube-sdk", adds `LinkTokenIssuer`); authorization group 12 ("Share links: redemption", implements `LinkLookup`)
+
+- [ ] 25.1 `impl LinkTokenIssuer` and `/api` verifier support for `kind=link` via `LinkLookup::lookup`; `/mcp` verifier rejects link tokens; prove with `tests/link_tokens.rs::issued_token_verifies_as_link_principal`, `tests/link_tokens.rs::revoked_link_token_is_401`, `tests/link_tokens.rs::link_token_rejected_at_mcp` and `stube` test `auth::tests::revoked_link_token_is_401_on_next_request`
+
+## 26. MCP consent extension
+
+Requires: mcp-host group 1 ("Contribution contract in stube-sdk", task 1.3 `ConsentExtension`)
+
+- [ ] 26.1 Consent step calls `needs_consent` for `/mcp`, never skips consent when it returns true, renders `sections`, and records the grant and calls `on_granted` in one `HouseholdTx` of the bound household; prove with `tests/consent.rs::mcp_sections_rendered_and_granted_atomically`, `tests/consent.rs::missing_mcp_approval_forces_consent` and `tests/consent.rs::failed_on_granted_stores_no_grant`
+- [ ] 26.2 Token exchange to `resource=<public_url>/mcp` calls `needs_consent` for every client, first-party included, answers `consent_required` while it returns true, and never calls `on_granted`; prove with failing tests `tests/exchange.rs::mcp_audience_without_approval_is_consent_required`, `tests/exchange.rs::first_party_mcp_exchange_needs_approval` and `tests/exchange.rs::exchange_never_writes_mcp_approval`
+
+## 27. Household, membership and token events
+
+Requires: jobs-and-events group 11 ("Event outbox")
+
+- [ ] 27.1 Declare and publish `household.created|deleted` and `membership.created|updated|removed` through `Events::publish(&mut HouseholdTx, …)`, one `membership.removed` per household on account deletion, and `token.revoked` (sid, reason) on every early revocation; prove with `tests/events.rs::logout_emits_token_revoked`, `tests/events.rs::invitation_accept_emits_membership_created`, `tests/events.rs::account_deletion_emits_removed_per_household` and `tests/events.rs::rolled_back_removal_emits_nothing`
+
+## 28. Household purge and hard delete
+
+Requires: jobs-and-events group 13 ("Router and delivery lanes", subscribers and `lanes_passed`); jobs-and-events group 6 ("Recurring jobs")
+
+- [ ] 28.1 `household.deleted` subscriber purging identity's household-bound rows in `InstanceTx`; prove with `tests/purge.rs::identity_rows_of_deleted_household_removed`
+- [ ] 28.2 Recurring instance job hard-deleting `core.households` only when `household_purge_after_days` have passed and `Events::lanes_passed` is true for the `household.deleted` event; prove with `tests/purge.rs::household_row_deleted_after_grace_period`, `tests/purge.rs::household_row_kept_before_grace_period` and `tests/purge.rs::household_row_kept_while_a_lane_lags`
+
+## 29. Conformance and hardening
+
+- [ ] 29.1 Run the OpenID Foundation conformance suite (Basic OP, Config OP) in CI against a seeded instance; prove with CI job `oidc-conformance` passing
+- [ ] 29.2 `cargo-fuzz` target for the token endpoint form parser and JWT verifier; prove with `fuzz_token_request` running 10 min without crash in CI
+- [ ] 29.3 No admin response, idempotency record or log line contains secret material; prove with `tests/secrets_leak.rs::admin_responses_contain_no_secrets` and `tests/secrets_leak.rs::idempotency_rows_hold_no_plaintext_secrets`
+
+## 30. OpenAPI and Dart client
+
+- [ ] 30.1 Annotate `/api/v1` identity routes for the generated OpenAPI document; prove with `api-gateway` snapshot test `openapi_includes_identity_paths`
+- [ ] 30.2 Regenerate the Dart API client in `clients/` and update `stube_core` for the new paths; prove with `dart analyze --fatal-infos` and `stube_core` tests passing
+- [ ] 30.3 `stube_core` uses the claimed `https://app.stube.dev/oauth/callback` redirect on Android and iOS and the private-use one only on desktop; prove with failing `stube_core` test `auth_redirect_uses_claimed_https_on_mobile`
+
+## 31. Final verification
+
+- [ ] 31.1 Run `make check` and the project `verify` skill; both pass with no warnings
