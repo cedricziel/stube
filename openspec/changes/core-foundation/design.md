@@ -385,18 +385,18 @@ enabled = true
 pub trait Sealer: Send + Sync {
     fn seal(&self, purpose: &str, context: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, SealError>;
     fn open(&self, purpose: &str, context: &[u8], sealed: &[u8]) -> Result<Vec<u8>, SealError>;
-    fn derive(&self, purpose: &str, context: &[u8]) -> DerivedKey;   // HKDF-SHA256 over the current key version (R59)
+    fn derive(&self, purpose: &str, context: &[u8]) -> DerivedKey;   // HKDF-SHA256 over every retained key version (R59)
 }
-pub struct DerivedKey { version: u32, key: Zeroizing<[u8; 32]> }
+pub struct DerivedKey { current: u32, keys: BTreeMap<u32, Zeroizing<[u8; 32]>> }   // one derived key per version in the file
 impl DerivedKey {
-    pub fn seal(&self, aad: &[u8], plaintext: &[u8]) -> Vec<u8>;
-    pub fn open(&self, aad: &[u8], sealed: &[u8]) -> Result<Vec<u8>, SealError>;
-    pub fn mac(&self, data: &[u8]) -> [u8; 32];                    // HMAC-SHA256
-    pub fn verify_mac(&self, data: &[u8], tag: &[u8]) -> bool;     // constant-time
+    pub fn seal(&self, aad: &[u8], plaintext: &[u8]) -> Vec<u8>;                     // current version, written into the envelope
+    pub fn open(&self, aad: &[u8], sealed: &[u8]) -> Result<Vec<u8>, SealError>;    // version read from the envelope
+    pub fn mac(&self, data: &[u8]) -> Vec<u8>;                     // u32 BE version ‖ HMAC-SHA256 under the current version
+    pub fn verify_mac(&self, data: &[u8], tag: &[u8]) -> bool;     // version read from the tag; constant-time
 }
 ```
 
-Users of `derive` with distinct purposes: api-gateway (`stube/idempotency/v1` for sealed replays, `stube/cursor/v1` for sealed cursors), mcp-host (`mcp/confirmation-state/v1`; `mac` under `mcp.audit` for keyed hashes of audited tool arguments). `DerivedKey` uses the same sealed format as `Sealer::seal`.
+Users of `derive` with distinct purposes: api-gateway (`stube/idempotency/v1` for sealed replays, `stube/cursor/v1` for sealed cursors), mcp-host (`mcp/confirmation-state/v1`; `mac` under `mcp.audit` for keyed hashes of audited tool arguments). `DerivedKey` uses the same sealed format as `Sealer::seal`, whose header carries the master key version. Rotation therefore covers derived keys too: `derive` computes `HKDF-SHA256(master[v], purpose ‖ context)` for every version `v` still in the key file, `seal` and `mac` use the highest, and `open` and `verify_mac` pick the key for the version recorded in the envelope or tag. A version that left the file fails with `SealError::RetiredKey(v)` (`verify_mac` returns `false`), the same as `Sealer::open`. Callers keep calling `derive(…).open(…)`; nothing outside the sealer stores a version.
 
 ```rust
 ```

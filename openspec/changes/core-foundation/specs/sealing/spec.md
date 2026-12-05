@@ -69,7 +69,7 @@ The key file MAY hold several versioned keys. The server SHALL seal with the hig
 
 ### Requirement: Derived keys are stable per purpose
 
-The server SHALL derive purpose-specific keys from the current master key so that the same purpose and context always yield the same key and different ones yield unrelated keys. A derived key SHALL seal and open values like the master key and compute and verify HMAC-SHA256 tags.
+The server SHALL derive purpose-specific keys from every master key version still in the key file, so that the same purpose, context and version always yield the same key and different ones yield unrelated keys. A derived key SHALL seal and open values like the master key and compute and verify HMAC-SHA256 tags. Sealing and new tags SHALL use the highest version; opening a sealed value or verifying a tag SHALL use the version recorded in it, as long as that version is still in the file.
 
 #### Scenario: Same inputs
 
@@ -85,3 +85,18 @@ The server SHALL derive purpose-specific keys from the current master key so tha
 
 - **WHEN** a value is sealed with the key derived for `mcp/confirmation-state/v1`/`abc` and opened with the key derived for `mcp/confirmation-state/v1`/`abd`
 - **THEN** opening fails
+
+#### Scenario: Derived-key read after rotation
+
+- **WHEN** a value was sealed with the key derived for `stube/idempotency/v1`/`abc` under master key version 1, the operator adds version 2 and restarts, and the value is opened with the key derived for the same purpose and context
+- **THEN** opening returns the original value, and a value sealed now with that derived key records version 2
+
+#### Scenario: Derived tag after rotation
+
+- **WHEN** a tag was computed with the key derived for `mcp.audit` under version 1 and is verified after version 2 was added
+- **THEN** the verification succeeds for the same data and fails for other data
+
+#### Scenario: Derived-key read after the version is retired
+
+- **WHEN** version 1 is removed from the key file and a value sealed with a key derived under version 1 is opened
+- **THEN** opening fails naming key version 1
