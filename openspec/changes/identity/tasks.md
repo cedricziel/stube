@@ -93,7 +93,7 @@ Each numbered group is one PR (< ~500 changed lines). Write the named test first
 ## 15. Personal access tokens and app passwords
 
 - [ ] 15.1 PAT service: step-up, ≤ 365 d, scopes ≤ role, never `instance:admin`, `/api` only (kind `user`), resolve by hash, account/household/membership checks, revoke; prove with `tests/pat.rs::pat_authenticates_in_its_household_only`, `tests/pat.rs::pat_rejected_at_mcp`, `tests/pat.rs::instance_admin_pat_rejected`, `tests/pat.rs::disabled_account_pat_rejected` and `tests/pat.rs::suspended_household_pat_rejected`
-- [ ] 15.2 Migration `0007_app_passwords`; app password service and `impl stube_core::AppPasswordVerifier` (Basic on `/dav/` only, hash lookup first, failures-only `app_password:*` buckets, account and household checks); prove with `tests/app_passwords.rs::basic_auth_yields_user_principal`, `tests/app_passwords.rs::rejected_on_api_route`, `tests/app_passwords.rs::sixth_failure_rate_limited`, `tests/app_passwords.rs::valid_password_ignores_login_throttle`, `tests/app_passwords.rs::disabled_account_rejected` and `tests/app_passwords.rs::suspended_household_rejected`
+- [ ] 15.2 Migration `0007_app_passwords`; app password service and `impl stube_sdk::AppPasswordVerifier` (Basic on `/dav/` only, hash lookup first, failures-only `app_password:*` buckets, account and household checks); prove with `tests/app_passwords.rs::basic_auth_yields_user_principal`, `tests/app_passwords.rs::rejected_on_api_route`, `tests/app_passwords.rs::sixth_failure_rate_limited`, `tests/app_passwords.rs::valid_password_ignores_login_throttle`, `tests/app_passwords.rs::disabled_account_rejected` and `tests/app_passwords.rs::suspended_household_rejected`
 
 ## 16. Device authorization grant
 
@@ -154,13 +154,13 @@ Requires: authorization group 7 ("Membership hooks, wiring and performance gate"
 
 ## 25. Share-link tokens
 
-Requires: authorization group 1 ("Contracts in stube-core"), adds `LinkTokenIssuer`; authorization group 12 ("Share links: redemption"), implements `LinkLookup`
+Requires: authorization group 1 ("Contracts in stube-sdk"), adds `LinkTokenIssuer`; authorization group 12 ("Share links: redemption"), implements `LinkLookup`
 
 - [ ] 25.1 `impl LinkTokenIssuer` and `/api` verifier support for `kind=link` via `LinkLookup::lookup`; `/mcp` verifier rejects link tokens; prove with `tests/link_tokens.rs::issued_token_verifies_as_link_principal`, `tests/link_tokens.rs::revoked_link_token_is_401`, `tests/link_tokens.rs::link_token_rejected_at_mcp` and `stube` test `auth::tests::revoked_link_token_is_401_on_next_request`
 
 ## 26. MCP consent extension
 
-Requires: mcp-host group 1 ("Contribution contract in stube-core"), task 1.3 `ConsentExtension`
+Requires: mcp-host group 1 ("Contribution contract in stube-sdk"), task 1.3 `ConsentExtension`
 
 - [ ] 26.1 Consent step calls `needs_consent` for `/mcp`, never skips consent when it returns true, renders `sections`, and records the grant and calls `on_granted` in one `HouseholdTx` of the bound household; prove with `tests/consent.rs::mcp_sections_rendered_and_granted_atomically`, `tests/consent.rs::missing_mcp_approval_forces_consent` and `tests/consent.rs::failed_on_granted_stores_no_grant`
 

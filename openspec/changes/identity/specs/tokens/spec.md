@@ -45,7 +45,7 @@ Every access token except `instance:admin` tokens, and every refresh token, pers
 
 ### Requirement: Token verification into a Principal
 
-Identity SHALL implement `stube_core::TokenVerifier` per resource (`/api`, `/mcp`), returning a `Principal` with `account_id`, `household_id`, `membership_role` read live from the membership, `client_id`, `scopes`, `kind`, `link_id`, `token_id` (`jti`), `session_id` (`sid`) and `auth_time`. Wrong `aud`, unknown `kid`, bad signature, expiry beyond 30 s skew, a revoked `jti` or a `sid` revoked more than 30 s ago SHALL yield `urn:stube:problem:unauthenticated`.
+Identity SHALL implement `stube_sdk::TokenVerifier` per resource (`/api`, `/mcp`), returning a `Principal` with `account_id`, `household_id`, `membership_role` read live from the membership, `client_id`, `scopes`, `kind`, `link_id`, `token_id` (`jti`), `session_id` (`sid`) and `auth_time`. Wrong `aud`, unknown `kid`, bad signature, expiry beyond 30 s skew, a revoked `jti` or a `sid` revoked more than 30 s ago SHALL yield `urn:stube:problem:unauthenticated`.
 
 #### Scenario: Role changed after issuance
 
