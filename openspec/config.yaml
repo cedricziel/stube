@@ -1,32 +1,43 @@
 schema: spec-driven
 
-# Project context (optional)
-# Add only constraints that should guide OpenSpec artifacts and workflows.
-# Include constraints an agent cannot infer by reading the code.
-# Keep general project documentation and discoverable codebase facts out.
-# Example:
-#   context: |
-#     Designs and tasks must cover Windows, macOS, and Linux
-#     Write all artifacts in Spanish
+context: |
+  Stube is a modular, self-hosted home server: a thin Rust core, feature modules (Files, Photos first) and Flutter mobile apps. License: AGPL-3.0.
+  Thin core: the core alone owns identity, authorization, blob storage, jobs, events, search, activity, the HTTP API gateway and the MCP endpoint. Modules contribute to these and never re-implement them.
+  Modules implement the `Module` trait in `stube-core` and reach core services only through `ModuleCtx`. Modules never call each other; they exchange CloudEvents and refer to objects by global ID (`stube:<module>:<type>:<uuidv7>`).
+  First-party modules are statically linked crates behind Cargo features. The `Module` trait must stay expressible as a WIT interface so modules can later run as WASM components.
+  Every user-facing capability is exposed both as REST (OpenAPI 3.1, generated from code) and as MCP tools/resources, and both paths go through the same authorization check.
+  Standards first: OAuth 2.1/OIDC with PKCE, passkeys, RFC 9457 errors, UUIDv7 IDs, CloudEvents, JMAP-style change cursors for sync, IETF resumable uploads, XMP sidecars for photo metadata. No OCS or other vendor dialect in the core; compatibility layers are separate, removable adapter modules.
+  User data must stay readable without Stube: plain files plus standard metadata on disk.
+  Clients: one Flutter workspace in `clients/`; apps share `stube_core` (auth, sync), `stube_ui` (design system) and a Dart API client generated from the server's OpenAPI document.
+  Storage: PostgreSQL (pgvector for embeddings), one schema per module; blobs content-addressed by BLAKE3 via the `object_store` crate.
 
-# Per-artifact rules (optional)
-# Add custom rules for specific artifacts.
-# Example:
-#   rules:
-#     proposal:
-#       - Keep proposals under 500 words
-#       - Always state what is out of scope
-#     tasks:
-#       - Break tasks into chunks of max 2 hours
+rules:
+  proposal:
+    - State whether the change belongs in the core or in a module; a core addition must name the two or more modules that need it, or the cross-cutting concern it serves.
+    - List the REST endpoints and MCP tools or resources the change adds or changes, or state that it adds none.
+    - Name the standard (RFC, W3C or IETF draft) the change follows, or explain why no standard fits.
+    - State non-goals, including any compatibility layer that is deliberately left out.
+  specs:
+    - Every scenario that reads or changes user data includes a variant where authorization is denied.
+    - A capability exposed over REST and MCP has scenarios showing both paths return the same result for the same user.
+    - Error scenarios specify the RFC 9457 problem `type` and HTTP status.
+    - Mutating operations have a scenario for a retried request with the same `Idempotency-Key`.
+  design:
+    - Name the database schema and tables the change owns, and the CloudEvents it emits and consumes.
+    - Describe the effect on data portability, including what lands on disk and in which format.
+    - When the `Module` trait or `ModuleCtx` changes, show the change still maps to a WIT interface.
+    - Include a migration and rollback path for every schema change.
+  tasks:
+    - Each implementation task names the failing test that proves it before any production code is written.
+    - A change that alters the OpenAPI document includes a task to regenerate the Dart client and update affected apps.
+    - The final task runs `make check` and the project `verify` skill.
 
-# Per-operation guidance (optional)
-# Add advisory guidance for how apply and archive work should be conducted.
-# This is separate from artifact rules above.
-# Example:
-#   operations:
-#     apply:
-#       guidance:
-#         - Keep test summaries concise
-#     archive:
-#       guidance:
-#         - Summarize the archive outcome before finishing
+operations:
+  apply:
+    guidance:
+      - Work red, green, refactor; write only tests that would catch a real regression, never tests that restate the implementation.
+      - Make one semantic commit per task or smaller, using scopes `core`, `mcp`, `server`, `files`, `photos`, `ml`, `sdk`, `ui`, `app-files`, `app-photos`, `openspec`, `ci` or `deps`.
+      - Run `make check` before reporting a task done, and the project `verify` skill before reporting the change done.
+  archive:
+    guidance:
+      - Archive as the last commit on the change's branch, so a single merge carries the code and the updated specs.
