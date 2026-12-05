@@ -185,6 +185,35 @@ Migrations SHALL contain only schema statements on their own schema. The server 
 - **WHEN** a migration creates a trigger function whose body contains `UPDATE`
 - **THEN** the migration is applied
 
+### Requirement: Migrations cannot create code that changes the household binding
+
+Tenant policies read the household from the setting `stube.household_id`, so migration code SHALL have no path to a setting. The server SHALL refuse a migration that, anywhere including function bodies, calls `set_config`, uses `SET` or `RESET` (as a statement or a function clause), declares `SECURITY DEFINER`, runs dynamic SQL (PL/pgSQL `EXECUTE` or a built-in that runs a query given as text), or uses a language other than `sql` or `plpgsql`.
+
+#### Scenario: Function that switches the household
+
+- **WHEN** a `files` migration creates a function whose body runs `SELECT set_config('stube.household_id', other, true)`
+- **THEN** startup fails naming `m_files`, the migration version and `set_config`, and nothing of that migration is applied
+
+#### Scenario: Function with a setting clause
+
+- **WHEN** a migration creates a function with `SET stube.household_id = '…'` in its definition
+- **THEN** startup fails naming the migration and the `SET` clause
+
+#### Scenario: Dynamic SQL in a function body
+
+- **WHEN** a migration creates a function whose body runs `EXECUTE format('SELECT set_config(%L, %L, true)', …)` or calls `query_to_xml('SELECT set_config(…)', true, false, '')`
+- **THEN** startup fails naming the migration and `EXECUTE` or `query_to_xml`
+
+#### Scenario: Security definer function
+
+- **WHEN** a migration creates a function declared `SECURITY DEFINER`
+- **THEN** startup fails naming the migration and `SECURITY DEFINER`
+
+#### Scenario: Trigger function without settings or dynamic SQL
+
+- **WHEN** a migration creates a `plpgsql` trigger function that updates a column of its own table
+- **THEN** the migration is applied
+
 ### Requirement: Applied migrations are immutable
 
 The server SHALL refuse to start when the checksum of an embedded migration differs from the checksum recorded when it was applied.
