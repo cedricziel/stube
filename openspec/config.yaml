@@ -3,12 +3,14 @@ schema: spec-driven
 context: |
   Stube is a modular, self-hosted home server: a thin Rust core, feature modules (Files, Photos first) and Flutter mobile apps. License: AGPL-3.0.
   Thin core: the core alone owns identity, authorization, blob storage, jobs, events, search, activity, the HTTP API gateway and the MCP endpoint. Modules contribute to these and never re-implement them.
-  Modules implement the `Module` trait in `stube-core` and reach core services only through `ModuleCtx`. Modules never call each other; they exchange CloudEvents and refer to objects by global ID (`stube:<module>:<type>:<uuidv7>`).
+  Modules implement the `Module` trait in `stube-sdk`, the public module SDK, and reach core services only through `ModuleCtx`. Modules never call each other; they exchange CloudEvents and refer to objects by global ID (`stube:<module>:<type>:<uuidv7>`).
   First-party modules are statically linked crates behind Cargo features. The `Module` trait must stay expressible as a WIT interface so modules can later run as WASM components.
   Every user-facing capability is exposed both as REST (OpenAPI 3.1, generated from code) and as MCP tools/resources, and both paths go through the same authorization check.
   Standards first: OAuth 2.1/OIDC with PKCE, passkeys, RFC 9457 errors, UUIDv7 IDs, CloudEvents, JMAP-style change cursors for sync, IETF resumable uploads, XMP sidecars for photo metadata. No OCS or other vendor dialect in the core; compatibility layers are separate, removable adapter modules.
   User data must stay readable without Stube: plain files plus standard metadata on disk.
   Clients: one Flutter workspace in `clients/`; apps share `stube_core` (auth, sync), `stube_ui` (design system) and a Dart API client generated from the server's OpenAPI document.
+  SDK only: first-party modules use only the public SDK (the Rust crate `stube-sdk`, the web module contract and the Dart SDK packages) plus pure helper crates, never core internals, so a third-party module can do anything a first-party one can. When a first-party module needs more, the SDK grows; `make check` enforces this for Rust crates.
+  Strict tooling: `make check` must pass on every commit (formatting, clippy pedantic plus restriction lints, rustdoc, cargo-deny, the crate architecture check, strict Dart analysis, OpenSpec validation). A lint is suppressed only with `#[expect(..., reason = "...")]` or the language's equivalent with a reason; a feature change never weakens lint configuration.
   Tenancy: one instance hosts many households. Accounts are instance-wide and join households through memberships; every tenant-scoped row carries `household_id` under Postgres row-level security, and every request and authorization check acts in exactly one household.
   Storage: PostgreSQL (pgvector for embeddings), one schema per module; blobs content-addressed by BLAKE3 via the `object_store` crate.
 
@@ -28,9 +30,11 @@ rules:
     - Describe the effect on data portability, including what lands on disk and in which format.
     - When the `Module` trait or `ModuleCtx` changes, show the change still maps to a WIT interface.
     - Include a migration and rollback path for every schema change.
+    - When the change alters SDK surface (`stube-sdk`, the web module contract or the Dart SDK packages), state whether it is additive or breaking for the module contract version.
   tasks:
     - Each implementation task names the failing test that proves it before any production code is written.
     - A change that alters the OpenAPI document includes a task to regenerate the Dart client and update affected apps.
+    - A change that alters how modules, UI components or SDK packages are built includes a task to update the matching skill in `.claude/skills/`.
     - The final task runs `make check` and the project `verify` skill.
 
 operations:
