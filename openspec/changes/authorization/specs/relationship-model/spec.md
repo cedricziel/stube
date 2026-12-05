@@ -117,6 +117,30 @@ When a module removes an object's relationships in the transaction that deletes 
 - **WHEN** folder F, shared with Y and published as a link, is deleted with its relationships removed
 - **THEN** no tuple names F, F is absent from Y's shared-with-me listing, and redeeming the link returns 404 with problem type `urn:stube:problem:not-found`
 
+### Requirement: Removed objects keep their relationships for change reporting
+
+When an object's relationships are removed, the system SHALL retain them for 30 days, the change-log retention window, solely to answer whether a principal could view the object at the time of deletion. Retained relationships SHALL NOT affect any check, listing or explanation of live objects, and SHALL be deleted after 30 days or when the household is purged.
+
+#### Scenario: Former viewer learns of the deletion
+
+- **WHEN** folder F, shared with Y as `viewer`, is deleted with its relationships removed, and the change filter asks within 30 days whether Y could view F
+- **THEN** the answer is true, and `/changes` lists F as destroyed for Y
+
+#### Scenario: Never-authorized member is not told
+
+- **WHEN** folder F, never shared with member Z, is deleted with its relationships removed, and the change filter asks whether Z could view F
+- **THEN** the answer is false, and `/changes` does not list F for Z, so Z learns nothing about F
+
+#### Scenario: Retained tuples grant nothing live
+
+- **WHEN** folder F with a `viewer` tuple for Y is deleted with its relationships removed, and Y then checks `view` on F
+- **THEN** the check returns false, and F appears in neither Y's shared-with-me listing nor an explanation
+
+#### Scenario: Retention ends
+
+- **WHEN** the daily prune runs 31 days after F was deleted
+- **THEN** F's retained relationships are gone and the change filter answers false for Y
+
 ### Requirement: Household roles come from memberships
 
 The type `core/household` SHALL expose relations `owner`, `admin`, `member` and `guest` from the account's current membership role, and permissions `view`, `view_members` (all roles); `edit` (owner, admin, member); `manage`, `manage_members`, `manage_join_rules`, `manage_service_accounts`, `manage_groups`, `view_audit` (owner, admin); `own`, `manage_owners`, `delete` (owner). Role relations SHALL NOT be writable.

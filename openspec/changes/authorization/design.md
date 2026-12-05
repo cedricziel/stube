@@ -36,6 +36,7 @@ pub trait Authz: Send + Sync {
     fn write<'a>(&'a self, tx: &'a mut HouseholdTx, actor: &'a Principal, add: &'a [TupleWrite], remove: &'a [TupleKey]) -> BoxFuture<'a, Result<(), AuthzError>>;
     fn remove_object<'a>(&'a self, tx: &'a mut HouseholdTx, actor: &'a Principal, object: &'a ObjectRef) -> BoxFuture<'a, Result<(), AuthzError>>;
     fn acl_epoch<'a>(&'a self, tx: &'a mut HouseholdTx) -> BoxFuture<'a, Result<u64, AuthzError>>;
+    fn check_removed<'a>(&'a self, tx: &'a mut HouseholdTx, p: &'a Principal, permission: &'a str, objects: &'a [ObjectRef]) -> BoxFuture<'a, Result<Vec<bool>, AuthzError>>; // ≤ 1000, D11
 }
 // TupleWrite { key: TupleKey, expires_at: Option<OffsetDateTime> }   -- None = permanent
 // ListedObjects { all_objects: bool, items: Vec<Uuid>, next_cursor: Option<SealedCursor> }
@@ -141,13 +142,15 @@ CREATE INDEX authz_tuples_by_subject ON core.authz_tuples
   (household_id, subject_type, subject_id, relation, object_type) INCLUDE (object_id, subject_relation, expires_at);
 CREATE INDEX authz_tuples_by_relation ON core.authz_tuples
   (household_id, relation, subject_type, object_type) INCLUDE (object_id, subject_id);   -- arrow wildcard seeds (D7)
+CREATE INDEX authz_tuples_by_expiry ON core.authz_tuples (household_id, expires_at) WHERE expires_at IS NOT NULL;   -- D16
 SELECT core.enable_tenant_isolation('core.authz_tuples');
 SELECT core.enable_instance_scope('core.authz_tuples');   -- membership purge trigger, prune job, household purge
 
 CREATE SEQUENCE core.authz_revision_seq;
 CREATE TABLE core.authz_revisions (
   household_id uuid PRIMARY KEY, revision bigint NOT NULL,      -- any tuple or membership change (check cache)
-  membership_revision bigint NOT NULL, acl_epoch bigint NOT NULL DEFAULT 0);
+  membership_revision bigint NOT NULL, acl_epoch bigint NOT NULL DEFAULT 0,
+  expiry_watermark timestamptz NOT NULL DEFAULT '-infinity');      -- latest expiry folded into acl_epoch (D16)
 CREATE TABLE core.authz_type_revisions (
   household_id uuid, object_type text, revision bigint NOT NULL, PRIMARY KEY (household_id, object_type));
 -- both: enable_tenant_isolation + enable_instance_scope
@@ -188,6 +191,13 @@ CREATE TABLE core.authz_audit (
   subject_type text, subject_id uuid, subject_relation text, expires_at timestamptz);
 CREATE INDEX authz_audit_by_object ON core.authz_audit (household_id, object_type, object_id, occurred_at DESC);
 CREATE INDEX authz_audit_by_time   ON core.authz_audit (household_id, occurred_at DESC);
+
+CREATE TABLE core.authz_removed_tuples (                -- D11: tuples of removed objects, kept 30 days
+  LIKE core.authz_tuples INCLUDING DEFAULTS,
+  removed_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (id));
+CREATE INDEX authz_removed_tuples_by_object ON core.authz_removed_tuples (household_id, object_type, object_id);
+-- enable_tenant_isolation + enable_instance_scope (prune, household purge)
 -- tenant isolation + instance scope; guard trigger core.authz_audit_guard() BEFORE UPDATE OR DELETE OR INSERT:
 --   UPDATE always raises; DELETE raises unless core.in_instance_scope();
 --   INSERT in instance scope raises unless actor_type = 'system'
@@ -270,6 +280,8 @@ Forward expansion (Zanzibar `Expand`): collect direct subjects of every relation
 
 Modules call `remove_object(obj)` in the transaction that deletes the object. It deletes every tuple where the object is the object or the subject, revokes the object's share links, and audits each removal. The module walkthroughs and the Files/Photos changes must call it. A task adds a debug-build check that flags tuples whose object `ObjectResolver` no longer knows.
 
+The deleted tuples are copied into `core.authz_removed_tuples` in the same statement (`WITH d AS (DELETE … RETURNING *) INSERT … SELECT`). `check`, `check_batch`, `access`, `list_objects`, `list_subjects` and explain never read that table, so a removed object's tuples grant nothing on live objects. Only `check_removed(p, permission, objects)` reads it: it evaluates the permission with the same engine, taking each removed object's own tuples (and those of removed ancestors reached through arrows) from `authz_removed_tuples` and everything else, including groups and memberships, from the live graph. The gateway's `AuthzChangeFilter::was_visible` calls it with `view` so `/changes` returns a `destroyed` id only to a principal who could view the object when it was deleted (api-gateway D-changes). Rows are kept for the 30-day change-log retention window and deleted by the prune job (D17). The table is tenant-isolated and is deleted by the household purge. `check_removed` is an additive `Authz` method (module contract minor bump), with a matching `check-removed` function in `authz.wit`.
+
 ### D12. Sharing
 
 - **What a share is.** A tuple whose relation is a declared share role and whose subject is a sharee. Sharees are an account, `core/group#member`, or the household: `audience` `members` maps to `core/household:H#edit`, `everyone` to `core/household:H#view`.
@@ -333,7 +345,8 @@ Groups 1–12 in tasks.md need only changes 1–3. Groups 13–14 depend on jobs
 MCP tools:
 
 - `core_authz_check` is read-only.
-- `core_share`, `core_unshare`, `core_create_share_link` and `core_revoke_share_link` are destructive. `core_create_share_link` is destructive because it makes data reachable outside the household (R43). They require confirmation and an `idempotency_key`.
+- `core_share`, `core_unshare` and `core_revoke_share_link` are destructive. They require confirmation and an `idempotency_key`.
+- No `core_create_share_link` tool. A share link's token is an anonymous bearer (RFC 6750) that makes household data reachable outside the household for up to 365 days, and the create response is the only place it appears. Confirmation protects honest clients only, so an MCP client that ignores it would walk away with that bearer. Creating links is REST-only (R43), like household export and module toggling in core-foundation (D14, D17). Revoking a link narrows access, so `core_revoke_share_link` stays.
 - `core_list_shares` is read-only.
 - Each tool has a `ParityCase` (R42). Confirmation protects honest clients from model mistakes, not against a malicious client. Object titles are never put into confirmation messages.
 
@@ -357,7 +370,20 @@ Problem types (all from the core registry; this change adds no slugs):
 - changes a membership;
 - calls `remove_object`.
 
-`Authz::acl_epoch(tx)` returns the epoch of the transaction's household (the household R70 names; a module cannot read another household's). Modules read it through `ctx.authz()` to invalidate their own protocol sync tokens, such as WebDAV sync, CalDAV and CardDAV (R70). The gateway's `/changes` helper reads it the same way and returns 410 `cannot-calculate-changes` for states from an older epoch. Expiry of a tuple changes visibility without a write. The daily prune (D17) deletes expired tuples, which bumps the epoch then. Until that runs, `/changes` results are filtered per item by `check`, so an expired grant never leaks an item.
+`Authz::acl_epoch(tx)` returns the epoch of the transaction's household (the household R70 names; a module cannot read another household's). Modules read it through `ctx.authz()` to invalidate their own protocol sync tokens, such as WebDAV sync, CalDAV and CardDAV (R70). The gateway's `/changes` helper reads it the same way and returns 410 `cannot-calculate-changes` for states from an older epoch. Expiry of a tuple changes visibility without a write, so expiry counts as a change too. `authz_revisions.expiry_watermark` records the latest expiry instant already folded into the epoch. `acl_epoch(tx)` first runs, under the revisions row lock:
+
+```sql
+UPDATE core.authz_revisions r SET acl_epoch = acl_epoch + 1, expiry_watermark = now()
+ WHERE r.household_id = $hh AND EXISTS (
+   SELECT 1 FROM core.authz_tuples t
+    WHERE t.household_id = $hh AND t.relation = ANY($visibility_relations)
+      AND t.expires_at > r.expiry_watermark AND t.expires_at <= now())
+RETURNING acl_epoch;
+```
+
+and returns the stored epoch when nothing matched. A visibility tuple that passed `expires_at` therefore moves the epoch on the first epoch read after it expired, exactly as deleting it would, and every sync token issued before that is rejected (410 on `/changes`, invalid sync token for WebDAV, CalDAV and CardDAV). The partial index `authz_tuples_by_expiry (household_id, expires_at) WHERE expires_at IS NOT NULL` keeps the probe to an index range scan. The daily prune (D17) still deletes long-expired tuples; that delete bumps the epoch again, which costs one extra resync at most.
+
+The gateway's `/changes` is filtered per object: `created` and `updated` ids pass `check(view)`, and a `destroyed` id is returned only when `check_removed(view)` (D11) says the caller could view the object at deletion. The epoch reset sits on top of that filter. The filter hides objects the caller cannot see now; it cannot retract objects a client already synced, nor announce objects newly shared with it. A changed epoch, from a visibility write, a membership change, `remove_object` or a visibility tuple passing `expires_at`, forces the full resync that covers both.
 
 ### D17. Configuration, events and retention
 
@@ -382,7 +408,8 @@ Recurring instance job `core.authz.prune` runs daily. It deletes:
 
 - audit rows older than `audit_retention_days`;
 - tuples that expired more than 30 days ago;
-- links expired or revoked more than 30 days ago.
+- links expired or revoked more than 30 days ago;
+- `authz_removed_tuples` rows removed more than 30 days ago (D11).
 
 ### D18. Performance
 

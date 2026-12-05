@@ -21,6 +21,8 @@ Each `##` group is one PR (< ~500 changed lines). This is change 4; groups 1–1
 - [ ] 3.2 Implement `write` (validation, upsert setting expiry, delete, audit `tuple.added`/`updated`/`removed` only for real changes, type-revision and `acl_epoch` bumps); test first: `write::tests::write_to_permission_rejected_and_nothing_stored`, `disallowed_subject_type_rejected`, `duplicate_add_stores_one_tuple_and_one_audit_entry`, `expiry_change_audited_as_updated`, `rollback_leaves_no_tuple_and_no_audit`, `foreign_household_tuple_rejected`, `share_bumps_acl_epoch`, `non_visibility_write_keeps_acl_epoch`.
 - [ ] 3.3 Implement `remove_object` (tuples as object or subject, audit; link revocation hooks in once links exist in group 11); test first: `write::tests::remove_object_deletes_tuples_both_sides` and `remove_object_bumps_acl_epoch`.
 - [ ] 3.4 Implement `acl_epoch` for modules (R70): returns the epoch of the transaction's household, available through `ctx.authz()`; test first: `write::tests::module_reads_acl_epoch_that_rises_after_share` and `acl_epoch_of_other_household_not_readable`.
+- [ ] 3.5 Fold visibility-tuple expiry into `acl_epoch` (D16): `expiry_watermark` column and `authz_tuples_by_expiry` index in `0001_tuples`; `acl_epoch` bumps the epoch once when a visibility tuple expired after the watermark; test first: `write::tests::expired_visibility_tuple_bumps_epoch_before_prune` (asserts the same increase as deleting the tuple), `expired_non_visibility_tuple_keeps_epoch`, `second_read_after_expiry_does_not_bump_again`.
+- [ ] 3.6 Retain removed objects' tuples (D11): `core.authz_removed_tuples` in `0001_tuples`, `remove_object` moves tuples there, `check_removed` (plus `check-removed` in `authz.wit`) evaluates against them; test first: `write::tests::removed_viewer_check_removed_true`, `never_shared_member_check_removed_false`, `removed_tuples_ignored_by_check_list_and_explain`, `check_removed_of_other_household_not_readable`.
 
 ## 4. Check evaluation
 
@@ -87,14 +89,14 @@ Requires: jobs-and-events group 11 ("Event outbox")
 Requires: jobs-and-events group 12 ("Sequencer"); jobs-and-events group 13 ("Router and delivery lanes"); jobs-and-events group 6 ("Recurring jobs")
 
 - [ ] 14.1 Subscribers `core.authz-household-purge` (`dev.stube.core.household.deleted`) and `core.authz-module-purge` (`dev.stube.core.module.purged`), each in an `InstanceTx`; bulk deletion is handed to an instance job deduplicated per household, never run in the delivery transaction (R69); test first: `events::tests::purge_subscriber_enqueues_one_job_per_household`, `events::tests::household_deleted_purges_tuples_links_groups_audit`, `module_purged_removes_only_that_modules_tuples`, `purge_is_idempotent_on_redelivery`.
-- [ ] 14.2 Recurring instance job `core.authz.prune`; test first: `prune::tests::default_retention_keeps_364_drops_366_days`, `prune_removes_long_expired_tuples_only`, `prune_of_expired_visibility_tuple_bumps_acl_epoch`.
+- [ ] 14.2 Recurring instance job `core.authz.prune`; test first: `prune::tests::default_retention_keeps_364_drops_366_days`, `prune_removes_long_expired_tuples_only`, `prune_of_expired_visibility_tuple_bumps_acl_epoch`, `prune_drops_removed_tuples_after_30_days`.
 
 ## 15. MCP tools
 
 Requires: mcp-host group 5 ("Tool pipeline"); mcp-host group 6 ("Core tools and parity harness"); mcp-host group 9 ("Confirmation of destructive tools"); mcp-host group 10 ("Idempotency over MCP")
 
 - [ ] 15.1 `core_authz_check` (read-only) and `core_list_shares` (read-only) as `ToolSpec`s with `ParityCase`s; test first: `mcp::tests::check_tool_matches_rest`, `list_shares_tool_matches_rest`, `member_agent_explain_returns_forbidden_problem`.
-- [ ] 15.2 `core_share`, `core_unshare`, `core_create_share_link`, `core_revoke_share_link` as destructive tools requiring confirmation and `idempotency_key`, confirmation text without user-controlled strings; test first: `mcp::tests::share_tool_denied_returns_forbidden_problem`, `create_link_waits_for_confirmation`, `create_link_without_idempotency_key_400`, `confirmation_names_global_id_not_title`, `exposing_tools_annotated_destructive`.
+- [ ] 15.2 `core_share`, `core_unshare`, `core_revoke_share_link` as destructive tools requiring confirmation and `idempotency_key`, confirmation text without user-controlled strings; no tool creates share links (REST-only, R43); test first: `mcp::tests::share_tool_denied_returns_forbidden_problem`, `share_waits_for_confirmation`, `share_without_idempotency_key_400`, `retried_share_with_same_key_replays`, `confirmation_names_global_id_not_title`, `exposing_tools_annotated_destructive`, `no_tool_creates_share_link`, `create_share_link_tool_name_is_32602`.
 
 ## 16. Verification
 

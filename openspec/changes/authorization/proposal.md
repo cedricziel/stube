@@ -22,7 +22,7 @@ Placement: core. Files (folders, files) and Photos (albums, photos) both need in
 
 REST endpoints added (all under `/api/v1`): `POST /authz/check` (explain mode for household admins), `GET /authz/audit`, `POST|GET /shares`, `DELETE /shares/{id}`, `POST|GET /share-links`, `DELETE /share-links/{id}`, `POST /share-links/redeem`, `POST|GET /groups`, `GET|PATCH|DELETE /groups/{id}`, `PUT|DELETE /groups/{id}/members/{member_id}`.
 
-MCP tools added: `core_authz_check`, `core_list_shares` (read-only); `core_share`, `core_unshare`, `core_create_share_link`, `core_revoke_share_link` (destructive, confirmed). No MCP resources.
+MCP tools added: `core_authz_check`, `core_list_shares` (read-only); `core_share`, `core_unshare`, `core_revoke_share_link` (destructive, confirmed). No MCP resources. Creating a share link is REST-only: the link token is an anonymous bearer that makes data reachable outside the household, and confirmation cannot stop a malicious MCP client from taking it (R43, the same carve-out core-foundation uses for exports and module toggling).
 
 Dependencies (implementation order): core-foundation (1), api-gateway (2), identity (3); this change is 4. Its event group requires jobs-and-events (5) and its MCP group requires mcp-host (6).
 

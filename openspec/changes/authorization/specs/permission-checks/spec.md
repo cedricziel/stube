@@ -124,7 +124,7 @@ After a tuple or membership change commits, every check that starts afterwards S
 
 ### Requirement: ACL epoch tracks visibility changes
 
-The system SHALL increase a household's ACL epoch in every committed transaction that writes or removes a tuple able to change visibility, changes a membership, or removes an object's relationships.
+The system SHALL increase a household's ACL epoch in every committed transaction that writes or removes a tuple able to change visibility, changes a membership, or removes an object's relationships. A tuple able to change visibility that passes its `expires_at` SHALL increase the epoch no later than the first epoch read after that instant, as deleting the tuple would; the epoch SHALL NOT wait for the prune job to delete the tuple.
 
 #### Scenario: Share bumps the epoch
 
@@ -138,6 +138,21 @@ The system SHALL increase a household's ACL epoch in every committed transaction
 #### Scenario: Unrelated write leaves the epoch
 
 - **WHEN** a module writes a tuple on a relation that no type's visibility permission reads
+- **THEN** the household's ACL epoch is unchanged
+
+#### Scenario: Expired share bumps the epoch
+
+- **WHEN** account X shared folder F with Y with `expires_at` T, a module read the epoch E before T, and no tuple was written or deleted since
+- **THEN** the first epoch read after T returns a value greater than E, the same change deleting the tuple would cause, while the expired tuple is still stored
+
+#### Scenario: Sync state from before the expiry is rejected
+
+- **WHEN** Y's client holds a `/changes` state issued before T for a collection in F, and calls `/changes` with it after T
+- **THEN** the response is 410 with problem type `urn:stube:problem:cannot-calculate-changes`, and Y's next full list of the collection omits F's objects
+
+#### Scenario: Expiry of a non-visibility tuple leaves the epoch
+
+- **WHEN** a tuple on a relation that no type's visibility permission reads passes its `expires_at`
 - **THEN** the household's ACL epoch is unchanged
 
 ### Requirement: Batch check

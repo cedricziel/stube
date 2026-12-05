@@ -334,7 +334,7 @@ Creating, changing or deleting a share, creating or revoking a link, and creatin
 
 ### Requirement: Sharing over MCP matches REST
 
-The MCP tools `core_share`, `core_unshare`, `core_list_shares`, `core_create_share_link` and `core_revoke_share_link` SHALL call the same service functions as the REST endpoints and return the same results and errors for the same principal.
+The MCP tools `core_share`, `core_unshare`, `core_list_shares` and `core_revoke_share_link` SHALL call the same service functions as the REST endpoints and return the same results and errors for the same principal.
 
 #### Scenario: Same shares on both paths
 
@@ -348,14 +348,43 @@ The MCP tools `core_share`, `core_unshare`, `core_list_shares`, `core_create_sha
 
 ### Requirement: Exposing tools require confirmation
 
-`core_share`, `core_unshare`, `core_create_share_link` and `core_revoke_share_link` SHALL be annotated destructive, SHALL require an `idempotency_key` and user confirmation, and SHALL NOT place user-controlled text in the confirmation message. Confirmation protects honest clients from model mistakes, not against a malicious client.
+`core_share`, `core_unshare` and `core_revoke_share_link` SHALL be annotated destructive, SHALL require an `idempotency_key` and user confirmation, and SHALL NOT place user-controlled text in the confirmation message. Confirmation protects honest clients from model mistakes, not against a malicious client.
 
-#### Scenario: Link creation awaits confirmation
+#### Scenario: Share awaits confirmation
 
-- **WHEN** an agent calls `core_create_share_link` on album A
-- **THEN** no link exists until the user confirms, and the confirmation names the object by global ID, not by title
+- **WHEN** an agent calls `core_share` on album A
+- **THEN** no share exists until the user confirms, and the confirmation names the object by global ID, not by title
 
 #### Scenario: Missing idempotency key
 
-- **WHEN** an agent calls `core_create_share_link` without `idempotency_key`
+- **WHEN** an agent calls `core_share` without `idempotency_key`
 - **THEN** the tool returns an error result with problem type `urn:stube:problem:validation`
+
+#### Scenario: Retried share with the same key
+
+- **WHEN** an agent calls `core_share` on album A twice with the same `idempotency_key` and the same arguments, confirming the first call
+- **THEN** one share exists and the second call returns the same result as the first
+
+### Requirement: Share links are created over REST only
+
+The system SHALL NOT offer an MCP tool that creates a share link, and SHALL NOT return a share-link token or link URL in any MCP result. A share-link token is an anonymous bearer that reaches household data from outside the household, and user confirmation cannot stop a malicious MCP client from keeping it. Share links SHALL be created only with `POST /api/v1/share-links`.
+
+#### Scenario: No link-creation tool
+
+- **WHEN** an agent acting for account X, who holds `share` on album A, lists tools
+- **THEN** no tool creates a share link
+
+#### Scenario: Calling the tool name fails
+
+- **WHEN** an agent calls a tool named `core_create_share_link` on album A
+- **THEN** the call fails with JSON-RPC error `-32602` as for any unknown tool, and no link exists
+
+#### Scenario: Denied account gets the same answer
+
+- **WHEN** an agent acting for account Y, who lacks `share` on album A, calls `core_create_share_link` on A
+- **THEN** the call fails with JSON-RPC error `-32602`, the same as for account X, so the response reveals nothing about Y's rights
+
+#### Scenario: REST still creates links
+
+- **WHEN** account X calls `POST /api/v1/share-links` on album A with an `Idempotency-Key`
+- **THEN** the response is 201 with the token, as before
