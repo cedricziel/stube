@@ -2,14 +2,14 @@
 
 Each group is one PR (under ~500 changed lines). Within a task, write the named test first and watch it fail. Groups 1 to 17 need only core-foundation; groups 18 to 20 wait for the change named in their `Requires:` lines.
 
-## 1. stube-core: extractors and route contracts (scope `core`)
+## 1. stube-sdk: extractors and route contracts (scope `core`)
 
-- [ ] 1.1 Add `http`, `futures`, `utoipa` (with `macros`, R65, re-exported as `stube_core::openapi`); `cargo tree -p stube-core -e normal` shows no crate outside R5/R65 plus core-foundation's list.
+- [ ] 1.1 Add `http`, `futures`, `utoipa` (with `macros`, R65, re-exported as `stube_sdk::openapi`); `cargo tree -p stube-sdk -e normal` shows no crate outside R5/R65 plus core-foundation's list.
 - [ ] 1.2 `FromRequestParts` for core-foundation's `Principal`, `Option<Principal>` and `HouseholdPrincipal`; failing tests `principal_extractor_rejects_anonymous_with_401_problem`, `principal_extractor_reads_principal_from_extensions`, `household_principal_without_household_is_403_household_required`.
 - [ ] 1.3 `IntoResponse for Problem`; failing test `problem_response_has_problem_json_content_type_and_status`.
 - [ ] 1.4 `RouteSpec`, `ProtocolSpec`, `RouteMeta` (defaults by method), `Deprecation`, registered as R25 contribution types; failing tests `route_meta_defaults_write_for_post`, `deprecation_shorter_than_180_days_is_rejected`.
 
-## 2. stube-core: conditional requests and pagination types (scope `core`)
+## 2. stube-sdk: conditional requests and pagination types (scope `core`)
 
 - [ ] 2.1 `ETag`, `IfMatch`, `IfNoneMatch`, `NotModified` with coding-suffix stripping; failing tests `if_match_mismatch_returns_412_precondition_failed`, `if_match_star_matches_existing`, `if_match_accepts_gzip_suffixed_etag`, `if_none_match_hit_returns_304_with_etag`.
 - [ ] 2.2 `PageRequest`, `Page<T>`, `Cursors` and `Changes` service traits, `SyncState` encoding, `Idempotency` trait and types; failing tests `limit_defaults_to_50_and_clamps_to_200`, `page_serializes_next_cursor_null`, `sync_state_round_trips_epoch_and_seq`, `garbage_sync_state_is_rejected`.

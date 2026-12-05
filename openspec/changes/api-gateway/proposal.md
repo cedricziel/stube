@@ -8,7 +8,7 @@ core-foundation gives Stube modules, tenancy, principals and problem details, bu
 
 - New core crate `stube-gateway` with a route table that every core and module route is registered in (`RouteSpec` for REST, `ProtocolSpec` for protocols) and that drives one fixed tower pipeline: request id, tracing, CORS, compression, error rendering, route lookup (fail closed), per-IP rate limit, body limit, authentication (bearer token or, on protocol routes, app password), scope check, household binding with per-household module enablement, per-principal rate limits, idempotency, deprecation headers, request timeout.
 - REST mounts: core under `/api/v<major>/`, modules under `/api/<module>/v<major>/`. Protocol mounts under `/dav/<module>/` with any HTTP method (WebDAV extensions included) and protocol-native errors. `/.well-known/<name>` redirects for names modules claim.
-- `stube-core` gains the handler-facing pieces: the `Principal` extractor (the type itself is core-foundation's), `Problem` as a response, `RouteSpec`/`ProtocolSpec`/`RouteMeta`, `ETag`/`IfMatch`/`IfNoneMatch`, `Page<T>` with sealed cursors, the JMAP-style `Changes` service, and the `Idempotency` trait shared with mcp-host.
+- `stube-sdk` gains the handler-facing pieces: the `Principal` extractor (the type itself is core-foundation's), `Problem` as a response, `RouteSpec`/`ProtocolSpec`/`RouteMeta`, `ETag`/`IfMatch`/`IfNoneMatch`, `Page<T>` with sealed cursors, the JMAP-style `Changes` service, and the `Idempotency` trait shared with mcp-host.
 - `Idempotency-Key` support for mutations of household principals, stored in `core.idempotency_keys` for 24 h, with replay, sealed replay for secret-bearing responses, reuse (422), in-flight (409) and lock-token takeover rules.
 - `/changes` support: commit-ordered change counters and a change log in `core`, invalidated by the household's permission epoch.
 - Versioning and deprecation policy: major version in the path; deprecated operations send `Deprecation` (RFC 9745) and `Sunset` (RFC 8594).
@@ -47,7 +47,7 @@ None.
 
 ## Impact
 
-- New crates `server/crates/stube-gateway` and test-only `server/crates/stube-openapi-fixtures`; new deps `tower-http`, `utoipa`, `governor`, `sha2`, `hkdf`, `base64`. `stube-core` gains `http`, `futures`, `utoipa`.
+- New crates `server/crates/stube-gateway` and test-only `server/crates/stube-openapi-fixtures`; new deps `tower-http`, `utoipa`, `governor`, `sha2`, `hkdf`, `base64`. `stube-sdk` gains `http`, `futures`, `utoipa`.
 - `server/crates/stube`: `app()` delegates to the gateway; new `openapi` subcommand.
 - Migrations in `stube-gateway`: `core.idempotency_keys`, `core.change_counters`, `core.change_log`.
 - Configuration sections registered by the gateway: `[server.cors]`, `[server.rate_limit]` (R45).

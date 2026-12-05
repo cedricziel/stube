@@ -4,7 +4,7 @@
 
 Today `server/crates/stube/src/lib.rs` builds a bare axum `Router` with `/healthz` and `/.well-known/stube`. `core-foundation` (change 1, the only hard dependency) provides: `Principal`, `Role`, `AccountId`, `TokenVerifier`, `AppPasswordVerifier` (R20, R60); `ModuleCtx::begin(&TxScope) -> HouseholdTx` and `InstanceTx` (R21); the RLS helpers `core.enable_tenant_isolation` / `core.enable_instance_scope(regclass, cmds)` (R22); the typed `Contributions` registry (R25) and the `CoreModule` pseudo-module (R26); the `Sealer` service with `derive(purpose, context) -> DerivedKey` (R27, R59); `core.households` with `deleted_at`; `core.household_modules` (R51); the well-known claim registry (R54); the core problem registry (R11); sectioned configuration. This change builds the HTTP surface on those. `identity` (3) later supplies the production `TokenVerifier`, app passwords (R55) and `core.memberships`; `authorization` (4) supplies `Authz::acl_epoch`. Motivation: proposal.md.
 
-Constraint: modules depend on `stube-core` (plus pure helper crates, R58). Everything a handler touches lives in `stube-core`; `stube-gateway` holds layers and storage.
+Constraint: modules depend on `stube-sdk` (plus pure helper crates, R58). Everything a handler touches lives in `stube-sdk`; `stube-gateway` holds layers and storage.
 
 ## Goals / Non-Goals
 
@@ -26,7 +26,7 @@ Constraint: modules depend on `stube-core` (plus pure helper crates, R58). Every
 
 | Crate           | Adds                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `stube-core`    | `http` module: `FromRequestParts` for core-foundation's `Principal` and `Option<Principal>`, `HouseholdPrincipal` (403 `household-required` when `household_id` is `None`); `IntoResponse for Problem`; `RouteSpec`, `ProtocolSpec`, `RouteMeta`, `ScopeLevel`, `IdempotencyMode`, `AuthMethods`, `ErrorFormat`, `Deprecation`; `ETag`, `IfMatch`, `IfNoneMatch`, `NotModified`; `Page<T>`, `PageRequest`, `Cursors` service; `Changes` service, `SyncState`, `ChangeKind`; `Idempotency` trait. New deps: `http`, `futures`, `utoipa` with `macros` (R65), re-exported as `stube_core::openapi`. |
+| `stube-sdk`    | `http` module: `FromRequestParts` for core-foundation's `Principal` and `Option<Principal>`, `HouseholdPrincipal` (403 `household-required` when `household_id` is `None`); `IntoResponse for Problem`; `RouteSpec`, `ProtocolSpec`, `RouteMeta`, `ScopeLevel`, `IdempotencyMode`, `AuthMethods`, `ErrorFormat`, `Deprecation`; `ETag`, `IfMatch`, `IfNoneMatch`, `NotModified`; `Page<T>`, `PageRequest`, `Cursors` service; `Changes` service, `SyncState`, `ChangeKind`; `Idempotency` trait. New deps: `http`, `futures`, `utoipa` with `macros` (R65), re-exported as `stube_sdk::openapi`. |
 | `stube-gateway` | Route table, layers, OpenAPI composition, `PgIdempotency`, `PgChanges`, `SealedCursors`, rate limiter, migrations, `[server.cors]` and `[server.rate_limit]` config sections (R45). Deps: `tower-http`, `utoipa`, `governor`, `sha2`, `hkdf`, `base64`.                                                                                                                                                                                                                                                                                                                                                      |
 | `stube`         | `app()` calls `stube_gateway::build(...)`; `stube openapi` subcommand; registers verifiers.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 
@@ -137,7 +137,7 @@ Client IP: socket peer unless in `[server] trusted_proxies`, then the right-most
 
 ### 8. Idempotency
 
-Trait in `stube-core` (shared with mcp-host):
+Trait in `stube-sdk` (shared with mcp-host):
 
 ```rust
 pub struct IdemKey<'a> { pub principal: &'a Principal, pub key: &'a str, pub fingerprint: [u8; 32], pub sealed: bool }
@@ -290,7 +290,7 @@ Owned tables: `core.idempotency_keys` (transient), `core.change_counters`, `core
 
 ## Migration Plan
 
-1. Land `stube-core` additions, then gateway migrations `0001_idempotency_keys`, `0002_changes` (forward-only, R23) via core-foundation's runner.
+1. Land `stube-sdk` additions, then gateway migrations `0001_idempotency_keys`, `0002_changes` (forward-only, R23) via core-foundation's runner.
 2. Switch `stube::app()` to the gateway with `DenyAll` verifiers; `/healthz` and `/.well-known/stube` unchanged.
 3. Commit `server/openapi.json` and `stube_api`; enable the CI job.
 4. Group 18 adds the membership clause and wires identity's verifiers; group 19 wires `acl_epoch`; group 20 adds the purge subscriber.
