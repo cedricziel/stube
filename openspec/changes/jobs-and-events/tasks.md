@@ -130,6 +130,7 @@ Requires: mcp-host group 5 ("Tool pipeline"); mcp-host group 6 ("Core tools and 
   - `leader_connection_drop_discards_its_positions_and_new_leader_continues`
   - `consumers_skip_sequence_gaps`
 - [ ] 12.2 Add `stube_events_sequencer_lag_seconds`. Prove with failing test `open_writing_tx_raises_sequencer_lag`.
+- [ ] 12.3 Assign the dense per-household `household_position` and maintain `core.event_household_heads` in the sequencing transaction (D7). Prove with failing tests `household_positions_are_dense_per_household` and `other_household_commits_do_not_advance_household_head`.
 
 ## 13. Router and delivery lanes
 
@@ -167,6 +168,13 @@ Requires: mcp-host group 5 ("Tool pipeline"); mcp-host group 6 ("Core tools and 
   - `household_deleted_keeps_its_events_for_lagging_subscribers`
   - `household_row_hard_delete_keeps_events`
   - `module_purged_deletes_only_that_modules_jobs`
+- [ ] 15.4 Make the household purge quiesce H's jobs: set `cancel_requested` on running household jobs, fail enqueue with `household-deleted` and skip promotion and claim once `core.households.deleted_at` is set, and repeat the purge pass until no scheduled, pending or running household job of H remains (D3, D5, D9). Prove with failing tests:
+  - `household_deleted_requests_cancel_of_running_jobs`
+  - `running_job_retry_after_household_deleted_ends_cancelled`
+  - `enqueue_in_deleted_household_fails_household_deleted`
+  - `claim_skips_jobs_of_deleted_household`
+  - `purge_repeats_until_racing_follow_up_is_cancelled`
+  - `instance_purge_job_for_deleted_household_still_runs`
 - [ ] 15.3 Add `Events::lanes_passed` (R68) and make retention use the same predicate. Prove with failing tests:
   - `lanes_passed_true_when_all_matching_lanes_passed`
   - `lanes_passed_false_with_one_lagging_lane`
@@ -208,6 +216,10 @@ Requires: mcp-host group 5 ("Tool pipeline"); mcp-host group 6 ("Core tools and 
   - `unparseable_last_event_id_gets_reset_invalid_id`
   - `more_than_10000_behind_gets_reset`
   - `id_ahead_of_head_gets_reset`
+- [ ] 18.4 Use household positions for every SSE `id`, the reset id and the 10,000-behind window, never the instance `core.event_position` (D8). Prove with failing tests:
+  - `sse_ids_unaffected_by_other_household_commits`
+  - `reset_id_is_household_head_not_instance_head`
+  - `behind_window_counts_household_positions_only`
 - [ ] 18.3 Add the `types` opt-in with per-event `Authz::check` and batch dedupe. Prove with failing tests:
   - `readable_rename_sent_as_cloudevent`
   - `unreadable_subject_dropped`

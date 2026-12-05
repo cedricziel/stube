@@ -8,7 +8,7 @@ Pushes change notifications to clients over Server-Sent Events, scoped to the to
 
 ### Requirement: Event stream endpoint
 
-The system SHALL serve `GET /api/v1/events` as `text/event-stream` to an authenticated user, service or agent principal of a household, delivering only events of the token's household, in position order, with the event position as SSE `id`.
+The system SHALL serve `GET /api/v1/events` as `text/event-stream` to an authenticated user, service or agent principal of a household, delivering only events of the token's household, in position order, with the event's household position as SSE `id`. The household position is a per-household counter that only the household's own events advance; the instance-wide event position SHALL NOT appear in any SSE field.
 
 #### Scenario: Authenticated stream
 
@@ -29,6 +29,11 @@ The system SHALL serve `GET /api/v1/events` as `text/event-stream` to an authent
 
 - **WHEN** household B commits changes while a member of household A is connected
 - **THEN** the member of A receives nothing about them
+
+#### Scenario: Ids do not reveal other households' activity
+
+- **WHEN** a member of household A receives an event with `id: 41`, household B then commits 500 events, and A commits one more
+- **THEN** the next event the member of A receives has `id: 42`
 
 ### Requirement: Discovery of the event stream
 
@@ -122,7 +127,7 @@ The system SHALL re-validate a stream's principal (membership, token revocation,
 
 ### Requirement: Resume with Last-Event-ID
 
-The system SHALL, when a request carries `Last-Event-ID` within the retained log and at most 10,000 household events behind the database head, replay every missed event after it before switching to live delivery, without gaps or duplicates, on any server process.
+The system SHALL, when a request carries `Last-Event-ID` within the retained log and at most 10,000 household positions behind the household's head, replay every missed event after it before switching to live delivery, without gaps or duplicates, on any server process.
 
 #### Scenario: Short disconnect
 
@@ -136,7 +141,7 @@ The system SHALL, when a request carries `Last-Event-ID` within the retained log
 
 ### Requirement: Reset when too far behind
 
-The system SHALL send a `reset` event carrying the current head as its `id`, and then continue live, when `Last-Event-ID` is older than the retained log, more than 10,000 events behind, ahead of the head, or unparseable; the client must then resync every collection through `/changes`.
+The system SHALL send a `reset` event carrying the household's current head (its highest household position) as its `id`, and then continue live, when `Last-Event-ID` is older than the household's retained log, more than 10,000 household positions behind that head, ahead of it, or unparseable; the client must then resync every collection through `/changes`.
 
 #### Scenario: Client offline for two weeks
 
@@ -152,6 +157,16 @@ The system SHALL send a `reset` event carrying the current head as its `id`, and
 
 - **WHEN** a client sends `Last-Event-ID: abc`
 - **THEN** the first event is `reset` with reason `invalid-id`
+
+#### Scenario: Reset id ignores other households
+
+- **WHEN** a member of household A whose head is 42 sends `Last-Event-ID: abc` twice while household B commits 10,000 events in between
+- **THEN** both `reset` events carry `id: 42`
+
+#### Scenario: Unauthenticated resume
+
+- **WHEN** a request without an access token opens `GET /api/v1/events` with `Last-Event-ID: abc`
+- **THEN** the response is 401 with problem type `urn:stube:problem:unauthenticated` and no head is revealed
 
 ### Requirement: Heartbeats
 

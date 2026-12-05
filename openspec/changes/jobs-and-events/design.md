@@ -30,7 +30,7 @@ The MCP job tools are specified here but land after mcp-host (tasks group 10).
 
 ### D1. Tables and ownership (schema `core`)
 
-`stube-jobs` owns `core.jobs`, `core.job_schedules`, `core.events`, `core.event_subscriptions`, `core.event_lanes`, and the sequence `core.event_position`. It ships forward-only migrations `0001_jobs.sql` and `0002_events.sql` (R23).
+`stube-jobs` owns `core.jobs`, `core.job_schedules`, `core.events`, `core.event_subscriptions`, `core.event_lanes`, `core.event_household_heads`, and the sequence `core.event_position`. It ships forward-only migrations `0001_jobs.sql` and `0002_events.sql` (R23).
 
 ```sql
 CREATE TYPE core.job_state AS ENUM
@@ -88,7 +88,8 @@ CREATE TABLE core.events (
   household_id uuid NOT NULL,                  -- no FK: events outlive the household row (D9)
   txid         xid8 NOT NULL DEFAULT pg_current_xact_id(),
   seq          bigint GENERATED ALWAYS AS IDENTITY,
-  position     bigint UNIQUE,                  -- NULL until sequenced (D7)
+  position     bigint UNIQUE,                  -- NULL until sequenced (D7); instance-wide, never sent to clients
+  household_position bigint,                   -- NULL until sequenced; dense per household, the SSE id (D8)
   type         text NOT NULL,
   module       text NOT NULL,
   subject      text NOT NULL,
@@ -99,6 +100,12 @@ CREATE TABLE core.events (
 ) WITH (fillfactor = 80);
 CREATE INDEX events_unsequenced ON core.events (txid, seq) WHERE position IS NULL;
 CREATE INDEX events_household   ON core.events (household_id, position);
+CREATE UNIQUE INDEX events_household_position ON core.events (household_id, household_position);
+
+CREATE TABLE core.event_household_heads (      -- per-household SSE head, written only by the sequencer
+  household_id uuid PRIMARY KEY,               -- no FK, like core.events (D9)
+  head         bigint NOT NULL                 -- highest household_position assigned
+);
 
 CREATE TABLE core.event_subscriptions (        -- one row per subscriber: the scan watermark
   subscriber    text PRIMARY KEY,              -- '<module>.<name>'
@@ -134,6 +141,8 @@ SELECT core.enable_instance_scope('core.events', ARRAY['SELECT','UPDATE','DELETE
 SELECT core.enable_tenant_isolation('core.event_lanes');
 SELECT core.enable_instance_scope('core.event_lanes', ARRAY['SELECT','INSERT','UPDATE','DELETE']);
 SELECT core.enable_instance_scope('core.event_subscriptions', ARRAY['SELECT','INSERT','UPDATE','DELETE']);
+SELECT core.enable_tenant_isolation('core.event_household_heads');
+SELECT core.enable_instance_scope('core.event_household_heads', ARRAY['SELECT','INSERT','UPDATE']);
 ```
 
 Household work runs in `HouseholdTx` and sees only its own rows: enqueue, publish, job handler and subscriber transactions, the lane cursor advance (D7), and household admin queries. Instance rows (`household_id NULL`) never match `core.current_household()`. The following run in `InstanceTx`: claiming, promotion, reaping, schedules, sequencing, lane routing and claiming, pruning, the SSE live tail, instance-admin queries, and instance-scope subscribers such as purges (R40). `core.jobs` and `core.job_schedules` are the only tenant tables with nullable `household_id` (R17).
@@ -232,7 +241,7 @@ Contribution records (`job-kind`, `recurring-job`, `event-type`, `event-subscrib
 
 ### D3. Enqueue
 
-1. Validate that the kind is registered. The registry is built at startup from every compiled-in module, so worker and server agree. The household comes from the `HouseholdTx`. If the kind's module is disabled for that household (`core.household_modules`, R51), enqueue fails with `module-disabled`.
+1. Validate that the kind is registered. The registry is built at startup from every compiled-in module, so worker and server agree. The household comes from the `HouseholdTx`. If the kind's module is disabled for that household (`core.household_modules`, R51), enqueue fails with `module-disabled`. If the household is soft-deleted (`core.households.deleted_at` set), enqueue fails with `household-deleted` (D9).
 2. Lock the fairness bucket with `SELECT pg_advisory_xact_lock(hashtextextended(queue||household||priority, 0))` so that concurrent enqueues into the same bucket serialize.
 3. Compute `vstart` (D4). Then run `INSERT … ON CONFLICT (household_id, kind, dedup_key) WHERE dedup_key IS NOT NULL AND state IN ('scheduled','pending') DO NOTHING RETURNING id`. If no row comes back, select the existing id. A dedup no-op changes nothing, so it cannot shift the household's clock.
 4. If `run_at > now()`, the job is inserted as `scheduled` and gets its `vstart` at promotion.
@@ -276,6 +285,8 @@ WHERE id IN (SELECT c.id FROM core.jobs c
              WHERE c.state='pending' AND c.queue=$q AND c.kind = ANY($known_kinds)
                AND (c.household_id IS NULL OR NOT EXISTS (SELECT 1 FROM core.household_modules m
                     WHERE m.household_id=c.household_id AND m.module=c.module AND NOT m.enabled))
+               AND (c.household_id IS NULL OR NOT EXISTS (SELECT 1 FROM core.households h
+                    WHERE h.id=c.household_id AND h.deleted_at IS NOT NULL))  -- D9
              ORDER BY c.vstart, c.priority DESC, c.id
              LIMIT $free_permits FOR UPDATE SKIP LOCKED)
 RETURNING id, household_id, kind, payload, attempt, max_attempts, claim_token;
@@ -343,10 +354,16 @@ WITH ready AS (
   WHERE position IS NULL AND txid < pg_snapshot_xmin(pg_current_snapshot())
   ORDER BY txid, seq LIMIT 1000 FOR UPDATE)
 -- positions assigned in a loop over `ready` in (txid, seq) order, nextval each
-UPDATE core.events SET position = nextval('core.event_position') WHERE id = $each;
+UPDATE core.events SET position = nextval('core.event_position'),
+       household_position = $household_next WHERE id = $each;
+-- one upsert per household in the batch: head = its last household_position
+INSERT INTO core.event_household_heads (household_id, head) VALUES ($h, $head)
+  ON CONFLICT (household_id) DO UPDATE SET head = EXCLUDED.head;
 SELECT pg_notify('core_events_sequenced', $max_position::text);
 COMMIT;
 ```
+
+`household_position` is `head + 1, head + 2, …` for that household's rows in the batch, read from `core.event_household_heads` under the same advisory lock, so it is dense and gap-free per household and only the leader writes it. `position` stays the instance-wide order for lanes, routing and retention; it never leaves the server.
 
 **Guarantees.** Positions strictly increase and are final once visible: no consumer ever sees position p and later finds a smaller one. Sequence gaps are possible after a rolled-back sequencing transaction, so consumers read "next existing position", never "position + 1".
 
@@ -428,13 +445,13 @@ Each server process has one hub task. On `core_events_sequenced`, or on a 1 s ti
 2. **Limits:** 4 streams per (account, client) and `[jobs.sse] max_connections` (2,000) per instance. Over the limit: 429 `rate-limited` with `Retry-After: 10`.
 3. **Re-validation** every 60 s, immediately on `dev.stube.core.membership.removed` for this account and household, and on `dev.stube.core.token.revoked` whose `sid` matches the stream's token (R64). It checks the membership, the revoked `sid` and the token `exp`. A failure sends `reauth` and closes the stream.
 4. **`types`:** comma-separated patterns using the D7 syntax. Only types declared `client_visible` with a `read_permission` can match.
-5. **Resume.** The head is the database head, `SELECT max(position) FROM core.events`, not the process's `hub_head`. Send `reset` and start live when `Last-Event-ID` is any of:
+5. **Resume.** SSE ids are **household positions** (`core.events.household_position`), never the instance-wide `position`, so no value a client sees moves when another household commits. The head is the household's database head, `SELECT head FROM core.event_household_heads WHERE household_id = $h` (0 when absent) in a `HouseholdTx`, not the process's `hub_head`. Send `reset` and start live when `Last-Event-ID` is any of:
    - unparseable;
-   - lower than the oldest retained position;
-   - greater than the database head;
-   - more than 10,000 household events behind the head.
+   - lower than the household's oldest retained household position;
+   - greater than the household head;
+   - more than 10,000 behind the household head (`head − id`, exact because household positions are dense).
 
-   Otherwise subscribe to the hub first, replay `SELECT … WHERE position > $id ORDER BY position` in a `HouseholdTx` up to the database head, then switch to live and drop live messages with position ≤ last replayed. If the hub lags behind the database head, replay continues until the hub catches up. A lagging process therefore never causes a spurious `reset`.
+   Otherwise subscribe to the hub first, replay `SELECT … WHERE household_id = $h AND household_position > $id ORDER BY household_position` in a `HouseholdTx` up to the household head, then switch to live and drop live messages with household position ≤ last replayed. If the hub lags behind the database head, replay continues until the hub catches up. A lagging process therefore never causes a spurious `reset`.
 
 6. **Filter.** `state` path: if the event has `collection` and its module is visible, record `changed[household][collection] = coll_state` in a 250 ms window. `cloudevent` path: the type matches the requested patterns, then `Authz::check(principal, read_permission, subject)`. Checks are deduplicated per subject within a hub batch. Freshness after revocation comes from authorization's revision-keyed cache.
 7. **Heartbeat** comment every 25 s.
@@ -463,8 +480,8 @@ data: {"@type":"Reauth"}
 ```
 
 - `StateChange` follows RFC 8620 §7.1: `changed` is keyed by account id, which is the household id in Stube, and then by type.
-- `state.id` is the highest position coalesced into it.
-- `reset` carries `id: <database head>`. EventSource keeps the last event ID when an event has no `id` field, so an id-less reset would make the browser resend the pruned id and loop. Reset reasons: `too-far-behind`, `invalid-id`, `slow-consumer`.
+- Every SSE `id` is a household position: `state.id` is the highest household position coalesced into it, and a `cloudevent` carries its event's household position. The hub still reads by instance `position` internally.
+- `reset` carries `id: <household head>`. EventSource keeps the last event ID when an event has no `id` field, so an id-less reset would make the browser resend the pruned id and loop. Reset reasons: `too-far-behind`, `invalid-id`, `slow-consumer`.
 - Deletion events usually fail the subject check, because their tuples are removed in the same transaction. Clients learn of deletions through `StateChange` → `/changes` (`destroyed`).
 - `StateChange` checks only the module scope. It reveals that a household collection changed, never which object or what changed, and it costs no authz calls.
 
@@ -478,8 +495,13 @@ data: {"@type":"Reauth"}
 
 - **`dev.stube.core.household.deleted`**, subscriber `core.jobs-household-purge`. In its delivery transaction it closes H's SSE streams with `reauth` and enqueues the instance job `core.jobs-household-purge` (dedup key `household:<H>`). That job, in batches of 1,000:
   - cancels H's `scheduled` and `pending` household jobs (instance jobs are never touched, so other crates' purge jobs are safe);
+  - sets `cancel_requested` on H's `running` household jobs, so their next heartbeat fires `cancelled()` and D5 ends them `cancelled` (a `Retry` outcome no longer requeues them);
   - deletes H's schedules;
   - deletes H's finished jobs.
+
+  It then checks quiescence: if H still has a `scheduled`, `pending` or `running` household job, the purge job returns `Retry` (backoff 5 s, capped at 60 s, never dead-lettered, like instance lanes) and repeats the whole pass. It finishes only when H has none. A handler that already passed its cancel check and returns `Done` commits that last transaction; the next pass deletes its finished row.
+
+  Nothing new can start for H meanwhile. Enqueue (D3) and promotion fail closed once `core.households.deleted_at` is set, and the claim query (D5) skips H's household jobs, so a follow-up enqueued by a handler that read the household before the delete committed is caught by the next quiescence pass. Instance jobs (`household_id NULL`), including every crate's purge jobs for H, are unaffected.
 
   H's events are **not** deleted: they age out through D7 retention, which keeps `household.deleted` until every subscriber has passed it. `core.events` has no FK to `core.households`, so the household row's hard delete does not cascade into the log.
 
@@ -565,13 +587,13 @@ Nothing lands on disk. Jobs and the event log are operational state in Postgres,
 
 ## Migration Plan
 
-1. `0001_jobs.sql` creates the job enum, tables and indexes, and calls the RLS helpers. `0002_events.sql` creates the event tables, the sequence and the lanes, and calls the RLS helpers. Both are additive, forward-only and schema-only (R23).
+1. `0001_jobs.sql` creates the job enum, tables and indexes, and calls the RLS helpers. `0002_events.sql` creates the event tables (including `household_position` and `core.event_household_heads`), the sequence and the lanes, and calls the RLS helpers. Both are additive, forward-only and schema-only (R23).
 2. Deploy: migrations run at startup through the core-foundation runner. `stube worker` refuses to start while `core` migrations are behind.
 3. Rollback: restore the pre-upgrade database backup and run the previous binary (R23). Jobs queued since the backup are lost, but modules re-derive them; clients receive `reset` and resync through `/changes`. Later schema changes to these tables use expand/contract across two releases.
 
 ## Problem types
 
-No new problem types. This change uses core slugs only: `unauthenticated`, `forbidden`, `household-required`, `not-found`, `conflict`, `idempotency-key-reused`, `rate-limited`, `step-up-required`. Job and lane `error_code` values such as `payload-invalid`, `lease-expired`, `panicked`, `cancelled`, `event-pruned` and `module-disabled` are data, not problem types.
+No new problem types. This change uses core slugs only: `unauthenticated`, `forbidden`, `household-required`, `not-found`, `conflict`, `idempotency-key-reused`, `rate-limited`, `step-up-required`. Job and lane `error_code` values such as `payload-invalid`, `lease-expired`, `panicked`, `cancelled`, `event-pruned` and `module-disabled` and `household-deleted` are data, not problem types.
 
 ## Review findings not adopted
 
