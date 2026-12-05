@@ -2,9 +2,9 @@
 
 Each numbered group is one PR of under ~500 changed lines. This is change 7, and changes 1–6 land before it starts, so no group carries a `Requires:` line. Test names are the failing tests written first. Integration tests run against the `stube-db` Postgres test harness and a temporary-directory backend. Race tests use two connections and barriers.
 
-## 1. Contract types in stube-core
+## 1. Contract types in stube-sdk
 
-- [ ] 1.1 Add `stube_core::blobs::BlobHash` with hex `FromStr`/`Display`; prove with failing tests `blob_hash_round_trips_lowercase_hex` and `blob_hash_rejects_uppercase_short_and_non_hex`
+- [ ] 1.1 Add `stube_sdk::blobs::BlobHash` with hex `FromStr`/`Display`; prove with failing tests `blob_hash_round_trips_lowercase_hex` and `blob_hash_rejects_uppercase_short_and_non_hex`
 - [ ] 1.2 Add `ByteRange` and `resolve(size)`; prove with `byte_range_resolves_suffix_open_and_bounded` and `byte_range_beyond_size_is_unsatisfiable`
 - [ ] 1.3 Add `BlobMeta`, `BlobRead`, `ByteStream`, `PutReceipt`, `Grant`, `BlobError` (all `#[non_exhaustive]`) and `From<BlobError> for Problem` per the Problem types table; prove with `blob_error_maps_to_problem_type_and_status` (table-driven over every variant)
 - [ ] 1.4 Add the `Blobs` trait (`BoxFuture`) and `ModuleCtx::blobs()` gated by the `blobs` capability, plus the WIT sketch `stube:core/blobs` in the crate docs; prove with `blobs_accessor_errors_without_declared_capability` and `module_ctx_blobs_handle_is_bound_to_module_id`

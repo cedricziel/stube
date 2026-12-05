@@ -6,7 +6,7 @@ Files and Photos both store large binary content, and Photos derives more (thumb
 
 ## What Changes
 
-- New core crate `stube-blobs` implementing the `Blobs` trait declared in `stube-core`; `ModuleCtx` gains `blobs()`.
+- New core crate `stube-blobs` implementing the `Blobs` trait declared in `stube-sdk`; `ModuleCtx` gains `blobs()`.
 - Blobs are addressed by BLAKE3 (hex) and deduplicated per household only. They are stored as raw bytes via `object_store` (local filesystem or S3-compatible), which the instance admin configures in `stube.toml`.
 - On-disk layout `v1/<household_id>/<aa>/<bb>/<blake3>`, with a per-household `manifest.jsonl` that maps each blob to its owners and path hints. An admin can recover files without Stube.
 - Modules attach blobs to their objects with `reference(blob, owner, grant)` and detach them with `release`. A grant is the caller's claim from an upload, `view` on an object that already references the blob, or a receipt from a server-side `put`. This closes the guess-the-hash oracle. Unreferenced blobs are garbage collected after a grace period.
@@ -73,7 +73,7 @@ MCP adds one tool, `core_storage_usage` (read-only), which returns the same docu
 
 ## Impact
 
-- New crate `server/crates/stube-blobs`. New items in `stube-core` (`Blobs`, `BlobHash`, `BlobMeta`, `ByteRange`, `BlobError`, `ModuleCtx::blobs`).
+- New crate `server/crates/stube-blobs`. New items in `stube-sdk` (`Blobs`, `BlobHash`, `BlobMeta`, `ByteRange`, `BlobError`, `ModuleCtx::blobs`).
 - New tables in schema `core`: `blobs`, `blob_refs`, `blob_claims`, `blob_charges`, `uploads`, `storage_quotas`, `storage_usage`. Event subscribers for `household.deleted`, `membership.removed` and `module.purged`. Export ZIPs (R56) are stored as ordinary blobs.
 - New `[blobs]` section in `stube.toml`. New dependencies: `object_store` (features `aws`), `blake3`, `sha2`.
 - The OpenAPI document gains the endpoints above. The Dart client is regenerated and `stube_core` (Dart) gains a resumable upload client.

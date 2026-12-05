@@ -2,7 +2,7 @@
 
 ## Context
 
-See proposal.md for motivation. Today `stube-core` has only `Module`/`Manifest`/`Registry`, and `stube` serves `/healthz` and `/.well-known/stube`. This is change 7, and it relies on changes 1–6:
+See proposal.md for motivation. Today `stube-sdk` has only `Module`/`Manifest`/`Registry`, and `stube` serves `/healthz` and `/.well-known/stube`. This is change 7, and it relies on changes 1–6:
 
 - core-foundation:
   - `ModuleCtx` and capability declarations (R50; modules declare `blobs`).
@@ -37,7 +37,7 @@ See proposal.md for motivation. Today `stube-core` has only `Module`/`Manifest`/
 
 ## Decisions
 
-### 1. Contract types in `stube-core` (`blobs` module)
+### 1. Contract types in `stube-sdk` (`blobs` module)
 
 ```rust
 pub struct BlobHash([u8; 32]);            // FromStr/Display = 64 lowercase hex chars
