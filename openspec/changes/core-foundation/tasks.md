@@ -128,6 +128,7 @@ Requires: jobs-and-events group 3 ("Enqueue, dedup and fairness"); jobs-and-even
 
 - [ ] 18.1 Add `PurgeHook` and the default reverse-FK purge; prove with failing tests `tests/purge.rs::default_purge_removes_only_that_households_rows`, `tests/purge.rs::custom_hook_is_called_instead_of_default`
 - [ ] 18.2 `DELETE /api/v1/household/modules/{id}/data`, job `core.module-purge`, event `dev.stube.core.module.purged`; prove with failing tests `tests/purge.rs::owner_purge_returns_202_and_emits_event_once`, `tests/purge.rs::purge_while_enabled_is_conflict`, `tests/purge.rs::admin_purge_is_forbidden`, `tests/purge.rs::idempotent_retry_returns_same_job`
+- [ ] 18.3 Serialize purge and enabling on the `core.household_modules` row; refuse turning a module on while its purge is pending; re-check under the lock in the job; prove with failing tests `tests/purge.rs::enable_while_purge_pending_is_conflict`, `tests/purge.rs::member_enable_while_purge_pending_is_forbidden`, `tests/purge.rs::job_skips_module_enabled_before_it_runs`, `tests/purge.rs::enable_after_finished_purge_succeeds`, `tests/purge.rs::concurrent_enable_and_purge_never_delete_new_rows`
 
 ## 19. Object resolution (`stube-sdk`, `stube`)
 
