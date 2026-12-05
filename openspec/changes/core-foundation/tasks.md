@@ -8,7 +8,7 @@ Each group is one PR (under ~500 changed lines). Within a task, write the named 
 - [x] 1.2 Add `Id<K>`, `IdKind`, `id_kind!`, `Household`/`HouseholdId`, `Account`/`AccountId`, `Session`/`SessionId` with canonical `Display`; prove with failing test `ids::tests::renders_canonical_lowercase_global_id`
 - [x] 1.3 Add strict `FromStr` for `Id<K>` and untyped `GlobalId`; prove with failing tests `ids::tests::rejects_non_canonical_forms` (uppercase, wrong prefix, missing segment, v4 UUID, overlong segment) and `ids::tests::typed_id_rejects_other_module_or_type`
 - [x] 1.4 Generate IDs with a process-wide `ContextV7`; prove with failing test `ids::tests::ids_generated_in_a_burst_sort_in_generation_order`
-- [ ] 1.5 Add serde (string form) and sqlx `Type`/`Encode`/`Decode` (bare `uuid`); prove with failing test `ids::tests::serde_round_trips_the_string_form` (database round trip in 8.3)
+- [x] 1.5 Add serde (string form) and sqlx `Type`/`Encode`/`Decode` (bare `uuid`); prove with failing test `ids::tests::serde_round_trips_the_string_form` (database round trip in 8.3)
 
 ## 2. Problem details (`stube-sdk`, `stube`)
 

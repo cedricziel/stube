@@ -9,14 +9,9 @@ use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::marker::PhantomData;
 
-use std::sync::Mutex;
+use uuid::Uuid;
 
-use uuid::{ContextV7, Timestamp, Uuid};
-
-/// One counter for the whole process, so IDs within a millisecond stay ordered.
-static CONTEXT: Mutex<ContextV7> = Mutex::new(ContextV7::new());
-
-/// The module and type a typed [`Id`] belongs to. Declare kinds with [`id_kind!`].
+/// The module and type a typed [`Id`] belongs to. Declare kinds with [`id_kind!`](crate::id_kind!).
 pub trait IdKind {
     /// The `<module>` segment, e.g. `core`.
     const MODULE: &'static str;
@@ -59,25 +54,67 @@ pub enum IdError {
 const PREFIX: &str = "stube";
 const MAX_SEGMENT_LEN: usize = 32;
 
-fn is_valid_segment(segment: &str) -> bool {
+/// Whether `segment` matches `[a-z][a-z0-9-]*` with at most 32 characters.
+/// Used by [`id_kind!`](crate::id_kind!) to reject invalid kinds at compile time.
+#[doc(hidden)]
+#[must_use]
+pub const fn is_valid_segment(segment: &str) -> bool {
     let bytes = segment.as_bytes();
-    matches!(bytes.first(), Some(b'a'..=b'z'))
-        && bytes.len() <= MAX_SEGMENT_LEN
-        && bytes
-            .iter()
-            .all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'-'))
+    if bytes.is_empty() || bytes.len() > MAX_SEGMENT_LEN || !bytes[0].is_ascii_lowercase() {
+        return false;
+    }
+    let mut i = 1;
+    while i < bytes.len() {
+        if !matches!(bytes[i], b'a'..=b'z' | b'0'..=b'9' | b'-') {
+            return false;
+        }
+        i += 1;
+    }
+    true
 }
 
-fn parse_uuid(segment: &str) -> Result<Uuid, IdError> {
-    let uuid = Uuid::try_parse(segment).map_err(|_| IdError::Uuid)?;
-    let mut buf = Uuid::encode_buffer();
-    if uuid.hyphenated().encode_lower(&mut buf) != segment {
+fn require_v7(uuid: Uuid) -> Result<Uuid, IdError> {
+    if uuid.get_version_num() == 7 {
+        Ok(uuid)
+    } else {
+        Err(IdError::NotV7)
+    }
+}
+
+/// Splits a canonical global ID into module, type and version 7 UUID.
+fn parse_parts(s: &str) -> Result<(&str, &str, Uuid), IdError> {
+    let mut parts = s.split(':');
+    if parts.next() != Some(PREFIX) {
+        return Err(IdError::Prefix);
+    }
+    let (Some(module), Some(ty), Some(uuid), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return Err(IdError::Segments);
+    };
+    if !is_valid_segment(module) {
+        return Err(IdError::Module);
+    }
+    if !is_valid_segment(ty) {
+        return Err(IdError::Type);
+    }
+    // 36 characters is only the hyphenated form; uppercase hex is not canonical.
+    if uuid.len() != 36 || uuid.bytes().any(|b| b.is_ascii_uppercase()) {
         return Err(IdError::Uuid);
     }
-    if uuid.get_version_num() != 7 {
-        return Err(IdError::NotV7);
+    let uuid = Uuid::try_parse(uuid).map_err(|_| IdError::Uuid)?;
+    Ok((module, ty, require_v7(uuid)?))
+}
+
+fn write_id(f: &mut fmt::Formatter<'_>, module: &str, ty: &str, uuid: Uuid) -> fmt::Result {
+    write!(f, "{PREFIX}:{module}:{ty}:{}", uuid.hyphenated())
+}
+
+fn mismatch<K: IdKind>(module: &str, ty: &str) -> IdError {
+    IdError::Mismatch {
+        expected: format!("{PREFIX}:{}:{}", K::MODULE, K::TYPE),
+        found: format!("{PREFIX}:{module}:{ty}"),
     }
-    Ok(uuid)
 }
 
 /// An untyped global ID of any module and type.
@@ -106,48 +143,24 @@ impl GlobalId {
     pub const fn uuid(&self) -> Uuid {
         self.uuid
     }
-
-    fn is<K: IdKind>(&self) -> bool {
-        &*self.module == K::MODULE && &*self.ty == K::TYPE
-    }
 }
 
 impl std::str::FromStr for GlobalId {
     type Err = IdError;
 
     fn from_str(s: &str) -> Result<Self, IdError> {
-        let mut parts = s.split(':');
-        if parts.next() != Some(PREFIX) {
-            return Err(IdError::Prefix);
-        }
-        let (Some(module), Some(ty), Some(uuid), None) =
-            (parts.next(), parts.next(), parts.next(), parts.next())
-        else {
-            return Err(IdError::Segments);
-        };
-        if !is_valid_segment(module) {
-            return Err(IdError::Module);
-        }
-        if !is_valid_segment(ty) {
-            return Err(IdError::Type);
-        }
+        let (module, ty, uuid) = parse_parts(s)?;
         Ok(Self {
             module: module.into(),
             ty: ty.into(),
-            uuid: parse_uuid(uuid)?,
+            uuid,
         })
     }
 }
 
 impl fmt::Display for GlobalId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "{PREFIX}:{}:{}:{}",
-            self.module,
-            self.ty,
-            self.uuid.hyphenated()
-        )
+        write_id(f, &self.module, &self.ty, self.uuid)
     }
 }
 
@@ -179,13 +192,11 @@ impl<K: IdKind> TryFrom<&GlobalId> for Id<K> {
     type Error = IdError;
 
     fn try_from(id: &GlobalId) -> Result<Self, IdError> {
-        if id.is::<K>() {
-            Self::from_uuid(id.uuid)
+        if *id.module == *K::MODULE && *id.ty == *K::TYPE {
+            // A `GlobalId` always holds a version 7 UUID.
+            Ok(Self(id.uuid, PhantomData))
         } else {
-            Err(IdError::Mismatch {
-                expected: format!("{PREFIX}:{}:{}", K::MODULE, K::TYPE),
-                found: format!("{PREFIX}:{}:{}", id.module, id.ty),
-            })
+            Err(mismatch::<K>(&id.module, &id.ty))
         }
     }
 }
@@ -194,7 +205,12 @@ impl<K: IdKind> std::str::FromStr for Id<K> {
     type Err = IdError;
 
     fn from_str(s: &str) -> Result<Self, IdError> {
-        Self::try_from(&s.parse::<GlobalId>()?)
+        let (module, ty, uuid) = parse_parts(s)?;
+        if module == K::MODULE && ty == K::TYPE {
+            Ok(Self(uuid, PhantomData))
+        } else {
+            Err(mismatch::<K>(module, ty))
+        }
     }
 }
 
@@ -207,10 +223,11 @@ pub struct Id<K: IdKind>(Uuid, PhantomData<fn() -> K>);
 )]
 impl<K: IdKind> Id<K> {
     /// Generates a new ID. IDs generated by one process sort in generation order,
-    /// including IDs generated within the same millisecond.
+    /// including IDs generated within the same millisecond: `Uuid::now_v7` draws from
+    /// one process-wide `ContextV7`.
     #[must_use]
     pub fn new() -> Self {
-        Self(Uuid::new_v7(Timestamp::now(&CONTEXT)), PhantomData)
+        Self(Uuid::now_v7(), PhantomData)
     }
 
     /// Wraps a UUID, such as one read from storage.
@@ -219,11 +236,7 @@ impl<K: IdKind> Id<K> {
     ///
     /// Returns [`IdError::NotV7`] unless `uuid` is a version 7 UUID.
     pub fn from_uuid(uuid: Uuid) -> Result<Self, IdError> {
-        if uuid.get_version_num() == 7 {
-            Ok(Self(uuid, PhantomData))
-        } else {
-            Err(IdError::NotV7)
-        }
+        Ok(Self(require_v7(uuid)?, PhantomData))
     }
 
     /// The bare UUID, as stored in the database.
@@ -269,13 +282,7 @@ impl<K: IdKind> Hash for Id<K> {
 
 impl<K: IdKind> fmt::Display for Id<K> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "{PREFIX}:{}:{}:{}",
-            K::MODULE,
-            K::TYPE,
-            self.0.hyphenated()
-        )
+        write_id(f, K::MODULE, K::TYPE, self.0)
     }
 }
 
@@ -285,14 +292,20 @@ impl<K: IdKind> fmt::Debug for Id<K> {
     }
 }
 
-/// Declares an ID kind and its typed ID alias.
+/// Declares an ID kind. Module and type must match `[a-z][a-z0-9-]*` (at most 32
+/// characters); anything else fails to compile.
 ///
 /// ```
-/// stube_sdk::id_kind!(File, FileId, "files", "file");
+/// stube_sdk::id_kind!(File, "files", "file");
+/// pub type FileId = stube_sdk::Id<File>;
+/// ```
+///
+/// ```compile_fail
+/// stube_sdk::id_kind!(Bad, "Files", "file");
 /// ```
 #[macro_export]
 macro_rules! id_kind {
-    ($kind:ident, $alias:ident, $module:literal, $ty:literal) => {
+    ($kind:ident, $module:literal, $ty:literal) => {
         #[doc = concat!("ID kind `stube:", $module, ":", $ty, "`.")]
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
         pub enum $kind {}
@@ -302,14 +315,101 @@ macro_rules! id_kind {
             const TYPE: &'static str = $ty;
         }
 
-        #[doc = concat!("Typed global ID `stube:", $module, ":", $ty, ":<uuid>`.")]
-        pub type $alias = $crate::ids::Id<$kind>;
+        const _: () = assert!(
+            $crate::ids::is_valid_segment($module) && $crate::ids::is_valid_segment($ty),
+            "id_kind!: module and type must match `[a-z][a-z0-9-]*`, at most 32 characters"
+        );
     };
 }
 
-id_kind!(Household, HouseholdId, "core", "household");
-id_kind!(Account, AccountId, "core", "account");
-id_kind!(Session, SessionId, "core", "session");
+id_kind!(Household, "core", "household");
+/// `stube:core:household:<uuid>`.
+pub type HouseholdId = Id<Household>;
+id_kind!(Account, "core", "account");
+/// `stube:core:account:<uuid>`.
+pub type AccountId = Id<Account>;
+id_kind!(Session, "core", "session");
+/// `stube:core:session:<uuid>`.
+pub type SessionId = Id<Session>;
+
+/// Deserializes any [`FromStr`](std::str::FromStr) value from a string.
+struct ParseVisitor<T>(PhantomData<fn() -> T>);
+
+impl<T> serde::de::Visitor<'_> for ParseVisitor<T>
+where
+    T: std::str::FromStr<Err = IdError>,
+{
+    type Value = T;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a global id `stube:<module>:<type>:<uuid>`")
+    }
+
+    fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<T, E> {
+        v.parse().map_err(E::custom)
+    }
+}
+
+impl<K: IdKind> serde::Serialize for Id<K> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+impl<'de, K: IdKind> serde::Deserialize<'de> for Id<K> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_str(ParseVisitor(PhantomData))
+    }
+}
+
+impl serde::Serialize for GlobalId {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for GlobalId {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_str(ParseVisitor(PhantomData))
+    }
+}
+
+/// Typed IDs are stored as bare `uuid` values; the column fixes module and type.
+mod pg {
+    use sqlx::encode::IsNull;
+    use sqlx::error::BoxDynError;
+    use sqlx::postgres::{PgArgumentBuffer, PgHasArrayType, PgTypeInfo, PgValueRef};
+    use sqlx::{Decode, Encode, Postgres, Type};
+    use uuid::Uuid;
+
+    use super::{Id, IdKind};
+
+    impl<K: IdKind> Type<Postgres> for Id<K> {
+        fn type_info() -> PgTypeInfo {
+            <Uuid as Type<Postgres>>::type_info()
+        }
+    }
+
+    impl<K: IdKind> PgHasArrayType for Id<K> {
+        fn array_type_info() -> PgTypeInfo {
+            <Uuid as PgHasArrayType>::array_type_info()
+        }
+    }
+
+    impl<K: IdKind> Encode<'_, Postgres> for Id<K> {
+        fn encode_by_ref(&self, buf: &mut PgArgumentBuffer) -> Result<IsNull, BoxDynError> {
+            <Uuid as Encode<'_, Postgres>>::encode_by_ref(&self.0, buf)
+        }
+    }
+
+    impl<K: IdKind> Decode<'_, Postgres> for Id<K> {
+        fn decode(value: PgValueRef<'_>) -> Result<Self, BoxDynError> {
+            Ok(Self::from_uuid(<Uuid as Decode<'_, Postgres>>::decode(
+                value,
+            )?)?)
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -321,18 +421,18 @@ mod tests {
     fn renders_canonical_lowercase_global_id() {
         let uuid = Uuid::parse_str(&UUID.to_uppercase()).unwrap();
 
-        assert_eq!(
-            HouseholdId::from_uuid(uuid).unwrap().to_string(),
-            format!("stube:core:household:{UUID}")
-        );
-        assert_eq!(
-            AccountId::from_uuid(uuid).unwrap().to_string(),
-            format!("stube:core:account:{UUID}")
-        );
-        assert_eq!(
-            SessionId::from_uuid(uuid).unwrap().to_string(),
-            format!("stube:core:session:{UUID}")
-        );
+        let rendered = [
+            (
+                "household",
+                HouseholdId::from_uuid(uuid).unwrap().to_string(),
+            ),
+            ("account", AccountId::from_uuid(uuid).unwrap().to_string()),
+            ("session", SessionId::from_uuid(uuid).unwrap().to_string()),
+        ];
+
+        for (ty, id) in rendered {
+            assert_eq!(id, format!("stube:core:{ty}:{UUID}"));
+        }
     }
 
     #[test]
@@ -392,6 +492,26 @@ mod tests {
 
         assert!(ids.windows(2).all(|w| w[0] < w[1]));
         assert!(ids.iter().all(|id| id.uuid().get_version_num() == 7));
+    }
+
+    #[test]
+    fn serde_round_trips_the_string_form() {
+        let text = format!("\"stube:core:household:{UUID}\"");
+        let id: HouseholdId = serde_json::from_str(&text).unwrap();
+        assert_eq!(serde_json::to_string(&id).unwrap(), text);
+
+        let global: GlobalId = serde_json::from_str(&text).unwrap();
+        assert_eq!(serde_json::to_string(&global).unwrap(), text);
+
+        let error = serde_json::from_str::<HouseholdId>(&format!("\"stube:files:file:{UUID}\""))
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("expected `stube:core:household`"),
+            "{error}"
+        );
+        assert!(serde_json::from_str::<GlobalId>("\"stube:files:file\"").is_err());
     }
 
     #[test]
