@@ -64,6 +64,7 @@ All dependencies are earlier changes (core-foundation, api-gateway, identity, au
 
 - [ ] 10.1 Inject `idempotency_key` into the schemas of tools that are not read-only (required on destructive ones), strip it before dispatch, and give `_meta` precedence; failing tests `idem::schema_has_key_for_mutating_tools_only`, `idem::destructive_call_without_key_is_validation_error`.
 - [ ] 10.2 Route the key through the gateway's `Idempotency` trait (fingerprint tool + args HMAC; `InputRequired` never stored); failing tests `idem::retry_with_same_key_returns_stored_result`, `idem::same_key_other_args_is_422`, `idem::concurrent_same_key_is_409`, `idem::confirmed_retry_executes_once`, `parity::demo_create_idempotency_matches_rest`.
+- [ ] 10.3 Store results sealed when the tool's REST counterpart is `ReplaySealed` (`IdemKey.sealed = true`, `Sealer::derive("stube/idempotency/v1", household ‖ principal ‖ client ‖ key value)`), and make the parity coverage test fail on an unsealed store for a sealed route. Failing tests `idem::sealed_route_row_holds_no_plaintext_secret` (testkit `demo_issue_secret`), `idem::sealed_replay_returns_secret_to_same_client`, `idem::denied_sealed_call_stores_nothing`, `parity::demo_issue_secret_replay_matches_rest`, `parity::sealed_route_with_unsealed_mcp_store_fails`.
 
 ## 11. Resources and prompts
 
@@ -80,6 +81,7 @@ All dependencies are earlier changes (core-foundation, api-gateway, identity, au
 
 - [ ] 13.1 Implement `accepted_subscription_filter` and `listen`: each URI passes the catalog gate and `Authz` `view`, events fan out from `Events`, and `view` is re-checked per event. Failing tests `subs::update_is_pushed_with_subscription_id`, `subs::out_of_scope_uri_is_dropped_from_ack`, `subs::access_lost_stops_updates`.
 - [ ] 13.2 Add the stream registry: close at `exp`, re-validate every 60 s, and re-validate at once on `dev.stube.core.membership.removed`, `dev.stube.core.token.revoked` and `…mcp-approval.deleted` events. Failing tests `streams::listen_closes_at_token_exp`, `streams::approval_revocation_closes_listen_within_a_second`, `streams::removed_member_stream_closes`, `streams::token_revoked_event_closes_matching_sid`.
+- [ ] 13.3 Make stream re-validation read `core.mcp_approvals` instead of the moka cache, and evict the (household, account, client) cache entry in the `mcp-approval.deleted` handler before re-validating. Failing tests `streams::approval_revocation_closes_listen_within_a_second` (listen stream opened inside the 30 s cache window before the revoke), `streams::ticker_ignores_pre_revocation_cache_entry`, `auth::revoked_approval_401_before_cache_ttl`.
 
 ## 14. Legacy sessions
 

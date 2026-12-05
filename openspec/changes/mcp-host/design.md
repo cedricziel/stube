@@ -56,7 +56,7 @@ _Alternative rejected:_ writing the transport by hand. Era detection, `Mcp-Name`
 3. **Bearer auth from headers only:**
    - `TokenVerifier::verify`, then require `aud ∋ <public_url>/mcp` and `kind = Agent`.
    - Then the gateway's household binding (household active, membership row exists).
-   - Then the approval lookup in `core.mcp_approvals` through `HouseholdTx`, cached in moka for 30 s. Tokens carry no approval claim, so this lookup is the only source.
+   - Then the approval lookup in `core.mcp_approvals` through `HouseholdTx`, cached in moka for 30 s keyed by (household, account, client). Tokens carry no approval claim, so this lookup is the only source. The cache serves only this request path; stream re-validation (D9) bypasses it.
    - Any failure returns a 401 challenge. No body byte has been read yet.
 4. **Per-client and per-account limiters:** `governor` keyed on (household, client) and on account. Returns 429.
 5. **Body limit and peek:** buffer at most `mcp.max_request_bytes` (413). Parse `method`, `params.name` or `params.uri`, and `params._meta` into `RpcPeek`, then rebuild the body.
@@ -240,6 +240,8 @@ Order of checks: is the tool destructive → is its `exposure` `ExposesOutsideHo
 
 The host adds `idempotency_key` (`string`, `maxLength` 255) to the published input schema of every tool that is not read-only; it is `required` on destructive tools. The host strips it before dispatch. `_meta["dev.stube/idempotencyKey"]` wins when both are set. The host calls the gateway's `Idempotency` trait (R29) with scope (household, account, client, key) and fingerprint `tool + args_hmac`. It stores the final `CallToolResult`, and never an `InputRequired`, so a confirmed retry executes once.
 
+When the tool's `rest_counterpart` route is `ReplaySealed`, the host passes `IdemKey { sealed: true, .. }`, and the result is sealed with `Sealer::derive("stube/idempotency/v1", household ‖ principal ‖ client ‖ key value)`, the context REST uses (api-gateway, R29). A backup or an instance-scope reader of `core.idempotency_keys` then cannot recover a secret from an MCP replay row, as for REST. The parity coverage test reads each tool's route `IdempotencyMode` and fails when a `ReplaySealed` counterpart has an unsealed MCP store. Share-link minting is REST-only (authorization change), so today no core tool hits this path; the rule covers module tools that return one-time secrets.
+
 ### D7. Error mapping
 
 | Condition                                                                                                                                                                                                    | 2026-07-28 response                                                       | Legacy                   | Audit                                               |
@@ -280,6 +282,8 @@ The host adds `idempotency_key` (`string`, `maxLength` 255) to the published inp
   - an SSE tool-call stream.
 
   A timer closes each stream at `exp`. A 60 s ticker re-runs `TokenVerifier::verify`, the membership check and the approval lookup, and closes failing streams. The three revocation events in D8 (`membership.removed`, `token.revoked`, `mcp-approval.deleted`) trigger the same check at once for the matching principal (R36).
+
+  Re-validation reads `core.mcp_approvals` directly in a `HouseholdTx`, never the D2 moka cache, so neither the event path nor the ticker can succeed on an entry cached before the revocation. The `mcp-approval.deleted` handler first evicts the cache entry for (household, account, client), then re-validates, so the next request also misses. One process holds both the cache and the stream registry, so local eviction is enough.
 
 - **Subscriptions:** `accepted_subscription_filter` keeps only `resourceSubscriptions`; the lists never change within a process. Each URI passes the catalog gate (scope, enablement) and `Authz` `view`. `listen` subscribes to the household's event stream and forwards events whose `subject` matches, re-checking `view` for each event.
 - **Legacy sessions:** memory only. `LocalSessionManager` holds the session and its replay buffer (5 min / 1000 events). Stube's layer keeps `session_id → (account, client, household, last_seen)`, filled from the `initialize` response header. A sweeper drops entries idle for more than 60 min. After a restart, clients get 404 and re-`initialize`, as 2025-11-25 prescribes.
@@ -350,7 +354,7 @@ No user content is stored. Approvals and audit are operational metadata in Postg
 - [Clients mid-migration between eras] → both eras run on one endpoint; the version list is one constant.
 - [rmcp moves weekly] → pin `~3.12`, keep rmcp types inside `stube-mcp`, and run wire-level tests with raw HTTP rather than rmcp clients.
 - [Forged confirmations by malicious clients] → stated threat model (D5); consent, the tool snapshot and audit contain them.
-- [30 s approval cache, 60 s stream re-validation] → revocation events act at once; the windows are stated in the spec.
+- [30 s approval cache, 60 s stream re-validation] → revocation events evict the cache entry and act at once; stream re-validation reads the table, so the cache never extends a revoked stream. The windows are stated in the spec.
 - [Legacy sessions lost on restart] → 2025-11-25 clients handle 404 by re-initializing.
 - [Body buffering] → happens only after authentication and rate limiting, and is capped by `max_request_bytes`.
 

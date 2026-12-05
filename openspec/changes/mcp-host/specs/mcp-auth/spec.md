@@ -206,6 +206,20 @@ Every open `/mcp` stream (a `subscriptions/listen` stream, a legacy GET stream, 
 - **WHEN** the user revokes the client's approval while its listen stream is open
 - **THEN** the stream closes within 1 second of the approval-revoked event, and no update after the revocation is delivered
 
+### Requirement: Revocation re-checks bypass the approval cache
+
+Stream re-validation, on an event or on the 60 s tick, SHALL read the approval from `core.mcp_approvals`, not from the request-path approval cache. The approval-deleted handler SHALL evict the cached approval for that (household, account, client) before it re-validates, so a request after the event also misses the cache.
+
+#### Scenario: Warm approval cache does not keep a revoked stream open
+
+- **WHEN** an agent opens a listen stream, which caches its approval, and the user revokes that approval 5 seconds later with token and membership still valid
+- **THEN** the stream closes within 1 second of the approval-revoked event, and the agent's next `tools/list` responds `401` with problem type `urn:stube:problem:unauthenticated` without waiting for the 30 s cache entry to expire
+
+#### Scenario: Ticker ignores a pre-revocation cache entry
+
+- **WHEN** an approval row is deleted without its event being delivered and the 60 s ticker runs while a cached entry for that approval is still fresh
+- **THEN** the ticker reads `core.mcp_approvals`, finds no approval, and closes the stream
+
 ### Requirement: Approval management over REST
 
 `GET /api/v1/mcp/approvals` SHALL list approvals in the token's household. Each item has an `id` (`stube:core:mcp-approval:<uuidv7>`), account, client ID, scopes, `unattended_writes` and approval time. `DELETE /api/v1/mcp/approvals/{id}` SHALL revoke one. Callers see their own approvals; `view_audit` on the household shows all members', and `manage` lets the caller revoke others'. `Agent` principals SHALL be rejected with `403` `urn:stube:problem:forbidden`.

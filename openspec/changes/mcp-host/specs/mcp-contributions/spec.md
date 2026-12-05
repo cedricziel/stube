@@ -50,11 +50,11 @@ Every tool SHALL declare `title` and all four annotations: `readOnlyHint`, `dest
 
 ### Requirement: Exposing tools are destructive
 
-A tool that deletes data or makes data reachable outside the household (for example by creating a share link) SHALL declare that it exposes data externally or deletes, and SHALL have `destructiveHint` true. A tool that declares external exposure with `destructiveHint` false SHALL be rejected at startup.
+A tool that deletes data or makes data reachable outside the household (for example by publishing an object to an external service) SHALL declare that it exposes data externally or deletes, and SHALL have `destructiveHint` true. A tool that declares external exposure with `destructiveHint` false SHALL be rejected at startup. Share-link minting is REST-only (authorization change), so no core tool returns a share-link bearer.
 
-#### Scenario: Share-link tool without destructive hint is rejected
+#### Scenario: Exposing tool without destructive hint is rejected
 
-- **WHEN** the core contributes `core_create_share_link` declaring external exposure but `destructiveHint` false
+- **WHEN** a module contributes `demo_publish` declaring external exposure but `destructiveHint` false
 - **THEN** startup fails with an error naming the tool
 
 ### Requirement: JSON Schema 2020-12 input and output schemas
@@ -203,8 +203,8 @@ A call to a tool with `destructiveHint` true SHALL NOT run until the user confir
 
 #### Scenario: Unattended approval never skips external exposure
 
-- **WHEN** a client with `core:write` and an unattended-write approval calls `core_create_share_link`, which declares exposure outside the household
-- **THEN** the server returns `resultType` `input_required` with an `elicitation/create` request (or `mcp:confirmation-required` if the client cannot elicit), and no share link exists
+- **WHEN** a client with `demo:write` and an unattended-write approval calls `demo_publish`, which declares exposure outside the household
+- **THEN** the server returns `resultType` `input_required` with an `elicitation/create` request (or `mcp:confirmation-required` if the client cannot elicit), and nothing is published
 
 ### Requirement: Confirmation messages carry no user text
 
@@ -271,6 +271,35 @@ Every tool whose `readOnlyHint` is false SHALL accept an `idempotency_key` strin
 
 - **WHEN** a destructive call with key `k2` gets `input_required` and the confirmed retry carries `k2`
 - **THEN** the tool runs once, and a further retry with `k2` returns the stored result without a new confirmation
+
+### Requirement: Secret-bearing tool results are stored sealed
+
+When a tool's REST counterpart route uses `ReplaySealed` idempotency, the host SHALL store its `CallToolResult` sealed with REST's key derivation, `Sealer::derive("stube/idempotency/v1", household ‖ principal ‖ client ‖ key value)`, so the stored row holds no secret in plaintext. A replay to the same (household, account, client, key) SHALL return the original result. The parity coverage test SHALL fail when such a tool's store is unsealed.
+
+#### Scenario: Stored result holds no plaintext secret
+
+- **WHEN** an agent calls `demo_issue_secret` (REST counterpart `POST /api/v1/demo/secrets`, `ReplaySealed`) with `idempotency_key` `k3`
+- **THEN** the `core.idempotency_keys` row has `sealed` true, and its `body` contains neither the issued secret nor its URL
+
+#### Scenario: Retried call with the same key replays the secret
+
+- **WHEN** the agent repeats the `demo_issue_secret` call with the same arguments and `k3` within 24 hours
+- **THEN** the second call returns the stored result with the same secret, and exactly one secret was issued
+
+#### Scenario: REST and MCP replay match
+
+- **WHEN** the same user issues a secret through `POST /api/v1/demo/secrets` with `Idempotency-Key` `k4` and through `demo_issue_secret` with `idempotency_key` `k5`, then retries both
+- **THEN** both replays return the same projected body, and both stored rows are sealed
+
+#### Scenario: Denied call stores nothing
+
+- **WHEN** an agent without `demo:write` calls `demo_issue_secret` with `idempotency_key` `k6`
+- **THEN** the result has `isError` true with problem type `urn:stube:problem:forbidden` and status 403, no secret is issued, and no idempotency row exists for `k6`
+
+#### Scenario: Unsealed store for a sealed route fails the suite
+
+- **WHEN** a module contributes a tool whose REST counterpart is `ReplaySealed` and the host would store its result unsealed
+- **THEN** the parity coverage test fails, naming the tool
 
 ### Requirement: Resources addressed by global ID
 
