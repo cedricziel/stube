@@ -2,7 +2,7 @@
 
 Each group is one PR (< ~500 changed lines). This is change 8, last in the R1 order: changes 1–7 have landed before it starts, so no group carries a `Requires:` line. Integration tests run against the Postgres test harness from `stube-db`. Test names are the failing tests to write first.
 
-## 1. Search contracts in stube-core
+## 1. Search contracts in stube-sdk
 
 - [ ] 1.1 Add `search.rs` types (`IndexDocument`, `Facet`, `Embedding`, `EmbeddingSpace`, `SearchQuery`, `SearchPage`, `SearchError`; `#[non_exhaustive]` with constructors) and `IndexDocument::validate`; prove with `search::tests::rejects_foreign_global_id`, `rejects_body_over_256_kib`, `rejects_negative_revision`, `rejects_dimension_mismatch`, `rejects_non_finite_vector`.
 - [ ] 1.2 Add the `Search` and `QueryEmbedder` traits (`BoxFuture`, `&mut HouseholdTx`), the contribution types `SearchSource` / `DocumentSource` / `DocumentPage`, and the capability-gated `ctx.search()`; prove with `ctx::tests::search_without_capability_is_capability_error`, `search_rejects_document_of_other_module` and `contributions::tests::collects_search_sources`.

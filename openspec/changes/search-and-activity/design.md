@@ -33,12 +33,12 @@ See proposal.md for motivation; requirements are in `specs/search` and `specs/ac
 
 ## Decisions
 
-### D1. Contracts in `stube-core`
+### D1. Contracts in `stube-sdk`
 
 Traits return `BoxFuture` (R24). Public structs are `#[non_exhaustive]` with constructors (R49). The accessors `ctx.search()` and `ctx.activity()` return a capability error unless the manifest declares `search` or `activity` (R50). Both are bound to the calling module, so ownership checks run before any write: the global ID's `<module>` segment must equal the caller.
 
 ```rust
-// stube-core::search
+// stube-sdk::search
 #[non_exhaustive] pub struct IndexDocument {
     pub id: GlobalId,                    // calling module's, of a declared SearchSource type
     pub revision: i64,                   // >= 0; WIT s64
@@ -78,7 +78,7 @@ pub trait QueryEmbedder: Send + Sync {
     fn embed_query<'a>(&'a self, text: &'a str) -> BoxFuture<'a, Result<Vec<f32>, SearchError>>;
 }
 
-// stube-core::activity
+// stube-sdk::activity
 pub enum ActivityType { Create, Update, Delete, Add, Remove, Move }
 #[non_exhaustive] pub struct NewActivity {
     pub kind: ActivityType,

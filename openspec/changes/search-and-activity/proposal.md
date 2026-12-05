@@ -6,7 +6,7 @@ Files and Photos both need "find my thing" across modules and a household timeli
 
 ## What Changes
 
-- New core crate `stube-search` implementing two `stube-core` service traits, reached through `ModuleCtx` by modules that declare the `search` / `activity` capabilities:
+- New core crate `stube-search` implementing two `stube-sdk` service traits, reached through `ModuleCtx` by modules that declare the `search` / `activity` capabilities:
   - `Search`: modules push index documents (global ID, revision, title, body, language, facets, timestamps, optional embedding vectors per named space) in their own transaction; a job indexes them asynchronously into Postgres full-text (`tsvector`) and `pgvector`.
   - `Activity`: modules record ActivityStreams 2.0 activities (Create, Update, Delete, Add, Remove, Move with actor, object, target, origin, published) in the producing transaction.
 - Modules declare search sources as a `SearchSource` contribution, including a `DocumentSource` that pages their documents for reindex; embedding providers contribute a `QueryEmbedder`.
@@ -60,6 +60,6 @@ Change 8 of 8, last in the implementation order: core-foundation (1), api-gatewa
 ## Impact
 
 - Core, not a module: needed by Files and Photos (search across files and photos, "added 40 photos" timelines) and by MCP agents (`core_search`, `core_activity`).
-- New crate `server/crates/stube-search`; new types and traits in `server/crates/stube-core`; wiring, routes and discovery in `server/crates/stube`.
+- New crate `server/crates/stube-search`; new types and traits in `server/crates/stube-sdk`; wiring, routes and discovery in `server/crates/stube`.
 - New tables in schema `core`; requires the `vector` (pgvector ≥ 0.8) and `btree_gin` extensions.
 - OpenAPI document grows; the Dart client in `clients/` is regenerated.
