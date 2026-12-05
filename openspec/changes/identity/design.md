@@ -1,0 +1,281 @@
+# Design: identity
+
+## Context
+
+See proposal.md for motivation. The server today is `stube-core` (module registry) and the `stube` binary (axum, `/healthz`, `/.well-known/stube`). Implementation order: `core-foundation` (1), `api-gateway` (2), `identity` (3), `authorization` (4), `jobs-and-events` (5), `mcp-host` (6).
+
+From `core-foundation`: `Principal`, `Role`, `AccountId`, `TokenVerifier` in `stube-core`; `stube-db` with migrations tracked per source (`core/identity`), forward-only; `ctx.begin(&TxScope)` → `HouseholdTx` / `InstanceTx`; RLS helpers `core.enable_tenant_isolation`, `core.enable_instance_scope`, `core.in_instance_scope()`; `core.households` (id, name, created_at, deleted_at); the `Sealer` service under `[server] master_key_file`; `testing::TestDb`; sectioned configuration; `Problem`. From `api-gateway`: route registration with `RouteMeta` (scopes, `idempotency: Replay | ReplaySealed | None`), authentication against `TokenVerifier`, household binding, protocol mounts under `/dav/` with `auth: [bearer, app_password]`. Later changes supply `Authz` and `LinkTokenIssuer` (authorization), `Events` and jobs (jobs-and-events), and `ConsentExtension` (mcp-host); Decision 11 sequences those.
+
+## Goals / Non-Goals
+
+**Goals:**
+
+- One crate, `stube-identity`, owning every identity table, the OAuth/OIDC endpoints, the login pages and token verification.
+- A small, auditable authorization server written against well-reviewed primitives, passing the OpenID Foundation conformance "Basic OP" and "Config OP" plans.
+- Instance-admin status reaches household data only through the audited recovery link, never through tokens or listings.
+
+**Non-Goals:**
+
+- A general-purpose IdP product (no SAML, LDAP, SCIM, per-household branding).
+- High availability across several server processes: rate-limit state and key rotation assume one process with one database.
+
+## Decisions
+
+### 1. Crate boundary
+
+`server/crates/stube-identity` depends on `stube-core` and `stube-db`. Modules never depend on it.
+
+| module       | owns                                                                                                                                  |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `store`      | sqlx queries for all identity tables, migrations under `migrations/`                                                                  |
+| `accounts`   | accounts, household settings, memberships, invitations, service accounts, instance admin, bootstrap, household purge                  |
+| `authn`      | passkeys, password + TOTP, recovery codes, sessions, throttling, step-up                                                              |
+| `oauth`      | clients (first-party, DCR, CIMD, service), authorize, prompt/max_age, consent + extensions, token grants, device, discovery           |
+| `tokens`     | JWT mint/verify, signing keys + rotation, opaque tokens, PATs, app passwords, revocation, introspection, verifiers, `LinkTokenIssuer` |
+| `federation` | upstream providers, upstream RP flow, linking, join rules and offers                                                                  |
+| `pages`      | askama templates and handlers for the server-rendered pages, CSRF                                                                     |
+| `api`        | `/api/v1` handlers for the endpoints in proposal.md                                                                                   |
+| `cli`        | `stube admin token`                                                                                                                   |
+
+Public surface used by the binary:
+
+```rust
+pub struct Identity { /* Arc'd services */ }
+impl Identity {
+    pub fn start(db: Db, sealer: Arc<dyn Sealer>, cfg: IdentityConfig, clock: Arc<dyn Clock>)
+        -> BoxFuture<'static, Result<Self, Error>>;          // bootstrap check, key rotation task
+    pub fn routes(&self) -> Vec<RouteSpec>;                   // /api/v1 identity resources with RouteMeta
+    pub fn protocol_router(&self) -> axum::Router;            // /.well-known/oauth-*, openid-configuration, oauth-protected-resource, /oauth/*, pages
+    pub fn token_verifier(&self, resource: Resource) -> Arc<dyn TokenVerifier>;   // one per audience
+    pub fn app_password_verifier(&self) -> Arc<dyn AppPasswordVerifier>;          // for /dav/ protocol routes
+    pub fn link_token_issuer(&self) -> Arc<dyn LinkTokenIssuer>;                  // for authorization
+    pub fn set_consent_extensions(&self, exts: Vec<Arc<dyn ConsentExtension>>);   // from mcp-host
+}
+pub enum Resource { Api, Mcp }
+```
+
+All async trait methods return `BoxFuture` (no `async_trait`). `TokenVerifier` takes no audience, so the binary wires one instance per resource. `Module` and `ModuleCtx` do not change, so no WIT impact.
+
+### 2. Library choices
+
+| need               | crate                                                                                      | why / alternative rejected                                                                                                                          |
+| ------------------ | ------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| WebAuthn           | `webauthn-rs` 0.5 (`danger-allow-state-serialisation`, `conditional-ui`)                   | Audited, passkey-first API, discoverable credentials. State serialisation lets ceremony state live in Postgres. `passkey-rs` is authenticator-side. |
+| password hashing   | `argon2` (RustCrypto), Argon2id m=19456 KiB, t=2, p=1                                      | OWASP baseline. bcrypt rejected (72-byte limit). App passwords are 256-bit random, so SHA-256 suffices for them.                         |
+| TOTP               | `totp-rs` with `otpauth`, `qr` (SVG)                                                       | RFC 6238 plus provisioning URI and QR in one crate.                                                                                                 |
+| JWT                | `jsonwebtoken` 9 (EdDSA, RS256), `ed25519-dalek` 2 and `rsa` 0.9 for keygen and JWK export | Small, maintained. `josekit` pulls OpenSSL. RS256 exists only because OIDC Discovery requires it for ID tokens.                                     |
+| upstream OIDC      | `openidconnect` 4                                                                          | Full RP validation (nonce, at_hash, discovery, JWKS).                                                                                               |
+| HTTP egress        | `reqwest` (rustls, `no_proxy()`) with a custom `Resolve` that drops non-global IPs         | One SSRF guard for CIMD and upstream discovery.                                                                                                     |
+| templates          | `askama`                                                                                   | Compile-time checked, auto-escaping.                                                                                                                |
+| at-rest encryption | core-foundation's `Sealer`                                                                 | One key-versioned AEAD for the instance (R27); identity keeps no key of its own.                                                                    |
+| hashing/compare    | `sha2`, `subtle`, `rand` (OsRng), `base64ct`                                               | Constant-time compare.                                                                                                                              |
+
+The OAuth server itself is hand-written: no Rust crate provides a maintained OAuth 2.1 AS with device grant, token exchange and CIMD (`oxide-auth` targets OAuth 2.0 and is unmaintained). Its surface is kept small and covered by the conformance suite (task group 29).
+
+### 3. Data model (schema `core`)
+
+Identity tables are instance-level infrastructure read before any household is selected (login, invitation lookup, token issuance). Every table is declared with `core.enable_instance_scope(tbl, '{SELECT,INSERT,UPDATE,DELETE}')` and accessed through `InstanceTx`. `core.memberships`, `core.invitations` and `core.consent_grants` additionally call `core.enable_tenant_isolation(tbl)`, so a `HouseholdTx` sees its own household's rows; membership changes and their events (Decision 13) share one `HouseholdTx`, and the consent step writes the grant and calls `ConsentExtension::on_granted` (which inserts into `core.mcp_approvals` only through a `HouseholdTx`) in one `HouseholdTx` of the bound household. No policy is written by hand. `core.households` belongs to core-foundation; identity creates rows through `Households::create` and keeps suspension in `core.household_settings`. Groups belong to `authorization`. IDs are UUIDv7; secrets are SHA-256 hashes unless noted; `*_sealed` columns hold `Sealer` output.
+
+```sql
+CREATE TABLE core.accounts (
+  id uuid PRIMARY KEY, kind text NOT NULL CHECK (kind IN ('person','service')),
+  username text NOT NULL UNIQUE CHECK (username = lower(username)),
+  display_name text NOT NULL, email text, email_verified boolean NOT NULL DEFAULT false,
+  status text NOT NULL DEFAULT 'active' CHECK (status IN ('active','disabled')),
+  instance_admin boolean NOT NULL DEFAULT false, version bigint NOT NULL DEFAULT 1,
+  created_at timestamptz NOT NULL, last_login_at timestamptz);
+CREATE TABLE core.household_settings (
+  household_id uuid PRIMARY KEY REFERENCES core.households ON DELETE CASCADE, suspended_at timestamptz,
+  version bigint NOT NULL DEFAULT 1);
+CREATE TABLE core.memberships (
+  household_id uuid REFERENCES core.households ON DELETE CASCADE,
+  account_id uuid REFERENCES core.accounts ON DELETE CASCADE,
+  role text NOT NULL CHECK (role IN ('owner','admin','member','guest')),
+  created_at timestamptz NOT NULL, PRIMARY KEY (household_id, account_id));
+CREATE TABLE core.join_blocks (household_id uuid REFERENCES core.households ON DELETE CASCADE, account_id uuid,
+  reason text NOT NULL CHECK (reason IN ('removed','left','declined')), PRIMARY KEY (household_id, account_id));
+CREATE TABLE core.invitations (
+  id uuid PRIMARY KEY, household_id uuid NOT NULL REFERENCES core.households ON DELETE CASCADE,
+  token_hash bytea NOT NULL UNIQUE, role text NOT NULL, max_uses int NOT NULL, uses int NOT NULL DEFAULT 0,
+  expires_at timestamptz NOT NULL, revoked_at timestamptz, created_by uuid NOT NULL);
+CREATE TABLE core.recovery_audit (id uuid PRIMARY KEY, account_id uuid NOT NULL, issued_by uuid NOT NULL,
+  issued_at timestamptz NOT NULL, used_at timestamptz);
+
+-- credentials
+CREATE TABLE core.passkeys (id uuid PRIMARY KEY, account_id uuid NOT NULL REFERENCES core.accounts ON DELETE CASCADE,
+  credential_id bytea NOT NULL UNIQUE, passkey jsonb NOT NULL, name text NOT NULL, sign_count bigint NOT NULL,
+  possibly_cloned boolean NOT NULL DEFAULT false, created_at timestamptz NOT NULL, last_used_at timestamptz);
+CREATE TABLE core.password_credentials (account_id uuid PRIMARY KEY REFERENCES core.accounts ON DELETE CASCADE,
+  phc text NOT NULL, totp_secret_sealed bytea NOT NULL, totp_last_step bigint NOT NULL DEFAULT 0,
+  updated_at timestamptz NOT NULL);
+CREATE TABLE core.recovery_codes (account_id uuid REFERENCES core.accounts ON DELETE CASCADE,
+  code_hash bytea NOT NULL, used_at timestamptz, PRIMARY KEY (account_id, code_hash));
+CREATE TABLE core.webauthn_ceremonies (id uuid PRIMARY KEY, kind text NOT NULL, state jsonb NOT NULL,
+  account_id uuid, expires_at timestamptz NOT NULL);
+CREATE TABLE core.sessions (id uuid PRIMARY KEY, token_hash bytea NOT NULL UNIQUE, account_id uuid NOT NULL
+  REFERENCES core.accounts ON DELETE CASCADE, restricted boolean NOT NULL DEFAULT false, amr text[] NOT NULL,
+  auth_time timestamptz NOT NULL, csrf_secret bytea NOT NULL, pending jsonb, created_at timestamptz NOT NULL,
+  last_seen_at timestamptz NOT NULL, ip inet, user_agent text);
+CREATE TABLE core.rate_limits (scope text, key text, window_start timestamptz NOT NULL, count int NOT NULL,
+  PRIMARY KEY (scope, key));
+CREATE TABLE core.one_time_links (id uuid PRIMARY KEY, kind text NOT NULL CHECK (kind IN ('setup','recovery')),
+  token_hash bytea NOT NULL UNIQUE, account_id uuid, issued_by uuid, expires_at timestamptz, used_at timestamptz);
+
+-- OAuth
+CREATE TABLE core.oauth_clients (id text PRIMARY KEY,   -- opaque id, CIMD URL, 'stube-app', 'stube-cli'
+  kind text NOT NULL CHECK (kind IN ('first_party','dynamic','cimd','service')),
+  name text NOT NULL, redirect_uris text[] NOT NULL, grant_types text[] NOT NULL,
+  auth_method text NOT NULL CHECK (auth_method IN ('none','client_secret_basic')),
+  id_token_alg text NOT NULL DEFAULT 'RS256' CHECK (id_token_alg IN ('RS256','EdDSA')),
+  secret_hash bytea, service_account_id uuid REFERENCES core.accounts ON DELETE CASCADE,
+  allowed_scopes text[], metadata jsonb NOT NULL DEFAULT '{}', metadata_expires_at timestamptz,
+  created_at timestamptz NOT NULL, last_used_at timestamptz);
+CREATE TABLE core.consent_grants (account_id uuid, client_id text REFERENCES core.oauth_clients ON DELETE CASCADE,
+  household_id uuid NOT NULL REFERENCES core.households ON DELETE CASCADE,   -- tenant-isolated scopes text[] NOT NULL,
+  updated_at timestamptz NOT NULL, PRIMARY KEY (account_id, client_id, household_id));
+CREATE TABLE core.authorization_codes (code_hash bytea PRIMARY KEY, client_id text NOT NULL, account_id uuid NOT NULL,
+  household_id uuid, redirect_uri text NOT NULL, code_challenge text NOT NULL, resource text NOT NULL,
+  scopes text[] NOT NULL, nonce text, session_id uuid NOT NULL, auth_time timestamptz NOT NULL,
+  expires_at timestamptz NOT NULL, used_at timestamptz, family_id uuid);
+CREATE TABLE core.refresh_families (id uuid PRIMARY KEY,   -- = sid
+  client_id text NOT NULL, account_id uuid NOT NULL, household_id uuid,   -- NULL only for instance:admin
+  resource text NOT NULL, scopes text[] NOT NULL, auth_time timestamptz NOT NULL,
+  created_at timestamptz NOT NULL, absolute_expires_at timestamptz NOT NULL, revoked_at timestamptz);
+CREATE TABLE core.refresh_tokens (token_hash bytea PRIMARY KEY, family_id uuid NOT NULL REFERENCES core.refresh_families
+  ON DELETE CASCADE, issued_at timestamptz NOT NULL, idle_expires_at timestamptz NOT NULL, rotated_at timestamptz);
+CREATE TABLE core.revoked_sids (sid uuid PRIMARY KEY, revoked_at timestamptz NOT NULL, expires_at timestamptz NOT NULL);
+CREATE TABLE core.revoked_jti (jti uuid PRIMARY KEY, expires_at timestamptz NOT NULL);
+CREATE TABLE core.device_authorizations (device_code_hash bytea PRIMARY KEY, user_code text NOT NULL UNIQUE,
+  client_id text NOT NULL, scopes text[] NOT NULL, resource text NOT NULL, interval_s int NOT NULL,
+  last_poll_at timestamptz, expires_at timestamptz NOT NULL,
+  status text NOT NULL CHECK (status IN ('pending','approved','denied','consumed')),
+  account_id uuid, household_id uuid, auth_time timestamptz);
+CREATE TABLE core.signing_keys (kid text PRIMARY KEY, alg text NOT NULL CHECK (alg IN ('EdDSA','RS256')),
+  private_key_sealed bytea NOT NULL, public_jwk jsonb NOT NULL, publish_at timestamptz NOT NULL,
+  activate_at timestamptz NOT NULL, retire_at timestamptz, unpublish_at timestamptz);
+CREATE TABLE core.personal_access_tokens (id uuid PRIMARY KEY, token_hash bytea NOT NULL UNIQUE,
+  prefix text NOT NULL, account_id uuid NOT NULL REFERENCES core.accounts ON DELETE CASCADE,
+  household_id uuid NOT NULL REFERENCES core.households ON DELETE CASCADE, name text NOT NULL,
+  resource text NOT NULL, scopes text[] NOT NULL, expires_at timestamptz NOT NULL,
+  last_used_at timestamptz, created_at timestamptz NOT NULL);
+CREATE TABLE core.app_passwords (id uuid PRIMARY KEY, token_hash bytea NOT NULL UNIQUE, prefix text NOT NULL,
+  account_id uuid NOT NULL REFERENCES core.accounts ON DELETE CASCADE,
+  household_id uuid NOT NULL REFERENCES core.households ON DELETE CASCADE, name text NOT NULL,
+  scopes text[] NOT NULL, last_used_at timestamptz, created_at timestamptz NOT NULL);
+
+-- federation
+CREATE TABLE core.identity_providers (id uuid PRIMARY KEY, slug text NOT NULL UNIQUE, display_name text NOT NULL,
+  issuer text NOT NULL, client_id text NOT NULL, client_secret_sealed bytea, scopes text[] NOT NULL,
+  enabled boolean NOT NULL, allow_account_creation boolean NOT NULL, trusted_for_auto_join boolean NOT NULL);
+CREATE TABLE core.federated_identities (id uuid PRIMARY KEY, account_id uuid NOT NULL REFERENCES core.accounts
+  ON DELETE CASCADE, provider_id uuid NOT NULL REFERENCES core.identity_providers, iss text NOT NULL,
+  sub text NOT NULL, email text, linked_at timestamptz NOT NULL, UNIQUE (iss, sub));
+CREATE TABLE core.household_join_rules (id uuid PRIMARY KEY,
+  household_id uuid NOT NULL REFERENCES core.households ON DELETE CASCADE,
+  provider_id uuid NOT NULL REFERENCES core.identity_providers ON DELETE CASCADE,
+  match_kind text NOT NULL CHECK (match_kind IN ('email_domain','claim')), claim text, value text NOT NULL,
+  role text NOT NULL CHECK (role IN ('member','guest')),
+  status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','active')), approved_by uuid);
+```
+
+Invariants are enforced in the mutating transaction after `SELECT … FOR UPDATE` on the affected rows: at least one owner per non-deleted household; at least one active instance admin (flag, status, deletion); at least one sign-in method per person account.
+
+### 4. Token formats
+
+- **Access token** (RFC 9068), EdDSA: header `{"typ":"at+jwt","alg":"EdDSA","kid":…}`. Claims: `iss`, `sub`, `aud`, `exp`, `iat`, `jti`, `client_id`, `scope`, `hh` (absent on `instance:admin`), `kind`, `sid`, `auth_time`. Example:
+  `{"iss":"https://home.example","sub":"stube:core:account:0190…","aud":"https://home.example/api","exp":…,"iat":…,"jti":"0190…","client_id":"stube-app","scope":"openid files:read files:write","hh":"stube:core:household:0190…","kind":"user","sid":"0190…","auth_time":…}`
+- **Link token**: same format, `sub` = `stube:core:link:<id>`, `kind` = `link`, `aud` = `<public_url>/api`, `sid` = link ID, 10 min, issued only by `LinkTokenIssuer`.
+- **ID token**: RS256 by default (EdDSA if the client chose it), `typ: JWT`, `aud` = client_id, 10 min; `amr` values `hwk`, `pwd`+`otp`, `fed`, `rec`; `sid`.
+- **`sid`**: refresh family ID for code, device and exchange grants; browser session ID is never put into access tokens (sessions do not authenticate `/api`); a fresh random UUID for client credentials and CLI tokens.
+- **Opaque**: `stube_rt_`, `stube_pat_`, `stube_app_`, `stube_cs_` + base64url(32 random bytes); invitations, setup and recovery links and device codes are base64url(32 bytes) without prefix.
+- **Lifetimes**: auth code 60 s; access/ID/link token 600 s; refresh 30 d idle / 90 d absolute; device code 600 s; session 7 d idle / 30 d absolute; invitations ≤ 30 d; recovery links 24 h; ceremony state 5 min.
+
+`TokenVerifier` order: prefix `stube_pat_` → PAT lookup by hash (only in the `/api` verifier; the `/mcp` verifier rejects PATs), then the same account/household/membership checks as below; otherwise JWT verify (kid published, alg EdDSA, `aud` = resource, ±30 s skew) → `revoked_jti` → `revoked_sids` (in-process cache refreshed on each local revocation and re-read every 30 s) → for `kind=link` (only in the `/api` verifier) call `stube_core::LinkLookup::lookup(link_id)` (implemented by authorization) and reject a missing, revoked or expired link; otherwise one `InstanceTx` query for account status, household `deleted_at`/`suspended_at` and the live membership role. Failures return `Problem` `unauthenticated`. The gateway's household-binding layer repeats the membership check (R3). The Principal carries `auth_time` from the claim (R62) for step-up checks.
+
+Identity implements `stube_core::AppPasswordVerifier` (defined by core-foundation next to `TokenVerifier`): `verify(username, password) -> BoxFuture<Result<Principal, Problem>>` hashes the presented value and looks it up by `token_hash` first (256 random bits, so lookup needs no throttle), then checks `account.username`, account status, household `suspended_at`/`deleted_at` and membership; only failures count, in `app_password:username` and `app_password:ip` buckets, and the `login:username` limit never blocks a valid app password. It returns kind `User`, `client_id = app-password:<id>`. It is wired only into `/dav/` protocol routes.
+
+### 5. Endpoints
+
+Protocol and page endpoints: proposal.md and the `authentication` and `oidc-provider` specs. Token endpoint grants: `authorization_code`, `refresh_token`, `urn:ietf:params:oauth:grant-type:device_code`, `urn:ietf:params:oauth:grant-type:token-exchange` (subject token types `…:access_token` and `…:refresh_token`; extension parameter `household` = household global ID), `client_credentials`. Identity serves `/.well-known/oauth-protected-resource` for `/api` and adds `links.oauth-authorization-server` and `links.openid-configuration` to `/.well-known/stube`; mcp-host serves the `/mcp` resource metadata.
+
+`/api/v1` routes are registered as `RouteSpec`s. `RouteMeta.idempotency = ReplaySealed` for `POST /me/tokens`, `POST /me/app-passwords`, `POST /me/recovery-codes`, `POST /household/invitations`, `POST /household/service-accounts`, `POST /household/service-accounts/{id}/secret`; `Replay` for other household mutations. Admin routes run with an `instance:admin` token that has no household, so the gateway ignores `Idempotency-Key` there (R29); every admin mutation is a full-state set, so a retry is harmless.
+
+### 6. Household binding, switching and instance-admin tokens
+
+Every grant row carries `household_id`. Switching households is token exchange of the current refresh token with `household`: the token rotates and its family (same `sid`, same absolute expiry and `auth_time`) is re-bound to the new household. Exchange of an access token returns only an access token with `exp = min(subject.exp, now + 600)`. The exchanging client must be the subject token's client. Third-party clients need an existing consent grant for the target household.
+
+`instance:admin` tokens come only from first-party clients through the authorization code flow, carry no `hh`, may hold only OpenID scopes besides `instance:admin`, and live in their own refresh family with `household_id NULL`. Admin mutations require `auth_time` within 10 minutes; `stube-app` gets a fresh one with `max_age=0`.
+
+### 7. Rate limiting
+
+Fixed-window counters in `core.rate_limits` (`INSERT … ON CONFLICT DO UPDATE … RETURNING count`), checked before credential evaluation. Scopes: `login:username` 5/15 min (password, TOTP, recovery code; key = normalised submitted username, so unknown names count identically), `app_password:username` 5/15 min and `app_password:ip` 30/15 min (failures only), `login:ip` 30/15 min (all failures including passkeys), `device:ip`/`device:session` 10/15 min, `setup:ip` 5/15 min, `invite:ip` 20/15 min, `dcr:ip` 10/h, `cimd:ip` 20/h, `client_auth:client` 10/min. Password checks against unknown usernames hash a dummy PHC. The gateway's own per-IP and per-account limits (R32) sit in front of `/api`.
+
+### 8. Secrets at rest and configuration
+
+Signing private keys, TOTP secrets and upstream client secrets are sealed with core-foundation's `Sealer`; identity holds no key. Core-foundation refuses to start when sealed rows exist and the key file is missing, so a missing volume never silently invalidates TOTP. `[identity]` (registered by identity) holds `household_creation` (`admins`|`anyone`, default `admins`) and `household_purge_after_days` (default 30). `[server]` holds `public_url`, `data_dir`, `trusted_proxies` and `master_key_file`.
+
+### 9. Key rotation
+
+A background task wakes hourly, per algorithm (`EdDSA`, `RS256`): if no pending key exists (`activate_at > now`) and `now ≥ current.activate_at + 29 d`, it inserts one with `publish_at = now`, `activate_at = now + 24 h`. Signing uses the newest key with `activate_at <= now`; when a newer key activates, the previous one gets `retire_at = now` and `unpublish_at = now + 24 h`. On an empty table a key of each algorithm is created active immediately. The check runs in one `InstanceTx` with `SELECT … FOR UPDATE` on the newest key, so concurrent runs cannot insert two.
+
+### 10. Login pages and CSRF
+
+askama templates, one stylesheet, one static `webauthn.js`; CSP `default-src 'self'; frame-ancestors 'none'; form-action 'self' <registered redirect origins on consent>`. Pending authorization requests live in `sessions.pending`, keyed by a request id in the page URL. CSRF token = HMAC(session.csrf_secret, form id), plus `Origin` check. Upstream `state` and `nonce` are stored server-side and bound to a `__Host-stube_fed` cookie set when the flow starts; the callback requires that cookie. `/account/security` is the session-backed credential page used after setup, recovery codes and recovery links, and by people without a native app.
+
+### 11. Sequencing and authorization checks
+
+Groups 1–21 need only core-foundation and api-gateway. Household-management groups (household, members, invitations, join rules, service accounts, recovery audit) call `Authz::check` and carry `Requires: authorization group 7` ("Membership hooks, wiring and performance gate", which wires `Arc<dyn Authz>`). The link-token group carries `Requires: authorization group 1` ("Contracts in stube-core", which adds `LinkTokenIssuer`) and group 12 ("Share links: redemption", which implements `LinkLookup`). The MCP consent hook carries `Requires: mcp-host group 1` ("Contribution contract in stube-core", task 1.3 `ConsentExtension` with `needs_consent`). Events carry `Requires: jobs-and-events group 11` ("Event outbox"); the household purge also needs groups 13 ("Router and delivery lanes", subscribers and `lanes_passed`) and 6 ("Recurring jobs"). The `/api` token verifier is wired into the binary in group 14, after it is built.
+
+Identity writes no tuples for roles: authorization derives `core/household` relations from `core.memberships`. Permissions on `core/household:<hh>`:
+
+| endpoint                                     | permission                                           |
+| -------------------------------------------- | ---------------------------------------------------- |
+| `GET /household`, `GET /household/members`   | `view`, `view_members`                               |
+| `PATCH /household`                           | `manage`                                             |
+| `DELETE /household`                          | `delete`                                             |
+| member role change / removal (member, guest) | `manage_members`                                     |
+| grant or change `owner`/`admin`              | `manage_owners`                                      |
+| invitations                                  | `manage_members` (`manage_owners` for admin invites) |
+| join rules                                   | `manage_join_rules`                                  |
+| service accounts                             | `manage_service_accounts`                            |
+| `GET /household/audit/recoveries`            | `view_audit`                                         |
+
+Leaving the household needs only membership. `/api/v1/admin/*` checks the `instance:admin` scope plus the account's `instance_admin` flag, not `Authz`: `core/household` permissions model household roles, and authorization grants nothing for the flag. This deviates from R9's wording on purpose; an admin endpoint guarded by a household permission would let household owners administer the instance.
+
+### 12. Data portability
+
+Identity data lives only in Postgres; nothing lands on disk except the transient `<server.data_dir>/setup-token`. `GET /api/v1/me/export` returns the account's identity data as JSON. Credentials are not exportable; passkeys stay in the user's authenticator. Membership lists are plain JSON over the API, so a household can be rebuilt elsewhere by invitation.
+
+### 13. Events and household purge
+
+Published through `Events::publish(&mut HouseholdTx, …)` in the changing transaction (`source` = `/households/<hh>/core`): `dev.stube.core.household.created`, `dev.stube.core.household.deleted`, `dev.stube.core.membership.created`, `dev.stube.core.membership.updated`, `dev.stube.core.membership.removed` (also once per household on account deletion), and `dev.stube.core.token.revoked` (data: `sid`, `reason` ∈ `logout`, `reuse`, `family_revoked`, `pat_revoked`, `app_password_revoked`, `recovery`, `membership_removed`) in the household the token was bound to; `instance:admin` families have no household and emit none. Data carries global IDs, roles and sids only. SSE and MCP hosts close streams on `token.revoked` and `membership.removed`. Consumed: identity subscribes to its own `household.deleted` and runs the purge in `InstanceTx`: delete memberships, invitations, join rules, join blocks, consent grants, refresh families (and record their `sid`s as revoked), PATs and app passwords of that household. A recurring instance job hard-deletes a `core.households` row only when `deleted_at` is older than `household_purge_after_days` and `Events::lanes_passed(<household.deleted event id>)` is true (R68).
+
+### 14. Problem types
+
+Core slugs only: `validation` 400, `unauthenticated` 401, `step-up-required` 401, `household-required` 403 (household endpoints called with an `instance:admin` token), `forbidden` 403, `not-found` 404, `conflict` 409, `precondition-failed` 412, `rate-limited` 429. `/oauth/*` uses RFC 6749 error codes.
+
+### 15. `stube admin token`
+
+A subcommand of the `stube` binary in `stube-identity::cli`. It loads `stube.toml`, connects with `database.url`, opens an `InstanceTx`, checks the membership, unseals the active EdDSA key through `Sealer` and prints a JWT with `client_id` `stube-cli`, a fresh `sid` and a 10 min lifetime. It refuses `service`, `link` and `instance:admin`. The server need not run. mcp-host's verify extension uses it.
+
+## Risks / Trade-offs
+
+- [Hand-written authorization server] → OpenID conformance suite in CI, RFC 9700 checklist per PR, fuzz test on the token endpoint parser.
+- [Strict refresh reuse detection logs out a phone whose rotation response was lost, and concurrent refreshes count as reuse] → no grace period by decision; `stube_core` serialises refreshes per account and stores the new token before acknowledging. Revisit with telemetry.
+- [Instance-admin recovery is a takeover path] → stated in the spec, 24 h single use, revokes everything so the real owner notices, audit entry visible to the account and its household owners and admins.
+- [Open DCR enables client spam] → per-IP limit, unverified badge, unused dynamic clients purged after 30 days, admins can delete clients.
+- [CIMD fetch as SSRF vector] → resolver drops non-global addresses (incl. 0/8, 100.64/10, IPv4-mapped, NAT64), `no_proxy()`, port 443, no redirects, size/time limits, per-IP fetch limit, stored documents capped at 1000.
+- [Revoked access tokens live up to 30 s through the sid cache] → bounded by design (R35); local revocations update the cache immediately, so single-process deployments see no gap.
+- [Account created by invitation commits in an `InstanceTx` before the membership's `HouseholdTx`; a crash in between leaves an account without membership] → the invitation is consumed only in the second transaction, so the person signs in and accepts again.
+- [Per-request membership lookup] → one primary-key query per request; gives immediate removal.
+
+## Migration Plan
+
+- Forward-only, schema-only migrations in `server/crates/stube-identity/migrations/`, tracked as source `core/identity`, applied after `core/db`. One migration per task group that introduces tables. No down migrations.
+- First deploy: no prior identity data; bootstrap runs on next start.
+- Rollback: restore the pre-upgrade database backup and run the previous binary. Later destructive schema changes use expand/contract across two releases.
+
+## Review findings not adopted
+
+- Requiring a household owner to co-approve admin recovery (review #2, option b): rejected. In a family instance the admin is often the only adult able to help; the spec instead states the takeover openly and makes it visible to household owners and admins.
+- A refresh-token reuse grace period: rejected (Risks).
