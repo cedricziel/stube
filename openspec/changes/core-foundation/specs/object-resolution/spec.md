@@ -1,0 +1,54 @@
+# Spec Delta
+
+## Purpose
+
+Lets any part of the system render an object of any module from its global ID (search results, activity, notifications, shares, a calendar event linking a contact), without modules calling each other.
+
+## ADDED Requirements
+
+### Requirement: Modules resolve their own object types
+
+A module SHALL be able to contribute one resolver per object type it owns that turns global IDs into summaries with `id`, `type`, `title`, optional `subtitle`, `icon` (a name from the shared icon set), optional `mime`, `updated_at`, `deep_link` (a client route) and optional `web_url`. Only one resolver per type SHALL exist.
+
+#### Scenario: Summary of a contact
+
+- **WHEN** a resolver for `stube:contacts:contact` resolves a contact named "Ada Lovelace"
+- **THEN** the summary has that `id`, `type` = `contacts/contact`, `title` = "Ada Lovelace", an `icon` name and a `deep_link`
+
+### Requirement: Clients resolve mixed global IDs in one call
+
+`POST /api/v1/objects/resolve` with `{"ids": [...]}` (1 to 100 global IDs, any modules) SHALL return `200` with `items` in request order for objects the caller may view, and `not_found` listing every other ID. The call changes nothing.
+
+#### Scenario: Mixed modules
+
+- **WHEN** a member resolves a file ID and a contact ID they can both view
+- **THEN** `items` holds the file summary and the contact summary in that order and `not_found` is empty
+
+#### Scenario: Object the caller cannot view
+
+- **WHEN** a member resolves the ID of a note shared with nobody but its author
+- **THEN** the ID is in `not_found`, exactly as for an ID that does not exist
+
+#### Scenario: Module off for the household
+
+- **WHEN** a member resolves a `notes` ID while `notes` is off for the household
+- **THEN** the ID is in `not_found`
+
+#### Scenario: Too many or malformed IDs
+
+- **WHEN** the request has 101 IDs, or `ids[3]` is `stube:notes:note:xyz`
+- **THEN** the response is `400` with problem type `urn:stube:problem:validation` and a pointer to `/ids` or `/ids/3`
+
+### Requirement: Resolution has the same result over MCP
+
+The MCP tool `core_resolve` SHALL take the same `ids` and return the same `items` and `not_found` as the REST call for the same principal.
+
+#### Scenario: REST and MCP agree
+
+- **WHEN** the same user resolves the same three IDs over REST and with `core_resolve`
+- **THEN** both return identical `items` and `not_found`
+
+#### Scenario: Denied over MCP
+
+- **WHEN** an agent resolves an ID its user cannot view
+- **THEN** `core_resolve` lists it in `not_found`

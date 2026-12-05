@@ -1,0 +1,68 @@
+# Spec Delta
+
+## Purpose
+
+Lets a household or an account take all of its data out of Stube in standard formats that other software reads without Stube.
+
+## ADDED Requirements
+
+### Requirement: Modules export their data in standard formats
+
+A module SHALL be able to contribute an exporter that writes a household's or one account's data into its own folder of the archive, in standard formats (for example iCalendar RFC 5545, vCard RFC 6350, original files with XMP sidecars), and MAY contribute an importer for the same formats.
+
+#### Scenario: Calendar export
+
+- **WHEN** a household export runs and `calendar` contributes an exporter
+- **THEN** the archive's `calendar/` folder holds one `.ics` file per calendar, valid per RFC 5545
+
+### Requirement: Exports are requested and run as jobs
+
+`POST /api/v1/exports` with `{"scope": "household" | "account"}` SHALL answer `202` with an export `id` and `status`, and build the archive in a background job. A household export requires the household owner; an account export covers the caller's own data in the current household. It SHALL accept an `Idempotency-Key`.
+
+#### Scenario: Owner exports the household
+
+- **WHEN** the owner of household A requests a household export
+- **THEN** the response is `202` with an export id and `status` = `pending`
+
+#### Scenario: Non-owner requests a household export
+
+- **WHEN** an `admin` who is not an owner requests a household export
+- **THEN** the response is `403` with problem type `urn:stube:problem:forbidden` and no job starts
+
+#### Scenario: Member exports own data
+
+- **WHEN** a `member` requests an account export
+- **THEN** the response is `202` and the archive will contain only data the member owns
+
+#### Scenario: Retried with the same key
+
+- **WHEN** the owner retries the export request with the same `Idempotency-Key`
+- **THEN** the response repeats the same export id and only one job runs
+
+### Requirement: Export archives need no Stube to read
+
+The archive SHALL be a ZIP file with a top-level `manifest.json` (Stube version, creation time, scope, household, and per module its folder, formats and standards) and one folder per module that has an exporter. Modules without an exporter SHALL be listed in the manifest as not exported.
+
+#### Scenario: Archive layout
+
+- **WHEN** a household export with `files` and `contacts` completes and `music` has no exporter
+- **THEN** the ZIP contains `manifest.json`, `files/` and `contacts/`, and the manifest lists `music` with `exported: false`
+
+### Requirement: Only the requester can fetch an export
+
+`GET /api/v1/exports/{id}` SHALL return the export status, and when it is complete a link to download the archive. Exports SHALL be readable only by the account that requested them and SHALL expire 7 days after completion.
+
+#### Scenario: Download
+
+- **WHEN** the requesting owner fetches a completed export
+- **THEN** the response is `200` with `status` = `complete` and a download link
+
+#### Scenario: Another member's export
+
+- **WHEN** a different member of the household fetches that export id
+- **THEN** the response is `404` with problem type `urn:stube:problem:not-found`
+
+#### Scenario: Expired export
+
+- **WHEN** the owner fetches the export 8 days after completion
+- **THEN** the response is `404` with problem type `urn:stube:problem:not-found` and the archive is gone
