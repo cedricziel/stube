@@ -31,7 +31,7 @@ A module never ships navigation code. It declares a `ClientSurface` (nav entry, 
 ## Building a component
 
 1. Check `stube_ui` for an existing widget before creating one.
-2. Read every visual value from the theme tokens.
+2. Read every visual value from the theme tokens. Their source is `docs/design/tokens.json`; the design principles and component rules are in `docs/design/README.md`.
 3. Give every interactive element a semantics label and full keyboard support (focus, Enter, Escape, arrow keys where a list is involved).
 4. Cover the component's states (empty, loading, error, populated) and its semantics in widget tests; write each test first.
 5. Show errors from the server's problem `title` and `detail`, keyed by the problem `type`, never by status code alone.
