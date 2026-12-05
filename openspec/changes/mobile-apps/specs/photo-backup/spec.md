@@ -1,0 +1,202 @@
+# Spec Delta: photo-backup
+
+## Purpose
+
+Backs up the phone's camera roll into the person's Files home space without supervision, resuming interrupted uploads, never storing the same content twice, respecting the person's battery and network choices and the platforms' background limits, and saying clearly what is pending and what went wrong.
+
+## ADDED Requirements
+
+### Requirement: Backup target folder
+
+The Photos app SHALL back up into `Photos/<device name>/<yyyy>/<mm>/` in the signed-in account's home space in Files, where the year and month are the local capture date, creating folders on demand and keeping each original file name. The device folder SHALL be tracked by its global id, so renaming the device renames the folder.
+
+#### Scenario: First photo
+
+- **WHEN** backup uploads `IMG_0042.HEIC` taken on 2026-11-03 from device "Anna's iPhone"
+- **THEN** Files contains `Photos/Anna's iPhone/2026/11/IMG_0042.HEIC`, byte-identical to the original
+
+#### Scenario: Rename the device
+
+- **WHEN** the person renames the device to "Anna's old iPhone" in backup settings
+- **THEN** the folder is renamed and later uploads go into it
+
+#### Scenario: Backup folder deleted on the server
+
+- **WHEN** the device folder was deleted in Files and the next upload's link step answers 404 `urn:stube:problem:not-found`
+- **THEN** backup pauses with "Backup folder was deleted" and offers to recreate it
+
+#### Scenario: Home space not writable
+
+- **WHEN** linking a file answers 403 `urn:stube:problem:forbidden`
+- **THEN** backup pauses with reason `access`, shows the problem title, and uploads nothing further
+
+### Requirement: Every resource of an asset is backed up
+
+Backup SHALL upload the original of each photo and video, the paired video of a Live Photo with the same base name, and both files of a RAW+JPEG pair. An asset edited after it was backed up SHALL be uploaded again as a new file named `<stem> (edited <yyyy-mm-dd>).<ext>`, keeping the earlier file.
+
+#### Scenario: Live Photo
+
+- **WHEN** a Live Photo `IMG_0100` is backed up
+- **THEN** Files contains `IMG_0100.HEIC` and `IMG_0100.MOV` in the same folder
+
+#### Scenario: Edited after backup
+
+- **WHEN** the person crops `IMG_0042.HEIC` on 2026-11-20 after it was backed up
+- **THEN** the next run uploads `IMG_0042 (edited 2026-11-20).HEIC` and the original file stays
+
+### Requirement: Content is never uploaded twice
+
+Backup SHALL skip assets whose ledger entry is done and unchanged without reading them, SHALL check content hashes with `POST /api/v1/blobs/check` before uploading, SHALL link a present hash without sending its bytes, and SHALL rely on the files module returning the existing file when a file with the same name and content already exists.
+
+#### Scenario: Already uploaded content
+
+- **WHEN** the check reports the asset's BLAKE3 as present
+- **THEN** no upload is created, a Files entry is created from the claim, and the ledger marks the asset done
+
+#### Scenario: Reinstall
+
+- **WHEN** the app is reinstalled and the person chooses "Continue backup of Anna's iPhone"
+- **THEN** the app lists the device folder with content hashes, marks matching local assets done, and uploads only assets missing on the server
+
+#### Scenario: Lost link response
+
+- **WHEN** the link request succeeded on the server but its response was lost, and the app retries with the same `Idempotency-Key`
+- **THEN** the server returns the same file and the folder contains the file once
+
+#### Scenario: Name collision with different content
+
+- **WHEN** a different photo also named `IMG_0001.JPG` is backed up into a folder that already contains `IMG_0001.JPG`
+- **THEN** it is stored as `IMG_0001 (2).JPG`
+
+#### Scenario: Check without the write scope
+
+- **WHEN** the token lacks `core:write` and the check answers 403 `urn:stube:problem:forbidden`
+- **THEN** backup pauses with reason `access` and sends no bytes
+
+### Requirement: Uploads resume after interruption
+
+Each upload SHALL be created with an empty body, `Upload-Length`, `Stube-Blake3`, `Repr-Digest` and an `Idempotency-Key` stored in the ledger before the request, and SHALL be completed by appending from the server's offset. After a network error, a process kill or a 409 with problem type `https://iana.org/assignments/http-problem-types#mismatching-upload-offset`, the app SHALL read the offset with HEAD and continue from it.
+
+#### Scenario: Connection lost mid-video
+
+- **WHEN** a 2 GB video upload breaks off after 1.2 GB were stored and the network returns
+- **THEN** the app sends HEAD, receives `Upload-Offset` near 1.2 GB, and appends only the remaining bytes
+
+#### Scenario: App killed
+
+- **WHEN** the OS terminates the app during an append
+- **THEN** the next run resumes the same upload URL from the server's offset
+
+#### Scenario: Retried creation
+
+- **WHEN** the creation response was lost and the app retries with the same `Idempotency-Key`
+- **THEN** the server returns the same `Location`, and only one upload exists
+
+#### Scenario: Corrupted transfer
+
+- **WHEN** completion answers 400 `urn:stube:problem:blobs:digest-mismatch`
+- **THEN** the app re-reads and re-hashes the asset and uploads it once more; a second mismatch marks the item failed with the problem title
+
+#### Scenario: Expired upload
+
+- **WHEN** a paused upload's HEAD answers 404 `urn:stube:problem:not-found` after its expiry
+- **THEN** the app starts a new upload for the item
+
+### Requirement: Quota and size limits pause or skip
+
+A 507 `urn:stube:problem:insufficient-storage` SHALL pause backup and name the exhausted scope (`account`, `household` or `instance`); a 413 `urn:stube:problem:payload-too-large` SHALL skip that item with the limit shown. A 429 `urn:stube:problem:rate-limited` or 503 `urn:stube:problem:not-ready` SHALL delay by `Retry-After`.
+
+#### Scenario: Account quota full
+
+- **WHEN** an upload creation answers 507 `urn:stube:problem:insufficient-storage` with `scope: "account"`
+- **THEN** backup pauses with "Your storage is full", lists the number of items waiting, and retries after 6 hours or on "Retry"
+
+#### Scenario: File above the server limit
+
+- **WHEN** creating an upload for a 70 GiB video answers 413 `urn:stube:problem:payload-too-large`
+- **THEN** that item is skipped with "Too large for this server" and the run continues
+
+### Requirement: Battery and network policies
+
+Backup SHALL follow the person's policy: network (Wi-Fi only by default; optionally cellular for photos, or for photos and videos), pause on battery saver or Low Power Mode (default on), only while charging (default off), include videos (default on). Metered Wi-Fi and Low Data Mode SHALL count as cellular, and roaming SHALL never upload.
+
+#### Scenario: Cellular with Wi-Fi-only policy
+
+- **WHEN** the phone is on cellular and the policy is Wi-Fi only
+- **THEN** no bytes are uploaded and the status reads "Waiting for Wi-Fi"
+
+#### Scenario: Videos on cellular
+
+- **WHEN** the policy allows cellular for photos only and the queue has a photo and a video
+- **THEN** on cellular the photo uploads and the video waits
+
+#### Scenario: Battery saver
+
+- **WHEN** battery saver turns on during a scheduled run
+- **THEN** the run stops after the current request and the status reads "Paused: battery saver"
+
+#### Scenario: Explicit run overrides battery saver
+
+- **WHEN** the person taps "Back up now" while battery saver is on, on Wi-Fi
+- **THEN** the run proceeds; network policy still applies
+
+### Requirement: Background backup on Android
+
+On Android the app SHALL schedule periodic backup with WorkManager under constraints from the policy, SHALL enqueue a run when MediaStore reports new images or videos, SHALL run "Back up now" as a user-initiated data transfer job with a progress notification on Android 14 and later (an expedited job promoted to a `dataSync` foreground service on earlier versions), and SHALL stop cleanly when the system stops the work.
+
+#### Scenario: New photo while the app is closed
+
+- **WHEN** the person takes a photo with the camera app and the phone is on Wi-Fi
+- **THEN** a backup run starts within the WorkManager content trigger delay and uploads it, without the Photos app being opened
+
+#### Scenario: System stops the work
+
+- **WHEN** WorkManager stops a run because its constraints are no longer met
+- **THEN** the run abandons the current request and the next run resumes the upload from the server's offset
+
+#### Scenario: Partial media access
+
+- **WHEN** the person granted access to selected photos only
+- **THEN** backup uploads only those and shows "Backing up N selected items; allow access to all photos to back up everything"
+
+### Requirement: Background backup on iOS
+
+On iOS the app SHALL transfer uploads through a background `URLSession` so they continue while the app is suspended or terminated, SHALL register `BGAppRefreshTask` and `BGProcessingTask` to scan and hash new items, SHALL run "Back up now" as a `BGContinuedProcessingTask` with system progress where available, and SHALL use no other background mode for backup.
+
+#### Scenario: Upload continues after leaving the app
+
+- **WHEN** the person starts the first backup and switches to another app
+- **THEN** the uploads already handed to the background session continue and their results are recorded the next time the app is woken or opened
+
+#### Scenario: iCloud-optimised library on cellular
+
+- **WHEN** an original is only in iCloud and the policy is Wi-Fi only while the phone is on cellular
+- **THEN** the app does not download it from iCloud and the item waits with "Waiting for Wi-Fi"
+
+### Requirement: Progress and errors are visible
+
+The Photos app SHALL show the backup state (up to date, backing up with item and byte progress, waiting with the reason, paused with the reason, or failed items), the time of the last completed run, the number of items waiting, and a list of failed items with their problem titles and a "Retry failed" action. When backup has been paused for `auth`, `access`, quota or a deleted folder for 24 hours, the app SHALL post one local notification.
+
+#### Scenario: Status while uploading
+
+- **WHEN** a run is uploading the 12th of 40 items
+- **THEN** the backup screen shows "Backing up 12 of 40", the bytes sent of the current item, and the last completed run time
+
+#### Scenario: Failed items
+
+- **WHEN** three items failed because the platform could not read them
+- **THEN** the backup screen lists them with their names and the reason, and "Retry failed" requeues them
+
+#### Scenario: Signed out in the background
+
+- **WHEN** the refresh token was rejected during a background run a day ago
+- **THEN** the person receives one notification "Sign in to continue backup", and the backup screen shows the same message
+
+### Requirement: Only one backup run at a time
+
+The app SHALL run at most one backup run per device at a time across isolates and background tasks, and SHALL limit concurrent transfers to 2 on Wi-Fi and 1 on cellular.
+
+#### Scenario: Periodic run during a manual run
+
+- **WHEN** a periodic run starts while a "Back up now" run is active
+- **THEN** the periodic run exits immediately without touching the ledger

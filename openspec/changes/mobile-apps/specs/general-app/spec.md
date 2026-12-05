@@ -1,0 +1,92 @@
+# Spec Delta: general-app
+
+## Purpose
+
+Defines the General app's shell: navigation built from the household's module surfaces, the module index required for hosted HTML5 software, household switching, links in the web URL scheme, and share intents.
+
+## ADDED Requirements
+
+### Requirement: Navigation comes from ClientSurface
+
+The General app SHALL build its destinations from the `surface.nav` entries of the modules returned by `GET /api/v1/household/modules`, showing up to four in a bottom bar plus "More" on phones and all of them in a navigation rail on wide screens, and SHALL refresh them when the household's module list changes.
+
+#### Scenario: Household with three modules
+
+- **WHEN** files, photos and music are enabled with nav entries
+- **THEN** the bottom bar shows Files, Photos and Music with their icons, and Settings
+
+#### Scenario: Module disabled while the app is open
+
+- **WHEN** a household admin disables music and the app receives the state change
+- **THEN** the Music destination disappears; if it was open, the app moves to the first destination and shows "Music was turned off"
+
+#### Scenario: Module list not readable
+
+- **WHEN** `GET /api/v1/household/modules` answers 403 `urn:stube:problem:forbidden` because the token lacks `core:read`
+- **THEN** the app shows the problem view and starts sign-in again with the required scopes
+
+### Requirement: Module index
+
+Settings SHALL contain a "Modules" screen listing every enabled module with its name, icon, version, whether it runs natively or as web content, and its link base.
+
+#### Scenario: Index lists web modules
+
+- **WHEN** files runs as web content and photos natively
+- **THEN** the Modules screen lists Files as "Web" and Photos as "Native", each with its version
+
+### Requirement: Links in the web URL scheme open in the app
+
+The app SHALL accept a web URL `<public_url><route>` delivered as the private-use scheme link `dev.stube.general:/open?url=<encoded web URL>`, as a universal link or App Link in builds configured with associated domains, or pasted or scanned by the person; it SHALL pick the signed-in account for the URL's origin and the module whose `ClientSurface` route pattern matches the path, and SHALL open unmatched paths in the platform browser.
+
+#### Scenario: Link to a photo
+
+- **WHEN** the person opens `dev.stube.general:/open?url=https%3A%2F%2Fhome.example.org%2Fphotos%2Fasset%2Fstube%3Aphotos%3Aasset%3A0190…`
+- **THEN** the app opens the photos viewer for that asset in the household of the account signed in to `home.example.org`
+
+#### Scenario: Link to an object the person cannot see
+
+- **WHEN** the linked asset is private to another member and the photos API answers 404 `urn:stube:problem:not-found`
+- **THEN** the viewer shows "Not found" and nothing about the asset
+
+#### Scenario: Unknown server
+
+- **WHEN** a link names an origin with no signed-in account
+- **THEN** the app offers to add that server and opens the link after sign-in
+
+#### Scenario: Unknown path
+
+- **WHEN** a link's path matches no module route
+- **THEN** the app opens the URL in the platform browser
+
+#### Scenario: Link to another household
+
+- **WHEN** a link's object belongs to household B while the app is in household A, and the API answers 404 `urn:stube:problem:not-found`
+- **THEN** the app shows "Not found in <A>" and offers to switch household when the account is a member of other households
+
+### Requirement: Household switcher
+
+When the account belongs to more than one household, the General app SHALL show the active household and let the person switch, rebuilding navigation for the new household.
+
+#### Scenario: Switch
+
+- **WHEN** the person switches from "Home" to "Grandparents"
+- **THEN** the destinations show Grandparents' enabled modules and no cached content of Home
+
+### Requirement: Android share intents reach modules
+
+On Android the General app SHALL receive `ACTION_SEND` and `ACTION_SEND_MULTIPLE` for the MIME types in the enabled modules' `share_targets`, let the person choose the module when several match, upload shared files through the resumable upload client, and open the module's share target route with the shared items.
+
+#### Scenario: Share a PDF into Files
+
+- **WHEN** the person shares a PDF from another app to Stube and only files declares `application/pdf`
+- **THEN** the app uploads the PDF and opens the files share target route, where the person picks the folder
+
+#### Scenario: Share with no matching module
+
+- **WHEN** a shared MIME type matches no enabled module
+- **THEN** the app shows "No module accepts this type" and uploads nothing
+
+#### Scenario: Upload rejected for quota
+
+- **WHEN** the shared file's upload answers 507 `urn:stube:problem:insufficient-storage`
+- **THEN** the app shows the problem title with the exhausted scope and does not open the module

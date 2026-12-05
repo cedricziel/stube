@@ -1,0 +1,72 @@
+# Spec Delta: mobile-design-system
+
+## Purpose
+
+Gives both Flutter apps and native module packages one look and one set of accessible components, built only from the generated design tokens, so the phone apps match the web desktop and no app hard-codes visual values.
+
+## ADDED Requirements
+
+### Requirement: The theme comes from generated tokens
+
+`stube_ui` SHALL build `ThemeData` for light and dark mode and a `StubeTokens` theme extension only from the generated token file, and apps and module packages SHALL read colours, type, spacing, radius, elevation and motion only through them. The generated file SHALL NOT be edited by hand.
+
+#### Scenario: Token change
+
+- **WHEN** the token source changes the primary colour role and the pipeline regenerates the Dart file
+- **THEN** both apps pick up the new colour without code changes
+
+#### Scenario: Hard-coded colour
+
+- **WHEN** a pull request adds `Color(0xFF…)` in an app or in `stube_photos`
+- **THEN** the visuals check in `make check` fails and names the file
+
+#### Scenario: Dark mode
+
+- **WHEN** the phone switches to dark mode
+- **THEN** the apps and the hosted web modules switch to the dark token values
+
+### Requirement: Shared components cover every screen state
+
+`stube_ui` SHALL provide components for the empty, loading, offline, problem and populated states, and every app screen SHALL use them for those states.
+
+#### Scenario: Empty timeline
+
+- **WHEN** a household has no photos
+- **THEN** the timeline shows `StubeEmptyState` with a message and, in the Photos app, a "Set up backup" action
+
+### Requirement: Problems are shown from their type, title and detail
+
+`StubeProblemView` SHALL render a problem's `title` and `detail` and choose its icon and actions by problem `type`, never by status code alone, and SHALL show the `trace_id` extension when present.
+
+#### Scenario: Forbidden
+
+- **WHEN** a screen receives 403 `urn:stube:problem:forbidden` with title "Forbidden"
+- **THEN** it shows the title, a "No access" icon and no retry button
+
+#### Scenario: Rate limited
+
+- **WHEN** a screen receives 429 `urn:stube:problem:rate-limited` with `Retry-After: 30`
+- **THEN** it shows the title and a retry button that is enabled after 30 seconds
+
+### Requirement: Components are accessible
+
+Every interactive `stube_ui` component SHALL have a semantics label, a touch target of at least 48 by 48 logical pixels, text contrast meeting WCAG 2.2 AA for its token roles, support text scaling to 200% without clipping, and honour reduce-motion.
+
+#### Scenario: Screen reader on the media grid
+
+- **WHEN** a screen reader focuses a photo in `StubeMediaGrid`
+- **THEN** it announces the capture date and "video" for videos, and selection mode announces the selected state
+
+#### Scenario: Large text
+
+- **WHEN** the system text scale is 200%
+- **THEN** settings tiles wrap their text and nothing is clipped, as verified by golden tests
+
+### Requirement: Navigation icons come from the shared icon set
+
+`StubeIcons` SHALL map every name in the shared icon set to a Flutter icon, and a module's `NavEntry.icon` SHALL be rendered through it, falling back to a generic module icon for unknown names.
+
+#### Scenario: Unknown icon name
+
+- **WHEN** a module declares `NavEntry.icon` `"telescope"` that the icon set does not contain
+- **THEN** the General app shows the generic module icon for it
