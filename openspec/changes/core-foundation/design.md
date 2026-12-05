@@ -2,7 +2,7 @@
 
 ## Context
 
-Today `stube-core` has `Module { fn manifest() }`, a two-field `Manifest` and a `Registry` that rejects duplicate ids; `stube` serves `/healthz` and `/.well-known/stube` and reads only `STUBE_LISTEN`. There is no database. The shared contract and the binding reconciliation decisions (R1 to R58, which supersede the contract where they differ) are fixed; this change implements their foundation parts and owns the forward-looking module contract (R49 to R58). Requirements live in `specs/`; motivation in proposal.md.
+Today `stube-sdk` has `Module { fn manifest() }`, a two-field `Manifest` and a `Registry` that rejects duplicate ids; `stube` serves `/healthz` and `/.well-known/stube` and reads only `STUBE_LISTEN`. There is no database. The shared contract and the binding reconciliation decisions (R1 to R58, which supersede the contract where they differ) are fixed; this change implements their foundation parts and owns the forward-looking module contract (R49 to R58). Requirements live in `specs/`; motivation in proposal.md.
 
 Implementation order (R1): this is change 1 of 8. Groups 1 to 16 need nothing else. Groups 17 to 22 (household modules REST, module purge, object resolution, settings, exports, Dart client) build on later changes and carry `Requires:` lines; the change is archived when every group has landed.
 
@@ -26,11 +26,13 @@ Implementation order (R1): this is change 1 of 8. Groups 1 to 16 need nothing el
 
 | crate            | owns                                                                                                                                                                                                                                                                                                                                                                                         | new dependencies                                                                                                                                                                                                                                                                                      |
 | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `stube-core`     | contract version, `Module`, `Manifest`, `Capability`, `Migration`, `Contributions` (type map) and this change's contribution types, `ModuleCtx`, `TxScope`, `AppPasswordVerifier`, `LinkLookup`, `HouseholdTx`, `Id<K>`, `GlobalId`, `HouseholdId`, `AccountId`, `Principal` and its parts, `TokenVerifier`, `Sealer`, `HouseholdModules`, `Problem`, `IdPath`/`Json`, `ModuleMetrics`, `Registry` (pure validation and ordering) | `uuid` (v7, serde), `serde`, `serde_json`, `http`, `axum` (no default features + `json`), `sqlx` (`postgres`, `uuid`, no runtime), `prometheus-client`, `futures`; `utoipa` with `macros` (R65); noted additions: `thiserror` (derive only), `serde_path_to_error` (JSON Pointer for `validation`), `semver` (contract ranges, R49) |
+| `stube-sdk` (renamed from `stube-core`) | contract version, `Module`, `Manifest`, `Capability`, `Migration`, `Contributions` (type map) and this change's contribution types, `ModuleCtx`, `TxScope`, `AppPasswordVerifier`, `LinkLookup`, `HouseholdTx`, `Id<K>`, `GlobalId`, `HouseholdId`, `AccountId`, `Principal` and its parts, `TokenVerifier`, `Sealer`, `HouseholdModules`, `Problem`, `IdPath`/`Json`, `ModuleMetrics`, `Registry` (pure validation and ordering) | `uuid` (v7, serde), `serde`, `serde_json`, `http`, `axum` (no default features + `json`), `sqlx` (`postgres`, `uuid`, no runtime), `prometheus-client`, `futures`; `utoipa` with `macros` (R65); noted additions: `thiserror` (derive only), `serde_path_to_error` (JSON Pointer for `validation`), `semver` (contract ranges, R49) |
 | `stube-db` (new) | `Db` (pool), migration runner, `core/db` migrations, `HouseholdTx` source, `InstanceTx`, invariant checks, `Households`, `HouseholdModulesStore`, `SettingsStore`, `PgSealer`, `testing` feature                                                                                                                                                                                             | `sqlx` (`runtime-tokio`, `tls-rustls`), `sha2`, `hkdf`, `chacha20poly1305`, `rand`, `jsonschema`, `testcontainers` (dev/`testing`)                                                                                                                                                                    |
 | `stube`          | config loading, startup/shutdown, readiness gate, `CoreModule`, discovery, telemetry, admin listener, core REST handlers of this change, export job                                                                                                                                                                                                                                          | `figment`, `toml`, `url`, `tower-http` (`catch-panic`, `trace`), `tracing-opentelemetry`, `opentelemetry_sdk`, `opentelemetry-otlp` (`grpc-tonic`), `zip`                                                                                                                                             |
 
-`stube-core` re-exports `sqlx` as `stube_core::db::sqlx` so modules use the core's version. Modules depend on `stube-core` for services and MAY depend on pure helper crates with no service access (R58), such as a future `stube-dav` WebDAV toolkit or iCalendar/vCard parsers; the rule is "no access to core internals". CLAUDE.md's rule is updated accordingly (task 4.5).
+`stube-sdk` re-exports `sqlx` as `stube_sdk::db::sqlx` so modules use the core's version. Modules depend on `stube-sdk` for services and MAY depend on pure helper crates with no service access (R58), such as a future `stube-dav` WebDAV toolkit or iCalendar/vCard parsers; the rule is "no access to core internals". CLAUDE.md's rule is updated accordingly (task 4.5).
+
+**Public SDK.** `stube-sdk` (today's `stube-core`, renamed in task 1.1) is the module SDK: the only workspace crate a module crate may depend on, besides pure helper crates. First-party modules such as Files and Photos follow the same rule, so whatever they need from the core becomes SDK surface that third-party modules get too. Every workspace crate declares `[package.metadata.stube] kind` as `sdk`, `helper`, `core`, `module` or `bin`, and `scripts/check-architecture.py` (run by `make check`) allows only these internal edges: `module` to `sdk` and `helper`; `sdk` to `helper`; `helper` to `helper`; `core` to `core`, `sdk` and `helper`; `bin` to anything. The `core-mint` feature is the one host-only door, and the check fails when a `kind = "module"` crate enables it. The SDK's public API is versioned with the module contract: it denies `missing_docs`, and CI runs `cargo semver-checks` against the last release, so a breaking SDK change needs a contract major bump (D2).
 
 ### D2. Module contract (versioned)
 
@@ -144,7 +146,7 @@ impl ModuleCtx {
     // later changes add: authz(), blobs(), jobs(), events(), search(), activity(), … → Result<&dyn T, CapabilityError>
 }
 
-/// Host-minted. Constructors are `#[doc(hidden)]` behind the `stube-core/core-mint` feature (R21).
+/// Host-minted. Constructors are `#[doc(hidden)]` behind the `stube-sdk/core-mint` feature (R21).
 pub struct TxScope { household: HouseholdId, actor: Actor /* Principal | Job(JobRef) | Event(EventRef) */ }
 impl TxScope {
     pub fn from_principal(p: &Principal) -> Result<Self, Problem>;   // Err(household-required) when p.household_id is None
@@ -192,7 +194,7 @@ pub trait LinkLookup: Send + Sync {                 // R61; authorization implem
 }
 ```
 
-`Principal` is `#[non_exhaustive]`: modules read its fields but cannot build one; `Principal::mint(…)` sits behind the same `core-mint` feature for identity's verifier and test fakes. The instance-admin marker is the `instance:admin` scope (R34), not a separate flag. Services added by later changes follow one pattern: trait in `stube-core`, typed accessor reading `services` and checking `declared`, implementation registered with `ModuleCtxBuilder::service::<dyn T>(arc)`.
+`Principal` is `#[non_exhaustive]`: modules read its fields but cannot build one; `Principal::mint(…)` sits behind the same `core-mint` feature for identity's verifier and test fakes. The instance-admin marker is the `instance:admin` scope (R34), not a separate flag. Services added by later changes follow one pattern: trait in `stube-sdk`, typed accessor reading `services` and checking `declared`, implementation registered with `ModuleCtxBuilder::service::<dyn T>(arc)`.
 
 ### D5. Database, RLS and transactions
 
@@ -292,7 +294,7 @@ pub type HouseholdId = Id<Household>;
 #[macro_export] macro_rules! id_kind { ($name:ident, $module:literal, $ty:literal) => { … } }
 ```
 
-`Id::new()` uses `uuid::Uuid::now_v7()` behind a process-wide `ContextV7` so IDs within one millisecond stay ordered. `AccountId` is declared here (needed by `Principal`); `GroupId` and module IDs are declared by their owning changes with `id_kind!`. `IdPath<K>` extractor maps any parse failure to `not-found`; `stube_core::http::Json<T>` maps deserialization errors to `validation` with an RFC 6901 pointer from `serde_path_to_error`.
+`Id::new()` uses `uuid::Uuid::now_v7()` behind a process-wide `ContextV7` so IDs within one millisecond stay ordered. `AccountId` is declared here (needed by `Principal`); `GroupId` and module IDs are declared by their owning changes with `id_kind!`. `IdPath<K>` extractor maps any parse failure to `not-found`; `stube_sdk::http::Json<T>` maps deserialization errors to `validation` with an RFC 6901 pointer from `serde_path_to_error`.
 
 
 ### D8. Problem

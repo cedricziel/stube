@@ -8,7 +8,7 @@ Every other core change (api-gateway, identity, authorization, jobs-and-events, 
 
 - **Module contract (versioned)**: `MODULE_CONTRACT_VERSION` and a manifest declaring contract range, `requires` (ordering only), capabilities (`db`, `blobs`, `search`, `activity`, `jobs`, `events`, `mcp`, `authz`, and the reserved `http_outbound`, `notify`, `mail`, `scratch`), protocols, per-household default, secret keys. `Module` gains migrations, config validation, contributions, `start`/`stop`. Contributions become an open typed registry that later changes fill with their own types. Core crates contribute through a built-in `core` pseudo-module; core ids are reserved.
 - **`ModuleCtx` and `TxScope`**: modules open transactions only from host-minted scopes (principal, job, event), never from a bare household ID.
-- **`Principal`** (final shape, with `auth_time`), **`TokenVerifier`**, **`AppPasswordVerifier`** and **`LinkLookup`** live in `stube-core`; identity implements the verifiers, authorization implements `LinkLookup`.
+- **`Principal`** (final shape, with `auth_time`), **`TokenVerifier`**, **`AppPasswordVerifier`** and **`LinkLookup`** live in `stube-sdk`; identity implements the verifiers, authorization implements `LinkLookup`.
 - **New crate `stube-db`**: pool with per-transaction session hygiene, forward-only schema-only migrations per source, `core.households` (soft delete), `HouseholdTx`/`InstanceTx`, the only policy helpers, and a startup check of roles, schemas and policy expressions.
 - **Sealing**: `[server] master_key_file` and a `Sealer` service (AEAD, key versions, derived keys).
 - **Household modules**: households turn installed modules on or off and owners purge a module's data; client surfaces let apps integrate modules they were not built with.
@@ -65,7 +65,7 @@ None (no specs exist yet).
 
 ## Impact
 
-- `server/crates/stube-core`: the module contract, `ModuleCtx`, `TxScope`, `Principal`, `TokenVerifier`, `Sealer`, `HouseholdModules`, ID types, `Problem`, contribution types of this change. Dependencies within the agreed list plus `thiserror`, `serde_path_to_error`, `semver` (justified in design.md).
+- `server/crates/stube-sdk`: the module contract, `ModuleCtx`, `TxScope`, `Principal`, `TokenVerifier`, `Sealer`, `HouseholdModules`, ID types, `Problem`, contribution types of this change. Dependencies within the agreed list plus `thiserror`, `serde_path_to_error`, `semver` (justified in design.md).
 - New `server/crates/stube-db`: pool, migrations, RLS helpers, invariants, stores, sealer, testcontainers test support.
 - `server/crates/stube`: configuration, startup/shutdown, readiness, `CoreModule`, discovery, telemetry, admin listener, core REST handlers and the export job.
 - The server requires PostgreSQL 16+ with a non-superuser role without `TEMP`; tests need Docker.

@@ -2,18 +2,19 @@
 
 Each group is one PR (under ~500 changed lines). Within a task, write the named test first and watch it fail. Groups 1 to 16 need nothing outside this change. Groups 17 to 22 wait for the groups named in their `Requires:` lines (cited by number and title); the change is archived when every group has landed.
 
-## 1. Global IDs (`stube-core`)
+## 1. Global IDs (`stube-sdk`)
 
-- [ ] 1.1 Add `Id<K>`, `IdKind`, `id_kind!`, `Household`/`HouseholdId`, `Account`/`AccountId`, `Session`/`SessionId` with canonical `Display`; prove with failing test `ids::tests::renders_canonical_lowercase_global_id`
-- [ ] 1.2 Add strict `FromStr` for `Id<K>` and untyped `GlobalId`; prove with failing tests `ids::tests::rejects_non_canonical_forms` (uppercase, wrong prefix, missing segment, v4 UUID, overlong segment) and `ids::tests::typed_id_rejects_other_module_or_type`
-- [ ] 1.3 Generate IDs with a process-wide `ContextV7`; prove with failing test `ids::tests::ids_generated_in_a_burst_sort_in_generation_order`
-- [ ] 1.4 Add serde (string form) and sqlx `Type`/`Encode`/`Decode` (bare `uuid`); prove with failing test `ids::tests::serde_round_trips_the_string_form` (database round trip in 8.3)
+- [ ] 1.1 Rename the crate `stube-core` to `stube-sdk` (directory, package name, workspace dependency, `use` paths) and declare `[package.metadata.stube] kind = "sdk"`; prove with `make check` (the architecture check fails while the crate is undeclared)
+- [ ] 1.2 Add `Id<K>`, `IdKind`, `id_kind!`, `Household`/`HouseholdId`, `Account`/`AccountId`, `Session`/`SessionId` with canonical `Display`; prove with failing test `ids::tests::renders_canonical_lowercase_global_id`
+- [ ] 1.3 Add strict `FromStr` for `Id<K>` and untyped `GlobalId`; prove with failing tests `ids::tests::rejects_non_canonical_forms` (uppercase, wrong prefix, missing segment, v4 UUID, overlong segment) and `ids::tests::typed_id_rejects_other_module_or_type`
+- [ ] 1.4 Generate IDs with a process-wide `ContextV7`; prove with failing test `ids::tests::ids_generated_in_a_burst_sort_in_generation_order`
+- [ ] 1.5 Add serde (string form) and sqlx `Type`/`Encode`/`Decode` (bare `uuid`); prove with failing test `ids::tests::serde_round_trips_the_string_form` (database round trip in 8.3)
 
-## 2. Problem details (`stube-core`, `stube`)
+## 2. Problem details (`stube-sdk`, `stube`)
 
 - [ ] 2.1 Add `Problem`, `CoreProblem` and `IntoResponse` (`application/problem+json`); prove with failing tests `problem::tests::renders_rfc9457_members` and `problem::tests::core_registry_maps_each_slug_to_its_status` (all 16 slugs)
 - [ ] 2.2 Add `Problem::validation` (`FieldError { pointer, detail }`), `Problem::module`, `Problem::standard`; prove with failing tests `problem::tests::validation_lists_json_pointers`, `problem::tests::module_problem_type_is_namespaced` and `problem::tests::standard_type_uri_is_used_verbatim`
-- [ ] 2.3 Add `IdPath<K>` and `stube_core::http::Json<T>`; prove with failing tests `http::tests::malformed_path_id_is_not_found` and `http::tests::malformed_body_id_points_at_field`
+- [ ] 2.3 Add `IdPath<K>` and `stube_sdk::http::Json<T>`; prove with failing tests `http::tests::malformed_path_id_is_not_found` and `http::tests::malformed_body_id_points_at_field`
 - [ ] 2.4 Set `fallback`, `method_not_allowed_fallback`, `CatchPanicLayer` in `stube::app`; prove with failing tests `tests::unknown_path_returns_not_found_problem`, `tests::wrong_method_returns_405_with_allow`, `tests::panic_returns_internal_problem_without_message`
 
 ## 3. Configuration (`stube`)
@@ -25,27 +26,28 @@ Each group is one PR (under ~500 changed lines). Within a task, write the named 
 - [ ] 3.5 Validate and default `server.public_url`; prove with failing tests `config::tests::public_http_url_rejected`, `config::tests::non_loopback_listen_requires_public_url`, `config::tests::loopback_listen_defaults_public_url`
 - [ ] 3.6 Load config in `main` before binding (`database.url` optional until 11.1); prove with failing integration test `tests/config_startup.rs::invalid_config_exits_nonzero_without_binding`
 
-## 4. Manifest and registry (`stube-core`)
+## 4. Manifest and registry (`stube-sdk`)
 
 - [ ] 4.1 Add `MODULE_CONTRACT_VERSION`, the `#[non_exhaustive]` `Manifest` with const builders (`contract`, `requires`, `capabilities`, `protocols`, `default_enabled`, `secret_keys`); prove with failing tests `registry::tests::incompatible_major_is_refused`, `registry::tests::newer_minor_requirement_is_refused`, `registry::tests::compatible_range_is_accepted`
 - [ ] 4.2 Validate ids (pattern, length, `v[0-9]+`, reserved core ids, duplicates); prove with failing test `registry::tests::rejects_reserved_and_malformed_ids` (keep `rejects_a_second_module_with_the_same_id`)
 - [ ] 4.3 Add `Registry::resolve(&ModulesConfig)` with deterministic topological order (core first); prove with failing tests `registry::tests::required_module_starts_first`, `registry::tests::independent_modules_order_by_id`, `registry::tests::missing_or_disabled_requirement_is_an_error`, `registry::tests::cycle_is_reported_with_path`
 - [ ] 4.4 Add `Capability` (incl. reserved `Notify`, `Mail`, `HttpOutbound`, `Scratch`), `Hosts` and provider checks; prove with failing tests `registry::tests::declared_capability_without_provider_fails`, `registry::tests::unknown_capability_name_fails`
-- [ ] 4.5 Update `CLAUDE.md` rules: modules depend on `stube-core` plus pure helper crates without service access (R58); verify by reading the rendered rule
+- [ ] 4.5 Update `CLAUDE.md` rules: modules depend only on `stube-sdk` plus pure helper crates without service access (R58), first-party modules included; verify by reading the rendered rule
+- [ ] 4.6 Deny `missing_docs` in `stube-sdk` and add a CI job running `cargo semver-checks` for `stube-sdk` against the latest release tag (skipped until the first release exists); verify by removing a public item in a scratch commit and watching the job fail
 
-## 5. Contributions registry and core pseudo-module (`stube-core`, `stube`)
+## 5. Contributions registry and core pseudo-module (`stube-sdk`, `stube`)
 
 - [ ] 5.1 Add `Contribution`, `Contributions` (type map `add`/`get`), `ContributionValidator`; fail on kinds without a validator; prove with failing tests `contributions::tests::duplicate_keyed_contribution_is_rejected`, `contributions::tests::kind_without_validator_fails_startup`, `contributions::tests::contribution_needing_undeclared_capability_warns`
 - [ ] 5.2 Add `WellKnownClaim` with its validator; prove with failing tests `contributions::tests::duplicate_well_known_claim_names_both_modules`, `contributions::tests::core_owned_well_known_name_is_refused`, `contributions::tests::claim_target_outside_dav_mount_is_refused`
 - [ ] 5.3 Add `CoreModule` assembled in `stube` and validated like any module; prove with failing test `tests::core_module_contributions_pass_the_same_validators`
 - [ ] 5.4 Add `SnapshotSource`, `SnapshotRecord`, `BackfillDecl` and the backfill validator; prove with failing tests `contributions::tests::backfill_without_snapshot_source_fails`, `contributions::tests::second_snapshot_source_for_prefix_fails`, `contributions::tests::snapshot_record_type_has_snapshot_suffix`
 
-## 6. Principal, TxScope and ModuleCtx (`stube-core`)
+## 6. Principal, TxScope and ModuleCtx (`stube-sdk`)
 
 - [ ] 6.1 Add `Role`, `PrincipalKind`, `ClientId`, `Scopes`, `Jti`, `Principal` (with `auth_time`; `#[non_exhaustive]`, `mint` behind `core-mint`) and the traits `TokenVerifier`, `AppPasswordVerifier`, `LinkLookup` with `LinkState` (no implementations); prove with failing tests `principal::tests::link_principal_has_no_account`, `principal::tests::instance_admin_is_scope_based`, `principal::tests::auth_time_round_trips`
 - [ ] 6.2 Add `TxScope` (`from_principal`; `for_job`/`for_event` behind `core-mint`), `TxSource`, `HouseholdTx`; prove with failing tests `scope::tests::principal_without_household_is_household_required` and the compile-fail test `scope::tests::module_cannot_build_scope_from_household_id` (trybuild)
 - [ ] 6.3 Add `ModuleCtx`, `ModuleCtxBuilder` (services type map, declared capabilities), `ModuleMetrics`; prove with failing tests `ctx::tests::module_reads_only_its_section_without_enabled`, `ctx::tests::undeclared_capability_accessor_errors`, `ctx::tests::builder_fails_when_a_required_service_is_missing`
-- [ ] 6.4 Add a CI step that fails when a crate under `server/crates/stube-<module>` enables `stube-core/core-mint`; verify by enabling it in a scratch crate and watching the step fail
+- [ ] 6.4 Extend `scripts/check-architecture.py` to fail when a `kind = "module"` crate enables `stube-sdk/core-mint`; prove with failing test `scripts/tests/test_check_architecture.py::test_module_enabling_core_mint_fails`
 
 ## 7. `stube-db`: pool and migration runner
 
@@ -68,7 +70,7 @@ Each group is one PR (under ~500 changed lines). Within a task, write the named 
 - [ ] 9.3 Policy shape via `pg_policies` against helper-created reference policies; prove with failing tests `tests/invariants.rs::table_without_policy_is_named`, `tests/invariants.rs::extra_permissive_policy_is_named`, `tests/invariants.rs::altered_helper_expression_is_named`, `tests/invariants.rs::module_table_without_household_id_is_named`, `tests/invariants.rs::core_table_without_forced_rls_is_named`, `tests/invariants.rs::nullable_household_id_allowed_only_for_jobs_tables`
 - [ ] 9.4 Verify the `core.*` helper definitions (single, not `SECURITY DEFINER`, `pg_get_functiondef` hash recorded by `core/db` migration 1); prove with failing tests `tests/invariants.rs::replaced_helper_body_is_named`, `tests/invariants.rs::helper_overload_is_named`
 
-## 10. Sealing (`stube-core`, `stube-db`)
+## 10. Sealing (`stube-sdk`, `stube-db`)
 
 - [ ] 10.1 Add the `Sealer` trait and `PgSealer` (key file parsing, XChaCha20-Poly1305, AAD, key versions, HKDF `derive` returning `DerivedKey` with `seal`/`open`/`mac`/`verify_mac`); prove with failing tests `sealer::tests::round_trip`, `sealer::tests::purpose_mismatch_fails`, `sealer::tests::tampered_byte_fails`, `sealer::tests::old_version_opens_new_version_seals`, `sealer::tests::removed_version_fails_naming_it`, `sealer::tests::derive_is_stable_and_context_bound`, `sealer::tests::derived_key_from_other_context_cannot_open`, `sealer::tests::derived_mac_verifies_only_same_data_and_purpose`
 - [ ] 10.2 Add `core.sealing_keys` and the startup key check (first-run creation with mode 0600, missing file, wrong key, loose permissions); prove with failing tests `tests/master_key.rs::first_start_creates_owner_only_key_file`, `tests/master_key.rs::missing_key_after_use_refuses_start`, `tests/master_key.rs::foreign_key_refuses_start_without_printing_keys`, `tests/master_key.rs::world_readable_key_file_refuses_start`
@@ -106,14 +108,14 @@ Each group is one PR (under ~500 changed lines). Within a task, write the named 
 - [ ] 15.3 `ModuleMetrics` prefix; prove with failing test `tests/admin.rs::module_counter_is_prefixed`
 - [ ] 15.4 Extend the verify skill to scrape `/metrics`; verify by running it
 
-## 16. Household modules: storage and service (`stube-core`, `stube-db`)
+## 16. Household modules: storage and service (`stube-sdk`, `stube-db`)
 
 - [ ] 16.1 Migration `core/db` 2 (`core.household_modules`), `HouseholdModules` trait and `HouseholdModulesStore` with 5 s cache and in-process invalidation; prove with failing tests `tests/household_modules.rs::default_enabled_applies_without_choice`, `tests/household_modules.rs::household_choice_overrides_default`, `tests/household_modules.rs::instance_disabled_is_off_everywhere`, `tests/household_modules.rs::instance_scope_can_read_choices`
 - [ ] 16.2 Add `ClientSurface` with its validator; prove with failing test `contributions::tests::invalid_route_pattern_or_mime_is_refused`
 
 ## 17. Household modules: REST and MCP (`stube`)
 
-Requires: api-gateway group 1 ("stube-core: extractors and route contracts (scope `core`)"); api-gateway group 7 ("stube-gateway: household binding and module enablement (scope `server`)"); api-gateway group 10 ("Idempotency layer, sealing and sweeper (scope `server`)"); authorization group 7 ("Membership hooks, wiring and performance gate"); jobs-and-events group 11 ("Event outbox"); mcp-host group 6 ("Core tools and parity harness")
+Requires: api-gateway group 1 ("stube-sdk: extractors and route contracts (scope `core`)"); api-gateway group 7 ("stube-gateway: household binding and module enablement (scope `server`)"); api-gateway group 10 ("Idempotency layer, sealing and sweeper (scope `server`)"); authorization group 7 ("Membership hooks, wiring and performance gate"); jobs-and-events group 11 ("Event outbox"); mcp-host group 6 ("Core tools and parity harness")
 
 - [ ] 17.1 `GET /api/v1/household/modules` with role-dependent visibility and surfaces; prove with failing tests `tests/household_modules_api.rs::member_sees_enabled_only`, `tests/household_modules_api.rs::admin_sees_disabled_without_surface`, `tests/household_modules_api.rs::link_principal_is_forbidden`
 - [ ] 17.2 `PUT /api/v1/household/modules/{id}`; prove with failing tests `tests/household_modules_api.rs::admin_turns_module_off_and_emits_disabled_once`, `tests/household_modules_api.rs::unchanged_value_emits_no_event`, `tests/household_modules_api.rs::member_is_forbidden`, `tests/household_modules_api.rs::unknown_module_is_not_found`, `tests/household_modules_api.rs::idempotent_retry_replays`
@@ -126,25 +128,25 @@ Requires: jobs-and-events group 3 ("Enqueue, dedup and fairness"); jobs-and-even
 - [ ] 18.1 Add `PurgeHook` and the default reverse-FK purge; prove with failing tests `tests/purge.rs::default_purge_removes_only_that_households_rows`, `tests/purge.rs::custom_hook_is_called_instead_of_default`
 - [ ] 18.2 `DELETE /api/v1/household/modules/{id}/data`, job `core.module-purge`, event `dev.stube.core.module.purged`; prove with failing tests `tests/purge.rs::owner_purge_returns_202_and_emits_event_once`, `tests/purge.rs::purge_while_enabled_is_conflict`, `tests/purge.rs::admin_purge_is_forbidden`, `tests/purge.rs::idempotent_retry_returns_same_job`
 
-## 19. Object resolution (`stube-core`, `stube`)
+## 19. Object resolution (`stube-sdk`, `stube`)
 
-Requires: api-gateway group 1 ("stube-core: extractors and route contracts (scope `core`)"); api-gateway group 7 ("stube-gateway: household binding and module enablement (scope `server`)"); authorization group 5 ("Consistency, cache, batch and access"); mcp-host group 6 ("Core tools and parity harness")
+Requires: api-gateway group 1 ("stube-sdk: extractors and route contracts (scope `core`)"); api-gateway group 7 ("stube-gateway: household binding and module enablement (scope `server`)"); authorization group 5 ("Consistency, cache, batch and access"); mcp-host group 6 ("Core tools and parity harness")
 
 - [ ] 19.1 Add `ObjectResolver`, `ObjectSummary` and the one-resolver-per-type validator; prove with failing test `contributions::tests::second_resolver_for_a_type_is_refused`
 - [ ] 19.2 `POST /api/v1/objects/resolve` (grouping, enablement filter, `check_batch`, order, `not_found`); prove with failing tests `tests/resolve.rs::mixed_modules_in_request_order`, `tests/resolve.rs::invisible_and_missing_are_indistinguishable`, `tests/resolve.rs::disabled_module_ids_are_not_found`, `tests/resolve.rs::too_many_or_malformed_ids_point_at_field`
 - [ ] 19.3 MCP `core_resolve` with a parity case; prove with failing tests `tests/parity.rs::core_resolve_matches_rest`, `tests/parity.rs::core_resolve_hides_invisible_ids`
 
-## 20. Settings (`stube-core`, `stube-db`, `stube`)
+## 20. Settings (`stube-sdk`, `stube-db`, `stube`)
 
-Requires: api-gateway group 1 ("stube-core: extractors and route contracts (scope `core`)"); api-gateway group 7 ("stube-gateway: household binding and module enablement (scope `server`)"); api-gateway group 10 ("Idempotency layer, sealing and sweeper (scope `server`)"); authorization group 7 ("Membership hooks, wiring and performance gate"); mcp-host group 6 ("Core tools and parity harness"); mcp-host group 10 ("Idempotency over MCP"); core-foundation group 16 ("Household modules: storage and service (`stube-core`, `stube-db`)")
+Requires: api-gateway group 1 ("stube-sdk: extractors and route contracts (scope `core`)"); api-gateway group 7 ("stube-gateway: household binding and module enablement (scope `server`)"); api-gateway group 10 ("Idempotency layer, sealing and sweeper (scope `server`)"); authorization group 7 ("Membership hooks, wiring and performance gate"); mcp-host group 6 ("Core tools and parity harness"); mcp-host group 10 ("Idempotency over MCP"); core-foundation group 16 ("Household modules: storage and service (`stube-sdk`, `stube-db`)")
 
 - [ ] 20.1 `SettingsSchema` contribution (compile, validate defaults), migration `core/db` 3 (`core.settings`), `SettingsStore`, `ctx.settings(&scope)`; prove with failing tests `contributions::tests::invalid_settings_default_fails_startup`, `tests/settings.rs::defaults_fill_missing_keys`, `tests/settings.rs::invalid_stored_value_falls_back_to_default`
 - [ ] 20.2 `GET` and `PATCH` endpoints with merge patch and schema validation; prove with failing tests `tests/settings_api.rs::member_patches_own_account_settings`, `tests/settings_api.rs::member_cannot_patch_household_settings`, `tests/settings_api.rs::invalid_value_points_at_key`, `tests/settings_api.rs::disabled_module_settings_not_found`, `tests/settings_api.rs::link_principal_is_forbidden`, `tests/settings_api.rs::idempotent_retry_replays`
 - [ ] 20.3 MCP `core_get_settings`, `core_update_settings` with parity cases; prove with failing tests `tests/parity.rs::core_get_settings_matches_rest`, `tests/parity.rs::core_update_settings_matches_rest`
 
-## 21. Exports (`stube-core`, `stube-db`, `stube`)
+## 21. Exports (`stube-sdk`, `stube-db`, `stube`)
 
-Requires: authorization group 1 ("Contracts in stube-core"); jobs-and-events group 3 ("Enqueue, dedup and fairness"); jobs-and-events group 6 ("Recurring jobs"); blob-storage group 4 ("Staging, atomic reservation and commit"); blob-storage group 6 ("Blob read endpoint and trait read"); api-gateway group 10 ("Idempotency layer, sealing and sweeper (scope `server`)")
+Requires: authorization group 1 ("Contracts in stube-sdk"); jobs-and-events group 3 ("Enqueue, dedup and fairness"); jobs-and-events group 6 ("Recurring jobs"); blob-storage group 4 ("Staging, atomic reservation and commit"); blob-storage group 6 ("Blob read endpoint and trait read"); api-gateway group 10 ("Idempotency layer, sealing and sweeper (scope `server`)")
 
 - [ ] 21.1 Add `Exporter`, `Importer`, `ExportSink`, `ExportFormat`; migration `core/db` 4 (`core.exports`); `core/export` authz type from `CoreModule`; prove with failing test `tests/exports.rs::export_object_is_viewable_by_requester_only`
 - [ ] 21.2 `POST /api/v1/exports` and job `core.export` building the ZIP through `Blobs::put`; prove with failing tests `tests/exports.rs::owner_household_export_contains_manifest_and_module_folders`, `tests/exports.rs::module_without_exporter_is_listed_not_exported`, `tests/exports.rs::non_owner_household_export_is_forbidden`, `tests/exports.rs::account_export_contains_only_own_data`, `tests/exports.rs::idempotent_retry_returns_same_export`

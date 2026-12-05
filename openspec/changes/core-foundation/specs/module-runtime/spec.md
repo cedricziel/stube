@@ -272,3 +272,27 @@ The server SHALL give each module the contents of `[modules.<id>]` from the conf
 
 - **WHEN** the configuration contains `[modules.files] root = "/srv/files"` and a database URL
 - **THEN** the `files` module can read `root` and cannot read the database URL through its context
+
+### Requirement: Modules depend only on the public SDK
+
+Every workspace crate SHALL declare its kind, and `make check` SHALL fail when a module crate depends on a workspace crate other than `stube-sdk` or a helper crate, or enables the host-only `core-mint` feature. First-party modules SHALL follow the same rule.
+
+#### Scenario: Module crate depends on a core crate
+
+- **WHEN** a crate declared `kind = "module"` lists `stube-db` as a dependency
+- **THEN** the architecture check fails and names both crates and the violated rule
+
+#### Scenario: Module crate depends on the SDK and a helper crate
+
+- **WHEN** a crate declared `kind = "module"` depends only on `stube-sdk` and a crate declared `kind = "helper"`
+- **THEN** the architecture check passes
+
+#### Scenario: Module crate enables core-mint
+
+- **WHEN** a crate declared `kind = "module"` enables the `stube-sdk/core-mint` feature
+- **THEN** the architecture check fails
+
+#### Scenario: Crate without a declared kind
+
+- **WHEN** a workspace crate has no `[package.metadata.stube] kind`
+- **THEN** the architecture check fails and names the crate
