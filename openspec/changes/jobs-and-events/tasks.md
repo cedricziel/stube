@@ -2,7 +2,7 @@
 
 Each group is one PR of under ~500 changed lines. Database tests use the testcontainers support in `stube-db`. Every task starts by writing the named test and watching it fail. Dependencies on changes 1–4 are satisfied by the implementation order; only later changes get a `Requires:` line.
 
-## 1. Contracts in stube-core
+## 1. Contracts in stube-sdk
 
 - [ ] 1.1 Add contribution types `JobKind` and `RecurringJob`, plus `Jobs`, `JobHandler`, `JobOutcome`, `ErrorCode`, `JobCtx`, `EnqueueRequest` and `ScheduleRequest`. All are `#[non_exhaustive]` with builders and use `BoxFuture` (D2). Prove with failing tests `typed_handler_turns_bad_json_into_permanent_payload_invalid` and `error_code_rejects_free_text`.
 - [ ] 1.2 Add `EventType`, `EventSubscriber` (with `SubscriberScope`), `EventHandler`, `Events`, `NewEvent` and `EventEnvelope` (with `to_cloudevent_json` and `subjectversion`). Prove with failing test `envelope_serializes_to_cloudevents_1_0_with_household_extension`.

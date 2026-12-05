@@ -17,7 +17,7 @@ The MCP job tools are specified here but land after mcp-host (tasks group 10).
 
 - One Postgres-only mechanism for background work, inter-module events and client push; no extra infrastructure.
 - Predictable behavior under a single household's bulk import (100k photos) on a small machine; no household can delay another household's jobs or event deliveries by more than its fair share.
-- Contribution types and services in `stube-core` that map to WIT (JSON payloads as strings, transactions as resource handles), `#[non_exhaustive]` with builders (R49).
+- Contribution types and services in `stube-sdk` that map to WIT (JSON payloads as strings, transactions as resource handles), `#[non_exhaustive]` with builders (R49).
 
 **Non-Goals:**
 
@@ -140,7 +140,7 @@ Household work runs in `HouseholdTx` and sees only its own rows: enqueue, publis
 
 Bloat control: heartbeats touch only `lease_expires_at`, which is not indexed, so those updates are HOT. Fillfactor and per-table autovacuum settings absorb state transitions and the one position write per event.
 
-### D2. `stube-core` contracts (WIT-expressible)
+### D2. `stube-sdk` contracts (WIT-expressible)
 
 All async methods return `BoxFuture` (R24). All structs are `#[non_exhaustive]` with builders (R49). Contribution types go into the typed `Contributions` registry (R25) and are validated at startup:
 
@@ -151,7 +151,7 @@ All async methods return `BoxFuture` (R24). All structs are `#[non_exhaustive]` 
 - Every module that uses `ctx.jobs()` or `ctx.events()` must declare the `jobs` or `events` capability (R50).
 
 ```rust
-// stube-core::jobs
+// stube-sdk::jobs
 #[non_exhaustive] pub struct JobKind { pub kind: String, pub queue: String, pub priority: i8,
     pub lease: Duration, pub max_attempts: u32, pub handler: Arc<dyn JobHandler> }       // Contribution
 #[non_exhaustive] pub struct RecurringJob { pub name: String, pub kind: String, pub payload: String,
@@ -186,7 +186,7 @@ pub fn typed_handler<P: JobPayload, F>(f: F) -> Arc<dyn JobHandler>;   // bad JS
 Handlers never receive an open transaction, because ML jobs run for minutes. Instance jobs and `InstanceJobs::enqueue_instance(&mut InstanceTx, …)` exist only in `stube-jobs`.
 
 ```rust
-// stube-core::events
+// stube-sdk::events
 #[non_exhaustive] pub struct EventType { pub type_: String, pub client_visible: bool,
     pub read_permission: Option<String> }                                              // Contribution
 #[non_exhaustive] pub struct EventSubscriber { pub name: String, pub patterns: Vec<String>,

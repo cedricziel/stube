@@ -6,7 +6,7 @@ Files needs thumbnailing, blob garbage collection and folder-size rollups in the
 
 ## What Changes
 
-- New core crate `stube-jobs` implementing two new `stube-core` traits, `Jobs` and `Events`, reached through `ModuleCtx`.
+- New core crate `stube-jobs` implementing two new `stube-sdk` traits, `Jobs` and `Events`, reached through `ModuleCtx`.
 - **Job queue** in Postgres (schema `core`): enqueue inside the caller's transaction, claim with `FOR UPDATE SKIP LOCKED`, leases with heartbeats and expiry recovery, retries with exponential backoff and jitter, max attempts, a `dead` state, dedup keys, priorities, delayed and cron-recurring jobs, and per-household fair ordering (start-time fair queuing, priority only within a household's share) so one household's backlog cannot starve another's. Jobs of modules a household disabled are skipped.
 - Job handlers are declared by modules with a typed payload. They run in the server process by default; queues can be moved to separate worker processes with the new `stube worker --queues <q,…>` subcommand (for ML). Graceful shutdown hands unfinished jobs back without burning an attempt.
 - **Event bus**: CloudEvents 1.0 envelope written to a transactional outbox in the producer's transaction; a sequencer assigns gapless positions in commit order; a dispatcher wakes on `LISTEN/NOTIFY` with a polling fallback and delivers at least once, in position order per household, to in-process subscribers declared by modules with type patterns. Each subscriber has a durable cursor per household, advanced in the handler's transaction, so one household's failing event never blocks another; failing deliveries back off and are dead-lettered as a `dead` job that an admin can retry. The log is retained 7 days by default; household-deletion events are kept until every subscriber handled them.
@@ -48,7 +48,7 @@ None (no main specs exist yet).
 
 ## Impact
 
-- `server/crates/stube-core`: `Jobs`, `Events`, `JobHandler`, `EventHandler` (all `BoxFuture`), contribution types `JobKind`, `RecurringJob`, `EventType`, `EventSubscriber` for the typed `Contributions` registry, and data types `EnqueueRequest`, `NewEvent`, `EventEnvelope`, `ErrorCode`, `TypePattern`; `ModuleCtx::jobs()`/`events()` gated by the `jobs`/`events` capabilities. No new dependencies beyond R5's list.
+- `server/crates/stube-sdk`: `Jobs`, `Events`, `JobHandler`, `EventHandler` (all `BoxFuture`), contribution types `JobKind`, `RecurringJob`, `EventType`, `EventSubscriber` for the typed `Contributions` registry, and data types `EnqueueRequest`, `NewEvent`, `EventEnvelope`, `ErrorCode`, `TypePattern`; `ModuleCtx::jobs()`/`events()` gated by the `jobs`/`events` capabilities. No new dependencies beyond R5's list.
 - New `server/crates/stube-jobs`: queue, scheduler, worker runtime, outbox, sequencer, dispatcher, SSE hub, admin routes and MCP tool contributions, migrations in schema `core`. New deps: `croner` (cron), `chrono-tz`, `rand`, `async-stream`.
 - `server/crates/stube`: wires `stube-jobs`; new `worker` subcommand; `[jobs]` config section (with `[jobs.queues.<q>]`, `[jobs.events]`, `[jobs.sse]`).
 - OpenAPI document grows; `stube_api` is regenerated and `stube_core` gains an event-stream client that triggers `/changes`.
