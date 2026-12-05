@@ -1,0 +1,119 @@
+# Spec Delta
+
+## Purpose
+
+Makes the web desktop, its shared components and its system apps usable with a keyboard and assistive technology, and honours motion and contrast preferences, to WCAG 2.2 level AA.
+
+## ADDED Requirements
+
+### Requirement: Every shell action works from the keyboard
+
+Every action available with a pointer in the shell (open, focus, move, resize, snap, minimise, maximise and close windows; dock, launcher, tray, account menu, mini-player) SHALL be available from the keyboard through the documented shortcuts or the window menu.
+
+#### Scenario: Move a window by keyboard
+
+- **WHEN** a keyboard user presses `Alt+Shift+Space`, chooses Move, presses the right arrow three times and Enter
+- **THEN** the window has moved 30 px to the right
+
+#### Scenario: Snap by keyboard
+
+- **WHEN** a keyboard user presses `Alt+Shift+←` in a focused window
+- **THEN** the window fills the left half of the desktop area
+
+#### Scenario: Cycle windows
+
+- **WHEN** three windows are open and the user presses ``Alt+` `` twice
+- **THEN** focus moves to the window used two steps before the current one
+
+### Requirement: Shell shortcuts are reserved and documented
+
+The shell SHALL handle its shortcuts before module code, SHALL ignore them while a text field has focus except `Mod+K` and `Escape`, and SHALL list all of them in an overview opened with `Mod+/`.
+
+#### Scenario: Typing in a field
+
+- **WHEN** focus is in a text field and the user types ``Alt+` `` as part of text input
+- **THEN** the character is entered and the window focus does not change
+
+#### Scenario: Shortcut overview
+
+- **WHEN** the user presses `Mod+/`
+- **THEN** a dialog lists every shell shortcut with its action
+
+### Requirement: Regions are reachable with F6
+
+`F6` and `Shift+F6` SHALL move focus between the dock, the focused window, the mini-player and an open tray. Tab SHALL follow document order inside a region without wrapping, so focus never gets trapped.
+
+#### Scenario: From a window to the dock
+
+- **WHEN** focus is in a Files window and the user presses `F6` until the dock is reached
+- **THEN** focus is on the dock's current item and a screen reader announces "Dock"
+
+#### Scenario: Leaving the last control
+
+- **WHEN** focus is on the last control in a window and the user presses Tab
+- **THEN** focus leaves the window instead of returning to its first control
+
+### Requirement: Focus is restored predictably
+
+Closing a window SHALL move focus to the next window in most-recently-used order, or to the dock when none remains. Closing a dialog, menu or popover SHALL return focus to the control that opened it.
+
+#### Scenario: Close the last window
+
+- **WHEN** the only open window is closed with `Alt+Shift+W`
+- **THEN** focus moves to the dock
+
+#### Scenario: Close the launcher
+
+- **WHEN** the user opens the launcher from the dock and presses Escape
+- **THEN** focus returns to the launcher button
+
+### Requirement: Screen readers get structure and announcements
+
+Windows SHALL be labelled regions named by their titles, the dock a labelled navigation toolbar, launcher and tray labelled dialogs, and minimised windows inert. A polite live region SHALL announce window open, close, focus and snap, and new notifications.
+
+#### Scenario: Open a window
+
+- **WHEN** a screen-reader user opens Photos
+- **THEN** the screen reader announces that the Photos window opened
+
+#### Scenario: Minimised window is skipped
+
+- **WHEN** a window is minimised
+- **THEN** none of its controls can receive focus or appear in the accessibility tree
+
+### Requirement: Motion and contrast preferences apply
+
+The shell and shared components SHALL drop window, popover and transition animations when the operating system requests reduced motion or the person chooses it, and SHALL use the high-contrast token set when more contrast is requested or chosen.
+
+#### Scenario: Reduced motion
+
+- **WHEN** the operating system requests reduced motion and a window is minimised
+- **THEN** the window disappears without animation
+
+#### Scenario: Preference overrides the system
+
+- **WHEN** the system requests no contrast change and the person chooses "More contrast" in Settings
+- **THEN** the shell uses the high-contrast token values
+
+### Requirement: Focus is always visible and targets are large enough
+
+Keyboard focus SHALL always show a focus ring drawn from the focus tokens. Pointer targets SHALL be at least 24×24 CSS px, and at least 44×44 CSS px in compact mode.
+
+#### Scenario: Focus ring
+
+- **WHEN** a keyboard user tabs to a dock item
+- **THEN** a focus ring with the `focus.ring` width and colour is visible around it
+
+#### Scenario: Compact targets
+
+- **WHEN** the shell runs at 390 px width
+- **THEN** every bottom-bar control is at least 44×44 CSS px
+
+### Requirement: Automated accessibility checks have no violations
+
+Every shared component, the desktop, launcher, tray and each system-app view SHALL pass axe-core with no violations of WCAG 2.2 A and AA rules in automated tests.
+
+#### Scenario: Settings view
+
+- **WHEN** the end-to-end suite opens Settings → Sessions and devices and runs axe-core
+- **THEN** the result has zero violations of WCAG 2.2 A and AA rules
