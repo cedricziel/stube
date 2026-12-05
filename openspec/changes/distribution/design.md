@@ -1,0 +1,623 @@
+# Design: distribution
+
+## Context
+
+See proposal.md for motivation. `stube` today is one binary with `/healthz` and `/.well-known/stube`; the eight core changes add PostgreSQL, a master key, migrations, a blob tree, jobs and more, and the MVP brief adds Files, Photos, Music, the `stube-ml` worker and a TrueNAS SCALE app as the target. This change is the operations layer: build, ship, install, first run, upgrade, back up, restore, test.
+
+Facts this design rests on, from the core changes:
+
+- The server's database role must not be a superuser, hold `BYPASSRLS` or hold `TEMP`; every table has forced row-level security (core-foundation D5). `CREATE EXTENSION vector` needs a superuser: pgvector's `vector.control` has no `trusted` line.
+- Migrations are forward-only and schema-only; "rollback = restore the pre-upgrade backup and start the previous binary"; the binary refuses a database with migrations it does not know (D6). Destructive changes use expand/contract across two releases.
+- The master key lives in `server.master_key_file` (mode `0600`), versions rotate, startup refuses when sealed data exists and the file is missing (D10). "Back up the key file separately from the database."
+- `server.public_url` must be `https` unless loopback (configuration spec). Configuration is `STUBE_*` environment variables plus an optional TOML file; secrets accept `_FILE`.
+- Blobs are immutable, content-addressed objects below `blobs.path`, with `blobs.staging_dir` on the same file system; GC deletes an object `blobs.gc_grace` (7 days) after its last reference was released (blob-storage D2, D3, D6).
+- Identity writes a setup token and logs the `/setup` URL while no instance admin exists (identity, first-run bootstrap). `instance:admin` tokens carry no household and are never issued to MCP clients.
+- `stube worker --queues` exists for scale-out (jobs-and-events D7); the default is in-process jobs.
+
+Facts about TrueNAS, from official sources read on 2026-12-06 (list at the end):
+
+- Apps run on Docker Compose since 24.10; the catalog (`github.com/truenas/apps`, directory `ix-dev/<train>/<app>/`) renders a Jinja template with a Python library into a Compose project. The community train accepts new apps by pull request; 25.x offers no way to add a third-party catalog (the official repository and branch are hard-coded in the middleware, and the catalog API only selects trains). Custom Apps (Install via YAML) accept any Compose file with only syntax validation.
+- An app upgrade stops the app, takes a recursive snapshot of the app's `ix_volumes` dataset, recreates the containers in dependency order and keeps the snapshot for rollback. Host-path snapshots are opt-in. The only pre-upgrade hook is a user-answer migration (`app_migrations.yaml`); there is no hook for scripts.
+- The library's Postgres helper accepts a fixed list of images that includes `pgvector/pgvector`, caps the major at 18, and adds an upgrade helper container. It always sets the container command. Helper containers (`perms`) run as root with three capabilities and exit; other containers depend on them with `service_completed_successfully`.
+- Library defaults: `cap_drop: [ALL]`, `no-new-privileges`, default user 568:568, `platform: linux/amd64` on every container, read-only root only on request, restart `unless-stopped`.
+
+## Goals / Non-Goals
+
+**Goals:**
+
+- A family admin installs Stube on TrueNAS answering a handful of questions, and a Docker user does the same with one Compose file; both get the same stack.
+- No path migrates existing data without a verified backup, and no path loses the master key unnoticed.
+- Every published image is traceable to a workflow run and carries an SBOM and provenance.
+- Backup and restore are tested, not described.
+- Everything is verifiable locally by the `verify` skill, and in CI.
+
+**Non-Goals:** see proposal.md. In particular: no new product feature, no Kubernetes, no HA, no TLS in the TrueNAS app, no GPU.
+
+## Decisions
+
+### D1. Topology
+
+```
+            frontend (egress)                     backend (internal: true, no egress)
+ host:8080 ───────► stube ◄──────────────────────┬──► db  (pgvector/pgvector, pg17)
+                      │ also on backend           ├──► ml  (stube-ml)            ◄── models (ro)
+                                                  ├──► upgrade   (one-shot)
+                                                  └──► backup    (sidecar)
+ fetch (egress) ───► ml-models (one-shot)  ──► models (rw)
+```
+
+| service     | image                      | runs                    | lifetime | credentials it holds                         |
+| ----------- | -------------------------- | ----------------------- | -------- | -------------------------------------------- |
+| `db`        | pgvector/pgvector (digest) | postgres                | long     | superuser password (file)                    |
+| `upgrade`   | stube                      | `stube upgrade`         | one-shot | admin password, `app.url` write, backup role |
+| `stube`     | stube                      | `stube serve`           | long     | `app.url` only                               |
+| `ml-models` | stube-ml                   | `stube-ml fetch-models` | one-shot | none                                         |
+| `ml`        | stube-ml                   | `stube-ml serve`        | long     | none                                         |
+| `backup`    | stube                      | `stube backup schedule` | long     | `backup.url` only                            |
+
+Volumes: `db` (`/var/lib/postgresql/data`), `data` (`/data`: `blobs/`, `staging/`, `scratch/`, `setup-token`), `keys` (`/keys`: `master.key`, `db/app.url`, `db/backup.url`), `backups` (`/backups`), `models` (`/models`). Two decisions follow from the core:
+
+- `blobs.path` and `blobs.staging_dir` share the `data` volume because blob-storage publishes by `rename`.
+- `master.key` is in its own volume so that a snapshot or replica of `data` or `db` does not silently carry it ("back up the key separately"), and so the TrueNAS app can recommend a different dataset for it. The generated database credentials sit next to it because losing them is recoverable (re-provision resets them) and keeping them out of `db` means a database backup contains no credential.
+
+The server runs every job queue in-process. `stube worker` is not part of the stack (non-goal); adding a `worker` service later is a new service entry with the same image and `STUBE_JOBS__QUEUES__<q>__RUN_IN=worker` for the server.
+
+### D2. Images
+
+**Server** (`server/Dockerfile`, three stages):
+
+1. `web`: Node LTS image (digest-pinned) runs client-architecture's single build entry (`make web-build`, Cross-change need) and leaves the shell and module bundles where the crates embed them.
+2. `build`: Rust image at the `rust-toolchain.toml` version, `cargo install cargo-auditable --locked` at a pinned version, `cargo auditable build --release --locked -p stube` with the first-party module features, strip.
+3. `runtime`: `debian:trixie-slim` (digest) plus the packages in `deploy/image/runtime-packages.txt` plus `postgresql-client-17` (Debian trixie packages PostgreSQL 17; a later major would use the PGDG repository with a pinned signing key, and `make deploy-check` asserts the tool major equals the `versions.toml` database major). `useradd -u 10001`, directories `/data /keys /backups /models` created owned by it, `USER 10001:10001`, `ENTRYPOINT ["stube"]`, `CMD ["serve"]`, `/licenses/*`.
+
+The image sets container-appropriate defaults as `ENV` (`STUBE_SERVER__LISTEN=0.0.0.0:8080`, `STUBE_SERVER__DATA_DIR=/data`, `STUBE_SERVER__MASTER_KEY_FILE=/keys/master.key`, `STUBE_BLOBS__PATH=/data/blobs`, `STUBE_BLOBS__STAGING_DIR=/data/staging`, `STUBE_BACKUP__DIR=/backups`, `STUBE_OBSERVABILITY__ADMIN_LISTEN=0.0.0.0:9464`, `STUBE_OBSERVABILITY__LOG_FORMAT=json`, `STUBE_OPS__SECRETS_DIR=/keys/db`, `STUBE_SOURCE_URL`); Compose and TrueNAS set only what is deployment-specific. The Dockerfile defines no `HEALTHCHECK`: the one-shots would inherit it. The admin listener binds all container interfaces because only the internal network reaches it.
+
+Why Debian and not distroless or Alpine: the image needs `pg_dump`/`pg_restore` at the database's major, `ffmpeg` and image libraries for modules, and glibc for the Rust build; Debian provides them with signed packages and a known CVE feed. The cost is size, accepted.
+
+**ML worker** (`stube-ml`): the Dockerfile path, runtime (Python or Rust with ONNX Runtime) and lock-file format belong to photo-intelligence (Cross-change need). This change fixes only the contract in the container-images spec: non-root, no weights in the image, `fetch-models` / `serve` / `healthcheck`, no egress at serve, `/healthz`, `/readyz`, `/v1/info`, same version tag as the server.
+
+**Database**: `pgvector/pgvector` at a tag of the form `<pgvector>-pg17-trixie` and a digest, in `deploy/image/versions.toml`:
+
+```toml
+[database]
+image = "pgvector/pgvector"
+tag = "0.8.1-pg17-trixie"       # example; the implementer pins the current patch release
+digest = "sha256:…"
+major = 17
+```
+
+Alternatives rejected: (a) our own thin Postgres image: the TrueNAS library only accepts listed repositories, `pgvector/pgvector` is one of them, and republishing buys nothing the digest pin does not; (b) the Immich VectorChord image: not pgvector. PostgreSQL 17 rather than 18: the library allows both; 18 changed the image's data directory layout, and the dump/restore upgrade path in D7 makes a later move cheap. core-foundation's `TestDb` uses a pgvector pg16 image; its tag should follow `versions.toml` (Cross-change need).
+
+Scanning covers the database image too (release-pipeline), and its digest appears in the release notes, but we do not sign it: it is not ours.
+
+### D3. The `stube-ops` crate and the CLI
+
+`server/crates/stube-ops` (`[package.metadata.stube] kind = "core"`) depends on `stube-sdk` and `stube-db`. The `stube` binary parses the CLI (clap derive; `serve` is the default subcommand) and calls into it.
+
+| module      | owns                                                                                                   |
+| ----------- | ------------------------------------------------------------------------------------------------------ |
+| `config`    | sections `[ops]`, `[backup]`, `[upgrade]`                                                              |
+| `provision` | roles, extension, generated credentials (D4)                                                           |
+| `state`     | `core.instance_state` store, key fingerprints                                                          |
+| `upgrade`   | plan, digests, preflight, guard (D6)                                                                   |
+| `backup`    | snapshot export, `pg_dump` driver, blob copy, manifest, retention, scheduler, verify (D7)              |
+| `restore`   | preconditions, `pg_restore` driver, blob copy back, verification (D7)                                  |
+| `pg`        | child process runner: `PGPASSFILE`, scrubbed output, timeouts                                          |
+| `health`    | `stube healthcheck`                                                                                    |
+| `rest`      | `GET /api/v1/admin/system`, `POST …/key-backup-acknowledgement` (D8), contributed through `CoreModule` |
+
+New dependencies (justified): `clap` (derive; CLI), `sha2` (already in `stube-db`), `tempfile`, `rand` (already), `walkdir` (blob tree copy), `serde_json`. The crate runs `pg_dump` and friends as child processes with `tokio::process`; it links no libpq.
+
+Configuration sections registered by this crate (unknown keys fail startup, as everywhere):
+
+```toml
+[ops]                              # read by upgrade, backup and restore; `serve` rejects admin_*
+db_host = "db"
+db_port = 5432
+db_name = "stube"
+admin_user = ""
+admin_password = ""                # secret, _FILE supported; never reaches `serve`
+secrets_dir = "/keys/db"
+[backup]
+dir = "/backups"
+schedule = "24h"                   # "off" disables the scheduler
+keep = 7
+with_blobs = false
+[upgrade]
+require_backup = true
+min_free_space_factor = 1.5
+keep_pre_upgrade = 3
+```
+
+Exit codes: 0 success; 1 failure after validation; 2 invalid configuration or refused precondition; 3 verification found gaps. The Compose `upgrade` one-shot's non-zero exit stops `stube` from starting.
+
+### D4. Provisioning and credentials
+
+`stube upgrade` begins with `provision`, connecting as `ops.admin_user` with `ops.admin_password`. In one transaction per statement group (all idempotent):
+
+```sql
+-- roles (passwords set separately, see below)
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'stube') THEN
+    CREATE ROLE stube LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE; END IF;
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'stube_backup') THEN
+    CREATE ROLE stube_backup LOGIN NOSUPERUSER BYPASSRLS NOCREATEDB NOCREATEROLE; END IF;
+END $$;
+ALTER ROLE stube_backup SET statement_timeout = 0;
+ALTER ROLE stube_backup SET idle_in_transaction_session_timeout = 0;   -- the dump holds a snapshot-exporting transaction
+GRANT pg_read_all_data TO stube_backup;
+ALTER DATABASE stube OWNER TO stube;
+REVOKE TEMP ON DATABASE stube FROM PUBLIC;
+REVOKE ALL ON DATABASE stube FROM stube_backup;  GRANT CONNECT ON DATABASE stube TO stube_backup;
+CREATE EXTENSION IF NOT EXISTS vector;                                  -- superuser only
+-- when pg_available_extensions.default_version > installed_version:
+ALTER EXTENSION vector UPDATE;
+```
+
+(`DO` is allowed here: this is operator code, not a migration, so the migration lexer does not apply.) Passwords: for each role, if `<secrets_dir>/<app|backup>.url` is missing or a connection with its password fails, generate 32 random bytes (URL-safe base64), `ALTER ROLE … PASSWORD`, and write `postgres://<role>:<password>@<db_host>:<port>/<db_name>?sslmode=disable` to a temporary file in the same directory, `chmod 0400`, `rename`. The statement is sent as a parameterized `ALTER ROLE` through `quote_literal` on the server so the password never appears in a log line; the `pg` module never puts it on a command line. `sslmode=disable` is acceptable because the database lives on an internal network; the URL is a file, so an operator with an external database edits one line.
+
+Checks before any change: `server_version_num` major ≥ 16 and not above the client tools' major; `pg_available_extensions` lists `vector`. Both refusals exit 2 with a message naming the problem.
+
+The server never gets `ops.admin_*`: `stube serve|worker` fails at configuration time if either is non-empty. This is checked in `stube-ops::config`, which `serve` calls before binding anything.
+
+### D5. Schema owned by this change
+
+Migration source `core/ops`, file `0001_instance_state.sql`, forward-only:
+
+```sql
+CREATE TABLE core.instance_state (
+  key        text PRIMARY KEY CHECK (key IN ('key_backup', 'deployed')),
+  value      jsonb NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now());
+SELECT core.enable_instance_scope('core.instance_state', ARRAY['SELECT','INSERT','UPDATE']);
+```
+
+No `household_id` (instance-wide; core-foundation's invariant check allows `core` tables without one). Values: `key_backup` = `{fingerprint, acknowledged_at, acknowledged_by}`; `deployed` = `{version, at}`. Read and written through `InstanceTx` only. No secret is stored. Rollback: restore the pre-upgrade backup; the table is tiny and never read by older binaries.
+
+CloudEvents emitted or consumed: none. The acknowledgement is an admin action visible in the status endpoint; it is not a domain event.
+
+### D6. Upgrade flow and the guard
+
+Inputs: the binary's embedded migration set (core crates and enabled modules, from the registry), `core.schema_migrations` rows, `core.instance_state.deployed`.
+
+```
+stube upgrade
+ 1 provision                      (D4)
+ 2 preflight    ─ db major ≥ 16, tools ≥ db major, MIN_UPGRADE_FROM ≤ deployed, db not newer than binary
+ 3 plan         ─ pending = embedded − applied;  from_digest, to_digest
+ 4 if applied ≠ ∅ and pending ≠ ∅:
+     lock <backups>/.lock (flock)
+     reuse: a complete pre-upgrade set with to_digest == to_digest and from_digest a prefix of applied
+     else:  free-space check; backup create --kind pre-upgrade; verify shallow
+ 5 migrate      ─ stube-db runner with the app role (advisory lock inside the runner)
+ 6 record       ─ instance_state.deployed = {version, now}; prune pre-upgrade sets beyond keep_pre_upgrade
+```
+
+Digest: SHA-256 over the lines `source:version:hex(checksum)\n` sorted by source then version. A set is a prefix of another if its lines are a prefix of the other's per source.
+
+`MIN_UPGRADE_FROM` is a constant in `stube-ops` set by the release author. The expand/contract rule from core-foundation ("destructive changes across two releases") makes it necessary: a database that skipped the expand release would meet the contract step without the data move. CI proves it (D13): the smoke test upgrades from `deploy/upgrade-from.txt` (the oldest supported release) and from the previous release.
+
+The guard in `stube serve`: when pending migrations exist and the database has applied ones, look in `<backups>/pre-upgrade/` for a complete set matching `to_digest` with a `from_digest` prefix of the applied rows. None: exit 1 with "run `stube upgrade` first (the Compose and TrueNAS stacks do it for you)". `upgrade.require_backup = false` skips and warns. The guard sits between "wait for the database" and "migrate" (core-foundation D11 step 6). This amends core-foundation's startup sequence and needs `stube-db` to expose `plan()` (read-only list of pending migrations and the applied rows); see "Amends".
+
+Why a file marker and not a database row: the marker must exist before the first migration, and the table that would hold it is created by a migration. Why the server enforces rather than only the one-shot: someone running `docker run … stube` or `cargo run` against an old database is exactly who needs the guard.
+
+### D7. Backup sets and restore
+
+Layout:
+
+```
+<backups>/                         0700
+  .lock
+  pre-upgrade/ | scheduled/ | manual/
+    20261206T031500Z-0.3.0/        0700
+      database.dump                0600  pg_dump -Fc
+      blobs/v1/…                   0600  (--with-blobs) objects + manifests, same layout as blobs.path
+      master.key                   0600  (--include-key only)
+      manifest.json                0600  written last, atomically
+```
+
+`manifest.json`:
+
+```json
+{
+  "format": 1,
+  "kind": "pre-upgrade",
+  "status": "complete",
+  "stube_version": "0.3.0",
+  "created_at": "2026-12-06T03:15:00Z",
+  "postgres_major": 17,
+  "applied_set_digest": "…",
+  "from_set_digest": "…",
+  "to_set_digest": "…",
+  "from_version": "0.2.1",
+  "database": { "file": "database.dump", "bytes": 123456, "sha256": "…" },
+  "blobs": {
+    "mode": "referenced",
+    "count": 18211,
+    "bytes": 912345678,
+    "gc_grace": "7d",
+    "valid_for_restore_until": "2026-12-13T03:15:00Z"
+  },
+  "key": {
+    "versions": [{ "version": 1, "fingerprint": "v1:3fa9c2d10b7e44a1" }]
+  }
+}
+```
+
+Creating a set (`stube backup create`):
+
+1. Take the `flock`. Create the set directory (`0700`).
+2. Connect as `stube_backup`. `BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SELECT pg_export_snapshot();` and keep this connection open until the dump finishes.
+3. `pg_dump --format=custom --no-owner --no-privileges --exclude-extension=vector --snapshot=<id> --file=database.dump` with the `pg` module's scrubbed environment. `--exclude-extension` (a PostgreSQL 17 client option; the implementer verifies it on the pinned tools, with filtering through `pg_restore --list` and `--use-list` as the fallback) keeps `CREATE EXTENSION` out of the dump: restore creates the extension through provisioning, so restore never needs a superuser to run the dump's statements.
+4. With blobs: on a second connection `SET TRANSACTION SNAPSHOT '<id>'` and read `household_id, hash, size` of `core.blobs` where `state = 'present'`; copy each missing object; fail with status 3 if a listed object is absent.
+5. Write the checksums, the key fingerprints (from `core.sealing_keys.key_check`: `v<version>:<first 16 hex of SHA-256(key_check)>`; the key bytes are never read) and `manifest.json` last.
+
+Why not the application role: `FORCE ROW LEVEL SECURITY` applies to owners; `pg_dump` runs with `row_security = off`, which makes it fail for a role that would be filtered, and `--enable-row-security` would dump zero rows with no household bound. Why a dedicated role and not the superuser: the sidecar runs all the time and should not hold a credential that can alter data. `pg_read_all_data` plus `BYPASSRLS` can read everything and write nothing.
+
+Blob consistency: a blob listed in the snapshot is referenced at time T. It can only disappear if it was released after T and `gc_grace` has passed; a copy within `gc_grace` of T therefore finds every object. A copy longer than that fails loudly (status 3) instead of producing a quietly incomplete backup.
+
+Restore (`stube restore --from <set>`): order is in the backup-restore spec. Details that need explaining:
+
+- The dump excludes the extension, so restore first runs `provision` (admin), then `pg_restore --role=stube --no-owner --exit-on-error --single-transaction --dbname=stube` as the admin user. `--role` makes `SET ROLE stube` before creating objects, so every table is owned by `stube`; row-level-security statements are post-data entries and run after the data. The administrator is a superuser, so the restore is not filtered by RLS.
+- The key check precedes everything: the manifest's highest fingerprint must match `<keys>/master.key`; otherwise exit 2.
+- The invariant check (core-foundation D5) runs through `stube-db` as the application role after the restore.
+- `--replace-existing --confirm <db>` drops `core` and every `m_*` schema (not the database, so the owner, the extension and the roles stay).
+
+Retention: `scheduled` sets are pruned to `keep` newest complete ones; `pre-upgrade` sets to `keep_pre_upgrade`; `manual` never. An incomplete directory older than one hour is removed.
+
+Scheduler: a loop with a 60-second tick; `last_scheduled` is read from the newest complete `scheduled` manifest, so restarts do not repeat a backup. Heartbeat file `/tmp/backup-heartbeat` touched each tick; `stube backup healthcheck` checks its age (< 2 minutes).
+
+On TrueNAS the primary mechanism is ZFS: `db`, `data`, `keys` as ix_volumes are children of one app dataset, so one recursive snapshot is atomic across them (PostgreSQL's documentation says a file-system snapshot behaves like a crash if data and WAL are in the same snapshot, which `db` guarantees). The logical backups exist for restore on another machine or major and for the pre-upgrade gate.
+
+### D8. Admin system endpoints
+
+Routes contributed by `stube-ops` through `CoreModule`, registered with api-gateway's `RouteMeta`:
+
+| Method, path                                           | scope            | check                                                   | idempotency | tenant              |
+| ------------------------------------------------------ | ---------------- | ------------------------------------------------------- | ----------- | ------------------- |
+| `GET /api/v1/admin/system`                             | `instance:admin` | instance-admin flag (identity admin guard)              | none        | none (`InstanceTx`) |
+| `POST /api/v1/admin/system/key-backup-acknowledgement` | `instance:admin` | flag + step-up (`auth_time` within the identity window) | `Replay`    | none                |
+
+`GET` response (abbreviated):
+
+```json
+{
+  "version": "0.3.0",
+  "contract": "1.0.0",
+  "setup_complete": true,
+  "database": { "major": 17, "pgvector": "0.8.1" },
+  "migrations": { "applied": 41, "pending": 0 },
+  "deployed": { "version": "0.3.0", "at": "2026-12-06T03:16:10Z" },
+  "upgrade": { "backup_required": true },
+  "key": {
+    "versions": [{ "version": 1, "fingerprint": "v1:3fa9c2d10b7e44a1" }],
+    "backup": {
+      "acknowledged": true,
+      "acknowledged_at": "…",
+      "fingerprint": "v1:3fa9c2d10b7e44a1"
+    }
+  },
+  "backups": {
+    "directory_readable": true,
+    "last_pre_upgrade": {
+      "created_at": "…",
+      "status": "complete",
+      "from_version": "0.2.1"
+    },
+    "last_scheduled": { "created_at": "…", "status": "complete" }
+  },
+  "rollback_window_ends_at": "2026-12-13T03:15:00Z"
+}
+```
+
+Fields come from `core.schema_migrations`, `core.instance_state`, `core.sealing_keys` and the manifests in `/backups` (mounted read-only). `POST` body `{"fingerprint": "v1:…"}`; the handler reads the current highest-version fingerprint, compares in constant time, upserts the `key_backup` row in an `InstanceTx`, answers the stored state. Same fingerprint twice is a no-op with the original `acknowledged_at`. Principals: instance admin tokens carry no household, so the handlers never ask for one (the gateway's `household-required` rule is waived for `instance:admin` routes, as identity's admin routes already need).
+
+Problem types (all core registry; no new slug): `validation` 400 (malformed fingerprint, pointer `/fingerprint`), `unauthenticated` 401, `step-up-required` 401, `forbidden` 403 (household admin, member, link principal, MCP-style client without `instance:admin`), `conflict` 409 (stale fingerprint), `not-ready` 503 during startup, `internal` 500.
+
+REST only, no MCP: `instance:admin` is excluded from MCP (mcp-host `mcp-auth`), and an agent-reachable acknowledgement defeats its purpose. The deliberate non-parity is stated in the spec.
+
+Two small additions elsewhere: `stube-ops` adds `links.source` to the discovery document (core-foundation D12 allows core components to add links), and the Admin app (client-architecture) renders the banner and a status panel from these two endpoints.
+
+### D9. Compose
+
+The file in the container-images and compose-deployment specs. Points worth recording:
+
+```yaml
+services:
+  db:
+    image: ${STUBE_DB_IMAGE:-pgvector/pgvector:0.8.1-pg17-trixie@sha256:…}
+    environment:
+      {
+        POSTGRES_USER: stube_admin,
+        POSTGRES_DB: stube,
+        POSTGRES_PASSWORD_FILE: /run/secrets/db_admin_password,
+      }
+    secrets: [db_admin_password]
+    volumes: [db:/var/lib/postgresql/data]
+    healthcheck:
+      {
+        test: [CMD-SHELL, "pg_isready -U stube_admin -d stube"],
+        interval: 10s,
+        timeout: 5s,
+        retries: 10,
+        start_period: 20s,
+      }
+    stop_signal: SIGINT
+    stop_grace_period: 60s
+    networks: [backend]
+  upgrade:
+    image: ${STUBE_IMAGE:-ghcr.io/cedricziel/stube:0.1.0@sha256:…}
+    command: [upgrade]
+    depends_on: { db: { condition: service_healthy } }
+    environment:
+      {
+        STUBE_OPS__ADMIN_USER: stube_admin,
+        STUBE_OPS__ADMIN_PASSWORD_FILE: /run/secrets/db_admin_password,
+      }
+    healthcheck: { disable: true }
+    restart: "no"
+    networks: [backend]
+  stube:
+    command: [serve]
+    depends_on: { upgrade: { condition: service_completed_successfully } }
+    environment:
+      {
+        STUBE_SERVER__PUBLIC_URL: "${STUBE_SERVER__PUBLIC_URL:?set the public https URL}",
+        STUBE_DATABASE__URL_FILE: /keys/db/app.url,
+      }
+    healthcheck:
+      {
+        test: [CMD, stube, healthcheck],
+        interval: 15s,
+        timeout: 5s,
+        retries: 5,
+        start_period: 60s,
+      }
+    stop_grace_period: 40s
+    networks: [backend, frontend]
+    ports: ["${STUBE_BIND:-127.0.0.1}:${STUBE_PORT:-8080}:8080"]
+```
+
+(Abbreviated: the hardening keys are on every Stube service; the ML and backup services follow the same pattern.) `deploy/compose/init.sh` writes `.env` from `.env.example` (generating nothing but the admin secret, which goes to `secrets/db_admin_password` with mode `0600`) and `init.sh --check` validates domain against public URL. A pre-existing external PostgreSQL works if `STUBE_OPS__DB_HOST` points to it and the `db` service is dropped through an override; it is documented, not tested.
+
+TLS overlay: upstream `caddy` pinned by digest, one `Caddyfile` rendered from `STUBE_DOMAIN`, ACME HTTP-01/TLS-ALPN on 80/443, `reverse_proxy stube:8080`. It sets `STUBE_SERVER__TRUSTED_PROXIES` to the overlay network CIDR so api-gateway reads the client address from `X-Forwarded-For`.
+
+### D10. TrueNAS app
+
+Layout in the repository (copied unchanged into `ix-dev/community/stube/` of `truenas/apps` on submission):
+
+```
+deploy/truenas/
+  catalog-ref.txt                  # pinned truenas/apps commit used by CI
+  parity-exceptions.yaml
+  ix-dev/community/stube/
+    app.yaml  ix_values.yaml  questions.yaml  README.md
+    templates/docker-compose.yaml
+    templates/test_values/{basic,external-mounts,smtp,host-paths}-values.yaml
+```
+
+`app.yaml` (abbreviated, in the style of the Immich app):
+
+```yaml
+name: stube
+title: Stube
+train: community
+version: 1.0.0 # catalog version; bumped on every change to the directory
+app_version: 0.1.0 # stack version (release-please extra-files)
+lib_version: 2.3.22 # as read on 2026-12-06; the implementer pins the current one
+categories: [media, productivity]
+run_as_context:
+  - {
+      uid: 568,
+      gid: 568,
+      user_name: "Host user is [apps]",
+      description: "Stube containers run as any non-root user and group.",
+    }
+  - {
+      uid: 999,
+      gid: 999,
+      description: "Container [db] runs as the PostgreSQL user.",
+    }
+host_mounts: []
+annotations: { min_scale_version: 25.04.0 } # lowest release the maintainer has tested
+```
+
+`ix_values.yaml` keys (names end in `image`, as the catalog requires): `image` (stube), `ml_image`, `postgres_image` (pgvector), plus the library's `container_utils_image` and `postgres_upgrade_image` as other apps declare them. The template, in the shape of the Immich template:
+
+```jinja
+{% set tpl = ix_lib.base.render.Render(values) %}
+{% set backend = tpl.networks.create_internal("backend") %}
+{% set perms = tpl.deps.perms("perms") %}
+{% set db = tpl.deps.postgres("db", "postgres_image", pg_config, perms) %}
+{% set upgrade = tpl.add_container("upgrade", "image") %}   {# command ["upgrade"], restart on-failure:1, no health check #}
+{% set stube = tpl.add_container("stube", "image") %}
+{% do stube.set_user(values.run_as.user, values.run_as.group) %}
+{% do stube.healthcheck.set_custom_test(["CMD", "stube", "healthcheck"]) %}
+{% do stube.depends.add_dependency("upgrade", "service_completed_successfully") %}
+{% do stube.add_storage("/data", values.storage.data) %}
+{% do stube.add_storage("/keys", values.storage.keys) %}
+{% for m in values.storage.external_mounts %}
+{%   do stube.add_storage("/external/" ~ m.id, {"type": "host_path", "read_only": true, "host_path_config": {"path": m.host_path}}) %}
+{% endfor %}
+{% do tpl.portals.add(values.network.web_port, {"scheme": "https", "host": public_host, "port": public_port}) %}
+{{ tpl.render() | tojson }}
+```
+
+This is a sketch of intent, assembled from the helper names visible in the library; the implementer validates each call against the pinned library version, starting (task 14.2) with the read-only host-path mount.
+
+Question to environment mapping:
+
+| question                                | container setting                                                                                                |
+| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `public_url`                            | `STUBE_SERVER__PUBLIC_URL` on `stube`; portal                                                                    |
+| `setup_token`                           | `STUBE_IDENTITY__SETUP_TOKEN` (only if non-empty)                                                                |
+| `network.trusted_proxies`               | `STUBE_SERVER__TRUSTED_PROXIES` as a JSON array                                                                  |
+| `smtp.*`                                | mail provider keys (Cross-change need); password as a secret file                                                |
+| `external_mounts[]`                     | read-only bind at `/external/<id>` + `STUBE_MODULES__FILES__EXTERNAL_MOUNTS__<ID>__…` (files; Cross-change need) |
+| `storage.{data,db,keys,backups,models}` | volumes at `/data`, `/var/lib/postgresql/data` (library), `/keys`, `/backups`, `/models`                         |
+| `resources.{stube,ml}`                  | `deploy.resources.limits`                                                                                        |
+| `additional_envs`                       | `environment.add_user_envs`                                                                                      |
+
+Database passwords: the library's Postgres helper needs the superuser password at render time and PostgreSQL applies `POSTGRES_PASSWORD` only when it first initialises the data directory. The app therefore asks for exactly one database secret, `db_admin_password` (private, required, minimum 20 characters, help text "any long random string; you never type it again; changing this answer later does not change the database"). The application role and the backup role passwords are generated by `stube upgrade` (D4) and never asked. Task 13.2 checks whether the pinned library or the install UI can generate a value; if so the question becomes optional and defaults to a generated one.
+
+Permissions: the library's `perms` helper chowns `data`, `keys`, `backups`, `models` (check mode; `always` is not used) to `run_as`. External mounts get no action. The template refuses overlapping external paths and paths that contain or lie inside an app storage path before rendering (a Jinja check that raises a render error naming the paths).
+
+Upgrade behaviour: documented in the truenas-app spec. The ix_volume snapshot TrueNAS takes before recreating containers is complementary to the logical pre-upgrade set, which exists because host paths are not snapshotted by default and because a snapshot cannot be restored onto another PostgreSQL major.
+
+Distribution channel: two paths, per the spec: community-train submission (manual, may be rejected) and Install via YAML. The release attaches the app directory and `compose.yaml`; nothing writes to `truenas/apps`.
+
+Parity: `scripts/check-deploy-parity.py` normalizes both documents (service set, image, command, environment keys, mounts by container path and mode, healthcheck test, `depends_on` conditions, networks by internal flag, `read_only`, `cap_drop`, `security_opt`) and diffs them; `parity-exceptions.yaml` lists TrueNAS-only services (`perms`, the library's `db_upgrade`).
+
+### D11. Release pipeline
+
+`release-please.yml` keeps its two steps and gains jobs after them; the reusable `images.yml` (`workflow_call`) contains build, merge and smoke so PR CI reuses it without the publish half.
+
+```
+release-please ─ outputs: release_created, tag_name
+      │ (if release_created)
+      ▼
+ build (matrix: image{stube,stube-ml} × arch{amd64: ubuntu-24.04, arm64: ubuntu-24.04-arm})
+      │ push by digest, no tag          # docker/build-push-action, provenance:false, sbom:false
+      ▼
+ merge  (per image: buildx imagetools create → index digest, untagged)
+      ▼
+ smoke-full (pull by digest, run `make smoke` full tier)
+      ▼
+ scan   (Trivy on each index + the database image; severity HIGH,CRITICAL, ignore-unfixed, exit-code 1; accepted.yaml)
+      ▼
+ attest (cosign sign index digests keyless; SPDX SBOM via syft; GitHub artifact attestations: provenance + SBOM; self-verify)
+      ▼
+ tag    (imagetools: <version>, <major>.<minor>, [<major>], [latest])
+      ▼
+ assets (compose bundle, TrueNAS app bundle, release notes "Images" section, gh release upload)
+```
+
+Decisions and sources:
+
+- **Same workflow, not `on: release`.** release-please creating a release with the default `GITHUB_TOKEN` does not start other workflows (its README says so); the existing workflow already prefers `RELEASE_PLEASE_TOKEN`, but relying on a PAT for the publish trigger makes releases depend on a secret. Same-run `needs` works with either token.
+- **Native arm64 runner.** `ubuntu-24.04-arm` is free for public repositories (GitHub changelog, public preview 2025-01-16; this design assumes the repository is public and the preview still applies; otherwise the same matrix uses a paid runner or QEMU with longer builds). No cross-compilation toolchain, no emulation.
+- **BuildKit attestations off, GitHub attestations on.** BuildKit's `sbom`/`provenance` store attestation manifests inside the image index, which show up as `unknown/unknown` platforms in registries and confuse some pull tools; GitHub's artifact attestations (`actions/attest`) are stored as referrers and verify with `gh attestation verify`. The implementer uses whichever of `actions/attest-build-provenance` and `actions/attest` exists at implementation time; the research could not confirm whether the former is still maintained. SLSA level is not claimed (GitHub's page makes no level claim).
+- **Cosign keyless by digest.** The signing identity is this repository's `release-please.yml` run on `main` or on a release tag. The last job runs the documented `cosign verify` and `gh attestation verify` commands against its own output; if the documented identity regexp is wrong, the job fails instead of the docs being wrong silently. Cosign 3.x defaults to the bundle format and deprecates OCI referrer flags (release notes of v3.1.x); the installer is pinned and the verification step guards against format drift.
+- **Tag last.** Tags are applied with `imagetools create` from the signed digest, in the final step, so a tag never points at an unsigned or unscanned image. Re-running for a tag that exists with a signed digest is a no-op.
+- **Scan gate.** Trivy with `severity: HIGH,CRITICAL`, `ignore-unfixed: true`, `exit-code: 1`; findings with a reason and an unexpired date in `deploy/security/accepted.yaml` are passed through `--ignorefile`/VEX. The Rust binary is built with `cargo auditable` so scanners read its dependency tree.
+- **Digest-pinned downstream files.** The release assets contain `compose.yaml` and `ix_values.yaml` with `tag@digest` filled in; `latest` exists for convenience only and no file in the repository uses it.
+
+Versioning: the workspace version in `Cargo.toml` (release-please `simple` type with the existing `extra-files` toml entry) is the stack version. `release-please-config.json` gains `extra-files` of type `generic` for `deploy/compose/.env.example` and `deploy/truenas/ix-dev/community/stube/app.yaml` (`app_version`), using `x-release-please-version` markers; `ix_values.yaml` tags are rewritten by `scripts/render-release-values.py` in the publish job (digests are unknown until then), and the catalog `version` is bumped by `scripts/bump-catalog-version.py` in the existing "sync" step of the release-please workflow, which already commits `Cargo.lock` into the release PR. `make deploy-check` fails when these disagree.
+
+Dependabot gains `docker` entries for `server/`, `ml/` (location per photo-intelligence) and `deploy/compose/` so base and database digests move through reviewed PRs.
+
+### D12. Smoke test
+
+`scripts/smoke/stack.sh` (bash, `set -euo pipefail`) with Python helpers in `scripts/smoke/` for HTTP and the OIDC password sign-in (standard library only, `python3 -I`). Structure: `setup_env` → `up` → scenarios as functions → `trap cleanup EXIT INT TERM`. The environment file, the secret and any bind mount live in `mktemp -d` outside the working tree; the Compose project name and every resource carry the label `dev.stube.smoke=<run id>` (`docker compose --project-name`, a `compose.smoke.yaml` override adds the labels), and cleanup runs `docker compose down -v --remove-orphans` for that project and removes the directory. Free port: bind a socket to port 0 on `127.0.0.1`, as the existing `verify` skill does. `STUBE_SERVER__PUBLIC_URL=http://127.0.0.1:<port>` is legal because the host is loopback.
+
+Tiers: `quick` omits `ml` and `ml-models` through Compose profiles, `full` includes them, with the model cache bind-mounted from `SMOKE_MODELS_DIR` (CI caches it with `actions/cache`) so PRs do not download gigabytes. The fixture photo and expected search hit are photo-intelligence's (Cross-change need). Upgrade scenario: `deploy/upgrade-from.txt` lists the oldest supported release; the previous release is read from `git tag`/GHCR at run time. Compose lets `docker compose -f … up` with `STUBE_IMAGE` pointing to the old tag, then the new, on the same project and volumes.
+
+CI: `ci.yml` gains a `smoke` job (quick tier; path filter `server/**`, `deploy/**`, `.github/workflows/**`) in the `needs` of the required `ci` job, and a scheduled workflow runs the full tier and the oldest-supported upgrade nightly. The `verify` skill's stack mode calls `make smoke` with `SMOKE_TIER=quick`.
+
+### D13. TLS and the public URL
+
+The core demands `https` for any non-loopback `public_url`; passkeys and OIDC need a real host name. TrueNAS gives the app no HTTPS front end (no reverse proxy in the library, and no certificate preset found in the apps read), so the app's contract is: "put an HTTPS reverse proxy or tunnel you operate in front of the published port, then enter that URL". The app notes and `docs/operations/truenas.md` describe it with the community Nginx Proxy Manager app as one example. The Compose overlay ships Caddy because a plain Docker host has no other option. The loopback exception is for the smoke test and development, not for installs. This is a real friction for LAN-only installs and is recorded as a risk and an open question.
+
+### D14. Key backup experience
+
+The one thing the database cannot give back is the key. Three nudges, none blocking: a server log warning at every start until acknowledged; the Admin app banner driven by `key.backup.acknowledged`; the first-run checklist. Acknowledgement is bound to the fingerprint of the highest key version so a rotation re-arms it. `stube key print` is the copy path: it runs in a shell inside the container (`docker compose exec stube stube key print`, or the equivalent `docker exec` from the TrueNAS web Shell). The server never serves the key over HTTP: an administrator session that can download the key defeats sealing for anyone who steals the session.
+
+### D15. Spec rules: schema, events, portability, standards
+
+- Schema: `core.instance_state` (D5). No other table.
+- CloudEvents: none emitted or consumed.
+- Data portability: backups are PostgreSQL custom-format dumps (standard, readable by any `pg_restore` of the same or a later major) plus the blob tree in its existing documented layout; the key file is text. Backups are not exports: household export archives (core-foundation D17) remain the user-facing portability path; a backup restores an instance, an export lets a person leave. Configuration is `.env` and TOML. Nothing new is stored in a proprietary format.
+- SDK and contract: no change to `stube-sdk`, the module contract, the web contract or the Dart packages. No WIT mapping change: nothing here touches `Module` or `ModuleCtx`.
+- OpenAPI: two endpoints added; the Dart client is regenerated (group 12).
+
+## Cross-change needs
+
+From other MVP changes (what, from which; the writers of those changes are working in parallel, so these are asks, not assumptions about their text):
+
+| from                         | need                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `client-architecture`        | A single build entry (`make web-build`) that produces the shell and module bundles where the crates embed them, runnable in a Node-only Docker stage. The Admin system app shows a "back up your master key" banner and a status panel from `GET /api/v1/admin/system` and sends the acknowledgement; it also shows `rollback_window_ends_at`.                                                                                                                                                           |
+| `photo-intelligence`         | The `stube-ml` image contract of container-images: Dockerfile location and build context, commands `serve`, `fetch-models`, `healthcheck`, container-internal port, `/healthz`, `/readyz`, `/v1/info`, a lock file (URL + SHA-256 per model) the `fetch-models` command reads, models read from `/models`, a tiny fixture photo and search for the smoke test, the name of the setting holding the ML base URL (distribution sets it to `http://ml:<port>`), and the version equal to the stack version. |
+| `notifications-and-outbound` | Mail provider configuration expressible as `STUBE_*` variables, with the password as a secret key (`_FILE`): host, port, security (`starttls`, `tls`, `none`), username, password, from address. Distribution maps TrueNAS question `smtp.*` and `.env` entries to them (placeholders `STUBE_MAIL__HOST`, `__PORT`, `__SECURITY`, `__USERNAME`, `__PASSWORD`, `__FROM` until confirmed).                                                                                                                 |
+| `files`                      | External mounts configurable entirely through environment variables (ids restricted to `[a-z0-9]{1,24}`, so the hyphen/underscore ambiguity of `STUBE_…` names does not arise), a default of "no household may use it" until an instance admin allows it, and a documented minimal sequence (resumable upload, download) for the smoke test. `blobs.path` stays the only place Files data lands.                                                                                                         |
+| `photos`                     | Runtime packages it needs in the server image (image decoding libraries, `exiftool` if used) as lines in `deploy/image/runtime-packages.txt`.                                                                                                                                                                                                                                                                                                                                                            |
+| `music`                      | The `ffmpeg` line in `runtime-packages.txt`; `scratch` under `server.data_dir` (`/data/scratch`).                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `mobile-apps`                | None. Apps connect through `public_url`; nothing in the stack is mobile-specific.                                                                                                                                                                                                                                                                                                                                                                                                                        |
+
+From core changes (also see "Amends"):
+
+| from              | need                                                                                                                                                                                                                                                                                                                                       |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `core-foundation` | `stube-db` exposes a read-only `plan()`; the binary parses subcommands with `serve` as the default; the startup sequence has the guard hook (see Amends); `TestDb` pulls its image tag from `deploy/image/versions.toml`. Nothing else: `stube-ops` registers its config sections and routes through the existing mechanisms. |
+| `identity`        | `[identity] setup_token` (Amends); the `/setup` form field names and a first-party client that allows the authorization-code flow with PKCE and the password credential from a script, for the smoke test; the admin guard (`instance:admin` flag, step-up) reused by the two routes.                                                      |
+| `api-gateway`     | Route registration for a core crate with `RouteMeta.idempotency = Replay`; `instance:admin` routes without a household.                                                                                                                                                                                                                    |
+| `blob-storage`    | Stable layout and README under `blobs.path/v1`; read access for `stube_backup` to `core.blobs(household_id, hash, size, state)`; `gc_grace` readable from configuration.                                                                                                                                                                   |
+
+## Amends
+
+- **core-foundation D6/D11 (startup sequence).** Adds the pre-migration guard described in D6 above (step 6 between "wait for the database" and "migrate") and requires `stube-db` to expose `plan()`. It also makes subcommands explicit (`serve` default); today's only CLI surface is `--config`. Core-foundation's tasks 7.x and 11.1 are the groups affected; this change's `Requires:` lines cite them.
+- **identity, first-run bootstrap.** Adds the optional `[identity] setup_token` (first-run-setup spec). The default behaviour (generated token, logged URL, `setup-token` file) is unchanged.
+
+No change edits another change's folder; these are statements for the owners to fold in.
+
+## Risks / Trade-offs
+
+- [The community train may reject or delay the app] → Install via YAML works from the same `compose.yaml` and is smoke-tested; the app directory is kept submission-ready and renders in CI with the catalog's own scripts.
+- [LAN-only installs cannot use Stube without an HTTPS front end, because `public_url` must be `https`] → Documented prominently; Caddy overlay for Docker hosts; an in-app TLS option is an open question. The smoke test uses the loopback exception.
+- [`pg_dump` of a large instance (embeddings, metadata) is slow and large] → Scheduled backups run in a sidecar, the pre-upgrade backup is database only, `--with-blobs` is off by default, and the free-space check fails early. ZFS snapshots are the recommended primary path.
+- [A pre-upgrade backup that cannot restore is worse than none] → `verify --deep` restores into a scratch database; the smoke test restores for real and rolls back from a pre-upgrade set; the pre-upgrade step runs the shallow verify before migrating.
+- [The key and the data live on the same pool] → The acknowledgement flow pushes the key to a password manager; `key verify` checks the copy; the docs say a key kept only on the pool dies with the pool.
+- [Blob GC can remove objects a rolled-back database still references] → The rollback window is stated, reported in the status endpoint, and `restore` verifies blob presence and exits 3 with the list.
+- [The superuser password sits in a Compose secret file or a TrueNAS answer] → Only `db`, `upgrade` and `restore` see it; the server refuses to start with it; the database is on an internal network.
+- [Keyless signing identities are bound to workflow names] → The publish job self-verifies with the documented command; renaming the workflow is a release-pipeline change that updates the docs in the same PR.
+- [Depending on the catalog library's behaviour] → `lib_version` is pinned, CI renders against a pinned `truenas/apps` commit, and the parity check catches drift between the template and Compose.
+- [Native arm64 runners may not stay free] → The matrix is data; swapping the runner label or using QEMU needs no design change.
+- [The image carries `ffmpeg` and image libraries for modules] → Packages are declared with owner and reason, scanned, and removed when their module is.
+- [`MIN_UPGRADE_FROM` forces step upgrades] → Intended: it is the guard for expand/contract. The release notes state it; the admin status shows the deployed version.
+
+## Migration Plan
+
+- **Forward.** First release containing this change: new images and files; the migration `core/ops/0001` creates `core.instance_state`. A deployment that ran an earlier build without `stube upgrade` has no `deployed` record and no provisioning; `stube upgrade` provisions (roles, extension), treats the database as unrecorded and proceeds if the applied set is a prefix of the binary's.
+- **Rollback of this change.** Restore the pre-upgrade backup and start the previous image; the Compose `upgrade` service and the `backup` sidecar are removed from the previous definition. No down migration.
+- **TrueNAS.** App rollback returns the ix_volumes to TrueNAS's snapshot; with host-path storage use `stube restore` (truenas-app spec).
+
+## Problem types
+
+| type                                 | status | where                                       |
+| ------------------------------------ | ------ | ------------------------------------------- |
+| `urn:stube:problem:validation`       | 400    | malformed fingerprint (`/fingerprint`)      |
+| `urn:stube:problem:unauthenticated`  | 401    | no or invalid token                         |
+| `urn:stube:problem:step-up-required` | 401    | stale authentication on the acknowledgement |
+| `urn:stube:problem:forbidden`        | 403    | any principal without `instance:admin`      |
+| `urn:stube:problem:conflict`         | 409    | acknowledgement of a stale fingerprint      |
+| `urn:stube:problem:not-ready`        | 503    | during startup (gateway)                    |
+| `urn:stube:problem:internal`         | 500    | unexpected failure                          |
+
+No new slug: the CLI has exit codes, not problem documents.
+
+## Alternatives not adopted
+
+- **Initdb scripts to create roles.** They run only on an empty data directory, so a new role or grant in a later release would never apply; `stube upgrade` is idempotent and runs on every start.
+- **Backup inside the server process.** It would need `stube_backup` credentials in the process that serves requests, and a bug there could exfiltrate every household at once.
+- **A backup REST endpoint.** A browser session would be able to trigger or download a full dump.
+- **Our own Postgres image.** See D2.
+- **A `worker` container in the MVP stack.** Adds an extra process and queue configuration for no demonstrated need; `stube worker` exists for later.
+- **Publishing from `on: release`.** Needs a PAT for the trigger, see D11.
+- **A database row as the pre-upgrade marker.** Chicken-and-egg with the migration that creates the table.
+
+## Open Questions
+
+1. TLS for the TrueNAS app: a certificate-backed proxy sidecar (the library's certificate support was not verified) would remove the main LAN friction.
+2. Whether to default to PostgreSQL 18 once photo and music workloads exist to measure it.
+3. Whether Stube should encrypt backup sets itself (age) so operators need not.
+4. GHCR retention for untagged per-architecture digests after merges.
+5. Whether `ml` should share the `models` volume with other apps' models on a TrueNAS host (a future "AI" bundle).
+6. The default web port: chosen by running the catalog's `port_validation.py` against the pinned `truenas/apps` commit at implementation.
+
+## Sources (read 2026-12-06)
+
+TrueNAS and its catalog: `github.com/truenas/apps` README and `CONTRIBUTIONS.md`; `ix-dev/community/immich/{app.yaml,ix_values.yaml,questions.yaml,templates/docker-compose.yaml}`; `library/2.3.22/{container,storage,deps_postgres,deps_perms,healthcheck,portals,render,resources}.py`; `github.com/truenas/middleware` `src/middlewared/middlewared/plugins/apps/{upgrade,rollback,custom_app_utils,compose_utils}.py` and `plugins/catalog/utils.py`; TrueNAS docs 25.10 "Apps" and "Install Custom App Screens"; 25.10 version notes (25.10.8 current on 2026-11-05); `apps.truenas.com/managing-apps/installing-custom-apps`. Statements marked "could not verify" in the research (26.x app changes, a certificate preset, a built-in reverse proxy, an official backup procedure, container health in the UI) are not relied on.
+
+Containers and release: Compose Specification (`healthcheck`, `depends_on` conditions, `read_only`, `cap_drop`, `security_opt`, volumes long syntax with `create_host_path`); Docker docs "Multi-platform image with GitHub Actions" and "Build attestations"; GitHub docs "Use artifact attestations" and "Working with the Container registry"; `sigstore/cosign` releases (3.1.x bundle default); `googleapis/release-please-action` README (outputs; `GITHUB_TOKEN` events do not trigger workflows); `aquasecurity/trivy-action`; `rust-secure-code/cargo-auditable`; `docker/metadata-action`.
+
+Database: `pgvector/pgvector` README and `vector.control` (no `trusted`; `CREATE EXTENSION` per database, `ALTER EXTENSION UPDATE`); Docker Hub tags `pgvector/pgvector` (`pg17`, `pg18`, trixie variants, amd64 and arm64); docker-library `postgres` README (init scripts only on an empty data directory; version-specific `PGDATA` from 18); PostgreSQL documentation "File System Level Backup" (snapshot looks like a crash; data and WAL in one snapshot) and `pg_dump` (`--snapshot`, `--exclude-extension`).
