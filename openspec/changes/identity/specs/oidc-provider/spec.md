@@ -55,7 +55,7 @@ The server SHALL sign access tokens with Ed25519 keys (`EdDSA`) and ID tokens wi
 
 ### Requirement: Preregistered first-party clients
 
-The server SHALL preregister the public client `stube-app` (Flutter apps) with the single redirect URI `dev.stube.app:/oauth/callback` (no loopback), and `stube-cli` with no redirect URIs and no grants. Because a public client's identity cannot be verified (RFC 8252 §8.6), `stube-app` skips the scope list but SHALL never get a code without user interaction: the person signs in or presses "Continue as <name>". First-party clients cannot be deleted.
+The server SHALL preregister the public client `stube-app` (Flutter apps) with the claimed redirect `https://app.stube.dev/oauth/callback` and the private-use redirect `dev.stube.app:/oauth/callback` (no loopback), and `stube-cli` with no redirect URIs and no grants. Because a public client's identity cannot be verified (RFC 8252 §8.6), `stube-app` SHALL never get a code without the person signing in or confirming a "Continue as <name>" page. First-party clients cannot be deleted.
 
 #### Scenario: First-party login
 
@@ -71,6 +71,20 @@ The server SHALL preregister the public client `stube-app` (Flutter apps) with t
 
 - **WHEN** an authorization request for `stube-app` uses `http://127.0.0.1:5000/callback`
 - **THEN** the server renders an error page and does not redirect
+
+### Requirement: Instance administration only on a claimed redirect
+
+`instance:admin` SHALL be issued to `stube-app` only through its claimed `https` redirect (RFC 8252 §7.2: an Android App Link or iOS Universal Link the operating system delivers only to the signed Stube app). A private-use scheme redirect (RFC 8252 §7.1) can be registered by any co-installed app, so a request on it that asks for `instance:admin` SHALL fail with `invalid_scope`.
+
+#### Scenario: Admin scope on the private-use redirect
+
+- **WHEN** an instance admin's browser receives an authorization request for `stube-app` with `redirect_uri=dev.stube.app:/oauth/callback` and scope `instance:admin`
+- **THEN** the redirect carries `error=invalid_scope`, no code is issued and no "Continue as" page is shown
+
+#### Scenario: Admin scope on the claimed https redirect
+
+- **WHEN** an instance admin authorizes `stube-app` with `redirect_uri=https://app.stube.dev/oauth/callback`, scope `instance:admin` and `max_age=0`
+- **THEN** after re-authentication a confirmation page names `instance:admin`, and the code is issued only after the person confirms it
 
 ### Requirement: Dynamic client registration
 
@@ -240,7 +254,7 @@ For `resource=<public_url>/mcp` the consent step SHALL call `needs_consent(accou
 
 ### Requirement: Scope rules
 
-Requested scopes SHALL be limited to `openid`, `profile`, `email`, `offline_access`, `core:read`, `core:write`, `core:admin`, `instance:admin` and `<module>:read` / `<module>:write` for enabled modules. `core:admin` (household administration) is granted only to owners and admins of the bound household. `instance:admin` is granted only to instance admins, only for first-party clients and `/api`, never with household scopes. Unknown scopes fail with `invalid_scope`.
+Requested scopes SHALL be limited to `openid`, `profile`, `email`, `offline_access`, `core:read`, `core:write`, `core:admin`, `instance:admin` and `<module>:read` / `<module>:write` for enabled modules. `core:admin` (household administration) is granted only to owners and admins of the bound household. `instance:admin` is granted only to instance admins, only for first-party clients and `/api`, only on a claimed redirect, never with household scopes. Unknown scopes fail with `invalid_scope`.
 
 #### Scenario: Member asks for core:admin
 
@@ -256,6 +270,20 @@ Requested scopes SHALL be limited to `openid`, `profile`, `email`, `offline_acce
 
 - **WHEN** a client requests scope `photos:read` and the Photos module is not enabled
 - **THEN** the response is `invalid_scope`
+
+### Requirement: Explicit confirmation of admin scopes
+
+Where a first-party client skips the scope list, the "Continue as" page SHALL name `instance:admin` and `core:admin` explicitly when either would be issued, and SHALL issue neither unless the person confirms that page.
+
+#### Scenario: Continue as with core:admin
+
+- **WHEN** a household owner authorizes `stube-app` with scope `core:admin`
+- **THEN** the "Continue as" page states that the app gets household administration rights, and `core:admin` is issued only after the person confirms
+
+#### Scenario: Denied admin confirmation
+
+- **WHEN** the person presses "Cancel" on a "Continue as" page that names `core:admin`
+- **THEN** the redirect carries `error=access_denied` and nothing is issued
 
 ### Requirement: ID tokens and UserInfo
 
@@ -367,6 +395,39 @@ The token endpoint SHALL support RFC 8693 with a Stube access or refresh token a
 
 - **WHEN** the target household is one the account is not a member of
 - **THEN** the response is 400 with OAuth error `invalid_target`
+
+### Requirement: Token exchange scope narrowing
+
+The issued scope SHALL be the requested scope (default: the subject's) intersected with the subject token's scope, minus `core:admin` unless the live role in the target household is `owner` or `admin`. For a non-first-party client it is also intersected with its consent grant for (account, client, target household); a requested scope outside that grant fails with `consent_required`. Re-binding a refresh family SHALL persist the issued scopes and resource on it.
+
+#### Scenario: Grant in the target household is narrower
+
+- **WHEN** a dynamically registered client holding `files:read files:write` for household A exchanges its refresh token with `household=<B>` and no `scope`, and its consent grant for B covers only `files:read`
+- **THEN** the response is 400 with OAuth error `invalid_grant` and error_description `consent_required`; with `scope=files:read` it succeeds and the re-bound family stores scope `files:read`
+
+#### Scenario: core:admin dropped for a member
+
+- **WHEN** an owner of A whose role in B is `member` switches a `stube-app` refresh token carrying `core:admin` to B
+- **THEN** the issued tokens and the re-bound family omit `core:admin`
+
+#### Scenario: Retried exchange with Idempotency-Key
+
+- **WHEN** a refresh-token exchange is retried with the same `Idempotency-Key` header
+- **THEN** the header is ignored and the presented, now rotated refresh token fails with `invalid_grant` under the reuse rules
+
+### Requirement: Token exchange audience binding
+
+The exchanged token's `aud` SHALL equal the subject's resource (for a refresh token, its family's `resource`) unless the consent step already ran for the requested `resource` and household. `resource=<public_url>/mcp` SHALL fail with `consent_required` for every client, first-party included, while any applicable `ConsentExtension::needs_consent` returns true; exchange never calls `on_granted`.
+
+#### Scenario: Audience change to MCP without approval
+
+- **WHEN** `stube-app` or a third-party client exchanges an `/api` token with `resource=<public_url>/mcp` and `needs_consent` returns true for (account, client, household)
+- **THEN** the response is 400 with OAuth error `invalid_grant` and error_description `consent_required`, and no `kind=agent` token is issued
+
+#### Scenario: Audience change to MCP after consent
+
+- **WHEN** a client whose authorization consent step already recorded an MCP approval for (account, client, household) exchanges an `/mcp` refresh token for a narrower scope
+- **THEN** the new access token has `aud` `<public_url>/mcp` and the narrowed scope
 
 ### Requirement: Client credentials for service accounts
 

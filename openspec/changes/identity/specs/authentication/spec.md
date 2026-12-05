@@ -27,16 +27,30 @@ The login page SHALL offer passkey sign-in with discoverable credentials and con
 
 ### Requirement: Passkey signature counter check
 
-The server SHALL store each passkey's signature counter and reject an assertion whose non-zero counter does not exceed the stored value, marking the passkey as possibly cloned.
+The server SHALL store each passkey's signature counter and reject an assertion whose non-zero counter does not exceed the stored value, marking the passkey as possibly cloned (WebAuthn Level 3 §6.1.1 and the `signCount` step of §7.2). A passkey whose stored and asserted counters are both 0 (an authenticator that never increments, such as a synced passkey) is exempt.
 
 #### Scenario: Counter regression
 
 - **WHEN** an assertion arrives with counter 5 for a passkey whose stored counter is 9
 - **THEN** sign-in fails with the generic message and the passkey is flagged in `GET /api/v1/me/passkeys`
 
+#### Scenario: Counter that never increments
+
+- **WHEN** a passkey registered with counter 0 asserts with counter 0 again
+- **THEN** the assertion is accepted and the passkey is not flagged
+
+### Requirement: Possibly cloned passkeys stay blocked
+
+Once a passkey is marked possibly cloned, the server SHALL reject every later assertion for that credential ID with the generic failure message, including one whose counter exceeds the stored value, because the authenticator that keeps the higher counter may be the clone. The flag is cleared only by deleting the passkey.
+
+#### Scenario: Higher counter after a clone signal
+
+- **WHEN** a passkey is flagged possibly cloned and a later assertion for the same credential ID arrives with counter 12, above the stored 9
+- **THEN** sign-in fails with the generic message, no session is created and the stored counter is not updated
+
 ### Requirement: Passkey management
 
-An account SHALL be able to register additional passkeys (`POST /api/v1/me/passkeys/registration` then `/finish`), name them, list them with creation and last-use time, and delete them, each requiring step-up. Deleting the last credential SHALL be refused unless a password with TOTP remains.
+An account SHALL be able to register additional passkeys (`POST /api/v1/me/passkeys/registration` then `/finish`), name them, list them with creation and last-use time, and delete them, each requiring step-up. Deleting the last credential SHALL be refused unless a password with TOTP remains, except that a passkey flagged possibly cloned can always be deleted; an account left without a sign-in method by that deletion can only sign in with a recovery code or an admin recovery link.
 
 #### Scenario: Register a second passkey
 
@@ -47,6 +61,16 @@ An account SHALL be able to register additional passkeys (`POST /api/v1/me/passk
 
 - **WHEN** an account whose only credential is one passkey deletes it
 - **THEN** the response is 409 with problem type `urn:stube:problem:conflict`
+
+#### Scenario: Delete the only credential when it is possibly cloned
+
+- **WHEN** an account whose only credential is one passkey flagged possibly cloned deletes it with step-up
+- **THEN** the response is 204, the passkey is removed and its credential ID no longer signs in
+
+#### Scenario: Delete another account's flagged passkey
+
+- **WHEN** an account deletes a possibly cloned passkey ID that belongs to a different account
+- **THEN** the response is 404 with problem type `urn:stube:problem:not-found` and nothing is deleted
 
 #### Scenario: Registration without step-up
 
@@ -98,7 +122,7 @@ An account SHALL only hold a password credential together with an enrolled TOTP 
 
 ### Requirement: Recovery codes
 
-An account SHALL be able to generate 10 single-use recovery codes (12 Crockford base32 characters, 60 random bits each) through `POST /api/v1/me/recovery-codes` (step-up required); generating replaces any previous set. Codes are shown once and stored hashed. `/login/recovery` with username and one code creates a restricted session that can only reach `/account/security`.
+An account SHALL be able to generate 10 single-use recovery codes (12 Crockford base32 characters, 60 random bits each) through `POST /api/v1/me/recovery-codes` (step-up required); generating replaces any previous set. Codes are shown once and never stored in plain text. `/login/recovery` with username and one code creates a restricted session that can only reach `/account/security`.
 
 #### Scenario: Sign in with a recovery code
 
@@ -114,6 +138,20 @@ An account SHALL be able to generate 10 single-use recovery codes (12 Crockford 
 
 - **WHEN** `POST /api/v1/me/recovery-codes` is retried with the same `Idempotency-Key`
 - **THEN** the stored response, kept sealed under the master key, returns the same codes and no third set is created
+
+### Requirement: Recovery codes stored as keyed tags
+
+The server SHALL store each recovery code only as an HMAC-SHA-256 tag under a key derived from the instance master key (`Sealer::derive("identity/recovery-code/v1", account_id)`), never as a bare or unsalted hash, so a database copy without the master key cannot test guesses offline.
+
+#### Scenario: Database copy without the master key
+
+- **WHEN** an attacker holds a dump of `core.recovery_codes` but not the master key file
+- **THEN** no stored value equals any unkeyed hash of a code, and verifying a guess requires the derived key
+
+#### Scenario: Recovery code from another account
+
+- **WHEN** a person submits account A's username with an unused recovery code of account B
+- **THEN** sign-in fails with the generic message and B's code stays unused
 
 ### Requirement: Brute-force throttling
 
@@ -146,12 +184,26 @@ The server SHALL throttle failed authentication: per submitted username 5 failed
 
 ### Requirement: Client IP determination
 
-The server SHALL use the TCP peer address as the client IP, and SHALL use `X-Forwarded-For` or `Forwarded` only when the peer is in the configured `server.trusted_proxies` list.
+The server SHALL use the TCP peer address as the client IP, and SHALL use `X-Forwarded-For` or `Forwarded` (RFC 7239 `for=`) only when the peer is in the configured `server.trusted_proxies` list. Login pages, OAuth endpoints, setup, invitations and device pages resolve the client IP with the same rule as the api-gateway rate limiter.
 
 #### Scenario: Spoofed header
 
 - **WHEN** a client not in `trusted_proxies` sends `X-Forwarded-For: 10.0.0.1`
 - **THEN** throttling counts the TCP peer address, not 10.0.0.1
+
+### Requirement: Right-most untrusted forwarded hop
+
+From a trusted peer the client IP SHALL be the right-most forwarded hop that is not itself in `trusted_proxies`, so values a client prepended are ignored. When every hop is trusted the left-most hop is used; an unparseable or obfuscated hop (`unknown`, `_name`) makes the server fall back to the TCP peer.
+
+#### Scenario: Forged prefix behind a trusted proxy
+
+- **WHEN** a trusted proxy forwards a login failure with `X-Forwarded-For: 203.0.113.7, 198.51.100.20`, where the client sent `203.0.113.7` and the proxy appended the real peer `198.51.100.20`
+- **THEN** the `login:ip` bucket is keyed by 198.51.100.20, and rotating the forged first value does not reset that bucket
+
+#### Scenario: Forwarded header behind two trusted proxies
+
+- **WHEN** the TCP peer and `10.0.0.2` are both in `trusted_proxies` and the request carries `Forwarded: for=203.0.113.7, for=198.51.100.20, for=10.0.0.2`
+- **THEN** the client IP is 198.51.100.20
 
 ### Requirement: Browser sessions
 

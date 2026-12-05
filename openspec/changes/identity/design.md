@@ -74,7 +74,7 @@ The OAuth server itself is hand-written: no Rust crate provides a maintained OAu
 
 ### 3. Data model (schema `core`)
 
-Identity tables are instance-level infrastructure read before any household is selected (login, invitation lookup, token issuance). Every table is declared with `core.enable_instance_scope(tbl, '{SELECT,INSERT,UPDATE,DELETE}')` and accessed through `InstanceTx`. `core.memberships`, `core.invitations` and `core.consent_grants` additionally call `core.enable_tenant_isolation(tbl)`, so a `HouseholdTx` sees its own household's rows; membership changes and their events (Decision 13) share one `HouseholdTx`, and the consent step writes the grant and calls `ConsentExtension::on_granted` (which inserts into `core.mcp_approvals` only through a `HouseholdTx`) in one `HouseholdTx` of the bound household. No policy is written by hand. `core.households` belongs to core-foundation; identity creates rows through `Households::create` and keeps suspension in `core.household_settings`. Groups belong to `authorization`. IDs are UUIDv7; secrets are SHA-256 hashes unless noted; `*_sealed` columns hold `Sealer` output.
+Identity tables are instance-level infrastructure read before any household is selected (login, invitation lookup, token issuance). Every table is declared with `core.enable_instance_scope(tbl, '{SELECT,INSERT,UPDATE,DELETE}')` and accessed through `InstanceTx`. `core.memberships`, `core.invitations` and `core.consent_grants` additionally call `core.enable_tenant_isolation(tbl)`, so a `HouseholdTx` sees its own household's rows; membership changes and their events (Decision 13) share one `HouseholdTx`, and the consent step writes the grant and calls `ConsentExtension::on_granted` (which inserts into `core.mcp_approvals` only through a `HouseholdTx`) in one `HouseholdTx` of the bound household. No policy is written by hand. `core.households` belongs to core-foundation; identity creates rows through `Households::create` and keeps suspension in `core.household_settings`. Groups belong to `authorization`. IDs are UUIDv7; 256-bit opaque secrets are SHA-256 hashes unless noted; low-entropy secrets are never stored as bare hashes (recovery codes: Decision 8); `*_sealed` columns hold `Sealer` output.
 
 ```sql
 CREATE TABLE core.accounts (
@@ -109,7 +109,7 @@ CREATE TABLE core.password_credentials (account_id uuid PRIMARY KEY REFERENCES c
   phc text NOT NULL, totp_secret_sealed bytea NOT NULL, totp_last_step bigint NOT NULL DEFAULT 0,
   updated_at timestamptz NOT NULL);
 CREATE TABLE core.recovery_codes (account_id uuid REFERENCES core.accounts ON DELETE CASCADE,
-  code_hash bytea NOT NULL, used_at timestamptz, PRIMARY KEY (account_id, code_hash));
+  code_mac bytea NOT NULL, used_at timestamptz, PRIMARY KEY (account_id, code_mac));   -- DerivedKey::mac, Decision 8
 CREATE TABLE core.webauthn_ceremonies (id uuid PRIMARY KEY, kind text NOT NULL, state jsonb NOT NULL,
   account_id uuid, expires_at timestamptz NOT NULL);
 CREATE TABLE core.sessions (id uuid PRIMARY KEY, token_hash bytea NOT NULL UNIQUE, account_id uuid NOT NULL
@@ -178,7 +178,9 @@ CREATE TABLE core.household_join_rules (id uuid PRIMARY KEY,
   status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','active')), approved_by uuid);
 ```
 
-Invariants are enforced in the mutating transaction after `SELECT … FOR UPDATE` on the affected rows: at least one owner per non-deleted household; at least one active instance admin (flag, status, deletion); at least one sign-in method per person account.
+Invariants are enforced in the mutating transaction after `SELECT … FOR UPDATE` on the affected rows: at least one owner per non-deleted household; at least one active instance admin (flag, status, deletion); at least one sign-in method per person account, where a passkey with `possibly_cloned` does not count and may always be deleted.
+
+Passkey verification (WebAuthn Level 3 §6.1.1, §7.2): the assertion handler locks the passkey row, rejects it outright when `possibly_cloned` is true, and otherwise compares counters; a non-zero asserted counter that is not greater than `sign_count` sets `possibly_cloned` in the same transaction and fails. A higher counter after the flag is never accepted, because the server cannot tell which copy is genuine. Both counters 0 is the synced-authenticator case and is accepted.
 
 ### 4. Token formats
 
@@ -204,15 +206,21 @@ Protocol and page endpoints: proposal.md and the `authentication` and `oidc-prov
 
 Every grant row carries `household_id`. Switching households is token exchange of the current refresh token with `household`: the token rotates and its family (same `sid`, same absolute expiry and `auth_time`) is re-bound to the new household. Exchange of an access token returns only an access token with `exp = min(subject.exp, now + 600)`. The exchanging client must be the subject token's client. Third-party clients need an existing consent grant for the target household.
 
+Exchange computes the issued scope as `requested ∩ subject.scope`, then drops `core:admin` unless the live role in the target household is `owner` or `admin`, then, for a non-first-party client, intersects with `consent_grants.scopes` for (account, client, target household); a requested scope missing from the grant is `consent_required`, as at `/oauth/authorize`. The audience stays the subject's resource (`refresh_families.resource` for a refresh token). Changing it is allowed only when the consent step already ran for that resource and household: for `<public_url>/mcp` the token endpoint calls every applicable `ConsentExtension::needs_consent(account, client, household)` and answers `consent_required` while any returns true, for first-party clients too. Exchange never calls `on_granted`; `core.mcp_approvals` is written only by the authorize consent transaction (Decision 3), so a resource-less consent grant is never read as MCP approval. The re-bound refresh family's `household_id`, `scopes` and `resource` are updated in the rotating transaction, so a later refresh issues only the narrowed scope (RFC 8693 §2.1 leaves the issued scope to the server's policy; this is that policy).
+
+`stube-app` redirects: `https://app.stube.dev/oauth/callback` is a claimed `https` redirect (RFC 8252 §7.2). The `stube.dev` domain serves `/.well-known/assetlinks.json` and `/.well-known/apple-app-site-association` naming the signed Stube app, so Android and iOS deliver the redirect only to that app; the page itself shows only "open the Stube app" and logs no query string, and a stolen code is still useless without the PKCE verifier. The private-use `dev.stube.app:/oauth/callback` stays for desktop builds that cannot claim links (RFC 8252 §7.1) and gets no `instance:admin`, because any app can register that scheme. On both redirects the "Continue as" page names the household, and names `core:admin` and `instance:admin` when either would be issued; neither is issued without that confirmation.
+
 `instance:admin` tokens come only from first-party clients through the authorization code flow, carry no `hh`, may hold only OpenID scopes besides `instance:admin`, and live in their own refresh family with `household_id NULL`. Admin mutations require `auth_time` within 10 minutes; `stube-app` gets a fresh one with `max_age=0`.
 
 ### 7. Rate limiting
 
 Fixed-window counters in `core.rate_limits` (`INSERT … ON CONFLICT DO UPDATE … RETURNING count`), checked before credential evaluation. Scopes: `login:username` 5/15 min (password, TOTP, recovery code; key = normalised submitted username, so unknown names count identically), `app_password:username` 5/15 min and `app_password:ip` 30/15 min (failures only), `login:ip` 30/15 min (all failures including passkeys), `device:ip`/`device:session` 10/15 min, `setup:ip` 5/15 min, `invite:ip` 20/15 min, `dcr:ip` 10/h, `cimd:ip` 20/h, `client_auth:client` 10/min. Password checks against unknown usernames hash a dummy PHC. The gateway's own per-IP and per-account limits (R32) sit in front of `/api`.
 
+Client IP: identity's pages and protocol endpoints run outside the gateway pipeline, so `authn::ip::client_ip(peer, headers, trusted_proxies)` resolves it with the gateway's rule (api-gateway Decision 7): the TCP peer, or, when the peer is in `server.trusted_proxies`, the right-most `Forwarded` `for=` hop (RFC 7239 §5.2; `X-Forwarded-For` when `Forwarded` is absent) that is not itself trusted. Earlier hops are client-controlled and never used. All hops trusted → the left-most; an unparseable or obfuscated hop → the TCP peer. The test vectors are the same as the gateway's `IpRateLimit` tests, so the two cannot diverge silently; moving the function into `stube-sdk` is left to a later SDK change.
+
 ### 8. Secrets at rest and configuration
 
-Signing private keys, TOTP secrets and upstream client secrets are sealed with core-foundation's `Sealer`; identity holds no key. Core-foundation refuses to start when sealed rows exist and the key file is missing, so a missing volume never silently invalidates TOTP. `[identity]` (registered by identity) holds `household_creation` (`admins`|`anyone`, default `admins`) and `household_purge_after_days` (default 30). `[server]` holds `public_url`, `data_dir`, `trusted_proxies` and `master_key_file`.
+Signing private keys, TOTP secrets and upstream client secrets are sealed with core-foundation's `Sealer`; identity holds no key. Recovery codes (60 bits, too few to resist an offline search of a bare hash) are stored as `Sealer::derive("identity/recovery-code/v1", account_id).mac(normalized_code)`; login loads that account's at most ten unused rows and accepts the first for which `verify_mac` is true, so a master-key rotation keeps old codes valid and a database dump without the key file gives nothing to search against. The tag is per account, so one guess cannot be tested against every account at once. Core-foundation refuses to start when sealed rows exist and the key file is missing, so a missing volume never silently invalidates TOTP. `[identity]` (registered by identity) holds `household_creation` (`admins`|`anyone`, default `admins`) and `household_purge_after_days` (default 30). `[server]` holds `public_url`, `data_dir`, `trusted_proxies` and `master_key_file`.
 
 ### 9. Key rotation
 
@@ -268,6 +276,8 @@ A subcommand of the `stube` binary in `stube-identity::cli`. It loads `stube.tom
 - [Revoked access tokens live up to 30 s through the sid cache] → bounded by design (R35); local revocations update the cache immediately, so single-process deployments see no gap.
 - [Account created by invitation commits in an `InstanceTx` before the membership's `HouseholdTx`; a crash in between leaves an account without membership] → the invitation is consumed only in the second transaction, so the person signs in and accepts again.
 - [Per-request membership lookup] → one primary-key query per request; gives immediate removal.
+- [A passkey flagged possibly cloned stops working for its legitimate owner too] → accepted; the owner deletes it (allowed even as the last credential) and signs in with another credential, a recovery code or an admin recovery link.
+- [Claimed `https` redirect depends on the project domain `stube.dev` serving app-association files] → only the mobile apps use it, the instance itself stays self-contained, and desktop builds keep the private-use redirect without `instance:admin`.
 
 ## Migration Plan
 

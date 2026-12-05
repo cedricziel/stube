@@ -20,18 +20,21 @@ Each numbered group is one PR (< ~500 changed lines). Write the named test first
 - [ ] 3.2 TOTP enrol/verify with ±1 step and replay rejection; prove with `authn::totp::tests::same_step_code_rejected_twice` and `authn::totp::tests::two_steps_drift_rejected`
 - [ ] 3.3 Password rules (12–128 chars, TOTP mandatory); prove with `tests/password.rs::password_without_totp_rejected`
 - [ ] 3.4 Recovery codes: 10 × 12 Crockford base32 chars, replace previous set, single use; prove with `tests/recovery.rs::code_consumed_once`, `tests/recovery.rs::regeneration_invalidates_old_set` and `authn::recovery::tests::code_has_60_bits`
+- [ ] 3.5 Store recovery codes as `DerivedKey::mac` tags (`identity/recovery-code/v1`, context = account ID) in `code_mac`, verify by scanning the account's unused rows with `verify_mac`; prove with failing tests `tests/recovery.rs::stored_value_is_keyed_mac_not_sha256`, `tests/recovery.rs::code_verifies_after_master_key_rotation` and `tests/recovery.rs::other_accounts_code_rejected`
 
 ## 4. Throttling and client IP
 
 - [ ] 4.1 Migration `0003_rate_limits` and fixed-window limiter keyed by submitted username and IP; prove with `tests/throttle.rs::sixth_username_failure_is_rate_limited`, `tests/throttle.rs::unknown_username_limited_identically` and `tests/throttle.rs::window_expiry_resets`
 - [ ] 4.2 Passkey failures count only per IP; prove with `tests/throttle.rs::password_throttle_does_not_block_passkey`
 - [ ] 4.3 Client IP from peer, forwarded headers only from `server.trusted_proxies`; 429 as `urn:stube:problem:rate-limited` with `Retry-After`; prove with `authn::ip::tests::forwarded_header_ignored_from_untrusted_peer` and `tests/throttle.rs::rate_limited_problem_has_retry_after`
+- [ ] 4.4 `authn::ip::client_ip` takes the right-most `Forwarded`/`X-Forwarded-For` hop not in `trusted_proxies` (RFC 7239), left-most when all are trusted, TCP peer on an unparseable hop, using the gateway's test vectors; prove with failing tests `authn::ip::tests::rightmost_untrusted_xff_hop_wins`, `authn::ip::tests::forwarded_header_skips_trusted_hops`, `authn::ip::tests::obfuscated_hop_falls_back_to_peer` and `tests/throttle.rs::forged_xff_prefix_does_not_reset_login_ip_bucket`
 
 ## 5. Passkeys
 
 - [ ] 5.1 Add `webauthn-rs` with state serialisation; migration `0004_passkeys` (passkeys, webauthn_ceremonies); registration with RP ID from `public_url`; prove with `tests/passkeys.rs::registration_round_trip_with_soft_authenticator`
 - [ ] 5.2 Discoverable authentication with user verification required; prove with `tests/passkeys.rs::usernameless_login_resolves_account` and `tests/passkeys.rs::deleted_credential_fails_generically`
 - [ ] 5.3 Counter regression flags `possibly_cloned` and fails; prove with `tests/passkeys.rs::counter_regression_flags_clone`
+- [ ] 5.4 A `possibly_cloned` passkey rejects every later assertion, a counter-0 authenticator stays exempt, and a flagged passkey can be deleted even as the last credential (WebAuthn L3 §6.1.1); prove with failing tests `tests/passkeys.rs::flagged_passkey_rejects_higher_counter`, `tests/passkeys.rs::zero_counter_passkey_not_flagged`, `tests/passkeys.rs::flagged_last_passkey_can_be_deleted` and `tests/passkeys.rs::foreign_flagged_passkey_delete_is_404`
 
 ## 6. Sessions and login pages
 
@@ -60,9 +63,10 @@ Each numbered group is one PR (< ~500 changed lines). Write the named test first
 
 ## 10. Client registry and dynamic registration
 
-- [ ] 10.1 Seed `stube-app` (private-use redirect only) and `stube-cli` (no redirects, no grants); prove with `tests/clients.rs::first_party_client_cannot_be_deleted` and `tests/clients.rs::stube_app_has_no_loopback_redirect`
+- [ ] 10.1 Seed `stube-app` (no loopback redirect) and `stube-cli` (no redirects, no grants); prove with `tests/clients.rs::first_party_client_cannot_be_deleted` and `tests/clients.rs::stube_app_has_no_loopback_redirect`
 - [ ] 10.2 Redirect URI validation and matching (exact, loopback port exempt for clients that registered loopback); prove with `oauth::redirect::tests::trailing_slash_does_not_match` and `oauth::redirect::tests::loopback_port_may_differ`
 - [ ] 10.3 `POST /oauth/register` rejecting `client_credentials`, `token-exchange`, `jwks_uri`; 10/h per IP; sweep of unused dynamic clients; prove with `tests/dcr.rs::client_credentials_registration_rejected` and `tests/dcr.rs::eleventh_registration_rate_limited`
+- [ ] 10.4 Seed `stube-app` with the claimed `https://app.stube.dev/oauth/callback` redirect next to the private-use one (RFC 8252 §7.2) and record which redirect is claimed; prove with failing test `tests/clients.rs::stube_app_registers_claimed_https_redirect`
 
 ## 11. Client ID Metadata Documents
 
@@ -75,6 +79,7 @@ Each numbered group is one PR (< ~500 changed lines). Write the named test first
 - [ ] 12.2 Household selection, `instance:admin` requests without household, `resource` validation; prove with `tests/authorize.rs::non_member_household_is_access_denied`, `tests/authorize.rs::instance_admin_token_has_no_hh` and `tests/authorize.rs::unknown_resource_is_invalid_target`
 - [ ] 12.3 `prompt=none|login|consent` and `max_age`; first-party "Continue as" interaction; prove with `tests/authorize.rs::max_age_zero_forces_reauth_and_new_auth_time`, `tests/authorize.rs::first_party_prompt_none_is_interaction_required`
 - [ ] 12.4 Consent page and grants (grant written in a `HouseholdTx` of the bound household), scope rules (`core:read|write|admin`, `instance:admin` first-party only, module scopes); prove with `tests/consent.rs::scope_beyond_grant_prompts_again`, `tests/consent.rs::deny_redirects_access_denied` and `tests/authorize.rs::dcr_client_cannot_get_instance_admin`
+- [ ] 12.5 `instance:admin` only on a claimed redirect, and the "Continue as" page names `instance:admin` and `core:admin` and issues them only after confirmation; prove with failing tests `tests/authorize.rs::private_use_redirect_instance_admin_is_invalid_scope`, `tests/authorize.rs::continue_as_names_core_admin_before_issuing` and `tests/authorize.rs::cancelled_admin_confirmation_is_access_denied`
 
 ## 13. Token endpoint: code, refresh, ID token
 
@@ -106,6 +111,7 @@ Each numbered group is one PR (< ~500 changed lines). Write the named test first
 - [ ] 17.1 RFC 8693 exchange: same client only; inherit `sid`, `auth_time`, absolute expiry; access-token `exp` capped at the subject's; refresh tokens rotate and re-bind their family; prove with `tests/exchange.rs::other_client_cannot_exchange`, `tests/exchange.rs::exchanged_token_does_not_outlive_subject`, `tests/exchange.rs::refresh_exchange_rotates_and_rebinds` and `tests/exchange.rs::revoked_sid_cannot_exchange`
 - [ ] 17.2 Consent and membership checks on exchange (`consent_required`, `invalid_target`, scope only shrinks); prove with `tests/exchange.rs::instance_admin_cannot_exchange_into_foreign_household` and `tests/exchange.rs::widening_scope_is_invalid_scope`
 - [ ] 17.3 Service account service (role member/guest, client of kind `service`, secret rotation) and `client_credentials` grant; prove with `tests/service_accounts.rs::client_credentials_token_is_service_kind` and `tests/service_accounts.rs::admin_role_rejected`
+- [ ] 17.4 Exchange scope = requested ∩ subject ∩ target consent grant (non-first-party), `core:admin` only for live owner/admin, audience kept unless consent ran for it, narrowed scope and resource persisted on the re-bound family (RFC 8693 §2.1); prove with failing tests `tests/exchange.rs::target_grant_narrower_than_subject_is_consent_required`, `tests/exchange.rs::core_admin_dropped_for_member_role`, `tests/exchange.rs::rebound_family_persists_narrowed_scope` and `tests/exchange.rs::audience_change_without_consent_is_refused`
 
 ## 18. Federation login and linking
 
@@ -163,6 +169,7 @@ Requires: authorization group 1 ("Contracts in stube-sdk", adds `LinkTokenIssuer
 Requires: mcp-host group 1 ("Contribution contract in stube-sdk", task 1.3 `ConsentExtension`)
 
 - [ ] 26.1 Consent step calls `needs_consent` for `/mcp`, never skips consent when it returns true, renders `sections`, and records the grant and calls `on_granted` in one `HouseholdTx` of the bound household; prove with `tests/consent.rs::mcp_sections_rendered_and_granted_atomically`, `tests/consent.rs::missing_mcp_approval_forces_consent` and `tests/consent.rs::failed_on_granted_stores_no_grant`
+- [ ] 26.2 Token exchange to `resource=<public_url>/mcp` calls `needs_consent` for every client, first-party included, answers `consent_required` while it returns true, and never calls `on_granted`; prove with failing tests `tests/exchange.rs::mcp_audience_without_approval_is_consent_required`, `tests/exchange.rs::first_party_mcp_exchange_needs_approval` and `tests/exchange.rs::exchange_never_writes_mcp_approval`
 
 ## 27. Household, membership and token events
 
@@ -187,6 +194,7 @@ Requires: jobs-and-events group 13 ("Router and delivery lanes", subscribers and
 
 - [ ] 30.1 Annotate `/api/v1` identity routes for the generated OpenAPI document; prove with `api-gateway` snapshot test `openapi_includes_identity_paths`
 - [ ] 30.2 Regenerate the Dart API client in `clients/` and update `stube_core` for the new paths; prove with `dart analyze --fatal-infos` and `stube_core` tests passing
+- [ ] 30.3 `stube_core` uses the claimed `https://app.stube.dev/oauth/callback` redirect on Android and iOS and the private-use one only on desktop; prove with failing `stube_core` test `auth_redirect_uses_claimed_https_on_mobile`
 
 ## 31. Final verification
 
