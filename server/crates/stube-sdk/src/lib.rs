@@ -4,6 +4,6 @@ pub mod ids;
 mod module;
 mod registry;
 
-pub use ids::{AccountId, HouseholdId, Id, IdError, IdKind, SessionId};
+pub use ids::{AccountId, GlobalId, HouseholdId, Id, IdError, IdKind, SessionId};
 pub use module::{Manifest, Module};
 pub use registry::{Registry, RegistryError};
