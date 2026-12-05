@@ -5,7 +5,7 @@
 Today the server is an axum app (`stube::app`) with `/healthz` and `/.well-known/stube`, and a `Registry` of `Module`s whose only method is `manifest()`. This change is sixth in the implementation order. It uses what the five earlier changes provide:
 
 - **core-foundation:** `ModuleCtx`, the typed `Contributions` registry (R25), the `core` pseudo-module (R26), `Principal`, `TokenVerifier`, `TxScope` with `HouseholdTx`/`InstanceTx`, the RLS helpers (R22), `Sealer` (R27), `core.households`, per-household module enablement (`core.household_modules`, R51), and the `ObjectResolver` contract with `POST /api/v1/objects/resolve` (R52).
-- **api-gateway:** the route table, the per-IP rate limiter, the household-binding layer, and the `Idempotency` trait in `stube-core` (R29).
+- **api-gateway:** the route table, the per-IP rate limiter, the household-binding layer, and the `Idempotency` trait in `stube-sdk` (R29).
 - **identity:** Agent JWTs (`sub`, `hh`, `kind`, `client_id`, `scope`, `aud`, `sid`), DCR and CIMD, `core.accounts`, `core.memberships`, `GET /api/v1/me/session` and `GET /api/v1/me/households` (R39), and a consent step that calls `ConsentExtension` (R38).
 - **authorization:** `Authz` and the `core/household` permissions (`view_audit`, `manage`).
 - **jobs-and-events:** `Events`.
@@ -68,12 +68,12 @@ _Alternative rejected:_ writing the transport by hand. Era detection, `Mcp-Name`
 
 Steps 4 and 7 report throttled and scope-denied calls to the audit aggregator (D4); they do not write a row per call. HTTP-level rejections use RFC 9457 bodies. Protocol rejections that MCP defines (`-32020`, `-32022`, `-32601` with 404) keep JSON-RPC bodies, because modern clients inspect them to detect the server's era.
 
-### D3. Contribution contract in `stube-core`
+### D3. Contribution contract in `stube-sdk`
 
 **Registration.** Contributions are typed entries in core-foundation's `Contributions` registry: `ctx.contributions().add(ToolSpec::builder(…)…build())`. Every type is `#[non_exhaustive]` with a builder (R49). Dispatch goes through `Module` methods with default bodies. The core contributes through the `CoreModule` pseudo-module (module ID `core`).
 
 ```rust
-// stube-core/src/mcp.rs — all #[non_exhaustive], constructed via builders
+// stube-sdk/src/mcp.rs — all #[non_exhaustive], constructed via builders
 pub struct ToolAnnotations { pub read_only: bool, pub destructive: bool, pub idempotent: bool, pub open_world: bool }
 pub enum Exposure { Internal, DeletesData, ExposesOutsideHousehold }
 pub enum OutputTrust { Trusted, UserControlled }           // default UserControlled
@@ -117,7 +117,7 @@ fn get_prompt<'a>(&'a self, ctx: &'a dyn ToolCallCtx, action: &'a str, args: BTr
 
 The hook collects all errors, and startup aborts if any were found. Because the module ID is the prefix and module IDs contain no `_`, tool names cannot collide across modules. Required scopes are derived: `<module>:read` for read-only tools, resources and prompts; `<module>:write` for all other tools; plus `extra_scopes`.
 
-**`ConsentExtension`.** Lives in `stube-core`. identity calls it (R38); `stube-mcp` implements it for `/mcp`.
+**`ConsentExtension`.** Lives in `stube-sdk`. identity calls it (R38); `stube-mcp` implements it for `/mcp`.
 
 ```rust
 pub trait ConsentExtension: Send + Sync {

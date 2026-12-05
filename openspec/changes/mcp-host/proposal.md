@@ -8,8 +8,8 @@ MCP is one of Stube's two front doors: every user-facing capability is exposed a
 
 - New crate `stube-mcp` serving Streamable HTTP at `/mcp`, designed against MCP revision **2026-07-28** (stateless: per-request `_meta`, `server/discover`, `subscriptions/listen`, multi round-trip requests). It also serves **2025-11-25** clients (the `initialize` handshake, `Mcp-Session-Id`, the GET stream, `Last-Event-ID` resumability) so that clients that have not moved yet keep working.
 - MCP authorization: `401` challenges that point to Protected Resource Metadata at `/.well-known/oauth-protected-resource/mcp`, tokens bound to the audience `<public_url>/mcp` and to one household, `Agent` principals, scope-filtered tools, `403 insufficient_scope` step-up, a per-household consent that lists what the agent may do, and an "unattended writes" approval.
-- `ConsentExtension` trait in `stube-core`, which identity's consent page calls to render the MCP section.
-- Contribution types in `stube-core` (`ToolSpec`, `ResourceSpec`, `PromptSpec`), added through the typed `Contributions` registry. Dispatch goes through `Module` methods, and every part can be written as WIT. The types enforce:
+- `ConsentExtension` trait in `stube-sdk`, which identity's consent page calls to render the MCP section.
+- Contribution types in `stube-sdk` (`ToolSpec`, `ResourceSpec`, `PromptSpec`), added through the typed `Contributions` registry. Dispatch goes through `Module` methods, and every part can be written as WIT. The types enforce:
   - `<module>_<snake_case_action>` names;
   - mandatory annotations;
   - `extra_scopes`, with the same meaning as on REST routes;
@@ -53,7 +53,7 @@ None. The discovery document and problem catalog gain entries without changing e
 
 ## Impact
 
-- New crate `server/crates/stube-mcp`. Dev-only crate `server/crates/stube-testkit`. New contract types in `stube-core` (`mcp` module: `ToolSpec`, `ToolAnnotations`, `Exposure`, `OutputTrust`, `ResourceSpec`, `PromptSpec`, `ParityExemption`, `ToolCallCtx`, `ConsentExtension`). New `Module` dispatch methods with default implementations, so existing modules still compile.
+- New crate `server/crates/stube-mcp`. Dev-only crate `server/crates/stube-testkit`. New contract types in `stube-sdk` (`mcp` module: `ToolSpec`, `ToolAnnotations`, `Exposure`, `OutputTrust`, `ResourceSpec`, `PromptSpec`, `ParityExemption`, `ToolCallCtx`, `ConsentExtension`). New `Module` dispatch methods with default implementations, so existing modules still compile.
 - Dependencies: `rmcp` 3.12 (`server`, `transport-streamable-http-server`, `elicitation`), `jsonschema`, `serde_json_canonicalizer`, `governor`, `moka`. Sealing uses core-foundation's `Sealer`.
 - Database: schema `core`, tables `mcp_approvals`, `mcp_audit`, `mcp_confirmations` (forward-only migrations).
 - The OpenAPI document changes (approvals and audit endpoints), so the Dart client must be regenerated.

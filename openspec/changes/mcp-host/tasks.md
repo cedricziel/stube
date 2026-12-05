@@ -1,12 +1,12 @@
 # Tasks
 
-Each group is one PR of under ~500 changed lines. Each task starts by writing the named failing test. Commit scopes: `core` (`stube-core`), `mcp` (`stube-mcp`), `server` (wiring).
+Each group is one PR of under ~500 changed lines. Each task starts by writing the named failing test. Commit scopes: `core` (`stube-sdk`), `mcp` (`stube-mcp`), `server` (wiring).
 
 All dependencies are earlier changes (core-foundation, api-gateway, identity, authorization, jobs-and-events), so no group carries a `Requires:` line. Other changes cite groups 1, 5, 6, 9 and 10 (design D15); keep those numbers stable.
 
-## 1. Contribution contract in stube-core
+## 1. Contribution contract in stube-sdk
 
-- [ ] 1.1 Add `stube-core::mcp`: `ToolSpec`, `ToolAnnotations`, `Exposure`, `OutputTrust`, `ResourceSpec`, `PromptSpec` and `ParityExemption`, all `#[non_exhaustive]` with builders and registered as `Contributions` types; failing test `mcp::tests::tool_spec_builder_requires_all_annotations`.
+- [ ] 1.1 Add `stube-sdk::mcp`: `ToolSpec`, `ToolAnnotations`, `Exposure`, `OutputTrust`, `ResourceSpec`, `PromptSpec` and `ParityExemption`, all `#[non_exhaustive]` with builders and registered as `Contributions` types; failing test `mcp::tests::tool_spec_builder_requires_all_annotations`.
 - [ ] 1.2 Add `Module::call_tool`, `read_resource` and `get_prompt` (`BoxFuture`) with default bodies that return `not-found`, and `ToolCallCtx`; failing test `module::tests::module_without_contributions_reports_not_found_for_any_tool`.
 - [ ] 1.3 Add the `ConsentExtension` trait (`applies_to`, `needs_consent(account, client, household)`, `sections`, `on_granted`) and its types; failing test `consent::tests::extension_applies_only_to_its_resource`.
 
@@ -15,7 +15,7 @@ All dependencies are earlier changes (core-foundation, api-gateway, identity, au
 - [ ] 2.1 Add the `Contributions` validation hook with these rules: action regex, name ≤ 64 characters, `core_` reserved, duplicates, read-only plus destructive, exposure requires destructive, 2020-12 meta-schema, external `$ref`, object root, reserved `idempotency_key`. It collects all errors. Failing tests `validate::rejects_duplicate_tool`, `rejects_contradictory_annotations`, `rejects_exposing_tool_without_destructive`, `rejects_external_ref`, `rejects_reserved_idempotency_key`, `collects_every_error_before_failing`.
 - [ ] 2.2 Create crate `stube-mcp` with rmcp `~3.12` and a `StubeMcp: ServerHandler` (versions `[2026-07-28, 2025-11-25]`) mounted at `/mcp` when `mcp.enabled`. Failing tests `endpoint::server_discover_lists_both_versions_and_subscribe`, `endpoint::unknown_version_returns_32022_with_supported_list`, `endpoint::missing_protocol_header_returns_32020`, `endpoint::mcp_name_mismatch_returns_32020`, `endpoint::base64_mcp_name_is_decoded`, `endpoint::initialize_with_older_version_negotiates_2025_11_25`.
 - [ ] 2.3 Add the Origin/Host guard (403 `forbidden`), and 405 `method-not-allowed` for GET or DELETE without a session. Ignore `Mcp-Session-Id` on modern requests. Add the top-level `mcp` member to `/.well-known/stube`. Failing tests `endpoint::foreign_origin_is_403_problem`, `absent_origin_passes`, `get_without_session_is_405_problem`, `modern_request_never_echoes_session_id`, and `discovery_document_lists_mcp_endpoint` (in `stube`).
-- [ ] 2.4 Add `server/crates/stube-core/wit/mcp.wit` from design D3, versioned like `MODULE_CONTRACT_VERSION`; failing test `wit::tests::mcp_wit_parses_with_contract_version`.
+- [ ] 2.4 Add `server/crates/stube-sdk/wit/mcp.wit` from design D3, versioned like `MODULE_CONTRACT_VERSION`; failing test `wit::tests::mcp_wit_parses_with_contract_version`.
 
 ## 3. Resource-server authentication and rate limits
 
