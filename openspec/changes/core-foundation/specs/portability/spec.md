@@ -41,12 +41,17 @@ A module SHALL be able to contribute an exporter that writes a household's or on
 
 ### Requirement: Export archives need no Stube to read
 
-The archive SHALL be a ZIP file with a top-level `manifest.json` (Stube version, creation time, scope, household, and per module its folder, formats and standards) and one folder per module that has an exporter. Modules without an exporter SHALL be listed in the manifest as not exported.
+The archive SHALL be a ZIP file with a top-level `manifest.json` (Stube version, creation time, scope, household, and per module its folder, formats and standards) and one folder per exported module. Every installed module that is not exported SHALL be listed in the manifest with `exported: false` and a `reason`: `no-exporter` when it contributes no exporter, `instance-disabled` when the instance configuration disables it, since its stored data is then left out of the archive.
 
 #### Scenario: Archive layout
 
 - **WHEN** a household export with `files` and `contacts` completes and `music` has no exporter
-- **THEN** the ZIP contains `manifest.json`, `files/` and `contacts/`, and the manifest lists `music` with `exported: false`
+- **THEN** the ZIP contains `manifest.json`, `files/` and `contacts/`, and the manifest lists `music` with `exported: false` and `reason` = `no-exporter`
+
+#### Scenario: Instance-disabled module
+
+- **WHEN** a household export completes while `calendar` is disabled in the instance configuration and `m_calendar` still holds rows of the household
+- **THEN** the ZIP has no `calendar/` folder and the manifest lists `calendar` with `exported: false` and `reason` = `instance-disabled`
 
 ### Requirement: Only the requester can fetch an export
 

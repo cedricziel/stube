@@ -524,7 +524,7 @@ SELECT core.enable_instance_scope('core.exports', ARRAY['SELECT','DELETE']);   -
 ```
 
 - `POST /api/v1/exports` → row + job `core.export` → `202`. Household exports need `core/household#own`; account exports cover objects the account owns (each exporter decides ownership via its own data and `Authz`).
-- The job streams a ZIP through `Blobs::put` (blob-storage D12): `manifest.json` (`stube_version`, `created_at`, `scope`, `household`, `modules: [{id, folder, formats, exported}]`) and `<module>/…`. The export object `stube:core:export:<uuid>` is an authz type contributed by `CoreModule` with `view` for the requester only; download is `GET /api/v1/blobs/{hash}?via=stube:core:export:<id>`.
+- The job streams a ZIP through `Blobs::put` (blob-storage D12): `manifest.json` (`stube_version`, `created_at`, `scope`, `household`, `modules: [{id, folder, formats, exported, reason?}]`) and `<module>/…`. `modules` lists every compiled-in module, also instance-disabled ones (their contributions are not collected, so the job takes the ids from the `Registry`, not from the exporter list); a module that is not exported carries `reason` `no-exporter` or `instance-disabled`. The export object `stube:core:export:<uuid>` is an authz type contributed by `CoreModule` with `view` for the requester only; download is `GET /api/v1/blobs/{hash}?via=stube:core:export:<id>`.
 - `GET /api/v1/exports/{id}`: status and download URL; other accounts get 404. A daily recurring job releases expired exports (7 days) and deletes the rows.
 - No MCP tool: an export makes all household data reachable outside the household (R43); REST only.
 
