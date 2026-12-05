@@ -1,0 +1,131 @@
+# Spec Delta
+
+## Purpose
+
+Defines how the Photos web module behaves inside the Stube web desktop and on phones: the timeline with month scrubber, the viewer, albums, map, people, search and the public shared-album page, built only on the client-architecture module contract.
+
+## ADDED Requirements
+
+### Requirement: The Photos bundle uses only the module contract
+
+The Photos web UI SHALL be an ES module bundle embedded in the `stube-photos` crate exporting `mount(el, ctx) -> { unmount() }`, SHALL call the server only through `ctx` (the shell's authenticated API access), SHALL take colours, type and spacing only from design-token roles, and SHALL not import the shell. Several Photos windows SHALL work at once, each with its own route and title.
+
+#### Scenario: Two windows
+
+- **WHEN** a member opens the timeline in one window and an album in another
+- **THEN** both windows work independently and each shows its own title
+
+#### Scenario: Unmount releases resources
+
+- **WHEN** a Photos window is closed
+- **THEN** its event listeners, in-flight requests and object URLs are released
+
+### Requirement: Timeline with month scrubber and fast scrolling
+
+The timeline SHALL lay out every month from the bucket list, sized by counts, load a month within one viewport of view, show ThumbHash placeholders, and offer a month scrubber that jumps on click or drag loading only the target month and its neighbours. It SHALL revalidate buckets by etag on focus and on `dev.stube.photos.asset.*` events.
+
+#### Scenario: Jump twenty years back
+
+- **WHEN** a member drags the scrubber from 2026 to 2006 in a library of 100 000 assets
+- **THEN** the 2006 month is shown with placeholders within one bucket request, and months in between are not requested
+
+#### Scenario: New photo arrives
+
+- **WHEN** a phone backup adds a photo while the timeline is open
+- **THEN** the affected month refreshes through its etag and the photo appears without a full reload
+
+#### Scenario: Keyboard
+
+- **WHEN** a member presses `End`, then `PageUp`
+- **THEN** the view moves to the oldest month and then one screen up, and focus stays in the grid
+
+#### Scenario: Photo removed from access
+
+- **WHEN** a folder is unshared from the member while the timeline is open
+- **THEN** the affected months reload and the assets disappear
+
+### Requirement: Selection and bulk actions
+
+The grid SHALL support selecting assets by click in selection mode, by `Shift`-click ranges and per month, and SHALL offer favourite, archive, hide, add to album, download and delete for the selection. Delete SHALL call Files' delete for the source files after confirmation and remove the tiles when the corresponding events arrive. Actions the member's permissions do not allow SHALL not be offered, and a denied request SHALL show the problem's title.
+
+#### Scenario: Delete from Photos
+
+- **WHEN** a member deletes three selected photos they own and confirms
+- **THEN** the three source files go to Files' trash and the tiles disappear
+
+#### Scenario: Not allowed to delete
+
+- **WHEN** the selection contains a photo the member sees through a shared folder with view only
+- **THEN** the delete action is disabled for the selection and its tooltip explains why
+
+#### Scenario: Server denies
+
+- **WHEN** an action fails with 403 `urn:stube:problem:forbidden`
+- **THEN** the UI shows the problem's title and keeps the selection
+
+### Requirement: Viewer
+
+The viewer SHALL show the preview first and the original when zoomed past 100 % if displayable, play videos from the original, navigate with arrows, swipe and `Esc`, return focus on close, and show an info panel (date and zone, camera, place, people, albums, file path with "Show in Files"). Members with `edit` SHALL edit description, date and place inline.
+
+#### Scenario: Open and close
+
+- **WHEN** a member opens a photo, presses `→` twice and `Esc`
+- **THEN** the third photo was shown and focus returns to its tile
+
+#### Scenario: HEIC original
+
+- **WHEN** a member zooms into a HEIC photo in a browser that cannot display HEIC
+- **THEN** the viewer keeps showing the preview and offers the original as download
+
+#### Scenario: Read-only viewer
+
+- **WHEN** a member sees the asset only through a shared album
+- **THEN** no edit controls are shown
+
+#### Scenario: Show in Files
+
+- **WHEN** a member chooses "Show in Files"
+- **THEN** the shell opens the file's global id in the Files app
+
+### Requirement: Albums, map, people and search views
+
+The module SHALL provide albums (create, rename, delete, share dialog over the core share endpoints, add by picker or by dropping `photos/asset` objects), a map (clusters over the offline basemap or configured tiles), people (rename, hide, merge by selection or drag with confirmation, "Not this person") and search views. With face recognition off the people view SHALL explain that an admin can turn it on.
+
+#### Scenario: Drag photos into an album window
+
+- **WHEN** a member drags two photos from a timeline window onto an album window they can edit
+- **THEN** both are added and the album refreshes
+
+#### Scenario: Drop onto a view-only album
+
+- **WHEN** the album is view-only for the member
+- **THEN** the drop target is not offered
+
+#### Scenario: Merge by drag
+
+- **WHEN** a member drops person P2 onto "Grandma" and confirms
+- **THEN** the merge runs and P2 disappears from the people grid
+
+#### Scenario: Faces off
+
+- **WHEN** face recognition is off
+- **THEN** the people view shows the explanation and no person grid
+
+### Requirement: Public shared album and phone layout
+
+Opened through a share link, the module SHALL render only the shared album and its viewer, without navigation, people or (unless allowed) location, with a download button only when the album allows downloads. At phone width the module SHALL use a bottom tab bar (Timeline, Albums, People, Map, Search), 3–4 grid columns, and a draggable scrubber thumb.
+
+#### Scenario: Outsider opens a link
+
+- **WHEN** an outsider opens a viewer share link to an album with downloads disabled
+- **THEN** they see the album grid and viewer with no download button and no other Photos navigation
+
+#### Scenario: Expired link
+
+- **WHEN** the link has expired
+- **THEN** the page shows the problem title from the redeem response and no album content
+
+#### Scenario: Phone
+
+- **WHEN** the shell runs at 390 px width
+- **THEN** Photos shows the bottom tab bar and the scrubber thumb

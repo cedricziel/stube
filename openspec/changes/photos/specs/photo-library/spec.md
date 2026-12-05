@@ -1,0 +1,387 @@
+# Spec Delta
+
+## Purpose
+
+Builds each household's photo and video library from the files Files holds, extracts and keeps their metadata portable, and lets members read and edit assets and their personal state over REST and MCP.
+
+## ADDED Requirements
+
+### Requirement: Assets are created from Files events with backfill
+
+The `photos` module SHALL maintain exactly one `photos/asset` per image or video file of a household, created from `dev.stube.files.file.*` events and their `.snapshot` records through a subscriber declared with `backfill: true`. Files on external mounts SHALL be indexed exactly like managed files. Files of other media types SHALL be ignored. Photos SHALL never store a copy of an original.
+
+#### Scenario: New upload becomes an asset
+
+- **WHEN** Files publishes `dev.stube.files.file.created` for `Photos/Pixel 8/PXL_20260704_101500.jpg` with media type `image/jpeg`
+- **THEN** an asset with `state` `pending` exists for that file, its `source` tuple points at the file, `dev.stube.photos.asset.created` is published in the same transaction, and after the jobs run its `state` is `ready`
+
+#### Scenario: Files that existed before Photos was enabled are indexed
+
+- **WHEN** a household with 3 000 image files enables the `photos` module
+- **THEN** the snapshot backfill delivers every file and the household ends with 3 000 assets, without any user action
+
+#### Scenario: Redelivered event creates no duplicate
+
+- **WHEN** the same `file.created` event, or a snapshot record of a file whose version is unchanged, is delivered twice
+- **THEN** the household still has one asset for that file and no second `asset.created` event is published
+
+#### Scenario: External mount file
+
+- **WHEN** Files publishes `file.created` for a file with `storage` `external` on a read-only mount
+- **THEN** an asset is created and processed like a managed file, and no write is attempted on the mount
+
+#### Scenario: Non-media file ignored
+
+- **WHEN** Files publishes `file.created` for `tax-2025.pdf`
+- **THEN** no asset is created
+
+#### Scenario: Module not enabled
+
+- **WHEN** a household has the `photos` module disabled and a member uploads an image to Files
+- **THEN** no asset is created until the module is enabled, at which point the backfill creates it
+
+### Requirement: Asset lifecycle follows the file
+
+An asset SHALL follow its file: a new file version SHALL re-run extraction and derivation while keeping user overrides and per-account state; a move SHALL update the asset's path without re-extraction; a trashed file SHALL hide the asset from every listing until restored; a deleted file SHALL delete the asset, its authorization tuples, its album memberships, its faces and its blob references in one transaction and publish `dev.stube.photos.asset.deleted`.
+
+#### Scenario: File replaced with a new version
+
+- **WHEN** a member overwrites an image file whose asset has a user description override
+- **THEN** the asset is re-extracted and re-derived, its `revision` increases, and the description override is unchanged
+
+#### Scenario: File moved
+
+- **WHEN** Files publishes `file.moved` for a file to `Holidays/2026/`
+- **THEN** the asset's `file_path` reflects the new folder, no extraction job runs, and its search document is re-submitted
+
+#### Scenario: File trashed and restored
+
+- **WHEN** a member moves an image to Files' trash
+- **THEN** the asset disappears from the timeline, albums, map, people and search results for every viewer, and when the file is restored the asset reappears with its albums and state intact
+
+#### Scenario: File deleted
+
+- **WHEN** Files publishes `file.deleted` for a file whose asset is in two albums and has three faces
+- **THEN** the asset, its album items and faces are gone, its derivative and sidecar blobs are released, `Authz::remove_object` has run for it, and `dev.stube.photos.asset.deleted` is published
+
+#### Scenario: Folder moved
+
+- **WHEN** Files publishes `dev.stube.files.folder.moved` from `Camera/` to `Archive/Camera/`
+- **THEN** every asset under the old path has its `file_path` under the new path
+
+### Requirement: Live Photo videos pair with their still
+
+A video SHALL become the motion partner of a photo when both are in the same folder with the same stem, the video lasts at most 5 seconds and the capture times differ by at most 2 seconds, or when the video's Apple content identifier equals the photo's. A motion partner SHALL be excluded from timeline, albums, map and search and SHALL be served through `GET /api/photos/v1/assets/{id}/motion` of the photo.
+
+#### Scenario: Live Photo pair
+
+- **WHEN** `IMG_0042.HEIC` and a 2.8-second `IMG_0042.MOV` taken 0.4 seconds apart are uploaded to the same folder
+- **THEN** the timeline shows one photo asset, and `GET /api/photos/v1/assets/{photo}/motion` streams the video
+
+#### Scenario: Ordinary video with the same stem
+
+- **WHEN** a 40-second `IMG_0042.MOV` sits next to `IMG_0042.HEIC`
+- **THEN** both appear as separate assets
+
+#### Scenario: Motion denied
+
+- **WHEN** a member without `view` on the photo requests its motion video
+- **THEN** the response is 404 with problem type `urn:stube:problem:not-found`
+
+### Requirement: Metadata is extracted with a defined precedence
+
+Photos SHALL extract capture time and offset, GPS, dimensions, orientation, duration, camera and description from EXIF, embedded XMP, XMP sidecar files and video containers. Per field the first available source SHALL win: user override, sidecar file, embedded XMP, EXIF, video container, file name pattern, file time (capture time only). Ordering SHALL use local wall-clock time; the API SHALL also expose absolute time and whether the offset is known.
+
+#### Scenario: Offset from EXIF
+
+- **WHEN** a JPEG has `DateTimeOriginal 2026:07:04 10:15:00` and `OffsetTimeOriginal +02:00`
+- **THEN** the asset has `taken_local` `2026-07-04T10:15:00`, `taken_at` `2026-07-04T08:15:00Z` and `tz_known` true
+
+#### Scenario: Sidecar file wins over embedded EXIF
+
+- **WHEN** `IMG_1.JPG` has EXIF capture time `2019-01-01 00:00:00` and the sidecar `IMG_1.JPG.xmp` next to it in Files has `exif:DateTimeOriginal 2014-05-05T14:00:00+01:00`
+- **THEN** the asset's `taken_local` is `2014-05-05T14:00:00` and `taken_source` is `sidecar`
+
+#### Scenario: Sidecar arrives after the image
+
+- **WHEN** `IMG_1.xmp` is uploaded after `IMG_1.JPG` was indexed
+- **THEN** the image's asset is re-extracted and reflects the sidecar's values
+
+#### Scenario: No metadata at all
+
+- **WHEN** a PNG without metadata named `Screenshot_20250102-081500.png` is indexed
+- **THEN** its capture time is `2025-01-02T08:15:00` from the file name and `tz_known` is false
+
+#### Scenario: Video metadata
+
+- **WHEN** an iPhone `.MOV` with `com.apple.quicktime.creationdate` `2026-03-01T09:00:00-0500` and an ISO 6709 location is indexed
+- **THEN** the asset has `kind` `video`, its duration, dimensions after rotation, `taken_at` `2026-03-01T14:00:00Z` and the location
+
+#### Scenario: Oversized metadata does not fail the asset
+
+- **WHEN** an image carries a 5 MiB XMP packet
+- **THEN** the packet is truncated at 1 MiB, the remaining fields are extracted and the asset becomes `ready`
+
+### Requirement: Members edit asset metadata with optimistic concurrency
+
+`PATCH /api/photos/v1/assets/{id}` SHALL let a principal with `edit` on the asset (derived from `edit` on the source file) set or clear overrides for description, local capture time with offset, and location. It SHALL require `If-Match` with the asset revision, bump the revision, publish `dev.stube.photos.asset.updated`, enqueue the sidecar write and re-submit the search document. MCP tool `photos_update_asset` SHALL call the same service.
+
+#### Scenario: Edit description
+
+- **WHEN** the file's owner sends `PATCH` with `If-Match: "7"` and `{"description": "Lake Bled at dawn"}`
+- **THEN** the response is 200 with `revision` 8 and the description, and within a minute the asset's Stube sidecar blob contains `dc:description` "Lake Bled at dawn"
+
+#### Scenario: Stale revision
+
+- **WHEN** the request carries `If-Match: "6"` while the asset is at revision 7
+- **THEN** the response is 412 with problem type `urn:stube:problem:precondition-failed`
+
+#### Scenario: Viewer cannot edit
+
+- **WHEN** a member who sees the asset only through a shared album sends the `PATCH`
+- **THEN** the response is 403 with problem type `urn:stube:problem:forbidden` and nothing changes
+
+#### Scenario: Invisible asset
+
+- **WHEN** a member with no access to the asset sends the `PATCH`
+- **THEN** the response is 404 with problem type `urn:stube:problem:not-found`
+
+#### Scenario: Invalid location
+
+- **WHEN** the body sets `{"location": {"lat": 95, "lon": 10}}`
+- **THEN** the response is 400 with problem type `urn:stube:problem:validation` and a pointer `/location/lat`
+
+#### Scenario: Retried edit
+
+- **WHEN** the same `PATCH` is sent twice with `Idempotency-Key: "e1"`
+- **THEN** both responses are identical, the revision increased once, and one `asset.updated` event was published
+
+#### Scenario: REST and MCP edit agree
+
+- **WHEN** one member edits an asset's description through `photos_update_asset` and reads it with `GET /api/photos/v1/assets/{id}`
+- **THEN** the tool's structured result equals the REST representation of the asset
+
+### Requirement: Stube writes XMP sidecars for every edited asset
+
+After a change to an asset's description, capture time, location, named faces or its file owner's favourite, Photos SHALL write an XMP sidecar blob with path hint `<original path>.xmp` holding those values (`xmp:Rating` 5 for the owner's favourite, MWG regions for named persons, the asset id) and release the previous one. Sidecars SHALL never be written into Files or external mounts.
+
+#### Scenario: Recovery places the sidecar next to the original
+
+- **WHEN** an asset at `Photos/Pixel 8/a.jpg` gets a description and the household's blob manifest is rewritten
+- **THEN** the manifest lists a blob owned by the asset with path `Photos/Pixel 8/a.jpg.xmp` whose XMP contains the description
+
+#### Scenario: External mount untouched
+
+- **WHEN** an asset on a read-only external mount is edited
+- **THEN** its sidecar exists only in Photos' blob space and no file is created on the mount
+
+#### Scenario: Debounced writes
+
+- **WHEN** a member edits the same asset five times within 20 seconds
+- **THEN** one sidecar blob is current afterwards and earlier ones are released
+
+### Requirement: Per-account favourite, archive and hide
+
+`POST /api/photos/v1/assets/state` SHALL set `favourite`, `archived` and `hidden` for up to 500 assets for the calling account only, requiring `view` on each asset and returning per-asset results. Invisible or unknown ids SHALL be reported as `not-found` without revealing which. MCP tool `photos_set_state` SHALL call the same service. Listing or opening hidden assets SHALL require authentication within `hidden_reauth`.
+
+#### Scenario: Favourite three photos
+
+- **WHEN** a member posts `{"assets": [a, b, c], "favourite": true}`
+- **THEN** the response lists all three as updated, and only that member's favourites view contains them
+
+#### Scenario: Mixed visibility
+
+- **WHEN** the list contains one asset the member cannot view
+- **THEN** that id is reported with `reason` `not-found`, the others are updated, and the status is 200
+
+#### Scenario: Hidden view needs recent sign-in
+
+- **WHEN** a member whose session authenticated 2 hours ago lists `GET /api/photos/v1/assets?view=hidden`
+- **THEN** the response is 401 with problem type `urn:stube:problem:step-up-required`
+
+#### Scenario: Hidden asset is not found from the timeline
+
+- **WHEN** a member opens `GET /api/photos/v1/assets/{id}` of an asset they hid, without `include_hidden=true`
+- **THEN** the response is 404 with problem type `urn:stube:problem:not-found`
+
+#### Scenario: Retried state change
+
+- **WHEN** the same request is sent twice with `Idempotency-Key: "s1"`
+- **THEN** the second response replays the first and no state version changes twice
+
+#### Scenario: Link principal cannot change state
+
+- **WHEN** a share-link principal posts to `/assets/state`
+- **THEN** the response is 403 with problem type `urn:stube:problem:forbidden`
+
+#### Scenario: REST and MCP state agree
+
+- **WHEN** the same member archives an asset through `photos_set_state` and through REST for another asset
+- **THEN** both results have the same shape and both assets appear in `GET /api/photos/v1/assets?view=archive`
+
+### Requirement: Assets are read over REST and MCP with the same authorization
+
+`GET /api/photos/v1/assets/{id}` and `photos_get_asset` SHALL return metadata, value sources, the caller's state, visible albums, faces and `source.file` to principals with `view`. `GET /api/photos/v1/assets` and `photos_list_assets` SHALL list visible assets with sealed cursors and filters. Share-link principals SHALL get no person data, and location only when the album allows it.
+
+#### Scenario: Owner reads an asset
+
+- **WHEN** the file owner requests the asset
+- **THEN** the response is 200 with `taken_local`, `taken_at`, `location`, `camera`, `source.file` and `state.favourite`
+
+#### Scenario: Not visible
+
+- **WHEN** another member without access to the file or any album containing the asset requests it
+- **THEN** the response is 404 with problem type `urn:stube:problem:not-found`
+
+#### Scenario: Other household
+
+- **WHEN** a member of household B requests an asset id of household A
+- **THEN** the response is 404 with problem type `urn:stube:problem:not-found`
+
+#### Scenario: Cursor of another user
+
+- **WHEN** member M2 sends a `cursor` that was issued to member M1
+- **THEN** the response is 400 with problem type `urn:stube:problem:validation`
+
+#### Scenario: Parity of listing
+
+- **WHEN** a member calls `photos_list_assets` with `{"view": "favourites", "limit": 20}` and `GET /api/photos/v1/assets?view=favourites&limit=20`
+- **THEN** both return the same asset ids in the same order
+
+#### Scenario: Link principal sees no location
+
+- **WHEN** a share-link principal for an album without `link_show_location` reads an asset of that album
+- **THEN** the response has no `location`, `place` or `faces` fields
+
+### Requirement: Originals are streamed through Photos' authorization
+
+`GET /api/photos/v1/assets/{id}/original` SHALL stream the original bytes, read through the object-content service, with HTTP Range support, to principals with `view` on the asset; a share-link principal SHALL get it only when an album granting its access has `link_allow_download`. An unreachable source SHALL answer 503 with problem type `urn:stube:problem:photos:source-unavailable` and `Retry-After`.
+
+#### Scenario: Ranged video read
+
+- **WHEN** a viewer requests `Range: bytes=1000000-1999999` of a video
+- **THEN** the response is 206 with exactly those bytes and `Content-Range`
+
+#### Scenario: Album viewer without file access
+
+- **WHEN** a member who sees the asset only through a shared album downloads the original
+- **THEN** the response is 200 with the bytes, although the member has no `view` on the file in Files
+
+#### Scenario: Link without download permission
+
+- **WHEN** a share-link principal requests the original of an asset in an album with `link_allow_download` false
+- **THEN** the response is 403 with problem type `urn:stube:problem:forbidden`
+
+#### Scenario: Mount offline
+
+- **WHEN** the external mount holding the original is unavailable
+- **THEN** the response is 503 with problem type `urn:stube:problem:photos:source-unavailable` and `Retry-After: 30`
+
+#### Scenario: Denied
+
+- **WHEN** a principal without `view` requests the original
+- **THEN** the response is 404 with problem type `urn:stube:problem:not-found`
+
+### Requirement: Content-hash lookup for device backup
+
+`POST /api/photos/v1/assets/lookup` and `photos_lookup` SHALL accept up to 1 000 SHA-256 hashes and return, for each hash, the id of an asset with that content in the caller's library (`library` permission), omitting hashes with no visible match.
+
+#### Scenario: Already backed up from another phone
+
+- **WHEN** a member's new phone looks up the hashes of 800 camera-roll items, 600 of which the member uploaded from an old phone
+- **THEN** the response maps those 600 hashes to asset ids
+
+#### Scenario: Other member's private photo
+
+- **WHEN** the hash belongs only to another member's private file
+- **THEN** the hash is absent from the response
+
+#### Scenario: Too many hashes
+
+- **WHEN** the request has 1 001 hashes
+- **THEN** the response is 400 with problem type `urn:stube:problem:validation`
+
+#### Scenario: Parity
+
+- **WHEN** a member calls `photos_lookup` and the REST endpoint with the same hashes
+- **THEN** both return the same mapping
+
+### Requirement: Reprocessing on request
+
+`POST /api/photos/v1/assets/{id}/reprocess` and `photos_reprocess` SHALL re-run extraction and derivation for an asset whose caller has `edit`, answering 202 with the job id.
+
+#### Scenario: Retry a failed asset
+
+- **WHEN** the owner reprocesses an asset in `state` `failed` after the admin installed libheif
+- **THEN** the response is 202 and the asset becomes `ready`
+
+#### Scenario: Viewer denied
+
+- **WHEN** an album-only viewer requests reprocessing
+- **THEN** the response is 403 with problem type `urn:stube:problem:forbidden`
+
+#### Scenario: Retried request
+
+- **WHEN** the request is repeated with the same `Idempotency-Key`
+- **THEN** the same job id is returned and one job runs
+
+### Requirement: Files open-with resolves to the asset
+
+`GET /api/photos/v1/assets/by-file/{file_id}` SHALL return the asset whose source is the given `files/file` global id, to principals with `view` on the asset.
+
+#### Scenario: Open an image from Files
+
+- **WHEN** a member opens `stube:files:file:<id>` with Photos
+- **THEN** the response is the asset and the UI opens it in the viewer
+
+#### Scenario: Not a media file or not visible
+
+- **WHEN** the file has no asset, or the caller cannot view it
+- **THEN** the response is 404 with problem type `urn:stube:problem:not-found`
+
+### Requirement: Membership removal cleans per-account data and keeps shared albums
+
+When `dev.stube.core.membership.removed` arrives, Photos SHALL delete the departed account's per-account asset and person state and SHALL transfer albums it owned to the household's earliest owner.
+
+#### Scenario: Family album survives
+
+- **WHEN** a member who owns an album shared with the household leaves
+- **THEN** the album still exists, the household owner is its owner, and other members keep their access
+
+### Requirement: Export writes portable album folders and a library file
+
+The Photos `Exporter` SHALL write under `photos/` a `library.jsonl` with one line per asset in the export's scope, an `albums/<title> (<short id>)/` folder per album with `album.json` and one XMP sidecar per item (including the album title in `dc:subject`), and, for household exports with faces on, `people.json`. Originals SHALL be referenced by path into the archive's `files/` folder rather than duplicated. Embeddings and derivatives SHALL NOT be exported.
+
+#### Scenario: Household export
+
+- **WHEN** a household owner exports and the household has an album "Summer 2026" of 40 photos
+- **THEN** the archive contains `photos/albums/Summer 2026 (<id>)/album.json` listing 40 items with paths into `files/` and 40 `.xmp` files
+
+#### Scenario: Account export excludes others' state
+
+- **WHEN** a member exports their account
+- **THEN** `library.jsonl` contains only that member's favourite, archive and hidden flags and only assets they own or that are in albums they own
+
+#### Scenario: External original not included
+
+- **WHEN** an album item's original is on an external mount
+- **THEN** its `album.json` entry has `included` false and the original's path
+
+### Requirement: Asset events and resolution
+
+Photos SHALL publish `dev.stube.photos.asset.created`, `.updated` and `.deleted` in the changing transaction, client-visible with read permission `view`, SHALL NOT publish events for per-account state changes, SHALL contribute a `SnapshotSource` for `dev.stube.photos.asset`, and SHALL resolve `photos/asset` ids to object summaries for principals with `view`.
+
+#### Scenario: SSE update for a viewer only
+
+- **WHEN** an asset's description changes and two members are subscribed to `dev.stube.photos.*`, one of whom cannot view the asset
+- **THEN** only the member who can view it receives `dev.stube.photos.asset.updated`
+
+#### Scenario: Favouriting publishes nothing
+
+- **WHEN** a member favourites an asset
+- **THEN** no CloudEvent is published
+
+#### Scenario: Resolution filters invisible assets
+
+- **WHEN** `POST /api/v1/objects/resolve` is called with an asset id the caller cannot view
+- **THEN** that id is in `not_found`
