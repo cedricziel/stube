@@ -55,7 +55,7 @@ The server SHALL sign access tokens with Ed25519 keys (`EdDSA`) and ID tokens wi
 
 ### Requirement: Preregistered first-party clients
 
-The server SHALL preregister the public client `stube-app` (Flutter apps) with the claimed redirect `https://app.stube.dev/oauth/callback` and the private-use redirect `dev.stube.app:/oauth/callback` (no loopback), and `stube-cli` with no redirect URIs and no grants. Because a public client's identity cannot be verified (RFC 8252 §8.6), `stube-app` SHALL never get a code without the person signing in or confirming a "Continue as <name>" page. First-party clients cannot be deleted.
+The server SHALL preregister the public client `stube-app` (Flutter apps) with the claimed redirect `https://stube.58lab.org/oauth/app-callback` and the private-use redirect `dev.stube.app:/oauth/callback` (no loopback), and `stube-cli` with no redirect URIs and no grants. Because a public client's identity cannot be verified (RFC 8252 §8.6), `stube-app` SHALL never get a code without the person signing in or confirming a "Continue as <name>" page. First-party clients cannot be deleted.
 
 #### Scenario: First-party login
 
@@ -72,18 +72,23 @@ The server SHALL preregister the public client `stube-app` (Flutter apps) with t
 - **WHEN** an authorization request for `stube-app` uses `http://127.0.0.1:5000/callback`
 - **THEN** the server renders an error page and does not redirect
 
-### Requirement: Instance administration only on a claimed redirect
+### Requirement: Instance administration only on the instance's own origin
 
-`instance:admin` SHALL be issued to `stube-app` only through its claimed `https` redirect (RFC 8252 §7.2: an Android App Link or iOS Universal Link the operating system delivers only to the signed Stube app). A private-use scheme redirect (RFC 8252 §7.1) can be registered by any co-installed app, so a request on it that asks for `instance:admin` SHALL fail with `invalid_scope`.
+`instance:admin` SHALL be issued only to a first-party client whose redirect URI is on the issuing instance's own `server.public_url` origin, and never to `stube-app` on any redirect, because the issuing instance controls neither the shared app-link host's association files nor private-use schemes. A `stube-app` request for `instance:admin` SHALL fail with `invalid_scope`.
 
-#### Scenario: Admin scope on the private-use redirect
+#### Scenario: Admin scope from the mobile app on the private-use redirect
 
 - **WHEN** an instance admin's browser receives an authorization request for `stube-app` with `redirect_uri=dev.stube.app:/oauth/callback` and scope `instance:admin`
 - **THEN** the redirect carries `error=invalid_scope`, no code is issued and no "Continue as" page is shown
 
-#### Scenario: Admin scope on the claimed https redirect
+#### Scenario: Admin scope from the mobile app on the claimed https redirect
 
-- **WHEN** an instance admin authorizes `stube-app` with `redirect_uri=https://app.stube.dev/oauth/callback`, scope `instance:admin` and `max_age=0`
+- **WHEN** an instance admin's browser receives an authorization request for `stube-app` with `redirect_uri=https://stube.58lab.org/oauth/app-callback` and scope `instance:admin`
+- **THEN** the redirect carries `error=invalid_scope` and no code is issued
+
+#### Scenario: Admin scope through the web desktop
+
+- **WHEN** an instance admin authorizes the web desktop's first-party client, whose redirect is on the instance's `public_url`, with scope `instance:admin` and `max_age=0`
 - **THEN** after re-authentication a confirmation page names `instance:admin`, and the code is issued only after the person confirms it
 
 ### Requirement: Dynamic client registration
@@ -183,7 +188,7 @@ The authorization request SHALL bind the grant to exactly one household: the `ho
 
 #### Scenario: Instance-admin authorization
 
-- **WHEN** an instance admin authorizes `stube-app` with scope `instance:admin`
+- **WHEN** an instance admin authorizes the web desktop's first-party client with scope `instance:admin`
 - **THEN** the issued access token has no `hh` claim and its scope contains only `instance:admin` and requested OpenID scopes
 
 ### Requirement: Resource indicators
@@ -469,3 +474,17 @@ The `/oauth/*` endpoints SHALL ignore `Idempotency-Key`; replays are handled by 
 
 - **WHEN** a token request with a code is sent twice with the same `Idempotency-Key`
 - **THEN** the second request is treated as code replay and returns 400 `invalid_grant`
+
+### Requirement: App-link association files
+
+The server SHALL serve `/.well-known/assetlinks.json` and `/.well-known/apple-app-site-association` built from `[identity.app_links]` so the first-party apps can claim the `https://stube.58lab.org/oauth/app-callback` redirect, and SHALL answer 404 `not-found` for both paths when the section is unset.
+
+#### Scenario: Configured app links
+
+- **WHEN** `[identity.app_links]` names the Android package with one signing fingerprint and the iOS team and bundle ids
+- **THEN** `GET /.well-known/assetlinks.json` returns that package and fingerprint with the `delegate_permission/common.handle_all_urls` relation, and `GET /.well-known/apple-app-site-association` lists the app id for the path `/oauth/app-callback`
+
+#### Scenario: App links not configured
+
+- **WHEN** `[identity.app_links]` is absent
+- **THEN** both paths return 404 with problem type `urn:stube:problem:not-found`
