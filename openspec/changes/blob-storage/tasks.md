@@ -1,0 +1,110 @@
+# Tasks
+
+Each numbered group is one PR of under ~500 changed lines. This is change 7, and changes 1–6 land before it starts, so no group carries a `Requires:` line. Test names are the failing tests written first. Integration tests run against the `stube-db` Postgres test harness and a temporary-directory backend. Race tests use two connections and barriers.
+
+## 1. Contract types in stube-sdk
+
+- [ ] 1.1 Add `stube_sdk::blobs::BlobHash` with hex `FromStr`/`Display`; prove with failing tests `blob_hash_round_trips_lowercase_hex` and `blob_hash_rejects_uppercase_short_and_non_hex`
+- [ ] 1.2 Add `ByteRange` and `resolve(size)`; prove with `byte_range_resolves_suffix_open_and_bounded` and `byte_range_beyond_size_is_unsatisfiable`
+- [ ] 1.3 Add `BlobMeta`, `BlobRead`, `ByteStream`, `PutReceipt`, `Grant`, `BlobError` (all `#[non_exhaustive]`) and `From<BlobError> for Problem` per the Problem types table; prove with `blob_error_maps_to_problem_type_and_status` (table-driven over every variant)
+- [ ] 1.4 Add the `Blobs` trait (`BoxFuture`) and `ModuleCtx::blobs()` gated by the `blobs` capability, plus the WIT sketch `stube:core/blobs` in the crate docs; prove with `blobs_accessor_errors_without_declared_capability` and `module_ctx_blobs_handle_is_bound_to_module_id`
+
+## 2. stube-blobs crate, config and backends
+
+- [ ] 2.1 Create `server/crates/stube-blobs` (deps `object_store` with `aws`, `blake3`, `sha2`) and wire it into the `core` pseudo-module; verify `cargo build -p stube` succeeds
+- [ ] 2.2 Register and parse `[blobs]`, with sizes, durations and `_FILE` secrets; prove with `config_rejects_s3_without_bucket_naming_blobs_s3_bucket`, `unknown_key_in_blobs_section_fails_startup` and `config_defaults_match_design`
+- [ ] 2.3 Build the backend and run the startup probe; prove with `startup_fails_when_local_path_not_writable` and `startup_probe_writes_readme_and_removes_probe_object`
+- [ ] 2.4 Implement `object_key(household, hash)`; prove with `object_key_uses_two_level_fanout_under_household`
+
+## 3. Schema and RLS
+
+- [ ] 3.1 Add the forward-only migration `0001_blobs.sql` (seven tables and indexes, RLS through `core.enable_tenant_isolation` and `core.enable_instance_scope` only); prove with core-foundation's startup policy check passing, and with `blob_migration_contains_no_current_setting_call`
+- [ ] 3.2 Prove isolation with `blob_rows_of_other_household_are_invisible_under_rls` (all seven tables) and `instance_scope_sees_blob_rows_only_in_instance_tx`
+- [ ] 3.3 Prove the FK guard with `deleting_referenced_blob_row_is_rejected_by_fk`
+
+## 4. Staging, atomic reservation and commit
+
+- [ ] 4.1 Implement the staged streaming write with BLAKE3 and SHA-256 hashing and a bounded buffer; prove with `staged_write_hashes_match_reference_implementations` and `staged_write_never_buffers_more_than_1_mib`
+- [ ] 4.2 Implement the atomic household-then-account reservation; prove with `parallel_reservations_at_the_limit_admit_exactly_one` and `reservation_failure_rolls_back_household_part`
+- [ ] 4.3 Implement the decide, publish and finish commit (pending row, publish outside the lock, flip to present, claim, charge); prove with `same_bytes_twice_in_household_store_one_object`, `same_bytes_in_two_households_store_two_objects` and `commit_holds_no_lock_or_transaction_while_publishing`
+- [ ] 4.4 Implement healing and dedup with a `head` check; prove with `commit_rewrites_corrupt_blob_and_marks_present` and `dedup_with_missing_object_rewrites_it`
+- [ ] 4.5 Implement `Blobs::put` returning a `PutReceipt`; prove with `put_with_wrong_expected_hash_fails_digest_mismatch_and_stores_nothing`
+
+## 5. Reference, release and charges
+
+- [ ] 5.1 Implement `reference` with `Grant::{Claim, Via, Receipt}`, the hint upsert and the charge insert; prove with `reference_with_claim_succeeds_in_callers_transaction`, `reference_via_viewable_object_charges_acting_account`, `reference_with_denied_grant_is_not_found` and `reference_twice_keeps_one_row_with_latest_hint`
+- [ ] 5.2 Enforce the module boundary and receipt provenance; prove with `reference_and_read_with_foreign_module_owner_fail_foreign_owner` and `receipt_from_other_module_handle_is_rejected`
+- [ ] 5.3 Implement `release` with ordered `FOR UPDATE` and charge removal; prove with `concurrent_release_of_last_two_references_marks_blob_unreferenced`, `release_drops_charge_only_when_account_has_no_ref_or_claim` and `release_rolled_back_with_caller_transaction_keeps_reference`
+- [ ] 5.4 Prove the member oracle is closed with `dedup_upload_charges_uploader_like_new_content` and `reference_grant_checks_are_constant_count`
+
+## 6. Blob read endpoint and trait read
+
+- [ ] 6.1 Implement `Blobs::read` and `GET`/`HEAD /api/v1/blobs/{blake3}?via=` (`streaming`, `extra_scopes: [core:read]`, OpenAPI); prove with `get_blob_via_viewable_owner_returns_bytes_etag_and_stube_blake3`, `get_blob_without_view_on_via_is_404_identical_to_unknown_hash`, `claim_alone_does_not_allow_read` and `via_of_disabled_module_is_404`
+- [ ] 6.2 Add Range and If-Range handling; prove with `range_request_returns_206_with_content_range`, `unsatisfiable_range_returns_416_range_not_satisfiable` and `multiple_ranges_return_full_200`
+- [ ] 6.3 Add conditional and digest headers; prove with `if_none_match_returns_304` and `want_repr_digest_adds_sha256_repr_digest`
+- [ ] 6.4 Add full-read verification with the last chunk held back; prove with `full_read_of_altered_object_aborts_before_last_byte_and_marks_corrupt` and `slow_reader_keeps_server_buffer_bounded`
+- [ ] 6.5 Return 500 `blobs:blob-corrupted` for corrupt blobs; prove with `reading_corrupt_blob_returns_500_blob_corrupted`
+
+## 7. Check before upload
+
+- [ ] 7.1 Implement `POST /api/v1/blobs/check` with the own-charges rule, claim extension only for referenced blobs, and the 1000-hash limit; prove with `check_reports_present_only_for_own_refs_or_claims`, `check_reports_shared_but_unreferenced_hash_absent`, `check_reports_other_households_hash_absent`, `repeated_check_does_not_extend_claim_on_unreferenced_blob` and `check_with_1001_hashes_is_400_validation`
+- [ ] 7.2 Prove idempotent retry through the gateway layer with `check_retried_with_same_idempotency_key_replays_without_extending_claims`
+
+## 8. Resumable uploads: creation, offset, limits, cancel
+
+- [ ] 8.1 Implement `OPTIONS` and `POST /api/v1/uploads` (empty and complete bodies, `RouteMeta { streaming, idempotency: None, body_limit: max_upload_size, extra_scopes: [core:write] }`, `Upload-Draft-Interop-Version: 11`); prove with `create_empty_upload_returns_201_location_offset_and_limit`, `create_complete_upload_returns_blob_result_without_repr_digest`, `create_without_core_write_is_403` and `create_without_household_is_403_household_required`
+- [ ] 8.2 Implement native creation idempotency; prove with `create_retried_with_same_idempotency_key_returns_same_location` and `completed_single_request_retry_replays_completion`
+- [ ] 8.3 Implement HEAD offset retrieval with owner-only access; prove with `head_reports_durable_offset_and_no_store` and `head_by_other_account_is_404`
+- [ ] 8.4 Implement the `max-size` (413) and length-consistency checks; prove with `create_over_max_size_is_413` and `append_past_declared_length_is_400_with_upload_complete_false`
+- [ ] 8.5 Implement DELETE cancellation; prove with `cancel_removes_staging_releases_reservation_and_then_404` and `cancel_by_other_account_is_404`
+
+## 9. Resumable uploads: append and digests
+
+- [ ] 9.1 Implement PATCH append with the offset check and the per-upload mutex; prove with `append_advances_offset`, `append_with_wrong_offset_is_409_with_expected_and_provided_offset`, `concurrent_append_is_409_conflict` and `append_with_wrong_media_type_is_415`
+- [ ] 9.2 Make offsets durable and recover after a crash; prove with `staged_bytes_beyond_recorded_offset_are_truncated_on_next_access` and `upload_resumed_after_restart_has_correct_blake3`
+- [ ] 9.3 Implement the `Stube-Blake3`, `Repr-Digest` and per-request `Content-Digest` checks; prove with `completion_with_mismatching_blake3_fails_upload_400_digest_mismatch`, `content_digest_mismatch_keeps_previous_offset` and `unsupported_digest_algorithm_is_ignored`
+- [ ] 9.4 Implement append idempotency; prove with `append_retried_with_same_idempotency_key_replays_without_appending`
+
+## 10. Resumable uploads: completion and quotas
+
+- [ ] 10.1 Implement completion through the commit path, the `committing` state and the completed-upload rules; prove with `repeat_completion_replays_201`, `append_after_completion_is_409_upload_completed` and `head_during_committing_reports_incomplete`
+- [ ] 10.2 Enforce quotas on creation and append (household, account, instance staging); prove with `create_over_household_quota_is_507_scope_household`, `append_over_account_quota_is_507_and_offset_unchanged` and `staging_space_below_reservation_is_507_scope_instance`
+- [ ] 10.3 Emit `dev.stube.core.upload.completed` in the finish transaction; prove with `completion_writes_upload_completed_outbox_event`
+- [ ] 10.4 Prove the MCP surface excludes uploads with `mcp_tool_list_contains_no_upload_tools`
+
+## 11. Garbage collection and upload expiry
+
+- [ ] 11.1 Implement the `core.blobs.gc` instance job (`InstanceTx`), which skips `pending` rows and requires grace and no unexpired claim; prove with `gc_deletes_blob_unreferenced_beyond_grace_and_credits_all_charges` and `gc_keeps_blob_within_grace_or_with_unexpired_claim`
+- [ ] 11.2 Prove the race handling with `gc_and_concurrent_reference_never_leave_reference_without_object`, `upload_commit_during_gc_leaves_object_and_row` and `gc_never_selects_pending_blob`
+- [ ] 11.3 Implement the `core.blobs.expire-uploads` instance job (expiry, `committing` recovery, purge of terminal uploads, expiry of claims with charge adjustment); prove with `idle_upload_expires_releases_reservation_and_head_is_404`, `committing_upload_resumes_from_staging_after_crash` and `expired_claim_drops_charge_without_reference`
+
+## 12. Scrubbing and orphan cleanup
+
+- [ ] 12.1 Implement the `core.blobs.scrub` re-hash with a rate limit and the `last_verified_at` guard; prove with `scrub_marks_flipped_byte_corrupt_and_emits_blob_corrupted`, `scrub_marks_missing_object_missing` and `scrub_result_is_discarded_when_heal_finished_meanwhile`
+- [ ] 12.2 Add orphan deletion under the advisory lock with a row and age re-check, plus counter and hint reconciliation; prove with `scrub_deletes_orphan_object_older_than_grace`, `upload_between_orphan_listing_and_delete_keeps_object` and `scrub_repairs_missing_unreferenced_since_hint`
+
+## 13. Recovery manifest
+
+- [ ] 13.1 Implement the `core.blobs.manifest` job (`manifest.jsonl`, `household.json`, atomic replace, debounced enqueue, sanitized hints); prove with `manifest_lists_each_blob_with_owner_and_hint`, `manifest_sanitizes_dotdot_and_absolute_hints` and `interrupted_manifest_write_leaves_previous_manifest_intact`
+- [ ] 13.2 Write `v1/README.txt` with the recovery recipe; prove with `readme_recipe_recovers_files_from_fixture_store_inside_target_dir` (runs the documented recipe, including a `..` hint, in a temporary directory)
+
+## 14. Quotas, usage API and MCP tool
+
+- [ ] 14.1 Implement `GET /api/v1/storage/usage` (household block only with `core/household#manage`), `GET /api/v1/storage/quotas` and `PUT`/`DELETE /api/v1/storage/quotas/accounts/{account_id}` (`extra_scopes: [core:admin]`, `Authz::check(manage)`); prove with `member_cannot_set_own_account_quota_403`, `quota_for_non_member_is_404`, `account_quota_put_and_delete_retried_with_same_idempotency_key_replay`, `usage_hides_household_totals_without_manage` and `usage_reports_household_totals_for_manager`
+- [ ] 14.2 Implement `PUT`/`DELETE /api/v1/admin/households/{household_id}/quota` (`extra_scopes: [instance:admin]`, step-up); prove with `instance_admin_sets_household_quota`, `admin_without_instance_admin_scope_is_403` and `household_quota_put_and_delete_retried_with_same_idempotency_key_replay`
+- [ ] 14.3 Add the MCP tool `core_storage_usage` (`ToolSpec` with `extra_scopes: [core:read]`) sharing the REST service function, with a `ParityCase`; prove with `storage_usage_rest_and_mcp_return_identical_json` and `storage_usage_without_core_read_fails_on_both_paths`
+
+## 15. Household, membership and module lifecycle
+
+- [ ] 15.1 Subscribe to `dev.stube.core.household.deleted` by only enqueueing the deduplicated instance job `core.blobs.purge-household`, and implement the job's household mode (one transaction per batch, resumable cursor); prove with `household_deleted_delivery_only_enqueues_deduplicated_purge_job`, `household_deleted_purges_objects_staging_and_rows`, `household_purge_rerun_is_noop` and `household_purge_leaves_other_household_untouched`
+- [ ] 15.2 Subscribe to `dev.stube.core.membership.removed` and move charges to the household owner; prove with `member_removal_moves_charges_to_owner_once`, `member_removal_cancels_open_uploads_and_drops_claims` and `membership_removed_redelivered_is_idempotent`
+- [ ] 15.3 Subscribe to `dev.stube.core.module.purged` by enqueueing `core.blobs.purge-household` in module mode, which releases that module's references in batched transactions; prove with `module_purged_delivery_only_enqueues_purge_job` and `module_purge_releases_only_that_modules_references`
+
+## 16. OpenAPI and Dart client
+
+- [ ] 16.1 Regenerate the OpenAPI document and the Dart API client; prove with the api-gateway snapshot test `openapi_document_matches_snapshot`, updated for the new paths, and with `dart analyze` passing cleanly
+- [ ] 16.2 Add a resumable upload client to `clients/packages/stube_core`: create with an empty body, append in chunks, resume through HEAD after a 409 or a network error, send `Stube-Blake3` and `Repr-Digest`, and check first. Prove with the Dart tests `upload_resumes_from_server_offset_after_interruption` and `upload_skips_bytes_when_check_reports_present`, run against a fake server. No apps exist yet, so no app needs updating
+
+## 17. Verification
+
+- [ ] 17.1 Run `make check` and the project `verify` skill; both pass
