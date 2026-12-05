@@ -1,0 +1,33 @@
+---
+name: stube-core-extension
+description: Extend the Stube core or its public SDK, by adding a core service, a contribution kind, a capability, a core problem type or a config section, without breaking existing modules. Use when a module needs something `stube-sdk` does not offer, or a task changes `stube-sdk`, `ModuleCtx` or a core crate. Not for building a module on the existing SDK; use stube-module for that.
+---
+
+# Extend the core and the SDK
+
+The core stays thin: it owns identity, authorization, blobs, jobs, events, search, activity, the API gateway and the MCP endpoint, and nothing else. Every addition widens the contract that every module, including third-party ones, depends on, so each one needs a reason and a version decision.
+
+## Decide first
+
+1. **Core or module?** A core addition must name two or more modules that need it, or the cross-cutting concern it serves (`openspec/config.yaml`, proposal rules). Otherwise it belongs in a module or in a pure `kind = "helper"` crate, such as an iCalendar parser.
+2. **Additive or breaking?** Adding a capability, a contribution kind, a service accessor or a field on a `#[non_exhaustive]` type is a minor contract bump. Changing or removing anything is a major bump of `MODULE_CONTRACT_VERSION`. The design must say which, and `cargo semver-checks` checks it in CI.
+3. **Expressible as WIT?** Modules must be able to run as WASM components later. Use plain data and traits, with no callbacks into Rust-only types, and show the WIT mapping in design.md (core-foundation D18 has the existing mapping).
+
+## Patterns
+
+The contract is defined in `openspec/changes/core-foundation/design.md` (or `openspec/specs/` once archived). Follow the existing patterns rather than inventing new ones:
+
+- **Service** (D4): define the trait in `stube-sdk`, and add a typed accessor on `ModuleCtx` that reads the services map and returns `CapabilityError::NotDeclared` unless the manifest declares the capability. Implement it in a `kind = "core"` crate and register it with `ModuleCtxBuilder::service::<dyn Trait>(arc)`.
+- **Contribution kind** (D3): add a type implementing `Contribution` (`kind`, optional `key` for uniqueness, optional `required_capability`) plus a `ContributionValidator`. A kind without a validator aborts startup on purpose.
+- **Capability** (D2): add it to `Capability`. Startup fails when a module declares a capability that no provider serves.
+- **Problem type** (D8): core slugs live in the problem-details registry with a fixed status. Module-specific errors use `Problem::module`, not new core slugs.
+- **Config** (D9): each crate registers its own TOML section; unknown keys fail startup.
+
+## Crate rules
+
+`stube-sdk` (`kind = "sdk"`) depends on helper crates only. Core crates (`kind = "core"`) may depend on the SDK, and the SDK never depends on them. Host-only constructors sit behind the `core-mint` feature, which module crates may not enable. `make check` enforces all of this.
+
+## Before you report done
+
+- Update the `stube-module` skill when module authors gain or lose a contribution, service or capability.
+- Run `make check` and the `verify` skill. Regenerate the Dart client if the OpenAPI document changed.
