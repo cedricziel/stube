@@ -12,7 +12,7 @@ Each group is one PR (under ~500 changed lines). Within a task, write the named 
 ## 2. stube-sdk: conditional requests and pagination types (scope `core`)
 
 - [ ] 2.1 `ETag`, `IfMatch`, `IfNoneMatch`, `NotModified` with coding-suffix stripping; failing tests `if_match_mismatch_returns_412_precondition_failed`, `if_match_star_matches_existing`, `if_match_accepts_gzip_suffixed_etag`, `if_none_match_hit_returns_304_with_etag`.
-- [ ] 2.2 `PageRequest`, `Page<T>`, `Cursors` and `Changes` service traits, `SyncState` encoding, `Idempotency` trait and types; failing tests `limit_defaults_to_50_and_clamps_to_200`, `page_serializes_next_cursor_null`, `sync_state_round_trips_epoch_and_seq`, `garbage_sync_state_is_rejected`.
+- [ ] 2.2 `PageRequest`, `Page<T>`, `Cursors` and `Changes` service traits, `ChangeFilter` trait, `SyncState` encoding, `Idempotency` trait and types; failing tests `limit_defaults_to_50_and_clamps_to_200`, `page_serializes_next_cursor_null`, `sync_state_round_trips_epoch_and_seq`, `garbage_sync_state_is_rejected`.
 
 ## 3. stube-gateway: route table and mounts (scope `server`)
 
@@ -69,6 +69,8 @@ Each group is one PR (under ~500 changed lines). Within a task, write the named 
 - [ ] 12.1 Migration `0002_changes.sql`; failing tests `change_tables_are_household_isolated`, `instance_scope_can_prune_change_log`.
 - [ ] 12.2 `PgChanges::record/since` with epoch source defaulting to 0; integration tests `created_then_updated_reports_created_only`, `created_then_destroyed_reports_neither`, `concurrent_transaction_committing_late_is_not_skipped`, `truncates_on_transaction_boundary_with_has_more`, `single_transaction_larger_than_max_is_410`, `max_changes_zero_is_validation_400`, `state_older_than_retention_is_410`, `epoch_mismatch_is_410_cannot_calculate_changes`.
 - [ ] 12.3 Retention sweeper; failing test `change_log_entries_older_than_30_days_are_pruned`.
+- [ ] 12.4 Seal `SyncState` with `Sealer::derive("stube/sync-state/v1", household)`, AAD (account or link id, household, collection); failing tests `edited_state_with_current_epoch_and_older_seq_is_410`, `state_from_other_account_is_410`, `state_from_other_collection_is_410`, `state_does_not_expose_epoch_or_seq_in_plaintext`.
+- [ ] 12.5 `ChangeFilter` passed to `PgChanges::since`, applied to `created`/`updated` (`visible`) and `destroyed` (`was_visible`) after truncation; integration tests through a test module `hidden_created_updated_and_destroyed_ids_are_omitted`, `visible_and_hidden_updates_in_one_delta_return_only_visible`, `destroyed_visible_object_is_reported`, `filtered_page_keeps_has_more_and_new_state`.
 
 ## 13. OpenAPI document (scope `server`)
 
@@ -109,6 +111,7 @@ Requires: identity group 2 ("Accounts, household settings and memberships storag
 Requires: authorization group 3 ("Tuple store, RLS and writes")
 
 - [ ] 19.1 Read the epoch from `Authz::acl_epoch` in `PgChanges::since`; integration test `sharing_an_object_invalidates_state_with_410`.
+- [ ] 19.2 `AuthzChangeFilter` (`visible` = `Authz::check(view)`, `was_visible` = `view` against the destroyed object's retained tuples); integration tests `changes_omit_ids_of_objects_the_member_cannot_view`, `changes_report_destroyed_id_only_to_former_viewers`.
 
 ## 20. Household purge of gateway tables (scope `server`)
 

@@ -431,6 +431,44 @@ A collection that supports sync SHALL return its `state` in list responses and s
 - **WHEN** a single transaction changed 30 objects after S and the client calls `/changes?since=S&max_changes=10`
 - **THEN** the response is 410 with problem type `urn:stube:problem:cannot-calculate-changes`
 
+### Requirement: Changes are filtered by object visibility
+
+`created` and `updated` in a `/changes` response SHALL contain only ids the caller may view under the same per-object check that list pagination and object resolution use, and `destroyed` SHALL contain only ids the caller could view immediately before their deletion.
+
+#### Scenario: Objects the caller cannot view are left out of the delta
+
+- **WHEN** since state S another member created object A, updated object B and destroyed object C in a collection the caller may view, and the caller may view none of A, B or C
+- **THEN** `/changes?since=S` returns empty `created`, `updated` and `destroyed`, exactly as a list page omits those objects and object resolution answers 404 with problem type `urn:stube:problem:not-found`
+
+#### Scenario: Visible and hidden changes in one delta
+
+- **WHEN** since state S object A, which the caller may view, and object H, which it may not, were both updated
+- **THEN** `updated` contains A and not H
+
+#### Scenario: Destroyed object the caller could view
+
+- **WHEN** since state S an object the caller could view was destroyed
+- **THEN** `/changes?since=S` lists its id in `destroyed`
+
+### Requirement: Sync state is sealed to the caller and collection
+
+A sync state SHALL be encrypted and authenticated by the server and bound to the household, the caller (account or share link) and the collection. A state the server did not issue to that caller for that collection, including one edited by the client, SHALL be treated as unknown and rejected with 410 and problem type `urn:stube:problem:cannot-calculate-changes`.
+
+#### Scenario: Forged state with an older seq
+
+- **WHEN** a client edits the bytes of a state it received to keep the epoch and lower the seq, and calls `/changes?since=<edited>`
+- **THEN** the response is 410 with problem type `urn:stube:problem:cannot-calculate-changes` and no ids
+
+#### Scenario: State replayed by another principal
+
+- **WHEN** account B calls `/changes?since=S` on the same collection with a state S issued to account A
+- **THEN** the response is 410 with problem type `urn:stube:problem:cannot-calculate-changes`
+
+#### Scenario: State replayed on another collection
+
+- **WHEN** a client sends a state issued for collection X to the `/changes` of collection Y it may view
+- **THEN** the response is 410 with problem type `urn:stube:problem:cannot-calculate-changes`
+
 ### Requirement: Breaking changes use a new major version path
 
 A backwards-incompatible change to an operation SHALL be published under the next major version path (`/api/v2/…`, `/api/<module>/v2/…`) while the previous version stays served. Adding optional request fields, response fields, operations or enum values SHALL NOT be treated as breaking.
