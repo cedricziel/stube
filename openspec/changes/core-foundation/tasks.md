@@ -4,7 +4,7 @@ Each group is one PR (under ~500 changed lines). Within a task, write the named 
 
 ## 1. Global IDs (`stube-sdk`)
 
-- [ ] 1.1 Rename the crate `stube-core` to `stube-sdk` (directory, package name, workspace dependency, `use` paths) and declare `[package.metadata.stube] kind = "sdk"`; prove with `make check` (the architecture check fails while the crate is undeclared)
+- [x] 1.1 Rename the crate `stube-core` to `stube-sdk` (directory, package name, workspace dependency, `use` paths) and declare `[package.metadata.stube] kind = "sdk"`; prove with `make check` (the architecture check fails while the crate is undeclared)
 - [ ] 1.2 Add `Id<K>`, `IdKind`, `id_kind!`, `Household`/`HouseholdId`, `Account`/`AccountId`, `Session`/`SessionId` with canonical `Display`; prove with failing test `ids::tests::renders_canonical_lowercase_global_id`
 - [ ] 1.3 Add strict `FromStr` for `Id<K>` and untyped `GlobalId`; prove with failing tests `ids::tests::rejects_non_canonical_forms` (uppercase, wrong prefix, missing segment, v4 UUID, overlong segment) and `ids::tests::typed_id_rejects_other_module_or_type`
 - [ ] 1.4 Generate IDs with a process-wide `ContextV7`; prove with failing test `ids::tests::ids_generated_in_a_burst_sort_in_generation_order`

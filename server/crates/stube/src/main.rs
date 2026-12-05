@@ -1,6 +1,6 @@
 //! Stube server entry point.
 
-use stube_core::Registry;
+use stube_sdk::Registry;
 use tracing_subscriber::EnvFilter;
 
 #[tokio::main]

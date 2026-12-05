@@ -11,7 +11,7 @@ Modular, self-hosted home server: a thin Rust core, feature modules, Flutter app
 
 ## Layout
 
-- `server/crates/stube-core`: module contract (`Module`, `Manifest`) and `Registry`.
+- `server/crates/stube-sdk`: public module SDK: module contract (`Module`, `Manifest`) and `Registry`.
 - `server/crates/stube`: server binary and HTTP routes (`/healthz`, `/.well-known/stube`).
 - `server/crates/stube-<module>`: one crate per module (none yet).
 - `clients/`: Dart pub workspace. `packages/stube_*` are shared; `apps/` holds the Flutter apps (none yet).

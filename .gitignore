@@ -2,3 +2,4 @@
 .DS_Store
 .dart_tool/
 build/
+__pycache__/
