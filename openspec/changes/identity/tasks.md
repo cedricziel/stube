@@ -154,13 +154,13 @@ Requires: authorization group 7 ("Membership hooks, wiring and performance gate"
 
 ## 25. Share-link tokens
 
-Requires: authorization group 1 ("Contracts in stube-sdk"), adds `LinkTokenIssuer`; authorization group 12 ("Share links: redemption"), implements `LinkLookup`
+Requires: authorization group 1 ("Contracts in stube-sdk", adds `LinkTokenIssuer`); authorization group 12 ("Share links: redemption", implements `LinkLookup`)
 
 - [ ] 25.1 `impl LinkTokenIssuer` and `/api` verifier support for `kind=link` via `LinkLookup::lookup`; `/mcp` verifier rejects link tokens; prove with `tests/link_tokens.rs::issued_token_verifies_as_link_principal`, `tests/link_tokens.rs::revoked_link_token_is_401`, `tests/link_tokens.rs::link_token_rejected_at_mcp` and `stube` test `auth::tests::revoked_link_token_is_401_on_next_request`
 
 ## 26. MCP consent extension
 
-Requires: mcp-host group 1 ("Contribution contract in stube-sdk"), task 1.3 `ConsentExtension`
+Requires: mcp-host group 1 ("Contribution contract in stube-sdk", task 1.3 `ConsentExtension`)
 
 - [ ] 26.1 Consent step calls `needs_consent` for `/mcp`, never skips consent when it returns true, renders `sections`, and records the grant and calls `on_granted` in one `HouseholdTx` of the bound household; prove with `tests/consent.rs::mcp_sections_rendered_and_granted_atomically`, `tests/consent.rs::missing_mcp_approval_forces_consent` and `tests/consent.rs::failed_on_granted_stores_no_grant`
 
@@ -172,7 +172,7 @@ Requires: jobs-and-events group 11 ("Event outbox")
 
 ## 28. Household purge and hard delete
 
-Requires: jobs-and-events group 13 ("Router and delivery lanes"), subscribers and `lanes_passed`; jobs-and-events group 6 ("Recurring jobs")
+Requires: jobs-and-events group 13 ("Router and delivery lanes", subscribers and `lanes_passed`); jobs-and-events group 6 ("Recurring jobs")
 
 - [ ] 28.1 `household.deleted` subscriber purging identity's household-bound rows in `InstanceTx`; prove with `tests/purge.rs::identity_rows_of_deleted_household_removed`
 - [ ] 28.2 Recurring instance job hard-deleting `core.households` only when `household_purge_after_days` have passed and `Events::lanes_passed` is true for the `household.deleted` event; prove with `tests/purge.rs::household_row_deleted_after_grace_period`, `tests/purge.rs::household_row_kept_before_grace_period` and `tests/purge.rs::household_row_kept_while_a_lane_lags`
