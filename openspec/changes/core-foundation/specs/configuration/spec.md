@@ -31,7 +31,7 @@ The file SHALL contain only sections registered by an owner: `[server]`, `[datab
 
 #### Scenario: Key of a section owned by another crate
 
-- **WHEN** `stube.toml` contains `[identity] master_key_file = "/run/secrets/master"`
+- **WHEN** `stube.toml` contains `[identity] household_creation = "admins"`
 - **THEN** startup does not report it as unknown and the identity component receives the value
 
 #### Scenario: Unknown key in an owned section
@@ -55,7 +55,7 @@ The server SHALL read the file named by `--config <path>`, else by `STUBE_CONFIG
 
 ### Requirement: Environment variable names mirror the file's keys
 
-A key at path `a.b.c` SHALL be overridable by `STUBE_A__B__C`: uppercase, sections joined by double underscores. In a module id segment a single underscore SHALL stand for a hyphen. `STUBE_LISTEN` SHALL remain an alias for `server.listen`.
+A key at path `a.b.c` SHALL be overridable by `STUBE_A__B__C`: uppercase, sections joined by double underscores. In a module id segment a single underscore SHALL stand for a hyphen. `STUBE_LISTEN` SHALL remain an alias for `server.listen`; when both `STUBE_LISTEN` and `STUBE_SERVER__LISTEN` are set, `STUBE_SERVER__LISTEN` wins and the alias is ignored.
 
 #### Scenario: Nested key
 
@@ -66,6 +66,11 @@ A key at path `a.b.c` SHALL be overridable by `STUBE_A__B__C`: uppercase, sectio
 
 - **WHEN** `STUBE_LISTEN=127.0.0.1:9000` is set
 - **THEN** `server.listen` is `127.0.0.1:9000`
+
+#### Scenario: Alias and canonical variable both set
+
+- **WHEN** `STUBE_LISTEN=127.0.0.1:9000` and `STUBE_SERVER__LISTEN=127.0.0.1:9100` are set
+- **THEN** `server.listen` is `127.0.0.1:9100`
 
 #### Scenario: Hyphenated module id
 

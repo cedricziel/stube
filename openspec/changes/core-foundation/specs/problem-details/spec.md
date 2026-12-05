@@ -8,7 +8,7 @@ Gives every HTTP error from the core and from modules one machine-readable shape
 
 ### Requirement: Errors are RFC 9457 problem documents
 
-Every HTTP error response (status 400 to 599) SHALL have content type `application/problem+json` and a JSON body with `type`, `title` and `status`, where `status` equals the HTTP status code. `detail` SHALL be present only when it adds information beyond `title`.
+Every HTTP error response (status 400 to 599) SHALL have content type `application/problem+json` and a JSON body with `type`, `title` and `status`, where `status` equals the HTTP status code. `detail` SHALL be present only when it adds information beyond `title`. A response to a `HEAD` request carries the same status and headers (content type and `Content-Length` of the body a `GET` would return) and no body (RFC 9110).
 
 #### Scenario: Error body shape
 

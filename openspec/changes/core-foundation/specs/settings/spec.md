@@ -67,3 +67,12 @@ A module SHALL be able to contribute a JSON Schema 2020-12 document for househol
 
 - **WHEN** the member sends the same patch with `core_update_settings`
 - **THEN** the stored settings and the returned object equal those of the REST call
+
+### Requirement: Settings of a module that is off cannot be written
+
+When `{module}` is off for the household, both PATCH endpoints and MCP `core_update_settings` SHALL return `404` with problem type `urn:stube:problem:not-found` and store nothing.
+
+#### Scenario: Patch for a module that is off
+
+- **WHEN** a member patches `calendar` account settings while `calendar` is off for the household
+- **THEN** the response is `404` with problem type `urn:stube:problem:not-found` and no setting changes

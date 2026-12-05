@@ -114,6 +114,11 @@ Every transaction SHALL set both the household and the scope setting, leaving th
 - **WHEN** code in a household transaction for A runs `SET stube.scope = 'instance'` (session level) and the connection is reused for a transaction for household B
 - **THEN** the transaction for B sees only household B's rows in tables with an instance-scope policy
 
+#### Scenario: Scope changed inside the transaction
+
+- **WHEN** code in a household transaction for A runs `SET LOCAL stube.scope = 'instance'` or `SELECT set_config('stube.household_id', '<B>', true)` and then reaches `commit`
+- **THEN** the transaction is rolled back and the caller receives the `internal` problem, so no row admitted by the changed setting is read or written as committed work
+
 #### Scenario: Temporary table
 
 - **WHEN** code in a household transaction runs `CREATE TEMP TABLE scratch AS SELECT * FROM items`

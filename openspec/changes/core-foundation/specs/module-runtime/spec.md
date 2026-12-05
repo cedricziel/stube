@@ -58,14 +58,23 @@ A manifest SHALL list the core capabilities the module uses, from `db`, `blobs`,
 - **WHEN** a module declares the capability `telepathy`
 - **THEN** startup fails naming the module and `telepathy`
 
+### Requirement: Only the core pseudo-module holds the id core
+
+The built-in core pseudo-module SHALL be the only holder of the id `core`: the server registers it itself and it is exempt from the reserved-id rule. Any other module declaring a reserved id, `core` included, SHALL be rejected.
+
+#### Scenario: External module named core
+
+- **WHEN** a module other than the built-in core pseudo-module declares the id `core`
+- **THEN** startup fails naming the id `core`
+
 ### Requirement: Core crates contribute through the core pseudo-module
 
 The core crates SHALL contribute routes, types, jobs, events and tools through one built-in module with id `core` that has a context and contributions like any module and passes the same validation.
 
 #### Scenario: Core contribution validated
 
-- **WHEN** two core crates both contribute the well-known name `openid-configuration`
-- **THEN** startup fails naming `core` and `openid-configuration`
+- **WHEN** two core crates both contribute a route at `/.well-known/openid-configuration`
+- **THEN** startup fails naming `core` and `/.well-known/openid-configuration`
 
 ### Requirement: Startup order follows declared module requirements
 
@@ -153,12 +162,17 @@ The server SHALL apply embedded migrations at startup: the `core` schema first, 
 
 ### Requirement: Migrations change schema only
 
-Migrations SHALL contain only schema statements on their own schema. The server SHALL refuse a migration with a top-level `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `COPY` or `DO`, dollar-quoted code outside a function or procedure definition, references to other schemas except the core isolation helpers, or row-level security and policy statements.
+Migrations SHALL contain only schema statements on their own schema. The server SHALL refuse a migration with a top-level `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `COPY` or `DO`, a data-modifying statement (`INSERT`, `UPDATE`, `DELETE` or `MERGE`) inside a `WITH` clause, dollar-quoted code outside a function or procedure definition, references to other schemas except the core isolation helpers, or row-level security and policy statements.
 
 #### Scenario: Backfill in a migration
 
 - **WHEN** a `files` migration contains `UPDATE items SET size_bytes = 0`
 - **THEN** startup fails naming `m_files`, the migration version and the statement kind, and nothing of that migration is applied
+
+#### Scenario: Data-modifying CTE
+
+- **WHEN** a migration contains `WITH removed AS (DELETE FROM core.schema_migrations RETURNING source) SELECT count(*) FROM removed`
+- **THEN** startup fails naming the migration and `DELETE`, and nothing of that migration is applied
 
 #### Scenario: Anonymous code block
 
@@ -276,7 +290,7 @@ Every contribution a module or the core makes SHALL be checked by the validator 
 
 ### Requirement: Well-known names are claimed once
 
-A module MAY claim a `/.well-known/<name>` entry that redirects to its protocol mount. The server SHALL refuse a name claimed twice or owned by the core (`stube`, `openid-configuration`, `security.txt` and every name starting with `oauth-`).
+A module MAY claim a `/.well-known/<name>` entry that redirects to its protocol mount. The server SHALL refuse a name claimed twice or owned by the core (`stube`, `openid-configuration`, `security.txt` and every name starting with `oauth-`). The core serves its own well-known names as routes contributed through the `core` pseudo-module, never as claims, so the refusal applies to every claim whatever its owner.
 
 #### Scenario: Valid claim
 

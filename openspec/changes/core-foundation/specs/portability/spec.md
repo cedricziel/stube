@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Lets a household or an account take all of its data out of Stube in standard formats that other software reads without Stube.
+Lets a household or an account take the data of every module that contributes an exporter out of Stube in standard formats that other software reads without Stube.
 
 ## ADDED Requirements
 
@@ -67,7 +67,16 @@ The archive SHALL be a ZIP file with a top-level `manifest.json` (Stube version,
 - **WHEN** a different member of the household fetches that export id
 - **THEN** the response is `404` with problem type `urn:stube:problem:not-found`
 
+### Requirement: Expired exports are unreachable and removed
+
+Expiry SHALL be enforced at request time: from 7 days after completion the status and the download link answer `404` whether or not the cleanup job has run. The cleanup job SHALL delete the stored archive (release its blob reference so blob storage removes it) and then the export row.
+
 #### Scenario: Expired export
 
-- **WHEN** the owner fetches the export 8 days after completion
-- **THEN** the response is `404` with problem type `urn:stube:problem:not-found` and the archive is gone
+- **WHEN** the owner fetches the export 7 days after completion, before the cleanup job has run
+- **THEN** the response is `404` with problem type `urn:stube:problem:not-found`, and the download link answers `404` too
+
+#### Scenario: Cleanup removes the archive
+
+- **WHEN** the cleanup job processes an export older than 7 days
+- **THEN** the blob reference of the archive is released, blob storage no longer holds the archive, and the export row is deleted

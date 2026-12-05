@@ -22,12 +22,14 @@ The server SHALL read the master key from `server.master_key_file` (default `<se
 
 ### Requirement: A wrong or exposed master key aborts startup
 
-The server SHALL refuse to start when the key file does not match the key check recorded at first use, is malformed, or is readable by group or others.
+The server SHALL refuse to start when the key file does not match the key check recorded for its version, is malformed, or is readable by group or others.
 
 #### Scenario: Key from another instance
 
 - **WHEN** the key file holds a valid key that differs from the one recorded at first use
 - **THEN** startup fails naming `server.master_key_file` without printing either key
+
+The key check of a version SHALL be an HMAC-SHA256 tag of a fixed label under that key, recorded when the version is first used. Startup SHALL compare the check of every version in the file with its recorded one. Versions recorded but no longer in the file (retired) SHALL NOT fail startup, provided the file still holds the highest recorded version.
 
 #### Scenario: World-readable key file
 
@@ -66,6 +68,11 @@ The key file MAY hold several versioned keys. The server SHALL seal with the hig
 
 - **WHEN** version 1 is removed from the file and a value sealed with version 1 is opened
 - **THEN** opening fails naming key version 1
+
+#### Scenario: Startup after retirement
+
+- **WHEN** versions 1 and 2 were recorded and the operator removes version 1 from the file and restarts
+- **THEN** startup succeeds and only values sealed with version 1 fail to open
 
 ### Requirement: Derived keys are stable per purpose
 

@@ -2,7 +2,7 @@
 
 ## Context
 
-Today `stube-sdk` has `Module { fn manifest() }`, a two-field `Manifest` and a `Registry` that rejects duplicate ids; `stube` serves `/healthz` and `/.well-known/stube` and reads only `STUBE_LISTEN`. There is no database. The shared contract and the binding reconciliation decisions (R1 to R58, which supersede the contract where they differ) are fixed; this change implements their foundation parts and owns the forward-looking module contract (R49 to R58). Requirements live in `specs/`; motivation in proposal.md.
+Today `stube-sdk` has `Module { fn manifest() }`, a two-field `Manifest` and a `Registry` that rejects duplicate ids; `stube` serves `/healthz` and `/.well-known/stube` and reads only `STUBE_LISTEN`. There is no database. The shared contract and the binding reconciliation decisions (R1 to R58, which supersede the contract where they differ) are fixed; the R-numbers are labels from the planning record, which is not part of this repository, so every R-citation here is a pointer only: each decision is restated in this design or in a capability spec where it applies, and the text in this change is the source of truth (R59 to R71 are defined only here, in the sections that cite them); this change implements their foundation parts and owns the forward-looking module contract (R49 to R58). Requirements live in `specs/`; motivation in proposal.md.
 
 Implementation order (R1): this is change 1 of 8. Groups 1 to 16 need nothing else. Groups 17 to 22 (household modules REST, module purge, object resolution, settings, exports, Dart client) build on later changes and carry `Requires:` lines; the change is archived when every group has landed.
 
@@ -206,7 +206,7 @@ SELECT r.rolname FROM pg_roles r
 SELECT has_database_privilege(current_user, current_database(), 'TEMP');                  -- must be false
 ```
 
-The error prints the fix (`CREATE ROLE stube LOGIN …; REVOKE TEMP ON DATABASE stube FROM PUBLIC;`).
+The error prints the fix (`CREATE ROLE stube LOGIN …; GRANT CREATE ON DATABASE stube TO stube; REVOKE TEMP ON DATABASE stube FROM PUBLIC;`; the role needs `CREATE` on the database (or must own it) so the bootstrap can create the `core` schema and the module schemas).
 
 Bootstrap (runner, idempotent, not a migration):
 
@@ -261,6 +261,7 @@ Transactions (R21):
 
 - `household_tx(module, &TxScope)`: `BEGIN; SELECT set_config('stube.household_id', $1, true), set_config('stube.scope', '', true), set_config('search_path', 'm_<module>, public, pg_temp', true);`
 - `instance_tx() -> InstanceTx`: same with `stube.household_id = ''`, `stube.scope = 'instance'`, `search_path = core, public, pg_temp`. Lives in `stube-db`; never reachable from `ModuleCtx`. It sees only rows admitted by `stube_instance_*` policies (households, identity's accounts and memberships, `core.jobs`/`core.job_schedules`, expiry sweepers). No connection bypasses RLS (R4).
+- Binding check: `HouseholdTx` and `InstanceTx` read `stube.household_id`, `stube.scope` and `search_path` back before `commit` (and WASM guests after every statement, below); any value other than the one the transaction set rolls it back with `internal`. Statements of native code that change a setting inside the transaction therefore never commit.
 - Pool: `after_release` runs `DISCARD TEMP; RESET ALL`; connect options set `idle_in_transaction_session_timeout = 60s` and `statement_timeout = 30s` (jobs raise it per transaction with `SET LOCAL`). Both settings and `pg_temp` last on the path close review finding 1; revoking `TEMP` makes temp tables impossible anyway.
 - Writes that must commit with household data (authz tuples, outbox events, activity, blob references) take `&mut HouseholdTx`.
 
@@ -278,7 +279,7 @@ Startup invariant check (R22), one error listing every violation:
 
 - Sources are `(tracking key, schema, &'static [Migration])`: `core/<crate>` keys for core crates (tables in `core`), `m_<module>` for modules (hyphen → underscore). Versions 1..n contiguous, checked before touching the database.
 - Runner holds `pg_advisory_lock(0x5354_5542_45)` on a dedicated connection, bootstraps, then per source in startup order: create schema; compare recorded rows (checksum mismatch → error; recorded version not embedded → error); apply each pending migration in its own transaction with `SET LOCAL search_path = <schema>, public` and record it in the same transaction.
-- Schema-only (R23, R71): before applying, a lexer (aware of comments, quoted identifiers, string literals and dollar quotes) rejects: any top-level statement starting with `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `COPY` or `DO`; dollar-quoted bodies outside `CREATE [OR REPLACE] FUNCTION|PROCEDURE` (DML inside a function or procedure body is allowed, e.g. triggers); any schema-qualified name other than the migration's own schema, except calls of the `core.*` helpers (`core.enable_tenant_isolation`, `core.enable_instance_scope`, `core.current_household`, `core.in_instance_scope`) and the `pg_catalog` schema; `ALTER TABLE … {ENABLE|DISABLE|FORCE|NO FORCE} ROW LEVEL SECURITY` and `CREATE|ALTER|DROP POLICY`. Policies exist only through the helpers, whose bodies run inside `core/db`'s own functions. `core/db` migration 1 is the one source allowed to define the helpers (the lexer exempts that single migration by checksum). Because `core.current_household()` reads the transaction setting `stube.household_id`, any code that can call `set_config` could move a transaction into another household after the host bound it. The lexer therefore also rejects, everywhere including function and procedure bodies: `set_config`; `SET`/`RESET` statements; a `SET` clause in `CREATE|ALTER FUNCTION|PROCEDURE`; `ALTER ROLE|DATABASE … SET`; `SECURITY DEFINER`; PL/pgSQL `EXECUTE`; the built-ins that run a query given as text (`query_to_xml`, `query_to_xmlschema`, `query_to_xml_and_xmlschema`, `cursor_to_xml`, `cursor_to_xmlschema`, `dblink*`); and `LANGUAGE` other than `sql` or `plpgsql`. With these gone, migration-created code has no path, direct or indirect, to a setting. Data backfills are per-household jobs on `HouseholdTx`. Reference data needed at startup is written by code after migrations, in `InstanceTx`.
+- Schema-only (R23, R71): before applying, a lexer (aware of comments, quoted identifiers, string literals and dollar quotes) rejects: any top-level statement starting with `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `COPY` or `DO`; any `INSERT`, `UPDATE`, `DELETE` or `MERGE` inside a `WITH` clause (a statement starting with `WITH` is not exempt from the DML check, so `WITH removed AS (DELETE FROM core.schema_migrations RETURNING source) SELECT count(*) FROM removed` is refused; the same keywords stay allowed inside function and procedure bodies); dollar-quoted bodies outside `CREATE [OR REPLACE] FUNCTION|PROCEDURE` (DML inside a function or procedure body is allowed, e.g. triggers); any schema-qualified name other than the migration's own schema, except calls of the `core.*` helpers (`core.enable_tenant_isolation`, `core.enable_instance_scope`, `core.current_household`, `core.in_instance_scope`) and the `pg_catalog` schema; `ALTER TABLE … {ENABLE|DISABLE|FORCE|NO FORCE} ROW LEVEL SECURITY` and `CREATE|ALTER|DROP POLICY`. Policies exist only through the helpers, whose bodies run inside `core/db`'s own functions. `core/db` migration 1 is the one source allowed to define the helpers (the lexer exempts that single migration by checksum). Because `core.current_household()` reads the transaction setting `stube.household_id`, any code that can call `set_config` could move a transaction into another household after the host bound it. The lexer therefore also rejects, everywhere including function and procedure bodies: `set_config`; `SET`/`RESET` statements; a `SET` clause in `CREATE|ALTER FUNCTION|PROCEDURE`; `ALTER ROLE|DATABASE … SET`; `SECURITY DEFINER`; PL/pgSQL `EXECUTE`; the built-ins that run a query given as text (`query_to_xml`, `query_to_xmlschema`, `query_to_xml_and_xmlschema`, `cursor_to_xml`, `cursor_to_xmlschema`, `dblink*`); and `LANGUAGE` other than `sql` or `plpgsql`. With these gone, migration-created code has no path, direct or indirect, to a setting. Data backfills are per-household jobs on `HouseholdTx`. Reference data needed at startup is written by code after migrations, in `InstanceTx`.
 - Forward-only: no down migrations and no round-trip tests anywhere (R23). Rollback = restore the pre-upgrade backup and start the previous binary; destructive changes use expand/contract across two releases.
 
 ### D7. Global IDs
@@ -403,7 +404,7 @@ Users of `derive` with distinct purposes: api-gateway (`stube/idempotency/v1` fo
 
 - Key file: lines `<version>:<base64 32 bytes>`; highest version seals, all versions open. Mode must be `0600` (or stricter) and owned by the process user.
 - Sealed format: `0x01 | key_version u32 | nonce[24] | XChaCha20-Poly1305(ciphertext||tag)`, AAD = `purpose || 0x00 || context`.
-- `core.sealing_keys (version integer PRIMARY KEY, key_check bytea NOT NULL, created_at timestamptz)`, instance scope (`SELECT`, `INSERT`). `key_check` = HMAC-SHA256(key, "stube key check"). First start with no row and no file: generate key version 1, write the file, insert the row. Row present and file missing, or a file key whose check mismatches its row: refuse to start. New versions in the file get a row on first start.
+- `core.sealing_keys (version integer PRIMARY KEY, key_check bytea NOT NULL, created_at timestamptz)`, instance scope (`SELECT`, `INSERT`). `key_check` = HMAC-SHA256(key, "stube key check"). First start with no row and no file: generate key version 1, write the file, insert the row. Row present and file missing, or a file key whose check mismatches its row: refuse to start. Every version in the file is compared with its own row; versions with a row but absent from the file are retired and do not fail startup as long as the file holds the highest recorded version. New versions in the file get a row on first start.
 - Sealing does not replace backups: the docs say to back up the key file separately from the database.
 
 ### D11. Startup, readiness, shutdown
@@ -465,10 +466,10 @@ pub trait HouseholdModules: Send + Sync {
 }
 ```
 
-- Effective value: instance-disabled → off; row present → `enabled`; else `Manifest.default_enabled`. Cached per household for 5 s, invalidated in-process on write; enforcement points (api-gateway routes and protocol mounts, mcp-host listing, jobs-and-events skip, search-and-activity filtering) call this trait.
+- Effective value: instance-disabled → off; row present → `enabled`; else `Manifest.default_enabled`. Cached per household for 5 s, invalidated in-process on write, so a disable is seen by other processes within 5 s (the bound the household-modules spec states); enforcement points (api-gateway routes and protocol mounts, mcp-host listing, jobs-and-events skip, search-and-activity filtering) call this trait.
 - `GET /api/v1/household/modules` (any household member, `core:read`; `Link` principals refused by scope): items `{id, version, enabled, protocols, surface?}`. Principals with `core/household#manage` also see disabled modules (with `enabled: false`, no surface); others see enabled modules only. MCP `core_list_modules` (read-only, `readOnlyHint`) returns the same items.
 - `PUT /api/v1/household/modules/{id}` `{enabled}`: `core/household#manage`, `Idempotency-Key`, `RouteMeta.idempotency = Replay`. When the effective value changes it emits `dev.stube.core.module.enabled` or `.disabled` in the same transaction (R64). REST only: toggling features is household administration done in the apps; exposing it to agents adds a destructive path that confirmation cannot protect against a malicious client (R43).
-- `DELETE /api/v1/household/modules/{id}/data`: `core/household#own`; 409 `conflict` while the module is on; enqueues job `core.module-purge` (dedup key household+module) and answers `202 {job}`. The job opens a `TxScope::for_job` household transaction for the module and runs the module's `PurgeHook`, or the default purge (delete from every `m_<module>` table in reverse foreign-key order); then it emits `dev.stube.core.module.purged` (`subject` = household global ID, `data.module`) in the same transaction. Overlap with enabling: `DELETE …/data`, `PUT … {enabled: true}` and the purge job each start by locking the household's `core.household_modules` row for the module (`INSERT … ON CONFLICT DO NOTHING` without changing the choice, then `SELECT … FOR UPDATE`), so they serialize. `DELETE` checks the effective value and enqueues the job inside that lock. `PUT` that would turn the module on answers 409 `conflict` while a `core.module-purge` job for the household and module is `scheduled`, `pending` or `running` (looked up by its dedup key). The job re-reads the effective value under the lock before deleting; if the module is on (the instance re-enabled it, since a household `PUT` is refused), it returns `Done` without deleting or emitting `purged`, and logs the skip. The effective value changes only through `PUT` (serialized by the lock and refused while the job is live) or through the instance configuration (read at startup, before the job re-checks), so the module cannot be on for the household while the delete runs, and nothing written while it was on is deleted. Subscribers (authz tuples of the module's types, search, activity, blob references) purge their own module-specific rows. REST only, same reason as `PUT`.
+- `DELETE /api/v1/household/modules/{id}/data`: `core/household#own`; 409 `conflict` while the module is on; enqueues job `core.module-purge` (dedup key household+module) and answers `202 {job}`. The job opens a `TxScope::for_job` household transaction for the module and runs the module's `PurgeHook`, or the default purge (delete from every `m_<module>` table in reverse foreign-key order), and in both cases deletes the household's `core.settings` rows for the module, household and account scoped, in the same transaction; then it emits `dev.stube.core.module.purged` (`subject` = household global ID, `data.module`) in the same transaction. Overlap with enabling: `DELETE …/data`, `PUT … {enabled: true}` and the purge job each start by locking the household's `core.household_modules` row for the module (`INSERT … ON CONFLICT DO NOTHING` without changing the choice, then `SELECT … FOR UPDATE`), so they serialize. `DELETE` checks the effective value and enqueues the job inside that lock. `PUT` that would turn the module on answers 409 `conflict` while a `core.module-purge` job for the household and module is `scheduled`, `pending` or `running` (looked up by its dedup key). The job re-reads the effective value under the lock before deleting; if the module is on (the instance re-enabled it, since a household `PUT` is refused), it returns `Done` without deleting or emitting `purged`, and logs the skip. The effective value changes only through `PUT` (serialized by the lock and refused while the job is live) or through the instance configuration (read at startup, before the job re-checks), so the module cannot be on for the household while the delete runs, and nothing written while it was on is deleted. Subscribers (authz tuples of the module's types, search, activity, blob references) purge their own module-specific rows. REST only, same reason as `PUT`.
 - `ClientSurface`: `NavEntry { name, icon }` (icon from the shared `stube_ui` icon set), `routes: Vec<RoutePattern>` (e.g. `/calendar/event/{id}`), `open_with: Vec<{mime, route}>`, `share_targets: Vec<{mime, route}>`. Validated at startup (patterns parse, MIME types syntactically valid).
 
 ### D15. Object resolution (R52)
@@ -525,7 +526,7 @@ SELECT core.enable_instance_scope('core.exports', ARRAY['SELECT','DELETE']);   -
 
 - `POST /api/v1/exports` → row + job `core.export` → `202`. Household exports need `core/household#own`; account exports cover objects the account owns (each exporter decides ownership via its own data and `Authz`).
 - The job streams a ZIP through `Blobs::put` (blob-storage D12): `manifest.json` (`stube_version`, `created_at`, `scope`, `household`, `modules: [{id, folder, formats, exported, reason?}]`) and `<module>/…`. `modules` lists every compiled-in module, also instance-disabled ones (their contributions are not collected, so the job takes the ids from the `Registry`, not from the exporter list); a module that is not exported carries `reason` `no-exporter` or `instance-disabled`. The export object `stube:core:export:<uuid>` is an authz type contributed by `CoreModule` with `view` for the requester only; download is `GET /api/v1/blobs/{hash}?via=stube:core:export:<id>`.
-- `GET /api/v1/exports/{id}`: status and download URL; other accounts get 404. A daily recurring job releases expired exports (7 days) and deletes the rows.
+- `GET /api/v1/exports/{id}`: status and download URL; other accounts get 404. Expiry is checked at request time (status and download answer 404 from `completed_at + 7 days`, before any job runs). A daily recurring job then releases each expired export's blob reference (its `blob_hash`, so blob storage removes the archive once unreferenced) and only then deletes the `core.exports` row.
 - No MCP tool: an export makes all household data reachable outside the household (R43); REST only.
 
 ### D18. WIT mapping
@@ -556,8 +557,20 @@ interface db {                       // host import
   begin: func(scope: borrow<tx-scope>) -> result<transaction, problem>;
 }
 
+interface export {                   // host import: host-owned export sink
+  use types.{problem};
+  resource file-writer {
+    write: func(chunk: list<u8>) -> result<_, problem>;
+    finish: func() -> result<_, problem>;      // ExportSink::file writer completes
+  }
+  resource export-sink {
+    file: func(path: string) -> result<file-writer, problem>;   // ExportSink::file
+  }
+}
+
 interface module {                   // guest export
   use types.{manifest, migration, contribution, problem, tx-scope};
+  use export.{export-sink};
   manifest: func() -> manifest;
   migrations: func() -> list<migration>;
   validate-config: func(section-json: string) -> result<_, problem>;
@@ -571,6 +584,7 @@ interface module {                   // guest export
 
 world stube-module {
   import db;
+  import export;
   export module;
   export wasi:http/incoming-handler@0.2.0;   // /api/<id>/v… and /dav/<id>/ routes
 }

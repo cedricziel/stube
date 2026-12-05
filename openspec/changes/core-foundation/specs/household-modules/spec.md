@@ -8,7 +8,7 @@ Lets each household choose which installed modules it uses, tells clients how to
 
 ### Requirement: Module enablement is decided per household
 
-A module installed and enabled on the instance SHALL be on for a household when the household has turned it on, or when the household has made no choice and the module's manifest marks it `default_enabled`. The core SHALL expose this decision to every enforcement point.
+A module installed and enabled on the instance SHALL be on for a household when the household has turned it on, or when the household has made no choice and the module's manifest marks it `default_enabled`. The core SHALL expose this decision to every enforcement point. A change of the household's choice SHALL take effect for every enforcement point of the writing process at once, and for every other process within 5 seconds.
 
 #### Scenario: Default
 
@@ -89,12 +89,12 @@ Each module MAY contribute a client surface: a navigation entry (name and icon f
 
 ### Requirement: Owners purge a module's household data
 
-`DELETE /api/v1/household/modules/{id}/data` SHALL, for an owner and a module that is off for the household, start a purge that runs the module's purge hook for that household and then emits `dev.stube.core.module.purged`. It SHALL answer `202` with the purge job and accept an `Idempotency-Key`.
+`DELETE /api/v1/household/modules/{id}/data` SHALL, for an owner and a module that is off for the household, start a purge that runs the module's purge hook for that household, deletes that household's `core.settings` rows for the module (household and account scoped) in the same job transaction, and then emits `dev.stube.core.module.purged`. It SHALL answer `202` with the purge job and accept an `Idempotency-Key`.
 
 #### Scenario: Owner purges a disabled module
 
 - **WHEN** the owner of household A purges `notes`, which is off for A
-- **THEN** the response is `202` with a job reference, `m_notes` holds no rows of A once the job completes, and one `dev.stube.core.module.purged` event with `data.module` = `notes` is emitted for A
+- **THEN** the response is `202` with a job reference, `m_notes` and `core.settings` hold no rows of `notes` for A once the job completes, and one `dev.stube.core.module.purged` event with `data.module` = `notes` is emitted for A
 
 #### Scenario: Module still on
 

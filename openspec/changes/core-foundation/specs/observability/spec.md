@@ -17,7 +17,7 @@ Lets an operator see whether the server is alive and ready, and follow what it d
 
 ### Requirement: Readiness reports whether the server can serve requests
 
-`GET /readyz` SHALL return `200` with `{"status": "ready"}` only when startup has completed (migrations applied and modules started) and a database round trip succeeds within 2 seconds.
+`GET /readyz` SHALL return `200` with `{"status": "ready"}` only when startup has completed (migrations applied and modules started) and a database round trip succeeds within 2 seconds. A successful database probe is cached for 1 second.
 
 #### Scenario: Ready server
 
@@ -26,12 +26,12 @@ Lets an operator see whether the server is alive and ready, and follow what it d
 
 #### Scenario: Database lost after startup
 
-- **WHEN** startup has completed and the database stops answering
+- **WHEN** startup has completed, the database stops answering and the cached successful probe has expired (at most 1 second after the loss)
 - **THEN** `GET /readyz` returns `503` with problem type `urn:stube:problem:not-ready` and a `checks` member with `database` = `"failing"`
 
 ### Requirement: Listeners accept connections before startup completes
 
-The server SHALL bind its listeners after configuration is valid and before migrations run. Until startup completes, `/healthz` and `/readyz` SHALL answer normally and every other route SHALL return `503` with problem type `urn:stube:problem:not-ready` and a `Retry-After` header.
+The server SHALL bind its listeners after configuration is valid and before migrations run. Until startup completes, `/healthz` and `/readyz` SHALL answer normally and every other route on the public listener SHALL return `503` with problem type `urn:stube:problem:not-ready` and a `Retry-After` header.
 
 #### Scenario: Request during migrations
 
@@ -45,16 +45,16 @@ The server SHALL bind its listeners after configuration is valid and before migr
 
 ### Requirement: Metrics are served only on the admin listener
 
-The server SHALL serve Prometheus text-format metrics at `GET /metrics` on the admin listener (`observability.admin_listen`, default `127.0.0.1:9464`) and SHALL NOT serve them on the public listener. The admin listener SHALL also serve `/healthz` and `/readyz`.
+The server SHALL serve Prometheus text-format metrics at `GET /metrics` on the admin listener (`observability.admin_listen`, default `127.0.0.1:9464`) and SHALL NOT serve them on the public listener. The admin listener SHALL also serve `/healthz` and `/readyz`. `/metrics` is exempt from the startup `503`: during startup the admin listener answers it normally and the public listener answers `404`.
 
 #### Scenario: Metrics on the admin listener
 
-- **WHEN** an operator sends `GET /metrics` to the admin listener
+- **WHEN** an operator sends `GET /metrics` to the admin listener, also while migrations are still running
 - **THEN** the response is `200` in Prometheus text format and includes `stube_build_info`
 
 #### Scenario: Metrics not on the public listener
 
-- **WHEN** a client sends `GET /metrics` to the public listener
+- **WHEN** a client sends `GET /metrics` to the public listener, also while migrations are still running
 - **THEN** the response is `404` with problem type `urn:stube:problem:not-found`
 
 #### Scenario: Admin listener disabled
@@ -78,12 +78,17 @@ The server SHALL record request count and duration per HTTP method, matched rout
 
 ### Requirement: Module metrics are namespaced
 
-Metrics a module registers through its context SHALL be exposed with the prefix `stube_<module>_`, with hyphens in the module id replaced by underscores.
+Metrics a module registers through its context SHALL be exposed with the prefix `stube_<module>_`, with hyphens in the module id replaced by underscores. The server SHALL refuse to start when two registrations expose the same name, naming both modules and the exposed name.
 
 #### Scenario: Module counter
 
 - **WHEN** the `files` module registers a counter named `uploads`
 - **THEN** `/metrics` exposes it as `stube_files_uploads_total`
+
+#### Scenario: Colliding exposed names
+
+- **WHEN** module `a` registers a counter `b_x` and module `a-b` registers a counter `x`
+- **THEN** startup fails naming `a`, `a-b` and `stube_a_b_x_total`
 
 ### Requirement: Every request runs in a trace span with W3C trace context
 
