@@ -447,7 +447,7 @@ dependencies = [
  "axum",
  "http-body-util",
  "serde_json",
- "stube-core",
+ "stube-sdk",
  "tokio",
  "tower",
  "tracing",
@@ -455,7 +455,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "stube-core"
+name = "stube-sdk"
 version = "0.1.0"
 dependencies = [
  "serde",

@@ -6,7 +6,7 @@ use axum::extract::State;
 use axum::routing::get;
 use axum::{Json, Router};
 use serde_json::{Value, json};
-use stube_core::Registry;
+use stube_sdk::Registry;
 
 /// Builds the HTTP router serving the given modules.
 pub fn app(registry: Registry) -> Router {
@@ -30,7 +30,7 @@ mod tests {
     use axum::http::{Request, StatusCode};
     use http_body_util::BodyExt;
     use serde_json::{Value, json};
-    use stube_core::{Manifest, Module};
+    use stube_sdk::{Manifest, Module};
     use tower::ServiceExt;
 
     use super::*;
