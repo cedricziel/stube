@@ -1,11 +1,15 @@
 <script lang="ts">
+  import FieldError from "./FieldError.svelte";
   let {
     label,
     checked = $bindable(false),
     disabled = false,
+    error,
     onchange,
   }: {
     label: string;
+    /** An error tied to the switch by `aria-describedby`. */
+    error?: string | undefined;
     checked?: boolean;
     disabled?: boolean;
     /** Called with the new state after each toggle. */
@@ -22,6 +26,8 @@
     class="switch"
     aria-checked={checked}
     aria-labelledby="{id}-label"
+    aria-describedby={error === undefined ? undefined : `${id}-error`}
+    aria-invalid={error === undefined ? undefined : true}
     {disabled}
     onclick={() => {
       checked = !checked;
@@ -32,6 +38,7 @@
   </button>
   <label id="{id}-label" for={id}>{label}</label>
 </span>
+{#if error !== undefined}<FieldError id="{id}-error" message={error} />{/if}
 
 <style>
   .row {
