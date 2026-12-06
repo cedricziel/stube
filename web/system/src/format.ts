@@ -8,3 +8,28 @@ export function dateTime(session: SessionInfo, iso: string): string {
     timeZone: session.timeZone,
   }).format(new Date(iso));
 }
+
+const BYTE_UNITS = [
+  "byte",
+  "kilobyte",
+  "megabyte",
+  "gigabyte",
+  "terabyte",
+  "petabyte",
+] as const;
+
+/** A byte count in decimal units (1 GB = 10⁹ bytes), such as "3.5 GB". */
+export function bytes(session: SessionInfo, count: number): string {
+  let unit = 0;
+  let value = count;
+  while (value >= 1000 && unit < BYTE_UNITS.length - 1) {
+    value /= 1000;
+    unit += 1;
+  }
+  return new Intl.NumberFormat(session.locale, {
+    style: "unit",
+    unit: BYTE_UNITS[unit],
+    unitDisplay: unit === 0 ? "long" : "short",
+    maximumFractionDigits: 1,
+  }).format(value);
+}
