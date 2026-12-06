@@ -1,6 +1,8 @@
 //! The migration runner: one tracking row per applied migration, applied
 //! in source order under a database-wide advisory lock.
 
+mod schema_only;
+
 use std::collections::HashMap;
 
 use sha2::{Digest, Sha256};
@@ -9,6 +11,10 @@ use sqlx::{AssertSqlSafe, Connection, Executor};
 use stube_sdk::Migration;
 
 use crate::Db;
+
+/// SHA-256 checksums of migrations exempt from the schema-only check: only
+/// `core/db` migration 1, which defines the isolation helpers and policies.
+const TRUSTED_CHECKSUMS: &[&[u8]] = &[];
 
 /// Versions are stored in an `integer` column.
 const MAX_VERSION: u32 = i32::MAX.unsigned_abs();
@@ -88,6 +94,17 @@ impl MigrationSource {
                     found: migration.version,
                 });
             }
+            let trusted = !TRUSTED_CHECKSUMS.is_empty()
+                && TRUSTED_CHECKSUMS.contains(&checksum_of(migration).as_slice());
+            if !trusted {
+                schema_only::check(&self.schema, migration.sql).map_err(|reason| {
+                    MigrateError::NotSchemaOnly {
+                        source_key: self.key.clone(),
+                        version: migration.version,
+                        reason,
+                    }
+                })?;
+            }
         }
         Ok(())
     }
@@ -112,6 +129,16 @@ pub enum MigrateError {
         expected: u32,
         /// The version found instead.
         found: u32,
+    },
+    /// A migration does more than change its own schema.
+    #[error("migration {source_key} version {version} is refused: {reason}")]
+    NotSchemaOnly {
+        /// The source's tracking key.
+        source_key: String,
+        /// The migration version.
+        version: u32,
+        /// The statement kind or construct that is not allowed.
+        reason: String,
     },
     /// An applied migration's SQL was edited after it ran.
     #[error("migration {source_key} version {version} was changed after it was applied")]
@@ -294,43 +321,4 @@ fn db_version(migration: &Migration) -> i32 {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    const fn m(version: u32) -> Migration {
-        Migration {
-            version,
-            name: "m",
-            sql: "",
-        }
-    }
-
-    #[test]
-    fn gap_in_versions_is_rejected() {
-        static GAP: [Migration; 2] = [m(1), m(3)];
-        static FROM_ZERO: [Migration; 1] = [m(0)];
-        static OK: [Migration; 2] = [m(1), m(2)];
-        let err = MigrationSource::module("files", &GAP)
-            .validate()
-            .unwrap_err();
-        assert!(
-            matches!(
-                err,
-                MigrateError::VersionGap {
-                    expected: 2,
-                    found: 3,
-                    ..
-                }
-            ),
-            "{err}"
-        );
-        assert!(
-            MigrationSource::module("files", &FROM_ZERO)
-                .validate()
-                .is_err()
-        );
-        MigrationSource::module("photo-tags", &OK)
-            .validate()
-            .unwrap();
-    }
-}
+mod tests;
