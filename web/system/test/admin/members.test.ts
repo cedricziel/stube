@@ -66,7 +66,7 @@ describe("Admin: members", () => {
     await user.click(screen.getByRole("option", { name: "Guest" }));
     expect(ctx.calls.api).toContain(`PATCH /api/v1/household/members/${ADA}`);
     expect(ctx.calls.toast.map((t) => t.message)).toEqual([
-      "Ada Lovelace is now a guest.",
+      "Ada Lovelace's role is now Guest.",
     ]);
   });
 

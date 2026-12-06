@@ -17,8 +17,8 @@
   /** Roles as the server last confirmed them, to undo a refused change. */
   const confirmed: Record<string, Role> = {};
   let failure: string | null = $state(null);
+  /** The member whose removal waits for confirmation. */
   let removing: Member | null = $state(null);
-  let confirmOpen = $state(false);
   let busy = $state(false);
 
   const path = (m: Member) => `/household/members/${encodeURIComponent(m.id)}`;
@@ -36,9 +36,7 @@
         signal: ctx.signal,
       });
       confirmed[member.id] = role;
-      ctx.toast(
-        `${member.display_name} is now ${role === "admin" || role === "owner" ? "an" : "a"} ${role}.`,
-      );
+      ctx.toast(`${member.display_name}'s role is now ${ROLE_LABELS[role]}.`);
     } catch (error) {
       member.role = confirmed[member.id] ?? member.role;
       failure = asProblem(error).title;
@@ -58,7 +56,7 @@
       failure = asProblem(error).title;
     } finally {
       busy = false;
-      confirmOpen = false;
+      removing = null;
     }
   }
 </script>
@@ -81,6 +79,7 @@
           <div class="role">
             <Select
               label="Role of {member.display_name}"
+              hideLabel
               {options}
               bind:value={member.role}
               onchange={(role: Role) => void changeRole(member, role)}
@@ -90,7 +89,6 @@
             aria-label="Remove {member.display_name}"
             onclick={() => {
               removing = member;
-              confirmOpen = true;
             }}
           >
             Remove
@@ -108,14 +106,19 @@
 </Loaded>
 
 <Dialog
-  bind:open={confirmOpen}
+  bind:open={
+    () => removing !== null,
+    (open) => {
+      if (!open) removing = null;
+    }
+  }
   title="Remove {removing?.display_name ?? ''}?"
   description="They lose access to this household at once."
 >
   {#snippet actions()}
     <Button
       onclick={() => {
-        confirmOpen = false;
+        removing = null;
       }}
     >
       Cancel
@@ -150,16 +153,6 @@
 
   .role {
     inline-size: 10rem;
-  }
-
-  /* The row names the member; the label stays for assistive technology. */
-  .role :global(.label) {
-    position: absolute;
-    inline-size: 1px;
-    block-size: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
   }
 
   .muted {

@@ -2,7 +2,7 @@
   import type { ModuleContext } from "@stube/sdk";
   import { untrack } from "svelte";
   import AppFrame from "./AppFrame.svelte";
-  import { type Section, sectionAt } from "./sections.ts";
+  import { type Sections, sectionAt } from "./sections.ts";
 
   let {
     ctx,
@@ -12,7 +12,7 @@
     ctx: ModuleContext;
     /** The navigation's accessible name. */
     label: string;
-    sections: readonly [Section, ...Section[]];
+    sections: Sections;
   } = $props();
 
   let path = $state(untrack(() => ctx.route.path));

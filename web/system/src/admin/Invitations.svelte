@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { ModuleContext } from "@stube/sdk";
+  import { SvelteSet } from "svelte/reactivity";
   import { Button, Select, TextField } from "@stube/ui";
   import { asProblem, call, listAll } from "../api.ts";
   import { dateTime } from "../format.ts";
@@ -19,12 +20,16 @@
   let invitations: Invitation[] = $state([]);
   let role: Role = $state("member");
   let days: (typeof VALIDITY)[number]["value"] = $state("7");
-  /** Kept until the invitation is created, so trying again cannot create a second one. */
+  /**
+   * Kept until the invitation is created, so trying again cannot create a second one; a
+   * different role or validity is a new request.
+   */
   let key = crypto.randomUUID();
+  let keyFor = "";
   let created: CreatedInvitation | null = $state(null);
   let creating = $state(false);
   let failure: string | null = $state(null);
-  let revoking: ReadonlySet<string> = $state(new Set());
+  const revoking = new SvelteSet<string>();
 
   async function load(): Promise<void> {
     invitations = await listAll<Invitation>(
@@ -39,6 +44,10 @@
     if (creating) return;
     creating = true;
     failure = null;
+    if (keyFor !== `${role}/${days}`) {
+      key = crypto.randomUUID();
+      keyFor = `${role}/${days}`;
+    }
     try {
       const { data } = await call<CreatedInvitation>(
         ctx.api,
@@ -50,7 +59,7 @@
           signal: ctx.signal,
         },
       );
-      key = crypto.randomUUID();
+      keyFor = "";
       created = data;
       const { url: _, ...pending } = data;
       invitations = [
@@ -76,7 +85,7 @@
   }
 
   async function revoke(invitation: Invitation): Promise<void> {
-    revoking = new Set([...revoking, invitation.id]);
+    revoking.add(invitation.id);
     failure = null;
     try {
       await call(
@@ -90,7 +99,7 @@
     } catch (error) {
       failure = asProblem(error).title;
     } finally {
-      revoking = new Set([...revoking].filter((id) => id !== invitation.id));
+      revoking.delete(invitation.id);
     }
   }
 </script>
@@ -120,22 +129,8 @@
     </div>
   {:else}
     <form class="form" onsubmit={create}>
-      <Select
-        label="Role"
-        options={roles}
-        bind:value={role}
-        onchange={() => {
-          key = crypto.randomUUID();
-        }}
-      />
-      <Select
-        label="Valid for"
-        options={VALIDITY}
-        bind:value={days}
-        onchange={() => {
-          key = crypto.randomUUID();
-        }}
-      />
+      <Select label="Role" options={roles} bind:value={role} />
+      <Select label="Valid for" options={VALIDITY} bind:value={days} />
       <div>
         <Button type="submit" variant="primary" loading={creating}>
           Create link

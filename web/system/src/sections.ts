@@ -9,11 +9,11 @@ export interface Section {
   readonly view: Component<{ ctx: ModuleContext }>;
 }
 
+/** A system app's sections; the first one opens by default. */
+export type Sections = readonly [Section, ...Section[]];
+
 /** The section a route shows: its first segment, or the first section. */
-export function sectionAt<S extends Section>(
-  sections: readonly [S, ...S[]],
-  path: string,
-): S {
+export function sectionAt(sections: Sections, path: string): Section {
   const first = `/${path.split("/")[1] ?? ""}`;
   return sections.find((s) => s.path === first) ?? sections[0];
 }

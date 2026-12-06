@@ -15,5 +15,8 @@ export function grantable(caller: string): Role[] {
   return [];
 }
 
+/** Owners and admins, the roles that may use Admin. */
+export const canAdmin = (role: string) => grantable(role).length > 0;
+
 export const roleOptions = (caller: string) =>
   grantable(caller).map((value) => ({ value, label: ROLE_LABELS[value] }));

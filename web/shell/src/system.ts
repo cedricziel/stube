@@ -57,11 +57,12 @@ export function systemModule(app: {
  * manifest lists; deep links and restored windows open the others, which then show why the
  * person may not use them.
  */
-export const systemModules = (): ManifestModule[] =>
-  (Object.keys(CHUNKS) as SystemApp[]).flatMap((app) => {
-    const [name, icon] = SYSTEM_APPS[app];
-    return systemModule({ id: `${SCHEME}${app}`, name, icon }) ?? [];
-  });
+export const SYSTEM_MODULES: readonly ManifestModule[] = (
+  Object.keys(CHUNKS) as SystemApp[]
+).flatMap((app) => {
+  const [name, icon] = SYSTEM_APPS[app];
+  return systemModule({ id: `${SCHEME}${app}`, name, icon }) ?? [];
+});
 
 /**
  * The loader's `importModule`: system entries load their chunk, other URLs `import()` it. A

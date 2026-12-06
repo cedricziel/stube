@@ -1,7 +1,7 @@
 import { CONTRACT_VERSION } from "@stube/sdk";
 import { describe, expect, it } from "vitest";
 import { satisfiesContract } from "../src/loader/loader.ts";
-import { systemModule, systemModules } from "../src/system.ts";
+import { systemModule, SYSTEM_MODULES } from "../src/system.ts";
 
 describe("system apps", () => {
   it("settings_opens_as_a_single_window_module", () => {
@@ -27,7 +27,7 @@ describe("system apps", () => {
 
   it("modules_cover_every_app_with_a_chunk", () => {
     // Deep links open unlisted apps too, so a member's Admin link shows why it is refused.
-    expect(systemModules().map((m) => m.id)).toEqual([
+    expect(SYSTEM_MODULES.map((m) => m.id)).toEqual([
       "system:settings",
       "system:admin",
     ]);
