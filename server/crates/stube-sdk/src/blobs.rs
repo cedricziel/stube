@@ -2,6 +2,15 @@
 //! reference from their own objects (blob-storage design D1).
 
 use std::fmt;
+use std::pin::Pin;
+
+use bytes::Bytes;
+use futures_core::Stream;
+use http::{HeaderValue, StatusCode, header};
+use time::OffsetDateTime;
+
+use crate::ids::{GlobalId, HouseholdId};
+use crate::problem::{CoreProblem, Problem};
 
 /// The BLAKE3 hash of a blob's content; its text form is 64 lowercase hex characters.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -98,6 +107,237 @@ impl ByteRange {
     }
 }
 
+/// A blob's bytes as they arrive or leave, in chunks.
+pub type ByteStream = Pin<Box<dyn Stream<Item = Result<Bytes, std::io::Error>> + Send + 'static>>;
+
+/// What the store knows about a blob.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct BlobMeta {
+    /// The BLAKE3 hash of the content.
+    pub hash: BlobHash,
+    /// The size in bytes.
+    pub size: u64,
+    /// The SHA-256 of the content, for `Repr-Digest` and S3 checksums.
+    pub sha256: [u8; 32],
+    /// The media type the first writer gave, if any.
+    pub media_type: Option<String>,
+    /// When the blob was first stored.
+    pub created_at: OffsetDateTime,
+}
+
+impl BlobMeta {
+    /// Metadata for a blob; the store builds these.
+    #[must_use]
+    pub const fn new(
+        hash: BlobHash,
+        size: u64,
+        sha256: [u8; 32],
+        media_type: Option<String>,
+        created_at: OffsetDateTime,
+    ) -> Self {
+        Self {
+            hash,
+            size,
+            sha256,
+            media_type,
+            created_at,
+        }
+    }
+}
+
+/// The bytes of a read: `range` within the blob, streamed as `body`.
+#[non_exhaustive]
+pub struct BlobRead {
+    /// The whole blob's metadata.
+    pub meta: BlobMeta,
+    /// The bytes `body` yields, as offsets into the blob.
+    pub range: std::ops::Range<u64>,
+    /// The bytes. A full read ends with an error instead of its last chunk when the
+    /// content does not match the hash.
+    pub body: ByteStream,
+}
+
+impl BlobRead {
+    /// A read result; the store builds these.
+    #[must_use]
+    pub fn new(meta: BlobMeta, range: std::ops::Range<u64>, body: ByteStream) -> Self {
+        Self { meta, range, body }
+    }
+}
+
+impl fmt::Debug for BlobRead {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("BlobRead")
+            .field("meta", &self.meta)
+            .field("range", &self.range)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Proof that a [`Blobs`] handle just stored `hash` for `household`; it has no public
+/// constructor, so a module can only get one from `put` on its own handle.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct PutReceipt {
+    hash: BlobHash,
+    household: HouseholdId,
+    module: &'static str,
+}
+
+impl PutReceipt {
+    /// A receipt for `module`'s handle storing `hash` in `household`; only the host
+    /// mints these.
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "core-mint"))]
+    #[must_use]
+    pub const fn mint(hash: BlobHash, household: HouseholdId, module: &'static str) -> Self {
+        Self {
+            hash,
+            household,
+            module,
+        }
+    }
+
+    /// The stored blob.
+    #[must_use]
+    pub const fn hash(&self) -> &BlobHash {
+        &self.hash
+    }
+
+    /// The household it was stored in.
+    #[must_use]
+    pub const fn household(&self) -> HouseholdId {
+        self.household
+    }
+
+    /// The module whose handle stored it.
+    #[must_use]
+    pub const fn module(&self) -> &'static str {
+        self.module
+    }
+}
+
+/// Why the caller may attach a blob it did not just upload in this request.
+#[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
+pub enum Grant<'a> {
+    /// The principal's account holds an unexpired claim on the blob (from an upload or
+    /// a check).
+    Claim,
+    /// The principal can `view` this object, which references the blob.
+    Via(&'a GlobalId),
+    /// Returned by `put` on this handle.
+    Receipt(&'a PutReceipt),
+}
+
+/// The quota a write would exceed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum QuotaScope {
+    /// The household's quota.
+    Household,
+    /// The acting account's quota in the household.
+    Account,
+    /// The instance's free staging or backend space.
+    Instance,
+}
+
+impl QuotaScope {
+    /// The value of the problem member `scope`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Household => "household",
+            Self::Account => "account",
+            Self::Instance => "instance",
+        }
+    }
+}
+
+/// Why a blob operation failed.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum BlobError {
+    /// No such blob, or the caller may not know it exists.
+    #[error("no such blob")]
+    NotFound,
+    /// The owner object belongs to another module than the calling handle's.
+    #[error("the owner belongs to another module")]
+    ForeignOwner,
+    /// The range selects no byte of a blob of `size` bytes.
+    #[error("the range is not satisfiable for {size} bytes")]
+    RangeNotSatisfiable {
+        /// The blob's size.
+        size: u64,
+    },
+    /// The write would exceed a quota.
+    #[error("insufficient storage ({})", scope.as_str())]
+    InsufficientStorage {
+        /// Which quota.
+        scope: QuotaScope,
+    },
+    /// The content is larger than `max` bytes.
+    #[error("the content is larger than {max} bytes")]
+    TooLarge {
+        /// The largest size accepted.
+        max: u64,
+    },
+    /// The content does not match the expected hash.
+    #[error("the content does not match the expected digest")]
+    DigestMismatch,
+    /// The stored content does not match its hash.
+    #[error("the stored blob is corrupted")]
+    Corrupted,
+    /// The storage backend failed; the message is for the log only.
+    #[error("blob backend: {0}")]
+    Backend(String),
+}
+
+/// The problem type of [`BlobError::RangeNotSatisfiable`].
+pub const RANGE_NOT_SATISFIABLE: &str = "urn:stube:problem:blobs:range-not-satisfiable";
+/// The problem type of [`BlobError::DigestMismatch`].
+pub const DIGEST_MISMATCH: &str = "urn:stube:problem:blobs:digest-mismatch";
+/// The problem type of [`BlobError::Corrupted`].
+pub const BLOB_CORRUPTED: &str = "urn:stube:problem:blobs:blob-corrupted";
+
+impl From<BlobError> for Problem {
+    fn from(error: BlobError) -> Self {
+        match error {
+            BlobError::NotFound => Self::core(CoreProblem::NotFound),
+            BlobError::RangeNotSatisfiable { size } => Self::module(
+                "blobs",
+                "range-not-satisfiable",
+                StatusCode::RANGE_NOT_SATISFIABLE,
+                "Range not satisfiable",
+            )
+            .with_header(
+                header::CONTENT_RANGE,
+                HeaderValue::from_str(&format!("bytes */{size}"))
+                    .unwrap_or_else(|_| HeaderValue::from_static("bytes */0")),
+            ),
+            BlobError::InsufficientStorage { scope } => {
+                Self::core(CoreProblem::InsufficientStorage).with_extension("scope", scope.as_str())
+            }
+            BlobError::TooLarge { .. } => Self::core(CoreProblem::PayloadTooLarge),
+            BlobError::DigestMismatch => Self::module(
+                "blobs",
+                "digest-mismatch",
+                StatusCode::BAD_REQUEST,
+                "Digest mismatch",
+            ),
+            BlobError::Corrupted => Self::module(
+                "blobs",
+                "blob-corrupted",
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Blob corrupted",
+            ),
+            // A module passing another module's owner is a bug in that module.
+            BlobError::ForeignOwner | BlobError::Backend(_) => Self::internal(&error),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -158,5 +398,77 @@ mod tests {
         assert_eq!(ByteRange::From(0).resolve(0), None);
         assert_eq!(ByteRange::Suffix(10).resolve(0), None);
         assert_eq!(bounded(0, 0).resolve(0), None);
+    }
+
+    #[test]
+    fn blob_error_maps_to_problem_type_and_status() {
+        let cases = [
+            (BlobError::NotFound, "urn:stube:problem:not-found", 404),
+            (BlobError::ForeignOwner, "urn:stube:problem:internal", 500),
+            (
+                BlobError::RangeNotSatisfiable { size: 5000 },
+                RANGE_NOT_SATISFIABLE,
+                416,
+            ),
+            (
+                BlobError::InsufficientStorage {
+                    scope: QuotaScope::Household,
+                },
+                "urn:stube:problem:insufficient-storage",
+                507,
+            ),
+            (
+                BlobError::InsufficientStorage {
+                    scope: QuotaScope::Account,
+                },
+                "urn:stube:problem:insufficient-storage",
+                507,
+            ),
+            (
+                BlobError::InsufficientStorage {
+                    scope: QuotaScope::Instance,
+                },
+                "urn:stube:problem:insufficient-storage",
+                507,
+            ),
+            (
+                BlobError::TooLarge { max: 10 },
+                "urn:stube:problem:payload-too-large",
+                413,
+            ),
+            (BlobError::DigestMismatch, DIGEST_MISMATCH, 400),
+            (BlobError::Corrupted, BLOB_CORRUPTED, 500),
+            (
+                BlobError::Backend("disk on fire".into()),
+                "urn:stube:problem:internal",
+                500,
+            ),
+        ];
+        for (error, type_uri, status) in cases {
+            let problem = Problem::from(error.clone());
+            assert_eq!(problem.type_uri(), type_uri, "{error:?}");
+            assert_eq!(problem.status().as_u16(), status, "{error:?}");
+            // No internal detail reaches the client.
+            assert!(
+                problem.detail().is_none_or(|d| !d.contains("fire")),
+                "{error:?}"
+            );
+        }
+
+        let response = axum::response::IntoResponse::into_response(Problem::from(
+            BlobError::RangeNotSatisfiable { size: 5000 },
+        ));
+        assert_eq!(
+            response.headers().get(header::CONTENT_RANGE).unwrap(),
+            "bytes */5000"
+        );
+        for scope in [
+            QuotaScope::Household,
+            QuotaScope::Account,
+            QuotaScope::Instance,
+        ] {
+            let problem = Problem::from(BlobError::InsufficientStorage { scope });
+            assert_eq!(problem.extensions()["scope"], scope.as_str());
+        }
     }
 }
