@@ -1,0 +1,27 @@
+{
+  "svelte": "5.60.2",
+  "specifiers": [
+    "@stube/sdk",
+    "@stube/ui",
+    "svelte",
+    "svelte/animate",
+    "svelte/attachments",
+    "svelte/easing",
+    "svelte/events",
+    "svelte/internal",
+    "svelte/internal/client",
+    "svelte/internal/disclose-version",
+    "svelte/internal/flags/async",
+    "svelte/internal/flags/custom-renderer",
+    "svelte/internal/flags/legacy",
+    "svelte/internal/flags/tracing",
+    "svelte/internal/init-operations",
+    "svelte/legacy",
+    "svelte/motion",
+    "svelte/reactivity",
+    "svelte/reactivity/window",
+    "svelte/renderer",
+    "svelte/store",
+    "svelte/transition"
+  ]
+}

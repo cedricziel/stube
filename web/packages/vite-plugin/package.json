@@ -17,5 +17,8 @@
   "devDependencies": {
     "@stube/sdk": "workspace:*",
     "vite": "catalog:"
+  },
+  "scripts": {
+    "shared-specifiers": "node scripts/shared-specifiers.ts"
   }
 }
