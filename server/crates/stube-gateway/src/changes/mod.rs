@@ -7,7 +7,9 @@
 //! sequence groups, folds them per object and leaves out what the caller may not see.
 
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::fmt;
+use std::hash::Hash;
 use std::sync::Arc;
 
 use base64::Engine as _;
@@ -56,10 +58,6 @@ impl PgChanges {
         Self { epoch }
     }
 
-    async fn epoch(&self, tx: &mut HouseholdTx) -> Result<u64, Problem> {
-        self.epoch.acl_epoch(tx).await
-    }
-
     fn issue(position: SyncPosition) -> SyncState {
         SyncState::new(URL_SAFE_NO_PAD.encode(position.encode()))
     }
@@ -88,7 +86,7 @@ impl Changes for PgChanges {
             }
             let (ids, kinds): (Vec<String>, Vec<i16>) = folded
                 .iter()
-                .map(|(id, kind)| (id.to_string(), kind_code(*kind)))
+                .map(|(id, folded)| (id.to_string(), folded.code()))
                 .unzip();
             let household = tx.household();
             sqlx::query(
@@ -120,7 +118,7 @@ impl Changes for PgChanges {
         collection: &'a str,
     ) -> BoxFuture<'a, Result<SyncState, Problem>> {
         Box::pin(async move {
-            let epoch = self.epoch(tx).await?;
+            let epoch = self.epoch.acl_epoch(tx).await?;
             let household = tx.household();
             let seq: Option<i64> = sqlx::query_scalar(
                 "SELECT seq FROM core.change_counters \
@@ -155,7 +153,7 @@ impl Changes for PgChanges {
                 )]));
             }
             let position = Self::open(state)?;
-            let epoch = self.epoch(tx).await?;
+            let epoch = self.epoch.acl_epoch(tx).await?;
             if position.epoch != epoch {
                 return Err(cannot_calculate());
             }
@@ -206,11 +204,11 @@ impl Changes for PgChanges {
                 }),
                 has_more,
             };
-            for (id, kind) in fold(entries.iter().map(|(id, kind)| (id, *kind))) {
-                match kind {
-                    ChangeKind::Created => set.created.push(id.clone()),
-                    ChangeKind::Destroyed => set.destroyed.push(id.clone()),
-                    _ => set.updated.push(id.clone()),
+            for (id, folded) in fold(entries) {
+                match folded {
+                    Folded::Created => set.created.push(id),
+                    Folded::Updated => set.updated.push(id),
+                    Folded::Destroyed => set.destroyed.push(id),
                 }
             }
             Ok(set)
@@ -243,44 +241,57 @@ fn whole_groups(mut rows: Vec<Row>, max: u32) -> Result<(Vec<Row>, bool), Proble
     Ok((rows, true))
 }
 
+/// What a run of changes amounts to for one object.
+#[derive(Debug, Clone, Copy)]
+enum Folded {
+    Created,
+    Updated,
+    Destroyed,
+}
+
+impl Folded {
+    /// The `kind` column's code.
+    const fn code(self) -> i16 {
+        match self {
+            Self::Created => 1,
+            Self::Updated => 2,
+            Self::Destroyed => 3,
+        }
+    }
+}
+
 /// Folds a sequence of changes per object (RFC 8620 §5.2), in order of each object's
 /// first change: whether it existed before the first change and exists after the
 /// last decides between created, updated, destroyed or nothing.
-fn fold<'a>(
-    changes: impl Iterator<Item = (&'a GlobalId, ChangeKind)>,
-) -> Vec<(&'a GlobalId, ChangeKind)> {
+fn fold<K: Eq + Hash + Clone>(
+    changes: impl IntoIterator<Item = (K, ChangeKind)>,
+) -> Vec<(K, Folded)> {
     let mut order = Vec::new();
-    let mut seen: HashMap<&GlobalId, (ChangeKind, ChangeKind)> = HashMap::new();
+    let mut seen: HashMap<K, (ChangeKind, ChangeKind)> = HashMap::new();
     for (id, kind) in changes {
-        seen.entry(id)
-            .and_modify(|(_, last)| *last = kind)
-            .or_insert_with(|| {
-                order.push(id);
-                (kind, kind)
-            });
+        match seen.entry(id) {
+            Entry::Occupied(mut entry) => entry.get_mut().1 = kind,
+            Entry::Vacant(entry) => {
+                order.push(entry.key().clone());
+                entry.insert((kind, kind));
+            }
+        }
     }
     order
         .into_iter()
         .filter_map(|id| {
-            let (first, last) = seen[id];
+            let (first, last) = seen[&id];
             let existed = first != ChangeKind::Created;
             let exists = last != ChangeKind::Destroyed;
-            match (existed, exists) {
-                (false, true) => Some((id, ChangeKind::Created)),
-                (true, true) => Some((id, ChangeKind::Updated)),
-                (true, false) => Some((id, ChangeKind::Destroyed)),
-                (false, false) => None,
-            }
+            let folded = match (existed, exists) {
+                (false, true) => Folded::Created,
+                (true, true) => Folded::Updated,
+                (true, false) => Folded::Destroyed,
+                (false, false) => return None,
+            };
+            Some((id, folded))
         })
         .collect()
-}
-
-fn kind_code(kind: ChangeKind) -> i16 {
-    match kind {
-        ChangeKind::Created => 1,
-        ChangeKind::Destroyed => 3,
-        _ => 2,
-    }
 }
 
 fn parse_kind(code: i16) -> Result<ChangeKind, Problem> {
