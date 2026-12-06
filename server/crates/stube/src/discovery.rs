@@ -40,7 +40,7 @@ pub enum DiscoveryError {
     Duplicate(String),
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 struct ModuleEntry {
     id: &'static str,
     version: &'static str,
@@ -48,11 +48,23 @@ struct ModuleEntry {
     protocols: &'static [&'static str],
 }
 
+/// The document; capability objects sit next to the members the core defines.
+#[derive(Serialize)]
+struct Document<'a> {
+    #[serde(flatten)]
+    capabilities: &'a BTreeMap<String, Value>,
+    name: &'static str,
+    version: &'static str,
+    public_url: &'a str,
+    modules: &'a [ModuleEntry],
+    links: &'a BTreeMap<String, String>,
+}
+
 /// Collects the discovery document; core components add links and capability objects.
 #[derive(Debug)]
 pub struct DiscoveryBuilder {
     public_url: Url,
-    modules: Vec<(&'static str, &'static str, &'static [&'static str])>,
+    modules: Vec<ModuleEntry>,
     links: BTreeMap<String, String>,
     capabilities: BTreeMap<String, Value>,
 }
@@ -71,8 +83,10 @@ impl DiscoveryBuilder {
         if !valid_name {
             return Err(DiscoveryError::LinkName(name.to_owned()));
         }
+        // `public_url` has no path, so its serialization ends in `/` and a prefix match
+        // pins scheme, host and port.
         let base = self.public_url.as_str();
-        if url.origin() != self.public_url.origin() || !url.as_str().starts_with(base) {
+        if !url.as_str().starts_with(base) {
             return Err(DiscoveryError::LinkTarget {
                 name: name.to_owned(),
                 url: url.to_string(),
@@ -105,34 +119,22 @@ impl DiscoveryBuilder {
     }
 
     /// The document, serialized once.
-    #[must_use]
-    pub fn build(self) -> Discovery {
-        let mut document = serde_json::Map::new();
-        for (name, object) in self.capabilities {
-            document.insert(name, object);
-        }
-        document.insert("name".into(), "stube".into());
-        document.insert("version".into(), env!("CARGO_PKG_VERSION").into());
-        document.insert(
-            "public_url".into(),
-            self.public_url.as_str().trim_end_matches('/').into(),
-        );
-        let modules: Vec<ModuleEntry> = self
-            .modules
-            .into_iter()
-            .map(|(id, version, protocols)| ModuleEntry {
-                id,
-                version,
-                api: format!("/api/{id}/v1"),
-                protocols,
-            })
-            .collect();
-        document.insert("modules".into(), serde_json::json!(modules));
-        document.insert("links".into(), serde_json::json!(self.links));
-        Discovery {
-            // A map of strings and JSON values always serializes.
-            body: Bytes::from(serde_json::to_vec(&document).unwrap_or_default()),
-        }
+    ///
+    /// # Errors
+    ///
+    /// The capability objects do not serialize (a non-string map key, say).
+    pub fn build(self) -> Result<Discovery, serde_json::Error> {
+        let document = Document {
+            capabilities: &self.capabilities,
+            name: "stube",
+            version: env!("CARGO_PKG_VERSION"),
+            public_url: self.public_url.as_str().trim_end_matches('/'),
+            modules: &self.modules,
+            links: &self.links,
+        };
+        Ok(Discovery {
+            body: Bytes::from(serde_json::to_vec(&document)?),
+        })
     }
 }
 
@@ -153,7 +155,12 @@ impl Discovery {
                 .iter()
                 .map(|(manifest, _)| manifest)
                 .filter(|manifest| manifest.id != "core")
-                .map(|manifest| (manifest.id, manifest.version, manifest.protocols))
+                .map(|manifest| ModuleEntry {
+                    id: manifest.id,
+                    version: manifest.version,
+                    api: format!("/api/{}/v1", manifest.id),
+                    protocols: manifest.protocols,
+                })
                 .collect(),
             links: BTreeMap::new(),
             capabilities: BTreeMap::new(),
@@ -174,5 +181,51 @@ impl IntoResponse for Discovery {
             self.body,
         )
             .into_response()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use stube_sdk::{ModulesConfig, Registry};
+
+    use super::*;
+
+    fn builder() -> DiscoveryBuilder {
+        let registry = Registry::default();
+        let order = registry.resolve(&ModulesConfig::default()).unwrap();
+        Discovery::builder("https://home.example.org".parse().unwrap(), &order)
+    }
+
+    #[test]
+    fn links_and_capabilities_are_checked() {
+        let inside: Url = "https://home.example.org/.well-known/x".parse().unwrap();
+        for (url, ok) in [
+            ("https://home.example.org/.well-known/x", true),
+            ("https://evil.example/x", false),
+            ("http://home.example.org/x", false),
+            ("https://home.example.org:8443/x", false),
+        ] {
+            let result = builder().link("x", &url.parse().unwrap());
+            assert_eq!(result.is_ok(), ok, "{url}");
+        }
+        assert!(matches!(
+            builder().link("Bad_Name", &inside),
+            Err(DiscoveryError::LinkName(_))
+        ));
+        assert!(matches!(
+            builder().link("x", &inside).unwrap().link("x", &inside),
+            Err(DiscoveryError::Duplicate(_))
+        ));
+        assert!(matches!(
+            builder().capability("modules", Value::Null),
+            Err(DiscoveryError::Reserved(_))
+        ));
+        assert!(matches!(
+            builder()
+                .capability("mcp", Value::Null)
+                .unwrap()
+                .capability("mcp", Value::Null),
+            Err(DiscoveryError::Duplicate(_))
+        ));
     }
 }

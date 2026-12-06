@@ -65,10 +65,13 @@ async fn serve(core: &CoreConfig) -> std::io::Result<()> {
     registry
         .register_core(Box::new(CoreModule::new()))
         .map_err(std::io::Error::other)?;
+    // Group 12 registers the compiled-in modules and reads their `enabled` keys.
     let order = registry
         .resolve(&ModulesConfig::default())
         .map_err(std::io::Error::other)?;
-    let discovery = Discovery::builder(core.public_url.clone(), &order).build();
+    let discovery = Discovery::builder(core.public_url.clone(), &order)
+        .build()
+        .map_err(std::io::Error::other)?;
 
     axum::serve(listener, stube::app(discovery))
         .with_graceful_shutdown(async {

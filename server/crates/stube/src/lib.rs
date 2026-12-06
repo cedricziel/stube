@@ -102,7 +102,7 @@ mod tests {
             registry.register(module).unwrap();
         }
         let order = registry.resolve(config).unwrap();
-        app(Discovery::builder(public_url(), &order).build())
+        app(Discovery::builder(public_url(), &order).build().unwrap())
     }
 
     fn default_app() -> Router {
@@ -144,18 +144,11 @@ mod tests {
             .unwrap()
             .capability("mcp", json!({"endpoint": "/mcp"}))
             .unwrap()
-            .build());
+            .build()
+            .unwrap());
         let (_, body) = get(app, "/.well-known/stube").await;
         assert_eq!(body["links"]["openid-configuration"], openid.as_str());
         assert_eq!(body["mcp"], json!({"endpoint": "/mcp"}));
-
-        let builder = Discovery::builder(public_url(), &order);
-        let elsewhere: url::Url = "https://evil.example/x".parse().unwrap();
-        assert!(builder.link("x", &elsewhere).is_err());
-        let builder = Discovery::builder(public_url(), &order);
-        assert!(builder.link("Bad_Name", &openid).is_err());
-        let builder = Discovery::builder(public_url(), &order);
-        assert!(builder.capability("modules", json!([])).is_err());
     }
 
     #[tokio::test]
