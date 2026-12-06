@@ -1,5 +1,7 @@
 use serde::Serialize;
 
+use crate::contributions::Contributions;
+
 /// The module contract version this core implements. Additive changes bump the minor
 /// version, removals and signature changes the major (R49).
 pub const MODULE_CONTRACT_VERSION: semver::Version = semver::Version::new(1, 0, 0);
@@ -200,11 +202,7 @@ pub trait Module: Send + Sync {
     /// # Errors
     ///
     /// Any error aborts startup naming the module.
-    fn contribute(
-        &self,
-        contributions: &mut crate::contributions::Contributions,
-    ) -> Result<(), ModuleError> {
-        let _ = contributions;
+    fn contribute(&self, _contributions: &mut Contributions) -> Result<(), ModuleError> {
         Ok(())
     }
 }

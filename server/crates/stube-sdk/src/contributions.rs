@@ -198,7 +198,8 @@ pub struct UndeclaredCapability {
 pub struct Collected {
     /// The contributions.
     pub contributions: AllContributions,
-    /// Contributions whose required capability the module did not declare (also logged).
+    /// Contributions whose required capability the module did not declare; the host
+    /// logs them as warnings.
     pub warnings: Vec<UndeclaredCapability>,
 }
 
@@ -229,6 +230,24 @@ pub fn collect(
         modules.push(contributions);
     }
     let all = AllContributions { modules };
+
+    // Two Rust types claiming one kind name would share keys and a validator.
+    let mut kind_types: BTreeMap<&'static str, TypeId> = BTreeMap::new();
+    for contributions in &all.modules {
+        for (type_id, slot) in &contributions.slots {
+            if kind_types
+                .insert(slot.kind, *type_id)
+                .is_some_and(|t| t != *type_id)
+            {
+                errors.push(ContributionError {
+                    modules: vec![contributions.module],
+                    kind: slot.kind,
+                    item: slot.kind.to_owned(),
+                    reason: "two contribution types use this kind name".to_owned(),
+                });
+            }
+        }
+    }
 
     // kind -> key -> first module; unhandled kinds once per module.
     let mut kinds: BTreeMap<&'static str, BTreeMap<&str, &'static str>> = BTreeMap::new();
@@ -266,9 +285,6 @@ pub fn collect(
     }
 
     if errors.is_empty() {
-        for warning in &warnings {
-            tracing::warn!(%warning, "undeclared capability");
-        }
         Ok(Collected {
             contributions: all,
             warnings,
@@ -475,5 +491,26 @@ mod tests {
             message.contains("`notes`") && message.contains("`search`"),
             "{message}"
         );
+    }
+
+    /// Another type that reuses the `thing` kind name.
+    struct Impostor;
+
+    impl Contribution for Impostor {
+        const KIND: &'static str = "thing";
+    }
+
+    #[test]
+    fn two_types_with_one_kind_name_are_refused() {
+        let errors = collect_from(
+            vec![("notes", |c| {
+                c.add(Thing("note")).add(Impostor);
+            })],
+            &validators(&["thing"]),
+        )
+        .unwrap_err();
+
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].kind, "thing");
     }
 }
