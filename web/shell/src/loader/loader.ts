@@ -45,10 +45,12 @@ export interface LoaderOptions {
   readonly manifestSvelte: string;
   readonly importModule?: (url: string) => Promise<unknown>;
   /**
-   * Stylesheets every shadow root gets before the bundle's own: the shell's, which carry the
-   * `@stube/ui` component styles that shared bundles render.
+   * The page's `<link rel=stylesheet>` and `<style>` elements, copied into every shadow root
+   * before the bundle's stylesheets: they carry the `@stube/ui` component styles that shared
+   * bundles render. Read at each mount, because chunks loaded later add their own; an open
+   * window keeps the copies it got, so under `vite dev` a CSS edit shows after a remount.
    */
-  readonly sharedCss?: readonly string[];
+  readonly sharedStyles?: () => Iterable<HTMLLinkElement | HTMLStyleElement>;
 }
 
 const isBundle = (value: unknown): value is ModuleBundle =>
@@ -125,26 +127,35 @@ export class ModuleLoader {
   ): Promise<MountHandle> {
     const bundle = await this.load(module);
     const root = host.shadowRoot ?? host.attachShadow({ mode: "open" });
-    const links = [
-      ...(this.#options.sharedCss ?? []),
-      ...(module.bundle?.css ?? []),
-    ].map((href) =>
+    const link = (href: string, media = ""): HTMLLinkElement =>
       Object.assign(document.createElement("link"), {
         rel: "stylesheet",
         href,
-      }),
-    );
+        media,
+      });
+    const styles = [
+      ...[...(this.#options.sharedStyles?.() ?? [])].flatMap((style) =>
+        style instanceof HTMLLinkElement
+          ? style.disabled
+            ? []
+            : [link(style.href, style.media)]
+          : [style.cloneNode(true) as HTMLStyleElement],
+      ),
+      ...(module.bundle?.css ?? []).map((href) => link(href)),
+    ];
     const container = document.createElement("div");
     container.className = "module";
     // Styles first, so the module's first layout and measurements see them.
-    const styled = links.map(
-      (link) =>
-        new Promise((resolve) => {
-          link.addEventListener("load", resolve, { once: true });
-          link.addEventListener("error", resolve, { once: true });
-        }),
-    );
-    root.replaceChildren(...links, container);
+    const styled = styles
+      .filter((style) => style instanceof HTMLLinkElement)
+      .map(
+        (link) =>
+          new Promise((resolve) => {
+            link.addEventListener("load", resolve, { once: true });
+            link.addEventListener("error", resolve, { once: true });
+          }),
+      );
+    root.replaceChildren(...styles, container);
     await Promise.all(styled);
     return bundle.mount(container, ctx);
   }
