@@ -21,7 +21,7 @@ use stube_db::{Db, DbError};
 use time::OffsetDateTime;
 
 use crate::clock::Clock;
-use crate::crypto::{OpaqueKind, OpaqueToken, RandomError};
+use crate::crypto::{OpaqueKind, OpaqueToken, RandomError, TokenHash};
 use crate::oauth::redirect;
 use crate::tokens::keys::KeyAlg;
 
@@ -456,6 +456,28 @@ impl Clients {
         .await?;
         tx.commit().await?;
         row.map(decode).transpose()
+    }
+
+    /// Whether `presented` is the secret of the confidential client `id`,
+    /// compared in constant time against the stored hash.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::Db`].
+    pub async fn verify_secret(&self, id: &str, presented: &str) -> Result<bool, ClientError> {
+        let mut tx = self.db.instance_tx().await?;
+        let stored: Option<Option<Vec<u8>>> =
+            sqlx::query_scalar("SELECT secret_hash FROM core.oauth_clients WHERE id = $1")
+                .bind(id)
+                .fetch_optional(tx.conn())
+                .await?;
+        tx.commit().await?;
+        let stored = stored.flatten().and_then(|h| TokenHash::from_slice(&h));
+        let presented = OpaqueToken::parse(OpaqueKind::ClientSecret, presented);
+        Ok(match (stored, presented) {
+            (Some(stored), Some(presented)) => stored.matches(&presented.hash()),
+            _ => false,
+        })
     }
 
     /// The Client ID Metadata Document client `id` while its cached document

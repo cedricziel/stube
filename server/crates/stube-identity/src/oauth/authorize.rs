@@ -20,6 +20,7 @@ use stube_sdk::{AccountId, HouseholdId, Principal, SessionId};
 use time::{Duration, OffsetDateTime};
 use url::Url;
 
+use crate::authn::session::Amr;
 use crate::authn::throttle::RateLimited;
 use crate::clock::Clock;
 use crate::crypto::{OpaqueKind, OpaqueToken};
@@ -250,6 +251,8 @@ pub struct CodeGrant<'a> {
     pub session: SessionId,
     /// When the account last authenticated.
     pub auth_time: OffsetDateTime,
+    /// How it authenticated.
+    pub amr: &'a [Amr],
 }
 
 impl<'a> CodeGrant<'a> {
@@ -262,6 +265,7 @@ impl<'a> CodeGrant<'a> {
         scopes: &'a [String],
         session: SessionId,
         auth_time: OffsetDateTime,
+        amr: &'a [Amr],
     ) -> Self {
         Self {
             request,
@@ -270,6 +274,7 @@ impl<'a> CodeGrant<'a> {
             scopes,
             session,
             auth_time,
+            amr,
         }
     }
 }
@@ -815,8 +820,8 @@ impl Authorizer {
         let mut tx = self.db.instance_tx().await?;
         sqlx::query(
             "INSERT INTO core.authorization_codes (code_hash, client_id, account_id, household_id, \
-               redirect_uri, code_challenge, resource, scopes, nonce, session_id, auth_time, expires_at) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+               redirect_uri, code_challenge, resource, scopes, nonce, session_id, auth_time, expires_at, amr) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
         )
         .bind(code.hash().as_bytes().as_slice())
         .bind(&request.client.id)
@@ -830,6 +835,7 @@ impl Authorizer {
         .bind(grant.session)
         .bind(grant.auth_time)
         .bind(now + CODE_LIFETIME)
+        .bind(grant.amr.iter().map(|a| a.as_str()).collect::<Vec<_>>())
         .execute(tx.conn())
         .await?;
         tx.commit().await?;
