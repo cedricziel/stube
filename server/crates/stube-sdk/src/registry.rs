@@ -1,13 +1,42 @@
 use std::fmt;
 
+use crate::module::MODULE_CONTRACT_VERSION;
 use crate::{Manifest, Module};
 
 /// Why a module could not be registered.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum RegistryError {
     /// Another module with the same manifest id is already registered.
     #[error("module `{0}` is already registered")]
     Duplicate(&'static str),
+    /// The module's contract range does not include the core's contract version.
+    #[error(
+        "module `{module}` was built for module contract `{range}`, \
+         which does not include this server's contract version {core}"
+    )]
+    IncompatibleContract {
+        /// The module id.
+        module: &'static str,
+        /// The declared contract range.
+        range: &'static str,
+        /// The core's contract version.
+        core: semver::Version,
+    },
+}
+
+/// Refuses a module whose contract range does not include `core`.
+fn check_contract(manifest: &Manifest, core: &semver::Version) -> Result<(), RegistryError> {
+    let compatible = semver::VersionReq::parse(manifest.contract).is_ok_and(|r| r.matches(core));
+    if compatible {
+        Ok(())
+    } else {
+        Err(RegistryError::IncompatibleContract {
+            module: manifest.id,
+            range: manifest.contract,
+            core: core.clone(),
+        })
+    }
 }
 
 /// The modules enabled in this server.
@@ -27,9 +56,13 @@ impl Registry {
     ///
     /// # Errors
     ///
-    /// Returns [`RegistryError::Duplicate`] if a module with the same id is registered.
+    /// Returns [`RegistryError::IncompatibleContract`] if the module's contract range
+    /// does not include [`MODULE_CONTRACT_VERSION`], and [`RegistryError::Duplicate`] if a
+    /// module with the same id is registered.
     pub fn register(&mut self, module: Box<dyn Module>) -> Result<(), RegistryError> {
-        let id = module.manifest().id;
+        let manifest = module.manifest();
+        check_contract(&manifest, &MODULE_CONTRACT_VERSION)?;
+        let id = manifest.id;
         if self.modules.iter().any(|m| m.manifest().id == id) {
             return Err(RegistryError::Duplicate(id));
         }
@@ -52,11 +85,65 @@ mod tests {
 
     impl Module for Fake {
         fn manifest(&self) -> Manifest {
-            Manifest {
-                id: self.0,
-                version: "0.0.0",
-            }
+            Manifest::new(self.0, "0.0.0").contract("^1")
         }
+    }
+
+    struct WithContract(&'static str);
+
+    impl Module for WithContract {
+        fn manifest(&self) -> Manifest {
+            Manifest::new("notes", "0.1.0").contract(self.0)
+        }
+    }
+
+    const CORE_1_3: semver::Version = semver::Version::new(1, 3, 0);
+
+    #[test]
+    fn incompatible_major_is_refused() {
+        let error = check_contract(&WithContract("^2").manifest(), &CORE_1_3).unwrap_err();
+
+        assert_eq!(
+            error,
+            RegistryError::IncompatibleContract {
+                module: "notes",
+                range: "^2",
+                core: CORE_1_3,
+            }
+        );
+        let message = error.to_string();
+        for part in ["notes", "^2", "1.3.0"] {
+            assert!(message.contains(part), "{message}");
+        }
+    }
+
+    #[test]
+    fn newer_minor_requirement_is_refused() {
+        let error = check_contract(&WithContract("^1.4").manifest(), &CORE_1_3).unwrap_err();
+
+        assert!(matches!(
+            error,
+            RegistryError::IncompatibleContract { range: "^1.4", .. }
+        ));
+        assert!(error.to_string().contains("^1.4"));
+        assert!(check_contract(&WithContract("").manifest(), &CORE_1_3).is_err());
+        assert!(check_contract(&WithContract("not a range").manifest(), &CORE_1_3).is_err());
+    }
+
+    #[test]
+    fn compatible_range_is_accepted() {
+        assert_eq!(
+            check_contract(&WithContract("^1").manifest(), &CORE_1_3),
+            Ok(())
+        );
+        assert_eq!(
+            check_contract(&WithContract("^1.3").manifest(), &CORE_1_3),
+            Ok(())
+        );
+
+        let mut registry = Registry::default();
+        assert_eq!(registry.register(Box::new(WithContract("^1"))), Ok(()));
+        assert!(registry.register(Box::new(Fake("photos"))).is_ok());
     }
 
     #[test]

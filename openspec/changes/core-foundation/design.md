@@ -70,7 +70,7 @@ pub trait Module: Send + Sync + 'static {
 }
 ```
 
-Contract versioning (R49): additive changes (a new `Manifest` field with a default, a new `Capability` variant, a new contribution type, a new `ModuleCtx` accessor) bump the minor version; removals or signature changes bump the major. `Manifest`, `Capability` and every contribution type are `#[non_exhaustive]` with constructors so fields can be added. `Registry::resolve` refuses a module whose `contract` range does not match `MODULE_CONTRACT_VERSION`. The WIT package version equals the contract version.
+Contract versioning (R49): additive changes (a new `Manifest` field with a default, a new `Capability` variant, a new contribution type, a new `ModuleCtx` accessor) bump the minor version; removals or signature changes bump the major. `Manifest`, `Capability` and every contribution type are `#[non_exhaustive]` with constructors so fields can be added. `Registry::register` refuses a module whose `contract` range does not match `MODULE_CONTRACT_VERSION`, so the error comes before any ordering or enablement work. The WIT package version equals the contract version.
 
 Capabilities (R50): `ModuleCtx` accessors return `Err(CapabilityError::NotDeclared { module, capability })` and log a warning when the capability is undeclared. At startup the registry fails when a declared capability has no provider (today: `notify`, `mail`, `http_outbound` and `scratch` (R66: per-module temporary directory under the data dir, quota-limited, wiped on restart) are reserved names without providers) and warns when a module contributes a type whose `required_capability()` it did not declare.
 
