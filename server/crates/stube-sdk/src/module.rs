@@ -40,7 +40,7 @@ pub enum Capability {
 
 impl Capability {
     /// One of each known capability, for hosts that register providers.
-    pub const KNOWN: [Self; 12] = [
+    pub const KNOWN: &'static [Self] = &[
         Self::Db,
         Self::Blobs,
         Self::Search,

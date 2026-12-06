@@ -19,6 +19,10 @@ pub enum RegistryError {
         /// Why it was rejected.
         reason: &'static str,
     },
+    /// The module configuration names a module that is not compiled in, or tries to
+    /// disable the core.
+    #[error("the module configuration disables `{0}`, which is not a module that can be disabled")]
+    UnknownConfiguredModule(String),
     /// An enabled module requires a module that is not compiled in or is disabled.
     #[error(
         "module `{module}` requires module `{required}`, which is {}",
@@ -69,7 +73,8 @@ pub enum RegistryError {
 }
 
 /// Which compiled-in modules the instance enables (`[modules.<id>] enabled`). Every
-/// module is enabled unless disabled here; the core cannot be disabled.
+/// module is enabled unless disabled here; resolving refuses to disable the core or a
+/// module that is not compiled in.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ModulesConfig {
     disabled: BTreeSet<String>,
@@ -96,7 +101,7 @@ impl ModulesConfig {
     /// Whether module `id` is enabled.
     #[must_use]
     pub fn is_enabled(&self, id: &str) -> bool {
-        id == CORE_ID || !self.disabled.contains(id)
+        !self.disabled.contains(id)
     }
 }
 
@@ -211,6 +216,12 @@ impl Registry {
                 reason: "only the core pseudo-module registers through `register_core`",
             });
         }
+        if !manifest.requires.is_empty() {
+            return Err(RegistryError::InvalidId {
+                id: manifest.id,
+                reason: "the core pseudo-module starts first and cannot require modules",
+            });
+        }
         self.insert(manifest, module)
     }
 
@@ -232,12 +243,19 @@ impl Registry {
     ///
     /// # Errors
     ///
-    /// Returns [`RegistryError::MissingRequirement`] when an enabled module requires a
+    /// Returns [`RegistryError::UnknownConfiguredModule`] when `config` disables the core
+    /// or a module that is not registered,
+    /// [`RegistryError::MissingRequirement`] when an enabled module requires a
     /// module that is not compiled in or is disabled, and [`RegistryError::Cycle`] when
     /// requirements form a cycle, [`RegistryError::UnknownCapability`] and
     /// [`RegistryError::CapabilityNotProvided`] when an enabled module declares a
     /// capability the server does not know or provide.
     pub fn resolve(&self, config: &ModulesConfig) -> Result<StartupOrder<'_>, RegistryError> {
+        if let Some(unknown) = config.disabled.iter().find(|id| {
+            id.as_str() == CORE_ID || !self.modules.iter().any(|(m, _)| m.id == id.as_str())
+        }) {
+            return Err(RegistryError::UnknownConfiguredModule(unknown.clone()));
+        }
         let enabled: BTreeMap<&'static str, (&Manifest, &dyn Module)> = self
             .modules
             .iter()
@@ -490,6 +508,10 @@ mod tests {
             Registry::default().register_core(Box::new(Fake("files"))),
             Err(RegistryError::InvalidId { id: "files", .. })
         ));
+        assert!(matches!(
+            Registry::default().register_core(Box::new(Requiring("core", &["files"]))),
+            Err(RegistryError::InvalidId { id: "core", .. })
+        ));
     }
 
     struct Requiring(&'static str, &'static [&'static str]);
@@ -599,6 +621,16 @@ mod tests {
             }
         );
 
+        // Disabling an unknown module or the core is a configuration error.
+        for id in ["fiels", "core"] {
+            assert_eq!(
+                build(&[("files", &[]), ("core", &[])])
+                    .resolve(&ModulesConfig::default().disable(id))
+                    .unwrap_err(),
+                RegistryError::UnknownConfiguredModule(id.to_owned())
+            );
+        }
+
         // A disabled module's own requirements do not matter.
         let registry = build(&[("photos", &["files"])]);
         assert_eq!(
@@ -690,7 +722,7 @@ mod tests {
     fn unknown_capability_name_fails() {
         let mut registry = Registry::default();
         for capability in Capability::KNOWN {
-            registry.provide(capability);
+            registry.provide(*capability);
         }
         registry
             .register(Box::new(Using("mind", &[Capability::Named("telepathy")])))
