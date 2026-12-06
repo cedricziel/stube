@@ -83,7 +83,7 @@ pub enum SubscriberScope {
 pub struct EventSubscriber {
     /// `<module>.<name>`.
     pub name: String,
-    /// Type patterns; `*` matches one segment, a trailing `**` the rest.
+    /// Type patterns; see [`crate::TypePattern`].
     pub patterns: Vec<String>,
     /// The delivery transaction.
     pub scope: SubscriberScope,
