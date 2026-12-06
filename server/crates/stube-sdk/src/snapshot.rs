@@ -79,6 +79,50 @@ impl BackfillDecl {
 
 impl Contribution for BackfillDecl {
     const KIND: &'static str = "backfill";
+
+    fn key(&self) -> Option<String> {
+        Some(format!("{} {}", self.subscriber, self.event_type_prefix))
+    }
+}
+
+/// Refuses a prefix outside the contributing module's own `dev.stube.<module>.` events:
+/// a module publishes, and therefore snapshots, only its own event types.
+pub(crate) struct SnapshotSourceValidator;
+
+impl ContributionValidator for SnapshotSourceValidator {
+    fn validate(&self, all: &AllContributions) -> Result<(), Vec<ContributionError>> {
+        let errors = all
+            .get::<Box<dyn SnapshotSource>>()
+            .filter(|(module, source)| !is_own_prefix(module, source.event_type_prefix()))
+            .map(|(module, source)| ContributionError {
+                modules: vec![module],
+                kind: <Box<dyn SnapshotSource>>::KIND,
+                item: source.event_type_prefix().to_owned(),
+                reason: format!(
+                    "the prefix must be `dev.stube.{module}.<type>` with segments matching `[a-z][a-z0-9_-]*`"
+                ),
+            })
+            .collect();
+        into_result(errors)
+    }
+}
+
+fn is_own_prefix(module: &str, prefix: &str) -> bool {
+    prefix
+        .strip_prefix("dev.stube.")
+        .and_then(|rest| rest.strip_prefix(module))
+        .and_then(|rest| rest.strip_prefix('.'))
+        .is_some_and(|types| {
+            types.split('.').all(|segment| {
+                segment
+                    .as_bytes()
+                    .first()
+                    .is_some_and(u8::is_ascii_lowercase)
+                    && segment.bytes().all(|b| {
+                        b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-')
+                    })
+            })
+        })
 }
 
 /// Refuses a backfill for a prefix no enabled module serves.

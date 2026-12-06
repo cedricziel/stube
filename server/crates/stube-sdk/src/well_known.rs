@@ -80,8 +80,15 @@ fn well_known_problem(module: &str, claim: &WellKnownClaim) -> Option<String> {
         return Some("the core serves this well-known name".to_owned());
     }
     let mount = format!("/dav/{module}/");
+    // Only unreserved path characters: no percent-encoding, backslashes, queries,
+    // fragments, spaces or controls that a client could resolve to another mount, and
+    // nothing a `Location` header cannot carry.
+    let plain = claim
+        .target
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'.' | b'_' | b'~'));
     let dot_segment = claim.target.split('/').any(|s| s == "." || s == "..");
-    if !claim.target.starts_with(&mount) || dot_segment {
+    if !claim.target.starts_with(&mount) || dot_segment || !plain {
         return Some(format!(
             "the target `{}` must be under `{mount}`",
             claim.target

@@ -7,7 +7,7 @@ use std::fmt;
 
 use crate::module::{Capability, Manifest};
 use crate::registry::StartupOrder;
-use crate::snapshot::{BackfillDecl, BackfillValidator, SnapshotSource};
+use crate::snapshot::{BackfillDecl, BackfillValidator, SnapshotSource, SnapshotSourceValidator};
 use crate::well_known::{WellKnownClaim, WellKnownClaimValidator};
 
 /// Something a module adds to the core: a route, a tool, a well-known claim, …
@@ -136,15 +136,6 @@ pub trait ContributionValidator: Send + Sync {
     fn validate(&self, all: &AllContributions) -> Result<(), Vec<ContributionError>>;
 }
 
-/// A validator for kinds whose only rule is the unique key `collect` already enforces.
-pub(crate) struct KeyedOnly;
-
-impl ContributionValidator for KeyedOnly {
-    fn validate(&self, _all: &AllContributions) -> Result<(), Vec<ContributionError>> {
-        Ok(())
-    }
-}
-
 /// `Ok` when no error was found.
 pub(crate) fn into_result(errors: Vec<ContributionError>) -> Result<(), Vec<ContributionError>> {
     if errors.is_empty() {
@@ -155,7 +146,6 @@ pub(crate) fn into_result(errors: Vec<ContributionError>) -> Result<(), Vec<Cont
 }
 
 /// The validators of every compiled-in kind, one per contribution type.
-#[derive(Default)]
 pub struct Validators {
     by_type: HashMap<TypeId, (&'static str, Box<dyn ContributionValidator>)>,
 }
@@ -165,9 +155,11 @@ impl Validators {
     /// snapshot sources and [`BackfillDecl`].
     #[must_use]
     pub fn new() -> Self {
-        let mut validators = Self::default();
+        let mut validators = Self {
+            by_type: HashMap::new(),
+        };
         validators.insert::<WellKnownClaim>(Box::new(WellKnownClaimValidator));
-        validators.insert::<Box<dyn SnapshotSource>>(Box::new(KeyedOnly));
+        validators.insert::<Box<dyn SnapshotSource>>(Box::new(SnapshotSourceValidator));
         validators.insert::<BackfillDecl>(Box::new(BackfillValidator));
         validators
     }
@@ -191,6 +183,12 @@ impl Validators {
 
     fn insert<T: Contribution>(&mut self, validator: Box<dyn ContributionValidator>) {
         self.by_type.insert(TypeId::of::<T>(), (T::KIND, validator));
+    }
+}
+
+impl Default for Validators {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -355,6 +353,15 @@ fn undeclared_capabilities(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Accepts everything; the unique key is all `collect` checks for test kinds.
+    struct KeyedOnly;
+
+    impl ContributionValidator for KeyedOnly {
+        fn validate(&self, _all: &AllContributions) -> Result<(), Vec<ContributionError>> {
+            Ok(())
+        }
+    }
     use crate::snapshot::SnapshotRecord;
     use crate::well_known::WellKnownClaim;
     use crate::{Capability, Manifest, Module, ModuleError, ModulesConfig, Registry};
@@ -644,6 +651,11 @@ mod tests {
             ("caldav", "/dav/calendar"),
             ("caldav", "https://evil.example/dav/calendar/"),
             ("caldav", "/dav/calendar/../files/"),
+            ("caldav", "/dav/calendar/%2e%2e/files/"),
+            ("caldav", "/dav/calendar/..\\files/"),
+            ("caldav", "/dav/calendar/?x=1"),
+            ("caldav", "/dav/calendar/a b"),
+            ("caldav", "/dav/calendar/\r\nSet-Cookie: x"),
             ("../caldav", "/dav/calendar/"),
             ("CalDAV", "/dav/calendar/"),
         ] {
@@ -739,17 +751,78 @@ mod tests {
             ("contacts", |c| {
                 c.add::<Box<dyn SnapshotSource>>(Box::new(Source("dev.stube.contacts.contact")));
             }),
-            ("people", |c| {
+            ("contacts-v2", |c| {
                 c.add::<Box<dyn SnapshotSource>>(Box::new(Source("dev.stube.contacts.contact")));
             }),
             ("contacts-off", |_| {}),
         ])
         .unwrap_err();
 
+        // The second module also serves a prefix it does not own; the duplicate is
+        // still reported naming both modules and the prefix.
+        let duplicate = errors
+            .iter()
+            .find(|e| e.reason.contains("more than once"))
+            .unwrap();
+        assert_eq!(duplicate.modules, ["contacts", "contacts-v2"]);
+        assert_eq!(duplicate.kind, "snapshot-source");
+        assert_eq!(duplicate.item, "dev.stube.contacts.contact");
+    }
+
+    #[test]
+    fn snapshot_source_must_serve_its_own_events() {
+        for prefix in [
+            "dev.stube.contacts.contact",
+            "dev.stube.people",
+            "dev.stube.people.",
+            "dev.stube.people.Person",
+            "",
+            "*",
+        ] {
+            let mut registry = Registry::default();
+            registry
+                .register(Box::new(Serving("people", prefix)))
+                .unwrap();
+            let order = registry.resolve(&ModulesConfig::default()).unwrap();
+
+            let errors = collect(&order, &Validators::default()).unwrap_err();
+
+            assert_eq!(errors.len(), 1, "{prefix}: {errors:?}");
+            assert_eq!(errors[0].modules, ["people"]);
+            assert_eq!(errors[0].kind, "snapshot-source");
+        }
+    }
+
+    #[test]
+    fn duplicate_backfill_declaration_is_refused() {
+        let errors = snapshots(vec![
+            ("contacts", |c| {
+                c.add::<Box<dyn SnapshotSource>>(Box::new(Source("dev.stube.contacts.contact")));
+            }),
+            ("calendar", |c| {
+                c.add(BackfillDecl::new("birthdays", "dev.stube.contacts.contact"))
+                    .add(BackfillDecl::new("birthdays", "dev.stube.contacts.contact"));
+            }),
+            ("contacts-off", |_| {}),
+        ])
+        .unwrap_err();
+
         assert_eq!(errors.len(), 1, "{errors:?}");
-        assert_eq!(errors[0].modules, ["contacts", "people"]);
-        assert_eq!(errors[0].kind, "snapshot-source");
-        assert_eq!(errors[0].item, "dev.stube.contacts.contact");
+        assert_eq!(errors[0].kind, "backfill");
+    }
+
+    /// A module serving one snapshot prefix known only at run time.
+    struct Serving(&'static str, &'static str);
+
+    impl Module for Serving {
+        fn manifest(&self) -> Manifest {
+            Manifest::new(self.0, "0.1.0").contract("^1")
+        }
+
+        fn contribute(&self, c: &mut Contributions) -> Result<(), ModuleError> {
+            c.add::<Box<dyn SnapshotSource>>(Box::new(Source(self.1)));
+            Ok(())
+        }
     }
 
     #[test]

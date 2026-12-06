@@ -15,6 +15,8 @@ pub mod well_known;
 
 /// The `semver` crate, whose `Version` the contract API uses.
 pub use semver;
+/// The `time` crate, whose `OffsetDateTime` the contract API uses.
+pub use time;
 
 pub use contributions::{
     AllContributions, Contribution, ContributionError, ContributionValidator, Contributions,
