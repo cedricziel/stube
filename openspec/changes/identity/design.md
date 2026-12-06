@@ -180,7 +180,7 @@ CREATE TABLE core.household_join_rules (id uuid PRIMARY KEY,
 
 Invariants are enforced in the mutating transaction after `SELECT … FOR UPDATE` on the affected rows: at least one owner per non-deleted household; at least one active instance admin (flag, status, deletion); at least one sign-in method per person account, where a passkey with `possibly_cloned` does not count and may always be deleted.
 
-Passkey verification (WebAuthn Level 3 §6.1.1, §7.2): the assertion handler locks the passkey row, rejects it outright when `possibly_cloned` is true, and otherwise compares counters; a non-zero asserted counter that is not greater than `sign_count` sets `possibly_cloned` in the same transaction and fails. A higher counter after the flag is never accepted, because the server cannot tell which copy is genuine. Both counters 0 is the synced-authenticator case and is accepted.
+Passkey verification (WebAuthn Level 3 §6.1.1, §7.2): the assertion handler locks the passkey row, rejects it outright when `possibly_cloned` is true, and otherwise compares counters; when either counter is non-zero, an asserted counter that is not greater than the stored one sets `possibly_cloned` in the same transaction and fails (the counter in the stored `passkey` JSON decides; `sign_count` mirrors it). A higher counter after the flag is never accepted, because the server cannot tell which copy is genuine. Both counters 0 is the synced-authenticator case and is accepted.
 
 ### 4. Token formats
 

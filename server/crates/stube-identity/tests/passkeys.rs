@@ -94,15 +94,26 @@ async fn registration_round_trip_with_soft_authenticator() {
             .await
             .is_err()
     );
-    // The same credential cannot be registered twice.
-    let (again, _) = passkeys.start_registration(alice).await.unwrap();
-    let (_, response) = SoftKey::register(7, &passkeys.start_registration(alice).await.unwrap().1);
+    // The same credential cannot be registered twice: for its own account
+    // the exclude list refuses it (a real authenticator would not even
+    // answer), for another account the unique credential ID does.
+    let (again, options) = passkeys.start_registration(alice).await.unwrap();
+    let (_, response) = SoftKey::register(7, &options);
+    let err = passkeys
+        .finish_registration(alice, again, "Phone", &response)
+        .await
+        .unwrap_err();
     assert!(
-        passkeys
-            .finish_registration(alice, again, "Phone", &response)
-            .await
-            .is_err()
+        matches!(err, PasskeyError::RegistrationFailed(_)),
+        "{err:?}"
     );
+    let (for_bob, options) = passkeys.start_registration(bob).await.unwrap();
+    let (_, response) = SoftKey::register(7, &options);
+    let err = passkeys
+        .finish_registration(bob, for_bob, "Phone", &response)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, PasskeyError::AlreadyRegistered), "{err:?}");
     let listed = passkeys.list(alice).await.unwrap();
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].name, "Phone");
@@ -260,4 +271,61 @@ async fn password_counts_as_remaining_credential() {
         .unwrap();
 
     passkeys.delete(alice, id).await.unwrap();
+}
+
+#[tokio::test]
+async fn zero_counter_after_nonzero_flags_clone() {
+    let fx = Fixture::new().await;
+    let passkeys = fx.passkeys();
+    let alice = person(&fx, "alice").await;
+    let (id, mut key) = register(&passkeys, alice, 1).await;
+    key.counter = 9;
+    sign_in(&passkeys, &mut key).await.unwrap();
+
+    // WebAuthn L3 §6.1.1: a stored counter above 0 and an asserted 0 is a
+    // clone signal, like any counter that does not grow.
+    key.counter = 0;
+    assert!(failed(&sign_in(&passkeys, &mut key).await));
+    assert_eq!(stored(&fx, id).await, (9, true));
+}
+
+#[tokio::test]
+async fn non_discoverable_registration_refused() {
+    let fx = Fixture::new().await;
+    let passkeys = fx.passkeys();
+    let alice = person(&fx, "alice").await;
+    let (ceremony, options) = passkeys.start_registration(alice).await.unwrap();
+    let (_, response) = SoftKey::register(1, &options);
+    let mut json = serde_json::to_value(&response).unwrap();
+    json["extensions"]["credProps"] = serde_json::json!({ "rk": false });
+    let response = serde_json::from_value(json).unwrap();
+
+    let err = passkeys
+        .finish_registration(alice, ceremony, "Key", &response)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, PasskeyError::RegistrationFailed(_)),
+        "{err:?}"
+    );
+    assert_eq!(passkeys.list(alice).await.unwrap(), []);
+}
+
+#[tokio::test]
+async fn disabled_account_cannot_finish_registration() {
+    let fx = Fixture::new().await;
+    let passkeys = fx.passkeys();
+    let alice = person(&fx, "alice").await;
+    let (ceremony, options) = passkeys.start_registration(alice).await.unwrap();
+    let (_, response) = SoftKey::register(1, &options);
+    Accounts::new(fx.db().clone())
+        .set_status(alice, AccountStatus::Disabled)
+        .await
+        .unwrap();
+
+    let err = passkeys
+        .finish_registration(alice, ceremony, "Key", &response)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, PasskeyError::NotFound), "{err:?}");
 }

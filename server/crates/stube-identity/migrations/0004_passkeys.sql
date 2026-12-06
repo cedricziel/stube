@@ -22,4 +22,6 @@ CREATE TABLE webauthn_ceremonies (
   account_id uuid,
   expires_at timestamptz NOT NULL
 );
+-- Expired ceremonies are deleted on every start.
+CREATE INDEX webauthn_ceremonies_expiry ON webauthn_ceremonies (expires_at);
 SELECT core.enable_instance_scope('webauthn_ceremonies', ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE']);

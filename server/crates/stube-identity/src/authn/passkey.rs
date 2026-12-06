@@ -7,10 +7,12 @@
 //! Signature counters (WebAuthn Level 3 §6.1.1, §7.2): the assertion locks
 //! the passkey row, rejects it outright when `possibly_cloned` is set, and
 //! otherwise lets `webauthn-rs` compare counters after verifying the
-//! signature. A non-zero counter that does not exceed the stored one sets
-//! `possibly_cloned` in the same transaction and fails; a higher counter is
-//! never accepted afterwards, since the server cannot tell which copy is
-//! genuine. Both counters 0 (synced passkeys) is accepted.
+//! signature. When either counter is non-zero and the asserted one does not
+//! exceed the stored one (§6.1.1), `possibly_cloned` is set in the same
+//! transaction and the assertion fails; a higher counter is never accepted
+//! afterwards, since the server cannot tell which copy is genuine. Both
+//! counters 0 (synced passkeys) is accepted. The counter inside the stored
+//! `passkey` JSON decides; `sign_count` mirrors it for listings.
 
 use std::sync::Arc;
 
@@ -226,7 +228,9 @@ impl Passkeys {
     /// # Errors
     ///
     /// [`PasskeyError::InvalidName`], [`PasskeyError::CeremonyInvalid`],
-    /// [`PasskeyError::RegistrationFailed`] or
+    /// [`PasskeyError::RegistrationFailed`] (also when the client reports
+    /// the credential is not discoverable), [`PasskeyError::NotFound`] when
+    /// the account is no longer an active person, or
     /// [`PasskeyError::AlreadyRegistered`].
     pub async fn finish_registration(
         &self,
@@ -242,24 +246,49 @@ impl Passkeys {
                 .await?
                 .ok_or(PasskeyError::CeremonyInvalid)?,
         )?;
+        // An unsigned client hint, but an explicit "not discoverable" means
+        // the passkey could never sign in without a username.
+        if response
+            .extensions
+            .cred_props
+            .as_ref()
+            .and_then(|props| props.rk)
+            == Some(false)
+        {
+            return Err(PasskeyError::RegistrationFailed(
+                "the authenticator did not create a discoverable credential".into(),
+            ));
+        }
         let passkey = self
             .webauthn
             .finish_passkey_registration(response, &state)
             .map_err(|e| PasskeyError::RegistrationFailed(e.to_string()))?;
+        let stored = serde_json::to_value(&passkey)?;
+        let counter = stored["cred"]["counter"].as_i64().unwrap_or(0);
         let id = PasskeyId(Uuid::now_v7());
         let mut tx = self.db.instance_tx().await?;
+        let active: Option<AccountId> = sqlx::query_scalar(
+            "SELECT id FROM core.accounts \
+             WHERE id = $1 AND kind = 'person' AND status = 'active' FOR SHARE",
+        )
+        .bind(account)
+        .fetch_optional(tx.conn())
+        .await?;
+        if active.is_none() {
+            return Err(PasskeyError::NotFound);
+        }
         let inserted = sqlx::query(
             "INSERT INTO core.passkeys \
                (id, account_id, credential_id, passkey, name, sign_count, created_at) \
-             SELECT $1, id, $3, $4, $5, 0, $6 FROM core.accounts \
-             WHERE id = $2 AND kind = 'person' AND status = 'active' \
+             VALUES ($1, $2, $3, $4, $5, $6, $7) \
              ON CONFLICT (credential_id) DO NOTHING",
         )
         .bind(id.0)
         .bind(account)
         .bind(AsRef::<[u8]>::as_ref(passkey.cred_id()))
-        .bind(serde_json::to_value(&passkey)?)
+        .bind(stored)
         .bind(&name)
+        .bind(counter)
         .bind(self.clock.now())
         .execute(tx.conn())
         .await?;
