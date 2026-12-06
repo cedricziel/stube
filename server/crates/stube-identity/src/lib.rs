@@ -10,6 +10,7 @@ pub mod clock;
 pub mod config;
 pub mod crypto;
 pub mod egress;
+pub mod household;
 pub mod oauth;
 pub mod pages;
 pub mod tokens;
@@ -241,7 +242,8 @@ impl Identity {
             sealer.clone(),
             passkeys.clone(),
             clock.clone(),
-        );
+        )
+        .with_household_creation(config.household_creation);
         let sessions = authn::session::Sessions::new(db.clone(), clock.clone());
         let bootstrap = bootstrap::Bootstrap::new(
             db.clone(),

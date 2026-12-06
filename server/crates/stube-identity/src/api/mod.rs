@@ -4,6 +4,7 @@
 //! rules (step-up, ownership, invariants).
 
 mod credentials;
+mod household;
 mod me;
 
 use std::sync::{Arc, OnceLock};
@@ -14,12 +15,13 @@ use axum::routing::MethodRouter;
 use http::{HeaderValue, Method};
 use serde::de::DeserializeOwned;
 use stube_db::Db;
+use stube_sdk::authz::ObjectRef;
 use stube_sdk::openapi::openapi::path::OperationBuilder;
 use stube_sdk::problem::FieldError;
 use stube_sdk::sealer::Sealer;
 use stube_sdk::{
-    AccountId, Contributions, CoreProblem, IdempotencyMode, ModuleCtx, ModuleError, Principal,
-    Problem, RouteMeta, RouteSpec, ScopeLevel,
+    AccountId, Contributions, CoreProblem, HouseholdId, IdempotencyMode, ModuleCtx, ModuleError,
+    Principal, Problem, RouteMeta, RouteSpec, ScopeLevel, TxScope,
 };
 use time::Duration;
 use url::Url;
@@ -29,6 +31,8 @@ use crate::authn::passkey::{PasskeyError, Passkeys};
 use crate::authn::password::Passwords;
 use crate::authn::recovery::RecoveryCodes;
 use crate::clock::Clock;
+use crate::config::HouseholdCreation;
+use crate::household::HouseholdStore;
 
 /// How recent `auth_time` must be for a sensitive operation (RFC 9470).
 pub const STEP_UP_MAX_AGE: Duration = Duration::minutes(10);
@@ -42,6 +46,8 @@ pub struct ApiServices {
     passkeys: Passkeys,
     passwords: Passwords,
     recovery: RecoveryCodes,
+    households: HouseholdStore,
+    household_creation: HouseholdCreation,
 }
 
 impl std::fmt::Debug for ApiServices {
@@ -79,9 +85,18 @@ impl ApiServices {
             passkeys,
             passwords: Passwords::new(db.clone(), sealer.clone(), clock.clone()),
             recovery: RecoveryCodes::new(db.clone(), sealer),
+            households: HouseholdStore::new(db.clone()),
+            household_creation: HouseholdCreation::default(),
             db,
             clock,
         }
+    }
+
+    /// The services with `identity.household_creation` set to `creation`.
+    #[must_use]
+    pub const fn with_household_creation(mut self, creation: HouseholdCreation) -> Self {
+        self.household_creation = creation;
+        self
     }
 
     /// The caller's account, after checking RFC 9470 step-up: a first-party
@@ -143,6 +158,7 @@ pub fn routes(handle: &ApiHandle) -> Vec<RouteSpec> {
     me::routes()
         .into_iter()
         .chain(credentials::routes())
+        .chain(household::routes())
         .map(|(method, path, id, handler)| {
             let op = OperationBuilder::new()
                 .operation_id(Some(id))
@@ -152,7 +168,7 @@ pub fn routes(handle: &ApiHandle) -> Vec<RouteSpec> {
             if SEALED.contains(&(method.as_str(), path)) {
                 meta = meta.with_idempotency(IdempotencyMode::ReplaySealed);
             }
-            if SELF_READS.contains(&(method.as_str(), path)) {
+            if OWN_SCOPE_CHECK.contains(&(method.as_str(), path)) {
                 meta = meta.with_scope(ScopeLevel::ExtraOnly);
             }
             RouteSpec::new(
@@ -171,25 +187,34 @@ pub fn routes(handle: &ApiHandle) -> Vec<RouteSpec> {
 /// copy (design.md §5).
 const SEALED: [(&str, &str); 1] = [("POST", "/me/recovery-codes")];
 
-/// Reads an `instance:admin` token may make although it carries no
-/// `core:read`: the gateway leaves the scope check to [`self_read`].
-const SELF_READS: [(&str, &str); 3] = [
+/// Requests an `instance:admin` token may make although it carries no
+/// household scope: the gateway leaves the scope check to the handler
+/// ([`own_scope`]: `core:read` for the reads, `core:write` for creating a
+/// household).
+const OWN_SCOPE_CHECK: [(&str, &str); 4] = [
     ("GET", "/me"),
     ("GET", "/me/session"),
     ("GET", "/me/households"),
+    ("POST", "/households"),
 ];
 
-/// The scope check of [`SELF_READS`]: `core:read`, or `instance:admin`
+/// The scope check of [`OWN_SCOPE_CHECK`]: `scope`, or `instance:admin`
 /// (which never comes with household scopes).
-fn self_read(principal: &Principal) -> Result<(), Problem> {
-    if principal.scopes().has("core:read") || principal.is_instance_admin() {
-        Ok(())
-    } else {
-        Err(Problem::core(CoreProblem::Forbidden).with_header(
-            http::header::WWW_AUTHENTICATE,
-            HeaderValue::from_static("Bearer error=\"insufficient_scope\", scope=\"core:read\""),
-        ))
+fn own_scope(principal: &Principal, scope: &'static str) -> Result<(), Problem> {
+    if principal.scopes().has(scope) || principal.is_instance_admin() {
+        return Ok(());
     }
+    let challenge = format!("Bearer error=\"insufficient_scope\", scope=\"{scope}\"");
+    let mut problem = Problem::core(CoreProblem::Forbidden);
+    if let Ok(value) = HeaderValue::from_str(&challenge) {
+        problem = problem.with_header(http::header::WWW_AUTHENTICATE, value);
+    }
+    Err(problem)
+}
+
+/// [`own_scope`] for the reads: `core:read`.
+fn self_read(principal: &Principal) -> Result<(), Problem> {
+    own_scope(principal, "core:read")
 }
 
 /// The core part that contributes identity's `/api/v1` routes.
@@ -213,6 +238,38 @@ fn account_of(principal: &Principal) -> Result<AccountId, Problem> {
     principal
         .account_id()
         .ok_or_else(|| Problem::core(CoreProblem::Forbidden))
+}
+
+/// The household `principal`'s token is bound to, and whether it holds
+/// `permission` there; `household-required` for a token bound to none.
+async fn permitted(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    permission: &str,
+) -> Result<(HouseholdId, bool), Problem> {
+    let scope = TxScope::from_principal(principal)?;
+    let household = scope.household();
+    let object = ObjectRef::new("core/household", household.uuid());
+    let mut tx = ctx.begin(&scope).await?;
+    let granted = ctx
+        .authz()?
+        .check(&mut tx, principal, permission, &object)
+        .await?;
+    tx.rollback().await?;
+    Ok((household, granted))
+}
+
+/// The household of `principal`'s token, once [`permitted`] grants
+/// `permission`; `forbidden` otherwise.
+async fn authorize(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    permission: &str,
+) -> Result<HouseholdId, Problem> {
+    match permitted(ctx, principal, permission).await? {
+        (household, true) => Ok(household),
+        (_, false) => Err(Problem::core(CoreProblem::Forbidden)),
+    }
 }
 
 /// `body` as JSON of type `T`, or `validation`.
