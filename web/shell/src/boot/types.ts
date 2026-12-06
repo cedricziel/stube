@@ -7,6 +7,10 @@ export interface Session {
   readonly account_id: string;
   readonly household_id: string;
   readonly display_name: string;
+  /** The role in the bound household: `owner`, `admin` or `member`. */
+  readonly role: string;
+  /** The scopes of the household token family. */
+  readonly scopes: readonly string[];
   readonly csrf_token: string;
   readonly admin: {
     readonly active: boolean;

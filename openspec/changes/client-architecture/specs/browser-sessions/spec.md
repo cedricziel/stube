@@ -127,7 +127,7 @@ For cookie-authenticated requests, the server SHALL ignore the cookie unless `Se
 
 ### Requirement: The session endpoint describes the browser session
 
-`GET /bff/session` SHALL return the account, bound household, display name, CSRF token, the state of the instance-admin sign-in and the idle expiry, or 401 `unauthenticated` without a valid session.
+`GET /bff/session` SHALL return the account, bound household, display name, the household role, the granted scopes, CSRF token, the state of the instance-admin sign-in and the idle expiry, or 401 `unauthenticated` without a valid session.
 
 #### Scenario: Signed in
 

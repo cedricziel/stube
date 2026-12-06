@@ -1,0 +1,126 @@
+/**
+ * Puts the shell's services together after boot: windows, toasts, `ctx.api` with
+ * re-authentication, `ctx.objects`, and the context factory the window components use.
+ */
+import type { ModuleContext, Unsubscribe } from "@stube/sdk";
+import type { Booted } from "../boot/boot.ts";
+import type { Session } from "../boot/types.ts";
+import { createApi } from "./api.ts";
+import { createModuleContext, type ModuleServices } from "./context.ts";
+import { createObjects } from "./objects.ts";
+import { createReauth, type ReauthRequest } from "./reauth.ts";
+import { createServices, mediaTheme } from "./services.ts";
+import { Toasts } from "./toasts.ts";
+import { Windows } from "./windows.ts";
+
+export interface ShellEnv {
+  readonly fetch: (input: string, init?: RequestInit) => Promise<Response>;
+  readonly matchMedia: Parameters<typeof mediaTheme>[0];
+  readonly openPopup: (url: string) => { readonly closed: boolean } | null;
+  readonly channel: (name: string) => BroadcastChannel;
+  readonly assign: (url: string) => void;
+  readonly newId: () => string;
+  readonly newKey: () => string;
+  readonly area: { readonly width: number; readonly height: number };
+  readonly locale: string;
+  readonly timeZone: string;
+}
+
+export interface Shell {
+  readonly windows: Windows;
+  readonly toasts: Toasts;
+  /** The re-authentication question waiting for an answer, if any. */
+  reauthRequest(): ReauthRequest | null;
+  onReauthRequest(cb: () => void): Unsubscribe;
+  /** The context for one mount of window `windowId`. */
+  context(windowId: string, signal: AbortSignal): ModuleContext;
+}
+
+export function createShell(booted: Booted, env: ShellEnv): Shell {
+  const toasts = new Toasts();
+  const windows = new Windows({ area: env.area, newId: env.newId, toasts });
+  const modules = () => booted.manifest.modules;
+
+  let session = booted.session;
+  // Questions for different purposes wait in line; the dialog shows the first.
+  const questions: ReauthRequest[] = [];
+  const listeners = new Set<() => void>();
+  const changed = (): void => {
+    for (const cb of listeners) cb();
+  };
+
+  const askAgain = createReauth({
+    confirm: (purpose, module) =>
+      new Promise((resolve) => {
+        const app = modules().find((m) => m.id === module)?.surface.nav?.name;
+        const question: ReauthRequest = {
+          purpose,
+          app: app ?? module,
+          answer: (ok) => {
+            const at = questions.indexOf(question);
+            if (at < 0) return;
+            questions.splice(at, 1);
+            changed();
+            resolve(ok);
+          },
+        };
+        questions.push(question);
+        changed();
+      }),
+    openPopup: env.openPopup,
+    channel: env.channel,
+    // Desktop persistence arrives with group 21; until then there is nothing to save.
+    saveDesktop: () => Promise.resolve(),
+    assign: env.assign,
+    deepLink: () => windows.deepLink(),
+  });
+  /** A new sign-in can change the scopes modules see, so the session is read again. */
+  const reauth: typeof askAgain = async (purpose, module) => {
+    if (!(await askAgain(purpose, module))) return false;
+    try {
+      const response = await env.fetch("/bff/session", {
+        credentials: "same-origin",
+        headers: { accept: "application/json" },
+      });
+      if (response.ok) session = (await response.json()) as Session;
+    } catch (error) {
+      console.error(error);
+    }
+    return true;
+  };
+  const api = createApi({
+    fetch: env.fetch,
+    csrfToken: () => session.csrf_token,
+    newKey: env.newKey,
+    reauth,
+    moduleIds: () => modules().map((m) => m.id),
+  });
+  const { objects, openModule } = createObjects({
+    api,
+    modules,
+    windows,
+    toasts,
+  });
+  const services: ModuleServices = createServices({
+    session: () => session,
+    api,
+    objects,
+    openModule,
+    toasts,
+    theme: mediaTheme(env.matchMedia),
+    locale: env.locale,
+    timeZone: env.timeZone,
+  });
+
+  return {
+    windows,
+    toasts,
+    reauthRequest: () => questions[0] ?? null,
+    onReauthRequest: (cb) => {
+      listeners.add(cb);
+      return () => listeners.delete(cb);
+    },
+    context: (windowId, signal) =>
+      createModuleContext({ windows, windowId, services, signal }),
+  };
+}

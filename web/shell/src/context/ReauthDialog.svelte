@@ -1,20 +1,6 @@
-<script lang="ts" module>
-  import type { ReauthPurpose } from "./reauth.ts";
-
-  /**
-   * One pending question. `answer` runs inside the click, so the popup may open, and only its
-   * first call counts.
-   */
-  export interface ReauthRequest {
-    readonly purpose: ReauthPurpose;
-    /** The app's display name, for `scope`. */
-    readonly app?: string | undefined;
-    answer(ok: boolean): void;
-  }
-</script>
-
 <script lang="ts">
   import { Button, Dialog } from "@stube/ui";
+  import type { ReauthRequest } from "./reauth.ts";
 
   let { request }: { request: ReauthRequest | null } = $props();
 

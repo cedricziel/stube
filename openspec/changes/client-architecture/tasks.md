@@ -103,7 +103,7 @@ Requires: core-foundation group 10 ("Sealing (`stube-sdk`, `stube-db`)"); identi
 - [ ] 13.1 Migration `core/web` 2 (`core.web_sessions`, instance scope only); prove with failing test `migrations::tests::web_sessions_invisible_to_household_tx`.
 - [ ] 13.2 `GET /bff/login` (return-target validation, sealed Lax flow cookie, at most 3, scopes and `max_age` per purpose, PKCE S256); prove with failing tests `bff::tests::return_to_rejects_protocol_relative_and_backslash`, `return_to_rejects_dot_segments`, `return_to_rejects_encoded_dot_segments_and_separators`, `return_to_rejects_control_characters`, `return_to_keeps_valid_deep_link_with_query`, `callback_location_equals_validated_string`, `flow_cookie_is_sealed_host_prefixed_lax`, `fourth_flow_drops_oldest`, `admin_purpose_requests_instance_admin_with_max_age_0`.
 - [ ] 13.3 `GET /bff/callback` (state match, code exchange, nonce, session row, Strict cookie, redirect and popup pages, generic and no-household error pages); prove with failing tests `tests/bff_login.rs::passkey_login_sets_strict_cookie_and_redirects`, `state_without_flow_cookie_creates_no_session`, `reused_callback_creates_no_session`, `account_without_household_sees_reason`, `responses_never_contain_tokens`.
-- [ ] 13.4 `GET /bff/session`; prove with failing tests `tests/bff_login.rs::session_returns_csrf_token`, `session_without_cookie_is_401_problem`.
+- [ ] 13.4 `GET /bff/session`; prove with failing tests `tests/bff_login.rs::session_returns_csrf_token`, `session_names_role_and_scopes`, `session_without_cookie_is_401_problem`.
 
 ## 14. Gateway: web-session authentication and CSRF
 
@@ -134,7 +134,7 @@ Requires: client-architecture group 10 ("UI manifest endpoint"); client-architec
 
 - [x] 17.1 `ctx.api.fetch` (same-origin, CSRF header, `Idempotency-Key` on unsafe methods, two retries with the same key) and step-up, admin and scope handling with the popup and `BroadcastChannel("stube-bff")`; prove with failing tests `api.test.ts::same_key_on_retry`, `csrf_header_only_on_unsafe_methods`, `step_up_problem_opens_dialog_then_retries_once`, `popup_blocked_falls_back_to_redirect_after_save`.
 - [x] 17.2 Route, `navigate`, `onRouteChange`, window handle wiring (title, badge, close guard), `toast`, `signal`; prove with failing tests `context.test.ts::navigate_updates_route_and_deep_link`, `route_is_module_relative`, `close_guard_false_keeps_window`, `signal_aborts_after_unmount`.
-- [ ] 17.3 `ctx.objects.open` (resolve, deep link, `open_with` by MIME specificity, not-found toast) and `openModule`; prove with failing tests `objects.test.ts::open_with_prefers_specific_mime`, `invisible_object_toasts_not_found`, `single_window_module_is_focused`.
+- [x] 17.3 `ctx.objects.open` (resolve, deep link, `open_with` by MIME specificity, not-found toast) and `openModule`; prove with failing tests `objects.test.ts::open_with_prefers_specific_mime`, `invisible_object_toasts_not_found`, `single_window_module_is_focused`.
 
 ## 18. End-to-end harness and fixture modules
 

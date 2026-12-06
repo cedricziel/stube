@@ -48,11 +48,30 @@ interface Listeners {
 const size = (value: readonly [number, number] | undefined) =>
   value && { width: value[0], height: value[1] };
 
-/** A same-origin, module-relative path: one leading slash, no scheme or backslash. */
-export function parseModulePath(path: string): URL {
-  if (!path.startsWith("/") || path.startsWith("//") || path.includes("\\"))
+const isLocalPath = (path: string): boolean =>
+  path.startsWith("/") && !path.startsWith("//") && !path.includes("\\");
+
+const BASE = "http://module.invalid";
+
+/**
+ * The module-qualified route for a module-relative path with its query (`/folder/x?v=1` →
+ * `/files/folder/x?v=1`). Throws on anything but one leading slash, so no path leaves the module.
+ */
+export function qualify(moduleId: string, path: string): string {
+  if (!isLocalPath(path))
     throw new TypeError(`not a module-relative path: ${path}`);
-  return new URL(path, "http://module.invalid");
+  const url = new URL(path, BASE);
+  return toQualifiedPath(moduleId, url.pathname) + url.search;
+}
+
+/** `route` normalised (dot segments, encoding) when it stays in the module, else its root. */
+function ownRoute(moduleId: string, route: string | undefined): string {
+  if (route !== undefined && isLocalPath(route)) {
+    const url = new URL(route, BASE);
+    if (toModulePath(moduleId, url.pathname) !== null)
+      return url.pathname + url.search;
+  }
+  return toQualifiedPath(moduleId, "/");
 }
 
 export class Windows {
@@ -99,11 +118,7 @@ export class Windows {
    */
   open(module: ManifestModule, opts: OpenOptions = {}): string | null {
     const multi = module.bundle?.windows.multi ?? false;
-    const route =
-      opts.route !== undefined &&
-      toModulePath(module.id, opts.route.split("?")[0] ?? "")
-        ? opts.route
-        : toQualifiedPath(module.id, "/");
+    const route = ownRoute(module.id, opts.route);
     const latest = this.#desktop.windows.find((w) => w.app === module.id);
     if (latest && multi && !opts.newWindow && opts.route === undefined) {
       this.focus(latest.id);
@@ -194,11 +209,7 @@ export class Windows {
   navigate(id: string, path: string): void {
     const entry = this.#entries.get(id);
     if (!entry) return;
-    const url = parseModulePath(path);
-    this.#setRoute(
-      id,
-      toQualifiedPath(entry.module.id, url.pathname) + url.search,
-    );
+    this.#setRoute(id, qualify(entry.module.id, path));
   }
 
   onRoute(id: string, cb: () => void): Unsubscribe {
