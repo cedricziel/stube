@@ -145,6 +145,7 @@ pub const PAGE_PATHS: &[&str] = &[
     "/logout",
     "/oauth/authorize",
     "/setup",
+    "/invite/{token}",
     "/account/security",
     "/account/security/{*rest}",
     "/static/{*rest}",
