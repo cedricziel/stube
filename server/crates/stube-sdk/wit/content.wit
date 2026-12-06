@@ -1,0 +1,37 @@
+// Object content (files design D15): a module reads the bytes of another module's object
+// by global ID through the core. The calling module and the transaction scope are
+// implicit in the host call context, so a WASM module cannot read on behalf of anyone
+// else. Every read is authorized by the host before the owning module's
+// `open-content` export runs, so that export never checks permissions.
+package stube:core@1.0.0;
+
+interface content-types {
+  use wasi:io/streams@0.2.0.{input-stream};
+
+  // RFC 9110 byte ranges: `bounded` is `first`..=`last`, `suffix` the last n bytes.
+  variant byte-range { full, starting-at(u64), bounded(tuple<u64, u64>), suffix(u64) }
+  // `etag` is a strong validator that changes exactly when the content changes.
+  // `modified-at` is RFC 3339.
+  record content-meta { size: u64, media-type: option<string>, etag: string, modified-at: string }
+  // `first`..`last-exclusive` are the offsets `body` yields.
+  record content-read { meta: content-meta, first: u64, last-exclusive: u64, body: input-stream }
+  // An RFC 9457 problem, e.g. `urn:stube:problem:not-found` with status 404.
+  record problem { type-uri: string, status: u16, detail: option<string> }
+  // The contribution record: one source per object type `<module>/<type>` of the
+  // contributing module.
+  record content-source { object-type: string }
+}
+
+interface content {                  // host import; needs the `blobs` capability
+  use content-types.{byte-range, content-read, problem};
+  // `object` and `via` are global IDs, `stube:<module>:<type>:<uuid>`.
+  read: func(object: string, range: byte-range) -> result<content-read, problem>;
+  // Principal scopes only: `view` on `via`, an object of the calling module holding a
+  // direct relation to `object`, replaces `view` on `object`.
+  read-for: func(object: string, via: string, range: byte-range) -> result<content-read, problem>;
+}
+
+interface content-source {           // guest export of a module contributing a source
+  use content-types.{byte-range, content-read, problem};
+  open-content: func(object: string, range: byte-range) -> result<content-read, problem>;
+}

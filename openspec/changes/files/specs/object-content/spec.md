@@ -8,7 +8,7 @@ Lets a module read the bytes of another module's object by global ID, through th
 
 ### Requirement: Content sources are contributed per object type
 
-The SDK SHALL define a `ContentSource` contribution keyed by object type and a `Content` service reached through `ctx.content()`. Startup SHALL fail when two enabled modules contribute a source for the same type, or when a module contributes a source for a type whose prefix is not its own module id. `ctx.content()` SHALL return a capability error unless the calling module declares the `blobs` capability. The addition SHALL be additive and raise `MODULE_CONTRACT_VERSION` by one minor version.
+The SDK SHALL define a `ContentSource` contribution keyed by object type and a `Content` service reached through `ctx.content()`. Startup SHALL fail when two enabled modules contribute a source for the same type, or when a module contributes a source for a type whose prefix is not its own module id. `ctx.content()` SHALL return a capability error unless the calling module declares the `blobs` capability. The addition SHALL be additive; once the contract has a release it raises `MODULE_CONTRACT_VERSION` by one minor version (before the first release the contract stays 1.0.0).
 
 #### Scenario: Duplicate source
 

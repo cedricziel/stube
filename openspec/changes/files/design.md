@@ -361,7 +361,7 @@ The core service (in `stube-blobs`, next to `Blobs`) does, in order: find the so
 
 `ContentMeta.etag` is a strong validator that changes exactly when the content changes (Files: `"c<content_version>-<blake3 prefix>"` for managed files, the hashed `(dev, ino, size, mtime_ns)` for external ones); Photos and Music key derived data on it.
 
-Contract: additive (new contribution kind, new service accessor, new `Manifest` field, new types) → the next minor of `MODULE_CONTRACT_VERSION` (whichever MVP change lands first takes 1.1.0; this change does not assume a number, F25). WIT (`manifest` gains `content-reads: list<string>`):
+Contract: additive (new contribution kind, new service accessor, new `Manifest` field, new types) → the next minor of `MODULE_CONTRACT_VERSION` (whichever MVP change lands first takes 1.1.0; this change does not assume a number, F25). No release exists yet, and `stube-sdk` keeps the contract at 1.0.0 until the first one, so group 1 adds the types without a bump; the WIT documents carry `stube:core@1.0.0`. The guest export is the interface `content-source` (`open-content`), and the calling module and scope are implicit in the host call, as in `authz.wit`. WIT (`manifest` gains `content-reads: list<string>`):
 
 ```wit
 interface content {                                   // host import

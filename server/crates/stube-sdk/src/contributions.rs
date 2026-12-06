@@ -5,6 +5,7 @@ use std::any::{Any, TypeId};
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 
+use crate::content::{ContentSource, ContentSourceValidator};
 use crate::events::{EventSubscriber, EventSubscriberValidator, EventType, EventTypeValidator};
 use crate::jobs::{JobKind, JobKindValidator, RecurringJob, RecurringJobValidator};
 use crate::module::{Capability, Manifest};
@@ -156,7 +157,7 @@ pub struct Validators {
 impl Validators {
     /// The validators for the kinds the SDK itself defines: [`WellKnownClaim`],
     /// snapshot sources, [`BackfillDecl`], [`ClientSurface`], [`JobKind`],
-    /// [`RecurringJob`], [`EventType`] and [`EventSubscriber`].
+    /// [`RecurringJob`], [`EventType`], [`EventSubscriber`] and content sources.
     #[must_use]
     pub fn new() -> Self {
         let mut validators = Self {
@@ -170,6 +171,7 @@ impl Validators {
         validators.insert::<RecurringJob>(Box::new(RecurringJobValidator));
         validators.insert::<EventType>(Box::new(EventTypeValidator));
         validators.insert::<EventSubscriber>(Box::new(EventSubscriberValidator));
+        validators.insert::<Box<dyn ContentSource>>(Box::new(ContentSourceValidator));
         validators
     }
 

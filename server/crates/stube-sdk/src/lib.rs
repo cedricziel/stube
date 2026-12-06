@@ -8,6 +8,7 @@ pub mod authz;
 pub mod blobs;
 pub mod changes;
 pub mod conditional;
+pub mod content;
 pub mod contributions;
 pub mod ctx;
 pub mod events;
@@ -60,6 +61,7 @@ pub use blobs::{
 };
 pub use changes::{ChangeFilter, ChangeKind, ChangeSet, Changes, SyncPosition, SyncState};
 pub use conditional::{ETAG_CODINGS, ETag, IfMatch, IfNoneMatch, IfNoneMatchFailed, NotModified};
+pub use content::{Content, ContentMeta, ContentRead, ContentSource};
 pub use contributions::{
     AllContributions, Contribution, ContributionError, ContributionValidator, Contributions,
     DuplicateValidator, Validators,
