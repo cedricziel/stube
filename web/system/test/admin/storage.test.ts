@@ -120,16 +120,59 @@ describe("Admin: storage", () => {
     ]);
   });
 
-  it("invalid_quota_is_not_sent", async () => {
-    const { ctx } = openAdmin({ route: "/storage", api });
+  // "1,000" is a thousand in English, not one; a tiny value would round to a 0-byte quota.
+  it.each(["lots", "1,000", "0.0000000001", "1e12", "-5"])(
+    "invalid_quota_is_not_sent: %s",
+    async (entry) => {
+      const { ctx } = openAdmin({ route: "/storage", api });
+      const { user, dialog, field } = await editAda();
+      await user.clear(field);
+      await user.type(field, entry);
+      await user.click(dialog.getByRole("button", { name: "Save" }));
+      expect(
+        dialog.getByText("Enter a number of gigabytes, such as 50 or 2.5."),
+      ).toBeTruthy();
+      expect(ctx.calls.api.filter((c) => c.startsWith("PUT"))).toEqual([]);
+    },
+  );
+
+  it("member_without_quota_row_can_get_one", async () => {
+    openAdmin({
+      route: "/storage",
+      api: {
+        ...api,
+        "GET /api/v1/storage/quotas": { items: quotas.items.slice(0, 2) },
+      },
+    });
+    const adaRow = await row("Ada Lovelace");
+    expect(adaRow.getByText("No limit")).toBeTruthy();
+    expect(
+      adaRow.getByRole("button", { name: "Change quota of Ada Lovelace" }),
+    ).toBeTruthy();
+  });
+
+  it("refusal_after_closing_shows_on_page", async () => {
+    let refuse: (r: Response) => void = () => undefined;
+    openAdmin({
+      route: "/storage",
+      api: {
+        ...api,
+        [adaPath]: () =>
+          new Promise<Response>((resolve) => {
+            refuse = resolve;
+          }),
+      },
+    });
     const { user, dialog, field } = await editAda();
     await user.clear(field);
-    await user.type(field, "lots");
+    await user.type(field, "20");
     await user.click(dialog.getByRole("button", { name: "Save" }));
-    expect(
-      dialog.getByText("Enter a number of gigabytes above 0."),
-    ).toBeTruthy();
-    expect(ctx.calls.api.filter((c) => c.startsWith("PUT"))).toEqual([]);
+    await user.click(dialog.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    refuse(problem(503, "urn:stube:problem:unavailable", "Storage is busy"));
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "Storage is busy",
+    );
   });
 
   it("refused_quota_keeps_dialog_with_problem", async () => {

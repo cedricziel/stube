@@ -25,7 +25,8 @@ const BYTE_UNITS = [
 export function bytes(session: SessionInfo, count: number): string {
   let unit = 0;
   let value = count;
-  while (value >= 1000 && unit < BYTE_UNITS.length - 1) {
+  // Compare the shown value, so 999.96 MB moves up to "1 GB" instead of showing "1,000 MB".
+  while (Math.round(value * 10) / 10 >= 1000 && unit < BYTE_UNITS.length - 1) {
     value /= 1000;
     unit += 1;
   }

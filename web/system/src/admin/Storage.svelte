@@ -8,8 +8,13 @@
 
   let { ctx }: { ctx: ModuleContext } = $props();
 
-  interface Account extends AccountQuota {
+  /** A member's row; usage is null when the quota list has no entry for them. */
+  interface Account {
+    readonly account_id: string;
     readonly name: string;
+    limit_bytes: number | null;
+    readonly used_bytes: number | null;
+    readonly reserved_bytes: number;
   }
 
   let accounts: Account[] = $state([]);
@@ -17,29 +22,61 @@
   let editing: Account | null = $state(null);
   let gigabytes = $state("");
   let invalid: string | undefined = $state();
+  /** A refusal shown in the dialog. */
+  let refusal: string | null = $state(null);
+  /** A refusal that came after the dialog was closed. */
   let failure: string | null = $state(null);
   let busy = $state(false);
 
   const size = (count: number) => bytes(ctx.session, count);
+  const number = $derived(
+    new Intl.NumberFormat(ctx.session.locale, {
+      maximumFractionDigits: 3,
+      useGrouping: false,
+    }),
+  );
+  const decimal = $derived(
+    number.formatToParts(1.5).find((p) => p.type === "decimal")?.value ?? ".",
+  );
+  /** Digits with at most one decimal separator of the person's locale, no grouping. */
+  const pattern = $derived(new RegExp(`^\\d+(?:[${decimal}]\\d+)?$`));
 
   async function load(): Promise<void> {
     const [quotas, members] = await Promise.all([
       listAll<AccountQuota>(ctx.api, "/storage/quotas", ctx.signal),
       listAll<Member>(ctx.api, "/household/members", ctx.signal),
     ]);
-    const names = new Map(members.map((m) => [m.id, m.display_name]));
-    accounts = quotas.map((q) => ({
-      ...q,
-      name: names.get(q.account_id) ?? q.account_id,
-    }));
+    // Rows come from the members, so someone without a quota entry can still get one.
+    const byAccount = new Map(quotas.map((q) => [q.account_id, q]));
+    accounts = members.map((m) => {
+      const quota = byAccount.get(m.id);
+      return {
+        account_id: m.id,
+        name: m.display_name,
+        limit_bytes: quota?.limit_bytes ?? null,
+        used_bytes: quota?.used_bytes ?? null,
+        reserved_bytes: quota?.reserved_bytes ?? 0,
+      };
+    });
+  }
+
+  function usage(account: Account): string {
+    const { used_bytes: used, limit_bytes: limit } = account;
+    if (limit === null)
+      return used === null ? "No limit" : `${size(used)} · No limit`;
+    return used === null
+      ? `Limit ${size(limit)}`
+      : `${size(used)} of ${size(limit)}`;
   }
 
   function edit(account: Account): void {
     editing = account;
     gigabytes =
-      account.limit_bytes === null ? "" : String(account.limit_bytes / GB);
+      account.limit_bytes === null
+        ? ""
+        : number.format(account.limit_bytes / GB);
     invalid = undefined;
-    failure = null;
+    refusal = null;
   }
 
   /** Sends the change; `limit` null removes the quota. */
@@ -47,6 +84,7 @@
     const account = editing;
     if (!account || busy) return;
     busy = true;
+    refusal = null;
     failure = null;
     try {
       await call(
@@ -65,7 +103,9 @@
       );
       if (editing === account) editing = null;
     } catch (error) {
-      if (editing === account) failure = explain(error);
+      // The dialog may have been closed while the request was on its way.
+      if (editing === account) refusal = explain(error);
+      else failure = explain(error);
     } finally {
       busy = false;
     }
@@ -74,29 +114,30 @@
   function submit(event: SubmitEvent): void {
     event.preventDefault();
     const text = gigabytes.trim();
-    const value = Number(text.replace(",", "."));
-    if (!text || !Number.isFinite(value) || value <= 0) {
-      invalid = "Enter a number of gigabytes above 0.";
+    const limit = pattern.test(text)
+      ? Math.round(Number(text.replace(decimal, ".")) * GB)
+      : NaN;
+    if (!Number.isSafeInteger(limit) || limit < 1) {
+      invalid = `Enter a number of gigabytes, such as 50 or ${number.format(2.5)}.`;
       return;
     }
     invalid = undefined;
-    void save(Math.round(value * GB));
+    void save(limit);
   }
 </script>
 
 <h2 class="type-title">Storage</h2>
 <Loaded {load}>
+  {#if failure}
+    <p class="error" role="alert">{failure}</p>
+  {/if}
   <ul class="list">
     {#each accounts as account (account.account_id)}
       <li class="row">
         <div class="text">
           <span class="type-body-strong">{account.name}</span>
-          <span class="type-meta">
-            {account.limit_bytes === null
-              ? `${size(account.used_bytes)} · No limit`
-              : `${size(account.used_bytes)} of ${size(account.limit_bytes)}`}
-          </span>
-          {#if account.limit_bytes !== null}
+          <span class="type-meta">{usage(account)}</span>
+          {#if account.limit_bytes !== null && account.used_bytes !== null}
             <ProgressBar
               label="Storage of {account.name}"
               value={account.used_bytes / account.limit_bytes}
@@ -139,8 +180,8 @@
       error={invalid}
     />
   </form>
-  {#if failure}
-    <p class="error" role="alert">{failure}</p>
+  {#if refusal}
+    <p class="error" role="alert">{refusal}</p>
   {/if}
   {#snippet actions()}
     <Button
@@ -150,7 +191,7 @@
     >
       Cancel
     </Button>
-    {#if editing?.limit_bytes !== null}
+    {#if editing && editing.limit_bytes !== null}
       <Button disabled={busy} onclick={() => void save(null)}>
         Remove limit
       </Button>
