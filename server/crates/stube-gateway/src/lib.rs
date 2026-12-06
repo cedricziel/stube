@@ -2,17 +2,20 @@
 //! protocol routes, mounted on one router behind one request pipeline (api-gateway
 //! design §2, §3).
 
+mod auth;
 mod compression;
 mod cors;
 mod errors;
 mod limits;
 mod lookup;
 mod request_id;
+mod scope;
 mod table;
 
 #[cfg(test)]
 mod testing;
 
+pub use auth::{MissingVerifier, Verifiers, VerifiersBuilder};
 pub use compression::with_compression;
 pub use cors::{CorsConfig, with_cors};
 pub use errors::with_error_rendering;

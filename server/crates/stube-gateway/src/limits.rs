@@ -22,14 +22,19 @@ use stube_sdk::{CoreProblem, Problem};
 use crate::errors::rejection;
 use crate::table::RouteEntry;
 
-/// Puts the body limit and timeout layers around `routes`. The route lookup layer must
-/// wrap the result: both read the route's entry.
-pub(crate) fn with_limits(routes: Router) -> Router {
+/// Puts the timeout layer around `routes`, innermost. The route lookup layer must wrap
+/// the result: it reads the route's entry.
+pub(crate) fn with_timeout(routes: Router) -> Router {
     routes
         // The route's own limit replaces axum's 2 MiB default for its extractors.
         .layer(DefaultBodyLimit::disable())
         .layer(middleware::from_fn(timeout))
-        .layer(middleware::from_fn(body_limit))
+}
+
+/// Puts the body limit layer around `routes`, before any credential is checked. The
+/// route lookup layer must wrap the result: it reads the route's entry.
+pub(crate) fn with_body_limit(routes: Router) -> Router {
+    routes.layer(middleware::from_fn(body_limit))
 }
 
 /// The route's entry, which the lookup layer stored; without one the request fails
@@ -116,11 +121,17 @@ mod tests {
 
     use super::*;
     use crate::RouteTable;
-    use crate::testing::{TestModule, contributions, ctx, send, send_body};
+    use crate::testing::{
+        FakeAppPasswordVerifier, FakeVerifier, TestModule, contributions, ctx, send, send_body,
+    };
 
     static CALLS: AtomicUsize = AtomicUsize::new(0);
 
     fn app() -> Router {
+        app_with(&crate::testing::verifiers())
+    }
+
+    fn app_with(verifiers: &crate::Verifiers) -> Router {
         let files = TestModule::new("files", |c| {
             c.add(RouteSpec::new(
                 1,
@@ -186,7 +197,7 @@ mod tests {
         });
         RouteTable::build(&contributions(vec![files]).unwrap())
             .unwrap()
-            .router(&ctx)
+            .router(&ctx, verifiers)
     }
 
     static DROPPED: AtomicBool = AtomicBool::new(false);
@@ -209,15 +220,24 @@ mod tests {
     #[tokio::test]
     async fn oversized_content_length_is_413_before_verifier_call() {
         let before = CALLS.load(Ordering::SeqCst);
+        let verifier_calls = Arc::new(AtomicUsize::new(0));
+        let verifiers = crate::Verifiers::builder()
+            .token(Arc::new(
+                FakeVerifier::default().counting(Arc::clone(&verifier_calls)),
+            ))
+            .app_password(Arc::new(FakeAppPasswordVerifier::default()))
+            .build()
+            .unwrap();
         // The declared length alone decides: the body is never read.
         let (sender, body) = Channel::<Bytes, std::convert::Infallible>::new(1);
         let length = (2 * MIB).to_string();
         let headers = [
             ("content-type", "application/json"),
             ("content-length", length.as_str()),
+            ("authorization", "Bearer token"),
         ];
         let (status, _, body) = send_body(
-            app(),
+            app_with(&verifiers),
             "POST",
             "/api/files/v1/json",
             &headers,
@@ -232,6 +252,7 @@ mod tests {
             before,
             "the handler never ran"
         );
+        assert_eq!(verifier_calls.load(Ordering::SeqCst), 0, "nor the verifier");
     }
 
     async fn chunked(app: Router, path: &str, chunks: usize) -> (StatusCode, String) {
@@ -293,7 +314,7 @@ mod tests {
         let app = crate::with_error_rendering(
             RouteTable::build(&contributions(vec![calendar]).unwrap())
                 .unwrap()
-                .router(&ctx),
+                .router(&ctx, &crate::testing::verifiers()),
         );
         let length = (2 * MIB).to_string();
         let headers = [("content-length", length.as_str())];

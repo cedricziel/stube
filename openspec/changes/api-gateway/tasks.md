@@ -34,8 +34,8 @@ Each group is one PR (under ~500 changed lines). Within a task, write the named 
 
 ## 6. stube-gateway: authentication and scopes (scope `server`)
 
-- [ ] 6.1 `Authenticate` with bearer/basic dispatch; `stube` registers `DenyAll` verifiers until group 18; `FakeVerifier`, `FakeAppPasswordVerifier`; failing tests `accepted_token_yields_principal`, `link_principal_has_no_account`, `verifier_rejection_is_401_invalid_token`, `rejected_token_on_public_route_is_401`, `missing_token_on_protected_route_is_401`, `app_password_on_protocol_route_yields_principal`, `app_password_on_api_route_is_401`, `protocol_401_challenges_basic_and_bearer`, `startup_fails_without_verifiers`.
-- [ ] 6.2 `RequireScope` from `RouteMeta`; failing tests `post_with_only_read_scope_is_403_insufficient_scope`, `admin_route_without_core_admin_is_403`, `get_with_read_scope_reaches_handler`.
+- [x] 6.1 `Authenticate` with bearer/basic dispatch; `stube` registers `DenyAll` verifiers until group 18; `FakeVerifier`, `FakeAppPasswordVerifier`; failing tests `accepted_token_yields_principal`, `link_principal_has_no_account`, `verifier_rejection_is_401_invalid_token`, `rejected_token_on_public_route_is_401`, `missing_token_on_protected_route_is_401`, `app_password_on_protocol_route_yields_principal`, `app_password_on_api_route_is_401`, `protocol_401_challenges_basic_and_bearer`, `startup_fails_without_verifiers`.
+- [x] 6.2 `RequireScope` from `RouteMeta`; failing tests `post_with_only_read_scope_is_403_insufficient_scope`, `admin_route_without_core_admin_is_403`, `get_with_read_scope_reaches_handler`.
 
 ## 7. stube-gateway: household binding and module enablement (scope `server`)
 

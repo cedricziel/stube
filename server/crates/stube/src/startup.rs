@@ -212,6 +212,10 @@ pub enum StartupError {
     /// The data directory could not be created.
     #[error("data directory {0}: {1}")]
     DataDir(String, std::io::ErrorKind),
+    /// A credential verifier is missing: the gateway would serve every route
+    /// anonymously.
+    #[error("{0}")]
+    Verifier(#[from] stube_gateway::MissingVerifier),
     /// Identity could not start.
     #[error("identity: {0}")]
     Identity(#[from] stube_identity::StartError),

@@ -160,7 +160,7 @@ mod tests {
 
     use super::*;
     use crate::RouteTable;
-    use crate::testing::{TestModule, contributions, ctx, send, send_body};
+    use crate::testing::{AUTH, TestModule, contributions, ctx, send, send_body};
 
     fn rest(
         path: &'static str,
@@ -256,7 +256,7 @@ mod tests {
             );
         });
         let table = RouteTable::build(&contributions(vec![files, calendar]).unwrap()).unwrap();
-        with_error_rendering(table.router(&ctx))
+        with_error_rendering(table.router(&ctx, &crate::testing::verifiers()))
     }
 
     fn problem_type(headers: &HeaderMap, body: &str) -> String {
@@ -349,26 +349,26 @@ mod tests {
 
     #[tokio::test]
     async fn raw_route_handler_error_passes_through() {
-        let (status, headers, body) = send(app(), "PUT", "/dav/calendar/a.ics", &[]).await;
+        let (status, headers, body) = send(app(), "PUT", "/dav/calendar/a.ics", &[AUTH]).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
         assert_eq!(headers[CONTENT_TYPE], "application/xml");
         assert!(body.contains("need-privileges"), "{body}");
 
         // Even a problem document, when the handler chose it.
-        let (status, headers, body) = send(app(), "DELETE", "/dav/calendar/a.ics", &[]).await;
+        let (status, headers, body) = send(app(), "DELETE", "/dav/calendar/a.ics", &[AUTH]).await;
         assert_eq!(status, StatusCode::CONFLICT);
         assert_eq!(problem_type(&headers, &body), "urn:stube:problem:conflict");
     }
 
     #[tokio::test]
     async fn raw_route_pipeline_error_has_empty_body() {
-        let (status, headers, body) = send(app(), "PATCH", "/dav/calendar/a.ics", &[]).await;
+        let (status, headers, body) = send(app(), "PATCH", "/dav/calendar/a.ics", &[AUTH]).await;
         assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
         assert_eq!(headers[ALLOW], "GET, HEAD, PUT, DELETE");
         assert!(headers.get(CONTENT_TYPE).is_none());
         assert_eq!(body, "");
 
-        let (status, headers, body) = send(app(), "GET", "/dav/calendar/a.ics", &[]).await;
+        let (status, headers, body) = send(app(), "GET", "/dav/calendar/a.ics", &[AUTH]).await;
         assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
         assert!(headers.get(CONTENT_TYPE).is_none());
         assert_eq!(body, "", "a protocol panic is bare too");

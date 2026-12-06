@@ -162,3 +162,133 @@ pub(crate) async fn send_body(
     let body = response.into_body().collect().await.unwrap().to_bytes();
     (status, headers, String::from_utf8_lossy(&body).into_owned())
 }
+
+/// A user principal with token id `jti` and `scopes`, bound to a fresh household.
+pub(crate) fn user(jti: &str, scopes: &[&str]) -> stube_sdk::Principal {
+    stube_sdk::Principal::mint(
+        stube_sdk::PrincipalKind::User,
+        stube_sdk::Jti::new(jti),
+        scopes.iter().copied().collect(),
+    )
+    .with_account_id(stube_sdk::Id::new())
+    .with_household_id(HouseholdId::new())
+}
+
+fn rejected() -> Problem {
+    Problem::core(stube_sdk::CoreProblem::Unauthenticated)
+}
+
+/// A token verifier answering from a fixed map; unknown tokens are rejected.
+#[derive(Default)]
+pub(crate) struct FakeVerifier {
+    answers: std::collections::BTreeMap<String, Result<stube_sdk::Principal, Problem>>,
+    calls: Option<Arc<std::sync::atomic::AtomicUsize>>,
+}
+
+impl FakeVerifier {
+    /// Accepts `token` as `principal`.
+    pub(crate) fn accept(mut self, token: &str, principal: stube_sdk::Principal) -> Self {
+        self.answers.insert(token.to_owned(), Ok(principal));
+        self
+    }
+
+    /// Rejects `token` with `401 unauthenticated`.
+    pub(crate) fn reject(mut self, token: &str) -> Self {
+        self.answers.insert(token.to_owned(), Err(rejected()));
+        self
+    }
+
+    /// Answers `token` with `problem`.
+    pub(crate) fn fail(mut self, token: &str, problem: Problem) -> Self {
+        self.answers.insert(token.to_owned(), Err(problem));
+        self
+    }
+
+    /// Counts each call in `calls`.
+    pub(crate) fn counting(mut self, calls: Arc<std::sync::atomic::AtomicUsize>) -> Self {
+        self.calls = Some(calls);
+        self
+    }
+}
+
+impl stube_sdk::TokenVerifier for FakeVerifier {
+    fn verify<'a>(
+        &'a self,
+        bearer: &'a str,
+    ) -> BoxFuture<'a, Result<stube_sdk::Principal, Problem>> {
+        if let Some(calls) = &self.calls {
+            calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+        let answer = self
+            .answers
+            .get(bearer)
+            .cloned()
+            .unwrap_or_else(|| Err(rejected()));
+        Box::pin(async move { answer })
+    }
+}
+
+/// An app password verifier answering from a fixed map; anything else is rejected.
+#[derive(Default)]
+pub(crate) struct FakeAppPasswordVerifier {
+    answers: std::collections::BTreeMap<(String, String), stube_sdk::Principal>,
+    calls: Option<Arc<std::sync::atomic::AtomicUsize>>,
+}
+
+impl FakeAppPasswordVerifier {
+    /// Accepts `username` with `password` as `principal`.
+    pub(crate) fn accept(
+        mut self,
+        username: &str,
+        password: &str,
+        principal: stube_sdk::Principal,
+    ) -> Self {
+        self.answers
+            .insert((username.to_owned(), password.to_owned()), principal);
+        self
+    }
+
+    /// Counts each call in `calls`.
+    pub(crate) fn counting(mut self, calls: Arc<std::sync::atomic::AtomicUsize>) -> Self {
+        self.calls = Some(calls);
+        self
+    }
+}
+
+impl stube_sdk::AppPasswordVerifier for FakeAppPasswordVerifier {
+    fn verify<'a>(
+        &'a self,
+        username: &'a str,
+        password: &'a str,
+    ) -> BoxFuture<'a, Result<stube_sdk::Principal, Problem>> {
+        if let Some(calls) = &self.calls {
+            calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+        let answer = self
+            .answers
+            .get(&(username.to_owned(), password.to_owned()))
+            .cloned()
+            .ok_or_else(rejected);
+        Box::pin(async move { answer })
+    }
+}
+
+/// The credentials [`verifiers`] accepts: a user with read and write scopes on the
+/// test modules and the core.
+pub(crate) const AUTH: (&str, &str) = ("authorization", "Bearer test");
+
+/// Verifiers that accept [`AUTH`] and reject every other credential.
+pub(crate) fn verifiers() -> crate::Verifiers {
+    let scopes = ["core", "files", "calendar"]
+        .iter()
+        .flat_map(|owner| [format!("{owner}:read"), format!("{owner}:write")])
+        .collect::<Vec<_>>();
+    let scopes: Vec<&str> = scopes.iter().map(String::as_str).collect();
+    crate::Verifiers::builder()
+        .token(Arc::new(
+            FakeVerifier::default().accept("test", user("test", &scopes)),
+        ))
+        .app_password(Arc::new(FakeAppPasswordVerifier::default()))
+        .build()
+        .unwrap()
+}

@@ -14,8 +14,10 @@ use stube_sdk::{
     ProtocolMethods, ProtocolSpec, RouteMeta, RouteSpec, Validators, WellKnownClaim,
 };
 
-use crate::limits::with_limits;
+use crate::auth::{Verifiers, with_authentication};
+use crate::limits::{with_body_limit, with_timeout};
 use crate::lookup::{PathMeta, Paths, well_known_routes, with_lookup};
+use crate::scope::with_scope_check;
 
 /// One route's owner and metadata, as the pipeline's layers see it.
 #[derive(Debug)]
@@ -109,16 +111,25 @@ impl RouteTable {
     }
 
     /// The router serving every route, each handler with its module's context from
-    /// `ctx_of` (called once per module), behind the route lookup layer; plus the
-    /// well-known redirects. Paths outside the table are `404 not-found`.
-    pub fn router(&self, ctx_of: &dyn Fn(&'static str) -> ModuleCtx) -> Router {
+    /// `ctx_of` (called once per module), behind the route lookup, body limit,
+    /// authentication (with `verifiers`), scope and timeout layers; plus the well-known
+    /// redirects. Paths outside the table are `404 not-found`.
+    pub fn router(
+        &self,
+        ctx_of: &dyn Fn(&'static str) -> ModuleCtx,
+        verifiers: &Verifiers,
+    ) -> Router {
         let lookup: Paths = Arc::new(
             self.paths
                 .iter()
                 .map(|(path, routes)| (path.clone(), routes.meta.clone()))
                 .collect(),
         );
-        with_lookup(with_limits(self.routes(ctx_of)), lookup)
+        let inner = with_authentication(
+            with_scope_check(with_timeout(self.routes(ctx_of))),
+            verifiers.clone(),
+        );
+        with_lookup(with_body_limit(inner), lookup)
             .merge(well_known_routes(&self.well_known))
             .fallback(|| async { Problem::core(CoreProblem::NotFound) })
     }
@@ -244,8 +255,20 @@ fn meta_problem(meta: &RouteMeta, kind: RouteKind) -> Option<&'static str> {
             Some("protocol routes render their own errors (raw)")
         }
         RouteKind::Protocol if replayed => Some("protocol routes have no idempotency"),
+        _ if !meta.extra_scopes.iter().all(|scope| is_scope_token(scope)) => {
+            Some("extra scopes must be RFC 6749 scope tokens")
+        }
         _ => None,
     }
+}
+
+/// Whether `scope` is one RFC 6749 §3.3 scope token: printable ASCII except space,
+/// `"` and `\\`, so it can be quoted in a `WWW-Authenticate` challenge.
+fn is_scope_token(scope: &str) -> bool {
+    !scope.is_empty()
+        && scope
+            .bytes()
+            .all(|b| (0x21..=0x7e).contains(&b) && b != b'"' && b != b'\\')
 }
 
 /// Collects one kind's errors: per-route problems, routes whose key is taken, and
@@ -404,7 +427,7 @@ mod tests {
     use super::*;
     use stube_sdk::Registry;
 
-    use crate::testing::{TestModule, contributions, ctx, send};
+    use crate::testing::{AUTH, TestModule, contributions, ctx, send};
 
     fn rest(major: u16, method: Method, path: &'static str, body: &'static str) -> RouteSpec {
         let handler = match method {
@@ -417,7 +440,7 @@ mod tests {
     fn app(modules: Vec<TestModule>) -> Router {
         RouteTable::build(&contributions(modules).unwrap())
             .unwrap()
-            .router(&ctx)
+            .router(&ctx, &crate::testing::verifiers())
     }
 
     #[tokio::test]
@@ -482,7 +505,7 @@ mod tests {
             ));
         })]);
 
-        let (status, _, body) = send(app, "PROPFIND", "/dav/calendar/alice/home", &[]).await;
+        let (status, _, body) = send(app, "PROPFIND", "/dav/calendar/alice/home", &[AUTH]).await;
         assert_eq!((status, body.as_str()), (StatusCode::OK, "PROPFIND"));
     }
 
@@ -630,6 +653,17 @@ mod tests {
         })]);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].2, "a non-streaming route needs a positive timeout");
+    }
+
+    #[test]
+    fn extra_scope_that_is_no_scope_token_fails_startup() {
+        for scope in ["", "admin write", "files:\"x"] {
+            let all = contributions(vec![TestModule::new("files", move |c| {
+                let meta = RouteMeta::rest(&Method::GET).with_extra_scope(scope);
+                c.add(rest(1, Method::GET, "/x", "x").with_meta(meta));
+            })]);
+            assert!(all.is_err(), "{scope:?}");
+        }
     }
 
     #[test]
