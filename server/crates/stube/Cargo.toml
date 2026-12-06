@@ -21,6 +21,7 @@ opentelemetry_sdk = { version = "0.33.1", default-features = false, features = [
 serde.workspace = true
 serde_ignored = "0.1.14"
 serde_json.workspace = true
+stube-authz.workspace = true
 stube-db.workspace = true
 stube-gateway.workspace = true
 stube-identity.workspace = true

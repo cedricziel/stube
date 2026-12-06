@@ -122,15 +122,17 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
     // Group 8.4 hands the section to `Identity`; until then it is only
     // validated, so a bad value still stops startup.
     config.section::<stube_identity::IdentityConfig>(stube_identity::IdentityConfig::SECTION)?;
+    // Read by the audit prune (authorization group 14); validated now.
+    config.section::<stube_authz::AuthzConfig>(stube_authz::AuthzConfig::SECTION)?;
 
     let mut registry = Registry::default();
     registry.provide(Capability::Db);
-    registry.register_core(Box::new(CoreModule::new()))?;
+    registry.register_core(Box::new(core_module()))?;
     for module in modules {
         registry.register(module)?;
     }
     let order = registry.resolve(&modules_config)?;
-    contributions::collect(&order, &Validators::new()).map_err(LoadError::Contributions)?;
+    contributions::collect(&order, &validators()).map_err(LoadError::Contributions)?;
     Ok(Loaded {
         core,
         secrets,
@@ -138,6 +140,20 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
         registry,
         sections: module_sections,
     })
+}
+
+/// The core pseudo-module with every core crate's contributions.
+fn core_module() -> CoreModule {
+    CoreModule::new().with_part("authz", stube_authz::builtins::contribute)
+}
+
+/// The SDK's validators plus those of the kinds core crates own.
+fn validators() -> Validators {
+    let mut validators = Validators::new();
+    if let Err(error) = stube_authz::AuthzTypeValidator::register(&mut validators) {
+        unreachable!("one validator per kind: {error}");
+    }
+    validators
 }
 
 fn without_secrets(text: &str, secrets: &[String]) -> String {
@@ -184,7 +200,7 @@ pub async fn serve(
         ..
     } = loaded;
     let order = registry.resolve(&modules_config)?;
-    let collected = contributions::collect(&order, &Validators::new())
+    let collected = contributions::collect(&order, &validators())
         .unwrap_or_else(|_| unreachable!("`load` validated the same modules and configuration"));
     for warning in &collected.warnings {
         tracing::warn!(%warning, "undeclared capability");

@@ -3213,6 +3213,7 @@ dependencies = [
  "serde",
  "serde_ignored",
  "serde_json",
+ "stube-authz",
  "stube-db",
  "stube-gateway",
  "stube-identity",
@@ -3234,6 +3235,8 @@ dependencies = [
 name = "stube-authz"
 version = "0.1.0"
 dependencies = [
+ "serde",
+ "serde_json",
  "stube-sdk",
  "thiserror 2.0.21",
 ]

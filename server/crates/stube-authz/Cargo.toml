@@ -12,8 +12,12 @@ publish.workspace = true
 kind = "core"
 
 [dependencies]
+serde.workspace = true
 stube-sdk.workspace = true
 thiserror = "2.0.21"
+
+[dev-dependencies]
+serde_json.workspace = true
 
 [lints]
 workspace = true

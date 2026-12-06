@@ -498,3 +498,26 @@ fn unknown_identity_key_fails_startup() {
         "{err}"
     );
 }
+
+#[test]
+fn authz_retention_zero_fails_startup() {
+    let load = |toml: &str| {
+        let fx = fixture().file(toml);
+        let mut sections = ConfigSections::default();
+        register_sections(&mut sections);
+        sections.load(&fx.sources()).unwrap()
+    };
+
+    let err = load("[authz]\naudit_retention_days = 0\n")
+        .section::<stube_authz::AuthzConfig>(stube_authz::AuthzConfig::SECTION)
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("authz.audit_retention_days"),
+        "{err}"
+    );
+
+    let defaults = load("");
+    defaults.check_unknown().unwrap();
+    let authz: stube_authz::AuthzConfig = defaults.section("authz").unwrap();
+    assert_eq!(authz.audit_retention_days.get(), 365);
+}
