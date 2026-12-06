@@ -89,7 +89,7 @@ impl Contributions {
 }
 pub trait ContributionValidator: Send + Sync {                  // registered by the crate that owns the kind
     fn kind(&self) -> &'static str;
-    fn validate(&self, module: &str, all: &AllContributions) -> Result<(), Vec<ContributionError>>;
+    fn validate(&self, all: &AllContributions) -> Result<(), Vec<ContributionError>>;   // once per kind, over every enabled module
 }
 ```
 

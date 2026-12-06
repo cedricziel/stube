@@ -184,9 +184,27 @@ impl Manifest {
     }
 }
 
+/// A module hook failed. The message is logged and aborts startup.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{0}")]
+pub struct ModuleError(pub String);
+
 /// The contract every module implements. It grows through `OpenSpec` changes and must
 /// stay expressible as a WIT interface.
 pub trait Module: Send + Sync {
     /// Describes this module.
     fn manifest(&self) -> Manifest;
+
+    /// Adds this module's contributions; called once at startup for enabled modules.
+    ///
+    /// # Errors
+    ///
+    /// Any error aborts startup naming the module.
+    fn contribute(
+        &self,
+        contributions: &mut crate::contributions::Contributions,
+    ) -> Result<(), ModuleError> {
+        let _ = contributions;
+        Ok(())
+    }
 }
