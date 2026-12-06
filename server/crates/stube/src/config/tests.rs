@@ -446,6 +446,31 @@ fn missing_database_url_is_an_error() {
 }
 
 #[test]
+fn unknown_server_cors_key_fails_startup() {
+    let load = |toml: &str| {
+        let fx = fixture().file(toml);
+        let mut sections = ConfigSections::default();
+        register_sections(&mut sections);
+        sections.load(&fx.sources()).unwrap()
+    };
+
+    let known = load("[server.cors]\nallowed_origins = [\"https://app.example\"]\n");
+    known.check_unknown().unwrap();
+    let cors: stube_gateway::CorsConfig =
+        known.section(stube_gateway::CorsConfig::SECTION).unwrap();
+    assert_eq!(cors.allowed_origins, ["https://app.example"]);
+
+    let err = load("[server.cors]\nallowed_origin = [\"https://app.example\"]\n")
+        .check_unknown()
+        .unwrap_err();
+    assert!(matches!(err, ConfigError::UnknownKey { .. }), "{err}");
+    assert!(
+        err.to_string().contains("server.cors.allowed_origin"),
+        "{err}"
+    );
+}
+
+#[test]
 fn unknown_identity_key_fails_startup() {
     let load = |toml: &str| {
         let fx = fixture().file(toml);

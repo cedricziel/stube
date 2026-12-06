@@ -17,7 +17,9 @@ http = "1.6.0"
 # The router axum uses, at the same version: validation inserts every template, so a
 # route axum would refuse fails startup with an error instead of a panic.
 matchit = "0.8.4"
+serde.workspace = true
 stube-sdk.workspace = true
+tower-http = { version = "0.7.1", features = ["cors"] }
 tracing = "0.1.44"
 uuid.workspace = true
 
