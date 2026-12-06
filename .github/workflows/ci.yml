@@ -58,6 +58,17 @@ jobs:
           sdk: stable
       - run: make dart-check
 
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: make web-check
+
   specs:
     runs-on: ubuntu-latest
     steps:
@@ -87,7 +98,7 @@ jobs:
   # Single required check for the main-branch ruleset.
   ci:
     if: always()
-    needs: [rust, architecture, deny, dart, specs, semver]
+    needs: [rust, architecture, deny, dart, web, specs, semver]
     runs-on: ubuntu-latest
     steps:
       - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
