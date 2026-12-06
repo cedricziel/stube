@@ -16,7 +16,9 @@ kind = "core"
 testing = ["dep:url", "dep:uuid"]
 
 [dependencies]
+sha2 = "0.11.3"
 sqlx = { workspace = true, features = ["postgres", "runtime-tokio", "tls-rustls-ring-native-roots"] }
+stube-sdk.workspace = true
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["process", "rt", "sync", "time"] }
 url = { version = "2.5.9", optional = true }
@@ -27,6 +29,10 @@ tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread"] }
 
 [[test]]
 name = "pool"
+required-features = ["testing"]
+
+[[test]]
+name = "migrate"
 required-features = ["testing"]
 
 [lints]

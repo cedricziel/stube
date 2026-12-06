@@ -7,6 +7,7 @@
 pub mod contributions;
 pub mod http;
 pub mod ids;
+mod migration;
 mod module;
 pub mod problem;
 mod registry;
@@ -23,6 +24,7 @@ pub use contributions::{
     DuplicateValidator, Validators,
 };
 pub use ids::{AccountId, GlobalId, HouseholdId, Id, IdError, IdKind, SessionId};
+pub use migration::Migration;
 pub use module::{Capability, Hosts, MODULE_CONTRACT_VERSION, Manifest, Module, ModuleError};
 pub use problem::{CoreProblem, FieldError, Problem};
 pub use registry::{ModulesConfig, RESERVED_IDS, Registry, RegistryError, StartupOrder};
