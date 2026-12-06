@@ -18,9 +18,9 @@ Each numbered group is one PR of under ~500 changed lines. This is change 7, and
 
 ## 3. Schema and RLS
 
-- [ ] 3.1 Add the forward-only migration `0001_blobs.sql` (seven tables and indexes, RLS through `core.enable_tenant_isolation` and `core.enable_instance_scope` only); prove with core-foundation's startup policy check passing, and with `blob_migration_contains_no_current_setting_call`
-- [ ] 3.2 Prove isolation with `blob_rows_of_other_household_are_invisible_under_rls` (all seven tables) and `instance_scope_sees_blob_rows_only_in_instance_tx`
-- [ ] 3.3 Prove the FK guard with `deleting_referenced_blob_row_is_rejected_by_fk`
+- [x] 3.1 Add the forward-only migration `0001_blobs.sql` (seven tables and indexes, RLS through `core.enable_tenant_isolation` and `core.enable_instance_scope` only); prove with core-foundation's startup policy check passing, and with `blob_migration_contains_no_current_setting_call`
+- [x] 3.2 Prove isolation with `blob_rows_of_other_household_are_invisible_under_rls` (all seven tables) and `instance_scope_sees_blob_rows_only_in_instance_tx`
+- [x] 3.3 Prove the FK guard with `deleting_referenced_blob_row_is_rejected_by_fk`
 
 ## 4. Staging, atomic reservation and commit
 
