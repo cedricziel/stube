@@ -124,6 +124,7 @@ fn app_with(routes: Router) -> Router {
     let mut registry = Registry::default();
     registry.provide(stube_sdk::Capability::Db);
     registry.provide(stube_sdk::Capability::Authz);
+    registry.provide(stube_sdk::Capability::Events);
     registry.register_core(Box::new(CoreModule::new())).unwrap();
     let order = registry.resolve(&ModulesConfig::default()).unwrap();
     let discovery = Discovery::builder("http://127.0.0.1:8080".parse().unwrap(), &order)
