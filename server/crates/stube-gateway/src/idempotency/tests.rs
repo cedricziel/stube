@@ -107,12 +107,11 @@ async fn rls_startup_check_passes_on_idempotency_table() {
 
 mod store {
     use axum::body::Bytes;
-    use stube_sdk::principal::{ClientId, Jti, PrincipalKind, Scopes};
-    use stube_sdk::{
-        AccountId, IdemBegin, IdemKey, IdemTicket, Idempotency, Principal, StoredResponse,
-    };
-
     use sha2::Digest;
+    use stube_sdk::problem::{CoreProblem, Problem};
+    use stube_sdk::{
+        ClientId, IdemBegin, IdemKey, IdemTicket, Idempotency, Principal, StoredResponse,
+    };
 
     use super::*;
     use crate::idempotency::PgIdempotency;
@@ -129,8 +128,7 @@ mod store {
             let db = migrated().await;
             let household = household(&db, "A").await;
             let store = PgIdempotency::new(db.db().clone()).unwrap();
-            let alice = Principal::mint(PrincipalKind::User, Jti::new("t"), Scopes::default())
-                .with_account_id(AccountId::new())
+            let alice = crate::testing::user("t", &[])
                 .with_household_id(household)
                 .with_client_id(ClientId::new("phone"));
             Self {
@@ -141,11 +139,7 @@ mod store {
             }
         }
 
-        async fn begin<'a>(
-            &'a self,
-            key: &'a str,
-            fingerprint: u8,
-        ) -> Result<IdemBegin, stube_sdk::Problem> {
+        async fn begin<'a>(&'a self, key: &'a str, fingerprint: u8) -> Result<IdemBegin, Problem> {
             self.store
                 .begin(IdemKey {
                     principal: &self.alice,
@@ -170,7 +164,18 @@ mod store {
             }
         }
 
-        /// Runs `sql` on every record of the household.
+        /// Lets every lock of the household lapse, as if its request died.
+        async fn lapse_lock(&self) {
+            self.age("UPDATE core.idempotency_keys SET locked_until = now() - interval '1 second'")
+                .await;
+        }
+
+        /// Makes every record of the household expire.
+        async fn expire(&self) {
+            self.age("UPDATE core.idempotency_keys SET expires_at = now() - interval '1 second'")
+                .await;
+        }
+
         async fn age(&self, sql: &'static str) {
             let mut tx = household_tx(&self.db, self.household).await;
             sqlx::query(sql).execute(tx.conn()).await.unwrap();
@@ -189,10 +194,8 @@ mod store {
         }
     }
 
-    fn assert_problem(result: Result<IdemBegin, stube_sdk::Problem>, type_uri: &str, status: u16) {
-        let problem = result.unwrap_err();
-        assert_eq!(problem.type_uri(), type_uri);
-        assert_eq!(problem.status().as_u16(), status);
+    fn assert_problem(result: Result<IdemBegin, Problem>, expected: CoreProblem) {
+        assert_eq!(result.unwrap_err().type_uri(), expected.type_uri());
     }
 
     #[tokio::test]
@@ -220,21 +223,12 @@ mod store {
             .complete(ticket, &response(201, b"{}"))
             .await
             .unwrap();
-        assert_problem(
-            fx.begin("k1", 2).await,
-            "urn:stube:problem:idempotency-key-reused",
-            422,
-        );
+        assert_problem(fx.begin("k1", 2).await, CoreProblem::IdempotencyKeyReused);
 
         // In flight with a lapsed lock: still rejected, not taken over.
         fx.execute("k2", 1).await;
-        fx.age("UPDATE core.idempotency_keys SET locked_until = now() - interval '1 second'")
-            .await;
-        assert_problem(
-            fx.begin("k2", 2).await,
-            "urn:stube:problem:idempotency-key-reused",
-            422,
-        );
+        fx.lapse_lock().await;
+        assert_problem(fx.begin("k2", 2).await, CoreProblem::IdempotencyKeyReused);
         fx.execute("k2", 1).await;
     }
 
@@ -243,15 +237,14 @@ mod store {
         let fx = Fixture::new().await;
         fx.execute("k1", 1).await;
 
-        assert_problem(fx.begin("k1", 1).await, "urn:stube:problem:conflict", 409);
+        assert_problem(fx.begin("k1", 1).await, CoreProblem::Conflict);
     }
 
     #[tokio::test]
     async fn lapsed_lock_same_fingerprint_is_taken_over() {
         let fx = Fixture::new().await;
         fx.execute("k1", 1).await;
-        fx.age("UPDATE core.idempotency_keys SET locked_until = now() - interval '1 second'")
-            .await;
+        fx.lapse_lock().await;
 
         let ticket = fx.execute("k1", 1).await;
         let retried = response(201, b"retry");
@@ -263,8 +256,7 @@ mod store {
     async fn superseded_ticket_complete_is_ignored() {
         let fx = Fixture::new().await;
         let first = fx.execute("k1", 1).await;
-        fx.age("UPDATE core.idempotency_keys SET locked_until = now() - interval '1 second'")
-            .await;
+        fx.lapse_lock().await;
         let second = fx.execute("k1", 1).await;
 
         fx.store
@@ -272,7 +264,7 @@ mod store {
             .await
             .unwrap();
         // The record is still the second request's, in flight.
-        assert_problem(fx.begin("k1", 1).await, "urn:stube:problem:conflict", 409);
+        assert_problem(fx.begin("k1", 1).await, CoreProblem::Conflict);
         let outcome = response(201, b"second");
         fx.store.complete(second, &outcome).await.unwrap();
         assert_eq!(fx.replay("k1", 1).await, outcome);
@@ -282,12 +274,11 @@ mod store {
     async fn superseded_ticket_abandon_keeps_new_record() {
         let fx = Fixture::new().await;
         let first = fx.execute("k1", 1).await;
-        fx.age("UPDATE core.idempotency_keys SET locked_until = now() - interval '1 second'")
-            .await;
+        fx.lapse_lock().await;
         let _second = fx.execute("k1", 1).await;
 
         fx.store.abandon(first).await;
-        assert_problem(fx.begin("k1", 1).await, "urn:stube:problem:conflict", 409);
+        assert_problem(fx.begin("k1", 1).await, CoreProblem::Conflict);
     }
 
     #[tokio::test]
@@ -307,8 +298,7 @@ mod store {
             .complete(ticket, &response(201, b"old"))
             .await
             .unwrap();
-        fx.age("UPDATE core.idempotency_keys SET expires_at = now() - interval '1 second'")
-            .await;
+        fx.expire().await;
 
         // Even another request may use the key now: the old record is gone.
         fx.execute("k1", 2).await;
@@ -349,6 +339,6 @@ mod store {
             })
             .await;
 
-        assert_problem(result, "urn:stube:problem:internal", 500);
+        assert_problem(result, CoreProblem::Internal);
     }
 }

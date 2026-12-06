@@ -1,5 +1,7 @@
 //! The REST request fingerprint (design §8): equal for retries of one request only.
 
+use std::borrow::Cow;
+
 use http::header::{CONTENT_TYPE, IF_MATCH};
 use http::request::Parts;
 use sha2::{Digest, Sha256};
@@ -11,7 +13,8 @@ use sha2::{Digest, Sha256};
 /// client version still matches.
 #[must_use]
 pub fn rest_fingerprint(parts: &Parts, body: &[u8]) -> [u8; 32] {
-    let path: Vec<u8> = percent_encoding::percent_decode_str(parts.uri.path()).collect();
+    // Borrows the path unless it has escapes.
+    let path: Cow<'_, [u8]> = percent_encoding::percent_decode_str(parts.uri.path()).into();
     let query = parts.uri.query().unwrap_or_default();
     let header = |name| {
         parts

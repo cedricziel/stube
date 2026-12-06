@@ -2,11 +2,15 @@
 
 use axum::body::Bytes;
 use sha2::{Digest, Sha256};
-use sqlx::PgConnection;
+use sqlx::postgres::{PgArguments, Postgres};
+use sqlx::query::Query;
+use sqlx::{PgConnection, query};
 use stube_db::{Db, DbError, ModuleTxSource};
 use stube_sdk::problem::{CoreProblem, Problem};
 use stube_sdk::scope::{TxScope, TxSource};
-use stube_sdk::{BoxFuture, CORE_ID, IdemBegin, IdemKey, IdemTicket, Idempotency, StoredResponse};
+use stube_sdk::{
+    BoxFuture, CORE_ID, HouseholdId, IdemBegin, IdemKey, IdemTicket, Idempotency, StoredResponse,
+};
 use uuid::Uuid;
 
 /// Rounds of "insert, else read" in one `begin`: an expired record is deleted and
@@ -33,12 +37,24 @@ impl PgIdempotency {
     }
 }
 
-/// A record's primary key.
+/// A record's primary key, bound as `$1` to `$4` by [`RecordKey::bind`].
 #[derive(Debug, Clone)]
 struct RecordKey {
+    household: HouseholdId,
     principal_id: Uuid,
     client_id: String,
     key_hash: [u8; 32],
+}
+
+impl RecordKey {
+    /// `sql` with this key bound as `$1` to `$4`; further parameters follow from `$5`.
+    fn bind(&self, sql: &'static str) -> Query<'_, Postgres, PgArguments> {
+        query(sql)
+            .bind(self.household)
+            .bind(self.principal_id)
+            .bind(&self.client_id)
+            .bind(&self.key_hash[..])
+    }
 }
 
 /// What a ticket holds: the record and the lock token that may complete it.
@@ -46,14 +62,13 @@ struct Lock {
     scope: TxScope,
     record: RecordKey,
     token: Uuid,
-    sealed: bool,
 }
 
 /// The existing record `begin` found.
 #[derive(sqlx::FromRow)]
 struct Existing {
     fingerprint: Vec<u8>,
-    state: String,
+    completed: bool,
     locked: bool,
     expired: bool,
     status: Option<i16>,
@@ -71,15 +86,16 @@ impl Idempotency for PgIdempotency {
                 tracing::error!("an idempotency key on a sealed route reached the store");
                 return Err(Problem::core(CoreProblem::Internal));
             }
-            let principal_id = match (key.principal.account_id(), key.principal.link_id()) {
-                (Some(account), _) => account.uuid(),
-                (None, Some(link)) => link.uuid(),
-                (None, None) => return Err(Problem::core(CoreProblem::Unauthenticated)),
-            };
+            let principal = key.principal;
+            let principal_id = principal
+                .account_id()
+                .map(|account| account.uuid())
+                .or_else(|| principal.link_id().map(stube_sdk::GlobalId::uuid))
+                .ok_or_else(|| Problem::core(CoreProblem::Unauthenticated))?;
             let record = RecordKey {
+                household: scope.household(),
                 principal_id,
-                client_id: key
-                    .principal
+                client_id: principal
                     .client_id()
                     .map(|c| c.as_str().to_owned())
                     .unwrap_or_default(),
@@ -87,41 +103,39 @@ impl Idempotency for PgIdempotency {
             };
 
             let mut tx = self.source.begin(&scope).await?;
-            let household = scope.household();
             for _ in 0..ROUNDS {
                 let conn = tx.conn();
+                let token = Uuid::now_v7();
                 // A request holds its key for 60 s, above the 30 s request timeout, so a
                 // live request never loses its lock to a retry.
-                let inserted: Option<Uuid> = sqlx::query_scalar(
-                    "INSERT INTO core.idempotency_keys (household_id, principal_id, client_id, \
-                       key_hash, fingerprint, state, lock_token, locked_until, sealed) \
-                     VALUES ($1, $2, $3, $4, $5, 'in_flight', $6, now() + interval '60 seconds', $7) \
-                     ON CONFLICT DO NOTHING RETURNING lock_token",
-                )
-                .bind(household)
-                .bind(record.principal_id)
-                .bind(&record.client_id)
-                .bind(&record.key_hash[..])
-                .bind(&key.fingerprint[..])
-                .bind(Uuid::now_v7())
-                .bind(key.sealed)
-                .fetch_optional(&mut *conn)
-                .await
-                .map_err(|e| Problem::internal(&e))?;
-                if let Some(token) = inserted {
+                let inserted = record
+                    .bind(
+                        "INSERT INTO core.idempotency_keys (household_id, principal_id, \
+                           client_id, key_hash, fingerprint, state, lock_token, locked_until) \
+                         VALUES ($1, $2, $3, $4, $5, 'in_flight', $6, \
+                           now() + interval '60 seconds') \
+                         ON CONFLICT DO NOTHING",
+                    )
+                    .bind(&key.fingerprint[..])
+                    .bind(token)
+                    .execute(&mut *conn)
+                    .await
+                    .map_err(|e| Problem::internal(&e))?;
+                if inserted.rows_affected() == 1 {
                     tx.commit().await?;
-                    return Ok(execute(scope, record, token, key.sealed));
+                    return Ok(execute(scope, record, token));
                 }
 
                 let existing: Option<Existing> = sqlx::query_as(
-                    "SELECT fingerprint, state, coalesce(locked_until > now(), false) AS locked, \
+                    "SELECT fingerprint, state = 'completed' AS completed, \
+                       coalesce(locked_until > now(), false) AS locked, \
                        expires_at < now() AS expired, status, headers::text AS headers, body \
                      FROM core.idempotency_keys \
                      WHERE household_id = $1 AND principal_id = $2 AND client_id = $3 \
                        AND key_hash = $4 \
                      FOR UPDATE",
                 )
-                .bind(household)
+                .bind(record.household)
                 .bind(record.principal_id)
                 .bind(&record.client_id)
                 .bind(&record.key_hash[..])
@@ -133,14 +147,14 @@ impl Idempotency for PgIdempotency {
                     continue;
                 };
                 if existing.expired {
-                    delete(conn, household, &record, None).await?;
+                    delete(conn, &record, None).await?;
                     continue;
                 }
                 // Before any takeover: another request never runs under this key.
                 if existing.fingerprint[..] != key.fingerprint[..] {
                     return Err(Problem::core(CoreProblem::IdempotencyKeyReused));
                 }
-                if existing.state == "completed" {
+                if existing.completed {
                     let response = stored(existing)?;
                     tx.commit().await?;
                     return Ok(IdemBegin::Replay(response));
@@ -149,23 +163,19 @@ impl Idempotency for PgIdempotency {
                     return Err(Problem::core(CoreProblem::Conflict));
                 }
                 // The request that held the lock is gone: take the key over.
-                let token = Uuid::now_v7();
-                sqlx::query(
-                    "UPDATE core.idempotency_keys \
-                     SET lock_token = $5, locked_until = now() + interval '60 seconds' \
-                     WHERE household_id = $1 AND principal_id = $2 AND client_id = $3 \
-                       AND key_hash = $4",
-                )
-                .bind(household)
-                .bind(record.principal_id)
-                .bind(&record.client_id)
-                .bind(&record.key_hash[..])
-                .bind(token)
-                .execute(&mut *conn)
-                .await
-                .map_err(|e| Problem::internal(&e))?;
+                record
+                    .bind(
+                        "UPDATE core.idempotency_keys \
+                         SET lock_token = $5, locked_until = now() + interval '60 seconds' \
+                         WHERE household_id = $1 AND principal_id = $2 AND client_id = $3 \
+                           AND key_hash = $4",
+                    )
+                    .bind(token)
+                    .execute(&mut *conn)
+                    .await
+                    .map_err(|e| Problem::internal(&e))?;
                 tx.commit().await?;
-                return Ok(execute(scope, record, token, key.sealed));
+                return Ok(execute(scope, record, token));
             }
             tracing::error!("an idempotency record kept changing under begin");
             Err(Problem::core(CoreProblem::Internal))
@@ -185,25 +195,21 @@ impl Idempotency for PgIdempotency {
             let mut tx = self.source.begin(&lock.scope).await?;
             // Zero rows: a takeover superseded this ticket, and the record is the
             // newer request's.
-            sqlx::query(
-                "UPDATE core.idempotency_keys \
-                 SET state = 'completed', status = $6, headers = $7::jsonb, body = $8, \
-                   sealed = $9, lock_token = NULL, locked_until = NULL \
-                 WHERE household_id = $1 AND principal_id = $2 AND client_id = $3 \
-                   AND key_hash = $4 AND lock_token = $5",
-            )
-            .bind(lock.scope.household())
-            .bind(lock.record.principal_id)
-            .bind(&lock.record.client_id)
-            .bind(&lock.record.key_hash[..])
-            .bind(lock.token)
-            .bind(status)
-            .bind(headers)
-            .bind(&response.body[..])
-            .bind(lock.sealed)
-            .execute(tx.conn())
-            .await
-            .map_err(|e| Problem::internal(&e))?;
+            lock.record
+                .bind(
+                    "UPDATE core.idempotency_keys \
+                     SET state = 'completed', status = $6, headers = $7::jsonb, body = $8, \
+                       lock_token = NULL, locked_until = NULL \
+                     WHERE household_id = $1 AND principal_id = $2 AND client_id = $3 \
+                       AND key_hash = $4 AND lock_token = $5",
+                )
+                .bind(lock.token)
+                .bind(status)
+                .bind(headers)
+                .bind(&response.body[..])
+                .execute(tx.conn())
+                .await
+                .map_err(|e| Problem::internal(&e))?;
             tx.commit().await
         })
     }
@@ -215,13 +221,7 @@ impl Idempotency for PgIdempotency {
             };
             let result = async {
                 let mut tx = self.source.begin(&lock.scope).await?;
-                delete(
-                    tx.conn(),
-                    lock.scope.household(),
-                    &lock.record,
-                    Some(lock.token),
-                )
-                .await?;
+                delete(tx.conn(), &lock.record, Some(lock.token)).await?;
                 tx.commit().await
             };
             // The record then expires with its lock: a retry takes it over.
@@ -232,12 +232,11 @@ impl Idempotency for PgIdempotency {
     }
 }
 
-fn execute(scope: TxScope, record: RecordKey, token: Uuid, sealed: bool) -> IdemBegin {
+fn execute(scope: TxScope, record: RecordKey, token: Uuid) -> IdemBegin {
     IdemBegin::Execute(IdemTicket::new(Lock {
         scope,
         record,
         token,
-        sealed,
     }))
 }
 
@@ -252,24 +251,20 @@ fn foreign_ticket(ticket: IdemTicket) -> Result<Lock, Problem> {
 /// Deletes the record, only while `token` still holds it when given.
 async fn delete(
     conn: &mut PgConnection,
-    household: stube_sdk::HouseholdId,
     record: &RecordKey,
     token: Option<Uuid>,
 ) -> Result<(), Problem> {
-    sqlx::query(
-        "DELETE FROM core.idempotency_keys \
-         WHERE household_id = $1 AND principal_id = $2 AND client_id = $3 AND key_hash = $4 \
-           AND ($5::uuid IS NULL OR lock_token = $5)",
-    )
-    .bind(household)
-    .bind(record.principal_id)
-    .bind(&record.client_id)
-    .bind(&record.key_hash[..])
-    .bind(token)
-    .execute(conn)
-    .await
-    .map(drop)
-    .map_err(|e| Problem::internal(&e))
+    record
+        .bind(
+            "DELETE FROM core.idempotency_keys \
+             WHERE household_id = $1 AND principal_id = $2 AND client_id = $3 \
+               AND key_hash = $4 AND ($5::uuid IS NULL OR lock_token = $5)",
+        )
+        .bind(token)
+        .execute(conn)
+        .await
+        .map(drop)
+        .map_err(|e| Problem::internal(&e))
 }
 
 /// The completed record's response.
