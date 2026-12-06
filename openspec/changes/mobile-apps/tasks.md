@@ -134,7 +134,7 @@ Requires: photos group 10 ("Asset reads, originals and lookup"); photos group 12
 ## 20. stube_photos: viewer and share (scope `app-photos`)
 
 Requires: photos group 10 ("Asset reads, originals and lookup"); authorization group 11 ("Share links: create, list, revoke")
-TODO-REQUIRES: photos ("Asset link sharing")
+Requires: photos group 13 ("Albums")
 
 - [ ] 20.1 Viewer (pager, zoom with original past 2x, video and Live Photo motion with Range seeking, info sheet with the Files link from `source.file` through object resolution); failing tests `zoom_past_2x_loads_original`, `video_seek_requests_range`, `deleted_while_open_moves_to_next`.
 - [ ] 20.2 Share links with `POST /api/v1/share-links` on an album or a single asset, and "Send copy" through the system share sheet with temp file cleanup; failing tests `share_album_link_opens_share_sheet_with_url`, `share_single_asset_creates_viewer_link`, `share_forbidden_shows_problem_and_no_sheet`, `share_retry_reuses_idempotency_key`, `send_copy_deletes_temp_file`.
@@ -162,7 +162,7 @@ Requires: identity group 10 ("Client registry and dynamic registration")
 ## 24. stube_module: webview host, handoff and bridge (scope `sdk`)
 
 Requires: client-architecture group 10 ("UI manifest endpoint"); client-architecture group 14 ("Gateway: web-session authentication and CSRF"); client-architecture group 17 ("Shell implementation of `ModuleContext`"); client-architecture group 24 ("Drag and drop and Send to"); client-architecture group 25 ("Background surfaces and mini-player host")
-TODO-REQUIRES: client-architecture ("Webview session handoff")
+Requires: client-architecture group 39 ("Webview session handoff")
 
 - [ ] 24.1 Host page asset (ES modules, no build) installing the manifest's import map, carrying the CSP meta derived from the shell's policy, and mounting a bundle or a `backgrounds` entry with the bridged `ctx`; browser tests (`dart test -p chrome`, fake channel) `host_page_csp_matches_shell_policy`, `host_mounts_bundle_with_ctx`, `navigate_posts_module_relative_route`, `theme_change_calls_callbacks`, `only_draggable_and_drop_target_unsupported`, and `bridge_covers_module_context_members` against `@stube/sdk`'s declaration file.
 - [ ] 24.2 `ModuleWebView` handoff: `POST /bff/handoff`, load `GET /bff/handoff?code&return_to`, retry with a new code on failure, 401 → "Sign in again"; failing tests `handoff_sets_cookie_without_exposing_tokens`, `reused_code_requests_new_code`, `revoked_app_family_ends_webview_session`.
