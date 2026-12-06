@@ -2,7 +2,7 @@
   import type { ModuleContext } from "@stube/sdk";
   import { SvelteSet } from "svelte/reactivity";
   import { Button, Select, TextField } from "@stube/ui";
-  import { asProblem, call, listAll } from "../api.ts";
+  import { asProblem, call, copyText, listAll } from "../api.ts";
   import { dateTime } from "../format.ts";
   import Loaded from "../Loaded.svelte";
   import type { CreatedInvitation, Invitation } from "./api.ts";
@@ -88,16 +88,11 @@
     }
   }
 
-  async function copy(url: string): Promise<void> {
-    try {
-      await navigator.clipboard.writeText(url);
-      ctx.toast("Link copied.");
-    } catch {
-      ctx.toast("The link could not be copied. Select it and copy it.", {
-        kind: "error",
-      });
-    }
-  }
+  const copy = (url: string) =>
+    copyText(ctx, url, {
+      copied: "Link copied.",
+      failed: "The link could not be copied. Select it and copy it.",
+    });
 
   async function revoke(invitation: Invitation): Promise<void> {
     revoking.add(invitation.id);

@@ -2,7 +2,7 @@
  * REST calls of the system apps, through the window's `ctx.api.fetch` (design D21). Hand-typed
  * per section until the generated client (group 5) covers these endpoints.
  */
-import { type ApiAccess, ProblemError } from "@stube/sdk";
+import { type ApiAccess, type ModuleContext, ProblemError } from "@stube/sdk";
 
 export interface CallOptions {
   /** Sent as JSON. */
@@ -97,4 +97,25 @@ export function asProblem(error: unknown): ProblemError {
       : "Something went wrong",
     Response.error(),
   );
+}
+
+/** What to tell the person about a problem: its detail, else its title. */
+export const describe = (problem: ProblemError): string =>
+  problem.detail ?? problem.title;
+
+/** `describe` for any thrown value. */
+export const explain = (error: unknown): string => describe(asProblem(error));
+
+/** Copies `text` and says so, or says how to copy it by hand. */
+export async function copyText(
+  ctx: ModuleContext,
+  text: string,
+  what: { readonly copied: string; readonly failed: string },
+): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(text);
+    ctx.toast(what.copied);
+  } catch {
+    ctx.toast(what.failed, { kind: "error" });
+  }
 }
