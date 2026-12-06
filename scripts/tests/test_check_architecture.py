@@ -102,7 +102,6 @@ class CheckArchitectureTest(unittest.TestCase):
         ]
         self.assertEqual(check_architecture.check(metadata(sdk, core)), [])
 
-
     def test_module_crates_are_listed_for_standalone_builds(self) -> None:
         md = metadata(
             package("stube-sdk", "sdk"),

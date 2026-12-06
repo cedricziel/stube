@@ -90,12 +90,14 @@ def main() -> int:
         print(f"architecture: {error}", file=sys.stderr)
     if errors:
         return 1
-    for name in module_crates(metadata):
-        # Built alone, without the server, so `core-mint` is off unless the module
-        # itself enables it.
-        result = subprocess.run(["cargo", "check", "--locked", "-p", name, "--lib", "--bins"])
+    modules = module_crates(metadata)
+    if modules:
+        # Built without the server, so `core-mint` is off: `check` refused it in the
+        # modules' own dependencies, and `--lib --bins` skips dev-dependencies.
+        packages = [arg for name in modules for arg in ("-p", name)]
+        result = subprocess.run(["cargo", "check", "--locked", "--lib", "--bins", *packages])
         if result.returncode != 0:
-            print(f"architecture: {name} does not build on its own", file=sys.stderr)
+            print("architecture: module crates do not build without the server", file=sys.stderr)
             return 1
     return 0
 

@@ -87,8 +87,7 @@ impl ModuleMetrics {
         self.registry
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .sub_registry_with_prefix(&self.prefix)
-            .register(name, help, metric);
+            .register(format!("{}_{name}", self.prefix), help, metric);
     }
 }
 
@@ -128,7 +127,7 @@ impl ModuleCtx {
     ///
     /// The section does not deserialize into `T`.
     pub fn config<T: DeserializeOwned>(&self) -> Result<T, ModuleConfigError> {
-        serde_json::from_value(self.0.config.clone()).map_err(|source| ModuleConfigError {
+        T::deserialize(&self.0.config).map_err(|source| ModuleConfigError {
             module: self.0.module,
             source,
         })

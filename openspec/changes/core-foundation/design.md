@@ -134,12 +134,12 @@ A contribution kind with no registered validator aborts startup ("no compiled-in
 ```rust
 #[derive(Clone)]
 pub struct ModuleCtx(Arc<Inner>);
-struct Inner { module: &'static str, declared: CapabilitySet, config: serde_json::Value,
-               tx: Arc<dyn TxSource>, metrics: ModuleMetrics, services: Services /* TypeId -> Arc<dyn Any> */ }
+struct Inner { module: &'static str, declared: Vec<&'static str /* capability names */>, config: serde_json::Value,
+               metrics: ModuleMetrics, services: BTreeMap<&'static str /* capability name */, Box<dyn Any> /* Arc<dyn T> */> }  // `db` holds the Arc<dyn TxSource>
 
 impl ModuleCtx {
     pub fn module_id(&self) -> &'static str;
-    pub fn config<T: DeserializeOwned>(&self) -> Result<T, ConfigError>;   // [modules.<id>] minus `enabled`
+    pub fn config<T: DeserializeOwned>(&self) -> Result<T, ModuleConfigError>;   // [modules.<id>] minus `enabled`
     pub fn begin(&self, scope: &TxScope) -> BoxFuture<'_, Result<HouseholdTx, Problem>>;   // needs `db`
     pub fn metrics(&self) -> &ModuleMetrics;
     pub fn household_modules(&self) -> &dyn HouseholdModules;   // added with the trait (16.1)
@@ -448,7 +448,7 @@ Users of `derive` with distinct purposes: api-gateway (`stube/idempotency/v1` fo
 
 - `tracing-subscriber` registry: `EnvFilter` (`RUST_LOG` else `observability.log_filter`), fmt layer (text or JSON with `trace_id` field), `tracing-opentelemetry` layer. The SDK tracer provider is always installed (so trace IDs exist and appear in logs and `internal` problems); a batch OTLP exporter is attached only when an endpoint is configured.
 - `TraceContextPropagator` extracts `traceparent`/`tracestate`. `TraceLayer` spans record `http.request.method`, `http.route` (`MatchedPath` or `unmatched`) and `http.response.status_code`; header and URI recording is restricted to the path, so query strings and `Authorization`/`Cookie`/`Set-Cookie` are never recorded.
-- Metrics: one `prometheus_client::Registry`. Core: `stube_build_info{version}`, `stube_http_server_request_duration_seconds{method,route,status}` (histogram; its `_count` is the request count), `stube_db_pool_connections{state}`. `ModuleMetrics` wraps `Registry::sub_registry_with_prefix("stube_<module>")`.
+- Metrics: one `prometheus_client::Registry`. Core: `stube_build_info{version}`, `stube_http_server_request_duration_seconds{method,route,status}` (histogram; its `_count` is the request count), `stube_db_pool_connections{state}`. `ModuleMetrics` registers each module metric on the shared registry as `stube_<module>_<name>` (hyphens in the id become underscores).
 
 
 
