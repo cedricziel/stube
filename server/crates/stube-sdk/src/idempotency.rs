@@ -10,8 +10,9 @@ use crate::BoxFuture;
 use crate::principal::Principal;
 use crate::problem::Problem;
 
-/// One request under a key.
-#[derive(Debug, Clone, Copy)]
+/// One request under a key. `Debug` leaves out the key value, which only the client
+/// holds.
+#[derive(Clone, Copy)]
 pub struct IdemKey<'a> {
     /// The caller; it must be bound to a household.
     pub principal: &'a Principal,
@@ -23,8 +24,8 @@ pub struct IdemKey<'a> {
     pub sealed: bool,
 }
 
-/// A stored response.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A stored response. `Debug` leaves out the body, which may carry a secret.
+#[derive(Clone, PartialEq, Eq)]
 pub struct StoredResponse {
     /// The status code.
     pub status: u16,
@@ -32,6 +33,24 @@ pub struct StoredResponse {
     pub headers: Vec<(String, String)>,
     /// The body, unsealed.
     pub body: Bytes,
+}
+
+impl std::fmt::Debug for IdemKey<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("IdemKey")
+            .field("principal", self.principal)
+            .field("sealed", &self.sealed)
+            .finish_non_exhaustive()
+    }
+}
+
+impl std::fmt::Debug for StoredResponse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StoredResponse")
+            .field("status", &self.status)
+            .field("body_len", &self.body.len())
+            .finish_non_exhaustive()
+    }
 }
 
 /// The outcome of [`Idempotency::begin`].
@@ -104,6 +123,16 @@ pub trait Idempotency: Send + Sync {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn debug_leaves_out_secrets() {
+        let response = StoredResponse {
+            status: 201,
+            headers: vec![],
+            body: Bytes::from_static(b"secret-token"),
+        };
+        assert!(!format!("{response:?}").contains("secret-token"));
+    }
 
     #[test]
     fn ticket_returns_only_the_state_it_holds() {

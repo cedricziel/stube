@@ -50,28 +50,22 @@ pub struct SyncPosition {
     /// The household's permission epoch when the state was issued.
     pub epoch: u64,
     /// The last change sequence number the state covers.
-    pub seq: i64,
+    pub seq: u64,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Encoded {
     v: u8,
     e: u64,
-    s: i64,
+    s: u64,
 }
 
 impl SyncPosition {
     /// The plaintext to seal.
     #[must_use]
     pub fn encode(self) -> Vec<u8> {
-        let encoded = Encoded {
-            v: 1,
-            e: self.epoch,
-            s: self.seq,
-        };
-        // A struct of integers always serializes.
-        serde_json::to_vec(&encoded).unwrap_or_default()
+        format!(r#"{{"v":1,"e":{},"s":{}}}"#, self.epoch, self.seq).into_bytes()
     }
 
     /// Reads an opened plaintext; `None` for anything [`encode`](Self::encode) did not
@@ -79,7 +73,7 @@ impl SyncPosition {
     #[must_use]
     pub fn decode(plaintext: &[u8]) -> Option<Self> {
         let encoded: Encoded = serde_json::from_slice(plaintext).ok()?;
-        (encoded.v == 1 && encoded.s >= 0).then_some(Self {
+        (encoded.v == 1).then_some(Self {
             epoch: encoded.e,
             seq: encoded.s,
         })
@@ -176,7 +170,7 @@ mod tests {
             },
             SyncPosition {
                 epoch: u64::MAX,
-                seq: i64::MAX,
+                seq: u64::MAX,
             },
         ] {
             assert_eq!(SyncPosition::decode(&position.encode()), Some(position));

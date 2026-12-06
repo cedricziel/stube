@@ -17,13 +17,33 @@ pub const MAX_LIMIT: u32 = 200;
 pub struct PageRequest {
     /// The `next_cursor` of the previous page; absent for the first page.
     pub cursor: Option<String>,
-    /// The requested page size.
+    /// The requested page size. Accepted as a number or a numeric string, so a query
+    /// struct that flattens `PageRequest` (where `serde_urlencoded` hands over strings)
+    /// still parses it.
+    #[serde(default, deserialize_with = "number_or_string")]
     pub limit: Option<u32>,
+}
+
+fn number_or_string<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u32>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Raw {
+        Number(u32),
+        Text(String),
+    }
+    match Option::<Raw>::deserialize(d)? {
+        None => Ok(None),
+        Some(Raw::Number(n)) => Ok(Some(n)),
+        Some(Raw::Text(text)) => text
+            .parse()
+            .map(Some)
+            .map_err(|_| serde::de::Error::custom("limit must be a non-negative integer")),
+    }
 }
 
 impl PageRequest {
     /// The page size to use: [`DEFAULT_LIMIT`] when absent, clamped to
-    /// `1..=`[`MAX_LIMIT`].
+    /// `1..=`[`MAX_LIMIT`] (so `limit=0` returns one item).
     #[must_use]
     pub fn limit(&self) -> u32 {
         self.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT)
@@ -90,6 +110,22 @@ mod tests {
         assert_eq!(page(Some(0)).limit(), 1);
         let parsed: PageRequest = serde_json::from_value(json!({"cursor": "c"})).unwrap();
         assert_eq!((parsed.cursor.as_deref(), parsed.limit()), (Some("c"), 50));
+    }
+
+    #[test]
+    fn flattened_limit_parses_from_a_string() {
+        #[derive(Deserialize)]
+        struct ListQuery {
+            #[expect(dead_code, reason = "present to model a filter next to the page")]
+            q: Option<String>,
+            #[serde(flatten)]
+            page: PageRequest,
+        }
+        let query: ListQuery = serde_json::from_value(json!({"q": "x", "limit": "10"})).unwrap();
+        assert_eq!(query.page.limit(), 10);
+        let query: ListQuery = serde_json::from_value(json!({"q": "x"})).unwrap();
+        assert_eq!(query.page.limit(), 50);
+        assert!(serde_json::from_value::<ListQuery>(json!({"limit": "ten"})).is_err());
     }
 
     #[test]
