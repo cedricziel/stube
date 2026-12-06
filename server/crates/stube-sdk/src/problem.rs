@@ -8,6 +8,8 @@ use http::{HeaderMap, HeaderValue, StatusCode};
 use serde::ser::SerializeMap;
 use serde_json::{Map, Value};
 
+use crate::ids::is_valid_segment;
+
 /// Media type of problem responses.
 pub const PROBLEM_JSON: &str = "application/problem+json";
 
@@ -156,6 +158,26 @@ impl CoreProblem {
     }
 }
 
+/// One invalid field of a `validation` problem.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct FieldError {
+    /// RFC 6901 JSON Pointer to the field, e.g. `/parent` (empty for the whole document).
+    pub pointer: String,
+    /// What is wrong with it.
+    pub detail: String,
+}
+
+impl FieldError {
+    /// A field error at `pointer`.
+    #[must_use]
+    pub fn new(pointer: impl Into<String>, detail: impl Into<String>) -> Self {
+        Self {
+            pointer: pointer.into(),
+            detail: detail.into(),
+        }
+    }
+}
+
 /// An RFC 9457 problem document, returned as an `application/problem+json` response.
 #[derive(Debug, Clone)]
 pub struct Problem {
@@ -176,6 +198,39 @@ impl Problem {
             problem.status(),
             problem.title(),
         )
+    }
+
+    /// A module-specific problem `urn:stube:problem:<module>:<slug>`. Module and slug
+    /// match `[a-z][a-z0-9-]*`; core crates use their reserved ids as `module`.
+    #[must_use]
+    pub fn module(
+        module: &'static str,
+        slug: &'static str,
+        status: StatusCode,
+        title: &'static str,
+    ) -> Self {
+        debug_assert!(
+            is_valid_segment(module) && is_valid_segment(slug),
+            "invalid module problem type `{module}:{slug}`"
+        );
+        Self::new(
+            Cow::Owned(format!("{CORE_NAMESPACE}{module}:{slug}")),
+            status,
+            title,
+        )
+    }
+
+    /// A problem type registered by an IETF or IANA specification, used verbatim.
+    #[must_use]
+    pub fn standard(type_uri: &'static str, status: StatusCode, title: &'static str) -> Self {
+        Self::new(Cow::Borrowed(type_uri), status, title)
+    }
+
+    /// A `validation` problem listing each invalid field.
+    #[must_use]
+    pub fn validation(errors: impl IntoIterator<Item = FieldError>) -> Self {
+        let errors: Vec<FieldError> = errors.into_iter().collect();
+        Self::core(CoreProblem::Validation).with_extension("errors", errors)
     }
 
     fn new(type_: Cow<'static, str>, status: StatusCode, title: &'static str) -> Self {
@@ -355,5 +410,52 @@ mod tests {
             .collect();
 
         assert_eq!(actual, expected);
+    }
+
+    #[tokio::test]
+    async fn validation_lists_json_pointers() {
+        let problem = Problem::validation([
+            FieldError::new("/name", "must not be empty"),
+            FieldError::new("/size", "must not be negative"),
+        ]);
+
+        let (status, _, body) = render(problem).await;
+
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(body["type"], "urn:stube:problem:validation");
+        assert_eq!(
+            body["errors"],
+            json!([
+                {"pointer": "/name", "detail": "must not be empty"},
+                {"pointer": "/size", "detail": "must not be negative"},
+            ])
+        );
+    }
+
+    #[tokio::test]
+    async fn module_problem_type_is_namespaced() {
+        let problem = Problem::module(
+            "files",
+            "quota-exceeded",
+            StatusCode::INSUFFICIENT_STORAGE,
+            "Quota exceeded",
+        );
+
+        let (status, _, body) = render(problem).await;
+
+        assert_eq!(status, StatusCode::INSUFFICIENT_STORAGE);
+        assert_eq!(body["type"], "urn:stube:problem:files:quota-exceeded");
+        assert_eq!(body["status"], 507);
+    }
+
+    #[tokio::test]
+    async fn standard_type_uri_is_used_verbatim() {
+        let uri = "https://iana.org/assignments/http-problem-types#mismatching-upload-offset";
+        let problem = Problem::standard(uri, StatusCode::CONFLICT, "Mismatching upload offset");
+
+        let (status, _, body) = render(problem).await;
+
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(body["type"], uri);
     }
 }
