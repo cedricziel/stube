@@ -18,7 +18,13 @@
     listChildren,
     toProblem,
   } from "./api.ts";
-  import { Formats, type SortKey, sortNodes } from "./format.ts";
+  import {
+    Formats,
+    type SortKey,
+    crumbsOf,
+    nextSort,
+    sortNodes,
+  } from "./format.ts";
   import { saveBlob } from "./save.ts";
 
   /**
@@ -51,6 +57,8 @@
       }
     | {
         readonly kind: "folder";
+        readonly self: FileNode;
+        /** From the link's root down to `self`. */
         readonly trail: readonly FileNode[];
         readonly items: readonly FileNode[];
       };
@@ -82,7 +90,7 @@
         // Ancestors above the link are left out, even when the server names them.
         const start = ancestors.findIndex((node) => node.id === root);
         const trail = [...(start < 0 ? [] : ancestors.slice(start)), self];
-        shown = { kind: "folder", trail, items };
+        shown = { kind: "folder", self, trail, items };
       },
       (error: unknown) => {
         if (!signal.aborted)
@@ -106,13 +114,10 @@
   );
   const trail = $derived(shown.kind === "folder" ? shown.trail : []);
   const crumbs: BreadcrumbItem[] = $derived(
-    trail.map((node, i) =>
-      i === trail.length - 1
-        ? { label: node.name }
-        : {
-            label: node.name,
-            href: ctx.basePath + fillRoute(FOLDER, { id: node.id }),
-          },
+    crumbsOf(
+      trail,
+      (node) => node.name,
+      (node) => ctx.basePath + fillRoute(FOLDER, { id: node.id }),
     ),
   );
 
@@ -125,11 +130,7 @@
   }
 
   function onsort(key: SortKey): void {
-    if (key === sort) descending = !descending;
-    else {
-      sort = key;
-      descending = false;
-    }
+    ({ sort, descending } = nextSort({ sort, descending }, key));
   }
 
   async function download(folder: FileNode): Promise<void> {
@@ -160,12 +161,10 @@
       {/if}
     </div>
     {#if shown.kind === "folder"}
-      {@const self = trail[trail.length - 1]}
-      {#if self}
-        <Button loading={downloading} onclick={() => void download(self)}>
-          Download folder
-        </Button>
-      {/if}
+      {@const self = shown.self}
+      <Button loading={downloading} onclick={() => void download(self)}>
+        Download folder
+      </Button>
     {/if}
     <Toolbar label="View">
       <IconButton
@@ -190,7 +189,7 @@
     {:else}
       <Items
         {items}
-        label={trail[trail.length - 1]?.name ?? ""}
+        label={shown.self.name}
         view={mode}
         bind:selected
         {sort}
