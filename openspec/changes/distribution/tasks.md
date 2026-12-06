@@ -77,7 +77,7 @@ Requires: client-architecture group 1 ("Web workspace and toolchain")
 
 ## 12. ML wiring, model fetch and geo data
 Requires: photo-intelligence group 2 ("Worker skeleton: configuration, token, health and metrics (`stube-ml`)"); photo-intelligence group 3 ("Model fetch and verification (`stube-ml`)"); photos group 9 ("Offline geocoding and map"); distribution group 3 ("Provisioning and generated credentials")
-TODO-REQUIRES: photo-intelligence ("Container image")
+Requires: photo-intelligence group 24 ("Container image")
 
 - [ ] 12.1 Add the build of photo-intelligence's `stube-ml` image to CI and the contract tests; prove with `deploy/tests/ml_image_test.sh::runs_non_root_with_read_only_root`, `::has_no_model_files`, `::serve_reaches_ready_without_egress`, `::routes_need_the_bearer_token` and `::unhashed_python_requirement_fails_build`
 - [ ] 12.2 Prove model fetching against a local HTTP fixture with `deploy/tests/ml_image_test.sh::checksum_mismatch_deletes_partial_and_exits_non_zero`, `::second_run_makes_no_request`, `::previously_verified_models_survive_a_failed_fetch` and `::profile_argument_selects_models`
