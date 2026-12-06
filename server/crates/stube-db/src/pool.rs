@@ -41,6 +41,10 @@ pub enum DbError {
     /// `database.url` is not a PostgreSQL connection URL.
     #[error("`database.url` is not a valid PostgreSQL connection URL")]
     InvalidUrl,
+    /// A statement changed the transaction's scope settings; it was rolled
+    /// back.
+    #[error("the transaction's scope settings changed inside it; rolled back")]
+    BindingChanged,
     /// A query failed.
     #[error(transparent)]
     Sqlx(#[from] sqlx::Error),

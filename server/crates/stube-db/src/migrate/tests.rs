@@ -306,3 +306,17 @@ fn storage_parameter_reset_and_string_defaults_are_allowed() {
     )
     .unwrap();
 }
+
+#[test]
+fn only_core_db_migration_one_is_trusted() {
+    static SAME_SQL_ELSEWHERE: [Migration; 1] = [crate::CORE_DB_0001];
+    crate::core_migrations().validate().unwrap();
+    let err = MigrationSource::module("files", &SAME_SQL_ELSEWHERE)
+        .validate()
+        .unwrap_err();
+    assert!(matches!(err, MigrateError::NotSchemaOnly { .. }), "{err}");
+    let err = MigrationSource::core("identity", &SAME_SQL_ELSEWHERE)
+        .validate()
+        .unwrap_err();
+    assert!(matches!(err, MigrateError::NotSchemaOnly { .. }), "{err}");
+}

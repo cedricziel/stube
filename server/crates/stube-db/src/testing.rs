@@ -104,6 +104,17 @@ impl TestDb {
         })
     }
 
+    /// Creates a database with the `core/db` migrations applied.
+    ///
+    /// # Errors
+    ///
+    /// Any error creating the database or applying the migrations.
+    pub async fn migrated() -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+        let test_db = Self::new().await?;
+        crate::migrate::migrate(test_db.db(), &[crate::core_migrations()]).await?;
+        Ok(test_db)
+    }
+
     /// The pool, connected as the test role.
     #[must_use]
     pub fn db(&self) -> &Db {

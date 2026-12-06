@@ -12,10 +12,6 @@ use stube_sdk::Migration;
 
 use crate::Db;
 
-/// SHA-256 checksums of migrations exempt from the schema-only check: only
-/// `core/db` migration 1, which defines the isolation helpers and policies.
-const TRUSTED_CHECKSUMS: &[&[u8]] = &[];
-
 /// Versions are stored in an `integer` column.
 const MAX_VERSION: u32 = i32::MAX.unsigned_abs();
 
@@ -94,8 +90,10 @@ impl MigrationSource {
                     found: migration.version,
                 });
             }
-            let trusted = !TRUSTED_CHECKSUMS.is_empty()
-                && TRUSTED_CHECKSUMS.contains(&checksum_of(migration).as_slice());
+            // `core/db` migration 1 defines the helpers and policies; it is
+            // trusted by source, version and exact text, so an edited copy
+            // or another source with the same SQL is still checked.
+            let trusted = self.key == crate::CORE_DB_KEY && *migration == crate::CORE_DB_0001;
             if !trusted {
                 schema_only::check(&self.schema, migration.sql).map_err(|reason| {
                     MigrateError::NotSchemaOnly {
