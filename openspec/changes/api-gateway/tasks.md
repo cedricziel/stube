@@ -62,7 +62,7 @@ Each group is one PR (under ~500 changed lines). Within a task, write the named 
 ## 11. Sealed cursors (scope `server`)
 
 - [x] 11.1 `SealedCursors` over `Sealer::derive("stube/cursor/v1", …)`, registered as the `Cursors` service; failing tests `cursor_round_trips_for_same_caller_and_query`, `cursor_from_other_account_is_validation_400`, `cursor_with_changed_filter_is_validation_400`, `cursor_from_other_operation_is_validation_400`, `tampered_cursor_is_validation_400`.
-- [ ] 11.2 End-to-end paging through a test module; integration tests `walk_120_items_in_pages_of_50`, `invisible_items_never_appear_in_pages`.
+- [x] 11.2 End-to-end paging through a test module; integration tests `walk_120_items_in_pages_of_50`, `invisible_items_never_appear_in_pages`.
 
 ## 12. Changes (scope `server`)
 

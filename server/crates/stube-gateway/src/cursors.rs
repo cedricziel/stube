@@ -118,6 +118,9 @@ fn refused() -> Problem {
 }
 
 #[cfg(test)]
+mod paging;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::testing::{sealer, user};
