@@ -7,6 +7,7 @@ use std::fmt;
 
 use crate::module::{Capability, Manifest};
 use crate::registry::StartupOrder;
+use crate::snapshot::{BackfillDecl, BackfillValidator, SnapshotSource, SnapshotSourceValidator};
 
 /// Something a module adds to the core: a route, a tool, a well-known claim, …
 ///
@@ -231,11 +232,14 @@ pub struct Validators {
 }
 
 impl Validators {
-    /// The validators for the kinds the SDK itself defines ([`WellKnownClaim`]).
+    /// The validators for the kinds the SDK itself defines: [`WellKnownClaim`],
+    /// snapshot sources and [`BackfillDecl`].
     #[must_use]
     pub fn new() -> Self {
         let mut validators = Self::default();
         validators.insert::<WellKnownClaim>(Box::new(WellKnownClaimValidator));
+        validators.insert::<Box<dyn SnapshotSource>>(Box::new(SnapshotSourceValidator));
+        validators.insert::<BackfillDecl>(Box::new(BackfillValidator));
         validators
     }
 
@@ -426,6 +430,7 @@ fn undeclared_capabilities(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::snapshot::SnapshotRecord;
     use crate::{Capability, Manifest, Module, ModuleError, ModulesConfig, Registry};
 
     /// A keyed test contribution.
@@ -750,5 +755,101 @@ mod tests {
             c.add(WellKnownClaim::new(self.1, self.2));
             Ok(())
         }
+    }
+
+    struct Source(&'static str);
+
+    impl SnapshotSource for Source {
+        fn event_type_prefix(&self) -> &'static str {
+            self.0
+        }
+    }
+
+    fn snapshots(
+        modules: Vec<(&'static str, Contribute)>,
+    ) -> Result<Collected, Vec<ContributionError>> {
+        let mut registry = Registry::default();
+        for (id, contribute) in modules {
+            registry
+                .register(Box::new(Contributing(id, contribute)))
+                .unwrap();
+        }
+        let order = registry
+            .resolve(&ModulesConfig::default().disable("contacts-off"))
+            .unwrap();
+        collect(&order, &Validators::new())
+    }
+
+    #[test]
+    fn backfill_with_a_source_is_accepted() {
+        let collected = snapshots(vec![
+            ("contacts", |c| {
+                c.add::<Box<dyn SnapshotSource>>(Box::new(Source("dev.stube.contacts.contact")));
+            }),
+            ("calendar", |c| {
+                c.add(BackfillDecl::new("birthdays", "dev.stube.contacts.contact"));
+            }),
+            ("contacts-off", |_| {}),
+        ])
+        .unwrap();
+
+        assert_eq!(collected.contributions.get::<BackfillDecl>().count(), 1);
+    }
+
+    #[test]
+    fn backfill_without_snapshot_source_fails() {
+        let errors = snapshots(vec![
+            ("contacts-off", |c| {
+                c.add::<Box<dyn SnapshotSource>>(Box::new(Source("dev.stube.contacts.contact")));
+            }),
+            ("calendar", |c| {
+                c.add(BackfillDecl::new("birthdays", "dev.stube.contacts.contact"));
+            }),
+        ])
+        .unwrap_err();
+
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].modules, ["calendar"]);
+        assert_eq!(errors[0].kind, "backfill");
+        assert_eq!(errors[0].item, "dev.stube.contacts.contact");
+        let message = errors[0].to_string();
+        assert!(message.contains("`calendar`") && message.contains("dev.stube.contacts.contact"));
+    }
+
+    #[test]
+    fn second_snapshot_source_for_prefix_fails() {
+        let errors = snapshots(vec![
+            ("contacts", |c| {
+                c.add::<Box<dyn SnapshotSource>>(Box::new(Source("dev.stube.contacts.contact")));
+            }),
+            ("people", |c| {
+                c.add::<Box<dyn SnapshotSource>>(Box::new(Source("dev.stube.contacts.contact")));
+            }),
+            ("contacts-off", |_| {}),
+        ])
+        .unwrap_err();
+
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].modules, ["contacts", "people"]);
+        assert_eq!(errors[0].kind, "snapshot-source");
+        assert_eq!(errors[0].item, "dev.stube.contacts.contact");
+    }
+
+    #[test]
+    fn snapshot_record_type_has_snapshot_suffix() {
+        let source = Source("dev.stube.contacts.contact");
+        assert_eq!(source.event_type(), "dev.stube.contacts.contact.snapshot");
+
+        let subject: crate::GlobalId =
+            "stube:contacts:contact:0193a4f2-7c1e-7b3a-9f00-4d2c1a7e5b10"
+                .parse()
+                .unwrap();
+        let record = SnapshotRecord::new(
+            subject.clone(),
+            serde_json::json!({"birthday": "1990-04-01"}),
+            time::OffsetDateTime::UNIX_EPOCH,
+        );
+        assert_eq!(record.subject, subject);
+        assert_eq!(record.data["birthday"], "1990-04-01");
     }
 }
