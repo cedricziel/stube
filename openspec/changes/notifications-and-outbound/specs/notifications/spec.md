@@ -256,6 +256,11 @@ On `dev.stube.core.share.created` the system SHALL notify, with kind `core.share
 - **WHEN** the event's recipient is not listed among the accounts that can view the object, for example because the share expired before delivery
 - **THEN** no notification is created for that recipient
 
+#### Scenario: Any module's object
+
+- **WHEN** X shares a Files folder and, separately, a Photos album with account Y
+- **THEN** Y has two `core.share-received` notifications in category `sharing`, governed by one set of channel preferences, and neither module contributed a notification kind for it
+
 #### Scenario: Household-wide share
 
 - **WHEN** X shares album A with the whole household
