@@ -18,6 +18,7 @@ use time::OffsetDateTime;
 use crate::clock::Clock;
 use crate::crypto::{OpaqueKind, OpaqueToken, RandomError};
 use crate::oauth::redirect;
+use crate::tokens::keys::KeyAlg;
 
 /// The mobile and desktop apps' client ID.
 pub const APP_CLIENT_ID: &str = "stube-app";
@@ -34,6 +35,11 @@ pub const GRANT_AUTHORIZATION_CODE: &str = "authorization_code";
 pub const GRANT_REFRESH_TOKEN: &str = "refresh_token";
 /// The token exchange grant (RFC 8693), used to switch households.
 pub const GRANT_TOKEN_EXCHANGE: &str = "urn:ietf:params:oauth:grant-type:token-exchange";
+/// A public client: no client authentication.
+pub const AUTH_NONE: &str = "none";
+/// HTTP Basic client authentication with a secret.
+pub const AUTH_CLIENT_SECRET_BASIC: &str = "client_secret_basic";
+
 /// The device authorization grant (RFC 8628).
 pub const GRANT_DEVICE_CODE: &str = "urn:ietf:params:oauth:grant-type:device_code";
 
@@ -95,8 +101,10 @@ pub struct Client {
     pub claimed_redirect_uris: &'static [&'static str],
     /// Grants it may use.
     pub grant_types: Vec<String>,
-    /// `none` (public) or `client_secret_basic`.
+    /// [`AUTH_NONE`] (public) or [`AUTH_CLIENT_SECRET_BASIC`].
     pub auth_method: String,
+    /// The algorithm its ID tokens are signed with.
+    pub id_token_alg: KeyAlg,
     /// When it was registered.
     pub created_at: OffsetDateTime,
     /// When it last obtained a token.
@@ -186,39 +194,21 @@ type Row = (
     Vec<String>,
     Vec<String>,
     String,
+    String,
     OffsetDateTime,
     Option<OffsetDateTime>,
 );
 
-/// A dynamic client to register (RFC 7591), already validated.
+/// A dynamic client to register (RFC 7591), validated by
+/// [`crate::oauth::register`].
 #[derive(Debug, Clone)]
-#[non_exhaustive]
-pub struct NewDynamicClient {
-    /// Display name.
+pub(crate) struct NewDynamicClient {
     pub name: String,
-    /// Valid redirect URIs (see [`redirect::validate`]).
     pub redirect_uris: Vec<String>,
-    /// Allowed grants.
     pub grant_types: Vec<String>,
-    /// Whether the client authenticates with a secret
-    /// (`client_secret_basic`) rather than being public (`none`).
-    pub confidential: bool,
-    /// `RS256` or `EdDSA`.
-    pub id_token_alg: &'static str,
-}
-
-impl NewDynamicClient {
-    /// A public client named `name`.
-    #[must_use]
-    pub fn new(name: String, redirect_uris: Vec<String>, grant_types: Vec<String>) -> Self {
-        Self {
-            name,
-            redirect_uris,
-            grant_types,
-            confidential: false,
-            id_token_alg: "RS256",
-        }
-    }
+    /// [`AUTH_NONE`] or [`AUTH_CLIENT_SECRET_BASIC`].
+    pub auth_method: &'static str,
+    pub id_token_alg: KeyAlg,
 }
 
 /// The client registry.
@@ -286,20 +276,15 @@ impl Clients {
     /// # Errors
     ///
     /// [`ClientError::Random`] or [`ClientError::Db`].
-    pub async fn register_dynamic(
+    pub(crate) async fn register_dynamic(
         &self,
         new: NewDynamicClient,
     ) -> Result<(Client, Option<OpaqueToken>), ClientError> {
         let id = OpaqueToken::generate(OpaqueKind::Bare)?;
-        let secret = if new.confidential {
+        let secret = if new.auth_method == AUTH_CLIENT_SECRET_BASIC {
             Some(OpaqueToken::generate(OpaqueKind::ClientSecret)?)
         } else {
             None
-        };
-        let auth_method = if new.confidential {
-            "client_secret_basic"
-        } else {
-            "none"
         };
         let now = self.clock.now();
         let mut tx = self.db.instance_tx().await?;
@@ -313,8 +298,8 @@ impl Clients {
         .bind(&new.name)
         .bind(&new.redirect_uris)
         .bind(&new.grant_types)
-        .bind(auth_method)
-        .bind(new.id_token_alg)
+        .bind(new.auth_method)
+        .bind(new.id_token_alg.as_str())
         .bind(secret.as_ref().map(|s| s.hash().as_bytes().to_vec()))
         .bind(now)
         .execute(tx.conn())
@@ -327,7 +312,8 @@ impl Clients {
             redirect_uris: new.redirect_uris,
             claimed_redirect_uris: &[],
             grant_types: new.grant_types,
-            auth_method: auth_method.to_owned(),
+            auth_method: new.auth_method.to_owned(),
+            id_token_alg: new.id_token_alg,
             created_at: now,
             last_used_at: None,
         };
@@ -364,7 +350,7 @@ impl Clients {
         let mut tx = self.db.instance_tx().await?;
         let row: Option<Row> = sqlx::query_as(
             "SELECT id, kind, name, redirect_uris, grant_types, auth_method, \
-             created_at, last_used_at FROM core.oauth_clients WHERE id = $1",
+             id_token_alg, created_at, last_used_at FROM core.oauth_clients WHERE id = $1",
         )
         .bind(id)
         .fetch_optional(tx.conn())
@@ -403,8 +389,20 @@ impl Clients {
 }
 
 fn decode(row: Row) -> Result<Client, ClientError> {
-    let (id, kind, name, redirect_uris, grant_types, auth_method, created_at, last_used_at) = row;
-    let Some(kind) = ClientKind::parse(&kind) else {
+    let (
+        id,
+        kind,
+        name,
+        redirect_uris,
+        grant_types,
+        auth_method,
+        id_token_alg,
+        created_at,
+        last_used_at,
+    ) = row;
+    let (Some(kind), Some(id_token_alg)) =
+        (ClientKind::parse(&kind), KeyAlg::from_jose(&id_token_alg))
+    else {
         return Err(ClientError::Corrupt(id));
     };
     let claimed_redirect_uris = match kind {
@@ -422,6 +420,7 @@ fn decode(row: Row) -> Result<Client, ClientError> {
         claimed_redirect_uris,
         grant_types,
         auth_method,
+        id_token_alg,
         created_at,
         last_used_at,
     })

@@ -10,9 +10,10 @@ use axum::body::Body;
 use http::{Method, Request, StatusCode, header};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
+use stube_identity::authn::ip::ClientIpConfig;
 use stube_identity::authn::throttle::Throttle;
 use stube_identity::oauth::clients::{ClientKind, Clients};
-use stube_identity::oauth::register::{self, RegisterConfig};
+use stube_identity::oauth::register;
 use tower::ServiceExt;
 
 use common::Fixture;
@@ -22,7 +23,7 @@ fn router(fx: &Fixture) -> axum::Router {
         Clients::new(fx.db().clone(), fx.clock.clone()),
         Throttle::new(fx.db().clone()),
         fx.clock.clone(),
-        RegisterConfig::default(),
+        ClientIpConfig::default(),
     )
 }
 

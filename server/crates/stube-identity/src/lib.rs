@@ -127,7 +127,7 @@ pub const PAGE_PATHS: &[&str] = &[
 #[derive(Debug, Clone)]
 pub struct Identity {
     pages: pages::Pages,
-    metadata: axum::Router,
+    protocol: axum::Router,
     _background: std::sync::Arc<Background>,
 }
 
@@ -179,19 +179,17 @@ impl Identity {
         }
         let clients = oauth::clients::Clients::new(db.clone(), clock.clone());
         clients.seed_first_party().await?;
+        let client_ip =
+            authn::ip::ClientIpConfig::new(server.trusted_proxies, config.forwarded_header);
         let registration = oauth::register::router(
             clients.clone(),
             authn::throttle::Throttle::new(db.clone()),
             clock.clone(),
-            oauth::register::RegisterConfig::new(
-                server.trusted_proxies.clone(),
-                config.forwarded_header,
-            ),
+            client_ip.clone(),
         );
         let server_url = server.public_url.clone();
         let mut page_config = pages::PagesConfig::new(server.public_url);
-        page_config.trusted_proxies = server.trusted_proxies;
-        page_config.forwarded_header = config.forwarded_header;
+        page_config.client_ip = client_ip;
         let pages = pages::Pages::new(
             page_config,
             pages::PageServices::new(
@@ -207,7 +205,7 @@ impl Identity {
         let keys = tokens::keys::SigningKeys::new(db.clone(), sealer_for_keys, clock.clone());
         // Keys exist before anything is served; afterwards hourly checks.
         keys.rotate().await?;
-        let metadata = oauth::metadata::router(&server_url, keys.clone()).merge(registration);
+        let protocol = oauth::metadata::router(&server_url, keys.clone()).merge(registration);
         let rotation = tokio::spawn(async move {
             let mut every = tokio::time::interval(ROTATION_INTERVAL);
             every.tick().await;
@@ -235,7 +233,7 @@ impl Identity {
         });
         Ok(Self {
             pages,
-            metadata,
+            protocol,
             _background: std::sync::Arc::new(Background(vec![
                 sweep.abort_handle(),
                 rotation.abort_handle(),
@@ -247,6 +245,6 @@ impl Identity {
     /// the discovery documents, the JWK Set and dynamic client registration,
     /// to mount at [`PAGE_PATHS`].
     pub fn protocol_router(&self) -> axum::Router {
-        self.pages.router().merge(self.metadata.clone())
+        self.pages.router().merge(self.protocol.clone())
     }
 }

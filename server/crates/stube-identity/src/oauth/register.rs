@@ -10,28 +10,28 @@
 //! (`client_uri`, `logo_uri`, …) are ignored, so nothing a client claims
 //! about itself is shown as fact.
 
-use std::net::SocketAddr;
 use std::sync::Arc;
 
 use axum::extract::rejection::JsonRejection;
-use axum::extract::{ConnectInfo, DefaultBodyLimit, State};
+use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
-use axum::{Extension, Json, Router};
-use ipnet::IpNet;
+use axum::{Json, Router};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 use serde_json::{Value, json};
 use stube_sdk::problem::{CoreProblem, Problem};
 
-use crate::authn::ip::{ForwardedHeader, client_ip};
+use crate::authn::ip::ClientIpConfig;
 use crate::authn::throttle::{Bucket, Throttle, ThrottleError, ip_key};
 use crate::clock::Clock;
 use crate::oauth::clients::{
-    Clients, GRANT_AUTHORIZATION_CODE, GRANT_DEVICE_CODE, GRANT_REFRESH_TOKEN, NewDynamicClient,
+    AUTH_CLIENT_SECRET_BASIC, AUTH_NONE, Clients, GRANT_AUTHORIZATION_CODE, GRANT_DEVICE_CODE,
+    GRANT_REFRESH_TOKEN, NewDynamicClient,
 };
 use crate::oauth::redirect;
+use crate::tokens::keys::KeyAlg;
 
 /// Largest registration body accepted.
 const MAX_BODY: usize = 16 * 1024;
@@ -44,33 +44,12 @@ const MAX_NAME_CHARS: usize = 100;
 /// The name of a client that registered none.
 const DEFAULT_NAME: &str = "Unnamed client";
 
-/// How the endpoint finds the client IP (design.md §7).
-#[derive(Debug, Clone, Default)]
-#[non_exhaustive]
-pub struct RegisterConfig {
-    /// `server.trusted_proxies`.
-    pub trusted_proxies: Vec<IpNet>,
-    /// `identity.forwarded_header`.
-    pub forwarded_header: ForwardedHeader,
-}
-
-impl RegisterConfig {
-    /// Proxies trusted to name the client, and the header they write.
-    #[must_use]
-    pub fn new(trusted_proxies: Vec<IpNet>, forwarded_header: ForwardedHeader) -> Self {
-        Self {
-            trusted_proxies,
-            forwarded_header,
-        }
-    }
-}
-
 #[derive(Clone)]
 struct Registrar {
     clients: Clients,
     throttle: Throttle,
     clock: Arc<dyn Clock>,
-    config: Arc<RegisterConfig>,
+    client_ip: Arc<ClientIpConfig>,
 }
 
 /// The `POST /oauth/register` route, callable from any origin (it carries
@@ -79,7 +58,7 @@ pub fn router(
     clients: Clients,
     throttle: Throttle,
     clock: Arc<dyn Clock>,
-    config: RegisterConfig,
+    client_ip: ClientIpConfig,
 ) -> Router {
     Router::new()
         .route("/oauth/register", post(register))
@@ -94,48 +73,47 @@ pub fn router(
             clients,
             throttle,
             clock,
-            config: Arc::new(config),
+            client_ip: Arc::new(client_ip),
         })
 }
 
 /// The registration request; unknown members are ignored (RFC 7591 §2).
 #[derive(Debug, Deserialize)]
 struct Request {
-    #[serde(default)]
     redirect_uris: Option<Vec<String>>,
-    #[serde(default)]
     client_name: Option<String>,
-    #[serde(default)]
     grant_types: Option<Vec<String>>,
-    #[serde(default)]
     response_types: Option<Vec<String>>,
-    #[serde(default)]
     token_endpoint_auth_method: Option<String>,
-    #[serde(default)]
     id_token_signed_response_alg: Option<String>,
-    #[serde(default)]
     jwks_uri: Option<IgnoredAny>,
-    #[serde(default)]
     jwks: Option<IgnoredAny>,
+}
+
+/// The `error` of an RFC 7591 §3.2.2 response.
+#[derive(Debug, Clone, Copy)]
+enum ErrorCode {
+    ClientMetadata,
+    RedirectUri,
 }
 
 /// An RFC 7591 §3.2.2 error.
 #[derive(Debug)]
 struct Refusal {
-    error: &'static str,
+    code: ErrorCode,
     description: String,
 }
 
 fn metadata(description: impl Into<String>) -> Refusal {
     Refusal {
-        error: "invalid_client_metadata",
+        code: ErrorCode::ClientMetadata,
         description: description.into(),
     }
 }
 
 fn redirect_refusal(description: impl Into<String>) -> Refusal {
     Refusal {
-        error: "invalid_redirect_uri",
+        code: ErrorCode::RedirectUri,
         description: description.into(),
     }
 }
@@ -144,7 +122,13 @@ impl IntoResponse for Refusal {
     fn into_response(self) -> Response {
         no_store(
             StatusCode::BAD_REQUEST,
-            &json!({"error": self.error, "error_description": self.description}),
+            &json!({
+                "error": match self.code {
+                    ErrorCode::ClientMetadata => "invalid_client_metadata",
+                    ErrorCode::RedirectUri => "invalid_redirect_uri",
+                },
+                "error_description": self.description,
+            }),
         )
     }
 }
@@ -158,6 +142,10 @@ fn no_store(status: StatusCode, body: &Value) -> Response {
                 HeaderValue::from_static("application/json"),
             ),
             (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
+            (
+                header::X_CONTENT_TYPE_OPTIONS,
+                HeaderValue::from_static("nosniff"),
+            ),
         ],
         body.to_string(),
     )
@@ -166,22 +154,13 @@ fn no_store(status: StatusCode, body: &Value) -> Response {
 
 async fn register(
     State(registrar): State<Registrar>,
-    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    extensions: http::Extensions,
     headers: HeaderMap,
-    body: Result<Json<Value>, JsonRejection>,
+    body: Result<Json<Request>, JsonRejection>,
 ) -> Response {
-    let Some(Extension(ConnectInfo(peer))) = peer else {
-        tracing::error!(
-            "the listener records no client address (ConnectInfo); refusing a client registration"
-        );
+    let Some(ip) = registrar.client_ip.resolve(&extensions, &headers) else {
         return Problem::core(CoreProblem::Internal).into_response();
     };
-    let ip = client_ip(
-        peer.ip(),
-        &headers,
-        &registrar.config.trusted_proxies,
-        registrar.config.forwarded_header,
-    );
     // Counted before anything is evaluated, failures included.
     match registrar
         .throttle
@@ -197,15 +176,11 @@ async fn register(
     }
     let new = match body
         .map_err(|rejection| metadata(rejection.body_text()))
-        .and_then(|Json(value)| {
-            serde_json::from_value::<Request>(value).map_err(|e| metadata(e.to_string()))
-        })
-        .and_then(validate)
+        .and_then(|Json(request)| validate(request))
     {
         Ok(new) => new,
         Err(refusal) => return refusal.into_response(),
     };
-    let alg = new.id_token_alg;
     match registrar.clients.register_dynamic(new).await {
         Ok((client, secret)) => {
             let mut doc = json!({
@@ -216,7 +191,7 @@ async fn register(
                 "grant_types": client.grant_types,
                 "response_types": response_types(&client.grant_types),
                 "token_endpoint_auth_method": client.auth_method,
-                "id_token_signed_response_alg": alg,
+                "id_token_signed_response_alg": client.id_token_alg.as_str(),
             });
             if let Some(secret) = secret {
                 doc["client_secret"] = secret.expose().into();
@@ -244,13 +219,14 @@ fn validate(request: Request) -> Result<NewDynamicClient, Refusal> {
     if request.jwks_uri.is_some() || request.jwks.is_some() {
         return Err(metadata("jwks_uri and jwks are not supported"));
     }
-    let confidential = match request
+    // RFC 7591 §2: the default method is client_secret_basic.
+    let auth_method = match request
         .token_endpoint_auth_method
         .as_deref()
-        .unwrap_or("client_secret_basic")
+        .unwrap_or(AUTH_CLIENT_SECRET_BASIC)
     {
-        "none" => false,
-        "client_secret_basic" => true,
+        AUTH_NONE => AUTH_NONE,
+        AUTH_CLIENT_SECRET_BASIC => AUTH_CLIENT_SECRET_BASIC,
         other => {
             return Err(metadata(format!(
                 "token_endpoint_auth_method {other} is not supported; use none or client_secret_basic"
@@ -290,13 +266,12 @@ fn validate(request: Request) -> Result<NewDynamicClient, Refusal> {
         }
     }
     let id_token_alg = match request.id_token_signed_response_alg.as_deref() {
-        None | Some("RS256") => "RS256",
-        Some("EdDSA") => "EdDSA",
-        Some(other) => {
-            return Err(metadata(format!(
-                "id_token_signed_response_alg {other} is not supported; use RS256 or EdDSA"
-            )));
-        }
+        None => KeyAlg::RS256,
+        Some(alg) => KeyAlg::from_jose(alg).ok_or_else(|| {
+            metadata(format!(
+                "id_token_signed_response_alg {alg} is not supported; use RS256 or EdDSA"
+            ))
+        })?,
     };
     let redirect_uris = request.redirect_uris.unwrap_or_default();
     if code_flow && redirect_uris.is_empty() {
@@ -330,8 +305,11 @@ fn validate(request: Request) -> Result<NewDynamicClient, Refusal> {
             name.to_owned()
         }
     };
-    let mut new = NewDynamicClient::new(name, redirect_uris, grant_types);
-    new.confidential = confidential;
-    new.id_token_alg = id_token_alg;
-    Ok(new)
+    Ok(NewDynamicClient {
+        name,
+        redirect_uris,
+        grant_types,
+        auth_method,
+        id_token_alg,
+    })
 }
