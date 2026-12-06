@@ -3,12 +3,14 @@
   import { listAll } from "../api.ts";
   import { dateTime } from "../format.ts";
   import Loaded from "../Loaded.svelte";
-  import type { RecoveryEntry } from "./api.ts";
+  import type { Named, RecoveryEntry } from "./api.ts";
 
   let { ctx }: { ctx: ModuleContext } = $props();
 
   let entries: RecoveryEntry[] = $state([]);
   const when = (iso: string) => dateTime(ctx.session, iso);
+  const nameOf = (named: Named | null) =>
+    named?.display_name ?? "A deleted account";
 
   async function load(): Promise<void> {
     entries = await listAll<RecoveryEntry>(
@@ -29,8 +31,9 @@
     {#each entries as entry (entry.id)}
       <li class="row">
         <span class="type-body">
-          {entry.issued_by.display_name} issued a recovery link for {entry
-            .account.display_name}
+          {nameOf(entry.issued_by)} issued a recovery link for {nameOf(
+            entry.account,
+          )}
         </span>
         <span class="type-meta muted">
           {when(entry.issued_at)} · {entry.used_at

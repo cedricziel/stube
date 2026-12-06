@@ -2,7 +2,7 @@
   import type { ModuleContext, ProblemError } from "@stube/sdk";
   import { Button, Select, TextField } from "@stube/ui";
   import { SvelteSet } from "svelte/reactivity";
-  import { asProblem, call, explain, unshown } from "../api.ts";
+  import { asProblem, call, explain, formMessage } from "../api.ts";
   import Loaded from "../Loaded.svelte";
   import type { JoinRule, JoinRules, TrustedProvider } from "./api.ts";
   import { ROLE_LABELS } from "./roles.ts";
@@ -17,33 +17,40 @@
     value,
     label: ROLE_LABELS[value],
   }));
-  /** The pointers whose errors a field shows; others go to the form's message. */
-  const FIELDS = ["/claim", "/value"];
 
   let rules: JoinRule[] = $state([]);
   let providers: readonly TrustedProvider[] = $state([]);
   let providerId = $state("");
-  let matchKind: JoinRule["match_kind"] = $state("email_domain");
+  let matchKind = $state<JoinRule["match_kind"]>("email_domain");
   let claim = $state("");
   let value = $state("");
-  let role: JoinRule["role"] = $state("member");
+  let role = $state<JoinRule["role"]>("member");
   let adding = $state(false);
   let problem = $state<ProblemError | null>(null);
   let failure: string | null = $state(null);
   const removing = new SvelteSet<string>();
+  /** Kept until the rule is created, so trying again cannot add it twice. */
+  let key = crypto.randomUUID();
+  /** The request body `key` belongs to; a different rule is a new request. */
+  let keyFor = "";
+
+  /** The pointers whose errors a field shows; others go to the form's message. */
+  const fields = $derived(
+    matchKind === "claim" ? ["/claim", "/value"] : ["/value"],
+  );
 
   const providerOptions = $derived(
     providers.map((p) => ({ value: p.id, label: p.display_name })),
   );
   /** The problem's title, unless a field shows one of its errors. */
-  const general = $derived(unshown(problem, FIELDS)?.title);
+  const general = $derived(formMessage(problem, fields));
 
   const providerName = (id: string) =>
     providers.find((p) => p.id === id)?.display_name ?? id;
   const describeMatch = (rule: JoinRule) =>
     rule.match_kind === "email_domain"
       ? `Verified email at ${rule.value}`
-      : `Claim ${rule.claim ?? ""} is ${rule.value}`;
+      : `Claim ${rule.claim ?? "(unnamed)"} is ${rule.value}`;
 
   async function load(): Promise<void> {
     const { data } = await call<JoinRules>(
@@ -63,22 +70,26 @@
     adding = true;
     problem = null;
     failure = null;
+    const body = {
+      provider_id: providerId,
+      match_kind: matchKind,
+      ...(matchKind === "claim" ? { claim: claim.trim() } : {}),
+      value: value.trim(),
+      role,
+    };
+    const sent = JSON.stringify(body);
+    if (keyFor !== sent) {
+      key = crypto.randomUUID();
+      keyFor = sent;
+    }
     try {
       const { data } = await call<JoinRule>(
         ctx.api,
         "POST",
         "/household/join-rules",
-        {
-          body: {
-            provider_id: providerId,
-            match_kind: matchKind,
-            ...(matchKind === "claim" ? { claim: claim.trim() } : {}),
-            value: value.trim(),
-            role,
-          },
-          signal: ctx.signal,
-        },
+        { body, idempotencyKey: key, signal: ctx.signal },
       );
+      keyFor = "";
       rules = [...rules, data];
       claim = "";
       value = "";
@@ -87,6 +98,10 @@
       );
     } catch (error) {
       problem = asProblem(error);
+      // The server stores a refusal under its key; only an unanswered request, a server
+      // failure or one still running (409) keeps the key for the next try.
+      if (problem.status > 0 && problem.status < 500 && problem.status !== 409)
+        keyFor = "";
     } finally {
       adding = false;
     }

@@ -2,7 +2,7 @@
   import type { ModuleContext, ProblemError } from "@stube/sdk";
   import { Button, TextField } from "@stube/ui";
   import { untrack } from "svelte";
-  import { asProblem, call, describe, unshown } from "../../api.ts";
+  import { asProblem, call, formMessage } from "../../api.ts";
   import type { Me } from "../api.ts";
   import { grouped, newSecret, otpauthUri } from "./totp.ts";
 
@@ -28,10 +28,7 @@
   let problem: ProblemError | null = $state(null);
 
   const FIELDS = ["/password", "/totp_code", "/totp_secret"];
-  const general = $derived.by(() => {
-    const left = unshown(problem, FIELDS);
-    return left && describe(left);
-  });
+  const general = $derived(formMessage(problem, FIELDS));
 
   async function save(event: SubmitEvent): Promise<void> {
     event.preventDefault();

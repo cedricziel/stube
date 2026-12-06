@@ -104,8 +104,9 @@ export interface JoinRules {
 /** An entry of `GET /api/v1/household/audit/recoveries` (identity `core.recovery_audit`). */
 export interface RecoveryEntry {
   readonly id: string;
-  readonly account: Named;
-  readonly issued_by: Named;
+  /** Null once the account was deleted. */
+  readonly account: Named | null;
+  readonly issued_by: Named | null;
   readonly issued_at: string;
   readonly used_at: string | null;
 }

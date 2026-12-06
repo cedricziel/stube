@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { ModuleContext, ProblemError } from "@stube/sdk";
   import { Button, TextField } from "@stube/ui";
-  import { asProblem, call, unshown } from "../api.ts";
+  import { asProblem, call, formMessage } from "../api.ts";
   import Loaded from "../Loaded.svelte";
   import type { Me } from "./api.ts";
 
@@ -16,7 +16,7 @@
 
   const FIELDS = ["/username", "/display_name"];
   /** The problem's title, unless a field shows one of its errors. */
-  const general = $derived(unshown(problem, FIELDS)?.title);
+  const general = $derived(formMessage(problem, FIELDS));
 
   /** Shows the server's version; with `keepEdits`, only in fields the person has not edited. */
   function show(me: Me, tag: string | null, keepEdits = false): void {

@@ -147,7 +147,7 @@ describe("Admin: sign-in", () => {
     expect((await rulesList()).getAllByRole("listitem")).toHaveLength(2);
   });
 
-  it("error_without_field_shows_title", async () => {
+  it("unshown_field_error_shows_its_detail", async () => {
     const user = userEvent.setup();
     openAdmin({
       route: "/sign-in",
@@ -156,8 +156,12 @@ describe("Admin: sign-in", () => {
         "POST /api/v1/household/join-rules": problem(
           400,
           "urn:stube:problem:validation",
-          "This provider is not trusted for joining",
-          { errors: [{ pointer: "/provider_id", detail: "Not trusted" }] },
+          "Validation failed",
+          {
+            errors: [
+              { pointer: "/provider_id", detail: "Not trusted for joining" },
+            ],
+          },
         ),
       },
     });
@@ -168,8 +172,40 @@ describe("Admin: sign-in", () => {
     );
     await user.click(screen.getByRole("button", { name: "Add rule" }));
     expect((await screen.findByRole("alert")).textContent).toContain(
-      "This provider is not trusted for joining",
+      "Not trusted for joining",
     );
+  });
+
+  it("retried_rule_reuses_idempotency_key", async () => {
+    const user = userEvent.setup();
+    const keys: (string | null)[] = [];
+    const bodies: unknown[] = [];
+    openAdmin({
+      route: "/sign-in",
+      api: {
+        ...api,
+        "POST /api/v1/household/join-rules": (r: Request) => {
+          keys.push(r.headers.get("Idempotency-Key"));
+          if (keys.length === 1) throw new TypeError("Failed to fetch");
+          return create(bodies)(r);
+        },
+      },
+    });
+    await rulesList();
+    await user.type(
+      screen.getByRole("textbox", { name: "Email domain" }),
+      "kids.example",
+    );
+    const add = screen.getByRole("button", { name: "Add rule" });
+    await user.click(add);
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "Stube could not be reached",
+    );
+    await user.click(add);
+    await (await rulesList()).findByText("Verified email at kids.example");
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).toBeTruthy();
+    expect(keys[1]).toBe(keys[0]);
   });
 
   it("no_trusted_provider_hides_form", async () => {
@@ -220,6 +256,25 @@ describe("Admin: sign-in", () => {
     );
     expect(entry?.textContent).toContain("Nov 30, 2026");
     expect(entry?.textContent).toContain("Used");
+  });
+
+  it("recovery_by_deleted_account_still_listed", async () => {
+    openAdmin({
+      route: "/sign-in",
+      api: {
+        ...api,
+        "GET /api/v1/household/audit/recoveries": {
+          items: [{ ...recoveries.items[0], issued_by: null, used_at: null }],
+        },
+      },
+    });
+    const audit = within(
+      await screen.findByRole("list", { name: "Recovery links" }),
+    );
+    expect(
+      audit.getByText(/A deleted account issued a recovery link for Ada/),
+    ).toBeTruthy();
+    expect(audit.getByText(/Not used/)).toBeTruthy();
   });
 
   it("empty_recovery_audit_says_so", async () => {
