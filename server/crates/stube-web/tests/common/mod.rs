@@ -38,7 +38,10 @@ pub struct Harness {
     pub clock: Arc<ManualClock>,
     /// Identity's pages and the BFF.
     pub router: axum::Router,
-    _identity: Identity,
+    /// The BFF's services, which the router serves.
+    pub bff: BffServices,
+    /// Identity, started.
+    pub identity: Identity,
     _dir: tempfile::TempDir,
 }
 
@@ -125,21 +128,23 @@ impl Harness {
         )
         .await
         .unwrap();
+        let bff = BffServices::new(
+            db,
+            sealer,
+            identity.web_token_service(),
+            ORIGIN.parse().unwrap(),
+            Vec::new(),
+            clock.clone(),
+        );
         let router = identity
             .protocol_router()
-            .merge(stube_web::bff_router(BffServices::new(
-                db,
-                sealer,
-                identity.web_token_service(),
-                ORIGIN.parse().unwrap(),
-                Vec::new(),
-                clock.clone(),
-            )));
+            .merge(stube_web::bff_router(bff.clone()));
         Self {
             test_db,
             clock,
             router,
-            _identity: identity,
+            bff,
+            identity,
             _dir: dir,
         }
     }
@@ -280,7 +285,15 @@ impl Harness {
     pub async fn sign_in_until_callback(&self, browser: &mut Browser, query: &str) -> Answer {
         let login = self.get(browser, &format!("/bff/login?{query}")).await;
         assert_eq!(login.status, StatusCode::SEE_OTHER, "{}", login.body);
-        let page = self.get(browser, login.location().unwrap()).await;
+        self.authorize_until_callback(browser, login.location().unwrap())
+            .await
+    }
+
+    /// Runs the authorization request `authorize` (a URI) up to identity's
+    /// redirect to the callback, allowing on the "Continue as" page; returns
+    /// that redirect.
+    pub async fn authorize_until_callback(&self, browser: &mut Browser, authorize: &str) -> Answer {
+        let page = self.get(browser, authorize).await;
         if page.status == StatusCode::SEE_OTHER {
             return page;
         }

@@ -16,7 +16,7 @@ mod serve;
 pub mod shell;
 pub mod validator;
 
-pub use bff::BffServices;
+pub use bff::{BffServices, WebSessions};
 pub use bundles::Bundles;
 pub use config::{WebConfig, WebConfigError};
 pub use migrations::migrations;

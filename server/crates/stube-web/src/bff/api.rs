@@ -1,0 +1,267 @@
+//! The web session on the API (design D16, API authentication): the gateway
+//! hands the `__Host-stube_web` cookie of a REST request to [`WebSessions`],
+//! which answers with the session's access token and CSRF token; the gateway
+//! then verifies the token like any bearer token.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use http::Method;
+use stube_gateway::{WebCredential, WebSessionAuthenticator};
+use stube_identity::web::{AccessToken, WebTokenError};
+use stube_sdk::{BoxFuture, CoreProblem, Problem};
+use time::{Duration, OffsetDateTime};
+use uuid::Uuid;
+
+use super::BffServices;
+use super::store::{self, Family};
+
+/// Paths under this prefix use the session's admin family, if it has one.
+const ADMIN_PREFIX: &str = "/api/v1/admin/";
+/// How many refreshes run at once, process-wide; the pool has 10 connections
+/// by default, and a refresh holds two.
+const MAX_REFRESHES: usize = 2;
+/// How long before it expires an access token is replaced.
+const EARLY: Duration = Duration::seconds(60);
+
+/// A web session's token family.
+type Key = (Uuid, Family);
+
+/// Access tokens of web sessions by session and family, only ever in process
+/// memory, and the refreshes in flight.
+pub(crate) struct TokenCache {
+    tokens: Mutex<HashMap<Key, Cached>>,
+    flights: Mutex<HashMap<Key, Arc<tokio::sync::Mutex<()>>>>,
+    /// Bounds the refreshes running at once: each holds a pooled connection
+    /// with the session row locked while identity takes another, so a burst
+    /// of them (after a restart, say) must not take the whole pool.
+    refreshes: Arc<tokio::sync::Semaphore>,
+}
+
+impl Default for TokenCache {
+    fn default() -> Self {
+        Self {
+            tokens: Mutex::default(),
+            flights: Mutex::default(),
+            refreshes: Arc::new(tokio::sync::Semaphore::new(MAX_REFRESHES)),
+        }
+    }
+}
+
+struct Cached {
+    token: Arc<AccessToken>,
+    /// When the token is no longer handed out.
+    stale_at: OffsetDateTime,
+}
+
+impl TokenCache {
+    fn get(&self, key: (Uuid, Family), now: OffsetDateTime) -> Option<Arc<AccessToken>> {
+        let tokens = self.tokens.lock().unwrap_or_else(PoisonError::into_inner);
+        tokens
+            .get(&key)
+            .filter(|cached| cached.stale_at > now)
+            .map(|cached| Arc::clone(&cached.token))
+    }
+
+    /// Caches `token`, which identity issued at `now` for `expires_in`
+    /// seconds, dropping every stale token.
+    fn put(
+        &self,
+        key: (Uuid, Family),
+        token: AccessToken,
+        expires_in: i64,
+        now: OffsetDateTime,
+    ) -> Arc<AccessToken> {
+        let token = Arc::new(token);
+        let mut tokens = self.tokens.lock().unwrap_or_else(PoisonError::into_inner);
+        tokens.retain(|_, cached| cached.stale_at > now);
+        tokens.insert(
+            key,
+            Cached {
+                token: Arc::clone(&token),
+                stale_at: now + Duration::seconds(expires_in) - EARLY,
+            },
+        );
+        token
+    }
+
+    fn remove(&self, key: (Uuid, Family)) {
+        let mut tokens = self.tokens.lock().unwrap_or_else(PoisonError::into_inner);
+        tokens.remove(&key);
+    }
+
+    /// The lock that lets one request at a time refresh `key`, so the others
+    /// wait in memory rather than on the session row with a connection each.
+    fn flight(&self, key: (Uuid, Family)) -> Arc<tokio::sync::Mutex<()>> {
+        let mut flights = self.flights.lock().unwrap_or_else(PoisonError::into_inner);
+        // A lock nobody holds or waits for is only kept by the map.
+        flights.retain(|_, lock| Arc::strong_count(lock) > 1);
+        Arc::clone(flights.entry(key).or_default())
+    }
+}
+
+/// The BFF's [`WebSessionAuthenticator`]: the cached access token of the
+/// session's household family, or of its admin family for paths under
+/// `/api/v1/admin/`, refreshed through identity when it is about to expire.
+/// Without a usable admin family a session uses its household family there
+/// too, which the route's scope check then refuses.
+#[derive(Debug, Clone)]
+pub struct WebSessions {
+    bff: BffServices,
+}
+
+impl BffServices {
+    /// Caches `token`, issued just now for `expires_in` seconds, as the
+    /// access token of `family` of session `id`.
+    pub(crate) fn cache_access_token(
+        &self,
+        key: (Uuid, Family),
+        token: AccessToken,
+        expires_in: i64,
+    ) -> Arc<AccessToken> {
+        self.cache.put(key, token, expires_in, self.clock.now())
+    }
+}
+
+impl WebSessions {
+    /// The authenticator of the web sessions the BFF of `services` signs in;
+    /// it shares their access-token cache.
+    #[must_use]
+    pub fn new(services: BffServices) -> Self {
+        Self { bff: services }
+    }
+
+    /// The access token of `family` of session `id`: the cached one, else a
+    /// refreshed one; `None` when the family is gone. One request of this
+    /// process refreshes at a time, and the refresh runs to its end even if
+    /// the request is dropped: identity has rotated the refresh token, and
+    /// losing the rotated one would end the session.
+    async fn access_token(
+        &self,
+        id: Uuid,
+        family: Family,
+    ) -> Result<Option<Arc<AccessToken>>, Problem> {
+        let key = (id, family);
+        if let Some(token) = self.bff.cache.get(key, self.bff.clock.now()) {
+            return Ok(Some(token));
+        }
+        let refreshing = self.bff.cache.flight(key).lock_owned().await;
+        // The request that held the lock may have refreshed.
+        if let Some(token) = self.bff.cache.get(key, self.bff.clock.now()) {
+            return Ok(Some(token));
+        }
+        let bff = self.bff.clone();
+        let permits = Arc::clone(&self.bff.cache.refreshes);
+        // The task keeps this session's flight until it ends, so a request
+        // that gives up waiting cannot let a second refresh start.
+        tokio::spawn(async move {
+            let _refreshing = refreshing;
+            let Ok(_permit) = permits.acquire_owned().await else {
+                return Err(Problem::core(CoreProblem::Internal));
+            };
+            refresh(&bff, key).await
+        })
+        .await
+        .unwrap_or_else(|error| {
+            tracing::error!(%error, "a web session refresh failed");
+            Err(Problem::core(CoreProblem::Internal))
+        })
+    }
+}
+
+/// Refreshes `family` of session `id` under a lock on its row, which also
+/// serialises refreshes across processes, and stores the rotated refresh
+/// token before the access token is cached and used, so no refresh token is
+/// ever presented twice. A family identity refuses, or whose stored token
+/// does not open, is dropped: `None`.
+async fn refresh(
+    bff: &BffServices,
+    (id, family): (Uuid, Family),
+) -> Result<Option<Arc<AccessToken>>, Problem> {
+    let mut tx = bff.db.instance_tx().await.map_err(store_failed)?;
+    let refresh = match store::lock_refresh(bff, &mut tx, id, family).await {
+        Ok(Some(refresh)) => refresh,
+        Ok(None) => return Ok(None),
+        Err(store::StoreError::Open) => {
+            tracing::warn!(?family, "a web session's refresh token does not open");
+            return drop_family(bff, tx, (id, family)).await;
+        }
+        Err(error) => return Err(store_failed(error)),
+    };
+    let grant = match bff.tokens.refresh(&refresh).await {
+        Ok(grant) => grant,
+        Err(WebTokenError::InvalidGrant(reason)) => {
+            tracing::info!(reason, ?family, "web session refresh refused");
+            return drop_family(bff, tx, (id, family)).await;
+        }
+        Err(error) => {
+            tracing::error!(%error, "could not refresh a web session");
+            return Err(Problem::core(CoreProblem::NotReady));
+        }
+    };
+    let Some(rotated) = &grant.refresh_token else {
+        tracing::error!("a web session refresh returned no refresh token");
+        return drop_family(bff, tx, (id, family)).await;
+    };
+    store::store_refresh(bff, &mut tx, id, family, rotated.expose())
+        .await
+        .map_err(store_failed)?;
+    tx.commit().await.map_err(store_failed)?;
+    Ok(Some(bff.cache_access_token(
+        (id, family),
+        grant.access_token,
+        grant.expires_in,
+    )))
+}
+
+/// Ends `family` of session `id` and forgets its access token: `None`.
+async fn drop_family(
+    bff: &BffServices,
+    mut tx: stube_db::InstanceTx,
+    key: (Uuid, Family),
+) -> Result<Option<Arc<AccessToken>>, Problem> {
+    store::drop_family(&mut tx, key.0, key.1)
+        .await
+        .map_err(store_failed)?;
+    tx.commit().await.map_err(store_failed)?;
+    bff.cache.remove(key);
+    Ok(None)
+}
+
+impl WebSessionAuthenticator for WebSessions {
+    fn authenticate<'a>(
+        &'a self,
+        cookie: &'a str,
+        _method: &'a Method,
+        path: &'a str,
+    ) -> BoxFuture<'a, Result<WebCredential, Problem>> {
+        Box::pin(async move {
+            let session = store::for_api(&self.bff, cookie)
+                .await
+                .map_err(store_failed)?
+                .ok_or_else(unauthenticated)?;
+            let mut token = None;
+            if session.has_admin && path.starts_with(ADMIN_PREFIX) {
+                token = self.access_token(session.id, Family::Admin).await?;
+            }
+            if token.is_none() {
+                token = self.access_token(session.id, Family::Household).await?;
+            }
+            let token = token.ok_or_else(unauthenticated)?;
+            Ok(WebCredential::new(
+                token.expose().to_owned(),
+                session.csrf_token,
+            ))
+        })
+    }
+}
+
+fn unauthenticated() -> Problem {
+    Problem::core(CoreProblem::Unauthenticated)
+}
+
+fn store_failed(error: impl Into<store::StoreError>) -> Problem {
+    let error = error.into();
+    tracing::error!(%error, "could not use a web session");
+    Problem::core(CoreProblem::NotReady)
+}

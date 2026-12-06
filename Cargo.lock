@@ -3820,6 +3820,7 @@ dependencies = [
  "sha2",
  "sqlx",
  "stube-db",
+ "stube-gateway",
  "stube-identity",
  "stube-sdk",
  "subtle",
@@ -3831,6 +3832,7 @@ dependencies = [
  "tracing",
  "url",
  "uuid",
+ "zeroize",
 ]
 
 [[package]]

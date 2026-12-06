@@ -17,6 +17,9 @@ use url::Url;
 
 use crate::serve::base_headers;
 
+pub use api::WebSessions;
+
+mod api;
 mod callback;
 mod flow;
 mod login;
@@ -45,6 +48,8 @@ pub struct BffServices {
     pub modules: Vec<String>,
     /// The clock.
     pub clock: Arc<dyn Clock>,
+    /// The sessions' access tokens, shared by every clone.
+    cache: Arc<api::TokenCache>,
 }
 
 impl std::fmt::Debug for BffServices {
@@ -74,6 +79,7 @@ impl BffServices {
             public_url,
             modules,
             clock,
+            cache: Arc::default(),
         }
     }
 
