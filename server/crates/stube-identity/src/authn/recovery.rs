@@ -154,16 +154,24 @@ impl RecoveryCodes {
         };
         let key = self.sealer.derive(MAC_PURPOSE, account.uuid().as_bytes());
         let mut tx = self.db.instance_tx().await?;
+        // The account first, as `regenerate` does: a concurrent disable then
+        // waits for this attempt, or this attempt sees the disabled status.
+        let active: Option<AccountId> = sqlx::query_scalar(
+            "SELECT id FROM core.accounts \
+             WHERE id = $1 AND kind = 'person' AND status = 'active' FOR SHARE",
+        )
+        .bind(account)
+        .fetch_optional(tx.conn())
+        .await?;
+        if active.is_none() {
+            tx.commit().await?;
+            return Ok(false);
+        }
         // At most ten rows; locking them serializes concurrent attempts, and
-        // a waiting attempt re-reads `used_at` after the first commits. The
-        // account row is share-locked, so a concurrent disable waits for this
-        // attempt (or this attempt waits and then sees the disabled status).
+        // a waiting attempt re-reads `used_at` after the first commits.
         let unused: Vec<Vec<u8>> = sqlx::query_scalar(
-            "SELECT r.code_mac FROM core.recovery_codes r \
-             JOIN core.accounts a ON a.id = r.account_id \
-             WHERE r.account_id = $1 AND r.used_at IS NULL \
-               AND a.status = 'active' AND a.kind = 'person' \
-             FOR UPDATE OF r FOR SHARE OF a",
+            "SELECT code_mac FROM core.recovery_codes \
+             WHERE account_id = $1 AND used_at IS NULL FOR UPDATE",
         )
         .bind(account)
         .fetch_all(tx.conn())
