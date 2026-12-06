@@ -12,6 +12,7 @@ publish = false
 
 [workspace.dependencies]
 stube-db = { path = "server/crates/stube-db" }
+stube-gateway = { path = "server/crates/stube-gateway" }
 stube-identity = { path = "server/crates/stube-identity" }
 stube-sdk = { path = "server/crates/stube-sdk" }
 base64 = "0.23.1"

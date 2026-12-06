@@ -2,10 +2,16 @@
 //! protocol routes, mounted on one router behind one request pipeline (api-gateway
 //! design §2, §3).
 
+mod compression;
+mod cors;
 mod lookup;
+mod request_id;
 mod table;
 
 #[cfg(test)]
 mod testing;
 
+pub use compression::with_compression;
+pub use cors::{CorsConfig, with_cors};
+pub use request_id::{X_REQUEST_ID, acceptable_request_id, with_request_id};
 pub use table::{RouteEntry, RouteTable, register_validators};
