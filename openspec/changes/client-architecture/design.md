@@ -62,8 +62,8 @@ Alternatives: putting module UIs in `web/modules/<id>` keeps the web tree in one
 
 | route                         | response                                                                                                              |
 | ----------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `GET /`, `GET /app/{*path}`   | `index.html`, `Cache-Control: no-cache`, security headers below                                                       |
-| `GET /assets/{file}`          | shell build output, content-hashed names, `Cache-Control: public, max-age=31536000, immutable`                        |
+| `GET /`, `GET /app/{*path}`   | `index.html`, `Cache-Control: no-cache`, security headers below; `/app` and `/app/` too                               |
+| `GET /assets/{*file}`         | shell build output (the runtime under `assets/rt/`), `immutable` for content-hashed names, `no-cache` for the rest   |
 | `GET /ui/modules/{id}/{file}` | files of `id`'s `WebBundle`, same caching; 404 with an empty body for unknown files and for instance-disabled modules |
 | `GET /manifest.webmanifest`   | Web App Manifest (`start_url` `/`, `scope` `/`, `display` `standalone`, icons and theme colour from tokens)           |
 | `GET /sw.js`                  | push service worker (D11), `Cache-Control: no-cache`                                                                  |
@@ -85,7 +85,7 @@ Referrer-Policy: same-origin
 Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()
 ```
 
-The import map is the only inline script; its SHA-256 is computed when `stube-web` starts. `style-src-attr 'unsafe-inline'` admits Svelte `style=` attributes; style elements and inline `<style>` stay blocked because bundles emit CSS files (D18). Modules that need remote resources (map tiles) fetch them through their own server routes, so no third party sees the viewer's address. In development, `[web] dev_origins` (refused unless `public_url` is loopback) adds Vite dev-server origins to `script-src` and `connect-src`.
+The import map is the only inline script; its SHA-256 is computed when `stube-web` starts. `style-src-attr 'unsafe-inline'` admits Svelte `style=` attributes; style elements and inline `<style>` stay blocked because bundles emit CSS files (D18). Modules that need remote resources (map tiles) fetch them through their own server routes, so no third party sees the viewer's address. In development, `[web] dev_origins` (refused unless both `public_url` and `server.listen` are loopback) adds Vite dev-server origins to `script-src` and `connect-src`.
 
 Deep links: `/app<route>` opens the module that owns the module-qualified `<route>` (`/app/files/folder/<id>` opens Files at `/files/folder/<id>`); `/app/system/<app>/<route>` opens a system app. Using a prefix keeps module ids from colliding with identity's pages (`/login`, `/invite`, …). Two root query forms come from notification links (notifications-and-outbound): `/?open=<global id>` resolves the object through `POST /api/v1/objects/resolve` and opens its deep link (an object the caller cannot see opens nothing and shows a "not found" toast), and `/?notifications=<notification id>` opens the tray with that notification focused. The shell then replaces the URL with the resulting deep link (or `/`), so a reload does not repeat the action.
 
