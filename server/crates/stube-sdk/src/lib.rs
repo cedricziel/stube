@@ -39,7 +39,7 @@ pub use semver;
 /// The `time` crate, whose `OffsetDateTime` the contract API uses.
 pub use time;
 
-pub use conditional::{ETag, IfMatch, IfNoneMatch, NotModified};
+pub use conditional::{ETAG_CODINGS, ETag, IfMatch, IfNoneMatch, NotModified};
 pub use contributions::{
     AllContributions, Contribution, ContributionError, ContributionValidator, Contributions,
     DuplicateValidator, Validators,

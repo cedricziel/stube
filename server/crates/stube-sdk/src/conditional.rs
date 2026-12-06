@@ -17,8 +17,8 @@ use http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 
 use crate::problem::{CoreProblem, Problem};
 
-/// The content codings the compression layer appends to an entity tag.
-const CODING_SUFFIXES: [&str; 3] = ["-zstd", "-br", "-gzip"];
+/// The content codings whose name the compression layer appends to an entity tag.
+pub const ETAG_CODINGS: [&str; 3] = ["zstd", "br", "gzip"];
 
 /// A strong entity tag of a versioned resource; return it with the response, as in
 /// `(etag, Json(body))`.
@@ -36,6 +36,16 @@ impl ETag {
     #[must_use]
     pub fn opaque(&self) -> &str {
         &self.0
+    }
+
+    /// The tag of this representation encoded with `coding` (`"v"` becomes
+    /// `"v-gzip"`); `None` for a coding outside [`ETAG_CODINGS`], which the conditional
+    /// headers could not map back.
+    #[must_use]
+    pub fn with_coding(&self, coding: &str) -> Option<Self> {
+        ETAG_CODINGS
+            .contains(&coding)
+            .then(|| Self(format!("{}-{coding}", self.0)))
     }
 
     /// The header value, with quotes.
@@ -68,10 +78,24 @@ struct Tag {
 enum Condition {
     /// `*`.
     Any,
-    /// A list of entity tags.
+    /// A list of entity tags; empty when the header does not parse, so it matches
+    /// nothing.
     Tags(Vec<Tag>),
-    /// The header is present but does not parse.
-    Malformed,
+}
+
+impl Condition {
+    /// Whether the condition names `current`, ignoring a coding suffix; `strong`
+    /// comparison never matches a weak tag.
+    fn matches(&self, current: &ETag, strong: bool) -> bool {
+        match self {
+            Self::Any => true,
+            Self::Tags(tags) => {
+                let current = strip_coding(current.opaque());
+                tags.iter()
+                    .any(|tag| !(strong && tag.weak) && strip_coding(&tag.opaque) == current)
+            }
+        }
+    }
 }
 
 /// The `If-Match` precondition of a write; `check` it against the current tag before
@@ -80,12 +104,6 @@ enum Condition {
 pub struct IfMatch(Option<Condition>);
 
 impl IfMatch {
-    /// Whether the request carried `If-Match`.
-    #[must_use]
-    pub const fn is_present(&self) -> bool {
-        self.0.is_some()
-    }
-
     /// Passes when the header is absent, is `*`, or lists `current` (strong comparison,
     /// ignoring a coding suffix).
     ///
@@ -93,14 +111,7 @@ impl IfMatch {
     ///
     /// `412 precondition-failed` otherwise, including for a malformed header.
     pub fn check(&self, current: &ETag) -> Result<(), Problem> {
-        let matches = match &self.0 {
-            None | Some(Condition::Any) => true,
-            Some(Condition::Tags(tags)) => tags
-                .iter()
-                .any(|tag| !tag.weak && same(&tag.opaque, current)),
-            Some(Condition::Malformed) => false,
-        };
-        if matches {
+        if self.0.as_ref().is_none_or(|c| c.matches(current, true)) {
             Ok(())
         } else {
             Err(Problem::core(CoreProblem::PreconditionFailed))
@@ -132,12 +143,7 @@ impl IfNoneMatch {
     ///
     /// [`NotModified`] when the client's copy is current.
     pub fn check(&self, current: &ETag) -> Result<(), NotModified> {
-        let matches = match &self.0 {
-            None | Some(Condition::Malformed) => false,
-            Some(Condition::Any) => true,
-            Some(Condition::Tags(tags)) => tags.iter().any(|tag| same(&tag.opaque, current)),
-        };
-        if matches {
+        if self.0.as_ref().is_some_and(|c| c.matches(current, false)) {
             Err(NotModified(current.clone()))
         } else {
             Ok(())
@@ -166,33 +172,30 @@ impl IntoResponse for NotModified {
     }
 }
 
-/// Whether a client's opaque tag names `current`, ignoring a coding suffix on either.
-fn same(opaque: &str, current: &ETag) -> bool {
-    strip_coding(opaque) == strip_coding(current.opaque())
-}
-
 fn strip_coding(opaque: &str) -> &str {
-    CODING_SUFFIXES
+    ETAG_CODINGS
         .iter()
-        .find_map(|suffix| opaque.strip_suffix(suffix))
+        .find_map(|coding| opaque.strip_suffix(coding)?.strip_suffix('-'))
         .unwrap_or(opaque)
 }
 
 /// Every value of `name`, joined as one list (RFC 9110 §5.3).
 fn condition(headers: &HeaderMap, name: &HeaderName) -> Option<Condition> {
-    let mut values = headers.get_all(name).iter().peekable();
-    values.peek()?;
+    if !headers.contains_key(name) {
+        return None;
+    }
+    let malformed = Some(Condition::Tags(Vec::new()));
     let mut tags = Vec::new();
-    for value in values {
+    for value in headers.get_all(name) {
         let Ok(value) = value.to_str() else {
-            return Some(Condition::Malformed);
+            return malformed;
         };
         if value.trim() == "*" {
             return Some(Condition::Any);
         }
         match parse_tags(value) {
             Some(parsed) => tags.extend(parsed),
-            None => return Some(Condition::Malformed),
+            None => return malformed,
         }
     }
     Some(Condition::Tags(tags))
@@ -331,6 +334,21 @@ mod tests {
             let (status, _, body) = send("GET", "/r/read", ("if-none-match", value)).await;
             assert_eq!((status, body.as_str()), (StatusCode::OK, "body"), "{value}");
         }
+    }
+
+    #[test]
+    fn coded_etag_is_matched_back() {
+        let gzip = ETag::strong(8).with_coding("gzip").unwrap();
+        assert_eq!(gzip.opaque(), "8-gzip");
+        assert_eq!(ETag::strong(8).with_coding("deflate"), None);
+        let header = gzip.header_value();
+        let mut headers = HeaderMap::new();
+        headers.insert(IF_MATCH, header);
+        assert!(
+            IfMatch(condition(&headers, &IF_MATCH))
+                .check(&ETag::strong(8))
+                .is_ok()
+        );
     }
 
     #[test]
