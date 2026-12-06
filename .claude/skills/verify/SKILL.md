@@ -99,6 +99,17 @@ import json, sys
 algs = sorted(k["alg"] for k in json.load(sys.stdin)["keys"])
 assert algs == ["EdDSA", "RS256"], algs
 '
+# Dynamic client registration: a public loopback client gets an ID and no secret.
+curl -sf -H 'content-type: application/json' \
+  -d '{"client_name":"Verify","redirect_uris":["http://127.0.0.1:33418/cb"],"token_endpoint_auth_method":"none"}' \
+  "http://127.0.0.1:$port/oauth/register" | python3 -c '
+import json, sys
+doc = json.load(sys.stdin)
+assert doc["client_id"] and "client_secret" not in doc, doc
+'
+curl -s -o /dev/null -w '%{http_code}' -H 'content-type: application/json' \
+  -d '{"redirect_uris":["https://a.example/cb"],"grant_types":["client_credentials"]}' \
+  "http://127.0.0.1:$port/oauth/register" | grep -q '^400$'
 if grep -qF "$password" "$work/server.log"; then echo "database password leaked into the log"; exit 1; fi
 echo "verify: ok"
 ```
