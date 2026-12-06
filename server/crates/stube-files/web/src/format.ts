@@ -8,6 +8,7 @@ const UNITS = ["byte", "kilobyte", "megabyte", "gigabyte", "terabyte"] as const;
 export class Formats {
   readonly #units: Intl.NumberFormat[];
   readonly #date: Intl.DateTimeFormat;
+  readonly #list: Intl.ListFormat;
   readonly collator: Intl.Collator;
 
   constructor(locale: string, timeZone: string) {
@@ -25,10 +26,16 @@ export class Formats {
       timeStyle: "short",
       timeZone,
     });
+    this.#list = new Intl.ListFormat(locale);
     this.collator = new Intl.Collator(locale, {
       numeric: true,
       sensitivity: "base",
     });
+  }
+
+  /** Names joined as the locale writes a list, e.g. "a, b and c". */
+  list(names: readonly string[]): string {
+    return this.#list.format(names);
   }
 
   /** Decimal units, as desktop file managers show them: 2 500 000 bytes is 2.5 MB. */

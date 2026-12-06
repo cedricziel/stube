@@ -48,7 +48,10 @@
     placeLink,
     placeOf,
   } from "./places.ts";
+  import { type Picked, fromDrop, fromPicker } from "./picked.ts";
   import Sidebar from "./Sidebar.svelte";
+  import { uploads } from "./upload.ts";
+  import UploadPanel from "./UploadPanel.svelte";
 
   let { ctx }: { ctx: ModuleContext } = $props();
 
@@ -73,6 +76,10 @@
     };
   }
   const admin = untrack(() => isAdmin(ctx.session));
+  // Uploads go through the window that opened last; they keep going once it closes.
+  untrack(() => {
+    uploads.attach(ctx);
+  });
 
   let route = $state(untrack(() => ctx.route));
   $effect(() =>
@@ -332,6 +339,66 @@
     };
   });
 
+  /** Where uploads go: the shown folder, or the reason there is none. */
+  type UploadTarget =
+    | { readonly folder: string; readonly refusal: null }
+    | { readonly folder: null; readonly refusal: string };
+  const uploadTarget: UploadTarget = $derived(
+    view.kind !== "folder"
+      ? { folder: null, refusal: "Open a folder to upload into it." }
+      : view.folder.origin === "external"
+        ? {
+            folder: null,
+            refusal: `${labelOf(view.folder)} is on an external disk, which is read-only here.`,
+          }
+        : { folder: view.folder.id, refusal: null },
+  );
+
+  /** Queues what `pick` reads for `target`, or says why it takes no uploads. */
+  async function upload(
+    target: UploadTarget,
+    pick: (parent: string) => Picked | Promise<Picked>,
+  ): Promise<void> {
+    if (target.refusal !== null) {
+      ctx.toast(target.refusal, { kind: "error" });
+      return;
+    }
+    try {
+      const { requests, folders, unreadable } = await pick(target.folder);
+      uploads.add(requests);
+      uploads.createFolders(target.folder, folders);
+      if (unreadable.length > 0)
+        ctx.toast(`${formats.list(unreadable)} could not be read.`, {
+          kind: "error",
+        });
+    } catch (error) {
+      console.error(error);
+      ctx.toast("The files could not be read.", { kind: "error" });
+    }
+  }
+
+  const carriesFiles = (event: DragEvent): boolean =>
+    event.dataTransfer?.types.includes("Files") ?? false;
+  /** True while files from the operating system are dragged over a folder that takes them. */
+  let dropping = $state(false);
+  /** Drag enters minus leaves: crossing into a child leaves the parent too. */
+  let depth = 0;
+
+  let filePicker: HTMLInputElement | undefined = $state();
+  let folderPicker: HTMLInputElement | undefined = $state();
+  /** The target when the picker opened; the window can move on while the dialog is up. */
+  let pickTarget: UploadTarget | null = null;
+  function pick(input: HTMLInputElement | undefined): void {
+    pickTarget = uploadTarget;
+    input?.click();
+  }
+  function picked(event: Event & { currentTarget: HTMLInputElement }): void {
+    const input = event.currentTarget;
+    const files = [...(input.files ?? [])];
+    input.value = "";
+    if (pickTarget) void upload(pickTarget, (parent) => fromPicker(files, parent));
+  }
+
   function onsort(key: SortKey): void {
     chosen = true;
     if (key === sort) descending = !descending;
@@ -342,7 +409,38 @@
   }
 </script>
 
-<div class="files">
+<div
+  class="files"
+  role="presentation"
+  onpaste={(event: ClipboardEvent) => {
+    const data = event.clipboardData;
+    if (!data || data.files.length === 0) return;
+    event.preventDefault();
+    void upload(uploadTarget, (parent) => fromDrop(data, parent));
+  }}
+  ondragenter={(event: DragEvent) => {
+    if (!carriesFiles(event)) return;
+    depth += 1;
+    dropping = uploadTarget.refusal === null;
+  }}
+  ondragleave={(event: DragEvent) => {
+    if (!carriesFiles(event)) return;
+    depth = Math.max(0, depth - 1);
+    if (depth === 0) dropping = false;
+  }}
+  ondragover={(event: DragEvent) => {
+    // Every file drop is taken, so the browser never opens the file in place of the app.
+    if (carriesFiles(event)) event.preventDefault();
+  }}
+  ondrop={(event: DragEvent) => {
+    depth = 0;
+    dropping = false;
+    const data = event.dataTransfer;
+    if (!data || !carriesFiles(event)) return;
+    event.preventDefault();
+    void upload(uploadTarget, (parent) => fromDrop(data, parent));
+  }}
+>
 <div class="layout" class:details>
   <Sidebar
     {places}
@@ -378,6 +476,34 @@
           }))}
         />
       </div>
+      {#if view.kind === "folder"}
+        <MenuButton
+          label="Upload"
+          icon="upload"
+          items={[
+            {
+              id: "files",
+              label: "Upload files",
+              icon: "file",
+              disabled: uploadTarget.refusal !== null,
+              onselect: () => {
+                pick(filePicker);
+              },
+            },
+            {
+              id: "folder",
+              label: "Upload folder",
+              icon: "folder",
+              disabled: uploadTarget.refusal !== null,
+              onselect: () => {
+                pick(folderPicker);
+              },
+            },
+          ]}
+        />
+        <input bind:this={filePicker} type="file" multiple hidden onchange={picked} />
+        <input bind:this={folderPicker} type="file" webkitdirectory hidden onchange={picked} />
+      {/if}
       <Toolbar label="View">
         <IconButton
           label={mode === "list" ? "Show as grid" : "Show as list"}
@@ -404,7 +530,7 @@
         <MountBanner {ctx} {trail} {labelOf} />
       {/if}
     </div>
-    <div class="content">
+    <div class="content" class:dropping>
       {#if view.kind === "loading"}
         <div class="center"><Spinner label="Loading" /></div>
       {:else if view.kind === "failed"}
@@ -430,6 +556,7 @@
         />
       {/if}
     </div>
+    <UploadPanel queue={uploads} />
   </section>
   {#if details && focus}
     <Details
@@ -467,7 +594,7 @@
 
   .main {
     display: grid;
-    grid-template-rows: auto auto minmax(0, 1fr);
+    grid-template-rows: auto auto minmax(0, 1fr) auto;
     min-inline-size: 0;
   }
 
@@ -492,6 +619,11 @@
 
   .content {
     min-block-size: 0;
+  }
+
+  .content.dropping {
+    outline: 2px dashed var(--accent);
+    outline-offset: -4px;
   }
 
   .center {

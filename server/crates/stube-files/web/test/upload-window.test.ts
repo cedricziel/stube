@@ -1,0 +1,164 @@
+import type { ApiAccess } from "@stube/sdk";
+import { fireEvent, waitFor } from "@testing-library/dom";
+import { afterEach, describe, expect, it } from "vitest";
+import { mount } from "../src/index.ts";
+import { uploads } from "../src/upload.ts";
+import {
+  HOME,
+  SPACES,
+  filesContext,
+  folder,
+  folderId,
+  node,
+  problem,
+} from "./fixtures.ts";
+import { type FakeServer, fakeServer, fileOf } from "./upload-server.ts";
+
+const DOCS = node(folderId(3), "Docs");
+const DISK = node(folderId(4), "Disk", { origin: "external" });
+
+const cleanup: (() => unknown)[] = [];
+afterEach(async () => {
+  for (const off of cleanup.splice(0)) await off();
+  await uploads.idle();
+  document.body.replaceChildren();
+});
+
+/** A window on `shown`, whose upload and create requests reach `server`. */
+function open(shown = DOCS, server: FakeServer = fakeServer()) {
+  const el = document.createElement("div");
+  document.body.append(el);
+  const base = filesContext({
+    route: `/folder/${shown.id}`,
+    api: { ...SPACES, ...folder(shown, [], [node(HOME, "")]) },
+  });
+  const api: ApiAccess = {
+    fetch: (path, init) =>
+      path.startsWith("/api/v1/uploads") ||
+      (init?.method === "POST" && path.startsWith("/api/files/v1/f"))
+        ? server.api.fetch(path, init)
+        : base.api.fetch(path, init),
+  };
+  const handle = mount(el, { ...base, api });
+  const loaded = (): Promise<void> =>
+    waitFor(() => {
+      expect(base.calls.window).toContainEqual(["setTitle", shown.name]);
+    });
+  let mounted = true;
+  const close = async (): Promise<void> => {
+    if (!mounted) return;
+    mounted = false;
+    await handle.unmount();
+  };
+  cleanup.push(close);
+  return { el, ctx: base, server, close, loaded };
+}
+
+/** Drops `files` from the operating system onto the loaded folder's contents. */
+async function drop(
+  { el, loaded }: { el: HTMLElement; loaded: () => Promise<void> },
+  files: readonly File[],
+): Promise<void> {
+  await loaded();
+  const target = el.querySelector<HTMLElement>(".content");
+  if (!target) throw new Error("no drop target");
+  fireEvent.drop(target, {
+    dataTransfer: { items: [], files, types: ["Files"] },
+  });
+}
+
+const button = (el: HTMLElement, label: string): HTMLElement => {
+  const found = el.querySelector<HTMLElement>(`button[aria-label="${label}"]`);
+  if (!found) throw new Error(`no ${label} button`);
+  return found;
+};
+
+describe("Files uploads", () => {
+  it("queue_survives_window_close", async () => {
+    const window = open();
+    const { ctx, server, close } = window;
+    await drop(window, [fileOf("a.bin", 10), fileOf("b.bin", 5)]);
+    await close();
+
+    await waitFor(() => {
+      expect(server.files.map((f) => [f.name, f.parent])).toEqual([
+        ["a.bin", DOCS.id],
+        ["b.bin", DOCS.id],
+      ]);
+    });
+    await uploads.idle();
+    // The tray showed the batch and ended it.
+    expect(ctx.calls.progress.map((p) => p.taskId)).toContain("files-upload");
+    expect(ctx.calls.progress.at(-1)?.state).toBeNull();
+  });
+
+  it("pasted_files_upload_into_the_folder", async () => {
+    const window = open();
+    await window.loaded();
+    const root = window.el.querySelector<HTMLElement>(".files");
+    if (!root) throw new Error("no window root");
+    fireEvent.paste(root, {
+      clipboardData: { items: [], files: [fileOf("shot.png", 3)] },
+    });
+    await waitFor(() => {
+      expect(window.server.files.map((f) => [f.name, f.parent])).toEqual([
+        ["shot.png", DOCS.id],
+      ]);
+    });
+  });
+
+  it("file_dropped_on_the_sidebar_goes_to_the_shown_folder", async () => {
+    const window = open();
+    const { ctx, server } = window;
+    await window.loaded();
+    const sidebar = window.el.querySelector<HTMLElement>(".sidebar");
+    if (!sidebar) throw new Error("no sidebar");
+    const event = fireEvent.drop(sidebar, {
+      dataTransfer: {
+        items: [],
+        files: [fileOf("a.bin", 1)],
+        types: ["Files"],
+      },
+    });
+    // Taken, so the browser does not open the file in place of the app.
+    expect(event).toBe(false);
+    await waitFor(() => {
+      expect(server.files.map((f) => f.name)).toEqual(["a.bin"]);
+    });
+    expect(ctx.calls.toast).toEqual([]);
+  });
+
+  it("drop_onto_external_folder_is_refused", async () => {
+    const window = open(DISK);
+    const { ctx, server } = window;
+    await drop(window, [fileOf("a.bin", 4)]);
+    expect(ctx.calls.toast.at(-1)?.message).toMatch(/external disk/);
+    expect(server.log).toEqual([]);
+    expect(uploads.items).toEqual([]);
+  });
+
+  it("panel_resumes_after_full_quota", async () => {
+    const server = fakeServer();
+    server.onCreate = () =>
+      problem(
+        507,
+        "urn:stube:problem:insufficient-storage",
+        "Your storage is full",
+      );
+    const window = open(DOCS, server);
+    const { el } = window;
+    await drop(window, [fileOf("a.bin", 4)]);
+
+    const panel = await waitFor(() => {
+      const found = el.querySelector<HTMLElement>("[aria-label=Uploads]");
+      if (!found) throw new Error("no upload panel");
+      expect(found.textContent).toContain("Your storage is full");
+      return found;
+    });
+    server.onCreate = null;
+    fireEvent.click(button(panel, "Resume uploads"));
+    await waitFor(() => {
+      expect(server.files.map((f) => f.name)).toEqual(["a.bin"]);
+    });
+  });
+});

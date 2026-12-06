@@ -180,6 +180,15 @@ export class UploadQueue {
     this.#pump();
   }
 
+  /** Creates folders below `parent` that no upload needs, such as a dropped tree's empty ones. */
+  createFolders(parent: string, paths: readonly (readonly string[])[]): void {
+    const api = this.#api();
+    for (const path of paths)
+      this.#folder(api, parent, path).catch((error: unknown) => {
+        console.error(error);
+      });
+  }
+
   pause(): void {
     this.#pause("Uploads paused");
   }
@@ -305,7 +314,11 @@ export class UploadQueue {
     const { signal } = controller;
     try {
       const api = this.#api();
-      const parent = await this.#folder(api, item.request);
+      const parent = await this.#folder(
+        api,
+        item.request.parent,
+        item.request.path ?? [],
+      );
       const { file } = item.request;
       item.blake3 ??= await this.#hash(file, signal);
       item.location ??= await createUpload(api, file.size, item.blake3, signal);
@@ -350,9 +363,13 @@ export class UploadQueue {
    * Creates the request's folders once per batch, reusing existing ones. The creation is shared
    * by siblings, so it runs without any one upload's signal.
    */
-  async #folder(api: ApiAccess, request: UploadRequest): Promise<string> {
-    let parent = request.parent;
-    for (const name of request.path ?? []) {
+  async #folder(
+    api: ApiAccess,
+    root: string,
+    path: readonly string[],
+  ): Promise<string> {
+    let parent = root;
+    for (const name of path) {
       const key = `${parent}/${name}`;
       let id = this.#folders.get(key);
       if (!id) {
@@ -454,3 +471,6 @@ export class UploadQueue {
     });
   }
 }
+
+/** The page's one queue: the shell imports a bundle once per page, so it outlives every window. */
+export const uploads = new UploadQueue();

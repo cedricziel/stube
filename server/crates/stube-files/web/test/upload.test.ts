@@ -1,4 +1,5 @@
 import type { ProgressState } from "@stube/sdk";
+import { waitFor } from "@testing-library/dom";
 import { describe, expect, it } from "vitest";
 import { UploadQueue } from "../src/upload.ts";
 import { folderId, problem } from "./fixtures.ts";
@@ -251,5 +252,24 @@ describe("UploadQueue", () => {
       ["failed", "Taken"],
     ]);
     expect(server.files).toEqual([]);
+  });
+
+  it("empty_dropped_folders_are_created", async () => {
+    const { server, queue } = setup();
+    queue.createFolders(DOCS, [
+      ["Trip", "Empty"],
+      ["Trip", "Also empty"],
+    ]);
+    await waitFor(() => {
+      expect(server.folders.map((f) => f.name).sort()).toEqual([
+        "Also empty",
+        "Empty",
+        "Trip",
+      ]);
+    });
+    // `Trip` is created once for both.
+    expect(
+      server.log.filter((l) => l === "POST /api/files/v1/folders"),
+    ).toHaveLength(3);
   });
 });
