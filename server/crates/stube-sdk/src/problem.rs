@@ -1,0 +1,359 @@
+//! RFC 9457 problem details: the one shape of every HTTP error.
+
+use std::borrow::Cow;
+
+use axum::response::{IntoResponse, Response};
+use http::header::CONTENT_TYPE;
+use http::{HeaderMap, HeaderValue, StatusCode};
+use serde::ser::SerializeMap;
+use serde_json::{Map, Value};
+
+/// Media type of problem responses.
+pub const PROBLEM_JSON: &str = "application/problem+json";
+
+const CORE_NAMESPACE: &str = "urn:stube:problem:";
+
+/// The complete registry of core problem types. Other crates define module types with
+/// [`Problem::module`] or standard-registered types with [`Problem::standard`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CoreProblem {
+    /// 400: the request is malformed or fails validation.
+    Validation,
+    /// 401: no valid credentials.
+    Unauthenticated,
+    /// 401: the operation needs a recent authentication.
+    StepUpRequired,
+    /// 403: the credentials are not bound to a household.
+    HouseholdRequired,
+    /// 403: the caller may not do this.
+    Forbidden,
+    /// 404: no such resource, or the caller may not know it exists.
+    NotFound,
+    /// 405: the resource does not support the method.
+    MethodNotAllowed,
+    /// 409: the request conflicts with the current state.
+    Conflict,
+    /// 410: a sync cursor is too old to compute changes from.
+    CannotCalculateChanges,
+    /// 412: a precondition (`If-Match`, …) failed.
+    PreconditionFailed,
+    /// 413: the request body is too large.
+    PayloadTooLarge,
+    /// 422: an idempotency key was reused with a different request.
+    IdempotencyKeyReused,
+    /// 429: too many requests.
+    RateLimited,
+    /// 500: an unexpected failure; details are only in the server log.
+    Internal,
+    /// 503: the server is starting or a dependency is unavailable.
+    NotReady,
+    /// 507: no storage left for the request.
+    InsufficientStorage,
+}
+
+impl CoreProblem {
+    /// Every core problem type.
+    pub const ALL: [Self; 16] = [
+        Self::Validation,
+        Self::Unauthenticated,
+        Self::StepUpRequired,
+        Self::HouseholdRequired,
+        Self::Forbidden,
+        Self::NotFound,
+        Self::MethodNotAllowed,
+        Self::Conflict,
+        Self::CannotCalculateChanges,
+        Self::PreconditionFailed,
+        Self::PayloadTooLarge,
+        Self::IdempotencyKeyReused,
+        Self::RateLimited,
+        Self::Internal,
+        Self::NotReady,
+        Self::InsufficientStorage,
+    ];
+
+    /// The slug after `urn:stube:problem:`.
+    #[must_use]
+    pub const fn slug(self) -> &'static str {
+        self.entry().0
+    }
+
+    /// The fixed HTTP status.
+    #[must_use]
+    pub const fn status(self) -> StatusCode {
+        self.entry().1
+    }
+
+    /// The fixed human-readable title.
+    #[must_use]
+    pub const fn title(self) -> &'static str {
+        self.entry().2
+    }
+
+    const fn entry(self) -> (&'static str, StatusCode, &'static str) {
+        match self {
+            Self::Validation => ("validation", StatusCode::BAD_REQUEST, "Validation failed"),
+            Self::Unauthenticated => (
+                "unauthenticated",
+                StatusCode::UNAUTHORIZED,
+                "Authentication required",
+            ),
+            Self::StepUpRequired => (
+                "step-up-required",
+                StatusCode::UNAUTHORIZED,
+                "Recent authentication required",
+            ),
+            Self::HouseholdRequired => (
+                "household-required",
+                StatusCode::FORBIDDEN,
+                "Household required",
+            ),
+            Self::Forbidden => ("forbidden", StatusCode::FORBIDDEN, "Forbidden"),
+            Self::NotFound => ("not-found", StatusCode::NOT_FOUND, "Not found"),
+            Self::MethodNotAllowed => (
+                "method-not-allowed",
+                StatusCode::METHOD_NOT_ALLOWED,
+                "Method not allowed",
+            ),
+            Self::Conflict => ("conflict", StatusCode::CONFLICT, "Conflict"),
+            Self::CannotCalculateChanges => (
+                "cannot-calculate-changes",
+                StatusCode::GONE,
+                "Cannot calculate changes",
+            ),
+            Self::PreconditionFailed => (
+                "precondition-failed",
+                StatusCode::PRECONDITION_FAILED,
+                "Precondition failed",
+            ),
+            Self::PayloadTooLarge => (
+                "payload-too-large",
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "Payload too large",
+            ),
+            Self::IdempotencyKeyReused => (
+                "idempotency-key-reused",
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "Idempotency key reused",
+            ),
+            Self::RateLimited => (
+                "rate-limited",
+                StatusCode::TOO_MANY_REQUESTS,
+                "Too many requests",
+            ),
+            Self::Internal => (
+                "internal",
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal server error",
+            ),
+            Self::NotReady => ("not-ready", StatusCode::SERVICE_UNAVAILABLE, "Not ready"),
+            Self::InsufficientStorage => (
+                "insufficient-storage",
+                StatusCode::INSUFFICIENT_STORAGE,
+                "Insufficient storage",
+            ),
+        }
+    }
+}
+
+/// An RFC 9457 problem document, returned as an `application/problem+json` response.
+#[derive(Debug, Clone)]
+pub struct Problem {
+    type_: Cow<'static, str>,
+    title: Cow<'static, str>,
+    status: StatusCode,
+    detail: Option<String>,
+    extensions: Map<String, Value>,
+    headers: HeaderMap,
+}
+
+impl Problem {
+    /// A core problem with its fixed type, title and status.
+    #[must_use]
+    pub fn core(problem: CoreProblem) -> Self {
+        Self::new(
+            Cow::Owned(format!("{CORE_NAMESPACE}{}", problem.slug())),
+            problem.status(),
+            problem.title(),
+        )
+    }
+
+    fn new(type_: Cow<'static, str>, status: StatusCode, title: &'static str) -> Self {
+        Self {
+            type_,
+            title: Cow::Borrowed(title),
+            status,
+            detail: None,
+            extensions: Map::new(),
+            headers: HeaderMap::new(),
+        }
+    }
+
+    /// Adds a `detail` that says more than the title.
+    #[must_use]
+    pub fn with_detail(mut self, detail: impl Into<String>) -> Self {
+        self.detail = Some(detail.into());
+        self
+    }
+
+    /// Adds an extension member. Members named like a standard member are ignored.
+    #[must_use]
+    pub fn with_extension(mut self, key: &str, value: impl serde::Serialize) -> Self {
+        if !matches!(key, "type" | "title" | "status" | "detail") {
+            // A value that cannot be represented as JSON is dropped rather than failing
+            // the error response itself.
+            if let Ok(value) = serde_json::to_value(value) {
+                self.extensions.insert(key.to_owned(), value);
+            }
+        }
+        self
+    }
+
+    /// Adds a response header, such as `Allow` or `Retry-After`.
+    #[must_use]
+    pub fn with_header(mut self, name: http::HeaderName, value: HeaderValue) -> Self {
+        self.headers.append(name, value);
+        self
+    }
+
+    /// The type URI.
+    #[must_use]
+    pub fn type_uri(&self) -> &str {
+        &self.type_
+    }
+
+    /// The title.
+    #[must_use]
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    /// The HTTP status.
+    #[must_use]
+    pub const fn status(&self) -> StatusCode {
+        self.status
+    }
+
+    /// The detail, if any.
+    #[must_use]
+    pub fn detail(&self) -> Option<&str> {
+        self.detail.as_deref()
+    }
+
+    /// The extension members.
+    #[must_use]
+    pub const fn extensions(&self) -> &Map<String, Value> {
+        &self.extensions
+    }
+}
+
+impl serde::Serialize for Problem {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut map = serializer.serialize_map(None)?;
+        map.serialize_entry("type", &self.type_)?;
+        map.serialize_entry("title", &self.title)?;
+        map.serialize_entry("status", &self.status.as_u16())?;
+        if let Some(detail) = &self.detail {
+            map.serialize_entry("detail", detail)?;
+        }
+        for (key, value) in &self.extensions {
+            map.serialize_entry(key, value)?;
+        }
+        map.end()
+    }
+}
+
+impl IntoResponse for Problem {
+    fn into_response(self) -> Response {
+        // Serializing a map of strings and JSON values cannot fail.
+        let body = serde_json::to_vec(&self).unwrap_or_default();
+        let mut response = (self.status, body).into_response();
+        let headers = response.headers_mut();
+        headers.extend(self.headers);
+        headers.insert(CONTENT_TYPE, HeaderValue::from_static(PROBLEM_JSON));
+        response
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use http_body_util::BodyExt;
+    use serde_json::json;
+
+    use super::*;
+
+    async fn render(problem: Problem) -> (StatusCode, HeaderMap, Value) {
+        let response = problem.into_response();
+        let status = response.status();
+        let headers = response.headers().clone();
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        (status, headers, serde_json::from_slice(&body).unwrap())
+    }
+
+    #[tokio::test]
+    async fn renders_rfc9457_members() {
+        let (status, headers, body) = render(Problem::core(CoreProblem::Conflict)).await;
+
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(headers[CONTENT_TYPE], PROBLEM_JSON);
+        assert_eq!(
+            body,
+            json!({"type": "urn:stube:problem:conflict", "title": "Conflict", "status": 409})
+        );
+
+        let (_, _, body) = render(
+            Problem::core(CoreProblem::NotReady)
+                .with_detail("database is starting")
+                .with_extension("checks", json!({"database": "failing"}))
+                .with_extension("status", 200),
+        )
+        .await;
+        assert_eq!(
+            body,
+            json!({
+                "type": "urn:stube:problem:not-ready",
+                "title": "Not ready",
+                "status": 503,
+                "detail": "database is starting",
+                "checks": {"database": "failing"},
+            })
+        );
+    }
+
+    #[test]
+    fn core_registry_maps_each_slug_to_its_status() {
+        let expected = [
+            ("validation", 400),
+            ("unauthenticated", 401),
+            ("step-up-required", 401),
+            ("household-required", 403),
+            ("forbidden", 403),
+            ("not-found", 404),
+            ("method-not-allowed", 405),
+            ("conflict", 409),
+            ("cannot-calculate-changes", 410),
+            ("precondition-failed", 412),
+            ("payload-too-large", 413),
+            ("idempotency-key-reused", 422),
+            ("rate-limited", 429),
+            ("internal", 500),
+            ("not-ready", 503),
+            ("insufficient-storage", 507),
+        ];
+
+        let actual: Vec<_> = CoreProblem::ALL
+            .iter()
+            .map(|p| {
+                let problem = Problem::core(*p);
+                assert_ne!(problem.title(), "");
+                assert_eq!(
+                    problem.type_uri(),
+                    format!("urn:stube:problem:{}", p.slug())
+                );
+                (p.slug(), problem.status().as_u16())
+            })
+            .collect();
+
+        assert_eq!(actual, expected);
+    }
+}
