@@ -8,6 +8,7 @@
   import type { WindowEntry } from "./context/windows.ts";
   import ToastRegion from "./context/ToastRegion.svelte";
   import Desktop from "./desktop/Desktop.svelte";
+  import EmptyDesktop from "./desktop/EmptyDesktop.svelte";
   import { Button, EmptyState, IconButton } from "@stube/ui";
   import AccountMenu from "./dock/AccountMenu.svelte";
   import BottomBar from "./dock/BottomBar.svelte";
@@ -133,6 +134,15 @@
       label="Desktop of {booted.manifest.household.name}"
       compact={compact.current}
     >
+      {#snippet empty()}
+        <EmptyDesktop
+          {apps}
+          onlauncher={() => {
+            launcher = true;
+          }}
+          onopen={openApp}
+        />
+      {/snippet}
       {#snippet content(entry: WindowEntry)}
         {#if entry.turnedOff}
           <div class="turned-off">
