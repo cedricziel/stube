@@ -4,6 +4,7 @@ import type { ManifestModule } from "../../src/boot/types.ts";
 import { Toasts } from "../../src/context/toasts.ts";
 import { Windows } from "../../src/context/windows.ts";
 import Desktop from "../../src/desktop/Desktop.svelte";
+import * as wm from "../../src/wm/index.ts";
 
 const AREA = { width: 1200, height: 800 };
 
@@ -36,9 +37,10 @@ afterEach(async () => {
 });
 
 function showDesktop(): { windows: Windows; id: string } {
+  let n = 0;
   const windows = new Windows({
     area: AREA,
-    newId: () => "w_1",
+    newId: () => `w_${String(++n)}`,
     toasts: new Toasts(),
   });
   const id = windows.open(notes) ?? "";
@@ -73,7 +75,7 @@ const box = (el: HTMLElement) => {
 
 function pointer(
   el: Element,
-  type: "pointerdown" | "pointermove" | "pointerup",
+  type: "pointerdown" | "pointermove" | "pointerup" | "lostpointercapture",
   x: number,
   y: number,
 ): void {
@@ -138,6 +140,62 @@ describe("window frame", () => {
       width: 700,
       height: 450,
     });
+  });
+
+  it("click_without_moving_leaves_a_snapped_window", () => {
+    const { windows, id } = showDesktop();
+    windows.update((d) => wm.snap(d, id, "left"));
+    flushSync();
+    const title = frame().querySelector("header");
+    if (!title) throw new Error("no title bar");
+    // Inside the top snap zone, with a jitter below the drag threshold.
+    pointer(title, "pointerdown", 300, 4);
+    pointer(title, "pointermove", 301, 5);
+    pointer(title, "pointerup", 301, 5);
+    expect(box(frame())).toEqual({ x: 0, y: 0, width: 600, height: 800 });
+  });
+
+  it("keyboard_focus_raises_a_background_window", () => {
+    const { windows, id } = showDesktop();
+    windows.open({ ...notes, id: "other" }, {});
+    flushSync();
+    expect(windows.focusedEntry()?.id).not.toBe(id);
+    frame().querySelector<HTMLElement>("[aria-label='Minimise']")?.focus();
+    flushSync();
+    expect(windows.focusedEntry()?.id).toBe(id);
+  });
+
+  it("lost_capture_ends_the_drag", () => {
+    showDesktop();
+    const title = frame().querySelector("header");
+    if (!title) throw new Error("no title bar");
+    pointer(title, "pointerdown", 300, 50);
+    pointer(title, "pointermove", 4, 300);
+    pointer(title, "lostpointercapture", 4, 300);
+    expect(document.querySelector(".snap-preview")).toBeNull();
+    const after = box(frame());
+    pointer(title, "pointermove", 600, 600);
+    expect(box(frame())).toEqual(after);
+  });
+
+  it("pressing_inside_the_open_window_menu_does_not_drag", () => {
+    showDesktop();
+    const title = frame().querySelector("header");
+    const menu = frame().querySelector("[role=menu]");
+    if (!title || !menu) throw new Error("no window menu");
+    pointer(menu, "pointerdown", 300, 50);
+    pointer(title, "pointermove", 700, 300);
+    expect(box(frame())).toMatchObject({ x: 32, y: 32 });
+  });
+
+  it("edge_drag_keeps_the_grab_offset", () => {
+    showDesktop();
+    const edge = frame().querySelector('[data-edge="e"]');
+    if (!edge) throw new Error("no edge");
+    // The right edge is at x = 632; press 3 px outside it.
+    pointer(edge, "pointerdown", 635, 200);
+    pointer(edge, "pointermove", 645, 200);
+    expect(box(frame()).width).toBe(610);
   });
 
   it("dragging_the_title_bar_previews_and_snaps", () => {

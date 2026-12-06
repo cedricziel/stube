@@ -53,13 +53,14 @@
     return { x: event.clientX - box.left, y: event.clientY - box.top };
   };
 
-  const onButton = (event: Event): boolean =>
-    (event.target as Element).closest("button") !== null;
+  /** Presses on the title bar's controls and its open menu are not drags. */
+  const onControl = (event: Event): boolean =>
+    (event.target as Element).closest("button, [role=menu]") !== null;
 
   let grab: wm.Grab = { x: 0, y: 0 };
   const moveDrag = pointerDrag({
     start: (event) => {
-      if (onButton(event)) return false;
+      if (onControl(event)) return false;
       grab = wm.grabAt(windows.desktop, state.id, at(event));
       return true;
     },
@@ -74,13 +75,34 @@
     },
   });
 
-  const resizeDrag = (edge: wm.ResizeEdge) =>
-    pointerDrag({
-      start: () => true,
+  const resizeDrag = (edge: wm.ResizeEdge) => {
+    // Where the edge is relative to the press, so the edge does not jump to the pointer.
+    let offset: wm.Point = { x: 0, y: 0 };
+    return pointerDrag({
+      start: (event) => {
+        const { x, y, width, height } = state.rect;
+        const p = at(event);
+        offset = {
+          x: edge.includes("e")
+            ? x + width - p.x
+            : edge.includes("w")
+              ? x - p.x
+              : 0,
+          y: edge.includes("s")
+            ? y + height - p.y
+            : edge.includes("n")
+              ? y - p.y
+              : 0,
+        };
+        return true;
+      },
       move: (event) => {
-        windows.update((d) => wm.resize(d, state.id, edge, at(event)));
+        const p = at(event);
+        const point = { x: p.x + offset.x, y: p.y + offset.y };
+        windows.update((d) => wm.resize(d, state.id, edge, point));
       },
     });
+  };
 
   const close = (): void => {
     void windows.close(state.id);
@@ -135,22 +157,26 @@
   style:width="{state.rect.width}px"
   style:height="{state.rect.height}px"
   style:z-index="calc(var(--layer-window) + {layer})"
-  {@attach (el: HTMLElement) =>
-    on(
-      el,
-      "pointerdown",
-      () => {
-        if (!focused) windows.focus(state.id);
-      },
-      { capture: true },
-    )}
+  {@attach (el: HTMLElement) => {
+    // A press or keyboard focus inside a background window raises it (design D7).
+    const raise = (): void => {
+      if (!focused) windows.focus(state.id);
+    };
+    const offs = [
+      on(el, "pointerdown", raise, { capture: true }),
+      on(el, "focusin", raise),
+    ];
+    return () => {
+      for (const off of offs) off();
+    };
+  }}
 >
   <header
     class="title-bar"
     {@attach moveDrag}
     {@attach (el: HTMLElement) =>
       on(el, "dblclick", (event) => {
-        if (!onButton(event)) windows.toggleMaximise(state.id);
+        if (!onControl(event)) windows.toggleMaximise(state.id);
       })}
   >
     <MenuButton label="Window menu" icon="menu" size="sm" items={menuItems} />
@@ -205,6 +231,9 @@
   }
 
   .title-bar {
+    position: relative;
+    /* Above the corner grips, so they never cover the controls. */
+    z-index: 1;
     display: flex;
     flex: none;
     align-items: center;
