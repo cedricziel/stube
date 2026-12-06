@@ -26,13 +26,17 @@ pub(crate) fn with_scope_check(routes: Router) -> Router {
 /// The scopes a request with `method` to the route of `entry` needs.
 fn required(entry: &RouteEntry, method: &http::Method) -> Vec<String> {
     let level = match entry.meta.scope.resolve(method) {
-        ScopeLevel::Read => "read",
+        // Only the extra scopes; the handler checks the rest.
+        ScopeLevel::ExtraOnly => None,
+        ScopeLevel::Read => Some("read"),
         // `resolve` never answers `ByMethod`; a newer level is treated as a write.
-        _ => "write",
+        _ => Some("write"),
     };
-    let mut scopes = vec![format!("{}:{level}", entry.owner)];
-    scopes.extend(entry.meta.extra_scopes.iter().cloned());
-    scopes
+    level
+        .map(|level| format!("{}:{level}", entry.owner))
+        .into_iter()
+        .chain(entry.meta.extra_scopes.iter().cloned())
+        .collect()
 }
 
 async fn require_scope(request: Request, next: Next) -> Response {
@@ -70,7 +74,7 @@ mod tests {
     use axum::routing::{get, post};
     use http::{Method, StatusCode};
     use stube_sdk::openapi::openapi::path::Operation;
-    use stube_sdk::{RouteMeta, RouteSpec};
+    use stube_sdk::{RouteMeta, RouteSpec, ScopeLevel};
 
     use super::*;
     use crate::testing::{
@@ -116,6 +120,20 @@ mod tests {
                         Operation::new(),
                     )
                     .with_meta(RouteMeta::rest(&Method::POST).with_extra_scope("core:admin")),
+                )
+                .add(
+                    RouteSpec::new(
+                        1,
+                        Method::GET,
+                        "/instance/thing",
+                        get(|| async { "instance" }),
+                        Operation::new(),
+                    )
+                    .with_meta(
+                        RouteMeta::rest(&Method::GET)
+                            .with_scope(ScopeLevel::ExtraOnly)
+                            .with_extra_scope("instance:admin"),
+                    ),
                 );
             }),
         ]
@@ -126,7 +144,8 @@ mod tests {
             .token(Arc::new(
                 FakeVerifier::default()
                     .accept("reader", user("r", &["files:read"]))
-                    .accept("core", user("c", &["core:read", "core:write"])),
+                    .accept("core", user("c", &["core:read", "core:write"]))
+                    .accept("admin", user("a", &["openid", "instance:admin"])),
             ))
             .app_password(Arc::new(FakeAppPasswordVerifier::default()))
             .build()
@@ -176,6 +195,31 @@ mod tests {
         assert_eq!(
             headers[WWW_AUTHENTICATE],
             "Bearer error=\"insufficient_scope\", scope=\"core:admin\""
+        );
+    }
+
+    #[tokio::test]
+    async fn extra_only_route_needs_only_its_extra_scopes() {
+        let (status, _, body) = send(
+            app(),
+            "GET",
+            "/api/v1/instance/thing",
+            &[("authorization", "Bearer admin")],
+        )
+        .await;
+        assert_eq!((status, body.as_str()), (StatusCode::OK, "instance"));
+
+        let (status, headers, _) = send(
+            app(),
+            "GET",
+            "/api/v1/instance/thing",
+            &[("authorization", "Bearer core")],
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(
+            headers[WWW_AUTHENTICATE],
+            "Bearer error=\"insufficient_scope\", scope=\"instance:admin\""
         );
     }
 

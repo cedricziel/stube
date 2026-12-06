@@ -299,14 +299,26 @@ impl Accounts {
     /// [`AccountError::Db`] when the database fails.
     pub async fn get(&self, id: AccountId) -> Result<Option<Account>, AccountError> {
         let mut tx = self.db.instance_tx().await?;
-        let account = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        let account = Self::get_in(&mut tx, id).await?;
+        tx.commit().await?;
+        Ok(account)
+    }
+
+    /// The account with `id`, read inside `tx`.
+    ///
+    /// # Errors
+    ///
+    /// [`AccountError::Db`] when the database fails.
+    pub async fn get_in(
+        tx: &mut InstanceTx,
+        id: AccountId,
+    ) -> Result<Option<Account>, AccountError> {
+        Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT {ACCOUNT_COLUMNS} FROM core.accounts WHERE id = $1"
         )))
         .bind(id)
         .fetch_optional(tx.conn())
-        .await?;
-        tx.commit().await?;
-        Ok(account)
+        .await?)
     }
 
     /// The id of the account named `username` (normalized as at creation),
@@ -626,8 +638,8 @@ impl Accounts {
     }
 
     /// Deletes `account` and, by cascade, its memberships, sessions,
-    /// credentials and tokens; the `sid`s of its refresh families are
-    /// recorded as revoked.
+    /// credentials and tokens; the `sid`s of its refresh families and
+    /// browser sessions are recorded as revoked.
     ///
     /// # Errors
     ///
@@ -658,14 +670,18 @@ impl Accounts {
         if let Some(household) = sole_owner {
             return Err(AccountError::LastOwner { household });
         }
-        // Access tokens of its refresh families stop at once, not at expiry.
+        // Access tokens stop at once, not at expiry: their `sid` is one of
+        // its refresh families or browser sessions.
         sqlx::query(
             "INSERT INTO core.revoked_sids (sid, revoked_at, expires_at) \
              SELECT id, now(), absolute_expires_at FROM core.refresh_families \
              WHERE account_id = $1 AND revoked_at IS NULL \
+             UNION ALL \
+             SELECT id, now(), created_at + $2 FROM core.sessions WHERE account_id = $1 \
              ON CONFLICT (sid) DO NOTHING",
         )
         .bind(account)
+        .bind(crate::authn::session::ABSOLUTE_TIMEOUT)
         .execute(tx.conn())
         .await?;
         sqlx::query("DELETE FROM core.accounts WHERE id = $1")

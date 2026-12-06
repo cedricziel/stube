@@ -219,7 +219,7 @@ The server SHALL pass a bearer token (RFC 6750) to the configured token verifier
 
 ### Requirement: API routes require read or write scope
 
-Each route SHALL require `<owner>:read` or `<owner>:write` as declared in its metadata (default: read for GET and HEAD, write otherwise), where `<owner>` is the module id or `core` for `/api/v1/…`, plus any declared extra scopes such as `core:admin`. A principal lacking a required scope SHALL receive 403 before the handler runs.
+Each route SHALL require `<owner>:read` or `<owner>:write` as declared in its metadata (default: read for GET and HEAD, write otherwise), where `<owner>` is the module id or `core` for `/api/v1/…`, plus any declared extra scopes such as `core:admin`. A core route MAY instead declare that it requires only its extra scopes (`ScopeLevel::ExtraOnly`), for tokens that carry no household scopes such as `instance:admin`; its handler then checks the rest. A module route declaring it SHALL fail startup. A principal lacking a required scope SHALL receive 403 before the handler runs.
 
 #### Scenario: Read with read scope
 
@@ -230,6 +230,11 @@ Each route SHALL require `<owner>:read` or `<owner>:write` as declared in its me
 
 - **WHEN** a principal with only `files:read` sends `POST /api/files/v1/<path>`
 - **THEN** the response is 403 with problem type `urn:stube:problem:forbidden` and `WWW-Authenticate: Bearer error="insufficient_scope", scope="files:write"`, and the handler is not invoked
+
+#### Scenario: Instance-admin operation
+
+- **WHEN** a principal with only `openid` and `instance:admin` calls a core operation that requires only its extra scope `instance:admin`
+- **THEN** the request reaches the handler; a principal with `core:read` and `core:write` but without `instance:admin` gets 403 with `scope="instance:admin"` in `WWW-Authenticate`
 
 #### Scenario: Admin operation without core:admin
 

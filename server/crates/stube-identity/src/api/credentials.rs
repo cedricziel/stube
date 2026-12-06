@@ -97,6 +97,9 @@ async fn sessions(
          JOIN core.oauth_clients c ON c.id = f.client_id \
          LEFT JOIN core.households h ON h.id = f.household_id \
          WHERE f.account_id = $1 AND f.revoked_at IS NULL AND f.absolute_expires_at > $2 \
+           AND h.deleted_at IS NULL \
+           AND EXISTS (SELECT 1 FROM core.refresh_tokens t WHERE t.family_id = f.id \
+                       AND t.rotated_at IS NULL AND t.idle_expires_at > $2) \
          ORDER BY f.created_at, f.id",
     )
     .bind(account)
@@ -105,7 +108,8 @@ async fn sessions(
     .await
     .map_err(internal)?;
     tx.commit().await.map_err(internal)?;
-    // The token's `sid` names its refresh family: that grant is this device.
+    // The token's `sid` names its refresh family or browser session: that
+    // entry is this device.
     let current = principal.session_id().map(|sid| sid.uuid());
     let items: Vec<Value> = browsers
         .into_iter()
@@ -120,7 +124,7 @@ async fn sessions(
                 "created_at": rfc3339(created_at),
                 "last_used_at": rfc3339(last_used_at),
                 "ip": ip,
-                "current": false,
+                "current": current == Some(id),
             })
         })
         .chain(grants.into_iter().map(
@@ -180,15 +184,20 @@ async fn end_session(
     let account = account_of(&principal)?;
     let id = uuid_path(&id)?;
     let mut tx = services.db.instance_tx().await.map_err(internal)?;
-    let browser = sqlx::query("DELETE FROM core.sessions WHERE id = $1 AND account_id = $2")
-        .bind(id)
-        .bind(account)
-        .execute(tx.conn())
-        .await
-        .map_err(internal)?;
-    if browser.rows_affected() == 0 {
-        let now = services.clock.now();
-        let expires: OffsetDateTime = sqlx::query_scalar(
+    let now = services.clock.now();
+    // A browser session can be a token's `sid` too.
+    let browser: Option<OffsetDateTime> = sqlx::query_scalar(
+        "DELETE FROM core.sessions WHERE id = $1 AND account_id = $2 RETURNING created_at",
+    )
+    .bind(id)
+    .bind(account)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(internal)?;
+    let expires = if let Some(created_at) = browser {
+        created_at + ABSOLUTE_TIMEOUT
+    } else {
+        sqlx::query_scalar(
             "UPDATE core.refresh_families SET revoked_at = $3 \
              WHERE id = $1 AND account_id = $2 AND revoked_at IS NULL \
              RETURNING absolute_expires_at",
@@ -199,18 +208,18 @@ async fn end_session(
         .fetch_optional(tx.conn())
         .await
         .map_err(internal)?
-        .ok_or_else(not_found)?;
-        sqlx::query(
-            "INSERT INTO core.revoked_sids (sid, revoked_at, expires_at) VALUES ($1, $2, $3) \
-             ON CONFLICT (sid) DO NOTHING",
-        )
-        .bind(id)
-        .bind(now)
-        .bind(expires)
-        .execute(tx.conn())
-        .await
-        .map_err(internal)?;
-    }
+        .ok_or_else(not_found)?
+    };
+    sqlx::query(
+        "INSERT INTO core.revoked_sids (sid, revoked_at, expires_at) VALUES ($1, $2, $3) \
+         ON CONFLICT (sid) DO NOTHING",
+    )
+    .bind(id)
+    .bind(now)
+    .bind(expires)
+    .execute(tx.conn())
+    .await
+    .map_err(internal)?;
     tx.commit().await.map_err(internal)?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -227,6 +236,8 @@ fn passkey_problem(error: PasskeyError) -> Problem {
         PasskeyError::CeremonyInvalid => {
             Problem::validation([FieldError::new("/ceremony", error.to_string())])
         }
+        PasskeyError::Config(_) => Problem::core(CoreProblem::Conflict)
+            .with_detail("passkeys need server.public_url with a domain name"),
         PasskeyError::RegistrationFailed(_) => {
             Problem::validation([FieldError::new("/credential", error.to_string())])
         }

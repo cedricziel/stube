@@ -14,7 +14,7 @@ async fn self_promotion_is_validation_error() {
     let f = Fixture::new().await;
     let api = f.api().await;
     let alice = f.account("alice").await;
-    let me = f.principal(alice, None, &["openid"]);
+    let me = f.principal(alice, None, &["openid", "core:read", "core:write"]);
     let read = api.get(&me, "/me").await;
     assert_eq!(read.status, StatusCode::OK, "{}", read.text);
     let etag = read.headers["etag"].to_str().unwrap().to_owned();
@@ -66,6 +66,29 @@ async fn self_promotion_is_validation_error() {
         )
         .await;
     assert_eq!(stale.status, StatusCode::PRECONDITION_FAILED);
+    // Without If-Match nothing changes; an empty patch keeps the tag.
+    let blind = api
+        .send(
+            &me,
+            Method::PATCH,
+            "/me",
+            Some(json!({"display_name": "Al"})),
+            &[],
+        )
+        .await;
+    assert_eq!(blind.status, StatusCode::PRECONDITION_FAILED);
+    let current = renamed.headers["etag"].to_str().unwrap().to_owned();
+    let empty = api
+        .send(
+            &me,
+            Method::PATCH,
+            "/me",
+            Some(json!({})),
+            &[("if-match", &current)],
+        )
+        .await;
+    assert_eq!(empty.status, StatusCode::OK);
+    assert_eq!(empty.headers["etag"].to_str().unwrap(), current);
 }
 
 #[tokio::test]
@@ -82,7 +105,11 @@ async fn export_contains_no_secrets() {
         .await
         .unwrap();
     let codes = f.recovery_codes().regenerate(alice).await.unwrap();
-    let me = f.principal(alice, Some((home, Role::Owner)), &["openid"]);
+    let me = f.principal(
+        alice,
+        Some((home, Role::Owner)),
+        &["openid", "core:read", "core:write"],
+    );
 
     let export = api.get(&me, "/me/export").await;
 
@@ -119,7 +146,11 @@ async fn session_matches_principal() {
     let bob = f.account("bob").await;
     let home = f.household("Home").await;
     f.member(home, bob, "member").await;
-    let me = f.principal(bob, Some((home, Role::Member)), &["openid", "files:read"]);
+    let me = f.principal(
+        bob,
+        Some((home, Role::Member)),
+        &["openid", "core:read", "files:read"],
+    );
 
     let session = api.get(&me, "/me/session").await;
 
@@ -131,7 +162,7 @@ async fn session_matches_principal() {
             "household_id": home.to_string(),
             "role": "member",
             "client_id": "stube-app",
-            "scopes": ["files:read", "openid"],
+            "scopes": ["core:read", "files:read", "openid"],
             "kind": "user",
         })
     );
@@ -147,6 +178,16 @@ async fn session_matches_principal() {
     assert_eq!(session.status, StatusCode::OK);
     assert_eq!(session.body["household_id"], json!(null));
     assert_eq!(session.body["role"], json!(null));
+
+    // Without core:read (and without instance:admin) the session stays
+    // unread: the gateway leaves this check to the handler.
+    let files_only = f.principal(bob, Some((home, Role::Member)), &["files:read"]);
+    let refused = api.get(&files_only, "/me/session").await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN);
+    assert_eq!(
+        refused.headers["www-authenticate"],
+        "Bearer error=\"insufficient_scope\", scope=\"core:read\""
+    );
 }
 
 #[tokio::test]
@@ -163,7 +204,11 @@ async fn current_household_flagged() {
     f.member(b, carol, "guest").await;
     let stranger = f.account("stranger").await;
     f.member(other, stranger, "owner").await;
-    let me = f.principal(carol, Some((a, Role::Admin)), &["openid"]);
+    let me = f.principal(
+        carol,
+        Some((a, Role::Admin)),
+        &["openid", "core:read", "core:write"],
+    );
 
     let listed = api.get(&me, "/me/households").await;
 
@@ -185,7 +230,7 @@ async fn stale_auth_time_requires_step_up() {
     let api = f.api().await;
     let alice = f.account("alice").await;
     let stale = f
-        .principal(alice, None, &["openid"])
+        .principal(alice, None, &["openid", "core:read", "core:write"])
         .with_auth_time(f.now() - time::Duration::minutes(30));
 
     for (method, path) in [
@@ -214,7 +259,7 @@ async fn stale_auth_time_requires_step_up() {
     assert_eq!(stored, 0);
 
     // Within ten minutes the same request passes.
-    let fresh = f.principal(alice, None, &["openid"]);
+    let fresh = f.principal(alice, None, &["openid", "core:read", "core:write"]);
     let codes = api
         .send(&fresh, Method::POST, "/me/recovery-codes", None, &[])
         .await;
@@ -238,7 +283,7 @@ async fn third_party_client_cannot_change_password() {
     .unwrap();
     tx.commit().await.unwrap();
     let third_party = f
-        .principal(alice, None, &["openid"])
+        .principal(alice, None, &["openid", "core:read", "core:write"])
         .with_client_id(ClientId::new("dyn-1"));
     let secret = TotpSecret::generate().unwrap();
     let body = json!({
@@ -262,7 +307,7 @@ async fn third_party_client_cannot_change_password() {
     assert!(!f.passwords().has_password(alice).await.unwrap());
 
     // The first-party app may, and a short password is a validation error.
-    let me = f.principal(alice, None, &["openid"]);
+    let me = f.principal(alice, None, &["openid", "core:read", "core:write"]);
     let mut short = body.clone();
     short["password"] = json!("too short");
     let short = api
@@ -281,7 +326,7 @@ async fn passkeys_register_list_and_delete() {
     let f = Fixture::new().await;
     let api = f.api().await;
     let alice = f.account("alice").await;
-    let me = f.principal(alice, None, &["openid"]);
+    let me = f.principal(alice, None, &["openid", "core:read", "core:write"]);
 
     let started = api
         .send(&me, Method::POST, "/me/passkeys/registration", None, &[])
@@ -323,7 +368,7 @@ async fn passkeys_register_list_and_delete() {
     let bob = f.account("bob").await;
     let other = api
         .send(
-            &f.principal(bob, None, &["openid"]),
+            &f.principal(bob, None, &["openid", "core:read", "core:write"]),
             Method::DELETE,
             &format!("/me/passkeys/{id}"),
             None,
@@ -360,18 +405,32 @@ async fn sessions_list_and_sign_out() {
     sqlx::query(
         "INSERT INTO core.refresh_families (id, client_id, account_id, household_id, resource, \
            scopes, auth_time, created_at, absolute_expires_at) \
-         VALUES ($1, 'stube-app', $2, $3, 'https://home.example/api', '{openid}', now(), now(), \
-                 now() + interval '90 days')",
+         VALUES ($1, 'stube-app', $2, $3, 'https://home.example/api', '{openid}', $4, $4, \
+                 $4 + interval '90 days')",
     )
     .bind(family)
     .bind(alice)
     .bind(home)
+    .bind(f.now())
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO core.refresh_tokens (token_hash, family_id, issued_at, idle_expires_at) \
+         VALUES ('\\x01', $1, $2, $2 + interval '30 days')",
+    )
+    .bind(family)
+    .bind(f.now())
     .execute(tx.conn())
     .await
     .unwrap();
     tx.commit().await.unwrap();
     let me = f
-        .principal(alice, Some((home, Role::Owner)), &["openid"])
+        .principal(
+            alice,
+            Some((home, Role::Owner)),
+            &["openid", "core:read", "core:write"],
+        )
         .with_session_id(stube_sdk::SessionId::from_uuid(family).unwrap());
 
     let listed = api.get(&me, "/me/sessions").await;
@@ -390,7 +449,7 @@ async fn sessions_list_and_sign_out() {
 
     // Another account cannot end them.
     let bob = f.account("bob").await;
-    let bobs = f.principal(bob, None, &["openid"]);
+    let bobs = f.principal(bob, None, &["openid", "core:read", "core:write"]);
     for id in [family.to_string(), browser.id.uuid().to_string()] {
         let refused = api
             .send(
@@ -418,12 +477,12 @@ async fn sessions_list_and_sign_out() {
     }
     assert_eq!(api.get(&me, "/me/sessions").await.body["items"], json!([]));
     let mut tx = f.db().instance_tx().await.unwrap();
-    let revoked: bool =
-        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM core.revoked_sids WHERE sid = $1)")
-            .bind(family)
+    let revoked: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM core.revoked_sids WHERE sid = ANY($1)")
+            .bind(vec![family, browser.id.uuid()])
             .fetch_one(tx.conn())
             .await
             .unwrap();
     tx.commit().await.unwrap();
-    assert!(revoked);
+    assert_eq!(revoked, 2);
 }

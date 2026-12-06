@@ -19,7 +19,7 @@ use stube_sdk::problem::FieldError;
 use stube_sdk::sealer::Sealer;
 use stube_sdk::{
     AccountId, Contributions, CoreProblem, IdempotencyMode, ModuleCtx, ModuleError, Principal,
-    Problem, RouteMeta, RouteSpec,
+    Problem, RouteMeta, RouteSpec, ScopeLevel,
 };
 use time::Duration;
 use url::Url;
@@ -62,14 +62,26 @@ impl ApiServices {
         public_url: &Url,
         clock: Arc<dyn Clock>,
     ) -> Result<Self, PasskeyError> {
-        Ok(Self {
+        let passkeys = Passkeys::new(db.clone(), public_url, clock.clone())?;
+        Ok(Self::with_passkeys(db, sealer, passkeys, clock))
+    }
+
+    /// The services on `db`, sharing the `passkeys` service of the pages.
+    #[must_use]
+    pub fn with_passkeys(
+        db: Db,
+        sealer: Arc<dyn Sealer>,
+        passkeys: Passkeys,
+        clock: Arc<dyn Clock>,
+    ) -> Self {
+        Self {
             accounts: Accounts::new(db.clone()),
-            passkeys: Passkeys::new(db.clone(), public_url, clock.clone())?,
+            passkeys,
             passwords: Passwords::new(db.clone(), sealer.clone(), clock.clone()),
             recovery: RecoveryCodes::new(db.clone(), sealer),
             db,
             clock,
-        })
+        }
     }
 
     /// The caller's account, after checking RFC 9470 step-up: a first-party
@@ -140,6 +152,9 @@ pub fn routes(handle: &ApiHandle) -> Vec<RouteSpec> {
             if SEALED.contains(&(method.as_str(), path)) {
                 meta = meta.with_idempotency(IdempotencyMode::ReplaySealed);
             }
+            if SELF_READS.contains(&(method.as_str(), path)) {
+                meta = meta.with_scope(ScopeLevel::ExtraOnly);
+            }
             RouteSpec::new(
                 1,
                 method,
@@ -155,6 +170,27 @@ pub fn routes(handle: &ApiHandle) -> Vec<RouteSpec> {
 /// Routes whose response carries a secret: a retry replays it from a sealed
 /// copy (design.md §5).
 const SEALED: [(&str, &str); 1] = [("POST", "/me/recovery-codes")];
+
+/// Reads an `instance:admin` token may make although it carries no
+/// `core:read`: the gateway leaves the scope check to [`self_read`].
+const SELF_READS: [(&str, &str); 3] = [
+    ("GET", "/me"),
+    ("GET", "/me/session"),
+    ("GET", "/me/households"),
+];
+
+/// The scope check of [`SELF_READS`]: `core:read`, or `instance:admin`
+/// (which never comes with household scopes).
+fn self_read(principal: &Principal) -> Result<(), Problem> {
+    if principal.scopes().has("core:read") || principal.is_instance_admin() {
+        Ok(())
+    } else {
+        Err(Problem::core(CoreProblem::Forbidden).with_header(
+            http::header::WWW_AUTHENTICATE,
+            HeaderValue::from_static("Bearer error=\"insufficient_scope\", scope=\"core:read\""),
+        ))
+    }
+}
 
 /// The core part that contributes identity's `/api/v1` routes.
 pub fn contribute(

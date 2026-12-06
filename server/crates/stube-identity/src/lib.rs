@@ -224,17 +224,17 @@ impl Identity {
         clock: std::sync::Arc<dyn clock::Clock>,
     ) -> Result<Self, StartError> {
         let sealer_for_keys = sealer.clone();
-        let api = api::ApiServices::new(
-            db.clone(),
-            sealer.clone(),
-            &server.public_url,
-            clock.clone(),
-        )?;
         let passwords = authn::password::Passwords::new(db.clone(), sealer.clone(), clock.clone());
         let recovery = authn::recovery::RecoveryCodes::new(db.clone(), sealer.clone());
         let login = authn::login::Login::new(db.clone(), passwords, recovery, clock.clone());
         let passkeys =
             authn::passkey::Passkeys::new(db.clone(), &server.public_url, clock.clone())?;
+        let api = api::ApiServices::with_passkeys(
+            db.clone(),
+            sealer.clone(),
+            passkeys.clone(),
+            clock.clone(),
+        );
         let sessions = authn::session::Sessions::new(db.clone(), clock.clone());
         let bootstrap = bootstrap::Bootstrap::new(
             db.clone(),

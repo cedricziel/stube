@@ -5,15 +5,15 @@ use axum::body::Bytes;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch};
 use axum::{Extension, Json};
-use http::{Method, StatusCode, header};
+use http::{HeaderMap, Method, StatusCode, header};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use stube_sdk::problem::FieldError;
 use stube_sdk::{AccountId, ETag, HouseholdId, IfMatch, Principal, Problem};
 use time::OffsetDateTime;
 
-use super::{ApiHandle, Route, account_of, account_problem, internal, json};
-use crate::accounts::Account;
+use super::{ApiHandle, Route, account_of, account_problem, internal, json, self_read};
+use crate::accounts::{Account, Accounts};
 
 pub(super) fn routes() -> Vec<Route> {
     vec![
@@ -81,6 +81,7 @@ async fn read(
     Extension(handle): Extension<ApiHandle>,
     principal: Principal,
 ) -> Result<Response, Problem> {
+    self_read(&principal)?;
     Ok(with_etag(&current(&handle, &principal).await?))
 }
 
@@ -91,8 +92,14 @@ async fn update(
     Extension(handle): Extension<ApiHandle>,
     principal: Principal,
     if_match: IfMatch,
+    headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, Problem> {
+    // A rename without a precondition would undo another device's edit.
+    if !headers.contains_key(header::IF_MATCH) {
+        return Err(Problem::core(stube_sdk::CoreProblem::PreconditionFailed)
+            .with_detail("PATCH /me needs If-Match with the account's ETag"));
+    }
     let changes: Map<String, Value> = json(&body)?;
     let mut errors = Vec::new();
     let mut text = |field: &str| match changes.get(field) {
@@ -115,6 +122,9 @@ async fn update(
     }
     let account = current(&handle, &principal).await?;
     if_match.check(&etag(&account))?;
+    if display_name.is_none() && username.is_none() {
+        return Ok(with_etag(&account));
+    }
     let updated = handle
         .get()?
         .accounts
@@ -143,15 +153,16 @@ async fn remove(
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn session(principal: Principal) -> Json<Value> {
-    Json(json!({
+async fn session(principal: Principal) -> Result<Json<Value>, Problem> {
+    self_read(&principal)?;
+    Ok(Json(json!({
         "account_id": principal.account_id(),
         "household_id": principal.household_id(),
         "role": principal.membership_role(),
         "client_id": principal.client_id(),
         "scopes": principal.scopes().iter().collect::<Vec<_>>(),
         "kind": principal.kind(),
-    }))
+    })))
 }
 
 #[derive(Serialize)]
@@ -166,6 +177,7 @@ async fn households(
     Extension(handle): Extension<ApiHandle>,
     principal: Principal,
 ) -> Result<Json<Value>, Problem> {
+    self_read(&principal)?;
     let account = account_of(&principal)?;
     let mut tx = handle.get()?.db.instance_tx().await.map_err(internal)?;
     let rows: Vec<(HouseholdId, String, String)> = sqlx::query_as(
@@ -209,8 +221,12 @@ async fn export(
     principal: Principal,
 ) -> Result<Json<Value>, Problem> {
     let services = handle.get()?;
-    let account = current(&handle, &principal).await?;
+    // One transaction: the document is a consistent snapshot.
     let mut tx = services.db.instance_tx().await.map_err(internal)?;
+    let account = Accounts::get_in(&mut tx, account_of(&principal)?)
+        .await
+        .map_err(account_problem)?
+        .ok_or_else(|| Problem::core(stube_sdk::CoreProblem::NotFound))?;
     let memberships = rows(
         &mut tx,
         "SELECT json_build_object('household_id', 'stube:core:household:' || h.id, \
