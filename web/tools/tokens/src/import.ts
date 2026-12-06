@@ -5,8 +5,14 @@
  * `$type`, `$description` and value forms are copied unchanged, so aliases stay aliases.
  */
 import { readFileSync, writeFileSync } from "node:fs";
-
-import { isObject, type TokenGroup } from "./model.ts";
+import { join } from "node:path";
+import {
+  IMPORTED_FILES,
+  isObject,
+  ROOT,
+  TOKENS_DIR,
+  type TokenGroup,
+} from "./model.ts";
 
 export type { TokenGroup };
 
@@ -47,12 +53,12 @@ function splitGroup(group: TokenGroup): Split {
       continue;
     }
     const child = splitGroup(node);
+    // Group properties ($type, $description) travel with every file that has members.
+    const props = Object.fromEntries(
+      Object.entries(node).filter(([k]) => k.startsWith("$")),
+    );
     for (const file of ["base", "light", "dark"] as const) {
       if (Object.keys(child[file]).length === 0) continue;
-      // Group properties ($type, $description) travel with every file that has members.
-      const props = Object.fromEntries(
-        Object.entries(node).filter(([k]) => k.startsWith("$")),
-      );
       split[file][key] = { ...props, ...child[file] };
     }
   }
@@ -76,22 +82,15 @@ export function splitHandoff(doc: TokenGroup): Split {
 export const serialize = (group: TokenGroup): string =>
   `${JSON.stringify(group, null, 2)}\n`;
 
-export const IMPORTED_FILES = {
-  base: "base.tokens.json",
-  light: "semantic.light.tokens.json",
-  dark: "semantic.dark.tokens.json",
-} as const;
-
 if (import.meta.main) {
-  const root = new URL("../../../../", import.meta.url);
   const handoff = JSON.parse(
-    readFileSync(new URL("docs/design/tokens.json", root), "utf8"),
+    readFileSync(join(ROOT, "docs/design/tokens.json"), "utf8"),
   ) as TokenGroup;
   const split = splitHandoff(handoff);
-  for (const [which, file] of Object.entries(IMPORTED_FILES)) {
+  for (const which of ["base", "light", "dark"] as const) {
     writeFileSync(
-      new URL(`design/tokens/${file}`, root),
-      serialize(split[which as keyof typeof IMPORTED_FILES]),
+      join(TOKENS_DIR, IMPORTED_FILES[which]),
+      serialize(split[which]),
     );
   }
 }

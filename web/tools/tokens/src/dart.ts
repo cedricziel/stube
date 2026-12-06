@@ -14,11 +14,27 @@ const camel = (name: string): string =>
   name.replace(/-([a-z0-9])/g, (_, c: string) => c.toUpperCase());
 
 /** The Dart name of a token: its CSS name in camelCase (`--space-4` → `space4`). */
-const field = (path: string): string => camel((cssName(path) ?? path).slice(2));
+function field(path: string): string {
+  const name = cssName(path);
+  if (!name) throw new Error(`${path} has no CSS name`);
+  return camel(name.slice(2));
+}
 
-/** The name inside a one-group class (`duration.fast` → `fast`). */
-const local = (path: string): string =>
-  camel(path.split(".").slice(1).join("-"));
+/** A token's last path segment in camelCase (`duration.fast` → `fast`). */
+const local = (path: string): string => camel(path.split(".").pop() ?? path);
+
+/** The `StubeFonts` member of a font-family alias (`{font.family.mono}` → `mono`). */
+function fontMember(alias: unknown): string {
+  const target = aliasTarget(alias);
+  if (!target?.startsWith("font.family.")) {
+    throw new Error(
+      `typography fontFamily ${JSON.stringify(alias)} must alias font.family.*`,
+    );
+  }
+  return local(target);
+}
+
+const amount = (v: unknown): number => (v as { value: number }).value;
 
 const num = (value: number): string =>
   Number.isInteger(value) ? `${String(value)}.0` : String(value);
@@ -40,15 +56,17 @@ const inGroup = (tokens: Iterable<Token>, group: string): Token[] =>
   [...tokens].filter((t) => t.path.startsWith(`${group}.`));
 
 function colours(sources: Sources): string {
-  const roles = inGroup(themeTokens(sources, "light").values(), "color");
+  const themes = {
+    light: inGroup(themeTokens(sources, "light").values(), "color"),
+    dark: inGroup(themeTokens(sources, "dark").values(), "color"),
+  };
+  const roles = themes.light;
   const theme = (which: Theme): string => {
-    const args = inGroup(themeTokens(sources, which).values(), "color").map(
-      (t) => {
-        if (!isObject(t.value))
-          throw new Error(`${which}: ${t.path} is not a colour`);
-        return `    ${field(t.path)}: ${argb(t.value)},`;
-      },
-    );
+    const args = themes[which].map((t) => {
+      if (!isObject(t.value))
+        throw new Error(`${which}: ${t.path} is not a colour`);
+      return `    ${field(t.path)}: ${argb(t.value)},`;
+    });
     const label = which === "light" ? "Day" : "Evening";
     return `  /// The ${label} theme.\n  static const ${which} = StubeColors(\n${args.join("\n")}\n  );`;
   };
@@ -71,7 +89,7 @@ ${theme("dark")}
 function fonts(base: Map<string, Token>): string {
   const members = inGroup(base.values(), "font.family").map((t) => {
     const [family = "", ...fallback] = t.value as string[];
-    const name = local(t.path.replace("font.", ""));
+    const name = local(t.path);
     return `${doc(t.description ?? `The ${name} family.`)}  static const ${name} = '${family}';
 
   /// Fallback families for [${name}].
@@ -85,10 +103,10 @@ ${members.join("\n\n")}
 }
 
 function text(base: Map<string, Token>): string {
-  const px = (d: unknown): string => num((d as { value: number }).value);
+  const px = (d: unknown): string => num(amount(d));
   const styles = inGroup(base.values(), "typography").map((t) => {
     const v = t.value as Record<string, unknown>;
-    const family = aliasTarget(v["fontFamily"])?.split(".").pop() ?? "sans";
+    const family = fontMember(v["fontFamily"]);
     return `${doc(t.description)}  static const ${local(t.path)} = StubeTextStyle(
     fontFamily: StubeFonts.${family},
     fontSize: ${px(v["fontSize"])},
@@ -155,11 +173,12 @@ interface Constants {
   readonly summary: string;
   readonly groups: readonly string[];
   readonly format: (value: unknown) => string;
+  /** Member names: the full CSS-derived name, or the last segment within one group. */
+  readonly naming: "full" | "local";
 }
 
 function constants(base: Map<string, Token>, spec: Constants): string {
-  // A one-group class names its members without the group (`StubeDurations.fast`).
-  const name = spec.groups.length === 1 ? local : field;
+  const name = spec.naming === "full" ? field : local;
   const members = spec.groups.flatMap((group) =>
     inGroup(base.values(), group).map(
       (t) =>
@@ -168,8 +187,6 @@ function constants(base: Map<string, Token>, spec: Constants): string {
   );
   return `/// ${spec.summary}\nabstract final class ${spec.name} {\n${members.join("\n\n")}\n}\n`;
 }
-
-const amount = (v: unknown): number => (v as { value: number }).value;
 
 /** `tokens.g.dart` of `stube_tokens`. */
 export function renderDart(sources: Sources): string {
@@ -183,12 +200,14 @@ export function renderDart(sources: Sources): string {
       name: "StubeDimensions",
       summary: "Spacing, radii and sizes in logical pixels.",
       groups: ["space", "radius", "size"],
+      naming: "full",
       format: (v) => num(amount(v)),
     }),
     constants(base, {
       name: "StubeDurations",
       summary: "Motion durations.",
       groups: ["duration"],
+      naming: "local",
       format: (v) => `Duration(milliseconds: ${String(amount(v))})`,
     }),
     CUBIC,
@@ -196,18 +215,21 @@ export function renderDart(sources: Sources): string {
       name: "StubeEasings",
       summary: "Easing curves.",
       groups: ["easing"],
+      naming: "local",
       format: (v) => `StubeCubic(${(v as number[]).join(", ")})`,
     }),
     constants(base, {
       name: "StubeLayers",
       summary: "Stacking order.",
       groups: ["layer"],
+      naming: "local",
       format: String,
     }),
     constants(base, {
       name: "StubeOpacity",
       summary: "Opacities.",
       groups: ["opacity"],
+      naming: "local",
       format: String,
     }),
   ].join("\n");

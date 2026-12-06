@@ -1,5 +1,19 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+/** The repository root, with a trailing slash. */
+export const ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
+
+/** The build-source directory, `design/tokens/`. */
+export const TOKENS_DIR = join(ROOT, "design/tokens");
+
+/** The build-source files that `make tokens-import` derives from the handoff. */
+export const IMPORTED_FILES = {
+  base: "base.tokens.json",
+  light: "semantic.light.tokens.json",
+  dark: "semantic.dark.tokens.json",
+} as const;
 
 /** A DTCG group or file: tokens (objects with `$value`) and nested groups. */
 export type TokenGroup = Record<string, unknown>;
@@ -44,9 +58,9 @@ const readOptional = (file: string): TokenGroup =>
 
 export function loadSources(dir: string): Sources {
   return {
-    base: readJson(join(dir, "base.tokens.json")),
-    light: readJson(join(dir, "semantic.light.tokens.json")),
-    dark: readJson(join(dir, "semantic.dark.tokens.json")),
+    base: readJson(join(dir, IMPORTED_FILES.base)),
+    light: readJson(join(dir, IMPORTED_FILES.light)),
+    dark: readJson(join(dir, IMPORTED_FILES.dark)),
     contrastMore: readOptional(join(dir, "semantic.contrast-more.tokens.json")),
   };
 }

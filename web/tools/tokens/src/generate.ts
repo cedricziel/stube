@@ -1,9 +1,8 @@
 /** `make tokens`: writes every generated token output from `design/tokens/` (design D19). */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { fileURLToPath } from "node:url";
 import { renderTokensCss, renderTypographyCss } from "./css.ts";
-import { loadSources, type Sources } from "./model.ts";
+import { loadSources, ROOT, TOKENS_DIR, type Sources } from "./model.ts";
 import { renderDart } from "./dart.ts";
 import { renderTokensTs } from "./ts.ts";
 
@@ -20,10 +19,8 @@ export function outputs(sources: Sources): Map<string, string> {
   ]);
 }
 
-export const ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
-
 if (import.meta.main) {
-  for (const [path, content] of outputs(loadSources(`${ROOT}design/tokens`))) {
+  for (const [path, content] of outputs(loadSources(TOKENS_DIR))) {
     mkdirSync(dirname(ROOT + path), { recursive: true });
     writeFileSync(ROOT + path, content);
   }
