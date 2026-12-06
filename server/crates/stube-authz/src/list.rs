@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use sha2::{Digest, Sha256};
 use sqlx::PgConnection;
-use stube_sdk::authz::{AuthzError, ListedObjects, ObjectRef, Term};
+use stube_sdk::authz::{AuthzError, ListedObjects, ObjectRef, SubjectRef, SubjectType, Term};
 use stube_sdk::{Cursors, FieldError, HouseholdId, HouseholdTx, Principal};
 use uuid::Uuid;
 
@@ -295,6 +295,170 @@ impl Engine {
             cache.0.insert(key, Arc::clone(&set));
         }
         Ok(Some(set))
+    }
+}
+
+impl Engine {
+    /// The accounts and links holding `permission` on `object`, each once, sorted:
+    /// groups, household audiences and household terms expanded (design D8).
+    ///
+    /// # Errors
+    ///
+    /// [`AuthzError::Undeclared`] for an undeclared type or permission, and
+    /// [`AuthzError::Internal`].
+    pub async fn list_subjects(
+        &self,
+        tx: &mut HouseholdTx,
+        object: &ObjectRef,
+        permission: &str,
+    ) -> Result<Vec<SubjectRef>, AuthzError> {
+        let ty = self
+            .schema()
+            .get(&object.type_name)
+            .ok_or_else(|| AuthzError::Undeclared {
+                type_name: object.type_name.clone(),
+                name: None,
+            })?;
+        if ty.permission(permission).is_none() && ty.relation(permission).is_none() {
+            return Err(AuthzError::Undeclared {
+                type_name: object.type_name.clone(),
+                name: Some(permission.to_owned()),
+            });
+        }
+        let mut expansion = Expansion {
+            schema: self.schema(),
+            household: tx.household(),
+            visited: HashSet::new(),
+            found: BTreeSet::new(),
+        };
+        expansion
+            .expand(tx.conn(), object.clone(), permission.to_owned(), 0)
+            .await?;
+        Ok(expansion.found.into_iter().collect())
+    }
+}
+
+/// Forward expansion (Zanzibar `Expand`, design D8) of one object's permission.
+struct Expansion<'s> {
+    schema: &'s CompiledSchema,
+    household: HouseholdId,
+    /// Nodes already expanded: the union is monotone, so once is enough, and cycles end.
+    visited: HashSet<(ObjectRef, String)>,
+    /// The accounts and links found.
+    found: BTreeSet<SubjectRef>,
+}
+
+/// Unexpired tuples of one relation on one object.
+const SUBJECTS: &str = "SELECT subject_type, subject_id, subject_relation FROM core.authz_tuples \
+    WHERE household_id = $1 AND object_type = $2 AND object_id = $3 AND relation = $4 \
+      AND (expires_at IS NULL OR expires_at > clock_timestamp())";
+
+/// The household's members with one role; tenant isolation limits the read to the
+/// transaction's household.
+const MEMBERS_WITH_ROLE: &str =
+    "SELECT account_id FROM core.memberships WHERE household_id = $1 AND role = $2";
+
+impl Expansion<'_> {
+    fn expand<'a>(
+        &'a mut self,
+        conn: &'a mut PgConnection,
+        object: ObjectRef,
+        name: String,
+        depth: usize,
+    ) -> stube_sdk::BoxFuture<'a, Result<(), AuthzError>> {
+        Box::pin(async move {
+            if depth > MAX_DEPTH {
+                tracing::warn!(%object, name, "authz subject listing cut at the depth limit");
+                return Ok(());
+            }
+            if !self.visited.insert((object.clone(), name.clone())) {
+                return Ok(());
+            }
+            // A type reached through a tuple but no longer declared adds nobody.
+            let schema = self.schema;
+            let Some(ty) = schema.get(&object.type_name) else {
+                return Ok(());
+            };
+            if ty.is_virtual(&name) {
+                if object.type_name == HOUSEHOLD && object.id == self.household.uuid() {
+                    let accounts: Vec<Uuid> = sqlx::query_scalar(MEMBERS_WITH_ROLE)
+                        .bind(self.household)
+                        .bind(&name)
+                        .fetch_all(&mut *conn)
+                        .await
+                        .map_err(internal)?;
+                    self.found.extend(
+                        accounts
+                            .into_iter()
+                            .map(|a| SubjectRef::new(SubjectType::ACCOUNT.type_name.as_ref(), a)),
+                    );
+                }
+                return Ok(());
+            }
+            if ty.relation(&name).is_some() {
+                let rows: Vec<(String, Uuid, Option<String>)> = sqlx::query_as(SUBJECTS)
+                    .bind(self.household)
+                    .bind(&object.type_name)
+                    .bind(object.id)
+                    .bind(&name)
+                    .fetch_all(&mut *conn)
+                    .await
+                    .map_err(internal)?;
+                for (type_name, id, relation) in rows {
+                    match relation {
+                        Some(relation) => {
+                            let userset = ObjectRef::new(type_name, id);
+                            self.expand(conn, userset, relation, depth + 1).await?;
+                        }
+                        None if type_name == SubjectType::ACCOUNT.type_name
+                            || type_name == SubjectType::LINK.type_name =>
+                        {
+                            self.found.insert(SubjectRef::new(type_name, id));
+                        }
+                        // Objects (a parent folder) hold nothing themselves.
+                        None => {}
+                    }
+                }
+                return Ok(());
+            }
+            let Some(permission) = ty.permission(&name) else {
+                return Ok(());
+            };
+            for term in &permission.union {
+                match term {
+                    Term::Ref(next) => {
+                        self.expand(conn, object.clone(), next.clone(), depth + 1)
+                            .await?;
+                    }
+                    Term::Household(p) => {
+                        let household = ObjectRef::new(HOUSEHOLD, self.household.uuid());
+                        self.expand(conn, household, p.clone(), depth + 1).await?;
+                    }
+                    Term::Arrow { tupleset, computed } => {
+                        let parents: Vec<(String, Uuid)> = sqlx::query_as(
+                            "SELECT subject_type, subject_id FROM core.authz_tuples \
+                              WHERE household_id = $1 AND object_type = $2 AND object_id = $3 \
+                                AND relation = $4 AND subject_relation IS NULL \
+                                AND (expires_at IS NULL OR expires_at > clock_timestamp())",
+                        )
+                        .bind(self.household)
+                        .bind(&object.type_name)
+                        .bind(object.id)
+                        .bind(tupleset)
+                        .fetch_all(&mut *conn)
+                        .await
+                        .map_err(internal)?;
+                        for (type_name, id) in parents {
+                            let parent = ObjectRef::new(type_name, id);
+                            self.expand(conn, parent, computed.clone(), depth + 1)
+                                .await?;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Ok(())
+        })
     }
 }
 
@@ -913,6 +1077,174 @@ mod tests {
             list_all(&engine, &mut tx, &x, "view", "files/folder", 10).await,
             Some(vec![])
         );
+    }
+
+    /// A principal with a fresh account and a membership row with `role` in `h`.
+    async fn member(fx: &Fixture, h: HouseholdId, role: &str) -> Principal {
+        let p = user(h, role);
+        let account = p.account_id().unwrap().uuid();
+        let mut tx = fx.db().instance_tx().await.unwrap();
+        sqlx::query(
+            "INSERT INTO core.accounts (id, kind, username, display_name, created_at) \
+             VALUES ($1, 'person', $2, 'Test', now())",
+        )
+        .bind(account)
+        .bind(format!("u{}", account.simple()))
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO core.memberships (household_id, account_id, role, created_at) \
+             VALUES ($1, $2, $3, now())",
+        )
+        .bind(h)
+        .bind(account)
+        .bind(role)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        p
+    }
+
+    fn accounts(principals: &[&Principal]) -> Vec<SubjectRef> {
+        let mut subjects: Vec<SubjectRef> = principals.iter().map(|p| account_of(p)).collect();
+        subjects.sort();
+        subjects
+    }
+
+    #[tokio::test]
+    async fn group_members_listed_once() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let (x, y) = (
+            member(&fx, h, "member").await,
+            member(&fx, h, "member").await,
+        );
+        let outsider = member(&fx, h, "member").await;
+        let (family, inner) = (
+            ObjectRef::new("core/group", Uuid::now_v7()),
+            ObjectRef::new("core/group", Uuid::now_v7()),
+        );
+        let members_of =
+            |g: &ObjectRef| SubjectRef::new("core/group", g.id).with_relation("member");
+        let f = folder();
+        let mut tx = fx.tx(h).await;
+        add(
+            &mut tx,
+            h,
+            vec![
+                TupleKey::new(family.clone(), "member", account_of(&x)),
+                TupleKey::new(family.clone(), "member", members_of(&inner)),
+                TupleKey::new(inner.clone(), "member", account_of(&y)),
+                TupleKey::new(inner.clone(), "member", account_of(&x)),
+                TupleKey::new(f.clone(), "viewer", members_of(&family)),
+                TupleKey::new(f.clone(), "editor", account_of(&x)),
+                // Another folder's grant does not leak.
+                TupleKey::new(folder(), "viewer", account_of(&outsider)),
+            ],
+        )
+        .await;
+        let expired = TupleWrite::expiring(
+            TupleKey::new(f.clone(), "viewer", account_of(&outsider)),
+            time::OffsetDateTime::now_utc() + time::Duration::milliseconds(50),
+        );
+        crate::write::write(&mut tx, &test_schema(), &user(h, "admin"), &[expired], &[])
+            .await
+            .unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+
+        let subjects = engine().list_subjects(&mut tx, &f, "view").await.unwrap();
+
+        assert_eq!(subjects, accounts(&[&x, &y]));
+        let editors = engine().list_subjects(&mut tx, &f, "edit").await.unwrap();
+        assert_eq!(editors, accounts(&[&x]));
+    }
+
+    #[tokio::test]
+    async fn household_everyone_expands_to_all_members() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let o = fx.household("O").await;
+        let owner = member(&fx, h, "owner").await;
+        let x = member(&fx, h, "member").await;
+        let guest = member(&fx, h, "guest").await;
+        let _foreign = member(&fx, o, "member").await;
+        let (everyone, members) = (folder(), folder());
+        let audience = |r: &str| SubjectRef::new("core/household", h.uuid()).with_relation(r);
+        let mut tx = fx.tx(h).await;
+        add(
+            &mut tx,
+            h,
+            vec![
+                TupleKey::new(everyone.clone(), "viewer", audience("view")),
+                TupleKey::new(members.clone(), "viewer", audience("edit")),
+            ],
+        )
+        .await;
+        let engine = engine();
+
+        let all = engine
+            .list_subjects(&mut tx, &everyone, "view")
+            .await
+            .unwrap();
+        let without_guests = engine
+            .list_subjects(&mut tx, &members, "view")
+            .await
+            .unwrap();
+
+        assert_eq!(all, accounts(&[&owner, &x, &guest]));
+        assert_eq!(without_guests, accounts(&[&owner, &x]));
+    }
+
+    #[tokio::test]
+    async fn household_manage_term_expands_to_admins() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let owner = member(&fx, h, "owner").await;
+        let admin = member(&fx, h, "admin").await;
+        let x = member(&fx, h, "member").await;
+        let _guest = member(&fx, h, "guest").await;
+        let (parent, f) = (folder(), folder());
+        let mut tx = fx.tx(h).await;
+        add(
+            &mut tx,
+            h,
+            vec![
+                TupleKey::new(f.clone(), "parent", as_subject(&parent)),
+                TupleKey::new(parent.clone(), "owner", account_of(&x)),
+            ],
+        )
+        .await;
+
+        let sharers = engine().list_subjects(&mut tx, &f, "share").await.unwrap();
+
+        assert_eq!(sharers, accounts(&[&owner, &admin, &x]));
+        let undeclared = engine().list_subjects(&mut tx, &f, "teleport").await;
+        assert!(matches!(undeclared, Err(AuthzError::Undeclared { .. })));
+    }
+
+    #[tokio::test]
+    async fn links_are_listed_and_cycles_end() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let (a, b) = (folder(), folder());
+        let link = SubjectRef::new("core/link", Uuid::now_v7());
+        let mut tx = fx.tx(h).await;
+        add(
+            &mut tx,
+            h,
+            vec![
+                TupleKey::new(a.clone(), "parent", as_subject(&b)),
+                TupleKey::new(b.clone(), "parent", as_subject(&a)),
+                TupleKey::new(b.clone(), "viewer", link.clone()),
+            ],
+        )
+        .await;
+
+        let subjects = engine().list_subjects(&mut tx, &a, "view").await.unwrap();
+
+        assert_eq!(subjects, vec![link]);
     }
 
     /// A small deterministic generator (no extra dependency): xorshift64*.

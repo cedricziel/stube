@@ -42,7 +42,7 @@ Each `##` group is one PR (< ~500 changed lines). This is change 4; groups 1–1
 ## 6. Listing
 
 - [x] 6.1 `list_objects`: `all_objects` detection, reverse walk with wildcard seeds, byte-bounded set cache keyed by type revision, page re-verification, sealed cursors via the gateway helper; test first: `list::tests::paginates_250_albums_in_three_pages_without_duplicates`, `admin_share_listing_is_all_objects`, `empty_page_for_guest_without_shares`, `matches_check_for_every_object` (property test over random graphs, including `Household` terms behind arrows), `unrelated_type_write_keeps_cached_set`, `foreign_cursor_rejected_400`.
-- [ ] 6.2 `list_subjects` with groups, household usersets and `Household` terms expanded; test first: `list::tests::group_members_listed_once`, `household_everyone_expands_to_all_members`, `household_manage_term_expands_to_admins`.
+- [x] 6.2 `list_subjects` with groups, household usersets and `Household` terms expanded; test first: `list::tests::group_members_listed_once`, `household_everyone_expands_to_all_members`, `household_manage_term_expands_to_admins`.
 
 ## 7. Membership hooks, wiring and performance gate
 
