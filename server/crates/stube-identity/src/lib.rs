@@ -4,6 +4,7 @@
 
 pub mod accounts;
 pub mod authn;
+pub mod bootstrap;
 pub mod clock;
 pub mod config;
 pub mod crypto;

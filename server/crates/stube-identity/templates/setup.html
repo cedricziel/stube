@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Set up Stube{% endblock %}
+{% block content %}
+<h1>Set up Stube</h1>
+<p>Create the first account. It administers this Stube and owns the first household. Next you add a passkey or a password.</p>
+{% if let Some(message) = message %}<p class="error" role="alert">{{ message }}</p>{% endif %}
+<form method="post" action="/setup">
+<input type="hidden" name="token" value="{{ token }}">
+<label for="username">Username</label>
+<input id="username" name="username" value="{{ username }}" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="64" required>
+<label for="display_name">Your name</label>
+<input id="display_name" name="display_name" value="{{ display_name }}" autocomplete="name" maxlength="200" required>
+<label for="household">Household name</label>
+<input id="household" name="household" value="{{ household }}" maxlength="200" required>
+<button type="submit" class="primary">Create account</button>
+</form>
+{% endblock %}

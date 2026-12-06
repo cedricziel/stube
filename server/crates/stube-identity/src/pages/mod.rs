@@ -25,7 +25,7 @@ use serde::Deserialize;
 use serde_json::json;
 use webauthn_rs::prelude::{PublicKeyCredential, RegisterPublicKeyCredential, Url, Uuid};
 
-use crate::accounts::Accounts;
+use crate::accounts::{AccountError, Accounts};
 use crate::authn::ip::{ForwardedHeader, client_ip};
 use crate::authn::login::{Login, LoginError};
 use crate::authn::passkey::{CeremonyId, Passkeys};
@@ -33,6 +33,7 @@ use crate::authn::passkey::{PasskeyError, PasskeyId};
 use crate::authn::password::PasswordError;
 use crate::authn::session::{Amr, NewSession, SESSION_COOKIE, Session, Sessions};
 use crate::authn::totp::TotpSecret;
+use crate::bootstrap::{Bootstrap, BootstrapError, FirstAdmin};
 use crate::clock::Clock;
 use stube_sdk::sealer::Sealer;
 
@@ -90,6 +91,8 @@ pub struct PageServices {
     pub accounts: Accounts,
     /// Seals the TOTP secret of an enrolment form between page and submit.
     pub sealer: Arc<dyn Sealer>,
+    /// The first-run bootstrap behind `/setup`.
+    pub bootstrap: Bootstrap,
     /// The time source.
     pub clock: Arc<dyn Clock>,
 }
@@ -109,6 +112,7 @@ impl PageServices {
         passkeys: Passkeys,
         accounts: Accounts,
         sealer: Arc<dyn Sealer>,
+        bootstrap: Bootstrap,
         clock: Arc<dyn Clock>,
     ) -> Self {
         Self {
@@ -117,6 +121,7 @@ impl PageServices {
             passkeys,
             accounts,
             sealer,
+            bootstrap,
             clock,
         }
     }
@@ -130,6 +135,7 @@ struct Inner {
     passkeys: Passkeys,
     accounts: Accounts,
     sealer: Arc<dyn Sealer>,
+    bootstrap: Bootstrap,
     clock: Arc<dyn Clock>,
 }
 
@@ -156,6 +162,7 @@ impl Pages {
             passkeys,
             accounts,
             sealer,
+            bootstrap,
             clock,
         } = services;
         Self(Arc::new(Inner {
@@ -166,6 +173,7 @@ impl Pages {
             passkeys,
             accounts,
             sealer,
+            bootstrap,
             clock,
         }))
     }
@@ -179,6 +187,7 @@ impl Pages {
             .route("/login/passkey/start", post(passkey_start))
             .route("/login/passkey/finish", post(passkey_finish))
             .route("/logout", post(logout))
+            .route("/setup", get(setup_page).post(setup_submit))
             .route("/account/security", get(account_security))
             .route(
                 "/account/security/passkeys/start",
@@ -1242,6 +1251,146 @@ async fn recovery_codes(
         ),
         Err(error) => {
             tracing::error!(%error, "could not generate recovery codes");
+            unavailable()
+        }
+    }
+}
+
+#[derive(Template)]
+#[template(path = "setup.html")]
+struct SetupPage {
+    token: String,
+    message: Option<String>,
+    username: String,
+    display_name: String,
+    household: String,
+}
+
+fn setup_not_found() -> Response {
+    message(
+        StatusCode::NOT_FOUND,
+        "Page not found",
+        "This setup link is not valid. Use the link from the server log or the setup-token file.",
+    )
+}
+
+#[derive(Deserialize)]
+struct SetupQuery {
+    #[serde(default)]
+    token: String,
+}
+
+/// `GET /setup?token=`: the setup form for the current token; 404 (counted
+/// per IP) for any other token or once setup is done.
+async fn setup_page(State(pages): State<Pages>, request: Request) -> Response {
+    let Some(ip) = pages.request_ip(&request) else {
+        return unavailable();
+    };
+    let Ok(Query(query)) = Query::<SetupQuery>::try_from_uri(request.uri()) else {
+        return setup_not_found();
+    };
+    let attempt = match pages.0.login.setup_attempt(ip).await {
+        Ok(attempt) => attempt,
+        Err(LoginError::RateLimited(limited)) => return rate_limited(&limited),
+        Err(error) => {
+            tracing::error!(%error, "setup attempt could not be counted");
+            return unavailable();
+        }
+    };
+    match pages.0.bootstrap.check(&query.token).await {
+        Ok(true) => {
+            pages.0.login.release(attempt).await;
+            render(
+                &SetupPage {
+                    token: query.token,
+                    message: None,
+                    username: String::new(),
+                    display_name: String::new(),
+                    household: String::new(),
+                },
+                StatusCode::OK,
+            )
+        }
+        Ok(false) => setup_not_found(),
+        Err(error) => {
+            tracing::error!(%error, "could not check the setup token");
+            unavailable()
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct SetupForm {
+    #[serde(default)]
+    token: String,
+    username: String,
+    display_name: String,
+    household: String,
+}
+
+/// `POST /setup`: creates the first admin and household and starts a
+/// restricted session that continues on `/account/security`.
+async fn setup_submit(State(pages): State<Pages>, request: Request) -> Response {
+    let Some(ip) = pages.request_ip(&request) else {
+        return unavailable();
+    };
+    let headers = request.headers().clone();
+    let Ok(Form(form)) = Form::<SetupForm>::from_request(request, &()).await else {
+        return setup_not_found();
+    };
+    let attempt = match pages.0.login.setup_attempt(ip).await {
+        Ok(attempt) => attempt,
+        Err(LoginError::RateLimited(limited)) => return rate_limited(&limited),
+        Err(error) => {
+            tracing::error!(%error, "setup attempt could not be counted");
+            return unavailable();
+        }
+    };
+    let first = FirstAdmin::new(&form.username, &form.display_name, &form.household);
+    let retry = |note: &str| {
+        render(
+            &SetupPage {
+                token: form.token.clone(),
+                message: Some(note.into()),
+                username: form.username.clone(),
+                display_name: form.display_name.clone(),
+                household: form.household.clone(),
+            },
+            StatusCode::UNPROCESSABLE_ENTITY,
+        )
+    };
+    match pages.0.bootstrap.complete(&form.token, &first).await {
+        Ok(account) => {
+            pages.0.login.release(attempt).await;
+            pages
+                .signed_in(account, Vec::new(), true, ip, &headers, "/account/security")
+                .await
+        }
+        Err(BootstrapError::Unavailable) => {
+            // Once setup is done (the loser of a race, a second submit), say
+            // so; any other token is simply not found.
+            if !pages.0.bootstrap.is_done().await.unwrap_or(false) {
+                return setup_not_found();
+            }
+            message(
+                StatusCode::CONFLICT,
+                "Setup is already done",
+                "This Stube is set up. Sign in instead.",
+            )
+        }
+        Err(BootstrapError::Account(error)) => {
+            pages.0.login.release(attempt).await;
+            retry(match error {
+                AccountError::InvalidUsername => {
+                    "Use 1 to 64 characters from a-z, 0-9, dot, underscore and hyphen for the username."
+                }
+                AccountError::InvalidDisplayName => "Enter your name (up to 200 characters).",
+                AccountError::Household(_) => "Enter a household name (up to 200 characters).",
+                _ => "That did not work. Check the fields and try again.",
+            })
+        }
+        Err(error) => {
+            tracing::error!(%error, "setup failed");
             unavailable()
         }
     }

@@ -184,6 +184,24 @@ impl Login {
         Ok(account)
     }
 
+    /// Reserves a `/setup` attempt from client `ip`; release it with
+    /// [`Self::release`] when the token was valid, so only failures count.
+    ///
+    /// # Errors
+    ///
+    /// [`LoginError::RateLimited`] after 5 failures in 15 minutes.
+    pub async fn setup_attempt(&self, ip: IpAddr) -> Result<Reservation, LoginError> {
+        Ok(self
+            .throttle
+            .reserve(Bucket::SetupIp, &ip_key(ip), self.clock.now())
+            .await?)
+    }
+
+    /// Takes back a reservation whose attempt succeeded.
+    pub async fn release(&self, reservation: Reservation) {
+        self.release_quietly(reservation).await;
+    }
+
     /// Counts the start of a passkey sign-in ceremony from client `ip`, so
     /// unauthenticated starts cannot pile up ceremony state.
     ///

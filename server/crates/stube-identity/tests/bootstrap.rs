@@ -1,0 +1,235 @@
+//! First-run bootstrap: a one-time setup token while no instance admin
+//! exists, and `/setup`, which creates the first admin and household once.
+
+#![expect(clippy::unwrap_used, reason = "helpers fail the test by panicking")]
+
+pub mod common;
+
+use std::os::unix::fs::PermissionsExt;
+
+use axum::body::Body;
+use http::{Method, Request, StatusCode, header};
+use http_body_util::BodyExt;
+use stube_sdk::Role;
+use tower::ServiceExt;
+
+use common::Fixture;
+
+fn request(method: Method, uri: &str) -> http::request::Builder {
+    Request::builder()
+        .method(method)
+        .uri(uri)
+        .extension(axum::extract::ConnectInfo(std::net::SocketAddr::from((
+            [192, 0, 2, 20],
+            40000,
+        ))))
+}
+
+fn setup_post(token: &str, username: &str) -> Request<Body> {
+    request(Method::POST, "/setup")
+        .header(header::ORIGIN, "https://home.example")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(format!(
+            "token={token}&username={username}&display_name=Root&household=Home"
+        )))
+        .unwrap()
+}
+
+async fn get(pages: &axum::Router, uri: &str) -> StatusCode {
+    pages
+        .clone()
+        .oneshot(request(Method::GET, uri).body(Body::empty()).unwrap())
+        .await
+        .unwrap()
+        .status()
+}
+
+async fn count(fx: &Fixture, sql: &str) -> i64 {
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    let n = sqlx::query_scalar(sqlx::AssertSqlSafe(sql.to_owned()))
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    n
+}
+
+#[tokio::test]
+async fn empty_database_writes_setup_token() {
+    let fx = Fixture::new().await;
+    let bootstrap = fx.bootstrap();
+
+    let url = bootstrap.prepare().await.unwrap().unwrap();
+    let file = fx.data_dir.path().join("setup-token");
+    let token = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(
+        url,
+        format!("https://home.example/setup?token={}", token.trim())
+    );
+    assert_eq!(
+        std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert_eq!(
+        count(
+            &fx,
+            "SELECT count(*) FROM core.one_time_links WHERE kind = 'setup'"
+        )
+        .await,
+        1
+    );
+
+    // A restart replaces the token; the old one stops working.
+    let again = bootstrap.prepare().await.unwrap().unwrap();
+    assert_ne!(again, url);
+    assert!(!bootstrap.check(token.trim()).await.unwrap());
+    let new_token = std::fs::read_to_string(&file).unwrap();
+    assert!(bootstrap.check(new_token.trim()).await.unwrap());
+    assert_eq!(
+        count(
+            &fx,
+            "SELECT count(*) FROM core.one_time_links WHERE kind = 'setup'"
+        )
+        .await,
+        1
+    );
+}
+
+#[tokio::test]
+async fn setup_creates_admin_and_household_once() {
+    let fx = Fixture::new().await;
+    let pages = fx.pages();
+    fx.bootstrap().prepare().await.unwrap();
+    let file = fx.data_dir.path().join("setup-token");
+    let token = std::fs::read_to_string(&file).unwrap().trim().to_owned();
+
+    assert_eq!(
+        get(&pages, &format!("/setup?token={token}")).await,
+        StatusCode::OK
+    );
+    let response = pages
+        .clone()
+        .oneshot(setup_post(&token, "root"))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert_eq!(response.headers()[header::LOCATION], "/account/security");
+    let cookie = response.headers()[header::SET_COOKIE].to_str().unwrap();
+    assert!(cookie.starts_with("__Host-stube_session="));
+
+    let accounts = stube_identity::accounts::Accounts::new(fx.db().clone());
+    let root = accounts.id_by_username("root").await.unwrap().unwrap();
+    assert!(accounts.get(root).await.unwrap().unwrap().instance_admin);
+    let household: uuid::Uuid = {
+        let mut tx = fx.db().instance_tx().await.unwrap();
+        let id =
+            sqlx::query_scalar("SELECT household_id FROM core.memberships WHERE account_id = $1")
+                .bind(root)
+                .fetch_one(tx.conn())
+                .await
+                .unwrap();
+        tx.commit().await.unwrap();
+        id
+    };
+    let household = stube_sdk::HouseholdId::from_uuid(household).unwrap();
+    assert_eq!(
+        accounts.role(household, root).await.unwrap(),
+        Some(Role::Owner)
+    );
+    assert!(!file.exists(), "the token file is deleted");
+
+    // Setup is done: the page and the form are gone.
+    assert_eq!(
+        get(&pages, &format!("/setup?token={token}")).await,
+        StatusCode::NOT_FOUND
+    );
+    let again = pages
+        .clone()
+        .oneshot(setup_post(&token, "second"))
+        .await
+        .unwrap();
+    assert_ne!(again.status(), StatusCode::SEE_OTHER);
+    assert_eq!(count(&fx, "SELECT count(*) FROM core.accounts").await, 1);
+    // A restart with an admin present writes no token.
+    assert_eq!(fx.bootstrap().prepare().await.unwrap(), None);
+    assert!(!file.exists());
+}
+
+#[tokio::test]
+async fn concurrent_setup_creates_one_account() {
+    let fx = Fixture::new().await;
+    let pages = fx.pages();
+    fx.bootstrap().prepare().await.unwrap();
+    let token = std::fs::read_to_string(fx.data_dir.path().join("setup-token"))
+        .unwrap()
+        .trim()
+        .to_owned();
+
+    let (a, b) = tokio::join!(
+        pages.clone().oneshot(setup_post(&token, "first")),
+        pages.clone().oneshot(setup_post(&token, "second")),
+    );
+    let (a, b) = (a.unwrap(), b.unwrap());
+    let created = [&a, &b]
+        .iter()
+        .filter(|r| r.status() == StatusCode::SEE_OTHER)
+        .count();
+    assert_eq!(created, 1, "{} {}", a.status(), b.status());
+    let other = if a.status() == StatusCode::SEE_OTHER {
+        b
+    } else {
+        a
+    };
+    assert_eq!(other.status(), StatusCode::CONFLICT);
+    let html = String::from_utf8(
+        other
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(html.contains("Setup is already done"), "{html}");
+    assert_eq!(count(&fx, "SELECT count(*) FROM core.accounts").await, 1);
+    assert_eq!(count(&fx, "SELECT count(*) FROM core.households").await, 1);
+}
+
+#[tokio::test]
+async fn wrong_token_is_rate_limited() {
+    let fx = Fixture::new().await;
+    let pages = fx.pages();
+    fx.bootstrap().prepare().await.unwrap();
+    let token = std::fs::read_to_string(fx.data_dir.path().join("setup-token"))
+        .unwrap()
+        .trim()
+        .to_owned();
+
+    assert_eq!(get(&pages, "/setup").await, StatusCode::NOT_FOUND);
+    let wrong = pages
+        .clone()
+        .oneshot(setup_post("wrong", "root"))
+        .await
+        .unwrap();
+    assert_eq!(wrong.status(), StatusCode::NOT_FOUND);
+    for n in 0..3 {
+        assert_eq!(
+            get(&pages, &format!("/setup?token=wrong{n}")).await,
+            StatusCode::NOT_FOUND
+        );
+    }
+    // Five failures: even the right token is refused until the window ends.
+    assert_eq!(
+        get(&pages, &format!("/setup?token={token}")).await,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    // A valid token does not use up the budget.
+    fx.clock.advance_secs(15 * 60);
+    for _ in 0..6 {
+        assert_eq!(
+            get(&pages, &format!("/setup?token={token}")).await,
+            StatusCode::OK
+        );
+    }
+}
