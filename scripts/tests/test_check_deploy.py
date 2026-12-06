@@ -43,6 +43,17 @@ class ImageRulesTest(unittest.TestCase):
         self.assertIn("ffmpeg", errors[0])
         self.assertIn("runtime-packages.txt", errors[0])
 
+    def test_undeclared_package_is_found_in_other_spellings(self) -> None:
+        for install in (
+            "RUN apt-get -y install ffmpeg\n",
+            "RUN apt install ffmpeg\n",
+            "RUN apt-get install -y \\\n# a comment\n    ffmpeg\n",
+        ):
+            with self.subTest(install=install):
+                errors = image_errors(DOCKERFILE + install)
+                self.assertEqual(len(errors), 1)
+                self.assertIn("ffmpeg", errors[0])
+
     def test_build_stage_packages_are_not_runtime_packages(self) -> None:
         build_stage = f"FROM node:26-trixie-slim@{DIGEST} AS web\nRUN apt-get install -y make\n"
         self.assertEqual(image_errors(build_stage + DOCKERFILE), [])
@@ -61,6 +72,11 @@ class ImageRulesTest(unittest.TestCase):
     def test_database_tag_must_name_its_major(self) -> None:
         versions = {"database": {**VERSIONS["database"], "tag": "0.8.7-pg18-trixie"}}
         self.assertEqual(len(image_errors(versions=versions)), 1)
+
+    def test_database_major_is_compared_as_a_number(self) -> None:
+        versions = {"database": {**VERSIONS["database"], "major": 1}}
+        dockerfile = DOCKERFILE.replace("PG_MAJOR=17", "PG_MAJOR=1")
+        self.assertEqual(len(image_errors(dockerfile, versions=versions)), 1)
 
     def test_database_digest_is_required(self) -> None:
         versions = {"database": {**VERSIONS["database"], "digest": ""}}

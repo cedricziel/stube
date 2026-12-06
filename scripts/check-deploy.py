@@ -20,6 +20,8 @@ def logical_lines(text: str) -> list[tuple[int, str]]:
     lines: list[tuple[int, str]] = []
     start, buffer = 0, ""
     for number, line in enumerate(text.splitlines(), 1):
+        if buffer and line.lstrip().startswith("#"):
+            continue  # Docker drops comment lines inside a continuation.
         if not buffer:
             start = number
         if line.rstrip().endswith("\\"):
@@ -52,9 +54,10 @@ def installed_packages(line: str) -> list[str]:
     names: list[str] = []
     for command in re.split(r"&&|;|\|\|?", re.sub(r"\$\([^)]*\)", " ", line)):
         words = command.split()
-        if words[:2] != ["apt-get", "install"] and words[1:3] != ["apt-get", "install"]:
+        tools = [i for i, word in enumerate(words) if word in ("apt-get", "apt")]
+        if not tools or "install" not in words[tools[0] :]:
             continue
-        for word in words[words.index("install") + 1 :]:
+        for word in words[words.index("install", tools[0]) + 1 :]:
             if not word.startswith("-"):
                 names.append(word.split("=", 1)[0])
     return names
@@ -80,6 +83,7 @@ def check_image(dockerfile_path: str, dockerfile: str, packages_text: str, versi
             if len(args) >= 3 and args[1].upper() == "AS":
                 stages.add(args[2])
             runtime_installs = []
+            pg_major = None
         if match := re.match(r"\s*ARG\s+PG_MAJOR=(\S+)", line):
             pg_major = match.group(1)
         runtime_installs += [(number, name) for name in installed_packages(line)]
@@ -91,7 +95,8 @@ def check_image(dockerfile_path: str, dockerfile: str, packages_text: str, versi
     major = str(database.get("major", ""))
     if not DIGEST.match(str(database.get("digest", ""))):
         errors.append("deploy/image/versions.toml: [database] digest must be `sha256:<64 hex>`")
-    if f"-pg{major}" not in str(database.get("tag", "")):
+    tag_major = re.search(r"-pg(\d+)(?:-|$)", str(database.get("tag", "")))
+    if not tag_major or tag_major.group(1) != major:
         errors.append(f"deploy/image/versions.toml: [database] tag `{database.get('tag')}` does not name major {major}")
     if pg_major != major:
         errors.append(

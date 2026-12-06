@@ -33,6 +33,7 @@ d = tomllib.load(open(sys.argv[1], "rb"))["database"]
 print(d["major"], d["image"] + ":" + d["tag"] + "@" + d["digest"])' "$ROOT/deploy/image/versions.toml")
 
 # Starts the pinned database with a role the server accepts; prints nothing.
+# Each test then creates its own database, because the first start records its key there.
 start_database() {
   if docker inspect "$RUN_ID-db" >/dev/null 2>&1; then
     return 0
@@ -45,11 +46,17 @@ start_database() {
     sleep 1
   done
   docker exec "$RUN_ID-db" psql -q -U postgres -v ON_ERROR_STOP=1 \
-    -c "CREATE ROLE stube LOGIN PASSWORD 'stube' NOSUPERUSER NOBYPASSRLS NOCREATEROLE" \
-    -c "CREATE DATABASE stube" \
-    -c "REVOKE TEMP ON DATABASE stube FROM PUBLIC" \
-    -c "GRANT CONNECT, CREATE ON DATABASE stube TO stube" >/dev/null
-  docker exec "$RUN_ID-db" psql -q -U postgres -d stube -c "CREATE EXTENSION IF NOT EXISTS vector" >/dev/null
+    -c "CREATE ROLE stube LOGIN PASSWORD 'stube' NOSUPERUSER NOBYPASSRLS NOCREATEROLE" >/dev/null
+}
+
+# Creates database $1 that the role `stube` may use.
+new_database() {
+  start_database
+  docker exec "$RUN_ID-db" psql -q -U postgres -v ON_ERROR_STOP=1 \
+    -c "CREATE DATABASE $1" \
+    -c "REVOKE TEMP ON DATABASE $1 FROM PUBLIC" \
+    -c "GRANT CONNECT, CREATE ON DATABASE $1 TO stube" >/dev/null
+  docker exec "$RUN_ID-db" psql -q -U postgres -d "$1" -c "CREATE EXTENSION IF NOT EXISTS vector" >/dev/null
 }
 
 volume() {
@@ -57,11 +64,14 @@ volume() {
   echo "$RUN_ID-$1"
 }
 
-# Runs the server detached with the given extra `docker run` options; prints the container name.
+# Runs the server detached on database $1 with the given extra `docker run` options;
+# prints the container name.
 start_server() {
-  local name=$RUN_ID-server-$RANDOM
+  local name=$RUN_ID-server-$1 database=$1
+  shift
+  new_database "$database"
   docker run -d --name "$name" --label "$LABEL" --network "$RUN_ID" -p 127.0.0.1::8080 \
-    -e STUBE_DATABASE__URL=postgres://stube:stube@db:5432/stube \
+    -e "STUBE_DATABASE__URL=postgres://stube:stube@db:5432/$database" \
     -e STUBE_SERVER__PUBLIC_URL=https://stube.test \
     "$@" "$IMAGE" >/dev/null
   echo "$name"
@@ -89,8 +99,11 @@ test_web_stage_failure_fails_the_build() {
   trap 'rm -rf "$context"' RETURN
   git -C "$ROOT" archive HEAD | tar -x -C "$context"
   echo "broken: [" >>"$context/pnpm-lock.yaml"
-  ! docker build -q --target web -f "$context/server/Dockerfile" "$context" >/dev/null 2>&1 ||
+  local log
+  if log=$(docker build --progress plain --target web -f "$context/server/Dockerfile" "$context" 2>&1); then
     fail "the web stage built with a broken lock file"
+  fi
+  grep -q "pnpm-lock.yaml" <<<"$log" || fail "the web stage failed for another reason: $(tail -n 5 <<<"$log")"
 }
 
 test_contents_have_no_node_cargo_git_or_source() {
@@ -123,9 +136,8 @@ test_pg_dump_major_matches_pinned_database() {
 }
 
 test_starts_read_only_with_cap_drop_all() {
-  start_database
   local server
-  server=$(start_server --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
+  server=$(start_server read_only --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
     -v "$(volume data):/data" -v "$(volume keys):/keys")
   wait_ready "$server"
   if docker exec -u 0 "$server" sh -c ': > /usr/local/bin/x' 2>/dev/null; then
@@ -135,12 +147,11 @@ test_starts_read_only_with_cap_drop_all() {
 }
 
 test_runs_as_arbitrary_non_root_user_on_owned_volumes() {
-  start_database
   local data keys server
   data=$(volume data-568)
   keys=$(volume keys-568)
   docker run --rm --user 0 --entrypoint chown -v "$data:/data" -v "$keys:/keys" "$IMAGE" 568:568 /data /keys
-  server=$(start_server --user 568:568 --read-only --tmpfs /tmp -v "$data:/data" -v "$keys:/keys")
+  server=$(start_server user_568 --user 568:568 --read-only --tmpfs /tmp -v "$data:/data" -v "$keys:/keys")
   wait_ready "$server"
   local mode
   mode=$(docker exec "$server" stat -c '%a %u' /keys/master.key)
@@ -167,16 +178,16 @@ test_third_party_licenses_list_every_direct_dependency() {
   [ ${#missing[@]} -eq 0 ] || fail "THIRD-PARTY.txt lacks: ${missing[*]}"
 }
 
-# Names of the registry dependencies the shipped code declares: the normal and
-# build dependencies of the workspace crates and the `dependencies` of the web packages.
+# Names of the registry dependencies the shipped code declares: the normal and build
+# dependencies of the workspace crates in the binary and the `dependencies` of the web packages.
 direct_dependencies() {
-  (cd "$ROOT" && cargo metadata --format-version 1 --no-deps --locked) | python3 -c '
-import json, sys
-for package in json.load(sys.stdin)["packages"]:
-    for dependency in package["dependencies"]:
-        if dependency["kind"] in (None, "build") and dependency.get("source") and not dependency["optional"]:
-            print(dependency["name"])
-' | sort -u
+  local crate
+  # The workspace crates linked into the binary, then each one's direct registry dependencies
+  # (one `cargo tree` per crate: a later root that was already printed is not expanded).
+  for crate in $(cd "$ROOT" && cargo tree --locked -p stube -e normal,build --prefix none --format '{p}' |
+    awk '/\(\// { print $1 }' | sort -u); do
+    (cd "$ROOT" && cargo tree --locked -p "$crate" -e normal,build --depth 1 --prefix none --format '{p}')
+  done | grep -v ' (/' | awk 'NF { print $1 }' | sort -u
   find "$ROOT/web" "$ROOT/server" -name package.json -not -path '*/node_modules/*' -not -path '*/fixtures/*' -print0 |
     xargs -0 python3 -c '
 import json, sys

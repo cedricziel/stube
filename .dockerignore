@@ -10,3 +10,7 @@ docs
 openspec
 assets
 **/.DS_Store
+# Local server state and secrets never enter the build.
+/data
+**/*.key
+**/.env*
