@@ -57,6 +57,39 @@ pub enum EgressError {
     Failed(String),
 }
 
+/// A fetched document and how long its server allows caching it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Fetched {
+    /// The body of the 200 answer.
+    pub body: Vec<u8>,
+    /// `Cache-Control: max-age` in seconds, when given.
+    pub max_age: Option<u64>,
+}
+
+impl Fetched {
+    /// A document with its cache lifetime.
+    #[must_use]
+    pub fn new(body: Vec<u8>, max_age: Option<u64>) -> Self {
+        Self { body, max_age }
+    }
+}
+
+/// `Cache-Control: max-age`, if any.
+fn max_age(headers: &http::HeaderMap) -> Option<u64> {
+    headers
+        .get_all(http::header::CACHE_CONTROL)
+        .iter()
+        .flat_map(|value| value.to_str().unwrap_or("").split(','))
+        .find_map(|directive| {
+            let directive = directive.trim().to_ascii_lowercase();
+            let (name, value) = directive.split_once('=')?;
+            (name.trim() == "max-age")
+                .then(|| value.trim().trim_matches('"').parse().ok())
+                .flatten()
+        })
+}
+
 /// The guarded HTTP client. Build one and share its clones: building loads
 /// the system root certificates, and clones share one connection pool.
 #[derive(Debug, Clone)]
@@ -148,12 +181,12 @@ impl Egress {
     }
 
     /// Fetches `url` (expecting JSON) under the rules in the module docs;
-    /// returns the body of a 200 answer.
+    /// returns the body of a 200 answer and its `max-age`.
     ///
     /// # Errors
     ///
     /// [`EgressError`] naming the rule or failure.
-    pub async fn get(&self, url: &Url) -> Result<Vec<u8>, EgressError> {
+    pub async fn get(&self, url: &Url) -> Result<Fetched, EgressError> {
         if url.scheme() != "https" {
             return Err(EgressError::NotHttps);
         }
@@ -185,7 +218,7 @@ impl Egress {
 
 /// The body of a 200 answer of at most [`MAX_BODY`] bytes. A redirect is an
 /// error like any other status, since the client follows none.
-async fn read_body(mut response: reqwest::Response) -> Result<Vec<u8>, EgressError> {
+async fn read_body(mut response: reqwest::Response) -> Result<Fetched, EgressError> {
     if response.status() != http::StatusCode::OK {
         return Err(EgressError::Status(response.status().as_u16()));
     }
@@ -202,7 +235,7 @@ async fn read_body(mut response: reqwest::Response) -> Result<Vec<u8>, EgressErr
         }
         body.extend_from_slice(&chunk);
     }
-    Ok(body)
+    Ok(Fetched::new(body, max_age(response.headers())))
 }
 
 fn classify(error: &reqwest::Error) -> EgressError {
@@ -343,6 +376,24 @@ mod tests {
     }
 
     #[test]
+    fn max_age_forms() {
+        let parse = |values: &[&str]| {
+            let mut headers = http::HeaderMap::new();
+            for value in values {
+                headers.append(http::header::CACHE_CONTROL, value.parse().unwrap());
+            }
+            max_age(&headers)
+        };
+        assert_eq!(parse(&["public, max-age=600"]), Some(600));
+        assert_eq!(parse(&["max-age = 600"]), Some(600));
+        assert_eq!(parse(&["Max-Age=\"60\""]), Some(60));
+        assert_eq!(parse(&["public", "max-age=5"]), Some(5));
+        assert_eq!(parse(&["max-age"]), None);
+        assert_eq!(parse(&["no-store"]), None);
+        assert_eq!(parse(&[]), None);
+    }
+
+    #[test]
     fn own_networks_cover_the_lan() {
         let nets: Vec<IpNet> = own_networks(
             [
@@ -379,6 +430,7 @@ mod tests {
                 http::Response::builder()
                     .status(status)
                     .header(http::header::LOCATION, "https://10.0.0.1/")
+                    .header(http::header::CACHE_CONTROL, "public, max-age=600")
                     .body(body)
                     .unwrap(),
             )
@@ -393,12 +445,12 @@ mod tests {
         );
         assert_eq!(
             read_body(answer(200, b"{}".to_vec())).await,
-            Ok(b"{}".to_vec())
+            Ok(Fetched::new(b"{}".to_vec(), Some(600)))
         );
         assert_eq!(
             read_body(answer(200, vec![b'x'; MAX_BODY]))
                 .await
-                .map(|b| b.len()),
+                .map(|f| f.body.len()),
             Ok(MAX_BODY)
         );
     }

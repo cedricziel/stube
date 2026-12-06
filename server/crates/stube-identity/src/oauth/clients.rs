@@ -45,6 +45,10 @@ pub const AUTH_CLIENT_SECRET_BASIC: &str = "client_secret_basic";
 /// The device authorization grant (RFC 8628).
 pub const GRANT_DEVICE_CODE: &str = "urn:ietf:params:oauth:grant-type:device_code";
 
+/// How long past its expiry a document client holding a grant is still
+/// served when its document cannot be refetched.
+pub const STALE_GRACE: time::Duration = time::Duration::hours(24);
+
 /// A dynamic client that never obtained a token is deleted this long after
 /// it registered (design.md, open DCR risk).
 pub const UNUSED_CLIENT_TTL: time::Duration = time::Duration::days(30);
@@ -146,6 +150,9 @@ pub enum ClientError {
     /// No random bytes for an ID or secret.
     #[error(transparent)]
     Random(#[from] RandomError),
+    /// The document store is full and holds nothing evictable.
+    #[error("the client metadata document store is full")]
+    StoreFull,
     /// A stored row does not decode.
     #[error("client {0} has an invalid row")]
     Corrupt(String),
@@ -211,6 +218,25 @@ pub(crate) struct NewDynamicClient {
     /// [`AUTH_NONE`] or [`AUTH_CLIENT_SECRET_BASIC`].
     pub auth_method: &'static str,
     pub id_token_alg: KeyAlg,
+}
+
+/// SQL: client `c` holds no grant (consent, code, refresh family or device
+/// authorization), so deleting it revokes nothing.
+macro_rules! holds_no_grant {
+    () => {
+        "NOT EXISTS (SELECT 1 FROM core.consent_grants g WHERE g.client_id = c.id) \
+         AND NOT EXISTS (SELECT 1 FROM core.authorization_codes a WHERE a.client_id = c.id) \
+         AND NOT EXISTS (SELECT 1 FROM core.refresh_families f WHERE f.client_id = c.id) \
+         AND NOT EXISTS (SELECT 1 FROM core.device_authorizations d WHERE d.client_id = c.id)"
+    };
+}
+
+/// The columns a [`Row`] decodes.
+macro_rules! client_columns {
+    () => {
+        "id, kind, name, redirect_uris, grant_types, auth_method, id_token_alg, created_at, \
+         last_used_at"
+    };
 }
 
 /// The client registry.
@@ -332,19 +358,16 @@ impl Clients {
     /// [`ClientError::Db`].
     pub async fn sweep_unused(&self) -> Result<u64, ClientError> {
         let mut tx = self.db.instance_tx().await?;
-        let deleted = sqlx::query(
-            "DELETE FROM core.oauth_clients c \
-             WHERE kind = $1 AND last_used_at IS NULL AND created_at < $2 \
-             AND NOT EXISTS (SELECT 1 FROM core.consent_grants g WHERE g.client_id = c.id) \
-             AND NOT EXISTS (SELECT 1 FROM core.authorization_codes a WHERE a.client_id = c.id) \
-             AND NOT EXISTS (SELECT 1 FROM core.refresh_families f WHERE f.client_id = c.id) \
-             AND NOT EXISTS (SELECT 1 FROM core.device_authorizations d WHERE d.client_id = c.id)",
-        )
+        let candidates: Vec<String> = sqlx::query_scalar(concat!(
+            "SELECT id FROM core.oauth_clients c \
+             WHERE kind = $1 AND last_used_at IS NULL AND created_at < $2 AND ",
+            holds_no_grant!()
+        ))
         .bind(ClientKind::Dynamic.as_str())
         .bind(self.clock.now() - UNUSED_CLIENT_TTL)
-        .execute(tx.conn())
-        .await?
-        .rows_affected();
+        .fetch_all(tx.conn())
+        .await?;
+        let deleted = delete_without_grants(&mut tx, &candidates).await?;
         tx.commit().await?;
         Ok(deleted)
     }
@@ -356,15 +379,148 @@ impl Clients {
     /// [`ClientError::Db`] or [`ClientError::Corrupt`].
     pub async fn get(&self, id: &str) -> Result<Option<Client>, ClientError> {
         let mut tx = self.db.instance_tx().await?;
-        let row: Option<Row> = sqlx::query_as(
-            "SELECT id, kind, name, redirect_uris, grant_types, auth_method, \
-             id_token_alg, created_at, last_used_at FROM core.oauth_clients WHERE id = $1",
-        )
+        let row: Option<Row> = sqlx::query_as(concat!(
+            "SELECT ",
+            client_columns!(),
+            " FROM core.oauth_clients WHERE id = $1"
+        ))
         .bind(id)
         .fetch_optional(tx.conn())
         .await?;
         tx.commit().await?;
         row.map(decode).transpose()
+    }
+
+    /// The Client ID Metadata Document client `id` while its cached document
+    /// is fresh, marked as used now (for least-recently-used eviction).
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::Db`] or [`ClientError::Corrupt`].
+    pub(crate) async fn fresh_cimd(&self, id: &str) -> Result<Option<Client>, ClientError> {
+        let now = self.clock.now();
+        let mut tx = self.db.instance_tx().await?;
+        let row: Option<Row> = sqlx::query_as(concat!(
+            "UPDATE core.oauth_clients SET resolved_at = $3 \
+             WHERE id = $1 AND kind = $2 AND metadata_expires_at > $3 RETURNING ",
+            client_columns!()
+        ))
+        .bind(id)
+        .bind(ClientKind::Cimd.as_str())
+        .bind(now)
+        .fetch_optional(tx.conn())
+        .await?;
+        tx.commit().await?;
+        row.map(decode).transpose()
+    }
+
+    /// The stored document client `id` whose document expired less than
+    /// [`STALE_GRACE`] ago and that holds a grant: served when a refetch
+    /// fails, so a document host's outage does not lock out users who
+    /// already authorized the client.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::Db`] or [`ClientError::Corrupt`].
+    pub(crate) async fn stale_cimd(&self, id: &str) -> Result<Option<Client>, ClientError> {
+        let mut tx = self.db.instance_tx().await?;
+        let row: Option<Row> = sqlx::query_as(concat!(
+            "SELECT ",
+            client_columns!(),
+            " FROM core.oauth_clients c WHERE id = $1 AND kind = $2 \
+             AND metadata_expires_at > $3 AND NOT (",
+            holds_no_grant!(),
+            ")"
+        ))
+        .bind(id)
+        .bind(ClientKind::Cimd.as_str())
+        .bind(self.clock.now() - STALE_GRACE)
+        .fetch_optional(tx.conn())
+        .await?;
+        tx.commit().await?;
+        row.map(decode).transpose()
+    }
+
+    /// Stores a fetched Client ID Metadata Document as client `id` until
+    /// `expires_at`. A new document first makes room under `cap` by
+    /// evicting the least recently resolved documents that hold no grant,
+    /// so eviction never revokes access.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::StoreFull`] when nothing is evictable,
+    /// [`ClientError::Db`], or [`ClientError::Corrupt`] when a client of
+    /// another kind holds `id` (impossible for an `https` URL).
+    pub(crate) async fn store_cimd(
+        &self,
+        id: &str,
+        new: NewDynamicClient,
+        expires_at: OffsetDateTime,
+        cap: u32,
+    ) -> Result<Client, ClientError> {
+        let now = self.clock.now();
+        let mut tx = self.db.instance_tx().await?;
+        // One writer at a time, so concurrent stores cannot both skip eviction.
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('stube/identity/cimd', 0))")
+            .execute(tx.conn())
+            .await?;
+        let stored: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM core.oauth_clients WHERE id = $1 AND kind = $2)",
+        )
+        .bind(id)
+        .bind(ClientKind::Cimd.as_str())
+        .fetch_one(tx.conn())
+        .await?;
+        if !stored {
+            let count: i64 =
+                sqlx::query_scalar("SELECT count(*) FROM core.oauth_clients WHERE kind = $1")
+                    .bind(ClientKind::Cimd.as_str())
+                    .fetch_one(tx.conn())
+                    .await?;
+            let overflow = count + 1 - i64::from(cap);
+            if overflow > 0 {
+                let candidates: Vec<String> = sqlx::query_scalar(concat!(
+                    "SELECT id FROM core.oauth_clients c WHERE kind = $1 AND ",
+                    holds_no_grant!(),
+                    " ORDER BY resolved_at NULLS FIRST, id LIMIT $2"
+                ))
+                .bind(ClientKind::Cimd.as_str())
+                .bind(overflow)
+                .fetch_all(tx.conn())
+                .await?;
+                let deleted = delete_without_grants(&mut tx, &candidates).await?;
+                if i64::try_from(deleted).unwrap_or(i64::MAX) < overflow {
+                    return Err(ClientError::StoreFull);
+                }
+            }
+        }
+        let row: Option<Row> = sqlx::query_as(concat!(
+            "INSERT INTO core.oauth_clients (id, kind, name, redirect_uris, grant_types, \
+             auth_method, id_token_alg, metadata_expires_at, created_at, resolved_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9) \
+             ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, \
+             redirect_uris = EXCLUDED.redirect_uris, grant_types = EXCLUDED.grant_types, \
+             auth_method = EXCLUDED.auth_method, id_token_alg = EXCLUDED.id_token_alg, \
+             metadata_expires_at = EXCLUDED.metadata_expires_at, resolved_at = EXCLUDED.resolved_at \
+             WHERE oauth_clients.kind = EXCLUDED.kind RETURNING ",
+            client_columns!()
+        ))
+        .bind(id)
+        .bind(ClientKind::Cimd.as_str())
+        .bind(&new.name)
+        .bind(&new.redirect_uris)
+        .bind(&new.grant_types)
+        .bind(new.auth_method)
+        .bind(new.id_token_alg.as_str())
+        .bind(expires_at)
+        .bind(now)
+        .fetch_optional(tx.conn())
+        .await?;
+        let Some(row) = row else {
+            return Err(ClientError::Corrupt(id.to_owned()));
+        };
+        tx.commit().await?;
+        decode(row)
     }
 
     /// Deletes the client `id` and, through the foreign keys, its consent
@@ -394,6 +550,33 @@ impl Clients {
         tx.commit().await?;
         Ok(())
     }
+}
+
+/// Deletes those of `candidates` that hold no grant. The rows are locked
+/// first, which waits for transactions adding a grant (their foreign key
+/// locks the client row); the grant check then runs on a fresh snapshot
+/// (READ COMMITTED), so a just-committed grant is seen and never cascaded
+/// away.
+async fn delete_without_grants(
+    tx: &mut stube_db::InstanceTx,
+    candidates: &[String],
+) -> Result<u64, ClientError> {
+    if candidates.is_empty() {
+        return Ok(0);
+    }
+    sqlx::query("SELECT id FROM core.oauth_clients WHERE id = ANY($1) FOR UPDATE")
+        .bind(candidates)
+        .execute(tx.conn())
+        .await?;
+    let deleted = sqlx::query(concat!(
+        "DELETE FROM core.oauth_clients c WHERE id = ANY($1) AND ",
+        holds_no_grant!()
+    ))
+    .bind(candidates)
+    .execute(tx.conn())
+    .await?
+    .rows_affected();
+    Ok(deleted)
 }
 
 fn decode(row: Row) -> Result<Client, ClientError> {

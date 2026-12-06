@@ -71,7 +71,7 @@ Each numbered group is one PR (< ~500 changed lines). Write the named test first
 ## 11. Client ID Metadata Documents
 
 - [x] 11.1 SSRF-safe egress client (`no_proxy()`, non-global IPs incl. 0/8, 100.64/10, IPv4-mapped, NAT64 dropped after DNS; port 443; no redirects; 5 s; 5 KB); prove with `egress::tests::private_address_is_refused_before_connect` and `egress::tests::ipv4_mapped_and_cgnat_refused`
-- [ ] 11.2 CIMD fetch, `client_id` equality, cache 5 min–24 h, 1000-document LRU cap, 20 fetches/h per IP; prove with `tests/cimd.rs::mismatched_client_id_is_invalid_client`, `tests/cimd.rs::cache_respects_max_age_bounds` and `tests/cimd.rs::store_is_capped`
+- [x] 11.2 CIMD fetch, `client_id` equality, cache 5 min–24 h, 1000-document LRU cap, 20 fetches/h per IP; prove with `tests/cimd.rs::mismatched_client_id_is_invalid_client`, `tests/cimd.rs::cache_respects_max_age_bounds` and `tests/cimd.rs::store_is_capped`
 
 ## 12. Authorization endpoint, prompt and consent
 

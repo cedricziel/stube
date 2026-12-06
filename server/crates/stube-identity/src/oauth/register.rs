@@ -79,12 +79,12 @@ pub fn router(
 
 /// The registration request; unknown members are ignored (RFC 7591 §2).
 #[derive(Debug, Deserialize)]
-struct Request {
+pub(crate) struct Request {
     redirect_uris: Option<Vec<String>>,
     client_name: Option<String>,
     grant_types: Option<Vec<String>>,
     response_types: Option<Vec<String>>,
-    token_endpoint_auth_method: Option<String>,
+    pub(crate) token_endpoint_auth_method: Option<String>,
     id_token_signed_response_alg: Option<String>,
     jwks_uri: Option<IgnoredAny>,
     jwks: Option<IgnoredAny>,
@@ -99,7 +99,7 @@ enum ErrorCode {
 
 /// An RFC 7591 §3.2.2 error.
 #[derive(Debug)]
-struct Refusal {
+pub(crate) struct Refusal {
     code: ErrorCode,
     description: String,
 }
@@ -115,6 +115,13 @@ fn redirect_refusal(description: impl Into<String>) -> Refusal {
     Refusal {
         code: ErrorCode::RedirectUri,
         description: description.into(),
+    }
+}
+
+impl Refusal {
+    /// What is wrong with the metadata.
+    pub(crate) fn description(&self) -> &str {
+        &self.description
     }
 }
 
@@ -239,7 +246,7 @@ fn response_types(grant_types: &[String]) -> Vec<&'static str> {
 }
 
 /// Applies the registration rules to a parsed request.
-fn validate(request: Request) -> Result<NewDynamicClient, Refusal> {
+pub(crate) fn validate(request: Request) -> Result<NewDynamicClient, Refusal> {
     if request.jwks_uri.is_some() || request.jwks.is_some() {
         return Err(metadata("jwks_uri and jwks are not supported"));
     }
