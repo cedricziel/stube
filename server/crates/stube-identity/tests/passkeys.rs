@@ -329,3 +329,25 @@ async fn disabled_account_cannot_finish_registration() {
         .unwrap_err();
     assert!(matches!(err, PasskeyError::NotFound), "{err:?}");
 }
+
+#[tokio::test]
+async fn ip_address_public_url_disables_ceremonies_only() {
+    let fx = Fixture::new().await;
+    let alice = person(&fx, "alice").await;
+    let local = Passkeys::new(
+        fx.db().clone(),
+        &"http://127.0.0.1:8080".parse().unwrap(),
+        fx.clock.clone(),
+    );
+    assert!(!local.available());
+    assert!(matches!(
+        local.start_registration(alice).await,
+        Err(PasskeyError::Config(_))
+    ));
+    assert!(matches!(
+        local.start_authentication().await,
+        Err(PasskeyError::Config(_))
+    ));
+    assert_eq!(local.list(alice).await.unwrap(), []);
+    assert!(fx.passkeys().available());
+}

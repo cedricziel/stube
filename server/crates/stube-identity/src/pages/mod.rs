@@ -426,6 +426,7 @@ async fn session_gate(State(pages): State<Pages>, request: Request, next: Next) 
 #[template(path = "login.html")]
 struct LoginPage {
     message: Option<String>,
+    passkeys: bool,
 }
 
 #[derive(Template)]
@@ -479,8 +480,14 @@ struct MessagePage {
     detail: String,
 }
 
-async fn login_page() -> Response {
-    render(&LoginPage { message: None }, StatusCode::OK)
+async fn login_page(State(pages): State<Pages>) -> Response {
+    render(
+        &LoginPage {
+            message: None,
+            passkeys: pages.0.passkeys.available(),
+        },
+        StatusCode::OK,
+    )
 }
 
 #[derive(Deserialize)]

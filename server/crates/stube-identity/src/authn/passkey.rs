@@ -155,7 +155,9 @@ impl From<serde_json::Error> for PasskeyError {
 #[derive(Clone)]
 pub struct Passkeys {
     db: Db,
-    webauthn: Arc<Webauthn>,
+    /// `None` when `public_url` cannot be a relying party (an IP address,
+    /// say): ceremonies then fail with [`PasskeyError::Config`].
+    webauthn: Option<Arc<Webauthn>>,
     clock: Arc<dyn Clock>,
 }
 
@@ -166,23 +168,41 @@ impl std::fmt::Debug for Passkeys {
 }
 
 impl Passkeys {
-    /// Passkeys for the relying party at `public_url`.
-    ///
-    /// # Errors
-    ///
-    /// [`PasskeyError::Config`] when `public_url` has no host or is not a
-    /// valid WebAuthn origin.
-    pub fn new(db: Db, public_url: &Url, clock: Arc<dyn Clock>) -> Result<Self, PasskeyError> {
-        let rp_id = public_url
-            .host_str()
-            .ok_or_else(|| PasskeyError::Config("the public URL has no host".into()))?;
-        let webauthn = WebauthnBuilder::new(rp_id, public_url)
-            .and_then(|b| b.rp_name("Stube").build())
-            .map_err(|e| PasskeyError::Config(e.to_string()))?;
-        Ok(Self {
+    /// Passkeys for the relying party at `public_url`, whose host is the
+    /// RP ID. WebAuthn needs a domain name there: with an IP address (the
+    /// default on a loopback listener) passkey ceremonies are unavailable,
+    /// which is logged; stored passkeys can still be listed and removed.
+    #[must_use]
+    pub fn new(db: Db, public_url: &Url, clock: Arc<dyn Clock>) -> Self {
+        let webauthn = match public_url.domain() {
+            Some(rp_id) => WebauthnBuilder::new(rp_id, public_url)
+                .and_then(|b| b.rp_name("Stube").build())
+                .map_err(|e| e.to_string()),
+            None => Err("the public URL's host is not a domain name".into()),
+        };
+        let webauthn = match webauthn {
+            Ok(webauthn) => Some(Arc::new(webauthn)),
+            Err(reason) => {
+                tracing::warn!(%public_url, %reason, "passkeys are unavailable; set server.public_url to a domain name to use them");
+                None
+            }
+        };
+        Self {
             db,
-            webauthn: Arc::new(webauthn),
+            webauthn,
             clock,
+        }
+    }
+
+    /// Whether passkey ceremonies work at this `public_url`.
+    #[must_use]
+    pub fn available(&self) -> bool {
+        self.webauthn.is_some()
+    }
+
+    fn webauthn(&self) -> Result<&Webauthn, PasskeyError> {
+        self.webauthn.as_deref().ok_or_else(|| {
+            PasskeyError::Config("passkeys need server.public_url with a domain name".into())
         })
     }
 
@@ -215,7 +235,7 @@ impl Passkeys {
                 .await?;
         tx.commit().await?;
         let (options, state) = self
-            .webauthn
+            .webauthn()?
             .start_passkey_registration(account.uuid(), &username, &display_name, Some(existing))
             .map_err(|e| PasskeyError::Internal(e.to_string()))?;
         let options = require_discoverable(options)?;
@@ -266,7 +286,7 @@ impl Passkeys {
             ));
         }
         let passkey = self
-            .webauthn
+            .webauthn()?
             .finish_passkey_registration(response, &state)
             .map_err(|e| PasskeyError::RegistrationFailed(e.to_string()))?;
         let stored = serde_json::to_value(&passkey)?;
@@ -314,7 +334,7 @@ impl Passkeys {
         &self,
     ) -> Result<(CeremonyId, RequestChallengeResponse), PasskeyError> {
         let (options, state) = self
-            .webauthn
+            .webauthn()?
             .start_discoverable_authentication()
             .map_err(|e| PasskeyError::Internal(e.to_string()))?;
         let ceremony = self
@@ -348,7 +368,7 @@ impl Passkeys {
         };
         let state: DiscoverableAuthentication = serde_json::from_value(state)?;
         let Ok((user, credential_id)) = self
-            .webauthn
+            .webauthn()?
             .identify_discoverable_authentication(credential)
         else {
             return Err(PasskeyError::LoginFailed);
@@ -379,7 +399,7 @@ impl Passkeys {
         };
         let mut passkey: Passkey = serde_json::from_value(passkey)?;
         let result = match self
-            .webauthn
+            .webauthn()?
             .finish_discoverable_authentication_v2(credential, state, &passkey)
         {
             Ok(result) if result.user_verified() => result,

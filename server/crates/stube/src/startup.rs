@@ -212,6 +212,9 @@ pub enum StartupError {
     /// The data directory could not be created.
     #[error("data directory {0}: {1}")]
     DataDir(String, std::io::ErrorKind),
+    /// Identity could not start.
+    #[error("identity: {0}")]
+    Identity(#[from] stube_identity::StartError),
 }
 
 /// Runs the core part of startup after the listener is bound (database, role,
@@ -236,7 +239,11 @@ pub async fn start(
     let _ = health.db.set(db.clone());
     wait_for_database(&db, core.database.connect_timeout).await?;
     invariants::check_role(&db).await?;
-    let mut sources = vec![stube_db::core_migrations(), stube_jobs::migrations()];
+    let mut sources = vec![
+        stube_db::core_migrations(),
+        stube_identity::migrations(),
+        stube_jobs::migrations(),
+    ];
     sources.extend(module_sources);
     migrate::migrate(&db, &sources).await?;
     health.migrations_applied.store(true, Ordering::Release);

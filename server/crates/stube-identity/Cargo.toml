@@ -33,7 +33,7 @@ stube-sdk.workspace = true
 subtle = "2.6.1"
 thiserror = "2.0.21"
 time = { version = "0.3.55", features = ["formatting", "macros"] }
-tokio = { version = "1.54.1", features = ["rt", "sync"] }
+tokio = { version = "1.54.1", features = ["rt", "sync", "time"] }
 totp-rs = { version = "6.0.0", default-features = false, features = ["otpauth", "zeroize"] }
 tracing = "0.1.44"
 uuid.workspace = true
