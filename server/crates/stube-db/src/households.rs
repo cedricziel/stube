@@ -1,0 +1,139 @@
+//! `core.households`, managed in instance scope.
+
+use sqlx::Row;
+use sqlx::postgres::PgRow;
+use stube_sdk::HouseholdId;
+use time::OffsetDateTime;
+
+use crate::{Db, DbError};
+
+/// A household record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Household {
+    /// The household's id (a v7 UUID).
+    pub id: HouseholdId,
+    /// The display name, trimmed.
+    pub name: String,
+    /// When the household was created.
+    pub created_at: OffsetDateTime,
+    /// When the household was soft-deleted, if it was.
+    pub deleted_at: Option<OffsetDateTime>,
+}
+
+impl sqlx::FromRow<'_, PgRow> for Household {
+    fn from_row(row: &PgRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            name: row.try_get("name")?,
+            created_at: row.try_get("created_at")?,
+            deleted_at: row.try_get("deleted_at")?,
+        })
+    }
+}
+
+/// A household operation failed.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum HouseholdError {
+    /// The name is blank or longer than 200 characters after trimming.
+    #[error("a household name must have 1 to 200 characters")]
+    InvalidName,
+    /// The database failed.
+    #[error(transparent)]
+    Db(#[from] DbError),
+}
+
+impl From<sqlx::Error> for HouseholdError {
+    fn from(error: sqlx::Error) -> Self {
+        Self::Db(DbError::Sqlx(error))
+    }
+}
+
+/// Creates, reads and soft-deletes households.
+#[derive(Debug, Clone)]
+pub struct Households {
+    db: Db,
+}
+
+impl Households {
+    /// Households stored in `db`.
+    #[must_use]
+    pub fn new(db: Db) -> Self {
+        Self { db }
+    }
+
+    /// Creates a household named `name` (trimmed).
+    ///
+    /// # Errors
+    ///
+    /// [`HouseholdError::InvalidName`] for a blank or overlong name.
+    pub async fn create(&self, name: &str) -> Result<Household, HouseholdError> {
+        let name = name.trim();
+        if name.is_empty() || name.chars().count() > 200 {
+            return Err(HouseholdError::InvalidName);
+        }
+        let mut tx = self.db.instance_tx().await?;
+        let household = sqlx::query_as(
+            "INSERT INTO core.households (id, name) VALUES ($1, $2) \
+             RETURNING id, name, created_at, deleted_at",
+        )
+        .bind(HouseholdId::new())
+        .bind(name)
+        .fetch_one(tx.conn())
+        .await?;
+        tx.commit().await?;
+        Ok(household)
+    }
+
+    /// The household with `id`, deleted or not.
+    ///
+    /// # Errors
+    ///
+    /// [`HouseholdError::Db`] when the database fails.
+    pub async fn get(&self, id: HouseholdId) -> Result<Option<Household>, HouseholdError> {
+        let mut tx = self.db.instance_tx().await?;
+        let household = sqlx::query_as(
+            "SELECT id, name, created_at, deleted_at FROM core.households WHERE id = $1",
+        )
+        .bind(id)
+        .fetch_optional(tx.conn())
+        .await?;
+        tx.commit().await?;
+        Ok(household)
+    }
+
+    /// Every household not soft-deleted, oldest first.
+    ///
+    /// # Errors
+    ///
+    /// [`HouseholdError::Db`] when the database fails.
+    pub async fn list_active(&self) -> Result<Vec<Household>, HouseholdError> {
+        let mut tx = self.db.instance_tx().await?;
+        let households = sqlx::query_as(
+            "SELECT id, name, created_at, deleted_at FROM core.households \
+             WHERE deleted_at IS NULL ORDER BY id",
+        )
+        .fetch_all(tx.conn())
+        .await?;
+        tx.commit().await?;
+        Ok(households)
+    }
+
+    /// Soft-deletes the household; a second call keeps the first time.
+    ///
+    /// # Errors
+    ///
+    /// [`HouseholdError::Db`] when the database fails.
+    pub async fn soft_delete(&self, id: HouseholdId) -> Result<(), HouseholdError> {
+        let mut tx = self.db.instance_tx().await?;
+        sqlx::query(
+            "UPDATE core.households SET deleted_at = coalesce(deleted_at, now()) WHERE id = $1",
+        )
+        .bind(id)
+        .execute(tx.conn())
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+}
