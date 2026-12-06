@@ -1,6 +1,6 @@
 import type { Sections } from "../sections.ts";
 import Appearance from "./Appearance.svelte";
-import AppPasswords from "./AppPasswords.svelte";
+import Access from "./Access.svelte";
 import Profile from "./Profile.svelte";
 import Security from "./security/Security.svelte";
 import Sessions from "./Sessions.svelte";
@@ -12,7 +12,7 @@ export const SECTIONS: Sections = [
   {
     path: "/app-passwords",
     label: "App passwords and tokens",
-    view: AppPasswords,
+    view: Access,
   },
   { path: "/appearance", label: "Appearance", view: Appearance },
 ];

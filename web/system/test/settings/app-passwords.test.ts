@@ -33,6 +33,7 @@ const laptop = {
 const api = {
   "GET /.well-known/stube": discovery,
   "GET /api/v1/me/app-passwords": { items: [laptop], next_cursor: null },
+  "GET /api/v1/me/tokens": { items: [] },
 };
 const SECRET = "stube_app_0123456789abcdefghijklmnopqrstuvwxyzABCDEFG";
 

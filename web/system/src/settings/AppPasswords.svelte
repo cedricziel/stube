@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { ModuleContext } from "@stube/sdk";
-  import { Button, Checkbox, Dialog, TextField } from "@stube/ui";
+  import { Button, Dialog, TextField } from "@stube/ui";
   import { SvelteSet } from "svelte/reactivity";
   import {
     asProblem,
@@ -8,11 +8,12 @@
     copyText,
     discover,
     explain,
-    isStoredRefusal,
+    RetryKey,
     listAll,
   } from "../api.ts";
-  import { dateTime } from "../format.ts";
+  import { appName, dateTime, scopeApps } from "../format.ts";
   import Loaded from "../Loaded.svelte";
+  import AppChoices from "./AppChoices.svelte";
   import type { AppPassword, CreatedAppPassword, Me } from "./api.ts";
 
   let { ctx }: { ctx: ModuleContext } = $props();
@@ -32,10 +33,7 @@
   let refusal: string | null = $state(null);
   /** The new password, shown until the dialog closes and never again. */
   let created: CreatedAppPassword | null = $state(null);
-  /** Kept until the password is created, so trying again cannot create two. */
-  let key = crypto.randomUUID();
-  /** The request body `key` belongs to; a different password is a new request. */
-  let keyFor = "";
+  const retry = new RetryKey();
 
   /** The apps the new password may use, each with its server URL. */
   const granted = $derived(
@@ -44,10 +42,9 @@
       : [],
   );
 
-  const label = (app: string) => app.charAt(0).toUpperCase() + app.slice(1);
   /** `music:read music:write` → "Music". */
   const appsOf = (scopes: readonly string[]) =>
-    [...new Set(scopes.map((s) => s.split(":")[0] ?? s))].map(label).join(", ");
+    scopeApps(scopes).map(appName).join(", ");
   const serverUrl = (app: string) =>
     `${publicUrl}/dav/${encodeURIComponent(app)}`;
 
@@ -83,25 +80,20 @@
         .filter((app) => chosen.has(app))
         .flatMap((app) => [`${app}:read`, `${app}:write`]),
     };
-    const sent = JSON.stringify(body);
-    if (keyFor !== sent) {
-      key = crypto.randomUUID();
-      keyFor = sent;
-    }
     try {
       const { data } = await call<CreatedAppPassword>(
         ctx.api,
         "POST",
         "/me/app-passwords",
-        { body, idempotencyKey: key, signal: ctx.signal },
+        { body, idempotencyKey: retry.for(body), signal: ctx.signal },
       );
-      keyFor = "";
+      retry.settle();
       created = data;
       const { password: _secret, ...listed } = data;
       passwords = [...passwords, listed];
     } catch (error) {
       const problem = asProblem(error);
-      if (isStoredRefusal(problem)) keyFor = "";
+      retry.settle(problem);
       refusal = explain(problem);
     } finally {
       busy = false;
@@ -134,7 +126,6 @@
     });
 </script>
 
-<h2 class="type-title">App passwords and tokens</h2>
 <section aria-labelledby="app-passwords-heading">
   <h3 id="app-passwords-heading" class="type-heading">App passwords</h3>
   <p class="type-meta muted">
@@ -197,28 +188,18 @@
       <dt class="type-meta muted">Password</dt>
       <dd class="type-code">{created.password}</dd>
       {#each granted as app (app)}
-        <dt class="type-meta muted">{label(app)} server</dt>
+        <dt class="type-meta muted">{appName(app)} server</dt>
         <dd class="type-code">{serverUrl(app)}</dd>
       {/each}
     </dl>
   {:else}
-    <TextField label="Device name" bind:value={name} required />
-    <fieldset>
-      <legend class="type-meta">Apps</legend>
-      {#each apps as app (app)}
-        <Checkbox
-          label={label(app)}
-          checked={chosen.has(app)}
-          onchange={(on) => {
-            if (on) chosen.add(app);
-            else chosen.delete(app);
-          }}
-        />
-      {/each}
-    </fieldset>
-    {#if refusal}
-      <p class="error" role="alert">{refusal}</p>
-    {/if}
+    <div class="form">
+      <TextField label="Device name" bind:value={name} required />
+      <AppChoices {apps} {chosen} />
+      {#if refusal}
+        <p class="error" role="alert">{refusal}</p>
+      {/if}
+    </div>
   {/if}
   {#snippet actions()}
     {#if created}
@@ -285,19 +266,6 @@
     gap: var(--space-1);
   }
 
-  fieldset {
-    display: grid;
-    gap: var(--space-2);
-    margin: 0;
-    padding: 0;
-    border: 0;
-  }
-
-  legend {
-    margin-block-end: var(--space-2);
-    padding: 0;
-  }
-
   .secret {
     display: grid;
     grid-template-columns: max-content 1fr;
@@ -308,6 +276,11 @@
   dd {
     margin: 0;
     overflow-wrap: anywhere;
+  }
+
+  .form {
+    display: grid;
+    gap: var(--space-4);
   }
 
   .muted {

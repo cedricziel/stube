@@ -206,3 +206,27 @@ export function pause(ms: number, signal: AbortSignal): Promise<void> {
  */
 export const isStoredRefusal = (problem: ProblemError): boolean =>
   problem.status > 0 && problem.status < 500 && problem.status !== 409;
+
+/**
+ * The `Idempotency-Key` of a create form: retrying the same body reuses it, so the server
+ * answers once; a different body, or a final answer, starts a new request.
+ */
+export class RetryKey {
+  #key = "";
+  #body: string | null = null;
+
+  /** The key to send with `body`. */
+  for(body: unknown): string {
+    const sent = JSON.stringify(body);
+    if (sent !== this.#body) {
+      this.#key = crypto.randomUUID();
+      this.#body = sent;
+    }
+    return this.#key;
+  }
+
+  /** Call after success (no problem) or a failure; only a final answer ends the request. */
+  settle(problem?: ProblemError): void {
+    if (!problem || isStoredRefusal(problem)) this.#body = null;
+  }
+}
