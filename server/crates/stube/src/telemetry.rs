@@ -286,7 +286,7 @@ fn request_span(request: &Request<Body>) -> Span {
     // Set by the gateway's request id layer, which runs outside this one.
     let request_id = request
         .headers()
-        .get("x-request-id")
+        .get(&stube_gateway::X_REQUEST_ID)
         .and_then(|value| value.to_str().ok())
         .unwrap_or_default();
     let span = tracing::info_span!(

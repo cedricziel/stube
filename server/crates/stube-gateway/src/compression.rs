@@ -21,22 +21,26 @@ pub fn with_compression(router: Router) -> Router {
         .and(NotForContentType::IMAGES)
         .and(NotForContentType::SSE);
     router
-        .layer(CompressionLayer::new().compress_when(predicate))
+        // Only the codings in `stube_sdk::ETAG_CODINGS`, which the conditional headers map
+        // back; deflate stays off.
+        .layer(CompressionLayer::new().no_deflate().compress_when(predicate))
         .layer(middleware::map_response(suffix_etag))
 }
 
 /// Appends the content coding to a strong `ETag` of an encoded response.
 async fn suffix_etag(mut response: Response) -> Response {
-    let coding = response
+    let Some(coding) = response
         .headers()
         .get(CONTENT_ENCODING)
-        .and_then(|value| value.to_str().ok());
+        .and_then(|value| value.to_str().ok())
+    else {
+        return response;
+    };
     let coded = response
         .headers()
         .get(ETAG)
         .and_then(ETag::parse)
-        .zip(coding)
-        .and_then(|(etag, coding)| etag.with_coding(coding));
+        .and_then(|etag| etag.with_coding(coding));
     if let Some(coded) = coded {
         response.headers_mut().insert(ETAG, coded.header_value());
     }

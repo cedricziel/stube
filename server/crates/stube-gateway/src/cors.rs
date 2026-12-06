@@ -7,11 +7,14 @@ use axum::extract::Request;
 use axum::middleware::{self, Next};
 use axum::response::Response;
 use http::header::{
-    AUTHORIZATION, CONTENT_TYPE, ETAG, IF_MATCH, IF_NONE_MATCH, LINK, LOCATION, RETRY_AFTER,
+    ACCESS_CONTROL_ALLOW_ORIGIN, ACCESS_CONTROL_REQUEST_METHOD, AUTHORIZATION, CONTENT_TYPE, ETAG,
+    IF_MATCH, IF_NONE_MATCH, LINK, LOCATION, RETRY_AFTER,
 };
 use http::{HeaderName, HeaderValue, Method, StatusCode};
 use serde::Deserialize;
 use tower_http::cors::{AllowOrigin, CorsLayer};
+
+use crate::request_id::X_REQUEST_ID;
 
 /// The `[server.cors]` configuration section.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -34,7 +37,7 @@ const ALLOWED_HEADERS: [HeaderName; 6] = [
     HeaderName::from_static("idempotency-key"),
     IF_MATCH,
     IF_NONE_MATCH,
-    HeaderName::from_static("x-request-id"),
+    X_REQUEST_ID,
 ];
 
 const EXPOSED_HEADERS: [HeaderName; 10] = [
@@ -44,7 +47,7 @@ const EXPOSED_HEADERS: [HeaderName; 10] = [
     HeaderName::from_static("ratelimit"),
     HeaderName::from_static("ratelimit-policy"),
     HeaderName::from_static("idempotency-replayed"),
-    HeaderName::from_static("x-request-id"),
+    X_REQUEST_ID,
     HeaderName::from_static("deprecation"),
     HeaderName::from_static("sunset"),
     LINK,
@@ -78,18 +81,17 @@ pub fn with_cors(router: Router, config: &CorsConfig) -> Router {
         .layer(middleware::from_fn(preflight_no_content))
 }
 
-/// A preflight the CORS layer answered is `204 No Content` (it has no body).
+/// A preflight the CORS layer answered is `204 No Content`, as the spec's preflight
+/// scenario requires; tower-http answers `200` with an empty body.
 async fn preflight_no_content(request: Request, next: Next) -> Response {
     let preflight = request.method() == Method::OPTIONS
         && request
             .headers()
-            .contains_key(http::header::ACCESS_CONTROL_REQUEST_METHOD);
+            .contains_key(ACCESS_CONTROL_REQUEST_METHOD);
     let mut response = next.run(request).await;
     if preflight
         && response.status() == StatusCode::OK
-        && response
-            .headers()
-            .contains_key(http::header::ACCESS_CONTROL_ALLOW_ORIGIN)
+        && response.headers().contains_key(ACCESS_CONTROL_ALLOW_ORIGIN)
     {
         *response.status_mut() = StatusCode::NO_CONTENT;
     }
@@ -99,9 +101,7 @@ async fn preflight_no_content(request: Request, next: Next) -> Response {
 #[cfg(test)]
 mod tests {
     use axum::routing::get;
-    use http::header::{
-        ACCESS_CONTROL_ALLOW_HEADERS, ACCESS_CONTROL_ALLOW_ORIGIN, ACCESS_CONTROL_EXPOSE_HEADERS,
-    };
+    use http::header::{ACCESS_CONTROL_ALLOW_HEADERS, ACCESS_CONTROL_EXPOSE_HEADERS};
     use stube_sdk::{CoreProblem, Problem};
 
     use super::*;
@@ -116,43 +116,42 @@ mod tests {
         with_cors(
             protected,
             &CorsConfig {
-                allowed_origins: vec!["https://app.example".to_owned()],
+                allowed_origins: vec![APP.to_owned()],
             },
         )
     }
 
-    fn preflight(headers: &str) -> Vec<(&'static str, String)> {
-        vec![
-            ("origin", "https://app.example".to_owned()),
-            ("access-control-request-method", "POST".to_owned()),
-            ("access-control-request-headers", headers.to_owned()),
-        ]
-    }
+    const APP: &str = "https://app.example";
+    const EVIL: &str = "https://evil.example";
 
-    async fn send_owned(
-        method: &str,
-        path: &str,
-        headers: &[(&'static str, String)],
-    ) -> (StatusCode, http::HeaderMap) {
-        let headers: Vec<(&str, &str)> = headers.iter().map(|(n, v)| (*n, v.as_str())).collect();
-        let (status, headers, _) = send(app(), method, path, &headers).await;
-        (status, headers)
+    fn preflight(origin: &'static str, headers: &'static str) -> [(&'static str, &'static str); 3] {
+        [
+            ("origin", origin),
+            ("access-control-request-method", "POST"),
+            ("access-control-request-headers", headers),
+        ]
     }
 
     #[tokio::test]
     async fn preflight_from_allowed_origin_needs_no_token() {
-        let (status, headers) =
-            send_owned("OPTIONS", "/api/v1/x", &preflight("authorization")).await;
+        let (status, headers, _) = send(
+            app(),
+            "OPTIONS",
+            "/api/v1/x",
+            &preflight(APP, "authorization"),
+        )
+        .await;
         assert_eq!(status, StatusCode::NO_CONTENT);
         assert_eq!(headers[ACCESS_CONTROL_ALLOW_ORIGIN], "https://app.example");
     }
 
     #[tokio::test]
     async fn preflight_allows_if_match_and_idempotency_key() {
-        let (_, headers) = send_owned(
+        let (_, headers, _) = send(
+            app(),
             "OPTIONS",
             "/api/v1/x",
-            &preflight("authorization, idempotency-key, if-match"),
+            &preflight(APP, "authorization, idempotency-key, if-match"),
         )
         .await;
         let allowed = headers[ACCESS_CONTROL_ALLOW_HEADERS].to_str().unwrap();
@@ -163,12 +162,7 @@ mod tests {
 
     #[tokio::test]
     async fn expose_headers_include_etag_and_request_id() {
-        let (status, headers) = send_owned(
-            "GET",
-            "/api/v1/x",
-            &[("origin", "https://app.example".to_owned())],
-        )
-        .await;
+        let (status, headers, _) = send(app(), "GET", "/api/v1/x", &[("origin", APP)]).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED);
         assert_eq!(headers[ACCESS_CONTROL_ALLOW_ORIGIN], "https://app.example");
         let exposed = headers[ACCESS_CONTROL_EXPOSE_HEADERS].to_str().unwrap();
@@ -179,20 +173,13 @@ mod tests {
 
     #[tokio::test]
     async fn unlisted_origin_gets_no_cors_headers() {
-        let evil = [("origin", "https://evil.example".to_owned())];
-        let (_, headers) = send_owned("GET", "/api/v1/x", &evil).await;
+        let (_, headers, _) = send(app(), "GET", "/api/v1/x", &[("origin", EVIL)]).await;
         assert!(!headers.contains_key(ACCESS_CONTROL_ALLOW_ORIGIN));
-        let mut evil_preflight = preflight("authorization");
-        evil_preflight[0].1 = "https://evil.example".to_owned();
-        let (_, headers) = send_owned("OPTIONS", "/api/v1/x", &evil_preflight).await;
+        let evil_preflight = preflight(EVIL, "authorization");
+        let (_, headers, _) = send(app(), "OPTIONS", "/api/v1/x", &evil_preflight).await;
         assert!(!headers.contains_key(ACCESS_CONTROL_ALLOW_ORIGIN));
         // Allowed origins get CORS headers on `/api/` only.
-        let (_, headers) = send_owned(
-            "GET",
-            "/dav/files/x",
-            &[("origin", "https://app.example".to_owned())],
-        )
-        .await;
+        let (_, headers, _) = send(app(), "GET", "/dav/files/x", &[("origin", APP)]).await;
         assert!(!headers.contains_key(ACCESS_CONTROL_ALLOW_ORIGIN));
     }
 }
