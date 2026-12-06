@@ -45,6 +45,15 @@ const BASE_SCOPES: &[&str] = &[
 ];
 /// The scopes an `instance:admin` request may carry besides it.
 const OPENID_SCOPES: &[&str] = &["openid", "profile", "email", "offline_access"];
+/// The parameters an authorization response adds to the redirect.
+const RESPONSE_PARAMS: &[&str] = &[
+    "code",
+    "state",
+    "iss",
+    "error",
+    "error_description",
+    "error_uri",
+];
 /// Instance administration.
 pub const INSTANCE_ADMIN: &str = "instance:admin";
 /// Household administration.
@@ -89,6 +98,23 @@ pub struct AuthorizeRequest {
 }
 
 impl AuthorizeRequest {
+    /// How old a sign-in may be when the person answers the page: `max_age`
+    /// (at least [`INTERACTION_FLOOR`]); `None` without `max_age`.
+    #[must_use]
+    pub fn answer_limit(&self) -> Option<Duration> {
+        self.max_age
+            .map(|max| Duration::seconds(max).max(INTERACTION_FLOOR))
+    }
+
+    /// How old the sign-in made for this request (after the sign-in
+    /// marker) may be when the request resumes.
+    #[must_use]
+    pub fn resume_limit(&self) -> Duration {
+        self.answer_limit().map_or(RESUME_SIGN_IN_GRACE, |limit| {
+            limit.min(RESUME_SIGN_IN_GRACE)
+        })
+    }
+
     /// Whether the request asks for instance administration (and binds no
     /// household).
     #[must_use]
@@ -269,7 +295,11 @@ pub const RESUME_PARAM: &str = "stube_login";
 const RESUME_LIFETIME: Duration = Duration::minutes(10);
 /// How recent the sign-in of a resumed request must be: the marker stands
 /// for the sign-in the person was just sent to, not a later reload.
-pub const RESUME_SIGN_IN_GRACE: Duration = Duration::minutes(2);
+const RESUME_SIGN_IN_GRACE: Duration = Duration::minutes(2);
+/// The least time a person gets between signing in and confirming, whatever
+/// `max_age` says; a shorter limit could never be met and would send them
+/// back to sign in forever. The issued `auth_time` tells the client.
+const INTERACTION_FLOOR: Duration = Duration::minutes(1);
 
 /// The authorization service.
 #[derive(Clone)]
@@ -445,6 +475,16 @@ impl Authorizer {
         if client.kind == ClientKind::Service || !client.redirect_matches(redirect_uri) {
             return Err(page(
                 "The redirect address is not registered for this application.",
+            ));
+        }
+        // The response's own parameters must not collide with the
+        // redirect's query.
+        if Url::parse(redirect_uri).is_ok_and(|url| {
+            url.query_pairs()
+                .any(|(k, _)| RESPONSE_PARAMS.contains(&k.as_ref()))
+        }) {
+            return Err(page(
+                "The redirect address uses parameter names the response needs.",
             ));
         }
         let state = params
@@ -798,7 +838,9 @@ impl Authorizer {
     #[must_use]
     pub fn mark_sign_in(&self, query: &str) -> String {
         let clean = Params::parse(query).canonical();
-        let at = self.clock.now().unix_timestamp();
+        // Microseconds, the precision of a stored `auth_time`, so a sign-in
+        // earlier in the same second does not count as the requested one.
+        let at = micros(self.clock.now());
         let tag = self.resume_tag(at, &clean);
         let separator = if clean.is_empty() { "" } else { "&" };
         format!("{clean}{separator}{RESUME_PARAM}={at}.{tag}")
@@ -826,7 +868,7 @@ impl Authorizer {
         if !key.verify_mac(&resume_data(at, &clean), &tag) {
             return None;
         }
-        let at = OffsetDateTime::from_unix_timestamp(at).ok()?;
+        let at = OffsetDateTime::from_unix_timestamp_nanos(i128::from(at) * 1000).ok()?;
         (self.clock.now() - at <= RESUME_LIFETIME).then_some(at)
     }
 
@@ -837,6 +879,11 @@ impl Authorizer {
                 .mac(&resume_data(at, query)),
         )
     }
+}
+
+/// `time` in whole microseconds since the Unix epoch.
+fn micros(time: OffsetDateTime) -> i64 {
+    i64::try_from(time.unix_timestamp_nanos() / 1000).unwrap_or(i64::MAX)
 }
 
 fn resume_data(at: i64, query: &str) -> Vec<u8> {

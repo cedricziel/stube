@@ -18,11 +18,11 @@ use url::Url;
 
 use super::{Pages, csrf, message, rate_limited, unavailable};
 use crate::accounts::Account;
-use crate::authn::session::Session;
+use crate::authn::session::{Pending, Session};
 use crate::crypto::fill_random;
 use crate::oauth::authorize::{
     AuthorizeRequest, Authorizer, CORE_ADMIN, CodeGrant, ErrorRedirect, INSTANCE_ADMIN, Membership,
-    RESUME_SIGN_IN_GRACE, Rejection,
+    Rejection,
 };
 use crate::oauth::clients::ClientKind;
 
@@ -90,7 +90,7 @@ pub(super) async fn authorize(State(pages): State<Pages>, request: Request) -> R
             // shortly after it; `max_age` above already accepts any session
             // young enough.
             let resumed = signed_in_after.is_some_and(|at| session.auth_time >= at)
-                && now - session.auth_time <= RESUME_SIGN_IN_GRACE;
+                && now - session.auth_time <= req.resume_limit();
             (!stale || resumed).then_some(session)
         }
         None => None,
@@ -217,10 +217,13 @@ async fn proceed(
     }
     let id = base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, id);
     let clean = authorizer.without_marker(query);
+    // The scopes the page names; an answer that would issue more shows
+    // the page again.
+    let shown = shown_scopes(req, &memberships);
     if let Err(error) = pages
         .0
         .sessions
-        .put_pending(session.id, &id, json!({ "query": clean }))
+        .put_pending(session.id, &id, json!({ "query": clean, "shown": shown }))
         .await
     {
         tracing::error!(%error, "could not keep the authorization request");
@@ -269,6 +272,20 @@ fn describe(scope: &str) -> String {
     }
 }
 
+fn is_admin(role: Role) -> bool {
+    matches!(role, Role::Owner | Role::Admin)
+}
+
+/// The scopes the page lists: `core:admin` only when one of the households
+/// could receive it.
+fn shown_scopes(req: &AuthorizeRequest, memberships: &[Membership]) -> Vec<String> {
+    if memberships.iter().any(|m| is_admin(m.role)) {
+        req.scopes.clone()
+    } else {
+        req.scopes_for(None)
+    }
+}
+
 fn authorization_page(
     req: &AuthorizeRequest,
     account: &Account,
@@ -278,7 +295,6 @@ fn authorization_page(
 ) -> Response {
     let first_party = req.client.kind == ClientKind::FirstParty;
     let redirect = Url::parse(&req.redirect_uri).ok();
-    let admin = |role: Role| matches!(role, Role::Owner | Role::Admin);
     let mut admin_notes = Vec::new();
     if req.instance_admin() {
         admin_notes.push(
@@ -286,11 +302,19 @@ fn authorization_page(
              it can manage every account and household on this Stube.",
         );
     }
-    if req.scopes.iter().any(|s| s == CORE_ADMIN) && memberships.iter().any(|m| admin(m.role)) {
-        admin_notes.push(
-            "This application gets household administration rights (core:admin): \
-             it can manage members, invitations and settings.",
-        );
+    if req.scopes.iter().any(|s| s == CORE_ADMIN) {
+        if memberships.iter().all(|m| is_admin(m.role)) {
+            admin_notes.push(
+                "This application gets household administration rights (core:admin): \
+                 it can manage members, invitations and settings.",
+            );
+        } else if memberships.iter().any(|m| is_admin(m.role)) {
+            admin_notes.push(
+                "In a household where you are an owner or admin, this application gets \
+                 household administration rights (core:admin): it can manage members, \
+                 invitations and settings. Elsewhere it does not.",
+            );
+        }
     }
     let page = AuthorizePage {
         first_party,
@@ -302,15 +326,10 @@ fn authorization_page(
         unverified: matches!(req.client.kind, ClientKind::Dynamic | ClientKind::Cimd),
         display_name: account.display_name.clone(),
         username: account.username.clone(),
-        // `core:admin` only where the person could receive it.
-        scopes: if memberships.iter().any(|m| admin(m.role)) {
-            req.scopes.clone()
-        } else {
-            req.scopes_for(None)
-        }
-        .iter()
-        .map(|s| describe(s))
-        .collect(),
+        scopes: shown_scopes(req, memberships)
+            .iter()
+            .map(|s| describe(s))
+            .collect(),
         admin_notes,
         households: memberships
             .iter()
@@ -381,24 +400,37 @@ pub(super) async fn decide(State(pages): State<Pages>, request: Request) -> Resp
             "This form has expired. Reload the page and try again.",
         );
     }
-    let query = match pending_query(&pages, &session, &form.request).await {
-        Ok(query) => query,
+    let pending = match take_pending(&pages, &session, &form.request).await {
+        Ok(pending) => pending,
         Err(refused) => return refused,
+    };
+    let Some(query) = pending
+        .value
+        .get("query")
+        .and_then(|q| q.as_str())
+        .map(str::to_owned)
+    else {
+        return expired();
+    };
+    // A passing failure keeps the request for another try.
+    let keep = async || {
+        if let Err(error) = pages
+            .0
+            .sessions
+            .restore_pending(session.id, &form.request, pending.clone())
+            .await
+        {
+            tracing::error!(%error, "could not keep the authorization request");
+        }
     };
     let req = match authorizer.validate(&query, ip).await {
         Ok(req) => req,
         Err(rejection) => {
-            // A passing failure keeps the request for another try.
             if matches!(
                 rejection,
                 Rejection::RateLimited(_) | Rejection::Unavailable(_)
-            ) && let Err(error) = pages
-                .0
-                .sessions
-                .put_pending(session.id, &form.request, json!({ "query": query }))
-                .await
-            {
-                tracing::error!(%error, "could not keep the authorization request");
+            ) {
+                keep().await;
             }
             return rejected(rejection);
         }
@@ -410,29 +442,95 @@ pub(super) async fn decide(State(pages): State<Pages>, request: Request) -> Resp
             "the person declined the request",
         ));
     }
-    let (_, memberships) = match subject(&pages, &authorizer, &req, &session).await {
-        Ok(subject) => subject,
-        Err(refused) => return refused,
+    let shown: Vec<String> = pending
+        .value
+        .get("shown")
+        .and_then(|s| serde_json::from_value(s.clone()).ok())
+        .unwrap_or_default();
+    let answer = Answer {
+        query: &query,
+        household: form.household.as_deref(),
+        shown: &shown,
+    };
+    let (response, retry) = approve(&pages, &authorizer, &req, &session, &answer).await;
+    if retry {
+        keep().await;
+    }
+    response
+}
+
+/// What the person approved on the page.
+struct Answer<'a> {
+    /// The request's query.
+    query: &'a str,
+    /// The posted household, if any.
+    household: Option<&'a str>,
+    /// The scopes the page named.
+    shown: &'a [String],
+}
+
+/// Issues the code the person approved; `true` beside the answer when the
+/// failure passes and the request should be kept for another try.
+async fn approve(
+    pages: &Pages,
+    authorizer: &Authorizer,
+    req: &AuthorizeRequest,
+    session: &Session,
+    answer: &Answer<'_>,
+) -> (Response, bool) {
+    // Too long since the sign-in for `max_age`: start the request again,
+    // which signs the person in first.
+    let restart = || {
+        (
+            Redirect::to(&format!("/oauth/authorize?{}", answer.query)).into_response(),
+            false,
+        )
+    };
+    if req
+        .answer_limit()
+        .is_some_and(|limit| pages.0.clock.now() - session.auth_time > limit)
+    {
+        return restart();
+    }
+    let memberships = match subject(pages, authorizer, req, session).await {
+        Ok((_, memberships)) => memberships,
+        Err(refused) => {
+            let retry = refused.status() == StatusCode::SERVICE_UNAVAILABLE;
+            return (refused, retry);
+        }
     };
     if req.instance_admin() {
-        return issue(&authorizer, &req, &session, None, &req.scopes).await;
+        return (
+            issue(authorizer, req, session, None, &req.scopes).await,
+            false,
+        );
     }
-    let chosen = match memberships.as_slice() {
-        [only] => Some(only),
-        _ => form
-            .household
-            .as_deref()
-            .and_then(|h| h.parse::<HouseholdId>().ok())
+    // A posted household must still be one of the person's; only a form
+    // without one falls back to the sole membership.
+    let chosen = match answer.household {
+        Some(posted) => posted
+            .parse::<HouseholdId>()
+            .ok()
             .and_then(|h| memberships.iter().find(|m| m.household == h)),
+        None => match memberships.as_slice() {
+            [only] => Some(only),
+            _ => None,
+        },
     };
     let Some(membership) = chosen else {
-        return oauth_error(&req.error(
+        let error = req.error(
             authorizer.issuer(),
             "access_denied",
             "no household of the account was chosen",
-        ));
+        );
+        return (oauth_error(&error), false);
     };
     let scopes = req.scopes_for(Some(membership.role));
+    // A role gained since the page was shown would issue a scope the page
+    // did not name: show it again.
+    if !scopes.iter().all(|s| answer.shown.contains(s)) {
+        return restart();
+    }
     if req.client.kind != ClientKind::FirstParty
         && let Err(error) = authorizer
             .record_grant(
@@ -444,33 +542,29 @@ pub(super) async fn decide(State(pages): State<Pages>, request: Request) -> Resp
             .await
     {
         tracing::error!(%error, "could not record a consent grant");
-        return oauth_error(&req.error(
+        let error = req.error(
             authorizer.issuer(),
             "server_error",
             "the grant could not be recorded",
-        ));
+        );
+        return (oauth_error(&error), false);
     }
-    issue(
-        &authorizer,
-        &req,
-        &session,
-        Some(membership.household),
-        &scopes,
+    let household = Some(membership.household);
+    (
+        issue(authorizer, req, session, household, &scopes).await,
+        false,
     )
-    .await
 }
 
-/// Removes and returns the query of the pending request `id`, or the
-/// answer when it is gone.
-async fn pending_query(pages: &Pages, session: &Session, id: &str) -> Result<String, Response> {
-    let expired =
-        || error_page("This request has expired. Return to the application and start again.");
+fn expired() -> Response {
+    error_page("This request has expired. Return to the application and start again.")
+}
+
+/// Removes and returns the pending request `id`, or the answer when it is
+/// gone.
+async fn take_pending(pages: &Pages, session: &Session, id: &str) -> Result<Pending, Response> {
     match pages.0.sessions.take_pending(session.id, id).await {
-        Ok(Some(pending)) => pending
-            .get("query")
-            .and_then(|q| q.as_str())
-            .map(str::to_owned)
-            .ok_or_else(expired),
+        Ok(Some(pending)) => Ok(pending),
         Ok(None) => Err(expired()),
         Err(error) => {
             tracing::error!(%error, "could not read the authorization request");

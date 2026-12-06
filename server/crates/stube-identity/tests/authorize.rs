@@ -412,3 +412,117 @@ async fn cancelled_admin_confirmation_is_access_denied() {
     assert_eq!(again.status, StatusCode::BAD_REQUEST);
     assert_eq!(codes(&fx).await.len(), 0);
 }
+
+#[tokio::test]
+async fn redirect_with_response_params_is_refused() {
+    let fx = Fixture::new().await;
+    dynamic_client(&fx).await;
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    sqlx::query(
+        "UPDATE core.oauth_clients SET redirect_uris = ARRAY['https://tool.example/cb?iss=x'] \
+         WHERE id = $1",
+    )
+    .bind(TOOL)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let (browser, _, _) = member(&fx, "member").await;
+
+    let answer = browser
+        .authorize(&params(TOOL, "https://tool.example/cb?iss=x", "openid"))
+        .await;
+    assert_eq!(answer.status, StatusCode::BAD_REQUEST);
+    assert_eq!(answer.location, None);
+}
+
+#[tokio::test]
+async fn answer_after_max_age_signs_in_again() {
+    let fx = Fixture::new().await;
+    app_client(&fx).await;
+    let (browser, _, _) = member(&fx, "member").await;
+
+    let mut request = params(APP_CLIENT_ID, APP_CLAIMED_REDIRECT, "openid");
+    request.push(("max_age", "120"));
+    let page = browser.authorize(&request).await;
+    assert_eq!(page.status, StatusCode::OK);
+    fx.clock.advance_secs(200);
+    let answer = browser.decide(&page, "allow", None).await;
+    assert!(
+        answer
+            .location
+            .as_deref()
+            .unwrap()
+            .starts_with("/oauth/authorize?"),
+        "{:?}",
+        answer.location
+    );
+    assert_eq!(codes(&fx).await.len(), 0);
+    // The restarted request sends the person to sign in.
+    let again = browser.get(answer.location.as_deref().unwrap()).await;
+    assert!(again.location.unwrap().starts_with("/login?next="));
+}
+
+#[tokio::test]
+async fn posted_household_must_still_be_a_membership() {
+    let fx = Fixture::new().await;
+    app_client(&fx).await;
+    let (browser, home, account) = member(&fx, "member").await;
+    let cabin = fx.household("Cabin").await;
+    fx.member(cabin, account, "member").await;
+
+    let page = browser
+        .authorize(&params(APP_CLIENT_ID, APP_PRIVATE_USE_REDIRECT, "openid"))
+        .await;
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    sqlx::query("DELETE FROM core.memberships WHERE household_id = $1")
+        .bind(cabin)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let answer = browser
+        .decide(&page, "allow", Some(&cabin.to_string()))
+        .await;
+    assert_eq!(answer.param("error").as_deref(), Some("access_denied"));
+    assert_eq!(codes(&fx).await.len(), 0);
+    let _ = home;
+}
+
+#[tokio::test]
+async fn role_gained_after_the_page_shows_it_again() {
+    let fx = Fixture::new().await;
+    app_client(&fx).await;
+    let (browser, household, account) = member(&fx, "member").await;
+
+    let page = browser
+        .authorize(&params(
+            APP_CLIENT_ID,
+            APP_CLAIMED_REDIRECT,
+            "openid core:admin",
+        ))
+        .await;
+    assert!(!page.body.contains("core:admin"));
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    sqlx::query(
+        "UPDATE core.memberships SET role = 'owner' WHERE household_id = $1 AND account_id = $2",
+    )
+    .bind(household)
+    .bind(account)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    let answer = browser.decide(&page, "allow", None).await;
+    assert!(
+        answer
+            .location
+            .as_deref()
+            .unwrap()
+            .starts_with("/oauth/authorize?")
+    );
+    assert_eq!(codes(&fx).await.len(), 0);
+    let again = browser.get(answer.location.as_deref().unwrap()).await;
+    assert!(again.body.contains("core:admin"));
+}

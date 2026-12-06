@@ -74,6 +74,15 @@ impl Amr {
     }
 }
 
+/// An entry kept with a session, as [`Sessions::take_pending`] returns it.
+#[derive(Debug, Clone)]
+pub struct Pending {
+    /// The kept value.
+    pub value: serde_json::Value,
+    /// When it was first kept (Unix seconds); its expiry follows.
+    at: i64,
+}
+
 /// A session to create after a successful sign-in.
 #[derive(Debug, Clone)]
 pub struct NewSession {
@@ -340,13 +349,41 @@ impl Sessions {
         key: &str,
         value: serde_json::Value,
     ) -> Result<(), SessionError> {
-        let now = self.clock.now().unix_timestamp();
+        self.store_pending(id, key, value, None).await
+    }
+
+    /// Puts back an entry [`Self::take_pending`] returned, keeping its
+    /// original expiry.
+    ///
+    /// # Errors
+    ///
+    /// [`SessionError::Db`].
+    pub async fn restore_pending(
+        &self,
+        id: SessionId,
+        key: &str,
+        pending: Pending,
+    ) -> Result<(), SessionError> {
+        self.store_pending(id, key, pending.value, Some(pending.at))
+            .await
+    }
+
+    async fn store_pending(
+        &self,
+        id: SessionId,
+        key: &str,
+        value: serde_json::Value,
+        at: Option<i64>,
+    ) -> Result<(), SessionError> {
         let mut tx = self.db.instance_tx().await?;
         let pending: Option<Option<serde_json::Value>> =
             sqlx::query_scalar("SELECT pending FROM core.sessions WHERE id = $1 FOR UPDATE")
                 .bind(id)
                 .fetch_optional(tx.conn())
                 .await?;
+        // Read after the lock, so a wait cannot keep an expired entry.
+        let now = self.clock.now().unix_timestamp();
+        let live = |at: i64| now - at < PENDING_LIFETIME.whole_seconds();
         let mut entries: Vec<(String, i64, serde_json::Value)> = pending
             .flatten()
             .and_then(|p| match p {
@@ -357,13 +394,15 @@ impl Sessions {
             .into_iter()
             .filter_map(|(k, v)| {
                 let at = v.get("at")?.as_i64()?;
-                (k != key && now - at < PENDING_LIFETIME.whole_seconds())
-                    .then(|| (k, at, v.get("value").cloned().unwrap_or_default()))
+                (k != key && live(at)).then(|| (k, at, v.get("value").cloned().unwrap_or_default()))
             })
             .collect();
         entries.sort_by_key(|(_, at, _)| std::cmp::Reverse(*at));
         entries.truncate(MAX_PENDING - 1);
-        entries.push((key.to_owned(), now, value));
+        let at = at.unwrap_or(now);
+        if live(at) {
+            entries.push((key.to_owned(), at, value));
+        }
         let map: serde_json::Map<String, serde_json::Value> = entries
             .into_iter()
             .map(|(k, at, v)| (k, serde_json::json!({ "at": at, "value": v })))
@@ -377,7 +416,7 @@ impl Sessions {
         Ok(())
     }
 
-    /// Removes and returns the value kept under `key`, unless it expired.
+    /// Removes and returns the entry kept under `key`, unless it expired.
     ///
     /// # Errors
     ///
@@ -386,8 +425,7 @@ impl Sessions {
         &self,
         id: SessionId,
         key: &str,
-    ) -> Result<Option<serde_json::Value>, SessionError> {
-        let now = self.clock.now().unix_timestamp();
+    ) -> Result<Option<Pending>, SessionError> {
         let mut tx = self.db.instance_tx().await?;
         let entry: Option<Option<serde_json::Value>> =
             sqlx::query_scalar("SELECT pending -> $2 FROM core.sessions WHERE id = $1 FOR UPDATE")
@@ -395,6 +433,7 @@ impl Sessions {
                 .bind(key)
                 .fetch_optional(tx.conn())
                 .await?;
+        let now = self.clock.now().unix_timestamp();
         sqlx::query("UPDATE core.sessions SET pending = pending - $2 WHERE id = $1")
             .bind(id)
             .bind(key)
@@ -403,9 +442,11 @@ impl Sessions {
         tx.commit().await?;
         Ok(entry.flatten().and_then(|entry| {
             let at = entry.get("at")?.as_i64()?;
-            (now - at < PENDING_LIFETIME.whole_seconds())
-                .then(|| entry.get("value").cloned())
-                .flatten()
+            (now - at < PENDING_LIFETIME.whole_seconds()).then_some(())?;
+            Some(Pending {
+                value: entry.get("value")?.clone(),
+                at,
+            })
         }))
     }
 
