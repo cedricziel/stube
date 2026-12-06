@@ -169,6 +169,7 @@ pub async fn write(
         return Err(AuthzError::Invalid(errors));
     }
 
+    lock_household(tx.conn(), household).await?;
     let actor = AuditActor::of(actor);
     let mut changed = Changed::default();
     for key in remove {
@@ -282,6 +283,24 @@ pub(crate) async fn bump(
     if visible {
         bump_epoch(conn, household).await?;
     }
+    Ok(())
+}
+
+/// Locks the household's revision row (creating it if needed) until commit, before
+/// any tuple changes, so tuple writes per household serialise without deadlocks (D6).
+pub(crate) async fn lock_household(
+    conn: &mut PgConnection,
+    household: HouseholdId,
+) -> Result<(), AuthzError> {
+    sqlx::query(
+        "INSERT INTO core.authz_revisions AS r (household_id, revision) \
+         VALUES ($1, nextval('core.authz_revision_seq')) \
+         ON CONFLICT (household_id) DO UPDATE SET revision = r.revision",
+    )
+    .bind(household)
+    .execute(conn)
+    .await
+    .map_err(internal)?;
     Ok(())
 }
 
@@ -560,6 +579,57 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(count(&mut tx, "authz_tuples").await, 1);
+    }
+
+    #[tokio::test]
+    async fn concurrent_writers_in_one_household_serialise() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let schema = test_schema();
+        let (x, y) = (
+            TupleKey::new(folder(), "viewer", account()),
+            TupleKey::new(folder(), "viewer", account()),
+        );
+        let mut first = fx.tx(h).await;
+        super::write(
+            &mut first,
+            &schema,
+            &actor(h),
+            &[TupleWrite::permanent(x.clone())],
+            &[],
+        )
+        .await
+        .unwrap();
+
+        // The second writer waits for the first's revision lock before it touches
+        // any tuple, so crossing writes cannot deadlock.
+        let mut second = fx.tx(h).await;
+        let pending = tokio::spawn({
+            let (schema, y, x) = (test_schema(), y.clone(), x.clone());
+            async move {
+                let add = [TupleWrite::permanent(y), TupleWrite::permanent(x)];
+                super::write(&mut second, &schema, &actor(h), &add, &[])
+                    .await
+                    .unwrap();
+                second.commit().await.unwrap();
+            }
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        assert!(!pending.is_finished(), "the second writer did not wait");
+        super::write(
+            &mut first,
+            &schema,
+            &actor(h),
+            &[TupleWrite::permanent(y)],
+            &[],
+        )
+        .await
+        .unwrap();
+        first.commit().await.unwrap();
+        pending.await.unwrap();
+
+        let mut tx = fx.tx(h).await;
+        assert_eq!(count(&mut tx, "authz_tuples").await, 2);
     }
 
     #[tokio::test]
