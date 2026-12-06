@@ -93,9 +93,7 @@ impl MigrationSource {
             // `core/db` migration 1 defines the helpers and policies; it is
             // trusted by source, version and exact text, so an edited copy
             // or another source with the same SQL is still checked.
-            let trusted = self.key == crate::CORE_DB_KEY
-                && migration.version == 1
-                && migration.sql == crate::CORE_DB_0001.sql;
+            let trusted = self.key == crate::CORE_DB_KEY && *migration == crate::CORE_DB_0001;
             if !trusted {
                 schema_only::check(&self.schema, migration.sql).map_err(|reason| {
                     MigrateError::NotSchemaOnly {

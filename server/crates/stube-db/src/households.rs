@@ -21,6 +21,7 @@ pub struct Household {
     pub deleted_at: Option<OffsetDateTime>,
 }
 
+// By hand: the crate does not enable sqlx's proc-macro features.
 impl sqlx::FromRow<'_, PgRow> for Household {
     fn from_row(row: &PgRow) -> Result<Self, sqlx::Error> {
         Ok(Self {
