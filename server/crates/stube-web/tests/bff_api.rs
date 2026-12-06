@@ -401,3 +401,66 @@ async fn parallel_requests_after_expiry_share_one_refresh() {
     let (status, body) = call(&api, &browser, path).await;
     assert_eq!(status, StatusCode::OK, "{body}");
 }
+
+/// Identity's refresh tokens: one per sign-in, one more per rotation.
+async fn refresh_tokens(h: &Harness) -> i64 {
+    let mut tx = h.db().instance_tx().await.unwrap();
+    let count = sqlx::query_scalar("SELECT count(*) FROM core.refresh_tokens")
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    count
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn burst_of_20_refreshes_once() {
+    let h = Harness::new().await;
+    let api = api(&h);
+    let (browser, _, _) = signed_in(&h).await;
+    assert_eq!(refresh_tokens(&h).await, 1);
+
+    h.clock.advance(Duration::minutes(10));
+    let mut calls = tokio::task::JoinSet::new();
+    for _ in 0..20 {
+        let (api, browser) = (api.clone(), browser.clone());
+        calls.spawn(async move { call(&api, &browser, "/api/v1/household").await });
+    }
+    for (status, body) in calls.join_all().await {
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    // One rotation for the whole burst, and the family is still live.
+    assert_eq!(refresh_tokens(&h).await, 2);
+    let mut tx = h.db().instance_tx().await.unwrap();
+    let revoked: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM core.refresh_families WHERE revoked_at IS NOT NULL",
+    )
+    .fetch_one(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(revoked, 0);
+}
+
+#[tokio::test]
+async fn invalid_grant_deletes_session() {
+    let h = Harness::new().await;
+    let api = api(&h);
+    let (browser, _, _) = signed_in(&h).await;
+    // Identity ends the family, as a sign-out elsewhere or a reuse would.
+    let mut tx = h.db().instance_tx().await.unwrap();
+    sqlx::query("UPDATE core.refresh_families SET revoked_at = now()")
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    h.clock.advance(Duration::minutes(10));
+    let (status, body) = call(&api, &browser, "/api/v1/household").await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+    assert!(body.contains("urn:stube:problem:unauthenticated"), "{body}");
+    assert_eq!(h.web_sessions().await, 0);
+    // The next request does not try again.
+    let (status, _) = call(&api, &browser, "/api/v1/household").await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
