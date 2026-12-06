@@ -193,11 +193,13 @@
       {/each}
     </dl>
   {:else}
-    <TextField label="Device name" bind:value={name} required />
-    <AppChoices {apps} {chosen} />
-    {#if refusal}
-      <p class="error" role="alert">{refusal}</p>
-    {/if}
+    <div class="form">
+      <TextField label="Device name" bind:value={name} required />
+      <AppChoices {apps} {chosen} />
+      {#if refusal}
+        <p class="error" role="alert">{refusal}</p>
+      {/if}
+    </div>
   {/if}
   {#snippet actions()}
     {#if created}
@@ -274,6 +276,11 @@
   dd {
     margin: 0;
     overflow-wrap: anywhere;
+  }
+
+  .form {
+    display: grid;
+    gap: var(--space-4);
   }
 
   .muted {

@@ -186,13 +186,15 @@
       Expires {dateTime(ctx.session, created.expires_at)}.
     </p>
   {:else}
-    <TextField label="Name" bind:value={name} required />
-    <AppChoices {apps} {chosen} />
-    <Switch label="Allow changes" bind:checked={writes} />
-    <Select label="Expires after" options={EXPIRY} bind:value={days} />
-    {#if refusal}
-      <p class="error" role="alert">{refusal}</p>
-    {/if}
+    <div class="form">
+      <TextField label="Name" bind:value={name} required />
+      <AppChoices {apps} {chosen} />
+      <Switch label="Allow changes" bind:checked={writes} />
+      <Select label="Expires after" options={EXPIRY} bind:value={days} />
+      {#if refusal}
+        <p class="error" role="alert">{refusal}</p>
+      {/if}
+    </div>
   {/if}
   {#snippet actions()}
     {#if created}
@@ -261,6 +263,11 @@
 
   .secret {
     overflow-wrap: anywhere;
+  }
+
+  .form {
+    display: grid;
+    gap: var(--space-4);
   }
 
   .muted {
