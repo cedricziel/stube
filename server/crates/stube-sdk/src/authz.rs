@@ -394,6 +394,14 @@ impl From<GlobalId> for ObjectRef {
     }
 }
 
+impl TryFrom<&ObjectRef> for GlobalId {
+    type Error = IdError;
+
+    fn try_from(object: &ObjectRef) -> Result<Self, IdError> {
+        object.to_global_id()
+    }
+}
+
 impl std::str::FromStr for ObjectRef {
     type Err = IdError;
 
@@ -739,8 +747,9 @@ pub trait Authz: Send + Sync {
     fn acl_epoch<'a>(&'a self, tx: &'a mut HouseholdTx) -> BoxFuture<'a, Result<u64, AuthzError>>;
 }
 
-/// A short-lived access token minted for a redeemed share link.
-#[derive(Clone, PartialEq, Eq)]
+/// A short-lived access token minted for a redeemed share link. Deliberately not
+/// `PartialEq`: a bearer token is never compared with `==`.
+#[derive(Clone)]
 #[non_exhaustive]
 pub struct IssuedToken {
     /// The bearer token.

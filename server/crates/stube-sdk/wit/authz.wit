@@ -9,15 +9,19 @@ interface authz-types {
   // `relation` set for a userset subject such as `core/group#member`.
   record subject-ref { type-name: string, id: string, relation: option<string> }
   record tuple-key { object: object-ref, relation: string, subject: subject-ref }
-  // `expires-at` in seconds since the Unix epoch; none = permanent.
-  record tuple-write { key: tuple-key, expires-at: option<u64> }
+  // An instant: seconds since the Unix epoch (negative before 1970) and nanoseconds.
+  record timestamp { seconds: s64, nanoseconds: u32 }
+  // `expires-at` none = permanent.
+  record tuple-write { key: tuple-key, expires-at: option<timestamp> }
   record listed-objects { all-objects: bool, items: list<string>, next-cursor: option<string> }
   enum access { allowed, forbidden, not-found }
   record field-error { pointer: string, detail: string }
+  // `name` none: the type itself is undeclared.
+  record undeclared { type-name: string, name: option<string> }
   variant authz-error {
     invalid(list<field-error>),
     batch-too-large(u32),
-    undeclared(tuple<string, string>),
+    undeclared(undeclared),
     household-required,
     forbidden,
     internal,
