@@ -7,12 +7,12 @@ package stube:core@1.0.0;
 
 interface content-types {
   use wasi:io/streams@0.2.0.{input-stream};
+  use authz-types.{timestamp};
 
   // RFC 9110 byte ranges: `bounded` is `first`..=`last`, `suffix` the last n bytes.
   variant byte-range { full, starting-at(u64), bounded(tuple<u64, u64>), suffix(u64) }
   // `etag` is a strong validator that changes exactly when the content changes.
-  // `modified-at` is RFC 3339.
-  record content-meta { size: u64, media-type: option<string>, etag: string, modified-at: string }
+  record content-meta { size: u64, media-type: option<string>, etag: string, modified-at: timestamp }
   // `first`..`last-exclusive` are the offsets `body` yields.
   record content-read { meta: content-meta, first: u64, last-exclusive: u64, body: input-stream }
   // An RFC 9457 problem, e.g. `urn:stube:problem:not-found` with status 404.

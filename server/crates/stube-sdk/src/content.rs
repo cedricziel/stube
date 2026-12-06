@@ -72,9 +72,10 @@ pub struct ContentRead {
 }
 
 impl ContentRead {
-    /// A read result.
+    /// A read result; `range` lies within the content.
     #[must_use]
     pub fn new(meta: ContentMeta, range: Range<u64>, body: ByteStream) -> Self {
+        debug_assert!(range.start <= range.end && range.end <= meta.size);
         Self { meta, range, body }
     }
 }
@@ -156,7 +157,7 @@ impl ContributionValidator for ContentSourceValidator {
                 kind: <Box<dyn ContentSource>>::KIND,
                 item: source.object_type().to_owned(),
                 reason: format!(
-                    "the object type must be `{module}/<type>` with `<type>` matching `[a-z][a-z0-9-]*`"
+                    "the object type must be `{module}/<type>` with `<type>` matching `[a-z][a-z0-9-]*`, at most 32 characters"
                 ),
             })
             .collect();

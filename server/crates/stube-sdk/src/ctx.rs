@@ -511,7 +511,9 @@ impl ModuleCtxBuilder {
         self
     }
 
-    /// Registers the content service, kept only when the module declares `blobs`.
+    /// Registers the content service, kept only when the module declares `blobs`. The
+    /// host passes a handle bound to this module, as for `blobs`: the service checks the
+    /// calling module's subscribers and declarations.
     #[cfg(any(test, feature = "core-mint"))]
     #[must_use]
     pub fn content(mut self, content: Arc<dyn Content>) -> Self {

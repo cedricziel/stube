@@ -70,7 +70,7 @@ The `ContentSource` contribution and the `Content` service SHALL map to a WIT `c
 #### Scenario: WIT document matches the contract version
 
 - **WHEN** the SDK's WIT documents are generated for the contract minor that adds content sources
-- **THEN** they contain the `content` interface with `read` and `read-for`, the guest `open-content` function and the manifest's `content-reads` list under that package version
+- **THEN** they contain the `content` interface with `read` and `read-for` and the guest `open-content` function under that package version, and, from group 33 on, the manifest's `content-reads` list
 
 ### Requirement: Content reads are declared in the manifest
 
