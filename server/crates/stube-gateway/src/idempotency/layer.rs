@@ -5,23 +5,28 @@
 //! It runs after the household binding, so the principal is known, and outside the
 //! timeout, so a timed-out request is seen as a 5xx and its record discarded; a
 //! panicking request discards its record before the panic goes on to the outer
-//! catcher. Compression runs outside it, so stored bodies are never encoded.
+//! catcher. Compression runs outside it, so stored bodies are never encoded. A keyed
+//! request runs to the end in a task of its own, so a client that goes away cannot
+//! leave its record in flight after the handler's effect committed.
 
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::Router;
-use axum::body::{Body, HttpBody};
+use axum::body::{Body, Bytes};
 use axum::extract::{Request, State};
 use axum::middleware::{self, Next};
 use axum::response::Response;
-use futures_util::FutureExt;
+use futures_util::{FutureExt, StreamExt};
 use http::header::{CONTENT_TYPE, ETAG, LOCATION};
-use http::{HeaderName, HeaderValue, Method};
+use http::{HeaderName, HeaderValue, Method, StatusCode};
+use http_body_util::BodyExt;
 use stube_sdk::{
-    CoreProblem, IdemBegin, IdemKey, Idempotency, IdempotencyMode, Principal, Problem,
+    CoreProblem, IdemBegin, IdemKey, IdemTicket, Idempotency, IdempotencyMode, Principal, Problem,
     StoredResponse,
 };
+use tracing::Instrument;
 
 use super::rest_fingerprint;
 use crate::errors::rejection;
@@ -42,19 +47,17 @@ const STORED_HEADERS: [HeaderName; 3] = [CONTENT_TYPE, LOCATION, ETAG];
 /// The longest key, in characters (spec: 1 to 255).
 const MAX_KEY_LEN: usize = 255;
 
+type Service = Arc<dyn Idempotency>;
+
 /// Puts the idempotency layer around `routes`, which must already carry the timeout
 /// layer. The route lookup and household binding layers must wrap the result.
-pub(crate) fn with_idempotency(routes: Router, service: Arc<dyn Idempotency>) -> Router {
+pub(crate) fn with_idempotency(routes: Router, service: Service) -> Router {
     routes.layer(middleware::from_fn_with_state(service, idempotency))
 }
 
-async fn idempotency(
-    State(service): State<Arc<dyn Idempotency>>,
-    request: Request,
-    next: Next,
-) -> Response {
-    let mode = match entry(&request) {
-        Ok(entry) => entry.meta.idempotency,
+async fn idempotency(State(service): State<Service>, request: Request, next: Next) -> Response {
+    let (mode, timeout) = match entry(&request) {
+        Ok(entry) => (entry.meta.idempotency, entry.meta.timeout),
         Err(response) => return response,
     };
     let unsafe_method = matches!(
@@ -65,8 +68,10 @@ async fn idempotency(
         .extensions()
         .get::<Principal>()
         .is_some_and(|principal| principal.household_id().is_some());
+    // `ReplaySealed` passes through until the store can seal (task 10.2): a secret is
+    // never stored in plain text.
     if !unsafe_method
-        || mode == IdempotencyMode::None
+        || mode != IdempotencyMode::Replay
         || !has_household
         || !request.headers().contains_key(IDEMPOTENCY_KEY)
     {
@@ -80,20 +85,22 @@ async fn idempotency(
     };
 
     let (parts, body) = request.into_parts();
-    // The body limit layer outside turns an overlong body into 413.
-    let Ok(body) = axum::body::to_bytes(body, usize::MAX).await else {
-        return rejection(Problem::core(CoreProblem::Validation));
+    // Read under the route's time limit, which no longer covers the handler's own
+    // read; the body limit layer outside turns an overlong body into 413.
+    let body = match tokio::time::timeout(timeout, axum::body::to_bytes(body, usize::MAX)).await {
+        Ok(Ok(body)) => body,
+        Ok(Err(_)) => return rejection(Problem::core(CoreProblem::Validation)),
+        Err(_) => return timed_out(),
     };
     let Some(principal) = parts.extensions.get::<Principal>() else {
         return rejection(Problem::core(CoreProblem::Internal));
     };
-    let fingerprint = rest_fingerprint(&parts, &body);
     let begun = service
         .begin(IdemKey {
             principal,
             key: &key,
-            fingerprint,
-            sealed: mode == IdempotencyMode::ReplaySealed,
+            fingerprint: rest_fingerprint(&parts, &body),
+            sealed: false,
         })
         .await;
     let ticket = match begun {
@@ -106,41 +113,69 @@ async fn idempotency(
         Err(problem) => return rejection(problem),
     };
 
-    let run = next.run(Request::from_parts(parts, Body::from(body)));
-    let response = match AssertUnwindSafe(run).catch_unwind().await {
+    let request = Request::from_parts(parts, Body::from(body));
+    let run = execute(service, ticket, next, request, timeout).in_current_span();
+    match tokio::spawn(run).await {
+        Ok(response) => response,
+        // The record was abandoned; the outer catcher answers the panic.
+        Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
+        Err(error) => {
+            tracing::error!(%error, "an idempotent request's task was cancelled");
+            rejection(Problem::core(CoreProblem::Internal))
+        }
+    }
+}
+
+/// Runs the request and completes or abandons its ticket: 5xx (timeouts included),
+/// panics and bodies over 1 MiB are abandoned, so a retry runs again.
+async fn execute(
+    service: Service,
+    ticket: IdemTicket,
+    next: Next,
+    request: Request,
+    timeout: Duration,
+) -> Response {
+    let response = match AssertUnwindSafe(next.run(request)).catch_unwind().await {
         Ok(response) => response,
         Err(panic) => {
             service.abandon(ticket).await;
             std::panic::resume_unwind(panic);
         }
     };
-    // Too large to store: sent as it comes, and a retry runs again.
-    if response.body().size_hint().lower() > MAX_STORED_BODY as u64 {
-        service.abandon(ticket).await;
-        return response;
-    }
     let (parts, body) = response.into_parts();
-    let body = match axum::body::to_bytes(body, usize::MAX).await {
-        Ok(body) => body,
-        Err(error) => {
+    let body = match tokio::time::timeout(timeout, read_capped(body)).await {
+        Ok(Ok(Capped::Whole(body))) => body,
+        Ok(Ok(Capped::Over(body))) => {
+            service.abandon(ticket).await;
+            return Response::from_parts(parts, body);
+        }
+        Ok(Err(error)) => {
             service.abandon(ticket).await;
             tracing::error!(%error, "reading a response to store failed");
             return rejection(Problem::core(CoreProblem::Internal));
         }
+        Err(_) => {
+            service.abandon(ticket).await;
+            return timed_out();
+        }
     };
-    // 5xx (timeouts included) and oversized bodies: a retry runs again.
-    if parts.status.is_server_error() || body.len() > MAX_STORED_BODY {
+    if parts.status.is_server_error() {
         service.abandon(ticket).await;
     } else {
+        let mut headers = Vec::new();
+        for name in &STORED_HEADERS {
+            let Some(value) = parts.headers.get(name) else {
+                continue;
+            };
+            if let Ok(value) = value.to_str() {
+                headers.push((name.as_str().to_owned(), value.to_owned()));
+            } else {
+                tracing::warn!(header = %name, "a non-ASCII header is not replayed");
+            }
+        }
         let stored = StoredResponse {
             status: parts.status.as_u16(),
-            headers: STORED_HEADERS
-                .iter()
-                .filter_map(|name| {
-                    let value = parts.headers.get(name)?.to_str().ok()?;
-                    Some((name.as_str().to_owned(), value.to_owned()))
-                })
-                .collect(),
+            headers,
             body: body.clone(),
         };
         // The request ran: its response goes out even when it cannot be stored.
@@ -151,11 +186,49 @@ async fn idempotency(
     Response::from_parts(parts, Body::from(body))
 }
 
-/// The stored response, marked as a replay.
+fn timed_out() -> Response {
+    tracing::error!("an idempotent request's body timed out");
+    rejection(Problem::core(CoreProblem::Internal))
+}
+
+/// A response body read up to [`MAX_STORED_BODY`].
+enum Capped {
+    /// The whole body, small enough to store.
+    Whole(Bytes),
+    /// A larger body: what was read, then the rest as it comes.
+    Over(Body),
+}
+
+async fn read_capped(mut body: Body) -> Result<Capped, axum::Error> {
+    let mut read = Vec::new();
+    while let Some(frame) = body.frame().await {
+        let Ok(data) = frame?.into_data() else {
+            // Trailers: a body that has them is not stored.
+            continue;
+        };
+        read.extend_from_slice(&data);
+        if read.len() > MAX_STORED_BODY {
+            let head = futures_util::stream::once(async move { Ok(Bytes::from(read)) });
+            return Ok(Capped::Over(Body::from_stream(
+                head.chain(body.into_data_stream()),
+            )));
+        }
+    }
+    Ok(Capped::Whole(Bytes::from(read)))
+}
+
+/// The stored response, marked as a replay; `internal` for a record that cannot be
+/// one.
 fn replay(stored: StoredResponse) -> Response {
+    let Ok(status) = StatusCode::from_u16(stored.status) else {
+        tracing::error!(
+            status = stored.status,
+            "a stored response has no valid status"
+        );
+        return rejection(Problem::core(CoreProblem::Internal));
+    };
     let mut response = Response::new(Body::from(stored.body));
-    *response.status_mut() =
-        http::StatusCode::from_u16(stored.status).unwrap_or(http::StatusCode::OK);
+    *response.status_mut() = status;
     let headers = response.headers_mut();
     for (name, value) in stored.headers {
         if let (Ok(name), Ok(value)) = (HeaderName::try_from(name), HeaderValue::try_from(value)) {

@@ -491,6 +491,10 @@ mod layer {
     }
 
     /// The `files` module of [`app`].
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one short route per behaviour under test"
+    )]
     fn files(calls: &Arc<AtomicUsize>) -> TestModule {
         let calls = Arc::clone(calls);
         TestModule::new("files", move |c| {
@@ -503,6 +507,8 @@ mod layer {
             let fail = counted(&calls);
             let slow = counted(&calls);
             let crash = counted(&calls);
+            let secret = counted(&calls);
+            let export = counted(&calls);
             let read = counted(&calls);
             let dav = counted(&calls);
             c.add(RouteSpec::new(
@@ -556,6 +562,29 @@ mod layer {
                 )
                 .with_meta(RouteMeta::rest(&Method::POST).with_timeout(Duration::from_millis(100))),
             )
+            .add(
+                RouteSpec::new(
+                    1,
+                    Method::POST,
+                    "/tokens",
+                    post(move || async move { format!("token-{}", secret()) }),
+                    Operation::new(),
+                )
+                .with_meta(
+                    RouteMeta::rest(&Method::POST)
+                        .with_idempotency(stube_sdk::IdempotencyMode::ReplaySealed),
+                ),
+            )
+            .add(RouteSpec::new(
+                1,
+                Method::POST,
+                "/exports",
+                post(move || async move {
+                    export();
+                    "x".repeat(2 * 1024 * 1024)
+                }),
+                Operation::new(),
+            ))
             .add(RouteSpec::new(
                 1,
                 Method::POST,
@@ -711,6 +740,34 @@ mod layer {
                 StatusCode::INTERNAL_SERVER_ERROR,
             )
             .await;
+    }
+
+    #[tokio::test]
+    async fn sealed_route_runs_without_a_record_until_sealing_exists() {
+        Fixture::new()
+            .await
+            .assert_runs_unstored(
+                "POST",
+                "/api/files/v1/tokens",
+                &[ALICE, KEY],
+                StatusCode::OK,
+            )
+            .await;
+    }
+
+    #[tokio::test]
+    async fn response_over_1_mib_is_sent_whole_and_not_stored() {
+        let fx = Fixture::new().await;
+        for _ in 0..2 {
+            let (status, _, body) = fx
+                .send("POST", "/api/files/v1/exports", &[ALICE, KEY], "")
+                .await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(body.len(), 2 * 1024 * 1024);
+        }
+
+        assert_eq!(fx.calls(), 2);
+        assert_eq!(fx.records().await, 0);
     }
 
     #[tokio::test]

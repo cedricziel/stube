@@ -40,7 +40,7 @@ describe("api", () => {
     expect(reply.data).toBeUndefined();
     expect(seen?.headers.get("content-type")).toBe("application/json");
     expect(seen?.headers.get("If-Match")).toBe('"v1"');
-    expect(seen?.headers.get("Idempotency-Key")).toBe("k1");
+    expect(seen?.headers.get("Idempotency-Key")).toBe('"k1"');
     expect(await seen?.json()).toEqual({ display_name: "Ada" });
   });
 
