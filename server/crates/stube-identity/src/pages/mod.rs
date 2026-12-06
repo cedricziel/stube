@@ -1125,9 +1125,16 @@ async fn passkey_register_finish(
     }
 }
 
+/// The `{id}` of a passkey route, by name: when the binary mounts the pages
+/// under a wildcard, its capture arrives too and is ignored.
+#[derive(Deserialize)]
+struct PasskeyPath {
+    id: Uuid,
+}
+
 async fn passkey_delete(
     State(pages): State<Pages>,
-    axum::extract::Path(id): axum::extract::Path<Uuid>,
+    axum::extract::Path(PasskeyPath { id }): axum::extract::Path<PasskeyPath>,
     headers: HeaderMap,
     Form(form): Form<CsrfForm>,
 ) -> Response {

@@ -24,6 +24,25 @@ impl Drop for Killed {
     }
 }
 
+/// A same-origin form POST with an empty body.
+fn post_with_origin(addr: &str, path: &str) -> String {
+    use std::io::{Read as _, Write as _};
+    let mut stream = std::net::TcpStream::connect(addr).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    write!(
+        stream,
+        "POST {path} HTTP/1.1\r\nHost: {addr}\r\nOrigin: http://{addr}\r\n\
+         Content-Type: application/x-www-form-urlencoded\r\nContent-Length: 0\r\n\
+         Connection: close\r\n\r\n"
+    )
+    .unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).unwrap();
+    response
+}
+
 fn status(response: &str) -> &str {
     response.split(' ').nth(1).unwrap_or_default()
 }
@@ -73,6 +92,13 @@ async fn setup_page_reachable_on_fresh_start() {
     assert_eq!(status(&wrong), "404", "{wrong}");
     let login = get(&addr, "/login").unwrap();
     assert_eq!(status(&login), "200", "{login}");
+    // Routes with their own path parameters work under the binary's
+    // wildcard mount: no session, so the delete form sends to sign-in.
+    let delete = post_with_origin(
+        &addr,
+        "/account/security/passkeys/0190b4a2-6c4e-7b55-8000-000000000001/delete",
+    );
+    assert_eq!(status(&delete), "303", "{delete}");
     // Other paths keep the core's problem answers.
     let missing = get(&addr, "/does-not-exist").unwrap();
     assert!(missing.contains("application/problem+json"), "{missing}");
