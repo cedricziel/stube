@@ -14,6 +14,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+use crate::authn::session::Sessions;
 use crate::crypto::OpaqueToken;
 use crate::oauth::clients::{Client, WEB_CLIENT_ID};
 use crate::oauth::token::{Caller, Failure, Granted, TokenEndpoint};
@@ -99,11 +100,13 @@ impl From<Failure> for WebTokenError {
 #[derive(Debug, Clone)]
 pub struct WebTokenService {
     endpoint: TokenEndpoint,
+    /// Identity's browser login sessions, which sign-out also ends.
+    sessions: Sessions,
 }
 
 impl WebTokenService {
-    pub(crate) fn new(endpoint: TokenEndpoint) -> Self {
-        Self { endpoint }
+    pub(crate) fn new(endpoint: TokenEndpoint, sessions: Sessions) -> Self {
+        Self { endpoint, sessions }
     }
 
     /// Redeems an authorization code issued to `stube-web` for `/api` with
@@ -148,6 +151,21 @@ impl WebTokenService {
             .refresh_grant(&client, refresh_token, None, Caller::Web)
             .await?;
         Ok(granted.into())
+    }
+
+    /// Ends the identity login session the `__Host-stube_session` cookie
+    /// value `cookie_value` names, so signing out of the web desktop also
+    /// signs out of identity's pages (amendment I5). A value that names no
+    /// session ends nothing, so a retried sign-out is harmless.
+    ///
+    /// # Errors
+    ///
+    /// [`WebTokenError::Unavailable`] when the database fails.
+    pub async fn end_browser_session(&self, cookie_value: &str) -> Result<(), WebTokenError> {
+        self.sessions.end(cookie_value).await.map_err(|error| {
+            tracing::error!(%error, "could not end a browser login session");
+            WebTokenError::Unavailable
+        })
     }
 
     /// The preregistered `stube-web` client.

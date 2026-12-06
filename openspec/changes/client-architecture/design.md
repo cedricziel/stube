@@ -586,7 +586,7 @@ Implemented by task groups of this change; the owning changes' folders are not e
   - I2: `Identity::web_token_service() -> Arc<dyn WebTokenService>` with `exchange_code`, `refresh`, `switch_household`, `revoke`, running the same grant code paths, reuse detection and events as `/oauth/token` and `/oauth/revoke`.
   - I3: for `stube-web`, requested scopes the role or the household's enabled modules do not allow are left out of the grant (RFC 6749 §3.3, granted set in `scope`) instead of failing with `invalid_scope`.
   - I4: `GET /api/v1/me/sessions` lists a web session as its `stube-web` grant; deleting it revokes the family.
-  - I5: `Identity::end_browser_session(cookie_value)` so `/bff/logout` also ends the `__Host-stube_session` login session.
+  - I5: `WebTokenService::end_browser_session(cookie_value)` (on the service the BFF holds, beside `revoke`) so `/bff/logout` also ends the `__Host-stube_session` login session.
   - I7: `WebTokenService::exchange_handoff(parent_sid, account, household, scopes)` runs identity's token exchange to create a new `stube-web` refresh family whose `parent_sid` is the app family's `sid`; revoking a family revokes its linked children, and the child never sees the parent's refresh token (D28). Refresh families gain a nullable `parent_sid`.
   - The "Cookie on API" scenario stays true: `__Host-stube_session` never authenticates `/api`; only `__Host-stube_web` does, through the gateway.
 - **authorization**
