@@ -375,20 +375,18 @@ impl TokenEndpoint {
                 "the grant type is not supported",
             ));
         }
-        if !client.grant_types.iter().any(|g| g == grant_type) {
-            return Err(oauth(
-                "unauthorized_client",
-                "the client may not use this grant type",
-            ));
-        }
+        // Before the grant's own parameters, which it checks again.
+        may_use(&client, grant_type)?;
         let granted = if grant_type == GRANT_AUTHORIZATION_CODE {
             let code = form.require("code", "code is missing")?;
             let verifier = form.require("code_verifier", "code_verifier is missing")?;
             let redirect_uri = form.require("redirect_uri", "redirect_uri is missing")?;
-            self.code_grant(&client, code, verifier, redirect_uri)
+            self.code_grant(&client, code, verifier, redirect_uri, Caller::Http)
                 .await?
         } else {
-            self.refresh_grant(&client, &form).await?
+            let presented = form.require("refresh_token", "refresh_token is missing")?;
+            self.refresh_grant(&client, presented, form.get("scope")?, Caller::Http)
+                .await?
         };
         let issued = &granted.issued;
         let mut body = json!({
@@ -475,7 +473,9 @@ impl TokenEndpoint {
         code: &str,
         verifier: &str,
         redirect_uri: &str,
+        caller: Caller,
     ) -> Result<Granted, Failure> {
+        may_use(client, GRANT_AUTHORIZATION_CODE)?;
         let Some(code) = OpaqueToken::parse(OpaqueKind::Bare, code) else {
             return Err(invalid_grant("the code is not valid"));
         };
@@ -515,6 +515,8 @@ impl TokenEndpoint {
             Some(invalid_grant("code_verifier does not match"))
         } else if standing.is_none() {
             Some(invalid_grant("the account may no longer use this grant"))
+        } else if caller == Caller::Web && row.resource != self.0.api_resource {
+            Some(invalid_grant("the code is not for the API"))
         } else {
             None
         };
@@ -563,17 +565,24 @@ impl TokenEndpoint {
                     refresh,
                     standing,
                 },
+                caller,
             )
             .await?;
         tx.commit().await?;
         Ok(granted)
     }
 
-    /// Rotates the presented refresh token. Signing happens before the
-    /// transaction commits, like for codes.
-    async fn refresh_grant(&self, client: &Client, form: &Form) -> Result<Granted, Failure> {
-        let presented = form.require("refresh_token", "refresh_token is missing")?;
-        let requested = form.get("scope")?;
+    /// Rotates the `presented` refresh token of `client`, which may use the
+    /// grant, narrowing the scopes to `requested` if given. Signing happens
+    /// before the transaction commits, like for codes.
+    pub(crate) async fn refresh_grant(
+        &self,
+        client: &Client,
+        presented: &str,
+        requested: Option<&str>,
+        caller: Caller,
+    ) -> Result<Granted, Failure> {
+        may_use(client, GRANT_REFRESH_TOKEN)?;
         let Some(token) = OpaqueToken::parse(OpaqueKind::Refresh, presented) else {
             return Err(invalid_grant("the refresh token is not valid"));
         };
@@ -594,6 +603,9 @@ impl TokenEndpoint {
         let Some(family) = family.filter(|f| f.client_id == client.id) else {
             return Err(invalid_grant("the refresh token is not valid"));
         };
+        if caller == Caller::Web && family.resource != self.0.api_resource {
+            return Err(invalid_grant("the refresh token is not for the API"));
+        }
         // A dead family or token is refused as it is; only a live one can
         // be reused.
         if family.revoked_at.is_some() {
@@ -642,7 +654,7 @@ impl TokenEndpoint {
             return Err(invalid_grant("the account may no longer use this grant"));
         };
         // `core:admin` follows the live role.
-        let scopes = standing.allowed(narrowed.unwrap_or_else(|| family.scopes.clone()));
+        let scopes = standing.allowed(narrowed.unwrap_or(family.scopes));
         let refresh = insert_refresh(&mut tx, family.id, now, family.absolute_expires_at).await?;
         mark_used(&mut tx, &client.id, now).await?;
         let granted = self
@@ -661,6 +673,7 @@ impl TokenEndpoint {
                     refresh: Some(refresh),
                     standing,
                 },
+                caller,
             )
             .await?;
         tx.commit().await?;
@@ -669,7 +682,12 @@ impl TokenEndpoint {
 
     /// The tokens of `issued`. The RS256 ID token is signed off the async
     /// workers.
-    async fn sign_tokens(&self, client: &Client, issued: Issued) -> Result<Granted, Failure> {
+    async fn sign_tokens(
+        &self,
+        client: &Client,
+        issued: Issued,
+        caller: Caller,
+    ) -> Result<Granted, Failure> {
         let now = issued.at;
         let kind = if issued.resource == self.0.mcp_resource {
             TokenKind::Agent
@@ -690,7 +708,7 @@ impl TokenEndpoint {
         let access_key = self.0.keys.active(KeyAlg::EdDSA).await?;
         let access_token = sign(&access_key, ACCESS_TYP, &access.claims(now))?;
         let mut id_token = None;
-        if issued.scopes.iter().any(|s| s == "openid") {
+        if caller == Caller::Http && issued.scopes.iter().any(|s| s == "openid") {
             let mut id = json!({
                 "iss": self.0.issuer,
                 "sub": issued.account.to_string(),
@@ -731,11 +749,6 @@ impl TokenEndpoint {
     /// The client registry.
     pub(crate) fn clients(&self) -> &Clients {
         &self.0.clients
-    }
-
-    /// The `/api` resource.
-    pub(crate) fn api_resource(&self) -> &str {
-        &self.0.api_resource
     }
 
     /// `stube-web`'s redirect URI.
@@ -914,11 +927,34 @@ fn pkce_matches(verifier: &str, challenge: &str) -> bool {
             .into()
 }
 
+/// Who asks for a grant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Caller {
+    /// A client at `/oauth/token`: any resource, and an ID token when the
+    /// scopes include `openid`.
+    Http,
+    /// `stube-web` in process: the REST API only, refused before anything
+    /// is issued, and no ID token, which it never reads.
+    Web,
+}
+
+/// `unauthorized_client` unless `client` is registered for `grant_type`.
+fn may_use(client: &Client, grant_type: &str) -> Result<(), Failure> {
+    if client.may_use(grant_type) {
+        Ok(())
+    } else {
+        Err(oauth(
+            "unauthorized_client",
+            "the client may not use this grant type",
+        ))
+    }
+}
+
 /// Whether `client` gets a refresh token for `scopes`: first-party clients
 /// always, others only with `offline_access`, and only clients registered
 /// for the grant.
 fn offers_refresh(client: &Client, scopes: &[String]) -> bool {
-    client.grant_types.iter().any(|g| g == GRANT_REFRESH_TOKEN)
+    client.may_use(GRANT_REFRESH_TOKEN)
         && (client.kind == ClientKind::FirstParty || scopes.iter().any(|s| s == "offline_access"))
 }
 
