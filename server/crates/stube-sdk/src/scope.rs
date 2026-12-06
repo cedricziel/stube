@@ -60,9 +60,7 @@ impl TxScope {
     ///
     /// `household-required` when the token is not bound to a household.
     pub fn from_principal(principal: &Principal) -> Result<Self, Problem> {
-        let household = principal
-            .household_id()
-            .ok_or_else(|| Problem::core(CoreProblem::HouseholdRequired))?;
+        let household = principal.require_household()?;
         Ok(Self {
             household,
             actor: Actor::Principal(Box::new(principal.clone())),

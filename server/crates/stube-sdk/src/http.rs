@@ -112,12 +112,12 @@ impl<T: serde::Serialize> IntoResponse for Json<T> {
     }
 }
 
-/// The `WWW-Authenticate` challenge sent with an anonymous request's 401.
-const BEARER_CHALLENGE: http::HeaderValue = http::HeaderValue::from_static("Bearer");
-
+/// An anonymous request's 401, with the `WWW-Authenticate: Bearer` challenge.
 fn unauthenticated() -> Problem {
-    Problem::core(CoreProblem::Unauthenticated)
-        .with_header(http::header::WWW_AUTHENTICATE, BEARER_CHALLENGE)
+    Problem::core(CoreProblem::Unauthenticated).with_header(
+        http::header::WWW_AUTHENTICATE,
+        http::HeaderValue::from_static("Bearer"),
+    )
 }
 
 /// The authenticated caller, as the gateway's authentication layer stored it in the
@@ -168,12 +168,6 @@ impl HouseholdPrincipal {
         self.household_id
     }
 
-    /// The caller.
-    #[must_use]
-    pub const fn principal(&self) -> &Principal {
-        &self.principal
-    }
-
     /// The caller, by value.
     #[must_use]
     pub fn into_principal(self) -> Principal {
@@ -195,9 +189,7 @@ impl<S: Send + Sync> FromRequestParts<S> for HouseholdPrincipal {
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Problem> {
         let principal =
             <Principal as FromRequestParts<S>>::from_request_parts(parts, state).await?;
-        let household_id = principal
-            .household_id()
-            .ok_or_else(|| Problem::core(CoreProblem::HouseholdRequired))?;
+        let household_id = principal.require_household()?;
         Ok(Self {
             principal,
             household_id,

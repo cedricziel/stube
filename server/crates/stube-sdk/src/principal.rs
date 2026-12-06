@@ -9,7 +9,7 @@ use time::OffsetDateTime;
 
 use crate::BoxFuture;
 use crate::ids::{AccountId, GlobalId, HouseholdId, SessionId};
-use crate::problem::Problem;
+use crate::problem::{CoreProblem, Problem};
 
 /// A member's role in a household.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -140,6 +140,16 @@ impl Principal {
     #[must_use]
     pub const fn household_id(&self) -> Option<HouseholdId> {
         self.household_id
+    }
+
+    /// The household the token is bound to.
+    ///
+    /// # Errors
+    ///
+    /// `403 household-required` when the token is not bound to a household.
+    pub(crate) fn require_household(&self) -> Result<HouseholdId, Problem> {
+        self.household_id
+            .ok_or_else(|| Problem::core(CoreProblem::HouseholdRequired))
     }
 
     /// The account's role in that household.

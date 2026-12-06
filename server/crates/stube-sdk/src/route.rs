@@ -191,6 +191,9 @@ impl RouteMeta {
     /// 1 MiB body limit; 30 s timeout; bearer tokens; problem errors.
     #[must_use]
     pub fn rest(method: &Method) -> Self {
+        // The spec's rule for REST routes: read for GET and HEAD only. `for_method` also
+        // reads OPTIONS and the WebDAV reads as safe, which matters only for protocol
+        // routes (REST routes never register OPTIONS; CORS answers preflights).
         let scope = if method == Method::GET || method == Method::HEAD {
             ScopeLevel::Read
         } else {
@@ -221,14 +224,10 @@ impl RouteMeta {
     pub fn protocol() -> Self {
         Self {
             scope: ScopeLevel::ByMethod,
-            extra_scopes: Vec::new(),
-            body_limit: DEFAULT_BODY_LIMIT,
-            streaming: false,
-            timeout: DEFAULT_TIMEOUT,
             idempotency: IdempotencyMode::None,
             auth: AuthMethods::BearerOrAppPassword,
             error_format: ErrorFormat::Raw,
-            deprecation: None,
+            ..Self::rest(&Method::GET)
         }
     }
 
