@@ -31,10 +31,10 @@ Each numbered group is one PR (< ~500 changed lines). Write the named test first
 
 ## 5. Passkeys
 
-- [ ] 5.1 Add `webauthn-rs` with state serialisation; migration `0004_passkeys` (passkeys, webauthn_ceremonies); registration with RP ID from `public_url`; prove with `tests/passkeys.rs::registration_round_trip_with_soft_authenticator`
-- [ ] 5.2 Discoverable authentication with user verification required; prove with `tests/passkeys.rs::usernameless_login_resolves_account` and `tests/passkeys.rs::deleted_credential_fails_generically`
-- [ ] 5.3 Counter regression flags `possibly_cloned` and fails; prove with `tests/passkeys.rs::counter_regression_flags_clone`
-- [ ] 5.4 A `possibly_cloned` passkey rejects every later assertion, a counter-0 authenticator stays exempt, and a flagged passkey can be deleted even as the last credential (WebAuthn L3 §6.1.1); prove with failing tests `tests/passkeys.rs::flagged_passkey_rejects_higher_counter`, `tests/passkeys.rs::zero_counter_passkey_not_flagged`, `tests/passkeys.rs::flagged_last_passkey_can_be_deleted` and `tests/passkeys.rs::foreign_flagged_passkey_delete_is_404`
+- [x] 5.1 Add `webauthn-rs` with state serialisation; migration `0004_passkeys` (passkeys, webauthn_ceremonies); registration with RP ID from `public_url`; prove with `tests/passkeys.rs::registration_round_trip_with_soft_authenticator`
+- [x] 5.2 Discoverable authentication with user verification required; prove with `tests/passkeys.rs::usernameless_login_resolves_account` and `tests/passkeys.rs::deleted_credential_fails_generically`
+- [x] 5.3 Counter regression flags `possibly_cloned` and fails; prove with `tests/passkeys.rs::counter_regression_flags_clone`
+- [x] 5.4 A `possibly_cloned` passkey rejects every later assertion, a counter-0 authenticator stays exempt, and a flagged passkey can be deleted even as the last credential (WebAuthn L3 §6.1.1); prove with failing tests `tests/passkeys.rs::flagged_passkey_rejects_higher_counter`, `tests/passkeys.rs::zero_counter_passkey_not_flagged`, `tests/passkeys.rs::flagged_last_passkey_can_be_deleted` and `tests/passkeys.rs::foreign_flagged_passkey_delete_is_404`
 
 ## 6. Sessions and login pages
 

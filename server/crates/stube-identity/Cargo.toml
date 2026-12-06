@@ -22,16 +22,19 @@ getrandom = "0.4.3"
 http = "1.6.0"
 ipnet = "2.12.3"
 serde.workspace = true
+serde_json.workspace = true
 sha2.workspace = true
-sqlx = { workspace = true, features = ["postgres", "time", "uuid"] }
+sqlx = { workspace = true, features = ["json", "postgres", "time", "uuid"] }
 stube-db.workspace = true
 stube-sdk.workspace = true
 subtle = "2.6.1"
 thiserror = "2.0.21"
 time = "0.3.55"
 tokio = { version = "1.54.1", features = ["rt", "sync"] }
-tracing = "0.1.44"
 totp-rs = { version = "6.0.0", default-features = false, features = ["otpauth", "zeroize"] }
+tracing = "0.1.44"
+uuid.workspace = true
+webauthn-rs = { version = "0.6.2", features = ["danger-allow-state-serialisation", "conditional-ui"] }
 zeroize.workspace = true
 
 [dev-dependencies]
@@ -44,6 +47,7 @@ stube-db = { workspace = true, features = ["testing"] }
 stube-sdk = { workspace = true, features = ["core-mint"] }
 tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread"] }
 uuid.workspace = true
+p256 = { version = "0.14.0", default-features = false, features = ["ecdsa", "std"] }
 
 [lints]
 workspace = true

@@ -8,6 +8,8 @@
     reason = "fixtures fail the test by panicking"
 )]
 
+pub mod authenticator;
+
 use std::sync::Arc;
 
 use stube_db::ModuleTxSource;
@@ -16,6 +18,7 @@ use stube_db::migrate::migrate;
 use stube_db::sealer::{KeyRing, PgSealer};
 use stube_db::testing::TestDb;
 use stube_identity::authn::login::Login;
+use stube_identity::authn::passkey::Passkeys;
 use stube_identity::authn::password::Passwords;
 use stube_identity::authn::recovery::RecoveryCodes;
 use stube_identity::clock::ManualClock;
@@ -80,6 +83,18 @@ impl Fixture {
             self.recovery_codes(),
             self.clock.clone(),
         )
+    }
+
+    /// The passkey service for `https://home.example` on this database and
+    /// clock.
+    #[must_use]
+    pub fn passkeys(&self) -> Passkeys {
+        Passkeys::new(
+            self.db().clone(),
+            &authenticator::ORIGIN.parse().unwrap(),
+            self.clock.clone(),
+        )
+        .unwrap()
     }
 
     /// The password service on this database, sealer and clock.
