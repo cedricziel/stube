@@ -12,7 +12,7 @@ Each group is one PR (under ~500 changed lines). Within a task, write the named 
 ## 2. stube-sdk: conditional requests and pagination types (scope `core`)
 
 - [x] 2.1 `ETag`, `IfMatch`, `IfNoneMatch`, `NotModified` with coding-suffix stripping; failing tests `if_match_mismatch_returns_412_precondition_failed`, `if_match_star_matches_existing`, `if_match_accepts_gzip_suffixed_etag`, `if_none_match_hit_returns_304_with_etag`.
-- [ ] 2.2 `PageRequest`, `Page<T>`, `Cursors` and `Changes` service traits, `ChangeFilter` trait, `SyncState` encoding, `Idempotency` trait and types; failing tests `limit_defaults_to_50_and_clamps_to_200`, `page_serializes_next_cursor_null`, `sync_state_round_trips_epoch_and_seq`, `garbage_sync_state_is_rejected`.
+- [x] 2.2 `PageRequest`, `Page<T>`, `Cursors` and `Changes` service traits, `ChangeFilter` trait, `SyncState` encoding, `Idempotency` trait and types; failing tests `limit_defaults_to_50_and_clamps_to_200`, `page_serializes_next_cursor_null`, `sync_state_round_trips_epoch_and_seq`, `garbage_sync_state_is_rejected`.
 
 ## 3. stube-gateway: route table and mounts (scope `server`)
 
