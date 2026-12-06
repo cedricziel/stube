@@ -122,15 +122,68 @@ describe("Sharing", () => {
     expect(Math.round(days)).toBe(7);
     // The list shows the link with its expiry, and it can be revoked.
     await waitFor(() => {
-      expect(sharing.textContent).toContain("Can view · Expires");
+      expect(sharing.textContent).toMatch(/View link\s*Expires/);
     });
     expect(button(sharing, "Revoke link")).toBeDefined();
 
-    // Shown once: another file and back, and the URL is gone.
+    // Shown once: close the details and open them again, and the URL is gone.
     fireEvent.click(button(el, "Close details") ?? el);
     const again = await sharingOf(el);
     expect(again.querySelector("input[readonly]")).toBeNull();
-    expect(again.textContent).toContain("Can view · Expires");
+    expect(again.textContent).toMatch(/View link\s*Expires/);
+  });
+
+  it("share_with_member_grants_the_role", async () => {
+    let shared: unknown = null;
+    const { el } = open({
+      "POST /api/v1/authz/check": { allowed: true },
+      [`GET /api/v1/shares?object=${object}&limit=200`]: () =>
+        Response.json({
+          items: shared
+            ? [
+                {
+                  id: SHARE,
+                  object: REPORT.id,
+                  subject: GRACE,
+                  role: "viewer",
+                  expires_at: null,
+                  created_by: GRACE,
+                },
+              ]
+            : [],
+          next_cursor: null,
+        }),
+      [`GET /api/v1/share-links?object=${object}&limit=200`]: {
+        items: [],
+        next_cursor: null,
+      },
+      "GET /api/v1/household/members?limit=200": {
+        items: [{ id: GRACE, display_name: "Grace", role: "member" }],
+        next_cursor: null,
+      },
+      "POST /api/v1/shares": async (request: Request) => {
+        shared = await request.json();
+        return Response.json({ id: SHARE }, { status: 201 });
+      },
+    });
+    const sharing = await sharingOf(el);
+    const share = await waitFor(() => {
+      const found = button(sharing, "Share");
+      if (!found) throw new Error("no Share button");
+      return found;
+    });
+    // Grace is the only other member, so she is picked already.
+    fireEvent.click(share);
+    await waitFor(() => {
+      expect(shared).toEqual({
+        object: REPORT.id,
+        subject: GRACE,
+        role: "viewer",
+      });
+    });
+    await waitFor(() => {
+      expect(button(sharing, "Remove access")).toBeDefined();
+    });
   });
 
   it("share_actions_hidden_without_share_permission", async () => {
