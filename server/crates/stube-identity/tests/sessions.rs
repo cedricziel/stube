@@ -206,3 +206,31 @@ async fn cookie_is_not_a_bearer() {
         assert_eq!(problem.type_uri(), "urn:stube:problem:unauthenticated");
     }
 }
+
+/// Amendment I5: signing out of the web desktop also ends the identity
+/// login session its `__Host-stube_session` cookie names.
+#[tokio::test]
+async fn end_browser_session_deletes_row() {
+    let fx = Fixture::new().await;
+    let sessions = fx.sessions();
+    let alice = alice(&fx).await;
+    let (token, _) = sessions
+        .create(new_session(alice, fx.clock.now()))
+        .await
+        .unwrap();
+    let (other, _) = sessions
+        .create(new_session(alice, fx.clock.now()))
+        .await
+        .unwrap();
+    let service = fx.web_token_service().await;
+
+    service.end_browser_session(token.expose()).await.unwrap();
+    assert!(sessions.lookup(token.expose()).await.unwrap().is_none());
+    assert_eq!(rows(&fx).await, 1);
+    // Unknown and malformed values end nothing and are no error; ending
+    // twice is harmless.
+    for value in [token.expose(), "not a token", ""] {
+        service.end_browser_session(value).await.unwrap();
+    }
+    assert!(sessions.lookup(other.expose()).await.unwrap().is_some());
+}

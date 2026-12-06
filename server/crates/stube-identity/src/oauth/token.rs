@@ -765,7 +765,9 @@ impl TokenEndpoint {
     /// code.
     #[must_use]
     pub fn web_token_service(&self) -> crate::web::WebTokenService {
-        crate::web::WebTokenService::new(self.clone())
+        let sessions =
+            crate::authn::session::Sessions::new(self.0.db.clone(), self.0.clock.clone());
+        crate::web::WebTokenService::new(self.clone(), sessions)
     }
 
     /// The client registry.

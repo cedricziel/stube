@@ -218,6 +218,32 @@ pub async fn web_client(fx: &Fixture) {
     app_client(fx).await;
 }
 
+/// A member of household "Home", signed in by the returned browser, with
+/// the first-party clients seeded.
+pub async fn web_member(fx: &Fixture) -> (Browser, stube_sdk::HouseholdId, AccountId) {
+    web_client(fx).await;
+    let household = fx.household("Home").await;
+    let account = fx.account("alice").await;
+    fx.member(household, account, "member").await;
+    let mut browser = Browser::new(fx);
+    browser.sign_in(fx, account).await;
+    (browser, household, account)
+}
+
+/// Fails unless `result` is `invalid_grant`.
+#[track_caller]
+pub fn assert_invalid_grant<T: std::fmt::Debug>(
+    result: &Result<T, stube_identity::web::WebTokenError>,
+) {
+    assert!(
+        matches!(
+            result,
+            Err(stube_identity::web::WebTokenError::InvalidGrant(_))
+        ),
+        "{result:?}"
+    );
+}
+
 /// Seeds the first-party clients `stube-app`, `stube-web` and `stube-cli`
 /// for [`ISSUER`].
 pub async fn app_client(fx: &Fixture) {

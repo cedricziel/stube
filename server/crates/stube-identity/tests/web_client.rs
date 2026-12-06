@@ -6,37 +6,16 @@ pub mod common;
 
 use common::Fixture;
 use common::oauth::{
-    Browser, ISSUER, TOOL, TOOL_REDIRECT, VERIFIER, WEB, WEB_REDIRECT, claims, code_for,
-    dynamic_client, exchange, refresh, web_client,
+    ISSUER, TOOL, TOOL_REDIRECT, VERIFIER, WEB, WEB_REDIRECT, assert_invalid_grant, claims,
+    code_for, dynamic_client, exchange, refresh, web_client, web_member,
 };
 use http::StatusCode;
 use stube_identity::oauth::clients::{ClientError, ClientKind, Clients, WEB_CLIENT_ID};
-use stube_identity::web::WebTokenError;
-
-/// A signed-in member of a household with the first-party clients seeded.
-async fn member(fx: &Fixture) -> (Browser, stube_sdk::HouseholdId, stube_sdk::AccountId) {
-    web_client(fx).await;
-    let household = fx.household("Home").await;
-    let account = fx.account("alice").await;
-    fx.member(household, account, "member").await;
-    let mut browser = Browser::new(fx);
-    browser.sign_in(fx, account).await;
-    (browser, household, account)
-}
-
-/// Fails unless `result` is `invalid_grant`.
-#[track_caller]
-fn assert_invalid_grant<T: std::fmt::Debug>(result: &Result<T, WebTokenError>) {
-    assert!(
-        matches!(result, Err(WebTokenError::InvalidGrant(_))),
-        "{result:?}"
-    );
-}
 
 #[tokio::test]
 async fn stube_web_shows_continue_as_page() {
     let fx = Fixture::new().await;
-    let (browser, _, _) = member(&fx).await;
+    let (browser, _, _) = web_member(&fx).await;
     assert_eq!(WEB, WEB_CLIENT_ID);
     assert_eq!(WEB_REDIRECT, format!("{ISSUER}/bff/callback"));
 
@@ -56,7 +35,7 @@ async fn stube_web_shows_continue_as_page() {
 #[tokio::test]
 async fn stube_web_code_rejected_on_http_token_endpoint() {
     let fx = Fixture::new().await;
-    let (browser, household, _) = member(&fx).await;
+    let (browser, household, _) = web_member(&fx).await;
     let router = fx.token_endpoint().await;
     let code = code_for(&browser, WEB, WEB_REDIRECT, "core:read", household, &[]).await;
 
@@ -93,7 +72,7 @@ async fn stube_web_cannot_be_deleted() {
 #[tokio::test]
 async fn code_exchange_matches_http_grant_claims() {
     let fx = Fixture::new().await;
-    let (browser, household, account) = member(&fx).await;
+    let (browser, household, account) = web_member(&fx).await;
     dynamic_client(&fx).await;
     let router = fx.token_endpoint().await;
     let scope = "openid core:read core:write core:admin offline_access";
@@ -150,7 +129,7 @@ async fn code_exchange_matches_http_grant_claims() {
 #[tokio::test]
 async fn stube_web_grant_leaves_out_core_admin_and_disabled_modules() {
     let fx = Fixture::new().await;
-    let (browser, household, account) = member(&fx).await;
+    let (browser, household, account) = web_member(&fx).await;
     let service = fx.web_token_service().await;
     let scope = "openid offline_access core:read core:admin files:read notes:read photos:read";
 
@@ -188,7 +167,7 @@ async fn stube_web_grant_leaves_out_core_admin_and_disabled_modules() {
 #[tokio::test]
 async fn exchange_code_refuses_other_clients_codes_and_wrong_verifiers() {
     let fx = Fixture::new().await;
-    let (browser, household, _) = member(&fx).await;
+    let (browser, household, _) = web_member(&fx).await;
     dynamic_client(&fx).await;
     let service = fx.web_token_service().await;
 
@@ -205,7 +184,7 @@ async fn exchange_code_refuses_other_clients_codes_and_wrong_verifiers() {
 #[tokio::test]
 async fn exchange_code_refuses_mcp_codes() {
     let fx = Fixture::new().await;
-    let (browser, household, _) = member(&fx).await;
+    let (browser, household, _) = web_member(&fx).await;
     let mcp = [("resource", "https://home.example/mcp")];
     let code = code_for(&browser, WEB, WEB_REDIRECT, "core:read", household, &mcp).await;
     let refused = fx
@@ -232,7 +211,7 @@ async fn stube_web_redirect_matches_exactly_on_loopback() {
 #[tokio::test]
 async fn refresh_reuse_revokes_family() {
     let fx = Fixture::new().await;
-    let (browser, household, account) = member(&fx).await;
+    let (browser, household, account) = web_member(&fx).await;
     let service = fx.web_token_service().await;
     let scope = "openid core:read core:write offline_access";
     let code = code_for(&browser, WEB, WEB_REDIRECT, scope, household, &[]).await;
@@ -264,7 +243,7 @@ async fn refresh_reuse_revokes_family() {
 #[tokio::test]
 async fn refresh_refuses_other_clients_tokens() {
     let fx = Fixture::new().await;
-    let (browser, household, _) = member(&fx).await;
+    let (browser, household, _) = web_member(&fx).await;
     dynamic_client(&fx).await;
     let router = fx.token_endpoint().await;
     let code = code_for(
