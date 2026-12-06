@@ -67,7 +67,7 @@ None. The core changes are not archived yet, so their requirements are amended t
 ## Impact
 
 - New crates `server/crates/stube-web` (`kind = "core"`) and `server/crates/stube-web-embed` (`kind = "helper"`, proc macro). `stube-sdk` gains `WebBundle`, `WEB_CONTRACT_VERSION` and the generated icon name list. `stube-gateway` gains cookie authentication and a CSRF layer. `stube-identity` gains the `stube-web` client and `WebTokenService` with handoff exchange and linked refresh families. `stube-blobs` gains the instance storage overview. The `stube` binary merges the `stube-web` router.
-- Migrations `core/web` 1 (`core.web_desktops`), 2 (`core.web_sessions`) and 3 (`core.web_handoffs`).
+- Migrations `core/web` 1 (`core.web_sessions`), 2 (`core.web_desktops`) and 3 (`core.web_handoffs`).
 - New `pnpm` workspace (`pnpm-workspace.yaml` at the root) with `web/shell`, `web/packages/{sdk,ui,tokens,vite-plugin}`, `web/tools/tokens`, `web/e2e` and module UI projects in `server/crates/stube-<module>/web/`. Node.js and pnpm versions are pinned. New dev dependencies: Svelte 5, Vite, TypeScript, Vitest, Testing Library, Playwright with axe-core, Style Dictionary 4, lucide-static, openapi-typescript, openapi-fetch, ESLint, Prettier.
 - New `design/tokens/` (imported from `docs/design/tokens.json` plus hand-written shell tokens) and `design/icons/` (Lucide mapping and custom icons); vendored fonts in `web/packages/tokens/fonts/`; generated `web/packages/tokens/dist/` and `clients/packages/stube_tokens`.
 - `Makefile`: `web`, `web-check`, `tokens`, `tokens-check`; `check` includes `web-check` and `tokens-check`; `api-check` also diffs the TypeScript API types. CI: new `web` job (SHA-pinned actions) and a Playwright job.

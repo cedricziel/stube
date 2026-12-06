@@ -31,13 +31,15 @@ pub(crate) enum Purpose {
 }
 
 impl Purpose {
-    pub(crate) fn parse(value: Option<&str>) -> Self {
-        match value {
+    /// The `purpose` parameter; absent is `household`, unknown is `None`.
+    pub(crate) fn parse(value: Option<&str>) -> Option<Self> {
+        Some(match value {
+            None | Some("household") => Self::Household,
             Some("step_up") => Self::StepUp,
             Some("scope") => Self::Scope,
             Some("admin") => Self::Admin,
-            _ => Self::Household,
-        }
+            Some(_) => return None,
+        })
     }
 }
 
@@ -52,17 +54,18 @@ pub(crate) enum Mode {
 }
 
 impl Mode {
-    pub(crate) fn parse(value: Option<&str>) -> Self {
-        if value == Some("popup") {
-            Self::Popup
-        } else {
-            Self::Redirect
+    /// The `mode` parameter; absent is `redirect`, unknown is `None`.
+    pub(crate) fn parse(value: Option<&str>) -> Option<Self> {
+        match value {
+            None | Some("redirect") => Some(Self::Redirect),
+            Some("popup") => Some(Self::Popup),
+            Some(_) => None,
         }
     }
 }
 
-/// One sign-in in progress.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// One sign-in in progress. `Debug` leaves out the verifier and nonce.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Flow {
     /// The OAuth `state`, base64url of 32 random bytes.
     pub state: String,
@@ -76,6 +79,20 @@ pub(crate) struct Flow {
     pub return_to: String,
     /// When the flow expires, in Unix seconds.
     pub exp: i64,
+    /// When the flow started, in Unix milliseconds; orders flows started
+    /// within one second.
+    pub created_ms: i64,
+}
+
+impl std::fmt::Debug for Flow {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Flow")
+            .field("purpose", &self.purpose)
+            .field("mode", &self.mode)
+            .field("return_to", &self.return_to)
+            .field("exp", &self.exp)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Flow {

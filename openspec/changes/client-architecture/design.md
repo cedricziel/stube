@@ -284,7 +284,7 @@ The window state machine is a pure TypeScript module (`web/shell/src/wm/`) with 
 ### D8. Desktop state
 
 ```sql
--- core/web migration 1
+-- core/web migration 2
 CREATE TABLE core.web_desktops (
   household_id uuid NOT NULL,
   account_id   uuid NOT NULL,
@@ -422,7 +422,7 @@ Following the IETF browser-based-apps BCP's backend-for-frontend pattern:
 - Errors (missing or expired flow cookie, `state` mismatch, OAuth error such as `access_denied` for an account without a household) render a generic page with "Try again" and, for `access_denied`, the reason that no household membership exists.
 
 ```sql
--- core/web migration 2
+-- core/web migration 1
 CREATE TABLE core.web_sessions (
   id uuid PRIMARY KEY,                                  -- UUIDv7
   token_hash bytea NOT NULL UNIQUE CHECK (octet_length(token_hash) = 32),

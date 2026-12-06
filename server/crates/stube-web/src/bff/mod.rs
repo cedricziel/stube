@@ -145,7 +145,7 @@ const STATIC_CSP: &str =
     "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 /// The page a sign-in that cannot start or finish shows.
-fn failure_page(status: StatusCode, headers: HeaderMap, reason: Option<&str>) -> Response {
+fn failure_page(status: StatusCode, headers: HeaderMap, reason: Option<&'static str>) -> Response {
     let reason = reason.map_or(String::new(), |r| format!("<p>{r}</p>\n"));
     let body = format!(
         "<!doctype html>\n<html lang=\"en\">\n<meta charset=\"utf-8\">\n\
@@ -155,6 +155,42 @@ fn failure_page(status: StatusCode, headers: HeaderMap, reason: Option<&str>) ->
          <p><a href=\"/bff/login\">Try again</a></p>\n</html>\n"
     );
     html(status, headers, body)
+}
+
+#[cfg(test)]
+mod tests {
+    use http_body_util::BodyExt as _;
+    use tower::ServiceExt as _;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn session_is_401_problem_without_a_valid_cookie() {
+        for cookie in [
+            None,
+            Some("__Host-stube_web=forged"),
+            Some("__Host-stube_session=x"),
+        ] {
+            let mut request = http::Request::get("/bff/session");
+            if let Some(cookie) = cookie {
+                request = request.header("cookie", cookie);
+            }
+            let response = router(testing::services())
+                .oneshot(request.body(axum::body::Body::empty()).unwrap())
+                .await
+                .unwrap();
+            let (parts, body) = response.into_parts();
+            assert_eq!(parts.status, StatusCode::UNAUTHORIZED, "{cookie:?}");
+            assert_eq!(parts.headers["content-type"], "application/problem+json");
+            assert_eq!(parts.headers["cache-control"], "no-store");
+            assert_eq!(parts.headers["x-content-type-options"], "nosniff");
+            assert_eq!(parts.headers["cross-origin-resource-policy"], "same-origin");
+            let body = body.collect().await.unwrap().to_bytes();
+            let problem: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(problem["type"], "urn:stube:problem:unauthenticated");
+            assert!(problem.get("csrf_token").is_none());
+        }
+    }
 }
 
 #[cfg(test)]

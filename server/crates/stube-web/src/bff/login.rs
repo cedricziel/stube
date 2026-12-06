@@ -61,10 +61,15 @@ pub(super) async fn login(
         url::form_urlencoded::parse(query.unwrap_or_default().as_bytes())
             .into_owned()
             .collect();
-    let purpose = Purpose::parse(param(&pairs, "purpose"));
-    let mode = Mode::parse(param(&pairs, "mode"));
+    let (Some(purpose), Some(mode)) = (
+        Purpose::parse(param(&pairs, "purpose")),
+        Mode::parse(param(&pairs, "mode")),
+    ) else {
+        return failure_page(StatusCode::BAD_REQUEST, HeaderMap::new(), None);
+    };
     let return_to = validate_return_to(param(&pairs, "return_to").unwrap_or("/")).to_owned();
-    let now = stube_identity::clock::Clock::now(&*bff.clock).unix_timestamp();
+    let started = stube_identity::clock::Clock::now(&*bff.clock);
+    let now = started.unix_timestamp();
     let (Some(state), Some(verifier), Some(nonce)) =
         (random_token(), random_token(), random_token())
     else {
@@ -79,6 +84,7 @@ pub(super) async fn login(
         mode,
         return_to,
         exp: now + flow::LIFETIME_SECS,
+        created_ms: i64::try_from(started.unix_timestamp_nanos() / 1_000_000).unwrap_or(i64::MAX),
     };
     let Some(sealed) = flow.seal(&*bff.sealer) else {
         tracing::error!("could not seal a sign-in flow");
@@ -130,7 +136,7 @@ fn flows_to_clear(bff: &BffServices, headers: &HeaderMap) -> Vec<String> {
     let mut clear = Vec::new();
     for (name, value) in cookies(headers).filter(|(n, _)| n.starts_with(flow::PREFIX)) {
         match Flow::open(&*bff.sealer, name, value) {
-            Some(flow) => open.push((flow.exp, name.to_owned())),
+            Some(flow) => open.push((flow.created_ms, name.to_owned())),
             None => clear.push(name.to_owned()),
         }
     }
@@ -224,6 +230,13 @@ mod tests {
         assert_eq!(flow.mode, Mode::Popup);
         assert_eq!(flow.return_to, "/app/files");
         assert_eq!(flow.exp, NOW + 600);
+        assert_eq!(flow.created_ms, NOW * 1000);
+        // Debug output names no secret.
+        let debug = format!("{flow:?}");
+        assert!(
+            !debug.contains(&flow.verifier) && !debug.contains(&nonce),
+            "{debug}"
+        );
         // Bound to its name, so it cannot be replayed under another.
         assert!(Flow::open(&*bff.sealer, "__Host-stube_web_flow_xxxxxxxx", &value).is_none());
 
@@ -280,8 +293,8 @@ mod tests {
             );
             let (name, value, _) = answer.flow_cookie();
             jar.push((name, value));
-            // Later flows expire later.
-            clock.advance_secs(1);
+            // Later flows started later, if only by a millisecond.
+            clock.advance(time::Duration::milliseconds(1));
         }
         let header = jar
             .iter()
@@ -332,6 +345,22 @@ mod tests {
         assert_eq!(answer.authorize_param("max_age").as_deref(), Some("0"));
         let answer = get(&bff, "/bff/login?purpose=scope", None).await;
         assert_eq!(answer.authorize_param("max_age"), None);
+    }
+
+    #[tokio::test]
+    async fn unknown_purpose_or_mode_is_refused() {
+        let bff = services();
+        for query in [
+            "purpose=step-up",
+            "purpose=",
+            "mode=window",
+            "mode=popup&purpose=x",
+        ] {
+            let answer = get(&bff, &format!("/bff/login?{query}"), None).await;
+            assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{query}");
+            assert!(answer.headers.get(LOCATION).is_none(), "{query}");
+            assert!(answer.set_cookies().is_empty(), "{query}");
+        }
     }
 
     #[tokio::test]
