@@ -1,6 +1,9 @@
 use serde::Serialize;
 
+use crate::BoxFuture;
 use crate::contributions::Contributions;
+use crate::ctx::ModuleCtx;
+use crate::migration::Migration;
 
 /// The module contract version this core implements. Additive changes bump the minor
 /// version, removals and signature changes the major (R49). 1.0.0 is the contract as of
@@ -205,5 +208,34 @@ pub trait Module: Send + Sync {
     /// Any error aborts startup naming the module.
     fn contribute(&self, _contributions: &mut Contributions) -> Result<(), ModuleError> {
         Ok(())
+    }
+
+    /// The module's forward-only migrations, applied to schema `m_<id>` in startup order.
+    fn migrations(&self) -> &'static [Migration] {
+        &[]
+    }
+
+    /// Checks the module's `[modules.<id>]` section (without `enabled`, secrets resolved)
+    /// before any listener binds. Name the offending key in the error.
+    ///
+    /// # Errors
+    ///
+    /// Any error aborts startup naming the module.
+    fn validate_config(&self, _section: &serde_json::Value) -> Result<(), ModuleError> {
+        Ok(())
+    }
+
+    /// Starts the module once the core is migrated; modules start in startup order.
+    ///
+    /// # Errors
+    ///
+    /// An error stops the modules started before it, in reverse, and aborts startup.
+    fn start(&self, _ctx: ModuleCtx) -> BoxFuture<'_, Result<(), ModuleError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    /// Stops the module; modules stop in reverse startup order.
+    fn stop(&self) -> BoxFuture<'_, ()> {
+        Box::pin(async {})
     }
 }
