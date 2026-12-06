@@ -6,6 +6,10 @@
 {% if let Some(message) = message %}<p class="error" role="alert">{{ message }}</p>{% endif %}
 <form method="post" action="/setup">
 <input type="hidden" name="token" value="{{ token }}">
+{% if resume %}
+<p>The first account exists but has no passkey or password yet. Continue to add one.</p>
+<button type="submit" class="primary">Continue</button>
+{% else %}
 <label for="username">Username</label>
 <input id="username" name="username" value="{{ username }}" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="64" required>
 <label for="display_name">Your name</label>
@@ -13,5 +17,6 @@
 <label for="household">Household name</label>
 <input id="household" name="household" value="{{ household }}" maxlength="200" required>
 <button type="submit" class="primary">Create account</button>
+{% endif %}
 </form>
 {% endblock %}

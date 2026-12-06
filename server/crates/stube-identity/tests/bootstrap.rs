@@ -143,16 +143,76 @@ async fn setup_creates_admin_and_household_once() {
         get(&pages, &format!("/setup?token={token}")).await,
         StatusCode::NOT_FOUND
     );
+    // The used token is told it was used; any other token is not found.
     let again = pages
         .clone()
         .oneshot(setup_post(&token, "second"))
         .await
         .unwrap();
-    assert_ne!(again.status(), StatusCode::SEE_OTHER);
+    assert_eq!(again.status(), StatusCode::CONFLICT);
+    let other = pages
+        .clone()
+        .oneshot(setup_post("garbage", "second"))
+        .await
+        .unwrap();
+    assert_eq!(other.status(), StatusCode::NOT_FOUND);
     assert_eq!(count(&fx, "SELECT count(*) FROM core.accounts").await, 1);
-    // A restart with an admin present writes no token.
+}
+
+#[tokio::test]
+async fn lost_setup_session_resumes_instead_of_locking_out() {
+    let fx = Fixture::new().await;
+    let pages = fx.pages();
+    fx.bootstrap().prepare().await.unwrap();
+    let file = fx.data_dir.path().join("setup-token");
+    let token = std::fs::read_to_string(&file).unwrap().trim().to_owned();
+    let response = pages
+        .clone()
+        .oneshot(setup_post(&token, "root"))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    let root = stube_identity::accounts::Accounts::new(fx.db().clone())
+        .id_by_username("root")
+        .await
+        .unwrap()
+        .unwrap();
+
+    // The browser lost its session before enrolling: a restart issues a
+    // new token, which resumes with the same admin.
+    let url = fx.bootstrap().prepare().await.unwrap().unwrap();
+    let token = url.split("token=").nth(1).unwrap().to_owned();
+    assert_eq!(
+        get(&pages, &format!("/setup?token={token}")).await,
+        StatusCode::OK
+    );
+    let response = pages
+        .clone()
+        .oneshot(setup_post(&token, "ignored"))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert_eq!(count(&fx, "SELECT count(*) FROM core.accounts").await, 1);
+    assert_eq!(count(&fx, "SELECT count(*) FROM core.households").await, 1);
+
+    // Once the admin has a sign-in method, setup is done for good, and the
+    // record of who completed it stays.
+    let secret = stube_identity::authn::totp::TotpSecret::generate().unwrap();
+    let code = secret.code_at(stube_identity::clock::Clock::now_unix(&*fx.clock));
+    fx.passwords()
+        .set(root, "correct horse battery", &secret, &code)
+        .await
+        .unwrap();
     assert_eq!(fx.bootstrap().prepare().await.unwrap(), None);
     assert!(!file.exists());
+    assert_eq!(
+        count(
+            &fx,
+            "SELECT count(*) FROM core.one_time_links WHERE used_at IS NOT NULL"
+        )
+        .await,
+        2
+    );
 }
 
 #[tokio::test]

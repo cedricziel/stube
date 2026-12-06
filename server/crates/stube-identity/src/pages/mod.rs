@@ -1260,6 +1260,7 @@ async fn recovery_codes(
 #[template(path = "setup.html")]
 struct SetupPage {
     token: String,
+    resume: bool,
     message: Option<String>,
     username: String,
     display_name: String,
@@ -1286,9 +1287,6 @@ async fn setup_page(State(pages): State<Pages>, request: Request) -> Response {
     let Some(ip) = pages.request_ip(&request) else {
         return unavailable();
     };
-    let Ok(Query(query)) = Query::<SetupQuery>::try_from_uri(request.uri()) else {
-        return setup_not_found();
-    };
     let attempt = match pages.0.login.setup_attempt(ip).await {
         Ok(attempt) => attempt,
         Err(LoginError::RateLimited(limited)) => return rate_limited(&limited),
@@ -1297,12 +1295,23 @@ async fn setup_page(State(pages): State<Pages>, request: Request) -> Response {
             return unavailable();
         }
     };
-    match pages.0.bootstrap.check(&query.token).await {
+    let token = Query::<SetupQuery>::try_from_uri(request.uri())
+        .map(|Query(query)| query.token)
+        .unwrap_or_default();
+    match pages.0.bootstrap.check(&token).await {
         Ok(true) => {
             pages.0.login.release(attempt).await;
+            let resume = match pages.0.bootstrap.pending_admin().await {
+                Ok(admin) => admin.is_some(),
+                Err(error) => {
+                    tracing::error!(%error, "could not read the setup state");
+                    return unavailable();
+                }
+            };
             render(
                 &SetupPage {
-                    token: query.token,
+                    token,
+                    resume,
                     message: None,
                     username: String::new(),
                     display_name: String::new(),
@@ -1323,8 +1332,11 @@ async fn setup_page(State(pages): State<Pages>, request: Request) -> Response {
 struct SetupForm {
     #[serde(default)]
     token: String,
+    #[serde(default)]
     username: String,
+    #[serde(default)]
     display_name: String,
+    #[serde(default)]
     household: String,
 }
 
@@ -1335,9 +1347,6 @@ async fn setup_submit(State(pages): State<Pages>, request: Request) -> Response 
         return unavailable();
     };
     let headers = request.headers().clone();
-    let Ok(Form(form)) = Form::<SetupForm>::from_request(request, &()).await else {
-        return setup_not_found();
-    };
     let attempt = match pages.0.login.setup_attempt(ip).await {
         Ok(attempt) => attempt,
         Err(LoginError::RateLimited(limited)) => return rate_limited(&limited),
@@ -1346,11 +1355,15 @@ async fn setup_submit(State(pages): State<Pages>, request: Request) -> Response 
             return unavailable();
         }
     };
+    let Ok(Form(form)) = Form::<SetupForm>::from_request(request, &()).await else {
+        return setup_not_found();
+    };
     let first = FirstAdmin::new(&form.username, &form.display_name, &form.household);
     let retry = |note: &str| {
         render(
             &SetupPage {
                 token: form.token.clone(),
+                resume: false,
                 message: Some(note.into()),
                 username: form.username.clone(),
                 display_name: form.display_name.clone(),
@@ -1366,18 +1379,13 @@ async fn setup_submit(State(pages): State<Pages>, request: Request) -> Response 
                 .signed_in(account, Vec::new(), true, ip, &headers, "/account/security")
                 .await
         }
-        Err(BootstrapError::Unavailable) => {
-            // Once setup is done (the loser of a race, a second submit), say
-            // so; any other token is simply not found.
-            if !pages.0.bootstrap.is_done().await.unwrap_or(false) {
-                return setup_not_found();
-            }
-            message(
-                StatusCode::CONFLICT,
-                "Setup is already done",
-                "This Stube is set up. Sign in instead.",
-            )
-        }
+        Err(BootstrapError::Unavailable) => setup_not_found(),
+        // Only the holder of the real token learns that it was used.
+        Err(BootstrapError::AlreadyUsed) => message(
+            StatusCode::CONFLICT,
+            "Setup is already done",
+            "This Stube is set up. Sign in instead.",
+        ),
         Err(BootstrapError::Account(error)) => {
             pages.0.login.release(attempt).await;
             retry(match error {

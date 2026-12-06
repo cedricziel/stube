@@ -1,9 +1,13 @@
-//! First-run bootstrap (the `accounts` spec): while no active instance admin
-//! exists, every start creates a one-time setup token, logs the `/setup` URL
-//! and writes the token to `<server.data_dir>/setup-token` (mode 0600). Only
-//! the token's hash is stored, in `core.one_time_links`. `/setup` with the
-//! token creates the first account (instance admin) and household in one
-//! transaction and uses the token up.
+//! First-run bootstrap (the `accounts` spec): until an active instance admin
+//! with a sign-in method exists, every start creates a one-time setup token,
+//! logs the `/setup` URL and writes the token to
+//! `<server.data_dir>/setup-token` (mode 0600). Only the token's hash is
+//! stored, in `core.one_time_links`. `/setup` with the token creates the
+//! first account (instance admin) and household in one transaction and uses
+//! the token up; the admin then enrols a credential in a restricted
+//! session. Until that happens, setup is not done: a restart issues a new
+//! token, and `/setup` resumes with the same admin instead of creating
+//! another.
 
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
@@ -24,9 +28,12 @@ pub const TOKEN_FILE: &str = "setup-token";
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum BootstrapError {
-    /// The token is unknown or used, or an instance admin exists.
+    /// The token is unknown, or setup is done.
     #[error("setup is not available")]
     Unavailable,
+    /// The token was valid but was used meanwhile (a racing submission).
+    #[error("setup was completed meanwhile")]
+    AlreadyUsed,
     /// The account or household could not be created as entered.
     #[error(transparent)]
     Account(AccountError),
@@ -114,10 +121,15 @@ impl Bootstrap {
     /// [`BootstrapError`] when the database, randomness or the file fails.
     pub async fn prepare(&self) -> Result<Option<String>, BootstrapError> {
         let mut tx = self.db.instance_tx().await?;
-        sqlx::query("DELETE FROM core.one_time_links WHERE kind = 'setup'")
+        // Two processes starting together issue one token, not two.
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('stube/identity/setup', 0))")
             .execute(tx.conn())
             .await?;
-        if admin_exists(&mut tx).await? {
+        // Used tokens stay as the record of who completed setup.
+        sqlx::query("DELETE FROM core.one_time_links WHERE kind = 'setup' AND used_at IS NULL")
+            .execute(tx.conn())
+            .await?;
+        if setup_done(&mut tx).await? {
             tx.commit().await?;
             self.remove_token_file();
             return Ok(None);
@@ -130,10 +142,12 @@ impl Bootstrap {
         .bind(token.hash().as_bytes().as_slice())
         .execute(tx.conn())
         .await?;
-        // The file first: a token nobody can read must not become the
-        // only valid one.
-        self.write_token_file(token.expose())?;
         tx.commit().await?;
+        // After the commit, so the file never holds a token that is not
+        // valid; the logged URL carries the token even if the file fails.
+        if let Err(error) = self.write_token_file(token.expose()) {
+            tracing::warn!(%error, "could not write the setup token file; use the logged URL");
+        }
         let mut url = self
             .public_url
             .join("/setup")
@@ -142,20 +156,21 @@ impl Bootstrap {
         Ok(Some(url.to_string()))
     }
 
-    /// Whether setup is done: an active instance admin exists.
+    /// The admin a token resumes: setup created it, but it has no sign-in
+    /// method yet. `None` when setup has not created an admin.
     ///
     /// # Errors
     ///
     /// [`BootstrapError::Db`].
-    pub async fn is_done(&self) -> Result<bool, BootstrapError> {
+    pub async fn pending_admin(&self) -> Result<Option<AccountId>, BootstrapError> {
         let mut tx = self.db.instance_tx().await?;
-        let done = admin_exists(&mut tx).await?;
+        let admin = pending_admin(&mut tx).await?;
         tx.commit().await?;
-        Ok(done)
+        Ok(admin)
     }
 
-    /// Whether `token` is the current, unused setup token and no admin
-    /// exists yet.
+    /// Whether `token` is the current, unused setup token and setup is not
+    /// done.
     ///
     /// # Errors
     ///
@@ -172,21 +187,23 @@ impl Bootstrap {
         .bind(token.hash().as_bytes().as_slice())
         .fetch_one(tx.conn())
         .await?;
-        let valid = valid && !admin_exists(&mut tx).await?;
+        let valid = valid && !setup_done(&mut tx).await?;
         tx.commit().await?;
         Ok(valid)
     }
 
     /// Uses up `token` to create `first` as instance admin and owner of the
     /// first household, all in one transaction, then deletes the token
-    /// file.
+    /// file. When setup already created an admin that has no sign-in method
+    /// yet, returns that admin instead (`first` is ignored), so a lost
+    /// session never locks the instance out.
     ///
     /// # Errors
     ///
-    /// [`BootstrapError::Unavailable`] for an unknown or used token or once
-    /// an admin exists (also for the loser of two racing submissions), or
-    /// [`BootstrapError::Account`] for an invalid username, display name or
-    /// household name.
+    /// [`BootstrapError::Unavailable`] for an unknown token or once setup is
+    /// done, [`BootstrapError::AlreadyUsed`] for the loser of two racing
+    /// submissions, or [`BootstrapError::Account`] for an invalid username,
+    /// display name or household name.
     pub async fn complete(
         &self,
         token: &str,
@@ -196,18 +213,32 @@ impl Bootstrap {
             OpaqueToken::parse(OpaqueKind::Bare, token).ok_or(BootstrapError::Unavailable)?;
         let mut tx = self.db.instance_tx().await?;
         // Locks the token: a racing submission waits, then finds it used.
-        let link: Option<Uuid> = sqlx::query_scalar(
-            "SELECT id FROM core.one_time_links \
-             WHERE kind = 'setup' AND token_hash = $1 AND used_at IS NULL FOR UPDATE",
+        let link: Option<(Uuid, bool)> = sqlx::query_as(
+            "SELECT id, used_at IS NOT NULL FROM core.one_time_links \
+             WHERE kind = 'setup' AND token_hash = $1 FOR UPDATE",
         )
         .bind(token.hash().as_bytes().as_slice())
         .fetch_optional(tx.conn())
         .await?;
-        let Some(link) = link else {
-            return Err(BootstrapError::Unavailable);
+        let link = match link {
+            None => return Err(BootstrapError::Unavailable),
+            Some((_, true)) => return Err(BootstrapError::AlreadyUsed),
+            Some((id, false)) => id,
         };
-        if admin_exists(&mut tx).await? {
+        if setup_done(&mut tx).await? {
             return Err(BootstrapError::Unavailable);
+        }
+        if let Some(admin) = pending_admin(&mut tx).await? {
+            sqlx::query(
+                "UPDATE core.one_time_links SET used_at = now(), account_id = $2 WHERE id = $1",
+            )
+            .bind(link)
+            .bind(admin)
+            .execute(tx.conn())
+            .await?;
+            tx.commit().await?;
+            self.remove_token_file();
+            return Ok(admin);
         }
         let mut admin = NewAccount::person(&first.username, &first.display_name);
         admin.instance_admin = true;
@@ -254,10 +285,30 @@ impl Bootstrap {
     }
 }
 
-async fn admin_exists(tx: &mut stube_db::InstanceTx) -> Result<bool, BootstrapError> {
+/// Whether setup is done: an active instance admin with a sign-in method
+/// (an unflagged passkey or a password) exists.
+async fn setup_done(tx: &mut stube_db::InstanceTx) -> Result<bool, BootstrapError> {
     Ok(sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM core.accounts WHERE instance_admin AND status = 'active')",
+        "SELECT EXISTS (SELECT 1 FROM core.accounts a \
+                        WHERE a.instance_admin AND a.status = 'active' AND ( \
+                          EXISTS (SELECT 1 FROM core.passkeys p \
+                                  WHERE p.account_id = a.id AND NOT p.possibly_cloned) \
+                          OR EXISTS (SELECT 1 FROM core.password_credentials c \
+                                     WHERE c.account_id = a.id)))",
     )
     .fetch_one(tx.conn())
+    .await?)
+}
+
+/// The active instance admin a used setup token created, while it has no
+/// sign-in method.
+async fn pending_admin(tx: &mut stube_db::InstanceTx) -> Result<Option<AccountId>, BootstrapError> {
+    Ok(sqlx::query_scalar(
+        "SELECT a.id FROM core.one_time_links l JOIN core.accounts a ON a.id = l.account_id \
+         WHERE l.kind = 'setup' AND l.used_at IS NOT NULL \
+           AND a.instance_admin AND a.status = 'active' \
+         ORDER BY l.used_at LIMIT 1",
+    )
+    .fetch_optional(tx.conn())
     .await?)
 }
