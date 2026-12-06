@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import type { Booted } from "./boot/boot.ts";
+  import type { DesktopState } from "./desktop/persist.ts";
   import ReauthDialog from "./context/ReauthDialog.svelte";
   import type { ReauthRequest } from "./context/reauth.ts";
   import type { Shell } from "./context/shell.ts";
@@ -12,26 +13,27 @@
   import Dock from "./dock/Dock.svelte";
   import { type LauncherApp, launcherApps } from "./launcher/apps.ts";
   import Launcher from "./launcher/Launcher.svelte";
-  import { defaultPinned } from "./dock/dock.ts";
   import { type LoaderOptions, ModuleLoader } from "./loader/loader.ts";
   import ModuleView from "./loader/ModuleView.svelte";
 
   let {
     booted,
     shell,
+    desktop,
     loaderOptions,
     apple,
   }: {
     booted: Booted;
     shell: Shell;
+    /** The restored desktop state, for the dock. */
+    desktop: DesktopState;
     loaderOptions: LoaderOptions;
     /** Whether `Mod` is ⌘ rather than Ctrl. */
     apple: boolean;
   } = $props();
 
-  // The stored desktop state sets these with group 21.
-  const pinned = $derived(defaultPinned(booted.manifest.modules));
-  const position = "bottom";
+  const pinned = $derived(desktop.dock.pinned);
+  const position = $derived(desktop.dock.position);
 
   const apps = $derived(launcherApps(booted.manifest));
   let launcher = $state(false);

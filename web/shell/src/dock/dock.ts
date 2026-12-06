@@ -11,7 +11,7 @@ export interface DockItem {
   readonly badge: number | null;
 }
 
-/** Until the desktop state is stored (group 21): every enabled app with a nav entry. */
+/** The default pins (design D8): every enabled app with a nav entry. */
 export const defaultPinned = (modules: readonly ManifestModule[]): string[] =>
   modules.filter((m) => m.surface.nav).map((m) => m.id);
 

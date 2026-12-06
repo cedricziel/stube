@@ -16,7 +16,7 @@ async function start(target: HTMLElement): Promise<void> {
       }),
       import("./desktop.ts"),
     ]);
-    if (booted) startDesktop(target, booted);
+    if (booted) await startDesktop(target, booted);
   } catch (error) {
     console.error(error);
     mount(BootFailed, { target });

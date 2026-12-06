@@ -13,6 +13,14 @@ import { createReauth, type ReauthRequest } from "./reauth.ts";
 import { createServices, mediaTheme } from "./services.ts";
 import { Toasts } from "./toasts.ts";
 import { Windows } from "./windows.ts";
+import {
+  type DesktopState,
+  defaultState,
+  loadDesktop,
+  Persistence,
+  type PersistenceOptions,
+  restoreDesktop,
+} from "../desktop/persist.ts";
 
 export interface ShellEnv {
   readonly fetch: (input: string, init?: RequestInit) => Promise<Response>;
@@ -26,6 +34,8 @@ export interface ShellEnv {
   readonly area: { readonly width: number; readonly height: number };
   readonly locale: string;
   readonly timeZone: string;
+  /** Watched for `visibilitychange`, to save the desktop when the page is hidden. */
+  readonly document: PersistenceOptions["document"];
 }
 
 export interface Shell {
@@ -37,6 +47,11 @@ export interface Shell {
   onReauthRequest(cb: () => void): Unsubscribe;
   /** The context for one mount of window `windowId`. */
   context(windowId: string, signal: AbortSignal): ModuleContext;
+  /**
+   * Restores the stored desktop and saves its changes from then on. Without a stored state it
+   * starts empty and never saves, so it never overwrites a layout it could not read.
+   */
+  loadDesktop(): Promise<DesktopState>;
 }
 
 export function createShell(booted: Booted, env: ShellEnv): Shell {
@@ -45,6 +60,7 @@ export function createShell(booted: Booted, env: ShellEnv): Shell {
   const modules = () => booted.manifest.modules;
 
   let session = booted.session;
+  let persistence: Persistence | null = null;
   // Questions for different purposes wait in line; the dialog shows the first.
   const questions: ReauthRequest[] = [];
   const listeners = new Set<() => void>();
@@ -72,8 +88,7 @@ export function createShell(booted: Booted, env: ShellEnv): Shell {
       }),
     openPopup: env.openPopup,
     channel: env.channel,
-    // Desktop persistence arrives with group 21; until then there is nothing to save.
-    saveDesktop: () => Promise.resolve(),
+    saveDesktop: () => persistence?.save() ?? Promise.resolve(),
     assign: env.assign,
     deepLink: () => windows.deepLink(),
   });
@@ -131,5 +146,18 @@ export function createShell(booted: Booted, env: ShellEnv): Shell {
     },
     context: (windowId, signal) =>
       createModuleContext({ windows, windowId, services, signal }),
+    async loadDesktop() {
+      const stored = await loadDesktop(api);
+      if (!stored) return defaultState(modules());
+      restoreDesktop(windows, stored, modules());
+      persistence = new Persistence({
+        api,
+        windows,
+        state: stored,
+        document: env.document,
+      });
+      persistence.start();
+      return stored;
+    },
   };
 }
