@@ -1,0 +1,19 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "allowJs": true,
+    "checkJs": true,
+    "types": ["node"]
+  },
+  "include": [
+    "*.config.ts",
+    "*.config.js",
+    "web/**/*.ts",
+    "web/**/*.js",
+    "web/**/*.svelte",
+    "server/crates/*/web/**/*.ts",
+    "server/crates/*/web/**/*.svelte"
+  ],
+  "exclude": ["**/node_modules", "**/dist"]
+}

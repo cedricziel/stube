@@ -1,0 +1,14 @@
+packages:
+  - web/*
+  - web/packages/*
+  - web/tools/*
+  - server/crates/*/web
+
+# One version for the shell and every first-party module (design D1, D4).
+catalog:
+  svelte: 5.60.2
+  vite: 8.4.1
+  # TypeScript 7 (the native port) is not yet supported by typescript-eslint
+  # or svelte-check.
+  typescript: 6.0.3
+  "@sveltejs/vite-plugin-svelte": 7.3.3
