@@ -65,13 +65,12 @@ fn add_headers(headers: &mut HeaderMap, deprecation: &Deprecation) {
         }
     }
     for (name, value) in values {
-        match HeaderValue::from_str(&value) {
-            Ok(value) => {
-                headers.append(name, value);
-            }
+        if let Ok(value) = HeaderValue::from_str(&value) {
+            headers.append(name, value);
+        } else {
             // A module's documentation URL with control characters: drop that header,
             // keep the others.
-            Err(_) => tracing::error!(%name, "deprecation header is no header text"),
+            tracing::error!(%name, "deprecation header is no header text");
         }
     }
 }

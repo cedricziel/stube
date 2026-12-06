@@ -64,16 +64,16 @@ impl Quota {
     }
 }
 
-/// A quota from literal numbers.
+/// A quota from literal numbers; zero counts as one.
 const fn quota(per_minute: u32, burst: u32) -> Quota {
-    match (NonZeroU32::new(per_minute), NonZeroU32::new(burst)) {
-        (Some(per_minute), Some(burst)) => Quota::new(per_minute, burst),
-        _ => panic!("quotas are positive"),
-    }
+    Quota::new(
+        NonZeroU32::MIN.saturating_add(per_minute.saturating_sub(1)),
+        NonZeroU32::MIN.saturating_add(burst.saturating_sub(1)),
+    )
 }
 
 /// The `[server.rate_limit]` configuration section.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(default)]
 #[non_exhaustive]
 pub struct RateLimitConfig {
@@ -155,7 +155,7 @@ impl<K: Hash + Eq + Clone> Limiter<K> {
         let next = tat.max(now) + interval;
         let used = next - now;
         if used <= tolerance {
-            let left = (tolerance - used).as_nanos() / interval.as_nanos();
+            let left = tolerance.saturating_sub(used).as_nanos() / interval.as_nanos();
             Decision {
                 allowed: true,
                 tat: next,
@@ -169,7 +169,7 @@ impl<K: Hash + Eq + Clone> Limiter<K> {
                 tat,
                 remaining: 0,
                 reset: tat.saturating_duration_since(now),
-                retry_after: used - tolerance,
+                retry_after: used.saturating_sub(tolerance),
             }
         }
     }
@@ -260,13 +260,14 @@ impl From<IpAddr> for IpKey {
     fn from(ip: IpAddr) -> Self {
         match ip {
             IpAddr::V4(v4) => Self::V4(v4.into()),
-            IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
-                Some(v4) => Self::V4(v4.into()),
-                None => {
+            IpAddr::V6(v6) => {
+                if let Some(v4) = v6.to_ipv4_mapped() {
+                    Self::V4(v4.into())
+                } else {
                     let [a, b, c, d, ..] = v6.segments();
                     Self::V6([a, b, c, d])
                 }
-            },
+            }
         }
     }
 }

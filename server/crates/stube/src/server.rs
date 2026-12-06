@@ -35,8 +35,8 @@ pub struct Loaded {
     identity: stube_identity::IdentityConfig,
     /// The `[server.cors]` section.
     cors: stube_gateway::CorsConfig,
-    /// The `[server.rate_limit]` section.
-    rate_limit: stube_gateway::RateLimitConfig,
+    /// The gateway's rate limits, from `[server.rate_limit]`.
+    limits: stube_gateway::RateLimits,
     /// The web shell, with the `[web]` section checked against `server.public_url`.
     web: stube_web::Web,
 }
@@ -130,8 +130,11 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
         config.section(stube_identity::IdentityConfig::SECTION)?;
     let cors_policy: stube_gateway::CorsConfig =
         config.section(stube_gateway::CorsConfig::SECTION)?;
-    let rate_limit: stube_gateway::RateLimitConfig =
-        config.section(stube_gateway::RateLimitConfig::SECTION)?;
+    let limits = rate_limits(
+        &config.section(stube_gateway::RateLimitConfig::SECTION)?,
+        &core,
+        &identity,
+    );
     let web: stube_web::WebConfig = config.section(stube_web::WebConfig::SECTION)?;
     web.check(&core.public_url, core.server.listen)
         .map_err(|error| ConfigError::Invalid {
@@ -163,7 +166,7 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
         sections: module_sections,
         identity,
         cors: cors_policy,
-        rate_limit,
+        limits,
         web,
     })
 }
@@ -229,7 +232,7 @@ pub async fn serve(
         sections,
         identity: identity_config,
         cors: cors_policy,
-        rate_limit,
+        limits,
         web,
         ..
     } = loaded;
@@ -292,14 +295,12 @@ pub async fn serve(
     let services = shared_services(db, sealer, &registry, &modules_config, &metrics, authz);
     let mut started = Vec::new();
     let identity = (&core, &identity_config, &identity_pages);
-    let limits = rate_limits(&rate_limit, &core, &identity_config);
-    let gateway = (&table, &gateway, &limits);
     let starting = start_identity_and_modules(
         &order,
         &sections,
         &services,
         identity,
-        gateway,
+        (&table, &gateway, &limits),
         &mut started,
     );
     let start_result = tokio::select! {
