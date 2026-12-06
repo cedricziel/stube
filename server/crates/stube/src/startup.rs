@@ -302,3 +302,66 @@ async fn sqlx_ping(db: &Db) -> Result<(), DbError> {
         .map(|_| ())
         .map_err(DbError::from)
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use stube_sdk::authz::{AuthzTypeDef, SubjectType};
+    use stube_sdk::{Contributions, Manifest, Module, ModuleError};
+
+    use crate::config::Sources;
+    use crate::server;
+
+    /// A module that declares a folder type granting share to `household:superadmin`.
+    struct Files;
+
+    impl Module for Files {
+        fn manifest(&self) -> Manifest {
+            Manifest::new("files", "0.1.0").contract("^1")
+        }
+
+        fn contribute(&self, c: &mut Contributions) -> Result<(), ModuleError> {
+            c.add(
+                AuthzTypeDef::new("folder")
+                    .relation("owner", [SubjectType::ACCOUNT])
+                    .permission("share", ["owner", "household:superadmin"])
+                    .visibility("share"),
+            );
+            Ok(())
+        }
+    }
+
+    fn sources(dir: &tempfile::TempDir) -> Sources {
+        Sources {
+            config_arg: None,
+            env: BTreeMap::from([(
+                "STUBE_DATABASE__URL".to_owned(),
+                "postgres://u@localhost/db".to_owned(),
+            )]),
+            cwd: dir.path().to_path_buf(),
+        }
+    }
+
+    #[test]
+    fn invalid_authz_declaration_fails_startup_naming_module() {
+        let dir = tempfile::TempDir::new().unwrap();
+
+        let error = server::load(&sources(&dir), vec![Box::new(Files)]).unwrap_err();
+
+        let message = error.to_string();
+        assert!(
+            message.contains("`files`")
+                && message.contains("files/folder")
+                && message.contains("household:superadmin"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn builtin_authz_types_pass_startup() {
+        let dir = tempfile::TempDir::new().unwrap();
+
+        assert!(server::load(&sources(&dir), Vec::new()).is_ok());
+    }
+}

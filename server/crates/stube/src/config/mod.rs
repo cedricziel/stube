@@ -196,7 +196,7 @@ pub enum ConfigError {
 }
 
 /// Registers every section the server binary owns or links in: the core
-/// sections, `[server.cors]` and `[identity]`. Module sections are registered
+/// sections, `[server.cors]`, `[identity]` and `[authz]`. Module sections are registered
 /// separately.
 pub fn register_sections(sections: &mut ConfigSections) {
     CoreConfig::register(sections);
@@ -207,6 +207,10 @@ pub fn register_sections(sections: &mut ConfigSections) {
     sections.register::<stube_identity::IdentityConfig>(
         stube_identity::IdentityConfig::SECTION,
         stube_identity::IdentityConfig::SECRET_KEYS,
+    );
+    sections.register::<stube_authz::AuthzConfig>(
+        stube_authz::AuthzConfig::SECTION,
+        stube_authz::AuthzConfig::SECRET_KEYS,
     );
 }
 

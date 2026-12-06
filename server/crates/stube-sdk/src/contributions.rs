@@ -275,7 +275,10 @@ pub fn collect(
             });
             continue;
         }
-        warnings.extend(undeclared_capabilities(manifest, &contributions));
+        // The core owns every capability; only modules declare them.
+        if manifest.id != crate::CORE_ID {
+            warnings.extend(undeclared_capabilities(manifest, &contributions));
+        }
         modules.push(contributions);
     }
     let all = AllContributions { modules };
@@ -521,6 +524,21 @@ mod tests {
             message.contains("`notes`") && message.contains("`search`"),
             "{message}"
         );
+    }
+
+    #[test]
+    fn core_contributions_need_no_capability() {
+        let mut registry = Registry::default();
+        registry
+            .register_core(Box::new(Contributing("core", |c| {
+                c.add(Indexed);
+            })))
+            .unwrap();
+        let order = registry.resolve(&ModulesConfig::default()).unwrap();
+
+        let collected = collect(&order, &validators()).unwrap();
+
+        assert!(collected.warnings.is_empty(), "{:?}", collected.warnings);
     }
 
     /// Another type that reuses the `thing` kind name.
