@@ -58,7 +58,9 @@ pub trait KeyOps: Send + Sync {
 pub struct DerivedKey(Arc<dyn KeyOps>);
 
 impl DerivedKey {
-    /// Wraps the core's implementation.
+    /// Wraps the core's implementation; host only.
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "core-mint"))]
     #[must_use]
     pub fn new(ops: Arc<dyn KeyOps>) -> Self {
         Self(ops)

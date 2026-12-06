@@ -13,6 +13,7 @@ use crate::BoxFuture;
 use crate::module::Capability;
 use crate::problem::{CoreProblem, Problem};
 use crate::scope::{HouseholdTx, TxScope, TxSource};
+use crate::sealer::Sealer;
 
 /// A service accessor was called for a capability the module cannot use.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -108,6 +109,8 @@ struct Inner {
     config: serde_json::Value,
     metrics: ModuleMetrics,
     services: BTreeMap<&'static str, Service>,
+    /// Always set once built; see [`ModuleCtxBuilder::build`].
+    sealer: Option<Arc<dyn Sealer>>,
 }
 
 /// A module's handle on the core, given to `Module::start`. Cheap to clone.
@@ -137,6 +140,16 @@ impl ModuleCtx {
     #[must_use]
     pub fn metrics(&self) -> &ModuleMetrics {
         &self.0.metrics
+    }
+
+    /// The instance sealer, for values that must not be readable from a
+    /// database dump.
+    #[must_use]
+    pub fn sealer(&self) -> &dyn Sealer {
+        match &self.0.sealer {
+            Some(sealer) => sealer.as_ref(),
+            None => unreachable!("ModuleCtxBuilder::build requires a sealer"),
+        }
     }
 
     /// The service of `capability`, as the trait object `T` it was registered as.
@@ -220,6 +233,7 @@ impl ModuleCtxBuilder {
                 config: section,
                 metrics,
                 services: BTreeMap::new(),
+                sealer: None,
             },
         }
     }
@@ -241,6 +255,14 @@ impl ModuleCtxBuilder {
         self
     }
 
+    /// Registers the instance sealer; every module gets it.
+    #[cfg(any(test, feature = "core-mint"))]
+    #[must_use]
+    pub fn sealer(mut self, sealer: Arc<dyn Sealer>) -> Self {
+        self.inner.sealer = Some(sealer);
+        self
+    }
+
     /// Registers the database for the `db` capability.
     #[cfg(any(test, feature = "core-mint"))]
     #[must_use]
@@ -252,7 +274,8 @@ impl ModuleCtxBuilder {
     ///
     /// # Errors
     ///
-    /// [`MissingService`] for the first declared capability without a service.
+    /// [`MissingService`] for the first declared capability without a service,
+    /// or for `sealer` when no sealer was registered.
     pub fn build(self) -> Result<ModuleCtx, MissingService> {
         if let Some(missing) = self
             .inner
@@ -263,6 +286,12 @@ impl ModuleCtxBuilder {
             return Err(MissingService {
                 module: self.inner.module,
                 capability: missing,
+            });
+        }
+        if self.inner.sealer.is_none() {
+            return Err(MissingService {
+                module: self.inner.module,
+                capability: "sealer",
             });
         }
         Ok(ModuleCtx(Arc::new(self.inner)))
@@ -281,6 +310,48 @@ impl fmt::Debug for ModuleCtxBuilder {
 mod tests {
     use super::*;
     use crate::Manifest;
+
+    struct NoSealer;
+
+    impl crate::sealer::KeyOps for NoSealer {
+        fn seal(&self, _: &[u8], _: &[u8]) -> Result<Vec<u8>, crate::sealer::SealError> {
+            Err(crate::sealer::SealError::Failed)
+        }
+        fn open(&self, _: &[u8], _: &[u8]) -> Result<Vec<u8>, crate::sealer::SealError> {
+            Err(crate::sealer::SealError::Invalid)
+        }
+        fn mac(&self, _: &[u8]) -> Vec<u8> {
+            Vec::new()
+        }
+        fn verify_mac(&self, _: &[u8], _: &[u8]) -> bool {
+            false
+        }
+    }
+
+    impl Sealer for NoSealer {
+        fn seal(&self, _: &str, _: &[u8], _: &[u8]) -> Result<Vec<u8>, crate::sealer::SealError> {
+            Err(crate::sealer::SealError::Failed)
+        }
+        fn open(&self, _: &str, _: &[u8], _: &[u8]) -> Result<Vec<u8>, crate::sealer::SealError> {
+            Err(crate::sealer::SealError::Invalid)
+        }
+        fn derive(&self, _: &str, _: &[u8]) -> crate::sealer::DerivedKey {
+            crate::sealer::DerivedKey::new(Arc::new(NoSealer))
+        }
+    }
+
+    fn test_sealer() -> Arc<dyn Sealer> {
+        Arc::new(NoSealer)
+    }
+
+    #[test]
+    fn builder_fails_without_a_sealer() {
+        let manifest = Manifest::new("files", "0.1.0");
+        let error = ModuleCtxBuilder::new(&manifest, serde_json::Value::Null, metrics("files"))
+            .build()
+            .unwrap_err();
+        assert_eq!(error.capability, "sealer");
+    }
 
     fn metrics(module: &str) -> ModuleMetrics {
         ModuleMetrics::new(module, Arc::new(Mutex::new(Registry::default())))
@@ -316,6 +387,8 @@ mod tests {
         let section = serde_json::json!({"enabled": true, "root": "/srv/files"});
 
         let ctx = ModuleCtxBuilder::new(&manifest, section, metrics("files"))
+            .sealer(test_sealer())
+            .sealer(test_sealer())
             .build()
             .unwrap();
 
@@ -331,6 +404,7 @@ mod tests {
             serde_json::json!({"rot": "/x"}),
             metrics("files"),
         )
+        .sealer(test_sealer())
         .build()
         .unwrap()
         .config::<FilesConfig>()
@@ -339,6 +413,8 @@ mod tests {
 
         // Without a section the module's defaults apply.
         let ctx = ModuleCtxBuilder::new(&manifest, serde_json::Value::Null, metrics("files"))
+            .sealer(test_sealer())
+            .sealer(test_sealer())
             .build()
             .unwrap();
         assert_eq!(ctx.config::<Optional>().unwrap(), Optional::default());
@@ -351,6 +427,8 @@ mod tests {
             .capabilities(&[Capability::Blobs]);
         let ctx = ModuleCtxBuilder::new(&manifest, serde_json::Value::Null, metrics("notes"))
             .service::<dyn Blobs>(Capability::Blobs, Arc::new(MemoryBlobs))
+            .sealer(test_sealer())
+            .sealer(test_sealer())
             .build()
             .unwrap();
 
@@ -376,6 +454,8 @@ mod tests {
     async fn begin_without_db_capability_fails() {
         let manifest = Manifest::new("notes", "0.1.0").contract("^1");
         let ctx = ModuleCtxBuilder::new(&manifest, serde_json::Value::Null, metrics("notes"))
+            .sealer(test_sealer())
+            .sealer(test_sealer())
             .build()
             .unwrap();
         let scope = TxScope::for_job(crate::HouseholdId::new(), "x");
@@ -393,6 +473,8 @@ mod tests {
 
         let error = ModuleCtxBuilder::new(&manifest, serde_json::Value::Null, metrics("calendar"))
             .service::<dyn Blobs>(Capability::Blobs, Arc::new(MemoryBlobs))
+            .sealer(test_sealer())
+            .sealer(test_sealer())
             .build()
             .unwrap_err();
 

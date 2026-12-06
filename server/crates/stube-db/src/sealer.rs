@@ -1,10 +1,12 @@
 //! The master key ring and the core's [`Sealer`] (design D10).
 //!
 //! Sealed format: `0x01 | key version (u32 BE) | nonce (24) |
-//! XChaCha20-Poly1305(plaintext) with tag`. The master sealer authenticates
-//! `purpose | 0x00 | context`; a derived key, `HKDF-SHA256(master[v],
-//! purpose | 0x00 | context)` per retained version, authenticates the
-//! caller's `aad`.
+//! XChaCha20-Poly1305(plaintext) with tag`. With `label(p, c) = len(p) (u32
+//! BE) | p | c`, the master sealer encrypts under `HKDF-SHA256(master[v],
+//! "stube/master-seal")` and authenticates `label(purpose, context)`; a
+//! derived key, `HKDF-SHA256(master[v], label(purpose, context))` per
+//! retained version, authenticates the caller's `aad`. The raw master key
+//! only feeds HKDF and the key check.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -24,6 +26,10 @@ const FORMAT: u8 = 0x01;
 const NONCE_LEN: usize = 24;
 const HEADER_LEN: usize = 1 + 4 + NONCE_LEN;
 const VERSION_LEN: usize = 4;
+/// Versions are stored in an `integer` column.
+const MAX_VERSION: u32 = i32::MAX.unsigned_abs();
+/// HKDF info of the key the master sealer encrypts with.
+const MASTER_SEAL_INFO: &[u8] = b"stube/master-seal";
 
 type Key = Zeroizing<[u8; 32]>;
 
@@ -45,8 +51,12 @@ impl fmt::Debug for KeyRing {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum KeyFileError {
-    /// A line is not `<version>:<base64 of 32 bytes>`.
-    #[error("line {line} of the key file is not `<version>:<base64 of 32 bytes>`")]
+    /// A line is not `<version>:<base64 of 32 bytes>` with a version from 1
+    /// to 2147483647.
+    #[error(
+        "line {line} of the key file is not `<version>:<base64 of 32 bytes>` with a version \
+         from 1 to 2147483647"
+    )]
     MalformedLine {
         /// The 1-based line number.
         line: usize,
@@ -78,10 +88,18 @@ impl KeyRing {
             }
             let malformed = KeyFileError::MalformedLine { line: index + 1 };
             let (version, encoded) = line.split_once(':').ok_or_else(|| malformed.clone())?;
-            let version: u32 = version.parse().map_err(|_| malformed.clone())?;
+            let version: u32 = version
+                .parse()
+                .ok()
+                .filter(|v| (1..=MAX_VERSION).contains(v))
+                .ok_or_else(|| malformed.clone())?;
             let bytes = Zeroizing::new(STANDARD.decode(encoded).map_err(|_| malformed.clone())?);
-            let key: [u8; 32] = bytes.as_slice().try_into().map_err(|_| malformed)?;
-            if keys.insert(version, Zeroizing::new(key)).is_some() {
+            if bytes.len() != 32 {
+                return Err(malformed);
+            }
+            let mut key = Zeroizing::new([0u8; 32]);
+            key.copy_from_slice(&bytes);
+            if keys.insert(version, key).is_some() {
                 return Err(KeyFileError::DuplicateVersion { version });
             }
         }
@@ -95,10 +113,16 @@ impl KeyRing {
     ///
     /// # Errors
     ///
-    /// [`SealError::Failed`] when the system cannot provide randomness.
+    /// [`SealError::Failed`] for a version outside 1 to 2147483647 or when
+    /// the system cannot provide randomness.
     pub fn generate(version: u32) -> Result<(Self, Zeroizing<String>), SealError> {
+        if !(1..=MAX_VERSION).contains(&version) {
+            return Err(SealError::Failed);
+        }
         let key = Zeroizing::new(<[u8; 32]>::try_generate().map_err(|_| SealError::Failed)?);
-        let text = Zeroizing::new(format!("{version}:{}\n", STANDARD.encode(*key)));
+        let mut text = Zeroizing::new(format!("{version}:"));
+        STANDARD.encode_string(*key, &mut text);
+        text.push('\n');
         Ok((
             Self {
                 keys: BTreeMap::from([(version, key)]),
@@ -121,14 +145,6 @@ impl KeyRing {
             .get(&version)
             .map(|key| hmac_tag(key, b"stube key check"))
     }
-
-    fn current(&self) -> (u32, &Key) {
-        let (version, key) = self
-            .keys
-            .last_key_value()
-            .unwrap_or_else(|| unreachable!("a key ring is never empty"));
-        (*version, key)
-    }
 }
 
 /// The core's [`Sealer`] over a [`KeyRing`].
@@ -149,33 +165,24 @@ impl PgSealer {
 
 impl Sealer for PgSealer {
     fn seal(&self, purpose: &str, context: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, SealError> {
-        let (version, key) = self.ring.current();
-        seal_with(version, key, &aad(purpose, context), plaintext)
+        let (version, master) = newest(&self.ring.keys);
+        let key = hkdf(master, MASTER_SEAL_INFO);
+        seal_with(version, &key, &label(purpose, context), plaintext)
     }
 
     fn open(&self, purpose: &str, context: &[u8], sealed: &[u8]) -> Result<Vec<u8>, SealError> {
-        let version = envelope_version(sealed)?;
-        let key = self
-            .ring
-            .keys
-            .get(&version)
-            .ok_or(SealError::RetiredKey(version))?;
-        open_with(key, &aad(purpose, context), sealed)
+        let master = lookup(&self.ring.keys, envelope_version(sealed)?)?;
+        let key = hkdf(master, MASTER_SEAL_INFO);
+        open_with(&key, &label(purpose, context), sealed)
     }
 
     fn derive(&self, purpose: &str, context: &[u8]) -> DerivedKey {
-        let info = aad(purpose, context);
+        let info = label(purpose, context);
         let keys = self
             .ring
             .keys
             .iter()
-            .map(|(version, master)| {
-                let mut derived = Zeroizing::new([0u8; 32]);
-                Hkdf::<Sha256>::new(None, master.as_slice())
-                    .expand(&info, derived.as_mut_slice())
-                    .unwrap_or_else(|_| unreachable!("32 bytes is a valid HKDF-SHA256 length"));
-                (*version, derived)
-            })
+            .map(|(version, master)| (*version, hkdf(master, &info)))
             .collect();
         DerivedKey::new(Arc::new(Derived { keys }))
     }
@@ -186,33 +193,19 @@ struct Derived {
     keys: BTreeMap<u32, Key>,
 }
 
-impl Derived {
-    fn current(&self) -> (u32, &Key) {
-        let (version, key) = self
-            .keys
-            .last_key_value()
-            .unwrap_or_else(|| unreachable!("a key ring is never empty"));
-        (*version, key)
-    }
-}
-
 impl KeyOps for Derived {
     fn seal(&self, aad: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, SealError> {
-        let (version, key) = self.current();
+        let (version, key) = newest(&self.keys);
         seal_with(version, key, aad, plaintext)
     }
 
     fn open(&self, aad: &[u8], sealed: &[u8]) -> Result<Vec<u8>, SealError> {
-        let version = envelope_version(sealed)?;
-        let key = self
-            .keys
-            .get(&version)
-            .ok_or(SealError::RetiredKey(version))?;
+        let key = lookup(&self.keys, envelope_version(sealed)?)?;
         open_with(key, aad, sealed)
     }
 
     fn mac(&self, data: &[u8]) -> Vec<u8> {
-        let (version, key) = self.current();
+        let (version, key) = newest(&self.keys);
         let mut tag = version.to_be_bytes().to_vec();
         tag.extend(hmac_tag(key, data));
         tag
@@ -229,13 +222,44 @@ impl KeyOps for Derived {
     }
 }
 
-/// `purpose | 0x00 | context`: unambiguous, since a purpose has no NUL.
-fn aad(purpose: &str, context: &[u8]) -> Vec<u8> {
-    let mut aad = Vec::with_capacity(purpose.len() + 1 + context.len());
-    aad.extend_from_slice(purpose.as_bytes());
-    aad.push(0);
-    aad.extend_from_slice(context);
-    aad
+/// `len(purpose) (u32 BE) | purpose | context`: unambiguous for any purpose
+/// and context.
+fn label(purpose: &str, context: &[u8]) -> Vec<u8> {
+    let length = u32::try_from(purpose.len()).unwrap_or(u32::MAX);
+    let mut label = Vec::with_capacity(4 + purpose.len() + context.len());
+    label.extend_from_slice(&length.to_be_bytes());
+    label.extend_from_slice(purpose.as_bytes());
+    label.extend_from_slice(context);
+    label
+}
+
+fn newest(keys: &BTreeMap<u32, Key>) -> (u32, &Key) {
+    let (version, key) = keys
+        .last_key_value()
+        .unwrap_or_else(|| unreachable!("a key ring is never empty"));
+    (*version, key)
+}
+
+/// The key of `version`. A version below the newest that left the file is
+/// retired; any other unknown version comes from a forged or corrupt value.
+fn lookup(keys: &BTreeMap<u32, Key>, version: u32) -> Result<&Key, SealError> {
+    if let Some(key) = keys.get(&version) {
+        return Ok(key);
+    }
+    let (newest, _) = newest(keys);
+    Err(if version > 0 && version < newest {
+        SealError::RetiredKey(version)
+    } else {
+        SealError::Invalid
+    })
+}
+
+fn hkdf(master: &Key, info: &[u8]) -> Key {
+    let mut key = Zeroizing::new([0u8; 32]);
+    Hkdf::<Sha256>::new(None, master.as_slice())
+        .expand(info, key.as_mut_slice())
+        .unwrap_or_else(|_| unreachable!("32 bytes is a valid HKDF-SHA256 length"));
+    key
 }
 
 fn seal_with(version: u32, key: &Key, aad: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, SealError> {
@@ -340,7 +364,7 @@ mod tests {
     fn tampered_byte_fails() {
         let ring = sealer(&[(1, 7)]);
         let sealed = ring.seal("stube/cursor/v1", b"", b"secret").unwrap();
-        for index in [HEADER_LEN - 1, HEADER_LEN, sealed.len() - 1] {
+        for index in [0, 2, 4, HEADER_LEN - 1, HEADER_LEN, sealed.len() - 1] {
             let mut tampered = sealed.clone();
             tampered[index] ^= 1;
             assert_eq!(
@@ -467,5 +491,37 @@ mod tests {
             KeyRing::parse(&text).unwrap().key_check(1),
             ring.key_check(1)
         );
+    }
+
+    #[test]
+    fn purpose_with_nul_does_not_alias_another_context() {
+        let ring = sealer(&[(1, 7)]);
+        let sealed = ring.seal("a\0b", b"c", b"secret").unwrap();
+        assert_eq!(ring.open("a", b"b\0c", &sealed), Err(SealError::Invalid));
+        let one = ring.derive("stube/cursor/v1\0x", b"").mac(b"d");
+        assert_ne!(one, ring.derive("stube/cursor/v1", b"x").mac(b"d"));
+    }
+
+    #[test]
+    fn unknown_newer_version_is_invalid_not_retired() {
+        let mut forged = sealer(&[(1, 7)]).seal("p", b"", b"secret").unwrap();
+        forged[1..5].copy_from_slice(&u32::MAX.to_be_bytes());
+        assert_eq!(
+            sealer(&[(1, 7)]).open("p", b"", &forged),
+            Err(SealError::Invalid)
+        );
+    }
+
+    #[test]
+    fn versions_must_fit_the_database_column() {
+        for version in ["0", "2147483648"] {
+            let line = format!("{version}:{}", STANDARD.encode([1u8; 32]));
+            assert_eq!(
+                KeyRing::parse(&line).unwrap_err(),
+                KeyFileError::MalformedLine { line: 1 },
+                "{version}"
+            );
+        }
+        assert!(KeyRing::generate(u32::MAX).is_err());
     }
 }
