@@ -3662,10 +3662,13 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
+ "sqlx",
+ "stube-db",
  "stube-sdk",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "uuid",
 ]
 
 [[package]]
