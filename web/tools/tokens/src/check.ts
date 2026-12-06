@@ -35,16 +35,17 @@ if (import.meta.main) {
     ...handwrittenErrors(sources),
     ...roleErrors(sources),
   ];
-  // Contrast and generation need resolvable sources; report source errors alone first.
+  const fonts = fontErrors(FONTS_DIR);
+  // Contrast and generation need resolvable sources and a valid font lock; the font check
+  // itself needs neither, so it always runs.
   const failures =
-    sourceErrors.length > 0
-      ? sourceErrors
+    sourceErrors.length > 0 || fonts.length > 0
+      ? [...sourceErrors, ...fonts]
       : [
           ...staleOutputs(outputs(sources), read).map(
             (path) => `${path} is stale: run make tokens`,
           ),
           ...checkContrast(sources),
-          ...fontErrors(FONTS_DIR),
         ];
   for (const failure of failures) console.error(`tokens-check: ${failure}`);
   process.exitCode = failures.length > 0 ? 1 : 0;

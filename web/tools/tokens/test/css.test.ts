@@ -128,6 +128,7 @@ describe("fonts.css", () => {
     const { loadFontLock, renderFontsCss } = await import("../src/fonts.ts");
     const css = renderFontsCss(loadFontLock());
     expect(css.match(/@font-face \{/g)).toHaveLength(3);
+    expect(css).toContain("from web/packages/tokens/fonts/fonts.lock.json");
     expect(css).toContain('font-family: "Atkinson Hyperlegible Next";');
     expect(css).toContain(
       'src: url("../fonts/atkinson-hyperlegible-next-latin-ext.woff2") format("woff2");',
