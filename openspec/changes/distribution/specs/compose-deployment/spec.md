@@ -154,7 +154,7 @@ The stack SHALL declare the volumes `db` (`/var/lib/postgresql/data`), `data` (`
 
 ### Requirement: Geographic data is fetched by a one-shot
 
-The `geo-data` service SHALL run `stube data fetch`, which downloads the datasets in `deploy/image/datasets.lock` into `/data/photos/`, verifies each SHA-256 and writes a marker. It SHALL mount only the `photos` subpath of `data`, hold no credential and be skipped when `STUBE_GEO_DATA=off`.
+The `geo-data` service SHALL run `stube data fetch`, which downloads the datasets in `deploy/image/datasets.lock` into `/data/photos/geonames/` and `/data/photos/basemap/` (file names as in design D16), verifies each SHA-256 and writes a marker. It SHALL mount only the `photos` subpath of `data`, hold no credential and be skipped when `STUBE_GEO_DATA=off`.
 
 #### Scenario: Hash mismatch
 
