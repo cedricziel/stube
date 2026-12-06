@@ -493,11 +493,12 @@ mod service {
         let state = log.state().await;
 
         let bytes = URL_SAFE_NO_PAD.decode(state.as_str()).unwrap();
-        let text = String::from_utf8_lossy(&bytes);
-        for needle in [r#""e""#, r#""s""#, r#""v""#, ":7", ":3"] {
-            assert!(!text.contains(needle), "{needle} in {text:?}");
-        }
-        // Two states for the same position differ: the nonce is random.
+        let plaintext = br#"{"v":1,"e":7,"s":3}"#;
+        assert!(!bytes.windows(plaintext.len()).any(|w| w == plaintext));
+        assert!(!bytes.windows(4).any(|w| w == br#""e":"#));
+        assert_eq!(stube_sdk::SyncPosition::decode(&bytes), None);
+        // Nothing to read in the first bytes either: two states for the same
+        // position differ, the nonce is random.
         assert_ne!(log.state().await, state);
     }
 }

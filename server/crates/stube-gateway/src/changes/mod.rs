@@ -175,11 +175,11 @@ impl Changes for PgChanges {
                 )]));
             }
             let household = tx.household();
-            // Any state not issued to this caller for this collection is unknown,
-            // which RFC 8620 answers like a stale one.
             let binding = self
                 .binding(household, principal, collection)
-                .ok_or_else(cannot_calculate)?;
+                .ok_or_else(|| unbound("sync state"))?;
+            // Any state not issued to this caller for this collection is unknown,
+            // which RFC 8620 answers like a stale one.
             let position = binding
                 .open(state.as_str())
                 .and_then(|plaintext| SyncPosition::decode(&plaintext))
@@ -245,8 +245,10 @@ impl Changes for PgChanges {
                     Folded::Destroyed => set.destroyed.push(id),
                 }
             }
-            // After truncation: `has_more` and `new_state` follow whole transactions,
-            // and an id left out here never comes back in a later page.
+            // After truncation, so `has_more` and `new_state` follow whole
+            // transactions. Visibility is the objects' current one: an object created
+            // here and destroyed in a later page is left out now and may then show up
+            // in `destroyed`, which clients ignore for ids they do not hold.
             let live = [set.created.as_slice(), set.updated.as_slice()].concat();
             if !live.is_empty() {
                 let visible = filter.visible(tx, principal, &live).await?;
