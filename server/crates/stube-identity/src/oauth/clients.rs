@@ -1,0 +1,312 @@
+//! The OAuth client registry (`core.oauth_clients`) and the first-party
+//! clients every instance preregisters.
+//!
+//! `stube-app` is the public client of the Flutter apps. Its redirects are
+//! the claimed `https` app link (RFC 8252 §7.2) and a private-use scheme
+//! for desktop builds that cannot claim links (§7.1); it has no loopback
+//! redirect. `stube-cli` names the tokens the `stube` binary mints offline
+//! and has no redirects and no grants. First-party clients are rewritten at
+//! every start and cannot be deleted. Which redirects are claimed is part
+//! of this build's first-party definitions, never read from client-supplied
+//! metadata.
+
+use std::sync::Arc;
+
+use stube_db::{Db, DbError};
+use time::OffsetDateTime;
+
+use crate::clock::Clock;
+use crate::oauth::redirect;
+
+/// The mobile and desktop apps' client ID.
+pub const APP_CLIENT_ID: &str = "stube-app";
+/// The command-line client ID.
+pub const CLI_CLIENT_ID: &str = "stube-cli";
+/// `stube-app`'s claimed `https` redirect (RFC 8252 §7.2).
+pub const APP_CLAIMED_REDIRECT: &str = "https://stube.58lab.org/oauth/app-callback";
+/// `stube-app`'s private-use redirect (RFC 8252 §7.1).
+pub const APP_PRIVATE_USE_REDIRECT: &str = "dev.stube.app:/oauth/callback";
+
+/// The `authorization_code` grant.
+pub const GRANT_AUTHORIZATION_CODE: &str = "authorization_code";
+/// The `refresh_token` grant.
+pub const GRANT_REFRESH_TOKEN: &str = "refresh_token";
+/// The token exchange grant (RFC 8693), used to switch households.
+pub const GRANT_TOKEN_EXCHANGE: &str = "urn:ietf:params:oauth:grant-type:token-exchange";
+
+/// How a client came to be registered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ClientKind {
+    /// Preregistered by the server.
+    FirstParty,
+    /// Registered through `POST /oauth/register`; unverified.
+    Dynamic,
+    /// A Client ID Metadata Document.
+    Cimd,
+    /// A household service account's client.
+    Service,
+}
+
+impl ClientKind {
+    /// The `kind` column value.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::FirstParty => "first_party",
+            Self::Dynamic => "dynamic",
+            Self::Cimd => "cimd",
+            Self::Service => "service",
+        }
+    }
+
+    fn parse(value: &str) -> Option<Self> {
+        Some(match value {
+            "first_party" => Self::FirstParty,
+            "dynamic" => Self::Dynamic,
+            "cimd" => Self::Cimd,
+            "service" => Self::Service,
+            _ => return None,
+        })
+    }
+}
+
+/// A registered client.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct Client {
+    /// The client ID.
+    pub id: String,
+    /// How it was registered.
+    pub kind: ClientKind,
+    /// Its display name.
+    pub name: String,
+    /// Registered redirect URIs.
+    pub redirect_uris: Vec<String>,
+    /// The redirects among [`Self::redirect_uris`] that the OS delivers only
+    /// to the verified app (claimed `https` links); first-party clients only.
+    pub claimed_redirect_uris: &'static [&'static str],
+    /// Grants it may use.
+    pub grant_types: Vec<String>,
+    /// `none` (public) or `client_secret_basic`.
+    pub auth_method: String,
+    /// When it was registered.
+    pub created_at: OffsetDateTime,
+    /// When it last obtained a token.
+    pub last_used_at: Option<OffsetDateTime>,
+}
+
+impl Client {
+    /// Whether the authorization request's `redirect_uri` matches one this
+    /// client registered.
+    #[must_use]
+    pub fn redirect_matches(&self, requested: &str) -> bool {
+        self.redirect_uris
+            .iter()
+            .any(|registered| redirect::matches(registered, requested))
+    }
+
+    /// Whether `uri` is one of this client's claimed redirects.
+    #[must_use]
+    pub fn is_claimed_redirect(&self, uri: &str) -> bool {
+        self.claimed_redirect_uris.contains(&uri)
+    }
+}
+
+/// A registry operation failed.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum ClientError {
+    /// No such client.
+    #[error("no such client")]
+    NotFound,
+    /// First-party clients cannot be deleted.
+    #[error("first-party clients cannot be deleted")]
+    FirstParty,
+    /// A client of another kind holds a first-party client ID.
+    #[error("the first-party client ID {0} belongs to another client")]
+    IdTaken(&'static str),
+    /// A stored row does not decode.
+    #[error("client {0} has an invalid row")]
+    Corrupt(String),
+    /// The database failed.
+    #[error(transparent)]
+    Db(#[from] DbError),
+}
+
+impl From<sqlx::Error> for ClientError {
+    fn from(error: sqlx::Error) -> Self {
+        Self::Db(DbError::Sqlx(error))
+    }
+}
+
+struct Seed {
+    id: &'static str,
+    name: &'static str,
+    redirect_uris: &'static [&'static str],
+    claimed: &'static [&'static str],
+    grant_types: &'static [&'static str],
+}
+
+const FIRST_PARTY: [Seed; 2] = [
+    Seed {
+        id: APP_CLIENT_ID,
+        name: "Stube",
+        redirect_uris: &[APP_CLAIMED_REDIRECT, APP_PRIVATE_USE_REDIRECT],
+        claimed: &[APP_CLAIMED_REDIRECT],
+        grant_types: &[
+            GRANT_AUTHORIZATION_CODE,
+            GRANT_REFRESH_TOKEN,
+            GRANT_TOKEN_EXCHANGE,
+        ],
+    },
+    Seed {
+        id: CLI_CLIENT_ID,
+        name: "Stube command line",
+        redirect_uris: &[],
+        claimed: &[],
+        grant_types: &[],
+    },
+];
+
+type Row = (
+    String,
+    String,
+    String,
+    Vec<String>,
+    Vec<String>,
+    String,
+    OffsetDateTime,
+    Option<OffsetDateTime>,
+);
+
+/// The client registry.
+#[derive(Clone)]
+pub struct Clients {
+    db: Db,
+    clock: Arc<dyn Clock>,
+}
+
+impl std::fmt::Debug for Clients {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Clients").finish_non_exhaustive()
+    }
+}
+
+impl Clients {
+    /// A registry over `db`.
+    #[must_use]
+    pub fn new(db: Db, clock: Arc<dyn Clock>) -> Self {
+        Self { db, clock }
+    }
+
+    /// Writes the first-party clients as this build defines them (run at
+    /// every start), keeping their creation and last-use times.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::IdTaken`] when another kind of client holds a
+    /// first-party ID, or [`ClientError::Db`].
+    pub async fn seed_first_party(&self) -> Result<(), ClientError> {
+        let now = self.clock.now();
+        let mut tx = self.db.instance_tx().await?;
+        for seed in &FIRST_PARTY {
+            let written = sqlx::query(
+                "INSERT INTO core.oauth_clients \
+                 (id, kind, name, redirect_uris, grant_types, auth_method, metadata, created_at) \
+                 VALUES ($1, $2, $3, $4, $5, 'none', '{}', $6) \
+                 ON CONFLICT (id) DO UPDATE SET kind = EXCLUDED.kind, name = EXCLUDED.name, \
+                 redirect_uris = EXCLUDED.redirect_uris, grant_types = EXCLUDED.grant_types, \
+                 auth_method = 'none', secret_hash = NULL, service_account_id = NULL, \
+                 allowed_scopes = NULL, metadata = EXCLUDED.metadata, metadata_expires_at = NULL, \
+                 id_token_alg = DEFAULT \
+                 WHERE oauth_clients.kind = EXCLUDED.kind",
+            )
+            .bind(seed.id)
+            .bind(ClientKind::FirstParty.as_str())
+            .bind(seed.name)
+            .bind(seed.redirect_uris)
+            .bind(seed.grant_types)
+            .bind(now)
+            .execute(tx.conn())
+            .await?;
+            // Another kind of client holding a first-party ID is never taken over.
+            if written.rows_affected() != 1 {
+                return Err(ClientError::IdTaken(seed.id));
+            }
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// The client `id`, if registered.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::Db`] or [`ClientError::Corrupt`].
+    pub async fn get(&self, id: &str) -> Result<Option<Client>, ClientError> {
+        let mut tx = self.db.instance_tx().await?;
+        let row: Option<Row> = sqlx::query_as(
+            "SELECT id, kind, name, redirect_uris, grant_types, auth_method, \
+             created_at, last_used_at FROM core.oauth_clients WHERE id = $1",
+        )
+        .bind(id)
+        .fetch_optional(tx.conn())
+        .await?;
+        tx.commit().await?;
+        row.map(decode).transpose()
+    }
+
+    /// Deletes the client `id` and, through the foreign keys, its consent
+    /// grants, codes and token families. First-party clients are refused.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NotFound`], [`ClientError::FirstParty`] or
+    /// [`ClientError::Db`].
+    pub async fn delete(&self, id: &str) -> Result<(), ClientError> {
+        let mut tx = self.db.instance_tx().await?;
+        let kind: Option<String> =
+            sqlx::query_scalar("SELECT kind FROM core.oauth_clients WHERE id = $1 FOR UPDATE")
+                .bind(id)
+                .fetch_optional(tx.conn())
+                .await?;
+        match kind.as_deref().map(ClientKind::parse) {
+            None => return Err(ClientError::NotFound),
+            Some(None) => return Err(ClientError::Corrupt(id.to_owned())),
+            Some(Some(ClientKind::FirstParty)) => return Err(ClientError::FirstParty),
+            Some(Some(_)) => {}
+        }
+        sqlx::query("DELETE FROM core.oauth_clients WHERE id = $1")
+            .bind(id)
+            .execute(tx.conn())
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+}
+
+fn decode(row: Row) -> Result<Client, ClientError> {
+    let (id, kind, name, redirect_uris, grant_types, auth_method, created_at, last_used_at) = row;
+    let Some(kind) = ClientKind::parse(&kind) else {
+        return Err(ClientError::Corrupt(id));
+    };
+    let claimed_redirect_uris = match kind {
+        ClientKind::FirstParty => FIRST_PARTY
+            .iter()
+            .find(|seed| seed.id == id)
+            .map_or(&[][..], |seed| seed.claimed),
+        _ => &[],
+    };
+    Ok(Client {
+        id,
+        kind,
+        name,
+        redirect_uris,
+        claimed_redirect_uris,
+        grant_types,
+        auth_method,
+        created_at,
+        last_used_at,
+    })
+}
