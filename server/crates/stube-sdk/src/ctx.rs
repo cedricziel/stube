@@ -481,7 +481,7 @@ impl Changes for ModuleChanges {
     ) -> BoxFuture<'a, Result<(), Problem>> {
         match self.own(collection) {
             Ok(()) => self.changes.record(tx, collection, changes),
-            Err(problem) => Box::pin(async { Err(problem) }),
+            Err(problem) => refused(problem),
         }
     }
 
@@ -493,7 +493,7 @@ impl Changes for ModuleChanges {
     ) -> BoxFuture<'a, Result<crate::SyncState, Problem>> {
         match self.own(collection) {
             Ok(()) => self.changes.state(tx, principal, collection),
-            Err(problem) => Box::pin(async { Err(problem) }),
+            Err(problem) => refused(problem),
         }
     }
 
@@ -510,9 +510,14 @@ impl Changes for ModuleChanges {
             Ok(()) => self
                 .changes
                 .since(tx, principal, collection, state, max_changes, filter),
-            Err(problem) => Box::pin(async { Err(problem) }),
+            Err(problem) => refused(problem),
         }
     }
+}
+
+/// A future that fails with `problem`.
+fn refused<'a, T: Send + 'a>(problem: Problem) -> BoxFuture<'a, Result<T, Problem>> {
+    Box::pin(async { Err(problem) })
 }
 
 /// Builds a [`ModuleCtx`] for one module; used by the host.
@@ -1328,18 +1333,14 @@ mod tests {
     #[test]
     fn changes_accessor_needs_db_capability() {
         let ctx = |manifest: &Manifest| {
-            let builder =
-                ModuleCtxBuilder::new(manifest, serde_json::Value::Null, metrics(manifest.id))
-                    .changes(Arc::new(NoChanges))
-                    .sealer(test_sealer())
-                    .household_modules(test_household_modules())
-                    .cursors(test_cursors());
-            let builder = if manifest.capabilities.contains(&Capability::Db) {
-                builder.tx_source(Arc::new(NoTx))
-            } else {
-                builder
-            };
-            builder.build().unwrap()
+            ModuleCtxBuilder::new(manifest, serde_json::Value::Null, metrics(manifest.id))
+                .changes(Arc::new(NoChanges))
+                .tx_source(Arc::new(NoTx))
+                .sealer(test_sealer())
+                .household_modules(test_household_modules())
+                .cursors(test_cursors())
+                .build()
+                .unwrap()
         };
 
         let error = ctx(&Manifest::new("notes", "0.1.0").contract("^1"))

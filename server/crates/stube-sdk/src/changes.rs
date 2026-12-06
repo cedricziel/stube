@@ -141,6 +141,36 @@ impl fmt::Debug for AuthzChangeFilter<'_> {
     }
 }
 
+impl AuthzChangeFilter<'_> {
+    /// The ids `p` holds `view` on, now or (`removed`) when the object was removed, in
+    /// batches of [`MAX_BATCH`].
+    async fn viewable(
+        &self,
+        tx: &mut HouseholdTx,
+        p: &Principal,
+        ids: &[GlobalId],
+        removed: bool,
+    ) -> Result<Vec<GlobalId>, Problem> {
+        let mut kept = Vec::new();
+        for chunk in ids.chunks(MAX_BATCH) {
+            let objects: Vec<ObjectRef> = chunk.iter().map(ObjectRef::from).collect();
+            let answers = if removed {
+                self.0.check_removed(tx, p, VIEW, &objects).await?
+            } else {
+                self.0.check_batch(tx, p, VIEW, &objects).await?
+            };
+            kept.extend(
+                chunk
+                    .iter()
+                    .zip(answers)
+                    .filter(|(_, ok)| *ok)
+                    .map(|(id, _)| id.clone()),
+            );
+        }
+        Ok(kept)
+    }
+}
+
 impl ChangeFilter for AuthzChangeFilter<'_> {
     fn visible<'a>(
         &'a self,
@@ -148,15 +178,7 @@ impl ChangeFilter for AuthzChangeFilter<'_> {
         principal: &'a Principal,
         ids: &'a [GlobalId],
     ) -> BoxFuture<'a, Result<Vec<GlobalId>, Problem>> {
-        Box::pin(async move {
-            let mut kept = Vec::new();
-            for chunk in ids.chunks(MAX_BATCH) {
-                let objects: Vec<ObjectRef> = chunk.iter().map(ObjectRef::from).collect();
-                let answers = self.0.check_batch(tx, principal, VIEW, &objects).await?;
-                kept.extend(keep(chunk, &answers));
-            }
-            Ok(kept)
-        })
+        Box::pin(self.viewable(tx, principal, ids, false))
     }
 
     fn was_visible<'a>(
@@ -165,28 +187,12 @@ impl ChangeFilter for AuthzChangeFilter<'_> {
         principal: &'a Principal,
         ids: &'a [GlobalId],
     ) -> BoxFuture<'a, Result<Vec<GlobalId>, Problem>> {
-        Box::pin(async move {
-            let mut kept = Vec::new();
-            for chunk in ids.chunks(MAX_BATCH) {
-                let objects: Vec<ObjectRef> = chunk.iter().map(ObjectRef::from).collect();
-                let answers = self.0.check_removed(tx, principal, VIEW, &objects).await?;
-                kept.extend(keep(chunk, &answers));
-            }
-            Ok(kept)
-        })
+        Box::pin(self.viewable(tx, principal, ids, true))
     }
 }
 
 /// The permission a change filter checks.
 const VIEW: &str = "view";
-
-/// The ids whose answer is true.
-fn keep<'a>(ids: &'a [GlobalId], answers: &'a [bool]) -> impl Iterator<Item = GlobalId> + 'a {
-    ids.iter()
-        .zip(answers)
-        .filter(|(_, ok)| **ok)
-        .map(|(id, _)| id.clone())
-}
 
 /// The change log of the household's collections. A collection is named
 /// `<module>/<type>:<uuid>` or `<module>/<name>`.
