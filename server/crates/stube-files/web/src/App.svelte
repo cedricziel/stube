@@ -24,6 +24,7 @@
     type FilesSettings,
     type Space,
     clientProblem,
+    createFolder,
     getNode,
     getPath,
     getSettings,
@@ -37,6 +38,7 @@
   import Items from "./Items.svelte";
   import { followSpace } from "./live.ts";
   import MountBanner from "./MountBanner.svelte";
+  import NewFolder from "./NewFolder.svelte";
   import PlaceList from "./PlaceList.svelte";
   import {
     type Entry,
@@ -399,6 +401,30 @@
     if (pickTarget) void upload(pickTarget, (parent) => fromPicker(files, parent));
   }
 
+  /** True while the New folder dialog is open. */
+  let naming = $state(false);
+
+  /** Creates `name` in the shown folder, lists it again in place and selects the new folder. */
+  async function newFolder(name: string): Promise<void> {
+    // The button is disabled where folders can't be created.
+    const parent = uploadTarget.folder;
+    if (parent === null) return;
+    const id = await createFolder(ctx.api, parent, name, ctx.signal);
+    if (name.startsWith(".") && !settings.show_hidden)
+      ctx.toast(`${name} was created. Hidden items are not shown here.`);
+    let next: FolderView;
+    try {
+      next = await load(parent, ctx.signal);
+    } catch (error) {
+      // The folder exists; the live follow lists it once the connection is back.
+      console.error(error);
+      return;
+    }
+    if (view.kind !== "folder" || view.folder.id !== parent) return;
+    view = next;
+    selected = [id];
+  }
+
   function onsort(key: SortKey): void {
     chosen = true;
     if (key === sort) descending = !descending;
@@ -477,6 +503,14 @@
         />
       </div>
       {#if view.kind === "folder"}
+        <IconButton
+          label="New folder"
+          icon="folder"
+          disabled={uploadTarget.refusal !== null}
+          onclick={() => {
+            naming = true;
+          }}
+        />
         <MenuButton
           label="Upload"
           icon="upload"
@@ -557,6 +591,7 @@
       {/if}
     </div>
     <UploadPanel queue={uploads} />
+    <NewFolder bind:open={naming} create={newFolder} />
   </section>
   {#if details && focus}
     <Details

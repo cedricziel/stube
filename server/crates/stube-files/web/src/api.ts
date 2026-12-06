@@ -343,6 +343,17 @@ export async function createFile(
 
 const NAME_CONFLICT = "urn:stube:problem:files:name-conflict";
 
+/** Creates the folder `name` in `parent`; answers its id. A taken name is a `name-conflict`. */
+export async function createFolder(
+  api: ApiAccess,
+  parent: string,
+  name: string,
+  signal: AbortSignal,
+): Promise<string> {
+  const response = await post(api, `${BASE}/folders`, { parent, name }, signal);
+  return ((await response.json()) as { id: string }).id;
+}
+
 /** The id of the folder `name` in `parent`, created unless it exists. */
 export async function ensureFolder(
   api: ApiAccess,
@@ -351,8 +362,7 @@ export async function ensureFolder(
   signal: AbortSignal,
 ): Promise<string> {
   try {
-    const response = await post(api, `${BASE}/folders`, { parent, name }, signal);
-    return ((await response.json()) as { id: string }).id;
+    return await createFolder(api, parent, name, signal);
   } catch (error) {
     // A conflict names the existing sibling's global id (spec `files-tree`), a file or a folder.
     const existing: unknown =
