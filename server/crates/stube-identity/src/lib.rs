@@ -2,10 +2,28 @@
 //! authentication, the OAuth 2.1/OpenID Connect provider and token
 //! verification (the `identity` change).
 
+pub mod accounts;
 pub mod config;
 pub mod crypto;
 
 pub use config::{HouseholdCreation, IdentityConfig};
+
+use stube_db::migrate::MigrationSource;
+use stube_sdk::Migration;
+
+/// The migrations of `core/identity`, applied after `core/db`.
+const MIGRATIONS: [Migration; 1] = [Migration {
+    version: 1,
+    name: "accounts",
+    sql: include_str!("../migrations/0001_accounts.sql"),
+}];
+
+/// The identity tables' migrations, tracked as `core/identity` in schema
+/// `core`.
+#[must_use]
+pub fn migrations() -> MigrationSource {
+    MigrationSource::core("identity", &MIGRATIONS)
+}
 
 /// The identity services the server binary wires into its routers.
 #[derive(Debug, Clone)]

@@ -5,7 +5,7 @@ use sqlx::postgres::PgRow;
 use stube_sdk::HouseholdId;
 use time::OffsetDateTime;
 
-use crate::{Db, DbError};
+use crate::{Db, DbError, InstanceTx};
 
 /// A household record.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,21 +74,32 @@ impl Households {
     ///
     /// [`HouseholdError::InvalidName`] for a blank or overlong name.
     pub async fn create(&self, name: &str) -> Result<Household, HouseholdError> {
+        let mut tx = self.db.instance_tx().await?;
+        let household = Self::create_in(&mut tx, name).await?;
+        tx.commit().await?;
+        Ok(household)
+    }
+
+    /// Creates a household named `name` (trimmed) inside `tx`, so the caller
+    /// can add the rows that belong with it (such as its first owner) in the
+    /// same transaction.
+    ///
+    /// # Errors
+    ///
+    /// [`HouseholdError::InvalidName`] for a blank or overlong name.
+    pub async fn create_in(tx: &mut InstanceTx, name: &str) -> Result<Household, HouseholdError> {
         let name = name.trim();
         if name.is_empty() || name.chars().count() > 200 || name.chars().any(char::is_control) {
             return Err(HouseholdError::InvalidName);
         }
-        let mut tx = self.db.instance_tx().await?;
-        let household = sqlx::query_as(
+        Ok(sqlx::query_as(
             "INSERT INTO core.households (id, name) VALUES ($1, $2) \
              RETURNING id, name, created_at, deleted_at",
         )
         .bind(HouseholdId::new())
         .bind(name)
         .fetch_one(tx.conn())
-        .await?;
-        tx.commit().await?;
-        Ok(household)
+        .await?)
     }
 
     /// The household with `id`, deleted or not.
