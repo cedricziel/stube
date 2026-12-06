@@ -117,6 +117,11 @@ async fn setup_page_reachable_on_fresh_start() {
         jwks.contains(r#""alg":"RS256""#) && jwks.contains(r#""alg":"EdDSA""#),
         "{jwks}"
     );
+    // Identity's REST routes are mounted behind the gateway: without a
+    // bearer token, `/api/v1/me` is 401 `unauthenticated`, not 404.
+    let me = get(&addr, "/api/v1/me").unwrap();
+    assert_eq!(status(&me), "401", "{me}");
+    assert!(me.contains("urn:stube:problem:unauthenticated"), "{me}");
     // Other paths keep the core's problem answers.
     let missing = get(&addr, "/does-not-exist").unwrap();
     assert!(missing.contains("application/problem+json"), "{missing}");

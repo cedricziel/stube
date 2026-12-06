@@ -188,7 +188,9 @@ mod tests {
         registry.provide(Capability::Db);
         registry.provide(Capability::Authz);
         registry
-            .register_core(Box::new(crate::server::core_module()))
+            .register_core(Box::new(crate::server::core_module(
+                &stube_identity::api::ApiHandle::default(),
+            )))
             .unwrap();
         registry.register(Box::new(Notes)).unwrap();
         let config = ModulesConfig::default();

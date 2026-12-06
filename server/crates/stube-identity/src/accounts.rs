@@ -26,7 +26,7 @@ pub enum AccountKind {
 }
 
 impl AccountKind {
-    const fn as_str(self) -> &'static str {
+    pub(crate) const fn as_str(self) -> &'static str {
         match self {
             Self::Person => "person",
             Self::Service => "service",
@@ -182,6 +182,9 @@ pub enum AccountError {
     /// The change would leave the instance without an active instance admin.
     #[error("the instance would have no active instance admin left")]
     LastInstanceAdmin,
+    /// The account changed since the version the caller read.
+    #[error("the account changed meanwhile")]
+    VersionMismatch,
     /// The household name is invalid.
     #[error(transparent)]
     Household(HouseholdError),
@@ -323,6 +326,57 @@ impl Accounts {
             .await?;
         tx.commit().await?;
         Ok(id)
+    }
+
+    /// Changes `account`'s display name and username (when given), provided
+    /// its version is still `version`; returns the account with its version
+    /// advanced by one.
+    ///
+    /// # Errors
+    ///
+    /// [`AccountError::InvalidUsername`], [`AccountError::InvalidDisplayName`],
+    /// [`AccountError::UsernameTaken`], [`AccountError::NotFound`] or
+    /// [`AccountError::VersionMismatch`].
+    pub async fn update_profile(
+        &self,
+        account: AccountId,
+        version: i64,
+        display_name: Option<&str>,
+        username: Option<&str>,
+    ) -> Result<Account, AccountError> {
+        let display_name = display_name.map(normalize_display_name).transpose()?;
+        let username = username.map(normalize_username).transpose()?;
+        let mut tx = self.db.instance_tx().await?;
+        let updated = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "UPDATE core.accounts SET display_name = coalesce($3, display_name), \
+               username = coalesce($4, username), version = version + 1 \
+             WHERE id = $1 AND version = $2 \
+             RETURNING {ACCOUNT_COLUMNS}"
+        )))
+        .bind(account)
+        .bind(version)
+        .bind(display_name)
+        .bind(username)
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(|e| match &e {
+            sqlx::Error::Database(db) if db.is_unique_violation() => AccountError::UsernameTaken,
+            _ => AccountError::from(e),
+        })?;
+        let Some(updated) = updated else {
+            let exists: bool =
+                sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM core.accounts WHERE id = $1)")
+                    .bind(account)
+                    .fetch_one(tx.conn())
+                    .await?;
+            return Err(if exists {
+                AccountError::VersionMismatch
+            } else {
+                AccountError::NotFound
+            });
+        };
+        tx.commit().await?;
+        Ok(updated)
     }
 
     /// Creates a household with `creator` as its first owner, in one
@@ -571,7 +625,9 @@ impl Accounts {
         Ok(())
     }
 
-    /// Deletes `account` and, by cascade, its memberships.
+    /// Deletes `account` and, by cascade, its memberships, sessions,
+    /// credentials and tokens; the `sid`s of its refresh families are
+    /// recorded as revoked.
     ///
     /// # Errors
     ///
@@ -602,6 +658,16 @@ impl Accounts {
         if let Some(household) = sole_owner {
             return Err(AccountError::LastOwner { household });
         }
+        // Access tokens of its refresh families stop at once, not at expiry.
+        sqlx::query(
+            "INSERT INTO core.revoked_sids (sid, revoked_at, expires_at) \
+             SELECT id, now(), absolute_expires_at FROM core.refresh_families \
+             WHERE account_id = $1 AND revoked_at IS NULL \
+             ON CONFLICT (sid) DO NOTHING",
+        )
+        .bind(account)
+        .execute(tx.conn())
+        .await?;
         sqlx::query("DELETE FROM core.accounts WHERE id = $1")
             .bind(account)
             .execute(tx.conn())
