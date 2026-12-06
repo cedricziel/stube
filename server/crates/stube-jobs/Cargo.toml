@@ -1,0 +1,25 @@
+[package]
+name = "stube-jobs"
+description = "Background jobs, the event outbox and client push for the Stube core."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[package.metadata.stube]
+kind = "core"
+
+[dependencies]
+stube-db.workspace = true
+stube-sdk.workspace = true
+
+[dev-dependencies]
+sqlx = { workspace = true, features = ["postgres", "runtime-tokio", "uuid"] }
+stube-db = { workspace = true, features = ["testing"] }
+tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread"] }
+uuid.workspace = true
+
+[lints]
+workspace = true
