@@ -23,21 +23,30 @@ export type Theme = "light" | "dark";
 export const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
+/** Whether a token value contains an alias anywhere (`shadow.focus-ring` does). */
+export const hasAlias = (value: unknown): boolean =>
+  aliasTarget(value) !== undefined ||
+  (typeof value === "object" &&
+    value !== null &&
+    Object.values(value).some(hasAlias));
+
 /** `{color.surface}` → `color.surface`, or undefined when `value` is not an alias. */
 export const aliasTarget = (value: unknown): string | undefined =>
   typeof value === "string" ? /^\{([^{}]+)\}$/.exec(value)?.[1] : undefined;
 
 const readJson = (file: string): TokenGroup =>
-  existsSync(file)
-    ? (JSON.parse(readFileSync(file, "utf8")) as TokenGroup)
-    : {};
+  JSON.parse(readFileSync(file, "utf8")) as TokenGroup;
+
+/** Like `readJson`, but an absent file is an empty group. */
+const readOptional = (file: string): TokenGroup =>
+  existsSync(file) ? readJson(file) : {};
 
 export function loadSources(dir: string): Sources {
   return {
     base: readJson(join(dir, "base.tokens.json")),
     light: readJson(join(dir, "semantic.light.tokens.json")),
     dark: readJson(join(dir, "semantic.dark.tokens.json")),
-    contrastMore: readJson(join(dir, "semantic.contrast-more.tokens.json")),
+    contrastMore: readOptional(join(dir, "semantic.contrast-more.tokens.json")),
   };
 }
 

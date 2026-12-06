@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { renderTokensCss, renderTypographyCss } from "../src/css.ts";
+import { formatValue } from "../src/format.ts";
 import { sources } from "./sources.ts";
 
 /** The declarations of the first rule whose selector is exactly `selector`. */
@@ -46,12 +47,54 @@ describe("tokens.css", () => {
         color: { $type: "color", "ink-muted": { $value: "{color.ink}" } },
       }),
     );
-    expect(block(more, '[data-contrast="more"]')).toContain(
+    expect(block(more, ':root[data-contrast="more"]')).toContain(
       "--ink-muted: var(--ink);",
     );
     expect(more).toContain(
-      "@media (prefers-contrast: more) {\n  :root {\n    --ink-muted: var(--ink);",
+      '@media (prefers-contrast: more) {\n  :root:not([data-contrast="normal"]) {\n    --ink-muted: var(--ink);',
     );
+    // Same specificity as the system-dark rule, and later, so the override wins there too.
+    expect(more.indexOf("prefers-contrast")).toBeGreaterThan(
+      more.indexOf("prefers-color-scheme"),
+    );
+  });
+
+  it("aliasing_tokens_redeclared_per_theme", () => {
+    // A var() inside a custom property resolves where it is declared, so a nested
+    // [data-theme="dark"] needs its own --focus-ring to pick up the dark --surface.
+    expect(block(css, '[data-theme="dark"]')).toContain(
+      "--focus-ring: 0 0 0 2px var(--surface), 0 0 0 4px var(--focus);",
+    );
+  });
+
+  it("refuses_colour_without_srgb_hex", () => {
+    expect(() =>
+      formatValue({ colorSpace: "srgb", components: [0.1, 0.4, 0.38] }, String),
+    ).toThrow(/hex/);
+    expect(() =>
+      formatValue(
+        { colorSpace: "display-p3", components: [1, 0, 0], hex: "#ff0000" },
+        String,
+      ),
+    ).toThrow(/srgb/);
+  });
+
+  it("refuses_two_tokens_with_one_css_name", () => {
+    const clash = sources();
+    const base = {
+      ...clash.base,
+      size: {
+        $type: "dimension",
+        desktop: { $value: { value: 1, unit: "px" } },
+      },
+    };
+    expect(() => renderTokensCss({ ...clash, base })).toThrow(/--desktop/);
+  });
+
+  it("quotes_every_named_font_family", () => {
+    expect(
+      formatValue(["Default", "1Password", "system-ui", "sans-serif"], String),
+    ).toBe('"Default", "1Password", system-ui, sans-serif');
   });
 });
 

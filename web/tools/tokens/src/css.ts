@@ -1,6 +1,7 @@
 import { formatValue } from "./format.ts";
 import {
   flatten,
+  hasAlias,
   isObject,
   themeTokens,
   type Sources,
@@ -34,9 +35,16 @@ const cssAlias = (path: string): string => `var(${cssName(path) ?? path})`;
 
 function properties(tokens: Iterable<Token>): Map<string, string> {
   const props = new Map<string, string>();
+  const owners = new Map<string, string>();
   for (const token of tokens) {
     const name = cssName(token.path);
-    if (name) props.set(name, formatValue(token.value, cssAlias));
+    if (!name) continue;
+    const owner = owners.get(name);
+    if (owner !== undefined && owner !== token.path) {
+      throw new Error(`${owner} and ${token.path} both map to ${name}`);
+    }
+    owners.set(name, token.path);
+    props.set(name, formatValue(token.value, cssAlias));
   }
   return props;
 }
@@ -60,8 +68,16 @@ function rule(
 
 /** `tokens.css`: light on `:root`, dark by attribute and system preference, more-contrast overrides. */
 export function renderTokensCss(sources: Sources): string {
-  const dark = properties(flatten(sources.dark).values());
-  const more = properties(flatten(sources.contrastMore).values());
+  // A var() inside a custom property resolves where it is declared, so base tokens that alias
+  // themed ones are declared again with every theme and override.
+  const aliasing = [...flatten(sources.base).values()].filter((t) =>
+    hasAlias(t.value),
+  );
+  const dark = properties([...flatten(sources.dark).values(), ...aliasing]);
+  const overrides = [...flatten(sources.contrastMore).values()];
+  const more = properties(
+    overrides.length > 0 ? [...overrides, ...aliasing] : [],
+  );
   const parts = [
     `/* ${GENERATED} */\n`,
     rule(':root,\n[data-theme="light"]', cssProperties(sources, "light")),
@@ -70,8 +86,9 @@ export function renderTokensCss(sources: Sources): string {
   ];
   if (more.size > 0) {
     parts.push(
-      rule('[data-contrast="more"]', more),
-      `@media (prefers-contrast: more) {\n${rule(":root", more, "  ")}}\n`,
+      // Specificity (0,2,0) and after the dark rules, so overrides win over system dark too.
+      rule(':root[data-contrast="more"]', more),
+      `@media (prefers-contrast: more) {\n${rule(':root:not([data-contrast="normal"])', more, "  ")}}\n`,
     );
   }
   return parts.join("\n");

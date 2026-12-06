@@ -35,14 +35,21 @@ export function formatValue(
 }
 
 const GENERIC_FAMILIES =
-  /^(?:ui-[a-z-]+|system-ui|sans-serif|serif|monospace|cursive|fantasy|math|emoji)$/;
+  /^(?:ui-[a-z-]+|system-ui|sans-serif|serif|monospace|cursive|fantasy|math|emoji|fangsong)$/;
 
+/** Generic families stay keywords; every other family is quoted, so `Default` stays a name. */
 const fontName = (name: string): string =>
-  GENERIC_FAMILIES.test(name) || /^[\w-]+$/.test(name) ? name : `"${name}"`;
+  GENERIC_FAMILIES.test(name) ? name : JSON.stringify(name);
 
 /** A DTCG 2025.10 sRGB colour: its hex, or `rgb(r g b / alpha)` when translucent. */
 function colour(value: Record<string, unknown>): string {
-  const hex = String(value["hex"]);
+  if (value["colorSpace"] !== "srgb") {
+    throw new Error(`colour ${JSON.stringify(value)} is not srgb`);
+  }
+  const hex = value["hex"];
+  if (typeof hex !== "string" || !/^#[0-9a-f]{6}$/i.test(hex)) {
+    throw new Error(`colour ${JSON.stringify(value)} has no 6-digit hex`);
+  }
   const alpha = value["alpha"];
   if (typeof alpha !== "number" || alpha === 1) return hex;
   const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));

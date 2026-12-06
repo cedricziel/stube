@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { splitHandoff, type TokenGroup } from "../src/import.ts";
+import { loadSources } from "../src/model.ts";
 
 const handoff = JSON.parse(
   readFileSync(
@@ -67,4 +68,8 @@ describe("splitHandoff", () => {
       alpha: 0.102,
     });
   });
+});
+
+it("missing_build_source_fails", () => {
+  expect(() => loadSources("/nonexistent")).toThrow(/base\.tokens\.json/);
 });
