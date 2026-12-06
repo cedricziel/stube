@@ -52,7 +52,7 @@ Each numbered group is one PR (< ~500 changed lines). Write the named test first
 - [ ] 8.1 Setup token while no instance admin exists, logged URL, `<server.data_dir>/setup-token` 0600; prove with `tests/bootstrap.rs::empty_database_writes_setup_token`
 - [ ] 8.2 `/setup` creates admin account, first household and a restricted session that continues on `/account/security`, deletes the token file, then 404s; prove with `tests/bootstrap.rs::setup_creates_admin_and_household_once` and `tests/bootstrap.rs::concurrent_setup_creates_one_account`
 - [ ] 8.3 Wrong token is 404 and counts toward `setup:ip`; prove with `tests/bootstrap.rs::wrong_token_is_rate_limited`
-- [ ] 8.4 Wire `Identity::start`, `protocol_router` and `routes()` into the `stube` binary (the token verifier is wired in 14.4); `Identity::start` also runs `Throttle::sweep` every 15 minutes; prove with `stube` test `setup_page_reachable_on_fresh_start`
+- [ ] 8.4 Wire `Identity::start`, `protocol_router` and `routes()` into the `stube` binary (the token verifier is wired in 14.4); `Identity::start` also runs `Throttle::sweep` every 15 minutes; the listener is served with `into_make_service_with_connect_info::<SocketAddr>()`, since the pages refuse requests without a recorded client address; prove with `stube` test `setup_page_reachable_on_fresh_start`
 
 ## 9. Signing keys, JWKS, discovery and resource metadata
 

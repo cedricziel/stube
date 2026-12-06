@@ -131,26 +131,33 @@ impl Pages {
             .with_state(self.clone())
     }
 
-    /// The client IP of a request (design.md §7).
-    fn client_ip(&self, request_ip: IpAddr, headers: &HeaderMap) -> IpAddr {
-        client_ip(
-            request_ip,
-            headers,
-            &self.0.config.trusted_proxies,
-            self.0.config.forwarded_header,
-        )
+    /// The live session the request's cookie names, if any; `Err` when it
+    /// could not be read (logged), which callers must not treat as "none".
+    async fn session(&self, headers: &HeaderMap) -> Result<Option<Session>, ()> {
+        let Some(cookie) = session_cookie(headers) else {
+            return Ok(None);
+        };
+        self.0.sessions.lookup(&cookie).await.map_err(|error| {
+            tracing::error!(%error, "could not read a browser session");
+        })
     }
 
-    /// The live session the request's cookie names, if any.
-    async fn session(&self, headers: &HeaderMap) -> Option<Session> {
-        let cookie = session_cookie(headers)?;
-        match self.0.sessions.lookup(&cookie).await {
-            Ok(session) => session,
-            Err(error) => {
-                tracing::error!(%error, "could not read a browser session");
-                None
-            }
-        }
+    /// The client IP of `request` (design.md §7). `None` (logged) when the
+    /// listener did not record the TCP peer: without it every client would
+    /// share one throttle bucket, so the request must be refused.
+    fn request_ip(&self, request: &Request) -> Option<IpAddr> {
+        let Some(peer) = request.extensions().get::<ConnectInfo<SocketAddr>>() else {
+            tracing::error!(
+                "the listener records no client address (ConnectInfo); refusing a sign-in request"
+            );
+            return None;
+        };
+        Some(client_ip(
+            peer.0.ip(),
+            request.headers(),
+            &self.0.config.trusted_proxies,
+            self.0.config.forwarded_header,
+        ))
     }
 
     /// Starts a session after a successful sign-in and returns its
@@ -163,6 +170,13 @@ impl Pages {
         ip: IpAddr,
         headers: &HeaderMap,
     ) -> Option<HeaderValue> {
+        // A new sign-in replaces the browser's previous session, so its token
+        // does not stay valid after the cookie is overwritten.
+        if let Some(previous) = session_cookie(headers)
+            && let Err(error) = self.0.sessions.end(&previous).await
+        {
+            tracing::warn!(%error, "could not end the previous browser session");
+        }
         let user_agent = headers
             .get(header::USER_AGENT)
             .and_then(|v| v.to_str().ok())
@@ -221,14 +235,6 @@ fn session_cookie(headers: &HeaderMap) -> Option<String> {
         })
 }
 
-/// The TCP peer the server's listener recorded; unspecified when missing.
-fn peer(request: &Request) -> IpAddr {
-    request
-        .extensions()
-        .get::<ConnectInfo<SocketAddr>>()
-        .map_or(IpAddr::from([0, 0, 0, 0]), |c| c.0.ip())
-}
-
 fn render(template: &impl Template, status: StatusCode) -> Response {
     match template.render() {
         Ok(html) => (status, Html(html)).into_response(),
@@ -284,7 +290,7 @@ async fn security_headers(request: Request, next: Next) -> Response {
     );
     headers.insert(
         header::REFERRER_POLICY,
-        HeaderValue::from_static("no-referrer"),
+        HeaderValue::from_static("same-origin"),
     );
     headers
         .entry(header::CACHE_CONTROL)
@@ -320,12 +326,15 @@ async fn session_gate(State(pages): State<Pages>, request: Request, next: Next) 
         || path.starts_with("/account/security/")
         || path == "/logout"
         || path.starts_with("/static/");
-    if !allowed
-        && session_cookie(request.headers()).is_some()
-        && let Some(session) = pages.session(request.headers()).await
-        && session.restricted
-    {
-        return Redirect::to("/account/security").into_response();
+    if !allowed {
+        match pages.session(request.headers()).await {
+            Ok(Some(session)) if session.restricted => {
+                return Redirect::to("/account/security").into_response();
+            }
+            Ok(_) => {}
+            // Fail closed: an unreadable session must not pass the gate.
+            Err(()) => return unavailable(),
+        }
     }
     next.run(request).await
 }
@@ -401,7 +410,9 @@ struct PasswordForm {
 }
 
 async fn password_sign_in(State(pages): State<Pages>, request: Request) -> Response {
-    let ip = pages.client_ip(peer(&request), request.headers());
+    let Some(ip) = pages.request_ip(&request) else {
+        return unavailable();
+    };
     let headers = request.headers().clone();
     let Ok(Form(form)) = Form::<PasswordForm>::from_request(request, &()).await else {
         return render(
@@ -443,7 +454,9 @@ struct RecoveryForm {
 }
 
 async fn recovery_sign_in(State(pages): State<Pages>, request: Request) -> Response {
-    let ip = pages.client_ip(peer(&request), request.headers());
+    let Some(ip) = pages.request_ip(&request) else {
+        return unavailable();
+    };
     let headers = request.headers().clone();
     let Ok(Form(form)) = Form::<RecoveryForm>::from_request(request, &()).await else {
         return render(
@@ -504,7 +517,12 @@ fn json_unavailable(error: &dyn std::fmt::Display) -> Response {
 }
 
 async fn passkey_start(State(pages): State<Pages>, request: Request) -> Response {
-    let ip = pages.client_ip(peer(&request), request.headers());
+    let Some(ip) = pages.request_ip(&request) else {
+        return json_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Passkey sign-in is unavailable.",
+        );
+    };
     match pages.0.login.passkey_start(ip).await {
         Ok(()) => {}
         Err(LoginError::RateLimited(limited)) => return json_rate_limited(&limited),
@@ -525,7 +543,12 @@ struct PasskeyFinish {
 }
 
 async fn passkey_finish(State(pages): State<Pages>, request: Request) -> Response {
-    let ip = pages.client_ip(peer(&request), request.headers());
+    let Some(ip) = pages.request_ip(&request) else {
+        return json_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Passkey sign-in is unavailable.",
+        );
+    };
     let headers = request.headers().clone();
     let Ok(Json(finish)) = Json::<PasskeyFinish>::from_request(request, &()).await else {
         return json_error(StatusCode::BAD_REQUEST, "That passkey did not sign you in.");
@@ -578,8 +601,17 @@ async fn logout(
     headers: HeaderMap,
     Form(form): Form<CsrfForm>,
 ) -> Response {
-    let Some(session) = pages.session(&headers).await else {
-        return Redirect::to("/login").into_response();
+    let session = match pages.session(&headers).await {
+        Ok(Some(session)) => session,
+        // No live session: still drop whatever cookie the browser holds.
+        Ok(None) => {
+            return (
+                [(header::SET_COOKIE, Sessions::clear_cookie())],
+                Redirect::to("/login"),
+            )
+                .into_response();
+        }
+        Err(()) => return unavailable(),
     };
     if !csrf::verify(session.csrf_secret(), "logout", &form.csrf) {
         return message(
@@ -602,8 +634,10 @@ async fn logout(
 }
 
 async fn account_security(State(pages): State<Pages>, headers: HeaderMap) -> Response {
-    let Some(session) = pages.session(&headers).await else {
-        return Redirect::to("/login").into_response();
+    let session = match pages.session(&headers).await {
+        Ok(Some(session)) => session,
+        Ok(None) => return Redirect::to("/login").into_response(),
+        Err(()) => return unavailable(),
     };
     render(
         &AccountSecurityPage {

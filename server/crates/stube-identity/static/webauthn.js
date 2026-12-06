@@ -20,8 +20,10 @@
       method: "POST",
       headers: { "Content-Type": "application/json" },
       credentials: "same-origin",
+      redirect: "error",
       body: JSON.stringify(body),
-    });
+    }).catch(() => null);
+    if (!response) return { ok: false, body: {} };
     return { ok: response.ok, body: await response.json().catch(() => ({})) };
   };
 
@@ -35,7 +37,7 @@
 
   const signIn = async (mediation) => {
     const start = await postJson("/login/passkey/start", {});
-    if (!start.ok) {
+    if (!start.ok || !start.body.options || !start.body.options.publicKey) {
       showError(start.body.message || "Passkey sign-in is not available right now.");
       return;
     }

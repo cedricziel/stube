@@ -68,7 +68,9 @@ async fn pages_send_csp() {
         }
         assert!(!csp.contains("unsafe"), "{uri}: {csp}");
         assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff", "{uri}");
-        assert_eq!(headers[header::REFERRER_POLICY], "no-referrer", "{uri}");
+        // Not `no-referrer`: browsers then send `Origin: null` on form posts,
+        // which the origin check refuses.
+        assert_eq!(headers[header::REFERRER_POLICY], "same-origin", "{uri}");
         let html = body(response).await;
         if uri.starts_with("/login") {
             assert!(html.starts_with("<!doctype html>"), "{uri}");
@@ -402,4 +404,81 @@ async fn throttled_sign_in_page_has_retry_after() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
     assert_eq!(response.headers()[header::RETRY_AFTER], "900");
+}
+
+#[tokio::test]
+async fn missing_client_address_refuses_sign_in() {
+    let fx = Fixture::new().await;
+    let pages = fx.pages();
+    let response = pages
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/login/password")
+                .header(header::ORIGIN, "https://home.example")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from("username=a&password=b&code=000000"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+}
+
+#[tokio::test]
+async fn new_sign_in_ends_previous_session_and_stale_logout_clears_cookie() {
+    use stube_identity::clock::Clock;
+    let fx = Fixture::new().await;
+    let pages = fx.pages();
+    let (_, secret) = alice_with_password(&fx).await;
+    let sign_in = |code: String| {
+        post_form(
+            "/login/password",
+            &format!("username=alice&password={PASSWORD}&code={code}"),
+        )
+    };
+    let first = pages
+        .clone()
+        .oneshot(sign_in(secret.code_at(fx.clock.now_unix())))
+        .await
+        .unwrap();
+    let first = session_cookie(&first);
+    fx.clock.advance_secs(30);
+    let second = pages
+        .clone()
+        .oneshot(with_cookie(
+            sign_in(secret.code_at(fx.clock.now_unix())),
+            &first,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(second.status(), StatusCode::SEE_OTHER);
+
+    let old = pages
+        .clone()
+        .oneshot(with_cookie(
+            request(Method::GET, "/account/security")
+                .body(Body::empty())
+                .unwrap(),
+            &first,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(
+        old.headers()[header::LOCATION],
+        "/login",
+        "the replaced session ended"
+    );
+
+    let stale = pages
+        .oneshot(with_cookie(post_form("/logout", "csrf=x"), &first))
+        .await
+        .unwrap();
+    assert_eq!(stale.status(), StatusCode::SEE_OTHER);
+    assert!(
+        stale.headers()[header::SET_COOKIE]
+            .to_str()
+            .unwrap()
+            .contains("Max-Age=0")
+    );
 }
