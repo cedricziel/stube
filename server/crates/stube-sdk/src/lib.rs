@@ -12,8 +12,14 @@ mod module;
 pub mod principal;
 pub mod problem;
 mod registry;
+pub mod scope;
 pub mod snapshot;
 pub mod well_known;
+
+/// The database types modules use, at the core's versions.
+pub mod db {
+    pub use sqlx;
+}
 
 /// The `semver` crate, whose `Version` the contract API uses.
 pub use semver;
@@ -33,5 +39,6 @@ pub use principal::{
 };
 pub use problem::{CoreProblem, FieldError, Problem};
 pub use registry::{ModulesConfig, RESERVED_IDS, Registry, RegistryError, StartupOrder};
+pub use scope::{Actor, HouseholdTx, TxScope, TxSource};
 pub use snapshot::{BackfillDecl, SnapshotRecord, SnapshotSource};
 pub use well_known::WellKnownClaim;
