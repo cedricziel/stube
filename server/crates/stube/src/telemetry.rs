@@ -24,7 +24,7 @@ use tracing::dispatcher::WeakDispatch;
 use tracing::field::{Field, Visit};
 use tracing::{Dispatch, Event, Span, Subscriber};
 use tracing_opentelemetry::OpenTelemetrySpanExt;
-use tracing_subscriber::fmt::format::Writer;
+use tracing_subscriber::fmt::format::{Format, Writer};
 use tracing_subscriber::fmt::{FmtContext, FormatEvent, FormatFields, MakeWriter};
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::registry::LookupSpan;
@@ -182,14 +182,20 @@ impl Extractor for HeaderExtractor<'_> {
 /// The trace ID of the current span, as 32 lowercase hex digits.
 #[must_use]
 pub fn current_trace_id() -> Option<String> {
-    let cx = Span::current().context();
-    let span_context = cx.span().span_context().clone();
+    trace_id(&Span::current().context())
+}
+
+/// The trace ID of `cx`, if it holds a valid span context.
+fn trace_id(cx: &opentelemetry::Context) -> Option<String> {
+    let span = cx.span();
+    let span_context = span.span_context();
     span_context
         .is_valid()
         .then(|| span_context.trace_id().to_string())
 }
 
-/// Formats one log line: text, or a JSON object with `timestamp`, `level`, `target`,
+/// Formats one log line: the built-in text format plus `trace_id=…`, or a JSON object
+/// with `timestamp`, `level`, `target`,
 /// `message`, the event's fields and `trace_id`.
 struct LogLine {
     json: bool,
@@ -209,52 +215,44 @@ where
         mut writer: Writer<'_>,
         event: &Event<'_>,
     ) -> stdfmt::Result {
-        let timestamp = time::OffsetDateTime::now_utc()
-            .format(&Rfc3339)
-            .unwrap_or_default();
-        let metadata = event.metadata();
-        let mut fields = Fields::default();
-        event.record(&mut fields);
         let dispatch = self.dispatch.get().and_then(WeakDispatch::upgrade);
         let trace_id = ctx
             .lookup_current()
             .zip(dispatch)
             .and_then(|(span, dispatch)| {
                 tracing_opentelemetry::get_otel_context(&span.id(), &dispatch)
-                    .map(|cx| cx.span().span_context().clone())
-                    .filter(opentelemetry::trace::SpanContext::is_valid)
-                    .map(|sc| sc.trace_id().to_string())
-            });
+            })
+            .and_then(|cx| trace_id(&cx));
 
-        if self.json {
-            let mut line = Map::new();
-            line.insert("timestamp".into(), timestamp.into());
-            line.insert("level".into(), metadata.level().as_str().into());
-            line.insert("target".into(), metadata.target().into());
-            line.insert("message".into(), fields.message.unwrap_or_default().into());
-            for (key, value) in fields.values {
-                line.insert(key, value);
-            }
-            if let Some(trace_id) = trace_id {
-                line.insert("trace_id".into(), trace_id.into());
-            }
-            writeln!(writer, "{}", Value::Object(line))
-        } else {
-            write!(
-                writer,
-                "{timestamp} {:>5} {}: {}",
-                metadata.level(),
-                metadata.target(),
-                fields.message.unwrap_or_default()
-            )?;
-            for (key, value) in fields.values {
-                write!(writer, " {key}={value}")?;
-            }
-            if let Some(trace_id) = trace_id {
-                write!(writer, " trace_id={trace_id}")?;
-            }
-            writeln!(writer)
+        if !self.json {
+            // The built-in format (spans and their fields included), plus the trace id.
+            let mut line = String::new();
+            Format::default().format_event(ctx, Writer::new(&mut line), event)?;
+            let line = line.trim_end_matches('\n');
+            return match trace_id {
+                Some(trace_id) => writeln!(writer, "{line} trace_id={trace_id}"),
+                None => writeln!(writer, "{line}"),
+            };
         }
+
+        let metadata = event.metadata();
+        let mut fields = Fields::default();
+        event.record(&mut fields);
+        let mut line = Map::new();
+        let timestamp = time::OffsetDateTime::now_utc()
+            .format(&Rfc3339)
+            .unwrap_or_default();
+        line.insert("timestamp".into(), timestamp.into());
+        line.insert("level".into(), metadata.level().as_str().into());
+        line.insert("target".into(), metadata.target().into());
+        line.insert("message".into(), fields.message.unwrap_or_default().into());
+        for (key, value) in fields.values {
+            line.insert(key, value);
+        }
+        if let Some(trace_id) = trace_id {
+            line.insert("trace_id".into(), trace_id.into());
+        }
+        writeln!(writer, "{}", Value::Object(line))
     }
 }
 
@@ -289,6 +287,11 @@ impl Visit for Fields {
 
     fn record_u64(&mut self, field: &Field, value: u64) {
         self.insert(field, value.into());
+    }
+
+    fn record_f64(&mut self, field: &Field, value: f64) {
+        let number = serde_json::Number::from_f64(value).map_or(Value::Null, Value::Number);
+        self.insert(field, number);
     }
 
     fn record_bool(&mut self, field: &Field, value: bool) {
