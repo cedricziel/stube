@@ -22,7 +22,7 @@ Each `##` group is one PR (< ~500 changed lines). This is change 4; groups 1–1
 - [x] 3.3 Implement `remove_object` (tuples as object or subject, audit; link revocation hooks in once links exist in group 11); test first: `write::tests::remove_object_deletes_tuples_both_sides` and `remove_object_bumps_acl_epoch`.
 - [x] 3.4 Implement `acl_epoch` for modules (R70): returns the epoch of the transaction's household, available through `ctx.authz()` once 7.2 wires the engine; test first: `write::tests::module_reads_acl_epoch_that_rises_after_share` and `acl_epoch_of_other_household_not_readable`.
 - [x] 3.5 Fold visibility-tuple expiry into `acl_epoch` (D16): `expiry_watermark` column and `authz_tuples_by_expiry` index in `0001_tuples`; `acl_epoch` bumps the epoch once when a visibility tuple expired after the watermark; test first: `write::tests::expired_visibility_tuple_bumps_epoch_before_prune` (asserts the same increase as deleting the tuple), `expired_non_visibility_tuple_keeps_epoch`, `second_read_after_expiry_does_not_bump_again`.
-- [ ] 3.6 Retain removed objects' tuples (D11): `core.authz_removed_tuples` in `0001_tuples`, `remove_object` moves tuples there, `check_removed` (plus `check-removed` in `authz.wit`) evaluates against them; test first: `write::tests::removed_viewer_check_removed_true`, `never_shared_member_check_removed_false`, `removed_tuples_ignored_by_check_list_and_explain`, `check_removed_of_other_household_not_readable`.
+- [x] 3.6 Retain removed objects' tuples (D11): `core.authz_removed_tuples` in `0001_tuples`, `remove_object` moves tuples there in the same statement; test first: `write::tests::remove_object_retains_tuples_for_check_removed`, `retained_tuples_stay_in_their_household`. (Evaluating them, `check_removed`, needs the engine: task 4.5.)
 
 ## 4. Check evaluation
 
@@ -30,6 +30,7 @@ Each `##` group is one PR (< ~500 changed lines). This is change 4; groups 1–1
 - [ ] 4.2 Object walk: direct (one probe), computed userset, arrow, `Household` term, union, expiry filter, virtual household relations; test first: `engine::tests::editors_can_view`, `inherits_from_parent_chain`, `sibling_grant_does_not_leak`, `household_edit_audience_excludes_guest`, `household_term_grants_admin_without_query`, `expired_tuple_grants_nothing`, `role_change_takes_effect_without_tuples`.
 - [ ] 4.3 Depth limit and cycle markers with taint propagation, metric `stube_authz_depth_exceeded_total`; test first: `engine::tests::chain_of_40_is_denied_and_counted`, `truncated_walk_does_not_poison_shallower_check`, `cycle_cut_is_not_memoised`.
 - [ ] 4.4 Fail closed on undeclared type or permission; test first: `engine::tests::undeclared_permission_is_error_not_grant` and `check_on_core_account_grants_nothing`.
+- [ ] 4.5 `check_removed` (plus `check-removed` in `authz.wit`, an additive `Authz` method) evaluates a permission with removed objects' own tuples (and removed ancestors' through arrows) from `core.authz_removed_tuples` and everything else from the live graph (D11); test first: `engine::tests::removed_viewer_check_removed_true`, `never_shared_member_check_removed_false`, `removed_tuples_ignored_by_check_list_and_explain`, `check_removed_of_other_household_not_readable`.
 
 ## 5. Consistency, cache, batch and access
 

@@ -309,7 +309,9 @@ pub async fn write(
 }
 
 /// Removes every tuple naming `object` as object or subject, auditing each, and moves
-/// the ACL epoch (D11, D16). Call it in the transaction that deletes the object.
+/// the ACL epoch (D11, D16). Call it in the transaction that deletes the object. The
+/// tuples move to `core.authz_removed_tuples`, which only `check_removed` reads, for
+/// the 30-day change-log window.
 ///
 /// # Errors
 ///
@@ -332,9 +334,13 @@ pub async fn remove_object(
     }
     lock_household(tx.conn(), household).await?;
     let removed: Vec<TupleRow> = sqlx::query_as(
-        "DELETE FROM core.authz_tuples \
-          WHERE household_id = $1 \
-            AND ((object_type = $2 AND object_id = $3) OR (subject_type = $2 AND subject_id = $3)) \
+        "WITH removed AS ( \
+           DELETE FROM core.authz_tuples \
+            WHERE household_id = $1 \
+              AND ((object_type = $2 AND object_id = $3) \
+                OR (subject_type = $2 AND subject_id = $3)) \
+           RETURNING *) \
+         INSERT INTO core.authz_removed_tuples SELECT *, now() FROM removed \
          RETURNING object_type, object_id, relation, subject_type, subject_id, \
                    subject_relation, expires_at",
     )
@@ -1027,6 +1033,68 @@ mod tests {
             matches!(result, Err(stube_sdk::AuthzError::Invalid(_))),
             "{result:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn remove_object_retains_tuples_for_check_removed() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let schema = test_schema();
+        let mut tx = fx.tx(h).await;
+        let (f, viewer) = (folder(), account());
+        let add = [
+            TupleWrite::permanent(TupleKey::new(f.clone(), "viewer", viewer.clone())),
+            TupleWrite::permanent(TupleKey::new(folder(), "viewer", account())),
+        ];
+        super::write(&mut tx, &schema, &actor(h), &add, &[])
+            .await
+            .unwrap();
+
+        super::remove_object(&mut tx, &schema, &actor(h), &f)
+            .await
+            .unwrap();
+
+        let retained: Vec<(Uuid, String, Uuid)> =
+            sqlx::query_as("SELECT object_id, relation, subject_id FROM core.authz_removed_tuples")
+                .fetch_all(tx.conn())
+                .await
+                .unwrap();
+        assert_eq!(retained, [(f.id, "viewer".to_owned(), viewer.id)]);
+        // Live evaluation never sees them: they are gone from the tuple table.
+        let live: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM core.authz_tuples WHERE object_id = $1")
+                .bind(f.id)
+                .fetch_one(tx.conn())
+                .await
+                .unwrap();
+        assert_eq!(live, 0);
+    }
+
+    #[tokio::test]
+    async fn retained_tuples_stay_in_their_household() {
+        let fx = Fixture::new().await;
+        let a = fx.household("A").await;
+        let b = fx.household("B").await;
+        let schema = test_schema();
+        let mut tx = fx.tx(a).await;
+        let f = folder();
+        let add = [TupleWrite::permanent(TupleKey::new(
+            f.clone(),
+            "viewer",
+            account(),
+        ))];
+        super::write(&mut tx, &schema, &actor(a), &add, &[])
+            .await
+            .unwrap();
+        super::remove_object(&mut tx, &schema, &actor(a), &f)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+
+        let mut tx = fx.tx(b).await;
+        assert_eq!(count(&mut tx, "authz_removed_tuples").await, 0);
+        let mut tx = fx.tx(a).await;
+        assert_eq!(count(&mut tx, "authz_removed_tuples").await, 1);
     }
 
     #[tokio::test]
