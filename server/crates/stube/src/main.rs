@@ -28,6 +28,9 @@ async fn main() -> ExitCode {
         }
     };
     stube::install_panic_hook();
+    if let Some(error) = telemetry.export_error() {
+        tracing::warn!(%error, "OTLP exporter unavailable; traces are not exported");
+    }
 
     let exit = match serve(&core).await {
         Ok(()) => ExitCode::SUCCESS,

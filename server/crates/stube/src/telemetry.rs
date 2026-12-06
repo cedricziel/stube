@@ -15,6 +15,7 @@ use tower_http::trace::TraceLayer;
 
 use opentelemetry::propagation::{Extractor, TextMapPropagator};
 use opentelemetry::trace::{TraceContextExt, TracerProvider as _};
+use opentelemetry_otlp::WithExportConfig as _;
 use opentelemetry_sdk::Resource;
 use opentelemetry_sdk::propagation::TraceContextPropagator;
 use opentelemetry_sdk::trace::{Sampler, SdkTracerProvider, SpanExporter, TracerProviderBuilder};
@@ -25,6 +26,7 @@ use tracing::dispatcher::WeakDispatch;
 use tracing::field::{Field, Visit};
 use tracing::{Dispatch, Event, Span, Subscriber};
 use tracing_opentelemetry::OpenTelemetrySpanExt;
+use tracing_subscriber::filter::{LevelFilter, Targets};
 use tracing_subscriber::fmt::format::{Format, Writer};
 use tracing_subscriber::fmt::{FmtContext, FormatEvent, FormatFields, MakeWriter};
 use tracing_subscriber::layer::{Layer as _, SubscriberExt};
@@ -38,10 +40,24 @@ use crate::config::{LogFormat, ObservabilityConfig};
 #[derive(Debug)]
 pub struct Telemetry {
     provider: SdkTracerProvider,
+    export: Export,
+}
+
+/// Whether finished spans go to an OTLP collector.
+#[derive(Debug)]
+enum Export {
+    /// No collector is configured.
+    Off,
+    /// Spans are exported.
+    On,
+    /// A collector is configured but its exporter could not be built.
+    Failed(String),
 }
 
 impl Telemetry {
     /// The subscriber for `config`, writing log lines to `writer`, and its telemetry.
+    /// Exports over OTLP only when `observability.otlp_endpoint` is set (the environment
+    /// is read by [`Telemetry::install`] alone); exporting needs a Tokio runtime.
     /// `filter` is `RUST_LOG` when set, else `observability.log_filter`.
     pub fn subscriber<W>(
         config: &ObservabilityConfig,
@@ -52,17 +68,51 @@ impl Telemetry {
     where
         W: for<'w> MakeWriter<'w> + Send + Sync + 'static,
     {
-        Self::build(
+        Self::with_otlp(
             config,
             filter,
             writer,
             redactor,
-            SdkTracerProvider::builder(),
+            config.otlp_endpoint.is_some(),
         )
     }
 
+    /// The subscriber with a batch OTLP exporter when `export` is set; the exporter
+    /// takes `observability.otlp_endpoint`, else reads the `OTEL_EXPORTER_OTLP_*`
+    /// variables. Needs a Tokio runtime when exporting.
+    fn with_otlp<W>(
+        config: &ObservabilityConfig,
+        filter: EnvFilter,
+        writer: W,
+        redactor: Redactor,
+        export: bool,
+    ) -> (Dispatch, Self)
+    where
+        W: for<'w> MakeWriter<'w> + Send + Sync + 'static,
+    {
+        let mut builder = SdkTracerProvider::builder();
+        let mut state = Export::Off;
+        if export {
+            let mut exporter = opentelemetry_otlp::SpanExporter::builder().with_tonic();
+            if let Some(endpoint) = &config.otlp_endpoint {
+                exporter = exporter.with_endpoint(endpoint.as_str());
+            }
+            match exporter.build() {
+                Ok(exporter) => {
+                    builder = builder.with_batch_exporter(exporter);
+                    state = Export::On;
+                }
+                // Logging is not up yet; the caller reports it once it is.
+                Err(error) => state = Export::Failed(error.to_string()),
+            }
+        }
+        let (dispatch, mut telemetry) = Self::build(config, filter, writer, redactor, builder);
+        telemetry.export = state;
+        (dispatch, telemetry)
+    }
+
     /// Like [`Telemetry::subscriber`], exporting every finished span to `exporter` as it
-    /// ends.
+    /// ends, instead of to a configured OTLP collector.
     pub fn with_exporter<W, E>(
         config: &ObservabilityConfig,
         filter: EnvFilter,
@@ -108,7 +158,11 @@ impl Telemetry {
         // The log filter applies to log lines only: request spans exist (and carry trace
         // ids) at every log level.
         let subscriber = Registry::default()
-            .with(tracing_opentelemetry::layer().with_tracer(tracer))
+            .with(
+                tracing_opentelemetry::layer()
+                    .with_tracer(tracer)
+                    .with_filter(not_exporter_internals()),
+            )
             .with(
                 tracing_subscriber::fmt::layer()
                     .with_ansi(false)
@@ -120,7 +174,13 @@ impl Telemetry {
         // Set once, right here; the formatter cannot use the thread's default dispatcher
         // while an event is being dispatched.
         let _ = own_dispatch.set(dispatch.downgrade());
-        (dispatch, Self { provider })
+        (
+            dispatch,
+            Self {
+                provider,
+                export: Export::Off,
+            },
+        )
     }
 
     /// Installs the subscriber for `config` as the process default, logging to stdout.
@@ -131,10 +191,27 @@ impl Telemetry {
     pub fn install(config: &ObservabilityConfig, redactor: Redactor) -> Result<Self, TryInitError> {
         let filter = EnvFilter::try_from_default_env()
             .unwrap_or_else(|_| EnvFilter::new(&config.log_filter));
-        let (dispatch, telemetry) = Self::subscriber(config, filter, std::io::stdout, redactor);
+        let export = exports_traces(config, |name| std::env::var(name).ok());
+        let (dispatch, telemetry) =
+            Self::with_otlp(config, filter, std::io::stdout, redactor, export);
         // Also forwards records of crates that use the `log` crate.
         dispatch.try_init()?;
         Ok(telemetry)
+    }
+
+    /// Whether spans are exported to an OTLP collector (only when one is configured).
+    #[must_use]
+    pub const fn exports(&self) -> bool {
+        matches!(self.export, Export::On)
+    }
+
+    /// Why the configured OTLP exporter could not be built; spans are then not exported.
+    #[must_use]
+    pub fn export_error(&self) -> Option<&str> {
+        match &self.export {
+            Export::Failed(error) => Some(error),
+            Export::Off | Export::On => None,
+        }
     }
 
     /// Flushes and stops the tracer provider.
@@ -143,6 +220,40 @@ impl Telemetry {
             tracing::warn!(%error, "tracer provider did not shut down cleanly");
         }
     }
+}
+
+/// Spans and events of the export path itself (gRPC, HTTP/2, `OpenTelemetry`'s own
+/// logs) are never traced: exporting them would make every export produce more to
+/// export.
+fn not_exporter_internals() -> Targets {
+    Targets::new()
+        .with_default(LevelFilter::TRACE)
+        .with_targets(
+            [
+                "h2",
+                "hyper",
+                "hyper_util",
+                "tonic",
+                "tower",
+                "opentelemetry",
+                "opentelemetry_sdk",
+                "opentelemetry_otlp",
+            ]
+            .map(|target| (target, LevelFilter::OFF)),
+        )
+}
+
+/// Whether a collector is configured: `observability.otlp_endpoint`, or one of the
+/// standard `OTEL_EXPORTER_OTLP_ENDPOINT` / `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`
+/// variables. Otherwise nothing is exported and no telemetry connection is opened.
+fn exports_traces(config: &ObservabilityConfig, env: impl Fn(&str) -> Option<String>) -> bool {
+    config.otlp_endpoint.is_some()
+        || [
+            "OTEL_EXPORTER_OTLP_ENDPOINT",
+            "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
+        ]
+        .iter()
+        .any(|name| env(name).is_some_and(|v| !v.trim().is_empty()))
 }
 
 /// Wraps `router` so every request runs in a span that continues an incoming W3C
@@ -632,5 +743,34 @@ pub(crate) mod tests {
         let redactor = Redactor::new([r#"pa"ss\1word"#.to_owned()]);
         let escaped = format!("{:?}", r#"pa"ss\1word"#);
         assert!(!redactor.scrub(&escaped).contains("ss"), "{escaped}");
+    }
+
+    #[test]
+    fn no_exporter_without_endpoint() {
+        let config = json_config();
+        assert!(!exports_traces(&config, |_| None));
+        assert!(!exports_traces(&config, |_| Some(String::new())));
+        assert!(exports_traces(&config, |name| {
+            (name == "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT").then(|| "http://env:4317".into())
+        }));
+        let mut configured = json_config();
+        configured.otlp_endpoint = Some("http://collector:4317".parse().unwrap());
+        assert!(exports_traces(&configured, |_| None));
+    }
+
+    #[test]
+    fn exporter_internals_are_never_traced() {
+        let filter = not_exporter_internals();
+        assert!(filter.would_enable("stube::telemetry", &tracing::Level::TRACE));
+        for target in [
+            "h2::proto::connection",
+            "tonic::transport",
+            "opentelemetry_sdk",
+        ] {
+            assert!(
+                !filter.would_enable(target, &tracing::Level::ERROR),
+                "{target}"
+            );
+        }
     }
 }

@@ -100,7 +100,7 @@ Each group is one PR (under ~500 changed lines). Within a task, write the named 
 - [x] 14.1 Install the subscriber (text/JSON, `RUST_LOG` over `observability.log_filter`) and the always-on tracer provider; prove with failing test `telemetry::tests::json_log_line_has_trace_id`
 - [x] 14.2 W3C trace context and request spans with route template only; prove with failing tests `tests/tracing.rs::continues_incoming_traceparent`, `tests/tracing.rs::generates_trace_id_without_traceparent`, `tests/tracing.rs::never_records_authorization_cookie_or_query`
 - [x] 14.3 `trace_id` in `internal` problems, and the `Redactor` scrubbing secret values and URL credentials from panic and error logs; prove with failing tests `tests/tracing.rs::internal_problem_trace_id_matches_log`, `tests/tracing.rs::panic_log_redacts_secrets_and_keeps_trace_id`, `telemetry::tests::redactor_strips_url_userinfo`
-- [ ] 14.4 OTLP exporter only when configured; prove with failing tests `telemetry::tests::no_exporter_without_endpoint`, `tests/tracing.rs::exports_spans_to_configured_collector`
+- [x] 14.4 OTLP exporter only when configured; prove with failing tests `telemetry::tests::no_exporter_without_endpoint`, `tests/tracing.rs::exports_spans_to_configured_collector`
 
 ## 15. Metrics and admin listener (`stube`)
 
