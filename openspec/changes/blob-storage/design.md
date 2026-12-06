@@ -45,7 +45,7 @@ pub struct BlobHash([u8; 32]);            // FromStr/Display = 64 lowercase hex 
 pub struct BlobMeta { pub hash: BlobHash, pub size: u64, pub sha256: [u8; 32],
                       pub media_type: Option<String>, pub created_at: OffsetDateTime }
 #[non_exhaustive]
-pub enum ByteRange { Full, From(u64), Bounded { first: u64, last: u64 }, Suffix(u64) }
+pub enum ByteRange { Full, StartingAt(u64), Bounded { first: u64, last: u64 }, Suffix(u64) }
 #[non_exhaustive]
 pub struct BlobRead { pub meta: BlobMeta, pub range: std::ops::Range<u64>, pub body: ByteStream }
 pub type ByteStream = BoxStream<'static, Result<Bytes, std::io::Error>>;

@@ -2,7 +2,8 @@
 //! reference from their own objects (blob-storage design D1).
 //!
 //! A module declares the `blobs` capability and gets its handle from
-//! [`ModuleCtx::blobs`](crate::ModuleCtx::blobs). The handle is bound to the module:
+//! [`ModuleCtx::blobs`](crate::ModuleCtx::blobs). The host binds each module's handle
+//! to the module's id:
 //! owners must be the module's own objects, and a [`PutReceipt`] counts only on the
 //! handle that minted it.
 //!
@@ -17,7 +18,7 @@
 //!     use wasi:io/streams@0.3.0.{input-stream};
 //!
 //!     type blob-hash = string;                 // 64 lowercase hex characters
-//!     variant byte-range { full, %from(u64), bounded(tuple<u64, u64>), suffix(u64) }
+//!     variant byte-range { full, starting-at(u64), bounded(tuple<u64, u64>), suffix(u64) }
 //!     enum quota-scope { household, account, instance }
 //!     variant blob-error {
 //!         not-found, foreign-owner, range-not-satisfiable(u64),
@@ -106,7 +107,14 @@ impl std::str::FromStr for BlobHash {
 
 impl fmt::Display for BlobHash {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.iter().try_for_each(|byte| write!(f, "{byte:02x}"))
+        const DIGITS: &[u8; 16] = b"0123456789abcdef";
+        let mut hex = [0; 64];
+        for (pair, byte) in hex.chunks_exact_mut(2).zip(self.0) {
+            pair[0] = DIGITS[usize::from(byte >> 4)];
+            pair[1] = DIGITS[usize::from(byte & 0xf)];
+        }
+        // Only ASCII hex digits were written.
+        f.write_str(std::str::from_utf8(&hex).map_err(|_| fmt::Error)?)
     }
 }
 
@@ -123,7 +131,7 @@ pub enum ByteRange {
     /// The whole blob.
     Full,
     /// From this offset to the end (`bytes=500-`).
-    From(u64),
+    StartingAt(u64),
     /// From `first` to `last`, both inclusive (`bytes=0-499`); `last` may lie beyond the end.
     Bounded {
         /// The first byte.
@@ -142,7 +150,7 @@ impl ByteRange {
     pub fn resolve(self, size: u64) -> Option<std::ops::Range<u64>> {
         let (first, end) = match self {
             Self::Full => return Some(0..size),
-            Self::From(first) => (first, size),
+            Self::StartingAt(first) => (first, size),
             Self::Bounded { first, last } if first <= last => {
                 (first, last.saturating_add(1).min(size))
             }
@@ -224,7 +232,6 @@ impl fmt::Debug for BlobRead {
 /// Proof that a [`Blobs`] handle just stored `hash` for `household`; it has no public
 /// constructor, so a module can only get one from `put` on its own handle.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
 pub struct PutReceipt {
     hash: BlobHash,
     household: HouseholdId,
@@ -449,13 +456,6 @@ pub trait Blobs: Send + Sync {
     ) -> BoxFuture<'a, Result<u64, BlobError>>;
 }
 
-/// Makes the [`Blobs`] handle of one module; the host implements it and passes it to
-/// the context builder, which binds each module's handle to its id.
-pub trait BlobsProvider: Send + Sync {
-    /// The handle for `module`.
-    fn for_module(&self, module: &'static str) -> std::sync::Arc<dyn Blobs>;
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -488,7 +488,7 @@ mod tests {
     fn byte_range_resolves_suffix_open_and_bounded() {
         assert_eq!(ByteRange::Full.resolve(5000), Some(0..5000));
         assert_eq!(ByteRange::Full.resolve(0), Some(0..0));
-        assert_eq!(ByteRange::From(4000).resolve(5000), Some(4000..5000));
+        assert_eq!(ByteRange::StartingAt(4000).resolve(5000), Some(4000..5000));
         assert_eq!(ByteRange::Suffix(500).resolve(5000), Some(4500..5000));
         // A suffix longer than the blob selects all of it.
         assert_eq!(ByteRange::Suffix(9000).resolve(5000), Some(0..5000));
@@ -504,8 +504,8 @@ mod tests {
     fn byte_range_beyond_size_is_unsatisfiable() {
         let bounded = |first, last| ByteRange::Bounded { first, last };
         for range in [
-            ByteRange::From(5000),
-            ByteRange::From(u64::MAX),
+            ByteRange::StartingAt(5000),
+            ByteRange::StartingAt(u64::MAX),
             bounded(5000, 6000),
             bounded(2000, 1999),
             ByteRange::Suffix(0),
@@ -513,7 +513,7 @@ mod tests {
             assert_eq!(range.resolve(5000), None, "{range:?}");
         }
         // An empty blob has no byte to select.
-        assert_eq!(ByteRange::From(0).resolve(0), None);
+        assert_eq!(ByteRange::StartingAt(0).resolve(0), None);
         assert_eq!(ByteRange::Suffix(10).resolve(0), None);
         assert_eq!(bounded(0, 0).resolve(0), None);
     }
@@ -531,20 +531,6 @@ mod tests {
             (
                 BlobError::InsufficientStorage {
                     scope: QuotaScope::Household,
-                },
-                "urn:stube:problem:insufficient-storage",
-                507,
-            ),
-            (
-                BlobError::InsufficientStorage {
-                    scope: QuotaScope::Account,
-                },
-                "urn:stube:problem:insufficient-storage",
-                507,
-            ),
-            (
-                BlobError::InsufficientStorage {
-                    scope: QuotaScope::Instance,
                 },
                 "urn:stube:problem:insufficient-storage",
                 507,

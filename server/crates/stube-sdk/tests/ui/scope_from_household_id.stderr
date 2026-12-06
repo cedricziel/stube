@@ -1,7 +1,7 @@
-error[E0277]: the trait bound `TxScope: std::convert::From<Id<stube_sdk::ids::Household>>` is not satisfied
+error[E0277]: the trait bound `TxScope: From<Id<stube_sdk::ids::Household>>` is not satisfied
  --> tests/ui/scope_from_household_id.rs:7:37
   |
 7 |     let _scope: TxScope = household.into();
-  |                                     ^^^^ the trait `std::convert::From<Id<stube_sdk::ids::Household>>` is not implemented for `TxScope`
+  |                                     ^^^^ the trait `From<Id<stube_sdk::ids::Household>>` is not implemented for `TxScope`
   |
   = note: required for `Id<stube_sdk::ids::Household>` to implement `Into<TxScope>`

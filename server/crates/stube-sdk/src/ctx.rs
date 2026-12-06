@@ -413,14 +413,6 @@ impl ModuleCtxBuilder {
         self
     }
 
-    /// Registers the blob store for the `blobs` capability, bound to this module.
-    #[cfg(any(test, feature = "core-mint"))]
-    #[must_use]
-    pub fn blobs(self, provider: &dyn crate::blobs::BlobsProvider) -> Self {
-        let handle = provider.for_module(self.inner.module);
-        self.service::<dyn Blobs>(Capability::Blobs, handle)
-    }
-
     /// Registers the instance sealer; every module gets it.
     #[cfg(any(test, feature = "core-mint"))]
     #[must_use]
@@ -491,7 +483,9 @@ impl fmt::Debug for ModuleCtxBuilder {
 mod tests {
     use super::*;
     use crate::Manifest;
-    use crate::blobs::BlobsProvider;
+    use crate::blobs::{
+        BlobError, BlobHash, BlobMeta, BlobRead, ByteRange, ByteStream, Grant, PutReceipt,
+    };
 
     struct NoSealer;
 
@@ -888,72 +882,56 @@ mod tests {
         assert_eq!(names, ["stube_a_b_x", "stube_files_latency_count"]);
     }
 
-    /// A blob store whose `put` reports the module it was bound to in its receipt.
+    /// A blob store whose `put` reports the module it was bound to in its receipt, as
+    /// the host binds each module's handle.
     struct BoundBlobs(&'static str);
 
     impl Blobs for BoundBlobs {
         fn put<'a>(
             &'a self,
             scope: &'a TxScope,
-            _: crate::blobs::ByteStream,
-            _: Option<crate::blobs::BlobHash>,
+            _: ByteStream,
+            _: Option<BlobHash>,
             _: Option<&'a str>,
-        ) -> BoxFuture<
-            'a,
-            Result<(crate::blobs::BlobMeta, crate::blobs::PutReceipt), crate::blobs::BlobError>,
-        > {
-            let hash = crate::blobs::BlobHash::from_bytes([7; 32]);
-            let meta = crate::blobs::BlobMeta::new(
-                hash,
-                0,
-                [0; 32],
-                None,
-                time::OffsetDateTime::UNIX_EPOCH,
-            );
-            let receipt = crate::blobs::PutReceipt::mint(hash, scope.household(), self.0);
+        ) -> BoxFuture<'a, Result<(BlobMeta, PutReceipt), BlobError>> {
+            let hash = BlobHash::from_bytes([7; 32]);
+            let meta = BlobMeta::new(hash, 0, [0; 32], None, time::OffsetDateTime::UNIX_EPOCH);
+            let receipt = PutReceipt::mint(hash, scope.household(), self.0);
             Box::pin(async move { Ok((meta, receipt)) })
         }
         fn read<'a>(
             &'a self,
             _: &'a TxScope,
             _: &'a crate::GlobalId,
-            _: &'a crate::blobs::BlobHash,
-            _: crate::blobs::ByteRange,
-        ) -> BoxFuture<'a, Result<crate::blobs::BlobRead, crate::blobs::BlobError>> {
-            Box::pin(async { Err(crate::blobs::BlobError::NotFound) })
+            _: &'a BlobHash,
+            _: ByteRange,
+        ) -> BoxFuture<'a, Result<BlobRead, BlobError>> {
+            Box::pin(async { Err(BlobError::NotFound) })
         }
         fn reference<'a>(
             &'a self,
             _: &'a mut HouseholdTx,
             _: &'a crate::Principal,
-            _: &'a crate::blobs::BlobHash,
+            _: &'a BlobHash,
             _: &'a crate::GlobalId,
-            _: crate::blobs::Grant<'a>,
+            _: Grant<'a>,
             _: Option<&'a str>,
-        ) -> BoxFuture<'a, Result<(), crate::blobs::BlobError>> {
-            Box::pin(async { Err(crate::blobs::BlobError::NotFound) })
+        ) -> BoxFuture<'a, Result<(), BlobError>> {
+            Box::pin(async { Err(BlobError::NotFound) })
         }
         fn release<'a>(
             &'a self,
             _: &'a mut HouseholdTx,
             _: &'a crate::GlobalId,
-            _: Option<&'a crate::blobs::BlobHash>,
-        ) -> BoxFuture<'a, Result<u64, crate::blobs::BlobError>> {
+            _: Option<&'a BlobHash>,
+        ) -> BoxFuture<'a, Result<u64, BlobError>> {
             Box::pin(async { Ok(0) })
-        }
-    }
-
-    struct Provider;
-
-    impl BlobsProvider for Provider {
-        fn for_module(&self, module: &'static str) -> Arc<dyn Blobs> {
-            Arc::new(BoundBlobs(module))
         }
     }
 
     fn blobs_ctx(manifest: &Manifest) -> ModuleCtx {
         ModuleCtxBuilder::new(manifest, serde_json::Value::Null, metrics(manifest.id))
-            .blobs(&Provider)
+            .service::<dyn Blobs>(Capability::Blobs, Arc::new(BoundBlobs(manifest.id)))
             .sealer(test_sealer())
             .household_modules(test_household_modules())
             .build()
@@ -986,7 +964,7 @@ mod tests {
         let scope = TxScope::for_job(household, "x");
         for id in ["files", "photos"] {
             let ctx = blobs_ctx(&manifest(id));
-            let body: crate::blobs::ByteStream = Box::pin(Empty);
+            let body: ByteStream = Box::pin(Empty);
 
             let (_, receipt) = ctx
                 .blobs()
