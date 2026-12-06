@@ -81,7 +81,18 @@ pub(crate) fn with_lookup(router: Router, paths: Paths) -> Router {
     router.layer(middleware::from_fn_with_state(paths, lookup))
 }
 
-async fn lookup(State(paths): State<Paths>, mut request: Request, next: Next) -> Response {
+/// Runs [`route`] and puts the matched template on the response too, for a host that
+/// mounts the router behind a fallback, whose own layers see no `MatchedPath`.
+async fn lookup(paths: State<Paths>, request: Request, next: Next) -> Response {
+    let template = request.extensions().get::<MatchedPath>().cloned();
+    let mut response = route(paths, request, next).await;
+    if let Some(template) = template {
+        response.extensions_mut().insert(template);
+    }
+    response
+}
+
+async fn route(State(paths): State<Paths>, mut request: Request, next: Next) -> Response {
     let matched = request
         .extensions()
         .get::<MatchedPath>()
@@ -147,6 +158,8 @@ mod tests {
     use stube_sdk::openapi::openapi::path::Operation;
     use stube_sdk::{ProtocolSpec, RouteMeta, RouteSpec, WellKnownClaim};
 
+    use tower::ServiceExt;
+
     use super::*;
     use crate::RouteTable;
     use crate::testing::{TestModule, contributions, ctx, send};
@@ -202,6 +215,20 @@ mod tests {
         assert_eq!((status, body.as_str()), (StatusCode::OK, "folder"));
         let (status, _, _) = send(app, "HEAD", "/api/files/v1/folders/x", &[]).await;
         assert_eq!(status, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn response_carries_the_matched_template() {
+        let response = app(vec![files()])
+            .oneshot(
+                Request::get("/api/files/v1/folders/x")
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let template = response.extensions().get::<MatchedPath>().unwrap();
+        assert_eq!(template.as_str(), "/api/files/v1/folders/{id}");
     }
 
     #[tokio::test]

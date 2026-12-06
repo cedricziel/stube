@@ -230,7 +230,7 @@ pub async fn serve(
     let (abort, aborted) = tokio::sync::watch::channel(false);
     let (identity_pages, identity_routes) = identity_routes();
     let routes = health.routes().merge(identity_routes).merge(extra_routes);
-    let (gateway, routes) = with_gateway_routes(routes, &table);
+    let (gateway, routes) = with_gateway_routes(routes);
     let app = abortable(
         crate::app_with_readiness(discovery, routes, readiness.clone(), &metrics, &cors_policy),
         aborted,
@@ -373,23 +373,15 @@ fn route_table(order: &stube_sdk::StartupOrder<'_>) -> stube_gateway::RouteTable
         .unwrap_or_else(|_| unreachable!("`load` built the same route table"))
 }
 
-/// `routes` plus the gateway's, mounted before startup (handlers need their module's
-/// context) and filled in by [`start_identity_and_modules`]. Each template is mounted
-/// on its own, so the outer layers see the matched template; every other path is
-/// `404 not-found`, during startup too.
-fn with_gateway_routes(
-    routes: axum::Router,
-    table: &stube_gateway::RouteTable,
-) -> (LateRouter, axum::Router) {
-    let gateway = LateRouter::default();
-    let routes = table
-        .templates()
-        .fold(routes, |routes, template| {
-            routes.route_service(&template, gateway.clone())
-        })
-        .fallback(|| async {
-            stube_sdk::problem::Problem::core(stube_sdk::problem::CoreProblem::NotFound)
-        });
+/// `routes` with the gateway behind them, mounted before startup (handlers need their
+/// module's context) and filled in by [`start_identity_and_modules`]. As a fallback, so
+/// the gateway's router alone matches its paths (an outer match would capture each
+/// path parameter twice); its responses carry the matched template for the outer
+/// layers. Before startup completes, the paths the readiness gate lets through
+/// (`/metrics`) are `404 not-found`.
+fn with_gateway_routes(routes: axum::Router) -> (LateRouter, axum::Router) {
+    let gateway = LateRouter::answering(stube_sdk::problem::CoreProblem::NotFound);
+    let routes = routes.fallback_service(gateway.clone());
     (gateway, routes)
 }
 
@@ -441,13 +433,30 @@ async fn start_identity(
 }
 
 /// A router mounted before startup and filled in once its services exist;
-/// answers 503 until then (the readiness gate normally answers first).
-#[derive(Clone, Default)]
-struct LateRouter(Arc<std::sync::OnceLock<axum::Router>>);
+/// answers `unset` until then (503 by default; the readiness gate normally answers
+/// first).
+#[derive(Clone)]
+struct LateRouter {
+    router: Arc<std::sync::OnceLock<axum::Router>>,
+    unset: stube_sdk::problem::CoreProblem,
+}
+
+impl Default for LateRouter {
+    fn default() -> Self {
+        Self::answering(stube_sdk::problem::CoreProblem::NotReady)
+    }
+}
 
 impl LateRouter {
+    fn answering(unset: stube_sdk::problem::CoreProblem) -> Self {
+        Self {
+            router: Arc::default(),
+            unset,
+        }
+    }
+
     fn set(&self, router: axum::Router) {
-        let _ = self.0.set(router);
+        let _ = self.router.set(router);
     }
 }
 
@@ -464,7 +473,7 @@ impl tower::Service<axum::extract::Request> for LateRouter {
     }
 
     fn call(&mut self, request: axum::extract::Request) -> Self::Future {
-        let router = self.0.get().cloned();
+        let (router, unset) = (self.router.get().cloned(), self.unset);
         // The outer router matched its own template; the inner one matches again and
         // would append its template to a `MatchedPath` already there.
         let mut request = request;
@@ -475,7 +484,7 @@ impl tower::Service<axum::extract::Request> for LateRouter {
             match router {
                 Some(router) => tower::ServiceExt::oneshot(router, request).await,
                 None => Ok(axum::response::IntoResponse::into_response(
-                    stube_sdk::problem::Problem::core(stube_sdk::problem::CoreProblem::NotReady),
+                    stube_sdk::problem::Problem::core(unset),
                 )),
             }
         })

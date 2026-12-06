@@ -123,17 +123,6 @@ impl RouteTable {
             .fallback(|| async { Problem::core(CoreProblem::NotFound) })
     }
 
-    /// Every path template [`RouteTable::router`] serves: the routes' and the well-known
-    /// redirects'. A host that builds the router late mounts these in front of it, so its
-    /// own layers see each request's matched template.
-    pub fn templates(&self) -> impl Iterator<Item = String> + '_ {
-        self.paths.keys().cloned().chain(
-            self.well_known
-                .iter()
-                .map(|(name, _)| format!("/.well-known/{name}")),
-        )
-    }
-
     /// Every handler, mounted at its path.
     fn routes(&self, ctx_of: &dyn Fn(&'static str) -> ModuleCtx) -> Router {
         let mut contexts: BTreeMap<&str, ModuleCtx> = BTreeMap::new();
@@ -241,6 +230,9 @@ fn meta_problem(meta: &RouteMeta, kind: RouteKind) -> Option<&'static str> {
     match kind {
         _ if meta.streaming && replayed => {
             Some("a streaming route cannot be replayed by idempotency")
+        }
+        _ if !meta.streaming && meta.timeout.is_zero() => {
+            Some("a non-streaming route needs a positive timeout")
         }
         RouteKind::Rest if meta.error_format != ErrorFormat::Problem => {
             Some("REST routes render errors as problem documents")
@@ -450,25 +442,6 @@ mod tests {
         assert_eq!(status, StatusCode::NOT_FOUND);
     }
 
-    #[test]
-    fn templates_list_routes_and_well_known_names() {
-        let all = contributions(vec![TestModule::new("calendar", |c| {
-            c.add(rest(1, Method::GET, "/events", "e"))
-                .add(WellKnownClaim::new("caldav", "/dav/calendar/"))
-                .add(ProtocolSpec::new("/dav/calendar/", any(|| async {})));
-        })])
-        .unwrap();
-        let table = RouteTable::build(&all).unwrap();
-        assert_eq!(
-            table.templates().collect::<Vec<_>>(),
-            [
-                "/api/calendar/v1/events",
-                "/dav/calendar/",
-                "/.well-known/caldav"
-            ]
-        );
-    }
-
     #[tokio::test]
     async fn module_v2_routes_mount_beside_v1() {
         let app = app(vec![TestModule::new("files", |c| {
@@ -647,6 +620,16 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn zero_timeout_fails_startup() {
+        let found = errors(vec![TestModule::new("files", |c| {
+            let meta = RouteMeta::rest(&Method::GET).with_timeout(std::time::Duration::ZERO);
+            c.add(rest(1, Method::GET, "/x", "x").with_meta(meta));
+        })]);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].2, "a non-streaming route needs a positive timeout");
     }
 
     #[test]

@@ -89,11 +89,15 @@ async fn timeout(request: Request, next: Next) -> Response {
     if meta.meta.streaming {
         return next.run(request).await;
     }
-    let path = request.uri().path().to_owned();
+    // The template, never the path: paths can name private files.
+    let route = request
+        .extensions()
+        .get::<axum::extract::MatchedPath>()
+        .map(|matched| matched.as_str().to_owned());
     if let Ok(response) = tokio::time::timeout(meta.meta.timeout, next.run(request)).await {
         response
     } else {
-        tracing::error!(path, timeout = ?meta.meta.timeout, "request timed out");
+        tracing::error!(?route, timeout = ?meta.meta.timeout, "request timed out");
         rejection(Problem::core(CoreProblem::Internal))
     }
 }

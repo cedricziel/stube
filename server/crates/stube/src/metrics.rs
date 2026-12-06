@@ -118,6 +118,11 @@ impl Metrics {
                     .to_owned();
                 let started = Instant::now();
                 let response = next.run(request).await;
+                // The gateway matches behind a fallback and reports its template.
+                let route = match response.extensions().get::<MatchedPath>() {
+                    Some(matched) if route == "unmatched" => matched.as_str().to_owned(),
+                    _ => route,
+                };
                 metrics
                     .http
                     .get_or_create(&HttpLabels {

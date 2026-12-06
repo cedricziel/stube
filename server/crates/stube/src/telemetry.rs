@@ -268,6 +268,10 @@ pub fn with_request_spans(router: Router) -> Router {
                 |response: &Response<Body>, latency: Duration, span: &Span| {
                     let status = response.status().as_u16();
                     span.record("http.response.status_code", status);
+                    // The gateway matches behind a fallback and reports its template.
+                    if let Some(matched) = response.extensions().get::<MatchedPath>() {
+                        span.record("http.route", matched.as_str());
+                    }
                     tracing::info!(
                         status,
                         latency_ms = latency.as_secs_f64() * 1000.0,
