@@ -15,6 +15,7 @@ use stube_sdk::{
 };
 
 use crate::auth::{Verifiers, with_authentication};
+use crate::household::{HouseholdBinding, with_household_binding};
 use crate::limits::{with_body_limit, with_timeout};
 use crate::lookup::{PathMeta, Paths, well_known_routes, with_lookup};
 use crate::scope::with_scope_check;
@@ -112,12 +113,14 @@ impl RouteTable {
 
     /// The router serving every route, each handler with its module's context from
     /// `ctx_of` (called once per module), behind the route lookup, body limit,
-    /// authentication (with `verifiers`), scope and timeout layers; plus the well-known
-    /// redirects. Paths outside the table are `404 not-found`.
+    /// authentication (with `verifiers`), scope, household binding (with `binding`) and
+    /// timeout layers; plus the well-known redirects. Paths outside the table are
+    /// `404 not-found`.
     pub fn router(
         &self,
         ctx_of: &dyn Fn(&'static str) -> ModuleCtx,
         verifiers: &Verifiers,
+        binding: &HouseholdBinding,
     ) -> Router {
         let lookup: Paths = Arc::new(
             self.paths
@@ -126,7 +129,10 @@ impl RouteTable {
                 .collect(),
         );
         let inner = with_authentication(
-            with_scope_check(with_timeout(self.routes(ctx_of))),
+            with_scope_check(with_household_binding(
+                with_timeout(self.routes(ctx_of)),
+                binding.clone(),
+            )),
             verifiers.clone(),
         );
         with_lookup(with_body_limit(inner), lookup)
@@ -440,7 +446,11 @@ mod tests {
     fn app(modules: Vec<TestModule>) -> Router {
         RouteTable::build(&contributions(modules).unwrap())
             .unwrap()
-            .router(&ctx, &crate::testing::verifiers())
+            .router(
+                &ctx,
+                &crate::testing::verifiers(),
+                &crate::testing::binding(),
+            )
     }
 
     #[tokio::test]

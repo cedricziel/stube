@@ -197,7 +197,7 @@ mod tests {
         });
         RouteTable::build(&contributions(vec![files]).unwrap())
             .unwrap()
-            .router(&ctx, verifiers)
+            .router(&ctx, verifiers, &crate::testing::binding())
     }
 
     static DROPPED: AtomicBool = AtomicBool::new(false);
@@ -314,7 +314,11 @@ mod tests {
         let app = crate::with_error_rendering(
             RouteTable::build(&contributions(vec![calendar]).unwrap())
                 .unwrap()
-                .router(&ctx, &crate::testing::verifiers()),
+                .router(
+                    &ctx,
+                    &crate::testing::verifiers(),
+                    &crate::testing::binding(),
+                ),
         );
         let length = (2 * MIB).to_string();
         let headers = [("content-length", length.as_str())];

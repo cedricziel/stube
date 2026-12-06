@@ -210,7 +210,7 @@ async fn authenticate(verifiers: &Verifiers, mut request: Request, next: Next) -
 
 /// `401 unauthenticated` with the route's challenges: `Bearer` (with `error`, if any)
 /// and, where app passwords are accepted, `Basic realm="stube"`.
-fn challenge(app_passwords: bool, error: Option<&str>) -> Response {
+pub(crate) fn challenge(app_passwords: bool, error: Option<&str>) -> Response {
     let bearer = match error {
         Some(error) => format!("Bearer error=\"{error}\""),
         None => "Bearer".to_owned(),
@@ -295,7 +295,7 @@ mod tests {
         crate::with_error_rendering(
             RouteTable::build(&contributions(vec![files()]).unwrap())
                 .unwrap()
-                .router(&ctx, &verifiers),
+                .router(&ctx, &verifiers, &crate::testing::binding()),
         )
     }
 

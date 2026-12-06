@@ -1,0 +1,486 @@
+//! Household binding and module enablement (design §6, layer 11): a principal with a
+//! household reaches a handler only while that household exists and is not deleted, and
+//! only for modules the household has on. A gone household is `401 unauthenticated`
+//! with `invalid_token`, as if the token had been revoked; a module that is off is
+//! `404 not-found` (bare on protocol routes), as if it were not installed.
+//!
+//! The household's status is cached per (household, account) for 30 s; whether the
+//! module is on comes from the [`HouseholdModules`] service, which keeps its own,
+//! shorter cache so that a toggle is seen everywhere within 5 s.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use axum::Router;
+use axum::extract::Request;
+use axum::middleware::{self, Next};
+use axum::response::Response;
+use stube_db::{Db, DbError};
+use stube_sdk::household_modules::HouseholdModules;
+use stube_sdk::{
+    AccountId, AuthMethods, BoxFuture, CORE_ID, CoreProblem, HouseholdId, Principal, PrincipalKind,
+    Problem,
+};
+
+use crate::auth::challenge;
+use crate::errors::rejection;
+use crate::table::RouteEntry;
+
+/// How long a household's status is reused before it is read again.
+const STATUS_TTL: Duration = Duration::from_secs(30);
+
+/// Past this many cached statuses, expired ones are dropped before a new one is stored;
+/// if none has expired, the cache starts over.
+const MAX_CACHED: usize = 10_000;
+
+/// Whether a principal's household still accepts it.
+pub(crate) trait HouseholdStatus: Send + Sync {
+    /// Whether `household` exists and is not deleted.
+    fn active(
+        &self,
+        household: HouseholdId,
+        account: Option<AccountId>,
+    ) -> BoxFuture<'_, Result<bool, Problem>>;
+}
+
+/// [`HouseholdStatus`] read from `core.households` in an instance-scope transaction.
+struct PgHouseholdStatus {
+    db: Db,
+}
+
+impl HouseholdStatus for PgHouseholdStatus {
+    fn active(
+        &self,
+        household: HouseholdId,
+        _account: Option<AccountId>,
+    ) -> BoxFuture<'_, Result<bool, Problem>> {
+        Box::pin(async move {
+            let mut tx = self.db.instance_tx().await.map_err(|e| problem(&e))?;
+            let active: Option<bool> =
+                sqlx::query_scalar("SELECT deleted_at IS NULL FROM core.households WHERE id = $1")
+                    .bind(household)
+                    .fetch_optional(tx.conn())
+                    .await
+                    .map_err(|e| problem(&e.into()))?;
+            tx.commit().await.map_err(|e| problem(&e))?;
+            Ok(active.unwrap_or(false))
+        })
+    }
+}
+
+/// Pool exhaustion is overload (`not-ready`, retryable); anything else is logged and
+/// `internal`.
+fn problem(error: &DbError) -> Problem {
+    if matches!(
+        error,
+        DbError::Sqlx(sqlx::Error::PoolTimedOut | sqlx::Error::PoolClosed)
+    ) {
+        return Problem::core(CoreProblem::NotReady);
+    }
+    tracing::error!(%error, "reading the household's status failed");
+    Problem::core(CoreProblem::Internal)
+}
+
+type Clock = Arc<dyn Fn() -> Instant + Send + Sync>;
+
+/// Each (household, account)'s status and when it was read.
+type StatusCache = Mutex<HashMap<(HouseholdId, Option<AccountId>), (Instant, bool)>>;
+
+/// The household binding layer's state: the household status source, the module
+/// switches and the status cache.
+#[derive(Clone)]
+pub struct HouseholdBinding {
+    status: Arc<dyn HouseholdStatus>,
+    modules: Arc<dyn HouseholdModules>,
+    cache: Arc<StatusCache>,
+    now: Clock,
+}
+
+impl std::fmt::Debug for HouseholdBinding {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HouseholdBinding").finish_non_exhaustive()
+    }
+}
+
+impl HouseholdBinding {
+    /// A binding reading households from `db` and module switches from `modules`.
+    #[must_use]
+    pub fn new(db: Db, modules: Arc<dyn HouseholdModules>) -> Self {
+        Self::with_status(Arc::new(PgHouseholdStatus { db }), modules)
+    }
+
+    pub(crate) fn with_status(
+        status: Arc<dyn HouseholdStatus>,
+        modules: Arc<dyn HouseholdModules>,
+    ) -> Self {
+        Self {
+            status,
+            modules,
+            cache: Arc::default(),
+            now: Arc::new(Instant::now),
+        }
+    }
+
+    /// The same binding with `now` as its clock.
+    #[cfg(test)]
+    pub(crate) fn with_clock(mut self, now: impl Fn() -> Instant + Send + Sync + 'static) -> Self {
+        self.now = Arc::new(now);
+        self
+    }
+
+    /// Whether `household` accepts `account`'s requests, from the cache when it is
+    /// fresh. Failures are not cached.
+    async fn active(
+        &self,
+        household: HouseholdId,
+        account: Option<AccountId>,
+    ) -> Result<bool, Problem> {
+        let key = (household, account);
+        let now = (self.now)();
+        if let Ok(cache) = self.cache.lock()
+            && let Some((read, active)) = cache.get(&key)
+            && now.saturating_duration_since(*read) < STATUS_TTL
+        {
+            return Ok(*active);
+        }
+        let active = self.status.active(household, account).await?;
+        if let Ok(mut cache) = self.cache.lock() {
+            if cache.len() >= MAX_CACHED {
+                cache.retain(|_, (read, _)| now.saturating_duration_since(*read) < STATUS_TTL);
+                if cache.len() >= MAX_CACHED {
+                    cache.clear();
+                }
+            }
+            cache.insert(key, (now, active));
+        }
+        Ok(active)
+    }
+}
+
+/// Puts the household binding around `routes`; the scope check must wrap the result,
+/// and the authentication layer that one.
+pub(crate) fn with_household_binding(routes: Router, binding: HouseholdBinding) -> Router {
+    routes.layer(middleware::from_fn(move |request: Request, next: Next| {
+        let binding = binding.clone();
+        async move { bind(&binding, request, next).await }
+    }))
+}
+
+async fn bind(binding: &HouseholdBinding, request: Request, next: Next) -> Response {
+    let Some(principal) = request.extensions().get::<Principal>() else {
+        return next.run(request).await;
+    };
+    // Instance administration without a household: household-scoped extractors refuse
+    // it with `household-required`.
+    let Some(household) = principal.household_id() else {
+        return next.run(request).await;
+    };
+    let Some(entry) = request.extensions().get::<Arc<RouteEntry>>().cloned() else {
+        tracing::error!(route = ?crate::auth::template(&request), "no route entry to bind a household");
+        return rejection(Problem::core(CoreProblem::Internal));
+    };
+    // Membership is checked for principals acting as an account; links and service
+    // accounts belong to the household itself.
+    let account = match principal.kind() {
+        PrincipalKind::User | PrincipalKind::Agent => principal.account_id(),
+        _ => None,
+    };
+    match binding.active(household, account).await {
+        Ok(true) => {}
+        Ok(false) => {
+            let app_passwords = entry.meta.auth == AuthMethods::BearerOrAppPassword;
+            return challenge(app_passwords, Some("invalid_token"));
+        }
+        Err(problem) => return rejection(problem),
+    }
+    if entry.owner != CORE_ID {
+        match binding.modules.is_enabled(household, entry.owner).await {
+            Ok(true) => {}
+            Ok(false) => return rejection(Problem::core(CoreProblem::NotFound)),
+            Err(problem) => return rejection(problem),
+        }
+    }
+    next.run(request).await
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use axum::routing::{any, get};
+    use http::header::{CONTENT_TYPE, WWW_AUTHENTICATE};
+    use http::{Method, StatusCode};
+    use sqlx::Connection;
+    use stube_db::household_modules::{HouseholdModulesStore, ModuleAvailability};
+    use stube_db::households::Households;
+    use stube_db::testing::TestDb;
+    use stube_sdk::openapi::openapi::path::Operation;
+    use stube_sdk::{Jti, ProtocolSpec, RouteSpec};
+
+    use super::*;
+    use crate::testing::{
+        FakeAppPasswordVerifier, FakeVerifier, TestModule, contributions, ctx, send,
+    };
+    use crate::{RouteTable, Verifiers, with_error_rendering};
+
+    /// A user of `household` with read access to `files`.
+    fn member_of(household: HouseholdId) -> Principal {
+        Principal::mint(
+            PrincipalKind::User,
+            Jti::new("t"),
+            ["files:read", "core:read"].into_iter().collect(),
+        )
+        .with_account_id(stube_sdk::Id::new())
+        .with_household_id(household)
+    }
+
+    struct Fixture {
+        db: TestDb,
+        a: HouseholdId,
+        b: HouseholdId,
+        calls: Arc<AtomicUsize>,
+    }
+
+    impl Fixture {
+        async fn new() -> Self {
+            let db = TestDb::migrated().await.unwrap();
+            let households = Households::new(db.db().clone());
+            let a = households.create("A").await.unwrap().id;
+            let b = households.create("B").await.unwrap().id;
+            Self {
+                db,
+                a,
+                b,
+                calls: Arc::default(),
+            }
+        }
+
+        /// Stores household `household`'s choice for `module`, as its admin would.
+        async fn set_module(&self, household: HouseholdId, module: &str, enabled: bool) {
+            let mut admin = sqlx::PgConnection::connect(self.db.admin_url())
+                .await
+                .unwrap();
+            sqlx::query(
+                "INSERT INTO core.household_modules (household_id, module_id, enabled) \
+                 VALUES ($1, $2, $3)",
+            )
+            .bind(household)
+            .bind(module)
+            .bind(enabled)
+            .execute(&mut admin)
+            .await
+            .unwrap();
+        }
+
+        /// The binding over this database, with `now` as its clock.
+        fn binding(&self, now: impl Fn() -> Instant + Send + Sync + 'static) -> HouseholdBinding {
+            let modules = HouseholdModulesStore::new(
+                self.db.db().clone(),
+                [ModuleAvailability {
+                    id: "files".to_owned(),
+                    default_enabled: true,
+                    instance_enabled: true,
+                }],
+            );
+            HouseholdBinding::new(self.db.db().clone(), Arc::new(modules)).with_clock(now)
+        }
+
+        /// The pipeline with a `files` REST and protocol route and a core route,
+        /// accepting token `a` for household A, `b` for B and `ghost` for a household
+        /// that does not exist.
+        fn app(&self, binding: &HouseholdBinding) -> Router {
+            let rest_calls = Arc::clone(&self.calls);
+            let dav_calls = Arc::clone(&self.calls);
+            let core_calls = Arc::clone(&self.calls);
+            let modules = vec![
+                TestModule::new("files", move |c| {
+                    let rest_calls = Arc::clone(&rest_calls);
+                    let dav_calls = Arc::clone(&dav_calls);
+                    c.add(RouteSpec::new(
+                        1,
+                        Method::GET,
+                        "/items",
+                        get(move || async move {
+                            rest_calls.fetch_add(1, Ordering::SeqCst);
+                            "items"
+                        }),
+                        Operation::new(),
+                    ))
+                    .add(ProtocolSpec::new(
+                        "/dav/files/{*path}",
+                        any(move || async move {
+                            dav_calls.fetch_add(1, Ordering::SeqCst);
+                            "dav"
+                        }),
+                    ));
+                }),
+                TestModule::new(CORE_ID, move |c| {
+                    let core_calls = Arc::clone(&core_calls);
+                    c.add(RouteSpec::new(
+                        1,
+                        Method::GET,
+                        "/thing",
+                        get(move || async move {
+                            core_calls.fetch_add(1, Ordering::SeqCst);
+                            "thing"
+                        }),
+                        Operation::new(),
+                    ));
+                }),
+            ];
+            let verifiers = Verifiers::builder()
+                .token(Arc::new(
+                    FakeVerifier::default()
+                        .accept("a", member_of(self.a))
+                        .accept("b", member_of(self.b))
+                        .accept("ghost", member_of(HouseholdId::new())),
+                ))
+                .app_password(Arc::new(FakeAppPasswordVerifier::default()))
+                .build()
+                .unwrap();
+            with_error_rendering(
+                RouteTable::build(&contributions(modules).unwrap())
+                    .unwrap()
+                    .router(&ctx, &verifiers, binding),
+            )
+        }
+
+        fn calls(&self) -> usize {
+            self.calls.load(Ordering::SeqCst)
+        }
+    }
+
+    fn assert_invalid_token(status: StatusCode, headers: &http::HeaderMap, body: &str) {
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+        assert!(body.contains("urn:stube:problem:unauthenticated"), "{body}");
+        assert_eq!(headers[WWW_AUTHENTICATE], "Bearer error=\"invalid_token\"");
+    }
+
+    #[tokio::test]
+    async fn deleted_household_token_is_401() {
+        let fixture = Fixture::new().await;
+        Households::new(fixture.db.db().clone())
+            .soft_delete(fixture.a)
+            .await
+            .unwrap();
+        let app = fixture.app(&fixture.binding(Instant::now));
+
+        for path in ["/api/files/v1/items", "/api/v1/thing"] {
+            let (status, headers, body) =
+                send(app.clone(), "GET", path, &[("authorization", "Bearer a")]).await;
+            assert_invalid_token(status, &headers, &body);
+        }
+        assert_eq!(fixture.calls(), 0, "no handler called");
+    }
+
+    #[tokio::test]
+    async fn unknown_household_token_is_401() {
+        let fixture = Fixture::new().await;
+        let app = fixture.app(&fixture.binding(Instant::now));
+
+        let (status, headers, body) = send(
+            app,
+            "GET",
+            "/api/files/v1/items",
+            &[("authorization", "Bearer ghost")],
+        )
+        .await;
+
+        assert_invalid_token(status, &headers, &body);
+        assert_eq!(fixture.calls(), 0);
+    }
+
+    #[tokio::test]
+    async fn module_disabled_for_household_is_404_before_handler() {
+        let fixture = Fixture::new().await;
+        fixture.set_module(fixture.a, "files", false).await;
+        let app = fixture.app(&fixture.binding(Instant::now));
+
+        let (status, _, body) = send(
+            app.clone(),
+            "GET",
+            "/api/files/v1/items",
+            &[("authorization", "Bearer a")],
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+        assert!(body.contains("urn:stube:problem:not-found"), "{body}");
+        assert_eq!(fixture.calls(), 0, "handler not called");
+
+        // The core is never switched off.
+        let (status, _, _) = send(
+            app,
+            "GET",
+            "/api/v1/thing",
+            &[("authorization", "Bearer a")],
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn module_enabled_in_other_household_is_served() {
+        let fixture = Fixture::new().await;
+        fixture.set_module(fixture.a, "files", false).await;
+        let app = fixture.app(&fixture.binding(Instant::now));
+
+        let (status, _, body) = send(
+            app,
+            "GET",
+            "/api/files/v1/items",
+            &[("authorization", "Bearer b")],
+        )
+        .await;
+
+        assert_eq!((status, body.as_str()), (StatusCode::OK, "items"));
+    }
+
+    #[tokio::test]
+    async fn module_disabled_protocol_route_is_bare_404() {
+        let fixture = Fixture::new().await;
+        fixture.set_module(fixture.a, "files", false).await;
+        let app = fixture.app(&fixture.binding(Instant::now));
+
+        let (status, headers, body) = send(
+            app,
+            "PROPFIND",
+            "/dav/files/a/b.txt",
+            &[("authorization", "Bearer a")],
+        )
+        .await;
+
+        assert_eq!((status, body.as_str()), (StatusCode::NOT_FOUND, ""));
+        assert!(headers.get(CONTENT_TYPE).is_none());
+        assert_eq!(fixture.calls(), 0);
+    }
+
+    #[tokio::test]
+    async fn cached_result_expires_after_30s() {
+        let fixture = Fixture::new().await;
+        let start = Instant::now();
+        let now = Arc::new(Mutex::new(start));
+        let clock = Arc::clone(&now);
+        let app = fixture.app(&fixture.binding(move || *clock.lock().unwrap()));
+        let request = || {
+            send(
+                app.clone(),
+                "GET",
+                "/api/files/v1/items",
+                &[("authorization", "Bearer a")],
+            )
+        };
+
+        assert_eq!(request().await.0, StatusCode::OK);
+        Households::new(fixture.db.db().clone())
+            .soft_delete(fixture.a)
+            .await
+            .unwrap();
+        *now.lock().unwrap() = start + Duration::from_secs(29);
+        assert_eq!(request().await.0, StatusCode::OK, "cached for 30 s");
+
+        *now.lock().unwrap() = start + Duration::from_secs(30);
+        let (status, headers, body) = request().await;
+        assert_invalid_token(status, &headers, &body);
+    }
+}

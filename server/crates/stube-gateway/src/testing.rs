@@ -117,6 +117,24 @@ impl HouseholdModules for AllModulesOn {
     }
 }
 
+/// Every household active and every module on.
+struct AllActive;
+
+impl crate::household::HouseholdStatus for AllActive {
+    fn active(
+        &self,
+        _: HouseholdId,
+        _: Option<stube_sdk::AccountId>,
+    ) -> BoxFuture<'_, Result<bool, Problem>> {
+        Box::pin(async { Ok(true) })
+    }
+}
+
+/// A household binding that lets every household through with every module on.
+pub(crate) fn binding() -> crate::HouseholdBinding {
+    crate::HouseholdBinding::with_status(Arc::new(AllActive), Arc::new(AllModulesOn))
+}
+
 /// A context for `module` without any declared service.
 pub(crate) fn ctx(module: &'static str) -> ModuleCtx {
     let manifest = Manifest::new(module, "0.1.0").contract("^1");
