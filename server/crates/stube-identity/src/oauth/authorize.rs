@@ -295,11 +295,11 @@ pub const RESUME_PARAM: &str = "stube_login";
 const RESUME_LIFETIME: Duration = Duration::minutes(10);
 /// How recent the sign-in of a resumed request must be: the marker stands
 /// for the sign-in the person was just sent to, not a later reload.
-const RESUME_SIGN_IN_GRACE: Duration = Duration::minutes(2);
+pub const RESUME_SIGN_IN_GRACE: Duration = Duration::minutes(2);
 /// The least time a person gets between signing in and confirming, whatever
 /// `max_age` says; a shorter limit could never be met and would send them
 /// back to sign in forever. The issued `auth_time` tells the client.
-const INTERACTION_FLOOR: Duration = Duration::minutes(1);
+pub const INTERACTION_FLOOR: Duration = Duration::minutes(1);
 
 /// The authorization service.
 #[derive(Clone)]

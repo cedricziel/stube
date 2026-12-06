@@ -526,3 +526,32 @@ async fn role_gained_after_the_page_shows_it_again() {
     let again = browser.get(answer.location.as_deref().unwrap()).await;
     assert!(again.body.contains("core:admin"));
 }
+
+#[tokio::test]
+async fn sign_in_earlier_in_the_same_second_does_not_resume() {
+    let fx = Fixture::new().await;
+    app_client(&fx).await;
+    let (mut browser, _, account) = member(&fx, "member").await;
+    fx.clock.advance(time::Duration::milliseconds(100));
+    browser.sign_in(&fx, account).await;
+
+    // The request is sent to sign in 700 ms later, in the same second.
+    fx.clock.advance(time::Duration::milliseconds(700));
+    let mut request = params(APP_CLIENT_ID, APP_CLAIMED_REDIRECT, "openid");
+    request.push(("prompt", "login"));
+    let answer = browser.authorize(&request).await;
+    let next = answer.param("next").unwrap();
+    assert!(
+        browser
+            .get(&next)
+            .await
+            .location
+            .unwrap()
+            .starts_with("/login?")
+    );
+
+    // A sign-in 100 ms after the marker, still in that second, resumes it.
+    fx.clock.advance(time::Duration::milliseconds(100));
+    browser.sign_in(&fx, account).await;
+    assert_eq!(browser.get(&next).await.status, StatusCode::OK);
+}
