@@ -177,6 +177,7 @@ pub(crate) fn ctx_builder(manifest: &Manifest) -> ModuleCtxBuilder {
     )
     .sealer(Arc::new(NoSealer))
     .household_modules(Arc::new(AllModulesOn))
+    .cursors(Arc::new(crate::SealedCursors::new(Arc::new(NoSealer))))
 }
 
 /// Sends `method path` with `headers` and returns status, headers and body text.

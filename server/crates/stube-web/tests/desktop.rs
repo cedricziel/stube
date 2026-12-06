@@ -154,6 +154,9 @@ async fn fixture() -> Fixture {
             ModuleMetrics::new(id, Arc::new(SharedMetrics::default())),
         )
         .sealer(ctx_sealer.clone())
+        .cursors(Arc::new(stube_gateway::SealedCursors::new(
+            ctx_sealer.clone(),
+        )))
         .household_modules(ctx_modules.clone())
         .build()
         .unwrap()

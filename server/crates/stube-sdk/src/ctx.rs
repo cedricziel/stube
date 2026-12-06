@@ -219,7 +219,7 @@ struct Inner {
     sealer: Option<Arc<dyn Sealer>>,
     /// Always set once built; see [`ModuleCtxBuilder::build`].
     household_modules: Option<Arc<dyn HouseholdModules>>,
-    /// Set by the host; contexts built without it refuse to page.
+    /// Always set once built; see [`ModuleCtxBuilder::build`].
     cursors: Option<Arc<dyn Cursors>>,
 }
 
@@ -273,15 +273,12 @@ impl ModuleCtx {
     }
 
     /// The sealed pagination cursors (R30), for list operations.
-    ///
-    /// # Errors
-    ///
-    /// `internal` (the cause is logged) when the host registered none.
-    pub fn cursors(&self) -> Result<&dyn Cursors, Problem> {
-        self.0.cursors.as_deref().ok_or_else(|| {
-            tracing::error!(module = self.0.module, "no cursor service registered");
-            Problem::core(CoreProblem::Internal)
-        })
+    #[must_use]
+    pub fn cursors(&self) -> &dyn Cursors {
+        match &self.0.cursors {
+            Some(cursors) => cursors.as_ref(),
+            None => unreachable!("ModuleCtxBuilder::build requires cursors"),
+        }
     }
 
     /// The service of `capability`, as the trait object `T` it was registered as.
@@ -465,8 +462,8 @@ impl ModuleCtxBuilder {
     /// # Errors
     ///
     /// [`MissingService`] for the first declared capability without a service,
-    /// or for `sealer` or `household_modules` when that service was not
-    /// registered.
+    /// or for `sealer`, `household_modules` or `cursors` when that service was
+    /// not registered.
     pub fn build(self) -> Result<ModuleCtx, MissingService> {
         if let Some(missing) = self
             .inner
@@ -489,6 +486,12 @@ impl ModuleCtxBuilder {
             return Err(MissingService {
                 module: self.inner.module,
                 capability: "household_modules",
+            });
+        }
+        if self.inner.cursors.is_none() {
+            return Err(MissingService {
+                module: self.inner.module,
+                capability: "cursors",
             });
         }
         Ok(ModuleCtx(Arc::new(self.inner)))
@@ -567,6 +570,33 @@ mod tests {
         Arc::new(NoModules)
     }
 
+    struct NoCursors;
+
+    impl Cursors for NoCursors {
+        fn seal(
+            &self,
+            _: &crate::Principal,
+            _: &str,
+            _: [u8; 32],
+            _: &serde_json::Value,
+        ) -> Result<String, Problem> {
+            Err(Problem::core(CoreProblem::Internal))
+        }
+        fn open(
+            &self,
+            _: &crate::Principal,
+            _: &str,
+            _: [u8; 32],
+            _: &str,
+        ) -> Result<serde_json::Value, Problem> {
+            Err(Problem::core(CoreProblem::Validation))
+        }
+    }
+
+    fn test_cursors() -> Arc<dyn Cursors> {
+        Arc::new(NoCursors)
+    }
+
     #[test]
     fn builder_fails_without_household_modules() {
         let manifest = Manifest::new("files", "0.1.0");
@@ -622,8 +652,10 @@ mod tests {
         let ctx = ModuleCtxBuilder::new(&manifest, section, metrics("files"))
             .sealer(test_sealer())
             .household_modules(test_household_modules())
+            .cursors(test_cursors())
             .sealer(test_sealer())
             .household_modules(test_household_modules())
+            .cursors(test_cursors())
             .build()
             .unwrap();
 
@@ -641,6 +673,7 @@ mod tests {
         )
         .sealer(test_sealer())
         .household_modules(test_household_modules())
+        .cursors(test_cursors())
         .build()
         .unwrap()
         .config::<FilesConfig>()
@@ -651,8 +684,10 @@ mod tests {
         let ctx = ModuleCtxBuilder::new(&manifest, serde_json::Value::Null, metrics("files"))
             .sealer(test_sealer())
             .household_modules(test_household_modules())
+            .cursors(test_cursors())
             .sealer(test_sealer())
             .household_modules(test_household_modules())
+            .cursors(test_cursors())
             .build()
             .unwrap();
         assert_eq!(ctx.config::<Optional>().unwrap(), Optional::default());
@@ -667,8 +702,10 @@ mod tests {
             .service::<dyn Named>(Capability::Blobs, Arc::new(MemoryBlobs))
             .sealer(test_sealer())
             .household_modules(test_household_modules())
+            .cursors(test_cursors())
             .sealer(test_sealer())
             .household_modules(test_household_modules())
+            .cursors(test_cursors())
             .build()
             .unwrap();
 
@@ -696,6 +733,7 @@ mod tests {
         let ctx = ModuleCtxBuilder::new(&manifest, serde_json::Value::Null, metrics("notes"))
             .sealer(test_sealer())
             .household_modules(test_household_modules())
+            .cursors(test_cursors())
             .build()
             .unwrap();
 
@@ -723,8 +761,10 @@ mod tests {
         let ctx = ModuleCtxBuilder::new(&manifest, serde_json::Value::Null, metrics("notes"))
             .sealer(test_sealer())
             .household_modules(test_household_modules())
+            .cursors(test_cursors())
             .sealer(test_sealer())
             .household_modules(test_household_modules())
+            .cursors(test_cursors())
             .build()
             .unwrap();
         let scope = TxScope::for_job(crate::HouseholdId::new(), "x");
@@ -818,16 +858,14 @@ mod tests {
     }
 
     #[test]
-    fn cursors_without_host_service_are_internal() {
-        let manifest = Manifest::new("notes", "0.1.0").contract("^1");
-        let ctx = ModuleCtxBuilder::new(&manifest, serde_json::Value::Null, metrics("notes"))
+    fn builder_fails_without_cursors() {
+        let manifest = Manifest::new("files", "0.1.0");
+        let error = ModuleCtxBuilder::new(&manifest, serde_json::Value::Null, metrics("files"))
             .sealer(test_sealer())
             .household_modules(test_household_modules())
             .build()
-            .unwrap();
-
-        let problem = ctx.cursors().map(|_| ()).unwrap_err();
-        assert_eq!(problem.type_uri(), "urn:stube:problem:internal");
+            .unwrap_err();
+        assert_eq!(error.capability, "cursors");
     }
 
     #[test]
@@ -837,6 +875,7 @@ mod tests {
                 .service::<dyn Authz>(Capability::Authz, Arc::new(DenyAll))
                 .sealer(test_sealer())
                 .household_modules(test_household_modules())
+                .cursors(test_cursors())
                 .build()
                 .unwrap()
         };
@@ -863,8 +902,10 @@ mod tests {
             .service::<dyn Named>(Capability::Blobs, Arc::new(MemoryBlobs))
             .sealer(test_sealer())
             .household_modules(test_household_modules())
+            .cursors(test_cursors())
             .sealer(test_sealer())
             .household_modules(test_household_modules())
+            .cursors(test_cursors())
             .build()
             .unwrap_err();
 
@@ -973,6 +1014,7 @@ mod tests {
             .service::<dyn Blobs>(Capability::Blobs, Arc::new(BoundBlobs(manifest.id)))
             .sealer(test_sealer())
             .household_modules(test_household_modules())
+            .cursors(test_cursors())
             .build()
             .unwrap()
     }

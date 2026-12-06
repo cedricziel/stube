@@ -7,10 +7,9 @@ use axum::Json;
 use axum::extract::{Query, State};
 use axum::routing::get;
 use http::{Method, StatusCode};
-use sha2::{Digest, Sha256};
 use stube_sdk::http::HouseholdPrincipal;
 use stube_sdk::openapi::openapi::path::Operation;
-use stube_sdk::{ModuleCtx, Page, PageRequest, Problem, Role, RouteSpec};
+use stube_sdk::{ModuleCtx, Page, PageRequest, Problem, Role, RouteSpec, query_fingerprint};
 
 use super::SealedCursors;
 use crate::testing::{
@@ -24,7 +23,7 @@ const ITEMS: u64 = 120;
 
 /// What `principal` may see: guests do not see multiples of 7.
 fn visible(principal: &HouseholdPrincipal, item: u64) -> bool {
-    principal.membership_role() != Some(Role::Guest) || item % 7 != 0
+    principal.membership_role() != Some(Role::Guest) || !item.is_multiple_of(7)
 }
 
 /// Items 1 to 120 in order; the keyset is the last item returned.
@@ -33,9 +32,8 @@ async fn list_items(
     principal: HouseholdPrincipal,
     Query(page): Query<PageRequest>,
 ) -> Result<Json<Page<u64>>, Problem> {
-    let cursors = ctx.cursors()?;
-    // No query parameters besides `cursor` and `limit`.
-    let query_fp: [u8; 32] = Sha256::digest(b"").into();
+    let cursors = ctx.cursors();
+    let query_fp = query_fingerprint(&page);
     let after = match &page.cursor {
         Some(cursor) => cursors
             .open(&principal, OP, query_fp, cursor)?
@@ -109,10 +107,10 @@ async fn walk(app: &axum::Router, token: &str, limit: u32) -> Vec<Vec<u64>> {
     let mut pages = Vec::new();
     let mut cursor: Option<String> = None;
     loop {
-        let mut path = format!("/api/files/v1/items?limit={limit}");
-        if let Some(cursor) = &cursor {
-            path.push_str(&format!("&cursor={cursor}"));
-        }
+        let path = match &cursor {
+            Some(cursor) => format!("/api/files/v1/items?limit={limit}&cursor={cursor}"),
+            None => format!("/api/files/v1/items?limit={limit}"),
+        };
         let (status, _, body) = send(app.clone(), "GET", &path, &[("authorization", &auth)]).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         let page: serde_json::Value = serde_json::from_str(&body).unwrap();
@@ -141,7 +139,7 @@ async fn invisible_items_never_appear_in_pages() {
     let pages = walk(&app, "guest", 50).await;
 
     let items: Vec<u64> = pages.concat();
-    let expected: Vec<u64> = (1..=ITEMS).filter(|item| item % 7 != 0).collect();
+    let expected: Vec<u64> = (1..=ITEMS).filter(|item| !item.is_multiple_of(7)).collect();
     assert_eq!(items, expected, "full pages of visible items, in order");
     assert_eq!(pages[0].len(), 50);
 

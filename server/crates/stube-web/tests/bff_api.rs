@@ -135,6 +135,7 @@ fn api(h: &Harness) -> axum::Router {
             ModuleMetrics::new(id, Arc::new(SharedMetrics::default())),
         )
         .sealer(sealer.clone())
+        .cursors(Arc::new(stube_gateway::SealedCursors::new(sealer.clone())))
         .household_modules(ctx_modules.clone())
         .build()
         .unwrap()

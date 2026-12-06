@@ -2,6 +2,7 @@
 //! caller, operation and query by the [`Cursors`] service.
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use crate::principal::Principal;
 use crate::problem::Problem;
@@ -13,7 +14,7 @@ pub const DEFAULT_LIMIT: u32 = 50;
 pub const MAX_LIMIT: u32 = 200;
 
 /// The `cursor` and `limit` query parameters of a list operation.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PageRequest {
     /// The `next_cursor` of the previous page; absent for the first page.
     pub cursor: Option<String>,
@@ -59,6 +60,21 @@ pub struct Page<T> {
     pub next_cursor: Option<String>,
 }
 
+/// The query fingerprint a cursor is bound to: SHA-256 of `query`'s parameters other
+/// than `cursor` and `limit`, as JSON with sorted keys. Pass the operation's whole query
+/// struct (with its `PageRequest` flattened in or not), so a cursor issued for one
+/// filter does not open for another.
+#[must_use]
+pub fn query_fingerprint(query: &impl Serialize) -> [u8; 32] {
+    let mut params = serde_json::to_value(query).unwrap_or_default();
+    if let Some(params) = params.as_object_mut() {
+        params.remove("cursor");
+        params.remove("limit");
+    }
+    // `serde_json::Map` keeps its keys sorted, so equal queries give equal bytes.
+    Sha256::digest(params.to_string()).into()
+}
+
 /// Seals and opens pagination cursors (design §10). A cursor is encrypted and bound to
 /// the caller (account or link), household, operation and query fingerprint, and holds
 /// the keyset of the last item already returned.
@@ -96,6 +112,41 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn query_fingerprint_ignores_paging_and_field_order() {
+        #[derive(Serialize)]
+        struct Query<'a> {
+            folder: &'a str,
+            sort: &'a str,
+            #[serde(flatten)]
+            page: PageRequest,
+        }
+        #[derive(Serialize)]
+        struct Reordered<'a> {
+            sort: &'a str,
+            folder: &'a str,
+        }
+        let query = |cursor: Option<&str>, limit, folder| Query {
+            folder,
+            sort: "name",
+            page: PageRequest {
+                cursor: cursor.map(str::to_owned),
+                limit,
+            },
+        };
+
+        let first = query_fingerprint(&query(None, None, "a"));
+        assert_eq!(first, query_fingerprint(&query(Some("c"), Some(10), "a")));
+        assert_eq!(
+            first,
+            query_fingerprint(&Reordered {
+                sort: "name",
+                folder: "a"
+            })
+        );
+        assert_ne!(first, query_fingerprint(&query(None, None, "b")));
+    }
 
     #[test]
     fn limit_defaults_to_50_and_clamps_to_200() {

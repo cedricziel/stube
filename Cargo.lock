@@ -3800,6 +3800,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_path_to_error",
+ "sha2",
  "sqlx",
  "thiserror 2.0.21",
  "time",

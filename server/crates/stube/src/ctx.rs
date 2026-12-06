@@ -247,7 +247,7 @@ mod tests {
         // Every module pages with the sealed cursors.
         let alice = user(h, Role::Member);
         let keyset = serde_json::json!({"id": 7});
-        let cursors = ctx.cursors().unwrap();
+        let cursors = ctx.cursors();
         let cursor = cursors
             .seal(&alice, "notes.list", [0; 32], &keyset)
             .unwrap();

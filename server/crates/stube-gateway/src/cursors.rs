@@ -8,7 +8,6 @@ use std::sync::Arc;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use serde_json::json;
 use stube_sdk::sealer::{DerivedKey, Sealer};
 use stube_sdk::{CoreProblem, Cursors, FieldError, Principal, Problem};
 
@@ -26,6 +25,11 @@ impl SealedCursors {
     #[must_use]
     pub fn new(sealer: Arc<dyn Sealer>) -> Self {
         Self { sealer }
+    }
+
+    /// The household's cursor key.
+    fn key(&self, principal: &Principal) -> DerivedKey {
+        self.sealer.derive(PURPOSE, household(principal).as_bytes())
     }
 }
 
@@ -47,8 +51,8 @@ impl Cursors for SealedCursors {
             tracing::error!("a cursor was sealed for a caller without an account or link");
             return Err(Problem::core(CoreProblem::Internal));
         };
-        let plaintext = serde_json::to_vec(&json!({ "v": 1, "k": keyset }))
-            .map_err(|e| Problem::internal(&e))?;
+        let plaintext =
+            serde_json::to_vec(&Sealed { v: 1, k: keyset }).map_err(|e| Problem::internal(&e))?;
         let sealed = self
             .key(principal)
             .seal(&aad, &plaintext)
@@ -78,15 +82,19 @@ impl Cursors for SealedCursors {
     }
 }
 
-impl SealedCursors {
-    /// The household's cursor key; one for instance-level lists without a household.
-    fn key(&self, principal: &Principal) -> DerivedKey {
-        let household = principal
-            .household_id()
-            .map(|household| household.uuid())
-            .unwrap_or_default();
-        self.sealer.derive(PURPOSE, household.as_bytes())
-    }
+/// What a cursor holds: format version and keyset.
+#[derive(serde::Serialize)]
+struct Sealed<'a> {
+    v: u8,
+    k: &'a serde_json::Value,
+}
+
+/// The caller's household; the nil UUID for instance-level lists without one.
+fn household(principal: &Principal) -> uuid::Uuid {
+    principal
+        .household_id()
+        .map(|household| household.uuid())
+        .unwrap_or_default()
 }
 
 /// What a cursor is bound to: the caller (account or link), household, operation and
@@ -96,13 +104,9 @@ fn binding(principal: &Principal, op: &str, query_fp: [u8; 32]) -> Option<Vec<u8
         .account_id()
         .map(|account| account.uuid())
         .or_else(|| principal.link_id().map(stube_sdk::GlobalId::uuid))?;
-    let household = principal
-        .household_id()
-        .map(|household| household.uuid())
-        .unwrap_or_default();
     let mut aad = Vec::with_capacity(16 + 16 + 4 + op.len() + 32);
     aad.extend_from_slice(caller.as_bytes());
-    aad.extend_from_slice(household.as_bytes());
+    aad.extend_from_slice(household(principal).as_bytes());
     aad.extend_from_slice(&u32::try_from(op.len()).ok()?.to_be_bytes());
     aad.extend_from_slice(op.as_bytes());
     aad.extend_from_slice(&query_fp);
@@ -122,6 +126,8 @@ mod paging;
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
     use crate::testing::{sealer, user};
 

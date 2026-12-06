@@ -20,8 +20,8 @@ use stube_sdk::ctx::ModuleCtxBuilder;
 use stube_sdk::principal::{ClientId, Jti, PrincipalKind, Scopes};
 use stube_sdk::scope::TxSource;
 use stube_sdk::{
-    AccountId, BoxFuture, Capability, HouseholdId, Manifest, ModuleMetrics, Principal, Problem,
-    Role, SharedMetrics,
+    AccountId, BoxFuture, Capability, CoreProblem, Cursors, HouseholdId, Manifest, ModuleMetrics,
+    Principal, Problem, Role, SharedMetrics,
 };
 use time::OffsetDateTime;
 use tower::ServiceExt as _;
@@ -166,6 +166,7 @@ impl Fixture {
         )
         .sealer(self.sealer.clone())
         .household_modules(Arc::new(AllOn))
+        .cursors(Arc::new(NoCursors))
         .service::<dyn Authz>(Capability::Authz, authz)
         .tx_source(source)
         .build()
@@ -208,5 +209,18 @@ impl Fixture {
     #[must_use]
     pub fn now(&self) -> OffsetDateTime {
         stube_identity::clock::Clock::now(self.clock.as_ref())
+    }
+}
+
+/// Cursors for routes that never page.
+struct NoCursors;
+
+impl Cursors for NoCursors {
+    fn seal(&self, _: &Principal, _: &str, _: [u8; 32], _: &Value) -> Result<String, Problem> {
+        Err(Problem::core(CoreProblem::Internal))
+    }
+
+    fn open(&self, _: &Principal, _: &str, _: [u8; 32], _: &str) -> Result<Value, Problem> {
+        Err(Problem::core(CoreProblem::Validation))
     }
 }
