@@ -3497,6 +3497,7 @@ dependencies = [
  "serde_json",
  "stube-authz",
  "stube-db",
+ "stube-e2e-modules",
  "stube-gateway",
  "stube-identity",
  "stube-jobs",
@@ -3555,6 +3556,15 @@ dependencies = [
  "tracing",
  "uuid",
  "zeroize",
+]
+
+[[package]]
+name = "stube-e2e-modules"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "stube-sdk",
+ "stube-web-embed",
 ]
 
 [[package]]

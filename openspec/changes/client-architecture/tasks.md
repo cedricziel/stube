@@ -140,7 +140,7 @@ Requires: client-architecture group 10 ("UI manifest endpoint"); client-architec
 
 Requires: client-architecture group 16 ("Shell skeleton, boot and module loader")
 
-- [ ] 18.1 Add `server/crates/stube-e2e-modules` (`kind = "module"`, behind the `e2e` feature, never in release builds) with modules `alpha` and `beta` whose web UIs offer drag sources, drop targets, a multi-window flag and a `mini-player` background surface; prove with failing test `tests/e2e_modules.rs::release_profile_excludes_e2e_modules`.
+- [x] 18.1 Add `server/crates/stube-e2e-modules` (`kind = "module"`, behind the `e2e` feature, never in release builds) with modules `alpha` and `beta` whose web UIs offer drag sources, drop targets, a multi-window flag and a `mini-player` background surface; prove with failing test `tests/e2e_modules.rs::release_profile_excludes_e2e_modules`.
 - [ ] 18.2 Add `web/e2e` (Playwright, Chromium, Firefox, WebKit) starting a throwaway server like the `verify` skill (temporary Postgres, free port, test accounts, cleanup on failure) and the CI `e2e` job; prove with failing test `e2e/signin.spec.ts::passkey_sign_in_reaches_desktop` (virtual authenticator).
 
 ## 19. Window manager

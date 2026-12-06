@@ -1,0 +1,25 @@
+[package]
+name = "stube-e2e-modules"
+description = "Fixture modules `alpha` and `beta` for the web end-to-end tests; never in a release build."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[package.metadata.stube]
+kind = "module"
+
+[dependencies]
+stube-sdk.workspace = true
+stube-web-embed = { path = "../stube-web-embed" }
+
+[build-dependencies]
+stube-web-embed = { path = "../stube-web-embed" }
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

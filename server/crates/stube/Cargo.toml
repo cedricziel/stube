@@ -10,6 +10,11 @@ publish.workspace = true
 [package.metadata.stube]
 kind = "bin"
 
+[features]
+# The web end-to-end fixture modules (client-architecture group 18). Debug builds only:
+# `src/main.rs` refuses it in an optimised build.
+e2e = ["dep:stube-e2e-modules"]
+
 [dependencies]
 axum = "0.8.9"
 figment = { version = "0.10.19", features = ["parse-value", "toml"] }
@@ -23,6 +28,7 @@ serde_ignored = "0.1.14"
 serde_json.workspace = true
 stube-authz.workspace = true
 stube-db.workspace = true
+stube-e2e-modules = { path = "../stube-e2e-modules", optional = true }
 stube-gateway.workspace = true
 stube-identity.workspace = true
 stube-jobs.workspace = true

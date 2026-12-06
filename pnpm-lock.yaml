@@ -230,6 +230,44 @@ importers:
         specifier: 5.1.2
         version: 5.1.2(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11))
 
+  server/crates/stube-e2e-modules/web/alpha:
+    dependencies:
+      '@stube/e2e-shared':
+        specifier: workspace:*
+        version: link:../shared
+      '@stube/sdk':
+        specifier: workspace:*
+        version: link:../../../../../web/packages/sdk
+    devDependencies:
+      '@stube/vite-plugin':
+        specifier: workspace:*
+        version: link:../../../../../web/packages/vite-plugin
+      vite:
+        specifier: 'catalog:'
+        version: 8.4.1(@types/node@26.6.11)
+
+  server/crates/stube-e2e-modules/web/beta:
+    dependencies:
+      '@stube/e2e-shared':
+        specifier: workspace:*
+        version: link:../shared
+      '@stube/sdk':
+        specifier: workspace:*
+        version: link:../../../../../web/packages/sdk
+    devDependencies:
+      '@stube/vite-plugin':
+        specifier: workspace:*
+        version: link:../../../../../web/packages/vite-plugin
+      vite:
+        specifier: 'catalog:'
+        version: 8.4.1(@types/node@26.6.11)
+
+  server/crates/stube-e2e-modules/web/shared:
+    dependencies:
+      '@stube/sdk':
+        specifier: workspace:*
+        version: link:../../../../../web/packages/sdk
+
   web/packages/sdk:
     devDependencies:
       vite:

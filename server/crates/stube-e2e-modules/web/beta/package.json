@@ -1,0 +1,17 @@
+{
+  "name": "@stube/e2e-beta",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@stube/e2e-shared": "workspace:*",
+    "@stube/sdk": "workspace:*"
+  },
+  "devDependencies": {
+    "@stube/vite-plugin": "workspace:*",
+    "vite": "catalog:"
+  }
+}

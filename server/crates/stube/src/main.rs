@@ -7,12 +7,19 @@ use stube::server;
 use stube::telemetry::{Redactor, Telemetry};
 use stube_sdk::Module;
 
+// The fixture modules are for tests against debug builds; a release must never carry them.
+#[cfg(all(feature = "e2e", not(debug_assertions)))]
+compile_error!("the `e2e` feature adds test-only modules; it is refused in optimised builds");
+
 /// Exit status for an invalid configuration (before any listener is bound).
 const EXIT_CONFIG: u8 = 2;
 
 /// The modules compiled into this binary.
 fn modules() -> Vec<Box<dyn Module>> {
-    Vec::new()
+    let mut modules: Vec<Box<dyn Module>> = Vec::new();
+    #[cfg(feature = "e2e")]
+    modules.extend(stube_e2e_modules::modules());
+    modules
 }
 
 #[tokio::main]

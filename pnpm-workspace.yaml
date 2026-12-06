@@ -3,6 +3,10 @@ packages:
   - web/packages/*
   - web/tools/*
   - server/crates/*/web
+  # The end-to-end fixture modules: one crate, one UI per module.
+  - server/crates/stube-e2e-modules/web/alpha
+  - server/crates/stube-e2e-modules/web/beta
+  - server/crates/stube-e2e-modules/web/shared
   # Module fixtures, built with the documented `pnpm --filter <module> build`.
   - web/packages/vite-plugin/test/fixtures/*
 
