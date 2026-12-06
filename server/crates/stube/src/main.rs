@@ -16,10 +16,10 @@ const EXIT_CONFIG: u8 = 2;
 
 /// The modules compiled into this binary.
 fn modules() -> Vec<Box<dyn Module>> {
-    let mut modules: Vec<Box<dyn Module>> = Vec::new();
     #[cfg(feature = "e2e")]
-    modules.extend(stube_e2e_modules::modules());
-    modules
+    return stube_e2e_modules::modules();
+    #[cfg(not(feature = "e2e"))]
+    Vec::new()
 }
 
 #[tokio::main]

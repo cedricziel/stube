@@ -1,5 +1,9 @@
 //! The fixture modules reach the server only through its `e2e` feature, which no release
 //! build may enable.
+#![expect(
+    clippy::unwrap_used,
+    reason = "test helpers outside #[test] functions fail loudly on setup errors"
+)]
 
 use std::process::Command;
 
