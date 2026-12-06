@@ -404,7 +404,12 @@ Following the IETF browser-based-apps BCP's backend-for-frontend pattern:
 
 **Login** (`GET /bff/login?return_to=<path>&mode=redirect|popup&purpose=household|step_up|scope|admin`):
 
-1. Validate `return_to` (relative path starting with `/`, not `//` or `/\`, only `/` or `/app/…`; else `/`).
+1. Validate `return_to` with `validate_return_to`, which every BFF redirect (login, callback, handoff) uses; anything it refuses becomes `/`:
+   - at most 2,048 bytes of printable ASCII: no control characters, spaces or `\`;
+   - split at the first `?` or `#`; the path part must start with a single `/`, must not contain `//`, and must not contain a percent-encoded `.`, `/` or `\` (`%2e`, `%2f`, `%5c` in any case), so encoded dot-segments and separators never reach the check;
+   - no path segment may be `.` or `..`; as a second guard, RFC 3986 §5.2.4 `remove_dot_segments` applied to the path must return it unchanged;
+   - the path must then be exactly `/` or `/app`, or start with `/app/` (the handoff also allows exactly `/bff/handoff/done`).
+   The 303 `Location` is the validated string itself; it is never decoded or rebuilt afterwards, so what the browser resolves is what was checked.
 2. Generate `state` (32 bytes), PKCE verifier, `nonce`; seal `{state, verifier, nonce, purpose, mode, return_to, exp}` with `Sealer::derive("stube/web-flow/v1", …)` into cookie `__Host-stube_web_flow_<first 8 chars of state>` (HttpOnly, Secure, SameSite=Lax because the callback may arrive through a cross-site redirect chain from an upstream identity provider, Path=/, Max-Age 600). No database row before authentication. At most 3 flow cookies; older ones are cleared.
 3. Redirect to `/oauth/authorize` with `client_id=stube-web`, `response_type=code`, PKCE S256, `resource=<public_url>/api`, scopes: `openid profile email offline_access core:read core:write core:admin` plus `<m>:read <m>:write` for every instance-enabled module (household purposes) or `openid instance:admin` (admin); `max_age=0` for `step_up` and `admin`.
 

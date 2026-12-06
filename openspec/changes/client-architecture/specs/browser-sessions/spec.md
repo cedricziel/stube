@@ -27,12 +27,37 @@ Signs browsers in with the backend-for-frontend pattern: the server holds every 
 
 ### Requirement: The return target stays on this origin
 
-The BFF SHALL accept as return target only a relative path `/` or one under `/app/`, and SHALL use `/` for anything else, including absolute URLs and paths starting with `//` or `/\`.
+The BFF SHALL accept as return target only a relative path that is `/`, `/app` or under `/app/`, checked after rejecting `//`, backslashes, control characters, `.` and `..` segments and percent-encoded `.`, `/` or `\`, and SHALL use `/` for anything else, including absolute URLs. The redirect SHALL carry the checked string unchanged.
 
 #### Scenario: Open redirect attempt
 
 - **WHEN** `/bff/login?return_to=//evil.example/` completes
 - **THEN** the browser is redirected to `/`
+
+#### Scenario: Dot-segments leave the allowed prefix
+
+- **WHEN** `/bff/login?return_to=/app/../../oauth/authorize?client_id=evil&prompt=none` completes
+- **THEN** the browser is redirected to `/` and never requests `/oauth/authorize`
+
+#### Scenario: Encoded dot-segments
+
+- **WHEN** the return target is `/app/%2e%2e/oauth/authorize`, `/app/%2E%2E%2Foauth/authorize` or `/app/.%2e/oauth/authorize`
+- **THEN** each sign-in ends with a redirect to `/`
+
+#### Scenario: Backslash variant
+
+- **WHEN** the return target is `/app\..\oauth/authorize`
+- **THEN** the sign-in ends with a redirect to `/`
+
+#### Scenario: Valid deep link
+
+- **WHEN** the return target is `/app/files/folder/stube:files:folder:<id>?sort=name`
+- **THEN** the sign-in ends with a redirect to exactly that path and query
+
+#### Scenario: Handoff uses the same check
+
+- **WHEN** a webview loads `/bff/handoff?code=<valid code>&return_to=/app/../oauth/authorize`
+- **THEN** the session cookie is set and the redirect goes to `/`
 
 ### Requirement: Tokens never reach the browser
 
