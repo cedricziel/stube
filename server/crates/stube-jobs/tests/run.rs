@@ -1,0 +1,314 @@
+//! Running jobs (task 4.2): heartbeats keep a long job leased, every write after the
+//! claim is fenced on the claim token, and `complete_in` commits with the handler.
+
+#![expect(clippy::unwrap_used, reason = "helpers fail the test by panicking")]
+
+pub mod common;
+
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
+
+use common::{Done, Fixture, FnHandler};
+use stube_db::ModuleTxSource;
+use stube_jobs::runner::{finish, heartbeat, run_claimed, run_queue};
+use stube_jobs::{KindRegistry, ModuleJobs};
+use stube_sdk::jobs::{EnqueueRequest, JobError, JobKind, JobOutcome, Jobs};
+use stube_sdk::scope::TxSource;
+use tokio::sync::{Notify, watch};
+
+fn registry(kinds: Vec<JobKind>) -> KindRegistry {
+    let mut registry = KindRegistry::default();
+    registry.register("files", JobKind::new("files.thumbnail", Arc::new(Done)));
+    for kind in kinds {
+        registry.register("files", kind);
+    }
+    registry
+}
+
+/// A handler that enqueues `files.thumbnail` in its household and completes in the same
+/// transaction, after `gate` (if any) is notified; it rolls back when `complete_in` fails.
+fn chaining(db: Arc<OnceLock<stube_db::Db>>, gate: Option<Arc<Notify>>) -> JobKind {
+    JobKind::new(
+        "files.chain",
+        Arc::new(FnHandler(
+            move |ctx: stube_sdk::jobs::JobCtx, _payload: String| {
+                let db = db.get().unwrap().clone();
+                let gate = gate.clone();
+                let fut: stube_sdk::BoxFuture<'static, JobOutcome> = Box::pin(async move {
+                    if let Some(gate) = gate {
+                        gate.notified().await;
+                    }
+                    let source = ModuleTxSource::new(db.clone(), "files").unwrap();
+                    let mut tx = source.begin(&ctx.scope().unwrap()).await.unwrap();
+                    let mut kinds = KindRegistry::default();
+                    kinds.register("files", JobKind::new("files.thumbnail", Arc::new(Done)));
+                    ModuleJobs::new("files", Arc::new(kinds))
+                        .enqueue(&mut tx, EnqueueRequest::new("files.thumbnail", "{}"))
+                        .await
+                        .unwrap();
+                    match ctx.complete_in(&mut tx).await {
+                        Ok(()) => tx.commit().await.unwrap(),
+                        Err(error) => {
+                            assert_eq!(error, JobError::LeaseLost);
+                            tx.rollback().await.unwrap();
+                        }
+                    }
+                    // Recorded after `complete_in`; a fenced no-op either way.
+                    JobOutcome::Retry {
+                        after: None,
+                        code: stube_sdk::jobs::ErrorCode::new("ignored").unwrap(),
+                    }
+                });
+                fut
+            },
+        )),
+    )
+}
+
+#[tokio::test]
+async fn heartbeat_keeps_long_job_leased() {
+    let slow = JobKind::new(
+        "files.slow",
+        Arc::new(FnHandler(|_ctx, _payload| {
+            let fut: stube_sdk::BoxFuture<'static, JobOutcome> = Box::pin(async {
+                tokio::time::sleep(Duration::from_secs(3)).await;
+                JobOutcome::Done
+            });
+            fut
+        })),
+    )
+    .lease(Duration::from_secs(1));
+    let fx = Fixture::from_registry(5, registry(vec![slow])).await;
+    let a = fx.household("A").await;
+    let id = fx.pending("files", a, "files.slow").await;
+    let (stop, stopped) = watch::channel(false);
+    let worker = tokio::spawn(run_queue(
+        fx.db().clone(),
+        Arc::clone(&fx.registry),
+        "default".into(),
+        2,
+        stopped,
+    ));
+
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    let leased: bool = sqlx::query_scalar(
+        "SELECT state = 'running' AND lease_expires_at > now() FROM core.jobs WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_one(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    assert!(leased, "a 1 s lease lapsed while the job ran for 2.5 s");
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while fx.job(id).await.0 != "succeeded" {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "{:?}",
+            fx.job(id).await
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    stop.send(true).unwrap();
+    worker.await.unwrap();
+    assert_eq!(fx.job(id).await.1, 1, "attempts");
+}
+
+#[tokio::test]
+async fn stale_attempt_cannot_complete_job_reclaimed_by_same_process() {
+    let fx = Fixture::from_registry(5, registry(vec![])).await;
+    let a = fx.household("A").await;
+    let id = fx.pending("files", a, "files.thumbnail").await;
+    let first = fx.claim("default", 1).await.remove(0);
+    // The lease lapsed and the job went back to pending; this process claims it again.
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    sqlx::query("UPDATE core.jobs SET state = 'pending' WHERE id = $1")
+        .bind(id)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let second = fx.claim("default", 1).await.remove(0);
+    assert_ne!(first.claim_token, second.claim_token);
+
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    assert_eq!(
+        heartbeat(tx.conn(), id, first.claim_token, Duration::from_secs(60))
+            .await
+            .unwrap(),
+        None
+    );
+    assert!(!finish(tx.conn(), &first, &JobOutcome::Done).await.unwrap());
+    tx.commit().await.unwrap();
+    assert_eq!(
+        fx.job(id).await,
+        ("running".into(), 2, Some(second.claim_token))
+    );
+
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    assert!(finish(tx.conn(), &second, &JobOutcome::Done).await.unwrap());
+    tx.commit().await.unwrap();
+    assert_eq!(fx.job(id).await.0, "succeeded");
+}
+
+#[tokio::test]
+async fn complete_in_commits_result_and_success_atomically() {
+    let db = Arc::new(OnceLock::new());
+    let fx = Fixture::from_registry(5, registry(vec![chaining(Arc::clone(&db), None)])).await;
+    db.set(fx.db().clone()).unwrap();
+    let a = fx.household("A").await;
+    let id = fx.pending("files", a, "files.chain").await;
+    let job = fx.claim("default", 1).await.remove(0);
+
+    run_claimed(fx.db().clone(), Arc::clone(&fx.registry), job).await;
+
+    // Success and the handler's write committed together; the later Retry outcome was
+    // fenced out because the job was no longer running.
+    assert_eq!(fx.job(id).await.0, "succeeded");
+    let jobs = fx.jobs_in_db().await;
+    assert_eq!(jobs.len(), 2, "{jobs:?}");
+    assert!(
+        jobs.iter()
+            .any(|(other, state)| *other != id.uuid() && state == "scheduled")
+    );
+}
+
+#[tokio::test]
+async fn complete_in_after_lost_lease_rolls_back_handler_tx() {
+    let gate = Arc::new(Notify::new());
+    let db = Arc::new(OnceLock::new());
+    let fx = Fixture::from_registry(
+        5,
+        registry(vec![chaining(Arc::clone(&db), Some(Arc::clone(&gate)))]),
+    )
+    .await;
+    db.set(fx.db().clone()).unwrap();
+    let a = fx.household("A").await;
+    let id = fx.pending("files", a, "files.chain").await;
+    let job = fx.claim("default", 1).await.remove(0);
+    let run = tokio::spawn(run_claimed(fx.db().clone(), Arc::clone(&fx.registry), job));
+
+    // Another claim takes the job over before the handler finishes.
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    let taken: uuid::Uuid = sqlx::query_scalar(
+        "UPDATE core.jobs SET claim_token = gen_random_uuid() WHERE id = $1 \
+         RETURNING claim_token",
+    )
+    .bind(id)
+    .fetch_one(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    gate.notify_one();
+    run.await.unwrap();
+
+    assert_eq!(fx.job(id).await, ("running".into(), 1, Some(taken)));
+    assert_eq!(
+        fx.jobs_in_db().await.len(),
+        1,
+        "the handler's write was kept"
+    );
+}
+
+#[tokio::test]
+async fn heartbeat_update_is_hot() {
+    let fx = Fixture::new().await;
+    let a = fx.household("A").await;
+    let id = fx.pending("files", a, "files.thumbnail").await;
+    let job = fx.claim("default", 1).await.remove(0);
+
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    for _ in 0..5 {
+        heartbeat(tx.conn(), id, job.claim_token, Duration::from_secs(60))
+            .await
+            .unwrap()
+            .unwrap();
+    }
+    let (updates, hot): (i64, i64) = sqlx::query_as(
+        "SELECT n_tup_upd, n_tup_hot_upd FROM pg_stat_xact_user_tables \
+         WHERE schemaname = 'core' AND relname = 'jobs'",
+    )
+    .fetch_one(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    assert_eq!(updates, 5);
+    assert_eq!(hot, 5, "heartbeats must not touch indexed columns");
+}
+
+#[tokio::test]
+async fn retry_superseded_by_reenqueued_dedup_key_is_cancelled() {
+    let fx = Fixture::from_registry(5, registry(vec![])).await;
+    let a = fx.household("A").await;
+    let keyed = || EnqueueRequest::new("files.thumbnail", "{}").dedup_key("photo:1");
+    let mut tx = fx.tx("files", a).await;
+    let first = fx.jobs("files").enqueue(&mut tx, keyed()).await.unwrap();
+    tx.commit().await.unwrap();
+    fx.promote().await;
+    let job = fx.claim("default", 1).await.remove(0);
+    // Edited while running: a second job with the same key is queued.
+    let mut tx = fx.tx("files", a).await;
+    let second = fx.jobs("files").enqueue(&mut tx, keyed()).await.unwrap();
+    tx.commit().await.unwrap();
+
+    let retry = JobOutcome::Retry {
+        after: None,
+        code: stube_sdk::jobs::ErrorCode::new("exif-unreadable").unwrap(),
+    };
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    assert!(finish(tx.conn(), &job, &retry).await.unwrap());
+    tx.commit().await.unwrap();
+
+    assert_eq!(fx.job(first).await.0, "cancelled");
+    assert_eq!(fx.job(second).await.0, "scheduled");
+}
+
+#[tokio::test]
+async fn huge_retry_delay_is_capped() {
+    let fx = Fixture::from_registry(5, registry(vec![])).await;
+    let a = fx.household("A").await;
+    let id = fx.pending("files", a, "files.thumbnail").await;
+    let job = fx.claim("default", 1).await.remove(0);
+    let retry = JobOutcome::Retry {
+        after: Some(Duration::MAX),
+        code: stube_sdk::jobs::ErrorCode::new("later").unwrap(),
+    };
+
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    assert!(finish(tx.conn(), &job, &retry).await.unwrap());
+    let in_a_day: bool = sqlx::query_scalar(
+        "SELECT run_at <= now() + interval '1 day' FROM core.jobs WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_one(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    assert!(in_a_day);
+    assert_eq!(fx.job(id).await.0, "scheduled");
+}
+
+#[tokio::test]
+async fn claim_loop_ends_when_stop_sender_is_dropped() {
+    let fx = Fixture::from_registry(5, registry(vec![])).await;
+    let (stop, stopped) = watch::channel(false);
+    let worker = tokio::spawn(run_queue(
+        fx.db().clone(),
+        Arc::clone(&fx.registry),
+        "default".into(),
+        1,
+        stopped,
+    ));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    drop(stop);
+
+    tokio::time::timeout(Duration::from_secs(3), worker)
+        .await
+        .unwrap()
+        .unwrap();
+}
