@@ -6,5 +6,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./testing": "./src/testing.ts"
+  },
+  "devDependencies": {
+    "vite": "catalog:"
   }
 }

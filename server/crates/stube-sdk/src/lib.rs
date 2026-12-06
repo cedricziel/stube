@@ -24,6 +24,7 @@ pub mod scope;
 pub mod sealer;
 pub mod snapshot;
 pub mod surface;
+pub mod web_contract;
 pub mod well_known;
 
 /// A boxed, sendable future; the contract uses it instead of `async fn` in traits (R24).
@@ -53,6 +54,7 @@ pub use ctx::{
     CapabilityError, MetricCollision, ModuleConfigError, ModuleCtx, ModuleMetrics, SharedMetrics,
 };
 pub use http::HouseholdPrincipal;
+pub use web_contract::WEB_CONTRACT_VERSION;
 pub use idempotency::{IdemBegin, IdemKey, IdemTicket, Idempotency, StoredResponse};
 pub use ids::{AccountId, GlobalId, HouseholdId, Id, IdError, IdKind, SessionId};
 pub use migration::Migration;
