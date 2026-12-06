@@ -13,11 +13,18 @@ kind = "core"
 
 [dependencies]
 serde.workspace = true
+stube-db.workspace = true
 stube-sdk.workspace = true
 thiserror = "2.0.21"
 
 [dev-dependencies]
 serde_json.workspace = true
+sqlx = { workspace = true, features = ["postgres", "runtime-tokio", "time", "uuid"] }
+stube-db = { workspace = true, features = ["testing"] }
+stube-identity.workspace = true
+stube-sdk = { workspace = true, features = ["core-mint"] }
+tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread"] }
+uuid.workspace = true
 
 [lints]
 workspace = true
