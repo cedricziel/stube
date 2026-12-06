@@ -102,6 +102,7 @@ async fn cancel_running_job_ends_cancelled_within_one_heartbeat() {
         stube_jobs::metrics::JobMetrics::default(),
         "default".into(),
         1,
+        Duration::from_secs(5),
         stopped,
     ));
     while fx.job(id).await.0 != "running" {

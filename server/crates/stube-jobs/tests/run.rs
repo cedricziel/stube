@@ -88,6 +88,7 @@ async fn heartbeat_keeps_long_job_leased() {
         stube_jobs::metrics::JobMetrics::default(),
         "default".into(),
         2,
+        Duration::from_secs(5),
         stopped,
     ));
 
@@ -314,6 +315,7 @@ async fn claim_loop_ends_when_stop_sender_is_dropped() {
         stube_jobs::metrics::JobMetrics::default(),
         "default".into(),
         1,
+        Duration::from_secs(5),
         stopped,
     ));
     tokio::time::sleep(Duration::from_millis(200)).await;

@@ -3,8 +3,9 @@
 //! `(id, claim_token)`, so a stale attempt can never complete or fail a job another claim
 //! owns, even in the same process.
 
-use std::sync::Arc;
+use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use sqlx::PgConnection;
@@ -229,6 +230,15 @@ fn random_unit() -> f64 {
     getrandom::u64().map_or(0.5, |bits| (bits >> 11) as f64 / (1_u64 << 53) as f64)
 }
 
+/// Aborts the task when dropped.
+struct AbortOnDrop<T>(tokio::task::JoinHandle<T>);
+
+impl<T> Drop for AbortOnDrop<T> {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 /// The host side of one running attempt.
 struct Control {
     id: JobId,
@@ -275,6 +285,18 @@ impl JobControl for Control {
 /// `lease / 3`, and records the outcome fenced on the claim token. When a heartbeat
 /// finds the claim lost, `cancelled()` fires and the outcome is dropped.
 pub async fn run_claimed(db: Db, registry: Arc<KindRegistry>, metrics: JobMetrics, job: Claimed) {
+    let (_never, shutdown) = watch::channel(false);
+    run_claimed_until(db, registry, metrics, job, shutdown).await;
+}
+
+/// [`run_claimed`], also firing `cancelled()` once `shutdown` turns true.
+async fn run_claimed_until(
+    db: Db,
+    registry: Arc<KindRegistry>,
+    metrics: JobMetrics,
+    job: Claimed,
+    mut shutdown: watch::Receiver<bool>,
+) {
     let Some(info) = registry.get(&job.kind) else {
         // The claim only takes known kinds.
         tracing::error!(job.id = %job.id, kind = %job.kind, "claimed a job without a handler");
@@ -291,14 +313,25 @@ pub async fn run_claimed(db: Db, registry: Arc<KindRegistry>, metrics: JobMetric
     });
     let attempt = u32::try_from(job.attempt).unwrap_or(0);
     let ctx = JobCtx::new(job.id, &job.kind, job.household, attempt, control);
-    let mut handler = tokio::spawn(info.kind.handler.run(ctx, job.payload.clone()));
+    // Aborted with this task, so a handler never outlives an aborted attempt.
+    let mut handler = AbortOnDrop(tokio::spawn(
+        info.kind.handler.run(ctx, job.payload.clone()),
+    ));
+    let mut shutting_down = false;
     let mut ticker = tokio::time::interval(lease / 3);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     ticker.tick().await;
     let mut last_beat = tokio::time::Instant::now();
     let outcome = loop {
         tokio::select! {
-            result = &mut handler => {
+            changed = shutdown.changed(), if !shutting_down => {
+                // Shutdown (D5): ask the handler to stop; heartbeats go on meanwhile.
+                shutting_down = true;
+                if changed.is_ok() && *shutdown.borrow() {
+                    cancel.send_replace(true);
+                }
+            }
+            result = &mut handler.0 => {
                 break result.unwrap_or_else(|error| {
                     tracing::error!(job.id = %job.id, %error, "job handler panicked");
                     JobOutcome::Retry { after: None, code: ErrorCode::PANICKED }
@@ -335,7 +368,6 @@ pub async fn run_claimed(db: Db, registry: Arc<KindRegistry>, metrics: JobMetric
                     metrics.record_run(&job.kind, "lost");
                     tracing::warn!(job.id = %job.id, "job lease lost; dropping its outcome");
                     cancel.send_replace(true);
-                    handler.abort();
                     return;
                 }
             }
@@ -355,21 +387,30 @@ pub async fn run_claimed(db: Db, registry: Arc<KindRegistry>, metrics: JobMetric
     }
 }
 
-/// Runs queue `queue` with `concurrency` permits until `stop` turns true: waits for a free
-/// permit and a wakeup (`LISTEN core_jobs`, or a [`POLL`]), promotes due jobs, claims up
-/// to the free permits and runs each claimed job in its own task.
+/// Runs queue `queue` with `concurrency` permits until `stop` turns true or its sender
+/// is dropped: waits for a free permit and a wakeup (`LISTEN core_jobs`, or a [`POLL`]),
+/// promotes due jobs, claims up to the free permits and runs each claimed job in a task.
+///
+/// Then it shuts down (D5): it stops claiming, fires `cancelled()` on every running
+/// handler and waits up to `grace` while heartbeats continue. Jobs still running after
+/// that are aborted and returned to `pending` with the interrupted attempt uncounted.
 pub async fn run_queue(
     db: Db,
     registry: Arc<KindRegistry>,
     metrics: JobMetrics,
     queue: String,
     concurrency: usize,
+    grace: Duration,
     mut stop: watch::Receiver<bool>,
 ) {
     let permits = Arc::new(Semaphore::new(concurrency));
+    let mut running = tokio::task::JoinSet::new();
+    let mine: Arc<Mutex<BTreeSet<Uuid>>> = Arc::default();
+    let (shutdown, shutting_down) = watch::channel(false);
     let mut listener = None;
     let mut listen_after = tokio::time::Instant::now();
-    while !*stop.borrow() {
+    'claiming: while !*stop.borrow() {
+        while running.try_join_next().is_some() {}
         if listener.is_none() && tokio::time::Instant::now() >= listen_after {
             listener = listen(&db).await;
             if listener.is_none() {
@@ -388,13 +429,15 @@ pub async fn run_queue(
         for job in claimed {
             metrics.observe_claim(&queue, job.waited);
             let Ok(permit) = Arc::clone(&permits).acquire_owned().await else {
-                return;
+                break 'claiming;
             };
-            let db = db.clone();
-            let registry = Arc::clone(&registry);
-            let metrics = metrics.clone();
-            tokio::spawn(async move {
-                run_claimed(db, registry, metrics, job).await;
+            lock(&mine).insert(job.claim_token);
+            let (db, registry, metrics) = (db.clone(), Arc::clone(&registry), metrics.clone());
+            let (mine, shutting_down) = (Arc::clone(&mine), shutting_down.clone());
+            running.spawn(async move {
+                let token = job.claim_token;
+                run_claimed_until(db, registry, metrics, job, shutting_down).await;
+                lock(&mine).remove(&token);
                 drop(permit);
             });
         }
@@ -402,16 +445,56 @@ pub async fn run_queue(
             // More may be waiting: claim again as soon as a permit is free.
             tokio::select! {
                 _ = permits.acquire() => {}
-                changed = stop.changed() => if changed.is_err() { return },
+                changed = stop.changed() => if changed.is_err() { break },
             }
             continue;
         }
         tokio::select! {
             () = wakeup(&mut listener) => {}
             () = tokio::time::sleep(POLL) => {}
-            changed = stop.changed() => if changed.is_err() { return },
+            changed = stop.changed() => if changed.is_err() { break },
         }
     }
+
+    shutdown.send_replace(true);
+    let deadline = tokio::time::sleep(grace);
+    tokio::pin!(deadline);
+    loop {
+        tokio::select! {
+            joined = running.join_next() => if joined.is_none() { break },
+            () = &mut deadline => break,
+        }
+    }
+    running.shutdown().await;
+    let unfinished: Vec<Uuid> = lock(&mine).iter().copied().collect();
+    if !unfinished.is_empty() {
+        match release(&db, &unfinished).await {
+            Ok(n) => tracing::info!(%queue, jobs = n, "returned unfinished jobs to pending"),
+            Err(error) => tracing::error!(%queue, %error, "returning unfinished jobs failed"),
+        }
+    }
+}
+
+/// Returns the running jobs of `tokens` to `pending`, uncounting their attempt; their
+/// `vstart` keeps their place in the fair order.
+async fn release(db: &Db, tokens: &[Uuid]) -> Result<u64, stube_db::DbError> {
+    let mut tx = db.instance_tx().await?;
+    let released = sqlx::query(
+        "UPDATE core.jobs SET state = 'pending', attempt = attempt - 1, claim_token = NULL, \
+                lease_expires_at = NULL, updated_at = now() \
+         WHERE claim_token = ANY($1) AND state = 'running'",
+    )
+    .bind(tokens)
+    .execute(tx.conn())
+    .await?;
+    tx.commit().await?;
+    Ok(released.rows_affected())
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 async fn next_batch(
