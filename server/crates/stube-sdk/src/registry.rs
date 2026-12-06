@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use crate::module::MODULE_CONTRACT_VERSION;
+use crate::module::{Capability, MODULE_CONTRACT_VERSION};
 use crate::{Manifest, Module};
 
 /// Why a module could not be registered.
@@ -31,6 +31,24 @@ pub enum RegistryError {
         required: &'static str,
         /// Whether the required module is compiled in but disabled.
         disabled: bool,
+    },
+    /// A module declares a capability name the core does not know.
+    #[error("module `{module}` declares the unknown capability `{capability}`")]
+    UnknownCapability {
+        /// The module id.
+        module: &'static str,
+        /// The declared name.
+        capability: &'static str,
+    },
+    /// A module declares a capability that no compiled-in component provides.
+    #[error(
+        "module `{module}` declares capability `{capability}`, which this server does not provide"
+    )]
+    CapabilityNotProvided {
+        /// The module id.
+        module: &'static str,
+        /// The capability name.
+        capability: &'static str,
     },
     /// Module requirements form a cycle; the path starts and ends with the same id.
     #[error("module requirements form a cycle: {}", .0.join(" -> "))]
@@ -149,6 +167,8 @@ fn check_contract(manifest: &Manifest, core: &semver::Version) -> Result<(), Reg
 pub struct Registry {
     /// Each module with the manifest it returned at registration.
     modules: Vec<(Manifest, Box<dyn Module>)>,
+    /// Names of the capabilities some compiled-in component provides.
+    provided: BTreeSet<&'static str>,
 }
 
 impl fmt::Debug for Registry {
@@ -200,13 +220,20 @@ impl Registry {
         Ok(())
     }
 
+    /// Records that a compiled-in component provides `capability` (compared by name).
+    pub fn provide(&mut self, capability: Capability) {
+        self.provided.insert(capability.name());
+    }
+
     /// The enabled modules in startup order.
     ///
     /// # Errors
     ///
     /// Returns [`RegistryError::MissingRequirement`] when an enabled module requires a
     /// module that is not compiled in or is disabled, and [`RegistryError::Cycle`] when
-    /// requirements form a cycle.
+    /// requirements form a cycle, [`RegistryError::UnknownCapability`] and
+    /// [`RegistryError::CapabilityNotProvided`] when an enabled module declares a
+    /// capability the server does not know or provide.
     pub fn resolve(&self, config: &ModulesConfig) -> Result<StartupOrder<'_>, RegistryError> {
         let enabled: BTreeMap<&'static str, (&Manifest, &dyn Module)> = self
             .modules
@@ -222,6 +249,24 @@ impl Registry {
                         module: manifest.id,
                         required,
                         disabled: self.modules.iter().any(|(m, _)| m.id == required),
+                    });
+                }
+            }
+        }
+
+        for (manifest, _) in enabled.values() {
+            for capability in manifest.capabilities {
+                let name = capability.name();
+                if !capability.is_known() {
+                    return Err(RegistryError::UnknownCapability {
+                        module: manifest.id,
+                        capability: name,
+                    });
+                }
+                if !self.provided.contains(name) {
+                    return Err(RegistryError::CapabilityNotProvided {
+                        module: manifest.id,
+                        capability: name,
                     });
                 }
             }
@@ -299,6 +344,7 @@ fn find_cycle(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Capability;
 
     struct Fake(&'static str);
 
@@ -584,5 +630,80 @@ mod tests {
             registry.resolve(&ModulesConfig::default()).unwrap_err(),
             RegistryError::Cycle(vec!["y", "z", "y"])
         );
+    }
+
+    struct Using(&'static str, &'static [Capability]);
+
+    impl Module for Using {
+        fn manifest(&self) -> Manifest {
+            Manifest::new(self.0, "0.1.0")
+                .contract("^1")
+                .capabilities(self.1)
+        }
+    }
+
+    #[test]
+    fn declared_capability_without_provider_fails() {
+        let mut registry = Registry::default();
+        registry.provide(Capability::Db);
+        registry
+            .register(Box::new(Using(
+                "calendar",
+                &[Capability::Db, Capability::Notify],
+            )))
+            .unwrap();
+
+        let error = registry.resolve(&ModulesConfig::default()).unwrap_err();
+
+        assert_eq!(
+            error,
+            RegistryError::CapabilityNotProvided {
+                module: "calendar",
+                capability: "notify",
+            }
+        );
+        assert!(error.to_string().contains("`calendar`") && error.to_string().contains("`notify`"));
+
+        registry.provide(Capability::Notify);
+        assert!(registry.resolve(&ModulesConfig::default()).is_ok());
+        // Named spellings of known capabilities are the same capability.
+        let mut registry = Registry::default();
+        registry.provide(Capability::Blobs);
+        registry
+            .register(Box::new(Using("notes", &[Capability::Named("blobs")])))
+            .unwrap();
+        assert!(registry.resolve(&ModulesConfig::default()).is_ok());
+        // A disabled module's capabilities are not checked.
+        let mut registry = Registry::default();
+        registry
+            .register(Box::new(Using("calendar", &[Capability::Mail])))
+            .unwrap();
+        assert!(
+            registry
+                .resolve(&ModulesConfig::default().disable("calendar"))
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn unknown_capability_name_fails() {
+        let mut registry = Registry::default();
+        for capability in Capability::KNOWN {
+            registry.provide(capability);
+        }
+        registry
+            .register(Box::new(Using("mind", &[Capability::Named("telepathy")])))
+            .unwrap();
+
+        let error = registry.resolve(&ModulesConfig::default()).unwrap_err();
+
+        assert_eq!(
+            error,
+            RegistryError::UnknownCapability {
+                module: "mind",
+                capability: "telepathy",
+            }
+        );
+        assert!(error.to_string().contains("`mind`") && error.to_string().contains("`telepathy`"));
     }
 }

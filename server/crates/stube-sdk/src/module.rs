@@ -38,6 +38,51 @@ pub enum Capability {
     Named(&'static str),
 }
 
+impl Capability {
+    /// One of each known capability, for hosts that register providers.
+    pub const KNOWN: [Self; 12] = [
+        Self::Db,
+        Self::Blobs,
+        Self::Search,
+        Self::Activity,
+        Self::Jobs,
+        Self::Events,
+        Self::Mcp,
+        Self::Authz,
+        Self::HttpOutbound(Hosts::Any),
+        Self::Notify,
+        Self::Mail,
+        Self::Scratch,
+    ];
+
+    /// The capability's name, e.g. `db` or `http_outbound`. [`Capability::Named`] values
+    /// return their name, so `Named("db")` and `Db` name the same capability.
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::Db => "db",
+            Self::Blobs => "blobs",
+            Self::Search => "search",
+            Self::Activity => "activity",
+            Self::Jobs => "jobs",
+            Self::Events => "events",
+            Self::Mcp => "mcp",
+            Self::Authz => "authz",
+            Self::HttpOutbound(_) => "http_outbound",
+            Self::Notify => "notify",
+            Self::Mail => "mail",
+            Self::Scratch => "scratch",
+            Self::Named(name) => name,
+        }
+    }
+
+    /// Whether this names one of the [`Capability::KNOWN`] capabilities.
+    #[must_use]
+    pub fn is_known(&self) -> bool {
+        Self::KNOWN.iter().any(|known| known.name() == self.name())
+    }
+}
+
 /// Hosts a module may reach with [`Capability::HttpOutbound`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
