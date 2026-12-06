@@ -48,7 +48,7 @@ Requires: blob-storage group 1 ("Contract types in stube-sdk"), blob-storage gro
 Requires: files group 34 ("Core: writes from job and event scopes")
 Requires: distribution group 12 ("ML wiring, model fetch and geo data")
 
-- [ ] 7.1 Implement `derive::sandbox` (child processes, rlimits, timeout, network isolation, pixel check); prove with `sandbox::tests::kills_on_timeout`, `refuses_over_max_pixels_before_decode`, `no_network_in_child` (Linux only), `memory_limit_fails_decode`.
+- [ ] 7.1 Implement `derive::sandbox` (child processes, rlimits, timeout, network isolation, pixel check); prove with `sandbox::tests::kills_on_timeout`, `refuses_over_max_pixels_before_decode`, `no_network_in_child` (Linux only), `memory_limit_fails_decode`; also `sandbox::tests::child_cannot_read_scratch_sibling_or_master_key`, `child_env_has_no_parent_variables`, `child_cannot_read_parent_proc_environ`, `ffmpeg_cannot_open_other_paths`, `no_landlock_fails_closed`, `weak_sandbox_flag_reported_in_status`.
 - [ ] 7.2 Implement `photos.derive` (thumb, preview, poster, extra formats, ThumbHash, metadata stripping, blob put/reference/release, failure codes); prove with `derive::tests::heic_oriented_sizes`, `no_upscale`, `video_poster_at_one_second`, `avif_variant_when_configured`, `raw_uses_embedded_preview`, `outputs_have_no_exif`, `regeneration_releases_old_blobs`, `failure_sets_error_code`, `charged_to_household`, `receipt_reference_in_job_scope`, `external_file_gets_blake3`, `preview_ready_called_in_final_tx`.
 - [ ] 7.3 Add `GET /assets/{id}/thumbnail/{variant}` with negotiation and caching (D6); prove with `http::tests::accept_avif_served`, `fallback_to_primary_format`, `immutable_with_matching_v`, `if_none_match_304`, `pending_is_derivative_unavailable_problem`, `denied_thumbnail_is_404_problem`.
 - [ ] 7.4 Add Photos' lines to `deploy/image/runtime-packages.txt` (`libvips-tools` with libheif, libde265, libavif, libwebp, libjpeg-turbo, libraw; `ffmpeg`) (scope `ci`); prove with distribution's image-build test extended by `image::tests::runtime_packages_include_photos_tools` and a container smoke check that `vips --vips-config` lists heif and `ffprobe -version` runs.
@@ -72,7 +72,7 @@ Requires: api-gateway group 1 ("stube-sdk: extractors and route contracts (scope
 
 Requires: api-gateway group 11 ("Sealed cursors (scope `server`)"), authorization group 6 ("Listing"), files group 2 ("Core: object content service").
 
-- [ ] 10.1 Add `GET /assets/{id}`, `GET /assets` (filters, sealed cursors) and `GET /assets/by-file/{file_id}` with link-principal field stripping; prove with `http::tests::owner_reads_asset`, `invisible_asset_is_404_problem`, `other_household_is_404_problem`, `cursor_of_other_user_is_validation_problem`, `link_principal_sees_no_location`, `asset_link_never_sees_location`, `by_file_resolves_asset`.
+- [ ] 10.1 Add `GET /assets/{id}`, `GET /assets` (filters, sealed cursors) and `GET /assets/by-file/{file_id}` with link-principal field stripping; prove with `http::tests::owner_reads_asset`, `invisible_asset_is_404_problem`, `other_household_is_404_problem`, `cursor_of_other_user_is_validation_problem`, `link_principal_sees_no_location`, `asset_link_never_sees_location`, `by_file_resolves_asset`; also `http::tests::album_only_viewer_gets_no_source_file_or_path`, `link_principal_gets_no_source_file_or_path`.
 - [ ] 10.2 Add `GET /assets/{id}/original` (`Content::read_for` with the asset as `via`, Range, link download rule, `files:mount-unavailable` → `source-unavailable`) and `POST /assets/lookup` (BLAKE3); prove with `http::tests::ranged_original_206`, `album_viewer_downloads_without_file_access`, `read_for_passes_asset_as_via`, `link_without_download_is_403_problem`, `asset_link_downloads_original`, `offline_mount_is_source_unavailable_problem`, `lookup_maps_visible_blake3_only`, `lookup_over_1000_is_validation_problem`.
 
 ## 11. Asset edits, per-account state and reprocess
@@ -80,7 +80,7 @@ Requires: api-gateway group 11 ("Sealed cursors (scope `server`)"), authorizatio
 Requires: api-gateway group 10 ("Idempotency layer, sealing and sweeper (scope `server`)").
 
 - [ ] 11.1 Add `PATCH /assets/{id}` (overrides, `If-Match`, revision, event, sidecar enqueue, search re-submit); prove with `http::tests::edit_description_bumps_revision`, `stale_if_match_is_412_problem`, `album_viewer_edit_is_403_problem`, `invisible_edit_is_404_problem`, `invalid_lat_is_validation_problem`, `retried_edit_replays`.
-- [ ] 11.2 Add `POST /assets/state` and the hidden rules (step-up, `include_hidden`); prove with `state::tests::favourite_only_for_caller`, `mixed_visibility_reports_not_found`, `hidden_view_needs_recent_auth_step_up_problem`, `hidden_asset_404_without_flag`, `link_principal_state_is_403_problem`, `retried_state_replays`, `state_change_publishes_no_event`.
+- [ ] 11.2 Add `POST /assets/state` and the hidden rules (step-up, `include_hidden`); prove with `state::tests::favourite_only_for_caller`, `mixed_visibility_reports_not_found`, `hidden_view_needs_recent_auth_step_up_problem`, `hidden_asset_404_without_flag`, `link_principal_state_is_403_problem`, `retried_state_replays`, `state_change_publishes_no_event`; also `hidden::tests::thumbnail_original_motion_resource_byfile_404_for_hider`, `resolver_omits_hidden_for_hider`, `core_search_drops_hiders_hidden_asset`, `other_member_still_finds_it`.
 - [ ] 11.3 Add `POST /assets/{id}/reprocess`; prove with `http::tests::reprocess_returns_job`, `viewer_reprocess_is_403_problem`, `retried_reprocess_same_job`.
 
 ## 12. Timeline buckets
@@ -95,7 +95,7 @@ Requires: authorization group 6 ("Listing").
 Requires: search-and-activity group 2 ("Activity contracts and WIT"), authorization group 11 ("Share links: create, list, revoke"), identity group 25 ("Share-link tokens").
 
 - [ ] 13.1 Add migration `0002_albums.sql` and the album service (create, read, patch, delete, list with counts and roles, activities, events); prove with `albums::tests::create_makes_owner_and_activity`, `guest_create_is_403_problem`, `admin_private_album_is_404_problem`, `viewer_rename_is_403_problem`, `editor_delete_is_403_problem`, `stale_rename_is_412_problem`, `blank_title_is_validation_problem`, `retried_create_one_album`, `delete_keeps_assets_and_revokes_links`.
-- [ ] 13.2 Add item add/remove/list (limits, `in_album` tuples, skipped reasons, sort, trashed exclusion); prove with `albums::tests::add_skips_invisible`, `viewer_sees_added_private_photo`, `viewer_add_is_403_problem`, `album_limit_problem`, `retried_add_one_activity`, `remove_hides_from_album_only_viewer`, `trashed_item_not_listed`.
+- [ ] 13.2 Add item add/remove/list (limits, `in_album` tuples, skipped reasons, sort, trashed exclusion); prove with `albums::tests::add_skips_invisible`, `viewer_sees_added_private_photo`, `viewer_add_is_403_problem`, `album_limit_problem`, `retried_add_one_activity`, `remove_hides_from_album_only_viewer`, `trashed_item_not_listed`; also `albums::tests::view_only_asset_add_is_skipped_forbidden`, `album_only_asset_cannot_be_added_elsewhere`, `curation_check_removes_after_share_revoked`, `curation_check_dedups_per_household`, `owner_with_curate_unaffected`.
 - [ ] 13.3 Implement link-principal behaviour for album and single-asset links (`link_allow_download`, `link_show_location`, no faces, never location for single assets) end to end with redeemed links; prove with `links::tests::link_lists_album_and_previews`, `link_original_denied_without_download`, `link_other_asset_is_404_problem`, `revoked_link_is_401_problem`, `single_asset_link_creation_needs_share`, `single_asset_link_retried_once`.
 
 ## 14. Intelligence hook and face settings
@@ -113,7 +113,7 @@ Requires: core-foundation group 20 ("Settings (`stube-sdk`, `stube-db`, `stube`)
 
 Requires: search-and-activity group 1 ("Search contracts in stube-sdk"), search-and-activity group 7 ("Semantic search and fusion").
 
-- [ ] 16.1 Contribute `SearchSource`s with `DocumentSource` paging and document building with the hook's `document_extras` (D14); prove with `search::tests::place_names_in_body`, `no_person_data_in_asset_documents`, `embedding_only_when_semantic_on`, `wrong_dimension_embedding_dropped`, `motion_partner_not_indexed`, `album_document`.
+- [ ] 16.1 Contribute `SearchSource`s with `DocumentSource` paging and document building with the hook's `document_extras` (D14); prove with `search::tests::place_names_in_body`, `no_person_data_in_asset_documents`, `embedding_only_when_semantic_on`, `wrong_dimension_embedding_dropped`, `motion_partner_not_indexed`, `album_document`; also `search::tests::no_folder_path_in_body`.
 - [ ] 16.2 Add `GET /search` facade and `GET /status`; prove with `http::tests::lexical_search_items`, `semantic_without_impl_is_semantic_unavailable_problem`, `hidden_excluded_for_caller`, `link_search_is_403_problem`, `status_counts_pending`, `status_intelligence_section_from_hook`, `status_intelligence_null_without_impl`, `status_unauthenticated_is_401_problem`.
 
 ## 17. Object resolution, client surface, settings and membership cleanup
@@ -134,7 +134,7 @@ Requires: mcp-host group 6 ("Core tools and parity harness"), mcp-host group 9 (
 
 Requires: core-foundation group 21 ("Exports (`stube-sdk`, `stube-db`, `stube`)"), files group 17 ("Export and purge").
 
-- [ ] 19.1 Implement the `Exporter` (Data portability: `library.jsonl`, album folders with `album.json` and XMP including MWG regions from the hook); prove with `export::tests::household_album_folder_with_sidecars`, `account_export_only_own_state`, `external_original_not_included`, `no_embeddings_or_derivatives`, `album_title_sanitised`, `mwg_regions_in_album_sidecars`.
+- [ ] 19.1 Implement the `Exporter` (Data portability: `library.jsonl`, album folders with `album.json` and XMP including MWG regions from the hook); prove with `export::tests::household_album_folder_with_sidecars`, `account_export_only_own_state`, `external_original_not_included`, `no_embeddings_or_derivatives`, `album_title_sanitised`, `mwg_regions_in_album_sidecars`; also `export::tests::dotdot_and_backslash_names_stay_in_album_folder`, `album_json_links_stay_under_files`, `duplicate_safe_names_get_suffix`.
 
 ## 20. OpenAPI and Dart client (scopes `photos`, `sdk`)
 

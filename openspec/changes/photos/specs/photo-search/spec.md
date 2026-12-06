@@ -8,7 +8,7 @@ Makes photos, videos and albums findable by text, place, camera, people and (whe
 
 ### Requirement: Assets and albums are search documents
 
-Photos SHALL declare search sources for `photos/asset` and `photos/album` (permission `view`) and submit a document in every changing transaction. Asset documents SHALL hold description, file name, folder, place names, camera and capture month, and no person names or ids; facets `kind`, `year`, `country`, `camera`; and the embedding when present and `semantic_search` is on. Motion partners and trashed assets SHALL not be returned.
+Photos SHALL declare search sources for `photos/asset` and `photos/album` (permission `view`) and submit a document in every changing transaction. Asset documents SHALL hold description, file name (no folder path), place names, camera and capture month, and no person names or ids; facets `kind`, `year`, `country`, `camera`; and the embedding when present and `semantic_search` is on. Motion partners and trashed assets SHALL not be returned.
 
 #### Scenario: Find by place
 

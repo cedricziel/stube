@@ -67,7 +67,7 @@ Household members with household `edit` SHALL create albums and become `owner`. 
 
 ### Requirement: Adding and removing assets
 
-Principals with album `edit` SHALL add up to 500 assets per request (`POST …/albums/{id}/assets`, `photos_add_to_album`), only assets they can `view`, reporting others as skipped, and remove items (`POST …/assets/remove`, `photos_remove_from_album`). Added assets SHALL become viewable to album viewers. More than 50 000 items SHALL answer 409 `urn:stube:problem:photos:album-limit`. Each request SHALL record one `Add` or `Remove` activity and publish `dev.stube.photos.album.updated`.
+Principals with album `edit` SHALL add up to 500 assets per request (REST and `photos_add_to_album`), only assets on which they hold `curate` (edit or share on the source file), skipping others as `not-found` or `forbidden`, and remove items. Added assets SHALL become viewable to album viewers until the adder loses `curate`. Over 50 000 items SHALL answer 409 `urn:stube:problem:photos:album-limit`. Each request SHALL record one activity and publish `dev.stube.photos.album.updated`.
 
 #### Scenario: Add visible and invisible assets
 
@@ -103,6 +103,16 @@ Principals with album `edit` SHALL add up to 500 assets per request (`POST …/a
 
 - **WHEN** an agent calls `photos_add_to_album` with the same ids as a REST request on another album
 - **THEN** both results list the same added and skipped ids
+
+#### Scenario: View is not enough to republish
+
+- **WHEN** a member who can only view another member's photo (through a Files view share or another album) adds it to their own album through REST or `photos_add_to_album`
+- **THEN** the photo is skipped with reason `not-found` if invisible or `forbidden` if only viewable, nothing is added, and viewers of that album never see it
+
+#### Scenario: Revoking the original grant withdraws the photo
+
+- **WHEN** a member with edit on a shared Files folder added a photo from it to an album shared by link, and the folder owner then revokes the member's folder share
+- **THEN** after the curation check runs the photo is no longer in that album and the link principal gets 404 for it
 
 ### Requirement: Album contents and counts reflect what the caller can see
 

@@ -95,7 +95,7 @@ The `photos/asset` MCP resource SHALL return the asset's `preview` JPEG bytes to
 
 ### Requirement: Decoding untrusted media is sandboxed and bounded
 
-Pixel decoding SHALL run in child processes with `decode_memory`, `decode_timeout` and, where available, no network, after checking `max_pixels` from the header; metadata SHALL be parsed in-process only by size-limited header readers. A failure SHALL mark the asset `failed` with `unsupported-format`, `decode-failed`, `too-large`, `timeout` or `source-missing` and never stop other assets.
+Pixel decoding SHALL run in child processes that on every spawn get a scrubbed environment, Landlock confinement to their one input and output, seccomp without network sockets, `decode_memory` and `decode_timeout`, after a `max_pixels` header check; without Landlock it SHALL fail closed unless `allow_weak_sandbox` is set. Failures SHALL mark the asset `failed` with an error code and never stop other assets.
 
 #### Scenario: Decompression bomb
 
@@ -116,6 +116,16 @@ Pixel decoding SHALL run in child processes with `decode_memory`, `decode_timeou
 
 - **WHEN** `ffmpeg_path` points at a file that does not exist
 - **THEN** the server refuses to start and the error names `modules.photos.ffmpeg_path`
+
+#### Scenario: Compromised decoder cannot read server secrets
+
+- **WHEN** a crafted image makes the decoder child try to read `master.key`, another file next to its scratch input, a blob under the blob store and `/proc/<server pid>/environ`
+- **THEN** every open fails, the child's environment contains no `STUBE_*` variable or database URL, and the asset ends `failed` without affecting other assets
+
+#### Scenario: No Landlock
+
+- **WHEN** the kernel lacks Landlock and `allow_weak_sandbox` is not set
+- **THEN** no decoder is started, assets end `failed` with `sandbox-unavailable`, and `GET /api/photos/v1/status` reports the sandbox as unavailable
 
 ### Requirement: Derived data is purged with its owner
 

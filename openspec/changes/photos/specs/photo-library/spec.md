@@ -229,9 +229,19 @@ After a change to an asset's description, capture time, location or (as reported
 - **WHEN** the same member archives an asset through `photos_set_state` and through REST for another asset
 - **THEN** both results have the same shape and both assets appear in `GET /api/photos/v1/assets?view=archive`
 
+#### Scenario: Hidden asset bytes and search need the same gate
+
+- **WHEN** the hider, with a session older than `hidden_reauth`, requests the asset's thumbnail, original or motion video, reads its MCP resource, or searches its description through `GET /api/v1/search`
+- **THEN** the byte requests and the resource answer 404 with problem type `urn:stube:problem:not-found`, and the search returns no result for the asset
+
+#### Scenario: Other members unaffected
+
+- **WHEN** another member who can view the asset searches the same description
+- **THEN** the asset is returned to them
+
 ### Requirement: Assets are read over REST and MCP with the same authorization
 
-`GET /api/photos/v1/assets/{id}` and `photos_get_asset` SHALL return metadata, value sources, the caller's state, visible albums, faces and `source.file` to principals with `view`. `GET /api/photos/v1/assets` and `photos_list_assets` SHALL list visible assets with sealed cursors and filters. Share-link principals SHALL get no person data, and location only when the album allows it.
+`GET /api/photos/v1/assets/{id}` and `photos_get_asset` SHALL return metadata, value sources, the caller's state and visible albums to principals with `view`, and `source.file` and the file path only to principals with `library` (view on the file). `GET /api/photos/v1/assets` and `photos_list_assets` SHALL list visible assets with sealed cursors and filters. Share-link principals SHALL get no person data, and location only when the album allows it.
 
 #### Scenario: Owner reads an asset
 
@@ -262,6 +272,11 @@ After a change to an asset's description, capture time, location or (as reported
 
 - **WHEN** a share-link principal for an album without `link_show_location` reads an asset of that album
 - **THEN** the response has no `location`, `place` or `faces` fields
+
+#### Scenario: Album-only viewer gets no Files metadata
+
+- **WHEN** a share-link principal, or a member who sees the asset only through an album, reads the asset
+- **THEN** the response has the file name but no `source.file`, `file_path` or folder
 
 ### Requirement: Originals are streamed through Photos' authorization
 
@@ -360,7 +375,7 @@ When `dev.stube.core.membership.removed` arrives, Photos SHALL delete the depart
 
 ### Requirement: Export writes portable album folders and a library file
 
-The Photos `Exporter` SHALL write under `photos/` a `library.jsonl` with one line per asset in the export's scope, an `albums/<title> (<short id>)/` folder per album with `album.json` and one XMP sidecar per item (including the album title in `dc:subject` and MWG regions for named faces from the hook). Originals SHALL be referenced by path into the archive's `files/` folder rather than duplicated. Embeddings and derivatives SHALL NOT be exported.
+The Photos `Exporter` SHALL write under `photos/` a `library.jsonl`, and per album an `albums/<title> (<short id>)/` folder with `album.json` and one XMP sidecar per item (album title in `dc:subject`, MWG regions from the hook). Every path component SHALL be sanitised with blob-storage's hint-segment rules; originals SHALL be referenced into the archive's `files/` folder, not duplicated. Embeddings and derivatives SHALL NOT be exported.
 
 #### Scenario: Household export
 
@@ -376,6 +391,11 @@ The Photos `Exporter` SHALL write under `photos/` a `library.jsonl` with one lin
 
 - **WHEN** an album item's original is on an external mount
 - **THEN** its `album.json` entry has `included` false and the original's path
+
+#### Scenario: Hostile file names stay inside the archive
+
+- **WHEN** an album item's file name is `..\..\evil.jpg` and its path on an external mount contains `../` segments
+- **THEN** the sidecar entry is `photos/albums/<album>/_.._evil.jpg.xmp` or another single safe segment under the album folder, the `album.json` link resolves under `files/`, and no archive entry or link leaves `photos/albums/<album>/` or `files/`
 
 ### Requirement: Asset events and resolution
 
