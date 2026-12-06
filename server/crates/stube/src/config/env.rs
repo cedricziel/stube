@@ -1,12 +1,11 @@
 //! `STUBE_*` environment variables as configuration providers.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
 
 use figment::value::{Dict, Map, Value};
 use figment::{Error, Metadata, Profile, Provider};
 
-use super::{ConfigError, MODULES};
+use super::{ConfigError, MODULES, Sources};
 
 const PREFIX: &str = "STUBE_";
 
@@ -83,21 +82,30 @@ fn insert(dict: &mut Dict, path: &[String], value: Value) {
 }
 
 /// The `STUBE_<SECTION>__<KEY>` variables, except the `_FILE` variants of
-/// secret keys in `file_vars`.
-pub(super) fn variables(env: &BTreeMap<String, String>, file_vars: &[String]) -> Vars {
+/// secret keys in `file_vars`. Values are parsed like TOML scalars (`20`,
+/// `false`), except secret values, which are taken verbatim.
+pub(super) fn variables(
+    env: &BTreeMap<String, String>,
+    file_vars: &[String],
+    secret_paths: &[String],
+) -> Vars {
+    let values = env
+        .iter()
+        .filter(|(k, _)| !file_vars.contains(k))
+        .filter_map(|(k, raw)| {
+            let path = key_path(k)?;
+            let value = if secret_paths.contains(&path.join(".")) {
+                Value::from(raw.clone())
+            } else {
+                raw.parse().unwrap_or_else(|never| match never {})
+            };
+            Some((path, value))
+        })
+        .collect();
     Vars {
         name: "environment variable",
         var: var_name,
-        values: env
-            .iter()
-            .filter(|(k, _)| !file_vars.contains(k))
-            .filter_map(|(k, v)| {
-                Some((
-                    key_path(k)?,
-                    v.parse().unwrap_or_else(|never| match never {}),
-                ))
-            })
-            .collect(),
+        values,
     }
 }
 
@@ -119,9 +127,10 @@ pub(super) fn listen_alias(env: &BTreeMap<String, String>) -> Vars {
 /// dropping one trailing newline. Returns the values and every secret's
 /// `_FILE` variable name.
 pub(super) fn secret_files(
-    env: &BTreeMap<String, String>,
+    sources: &Sources,
     secret_paths: &[String],
 ) -> Result<(Vars, Vec<String>), ConfigError> {
+    let env = &sources.env;
     let mut file_vars = Vec::new();
     let mut values = Vec::new();
     for path in secret_paths {
@@ -132,9 +141,10 @@ pub(super) fn secret_files(
             if env.contains_key(&var) {
                 return Err(ConfigError::SecretConflict { var, file_var });
             }
-            let contents = std::fs::read_to_string(file).map_err(|e| ConfigError::SecretFile {
+            let path = sources.cwd.join(file);
+            let contents = std::fs::read_to_string(&path).map_err(|e| ConfigError::SecretFile {
                 var: file_var.clone(),
-                path: PathBuf::from(file),
+                path: path.clone(),
                 reason: e.kind().to_string(),
             })?;
             let value = contents

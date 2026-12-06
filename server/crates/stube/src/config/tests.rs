@@ -175,7 +175,7 @@ fn config_argument_and_variable_name_the_file() {
 
 #[test]
 fn parses_config_argument() {
-    let args = |a: &[&str]| parse_args(a.iter().map(ToString::to_string));
+    let args = |a: &[&str]| parse_args(a.iter().map(|s| Ok(s.to_string())));
     assert_eq!(args(&[]).unwrap(), None);
     assert_eq!(
         args(&["--config", "a.toml"]).unwrap(),
@@ -365,4 +365,51 @@ fn loopback_listen_defaults_public_url() {
 
     let url = fx.core().unwrap().public_url;
     assert_eq!(url.origin().ascii_serialization(), "http://127.0.0.1:8080");
+}
+
+#[test]
+fn env_secret_is_taken_verbatim() {
+    let fx = fixture().env("STUBE_DATABASE__URL", "0123");
+
+    assert_eq!(fx.core().unwrap().database.url.unwrap().expose(), "0123");
+}
+
+#[test]
+fn section_given_as_scalar_is_an_error() {
+    let fx = fixture().file("database = \"postgres://db/stube\"\n");
+
+    let err = fx.core().unwrap_err().to_string();
+    assert!(err.contains("`database`"), "{err}");
+    assert!(err.contains("table"), "{err}");
+}
+
+#[test]
+fn broken_file_is_an_error() {
+    let fx = fixture().file("[server\n");
+
+    let err = fx.core().unwrap_err().to_string();
+    assert!(
+        err.contains(fx.path("stube.toml").to_str().unwrap()),
+        "{err}"
+    );
+}
+
+#[test]
+fn invalid_log_filter_is_an_error() {
+    let fx = fixture().env("STUBE_OBSERVABILITY__LOG_FILTER", "stube=verbos");
+
+    let err = fx.core().unwrap_err().to_string();
+    assert!(err.contains("observability.log_filter"), "{err}");
+}
+
+#[test]
+fn relative_secret_file_resolves_against_working_directory() {
+    let fx = fixture();
+    std::fs::write(fx.path("db"), "postgres://db/stube\n").unwrap();
+    let fx = fx.env("STUBE_DATABASE__URL_FILE", "db");
+
+    assert_eq!(
+        fx.core().unwrap().database.url.unwrap().expose(),
+        "postgres://db/stube"
+    );
 }

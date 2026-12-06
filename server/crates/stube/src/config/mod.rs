@@ -40,7 +40,11 @@ impl Sources {
     /// [`ConfigError::Argument`] for an unknown or incomplete argument.
     pub fn from_process() -> Result<Self, ConfigError> {
         Ok(Self {
-            config_arg: parse_args(std::env::args().skip(1))?,
+            config_arg: parse_args(std::env::args_os().skip(1).map(|arg| {
+                arg.into_string().map_err(|arg| ConfigError::Argument {
+                    reason: format!("argument {} is not valid UTF-8", arg.display()),
+                })
+            }))?,
             env: std::env::vars_os()
                 .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
                 .collect(),
@@ -73,16 +77,19 @@ impl Sources {
 /// # Errors
 ///
 /// [`ConfigError::Argument`] for an unknown argument or a missing path.
-pub fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Option<PathBuf>, ConfigError> {
+pub fn parse_args(
+    args: impl IntoIterator<Item = Result<String, ConfigError>>,
+) -> Result<Option<PathBuf>, ConfigError> {
     let mut args = args.into_iter();
     let mut config = None;
     while let Some(arg) = args.next() {
+        let arg = arg?;
         if let Some(path) = arg.strip_prefix("--config=") {
             config = Some(PathBuf::from(path));
         } else if arg == "--config" {
             let path = args.next().ok_or(ConfigError::Argument {
                 reason: "`--config` needs a path".into(),
-            })?;
+            })??;
             config = Some(PathBuf::from(path));
         } else {
             return Err(ConfigError::Argument {
@@ -138,6 +145,14 @@ pub enum ConfigError {
         /// The file path.
         path: PathBuf,
         /// Why reading failed.
+        reason: String,
+    },
+    /// A configuration source cannot be read, such as a TOML syntax error.
+    #[error("cannot read the configuration from {origin}: {reason}")]
+    Source {
+        /// The file path or source name.
+        origin: String,
+        /// What is wrong.
         reason: String,
     },
     /// A required value is not set.
@@ -261,10 +276,10 @@ impl ConfigSections {
         if let Some(file) = sources.file()? {
             figment = figment.merge(Toml::file_exact(file));
         }
-        let (secret_files, file_vars) = env::secret_files(&sources.env, &self.secrets)?;
+        let (secret_files, file_vars) = env::secret_files(sources, &self.secrets)?;
         let figment = figment
             .merge(env::listen_alias(&sources.env))
-            .merge(env::variables(&sources.env, &file_vars))
+            .merge(env::variables(&sources.env, &file_vars, &self.secrets))
             .merge(secret_files);
         Ok(Config {
             figment,
@@ -289,13 +304,29 @@ impl Config {
     /// [`ConfigError::Invalid`] naming the key and its source when a value
     /// has the wrong type.
     pub fn section<T: DeserializeOwned + Default>(&self, path: &str) -> Result<T, ConfigError> {
-        if !self.figment.contains(path) {
-            return Ok(T::default());
+        match self.figment.find_value(path) {
+            Ok(value) => self.expect_table(path, &value)?,
+            Err(e) if matches!(e.kind, figment::error::Kind::MissingField(_)) => {
+                return Ok(T::default());
+            }
+            Err(e) => return Err(self.invalid("", &e)),
         }
         self.figment
             .focus(path)
             .extract()
             .map_err(|e| self.invalid(path, &e))
+    }
+
+    /// Fails unless the value at a section path is a table.
+    fn expect_table(&self, path: &str, value: &figment::value::Value) -> Result<(), ConfigError> {
+        if matches!(value, figment::value::Value::Dict(..)) {
+            return Ok(());
+        }
+        Err(ConfigError::Invalid {
+            origin: self.origin(path, None),
+            reason: "expected a table".into(),
+            key: path.into(),
+        })
     }
 
     /// Reports the first key no registered section accepts. Call it after
@@ -319,6 +350,7 @@ impl Config {
 
     fn check_path(&self, path: &str, value: &figment::value::Value) -> Result<(), ConfigError> {
         if let Some(section) = self.sections.find(path) {
+            self.expect_table(path, value)?;
             let Some(probe) = &section.probe else {
                 return Ok(());
             };
@@ -336,12 +368,9 @@ impl Config {
         if !self.sections.covers(path) {
             return Err(self.unknown(path));
         }
+        self.expect_table(path, value)?;
         let figment::value::Value::Dict(_, children) = value else {
-            return Err(ConfigError::Invalid {
-                origin: self.origin(path, None),
-                reason: "expected a table".into(),
-                key: path.into(),
-            });
+            return Ok(());
         };
         for (child, inner) in children {
             self.check_path(&format!("{path}.{child}"), inner)?;
@@ -397,6 +426,16 @@ impl Config {
         } else {
             error.kind.to_string()
         };
+        if key.is_empty() {
+            let origin = error.metadata.as_ref().map_or_else(
+                || "configuration".into(),
+                |m| match &m.source {
+                    Some(figment::Source::File(path)) => path.display().to_string(),
+                    _ => m.name.to_string(),
+                },
+            );
+            return ConfigError::Source { origin, reason };
+        }
         ConfigError::Invalid {
             origin: self.origin(&key, error.metadata.as_ref()),
             reason,

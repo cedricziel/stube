@@ -153,10 +153,18 @@ impl CoreConfig {
     pub fn from_config(config: &Config) -> Result<Self, ConfigError> {
         let server: ServerConfig = config.section("server")?;
         let public_url = public_url(config, &server)?;
+        let observability: ObservabilityConfig = config.section("observability")?;
+        if let Err(e) = tracing_subscriber::EnvFilter::try_new(&observability.log_filter) {
+            return Err(ConfigError::Invalid {
+                key: "observability.log_filter".into(),
+                origin: config.origin("observability.log_filter", None),
+                reason: e.to_string(),
+            });
+        }
         Ok(Self {
             server,
             database: config.section("database")?,
-            observability: config.section("observability")?,
+            observability,
             public_url,
         })
     }

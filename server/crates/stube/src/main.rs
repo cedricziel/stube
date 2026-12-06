@@ -2,7 +2,7 @@
 
 use std::process::ExitCode;
 
-use stube::config::{ConfigError, CoreConfig, Sources};
+use stube::config::{ConfigError, ConfigSections, CoreConfig, Sources};
 use stube_sdk::Registry;
 use tracing_subscriber::EnvFilter;
 
@@ -38,9 +38,13 @@ async fn main() -> ExitCode {
 /// Reads and validates the configuration; nothing is bound before it passes.
 fn load_config() -> Result<CoreConfig, ConfigError> {
     let sources = Sources::from_process()?;
-    let (config, core) = CoreConfig::load(&sources)?;
+    let mut sections = ConfigSections::default();
+    CoreConfig::register(&mut sections);
+    let config = sections.load(&sources)?;
+    // Unknown keys first: a typo is reported as a typo, not as the missing
+    // value it was meant to set.
     config.check_unknown()?;
-    Ok(core)
+    CoreConfig::from_config(&config)
 }
 
 #[expect(
