@@ -17,3 +17,9 @@ const MIGRATIONS: [Migration; 1] = [Migration {
 pub fn migrations() -> MigrationSource {
     MigrationSource::core("jobs", &MIGRATIONS)
 }
+
+mod enqueue;
+pub mod registry;
+
+pub use enqueue::{ModuleJobs, enqueue_instance};
+pub use registry::{KindInfo, KindRegistry};

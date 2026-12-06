@@ -13,7 +13,7 @@ The system SHALL persist a job only if the caller's transaction commits. A job h
 #### Scenario: Enqueue commits with the caller
 
 - **WHEN** a module enqueues a `files.thumbnail` job in a transaction that commits
-- **THEN** the job exists in state `pending` in the caller's household
+- **THEN** the job exists in the caller's household, due at once, and becomes `pending` (claimable) without waiting for a poll
 
 #### Scenario: Enqueue rolls back with the caller
 

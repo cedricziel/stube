@@ -12,14 +12,18 @@ publish.workspace = true
 kind = "core"
 
 [dependencies]
+serde_json.workspace = true
+sqlx = { workspace = true, features = ["postgres", "time", "uuid"] }
 stube-db.workspace = true
-stube-sdk.workspace = true
+stube-sdk = { workspace = true, features = ["core-mint"] }
+time = "0.3.55"
+tracing = "0.1.44"
+uuid.workspace = true
 
 [dev-dependencies]
-sqlx = { workspace = true, features = ["postgres", "runtime-tokio", "uuid"] }
+sqlx = { workspace = true, features = ["postgres", "runtime-tokio", "time", "uuid"] }
 stube-db = { workspace = true, features = ["testing"] }
 tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread"] }
-uuid.workspace = true
 
 [lints]
 workspace = true

@@ -24,7 +24,7 @@ Each group is one PR of under ~500 changed lines. Database tests use the testcon
 
 ## 3. Enqueue, dedup and fairness
 
-- [ ] 3.1 Add the kind registry and `Jobs::enqueue` in the caller's `HouseholdTx`, plus `enqueue_instance` (D3). Prove with failing tests:
+- [x] 3.1 Add the kind registry and `Jobs::enqueue` in the caller's `HouseholdTx`, plus `enqueue_instance` (D3). Prove with failing tests:
   - `enqueue_is_visible_only_after_commit`
   - `enqueue_rolled_back_leaves_no_job`
   - `enqueue_unknown_kind_fails`
