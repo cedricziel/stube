@@ -8,7 +8,7 @@ pub mod common;
 use std::net::IpAddr;
 
 use stube_identity::accounts::{Accounts, NewAccount};
-use stube_identity::authn::ip::client_ip;
+use stube_identity::authn::ip::{ForwardedHeader, client_ip};
 use stube_identity::authn::login::LoginError;
 use stube_identity::authn::totp::TotpSecret;
 use stube_identity::clock::Clock;
@@ -301,7 +301,7 @@ async fn forged_xff_prefix_does_not_reset_login_ip_bucket() {
             "x-forwarded-for",
             format!("{forged}, 198.51.100.20").parse().unwrap(),
         );
-        client_ip(proxy, &headers, &trusted)
+        client_ip(proxy, &headers, &trusted, ForwardedHeader::XForwardedFor)
     };
 
     for n in 0..30 {

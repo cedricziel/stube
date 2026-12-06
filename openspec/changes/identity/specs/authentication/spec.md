@@ -184,7 +184,7 @@ The server SHALL throttle failed authentication: per submitted username 5 failed
 
 ### Requirement: Client IP determination
 
-The server SHALL use the TCP peer address as the client IP, and SHALL use `X-Forwarded-For` or `Forwarded` (RFC 7239 `for=`) only when the peer is in the configured `server.trusted_proxies` list. Login pages, OAuth endpoints, setup, invitations and device pages resolve the client IP with the same rule as the api-gateway rate limiter.
+The server SHALL use the TCP peer address as the client IP, and SHALL use a forwarding header only when the peer is in the configured `server.trusted_proxies` list. It SHALL read only the header the trusted proxies write, set by `identity.forwarded_header`: `x-forwarded-for` (default) or `forwarded` (RFC 7239 `for=`); a client's copy of the other header is ignored. Login pages, OAuth endpoints, setup, invitations and device pages resolve the client IP with the same rule as the api-gateway rate limiter.
 
 #### Scenario: Spoofed header
 
@@ -200,9 +200,14 @@ From a trusted peer the client IP SHALL be the right-most forwarded hop that is 
 - **WHEN** a trusted proxy forwards a login failure with `X-Forwarded-For: 203.0.113.7, 198.51.100.20`, where the client sent `203.0.113.7` and the proxy appended the real peer `198.51.100.20`
 - **THEN** the `login:ip` bucket is keyed by 198.51.100.20, and rotating the forged first value does not reset that bucket
 
+#### Scenario: Client-supplied header the proxy does not write
+
+- **WHEN** the proxies write `X-Forwarded-For` (the default) and a client behind them also sends `Forwarded: for=203.0.113.66`
+- **THEN** the client IP comes from `X-Forwarded-For` and the `Forwarded` header is ignored
+
 #### Scenario: Forwarded header behind two trusted proxies
 
-- **WHEN** the TCP peer and `10.0.0.2` are both in `trusted_proxies` and the request carries `Forwarded: for=203.0.113.7, for=198.51.100.20, for=10.0.0.2`
+- **WHEN** `identity.forwarded_header` is `forwarded`, the TCP peer and `10.0.0.2` are both in `trusted_proxies`, and the request carries `Forwarded: for=203.0.113.7, for=198.51.100.20, for=10.0.0.2`
 - **THEN** the client IP is 198.51.100.20
 
 ### Requirement: Browser sessions
