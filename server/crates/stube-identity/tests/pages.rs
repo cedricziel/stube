@@ -1,7 +1,11 @@
 //! The server-rendered sign-in pages: security headers, origin checks and
 //! the sign-in flows.
 
-#![expect(clippy::unwrap_used, reason = "helpers fail the test by panicking")]
+#![expect(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "helpers fail the test by panicking"
+)]
 
 pub mod common;
 
@@ -240,7 +244,7 @@ async fn password_sign_in_sets_session_and_logout_needs_csrf() {
     assert_eq!(page.status(), StatusCode::OK);
     let html = body(page).await;
     let csrf = html
-        .split(r#"name="csrf" value=""#)
+        .split(r#"data-form="logout" name="csrf" value=""#)
         .nth(1)
         .and_then(|rest| rest.split('"').next())
         .unwrap()
@@ -481,4 +485,337 @@ async fn new_sign_in_ends_previous_session_and_stale_logout_clears_cookie() {
             .unwrap()
             .contains("Max-Age=0")
     );
+}
+
+/// The CSRF token for `form` on the account-security page.
+async fn security_csrf(pages: &axum::Router, cookie: &str, form: &str) -> String {
+    let page = pages
+        .clone()
+        .oneshot(with_cookie(
+            request(Method::GET, "/account/security")
+                .body(Body::empty())
+                .unwrap(),
+            cookie,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(page.status(), StatusCode::OK);
+    let html = body(page).await;
+    let marker = format!(r#"data-form="{form}" name="csrf" value=""#);
+    html.split(&marker)
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .expect("the page carries the form's CSRF token")
+        .to_owned()
+}
+
+/// A restricted session for `alice` via a recovery code.
+async fn recovery_session(fx: &Fixture, pages: &axum::Router) -> (stube_sdk::AccountId, String) {
+    let (alice, _) = alice_with_password(fx).await;
+    let codes = fx.recovery_codes().regenerate(alice).await.unwrap();
+    let response = pages
+        .clone()
+        .oneshot(post_form(
+            "/login/recovery",
+            &format!("username=alice&code={}", codes[0].as_str()),
+        ))
+        .await
+        .unwrap();
+    (alice, session_cookie(&response))
+}
+
+fn post_json(uri: &str, json: &serde_json::Value, cookie: &str) -> Request<Body> {
+    with_cookie(
+        request(Method::POST, uri)
+            .header(header::ORIGIN, "https://home.example")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(json.to_string()))
+            .unwrap(),
+        cookie,
+    )
+}
+
+#[tokio::test]
+async fn restricted_session_enrolls_passkey_and_upgrades() {
+    let fx = Fixture::new().await;
+    let pages = fx.pages();
+    let (alice, cookie) = recovery_session(&fx, &pages).await;
+    let csrf = security_csrf(&pages, &cookie, "passkey-register").await;
+
+    let start = pages
+        .clone()
+        .oneshot(post_json(
+            "/account/security/passkeys/start",
+            &serde_json::json!({ "csrf": csrf }),
+            &cookie,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(start.status(), StatusCode::OK);
+    let start: serde_json::Value = serde_json::from_str(&body(start).await).unwrap();
+    let options = serde_json::from_value(start["options"].clone()).unwrap();
+    let (_, credential) = common::authenticator::SoftKey::register(3, &options);
+    let finish = pages
+        .clone()
+        .oneshot(post_json(
+            "/account/security/passkeys/finish",
+            &serde_json::json!({
+                "csrf": csrf,
+                "ceremony": start["ceremony"],
+                "name": "Laptop",
+                "credential": credential,
+            }),
+            &cookie,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(finish.status(), StatusCode::OK);
+    assert_eq!(fx.passkeys().list(alice).await.unwrap()[0].name, "Laptop");
+
+    // The session is full now: other pages no longer send it back.
+    let login = pages
+        .oneshot(with_cookie(
+            request(Method::GET, "/login").body(Body::empty()).unwrap(),
+            &cookie,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(login.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn restricted_session_cannot_delete_passkey() {
+    let fx = Fixture::new().await;
+    let pages = fx.pages();
+    let passkeys = fx.passkeys();
+    let (alice, cookie) = recovery_session(&fx, &pages).await;
+    let (ceremony, options) = passkeys.start_registration(alice).await.unwrap();
+    let (_, credential) = common::authenticator::SoftKey::register(4, &options);
+    let id = passkeys
+        .finish_registration(alice, ceremony, "Phone", &credential)
+        .await
+        .unwrap();
+    let csrf = security_csrf(&pages, &cookie, "passkey-delete").await;
+
+    let response = pages
+        .clone()
+        .oneshot(with_cookie(
+            post_form(
+                &format!("/account/security/passkeys/{}/delete", id.uuid()),
+                &format!("csrf={csrf}"),
+            ),
+            &cookie,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(passkeys.list(alice).await.unwrap().len(), 1);
+
+    // Nor may it replace the recovery codes.
+    let csrf = security_csrf(&pages, &cookie, "recovery-codes").await;
+    let response = pages
+        .oneshot(with_cookie(
+            post_form("/account/security/recovery-codes", &format!("csrf={csrf}")),
+            &cookie,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn stale_full_session_reauthenticates() {
+    use stube_identity::clock::Clock;
+    let fx = Fixture::new().await;
+    let pages = fx.pages();
+    let (_, secret) = alice_with_password(&fx).await;
+    let response = pages
+        .clone()
+        .oneshot(post_form(
+            "/login/password",
+            &format!(
+                "username=alice&password={PASSWORD}&code={}",
+                secret.code_at(fx.clock.now_unix())
+            ),
+        ))
+        .await
+        .unwrap();
+    let cookie = session_cookie(&response);
+    let page = pages
+        .clone()
+        .oneshot(with_cookie(
+            request(Method::GET, "/account/security")
+                .body(Body::empty())
+                .unwrap(),
+            &cookie,
+        ))
+        .await
+        .unwrap();
+    let html = body(page).await;
+    let field = |name: &str| {
+        let marker = format!(r#"name="{name}" value=""#);
+        html.split(&marker)
+            .nth(1)
+            .and_then(|rest| rest.split('"').next())
+            .unwrap()
+            .to_owned()
+    };
+    let csrf = html
+        .split(r#"data-form="password" name="csrf" value=""#)
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .unwrap()
+        .to_owned();
+    let sealed = field("enrolment");
+
+    fx.clock.advance_secs(30 * 60);
+    let response = pages
+        .oneshot(with_cookie(
+            post_form(
+                "/account/security/password",
+                &format!(
+                    "csrf={csrf}&enrolment={sealed}&password=another+long+password&code=000000"
+                ),
+            ),
+            &cookie,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert_eq!(response.headers()[header::LOCATION], "/login");
+    // The old password still signs in.
+    fx.clock.advance_secs(30);
+    let code = secret.code_at(fx.clock.now_unix());
+    assert!(
+        fx.login()
+            .password("alice", PASSWORD, &code, "192.0.2.1".parse().unwrap())
+            .await
+            .is_ok()
+    );
+}
+
+#[tokio::test]
+async fn full_session_sets_password_with_totp() {
+    use stube_identity::accounts::{Accounts, NewAccount};
+    use stube_identity::clock::Clock;
+    let fx = Fixture::new().await;
+    let pages = fx.pages();
+    let passkeys = fx.passkeys();
+    let alice = Accounts::new(fx.db().clone())
+        .create(NewAccount::person("alice", "Alice"))
+        .await
+        .unwrap()
+        .id;
+    let (ceremony, options) = passkeys.start_registration(alice).await.unwrap();
+    let (mut key, credential) = common::authenticator::SoftKey::register(5, &options);
+    passkeys
+        .finish_registration(alice, ceremony, "Phone", &credential)
+        .await
+        .unwrap();
+    // Sign in with the passkey through the pages.
+    let start = pages
+        .clone()
+        .oneshot(post_json(
+            "/login/passkey/start",
+            &serde_json::json!({}),
+            "",
+        ))
+        .await
+        .unwrap();
+    let start: serde_json::Value = serde_json::from_str(&body(start).await).unwrap();
+    let assertion = key.assert(&serde_json::from_value(start["options"].clone()).unwrap());
+    let finished = pages
+        .clone()
+        .oneshot(post_json(
+            "/login/passkey/finish",
+            &serde_json::json!({ "ceremony": start["ceremony"], "credential": assertion }),
+            "",
+        ))
+        .await
+        .unwrap();
+    let cookie = session_cookie(&finished);
+
+    let page = pages
+        .clone()
+        .oneshot(with_cookie(
+            request(Method::GET, "/account/security")
+                .body(Body::empty())
+                .unwrap(),
+            &cookie,
+        ))
+        .await
+        .unwrap();
+    let html = body(page).await;
+    let field = |name: &str| {
+        let marker = format!(r#"name="{name}" value=""#);
+        html.split(&marker)
+            .nth(1)
+            .and_then(|rest| rest.split('"').next())
+            .unwrap()
+            .to_owned()
+    };
+    let secret_b32 = html
+        .split(r#"<code id="totp-secret">"#)
+        .nth(1)
+        .and_then(|rest| rest.split('<').next())
+        .unwrap()
+        .to_owned();
+    let secret = stube_identity::authn::totp::TotpSecret::from_base32(&secret_b32).unwrap();
+    let code = secret.code_at(fx.clock.now_unix());
+    let csrf = security_csrf(&pages, &cookie, "password").await;
+    let response = pages
+        .oneshot(with_cookie(
+            post_form(
+                "/account/security/password",
+                &format!(
+                    "csrf={}&enrolment={}&password=a+brand+new+password&code={code}",
+                    csrf,
+                    field("enrolment")
+                ),
+            ),
+            &cookie,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(
+        response.status(),
+        StatusCode::SEE_OTHER,
+        "{}",
+        body(response).await
+    );
+    fx.clock.advance_secs(30);
+    let code = secret.code_at(fx.clock.now_unix());
+    assert_eq!(
+        fx.login()
+            .password(
+                "alice",
+                "a brand new password",
+                &code,
+                "192.0.2.1".parse().unwrap()
+            )
+            .await
+            .unwrap(),
+        alice
+    );
+}
+
+#[tokio::test]
+async fn stale_restricted_session_cannot_enrol() {
+    let fx = Fixture::new().await;
+    let pages = fx.pages();
+    let (_, cookie) = recovery_session(&fx, &pages).await;
+    let csrf = security_csrf(&pages, &cookie, "passkey-register").await;
+    fx.clock.advance_secs(11 * 60);
+
+    let response = pages
+        .oneshot(post_json(
+            "/account/security/passkeys/start",
+            &serde_json::json!({ "csrf": csrf }),
+            &cookie,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    let body: serde_json::Value = serde_json::from_str(&body(response).await).unwrap();
+    assert_eq!(body["redirect"], "/login");
 }

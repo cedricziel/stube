@@ -44,6 +44,24 @@ impl TotpSecret {
         Some(Self(Zeroizing::new(bytes)))
     }
 
+    /// A secret typed or pasted in base32; `None` unless it decodes to 20
+    /// bytes.
+    #[must_use]
+    pub fn from_base32(encoded: &str) -> Option<Self> {
+        let secret = Secret::try_from_base32(encoded.trim()).ok()?;
+        Self::from_bytes(secret.as_ref())
+    }
+
+    /// The `otpauth://` provisioning URI authenticator apps scan, for
+    /// `account` (a username: `a-z0-9._-` only) at `issuer` "Stube".
+    #[must_use]
+    pub fn provisioning_uri(&self, account: &str) -> String {
+        format!(
+            "otpauth://totp/Stube:{account}?secret={}&issuer=Stube&algorithm=SHA1&digits={DIGITS}&period={STEP_SECS}",
+            self.to_base32()
+        )
+    }
+
     /// The raw secret, for sealing.
     #[must_use]
     pub fn as_bytes(&self) -> &[u8] {

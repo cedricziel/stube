@@ -77,6 +77,12 @@ impl Login {
         &self.passwords
     }
 
+    /// The recovery-code service.
+    #[must_use]
+    pub fn recovery_codes(&self) -> &RecoveryCodes {
+        &self.recovery
+    }
+
     /// Reserves an attempt in the IP's bucket, then the username's: a
     /// throttled IP never touches a username's counter. Fails while either
     /// is full, releasing what it reserved.

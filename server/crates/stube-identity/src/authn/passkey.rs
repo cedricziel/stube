@@ -39,6 +39,12 @@ const MAX_NAME: usize = 100;
 pub struct PasskeyId(Uuid);
 
 impl PasskeyId {
+    /// A passkey ID read back from a page or URL.
+    #[must_use]
+    pub const fn from_uuid(uuid: Uuid) -> Self {
+        Self(uuid)
+    }
+
     /// The UUID.
     #[must_use]
     pub const fn uuid(self) -> Uuid {

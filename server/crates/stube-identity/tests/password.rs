@@ -214,3 +214,24 @@ async fn changed_password_invalidates_old_one() {
         alice
     );
 }
+
+#[tokio::test]
+async fn new_authenticator_is_not_held_to_the_old_replay_floor() {
+    let fx = Fixture::new().await;
+    let passwords = fx.passwords();
+    let alice = person(&fx, "alice").await;
+    let old = enrol(&fx, &passwords, alice).await;
+    // Sign in one step ahead (allowed drift), raising the floor past now.
+    let now = fx.clock.now_unix();
+    passwords
+        .verify("alice", PASSWORD, &old.code_at(now + 30))
+        .await
+        .unwrap();
+
+    // A new authenticator's current code works at once.
+    let new = TotpSecret::generate().unwrap();
+    passwords
+        .set(alice, "a brand new password", &new, &new.code_at(now))
+        .await
+        .unwrap();
+}

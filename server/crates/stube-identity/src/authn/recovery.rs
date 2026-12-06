@@ -56,6 +56,18 @@ fn generate_code() -> Result<Zeroizing<String>, RandomError> {
     ))
 }
 
+/// A code as shown to its owner: `XXXX-XXXX-XXXX`; [`normalize`] reads it
+/// back.
+#[must_use]
+pub fn display(code: &str) -> String {
+    let chars: Vec<char> = code.chars().collect();
+    chars
+        .chunks(4)
+        .map(|group| group.iter().collect::<String>())
+        .collect::<Vec<_>>()
+        .join("-")
+}
+
 /// The canonical form of a typed code: separators (`-`, any whitespace) dropped,
 /// upper case, `I`/`L` read as `1` and `O` as `0`. `None` unless 12
 /// alphabet characters remain.

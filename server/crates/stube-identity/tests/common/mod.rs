@@ -23,7 +23,7 @@ use stube_identity::authn::password::Passwords;
 use stube_identity::authn::recovery::RecoveryCodes;
 use stube_identity::authn::session::Sessions;
 use stube_identity::clock::ManualClock;
-use stube_identity::pages::{Pages, PagesConfig};
+use stube_identity::pages::{PageServices, Pages, PagesConfig};
 use stube_sdk::sealer::Sealer;
 use stube_sdk::{AccountId, HouseholdId};
 
@@ -109,10 +109,14 @@ impl Fixture {
     pub fn pages(&self) -> axum::Router {
         Pages::new(
             PagesConfig::new(authenticator::ORIGIN.parse().unwrap()),
-            self.sessions(),
-            self.login(),
-            self.passkeys(),
-            self.clock.clone(),
+            PageServices::new(
+                self.sessions(),
+                self.login(),
+                self.passkeys(),
+                stube_identity::accounts::Accounts::new(self.db().clone()),
+                self.sealer.clone(),
+                self.clock.clone(),
+            ),
         )
         .router()
     }

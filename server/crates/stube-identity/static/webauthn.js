@@ -94,8 +94,60 @@
     }
   };
 
+  const register = async () => {
+    const csrf = document.getElementById("passkey-register-csrf").value;
+    const name = document.getElementById("passkey-name").value;
+    const start = await postJson("/account/security/passkeys/start", { csrf });
+    if (start.body.redirect && !start.ok) {
+      window.location.assign(start.body.redirect);
+      return;
+    }
+    if (!start.ok || !start.body.options || !start.body.options.publicKey) {
+      showError(start.body.message || "A passkey cannot be added right now.");
+      return;
+    }
+    const publicKey = start.body.options.publicKey;
+    publicKey.challenge = b64urlToBytes(publicKey.challenge);
+    publicKey.user.id = b64urlToBytes(publicKey.user.id);
+    for (const credential of publicKey.excludeCredentials || []) {
+      credential.id = b64urlToBytes(credential.id);
+    }
+    let created;
+    try {
+      created = await navigator.credentials.create({ publicKey });
+    } catch {
+      showError("No passkey was added.");
+      return;
+    }
+    const finish = await postJson("/account/security/passkeys/finish", {
+      csrf,
+      ceremony: start.body.ceremony,
+      name,
+      credential: {
+        id: created.id,
+        rawId: bytesToB64url(created.rawId),
+        type: created.type,
+        response: {
+          attestationObject: bytesToB64url(created.response.attestationObject),
+          clientDataJSON: bytesToB64url(created.response.clientDataJSON),
+        },
+        extensions: created.getClientExtensionResults(),
+      },
+    });
+    if (finish.ok || finish.body.redirect) {
+      window.location.assign(finish.body.redirect || "/account/security");
+    } else {
+      showError(finish.body.message || "That passkey could not be added.");
+    }
+  };
+
   document.addEventListener("DOMContentLoaded", async () => {
     if (!window.PublicKeyCredential) return;
+    const registerButton = document.getElementById("passkey-register");
+    if (registerButton) {
+      registerButton.hidden = false;
+      registerButton.addEventListener("click", register);
+    }
     const button = document.getElementById("passkey-sign-in");
     if (button) {
       button.hidden = false;

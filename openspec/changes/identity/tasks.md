@@ -44,7 +44,7 @@ Each numbered group is one PR (< ~500 changed lines). Write the named test first
 
 ## 7. Session-backed credential page
 
-- [ ] 7.1 `/account/security`: passkey registration/deletion, password + TOTP, recovery codes; restricted sessions may add a first credential and then become full; full sessions need `auth_time` ≤ 10 min for changes; prove with `tests/pages.rs::restricted_session_enrolls_passkey_and_upgrades`, `tests/pages.rs::restricted_session_cannot_delete_passkey` and `tests/pages.rs::stale_full_session_reauthenticates`
+- [x] 7.1 `/account/security`: passkey registration/deletion, password + TOTP, recovery codes; restricted sessions may add a first credential and then become full; full sessions need `auth_time` ≤ 10 min for changes; prove with `tests/pages.rs::restricted_session_enrolls_passkey_and_upgrades`, `tests/pages.rs::restricted_session_cannot_delete_passkey` and `tests/pages.rs::stale_full_session_reauthenticates`
 
 ## 8. First-run bootstrap
 
