@@ -117,6 +117,25 @@ The host page SHALL mount a module bundle with a `ctx` implementing every member
 - **WHEN** client-architecture adds a `ModuleContext` member and the bridge does not implement it
 - **THEN** the test `bridge_covers_module_context_members` fails
 
+### Requirement: Module progress is shown in the app
+
+The bridge SHALL implement `ctx.progress(taskId, state)` by showing one native progress row per module and task id with the state's label and a progress bar, indeterminate when `total` is null, SHALL keep the row while the person uses other destinations, and SHALL remove it on `progress(taskId, null)`.
+
+#### Scenario: Upload from Files
+
+- **WHEN** the files bundle reports `ctx.progress('u1', {label: 'Uploading report.pdf', done: 2097152, total: 4194304})` and the person switches to Photos
+- **THEN** a progress row "Uploading report.pdf" at 50% stays visible above the navigation
+
+#### Scenario: Task ends
+
+- **WHEN** the files bundle calls `ctx.progress('u1', null)`
+- **THEN** the row disappears
+
+#### Scenario: Unknown size
+
+- **WHEN** a module reports a state with `total: null`
+- **THEN** the row shows an indeterminate bar
+
 ### Requirement: Contract versions are checked before mounting
 
 The app SHALL compare the bundle's `contract` range from the UI manifest with the bridge's contract version before loading the bundle, and SHALL NOT mount a bundle whose range the bridge does not satisfy.

@@ -1,6 +1,6 @@
 # Tasks
 
-Each group is one PR (< ~500 changed lines). Test names are the failing tests to write first; Dart tests live next to the package they test (`test/` for unit and widget tests, `integration_test/` for device tests). `Requires:` lines cite core changes and the MVP changes' task groups. `TODO-REQUIRES:` lines name groups that other writers are adding under the MVP reconciliation and that are not on `origin` yet; they become `Requires:` lines once those groups exist. This change alters no OpenAPI operation (A1 and A2 touch only seeded client data and `/.well-known` files), so no group regenerates the Dart client; groups that need newer server endpoints require the owning change's client regeneration group.
+Each group is one PR (< ~500 changed lines). Test names are the failing tests to write first; Dart tests live next to the package they test (`test/` for unit and widget tests, `integration_test/` for device tests). `Requires:` lines cite core changes and the MVP changes' task groups. This change alters no OpenAPI operation (A1 and A2 touch only seeded client data and `/.well-known` files), so no group regenerates the Dart client; groups that need newer server endpoints require the owning change's client regeneration group.
 
 ## 1. Workspace and CI for Flutter packages (scopes `ci`, `ui`)
 
@@ -120,7 +120,7 @@ Requires: files group 7 ("Listing, stat and folder creation REST", with `blake3`
 
 Requires: photos group 16 ("Search source, facade and status")
 
-- [ ] 18.1 Backup screen (state, item and byte progress, last run, waiting count, "Processing on the server" from `GET /api/v1/photos/status`, failed list, "Retry failed", "Not backed up" view); failing widget tests `uploading_shows_12_of_40`, `failed_items_list_reason_and_retry_requeues`, `waiting_for_wifi_shows_reason`, `not_backed_up_lists_waiting_items`.
+- [ ] 18.1 Backup screen (state, item and byte progress, last run, waiting count, "Processing on the server" from `GET /api/photos/v1/status`, failed list, "Retry failed", "Not backed up" view); failing widget tests `uploading_shows_12_of_40`, `failed_items_list_reason_and_retry_requeues`, `waiting_for_wifi_shows_reason`, `not_backed_up_lists_waiting_items`.
 - [ ] 18.2 One local notification after 24 h paused for `auth`, `access`, quota or deleted folder; failing tests `auth_pause_notifies_once_after_24h`, `no_notification_for_wifi_wait`.
 
 ## 19. stube_photos: timeline and search (scope `app-photos`)
@@ -150,7 +150,7 @@ Requires: photos group 13 ("Albums"); photos group 17 ("Object resolution, clien
 
 Requires: core-foundation group 17 ("Household modules: REST and MCP (`stube`)"); core-foundation group 19 ("Object resolution (`stube-sdk`, `stube`)"); client-architecture group 4 ("`@stube/sdk`: contract and helpers"); client-architecture group 10 ("UI manifest endpoint")
 
-- [ ] 22.1 `NativeModule`, `NativeModuleContext` with every web contract member (string `contractVersion`, `session`, `events`, `objects`, `dnd`, `background`, `toast`, `openModule`, `window`, `route`, `intent`, `disposed`), `ModuleHostRegistry` selecting native, web or browser per D9; failing tests `native_context_covers_module_context_members`, `compatible_native_module_preferred`, `incompatible_native_falls_back_to_web`, `bundle_null_offers_browser`.
+- [ ] 22.1 `NativeModule`, `NativeModuleContext` with every web contract member (string `contractVersion`, `session`, `events`, `objects`, `dnd`, `background`, `progress`, `toast`, `openModule`, `window`, `route`, `intent`, `disposed`), `ModuleHostRegistry` selecting native, web or browser per D9; failing tests `native_context_covers_module_context_members`, `compatible_native_module_preferred`, `incompatible_native_falls_back_to_web`, `bundle_null_offers_browser`.
 - [ ] 22.2 `objects.open` through object resolution and `open_with` matching, `/app` prefix mapping between module-qualified routes and module-relative paths; failing tests `open_resolves_and_routes_to_owner`, `open_not_found_rejects_and_shows_nothing`, `navigate_maps_module_relative_to_app_route`.
 
 ## 23. Identity: deep-link paths in the Apple association file (amendment A2, scope `server`)
@@ -166,7 +166,7 @@ Requires: client-architecture group 39 ("Webview session handoff")
 
 - [ ] 24.1 Host page asset (ES modules, no build) installing the manifest's import map, carrying the CSP meta derived from the shell's policy, and mounting a bundle or a `backgrounds` entry with the bridged `ctx`; browser tests (`dart test -p chrome`, fake channel) `host_page_csp_matches_shell_policy`, `host_mounts_bundle_with_ctx`, `navigate_posts_module_relative_route`, `theme_change_calls_callbacks`, `only_draggable_and_drop_target_unsupported`, and `bridge_covers_module_context_members` against `@stube/sdk`'s declaration file.
 - [ ] 24.2 `ModuleWebView` handoff: `POST /bff/handoff`, load `GET /bff/handoff?code&return_to`, retry with a new code on failure, 401 → "Sign in again"; failing tests `handoff_sets_cookie_without_exposing_tokens`, `reused_code_requests_new_code`, `revoked_app_family_ends_webview_session`.
-- [ ] 24.3 Confinement and bridge services: same-origin only, external and sign-in URLs (incl. `/bff/login`) to the platform browser, per-module permission prompts, contract range check, `events.subscribe` from the app's stream, native "Send to…" for `dnd.offer`, one background surface webview; failing tests `external_origin_opens_platform_browser`, `oauth_navigation_cancelled_and_sign_in_started`, `camera_request_prompts_per_module`, `newer_contract_shows_needs_newer_app`, `events_subscribe_uses_app_stream`, `offer_lists_accepting_modules`, `second_background_surface_stops_first`.
+- [ ] 24.3 Confinement and bridge services: same-origin only, external and sign-in URLs (incl. `/bff/login`) to the platform browser, per-module permission prompts, contract range check, `events.subscribe` from the app's stream, native "Send to…" for `dnd.offer`, `progress` rendered as native progress rows (one per module and task id, kept after leaving the module, removed on `null`), one background surface webview; failing tests `bridge_progress_shows_and_clears_task`, `external_origin_opens_platform_browser`, `oauth_navigation_cancelled_and_sign_in_started`, `camera_request_prompts_per_module`, `newer_contract_shows_needs_newer_app`, `events_subscribe_uses_app_stream`, `offer_lists_accepting_modules`, `second_background_surface_stops_first`.
 
 ## 25. General app: shell, module index and household switcher (scope `ui`)
 

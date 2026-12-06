@@ -62,7 +62,7 @@ None (no main specs exist yet). Amendments to identity, core-foundation and clie
 
 ## Dependencies
 
-Uses core-foundation (discovery, household modules, object resolution), api-gateway (Dart client, `/changes`), identity (OIDC provider, token exchange, revocation), jobs-and-events (event stream and its Dart client), blob-storage (resumable uploads, check, the Dart upload client) and search-and-activity (search). Among the MVP changes it relies on `files` (create a file from an upload claim), `photos` (library API), `client-architecture` (tokens pipeline, web `ModuleContext`, webview session handoff) and `distribution` (HTTPS guidance). tasks.md carries checked `Requires:` lines for core changes and for the MVP changes' task groups, and `TODO-REQUIRES:` lines for the two groups other writers are adding now (client-architecture's webview session handoff, Photos' asset link sharing).
+Uses core-foundation (discovery, household modules, object resolution), api-gateway (Dart client, `/changes`), identity (OIDC provider, token exchange, revocation), jobs-and-events (event stream and its Dart client), blob-storage (resumable uploads, check, the Dart upload client) and search-and-activity (search). Among the MVP changes it relies on `files` (create a file from an upload claim), `photos` (library API), `client-architecture` (tokens pipeline, web `ModuleContext`, webview session handoff) and `distribution` (HTTPS guidance). tasks.md carries checked `Requires:` lines for core and MVP changes.
 
 ## Impact
 
