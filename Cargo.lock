@@ -3610,7 +3610,6 @@ dependencies = [
  "serde",
  "serde_ignored",
  "serde_json",
- "sqlx",
  "stube-authz",
  "stube-blobs",
  "stube-db",

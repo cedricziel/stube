@@ -29,7 +29,7 @@ use crate::oauth::metadata::issuer;
 use crate::oauth::token::{Standing, standing};
 
 /// Clock skew accepted on `exp` and `iat`, in seconds.
-pub const SKEW: i64 = 30;
+pub(crate) const SKEW: i64 = 30;
 
 /// A resource identity issues access tokens for; its URL is the tokens'
 /// `aud`.
@@ -97,7 +97,7 @@ impl TokenVerifiers {
         })
     }
 
-    fn audience(&self, resource: Resource) -> &str {
+    pub(crate) fn audience(&self, resource: Resource) -> &str {
         match resource {
             Resource::Api => &self.0.api,
             Resource::Mcp => &self.0.mcp,
@@ -115,9 +115,12 @@ impl TokenVerifiers {
         token: &str,
         resources: &[Resource],
     ) -> Result<Option<Checked>, KeyError> {
-        let jwks = self.0.keys.jwks().await?;
-        let keys = jwks["keys"].as_array().map_or(&[][..], Vec::as_slice);
-        let Ok(verified) = verify_signature(token, keys) else {
+        // One transaction reads the keys, the revocations and the account.
+        let mut tx = self.0.db.instance_tx().await?;
+        // Access tokens are `EdDSA` only, so no RSA work is spent on others.
+        let mut keys = self.0.keys.published(&mut tx).await?;
+        keys.retain(|k| k["alg"] == KeyAlg::EdDSA.as_str());
+        let Ok(verified) = verify_signature(token, &keys) else {
             return Ok(None);
         };
         let Ok(claims) = serde_json::from_value::<AccessClaims>(verified.claims) else {
@@ -126,7 +129,6 @@ impl TokenVerifiers {
         let now = self.0.clock.now().unix_timestamp();
         let instance_admin = claims.scope.split(' ').any(|s| s == INSTANCE_ADMIN_SCOPE);
         let valid = verified.typ == ACCESS_TYP
-            && verified.alg == KeyAlg::EdDSA
             && claims.iss == self.0.issuer
             && resources.iter().any(|r| claims.aud == self.audience(*r))
             && claims.exp + SKEW > now
@@ -149,7 +151,6 @@ impl TokenVerifiers {
         ) else {
             return Ok(None);
         };
-        let mut tx = self.0.db.instance_tx().await?;
         let revoked: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM core.revoked_jti WHERE jti = $1) \
                  OR EXISTS (SELECT 1 FROM core.revoked_sids WHERE sid = $2)",

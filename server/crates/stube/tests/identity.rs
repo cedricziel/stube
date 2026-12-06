@@ -180,7 +180,7 @@ async fn api_accepts_identity_issued_token() {
         .id;
     let account = stube_sdk::AccountId::new();
     let mut tx = db.db().instance_tx().await.unwrap();
-    sqlx::query(
+    stube_sdk::db::sqlx::query(
         "INSERT INTO core.accounts (id, kind, username, display_name, created_at) \
          VALUES ($1, 'person', 'alice', 'Alice', now())",
     )
@@ -188,7 +188,7 @@ async fn api_accepts_identity_issued_token() {
     .execute(tx.conn())
     .await
     .unwrap();
-    sqlx::query(
+    stube_sdk::db::sqlx::query(
         "INSERT INTO core.memberships (household_id, account_id, role, created_at) \
          VALUES ($1, $2, 'member', now())",
     )

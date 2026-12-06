@@ -1,5 +1,7 @@
 //! Bearer token verification into a `Principal` (design.md §4).
 
+#![expect(clippy::unwrap_used, reason = "helpers fail the test by panicking")]
+
 pub mod common;
 
 use common::Fixture;
@@ -81,26 +83,25 @@ async fn role_read_from_membership_not_token() {
         s.account.uuid(),
     )
     .await;
-    let principal = verify(&s.fx, Resource::Api, &s.access_token)
-        .await
-        .unwrap();
+    let principal = verify(&s.fx, Resource::Api, &s.access_token).await.unwrap();
     assert_eq!(principal.membership_role(), Some(Role::Admin));
     assert_eq!(principal.account_id(), Some(s.account));
     assert_eq!(principal.household_id(), Some(s.household));
     assert_eq!(principal.kind(), PrincipalKind::User);
-    assert_eq!(principal.client_id().map(|c| c.as_str()), Some(TOOL));
+    assert_eq!(
+        principal.client_id().map(stube_sdk::ClientId::as_str),
+        Some(TOOL)
+    );
     assert!(principal.scopes().has("core:read"));
     assert!(principal.session_id().is_some());
     assert_eq!(principal.auth_time(), Some(s.fx.clock.now()));
-    assert!(!principal.token_id().as_str().is_empty());
+    assert!(principal.token_id().as_str().parse::<uuid::Uuid>().is_ok());
 }
 
 #[tokio::test]
 async fn revoked_sid_rejected_within_30s() {
     let s = setup().await;
-    let principal = verify(&s.fx, Resource::Api, &s.access_token)
-        .await
-        .unwrap();
+    let principal = verify(&s.fx, Resource::Api, &s.access_token).await.unwrap();
     let sid = principal.session_id().unwrap().uuid();
     execute(
         &s.fx,
@@ -145,9 +146,7 @@ async fn account_and_household_state_are_read_live() {
         s.account.uuid(),
     )
     .await;
-    verify(&s.fx, Resource::Api, &s.access_token)
-        .await
-        .unwrap();
+    verify(&s.fx, Resource::Api, &s.access_token).await.unwrap();
     execute(
         &s.fx,
         "DELETE FROM core.memberships WHERE account_id = $1",

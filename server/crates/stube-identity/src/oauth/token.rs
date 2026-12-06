@@ -45,8 +45,8 @@ use crate::oauth::clients::{
 use crate::oauth::metadata::issuer;
 use crate::oauth::no_store;
 use crate::tokens::jwt::{ACCESS_TYP, AccessGrant, ID_TYP, TOKEN_LIFETIME, TokenKind, sign};
-use crate::tokens::verify::{Checked, Resource, TokenVerifiers};
 use crate::tokens::keys::{KeyAlg, KeyError, SigningKeys};
+use crate::tokens::verify::{Checked, Resource, SKEW, TokenVerifiers};
 
 /// A refresh token unused this long expires.
 pub const REFRESH_IDLE: Duration = Duration::days(30);
@@ -54,7 +54,7 @@ pub const REFRESH_IDLE: Duration = Duration::days(30);
 pub const REFRESH_ABSOLUTE: Duration = Duration::days(90);
 /// A revoked `sid` is kept until every access token it could name has
 /// expired, with room for the verifiers' clock skew.
-const REVOKED_SID_KEEP: Duration = Duration::seconds(TOKEN_LIFETIME.whole_seconds() + 60);
+const REVOKED_SID_KEEP: Duration = Duration::seconds(TOKEN_LIFETIME.whole_seconds() + 2 * SKEW);
 /// The largest token request body.
 const MAX_BODY: usize = 16 * 1024;
 
@@ -69,8 +69,6 @@ struct Inner {
     throttle: Throttle,
     clock: Arc<dyn Clock>,
     issuer: String,
-    api_resource: String,
-    mcp_resource: String,
     verifiers: TokenVerifiers,
 }
 
@@ -320,8 +318,6 @@ impl TokenEndpoint {
             clients,
             keys,
             clock,
-            api_resource: format!("{issuer}/api"),
-            mcp_resource: format!("{issuer}/mcp"),
             issuer,
         }))
     }
@@ -669,7 +665,7 @@ impl TokenEndpoint {
     /// workers.
     async fn sign_tokens(&self, client: &Client, issued: Issued) -> Result<Granted, Failure> {
         let now = issued.at;
-        let kind = if issued.resource == self.0.mcp_resource {
+        let kind = if issued.resource == self.0.verifiers.audience(Resource::Mcp) {
             TokenKind::Agent
         } else {
             TokenKind::User
@@ -733,7 +729,7 @@ impl TokenEndpoint {
 
     /// The `/api` resource.
     pub(crate) fn api_resource(&self) -> &str {
-        &self.0.api_resource
+        self.0.verifiers.audience(Resource::Api)
     }
 
     /// The verifiers of the access tokens this endpoint issues.
