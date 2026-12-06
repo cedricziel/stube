@@ -26,8 +26,8 @@ Each numbered group is one PR (< ~500 changed lines). Write the named test first
 
 - [x] 4.1 Migration `0003_rate_limits` and fixed-window limiter keyed by submitted username and IP; prove with `tests/throttle.rs::sixth_username_failure_is_rate_limited`, `tests/throttle.rs::unknown_username_limited_identically` and `tests/throttle.rs::window_expiry_resets`
 - [x] 4.2 Passkey failures count only per IP; prove with `tests/throttle.rs::password_throttle_does_not_block_passkey`
-- [ ] 4.3 Client IP from peer, forwarded headers only from `server.trusted_proxies`; 429 as `urn:stube:problem:rate-limited` with `Retry-After`; prove with `authn::ip::tests::forwarded_header_ignored_from_untrusted_peer` and `tests/throttle.rs::rate_limited_problem_has_retry_after`
-- [ ] 4.4 `authn::ip::client_ip` takes the right-most `Forwarded`/`X-Forwarded-For` hop not in `trusted_proxies` (RFC 7239), left-most when all are trusted, TCP peer on an unparseable hop, using the gateway's test vectors; prove with failing tests `authn::ip::tests::rightmost_untrusted_xff_hop_wins`, `authn::ip::tests::forwarded_header_skips_trusted_hops`, `authn::ip::tests::obfuscated_hop_falls_back_to_peer` and `tests/throttle.rs::forged_xff_prefix_does_not_reset_login_ip_bucket`
+- [x] 4.3 Client IP from peer, forwarded headers only from `server.trusted_proxies`; 429 as `urn:stube:problem:rate-limited` with `Retry-After`; prove with `authn::ip::tests::forwarded_header_ignored_from_untrusted_peer` and `tests/throttle.rs::rate_limited_problem_has_retry_after`
+- [x] 4.4 `authn::ip::client_ip` takes the right-most `Forwarded`/`X-Forwarded-For` hop not in `trusted_proxies` (RFC 7239), left-most when all are trusted, TCP peer on an unparseable hop, using the gateway's test vectors; prove with failing tests `authn::ip::tests::rightmost_untrusted_xff_hop_wins`, `authn::ip::tests::forwarded_header_skips_trusted_hops`, `authn::ip::tests::obfuscated_hop_falls_back_to_peer` and `tests/throttle.rs::forged_xff_prefix_does_not_reset_login_ip_bucket`
 
 ## 5. Passkeys
 

@@ -4,6 +4,8 @@ use std::num::NonZeroU16;
 
 use serde::Deserialize;
 
+pub use crate::authn::ip::ForwardedHeader;
+
 /// Who may create households through `POST /api/v1/households`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -25,6 +27,9 @@ pub struct IdentityConfig {
     /// Days a deleted household is kept before it is purged; at least 1, so
     /// a deletion always has a grace period.
     pub household_purge_after_days: NonZeroU16,
+    /// The forwarding header the proxies in `server.trusted_proxies` write
+    /// (`x-forwarded-for` or `forwarded`); only that one is read.
+    pub forwarded_header: ForwardedHeader,
 }
 
 impl IdentityConfig {
@@ -40,6 +45,7 @@ impl Default for IdentityConfig {
         Self {
             household_creation: HouseholdCreation::default(),
             household_purge_after_days: NonZeroU16::MIN.saturating_add(29),
+            forwarded_header: ForwardedHeader::XForwardedFor,
         }
     }
 }
@@ -54,6 +60,10 @@ mod tests {
         assert_eq!(empty.household_creation, HouseholdCreation::Admins);
         assert_eq!(empty.household_purge_after_days.get(), 30);
         assert_eq!(empty, IdentityConfig::default());
+        assert_eq!(empty.forwarded_header, ForwardedHeader::XForwardedFor);
+        let forwarded: IdentityConfig =
+            serde_json::from_str(r#"{"forwarded_header":"forwarded"}"#).unwrap();
+        assert_eq!(forwarded.forwarded_header, ForwardedHeader::Forwarded);
 
         let anyone: IdentityConfig =
             serde_json::from_str(r#"{"household_creation":"anyone"}"#).unwrap();

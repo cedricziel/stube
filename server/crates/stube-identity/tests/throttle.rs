@@ -8,6 +8,7 @@ pub mod common;
 use std::net::IpAddr;
 
 use stube_identity::accounts::{Accounts, NewAccount};
+use stube_identity::authn::ip::{ForwardedHeader, client_ip};
 use stube_identity::authn::login::LoginError;
 use stube_identity::authn::totp::TotpSecret;
 use stube_identity::clock::Clock;
@@ -286,4 +287,60 @@ async fn futures_join<T: Send + 'static>(
         out.push(handle.await.unwrap());
     }
     out
+}
+
+#[tokio::test]
+async fn forged_xff_prefix_does_not_reset_login_ip_bucket() {
+    let fx = Fixture::new().await;
+    let login = fx.login();
+    let proxy = ip("10.0.0.1");
+    let trusted: Vec<ipnet::IpNet> = vec!["10.0.0.0/8".parse().unwrap()];
+    let resolve = |forged: &str| {
+        let mut headers = http::HeaderMap::new();
+        headers.insert(
+            "x-forwarded-for",
+            format!("{forged}, 198.51.100.20").parse().unwrap(),
+        );
+        client_ip(proxy, &headers, &trusted, ForwardedHeader::XForwardedFor)
+    };
+
+    for n in 0..30 {
+        let from = resolve(&format!("203.0.113.{n}"));
+        assert_eq!(from, ip("198.51.100.20"));
+        let result = login
+            .password(&format!("user{n}"), "wrong password!", "000000", from)
+            .await;
+        assert!(matches!(result, Err(LoginError::Failed)), "{n}: {result:?}");
+    }
+    // A fresh forged value lands in the same, now full, bucket.
+    let from = resolve("192.0.2.250");
+    let result = login
+        .password("user31", "wrong password!", "000000", from)
+        .await;
+    assert!(is_limited(&result), "{result:?}");
+}
+
+#[tokio::test]
+async fn rate_limited_problem_has_retry_after() {
+    let fx = Fixture::new().await;
+    let login = fx.login();
+    for _ in 0..5 {
+        let _ = login
+            .password("alice", "wrong password!", "000000", ip("192.0.2.1"))
+            .await;
+    }
+    fx.clock.advance_secs(60);
+    let Err(LoginError::RateLimited(limited)) = login
+        .password("alice", "wrong password!", "000000", ip("192.0.2.2"))
+        .await
+    else {
+        panic!("not rate limited");
+    };
+
+    let problem = limited.problem();
+    assert_eq!(problem.type_uri(), "urn:stube:problem:rate-limited");
+    let response = axum::response::IntoResponse::into_response(problem);
+    assert_eq!(response.status(), http::StatusCode::TOO_MANY_REQUESTS);
+    // 15 minutes from the first failure, one minute of which has passed.
+    assert_eq!(response.headers()[http::header::RETRY_AFTER], "840");
 }

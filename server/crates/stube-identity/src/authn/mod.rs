@@ -1,5 +1,6 @@
 //! Authentication: credentials and how they are checked.
 
+pub mod ip;
 pub mod login;
 pub mod password;
 pub mod recovery;
