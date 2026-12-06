@@ -7,6 +7,7 @@ mod instance;
 pub mod invariants;
 pub mod migrate;
 mod pool;
+pub mod sealer;
 #[cfg(feature = "testing")]
 pub mod testing;
 
