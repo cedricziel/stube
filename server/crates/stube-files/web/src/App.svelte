@@ -214,7 +214,8 @@
   }
 </script>
 
-<div class="files" class:details>
+<div class="files">
+<div class="layout" class:details>
   <Sidebar
     {spaces}
     current={currentSpace}
@@ -281,18 +282,24 @@
     <Details node={focus} {locale} {timeZone} />
   {/if}
 </div>
+</div>
 
 <style>
+  /* The window's width, not the screen's, decides the layout. */
   .files {
     container: files / inline-size;
-    display: grid;
-    grid-template-columns: 13rem minmax(0, 1fr);
     block-size: 100%;
     background: var(--surface);
     color: var(--ink);
   }
 
-  .files.details {
+  .layout {
+    display: grid;
+    grid-template-columns: 13rem minmax(0, 1fr);
+    block-size: 100%;
+  }
+
+  .layout.details {
     grid-template-columns: 13rem minmax(0, 1fr) 16rem;
   }
 
@@ -328,13 +335,13 @@
 
   /* A narrow window or a phone shows one pane: the folder, or its details. */
   @container files (inline-size < 560px) {
-    .files,
-    .files.details {
+    .layout,
+    .layout.details {
       grid-template-columns: minmax(0, 1fr);
     }
 
-    .files > :global(.sidebar),
-    .files.details > .main {
+    .layout > :global(.sidebar),
+    .layout.details > .main {
       display: none;
     }
   }

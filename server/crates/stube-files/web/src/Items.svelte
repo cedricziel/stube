@@ -167,7 +167,7 @@
     display: flex;
     align-items: center;
     gap: var(--space-1);
-    padding-block: var(--space-2);
+    padding: var(--space-2) 0;
     border: 0;
     background: none;
     color: var(--ink-muted);
@@ -175,12 +175,19 @@
     text-align: start;
   }
 
+  .column.size {
+    justify-content: end;
+  }
+
   .column[aria-pressed="true"] {
     color: var(--ink);
   }
 
+  /* Collection rows are flex items with their own padding. */
   .row {
+    flex: 1;
     block-size: 100%;
+    padding-inline: 0;
   }
 
   .title {
@@ -209,6 +216,7 @@
   }
 
   .tile {
+    flex: 1;
     display: grid;
     justify-items: center;
     align-content: center;
