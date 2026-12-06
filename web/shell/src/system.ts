@@ -5,12 +5,13 @@
 import { CONTRACT_VERSION } from "@stube/sdk";
 import type { IconName } from "@stube/tokens/icons";
 import type { Manifest, ManifestModule } from "./boot/types.ts";
-import { launcherApps } from "./launcher/apps.ts";
+import { SYSTEM_APPS } from "./launcher/apps.ts";
 
 type SystemApp = Manifest["system_apps"][number];
 
 const CHUNKS: Partial<Record<SystemApp, () => Promise<unknown>>> = {
   settings: () => import("@stube/system/settings"),
+  admin: () => import("@stube/system/admin"),
 };
 
 const SCHEME = "system:";
@@ -51,11 +52,17 @@ export function systemModule(app: {
   };
 }
 
-/** The module entries of the manifest's system apps that have a chunk. */
-export const systemModules = (manifest: Manifest): ManifestModule[] =>
-  launcherApps(manifest).flatMap((app) =>
-    app.module ? [] : (systemModule(app) ?? []),
-  );
+/**
+ * The module entries of every system app with a chunk. The launcher offers only the ones the
+ * manifest lists; deep links and restored windows open the others, which then show why the
+ * person may not use them.
+ */
+export const SYSTEM_MODULES: readonly ManifestModule[] = (
+  Object.keys(CHUNKS) as SystemApp[]
+).flatMap((app) => {
+  const [name, icon] = SYSTEM_APPS[app];
+  return systemModule({ id: `${SCHEME}${app}`, name, icon }) ?? [];
+});
 
 /**
  * The loader's `importModule`: system entries load their chunk, other URLs `import()` it. A

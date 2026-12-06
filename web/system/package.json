@@ -5,6 +5,7 @@
   "type": "module",
   "description": "The built-in Settings and Admin apps (design D21), loaded by the shell as lazy chunks.",
   "exports": {
+    "./admin": "./src/admin/index.ts",
     "./settings": "./src/settings/index.ts"
   },
   "dependencies": {

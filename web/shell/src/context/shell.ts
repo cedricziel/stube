@@ -14,7 +14,7 @@ import { createServices, mediaTheme } from "./services.ts";
 import { Toasts } from "./toasts.ts";
 import { Windows } from "./windows.ts";
 import { openDeepLink } from "../desktop/deeplink.ts";
-import { systemModules } from "../system.ts";
+import { SYSTEM_MODULES } from "../system.ts";
 import {
   type DesktopState,
   defaultState,
@@ -63,10 +63,7 @@ export function createShell(booted: Booted, env: ShellEnv): Shell {
   const windows = new Windows({ area: env.area, newId: env.newId, toasts });
   const modules = () => booted.manifest.modules;
   /** What windows can show: modules and system apps. */
-  const openable = () => [
-    ...booted.manifest.modules,
-    ...systemModules(booted.manifest),
-  ];
+  const openable = () => [...booted.manifest.modules, ...SYSTEM_MODULES];
 
   let session = booted.session;
   let persistence: Persistence | null = null;

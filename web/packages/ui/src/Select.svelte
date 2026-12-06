@@ -11,6 +11,7 @@
 
   let {
     label,
+    hideLabel = false,
     options,
     value = $bindable(),
     placeholder = "Choose…",
@@ -19,6 +20,8 @@
     onchange,
   }: {
     label: string;
+    /** Keeps the label for assistive technology only, where the context already shows it. */
+    hideLabel?: boolean;
     options: readonly Option[];
     value?: T | undefined;
     /** Shown while nothing is selected. */
@@ -135,7 +138,7 @@
 </script>
 
 <div class="select">
-  <span id="{id}-label" class="label">{label}</span>
+  <span id="{id}-label" class="label" class:hidden={hideLabel}>{label}</span>
   <div
     bind:this={combobox}
     class="combobox"
@@ -209,6 +212,14 @@
   .label {
     font: var(--type-label);
     letter-spacing: var(--type-label-tracking);
+  }
+  .label.hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
   .combobox {
     display: flex;

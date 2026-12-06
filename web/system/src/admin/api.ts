@@ -1,0 +1,38 @@
+/**
+ * `/api/v1/household` shapes (identity spec `accounts`). The spec names the fields; the JSON
+ * is assumed until identity group 22 lands.
+ */
+import type { Role } from "./roles.ts";
+
+/** `GET /api/v1/household`, sent with an `ETag`. */
+export interface Household {
+  readonly id: string;
+  readonly name: string;
+}
+
+/** An item of `GET /api/v1/household/members`; `email` is null when the account has none. */
+export interface Member {
+  readonly id: string;
+  readonly display_name: string;
+  readonly username: string;
+  readonly email: string | null;
+  role: Role;
+}
+
+/** A pending invitation from `GET /api/v1/household/invitations`. */
+export interface Invitation {
+  readonly id: string;
+  readonly role: Role;
+  readonly expires_at: string;
+  readonly max_uses: number;
+  readonly uses: number;
+  readonly created_at: string;
+}
+
+/** `POST /api/v1/household/invitations` answers once with the link. */
+export interface CreatedInvitation {
+  readonly id: string;
+  readonly expires_at: string;
+  /** `<public_url>/invite/<token>`; the server keeps only the token's hash. */
+  readonly url: string;
+}

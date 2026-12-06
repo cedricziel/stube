@@ -1,5 +1,8 @@
 import { createTestContext, type TestContextOptions } from "@stube/sdk/testing";
 import { mount } from "../../src/settings/index.ts";
+import { json } from "../http.ts";
+
+export { json, problem } from "../http.ts";
 
 export const ACCOUNT =
   "stube:core:account:00000000-0000-7000-8000-000000000001";
@@ -12,27 +15,6 @@ export const me = {
   email_verified: true,
   instance_admin: false,
 };
-
-export const json = (
-  body: unknown,
-  status = 200,
-  headers: Record<string, string> = {},
-) =>
-  new Response(body === undefined ? null : JSON.stringify(body), {
-    status,
-    headers: { "content-type": "application/json", ...headers },
-  });
-
-export const problem = (
-  status: number,
-  type: string,
-  title: string,
-  extra: Record<string, unknown> = {},
-) =>
-  new Response(JSON.stringify({ type, title, status, ...extra }), {
-    status,
-    headers: { "content-type": "application/problem+json" },
-  });
 
 /** Mounts Settings into a fresh element attached to the document. */
 export function openSettings(options: TestContextOptions = {}) {

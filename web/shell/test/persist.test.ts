@@ -7,7 +7,7 @@ import {
   restoreDesktop,
   snapshot,
 } from "../src/desktop/persist.ts";
-import { systemModules } from "../src/system.ts";
+import { SYSTEM_MODULES } from "../src/system.ts";
 import * as wm from "../src/wm/index.ts";
 import { filesFixture, manifestFixture, windowsFixture } from "./fixtures.ts";
 
@@ -192,10 +192,7 @@ describe("desktop persistence", () => {
         order: ["w_settings"],
         focused: "w_settings",
       },
-      [
-        ...manifestFixture.modules,
-        ...systemModules({ ...manifestFixture, system_apps: ["settings"] }),
-      ],
+      [...manifestFixture.modules, ...SYSTEM_MODULES],
     );
     expect(windows.entries().map((e) => [e.id, e.route])).toEqual([
       ["w_settings", "/system:settings/sessions"],
