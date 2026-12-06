@@ -1,0 +1,346 @@
+/**
+ * Desktop state (design D8): loads the stored layout from `/api/v1/ui/desktop`, restores it, and
+ * saves it again 2 s after the last change and when the page is hidden. Last writer wins between
+ * tabs.
+ */
+import type { ApiAccess } from "@stube/sdk";
+import type { ManifestModule } from "../boot/types.ts";
+import type { Windows } from "../context/windows.ts";
+import { defaultPinned } from "../dock/dock.ts";
+import * as wm from "../wm/index.ts";
+
+const PATH = "/api/v1/ui/desktop";
+export const SAVE_DELAY_MS = 2000;
+/** A desktop that has not arrived by then is treated as unreadable. */
+export const LOAD_TIMEOUT_MS = 5000;
+
+type StoredZone = Exclude<wm.SnapZone, "maximised"> | "maximized";
+
+const ZONES: readonly StoredZone[] = [
+  "left",
+  "right",
+  "top-left",
+  "top-right",
+  "bottom-left",
+  "bottom-right",
+  "maximized",
+];
+
+export interface StoredWindow {
+  readonly id: string;
+  /** A module id, or `system:<app>`. */
+  readonly app: string;
+  /** Module-qualified route with its query. */
+  readonly route: string;
+  /** The window's geometry when it is neither snapped nor maximised. */
+  readonly x: number;
+  readonly y: number;
+  readonly w: number;
+  readonly h: number;
+  readonly state: "normal" | "minimized";
+  /** Where the window is snapped or maximised, also while it is minimised. */
+  readonly snap: StoredZone | null;
+}
+
+export interface DesktopState {
+  readonly v: 1;
+  /** In the order they opened. */
+  readonly windows: readonly StoredWindow[];
+  /** Window ids, most recently used first. */
+  readonly order: readonly string[];
+  readonly focused: string | null;
+  readonly dock: {
+    readonly pinned: readonly string[];
+    readonly position: wm.DockPosition;
+  };
+  readonly preferences: {
+    readonly theme: string;
+    readonly contrast: string;
+    readonly motion: string;
+  };
+}
+
+/** What the shell uses when no state could be read: the server's default (design D8). */
+export const defaultState = (
+  modules: readonly ManifestModule[],
+): DesktopState => ({
+  v: 1,
+  windows: [],
+  order: [],
+  focused: null,
+  dock: { pinned: defaultPinned(modules), position: "bottom" },
+  preferences: { theme: "system", contrast: "system", motion: "system" },
+});
+
+type Loose = Record<string, unknown>;
+
+const isObject = (value: unknown): value is Loose =>
+  typeof value === "object" && value !== null;
+
+const strings = (value: unknown): string[] =>
+  Array.isArray(value)
+    ? value.filter((v): v is string => typeof v === "string")
+    : [];
+
+function storedWindow(value: unknown): StoredWindow | null {
+  if (!isObject(value)) return null;
+  const { id, app, route, x, y, w, h, state, snap } = value;
+  const numbers = [x, y, w, h].every(
+    (n) => typeof n === "number" && Number.isFinite(n),
+  );
+  if (
+    typeof id !== "string" ||
+    typeof app !== "string" ||
+    typeof route !== "string" ||
+    !numbers ||
+    (state !== "normal" && state !== "minimized")
+  )
+    return null;
+  return {
+    id,
+    app,
+    route,
+    x: x as number,
+    y: y as number,
+    w: w as number,
+    h: h as number,
+    state,
+    snap: ZONES.find((zone) => zone === snap) ?? null,
+  };
+}
+
+/** Keeps what the shell can use of a stored state; null when it is not a version 1 state. */
+function parse(value: unknown): DesktopState | null {
+  if (!isObject(value) || value["v"] !== 1) return null;
+  const dock = isObject(value["dock"]) ? value["dock"] : {};
+  const position = dock["position"];
+  const preferences = isObject(value["preferences"])
+    ? value["preferences"]
+    : {};
+  const choice = (key: string): string => {
+    const v = preferences[key];
+    return typeof v === "string" ? v : "system";
+  };
+  const focused = value["focused"];
+  return {
+    v: 1,
+    windows: (Array.isArray(value["windows"]) ? value["windows"] : [])
+      .map(storedWindow)
+      .filter((w) => w !== null),
+    order: strings(value["order"]),
+    focused: typeof focused === "string" ? focused : null,
+    dock: {
+      pinned: strings(dock["pinned"]),
+      position:
+        position === "left" || position === "right" ? position : "bottom",
+    },
+    preferences: {
+      theme: choice("theme"),
+      contrast: choice("contrast"),
+      motion: choice("motion"),
+    },
+  };
+}
+
+/** The stored state, or null when it cannot be read in time. */
+export async function loadDesktop(
+  api: ApiAccess,
+  timeoutMs = LOAD_TIMEOUT_MS,
+): Promise<DesktopState | null> {
+  try {
+    const response = await api.fetch(PATH, {
+      headers: { accept: "application/json" },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    return response.ok ? parse(await response.json()) : null;
+  } catch (error) {
+    console.error(error);
+    return null;
+  }
+}
+
+/**
+ * Opens the stored windows of apps that are still in the manifest, with their routes, stacking
+ * order and geometry re-clamped to the current area (design D8). A single-window app keeps its
+ * most recently used window. System apps arrive with groups 30 to 34; until then their windows
+ * are dropped too.
+ */
+export function restoreDesktop(
+  windows: Windows,
+  state: DesktopState,
+  modules: readonly ManifestModule[],
+): void {
+  const rank = (id: string): number => {
+    const at = state.order.indexOf(id);
+    return at < 0 ? state.order.length : at;
+  };
+  const byUse = state.windows
+    .map((stored, opened) => ({ stored, opened }))
+    .sort((a, b) => rank(a.stored.id) - rank(b.stored.id));
+  const ids = new Set<string>();
+  const single = new Set<string>();
+  const kept: {
+    stored: StoredWindow;
+    module: ManifestModule;
+    opened: number;
+  }[] = [];
+  for (const { stored, opened } of byUse) {
+    const module = modules.find((m) => m.id === stored.app && m.bundle);
+    if (!module || ids.has(stored.id) || single.has(module.id)) continue;
+    if (kept.length === wm.MAX_WINDOWS) break;
+    ids.add(stored.id);
+    if (!module.bundle?.windows.multi) single.add(module.id);
+    kept.push({ stored, module, opened });
+  }
+  windows.restore(
+    kept.map(({ stored, module }) => toWindowState(stored, module)),
+    kept
+      .slice()
+      .sort((a, b) => a.opened - b.opened)
+      .map(({ stored, module }) => ({
+        id: stored.id,
+        module,
+        route: stored.route,
+      })),
+  );
+}
+
+function toWindowState(
+  stored: StoredWindow,
+  module: ManifestModule,
+): wm.WindowState {
+  const min = module.bundle?.windows.min_size;
+  const rect = { x: stored.x, y: stored.y, width: stored.w, height: stored.h };
+  const zone = stored.snap === "maximized" ? "maximised" : stored.snap;
+  return {
+    id: stored.id,
+    app: module.id,
+    rect,
+    minSize: min ? { width: min[0], height: min[1] } : wm.DEFAULT_MIN_SIZE,
+    minimised: stored.state === "minimized",
+    // `wm.setArea` fills the zone's rectangle from the area.
+    ...(zone ? { snapped: { zone, restore: rect } } : {}),
+  };
+}
+
+/** The current layout as a desktop state, with `base`'s dock and preferences. */
+export function snapshot(windows: Windows, base: DesktopState): DesktopState {
+  const { desktop } = windows;
+  const states = new Map(desktop.windows.map((w) => [w.id, w]));
+  const stored: StoredWindow[] = [];
+  for (const entry of windows.entries()) {
+    const w = states.get(entry.id);
+    if (!w) continue;
+    const rect = w.snapped?.restore ?? w.rect;
+    const zone = w.snapped?.zone;
+    stored.push({
+      id: w.id,
+      app: entry.module.id,
+      route: entry.route,
+      x: Math.round(rect.x),
+      y: Math.round(rect.y),
+      w: Math.round(rect.width),
+      h: Math.round(rect.height),
+      state: w.minimised ? "minimized" : "normal",
+      snap: zone === "maximised" ? "maximized" : (zone ?? null),
+    });
+  }
+  return {
+    ...base,
+    windows: stored,
+    order: desktop.windows.map((w) => w.id),
+    focused: wm.focused(desktop)?.id ?? null,
+  };
+}
+
+export interface PersistenceOptions {
+  readonly api: ApiAccess;
+  readonly windows: Windows;
+  /** The state as loaded; its dock and preferences are saved along with the windows. */
+  readonly state: DesktopState;
+  readonly document: {
+    readonly visibilityState: DocumentVisibilityState;
+    addEventListener(type: "visibilitychange", cb: () => void): void;
+    removeEventListener(type: "visibilitychange", cb: () => void): void;
+  };
+}
+
+/**
+ * Saves the layout 2 s after the last change and right away when the page is hidden. Every save
+ * uses `keepalive`, so one that is running when the page goes away still arrives.
+ */
+export class Persistence {
+  /** Compact mode never saves (design D15). */
+  paused = false;
+  readonly #options: PersistenceOptions;
+  /** The layout the server has, or the one it is about to get. */
+  #saved: string;
+  #area: wm.Size;
+  #timer: ReturnType<typeof setTimeout> | undefined;
+  /** Debounced saves run one at a time, so an older layout never lands after a newer one. */
+  #running: Promise<void> = Promise.resolve();
+
+  constructor(options: PersistenceOptions) {
+    this.#options = options;
+    this.#saved = this.#body();
+    this.#area = options.windows.desktop.area;
+  }
+
+  /** Starts watching for changes; returns a function that stops it. */
+  start(): () => void {
+    const { windows, document } = this.#options;
+    const unsubscribe = windows.subscribe(() => {
+      const { area } = windows.desktop;
+      if (area !== this.#area && this.#timer === undefined) {
+        // A smaller browser window re-clamps the layout; that alone is no reason to store it.
+        this.#area = area;
+        this.#saved = this.#body();
+        return;
+      }
+      this.#area = area;
+      clearTimeout(this.#timer);
+      this.#timer = setTimeout(() => {
+        this.#timer = undefined;
+        this.#running = this.#running.then(() => this.save());
+      }, SAVE_DELAY_MS);
+    });
+    const hidden = (): void => {
+      if (document.visibilityState === "hidden") void this.save();
+    };
+    document.addEventListener("visibilitychange", hidden);
+    return () => {
+      clearTimeout(this.#timer);
+      unsubscribe();
+      document.removeEventListener("visibilitychange", hidden);
+    };
+  }
+
+  /** Saves now when the layout changed since the last save. */
+  async save(): Promise<void> {
+    clearTimeout(this.#timer);
+    this.#timer = undefined;
+    if (this.paused) return;
+    const body = this.#body();
+    if (body === this.#saved) return;
+    const before = this.#saved;
+    this.#saved = body;
+    try {
+      const response = await this.#options.api.fetch(PATH, {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body,
+        keepalive: true,
+      });
+      if (!response.ok)
+        throw new Error(`${PATH} answered ${String(response.status)}`);
+    } catch (error) {
+      // Unless a newer save started, the next change tries again.
+      if (this.#saved === body) this.#saved = before;
+      console.error(error);
+    }
+  }
+
+  #body(): string {
+    return JSON.stringify(snapshot(this.#options.windows, this.#options.state));
+  }
+}

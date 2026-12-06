@@ -173,6 +173,36 @@ export class Windows {
     return result.id;
   }
 
+  /**
+   * Replaces every window with restored ones: `windows` most recently used first, `entries` in
+   * the order they opened. Geometry is re-clamped to the current area.
+   */
+  restore(
+    windows: readonly wm.WindowState[],
+    entries: readonly Pick<WindowEntry, "id" | "module" | "route">[],
+  ): void {
+    this.#entries.clear();
+    this.#listeners.clear();
+    this.#states.clear();
+    for (const { id, module, route } of entries) {
+      this.#entries.set(id, {
+        id,
+        module,
+        title: module.surface.nav?.name ?? module.id,
+        badge: null,
+        route: ownRoute(module.id, route),
+        intent: null,
+      });
+      this.#listeners.set(id, {
+        route: new Set(),
+        state: new Set(),
+        guards: new Set(),
+      });
+    }
+    const { area } = this.#desktop;
+    this.#setDesktop(wm.setArea({ area, windows }, area));
+  }
+
   focus(id: string): void {
     this.#setDesktop(wm.focus(this.#desktop, id));
   }

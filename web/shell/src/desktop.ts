@@ -10,7 +10,10 @@ import type { Booted } from "./boot/boot.ts";
 import { createShell } from "./context/shell.ts";
 import { uuidv7 } from "./context/uuid.ts";
 
-export function startDesktop(target: HTMLElement, booted: Booted): void {
+export async function startDesktop(
+  target: HTMLElement,
+  booted: Booted,
+): Promise<void> {
   const shell = createShell(booted, {
     fetch: (input, init) => fetch(input, init),
     matchMedia: (query) => window.matchMedia(query),
@@ -27,7 +30,9 @@ export function startDesktop(target: HTMLElement, booted: Booted): void {
     area: { width: innerWidth, height: innerHeight },
     locale: navigator.language,
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    document,
   });
+  const desktop = await shell.loadDesktop();
   const loaderOptions = {
     contract: CONTRACT_VERSION,
     svelte: shared.svelte,
@@ -39,5 +44,8 @@ export function startDesktop(target: HTMLElement, booted: Booted): void {
       ),
   };
   const apple = /Mac|iPhone|iPad|iPod/.test(navigator.platform);
-  mount(App, { target, props: { booted, shell, loaderOptions, apple } });
+  mount(App, {
+    target,
+    props: { booted, shell, desktop, loaderOptions, apple },
+  });
 }

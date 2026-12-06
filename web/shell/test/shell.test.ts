@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { DesktopState } from "../src/desktop/persist.ts";
 import { mediaTheme } from "../src/context/services.ts";
 import { createShell, type ShellEnv } from "../src/context/shell.ts";
 import { manifestFixture, sessionFixture } from "./fixtures.ts";
@@ -34,6 +35,7 @@ function shellWith(fetch: ShellEnv["fetch"]) {
     area: { width: 1280, height: 800 },
     locale: "de-DE",
     timeZone: "Europe/Berlin",
+    document: new EventTarget() as unknown as ShellEnv["document"],
   };
   const shell = createShell(
     { session: sessionFixture, manifest: manifestFixture },
@@ -52,6 +54,10 @@ function filesContext(shell: ReturnType<typeof shellWith>["shell"]) {
 }
 
 describe("shell services", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("windows_get_session_info_from_the_session", () => {
     const { shell } = shellWith(() => Promise.resolve(new Response()));
     const [files] = manifestFixture.modules;
@@ -159,5 +165,59 @@ describe("shell services", () => {
       "normal",
       true,
     ]);
+  });
+
+  it("restores_the_stored_desktop_and_saves_changes", async () => {
+    vi.useFakeTimers();
+    const stored: DesktopState = {
+      v: 1,
+      windows: [
+        {
+          id: "w_a",
+          app: "files",
+          route: "/files/folder/x",
+          x: 10,
+          y: 10,
+          w: 600,
+          h: 400,
+          state: "normal",
+          snap: null,
+        },
+      ],
+      order: ["w_a"],
+      focused: "w_a",
+      dock: { pinned: [], position: "right" },
+      preferences: { theme: "system", contrast: "system", motion: "system" },
+    };
+    const fetch = vi.fn((_: string, init?: RequestInit) =>
+      Promise.resolve(
+        init?.method === "PUT"
+          ? new Response(null, { status: 204 })
+          : Response.json(stored),
+      ),
+    );
+    const { shell } = shellWith(fetch);
+    expect(await shell.loadDesktop()).toEqual(stored);
+    expect(shell.windows.deepLink()).toBe("/app/files/folder/x");
+
+    shell.windows.minimise("w_a");
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(fetch).toHaveBeenLastCalledWith(
+      "/api/v1/ui/desktop",
+      expect.objectContaining({ method: "PUT" }),
+    );
+  });
+
+  it("never_saves_a_desktop_it_could_not_read", async () => {
+    vi.useFakeTimers();
+    const fetch = vi.fn(() =>
+      Promise.resolve(new Response(null, { status: 404 })),
+    );
+    const { shell } = shellWith(fetch);
+    const state = await shell.loadDesktop();
+    expect(state.dock.pinned).toEqual(["files"]);
+    filesContext(shell);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 });
