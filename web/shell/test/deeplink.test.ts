@@ -4,13 +4,18 @@ import { createObjects } from "../src/context/objects.ts";
 import { Toasts } from "../src/context/toasts.ts";
 import { Windows } from "../src/context/windows.ts";
 import { openDeepLink, syncLocation } from "../src/desktop/deeplink.ts";
+import type { ManifestModule } from "../src/boot/types.ts";
+import { systemModules } from "../src/system.ts";
 import { manifestFixture } from "./fixtures.ts";
 
 const FOLDER = "stube:files:folder:0190aa00-0000-7000-8000-000000000001";
 const FILE = "stube:files:file:0190aa00-0000-7000-8000-00000000000f";
 const ORIGIN = "https://stube.example";
 
-function setup(visible: Record<string, unknown> = {}) {
+function setup(
+  visible: Record<string, unknown> = {},
+  modules: readonly ManifestModule[] = manifestFixture.modules,
+) {
   let n = 0;
   const toasts = new Toasts();
   const windows = new Windows({
@@ -29,7 +34,6 @@ function setup(visible: Record<string, unknown> = {}) {
       );
     },
   };
-  const modules = manifestFixture.modules;
   const { objects } = createObjects({
     api,
     modules: () => modules,
@@ -87,6 +91,28 @@ describe("deep links", () => {
   it("unavailable_app_shows_notice", async () => {
     const { windows, toasts, go } = setup();
     await go("/app/notes/note/x");
+    expect(windows.entries()).toEqual([]);
+    expect(toasts.list.map((t) => t.message)).toEqual([
+      "This app is not available in this household.",
+    ]);
+  });
+
+  it("system_app_link_opens_the_app_at_its_route", async () => {
+    const { windows, go } = setup({}, [
+      ...manifestFixture.modules,
+      ...systemModules({ ...manifestFixture, system_apps: ["settings"] }),
+    ]);
+    await go("/app/system/settings/sessions");
+    expect(windows.focusedEntry()?.route).toBe("/system:settings/sessions");
+    // The shell writes this form back to the address bar; a reload opens it again.
+    await go("/app/system:settings/profile");
+    expect(windows.entries()).toHaveLength(1);
+    expect(windows.focusedEntry()?.route).toBe("/system:settings/profile");
+  });
+
+  it("system_app_missing_from_manifest_shows_notice", async () => {
+    const { windows, toasts, go } = setup();
+    await go("/app/system/admin/members");
     expect(windows.entries()).toEqual([]);
     expect(toasts.list.map((t) => t.message)).toEqual([
       "This app is not available in this household.",

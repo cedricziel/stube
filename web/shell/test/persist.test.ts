@@ -7,6 +7,7 @@ import {
   restoreDesktop,
   snapshot,
 } from "../src/desktop/persist.ts";
+import { systemModules } from "../src/system.ts";
 import * as wm from "../src/wm/index.ts";
 import { filesFixture, manifestFixture, windowsFixture } from "./fixtures.ts";
 
@@ -173,6 +174,32 @@ describe("desktop persistence", () => {
     doc.hide();
     await vi.advanceTimersByTimeAsync(0);
     expect(puts(fetch)).toHaveLength(0);
+  });
+
+  it("restore_keeps_system_app_windows", () => {
+    const windows = windowsFixture();
+    restoreDesktop(
+      windows,
+      {
+        ...base,
+        windows: [
+          {
+            ...stored("/system:settings/sessions"),
+            id: "w_settings",
+            app: "system:settings",
+          },
+        ],
+        order: ["w_settings"],
+        focused: "w_settings",
+      },
+      [
+        ...manifestFixture.modules,
+        ...systemModules({ ...manifestFixture, system_apps: ["settings"] }),
+      ],
+    );
+    expect(windows.entries().map((e) => [e.id, e.route])).toEqual([
+      ["w_settings", "/system:settings/sessions"],
+    ]);
   });
 
   it("restore_drops_unknown_apps", () => {

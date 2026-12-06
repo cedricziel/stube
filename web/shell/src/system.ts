@@ -5,6 +5,7 @@
 import { CONTRACT_VERSION } from "@stube/sdk";
 import type { IconName } from "@stube/tokens/icons";
 import type { Manifest, ManifestModule } from "./boot/types.ts";
+import { launcherApps } from "./launcher/apps.ts";
 
 type SystemApp = Manifest["system_apps"][number];
 
@@ -50,7 +51,16 @@ export function systemModule(app: {
   };
 }
 
-/** The loader's `importModule`: system entries load their chunk, other URLs `import()` it. */
+/** The module entries of the manifest's system apps that have a chunk. */
+export const systemModules = (manifest: Manifest): ManifestModule[] =>
+  launcherApps(manifest).flatMap((app) =>
+    app.module ? [] : (systemModule(app) ?? []),
+  );
+
+/**
+ * The loader's `importModule`: system entries load their chunk, other URLs `import()` it. A
+ * retry imports the same chunk URL again; a browser that caches the failure needs a reload.
+ */
 export function importModule(url: string): Promise<unknown> {
   return chunkOf(url)?.() ?? import(/* @vite-ignore */ url);
 }

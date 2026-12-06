@@ -84,4 +84,33 @@ describe("api", () => {
     });
     expect(await listAll<number>(ctx.api, "/me/sessions")).toEqual([1, 2, 3]);
   });
+
+  it("list_all_stops_on_a_repeated_cursor", async () => {
+    const ctx = createTestContext({
+      api: {
+        "GET /api/v1/me/sessions": { items: [1], next_cursor: "c2" },
+        "GET /api/v1/me/sessions?cursor=c2": { items: [2], next_cursor: "c2" },
+      },
+    });
+    await expect(listAll(ctx.api, "/me/sessions")).rejects.toThrow(
+      "repeated cursor",
+    );
+  });
+
+  it("passes_the_abort_signal", async () => {
+    let seen: AbortSignal | null | undefined;
+    const signal = new AbortController().signal;
+    await call(
+      {
+        fetch: (_, init) => {
+          seen = init?.signal;
+          return Promise.resolve(new Response(null, { status: 204 }));
+        },
+      },
+      "DELETE",
+      "/me/sessions/s1",
+      { signal },
+    );
+    expect(seen).toBe(signal);
+  });
 });

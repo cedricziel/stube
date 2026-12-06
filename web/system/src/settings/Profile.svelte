@@ -14,16 +14,28 @@
   let problem: ProblemError | null = $state(null);
   let saving = $state(false);
 
-  function show(me: Me, tag: string | null): void {
+  const FIELDS = ["/username", "/display_name"];
+  /** The problem's title, unless a field shows one of its errors. */
+  const general = $derived.by(() =>
+    problem?.errors.some((e) => FIELDS.includes(e.pointer))
+      ? null
+      : problem?.title,
+  );
+
+  /** Shows the server's version; with `keepEdits`, only in fields the person has not edited. */
+  function show(me: Me, tag: string | null, keepEdits = false): void {
+    if (!keepEdits || username === saved?.username) username = me.username;
+    if (!keepEdits || displayName === saved?.display_name)
+      displayName = me.display_name;
     saved = me;
     etag = tag;
-    username = me.username;
-    displayName = me.display_name;
   }
 
   async function load(): Promise<Me> {
-    const reply = await call<Me>(ctx.api, "GET", "/me");
-    show(reply.data, reply.etag);
+    const reply = await call<Me>(ctx.api, "GET", "/me", {
+      signal: ctx.signal,
+    });
+    show(reply.data, reply.etag, saved !== null);
     return reply.data;
   }
 
@@ -40,11 +52,15 @@
       const reply = await call<Me>(ctx.api, "PATCH", "/me", {
         body: patch,
         headers: etag ? { "If-Match": etag } : {},
+        signal: ctx.signal,
       });
       show(reply.data, reply.etag);
       ctx.toast("Profile saved.");
     } catch (error) {
       problem = asProblem(error);
+      // Changed elsewhere: take the new version, keep the edits, and let the person save again.
+      if (problem.type === "urn:stube:problem:precondition-failed")
+        await load().catch(() => undefined);
     } finally {
       saving = false;
     }
@@ -79,8 +95,8 @@
           ? "Verified."
           : "Not verified. Your household admin can change it."}
       />
-      {#if problem?.errors.length === 0}
-        <p class="error" role="alert">{problem.title}</p>
+      {#if general}
+        <p class="error" role="alert">{general}</p>
       {/if}
       <div>
         <Button type="submit" variant="primary" loading={saving}>Save</Button>

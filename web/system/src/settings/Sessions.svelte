@@ -9,28 +9,30 @@
   let { ctx }: { ctx: ModuleContext } = $props();
 
   let sessions: SessionItem[] = $state([]);
-  let ending: string | null = $state(null);
+  /** Ids of sessions being signed out. */
+  let ending: ReadonlySet<string> = $state(new Set());
   let failure: string | null = $state(null);
 
   async function load(): Promise<void> {
-    sessions = await listAll<SessionItem>(ctx.api, "/me/sessions");
+    sessions = await listAll<SessionItem>(ctx.api, "/me/sessions", ctx.signal);
   }
 
   async function end(session: SessionItem): Promise<void> {
-    ending = session.id;
+    ending = new Set([...ending, session.id]);
     failure = null;
     try {
       await call(
         ctx.api,
         "DELETE",
         `/me/sessions/${encodeURIComponent(session.id)}`,
+        { signal: ctx.signal },
       );
       sessions = sessions.filter((s) => s.id !== session.id);
       ctx.toast(`${session.client} was signed out.`);
     } catch (error) {
       failure = asProblem(error).title;
     } finally {
-      ending = null;
+      ending = new Set([...ending].filter((id) => id !== session.id));
     }
   }
 </script>
@@ -62,7 +64,7 @@
         </div>
         {#if !session.current}
           <Button
-            loading={ending === session.id}
+            loading={ending.has(session.id)}
             aria-label="Sign out {session.client}"
             onclick={() => void end(session)}
           >

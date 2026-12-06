@@ -10,6 +10,8 @@ export interface CallOptions {
   readonly headers?: Readonly<Record<string, string>>;
   /** Reused on a retry the person asks for, so the server answers it once. */
   readonly idempotencyKey?: string;
+  /** Usually `ctx.signal`, so a closed window stops its requests. */
+  readonly signal?: AbortSignal;
 }
 
 export interface Reply<T> {
@@ -32,6 +34,7 @@ export async function call<T = undefined>(
   if (options.idempotencyKey !== undefined)
     headers.set("Idempotency-Key", options.idempotencyKey);
   const init: RequestInit = { method, headers };
+  if (options.signal) init.signal = options.signal;
   if (options.body !== undefined) {
     headers.set("Content-Type", "application/json");
     init.body = JSON.stringify(options.body);
@@ -55,16 +58,30 @@ interface Page<T> {
 }
 
 /** Every item of a cursor-paged list (`{items, next_cursor}`). */
-export async function listAll<T>(api: ApiAccess, path: string): Promise<T[]> {
+export async function listAll<T>(
+  api: ApiAccess,
+  path: string,
+  signal?: AbortSignal,
+): Promise<T[]> {
   const items: T[] = [];
+  const seen = new Set<string>();
   let cursor: string | null = null;
   do {
+    if (cursor !== null) {
+      if (seen.has(cursor)) throw new Error(`${path}: repeated cursor`);
+      seen.add(cursor);
+    }
     const sep = path.includes("?") ? "&" : "?";
     const url: string =
       cursor === null
         ? path
         : `${path}${sep}cursor=${encodeURIComponent(cursor)}`;
-    const { data }: Reply<Page<T>> = await call<Page<T>>(api, "GET", url);
+    const { data }: Reply<Page<T>> = await call<Page<T>>(
+      api,
+      "GET",
+      url,
+      signal ? { signal } : {},
+    );
     items.push(...data.items);
     cursor = data.next_cursor;
   } while (cursor !== null);
