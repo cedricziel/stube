@@ -30,7 +30,9 @@ export interface Invitation {
 }
 
 /** `POST /api/v1/household/invitations` answers once with the link. */
-export interface CreatedInvitation extends Invitation {
+export interface CreatedInvitation {
+  readonly id: string;
+  readonly expires_at: string;
   /** `<public_url>/invite/<token>`; the server keeps only the token's hash. */
   readonly url: string;
 }

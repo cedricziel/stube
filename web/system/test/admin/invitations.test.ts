@@ -13,15 +13,8 @@ const pending = {
   created_at: "2026-12-03T08:00:00Z",
 };
 const URL = "https://stube.example.test/invite/abc123";
-const created = {
-  id: "i2",
-  role: "member",
-  expires_at: "2026-12-13T08:00:00Z",
-  max_uses: 1,
-  uses: 0,
-  created_at: "2026-12-06T08:00:00Z",
-  url: URL,
-};
+// The spec promises only the id, the expiry and the URL.
+const created = { id: "i2", expires_at: "2026-12-13T08:00:00Z", url: URL };
 const list = { items: [pending], next_cursor: null };
 
 const pendingList = () =>
@@ -49,7 +42,10 @@ describe("Admin: invitations", () => {
       name: "Invitation link",
     });
     expect((link as HTMLInputElement).value).toBe(URL);
-    expect(within(pendingList()).getAllByRole("listitem")).toHaveLength(2);
+    const rows = within(pendingList()).getAllByRole("listitem");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]?.textContent).toContain("Member");
+    expect(rows[0]?.textContent.replace(/\s+/g, " ")).toContain("used 0 of 1");
 
     await user.click(screen.getByRole("button", { name: "Copy link" }));
     expect(await navigator.clipboard.readText()).toBe(URL);
@@ -114,6 +110,51 @@ describe("Admin: invitations", () => {
     // The server stores a refusal under its key; only a new key asks again.
     expect(keys).toHaveLength(2);
     expect(keys[1]).not.toBe(keys[0]);
+  });
+
+  it("in_flight_conflict_keeps_key", async () => {
+    const user = userEvent.setup();
+    const keys: (string | null)[] = [];
+    openAdmin({
+      route: "/invitations",
+      api: {
+        "GET /api/v1/household/invitations": list,
+        "POST /api/v1/household/invitations": (r: Request) => {
+          keys.push(r.headers.get("Idempotency-Key"));
+          return keys.length === 1
+            ? problem(409, "urn:stube:problem:conflict", "Still in progress")
+            : json(created, 201);
+        },
+      },
+    });
+    const create = await screen.findByRole("button", { name: "Create link" });
+    await user.click(create);
+    await screen.findByRole("alert");
+    await user.click(create);
+    expect(keys).toHaveLength(2);
+    expect(keys[1]).toBe(keys[0]);
+  });
+
+  it("revoking_the_new_invitation_hides_its_link", async () => {
+    const user = userEvent.setup();
+    openAdmin({
+      route: "/invitations",
+      api: {
+        "GET /api/v1/household/invitations": list,
+        "POST /api/v1/household/invitations": json(created, 201),
+        "DELETE /api/v1/household/invitations/i2": json(undefined, 204),
+      },
+    });
+    await user.click(
+      await screen.findByRole("button", { name: "Create link" }),
+    );
+    await screen.findByRole("textbox", { name: "Invitation link" });
+    await user.click(
+      screen.getByRole("button", { name: /^Revoke Member invitation/ }),
+    );
+    expect(
+      screen.queryByRole("textbox", { name: "Invitation link" }),
+    ).toBeNull();
   });
 
   it("admin_offers_member_and_guest", async () => {

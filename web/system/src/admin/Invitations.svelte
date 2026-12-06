@@ -44,6 +44,7 @@
     if (creating) return;
     creating = true;
     failure = null;
+    const sent = role;
     if (keyFor !== `${role}/${days}`) {
       key = crypto.randomUUID();
       keyFor = `${role}/${days}`;
@@ -54,14 +55,22 @@
         "POST",
         "/household/invitations",
         {
-          body: { role, expires_in_days: Number(days) },
+          body: { role: sent, expires_in_days: Number(days) },
           idempotencyKey: key,
           signal: ctx.signal,
         },
       );
       keyFor = "";
       created = data;
-      const { url: _, ...pending } = data;
+      // Uses default to one; the request sends no other count.
+      const pending: Invitation = {
+        id: data.id,
+        role: sent,
+        expires_at: data.expires_at,
+        max_uses: 1,
+        uses: 0,
+        created_at: new Date().toISOString(),
+      };
       invitations = [
         pending,
         ...invitations.filter((i) => i.id !== pending.id),
@@ -71,7 +80,9 @@
       failure = problem.title;
       // The server stores refusals under their key: only an unanswered request or a server
       // failure keeps it for the next try.
-      if (problem.status > 0 && problem.status < 500) keyFor = "";
+      // A 409 means the request with this key is still running.
+      if (problem.status > 0 && problem.status < 500 && problem.status !== 409)
+        keyFor = "";
     } finally {
       creating = false;
     }
@@ -99,6 +110,7 @@
         { signal: ctx.signal },
       );
       invitations = invitations.filter((i) => i.id !== invitation.id);
+      if (created?.id === invitation.id) created = null;
       ctx.toast("Invitation revoked.");
     } catch (error) {
       failure = asProblem(error).title;

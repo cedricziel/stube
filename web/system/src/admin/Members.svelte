@@ -62,7 +62,8 @@
       failure = asProblem(error).title;
     } finally {
       busy = false;
-      removing = null;
+      // The person may have cancelled and opened another member's confirmation meanwhile.
+      if (removing === member) removing = null;
     }
   }
 </script>

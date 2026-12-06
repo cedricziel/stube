@@ -1,6 +1,6 @@
 import { screen } from "@testing-library/svelte";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { axeViolations } from "../axe.ts";
 import { json, openAdmin, problem } from "./fixtures.ts";
 
@@ -30,6 +30,29 @@ describe("Admin: overview", () => {
     expect(ctx.calls.toast.map((t) => t.message)).toEqual([
       "Household renamed.",
     ]);
+  });
+
+  it("edit_during_save_is_kept", async () => {
+    const user = userEvent.setup();
+    let answer: (r: Response) => void = () => undefined;
+    openAdmin({
+      api: {
+        "GET /api/v1/household": json(household, 200, { etag: '"3"' }),
+        "PATCH /api/v1/household": () =>
+          new Promise<Response>((resolve) => (answer = resolve)),
+      },
+    });
+    const name = await screen.findByRole("textbox", { name: "Household name" });
+    await user.clear(name);
+    await user.type(name, "Villa");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await user.type(name, "s");
+    answer(json({ ...household, name: "Villa" }, 200, { etag: '"4"' }));
+    await vi.waitFor(() => {
+      expect(screen.getByRole("button", { name: "Save" })).toBeTruthy();
+    });
+    await new Promise((r) => setTimeout(r, 0));
+    expect((name as HTMLInputElement).value).toBe("Villas");
   });
 
   it("validation_error_shows_at_the_field", async () => {

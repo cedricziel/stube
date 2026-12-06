@@ -93,6 +93,38 @@ describe("Admin: members", () => {
     });
   });
 
+  it("finished_removal_keeps_a_newer_confirmation", async () => {
+    const user = userEvent.setup();
+    let answer: (r: Response) => void = () => undefined;
+    openAdmin({
+      route: "/members",
+      session: { role: "owner" },
+      api: {
+        "GET /api/v1/household/members": members,
+        [`DELETE /api/v1/household/members/${ADA}`]: () =>
+          new Promise<Response>((resolve) => (answer = resolve)),
+      },
+    });
+    await user.click(
+      (await row("Ada Lovelace")).getByRole("button", {
+        name: "Remove Ada Lovelace",
+      }),
+    );
+    const dialog = screen.getByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Remove" }));
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await user.click(
+      (await row("Grace Hopper")).getByRole("button", {
+        name: "Remove Grace Hopper",
+      }),
+    );
+    answer(json(undefined, 204));
+    await vi.waitFor(() => {
+      expect(screen.queryByText("Ada Lovelace")).toBeNull();
+    });
+    expect(screen.getByRole("dialog").textContent).toContain("Grace Hopper");
+  });
+
   it("refused_role_change_shows_problem_and_keeps_role", async () => {
     const user = userEvent.setup();
     openAdmin({

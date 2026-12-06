@@ -34,13 +34,16 @@
     if (saving || name === saved) return;
     saving = true;
     problem = null;
+    const sent = name;
     try {
       const reply = await call<Household>(ctx.api, "PATCH", "/household", {
-        body: { name },
+        body: { name: sent },
         headers: etag ? { "If-Match": etag } : {},
         signal: ctx.signal,
       });
-      saved = name = reply.data.name;
+      // Typing went on while the request ran: keep it for the next save.
+      if (name === sent) name = reply.data.name;
+      saved = reply.data.name;
       etag = reply.etag;
       ctx.toast("Household renamed.");
     } catch (error) {
