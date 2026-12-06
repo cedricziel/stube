@@ -2,7 +2,7 @@
 
 pub mod common;
 
-use stube_identity::accounts::{AccountError, Accounts, NewAccount};
+use stube_identity::accounts::{AccountError, AccountKind, Accounts, NewAccount};
 use stube_sdk::Role;
 
 use common::Fixture;
@@ -98,6 +98,7 @@ async fn invalid_usernames_are_rejected() {
         "al ice",
         "alice/x",
         "älice",
+        "\u{212A}elvin",
         &"a".repeat(65),
     ] {
         let err = accounts
@@ -119,4 +120,50 @@ async fn invalid_usernames_are_rejected() {
             "{bad:?}: {err}"
         );
     }
+}
+
+#[tokio::test]
+async fn only_active_people_create_households() {
+    let fx = Fixture::new().await;
+    let accounts = accounts(&fx);
+    let mut service = NewAccount::person("robot", "Robot");
+    service.kind = AccountKind::Service;
+    let robot = accounts.create(service).await.unwrap().id;
+    let carol = accounts
+        .create(NewAccount::person("carol", "Carol"))
+        .await
+        .unwrap()
+        .id;
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    sqlx::query("UPDATE core.accounts SET status = 'disabled' WHERE id = $1")
+        .bind(carol)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    for creator in [robot, carol] {
+        let err = accounts
+            .create_household(creator, "Nope")
+            .await
+            .unwrap_err();
+        assert!(matches!(err, AccountError::Forbidden), "{err}");
+    }
+    let households = stube_db::households::Households::new(fx.db().clone());
+    assert_eq!(households.list_active().await.unwrap(), []);
+}
+
+#[tokio::test]
+async fn blank_email_is_stored_as_none() {
+    let fx = Fixture::new().await;
+    let accounts = accounts(&fx);
+    let mut new = NewAccount::person("dave", "Dave");
+    new.email = Some("   ".into());
+    assert_eq!(accounts.create(new).await.unwrap().email, None);
+    let mut new = NewAccount::person("erin", "Erin");
+    new.email = Some(" erin@example.org ".into());
+    assert_eq!(
+        accounts.create(new).await.unwrap().email.as_deref(),
+        Some("erin@example.org")
+    );
 }

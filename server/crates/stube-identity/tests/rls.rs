@@ -63,12 +63,7 @@ async fn household_tx_cannot_read_accounts() {
         .begin(&TxScope::for_job(a, "test"))
         .await
         .unwrap();
-    for table in [
-        "accounts",
-        "household_settings",
-        "join_blocks",
-        "recovery_audit",
-    ] {
+    for table in ["accounts", "household_settings", "recovery_audit"] {
         let rows: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
             "SELECT count(*) FROM core.{table}"
         )))

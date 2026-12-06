@@ -157,6 +157,10 @@ pub enum AccountError {
     /// The account or membership does not exist.
     #[error("not found")]
     NotFound,
+    /// The account may not do this: it is disabled, a service account, or
+    /// its role does not allow the change.
+    #[error("the account may not make this change")]
+    Forbidden,
     /// The household name is invalid.
     #[error(transparent)]
     Household(HouseholdError),
@@ -182,7 +186,9 @@ impl From<HouseholdError> for AccountError {
 
 /// Trims and lowercases `username` and checks its alphabet.
 fn normalize_username(username: &str) -> Result<String, AccountError> {
-    let username = username.trim().to_lowercase();
+    // ASCII lowercasing only: Unicode case mapping would turn look-alikes
+    // such as the Kelvin sign into ASCII letters.
+    let username = username.trim().to_ascii_lowercase();
     let mut chars = username.chars();
     let valid = chars
         .next()
@@ -253,7 +259,7 @@ impl Accounts {
         .bind(new.kind.as_str())
         .bind(username)
         .bind(display_name)
-        .bind(new.email)
+        .bind(new.email.as_deref().map(str::trim).filter(|e| !e.is_empty()))
         .bind(new.email_verified)
         .bind(new.instance_admin)
         .fetch_optional(tx.conn())
@@ -283,7 +289,8 @@ impl Accounts {
     ///
     /// # Errors
     ///
-    /// [`AccountError::NotFound`] for an unknown creator, or
+    /// [`AccountError::NotFound`] for an unknown creator,
+    /// [`AccountError::Forbidden`] for a service or disabled creator, or
     /// [`AccountError::Household`] for an invalid name.
     pub async fn create_household(
         &self,
@@ -292,14 +299,20 @@ impl Accounts {
     ) -> Result<Household, AccountError> {
         let mut tx = self.db.instance_tx().await?;
         // Locks the creator so a concurrent deletion cannot leave an
-        // ownerless household behind.
-        let exists: Option<AccountId> =
-            sqlx::query_scalar("SELECT id FROM core.accounts WHERE id = $1 FOR SHARE")
+        // ownerless household behind. Service accounts belong to exactly one
+        // household and disabled accounts act nowhere, so neither may own a
+        // new one.
+        let creator_state: Option<(String, String)> =
+            sqlx::query_as("SELECT kind, status FROM core.accounts WHERE id = $1 FOR SHARE")
                 .bind(creator)
                 .fetch_optional(tx.conn())
                 .await?;
-        if exists.is_none() {
-            return Err(AccountError::NotFound);
+        match creator_state {
+            None => return Err(AccountError::NotFound),
+            Some((kind, status)) if kind != "person" || status != "active" => {
+                return Err(AccountError::Forbidden);
+            }
+            Some(_) => {}
         }
         let household = Households::create_in(&mut tx, name).await?;
         sqlx::query("INSERT INTO core.household_settings (household_id) VALUES ($1)")

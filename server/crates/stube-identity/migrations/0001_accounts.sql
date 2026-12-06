@@ -42,6 +42,9 @@ CREATE TABLE join_blocks (
   PRIMARY KEY (household_id, account_id)
 );
 SELECT core.enable_instance_scope('join_blocks', ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE']);
+-- Written with the membership change it records, in the same household
+-- transaction.
+SELECT core.enable_tenant_isolation('join_blocks');
 
 CREATE TABLE invitations (
   id uuid PRIMARY KEY,
