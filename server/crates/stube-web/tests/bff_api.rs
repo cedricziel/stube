@@ -140,7 +140,7 @@ fn api(h: &Harness) -> axum::Router {
         .unwrap()
     };
     let idempotency: Arc<dyn stube_sdk::Idempotency> =
-        Arc::new(stube_gateway::PgIdempotency::new(h.db().clone()).unwrap());
+        Arc::new(stube_gateway::PgIdempotency::new(h.db().clone(), h.bff.sealer.clone()).unwrap());
     stube_gateway::with_error_rendering(
         stube_gateway::RouteTable::build(&contributions)
             .unwrap()

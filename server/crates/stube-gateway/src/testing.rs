@@ -479,3 +479,9 @@ impl stube_sdk::Idempotency for PassThrough {
 pub(crate) fn idempotency() -> Arc<dyn stube_sdk::Idempotency> {
     Arc::new(PassThrough)
 }
+
+/// A real sealer over a freshly generated master key.
+pub(crate) fn sealer() -> Arc<dyn Sealer> {
+    let (ring, _) = stube_db::sealer::KeyRing::generate(1).unwrap();
+    Arc::new(stube_db::sealer::PgSealer::new(ring))
+}

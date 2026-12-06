@@ -1,5 +1,8 @@
 //! `PgIdempotency`: the [`Idempotency`] service on `core.idempotency_keys` (design §8).
 
+use std::fmt;
+use std::sync::Arc;
+
 use axum::body::Bytes;
 use sha2::{Digest, Sha256};
 use sqlx::postgres::{PgArguments, Postgres};
@@ -8,10 +11,14 @@ use sqlx::{PgConnection, query, query_as};
 use stube_db::{Db, DbError, ModuleTxSource};
 use stube_sdk::problem::{CoreProblem, Problem};
 use stube_sdk::scope::{TxScope, TxSource};
+use stube_sdk::sealer::{DerivedKey, Sealer};
 use stube_sdk::{
     BoxFuture, CORE_ID, HouseholdId, IdemBegin, IdemKey, IdemTicket, Idempotency, StoredResponse,
 };
 use uuid::Uuid;
+
+/// The purpose sealed response bodies are derived for (design §8).
+const SEAL_PURPOSE: &str = "stube/idempotency/v1";
 
 /// Rounds of "insert, else read" in one `begin`: an expired record is deleted and
 /// the insert retried; a record deleted by another transaction meanwhile costs one
@@ -19,21 +26,41 @@ use uuid::Uuid;
 const ROUNDS: usize = 3;
 
 /// The idempotency records of every household, in Postgres.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct PgIdempotency {
     source: ModuleTxSource,
+    sealer: Arc<dyn Sealer>,
+}
+
+impl fmt::Debug for PgIdempotency {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PgIdempotency")
+            .field("source", &self.source)
+            .finish_non_exhaustive()
+    }
 }
 
 impl PgIdempotency {
-    /// The service on `db`, whose schema has the `core/gateway` migrations.
+    /// The service on `db`, whose schema has the `core/gateway` migrations; responses
+    /// of sealed routes are sealed with `sealer`.
     ///
     /// # Errors
     ///
     /// Never in practice: the core id is a valid schema name.
-    pub fn new(db: Db) -> Result<Self, DbError> {
+    pub fn new(db: Db, sealer: Arc<dyn Sealer>) -> Result<Self, DbError> {
         Ok(Self {
             source: ModuleTxSource::new(db, CORE_ID)?,
+            sealer,
         })
+    }
+
+    /// The key that seals the record's body: derived from the master key and the
+    /// client's key value, which is never stored, so a database dump plus the master
+    /// key still cannot open it.
+    fn sealing_key(&self, record: &RecordKey, key: &str) -> DerivedKey {
+        let mut context = record.owner();
+        context.extend_from_slice(key.as_bytes());
+        self.sealer.derive(SEAL_PURPOSE, &context)
     }
 }
 
@@ -56,6 +83,29 @@ impl RecordKey {
             .bind(&self.key_hash[..])
     }
 
+    /// Household, principal and length-prefixed client id: the record's owner, as
+    /// bytes that cannot run into what follows them.
+    fn owner(&self) -> Vec<u8> {
+        let client = self.client_id.as_bytes();
+        let mut bytes = Vec::with_capacity(36 + client.len() + 32);
+        bytes.extend_from_slice(self.household.uuid().as_bytes());
+        bytes.extend_from_slice(self.principal_id.as_bytes());
+        bytes.extend_from_slice(
+            &u32::try_from(client.len())
+                .unwrap_or(u32::MAX)
+                .to_be_bytes(),
+        );
+        bytes.extend_from_slice(client);
+        bytes
+    }
+
+    /// The primary key as bytes: what a sealed body is bound to.
+    fn aad(&self) -> Vec<u8> {
+        let mut aad = self.owner();
+        aad.extend_from_slice(&self.key_hash);
+        aad
+    }
+
     /// [`RecordKey::bind`] for a query that returns rows of `O`.
     fn bind_as<O>(&self, sql: &'static str) -> QueryAs<'_, Postgres, O, PgArguments>
     where
@@ -69,11 +119,13 @@ impl RecordKey {
     }
 }
 
-/// What a ticket holds: the record and the lock token that may complete it.
+/// What a ticket holds: the record, the lock token that may complete it and, for a
+/// sealed route, the key that seals its body.
 struct Lock {
     scope: TxScope,
     record: RecordKey,
     token: Uuid,
+    seal: Option<DerivedKey>,
 }
 
 /// The existing record `begin` found.
@@ -83,6 +135,7 @@ struct Existing {
     completed: bool,
     locked: bool,
     expired: bool,
+    sealed: bool,
     status: Option<i16>,
     headers: Option<String>,
     body: Option<Vec<u8>>,
@@ -92,12 +145,6 @@ impl Idempotency for PgIdempotency {
     fn begin<'a>(&'a self, key: IdemKey<'a>) -> BoxFuture<'a, Result<IdemBegin, Problem>> {
         Box::pin(async move {
             let scope = TxScope::from_principal(key.principal)?;
-            if key.sealed {
-                // Sealing needs the instance's `Sealer`, which this store does not
-                // hold yet (task 10.2); a secret must never be stored in plain text.
-                tracing::error!("an idempotency key on a sealed route reached the store");
-                return Err(Problem::core(CoreProblem::Internal));
-            }
             let principal = key.principal;
             let principal_id = principal
                 .account_id()
@@ -113,6 +160,7 @@ impl Idempotency for PgIdempotency {
                     .unwrap_or_default(),
                 key_hash: Sha256::digest(key.key.as_bytes()).into(),
             };
+            let seal = key.sealed.then(|| self.sealing_key(&record, key.key));
 
             let mut tx = self.source.begin(&scope).await?;
             for _ in 0..ROUNDS {
@@ -135,14 +183,14 @@ impl Idempotency for PgIdempotency {
                     .map_err(|e| Problem::internal(&e))?;
                 if inserted.rows_affected() == 1 {
                     tx.commit().await?;
-                    return Ok(execute(scope, record, token));
+                    return Ok(execute(scope, record, token, seal));
                 }
 
                 let existing: Option<Existing> = record
                     .bind_as(
                         "SELECT fingerprint, state = 'completed' AS completed, \
                        coalesce(locked_until > now(), false) AS locked, \
-                       expires_at < now() AS expired, status, headers::text AS headers, body \
+                       expires_at < now() AS expired, sealed, status, headers::text AS headers, body \
                      FROM core.idempotency_keys \
                      WHERE household_id = $1 AND principal_id = $2 AND client_id = $3 \
                        AND key_hash = $4 \
@@ -164,7 +212,14 @@ impl Idempotency for PgIdempotency {
                     return Err(Problem::core(CoreProblem::IdempotencyKeyReused));
                 }
                 if existing.completed {
-                    let response = stored(existing)?;
+                    let mut response = stored(&existing)?;
+                    if existing.sealed {
+                        let seal = seal.unwrap_or_else(|| self.sealing_key(&record, key.key));
+                        response.body = Bytes::from(seal.open(&record.aad(), &response.body).map_err(|error| {
+                            tracing::error!(%error, "a sealed idempotency record does not open");
+                            Problem::core(CoreProblem::Internal)
+                        })?);
+                    }
                     tx.commit().await?;
                     return Ok(IdemBegin::Replay(response));
                 }
@@ -187,7 +242,7 @@ impl Idempotency for PgIdempotency {
                     .await
                     .map_err(|e| Problem::internal(&e))?;
                 tx.commit().await?;
-                return Ok(execute(scope, record, token));
+                return Ok(execute(scope, record, token, seal));
             }
             tracing::error!("an idempotency record kept changing under begin");
             Err(Problem::core(CoreProblem::Internal))
@@ -204,6 +259,12 @@ impl Idempotency for PgIdempotency {
             let status = i16::try_from(response.status).map_err(|e| Problem::internal(&e))?;
             let headers =
                 serde_json::to_string(&response.headers).map_err(|e| Problem::internal(&e))?;
+            let body = match &lock.seal {
+                Some(seal) => seal
+                    .seal(&lock.record.aad(), &response.body)
+                    .map_err(|e| Problem::internal(&e))?,
+                None => response.body.to_vec(),
+            };
             let mut tx = self.source.begin(&lock.scope).await?;
             // Zero rows: a takeover superseded this ticket, and the record is the
             // newer request's.
@@ -211,14 +272,15 @@ impl Idempotency for PgIdempotency {
                 .bind(
                     "UPDATE core.idempotency_keys \
                      SET state = 'completed', status = $6, headers = $7::jsonb, body = $8, \
-                       lock_token = NULL, locked_until = NULL \
+                       sealed = $9, lock_token = NULL, locked_until = NULL \
                      WHERE household_id = $1 AND principal_id = $2 AND client_id = $3 \
                        AND key_hash = $4 AND lock_token = $5",
                 )
                 .bind(lock.token)
                 .bind(status)
                 .bind(headers)
-                .bind(&response.body[..])
+                .bind(body)
+                .bind(lock.seal.is_some())
                 .execute(tx.conn())
                 .await
                 .map_err(|e| Problem::internal(&e))?;
@@ -244,11 +306,12 @@ impl Idempotency for PgIdempotency {
     }
 }
 
-fn execute(scope: TxScope, record: RecordKey, token: Uuid) -> IdemBegin {
+fn execute(scope: TxScope, record: RecordKey, token: Uuid, seal: Option<DerivedKey>) -> IdemBegin {
     IdemBegin::Execute(IdemTicket::new(Lock {
         scope,
         record,
         token,
+        seal,
     }))
 }
 
@@ -280,14 +343,14 @@ async fn delete(
 }
 
 /// The completed record's response.
-fn stored(existing: Existing) -> Result<StoredResponse, Problem> {
-    let (Some(status), Some(headers)) = (existing.status, existing.headers) else {
+fn stored(existing: &Existing) -> Result<StoredResponse, Problem> {
+    let (Some(status), Some(headers)) = (existing.status, &existing.headers) else {
         tracing::error!("a completed idempotency record has no response");
         return Err(Problem::core(CoreProblem::Internal));
     };
     Ok(StoredResponse {
         status: u16::try_from(status).map_err(|e| Problem::internal(&e))?,
-        headers: serde_json::from_str(&headers).map_err(|e| Problem::internal(&e))?,
-        body: Bytes::from(existing.body.unwrap_or_default()),
+        headers: serde_json::from_str(headers).map_err(|e| Problem::internal(&e))?,
+        body: Bytes::from(existing.body.clone().unwrap_or_default()),
     })
 }

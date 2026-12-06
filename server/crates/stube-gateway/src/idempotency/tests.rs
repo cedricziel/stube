@@ -127,7 +127,7 @@ mod store {
         async fn new() -> Self {
             let db = migrated().await;
             let household = household(&db, "A").await;
-            let store = PgIdempotency::new(db.db().clone()).unwrap();
+            let store = PgIdempotency::new(db.db().clone(), crate::testing::sealer()).unwrap();
             let alice = crate::testing::user("t", &[])
                 .with_household_id(household)
                 .with_client_id(ClientId::new("phone"));
@@ -140,14 +140,34 @@ mod store {
         }
 
         async fn begin<'a>(&'a self, key: &'a str, fingerprint: u8) -> Result<IdemBegin, Problem> {
+            self.begin_sealed(key, fingerprint, false).await
+        }
+
+        async fn begin_sealed<'a>(
+            &'a self,
+            key: &'a str,
+            fingerprint: u8,
+            sealed: bool,
+        ) -> Result<IdemBegin, Problem> {
             self.store
                 .begin(IdemKey {
                     principal: &self.alice,
                     key,
                     fingerprint: [fingerprint; 32],
-                    sealed: false,
+                    sealed,
                 })
                 .await
+        }
+
+        /// Runs a sealed request under `key` that answers with `TOKEN`.
+        async fn complete_sealed(&self, key: &str) {
+            let IdemBegin::Execute(ticket) = self.begin_sealed(key, 1, true).await.unwrap() else {
+                panic!("expected Execute");
+            };
+            self.store
+                .complete(ticket, &token_response())
+                .await
+                .unwrap();
         }
 
         async fn execute(&self, key: &str, fingerprint: u8) -> IdemTicket {
@@ -191,6 +211,16 @@ mod store {
                 ("location".into(), "/api/files/v1/folders/X".into()),
             ],
             body: Bytes::from_static(body),
+        }
+    }
+
+    const TOKEN: &str = "stube_pat_s3cr3t-token-value";
+
+    fn token_response() -> StoredResponse {
+        StoredResponse {
+            status: 201,
+            headers: vec![("content-type".into(), "application/json".into())],
+            body: Bytes::from(format!(r#"{{"token":"{TOKEN}"}}"#)),
         }
     }
 
@@ -347,19 +377,45 @@ mod store {
     }
 
     #[tokio::test]
-    async fn sealed_key_is_refused_until_the_store_can_seal() {
+    async fn sealed_body_contains_no_plaintext_token() {
         let fx = Fixture::new().await;
-        let result = fx
-            .store
-            .begin(IdemKey {
-                principal: &fx.alice,
-                key: "k1",
-                fingerprint: [1; 32],
-                sealed: true,
-            })
+        let key = "client-secret-key-value";
+        fx.complete_sealed(key).await;
+
+        let mut tx = household_tx(&fx.db, fx.household).await;
+        let (sealed, row, body): (bool, String, Vec<u8>) = sqlx::query_as(
+            "SELECT sealed, encode(convert_to(k::text, 'UTF8'), 'escape'), body \
+             FROM core.idempotency_keys k",
+        )
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        assert!(sealed);
+        assert!(!row.contains(TOKEN) && !row.contains(key), "{row}");
+        let needle = TOKEN.as_bytes();
+        assert!(!body.windows(needle.len()).any(|w| w == needle));
+    }
+
+    #[tokio::test]
+    async fn sealed_replay_returns_original_token() {
+        let fx = Fixture::new().await;
+        fx.complete_sealed("k1").await;
+
+        let IdemBegin::Replay(replayed) = fx.begin_sealed("k1", 1, true).await.unwrap() else {
+            panic!("expected Replay");
+        };
+        assert_eq!(replayed, token_response());
+    }
+
+    #[tokio::test]
+    async fn sealed_body_cannot_be_opened_with_other_key() {
+        let fx = Fixture::new().await;
+        fx.complete_sealed("k1").await;
+        // Give the record the hash of `k2`, as if `k2` had sealed it.
+        fx.age("UPDATE core.idempotency_keys SET key_hash = sha256('k2')")
             .await;
 
-        assert_problem(result, CoreProblem::Internal);
+        assert_problem(fx.begin_sealed("k2", 1, true).await, CoreProblem::Internal);
     }
 }
 
@@ -396,7 +452,7 @@ mod layer {
             let household = household(&db, "A").await;
             let calls = Arc::new(AtomicUsize::new(0));
             let store: Arc<dyn Idempotency> =
-                Arc::new(PgIdempotency::new(db.db().clone()).unwrap());
+                Arc::new(PgIdempotency::new(db.db().clone(), crate::testing::sealer()).unwrap());
             let app = app(household, &calls, &store);
             Self { db, calls, app }
         }
@@ -743,16 +799,27 @@ mod layer {
     }
 
     #[tokio::test]
-    async fn sealed_route_runs_without_a_record_until_sealing_exists() {
-        Fixture::new()
-            .await
-            .assert_runs_unstored(
-                "POST",
-                "/api/files/v1/tokens",
-                &[ALICE, KEY],
-                StatusCode::OK,
-            )
+    async fn sealed_route_replays_the_original_token() {
+        let fx = Fixture::new().await;
+        let (_, _, first) = fx
+            .send("POST", "/api/files/v1/tokens", &[ALICE, KEY], "")
             .await;
+        let (status, headers, second) = fx
+            .send("POST", "/api/files/v1/tokens", &[ALICE, KEY], "")
+            .await;
+
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(headers["idempotency-replayed"], "true");
+        assert_eq!(second, first);
+        assert_eq!(fx.calls(), 1);
+        let mut tx = fx.db.db().instance_tx().await.unwrap();
+        let (sealed, body): (bool, Vec<u8>) =
+            sqlx::query_as("SELECT sealed, body FROM core.idempotency_keys")
+                .fetch_one(tx.conn())
+                .await
+                .unwrap();
+        assert!(sealed);
+        assert_ne!(body, first.as_bytes());
     }
 
     #[tokio::test]

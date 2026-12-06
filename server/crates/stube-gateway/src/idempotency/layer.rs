@@ -68,10 +68,8 @@ async fn idempotency(State(service): State<Service>, request: Request, next: Nex
         .extensions()
         .get::<Principal>()
         .is_some_and(|principal| principal.household_id().is_some());
-    // `ReplaySealed` passes through until the store can seal (task 10.2): a secret is
-    // never stored in plain text.
     if !unsafe_method
-        || mode != IdempotencyMode::Replay
+        || mode == IdempotencyMode::None
         || !has_household
         || !request.headers().contains_key(IDEMPOTENCY_KEY)
     {
@@ -100,7 +98,7 @@ async fn idempotency(State(service): State<Service>, request: Request, next: Nex
             principal,
             key: &key,
             fingerprint: rest_fingerprint(&parts, &body),
-            sealed: false,
+            sealed: mode == IdempotencyMode::ReplaySealed,
         })
         .await;
     let ticket = match begun {

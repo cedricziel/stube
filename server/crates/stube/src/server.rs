@@ -443,8 +443,10 @@ async fn start_identity_and_modules<'a>(
         services.db.clone(),
         Arc::clone(&services.household_modules),
     );
-    let idempotency: Arc<dyn stube_sdk::Idempotency> =
-        Arc::new(stube_gateway::PgIdempotency::new(services.db.clone())?);
+    let idempotency: Arc<dyn stube_sdk::Idempotency> = Arc::new(stube_gateway::PgIdempotency::new(
+        services.db.clone(),
+        Arc::clone(&services.sealer),
+    )?);
     gateway.set(table.router(
         &|owner| contexts[owner].clone(),
         &verifiers,
