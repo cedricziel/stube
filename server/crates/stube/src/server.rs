@@ -4,10 +4,9 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::future::{Future, IntoFuture as _};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
-use prometheus_client::registry::Registry as MetricsRegistry;
 use serde_json::Value;
 use stube_db::ModuleTxSource;
 use stube_db::household_modules::{HouseholdModulesStore, ModuleAvailability};
@@ -16,11 +15,12 @@ use stube_sdk::contributions::{self, Validators};
 use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics};
 use stube_sdk::household_modules::HouseholdModules;
 use stube_sdk::sealer::Sealer;
-use stube_sdk::{Capability, Manifest, Module, ModulesConfig, Registry, TxSource};
+use stube_sdk::{Capability, Manifest, Module, ModulesConfig, Registry, SharedMetrics, TxSource};
 
 use crate::config::{ConfigError, ConfigSections, CoreConfig, Sources, register_sections};
 use crate::core_module::CoreModule;
 use crate::discovery::Discovery;
+use crate::metrics::Metrics;
 use crate::startup::{self, Health, Readiness, StartupError};
 
 /// The validated configuration and modules, before anything is bound.
@@ -195,6 +195,7 @@ pub async fn serve(
 
     let readiness = Readiness::new();
     let health = Health::new(readiness.clone());
+    let metrics = Metrics::new();
     // Requests still running when the shutdown timeout ends are dropped through this.
     let (abort, aborted) = tokio::sync::watch::channel(false);
     let app = abortable(
@@ -202,6 +203,7 @@ pub async fn serve(
             discovery,
             health.routes().merge(extra_routes),
             readiness.clone(),
+            &metrics,
         ),
         aborted,
     );
@@ -222,6 +224,7 @@ pub async fn serve(
             })
             .into_future(),
     );
+    spawn_admin(&core, &metrics, &health, stopped.clone()).await?;
     let signalled = stopped;
     let until_stopped = || {
         let mut signalled = signalled.clone();
@@ -230,13 +233,8 @@ pub async fn serve(
         }
     };
 
-    let module_sources: Vec<MigrationSource> = order
-        .iter()
-        .filter(|(manifest, _)| manifest.id != stube_sdk::CORE_ID)
-        .map(|(manifest, module)| MigrationSource::module(manifest.id, module.migrations()))
-        .collect();
     let (db, sealer) = tokio::select! {
-        result = startup::start(&core, &health, module_sources) => match result {
+        result = startup::start(&core, &health, module_migrations(&order)) => match result {
             Ok(started) => started,
             Err(error) => {
                 server.abort();
@@ -252,7 +250,7 @@ pub async fn serve(
         }
     };
 
-    let services = shared_services(db, sealer, &registry, &modules_config);
+    let services = shared_services(db, sealer, &registry, &modules_config, metrics.shared());
     let mut started = Vec::new();
     let starting = start_modules(&order, &sections, &services, &mut started);
     let start_result = tokio::select! {
@@ -262,6 +260,7 @@ pub async fn serve(
             Ok(())
         }
     };
+    let start_result = start_result.and_then(|()| metric_names_unique(&services.metrics));
     if let Err(error) = start_result {
         stop_modules(&started).await;
         server.abort();
@@ -278,6 +277,49 @@ pub async fn serve(
     stop_modules(&started).await;
     services.db.pool().close().await;
     outcome
+}
+
+/// Binds the admin listener (unless disabled) and serves `/metrics`, `/healthz` and
+/// `/readyz` on it from the start, without the readiness gate, until `stopped`.
+async fn spawn_admin(
+    core: &CoreConfig,
+    metrics: &Arc<Metrics>,
+    health: &Arc<Health>,
+    mut stopped: tokio::sync::watch::Receiver<bool>,
+) -> std::io::Result<()> {
+    if !core.observability.admin_enabled {
+        return Ok(());
+    }
+    let admin = tokio::net::TcpListener::bind(core.observability.admin_listen).await?;
+    tracing::info!(addr = %admin.local_addr()?, "admin listening");
+    let router = crate::with_problem_handling(metrics.admin_routes(health));
+    tokio::spawn(
+        axum::serve(admin, router)
+            .with_graceful_shutdown(async move {
+                let _ = stopped.wait_for(|stop| *stop).await;
+            })
+            .into_future(),
+    );
+    Ok(())
+}
+
+/// The migrations of every enabled module, in startup order.
+fn module_migrations(order: &stube_sdk::StartupOrder<'_>) -> Vec<MigrationSource> {
+    order
+        .iter()
+        .filter(|(manifest, _)| manifest.id != stube_sdk::CORE_ID)
+        .map(|(manifest, module)| MigrationSource::module(manifest.id, module.migrations()))
+        .collect()
+}
+
+/// Fails when two registrations expose the same metric name.
+fn metric_names_unique(metrics: &SharedMetrics) -> Result<(), StartupError> {
+    let collisions = metrics.collisions();
+    if collisions.is_empty() {
+        Ok(())
+    } else {
+        Err(StartupError::MetricCollision(collisions))
+    }
 }
 
 /// Drops a request's handler (cancelling it) and answers `not-ready` once `aborted`
@@ -328,7 +370,7 @@ struct SharedServices {
     db: stube_db::Db,
     sealer: Arc<dyn Sealer>,
     household_modules: Arc<dyn HouseholdModules>,
-    metrics: Arc<Mutex<MetricsRegistry>>,
+    metrics: Arc<SharedMetrics>,
 }
 
 /// Builds the services for the modules in `registry`: the household-module store needs
@@ -338,6 +380,7 @@ fn shared_services(
     sealer: stube_db::sealer::PgSealer,
     registry: &Registry,
     modules_config: &ModulesConfig,
+    metrics: Arc<SharedMetrics>,
 ) -> SharedServices {
     let availability = registry
         .manifests()
@@ -352,7 +395,7 @@ fn shared_services(
         household_modules: Arc::new(HouseholdModulesStore::new(db.clone(), availability)),
         db,
         sealer: Arc::new(sealer),
-        metrics: Arc::new(Mutex::new(MetricsRegistry::default())),
+        metrics,
     }
 }
 
