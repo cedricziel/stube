@@ -9,8 +9,8 @@ use serde_json::Value;
 use sqlx::PgConnection;
 use stube_sdk::contributions::AllContributions;
 use stube_sdk::events::{EventEnvelope, EventError, EventId, EventType, Events, NewEvent};
-use stube_sdk::scope::{HouseholdTx, TxScope};
 use stube_sdk::jobs::JobId;
+use stube_sdk::scope::{HouseholdTx, TxScope};
 use stube_sdk::{BoxFuture, CORE_ID, Contributions, HouseholdId, ModuleError};
 use time::OffsetDateTime;
 
