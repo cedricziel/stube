@@ -30,22 +30,14 @@ impl AuthzTypeValidator {
 ///
 /// One [`ContributionError`] per schema error, naming its module.
 pub fn compile(all: &AllContributions) -> Result<CompiledSchema, Vec<ContributionError>> {
-    let declarations: Vec<(&'static str, &AuthzTypeDef)> = all.get::<AuthzTypeDef>().collect();
-    schema::compile(declarations.iter().copied()).map_err(|errors| {
+    schema::compile(all.get::<AuthzTypeDef>()).map_err(|errors| {
         errors
             .into_iter()
-            .map(|error| {
-                let module = declarations
-                    .iter()
-                    .map(|(module, _)| *module)
-                    .find(|module| *module == error.module)
-                    .unwrap_or("core");
-                ContributionError {
-                    modules: vec![module],
-                    kind: AuthzTypeDef::KIND,
-                    item: error.type_name,
-                    reason: error.message,
-                }
+            .map(|error| ContributionError {
+                modules: vec![error.module],
+                kind: AuthzTypeDef::KIND,
+                item: error.type_name,
+                reason: error.message,
             })
             .collect()
     })

@@ -12,15 +12,12 @@ use stube_sdk::authz::{
 /// The household type; `household:<permission>` terms name its permissions.
 pub const HOUSEHOLD: &str = "core/household";
 
-/// The module id of the core, the only one that may declare `core/*` types.
-pub const CORE_MODULE: &str = "core";
-
 /// One problem with one module's declaration; startup reports all of them.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("module `{module}`, authz type `{type_name}`: {message}")]
 pub struct SchemaError {
     /// The contributing module.
-    pub module: String,
+    pub module: &'static str,
     /// The type as declared (`<module>/<name>` when the name is valid).
     pub type_name: String,
     /// What is wrong.
@@ -31,7 +28,7 @@ pub struct SchemaError {
 #[derive(Debug, Clone)]
 pub struct CompiledType {
     name: String,
-    module: String,
+    module: &'static str,
     def: AuthzTypeDef,
 }
 
@@ -44,8 +41,8 @@ impl CompiledType {
 
     /// The module that declared it.
     #[must_use]
-    pub fn module(&self) -> &str {
-        &self.module
+    pub const fn module(&self) -> &'static str {
+        self.module
     }
 
     /// The relation called `name`.
@@ -86,10 +83,10 @@ type Edge = (String, String);
 #[derive(Debug, Clone, Default)]
 pub struct CompiledSchema {
     types: BTreeMap<String, CompiledType>,
-    /// Relations whose tuples can change some type's visibility (D16).
-    visibility: BTreeSet<Edge>,
-    /// Per type, the object types whose tuples its permissions read (D7).
-    reads: BTreeMap<String, BTreeSet<String>>,
+    /// Per type, its relations whose tuples can change some type's visibility (D16).
+    visibility: BTreeMap<String, BTreeSet<String>>,
+    /// Per object type, the types whose permissions read its tuples (D7).
+    dependents: BTreeMap<String, Vec<String>>,
 }
 
 impl CompiledSchema {
@@ -98,28 +95,33 @@ impl CompiledSchema {
     #[must_use]
     pub fn affects_visibility(&self, type_name: &str, relation: &str) -> bool {
         self.visibility
-            .contains(&(type_name.to_owned(), relation.to_owned()))
+            .get(type_name)
+            .is_some_and(|relations| relations.contains(relation))
     }
 
     /// The relation names in the visibility closure, for the expiry probe (D16).
     #[must_use]
     pub fn visibility_relations(&self) -> Vec<String> {
-        let names: BTreeSet<&str> = self.visibility.iter().map(|(_, r)| r.as_str()).collect();
-        names.into_iter().map(str::to_owned).collect()
+        let names: BTreeSet<&String> = self.visibility.values().flatten().collect();
+        names.into_iter().cloned().collect()
     }
 
     /// The types whose listings a write of an `object_type` tuple can change, so
     /// their type revisions move (D7).
-    pub fn dependents_of<'a>(&'a self, object_type: &'a str) -> impl Iterator<Item = &'a str> {
-        self.reads
-            .iter()
-            .filter(move |(_, read)| read.contains(object_type))
-            .map(|(ty, _)| ty.as_str())
+    #[must_use]
+    pub fn dependents_of(&self, object_type: &str) -> &[String] {
+        self.dependents.get(object_type).map_or(&[], Vec::as_slice)
     }
 
-    /// Every relation `name` on `type_name` reads, directly or through other
-    /// permissions, arrows and nested groups.
-    fn closure(&self, type_name: &str, name: &str, seen: &mut BTreeSet<Edge>) {
+    /// Adds to `relations` every relation `name` on `type_name` reads, directly or
+    /// through other permissions, arrows and nested groups; `seen` guards cycles.
+    fn closure(
+        &self,
+        type_name: &str,
+        name: &str,
+        seen: &mut BTreeSet<Edge>,
+        relations: &mut BTreeSet<Edge>,
+    ) {
         let Some(ty) = self.get(type_name) else {
             return;
         };
@@ -127,18 +129,21 @@ impl CompiledSchema {
             return;
         }
         if let Some(relation) = ty.relation(name) {
-            if relation.allowed.contains(&SubjectType::GROUP_MEMBERS) {
-                self.closure("core/group", "member", seen);
+            relations.insert((type_name.to_owned(), name.to_owned()));
+            let group = SubjectType::GROUP_MEMBERS;
+            if relation.allowed.contains(&group) {
+                let member = group.relation.as_deref().unwrap_or_default();
+                self.closure(&group.type_name, member, seen, relations);
             }
         } else if let Some(permission) = ty.permission(name) {
             for term in &permission.union {
                 match term {
-                    Term::Ref(next) => self.closure(type_name, next, seen),
+                    Term::Ref(next) => self.closure(type_name, next, seen, relations),
                     Term::Arrow { tupleset, computed } => {
-                        self.closure(type_name, tupleset, seen);
+                        self.closure(type_name, tupleset, seen, relations);
                         let targets = ty.relation(tupleset).map(|r| r.allowed.as_slice());
                         for target in targets.unwrap_or_default() {
-                            self.closure(&target.type_name, computed, seen);
+                            self.closure(&target.type_name, computed, seen, relations);
                         }
                     }
                     // Household terms read memberships, which bump on their own.
@@ -148,35 +153,32 @@ impl CompiledSchema {
         }
     }
 
-    /// Only relations remain in a closure; permissions were walked through.
-    fn relations_only(&self, edges: BTreeSet<Edge>) -> BTreeSet<Edge> {
-        edges
-            .into_iter()
-            .filter(|(ty, name)| self.get(ty).is_some_and(|t| t.relation(name).is_some()))
-            .collect()
-    }
-
     fn compile_closures(&mut self) {
         let mut visibility = BTreeSet::new();
-        let mut reads = BTreeMap::new();
+        let mut dependents: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for ty in self.types.values() {
             if ty.def.permissions.is_empty() {
                 continue;
             }
-            self.closure(&ty.name, &ty.def.visibility, &mut visibility);
-            let mut all = BTreeSet::new();
+            self.closure(
+                &ty.name,
+                &ty.def.visibility,
+                &mut BTreeSet::new(),
+                &mut visibility,
+            );
+            let (mut seen, mut reads) = (BTreeSet::new(), BTreeSet::new());
             for permission in &ty.def.permissions {
-                self.closure(&ty.name, &permission.name, &mut all);
+                self.closure(&ty.name, &permission.name, &mut seen, &mut reads);
             }
-            let types = self
-                .relations_only(all)
-                .into_iter()
-                .map(|(t, _)| t)
-                .collect();
-            reads.insert(ty.name.clone(), types);
+            let read_types: BTreeSet<String> = reads.into_iter().map(|(t, _)| t).collect();
+            for read in read_types {
+                dependents.entry(read).or_default().push(ty.name.clone());
+            }
         }
-        self.visibility = self.relations_only(visibility);
-        self.reads = reads;
+        for (ty, relation) in visibility {
+            self.visibility.entry(ty).or_default().insert(relation);
+        }
+        self.dependents = dependents;
     }
 
     /// The type called `name` (e.g. `files/folder`).
@@ -204,13 +206,13 @@ impl fmt::Display for CompiledSchema {
 ///
 /// Every [`SchemaError`] found; the server refuses to start on any.
 pub fn compile<'a>(
-    declarations: impl IntoIterator<Item = (&'a str, &'a AuthzTypeDef)>,
+    declarations: impl IntoIterator<Item = (&'static str, &'a AuthzTypeDef)>,
 ) -> Result<CompiledSchema, Vec<SchemaError>> {
     let mut errors = Vec::new();
     let mut types = BTreeMap::new();
     for (module, def) in declarations {
         let error = |type_name: &str, message: String| SchemaError {
-            module: module.to_owned(),
+            module,
             type_name: type_name.to_owned(),
             message,
         };
@@ -248,7 +250,7 @@ pub fn compile<'a>(
             name.clone(),
             CompiledType {
                 name,
-                module: module.to_owned(),
+                module,
                 def: def.clone(),
             },
         );
@@ -260,7 +262,7 @@ pub fn compile<'a>(
     for ty in schema.types() {
         let mut report = |message: String| {
             errors.push(SchemaError {
-                module: ty.module.clone(),
+                module: ty.module,
                 type_name: ty.name.clone(),
                 message,
             });
@@ -277,10 +279,12 @@ pub fn compile<'a>(
 
 /// Usersets a relation may accept: group members and the household audiences.
 fn is_supported_userset(subject: &SubjectType) -> bool {
-    matches!(
-        (subject.type_name.as_ref(), subject.relation.as_deref()),
-        ("core/group", Some("member")) | (HOUSEHOLD, Some("view" | "edit"))
-    )
+    [
+        SubjectType::GROUP_MEMBERS,
+        SubjectType::HOUSEHOLD_VIEW,
+        SubjectType::HOUSEHOLD_EDIT,
+    ]
+    .contains(subject)
 }
 
 /// Every rule of design D2 that concerns one type, reported through `report`.
@@ -525,13 +529,13 @@ mod tests {
     }
 
     fn compile_with(
-        module: &str,
+        module: &'static str,
         defs: &[AuthzTypeDef],
     ) -> Result<CompiledSchema, Vec<SchemaError>> {
         let core = core();
         compile(
             core.iter()
-                .map(|d| (CORE_MODULE, d))
+                .map(|d| (stube_sdk::CORE_ID, d))
                 .chain(defs.iter().map(|d| (module, d))),
         )
     }
@@ -657,11 +661,16 @@ mod tests {
                 .contains(&"commenter".to_owned())
         );
 
-        let dependents: Vec<&str> = schema.dependents_of("files/folder").collect();
-        assert_eq!(dependents, ["files/folder", "files/note"]);
-        let of_group: Vec<&str> = schema.dependents_of("core/group").collect();
-        assert!(of_group.contains(&"files/folder") && of_group.contains(&"core/group"));
-        assert_eq!(schema.dependents_of("files/note").count(), 1);
+        assert_eq!(
+            schema.dependents_of("files/folder"),
+            ["files/folder", "files/note"]
+        );
+        let of_group = schema.dependents_of("core/group");
+        assert!(
+            of_group.iter().any(|t| t == "files/folder")
+                && of_group.iter().any(|t| t == "core/group")
+        );
+        assert_eq!(schema.dependents_of("files/note").len(), 1);
     }
 
     #[test]
