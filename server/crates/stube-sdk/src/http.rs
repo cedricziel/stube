@@ -73,6 +73,7 @@ impl<T: serde::Serialize> IntoResponse for Json<T> {
     }
 }
 
+/// Mirrors axum's private check: `application/json` or any `application/*+json`.
 fn is_json(content_type: Option<&http::HeaderValue>) -> bool {
     let Some(mime) = content_type.and_then(|v| v.to_str().ok()) else {
         return false;
@@ -87,17 +88,20 @@ fn is_json(content_type: Option<&http::HeaderValue>) -> bool {
 fn from_slice<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, Problem> {
     let mut deserializer = serde_json::Deserializer::from_slice(bytes);
     let value = serde_path_to_error::deserialize(&mut deserializer).map_err(|error| {
-        let pointer: String = error
-            .path()
-            .iter()
-            .filter_map(|segment| match segment {
-                Segment::Seq { index } => Some(format!("/{index}")),
-                Segment::Map { key } | Segment::Enum { variant: key } => {
-                    Some(format!("/{}", escape_token(key)))
+        let mut pointer = String::new();
+        for segment in error.path() {
+            match segment {
+                Segment::Seq { index } => {
+                    pointer.push('/');
+                    pointer.push_str(&index.to_string());
                 }
-                Segment::Unknown => None,
-            })
-            .collect();
+                Segment::Map { key } | Segment::Enum { variant: key } => {
+                    pointer.push('/');
+                    push_escaped(&mut pointer, key);
+                }
+                Segment::Unknown => {}
+            }
+        }
         Problem::validation([FieldError::new(pointer, error.into_inner().to_string())])
     })?;
     // Trailing characters after the document.
@@ -107,9 +111,15 @@ fn from_slice<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, Problem> {
     Ok(value)
 }
 
-/// Escapes one RFC 6901 reference token.
-fn escape_token(token: &str) -> String {
-    token.replace('~', "~0").replace('/', "~1")
+/// Appends one RFC 6901 reference token, escaping `~` and `/`.
+fn push_escaped(pointer: &mut String, token: &str) {
+    for c in token.chars() {
+        match c {
+            '~' => pointer.push_str("~0"),
+            '/' => pointer.push_str("~1"),
+            c => pointer.push(c),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -227,6 +237,8 @@ mod tests {
 
     #[test]
     fn pointer_escapes_tilde_and_slash() {
-        assert_eq!(escape_token("a/b~c"), "a~1b~0c");
+        let mut pointer = String::from("/");
+        push_escaped(&mut pointer, "a/b~c");
+        assert_eq!(pointer, "/a~1b~0c");
     }
 }
