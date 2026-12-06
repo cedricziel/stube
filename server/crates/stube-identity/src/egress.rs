@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use reqwest::redirect::Policy;
-use webauthn_rs::prelude::Url;
+use url::Url;
 
 /// Longest a fetch may take, connection included.
 pub const TIMEOUT: Duration = Duration::from_secs(5);
@@ -47,7 +47,8 @@ pub enum EgressError {
     Failed(String),
 }
 
-/// The guarded HTTP client.
+/// The guarded HTTP client. Build one and share its clones: building loads
+/// the system root certificates, and clones share one connection pool.
 #[derive(Debug, Clone)]
 pub struct Egress {
     client: reqwest::Client,
@@ -85,7 +86,6 @@ impl Egress {
             .no_proxy()
             .redirect(Policy::none())
             .timeout(TIMEOUT)
-            .connect_timeout(TIMEOUT)
             .dns_resolver(Arc::new(GlobalOnly))
             .user_agent(concat!("Stube/", env!("CARGO_PKG_VERSION")))
             .build()
@@ -107,18 +107,15 @@ impl Egress {
             return Err(EgressError::Port);
         }
         // The client skips its resolver for IP literals.
-        let literal = match url.host() {
-            Some(url::Host::Ipv4(ip)) => Some(IpAddr::V4(ip)),
-            Some(url::Host::Ipv6(ip)) => Some(IpAddr::V6(ip)),
-            Some(url::Host::Domain(_)) => None,
-            None => return Err(EgressError::NotGlobal),
-        };
-        if literal.is_some_and(|ip| !is_global(ip)) {
-            return Err(EgressError::NotGlobal);
+        match url.host() {
+            Some(url::Host::Domain(_)) => {}
+            Some(url::Host::Ipv4(ip)) if is_global(IpAddr::V4(ip)) => {}
+            Some(url::Host::Ipv6(ip)) if is_global(IpAddr::V6(ip)) => {}
+            _ => return Err(EgressError::NotGlobal),
         }
         let mut response = self
             .client
-            .get(url.as_str())
+            .get(url.clone())
             .header(http::header::ACCEPT, "application/json")
             .send()
             .await
@@ -132,7 +129,7 @@ impl Egress {
         {
             return Err(EgressError::TooLarge);
         }
-        let mut body = Vec::new();
+        let mut body = Vec::with_capacity(MAX_BODY);
         while let Some(chunk) = response.chunk().await.map_err(|e| classify(&e))? {
             if body.len() + chunk.len() > MAX_BODY {
                 return Err(EgressError::TooLarge);
@@ -187,7 +184,7 @@ impl Resolve for GlobalOnly {
 /// IPv4 address (IPv4-mapped and -compatible, NAT64, 6to4, Teredo), since
 /// those could reach a private IPv4 network through a translator.
 #[must_use]
-pub fn is_global(ip: IpAddr) -> bool {
+pub(crate) fn is_global(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => is_global_v4(v4),
         IpAddr::V6(v6) => is_global_v6(v6),
