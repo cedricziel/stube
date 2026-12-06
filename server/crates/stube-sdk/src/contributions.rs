@@ -123,6 +123,96 @@ impl AllContributions {
     }
 }
 
+/// A claim on `/.well-known/<name>`, redirecting to the module's protocol mount (R54).
+/// Serving it belongs to the gateway.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WellKnownClaim {
+    name: &'static str,
+    target: &'static str,
+}
+
+impl WellKnownClaim {
+    /// Claims `/.well-known/<name>` with a target under `/dav/<module>/`.
+    #[must_use]
+    pub const fn new(name: &'static str, target: &'static str) -> Self {
+        Self { name, target }
+    }
+
+    /// The claimed name.
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
+        self.name
+    }
+
+    /// The redirect target.
+    #[must_use]
+    pub const fn target(&self) -> &'static str {
+        self.target
+    }
+}
+
+impl Contribution for WellKnownClaim {
+    const KIND: &'static str = "well-known-claim";
+
+    fn key(&self) -> Option<String> {
+        Some(self.name.to_owned())
+    }
+}
+
+/// Well-known names the core serves itself.
+const CORE_WELL_KNOWN: [&str; 3] = ["stube", "openid-configuration", "security.txt"];
+
+struct WellKnownClaimValidator;
+
+impl ContributionValidator for WellKnownClaimValidator {
+    fn validate(&self, all: &AllContributions) -> Result<(), Vec<ContributionError>> {
+        let errors: Vec<ContributionError> = all
+            .get::<WellKnownClaim>()
+            .filter_map(|(module, claim)| {
+                let reason = well_known_problem(module, claim)?;
+                Some(ContributionError {
+                    modules: vec![module],
+                    kind: WellKnownClaim::KIND,
+                    item: claim.name.to_owned(),
+                    reason,
+                })
+            })
+            .collect();
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors)
+        }
+    }
+}
+
+fn well_known_problem(module: &str, claim: &WellKnownClaim) -> Option<String> {
+    let name = claim.name;
+    let valid_name = name
+        .as_bytes()
+        .first()
+        .is_some_and(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        && name.bytes().all(|b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'.' | b'_')
+        })
+        && !name.contains("..");
+    if !valid_name {
+        return Some("the name must match `[a-z0-9][a-z0-9._-]*`".to_owned());
+    }
+    if CORE_WELL_KNOWN.contains(&name) || name.starts_with("oauth-") {
+        return Some("the core serves this well-known name".to_owned());
+    }
+    let mount = format!("/dav/{module}/");
+    let dot_segment = claim.target.split('/').any(|s| s == "." || s == "..");
+    if !claim.target.starts_with(&mount) || dot_segment {
+        return Some(format!(
+            "the target `{}` must be under `{mount}`",
+            claim.target
+        ));
+    }
+    None
+}
+
 /// Checks every contribution of one kind; registered by the crate that owns the kind
 /// with [`Validators::register`].
 pub trait ContributionValidator: Send + Sync {
@@ -141,10 +231,12 @@ pub struct Validators {
 }
 
 impl Validators {
-    /// An empty set; the SDK's own kinds get their validators as they are added.
+    /// The validators for the kinds the SDK itself defines ([`WellKnownClaim`]).
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        let mut validators = Self::default();
+        validators.insert::<WellKnownClaim>(Box::new(WellKnownClaimValidator));
+        validators
     }
 
     /// Registers the validator for contribution type `T`.
@@ -160,8 +252,12 @@ impl Validators {
         if self.by_type.values().any(|(kind, _)| *kind == T::KIND) {
             return Err(DuplicateValidator(T::KIND));
         }
-        self.by_type.insert(TypeId::of::<T>(), (T::KIND, validator));
+        self.insert::<T>(validator);
         Ok(())
+    }
+
+    fn insert<T: Contribution>(&mut self, validator: Box<dyn ContributionValidator>) {
+        self.by_type.insert(TypeId::of::<T>(), (T::KIND, validator));
     }
 }
 
@@ -552,5 +648,107 @@ mod tests {
         assert_eq!(errors.len(), 1, "{errors:?}");
         assert_eq!(errors[0].modules, ["broken"]);
         assert!(errors[0].to_string().contains("config missing"));
+    }
+
+    fn claims(
+        modules: Vec<(&'static str, Contribute)>,
+    ) -> Result<Collected, Vec<ContributionError>> {
+        collect_from(modules, &Validators::new())
+    }
+
+    #[test]
+    fn valid_well_known_claim_is_registered() {
+        let collected = claims(vec![("calendar", |c| {
+            c.add(WellKnownClaim::new("caldav", "/dav/calendar/"));
+        })])
+        .unwrap();
+
+        let claims: Vec<_> = collected.contributions.get::<WellKnownClaim>().collect();
+        assert_eq!(claims.len(), 1);
+        assert_eq!(claims[0].0, "calendar");
+        assert_eq!(claims[0].1.name(), "caldav");
+        assert_eq!(claims[0].1.target(), "/dav/calendar/");
+    }
+
+    #[test]
+    fn duplicate_well_known_claim_names_both_modules() {
+        let errors = claims(vec![
+            ("calendar", |c| {
+                c.add(WellKnownClaim::new("caldav", "/dav/calendar/"));
+            }),
+            ("tasks", |c| {
+                c.add(WellKnownClaim::new("caldav", "/dav/tasks/"));
+            }),
+        ])
+        .unwrap_err();
+
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].kind, "well-known-claim");
+        assert_eq!(errors[0].item, "caldav");
+        assert_eq!(errors[0].modules, ["calendar", "tasks"]);
+    }
+
+    #[test]
+    fn core_owned_well_known_name_is_refused() {
+        for name in [
+            "stube",
+            "openid-configuration",
+            "security.txt",
+            "oauth-authorization-server",
+            "oauth-protected-resource",
+        ] {
+            let mut validators = Validators::new();
+            validators.register::<Thing>(Box::new(AcceptAll)).unwrap();
+            let mut registry = Registry::default();
+            registry
+                .register(Box::new(Claiming("calendar", name, "/dav/calendar/")))
+                .unwrap();
+            let order = registry.resolve(&ModulesConfig::default()).unwrap();
+
+            let errors = collect(&order, &validators).unwrap_err();
+
+            assert_eq!(errors.len(), 1, "{name}: {errors:?}");
+            assert_eq!(errors[0].modules, ["calendar"]);
+            assert_eq!(errors[0].item, name);
+            assert!(errors[0].to_string().contains(name));
+        }
+    }
+
+    #[test]
+    fn claim_target_outside_dav_mount_is_refused() {
+        for (name, target) in [
+            ("caldav", "/dav/tasks/"),
+            ("caldav", "/api/calendar/v1/"),
+            ("caldav", "/dav/calendar"),
+            ("caldav", "https://evil.example/dav/calendar/"),
+            ("caldav", "/dav/calendar/../files/"),
+            ("../caldav", "/dav/calendar/"),
+            ("CalDAV", "/dav/calendar/"),
+        ] {
+            let mut registry = Registry::default();
+            registry
+                .register(Box::new(Claiming("calendar", name, target)))
+                .unwrap();
+            let order = registry.resolve(&ModulesConfig::default()).unwrap();
+
+            let errors = collect(&order, &Validators::new()).unwrap_err();
+
+            assert_eq!(errors.len(), 1, "{name} {target}: {errors:?}");
+            assert_eq!(errors[0].modules, ["calendar"]);
+        }
+    }
+
+    /// A module claiming one well-known name, with values known only at run time.
+    struct Claiming(&'static str, &'static str, &'static str);
+
+    impl Module for Claiming {
+        fn manifest(&self) -> Manifest {
+            Manifest::new(self.0, "0.1.0").contract("^1")
+        }
+
+        fn contribute(&self, c: &mut Contributions) -> Result<(), ModuleError> {
+            c.add(WellKnownClaim::new(self.1, self.2));
+            Ok(())
+        }
     }
 }
