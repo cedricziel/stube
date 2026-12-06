@@ -38,7 +38,7 @@ Each group is one PR of under ~500 changed lines. Database tests use the testcon
   - `duplicate_noop_does_not_shift_vstart`
   - `cancelled_backlog_does_not_penalise_next_job`
   - `enqueue_uses_index_probes_not_scans` (EXPLAIN on 100k pending rows)
-- [ ] 3.4 Add `run_at` → `scheduled` and the promotion loop. Prove with failing test `delayed_job_not_claimable_before_run_at_and_claimable_within_2s_after`.
+- [x] 3.4 Add `run_at` → `scheduled` and the promotion loop. Prove with failing test `delayed_job_not_claimable_before_run_at_and_claimable_within_2s_after`.
 
 ## 4. Claim, leases and fencing
 
