@@ -14,23 +14,25 @@ kind = "core"
 [dependencies]
 axum = { version = "0.8.9", default-features = false, features = ["matched-path"] }
 http = "1.6.0"
+http-body-util = "0.1.5"
 # The router axum uses, at the same version: validation inserts every template, so a
 # route axum would refuse fails startup with an error instead of a panic.
 matchit = "0.8.4"
 serde.workspace = true
 stube-sdk.workspace = true
-tower-http = { version = "0.7.1", features = ["catch-panic", "compression-br", "compression-gzip", "compression-zstd", "cors"] }
+tokio = { version = "1.54.1", features = ["time"] }
 tower = { version = "0.5.3", features = ["util"] }
+tower-http = { version = "0.7.1", features = ["catch-panic", "compression-br", "compression-gzip", "compression-zstd", "cors"] }
 tracing = "0.1.44"
 uuid.workspace = true
 
 [dev-dependencies]
 # The JSON extractor, whose text rejections the error rendering replaces.
 axum = { version = "0.8.9", default-features = false, features = ["json", "matched-path"] }
-http-body-util = "0.1.5"
+http-body-util = { version = "0.1.5", features = ["channel"] }
 serde_json.workspace = true
 stube-sdk = { workspace = true, features = ["core-mint"] }
-tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread"] }
+tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "test-util"] }
 tower = { version = "0.5.3", features = ["util"] }
 
 [lints]

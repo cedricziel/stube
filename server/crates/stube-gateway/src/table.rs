@@ -14,6 +14,7 @@ use stube_sdk::{
     ProtocolMethods, ProtocolSpec, RouteMeta, RouteSpec, Validators, WellKnownClaim,
 };
 
+use crate::limits::with_limits;
 use crate::lookup::{PathMeta, Paths, well_known_routes, with_lookup};
 
 /// One route's owner and metadata, as the pipeline's layers see it.
@@ -117,7 +118,7 @@ impl RouteTable {
                 .map(|(path, routes)| (path.clone(), routes.meta.clone()))
                 .collect(),
         );
-        with_lookup(self.routes(ctx_of), lookup)
+        with_lookup(with_limits(self.routes(ctx_of)), lookup)
             .merge(well_known_routes(&self.well_known))
             .fallback(|| async { Problem::core(CoreProblem::NotFound) })
     }
