@@ -585,12 +585,7 @@ impl Authorizer {
                 "only response_type=code is supported"
             ),
         }
-        if !request
-            .client
-            .grant_types
-            .iter()
-            .any(|g| g == GRANT_AUTHORIZATION_CODE)
-        {
+        if !request.client.may_use(GRANT_AUTHORIZATION_CODE) {
             fail!(
                 "unauthorized_client",
                 "the client may not use the authorization code grant"

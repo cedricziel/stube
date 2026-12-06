@@ -8,7 +8,7 @@ use common::oauth::{
     Browser, TOOL, TOOL_REDIRECT, code_for, dynamic_client, exchange, refresh, web_client,
 };
 use http::StatusCode;
-use stube_identity::oauth::clients::APP_CLIENT_ID;
+use stube_identity::oauth::clients::{APP_CLIENT_ID, CLI_CLIENT_ID};
 
 /// A member's refresh token from `TOOL`, and the token endpoint.
 struct Setup {
@@ -166,4 +166,24 @@ async fn third_party_without_offline_access_gets_no_refresh_token() {
     let answer = exchange(&router, TOOL, TOOL_REDIRECT, &code).await;
     assert_eq!(answer.status, StatusCode::OK);
     assert!(answer.body.get("refresh_token").is_none());
+}
+
+#[tokio::test]
+async fn unregistered_grant_is_unauthorized_client_before_its_parameters() {
+    let fx = Fixture::new().await;
+    web_client(&fx).await;
+    let router = fx.token_endpoint().await;
+    // `stube-cli` is registered for no grant; the missing `refresh_token`
+    // is not what the answer reports.
+    let answer = common::oauth::token_request(
+        &router,
+        &[
+            ("grant_type", "refresh_token"),
+            ("client_id", CLI_CLIENT_ID),
+        ],
+        None,
+    )
+    .await;
+    assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{:?}", answer.body);
+    assert_eq!(answer.error(), Some("unauthorized_client"));
 }
