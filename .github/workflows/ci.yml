@@ -124,6 +124,24 @@ jobs:
         env:
           EXPECT_VERSION: ci
           EXPECT_REVISION: ${{ github.sha }}
+      # The Compose stack (distribution group 13) reaches healthy on the image just built.
+      - name: Compose stack starts
+        working-directory: deploy/compose
+        env:
+          STUBE_IMAGE: stube:ci
+          STUBE_SERVER__PUBLIC_URL: https://stube.example.test
+        run: |
+          ./init.sh
+          docker compose up -d --wait --wait-timeout 180 || { docker compose logs; exit 1; }
+          curl -fsS http://127.0.0.1:8080/readyz
+          docker compose up -d --wait
+          curl -fsS http://127.0.0.1:8080/readyz
+      - if: always()
+        working-directory: deploy/compose
+        env:
+          STUBE_IMAGE: stube:ci
+          STUBE_SERVER__PUBLIC_URL: https://stube.example.test
+        run: docker compose down --volumes --remove-orphans || true
 
   # Single required check for the main-branch ruleset.
   ci:

@@ -1,6 +1,12 @@
 from __future__ import annotations
 
+import copy
 import importlib.util
+import os
+import shutil
+import stat
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -94,6 +100,137 @@ class NodeVersionTest(unittest.TestCase):
     def test_matching_node_image_passes(self) -> None:
         dockerfile = f"FROM node:26.14.0-trixie-slim@{DIGEST} AS web\n"
         self.assertEqual(check_deploy.check_node_version("server/Dockerfile", dockerfile, "26.14.0\n"), [])
+
+
+HAS_COMPOSE = shutil.which("docker") is not None and (
+    subprocess.run(["docker", "compose", "version"], capture_output=True).returncode == 0
+)
+PUBLIC_URL = "https://stube.example.test"
+
+
+@unittest.skipUnless(HAS_COMPOSE, "needs the docker compose CLI (no daemon)")
+class ComposeTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.config = check_deploy.render_compose({"STUBE_SERVER__PUBLIC_URL": PUBLIC_URL})
+
+    def errors(self, mutate) -> list[str]:
+        config = copy.deepcopy(self.config)
+        mutate(config)
+        return check_deploy.check_compose(config)
+
+    def test_shipped_stack_passes(self) -> None:
+        self.assertEqual(check_deploy.check_compose(self.config), [])
+
+    def test_compose_config_lists_seven_services(self) -> None:
+        self.assertEqual(
+            set(self.config["services"]), {"db", "upgrade", "stube", "ml-models", "ml", "backup", "geo-data"}
+        )
+
+    def test_missing_public_url_fails_before_start(self) -> None:
+        with self.assertRaises(check_deploy.ComposeError) as raised:
+            check_deploy.render_compose({"STUBE_SERVER__PUBLIC_URL": ""})
+        self.assertIn("STUBE_SERVER__PUBLIC_URL", str(raised.exception))
+
+    def test_depends_on_conditions(self) -> None:
+        def stube_waits_for_ml(config: dict) -> None:
+            config["services"]["stube"]["depends_on"]["ml"] = {"condition": "service_started"}
+
+        def upgrade_waits_for_start_only(config: dict) -> None:
+            config["services"]["upgrade"]["depends_on"]["db"]["condition"] = "service_started"
+
+        for mutate in (stube_waits_for_ml, upgrade_waits_for_start_only):
+            with self.subTest(mutate=mutate.__name__):
+                self.assertEqual(len(self.errors(mutate)), 1)
+
+    def test_every_stube_service_is_hardened(self) -> None:
+        for key in ("read_only", "tmpfs", "cap_drop", "security_opt", "user"):
+            with self.subTest(key=key):
+                errors = self.errors(lambda config: config["services"]["backup"].pop(key))
+                self.assertEqual(len(errors), 1)
+                self.assertIn("backup", errors[0])
+                self.assertIn(key, errors[0])
+
+    def test_only_stube_publishes_a_port(self) -> None:
+        def publish_db(config: dict) -> None:
+            config["services"]["db"]["ports"] = [{"target": 5432, "published": "5432", "host_ip": "127.0.0.1"}]
+
+        def publish_admin(config: dict) -> None:
+            config["services"]["stube"]["ports"].append({"target": 9464, "published": "9464", "host_ip": "127.0.0.1"})
+
+        for mutate in (publish_db, publish_admin):
+            with self.subTest(mutate=mutate.__name__):
+                self.assertEqual(len(self.errors(mutate)), 1)
+
+    def test_db_ml_and_fetchers_are_networked_correctly(self) -> None:
+        def db_on_frontend(config: dict) -> None:
+            config["services"]["db"]["networks"]["frontend"] = None
+
+        def fetcher_on_backend(config: dict) -> None:
+            config["services"]["ml-models"]["networks"]["backend"] = None
+
+        def backend_with_egress(config: dict) -> None:
+            config["networks"]["backend"].pop("internal")
+
+        for mutate in (db_on_frontend, fetcher_on_backend, backend_with_egress):
+            with self.subTest(mutate=mutate.__name__):
+                self.assertEqual(len(self.errors(mutate)), 1)
+
+    def test_forbidden_options_are_rejected(self) -> None:
+        for key, value in (
+            ("privileged", True),
+            ("network_mode", "host"),
+            ("pid", "host"),
+            ("image", "ghcr.io/cedricziel/stube:latest"),
+            ("image", "ghcr.io/cedricziel/stube@sha256:" + "a" * 64),
+        ):
+            with self.subTest(key=key):
+                errors = self.errors(lambda config: config["services"]["stube"].__setitem__(key, value))
+                self.assertTrue(any("stube" in error and key in error for error in errors), errors)
+        socket = {"type": "bind", "source": "/var/run/docker.sock", "target": "/var/run/docker.sock"}
+        errors = self.errors(lambda config: config["services"]["upgrade"]["volumes"].append(socket))
+        self.assertTrue(any("docker.sock" in error for error in errors), errors)
+
+    def test_five_named_volumes_and_modes(self) -> None:
+        self.assertEqual(set(self.config["volumes"]), {"db", "data", "keys", "backups", "models"})
+
+        def mount(service: str, target: str):
+            def find(config: dict) -> dict:
+                return next(v for v in config["services"][service]["volumes"] if v["target"] == target)
+
+            return find
+
+        for service, target in (("stube", "/backups"), ("backup", "/data"), ("backup", "/keys"), ("ml", "/models")):
+            with self.subTest(service=service, target=target):
+                errors = self.errors(lambda config: mount(service, target)(config).pop("read_only"))
+                self.assertEqual(len(errors), 1)
+
+    def test_no_password_in_config_output(self) -> None:
+        text = check_deploy.render_compose({"STUBE_SERVER__PUBLIC_URL": PUBLIC_URL}, raw=True)
+        self.assertNotRegex(text.lower(), r"password[^_\"]*\"?\s*:\s*\"[^/\"]")
+        self.assertNotRegex(text, r"postgres://[^\s\"]*:[^\s\"]*@")
+
+    def test_published_port_binds_loopback_by_default(self) -> None:
+        self.assertEqual([port["host_ip"] for port in self.config["services"]["stube"]["ports"]], ["127.0.0.1"])
+
+
+class InitScriptTest(unittest.TestCase):
+    def test_init_creates_env_and_secret_once(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            shutil.copy(check_deploy.ROOT / "deploy/compose/init.sh", directory)
+            shutil.copy(check_deploy.ROOT / "deploy/compose/.env.example", directory)
+            shutil.copy(check_deploy.ROOT / "deploy/compose/provision.sh", directory)
+            script = os.path.join(directory, "init.sh")
+            subprocess.run(["sh", script], check=True, capture_output=True)
+            secret = os.path.join(directory, "secrets", "db_admin_password")
+            first = Path(secret).read_text()
+            self.assertRegex(first, r"^[0-9a-f]{64}$")
+            self.assertEqual(stat.S_IMODE(os.stat(os.path.dirname(secret)).st_mode), 0o700)
+            with open(os.path.join(directory, ".env"), "a") as env:
+                env.write("STUBE_SERVER__PUBLIC_URL=https://kept.test\n")
+            subprocess.run(["sh", script], check=True, capture_output=True)
+            self.assertEqual(Path(secret).read_text(), first)
+            self.assertIn("https://kept.test", Path(directory, ".env").read_text())
 
 
 if __name__ == "__main__":

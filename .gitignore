@@ -10,3 +10,7 @@ dist/
 
 # Vitest browser-mode failure screenshots
 .vitest/
+
+# Compose state created by deploy/compose/init.sh
+/deploy/compose/.env
+/deploy/compose/secrets/
