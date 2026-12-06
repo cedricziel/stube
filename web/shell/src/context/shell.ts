@@ -5,6 +5,7 @@
 import type { ModuleContext, Unsubscribe } from "@stube/sdk";
 import type { Booted } from "../boot/boot.ts";
 import type { Session } from "../boot/types.ts";
+import { type Account, createAccount } from "./account.ts";
 import { createApi } from "./api.ts";
 import { createModuleContext, type ModuleServices } from "./context.ts";
 import { createObjects } from "./objects.ts";
@@ -19,6 +20,7 @@ export interface ShellEnv {
   readonly openPopup: (url: string) => { readonly closed: boolean } | null;
   readonly channel: (name: string) => BroadcastChannel;
   readonly assign: (url: string) => void;
+  readonly reload: () => void;
   readonly newId: () => string;
   readonly newKey: () => string;
   readonly area: { readonly width: number; readonly height: number };
@@ -29,6 +31,7 @@ export interface ShellEnv {
 export interface Shell {
   readonly windows: Windows;
   readonly toasts: Toasts;
+  readonly account: Account;
   /** The re-authentication question waiting for an answer, if any. */
   reauthRequest(): ReauthRequest | null;
   onReauthRequest(cb: () => void): Unsubscribe;
@@ -115,6 +118,12 @@ export function createShell(booted: Booted, env: ShellEnv): Shell {
   return {
     windows,
     toasts,
+    account: createAccount({
+      api,
+      reload: env.reload,
+      assign: env.assign,
+      mayLeave: () => windows.mayLeave(),
+    }),
     reauthRequest: () => questions[0] ?? null,
     onReauthRequest: (cb) => {
       listeners.add(cb);
