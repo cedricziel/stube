@@ -80,3 +80,57 @@ async fn household_tx_cannot_read_accounts() {
     .await;
     assert!(insert.is_err(), "household transaction created an account");
 }
+
+#[tokio::test]
+async fn household_tx_sees_only_own_consent_grants() {
+    let fx = Fixture::new().await;
+    let a = fx.household("A").await;
+    let b = fx.household("B").await;
+    let alice = fx.account("alice").await;
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    sqlx::query(
+        "INSERT INTO core.oauth_clients (id, kind, name, redirect_uris, grant_types, \
+           auth_method, created_at) \
+         VALUES ('app', 'dynamic', 'App', '{}', '{}', 'none', now())",
+    )
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    for household in [a, b] {
+        sqlx::query(
+            "INSERT INTO core.consent_grants (account_id, client_id, household_id, scopes, \
+               updated_at) VALUES ($1, 'app', $2, '{files:read}', now())",
+        )
+        .bind(alice)
+        .bind(household)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    }
+    tx.commit().await.unwrap();
+
+    let mut tx = fx
+        .tx_source()
+        .begin(&TxScope::for_job(a, "test"))
+        .await
+        .unwrap();
+    let grants: Vec<(uuid::Uuid,)> = sqlx::query_as("SELECT household_id FROM core.consent_grants")
+        .fetch_all(tx.conn())
+        .await
+        .unwrap();
+    assert_eq!(grants, [(a.uuid(),)]);
+    for table in [
+        "oauth_clients",
+        "signing_keys",
+        "refresh_families",
+        "personal_access_tokens",
+    ] {
+        let rows: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT count(*) FROM core.{table}"
+        )))
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        assert_eq!(rows, 0, "household transaction reads core.{table}");
+    }
+}

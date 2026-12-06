@@ -9,6 +9,7 @@ pub mod clock;
 pub mod config;
 pub mod crypto;
 pub mod pages;
+pub mod tokens;
 
 pub use config::{HouseholdCreation, IdentityConfig};
 
@@ -16,7 +17,7 @@ use stube_db::migrate::MigrationSource;
 use stube_sdk::Migration;
 
 /// The migrations of `core/identity`, applied after `core/db`.
-const MIGRATIONS: [Migration; 5] = [
+const MIGRATIONS: [Migration; 6] = [
     Migration {
         version: 1,
         name: "accounts",
@@ -41,6 +42,11 @@ const MIGRATIONS: [Migration; 5] = [
         version: 5,
         name: "sessions",
         sql: include_str!("../migrations/0005_sessions.sql"),
+    },
+    Migration {
+        version: 6,
+        name: "oauth",
+        sql: include_str!("../migrations/0006_oauth.sql"),
     },
 ];
 
@@ -86,10 +92,15 @@ pub enum StartError {
     /// The first-run bootstrap failed.
     #[error(transparent)]
     Bootstrap(#[from] bootstrap::BootstrapError),
+    /// The token signing keys could not be created.
+    #[error(transparent)]
+    Keys(#[from] tokens::keys::KeyError),
 }
 
 /// How often expired throttle counters are deleted.
 const SWEEP_INTERVAL: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+/// How often the signing keys are checked for rotation (design.md §9).
+const ROTATION_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 
 /// The paths of identity's pages, for the binary to mount
 /// [`Identity::protocol_router`] at (axum path syntax).
@@ -107,29 +118,31 @@ pub const PAGE_PATHS: &[&str] = &[
 #[derive(Debug, Clone)]
 pub struct Identity {
     pages: pages::Pages,
-    _sweeper: std::sync::Arc<Sweeper>,
+    _background: std::sync::Arc<Background>,
 }
 
-/// Stops the throttle sweep when the last [`Identity`] is dropped.
+/// Stops identity's background tasks when the last [`Identity`] is dropped.
 #[derive(Debug)]
-struct Sweeper(tokio::task::AbortHandle);
+struct Background(Vec<tokio::task::AbortHandle>);
 
-impl Drop for Sweeper {
+impl Drop for Background {
     fn drop(&mut self) {
-        self.0.abort();
+        for task in &self.0 {
+            task.abort();
+        }
     }
 }
 
 impl Identity {
     /// Starts identity on a migrated database: builds the services, runs
     /// the first-run bootstrap (logging the `/setup` URL while setup is not
-    /// done) and starts the sweep of expired throttle counters every 15
-    /// minutes.
+    /// done), creates or rotates the token signing keys (then hourly) and
+    /// starts the sweep of expired throttle counters every 15 minutes.
     ///
     /// # Errors
     ///
-    /// [`StartError`] when passkeys cannot serve a domain-name `public_url`
-    /// or the bootstrap fails.
+    /// [`StartError`] when passkeys cannot serve a domain-name `public_url`,
+    /// the bootstrap fails or the token signing keys cannot be created.
     pub async fn start(
         db: stube_db::Db,
         sealer: std::sync::Arc<dyn stube_sdk::sealer::Sealer>,
@@ -137,6 +150,7 @@ impl Identity {
         server: ServerSettings,
         clock: std::sync::Arc<dyn clock::Clock>,
     ) -> Result<Self, StartError> {
+        let sealer_for_keys = sealer.clone();
         let passwords = authn::password::Passwords::new(db.clone(), sealer.clone(), clock.clone());
         let recovery = authn::recovery::RecoveryCodes::new(db.clone(), sealer.clone());
         let login = authn::login::Login::new(db.clone(), passwords, recovery, clock.clone());
@@ -166,6 +180,19 @@ impl Identity {
                 clock.clone(),
             ),
         );
+        let keys = tokens::keys::SigningKeys::new(db.clone(), sealer_for_keys, clock.clone());
+        // Keys exist before anything is served; afterwards hourly checks.
+        keys.rotate().await?;
+        let rotation = tokio::spawn(async move {
+            let mut every = tokio::time::interval(ROTATION_INTERVAL);
+            every.tick().await;
+            loop {
+                every.tick().await;
+                if let Err(error) = keys.rotate().await {
+                    tracing::error!(%error, "signing key rotation failed");
+                }
+            }
+        });
         let throttle = authn::throttle::Throttle::new(db);
         let sweep = tokio::spawn(async move {
             let mut every = tokio::time::interval(SWEEP_INTERVAL);
@@ -179,7 +206,10 @@ impl Identity {
         });
         Ok(Self {
             pages,
-            _sweeper: std::sync::Arc::new(Sweeper(sweep.abort_handle())),
+            _background: std::sync::Arc::new(Background(vec![
+                sweep.abort_handle(),
+                rotation.abort_handle(),
+            ])),
         })
     }
 
