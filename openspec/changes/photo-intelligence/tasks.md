@@ -58,7 +58,7 @@ Requires: core-foundation group 4 ("Manifest and registry (`stube-sdk`)").
 
 Requires: photos group 1 ("Crate scaffold, manifest and configuration"); photos group 2 ("Asset schema and authorization types"); core-foundation group 7 ("`stube-db`: pool and migration runner"); search-and-activity group 1 ("Search contracts in stube-sdk").
 
-- [ ] 8.1 Add migrations +1 and +2 after Photos' last migration (`ml_tables.sql`, `ml_recluster_memory.sql`, D7); prove with failing tests `tests/ml_schema.rs::ml_tables_pass_startup_invariants` and `tests/ml_schema.rs::other_household_rows_invisible`
+- [ ] 8.1 Implement `PhotoIntelligence::migrations` returning versions 0003 (`ml_tables.sql`) and 0004 (`ml_recluster_memory.sql`) of D7, appended after Photos' 0001–0002; prove with failing tests `intelligence::tests::migrations_continue_after_photos`, `tests/ml_schema.rs::ml_tables_pass_startup_invariants` and `tests/ml_schema.rs::other_household_rows_invisible`
 - [ ] 8.2 Add the `[modules.photos]` keys of the configuration table, `ml_token` in `secret_keys`, catalog resolution of `clip_model`/`face_model`; prove with failing tests `config::tests::unknown_clip_model_names_key`, `config::tests::token_required_when_a_model_is_set`, `config::tests::ml_token_file_variant_works`
 
 ## 9. ML client, fake worker and query embedder (`photos`)
@@ -68,13 +68,13 @@ Requires: photos group 14 ("Intelligence hook and face settings"); search-and-ac
 - [ ] 9.1 Wire `MlClient` into the module from configuration and add the `FakeWorker` test harness (`stube-ml-proto` feature `testing`, fixture tags); prove with failing test `ml::tests::fake_worker_embeds_tagged_fixture_deterministically`
 - [ ] 9.2 Contribute the `QueryEmbedder` for the active space (2 s timeout, error code `ml-unavailable`, no logging of the text), none when `clip_model = "none"`; prove with failing tests `search::tests::embedder_registered_for_active_space`, `search::tests::embedder_times_out_after_two_seconds`, `search::tests::no_embedder_when_semantic_off`
 - [ ] 9.3 Add the model check against `/v1/info` (keys and SHA-256) with worker state `ready|degraded|unreachable` cached for 30 s; prove with failing test `ml::tests::other_model_version_is_degraded`
-- [ ] 9.4 Implement `PhotoIntelligence::info` and `contribute` and register the implementation behind the `intelligence` feature; prove with failing tests `intelligence::tests::info_reports_active_space_and_face_model`, `intelligence::tests::info_is_none_for_models_set_to_none`
+- [ ] 9.4 Implement `PhotoIntelligence::info` (semantic space only) and `contribute` with Photos' signatures and register the implementation behind the `intelligence` feature; prove with failing tests `intelligence::tests::info_reports_active_space`, `intelligence::tests::info_is_none_for_models_set_to_none`
 
 ## 10. Asset state, reconcile and the processing job (`photos`)
 
 Requires: photos group 7 ("Sandboxed decoding and derivatives"); photos group 14 ("Intelligence hook and face settings"); jobs-and-events group 1 ("Contracts in stube-sdk"); jobs-and-events group 6 ("Recurring jobs").
 
-- [ ] 10.1 Implement `PhotoIntelligence::preview_ready` upserting `ml_asset_state` per `Wants` and enqueueing `photos.ml-process` in Photos' derive transaction; prove with failing tests `tests/ml_pipeline.rs::preview_ready_creates_state_row`, `tests/ml_pipeline.rs::same_revision_does_not_requeue`, `tests/ml_pipeline.rs::semantic_search_off_queues_no_embedding`
+- [ ] 10.1 Implement `PhotoIntelligence::preview_ready(tx, asset, wants)` upserting `ml_asset_state` as due per `Wants` in Photos' derive transaction, and recurring `photos.ml-kick` enqueueing `photos.ml-process` when due rows exist; prove with failing tests `tests/ml_pipeline.rs::kick_enqueues_process_for_due_rows`, `tests/ml_pipeline.rs::preview_ready_creates_state_row`, `tests/ml_pipeline.rs::same_revision_does_not_requeue`, `tests/ml_pipeline.rs::semantic_search_off_queues_no_embedding`
 - [ ] 10.2 Add recurring `photos.ml-reconcile` creating missing state rows through `PhotosStore::assets_page` (1,000 per transaction); prove with failing test `tests/ml_pipeline.rs::existing_library_is_backfilled`
 - [ ] 10.3 Add `photos.ml-process` claim, inference, write and yield loop (D9 steps 2 to 5, previews through `PhotosStore::preview`) on queue `ml`; prove with failing tests `tests/ml_pipeline.rs::uploaded_photo_gets_embedding`, `tests/ml_pipeline.rs::revision_change_during_inference_is_not_overwritten`, `tests/ml_pipeline.rs::job_yields_after_time_budget`
 - [ ] 10.4 Map worker failures to outcomes and per-asset failures with backoff and the 5-failure cut-off; prove with failing tests `tests/ml_pipeline.rs::worker_down_retries_without_failing_assets`, `tests/ml_pipeline.rs::fifth_invalid_image_marks_failed`, `tests/ml_pipeline.rs::disabled_module_runs_no_job`
@@ -90,14 +90,18 @@ Requires: api-gateway group 1 ("stube-sdk: extractors and route contracts (scope
 
 Requires: photos group 16 ("Search source, facade and status"); search-and-activity group 4 ("Index submission and drain").
 
-- [ ] 12.1 Implement `PhotoIntelligence::document_extras` (embedding for the active space while `semantic_search` is on, person names, `person` facet); prove with failing tests `tests/ml_search.rs::description_finds_photo_without_matching_text` (FakeWorker), `tests/ml_search.rs::person_facet_filters_results`, `tests/ml_search.rs::hidden_person_not_in_documents`
-- [ ] 12.2 Add `ml_search_refresh` and job `photos.search-refresh` (200 per transaction through `PhotosStore::resubmit_document`); prove with failing test `tests/ml_search.rs::rename_refreshes_asset_documents`
-- [ ] 12.3 Add the `photos/person` `SearchSource` and `DocumentSource` for named, visible persons; prove with failing tests `tests/ml_search.rs::named_person_is_searchable`, `tests/ml_search.rs::semantic_search_respects_authorization`, `tests/ml_search.rs::rest_and_mcp_search_return_same_photos`
+- [ ] 12.1 Implement `PhotoIntelligence::document_extras(tx, &[assets])` (batches ≤ 500; embedding for the active space while `semantic_search` is on; `person_names` and `person_ids` always empty); prove with failing tests `tests/ml_search.rs::description_finds_photo_without_matching_text` (FakeWorker), `tests/ml_search.rs::extras_carry_no_people`, `tests/ml_search.rs::guest_cannot_find_asset_by_person_name`
+- [ ] 12.2 Add `ml_asset_refresh` and job `photos.asset-refresh` (200 per transaction through `PhotosStore::resubmit_documents` and `PhotosStore::sidecars_changed`); prove with failing tests `tests/ml_search.rs::new_embedding_resubmits_document`, `tests/ml_search.rs::rename_marks_sidecars_changed`
+- [ ] 12.3 Add the `photos/person` `SearchSource` and `DocumentSource` for named, visible persons; prove with failing tests `tests/ml_search.rs::named_person_is_searchable`, `tests/ml_search.rs::guest_gets_no_person_hit`, `tests/ml_search.rs::semantic_search_respects_authorization`, `tests/ml_search.rs::rest_and_mcp_search_return_same_photos`
 
-## 13. Face detection writes, suppressions and model carry-over (`photos`)
+## 13. Face detection writes, suppressions, model carry-over and XMP regions (`photos`)
+
+Requires: photos group 6 ("Extraction job, sidecar pairing and Live Photos"); photos group 8 ("Stube XMP sidecar writes").
 
 - [ ] 13.1 Write faces in step 4 with score, size and suppression filters, and the opt-out race check on `ml_household_state`; prove with failing tests `tests/ml_faces.rs::two_faces_stored_for_two_people`, `tests/ml_faces.rs::suppressed_box_is_discarded`, `tests/ml_faces.rs::results_after_opt_out_are_discarded`
 - [ ] 13.2 Match new detections to old faces by IoU (Hungarian) on revision changes and face model changes, carrying person, assignment and rejections; prove with failing tests `tests/ml_faces.rs::rotation_keeps_person`, `tests/ml_faces.rs::face_model_switch_keeps_named_persons`
+- [ ] 13.3 Implement `PhotoIntelligence::imported_regions` (replace the asset's `ml_imported_regions` rows) and assign detected faces overlapping an imported region `manual` to the named person, creating it if needed; prove with failing tests `tests/ml_regions.rs::imported_name_becomes_person`, `tests/ml_regions.rs::regions_kept_while_faces_off`, `tests/ml_regions.rs::reimport_replaces_regions`
+- [ ] 13.4 Implement `PhotoIntelligence::named_regions` (boxes and names of faces of named persons); prove with failing tests `tests/ml_regions.rs::named_regions_follow_rename`, `tests/ml_regions.rs::unnamed_faces_not_exported`
 
 ## 14. Incremental clustering (`photos`)
 
@@ -107,10 +111,11 @@ Requires: photos group 16 ("Search source, facade and status"); search-and-activ
 
 ## 15. Person type, resolver, visibility and events (`photos`)
 
-Requires: photos group 17 ("Object resolution, client surface, settings and membership cleanup"); authorization group 1 ("Contracts in stube-sdk"); authorization group 6 ("Listing"); core-foundation group 19 ("Object resolution (`stube-sdk`, `stube`)"); jobs-and-events group 13 ("Router and delivery lanes").
+Requires: photos group 15 ("Person filter"); photos group 17 ("Object resolution, client surface, settings and membership cleanup"); authorization group 1 ("Contracts in stube-sdk"); authorization group 6 ("Listing"); core-foundation group 19 ("Object resolution (`stube-sdk`, `stube`)"); jobs-and-events group 13 ("Router and delivery lanes").
 
 - [ ] 15.1 Contribute `AuthzTypeDef` `person`, `id_kind!` for `photos/person` and the `EventType`s `created|updated|merged|deleted` (`client_visible`, `view`, data without names); prove with failing tests `authz::tests::guest_cannot_view_person`, `events::tests::person_event_data_has_no_name`, `events::tests::merged_event_carries_into`
-- [ ] 15.2 Implement the visible-face rule (pre-filter up to 20,000 visible assets, post-filter with `check_batch` above); prove with failing tests `tests/persons.rs::person_only_in_private_photos_is_hidden`, `tests/persons.rs::post_filter_mode_finds_visible_face`
+- [ ] 15.2 Implement the visible-face rule (pre-filter up to 20,000 visible assets, post-filter with `PhotosStore::visible_assets` above); prove with failing tests `tests/persons.rs::person_only_in_private_photos_is_hidden`, `tests/persons.rs::post_filter_mode_finds_visible_face`
+- [ ] 15.4 Implement `PhotoIntelligence::person_assets` (visible assets of a visible person, `not-found` otherwise) for Photos' `person=` filter; prove with failing tests `tests/persons.rs::person_assets_lists_only_visible_assets`, `tests/persons.rs::person_assets_not_found_for_guest`, `tests/persons.rs::person_assets_not_found_for_invisible_person`
 - [ ] 15.3 Add the `ObjectResolver` for `photos/person`; prove with failing test `tests/persons.rs::resolver_drops_invisible_person`
 
 ## 16. Person and face reads, thumbnails (`photos`)
@@ -118,8 +123,8 @@ Requires: photos group 17 ("Object resolution, client surface, settings and memb
 Requires: api-gateway group 11 ("Sealed cursors (scope `server`)").
 
 - [ ] 16.1 Add `GET /persons` (cursor, `include_hidden`, `q`) and `GET /persons/{id}`; prove with failing tests `tests/persons_api.rs::list_orders_by_face_count_then_id`, `tests/persons_api.rs::guest_list_is_403`, `tests/persons_api.rs::invisible_person_is_404`, `tests/persons_api.rs::faces_off_lists_nothing`
-- [ ] 16.2 Add `GET /persons/{id}/faces` and `GET /assets/{id}/faces`; prove with failing tests `tests/persons_api.rs::faces_limited_to_viewable_assets`, `tests/persons_api.rs::asset_faces_404_for_invisible_asset`
-- [ ] 16.3 Add `GET /faces/{id}/thumbnail` (crop, resize, WebP, LRU, `Cache-Control: private`); prove with failing tests `tests/persons_api.rs::thumbnail_is_160px_webp`, `tests/persons_api.rs::thumbnail_of_private_asset_is_404`
+- [ ] 16.2 Add `GET /persons/{id}/faces` and `GET /assets/{id}/faces` (asset `view` and `photos/person` `view`); prove with failing tests `tests/persons_api.rs::faces_limited_to_viewable_assets`, `tests/persons_api.rs::asset_faces_404_for_invisible_asset`, `tests/persons_api.rs::asset_faces_403_for_guest`, `tests/persons_api.rs::asset_faces_404_for_link_principal`, `tests/persons_api.rs::persons_404_for_link_principal`
+- [ ] 16.3 Add `GET /faces/{id}/thumbnail` (crop of `PhotosStore::preview`, resize, WebP, LRU, `Cache-Control: private`; asset `view` and `photos/person` `view`); prove with failing tests `tests/persons_api.rs::thumbnail_is_160px_webp`, `tests/persons_api.rs::thumbnail_of_private_asset_is_404`, `tests/persons_api.rs::thumbnail_403_for_guest`, `tests/persons_api.rs::thumbnail_404_for_link_principal`
 
 ## 17. Person mutations (`photos`)
 
@@ -141,8 +146,8 @@ Requires: api-gateway group 2 ("stube-sdk: conditional requests and pagination t
 Requires: photos group 5 ("Ingestion subscriber and asset lifecycle"); photos group 17 ("Object resolution, client surface, settings and membership cleanup"); photos group 19 ("Exporter"); jobs-and-events group 13 ("Router and delivery lanes"); core-foundation group 20 ("Settings (`stube-sdk`, `stube-db`, `stube`)"); core-foundation group 18 ("Module data purge (`stube`)").
 
 - [ ] 19.1 Reconcile reacts to `face_recognition` turning on (flag all rows, enqueue processing) and off (stop processing, keep data); prove with failing tests `tests/ml_privacy.rs::faces_off_by_default`, `tests/ml_privacy.rs::opt_in_queues_existing_photos_within_one_reconcile`, `tests/ml_privacy.rs::opt_off_stops_detection_and_keeps_data`
-- [ ] 19.2 Add `DELETE /api/photos/v1/faces` (REST only, household `manage`, `core:admin`, `Replay`, 409 `faces-enabled` while on) and `photos.faces-purge` (batches of 1,000, events, search refresh, suppressions kept); prove with failing tests `tests/ml_privacy.rs::delete_faces_purges_all_faces_and_persons`, `tests/ml_privacy.rs::delete_faces_while_enabled_is_409`, `tests/ml_privacy.rs::delete_faces_denied_for_member`, `tests/ml_privacy.rs::delete_faces_retry_replays_job`, `tests/ml_privacy.rs::purge_keeps_suppressions`, `tests/ml_mcp.rs::no_tool_deletes_all_faces`
-- [ ] 19.3 Add subscriber `photos.ml-asset-deleted` and recurring `photos.ml-orphans`; prove with failing tests `tests/ml_privacy.rs::deleted_asset_removes_faces_and_embeddings`, `tests/ml_privacy.rs::unnamed_empty_person_deleted_named_kept`, `tests/ml_privacy.rs::orphan_rows_swept`
+- [ ] 19.2 Add `DELETE /api/photos/v1/faces` (REST only, household `manage`, `core:admin`, `Replay`, 409 `faces-enabled` while on) and `photos.faces-purge` (batches of 1,000, events, person document removal, imported regions deleted, sidecar refresh, suppressions kept); prove with failing tests `tests/ml_privacy.rs::delete_faces_purges_all_faces_and_persons`, `tests/ml_privacy.rs::delete_faces_while_enabled_is_409`, `tests/ml_privacy.rs::delete_faces_denied_for_member`, `tests/ml_privacy.rs::delete_faces_retry_replays_job`, `tests/ml_privacy.rs::purge_keeps_suppressions`, `tests/ml_mcp.rs::no_tool_deletes_all_faces`
+- [ ] 19.3 Implement `PhotoIntelligence::asset_deleted` in Photos' deleting transaction (embeddings, faces, state, suppressions, imported regions; unnamed empty persons with events) and recurring `photos.ml-orphans` over `PhotosStore::assets_page`; prove with failing tests `tests/ml_privacy.rs::deleted_asset_removes_faces_in_same_transaction`, `tests/ml_privacy.rs::rolled_back_delete_keeps_faces`, `tests/ml_privacy.rs::unnamed_empty_person_deleted_named_kept`, `tests/ml_privacy.rs::orphan_rows_swept`
 - [ ] 19.4 Verify module purge and export behaviour; prove with failing tests `tests/ml_privacy.rs::module_purge_removes_all_ml_rows` and `tests/ml_privacy.rs::export_contains_no_embeddings`
 
 ## 20. Intelligence status and MCP tools (`photos`, `mcp`)

@@ -10,7 +10,7 @@ The MVP brief makes photo ML a must-have: members find photos by describing them
 - **Model catalog and install-time fetch**: a pinned catalog (`models.lock`) of open-weight models with licences compatible with distributing Stube under the AGPL: OpenCLIP `xlm-roberta-base-ViT-B-32` (MIT, multilingual, default) and SigLIP 2 base/16 (Apache-2.0, quality profile) for image and text embeddings; YuNet (MIT) for face detection; SFace (Apache-2.0, default) and AuraFace v1 (Apache-2.0, quality profile) for face embeddings. `stube-ml fetch-models` downloads them at install time, verifies SHA-256 and size, and the worker refuses files that do not match. InsightFace `buffalo_l` and other non-commercial or research-only weights are rejected.
 - **Photos jobs that use the worker** (in the `photos` module crate behind its `intelligence` feature, queue `ml`; Photos' in-crate `PhotoIntelligence` hook is the only coupling, and this change implements it, including `preview_ready()`): embed new and changed assets from their previews; track the model and version of every embedding and re-embed when the instance changes models; detect and embed faces; cluster faces incrementally into `photos/person`; household re-cluster runs; carry people over when the face model changes.
 - **People**: this change owns persons, faces and embeddings (reconciliation F2): the `photos/person` object type (authorization type with guests unable to see persons, object resolver, events `created|updated|merged|deleted`, search source, MCP tools) with rename, hide, merge, split, face reassignment and per-person delete.
-- **Semantic search**: a `QueryEmbedder` for the active model's space; asset documents carry the image embedding, the names of the people in them and a `person` facet, so the photos search hook and unified search (`GET /api/v1/search`, `core_search`) gain text-to-image and people search.
+- **Semantic search**: a `QueryEmbedder` for the active model's space; asset documents carry the image embedding (never person names or IDs, so guests and link visitors cannot find photos by a person), and named persons are a `photos/person` search source, so the photos search hook and unified search (`GET /api/v1/search`, `core_search`) gain text-to-image search and, for members, people search.
 - **Search degradation amendment** (reconciliation F18): unified search answers lexical-only with `semantic: false` when the query embedder fails, and vectors of retired spaces are removed.
 - **Storage**: pgvector tables in `m_photos` (image embeddings as `halfvec`, face embeddings with per-model HNSW indexes); HNSW chosen over IVFFlat and sized for ~200k photos per household.
 - **Privacy**: faces opt-in per household (setting `face_recognition`, default off); turning it off stops processing and `DELETE /faces` (REST only) deletes all face data; per-person delete suppresses re-detection; embeddings are derived data, rebuildable, never exported, and purged with the module.
@@ -23,7 +23,7 @@ REST endpoints added (all under `/api/photos/v1`):
 - `GET /persons`, `GET /persons/{id}`, `PATCH /persons/{id}`, `DELETE /persons/{id}`, `POST /persons/{id}/merge`, `POST /persons/{id}/split`, `GET /persons/{id}/faces`.
 - `GET /assets/{id}/faces`, `PUT /faces/{id}/person`, `GET /faces/{id}/thumbnail`, `DELETE /faces`.
 - Filled through the hook, not added: the `intelligence` section of Photos' `GET /api/photos/v1/status` (and `photos_status`).
-- Changed: `GET /api/v1/search` and `core_search` gain the photos semantic space, the `person` facet and the `semantic` response member; `mode=semantic` answers 503 when the embedder fails.
+- Changed: `GET /api/v1/search` and `core_search` gain the photos semantic space, `photos/person` hits and the `semantic` response member; `mode=semantic` answers 503 when the embedder fails.
 
 MCP tools added: `photos_list_persons`, `photos_get_person`, `photos_list_person_faces`, `photos_list_asset_faces`, `photos_update_person`, `photos_merge_persons`, `photos_split_person`, `photos_assign_face`, `photos_delete_person`. `DELETE /faces`, reprocess, re-cluster and face thumbnails are REST only (design D12).
 
@@ -33,7 +33,7 @@ Worker API (internal, not reachable through the gateway): `GET /healthz`, `GET /
 
 - RFC 9457 problem details (Stube and worker errors), CloudEvents 1.0 (`dev.stube.photos.person.*`), IETF Idempotency-Key draft, RFC 7396 JSON Merge Patch (`PATCH /persons/{id}`), RFC 6750 bearer tokens (worker authentication), RFC 7578 `multipart/form-data` (image upload to the worker), OpenMetrics text format (worker `/metrics`).
 - ONNX (opset ≥ 17) as the model exchange format, so the worker does not depend on a training framework.
-- Metadata Working Group (MWG) Regions in XMP for exported face names (written by photos' exporter; see design D14).
+- Metadata Working Group (MWG) Regions in XMP for face names: read from photos' XMP through `imported_regions` and written to sidecars and exports through `named_regions` (design D11, D14, D18).
 - No standard exists for an ML inference API between two local processes; the worker API follows Stube's REST conventions and is versioned under `/v1`.
 
 ## Non-Goals
@@ -44,7 +44,7 @@ Worker API (internal, not reachable through the gateway): `GET /healthz`, `GET /
 - Video understanding beyond the poster preview photos provides; OCR; object tags or captions; duplicate detection; "similar photos" search (the embeddings allow it later).
 - Linking a person to a Stube account, face-based sign-in or any biometric identification outside the household's library.
 - Sharing people across households; persons are household-scoped.
-- Import of face regions from other tools (Immich, digiKam, Lightroom); export of names as MWG regions is covered, import is a later change.
+- Import of face data from other tools' databases (Immich, digiKam, Lightroom catalogues); MWG regions in the photos' own XMP are imported and exported.
 - Web and Flutter screens for people and search (photos and client-architecture own the surfaces; this change provides the API they call).
 - A Python worker or PyTorch runtime; the reference Python scripts used to produce golden test vectors are development tools, not shipped.
 

@@ -46,7 +46,7 @@ When `face_recognition` becomes `false`, photo-intelligence SHALL stop sending t
 
 ### Requirement: Deleting all face data
 
-`DELETE /api/photos/v1/faces` SHALL require `manage` on `core/household`, `photos:write` and `core:admin`, support `Idempotency-Key`, refuse while `face_recognition` is `true`, and answer 202 with a job that deletes every face, face embedding, person, name and rejection of the household, publishes `dev.stube.photos.person.deleted` per person, and resubmits the affected search documents. Suppressions SHALL be kept. It is REST only.
+`DELETE /api/photos/v1/faces` SHALL require `manage` on `core/household`, `photos:write` and `core:admin`, support `Idempotency-Key`, refuse while `face_recognition` is `true`, and answer 202 with a job that deletes every face, face embedding, person, name and rejection of the household, publishes `dev.stube.photos.person.deleted` per person, and resubmits the affected person documents. Suppressions SHALL be kept. It is REST only.
 
 #### Scenario: Opt out
 
@@ -90,7 +90,7 @@ When Photos calls `preview_ready()` with `wants.faces` set, photo-intelligence S
 #### Scenario: Asset deleted
 
 - **WHEN** an asset with three faces is deleted
-- **THEN** its faces are deleted, persons left with no faces and no name are deleted with a `dev.stube.photos.person.deleted` event, and named persons left without faces remain
+- **THEN** Photos calls `asset_deleted()` in the deleting transaction, its faces, embeddings and suppressions are deleted in that transaction, persons left with no faces and no name are deleted with a `dev.stube.photos.person.deleted` event, and named persons left without faces remain
 
 ### Requirement: Faces are clustered into persons incrementally
 
@@ -140,15 +140,16 @@ The `photos/person` type SHALL grant `view` and `edit` to household owners, admi
 - **WHEN** a guest of the household lists persons
 - **THEN** the response is 403 with problem type `urn:stube:problem:forbidden`
 
+#### Scenario: Link visitor denied
+
+- **WHEN** a link principal of a shared album lists persons
+- **THEN** the response is 404 with problem type `urn:stube:problem:not-found`
+
 #### Scenario: Faces of a person
 
 - **WHEN** Bob reads `GET /api/photos/v1/persons/{id}/faces` for a person with 10 faces, 4 on assets he may view
 - **THEN** he gets exactly those 4 faces, each with `id`, `asset`, `box` and `assignment` (`auto` or `manual`)
 
-#### Scenario: Faces on an asset
-
-- **WHEN** Bob reads `GET /api/photos/v1/assets/{id}/faces` for an asset he may view
-- **THEN** he gets each face with its box and its person (`id`, `name`) or `null`; for an asset he may not view the response is 404 `urn:stube:problem:not-found`
 
 #### Scenario: Same result over REST and MCP
 
@@ -160,19 +161,101 @@ The `photos/person` type SHALL grant `view` and `edit` to household owners, admi
 - **WHEN** face recognition is off and a member lists persons
 - **THEN** the response is 200 with an empty list
 
+### Requirement: Faces on an asset
+
+`GET /api/photos/v1/assets/{id}/faces` and MCP `photos_list_asset_faces` SHALL require `view` on the asset and `view` on `photos/person` (household owners, admins and members). Guests SHALL get 403 and link principals 404, so faces and persons are never shown to either. Each face lists its box and its person (`id`, `name`) or `null`.
+
+#### Scenario: Member reads faces
+
+- **WHEN** Bob, a member, reads the faces of an asset he may view
+- **THEN** he gets each face with its box and its person or `null`
+
+#### Scenario: Asset not visible
+
+- **WHEN** Bob reads the faces of Alice's private asset
+- **THEN** the response is 404 with problem type `urn:stube:problem:not-found`
+
+#### Scenario: Guest denied
+
+- **WHEN** a guest who may view the asset reads its faces
+- **THEN** the response is 403 with problem type `urn:stube:problem:forbidden` and no box or person is returned
+
+#### Scenario: Link visitor denied
+
+- **WHEN** a link principal of a shared album reads the faces of an asset in that album
+- **THEN** the response is 404 with problem type `urn:stube:problem:not-found`
+
+#### Scenario: Same result over REST and MCP
+
+- **WHEN** Bob reads the faces of the same asset through REST and `photos_list_asset_faces`
+- **THEN** both return the same faces
+
 ### Requirement: Face thumbnails
 
-`GET /api/photos/v1/faces/{id}/thumbnail?size=160|320` SHALL return a square WebP crop of the face from the asset's preview, generated on request and not stored, with `Cache-Control: private, max-age=3600`. It SHALL require `view` on the face's asset.
+`GET /api/photos/v1/faces/{id}/thumbnail?size=160|320` SHALL return a square WebP crop of the face from the asset's preview, generated on request and not stored, with `Cache-Control: private, max-age=3600`. It SHALL require `view` on the face's asset and `view` on `photos/person`; guests get 403 and link principals 404.
 
 #### Scenario: Thumbnail
 
 - **WHEN** Alice requests a thumbnail of a face on an asset she may view
 - **THEN** the response is 200 `image/webp`, 160 × 160 pixels
 
-#### Scenario: Denied
+#### Scenario: Asset not visible
 
 - **WHEN** Bob requests the thumbnail of a face on Alice's private asset
 - **THEN** the response is 404 with problem type `urn:stube:problem:not-found`
+
+#### Scenario: Guest denied
+
+- **WHEN** a guest requests the thumbnail of a face on an asset the guest may view
+- **THEN** the response is 403 with problem type `urn:stube:problem:forbidden`
+
+#### Scenario: Link visitor denied
+
+- **WHEN** a link principal requests a face thumbnail
+- **THEN** the response is 404 with problem type `urn:stube:problem:not-found`
+
+### Requirement: Person filter for Photos
+
+`PhotoIntelligence::person_assets` SHALL return the IDs of the assets with a face of the person that the principal may view, and `not-found` when the person is not visible to the principal (person `view` and the visible-face rule). Photos' `person=` filter on `GET /api/photos/v1/assets` SHALL be answered only through it.
+
+#### Scenario: Filter by person
+
+- **WHEN** Bob lists `GET /api/photos/v1/assets?person=<Anna>` and Anna's faces are on 30 assets, 12 of them visible to Bob
+- **THEN** he gets exactly those 12 assets
+
+#### Scenario: Guest denied
+
+- **WHEN** a guest lists assets with `person=<Anna>`
+- **THEN** the response is 404 with problem type `urn:stube:problem:not-found`
+
+#### Scenario: Invisible person
+
+- **WHEN** Bob filters by a person whose faces are all on assets he may not view
+- **THEN** the response is 404 with problem type `urn:stube:problem:not-found`
+
+### Requirement: Named face regions round-trip through XMP
+
+Named MWG face regions that Photos parses from a photo's XMP SHALL be stored through `imported_regions`, replacing earlier imported regions of the asset. When faces are detected, a face overlapping an imported region with IoU ≥ 0.5 SHALL be assigned `manual` to the household's person with that name, created if none exists. `named_regions` SHALL return the boxes and names of faces of named persons, for sidecars and export.
+
+#### Scenario: Imported name becomes a person
+
+- **WHEN** a photo whose XMP names a region "Lena" is indexed in an opted-in household and a face is detected in that region
+- **THEN** the face is assigned `manual` to a person named "Lena"
+
+#### Scenario: Faces off keeps regions only
+
+- **WHEN** the same photo arrives while face recognition is off
+- **THEN** the region is stored, no face is detected, and no person is created until the household opts in
+
+#### Scenario: Rename reaches the sidecar
+
+- **WHEN** person "Lena" is renamed "Lena M."
+- **THEN** photo-intelligence asks Photos to rewrite the sidecars of her assets, and `named_regions` returns "Lena M." for them
+
+#### Scenario: Deleted face data leaves the sidecars
+
+- **WHEN** a household admin deletes all face data
+- **THEN** imported regions are deleted too, and the affected assets' sidecars are rewritten without face regions
 
 ### Requirement: Naming and hiding persons
 

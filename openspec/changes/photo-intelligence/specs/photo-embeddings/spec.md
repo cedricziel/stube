@@ -98,34 +98,39 @@ The photos module SHALL register a query embedder for the active model's space (
 - **WHEN** a member searches `Arztbrief Anna`
 - **THEN** the query text is not written to any photos table, job payload or log line by the photos module or the worker
 
-### Requirement: People in search
+### Requirement: People are found through the person search source
 
-When face recognition is on for the household, each asset search document SHALL include the names of the named, not hidden, persons whose faces are assigned to the asset (in the document body) and a facet `person` with their person IDs. Named persons SHALL be indexed as `photos/person` search documents with the name as title. Changes to names, assignments, merges, splits, hiding or deletion SHALL resubmit the affected documents.
+Asset search documents SHALL carry no person names and no person IDs: `document_extras` returns only the embedding. Named, not hidden persons SHALL be indexed as `photos/person` documents (title = name) whose hits pass person `view` and the visible-face rule. Renames, merges, splits, hiding and deletion SHALL resubmit the affected person documents in the same transaction.
 
-#### Scenario: Name and description combined
+#### Scenario: Member finds a person by name
 
-- **WHEN** Anna's faces are assigned to person "Anna" and Alice searches `Anna Strand`
-- **THEN** photos of Anna at a beach rank above photos of Anna elsewhere and above beach photos without Anna
+- **WHEN** person "Oma" is named and Alice, a member, searches `Oma`
+- **THEN** the results contain the `photos/person` hit "Oma", and opening it lists her photos through the person filter
 
-#### Scenario: Person facet
+#### Scenario: Guest cannot find photos by a person's name
 
-- **WHEN** Alice searches `Geburtstag` with facet filter `person=<Anna's person ID>`
-- **THEN** only photos with a face assigned to Anna are returned
+- **WHEN** a guest who may view photos of "Oma" searches `Oma`
+- **THEN** the results contain no person hit and no photo matched by that name, and no item carries a person ID
 
 #### Scenario: Rename propagates
 
 - **WHEN** person "Oma" is renamed to "Oma Gisela"
-- **THEN** within one index drain, a search for `Gisela` returns that person's photos and the person
-
-#### Scenario: Faces off removes names
-
-- **WHEN** a household admin deletes all face data with `DELETE /api/photos/v1/faces`
-- **THEN** after the purge completes, no photos search document contains a person name or `person` facet, and no `photos/person` document remains
+- **THEN** within one index drain, a member's search for `Gisela` returns that person
 
 #### Scenario: Hidden person
 
 - **WHEN** a person is hidden
-- **THEN** their name and person facet are removed from asset documents and their person document is removed
+- **THEN** their person document is removed from the index
+
+#### Scenario: Face data deleted
+
+- **WHEN** a household admin deletes all face data with `DELETE /api/photos/v1/faces`
+- **THEN** after the purge completes no `photos/person` document of the household remains
+
+#### Scenario: Same result over REST and MCP
+
+- **WHEN** Alice searches `Oma` with `type=photos/person` through `GET /api/v1/search` and through `core_search`
+- **THEN** both return the same person hit
 
 ### Requirement: Embeddings are derived data
 
