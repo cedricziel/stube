@@ -144,6 +144,7 @@ async fn fixture() -> Fixture {
     let household_modules: Arc<dyn HouseholdModules> = Arc::new(Modules);
     let (keys, _) = KeyRing::generate(1).unwrap();
     let sealer: Arc<dyn stube_sdk::sealer::Sealer> = Arc::new(PgSealer::new(keys));
+    let idempotency_sealer = sealer.clone();
     let ctx_modules = household_modules.clone();
     let ctx = move |id: &'static str| -> ModuleCtx {
         let manifest = Manifest::new(id, "0.1.0").contract("^1");
@@ -163,7 +164,7 @@ async fn fixture() -> Fixture {
         .build()
         .unwrap();
     let idempotency: Arc<dyn stube_sdk::Idempotency> =
-        Arc::new(stube_gateway::PgIdempotency::new(db.clone()).unwrap());
+        Arc::new(stube_gateway::PgIdempotency::new(db.clone(), idempotency_sealer).unwrap());
     let api = stube_gateway::with_error_rendering(
         stube_gateway::RouteTable::build(&contributions)
             .unwrap()
