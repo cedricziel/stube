@@ -4,6 +4,7 @@
 
 #![deny(missing_docs)]
 
+pub mod conditional;
 pub mod contributions;
 pub mod ctx;
 pub mod household_modules;
@@ -38,6 +39,7 @@ pub use semver;
 /// The `time` crate, whose `OffsetDateTime` the contract API uses.
 pub use time;
 
+pub use conditional::{ETAG_CODINGS, ETag, IfMatch, IfNoneMatch, IfNoneMatchFailed, NotModified};
 pub use contributions::{
     AllContributions, Contribution, ContributionError, ContributionValidator, Contributions,
     DuplicateValidator, Validators,

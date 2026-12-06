@@ -198,7 +198,7 @@ Expiry: a gateway task deletes `expires_at < now()` rows in batches of 1000 ever
 
 ### 9. Conditional requests
 
-`ETag::strong(version: u64)` renders `"<version>"`. The compression layer rewrites a strong ETag `"v"` to `"v-<coding>"` when it encodes the body (distinct strong validators per representation, RFC 9110 §8.8.3). `IfMatch`/`IfNoneMatch` strip a trailing `-zstd`, `-br` or `-gzip` before comparing, so validators from compressed reads work for writes. Handlers call `IfMatch::check` after `Authz::check` (404 before 412).
+`ETag::strong(version: u64)` renders `"<version>"`. The compression layer rewrites a strong ETag `"v"` to `"v-<coding>"` when it encodes the body (distinct strong validators per representation, RFC 9110 §8.8.3). `IfMatch`/`IfNoneMatch` strip a trailing `-zstd`, `-br` or `-gzip` before comparing, so validators from compressed reads work for writes. Handlers call `IfMatch::check` after `Authz::check` (404 before 412). `IfMatch::check_missing` covers creates by `PUT` (any `If-Match` is 412). `IfNoneMatch` answers a match with 304 on `GET`/`HEAD`, echoing the tag the client sent so a cached compressed copy is refreshed, and with 412 on other methods (RFC 9110 §13.1.2). `ETag::new` accepts content-derived opaque tags (hashes) and `ETag::parse` reads a strong response tag back for the compression layer.
 
 ### 10. Sealed cursors (R30)
 
