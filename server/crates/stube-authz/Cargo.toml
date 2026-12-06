@@ -13,7 +13,7 @@ kind = "core"
 
 [dependencies]
 serde.workspace = true
-sqlx = { workspace = true, features = ["postgres", "time", "uuid"] }
+sqlx = { workspace = true, features = ["derive", "postgres", "time", "uuid"] }
 stube-db.workspace = true
 stube-sdk.workspace = true
 thiserror = "2.0.21"

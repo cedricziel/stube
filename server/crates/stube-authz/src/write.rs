@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 
 use sqlx::PgConnection;
-use stube_sdk::authz::{AuthzError, SubjectType, TupleKey, TupleWrite};
+use stube_sdk::authz::{AuthzError, ObjectRef, SubjectRef, SubjectType, TupleKey, TupleWrite};
 use stube_sdk::problem::FieldError;
 use stube_sdk::{HouseholdId, HouseholdTx, Principal, PrincipalKind};
 use time::OffsetDateTime;
@@ -306,6 +306,91 @@ pub async fn write(
     }
     bump(tx.conn(), schema, household, &changed).await?;
     Ok(changed)
+}
+
+/// Removes every tuple naming `object` as object or subject, auditing each, and moves
+/// the ACL epoch (D11, D16). Call it in the transaction that deletes the object.
+///
+/// # Errors
+///
+/// [`AuthzError::Invalid`] when the object's type is not declared or names another
+/// household; [`AuthzError::Internal`] when the database fails.
+pub async fn remove_object(
+    tx: &mut HouseholdTx,
+    schema: &CompiledSchema,
+    actor: &Principal,
+    object: &ObjectRef,
+) -> Result<Changed, AuthzError> {
+    let household = tx.household();
+    let invalid = |detail: &str| AuthzError::Invalid(vec![FieldError::new("/object", detail)]);
+    check_actor(actor, household)?;
+    if schema.get(&object.type_name).is_none() {
+        return Err(invalid("the object type is not declared"));
+    }
+    if object.type_name == HOUSEHOLD {
+        return Err(invalid("a household is not removed through authz"));
+    }
+    lock_household(tx.conn(), household).await?;
+    let removed: Vec<TupleRow> = sqlx::query_as(
+        "DELETE FROM core.authz_tuples \
+          WHERE household_id = $1 \
+            AND ((object_type = $2 AND object_id = $3) OR (subject_type = $2 AND subject_id = $3)) \
+         RETURNING object_type, object_id, relation, subject_type, subject_id, \
+                   subject_relation, expires_at",
+    )
+    .bind(household)
+    .bind(&object.type_name)
+    .bind(object.id)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(internal)?;
+    let actor = AuditActor::of(actor);
+    let mut changed = Changed::default();
+    for row in &removed {
+        let key = row.key();
+        let entry = AuditEntry {
+            action: "tuple.removed",
+            key: &key,
+            expires_at: row.expires_at,
+        };
+        audit(tx.conn(), household, &actor, &entry).await?;
+        changed.note(&key);
+    }
+    bump(tx.conn(), schema, household, &changed).await?;
+    // Removing an object changes what exists, so sync states reset even without
+    // tuples (D16); `bump` moved the epoch already when a visibility tuple went.
+    let visible = changed
+        .relations
+        .iter()
+        .any(|(t, r)| schema.affects_visibility(t, r));
+    if !visible {
+        bump_epoch(tx.conn(), household).await?;
+    }
+    Ok(changed)
+}
+
+/// A stored tuple as `DELETE … RETURNING` yields it.
+#[derive(sqlx::FromRow)]
+struct TupleRow {
+    object_type: String,
+    object_id: Uuid,
+    relation: String,
+    subject_type: String,
+    subject_id: Uuid,
+    subject_relation: Option<String>,
+    expires_at: Option<OffsetDateTime>,
+}
+
+impl TupleRow {
+    fn key(&self) -> TupleKey {
+        let mut subject = SubjectRef::new(self.subject_type.clone(), self.subject_id);
+        subject.relation.clone_from(&self.subject_relation);
+        TupleKey::new(
+            ObjectRef::new(self.object_type.clone(), self.object_id),
+            self.relation.clone(),
+            subject,
+        )
+    }
 }
 
 impl Changed {
@@ -860,6 +945,81 @@ mod tests {
 
         assert_eq!(count(&mut tx, "authz_tuples").await, 0);
         assert_eq!(audit_actions(&mut tx).await, ["tuple.removed"]);
+    }
+
+    #[tokio::test]
+    async fn remove_object_deletes_tuples_both_sides() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let schema = test_schema();
+        let mut tx = fx.tx(h).await;
+        let (parent, f, child, other) = (folder(), folder(), folder(), folder());
+        let as_subject = |o: &ObjectRef| SubjectRef::new(o.type_name.clone(), o.id);
+        let add = [
+            TupleWrite::permanent(TupleKey::new(f.clone(), "parent", as_subject(&parent))),
+            TupleWrite::permanent(TupleKey::new(f.clone(), "viewer", account())),
+            TupleWrite::permanent(TupleKey::new(child, "parent", as_subject(&f))),
+            TupleWrite::permanent(TupleKey::new(other, "viewer", account())),
+        ];
+        super::write(&mut tx, &schema, &actor(h), &add, &[])
+            .await
+            .unwrap();
+
+        let changed = super::remove_object(&mut tx, &schema, &actor(h), &f)
+            .await
+            .unwrap();
+
+        assert_eq!(changed.relations.len(), 2, "{changed:?}");
+        let left: Vec<(Uuid, Uuid)> =
+            sqlx::query_as("SELECT object_id, subject_id FROM core.authz_tuples")
+                .fetch_all(tx.conn())
+                .await
+                .unwrap();
+        assert_eq!(left.len(), 1);
+        assert!(left.iter().all(|(o, s)| *o != f.id && *s != f.id));
+        let removed: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM core.authz_audit WHERE action = 'tuple.removed'",
+        )
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        assert_eq!(removed, 3);
+
+        let undeclared = ObjectRef::new("files/missing", Uuid::now_v7());
+        let result = super::remove_object(&mut tx, &schema, &actor(h), &undeclared).await;
+        assert!(
+            matches!(result, Err(stube_sdk::AuthzError::Invalid(_))),
+            "{result:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn remove_object_bumps_acl_epoch() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let schema = test_schema();
+        let mut tx = fx.tx(h).await;
+
+        // Even an object that was never shared resets sync states.
+        super::remove_object(&mut tx, &schema, &actor(h), &folder())
+            .await
+            .unwrap();
+        assert_eq!(epoch(&mut tx).await, 1);
+
+        let f = folder();
+        let add = [TupleWrite::permanent(TupleKey::new(
+            f.clone(),
+            "viewer",
+            account(),
+        ))];
+        super::write(&mut tx, &schema, &actor(h), &add, &[])
+            .await
+            .unwrap();
+        assert_eq!(epoch(&mut tx).await, 2);
+        super::remove_object(&mut tx, &schema, &actor(h), &f)
+            .await
+            .unwrap();
+        assert_eq!(epoch(&mut tx).await, 3);
     }
 
     #[tokio::test]
