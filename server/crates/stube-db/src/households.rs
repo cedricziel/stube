@@ -37,9 +37,13 @@ impl sqlx::FromRow<'_, PgRow> for Household {
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum HouseholdError {
-    /// The name is blank or longer than 200 characters after trimming.
-    #[error("a household name must have 1 to 200 characters")]
+    /// The name is blank, longer than 200 characters after trimming, or
+    /// contains control characters.
+    #[error("a household name must have 1 to 200 characters and no control characters")]
     InvalidName,
+    /// No household has the id.
+    #[error("no such household")]
+    NotFound,
     /// The database failed.
     #[error(transparent)]
     Db(#[from] DbError),
@@ -71,7 +75,7 @@ impl Households {
     /// [`HouseholdError::InvalidName`] for a blank or overlong name.
     pub async fn create(&self, name: &str) -> Result<Household, HouseholdError> {
         let name = name.trim();
-        if name.is_empty() || name.chars().count() > 200 {
+        if name.is_empty() || name.chars().count() > 200 || name.chars().any(char::is_control) {
             return Err(HouseholdError::InvalidName);
         }
         let mut tx = self.db.instance_tx().await?;
@@ -113,7 +117,7 @@ impl Households {
         let mut tx = self.db.instance_tx().await?;
         let households = sqlx::query_as(
             "SELECT id, name, created_at, deleted_at FROM core.households \
-             WHERE deleted_at IS NULL ORDER BY id",
+             WHERE deleted_at IS NULL ORDER BY created_at, id",
         )
         .fetch_all(tx.conn())
         .await?;
@@ -125,16 +129,20 @@ impl Households {
     ///
     /// # Errors
     ///
+    /// [`HouseholdError::NotFound`] for an unknown id, or
     /// [`HouseholdError::Db`] when the database fails.
     pub async fn soft_delete(&self, id: HouseholdId) -> Result<(), HouseholdError> {
         let mut tx = self.db.instance_tx().await?;
-        sqlx::query(
+        let updated = sqlx::query(
             "UPDATE core.households SET deleted_at = coalesce(deleted_at, now()) WHERE id = $1",
         )
         .bind(id)
         .execute(tx.conn())
         .await?;
         tx.commit().await?;
+        if updated.rows_affected() == 0 {
+            return Err(HouseholdError::NotFound);
+        }
         Ok(())
     }
 }

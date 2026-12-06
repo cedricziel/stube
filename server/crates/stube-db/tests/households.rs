@@ -2,6 +2,7 @@
 
 use stube_db::households::{HouseholdError, Households};
 use stube_db::testing::TestDb;
+use stube_sdk::HouseholdId;
 
 #[tokio::test]
 async fn creates_household_with_v7_id() {
@@ -21,7 +22,7 @@ async fn rejects_blank_name() {
     let test_db = TestDb::migrated().await.unwrap();
     let households = Households::new(test_db.db().clone());
 
-    for name in ["", "   ", &"x".repeat(201)] {
+    for name in ["", "   ", &"x".repeat(201), "a\0b", "tab\there"] {
         let err = households.create(name).await.unwrap_err();
         assert!(
             matches!(err, HouseholdError::InvalidName),
@@ -68,4 +69,17 @@ async fn soft_delete_twice_keeps_first_time() {
 
     assert!(first.is_some());
     assert_eq!(first, second);
+}
+
+#[tokio::test]
+async fn soft_delete_of_unknown_household_is_not_found() {
+    let test_db = TestDb::migrated().await.unwrap();
+    let households = Households::new(test_db.db().clone());
+
+    let err = households
+        .soft_delete(HouseholdId::new())
+        .await
+        .unwrap_err();
+
+    assert!(matches!(err, HouseholdError::NotFound), "{err}");
 }

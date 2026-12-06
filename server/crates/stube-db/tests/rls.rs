@@ -40,3 +40,30 @@ async fn plain_session_sees_no_households() {
     assert_eq!(count, 0);
     assert!(inserted.is_err());
 }
+
+#[tokio::test]
+async fn helpers_refuse_tables_outside_the_migration_schema() {
+    use stube_db::migrate::{MigrationSource, migrate};
+    use stube_sdk::Migration;
+    static FOREIGN: [Migration; 1] = [Migration {
+        version: 1,
+        name: "foreign",
+        sql: "SELECT core.enable_instance_scope('core.households', ARRAY['SELECT']);",
+    }];
+    static OWN: [Migration; 1] = [Migration {
+        version: 1,
+        name: "own",
+        sql: "CREATE TABLE items (household_id uuid NOT NULL, id uuid NOT NULL);
+              SELECT core.enable_tenant_isolation('items');",
+    }];
+    let test_db = TestDb::migrated().await.unwrap();
+
+    let err = migrate(test_db.db(), &[MigrationSource::module("files", &FOREIGN)])
+        .await
+        .unwrap_err();
+    migrate(test_db.db(), &[MigrationSource::module("photos", &OWN)])
+        .await
+        .unwrap();
+
+    assert!(err.to_string().contains("outside"), "{err}");
+}

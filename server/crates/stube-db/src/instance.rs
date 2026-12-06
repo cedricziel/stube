@@ -35,7 +35,9 @@ impl Db {
 }
 
 impl InstanceTx {
-    /// The connection, for queries.
+    /// The connection, for queries. Never use it for transaction control
+    /// (`COMMIT`, `ROLLBACK`): end the transaction with [`Self::commit`] or
+    /// [`Self::rollback`].
     pub fn conn(&mut self) -> &mut PgConnection {
         &mut self.tx
     }

@@ -2,19 +2,30 @@
 -- The only migration allowed to define the helpers and write policies; the
 -- runner exempts it from the schema-only check by source, version and text.
 
-CREATE FUNCTION core.current_household() RETURNS uuid LANGUAGE sql STABLE
+CREATE FUNCTION core.current_household() RETURNS uuid LANGUAGE sql STABLE PARALLEL SAFE
   AS $$ SELECT nullif(current_setting('stube.household_id', true), '')::uuid $$;
 
-CREATE FUNCTION core.in_instance_scope() RETURNS boolean LANGUAGE sql STABLE
+CREATE FUNCTION core.in_instance_scope() RETURNS boolean LANGUAGE sql STABLE PARALLEL SAFE
   AS $$ SELECT coalesce(current_setting('stube.scope', true), '') = 'instance' $$;
 
 CREATE FUNCTION core.enable_tenant_isolation(tbl regclass) RETURNS void LANGUAGE plpgsql AS $$
 BEGIN
+  PERFORM core.require_own_schema(tbl);
   EXECUTE format('ALTER TABLE %s ENABLE ROW LEVEL SECURITY', tbl);
   EXECUTE format('ALTER TABLE %s FORCE ROW LEVEL SECURITY', tbl);
   EXECUTE format('CREATE POLICY stube_tenant_isolation ON %s '
                  'USING (household_id = core.current_household()) '
                  'WITH CHECK (household_id = core.current_household())', tbl);
+END $$;
+
+-- The helpers only touch tables in the running migration's own schema, the
+-- first on its search_path, so no migration can add policies elsewhere.
+CREATE FUNCTION core.require_own_schema(tbl regclass) RETURNS void LANGUAGE plpgsql STABLE AS $$
+BEGIN
+  IF (SELECT relnamespace FROM pg_class WHERE oid = tbl)
+     IS DISTINCT FROM to_regnamespace((current_schemas(false))[1]) THEN
+    RAISE EXCEPTION 'table % is outside the migration''s schema %', tbl, (current_schemas(false))[1];
+  END IF;
 END $$;
 
 -- cmds ⊆ {SELECT, INSERT, UPDATE, DELETE}; one policy per command, named
@@ -23,6 +34,7 @@ CREATE FUNCTION core.enable_instance_scope(tbl regclass, cmds text[]) RETURNS vo
 DECLARE
   cmd text;
 BEGIN
+  PERFORM core.require_own_schema(tbl);
   EXECUTE format('ALTER TABLE %s ENABLE ROW LEVEL SECURITY', tbl);
   EXECUTE format('ALTER TABLE %s FORCE ROW LEVEL SECURITY', tbl);
   FOREACH cmd IN ARRAY cmds LOOP
@@ -45,6 +57,7 @@ END $$;
 -- For core.households only: a household sees its own row, read-only.
 CREATE FUNCTION core.enable_household_self(tbl regclass) RETURNS void LANGUAGE plpgsql AS $$
 BEGIN
+  PERFORM core.require_own_schema(tbl);
   EXECUTE format('CREATE POLICY stube_household_self ON %s FOR SELECT '
                  'USING (id = core.current_household())', tbl);
 END $$;
