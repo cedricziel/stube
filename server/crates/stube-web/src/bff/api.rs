@@ -18,6 +18,9 @@ use super::store::{self, Family};
 
 /// Paths under this prefix use the session's admin family, if it has one.
 const ADMIN_PREFIX: &str = "/api/v1/admin/";
+/// How many refreshes run at once, process-wide; the pool has 10 connections
+/// by default, and a refresh holds two.
+const MAX_REFRESHES: usize = 2;
 /// How long before it expires an access token is replaced.
 const EARLY: Duration = Duration::seconds(60);
 
@@ -26,10 +29,23 @@ type Key = (Uuid, Family);
 
 /// Access tokens of web sessions by session and family, only ever in process
 /// memory, and the refreshes in flight.
-#[derive(Default)]
 pub(crate) struct TokenCache {
     tokens: Mutex<HashMap<Key, Cached>>,
     flights: Mutex<HashMap<Key, Arc<tokio::sync::Mutex<()>>>>,
+    /// Bounds the refreshes running at once: each holds a pooled connection
+    /// with the session row locked while identity takes another, so a burst
+    /// of them (after a restart, say) must not take the whole pool.
+    refreshes: Arc<tokio::sync::Semaphore>,
+}
+
+impl Default for TokenCache {
+    fn default() -> Self {
+        Self {
+            tokens: Mutex::default(),
+            flights: Mutex::default(),
+            refreshes: Arc::new(tokio::sync::Semaphore::new(MAX_REFRESHES)),
+        }
+    }
 }
 
 struct Cached {
@@ -129,19 +145,27 @@ impl WebSessions {
         if let Some(token) = self.bff.cache.get(key, self.bff.clock.now()) {
             return Ok(Some(token));
         }
-        let flight = self.bff.cache.flight(key);
-        let _refreshing = flight.lock().await;
+        let refreshing = self.bff.cache.flight(key).lock_owned().await;
         // The request that held the lock may have refreshed.
         if let Some(token) = self.bff.cache.get(key, self.bff.clock.now()) {
             return Ok(Some(token));
         }
         let bff = self.bff.clone();
-        tokio::spawn(async move { refresh(&bff, key).await })
-            .await
-            .unwrap_or_else(|error| {
-                tracing::error!(%error, "a web session refresh failed");
-                Err(Problem::core(CoreProblem::Internal))
-            })
+        let permits = Arc::clone(&self.bff.cache.refreshes);
+        // The task keeps this session's flight until it ends, so a request
+        // that gives up waiting cannot let a second refresh start.
+        tokio::spawn(async move {
+            let _refreshing = refreshing;
+            let Ok(_permit) = permits.acquire_owned().await else {
+                return Err(Problem::core(CoreProblem::Internal));
+            };
+            refresh(&bff, key).await
+        })
+        .await
+        .unwrap_or_else(|error| {
+            tracing::error!(%error, "a web session refresh failed");
+            Err(Problem::core(CoreProblem::Internal))
+        })
     }
 }
 

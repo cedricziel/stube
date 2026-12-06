@@ -372,3 +372,32 @@ async fn refresh_token_that_does_not_open_signs_out() {
     assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
     assert_eq!(h.web_sessions().await, 0);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn parallel_requests_after_expiry_share_one_refresh() {
+    let h = Harness::new().await;
+    let api = api(&h);
+    let (browser, _, _) = signed_in(&h).await;
+    let (sid, _, sealed, _) = row(&h).await;
+
+    h.clock.advance(Duration::minutes(10));
+    let path = "/api/v1/household";
+    let answers = tokio::join!(
+        call(&api, &browser, path),
+        call(&api, &browser, path),
+        call(&api, &browser, path),
+        call(&api, &browser, path),
+        call(&api, &browser, path),
+    );
+    for (status, body) in [answers.0, answers.1, answers.2, answers.3, answers.4] {
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    // No refresh token was presented twice: the family is intact and its
+    // token was rotated once, so the next refresh works too.
+    let (same_sid, _, rotated, _) = row(&h).await;
+    assert_eq!(same_sid, sid);
+    assert_ne!(rotated, sealed);
+    h.clock.advance(Duration::minutes(10));
+    let (status, body) = call(&api, &browser, path).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
