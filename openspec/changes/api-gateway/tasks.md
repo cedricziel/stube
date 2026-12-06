@@ -17,7 +17,7 @@ Each group is one PR (under ~500 changed lines). Within a task, write the named 
 ## 3. stube-gateway: route table and mounts (scope `server`)
 
 - [x] 3.1 Crate `stube-gateway`, `RouteTable::build` from contributions, mount REST at `/api/v<n>` and `/api/<id>/v<n>`, protocol at `/dav/<id>/`; failing tests `module_route_is_mounted_under_module_prefix`, `module_v2_routes_mount_beside_v1`, `unknown_api_path_is_404_problem`, `propfind_reaches_protocol_handler`.
-- [ ] 3.2 Startup validation; failing tests `module_id_v2_fails_startup`, `protocol_route_outside_dav_fails_startup`, `duplicate_route_fails_startup`, `raw_error_format_on_rest_route_fails_startup`, `streaming_route_with_replay_idempotency_fails_startup`.
+- [x] 3.2 Startup validation; failing tests `module_id_v2_fails_startup`, `protocol_route_outside_dav_fails_startup`, `duplicate_route_fails_startup`, `raw_error_format_on_rest_route_fails_startup`, `streaming_route_with_replay_idempotency_fails_startup`.
 - [ ] 3.3 `RouteLookup` layer (fail closed) and well-known redirects; failing tests `matched_route_without_metadata_is_500_and_handler_not_called`, `known_path_with_unregistered_method_is_405_with_allow`, `propfind_well_known_caldav_redirects_301`, `unclaimed_well_known_is_404`.
 
 ## 4. stube-gateway: outer layers (scope `server`)
