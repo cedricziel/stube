@@ -1,0 +1,7 @@
+error[E0277]: the trait bound `TxScope: From<Id<Household>>` is not satisfied
+ --> tests/ui/scope_from_household_id.rs:7:37
+  |
+7 |     let _scope: TxScope = household.into();
+  |                                     ^^^^ the trait `From<Id<Household>>` is not implemented for `TxScope`
+  |
+  = note: required for `Id<Household>` to implement `Into<TxScope>`

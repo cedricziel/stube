@@ -1,0 +1,279 @@
+//! Which household a database transaction works in. A [`TxScope`] comes only from a
+//! verified [`Principal`] or, for core code, from a job or event, so a module cannot
+//! open a transaction for a household id it read from a request (R21).
+
+use sqlx::{PgConnection, Postgres, Transaction};
+
+use crate::BoxFuture;
+use crate::ids::HouseholdId;
+use crate::principal::Principal;
+use crate::problem::{CoreProblem, Problem};
+
+/// On whose behalf a transaction runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Actor {
+    /// An authenticated caller.
+    Principal(Box<Principal>),
+    /// A background job.
+    Job(JobRef),
+    /// An event delivery.
+    Event(EventRef),
+}
+
+/// The job a transaction runs for, by job kind (e.g. `files.thumbnail`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JobRef(String);
+
+impl JobRef {
+    /// The job kind.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// The event delivery a transaction runs for, by event id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EventRef(String);
+
+impl EventRef {
+    /// The event id.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// The household and actor of a database transaction. Modules get one from a principal;
+/// only host code (`core-mint`) can make one for a job or an event.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TxScope {
+    household: HouseholdId,
+    actor: Actor,
+}
+
+impl TxScope {
+    /// The scope of a request by `principal`, in the household its token is bound to.
+    ///
+    /// # Errors
+    ///
+    /// `household-required` when the token is not bound to a household.
+    pub fn from_principal(principal: &Principal) -> Result<Self, Problem> {
+        let household = principal
+            .household_id()
+            .ok_or_else(|| Problem::core(CoreProblem::HouseholdRequired))?;
+        Ok(Self {
+            household,
+            actor: Actor::Principal(Box::new(principal.clone())),
+        })
+    }
+
+    /// The scope of a job of kind `job` running for `household`.
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "core-mint"))]
+    #[must_use]
+    pub fn for_job(household: HouseholdId, job: impl Into<String>) -> Self {
+        Self {
+            household,
+            actor: Actor::Job(JobRef(job.into())),
+        }
+    }
+
+    /// The scope of delivering event `event` in `household`.
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "core-mint"))]
+    #[must_use]
+    pub fn for_event(household: HouseholdId, event: impl Into<String>) -> Self {
+        Self {
+            household,
+            actor: Actor::Event(EventRef(event.into())),
+        }
+    }
+
+    /// The household.
+    #[must_use]
+    pub const fn household(&self) -> HouseholdId {
+        self.household
+    }
+
+    /// The actor.
+    #[must_use]
+    pub const fn actor(&self) -> &Actor {
+        &self.actor
+    }
+}
+
+/// A database transaction bound to one household; every query in it sees only that
+/// household's rows.
+///
+/// Before committing it reads `stube.household_id`, `stube.scope` and `search_path`
+/// back and rolls back if code in the transaction changed any of them (design D5), so
+/// a transaction moved to another household never commits.
+#[derive(Debug)]
+pub struct HouseholdTx {
+    tx: Transaction<'static, Postgres>,
+    household: HouseholdId,
+    search_path: String,
+}
+
+impl HouseholdTx {
+    /// Wraps a transaction the caller has bound to `household` with `search_path`.
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "core-mint"))]
+    #[must_use]
+    pub const fn new(
+        tx: Transaction<'static, Postgres>,
+        household: HouseholdId,
+        search_path: String,
+    ) -> Self {
+        Self {
+            tx,
+            household,
+            search_path,
+        }
+    }
+
+    /// The household this transaction is bound to.
+    #[must_use]
+    pub const fn household(&self) -> HouseholdId {
+        self.household
+    }
+
+    /// The connection to run queries on.
+    pub fn conn(&mut self) -> &mut PgConnection {
+        &mut self.tx
+    }
+
+    /// Commits the transaction if its household binding is unchanged.
+    ///
+    /// # Errors
+    ///
+    /// `internal` when the binding changed (the transaction is rolled back) or the
+    /// database fails; the cause is logged.
+    pub async fn commit(mut self) -> Result<(), Problem> {
+        let (household, scope, search_path): (Option<String>, Option<String>, String) =
+            sqlx::query_as(
+                "SELECT current_setting('stube.household_id', true), \
+                        current_setting('stube.scope', true), \
+                        current_setting('search_path')",
+            )
+            .fetch_one(&mut *self.tx)
+            .await
+            .map_err(internal)?;
+        let bound = household.as_deref() == Some(self.household.uuid().to_string().as_str())
+            && scope.as_deref().unwrap_or_default().is_empty()
+            && search_path == self.search_path;
+        if !bound {
+            tracing::error!(
+                household = %self.household,
+                "household transaction binding changed inside the transaction; rolling back"
+            );
+            self.tx.rollback().await.map_err(internal)?;
+            return Err(Problem::core(CoreProblem::Internal));
+        }
+        self.tx.commit().await.map_err(internal)
+    }
+
+    /// Rolls the transaction back.
+    ///
+    /// # Errors
+    ///
+    /// `internal` when the database fails; the cause is logged.
+    pub async fn rollback(self) -> Result<(), Problem> {
+        self.tx.rollback().await.map_err(internal)
+    }
+}
+
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "used as `map_err(internal)`, which passes the error by value"
+)]
+fn internal(error: sqlx::Error) -> Problem {
+    tracing::error!(%error, "household transaction failed");
+    Problem::core(CoreProblem::Internal)
+}
+
+/// Opens household transactions; implemented by `stube-db`.
+pub trait TxSource: Send + Sync {
+    /// A transaction bound to `scope`'s household.
+    fn begin<'a>(&'a self, scope: &'a TxScope) -> BoxFuture<'a, Result<HouseholdTx, Problem>>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::principal::{Jti, PrincipalKind, Scopes};
+
+    #[test]
+    fn principal_without_household_is_household_required() {
+        let principal = Principal::mint(PrincipalKind::User, Jti::new("t"), Scopes::default());
+
+        let problem = TxScope::from_principal(&principal).unwrap_err();
+        assert_eq!(problem.type_uri(), "urn:stube:problem:household-required");
+        assert_eq!(problem.status(), http::StatusCode::FORBIDDEN);
+
+        let household = HouseholdId::new();
+        let principal = principal.with_household_id(household);
+        let scope = TxScope::from_principal(&principal).unwrap();
+        assert_eq!(scope.household(), household);
+        assert_eq!(scope.actor(), &Actor::Principal(Box::new(principal)));
+
+        let job = TxScope::for_job(household, "files.thumbnail");
+        assert!(matches!(job.actor(), Actor::Job(j) if j.as_str() == "files.thumbnail"));
+    }
+
+    #[test]
+    fn module_cannot_build_scope_from_household_id() {
+        trybuild::TestCases::new().compile_fail("tests/ui/scope_from_household_id.rs");
+    }
+
+    /// Runs against `STUBE_TEST_DATABASE_URL` when set (CI covers this path through
+    /// `stube-db`'s task 8.2 tests); skipped otherwise. Uses only transaction-local
+    /// settings, so it needs no database of its own.
+    #[tokio::test]
+    async fn binding_changed_in_transaction_rolls_back_at_commit() {
+        let Ok(url) = std::env::var("STUBE_TEST_DATABASE_URL") else {
+            return;
+        };
+        let pool = sqlx::PgPool::connect(&url).await.unwrap();
+        let household = HouseholdId::new();
+        let path = "public, pg_temp";
+        let other = HouseholdId::new().uuid().to_string();
+
+        for (change, expect_ok) in [
+            (None, true),
+            (Some(("stube.household_id", other.as_str())), false),
+            (Some(("stube.scope", "instance")), false),
+            (Some(("search_path", "pg_catalog")), false),
+        ] {
+            let mut tx = pool.begin().await.unwrap();
+            sqlx::query(
+                "SELECT set_config('stube.household_id', $1, true), \
+                        set_config('stube.scope', '', true), \
+                        set_config('search_path', $2, true)",
+            )
+            .bind(household.uuid().to_string())
+            .bind(path)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+            let mut htx = HouseholdTx::new(tx, household, path.to_owned());
+            if let Some((setting, value)) = change {
+                sqlx::query("SELECT set_config($1, $2, true)")
+                    .bind(setting)
+                    .bind(value)
+                    .execute(htx.conn())
+                    .await
+                    .unwrap();
+            }
+
+            let result = htx.commit().await;
+
+            assert_eq!(result.is_ok(), expect_ok, "{change:?}");
+            if let Err(problem) = result {
+                assert_eq!(problem.type_uri(), "urn:stube:problem:internal");
+            }
+        }
+    }
+}
