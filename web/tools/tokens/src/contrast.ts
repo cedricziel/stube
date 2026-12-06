@@ -34,6 +34,9 @@ interface Colour {
 }
 
 function colour(value: unknown): Colour {
+  const space = (value as { colorSpace?: unknown }).colorSpace;
+  if (space !== "srgb")
+    throw new Error(`colour ${JSON.stringify(value)} is not srgb`);
   const [r, g, b] = rgbChannels(value);
   const alpha = (value as { alpha?: unknown }).alpha;
   return {
@@ -76,17 +79,27 @@ export function checkContrast(
   for (const [theme, tokens] of checkedThemes(sources)) {
     const value = (role: string): unknown =>
       role.startsWith("#")
-        ? { hex: role }
+        ? { colorSpace: "srgb", hex: role }
         : resolveValue(tokens, `color.${role}`);
     for (const pair of pairs.pairs) {
       for (const bg of pair.bg) {
-        const ratio = contrastRatio(value(pair.fg), value(bg));
-        const min = MINIMUM[pair.kind];
+        const where = `${theme}: ${pair.fg} on ${bg}`;
+        // The pairs file is hand-edited JSON: a bad kind must fail, not skip the pair.
+        const min = (MINIMUM as Record<string, number | undefined>)[pair.kind];
+        if (min === undefined) {
+          failures.push(`${where}: unknown kind ${JSON.stringify(pair.kind)}`);
+          continue;
+        }
+        let ratio: number;
+        try {
+          ratio = contrastRatio(value(pair.fg), value(bg));
+        } catch (error) {
+          failures.push(`${where}: ${(error as Error).message}`);
+          continue;
+        }
         if (ratio < min) {
           const shown = (Math.floor(ratio * 100) / 100).toFixed(2);
-          failures.push(
-            `${theme}: ${pair.fg} on ${bg} is ${shown}:1, needs ${String(min)}:1`,
-          );
+          failures.push(`${where} is ${shown}:1, needs ${String(min)}:1`);
         }
       }
     }

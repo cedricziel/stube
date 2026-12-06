@@ -188,7 +188,8 @@
   }
 }
 
-:root[data-contrast="more"] {
+:root[data-contrast="more"],
+:root[data-contrast="more"] [data-theme] {
   --ink-muted: var(--ink);
   --line: var(--line-strong);
   --focus-ring: 0 0 0 2px var(--surface), 0 0 0 4px var(--focus);
@@ -198,7 +199,8 @@
 }
 
 @media (prefers-contrast: more) {
-  :root:not([data-contrast="normal"]) {
+  :root:not([data-contrast="normal"]),
+  :root:not([data-contrast="normal"]) [data-theme] {
     --ink-muted: var(--ink);
     --line: var(--line-strong);
     --focus-ring: 0 0 0 2px var(--surface), 0 0 0 4px var(--focus);

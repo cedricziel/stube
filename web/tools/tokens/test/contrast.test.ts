@@ -59,4 +59,31 @@ describe("contrast", () => {
   it("committed_pairs_pass", () => {
     expect(checkContrast(sources())).toEqual([]);
   });
+
+  it("reports_bad_pairs_instead_of_passing_or_crashing", () => {
+    const pairs = {
+      pairs: [
+        { fg: "ink", bg: ["surface"], kind: "txt" },
+        { fg: "ink", bg: ["surface-raisd"], kind: "text" },
+        { fg: "ink", bg: ["scrim"], kind: "text" },
+      ],
+    } as unknown as ContrastPairs;
+    const failures = checkContrast(sources(), pairs);
+    expect(failures).toContain('light: ink on surface: unknown kind "txt"');
+    expect(failures).toContain(
+      "light: ink on surface-raisd: {color.surface-raisd} names no token",
+    );
+    expect(failures).toContain(
+      "light: ink on scrim: background must be opaque",
+    );
+  });
+
+  it("refuses_non_srgb_colour", () => {
+    expect(() =>
+      contrastRatio(
+        { colorSpace: "display-p3", hex: "#000000" },
+        hex("#ffffff"),
+      ),
+    ).toThrow(/srgb/);
+  });
 });

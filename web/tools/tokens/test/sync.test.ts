@@ -47,4 +47,21 @@ describe("sync", () => {
   it("committed_handwritten_files_pass", () => {
     expect(handwrittenErrors(sources())).toEqual([]);
   });
+
+  it("contrast_override_must_name_a_role", () => {
+    const contrastMore = { color: { "ink-mutd": { $value: "{color.ink}" } } };
+    expect(handwrittenErrors({ ...sources(), contrastMore })).toContain(
+      "design/tokens/semantic.contrast-more.tokens.json: color.ink-mutd overrides no token",
+    );
+  });
+
+  it("stale_type_names_the_token", () => {
+    const changed = structuredClone(handoff) as {
+      color: { edge: Record<string, unknown> };
+    };
+    changed.color.edge["$type"] = "shadow";
+    expect(
+      syncErrors(changed as unknown as TokenGroup, sources())[0],
+    ).toContain(": color.edge differs");
+  });
 });

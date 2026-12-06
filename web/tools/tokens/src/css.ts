@@ -87,9 +87,13 @@ export function renderTokensCss(sources: Sources): string {
   ];
   if (more.size > 0) {
     parts.push(
-      // Specificity (0,2,0) and after the dark rules, so overrides win over system dark too.
-      rule(':root[data-contrast="more"]', more),
-      `@media (prefers-contrast: more) {\n${rule(':root:not([data-contrast="normal"])', more, "  ")}}\n`,
+      // Specificity (0,2,0) and after the dark rules, so overrides win over system dark too;
+      // nested themed subtrees declare their own values, so they get the overrides as well.
+      rule(
+        ':root[data-contrast="more"],\n:root[data-contrast="more"] [data-theme]',
+        more,
+      ),
+      `@media (prefers-contrast: more) {\n${rule(':root:not([data-contrast="normal"]),\n  :root:not([data-contrast="normal"]) [data-theme]', more, "  ")}}\n`,
     );
   }
   return parts.join("\n");

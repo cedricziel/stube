@@ -8,6 +8,15 @@ describe("roles", () => {
   });
 
   it("fails_on_missing_dark_role", () => {
+    const base = sources();
+    const dark = base.dark as { color: Record<string, unknown> };
+    const { glow: _, ...withoutGlow } = dark.color;
+    expect(
+      roleErrors({ ...base, dark: { ...dark, color: withoutGlow } }),
+    ).toContain("dark: color.glow has a light value but no dark value");
+  });
+
+  it("fails_on_alias_to_missing_role", () => {
     const errors = roleErrors(
       sources({ color: { "ink-muted": { $value: "{color.ink-strong}" } } }),
     );
@@ -39,7 +48,7 @@ describe("roles", () => {
     expect(css).toContain("--snap-preview: var(--accent-soft);");
     expect(css).toContain("--touch-target: 44px;");
     expect(css).toMatch(
-      /:root\[data-contrast="more"\] \{[^}]*--ink-muted: var\(--ink\);/,
+      /:root\[data-contrast="more"\],\n:root\[data-contrast="more"\] \[data-theme\] \{[^}]*--ink-muted: var\(--ink\);/,
     );
   });
 });
