@@ -1,11 +1,10 @@
 //! Stube server entry point.
 
+use std::future::IntoFuture as _;
 use std::process::ExitCode;
 
-use std::future::IntoFuture as _;
 use stube::config::{ConfigError, ConfigSections, CoreConfig, Sources};
 use stube::core_module::CoreModule;
-
 use stube::discovery::Discovery;
 use stube::startup::{self, Health, Readiness, with_readiness_gate};
 use stube::telemetry::{Redactor, Telemetry};
@@ -92,11 +91,16 @@ async fn serve(core: &CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
             .into_future(),
     );
 
-    if let Err(error) = startup::start(core, &health).await {
-        server.abort();
-        return Err(error.into());
-    }
-    server.await??;
+    let db = match startup::start(core, &health).await {
+        Ok(db) => db,
+        Err(error) => {
+            server.abort();
+            return Err(error.into());
+        }
+    };
+    let outcome = server.await;
+    db.pool().close().await;
+    outcome??;
     Ok(())
 }
 

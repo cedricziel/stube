@@ -108,17 +108,11 @@ impl Health {
         if database && self.readiness.is_ready() {
             return Json(json!({"status": "ready"})).into_response();
         }
-        Problem::core(CoreProblem::NotReady)
-            .with_extension(
-                "checks",
-                json!({
-                    "database": if database { "ok" } else { "failing" },
-                    "migrations": if migrations { "applied" } else { "pending" },
-                    "modules": if started { "started" } else { "starting" },
-                }),
-            )
-            .with_header(RETRY_AFTER, HeaderValue::from_static(RETRY_AFTER_SECONDS))
-            .into_response()
+        not_ready(Some(json!({
+            "database": if database { "ok" } else { "failing" },
+            "migrations": if migrations { "applied" } else { "pending" },
+            "modules": if started { "started" } else { "starting" },
+        })))
     }
 
     /// `SELECT 1` within 2 s; a success is reused for 1 s.
@@ -149,15 +143,19 @@ pub fn with_readiness_gate(router: Router, readiness: Readiness) -> Router {
             if always_served || readiness.is_ready() {
                 return next.run(request).await;
             }
-            not_ready()
+            not_ready(None)
         }
     }))
 }
 
-fn not_ready() -> Response {
-    Problem::core(CoreProblem::NotReady)
-        .with_header(RETRY_AFTER, HeaderValue::from_static(RETRY_AFTER_SECONDS))
-        .into_response()
+/// `not-ready` with `Retry-After`, and `checks` when given.
+fn not_ready(checks: Option<serde_json::Value>) -> Response {
+    let mut problem = Problem::core(CoreProblem::NotReady)
+        .with_header(RETRY_AFTER, HeaderValue::from_static(RETRY_AFTER_SECONDS));
+    if let Some(checks) = checks {
+        problem = problem.with_extension("checks", checks);
+    }
+    problem.into_response()
 }
 
 /// Why startup failed. Messages never contain the database URL or key material.
@@ -223,7 +221,13 @@ async fn wait_for_database(db: &Db, timeout: Duration) -> Result<(), StartupErro
     let deadline = Instant::now() + timeout;
     let mut delay = Duration::from_millis(100);
     loop {
-        match sqlx_ping(db).await {
+        // Each attempt gets only the time left, so the wait never exceeds `timeout`.
+        let left = deadline.saturating_duration_since(Instant::now());
+        let attempt = match tokio::time::timeout(left, sqlx_ping(db)).await {
+            Ok(result) => result,
+            Err(_) => Err(DbError::from(stube_sdk::db::sqlx::Error::PoolTimedOut)),
+        };
+        match attempt {
             Ok(()) => return Ok(()),
             Err(error) if Instant::now() + delay >= deadline => {
                 return Err(StartupError::Unreachable(timeout, error));
