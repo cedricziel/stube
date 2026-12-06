@@ -1,0 +1,141 @@
+# Spec Delta: files-trash
+
+## Purpose
+
+Makes deletion recoverable: deleting moves a node to its space's trash, from which it can be restored until it is deleted permanently, emptied, or purged after the household's retention period.
+
+## ADDED Requirements
+
+### Requirement: Delete moves to trash
+
+`DELETE /api/files/v1/nodes/{id}` SHALL move a live managed file or folder to its space's trash when the caller holds `delete` on it, honouring `If-Match`, and SHALL make the node and its descendants unreachable through every non-trash endpoint. Space roots and mount folders SHALL NOT be trashable (409, `urn:stube:problem:files:not-trashable`); external nodes SHALL fail with 403 and `urn:stube:problem:files:read-only`. `files_trash` SHALL behave the same.
+
+#### Scenario: Trash a folder
+
+- **WHEN** a member deletes folder `Old` holding 300 files
+- **THEN** the response is 204, `Old` appears in the space's trash, and `GET /nodes/{id}` of any file inside answers 404
+
+#### Scenario: Trash without delete permission
+
+- **WHEN** a viewer of a shared folder deletes a file in it
+- **THEN** the response is 403 with problem type `urn:stube:problem:forbidden` and the file stays
+
+#### Scenario: Trash a space root
+
+- **WHEN** a member deletes their home root
+- **THEN** the response is 409 with problem type `urn:stube:problem:files:not-trashable`
+
+#### Scenario: Retried trash
+
+- **WHEN** the client repeats the delete with the same `Idempotency-Key`
+- **THEN** the stored 204 is returned and the node is in the trash once
+
+#### Scenario: REST and MCP trash alike
+
+- **WHEN** the same member trashes one file with `DELETE /nodes/{id}` and another with `files_trash`
+- **THEN** both files appear in the trash listing with the same fields apart from `id`, name and time
+
+### Requirement: Trash listing
+
+`GET /api/files/v1/spaces/{space_id}/trash` SHALL list the space's explicitly trashed nodes that the caller can view, newest first, with sealed cursors, each with `original_path`, `trashed_at`, `trashed_by` and `purge_at`, and SHALL omit nodes whose permanent deletion was accepted. `files_list_trash` SHALL return the same items.
+
+#### Scenario: Member sees only visible trash
+
+- **WHEN** an admin trashed a file in a folder of a shared space that a member cannot view, and the member lists the space's trash
+- **THEN** the listing does not contain that file
+
+#### Scenario: Trash of a space without view
+
+- **WHEN** a member lists the trash of another member's home space
+- **THEN** the response is 404 with problem type `urn:stube:problem:not-found`
+
+#### Scenario: REST and MCP list the same trash
+
+- **WHEN** the same member calls the REST listing and `files_list_trash` for one space
+- **THEN** both return the same items in the same order
+
+### Requirement: Restore
+
+`POST /api/files/v1/trash/{id}/restore {parent?, on_conflict?}` SHALL restore a trashed node when the caller holds `delete` on it and `edit` on the target, into `parent`, else its original parent when that is live, else the space root, resolving name conflicts by `on_conflict` (default `rename`). Descendants SHALL become reachable again. `files_restore` SHALL behave the same.
+
+#### Scenario: Restore to the original folder
+
+- **WHEN** a member restores a trashed file whose original folder still exists
+- **THEN** the file is back in that folder with its original name, and event `dev.stube.files.file.restored` is published
+
+#### Scenario: Original folder gone
+
+- **WHEN** the original folder was itself deleted permanently
+- **THEN** the file is restored into the space root
+
+#### Scenario: Name taken meanwhile
+
+- **WHEN** a new `report.pdf` was created where the trashed `report.pdf` lived
+- **THEN** the restored file is named `report (1).pdf`
+
+#### Scenario: Restore without permission
+
+- **WHEN** a viewer of a shared space restores an item from its trash
+- **THEN** the response is 403 with problem type `urn:stube:problem:forbidden`
+
+#### Scenario: Retried restore
+
+- **WHEN** the client repeats the restore with the same `Idempotency-Key`
+- **THEN** the stored response is returned and the node was restored once
+
+#### Scenario: REST and MCP restore alike
+
+- **WHEN** the same member restores one item with REST and another with `files_restore`
+- **THEN** both results show the restored node with the same fields apart from `id` and name
+
+### Requirement: Permanent deletion and emptying
+
+`DELETE /api/files/v1/trash/{id}` and `DELETE /api/files/v1/spaces/{space_id}/trash` SHALL delete trashed nodes and their subtrees permanently for callers holding `delete` on each node: release blob references, remove authorization tuples and share links, remove search documents, publish `deleted` events and delete the rows. Subtrees of at most 500 nodes SHALL be deleted in the request (204); larger ones and emptying SHALL answer 202 with a job.
+
+#### Scenario: Delete one item permanently
+
+- **WHEN** a member deletes a trashed file permanently
+- **THEN** the response is 204, the file is gone from the trash, its share links stop working and event `dev.stube.files.file.deleted` is published
+
+#### Scenario: Empty a large trash
+
+- **WHEN** a member empties a trash holding 20 000 nodes
+- **THEN** the response is 202 with a job, the listing is empty at once, and when the job is done no row of those nodes remains
+
+#### Scenario: Permanent delete without permission
+
+- **WHEN** a member deletes permanently an item they can view but not delete
+- **THEN** the response is 403 with problem type `urn:stube:problem:forbidden`
+
+#### Scenario: Retried emptying
+
+- **WHEN** the client repeats emptying with the same `Idempotency-Key`
+- **THEN** the stored 202 with the same job is returned
+
+### Requirement: Permanent deletion over MCP
+
+`files_delete_permanently` and `files_empty_trash` SHALL behave as the REST endpoints and SHALL be destructive tools that require confirmation.
+
+#### Scenario: MCP requires confirmation
+
+- **WHEN** an agent calls `files_empty_trash` through a client that cannot elicit and holds no unattended-write approval
+- **THEN** the tool fails with problem type `urn:stube:problem:mcp:confirmation-required`
+
+#### Scenario: REST and MCP delete alike
+
+- **WHEN** a confirmed `files_delete_permanently` and a REST `DELETE /trash/{id}` each delete one trashed file
+- **THEN** both files are gone and both published `dev.stube.files.file.deleted`
+
+### Requirement: Trash retention
+
+Trashed nodes SHALL be deleted permanently once they have been in the trash longer than the household setting `trash_retention_days` (1–365, default 30), by a daily job per household.
+
+#### Scenario: Retention elapsed
+
+- **WHEN** a file has been in the trash for 31 days in a household with the default setting
+- **THEN** the next daily run deletes it permanently and publishes `dev.stube.files.file.deleted`
+
+#### Scenario: Retention setting by a member
+
+- **WHEN** a household member patches `trash_retention_days`
+- **THEN** the response is 403 with problem type `urn:stube:problem:forbidden`

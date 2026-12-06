@@ -1,0 +1,175 @@
+# Spec Delta: files-web-ui
+
+## Purpose
+
+Defines how the Files window behaves in the web desktop and in the mobile collapse: what it shows, how uploads by drag and drop work, how it is driven entirely by keyboard, how it opens files in other modules and how it shows a share link to a visitor. It relies on the client-architecture module UI contract and calls only the REST API defined by this change and the core.
+
+## ADDED Requirements
+
+### Requirement: Module bundle
+
+Files SHALL ship one web UI bundle, embedded in the crate and served under `/ui/modules/files/<hash>.js`, that implements the client-architecture module UI contract (`mount(el, ctx) -> { unmount() }`), imports shared runtime only through the import map, never imports the shell, reads every visual value from design tokens, and reaches the server only through the context's API fetch.
+
+#### Scenario: Two Files windows
+
+- **WHEN** a user opens two Files windows on different folders
+- **THEN** each window keeps its own folder, selection and history, and unmounting one leaves the other working
+
+#### Scenario: Module disabled
+
+- **WHEN** the household turned Files off
+- **THEN** the shell's manifest lists no Files bundle and the bundle URL answers 404
+
+### Requirement: Views
+
+The Files window SHALL show a sidebar (Home, shared spaces, Shared with me, Trash, and Mounts for household admins), a breadcrumb bar, folder contents as a sortable list (name, modified, size, kind) or a grid, a details panel (metadata, sharing, recent activity) and an upload queue, and SHALL render empty, loading, error and populated states. Errors SHALL be shown from the problem's `title` and `detail`, keyed by its `type`.
+
+#### Scenario: Shared with me
+
+- **WHEN** a user opens "Shared with me"
+- **THEN** the view lists files and folders shared with the user, with the sharer's name, and opening one shows its contents
+
+#### Scenario: Unavailable mount
+
+- **WHEN** an attached mount is unavailable
+- **THEN** its folder shows its last known contents with an "unavailable" banner, and admins see the held removals or root change with a confirm action
+
+#### Scenario: Forbidden action
+
+- **WHEN** a viewer tries to rename a file and the server answers `urn:stube:problem:forbidden`
+- **THEN** the window shows the problem's title and keeps the old name
+
+### Requirement: Large folders and live updates
+
+The window SHALL keep folders with 10 000 or more items responsive by virtualising rows and loading pages by cursor, hide names starting with `.` unless the account setting `show_hidden` is on, and refresh the displayed folder from `/changes` when the shell reports a state change for its space.
+
+#### Scenario: Hidden files
+
+- **WHEN** a folder contains `.DS_Store` and `notes.txt` and `show_hidden` is off
+- **THEN** only `notes.txt` is listed
+
+#### Scenario: Live update
+
+- **WHEN** another member uploads into the folder a user is viewing
+- **THEN** the new file appears without a reload
+
+### Requirement: Drag-and-drop and resumable upload
+
+The Files window SHALL accept files and whole folders dropped from the operating system, picked or pasted, create the folder structure, upload each file with blob storage's resumable upload protocol (at most three at a time), create it with `on_conflict: "rename"` unless the user chose otherwise, show per-file and total progress, and resume interrupted uploads from the server's offset.
+
+#### Scenario: Drop a folder
+
+- **WHEN** a user drops a folder with 3 subfolders and 200 photos onto the window
+- **THEN** the same structure appears in the current folder and all 200 photos are uploaded
+
+#### Scenario: Network drop during a large upload
+
+- **WHEN** the connection drops at 60 % of a 4 GiB upload and returns
+- **THEN** the upload continues from the server's reported offset, not from zero
+
+#### Scenario: Drop into a read-only folder
+
+- **WHEN** a user drops files onto a folder where they are only a viewer or onto an external mount
+- **THEN** the drop is refused before any upload starts, with a message naming the reason
+
+#### Scenario: Quota reached mid-queue
+
+- **WHEN** the server answers `urn:stube:problem:insufficient-storage` for one file
+- **THEN** that file shows the error, the remaining queue pauses, and the user can retry after freeing space
+
+### Requirement: Upload queue outlives the window
+
+The upload queue SHALL live in module scope, keep running when every Files window is closed, report progress through `ctx.progress` so the shell shows it in the notification tray, offer pause, resume, retry and cancel, and SHALL NOT use a background surface, so it never displaces the music mini-player.
+
+#### Scenario: Window closed during upload
+
+- **WHEN** the user closes the Files window while 50 uploads are queued
+- **THEN** the uploads continue and finish, and the tray shows their progress
+
+### Requirement: Drag between windows
+
+Dragging selected nodes SHALL offer `application/x-stube-object` with their global IDs; dropping on a folder (in the same or another Files window, or on a breadcrumb or sidebar entry) SHALL move them, or copy them when Ctrl (Option on macOS) is held, after a permission check; dropping `stube:files:file:*` IDs from other modules' windows SHALL behave the same; other object types SHALL be refused with a hint.
+
+#### Scenario: Move between two windows
+
+- **WHEN** a user drags three files from one Files window onto a folder in another
+- **THEN** the files are moved and both windows update
+
+#### Scenario: Drop a photo from the Photos window
+
+- **WHEN** a user drags a photo whose drag data includes its `stube:files:file:*` ID onto a folder with Ctrl held
+- **THEN** a copy of the file is created in that folder
+
+### Requirement: Keyboard model
+
+The Files window SHALL be fully operable by keyboard, following the WAI-ARIA grid pattern for the item area and the tree pattern for the sidebar, with every interactive element having an accessible name and focus staying visible and inside the window.
+
+#### Scenario: Screen reader
+
+- **WHEN** a screen reader user moves through the list
+- **THEN** each row announces name, kind, size and modification date
+
+### Requirement: Key bindings
+
+Arrow keys SHALL move focus, Home and End jump, Shift extend and Ctrl or Cmd toggle selection, Ctrl or Cmd+A select all, Enter open, Backspace or Alt+Up go to the parent, F2 rename (Enter commits, Escape cancels), Delete trash, Ctrl or Cmd+C, X and V copy, cut and paste, Space toggle the preview, typed letters jump to a matching name, Ctrl or Cmd+Shift+N create a folder, Escape clear, and F6 cycle sidebar, breadcrumbs, items and details.
+
+#### Scenario: Rename by keyboard
+
+- **WHEN** a user focuses a file, presses F2, types a new name and presses Enter
+- **THEN** the file is renamed and keeps focus
+
+#### Scenario: Type-ahead
+
+- **WHEN** a user types `inv` quickly in a folder with `invoice.pdf`
+- **THEN** focus moves to `invoice.pdf`
+
+### Requirement: Open with
+
+Opening a folder SHALL navigate into it; opening a file SHALL ask the shell to open its global ID, which picks the module whose `open_with` matches the file's media type (Photos for images, Music for audio) and falls back to Files' own viewer, which shows text, PDF, images, audio and video using the inline download, and offers a download for every other type. An "Open with" menu SHALL list every enabled module that accepts the media type.
+
+#### Scenario: Open a song
+
+- **WHEN** a user opens `track.flac` and Music is enabled
+- **THEN** Music opens or focuses its window and plays the track while the Files window stays open
+
+#### Scenario: Open an unknown type
+
+- **WHEN** a user opens `archive.7z`
+- **THEN** Files' viewer offers a download and never renders the content inline
+
+### Requirement: Share and link modes
+
+The details panel SHALL show a node's shares and links and let users with `share` create and revoke them through the core sharing endpoints. On the shell's public share page, the bundle SHALL run in link mode: read-only, rooted at the linked node, with listing, preview, download and folder download as ZIP only.
+
+#### Scenario: Create a link
+
+- **WHEN** a user with `share` on a folder creates a link with a 7-day expiry
+- **THEN** the panel shows the URL once with a copy button and lists the link with its expiry
+
+#### Scenario: Visitor opens a link
+
+- **WHEN** a visitor opens a folder link on a phone
+- **THEN** the visitor sees the folder's files, can download one or the whole folder, and sees no sidebar, upload or edit action
+
+#### Scenario: Share action hidden without permission
+
+- **WHEN** a member without `share` opens the details of a file in a shared space
+- **THEN** the panel shows existing shares read-only and offers no create action
+
+### Requirement: Phone layout
+
+When the shell collapses to one full-screen app on phones, the Files window SHALL show one pane at a time with a back stack (spaces, folder, details), select with long press, offer actions in an action sheet and keep uploads in the background.
+
+#### Scenario: Navigate on a phone
+
+- **WHEN** a user on a phone opens a space, then a folder, then presses back
+- **THEN** the folder's parent is shown with the previous scroll position
+
+### Requirement: Uploads do not stop music
+
+Uploading SHALL NOT start, stop or replace any background surface.
+
+#### Scenario: Music keeps playing
+
+- **WHEN** music plays in the mini-player and the user starts uploading 100 files
+- **THEN** the music keeps playing and the tray shows the upload progress
