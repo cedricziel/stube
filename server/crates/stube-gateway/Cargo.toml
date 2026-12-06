@@ -14,8 +14,10 @@ kind = "core"
 [dependencies]
 axum = { version = "0.8.9", default-features = false, features = ["matched-path"] }
 http = "1.6.0"
+# The router axum uses, at the same version: validation inserts every template, so a
+# route axum would refuse fails startup with an error instead of a panic.
+matchit = "0.8.4"
 stube-sdk.workspace = true
-thiserror = "2.0.21"
 
 [dev-dependencies]
 http-body-util = "0.1.5"

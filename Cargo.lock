@@ -2034,9 +2034,9 @@ dependencies = [
  "axum",
  "http",
  "http-body-util",
+ "matchit",
  "serde_json",
  "stube-sdk",
- "thiserror",
  "tokio",
  "tower",
 ]

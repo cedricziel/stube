@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use axum::Router;
-use axum::routing::MethodRouter;
+use axum::routing::{MethodFilter, MethodRouter, on_service};
 use stube_sdk::contributions::{
     AllContributions, Contribution, ContributionError, ContributionValidator,
 };
@@ -30,8 +30,9 @@ struct PathRoutes {
     methods: BTreeMap<String, Arc<RouteEntry>>,
     /// The protocol route on this path, with its accepted methods.
     protocol: Option<(ProtocolMethods, Arc<RouteEntry>)>,
-    /// The handlers, each with the module whose context it runs in.
-    handlers: Vec<(&'static str, MethodRouter<ModuleCtx>)>,
+    /// The handlers, each with the module whose context it runs in and, for REST
+    /// routes, the one method it is mounted for.
+    handlers: Vec<(&'static str, Option<MethodFilter>, MethodRouter<ModuleCtx>)>,
 }
 
 impl std::fmt::Debug for PathRoutes {
@@ -87,7 +88,9 @@ impl RouteTable {
             routes
                 .methods
                 .insert(spec.method.as_str().to_owned(), Arc::new(entry));
-            routes.handlers.push((owner, spec.handler.clone()));
+            // Validation guarantees a standard method.
+            let filter = MethodFilter::try_from(spec.method.clone()).ok();
+            routes.handlers.push((owner, filter, spec.handler.clone()));
         }
         for (owner, spec) in all.get::<ProtocolSpec>() {
             let routes = paths.entry(spec.path.to_owned()).or_default();
@@ -96,7 +99,7 @@ impl RouteTable {
                 meta: spec.meta.clone(),
             };
             routes.protocol = Some((spec.methods.clone(), Arc::new(entry)));
-            routes.handlers.push((owner, spec.handler.clone()));
+            routes.handlers.push((owner, None, spec.handler.clone()));
         }
         Ok(Self { paths })
     }
@@ -108,12 +111,18 @@ impl RouteTable {
         let mut router = Router::new();
         for (path, routes) in &self.paths {
             let mut merged: Option<MethodRouter> = None;
-            for (owner, handler) in &routes.handlers {
+            for (owner, filter, handler) in &routes.handlers {
                 let ctx = contexts
                     .entry(owner)
                     .or_insert_with(|| ctx_of(owner))
                     .clone();
-                let handler = handler.clone().with_state(ctx);
+                let handler: MethodRouter = handler.clone().with_state(ctx);
+                // A REST handler serves only its declared method, whatever methods its
+                // `MethodRouter` was built with.
+                let handler = match filter {
+                    Some(filter) => on_service(*filter, handler),
+                    None => handler,
+                };
                 merged = Some(match merged {
                     Some(existing) => existing.merge(handler),
                     None => handler,
@@ -184,11 +193,14 @@ fn meta_problem(meta: &RouteMeta, kind: RouteKind) -> Option<&'static str> {
     }
 }
 
-/// Collects one kind's errors: per-route problems, and routes whose `shape` key is taken.
+/// Collects one kind's errors: per-route problems, routes whose key is taken, and
+/// templates axum's router refuses (malformed, or conflicting with another).
 struct Checker {
     kind: &'static str,
     errors: Vec<ContributionError>,
     seen: BTreeMap<String, &'static str>,
+    templates: matchit::Router<()>,
+    inserted: BTreeMap<String, &'static str>,
 }
 
 impl Checker {
@@ -197,6 +209,41 @@ impl Checker {
             kind,
             errors: Vec::new(),
             seen: BTreeMap::new(),
+            templates: matchit::Router::new(),
+            inserted: BTreeMap::new(),
+        }
+    }
+
+    /// Inserts `template` the way axum will, once per distinct template.
+    fn template(&mut self, module: &'static str, template: &str) {
+        if self.inserted.contains_key(template) {
+            return;
+        }
+        if template
+            .split('/')
+            .any(|segment| segment.starts_with(':') || segment.starts_with('*'))
+        {
+            self.reject(
+                module,
+                template,
+                "use `{name}` and `{*name}` for parameters",
+            );
+            return;
+        }
+        match self.templates.insert(template, ()) {
+            Ok(()) => {
+                self.inserted.insert(template.to_owned(), module);
+            }
+            Err(matchit::InsertError::Conflict { with }) => {
+                let first = self.inserted.get(&with).copied().unwrap_or(module);
+                self.errors.push(ContributionError {
+                    modules: vec![first, module],
+                    kind: self.kind,
+                    item: template.to_owned(),
+                    reason: format!("the path conflicts with `{with}`"),
+                });
+            }
+            Err(error) => self.reject(module, template, &error.to_string()),
         }
     }
 
@@ -209,14 +256,20 @@ impl Checker {
         });
     }
 
+    /// Records `key`, or reports it against the module that registered it first.
     fn unique(&mut self, module: &'static str, key: String) {
-        if let Some(first) = self.seen.insert(key.clone(), module) {
-            self.errors.push(ContributionError {
-                modules: vec![first, module],
-                kind: self.kind,
-                item: key,
-                reason: "the route is registered twice".to_owned(),
-            });
+        match self.seen.entry(key) {
+            std::collections::btree_map::Entry::Vacant(vacant) => {
+                vacant.insert(module);
+            }
+            std::collections::btree_map::Entry::Occupied(taken) => {
+                self.errors.push(ContributionError {
+                    modules: vec![*taken.get(), module],
+                    kind: self.kind,
+                    item: taken.key().clone(),
+                    reason: "the route is registered twice".to_owned(),
+                });
+            }
         }
     }
 
@@ -245,6 +298,10 @@ impl ContributionValidator for RestRouteValidator {
             if let Some(reason) = meta_problem(&spec.meta, RouteKind::Rest) {
                 check.reject(owner, &item(), reason);
             }
+            if MethodFilter::try_from(spec.method.clone()).is_err() {
+                check.reject(owner, &item(), "REST routes use standard HTTP methods");
+            }
+            check.template(owner, &path);
             check.unique(owner, format!("{} {}", spec.method, shape(&path)));
         }
         check.finish()
@@ -275,6 +332,7 @@ impl ContributionValidator for ProtocolRouteValidator {
             if let Some(reason) = meta_problem(&spec.meta, RouteKind::Protocol) {
                 check.reject(owner, spec.path, reason);
             }
+            check.template(owner, spec.path);
             check.unique(owner, shape(spec.path));
         }
         check.finish()
@@ -416,12 +474,65 @@ mod tests {
     fn duplicate_route_fails_startup() {
         let found = errors(vec![TestModule::new("files", |c| {
             c.add(rest(1, Method::GET, "/folders/{id}", "a"))
-                .add(rest(1, Method::GET, "/folders/{folder}", "b"))
+                .add(rest(1, Method::GET, "/folders/{id}", "b"))
                 .add(rest(1, Method::POST, "/folders/{id}", "c"));
         })]);
         assert_eq!(found.len(), 1, "{found:?}");
         assert_eq!(found[0].0, ["files", "files"]);
         assert_eq!(found[0].1, "GET /api/files/v1/folders/{}");
+    }
+
+    #[test]
+    fn conflicting_or_malformed_templates_fail_startup() {
+        let found = errors(vec![TestModule::new("files", |c| {
+            c.add(rest(1, Method::GET, "/folders/{id}", "a"))
+                .add(rest(1, Method::POST, "/folders/{folder}", "b"))
+                .add(rest(1, Method::GET, "/blobs/{*rest}/meta", "c"))
+                .add(rest(1, Method::GET, "/old/:id", "d"));
+        })]);
+        let mut items: Vec<_> = found.iter().map(|(_, item, _)| item.as_str()).collect();
+        items.sort_unstable();
+        assert_eq!(
+            items,
+            [
+                "/api/files/v1/blobs/{*rest}/meta",
+                "/api/files/v1/folders/{folder}",
+                "/api/files/v1/old/:id",
+            ],
+            "{found:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn rest_handler_serves_only_its_declared_method() {
+        let app = app(vec![TestModule::new("files", |c| {
+            c.add(RouteSpec::new(
+                1,
+                Method::POST,
+                "/x",
+                get(|| async { "get handler" }).post(|| async { "post" }),
+                Operation::new(),
+            ));
+        })]);
+        let (status, _, body) = send(app.clone(), "POST", "/api/files/v1/x", &[]).await;
+        assert_eq!((status, body.as_str()), (StatusCode::OK, "post"));
+        let (status, _, _) = send(app, "GET", "/api/files/v1/x", &[]).await;
+        assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+    }
+
+    #[test]
+    fn duplicate_names_the_first_module() {
+        let found = errors(vec![TestModule::new("files", |c| {
+            for body in ["a", "b", "c"] {
+                c.add(rest(1, Method::GET, "/x", body));
+            }
+        })]);
+        assert_eq!(found.len(), 2);
+        assert!(
+            found
+                .iter()
+                .all(|(modules, _, _)| modules == &["files", "files"])
+        );
     }
 
     #[test]
