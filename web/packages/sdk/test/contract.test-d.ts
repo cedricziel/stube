@@ -1,0 +1,60 @@
+import { describe, expectTypeOf, it } from "vitest";
+import {
+  CONTRACT_VERSION,
+  type BackgroundContext,
+  type ModuleBundle,
+  type ModuleContext,
+  type MountHandle,
+  type WindowHandle,
+} from "@stube/sdk";
+
+describe("web contract", () => {
+  it("module_context_exposes_window_handle", () => {
+    expectTypeOf<ModuleContext["window"]>().toEqualTypeOf<WindowHandle>();
+    expectTypeOf<WindowHandle["setTitle"]>().toEqualTypeOf<
+      (title: string) => void
+    >();
+    expectTypeOf<ModuleContext["session"]["kind"]>().toEqualTypeOf<
+      "user" | "link"
+    >();
+    expectTypeOf<
+      ModuleContext["dnd"]["pointerDrag"]
+    >().toEqualTypeOf<boolean>();
+  });
+
+  it("background_context_has_no_window", () => {
+    expectTypeOf<BackgroundContext>().not.toHaveProperty("window");
+    expectTypeOf<
+      BackgroundContext["surface"]["slot"]
+    >().toEqualTypeOf<"mini-player">();
+  });
+
+  it("on_before_close_accepts_async_guard", () => {
+    expectTypeOf(async () => Promise.resolve(false)).toExtend<
+      Parameters<WindowHandle["onBeforeClose"]>[0]
+    >();
+  });
+
+  it("contract_version_is_string", () => {
+    expectTypeOf<typeof CONTRACT_VERSION>().toEqualTypeOf<"1.0.0">();
+    expectTypeOf<typeof CONTRACT_VERSION>().toExtend<string>();
+    expectTypeOf<ModuleContext["contractVersion"]>().toEqualTypeOf<string>();
+  });
+
+  it("progress_accepts_null_to_end", () => {
+    expectTypeOf<ModuleContext["progress"]>().parameter(1).toEqualTypeOf<{
+      label: string;
+      done: number;
+      total: number | null;
+    } | null>();
+  });
+
+  it("bundle_entry_mounts_into_element", () => {
+    expectTypeOf<ModuleBundle["mount"]>().toEqualTypeOf<
+      (
+        el: HTMLElement,
+        ctx: ModuleContext,
+      ) => MountHandle | Promise<MountHandle>
+    >();
+  });
+});

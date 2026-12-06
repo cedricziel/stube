@@ -1,0 +1,220 @@
+/**
+ * The web module contract (design D3), version 1.0.0: what a module bundle exports and what
+ * every host (web shell, share page, mobile webview) hands it.
+ */
+
+/** Stops a subscription or releases a registration. */
+export type Unsubscribe = () => void;
+
+/** What `mount` and background mounts return; the host calls `unmount` once. */
+export interface MountHandle {
+  unmount(): void | Promise<void>;
+}
+
+/** Mounts a background surface (design D12) into `el`. */
+export type BackgroundMount = (
+  el: HTMLElement,
+  ctx: BackgroundContext,
+) => MountHandle | Promise<MountHandle>;
+
+/** The exports of a bundle's entry module. */
+export interface ModuleBundle {
+  /** Runs once per window. */
+  mount(
+    el: HTMLElement,
+    ctx: ModuleContext,
+  ): MountHandle | Promise<MountHandle>;
+  /** Background surfaces by id, started with `ctx.background.start`. */
+  readonly backgrounds?: Readonly<Record<string, BackgroundMount>>;
+}
+
+/** A Stube object as modules pass it around: in intents, drags and object lookups. */
+export interface ObjectRef {
+  /** A global id, `stube:<module>:<type>:<uuid>`. */
+  readonly id: string;
+  /** `<module>/<type>`, matching the id. */
+  readonly type: string;
+  readonly title?: string;
+  readonly mime?: string;
+  /** Module-qualified client route (`/files/folder/<id>`), when known. */
+  readonly deep_link?: string;
+}
+
+/** Why a window was opened with objects or files. */
+export type Intent =
+  | { readonly kind: "open"; readonly objects: readonly ObjectRef[] }
+  | {
+      readonly kind: "share";
+      readonly objects?: readonly ObjectRef[];
+      readonly files?: readonly File[];
+    };
+
+/** Who the module runs for. A `link` session is a public share link (design D27). */
+export interface SessionInfo {
+  readonly kind: "user" | "link";
+  readonly accountId: string | null;
+  readonly householdId: string;
+  readonly role: string;
+  readonly displayName: string;
+  readonly locale: string;
+  readonly timeZone: string;
+  readonly scopes: readonly string[];
+}
+
+/** Same-origin API access; the host adds credentials, CSRF and idempotency headers. */
+export interface ApiAccess {
+  fetch(path: string, init?: RequestInit): Promise<Response>;
+}
+
+export interface ThemeState {
+  readonly scheme: "light" | "dark";
+  readonly contrast: "normal" | "more";
+  readonly reducedMotion: boolean;
+  onChange(cb: (theme: ThemeState) => void): Unsubscribe;
+}
+
+/** A `StateChange` (collection `<module>/<type>` → state per household), or a resync request. */
+export type CollectionEvent =
+  | {
+      readonly kind: "changed";
+      readonly changed: Readonly<
+        Record<string, Readonly<Record<string, string>>>
+      >;
+    }
+  | { readonly kind: "reset" };
+
+/** The shared event stream (design D10), filtered to collections. */
+export interface EventAccess {
+  subscribe(
+    collections: readonly string[],
+    cb: (event: CollectionEvent) => void,
+  ): Unsubscribe;
+}
+
+export interface ObjectAccess {
+  /** Opens an object in the module that shows it (design D3, `openObject` resolution). */
+  open(
+    idOrRef: string | ObjectRef,
+    opts?: { readonly mime?: string; readonly newWindow?: boolean },
+  ): Promise<void>;
+  resolve(ids: readonly string[]): Promise<readonly ObjectRef[]>;
+}
+
+export type DropEffect = "copy" | "move" | "link";
+
+/** The `application/x-stube-object` drag payload (design D13). */
+export interface ObjectPayload {
+  readonly v: 1;
+  readonly items: readonly ObjectRef[];
+  readonly source: { readonly module: string; readonly window: string };
+}
+
+/** Drag and drop between windows (design D13). */
+export interface DragAndDrop {
+  /** False where pointer dragging does not work; modules hide drag affordances then. */
+  readonly pointerDrag: boolean;
+  draggable(
+    el: HTMLElement,
+    getPayload: () => readonly ObjectRef[],
+    opts: { readonly label: string; readonly effects?: readonly DropEffect[] },
+  ): Unsubscribe;
+  dropTarget(
+    el: HTMLElement,
+    opts: {
+      readonly label: string;
+      /** `<module>/<type>` or `<module>/*`. */
+      readonly accept: readonly string[];
+      readonly effects?: readonly DropEffect[];
+      onDrop(payload: ObjectPayload, effect: DropEffect): void;
+    },
+  ): Unsubscribe;
+  /** Opens the host's "Send to…" dialog, the keyboard alternative to dragging. */
+  offer(items: readonly ObjectRef[]): void;
+}
+
+/** Background surfaces of this module (design D12). */
+export interface BackgroundControl {
+  start(surfaceId: string, input?: unknown): Promise<void>;
+  stop(surfaceId: string): void;
+  running(surfaceId: string): boolean;
+}
+
+export interface ToastOptions {
+  readonly kind?: "info" | "success" | "error";
+  readonly action?: { readonly label: string; run(): void };
+}
+
+/** One task's progress in the tray; `total: null` is indeterminate. */
+export interface ProgressState {
+  label: string;
+  done: number;
+  total: number | null;
+}
+
+/** What windows and background surfaces share. */
+export interface BaseContext {
+  /** The host's contract version, always a string such as `"1.0.0"`. */
+  readonly contractVersion: string;
+  readonly module: { readonly id: string; readonly version: string };
+  /** The module's URL prefix, such as `/app/files`. */
+  readonly basePath: string;
+  readonly session: SessionInfo;
+  readonly api: ApiAccess;
+  readonly theme: ThemeState;
+  readonly events: EventAccess;
+  readonly objects: ObjectAccess;
+  readonly dnd: DragAndDrop;
+  readonly background: BackgroundControl;
+  /** Reports a long-running task; `null` ends it. */
+  progress(taskId: string, state: ProgressState | null): void;
+  toast(message: string, opts?: ToastOptions): void;
+  openModule(
+    moduleId: string,
+    path?: string,
+    opts?: { readonly newWindow?: boolean },
+  ): Promise<void>;
+  /** Aborted when this mount ends. */
+  readonly signal: AbortSignal;
+}
+
+export type WindowState = "normal" | "maximized" | "minimized";
+
+export interface WindowHandle {
+  /** `w_<uuidv7>`, stable across reloads. */
+  readonly id: string;
+  readonly presentation: "window" | "fullscreen";
+  readonly focused: boolean;
+  readonly state: WindowState;
+  setTitle(title: string): void;
+  setBadge(count: number | null): void;
+  focus(): void;
+  close(): void;
+  onStateChange(cb: (window: WindowHandle) => void): Unsubscribe;
+  /** A guard that answers `false` keeps the window open. */
+  onBeforeClose(cb: () => boolean | Promise<boolean>): Unsubscribe;
+}
+
+/** A module-relative route (`/folder/<id>`); `basePath + path` is the URL. */
+export interface Route {
+  readonly path: string;
+  readonly query: URLSearchParams;
+}
+
+/** What a window's `mount` receives. */
+export interface ModuleContext extends BaseContext {
+  readonly window: WindowHandle;
+  readonly route: Route;
+  onRouteChange(cb: (route: Route) => void): Unsubscribe;
+  navigate(path: string, opts?: { readonly replace?: boolean }): void;
+  readonly intent: Intent | null;
+}
+
+/** What a background surface's mount receives: no window, a slot instead. */
+export interface BackgroundContext extends BaseContext {
+  readonly surface: {
+    readonly id: string;
+    readonly slot: "mini-player";
+    close(): void;
+    onInput(cb: (input: unknown) => void): Unsubscribe;
+  };
+}

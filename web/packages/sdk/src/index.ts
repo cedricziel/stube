@@ -1,2 +1,13 @@
 /** Version of the web module contract (design D3, D4); the package major equals its major. */
 export const CONTRACT_VERSION = "1.0.0";
+
+export type * from "./contract.ts";
+export {
+  isGlobalId,
+  MAX_PAYLOAD_BYTES,
+  MAX_PAYLOAD_ITEMS,
+  OBJECT_PAYLOAD_MIME,
+  ObjectPayloadError,
+  parseObjectPayload,
+  serializeObjectPayload,
+} from "./payload.ts";
