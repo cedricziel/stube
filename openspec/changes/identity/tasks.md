@@ -41,7 +41,6 @@ Each numbered group is one PR (< ~500 changed lines). Write the named test first
 - [x] 6.1 Migration `0005_sessions`; session create/lookup by hash, 7 d idle / 30 d absolute, `__Host-` cookie attributes; prove with `tests/sessions.rs::idle_session_expires` and `tests/sessions.rs::cookie_attributes_are_strict`
 - [x] 6.2 askama base layout, CSP with `frame-ancestors 'none'`, CSRF token + Origin check; prove with `tests/pages.rs::foreign_origin_post_is_403` and `tests/pages.rs::pages_send_csp`
 - [x] 6.3 `/login`, `/login/password`, `/login/recovery` (restricted session), `/logout` with generic failure text; starting a passkey sign-in ceremony counts in a `passkey_start:ip` bucket (60 per 15 min), so unauthenticated starts cannot grow `core.webauthn_ceremonies` without bound; prove with `tests/pages.rs::wrong_totp_and_unknown_user_render_same_body` and `tests/pages.rs::restricted_session_only_reaches_account_security`
-- [ ] 6.4 Session cookie never authenticates `/api` or `/mcp`; prove with `tests/sessions.rs::cookie_is_not_a_bearer`
 
 ## 7. Session-backed credential page
 
@@ -95,6 +94,7 @@ Each numbered group is one PR (< ~500 changed lines). Write the named test first
 - [ ] 14.2 `POST /oauth/revoke` (refresh → family + sid, access → jti; PATs and foreign tokens no-op 200); prove with `tests/revoke.rs::logout_reaches_access_tokens` and `tests/revoke.rs::foreign_client_revocation_is_noop`
 - [ ] 14.3 `POST /oauth/introspect` limited to the caller's own tokens; prove with `tests/introspect.rs::foreign_token_is_inactive`
 - [ ] 14.4 Wire `token_verifier(Api)` into the gateway's authentication layer in the `stube` binary; prove with `stube` test `api_accepts_identity_issued_token`
+- [ ] 14.5 Session cookie never authenticates `/api` or `/mcp` (moved from 6.4: it needs the bearer verifier); prove with `tests/sessions.rs::cookie_is_not_a_bearer`
 
 ## 15. Personal access tokens and app passwords
 
