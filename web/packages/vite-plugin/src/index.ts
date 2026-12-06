@@ -20,7 +20,12 @@ import {
 } from "./shared.ts";
 
 export type { BundleMetadata, BundleOptions, Runtime } from "./metadata.ts";
-export type { SharedSpecifiers } from "./shared.ts";
+export { budgetError } from "./budget.ts";
+export {
+  generateSharedSpecifiers,
+  type SharedSpecifiers,
+  writeSharedSpecifiers,
+} from "./shared.ts";
 
 export interface StubeOptions extends BundleOptions {
   /** The module's entry, relative to the Vite root. Default `src/index.ts`. */

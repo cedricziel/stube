@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { generateSharedSpecifiers } from "../scripts/shared-specifiers.ts";
+import { generateSharedSpecifiers } from "../src/shared.ts";
 import { ROOT, sharedSpecifiers } from "../src/shared.ts";
 import { buildFixture, buildSource } from "./build.ts";
 

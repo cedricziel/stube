@@ -1,0 +1,31 @@
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--desktop);
+  color: var(--ink);
+  font: var(--type-body);
+  font-family: var(--font-sans);
+}
+
+/* Shown by main.ts on a browser without import maps, or after 3 s when modules never ran. */
+.unsupported {
+  visibility: hidden;
+  max-width: 36rem;
+  margin: var(--space-16) auto;
+  padding: var(--space-6);
+  animation: show-unsupported 0s 3s forwards;
+}
+
+.unsupported.shown {
+  visibility: visible;
+}
+
+@keyframes show-unsupported {
+  to {
+    visibility: visible;
+  }
+}
