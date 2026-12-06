@@ -36,3 +36,15 @@ export interface CreatedInvitation {
   /** `<public_url>/invite/<token>`; the server keeps only the token's hash. */
   readonly url: string;
 }
+
+/**
+ * An item of `GET /api/v1/household/modules` (core-foundation D14). Disabled modules carry no
+ * `surface`; `content_reads` is the manifest declaration (reconciliation F21).
+ */
+export interface HouseholdModule {
+  readonly id: string;
+  readonly version: string;
+  readonly enabled: boolean;
+  readonly surface?: { readonly nav?: { readonly name: string } | null } | null;
+  readonly content_reads?: readonly string[];
+}
