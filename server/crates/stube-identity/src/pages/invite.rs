@@ -97,7 +97,7 @@ impl InvitePage {
 /// `GET /invite/{token}`.
 pub(super) async fn page(
     State(pages): State<Pages>,
-    Path(token): Path<String>,
+    Path(InvitePath { token }): Path<InvitePath>,
     request: Request,
 ) -> Response {
     let ip = pages.request_ip(&request);
@@ -129,6 +129,13 @@ pub(super) async fn page(
     render(&page, StatusCode::OK)
 }
 
+/// The invitation's path, by name: the server mounts this page under its own
+/// catch-all, whose parameter axum passes along too.
+#[derive(Deserialize)]
+pub(super) struct InvitePath {
+    token: String,
+}
+
 #[derive(Deserialize)]
 struct InviteForm {
     #[serde(default)]
@@ -142,7 +149,7 @@ struct InviteForm {
 /// `POST /invite/{token}`: joins as the signed-in account, or creates one.
 pub(super) async fn submit(
     State(pages): State<Pages>,
-    Path(token): Path<String>,
+    Path(InvitePath { token }): Path<InvitePath>,
     request: Request,
 ) -> Response {
     let ip = pages.request_ip(&request);

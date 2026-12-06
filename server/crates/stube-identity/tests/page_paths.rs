@@ -61,3 +61,35 @@ async fn every_page_route_is_mounted_by_page_paths() {
     }
     assert!(missing.is_empty(), "not in PAGE_PATHS: {missing:?}");
 }
+
+/// The binary's mount captures its own path parameters, which axum passes on
+/// to the pages' extractors: a parameter in `PAGE_PATHS` is a catch-all, and
+/// pages extract named `…Path` structs, which ignore it, never a bare value or
+/// tuple that would count it too.
+#[test]
+fn page_paths_leave_page_parameters_alone() {
+    for path in stube_identity::PAGE_PATHS {
+        assert!(
+            path.split('/')
+                .all(|segment| !segment.starts_with('{') || segment == "{*rest}"),
+            "{path}: mount parameters are `{{*rest}}`"
+        );
+    }
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = vec![src.join("pages"), src.join("oauth")];
+    while let Some(path) = files.pop() {
+        if path.is_dir() {
+            files.extend(std::fs::read_dir(&path).unwrap().map(|e| e.unwrap().path()));
+            continue;
+        }
+        let source = std::fs::read_to_string(&path).unwrap();
+        for extracted in source.split("Path<").skip(1) {
+            let ty = &extracted[..extracted.find('>').unwrap_or(extracted.len())];
+            assert!(
+                ty.ends_with("Path") && ty.starts_with(char::is_uppercase),
+                "{}: `Path<{ty}>`; extract a named `…Path` struct",
+                path.display()
+            );
+        }
+    }
+}
