@@ -21,3 +21,19 @@ export interface SessionItem {
   /** True for the session this request came from. */
   readonly current: boolean;
 }
+
+/** An app password from `GET /api/v1/me/app-passwords` (identity group 15; shape assumed). */
+export interface AppPassword {
+  readonly id: string;
+  readonly name: string;
+  /** The value's first characters, to tell passwords apart. */
+  readonly prefix: string;
+  readonly scopes: readonly string[];
+  readonly created_at: string;
+  readonly last_used_at: string | null;
+}
+
+/** `POST /api/v1/me/app-passwords`: the new app password with its value, sent only once. */
+export interface CreatedAppPassword extends AppPassword {
+  readonly password: string;
+}
