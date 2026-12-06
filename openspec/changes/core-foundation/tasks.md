@@ -134,7 +134,7 @@ Requires: jobs-and-events group 3 ("Enqueue, dedup and fairness"); jobs-and-even
 
 Requires: api-gateway group 1 ("stube-sdk: extractors and route contracts (scope `core`)"); api-gateway group 7 ("stube-gateway: household binding and module enablement (scope `server`)"); authorization group 5 ("Consistency, cache, batch and access"); mcp-host group 6 ("Core tools and parity harness")
 
-- [ ] 19.1 Add `ObjectResolver`, `ObjectSummary` and the one-resolver-per-type validator; prove with failing test `contributions::tests::second_resolver_for_a_type_is_refused`
+- [ ] 19.1 Add `ObjectResolver`, `ObjectSummary` (its `icon` documented as a name in `stube_sdk::icons::NAMES`, client-architecture amendment C4) and the one-resolver-per-type validator; prove with failing test `contributions::tests::second_resolver_for_a_type_is_refused`
 - [ ] 19.2 `POST /api/v1/objects/resolve` (grouping, enablement filter, `check_batch`, order, `not_found`); prove with failing tests `tests/resolve.rs::mixed_modules_in_request_order`, `tests/resolve.rs::invisible_and_missing_are_indistinguishable`, `tests/resolve.rs::disabled_module_ids_are_not_found`, `tests/resolve.rs::too_many_or_malformed_ids_point_at_field`
 - [ ] 19.3 MCP `core_resolve` with a parity case; prove with failing tests `tests/parity.rs::core_resolve_matches_rest`, `tests/parity.rs::core_resolve_hides_invisible_ids`
 

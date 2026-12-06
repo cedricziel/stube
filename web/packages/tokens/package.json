@@ -9,6 +9,8 @@
     "./tokens.css": "./dist/tokens.css",
     "./typography.css": "./dist/typography.css",
     "./fonts.css": "./dist/fonts.css",
+    "./icons": "./dist/icons.ts",
+    "./icons.svg": "./dist/icons.svg",
     "./fonts/*": "./fonts/*"
   }
 }

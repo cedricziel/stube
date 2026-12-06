@@ -10,6 +10,7 @@ pub mod contributions;
 pub mod ctx;
 pub mod household_modules;
 pub mod http;
+pub mod icons;
 pub mod idempotency;
 pub mod ids;
 mod migration;

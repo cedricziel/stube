@@ -24,6 +24,14 @@ void main() {
     expect(StubeText.code.fontFamily, StubeFonts.mono);
     expect(StubeText.body.fontSize, 15.0);
   });
+
+  test('icons_match_the_registry', () {
+    final registry = jsonDecode(
+      _repoFile('design/icons/icons.json').readAsStringSync(),
+    ) as Map<String, Object?>;
+    expect(stubeIcons.keys, containsAll(registry.keys));
+    expect(stubeIcons['files'], contains('stroke-width="1.75"'));
+  });
 }
 
 /// A file of the repository, found from any working directory inside it.

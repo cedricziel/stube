@@ -12,3 +12,5 @@ catalog:
   # or svelte-check.
   typescript: 6.0.3
   "@sveltejs/vite-plugin-svelte": 7.3.3
+  # Icon source (design D19); bump deliberately, icons.json names must exist in it.
+  lucide-static: 1.82.0

@@ -42,7 +42,7 @@ const local = (path: string): string =>
   identifier(camel(path.split(".").pop() ?? path), path);
 
 /** A single-quoted Dart string literal. */
-const dartString = (text: string): string =>
+export const dartString = (text: string): string =>
   `'${text.replace(/[\\'$]/g, (c) => `\\${c}`)}'`;
 
 /** The `StubeFonts` member of a font-family alias (`{font.family.mono}` → `mono`). */

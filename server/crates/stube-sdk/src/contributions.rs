@@ -860,7 +860,7 @@ mod tests {
         let valid = claims(vec![("music", |c| {
             c.add(
                 ClientSurface::new()
-                    .nav("Music", "music-note")
+                    .nav("Music", "music")
                     .route("/music/album/{id}")
                     .open_with("audio/flac", "/music/play/{id}")
                     .share_target("audio/*", "/music/import")
@@ -911,6 +911,23 @@ mod tests {
                 "{name}: {errors:?}"
             );
         }
+    }
+
+    #[test]
+    fn unknown_nav_icon_is_refused() {
+        let errors = claims(vec![("music", |c| {
+            c.add(ClientSurface::new().nav("Music", "music-note"));
+        })])
+        .unwrap_err();
+
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].kind, "client-surface");
+        assert!(
+            errors[0]
+                .reason
+                .contains("`music-note` is not in the shared icon set"),
+            "{errors:?}"
+        );
     }
 
     #[test]

@@ -2,7 +2,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { checkContrast } from "./contrast.ts";
-import { FONTS_DIR, fontErrors } from "./fonts.ts";
+import { FONTS_DIR, fontErrors, loadFontLock } from "./fonts.ts";
+import { buildIcons, loadIconMap, noticeErrors } from "./icons.ts";
 import { handwrittenErrors, roleErrors, syncErrors } from "./sync.ts";
 import { outputs } from "./generate.ts";
 import {
@@ -35,16 +36,23 @@ if (import.meta.main) {
     ...handwrittenErrors(sources),
     ...roleErrors(sources),
   ];
-  const fonts = fontErrors(FONTS_DIR);
-  // Contrast and generation need resolvable sources and a valid font lock; the font check
-  // itself needs neither, so it always runs.
+  const iconSet = buildIcons(loadIconMap());
+  // Contrast and generation need resolvable sources, a valid font lock and valid icons; those
+  // checks need nothing else, so they always run.
+  const blocking = [
+    ...sourceErrors,
+    ...fontErrors(FONTS_DIR),
+    ...iconSet.errors,
+    ...noticeErrors(),
+  ];
   const failures =
-    sourceErrors.length > 0 || fonts.length > 0
-      ? [...sourceErrors, ...fonts]
+    blocking.length > 0
+      ? blocking
       : [
-          ...staleOutputs(outputs(sources), read).map(
-            (path) => `${path} is stale: run make tokens`,
-          ),
+          ...staleOutputs(
+            outputs(sources, loadFontLock(), iconSet.icons),
+            read,
+          ).map((path) => `${path} is stale: run make tokens`),
           ...checkContrast(sources),
         ];
   for (const failure of failures) console.error(`tokens-check: ${failure}`);

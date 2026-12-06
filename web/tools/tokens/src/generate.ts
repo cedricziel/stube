@@ -5,12 +5,20 @@ import { renderTokensCss, renderTypographyCss } from "./css.ts";
 import { loadSources, ROOT, TOKENS_DIR, type Sources } from "./model.ts";
 import { renderDart } from "./dart.ts";
 import { loadFontLock, renderFontsCss, type FontLock } from "./fonts.ts";
+import {
+  loadIcons,
+  renderIconsDart,
+  renderIconsRust,
+  renderIconsTs,
+  renderSprite,
+} from "./icons.ts";
 import { renderTokensTs } from "./ts.ts";
 
 /** Generated files by path relative to the repository root. */
 export function outputs(
   sources: Sources,
   fonts: FontLock = loadFontLock(),
+  icons: Map<string, string> = loadIcons(),
 ): Map<string, string> {
   return new Map([
     ["web/packages/tokens/dist/fonts.css", renderFontsCss(fonts)],
@@ -20,6 +28,13 @@ export function outputs(
     [
       "clients/packages/stube_tokens/lib/src/tokens.g.dart",
       renderDart(sources),
+    ],
+    ["web/packages/tokens/dist/icons.svg", renderSprite(icons)],
+    ["web/packages/tokens/dist/icons.ts", renderIconsTs(icons)],
+    ["server/crates/stube-sdk/src/icons.rs", renderIconsRust(icons)],
+    [
+      "clients/packages/stube_tokens/lib/src/icons.g.dart",
+      renderIconsDart(icons),
     ],
   ]);
 }
