@@ -3,7 +3,7 @@
 //! household; the modules enabled for it, with their surfaces and bundles;
 //! the system apps the role may open; and the features the server offers.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
 
 use axum::Extension;
@@ -15,8 +15,8 @@ use http::{HeaderValue, Method};
 use serde::Serialize;
 use serde_json::value::RawValue;
 use sha2::{Digest as _, Sha256};
-use stube_db::Db;
 use stube_db::households::Households;
+use stube_db::{Db, ModuleTxSource};
 use stube_identity::accounts::Accounts;
 use stube_sdk::contributions::AllContributions;
 use stube_sdk::openapi::openapi::path::OperationBuilder;
@@ -24,8 +24,8 @@ use stube_sdk::surface::ClientSurface;
 use stube_sdk::web::{Runtime, WebBundle};
 use stube_sdk::web_contract::WEB_CONTRACT_VERSION;
 use stube_sdk::{
-    Contributions, CoreProblem, ETag, IfNoneMatch, ModuleCtx, ModuleError, Principal,
-    PrincipalKind, Problem, Role, RouteMeta, RouteSpec, ScopeLevel,
+    CORE_ID, Contributions, CoreProblem, ETag, HouseholdId, IfNoneMatch, ModuleCtx, ModuleError,
+    Principal, PrincipalKind, Problem, Role, RouteMeta, RouteSpec, ScopeLevel,
 };
 
 use crate::Shell;
@@ -34,8 +34,9 @@ use crate::validator::SHELL_SVELTE;
 /// The manifest's path under `/api/v1`.
 const PATH: &str = "/ui/manifest";
 
-/// The services of a started core, set once it started. The route is
-/// contributed when the server loads; until then it answers `not-ready`.
+/// The services of a started core, set once it started. The manifest and
+/// desktop routes are contributed when the server loads; until then they
+/// answer `not-ready`.
 #[derive(Debug, Clone, Default)]
 pub struct ManifestHandle(Arc<OnceLock<ManifestServices>>);
 
@@ -43,14 +44,20 @@ impl ManifestHandle {
     /// Serves `build` from `db` once the core started; later calls change
     /// nothing.
     pub fn start(&self, db: Db, build: ManifestBuild) {
+        // Fails only for an invalid module id, which `core` is not; the
+        // manifest is served either way.
+        let desktops = ModuleTxSource::new(db.clone(), CORE_ID)
+            .inspect_err(|error| tracing::error!(%error, "desktops are unavailable"))
+            .ok();
         let _ = self.0.set(ManifestServices {
             households: Households::new(db.clone()),
             accounts: Accounts::new(db),
+            desktops,
             build,
         });
     }
 
-    fn get(&self) -> Result<&ManifestServices, Problem> {
+    pub(crate) fn get(&self) -> Result<&ManifestServices, Problem> {
         self.0
             .get()
             .ok_or_else(|| Problem::core(CoreProblem::NotReady))
@@ -180,12 +187,15 @@ fn bundle_json(id: &str, bundle: &WebBundle) -> serde_json::Value {
     })
 }
 
-/// What the manifest is built from once the core has started.
+/// What the manifest and the desktop are served from once the core has
+/// started.
 #[derive(Debug)]
-struct ManifestServices {
+pub(crate) struct ManifestServices {
     households: Households,
     accounts: Accounts,
-    build: ManifestBuild,
+    /// Household transactions on `core.web_desktops`.
+    pub(crate) desktops: Option<ModuleTxSource>,
+    pub(crate) build: ManifestBuild,
 }
 
 /// The part of the manifest every household shares, known when the server
@@ -199,6 +209,16 @@ pub struct ManifestBuild {
 }
 
 impl ManifestBuild {
+    /// The ids of the modules of `enabled` with a nav entry, in dock order:
+    /// the apps a desktop pins until its owner changes them.
+    pub(crate) fn pinned<'a>(&'a self, enabled: &BTreeSet<String>) -> Vec<&'a str> {
+        self.modules
+            .iter()
+            .filter(|m| m.surface.nav.is_some() && enabled.contains(m.id))
+            .map(|m| m.id)
+            .collect()
+    }
+
     /// The manifest part of `shell` and the instance's `modules`.
     #[must_use]
     pub fn new(shell: &Shell, mut modules: Vec<ManifestModule>, features: Features) -> Self {
@@ -258,7 +278,10 @@ pub fn contribute(
 ) -> impl Fn(&mut Contributions) -> Result<(), ModuleError> + Send + Sync + 'static {
     let handle = handle.clone();
     move |contributions| {
-        for route in routes(&handle) {
+        for route in routes(&handle)
+            .into_iter()
+            .chain(crate::desktop::routes(&handle))
+        {
             contributions.add(route);
         }
         Ok(())
@@ -284,7 +307,7 @@ struct RuntimeInfo {
 
 #[derive(Serialize)]
 struct HouseholdInfo {
-    id: stube_sdk::HouseholdId,
+    id: HouseholdId,
     name: String,
 }
 
@@ -296,20 +319,7 @@ async fn manifest(
 ) -> Result<Response, Problem> {
     let services = handle.get()?;
     let shared = &services.build;
-    // The desktop belongs to a person in a household: share links, agents
-    // and service accounts have no shell.
-    if principal.kind() != PrincipalKind::User {
-        return Err(Problem::core(CoreProblem::Forbidden));
-    }
-    let Some(household) = principal.household_id() else {
-        return Err(Problem::core(CoreProblem::HouseholdRequired));
-    };
-    if !principal.scopes().has("core:read") {
-        return Err(Problem::core(CoreProblem::Forbidden).with_header(
-            WWW_AUTHENTICATE,
-            HeaderValue::from_static("Bearer error=\"insufficient_scope\", scope=\"core:read\""),
-        ));
-    }
+    let household = household_user(&principal, "core:read")?;
     let name = services
         .households
         .get(household)
@@ -360,6 +370,32 @@ async fn manifest(
     }
     let json = [(CONTENT_TYPE, HeaderValue::from_static("application/json"))];
     Ok((cache, json, etag, body).into_response())
+}
+
+/// The household of `principal`, a person signed in to one with `scope`.
+/// The desktop belongs to a person in a household: share links, agents and
+/// service accounts have no shell, and an `instance:admin` token learns it
+/// needs a household. Such routes leave the scope check to this
+/// ([`ScopeLevel::ExtraOnly`]) so that the token learns that first.
+pub(crate) fn household_user(
+    principal: &Principal,
+    scope: &'static str,
+) -> Result<HouseholdId, Problem> {
+    if principal.kind() != PrincipalKind::User {
+        return Err(Problem::core(CoreProblem::Forbidden));
+    }
+    let Some(household) = principal.household_id() else {
+        return Err(Problem::core(CoreProblem::HouseholdRequired));
+    };
+    if !principal.scopes().has(scope) {
+        let challenge = format!("Bearer error=\"insufficient_scope\", scope=\"{scope}\"");
+        let problem = Problem::core(CoreProblem::Forbidden);
+        return Err(match HeaderValue::from_str(&challenge) {
+            Ok(challenge) => problem.with_header(WWW_AUTHENTICATE, challenge),
+            Err(_) => problem,
+        });
+    }
+    Ok(household)
 }
 
 /// Whether `principal`'s account administers the instance.

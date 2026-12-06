@@ -288,7 +288,7 @@ The window state machine is a pure TypeScript module (`web/shell/src/wm/`) with 
 CREATE TABLE core.web_desktops (
   household_id uuid NOT NULL,
   account_id   uuid NOT NULL,
-  state        jsonb NOT NULL CHECK (octet_length(state::text) <= 65536),
+  state        jsonb NOT NULL CHECK (octet_length(state::text) <= 131072),  -- backstop: jsonb's spaced text exceeds the 64 KiB body, never 2×
   version      bigint NOT NULL DEFAULT 1,
   updated_at   timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (household_id, account_id));
@@ -324,7 +324,7 @@ State document (JSON Schema checked by the server, `v` = 1):
 `app` is a module id or `system:<app>`; `route` is module-qualified (D2). At most 24 windows, routes at most 2,048 characters. `x`, `y`, `w`, `h` are the window's geometry when it is neither snapped nor maximised; `state` is `normal` or `minimized`, and `snap` is where the window is snapped or maximised, also while minimised (`left`, `right`, `top-left`, `top-right`, `bottom-left`, `bottom-right`, `maximized`), or null; the shell recomputes those rectangles from the current area.
 
 - `GET /api/v1/ui/desktop`: `core:read`, `User` principals; 200 with the stored state and `ETag: "<version>"`, or 200 with the default state (pinned = enabled modules with nav entries) and no row written.
-- `PUT /api/v1/ui/desktop`: `core:write`, `User`; replaces the state; optional `If-Match`; `RouteMeta.idempotency = Replay`; body limit 64 KiB (413 `payload-too-large`); schema violations 400 `validation` with pointers.
+- `PUT /api/v1/ui/desktop`: `core:write`, `User`; replaces the state and answers 204 with the new `ETag`; optional `If-Match`; `RouteMeta.idempotency = Replay`; body limit 64 KiB (413 `payload-too-large`); schema violations 400 `validation` with pointers.
 - REST-only (proposal). Per (household, account) because the module set differs per household.
 - The shell saves 2 s after the last change and on `visibilitychange` to hidden (with `fetch(..., { keepalive: true })`), unconditionally (last writer wins between tabs; layout is not worth a merge UI). Compact mode never saves (D15).
 - On load, windows of apps that are no longer in the manifest are dropped; geometry is re-clamped. When the state cannot be read, (an error, or no answer within 5 s), the shell starts with the default state and does not save for the rest of the page's life, so it never overwrites a layout it did not read. A smaller viewport re-clamps windows without saving; the next change saves the layout as shown.
