@@ -15,7 +15,9 @@ use stube_sdk::{HouseholdId, HouseholdTx, Principal, PrincipalKind};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::consistency::{CacheKey, CheckCache, PrincipalKey, TxAuthz, read_revision};
+use crate::consistency::{
+    CacheKey, CheckCache, Memo, PrincipalKey, Snapshot, TxAuthz, read_snapshot,
+};
 use crate::schema::{CompiledSchema, HOUSEHOLD};
 use crate::write::internal;
 
@@ -287,20 +289,30 @@ impl Engine {
         permission: &str,
         object: &ObjectRef,
     ) -> Result<bool, AuthzError> {
-        let subjects = self.subjects(tx, principal).await?;
-        self.check_subjects(tx, &subjects, permission, object).await
+        let snapshot = self.sync(tx).await?;
+        let subjects = self.subjects(tx, principal, snapshot).await?;
+        self.check_at(tx, &subjects, permission, object, snapshot)
+            .await
     }
 
-    /// `S(principal)`, expanded once per transaction and revision.
+    /// `S(principal)`, expanded once per transaction and revision, and again once a
+    /// membership it rests on expired.
     async fn subjects(
         &self,
         tx: &mut HouseholdTx,
         principal: &Principal,
+        snapshot: Snapshot,
     ) -> Result<Arc<SubjectSet>, AuthzError> {
-        self.sync(tx).await?;
         let key = PrincipalKey::of(principal);
         let own = principal.household_id() == Some(tx.household());
-        if let Some(set) = tx.state::<TxAuthz>().subjects.get(&key).filter(|_| own) {
+        let live = |set: &&Arc<SubjectSet>| set.expires.is_none_or(|at| at > snapshot.now);
+        if let Some(set) = tx
+            .state::<TxAuthz>()
+            .subjects
+            .get(&key)
+            .filter(|_| own)
+            .filter(live)
+        {
             return Ok(Arc::clone(set));
         }
         let set = Arc::new(expand(tx, principal).await?);
@@ -308,13 +320,14 @@ impl Engine {
         Ok(set)
     }
 
-    /// Reads the household revision for a top-level call (D6).
-    async fn sync(&self, tx: &mut HouseholdTx) -> Result<i64, AuthzError> {
+    /// Reads the household revision and the database clock, once per top-level
+    /// call (D6).
+    async fn sync(&self, tx: &mut HouseholdTx) -> Result<Snapshot, AuthzError> {
         let household = tx.household();
         let (conn, state) = tx.conn_and_state::<TxAuthz>();
-        let revision = read_revision(conn, household).await?;
-        state.sync(revision);
-        Ok(revision)
+        let snapshot = read_snapshot(conn, household).await?;
+        state.sync(snapshot.revision);
+        Ok(snapshot)
     }
 
     /// Writes tuples (see [`crate::write::write`]) and makes the transaction dirty:
@@ -368,11 +381,12 @@ impl Engine {
         if objects.len() > stube_sdk::authz::MAX_BATCH {
             return Err(AuthzError::BatchTooLarge { got: objects.len() });
         }
-        let subjects = self.subjects(tx, principal).await?;
+        let snapshot = self.sync(tx).await?;
+        let subjects = self.subjects(tx, principal, snapshot).await?;
         let mut granted = Vec::with_capacity(objects.len());
         for object in objects {
             granted.push(
-                self.check_subjects(tx, &subjects, permission, object)
+                self.check_at(tx, &subjects, permission, object, snapshot)
                     .await?,
             );
         }
@@ -394,13 +408,26 @@ impl Engine {
         if subjects.household != Some(tx.household()) {
             return Err(AuthzError::HouseholdRequired);
         }
-        let revision = self.sync(tx).await?;
+        let snapshot = self.sync(tx).await?;
+        self.check_at(tx, subjects, permission, object, snapshot)
+            .await
+    }
+
+    /// One check at the snapshot its top-level call read.
+    async fn check_at(
+        &self,
+        tx: &mut HouseholdTx,
+        subjects: &SubjectSet,
+        permission: &str,
+        object: &ObjectRef,
+        snapshot: Snapshot,
+    ) -> Result<bool, AuthzError> {
         // A dirty transaction holds uncommitted tuples: it neither reads nor fills
         // the shared cache.
         let shared = self.cache.as_ref().filter(|_| !tx.state::<TxAuthz>().dirty);
         let key: CacheKey = (
             tx.household(),
-            revision,
+            snapshot.revision,
             Arc::new(subjects.clone()),
             object.clone(),
             permission.to_owned(),
@@ -409,7 +436,7 @@ impl Engine {
             return Ok(granted);
         }
         let walked = self
-            .walk(tx, subjects, permission, object, Tuples::Live)
+            .walk(tx, subjects, permission, object, Tuples::Live, snapshot)
             .await?;
         if let Some(cache) = shared
             && !walked.tainted
@@ -419,6 +446,7 @@ impl Engine {
                 key,
                 walked.granted,
                 earliest(walked.expires, subjects.expires),
+                snapshot.now,
             );
         }
         Ok(walked.granted)
@@ -443,13 +471,21 @@ impl Engine {
         if objects.len() > stube_sdk::authz::MAX_BATCH {
             return Err(AuthzError::BatchTooLarge { got: objects.len() });
         }
-        let subjects = self.subjects(tx, principal).await?;
+        let snapshot = self.sync(tx).await?;
+        let subjects = self.subjects(tx, principal, snapshot).await?;
         let mut granted = Vec::with_capacity(objects.len());
         for object in objects {
             granted.push(
-                self.walk(tx, &subjects, permission, object, Tuples::WithRemoved)
-                    .await?
-                    .granted,
+                self.walk(
+                    tx,
+                    &subjects,
+                    permission,
+                    object,
+                    Tuples::WithRemoved,
+                    snapshot,
+                )
+                .await?
+                .granted,
             );
         }
         Ok(granted)
@@ -462,6 +498,7 @@ impl Engine {
         permission: &str,
         object: &ObjectRef,
         tuples: Tuples,
+        snapshot: Snapshot,
     ) -> Result<Walked, AuthzError> {
         let household = tx.household();
         let (conn, state) = tx.conn_and_state::<TxAuthz>();
@@ -480,6 +517,7 @@ impl Engine {
             path: Vec::new(),
             memo,
             nodes: 0,
+            now: snapshot.now,
             expires: None,
             depth_exceeded: false,
         };
@@ -549,7 +587,9 @@ struct Walk<'s> {
     columns: (Vec<String>, Vec<Uuid>, Vec<String>),
     /// The nodes on the current path, for cycle cuts.
     path: Vec<(ObjectRef, String)>,
-    memo: &'s mut HashMap<(ObjectRef, String), bool>,
+    memo: &'s mut Memo,
+    /// The database clock of the top-level call: memo entries void before it.
+    now: OffsetDateTime,
     /// Nodes evaluated so far, against [`MAX_NODES`].
     nodes: usize,
     /// The earliest expiry among the tuples read; a cached result lives no longer.
@@ -559,12 +599,13 @@ struct Walk<'s> {
 
 /// One probe: an unexpired tuple on the object with one of the relations naming a
 /// subject in the set.
-/// It also yields the earliest expiry among the granting tuples.
-const DIRECT_LIVE: &str = "SELECT count(*) > 0, min(expires_at) FROM core.authz_tuples \
+/// It yields the longest-lived granting tuple's expiry: any one of them grants.
+const DIRECT_LIVE: &str = "SELECT true, expires_at FROM core.authz_tuples \
     WHERE household_id = $1 AND object_type = $2 AND object_id = $3 AND relation = ANY($4) \
       AND (subject_type, subject_id, coalesce(subject_relation, '')) IN \
           (SELECT * FROM unnest($5::text[], $6::uuid[], $7::text[])) \
-      AND (expires_at IS NULL OR expires_at > clock_timestamp())";
+      AND (expires_at IS NULL OR expires_at > clock_timestamp()) \
+    ORDER BY expires_at DESC NULLS FIRST LIMIT 1";
 
 /// [`DIRECT_LIVE`], also over removed objects' tuples valid when they were removed.
 const DIRECT_WITH_REMOVED: &str = "SELECT EXISTS (SELECT 1 FROM core.authz_tuples \
@@ -615,12 +656,17 @@ impl Walk<'_> {
             if self.path.contains(&key) {
                 return Ok(Outcome::CUT);
             }
-            if let Some(&granted) = self.memo.get(&key) {
+            if let Some(&(granted, expires)) = self.memo.get(&key)
+                && expires.is_none_or(|at| at > self.now)
+            {
+                self.expires = earliest(self.expires, expires);
                 return Ok(Outcome {
                     granted,
                     tainted: false,
                 });
             }
+            // The node's own earliest expiry, kept with its memo entry.
+            let outer = self.expires.take();
             self.path.push(key.clone());
             let outcome = self.node(conn, &key.0, &key.1, depth).await;
             self.path.pop();
@@ -633,8 +679,10 @@ impl Walk<'_> {
                 }
                 other => other?,
             };
+            let own_expires = self.expires;
+            self.expires = earliest(outer, own_expires);
             if !outcome.tainted && !self.subjects.truncated() {
-                self.memo.insert(key, outcome.granted);
+                self.memo.insert(key, (outcome.granted, own_expires));
             }
             Ok(outcome)
         })
@@ -750,7 +798,7 @@ impl Walk<'_> {
             Tuples::Live => DIRECT_LIVE,
             Tuples::WithRemoved => DIRECT_WITH_REMOVED,
         };
-        let (granted, expires): (bool, Option<OffsetDateTime>) = sqlx::query_as(sql)
+        let row: Option<(bool, Option<OffsetDateTime>)> = sqlx::query_as(sql)
             .bind(self.household)
             .bind(&object.type_name)
             .bind(object.id)
@@ -758,11 +806,14 @@ impl Walk<'_> {
             .bind(types)
             .bind(ids)
             .bind(subject_relations)
-            .fetch_one(conn)
+            .fetch_optional(conn)
             .await
             .map_err(internal)?;
+        let Some((true, expires)) = row else {
+            return Ok(false);
+        };
         self.expires = earliest(self.expires, expires);
-        Ok(granted)
+        Ok(true)
     }
 
     /// The objects the unexpired direct `tupleset` tuples of `object` point at.

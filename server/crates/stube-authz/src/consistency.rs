@@ -10,6 +10,7 @@ use sqlx::PgConnection;
 use stube_sdk::authz::{AuthzError, ObjectRef};
 use stube_sdk::principal::Role;
 use stube_sdk::{HouseholdId, Principal, PrincipalKind};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::engine::SubjectSet;
@@ -43,14 +44,30 @@ pub(crate) struct TxAuthz {
     /// The transaction wrote tuples: it never reads or fills the shared cache.
     pub(crate) dirty: bool,
     pub(crate) subjects: HashMap<PrincipalKey, Arc<SubjectSet>>,
-    pub(crate) memo: HashMap<Arc<SubjectSet>, HashMap<(ObjectRef, String), bool>>,
+    pub(crate) memo: HashMap<Arc<SubjectSet>, Memo>,
+}
+
+/// One subject set's results in a transaction: whether it holds, and the earliest
+/// expiry of the tuples the answer rests on (it is void from then on).
+pub(crate) type Memo = HashMap<(ObjectRef, String), (bool, Option<OffsetDateTime>)>;
+
+/// Memoised results a transaction keeps at most before it starts over.
+const MEMO_CAPACITY: usize = 100_000;
+
+/// What a top-level call reads first: the household revision and the database's
+/// clock, which decides every expiry.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Snapshot {
+    pub(crate) revision: i64,
+    pub(crate) now: OffsetDateTime,
 }
 
 impl TxAuthz {
     /// Adopts the revision a top-level call read; another revision (a commit by
     /// another transaction, or this one's writes) drops everything memoised.
     pub(crate) fn sync(&mut self, revision: i64) {
-        if self.revision != Some(revision) {
+        let memoised: usize = self.memo.values().map(HashMap::len).sum();
+        if self.revision != Some(revision) || memoised > MEMO_CAPACITY {
             self.subjects.clear();
             self.memo.clear();
             self.revision = Some(revision);
@@ -133,12 +150,13 @@ impl CheckCache {
         &self,
         key: CacheKey,
         granted: bool,
-        expires: Option<time::OffsetDateTime>,
+        expires: Option<OffsetDateTime>,
+        now: OffsetDateTime,
     ) {
         let ttl = match expires {
             None => CACHE_TTL,
             Some(at) => {
-                let left = at - time::OffsetDateTime::now_utc();
+                let left = at - now;
                 match std::time::Duration::try_from(left) {
                     Ok(left) if !left.is_zero() => left.min(CACHE_TTL),
                     _ => return,
@@ -149,18 +167,21 @@ impl CheckCache {
     }
 }
 
-/// The household's current revision, `0` before its first tuple (one key probe).
-pub(crate) async fn read_revision(
+/// The household's current revision (`0` before its first tuple; one key probe) and
+/// the database clock.
+pub(crate) async fn read_snapshot(
     conn: &mut PgConnection,
     household: HouseholdId,
-) -> Result<i64, AuthzError> {
-    let revision: Option<i64> =
-        sqlx::query_scalar("SELECT revision FROM core.authz_revisions WHERE household_id = $1")
-            .bind(household)
-            .fetch_optional(conn)
-            .await
-            .map_err(internal)?;
-    Ok(revision.unwrap_or(0))
+) -> Result<Snapshot, AuthzError> {
+    let (revision, now): (i64, OffsetDateTime) = sqlx::query_as(
+        "SELECT coalesce((SELECT revision FROM core.authz_revisions WHERE household_id = $1), 0), \
+                clock_timestamp()",
+    )
+    .bind(household)
+    .fetch_one(conn)
+    .await
+    .map_err(internal)?;
+    Ok(Snapshot { revision, now })
 }
 
 #[cfg(test)]
@@ -350,7 +371,7 @@ mod tests {
         let x = user(h, "member");
         let f = folder();
         let engine = engine();
-        let soon = time::OffsetDateTime::now_utc() + time::Duration::milliseconds(800);
+        let soon = time::OffsetDateTime::now_utc() + time::Duration::seconds(2);
         let mut tx = fx.tx(h).await;
         let add = [TupleWrite::expiring(
             TupleKey::new(f.clone(), "viewer", account_of(&x)),
@@ -365,7 +386,7 @@ mod tests {
 
         // No write happens, so the revision stays: only the entry's own expiry can
         // stop it from answering.
-        tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
+        tokio::time::sleep(std::time::Duration::from_millis(2300)).await;
 
         let mut tx = fx.tx(h).await;
         assert!(!engine.check(&mut tx, &x, "view", &f).await.unwrap());
@@ -427,6 +448,86 @@ mod tests {
         assert!(engine.check(&mut tx, &x, "view", &f).await.unwrap());
 
         assert_eq!(cached(&engine), 0);
+    }
+
+    #[tokio::test]
+    async fn long_tx_drops_memoised_grant_at_expiry() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        // X holds view through an expiring tuple; Y through an expiring membership.
+        let (x, y) = (user(h, "guest"), user(h, "guest"));
+        let (f, family) = (folder(), ObjectRef::new("core/group", Uuid::now_v7()));
+        let engine = engine();
+        let soon = time::OffsetDateTime::now_utc() + time::Duration::seconds(2);
+        let members = SubjectRef::new("core/group", family.id).with_relation("member");
+        let mut setup = fx.tx(h).await;
+        let add = [
+            TupleWrite::expiring(TupleKey::new(f.clone(), "viewer", account_of(&x)), soon),
+            TupleWrite::permanent(TupleKey::new(f.clone(), "editor", members)),
+            TupleWrite::expiring(
+                TupleKey::new(family.clone(), "member", account_of(&y)),
+                soon,
+            ),
+        ];
+        engine
+            .write(&mut setup, &admin(h), &add, &[])
+            .await
+            .unwrap();
+        setup.commit().await.unwrap();
+
+        let mut long = fx.tx(h).await;
+        assert!(engine.check(&mut long, &x, "view", &f).await.unwrap());
+        assert!(engine.check(&mut long, &y, "edit", &f).await.unwrap());
+        tokio::time::sleep(std::time::Duration::from_millis(2300)).await;
+
+        // No tuple changed, so the revision did not move: only expiry can end the
+        // memoised grant and the subject set holding the expired membership.
+        assert!(!engine.check(&mut long, &x, "view", &f).await.unwrap());
+        assert!(!engine.check(&mut long, &y, "edit", &f).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn memo_hit_carries_expiry_into_shared_cache() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let x = user(h, "member");
+        let root = folder();
+        let photos: Vec<ObjectRef> = (0..5).map(|_| folder()).collect();
+        let engine = engine();
+        let soon = time::OffsetDateTime::now_utc() + time::Duration::seconds(2);
+        let mut setup = fx.tx(h).await;
+        let mut add = vec![TupleWrite::expiring(
+            TupleKey::new(root.clone(), "viewer", account_of(&x)),
+            soon,
+        )];
+        add.extend(photos.iter().map(|p| {
+            TupleWrite::permanent(TupleKey::new(
+                p.clone(),
+                "parent",
+                SubjectRef::new("files/folder", root.id),
+            ))
+        }));
+        engine
+            .write(&mut setup, &admin(h), &add, &[])
+            .await
+            .unwrap();
+        setup.commit().await.unwrap();
+        let mut tx = fx.tx(h).await;
+        let all = engine
+            .check_batch(&mut tx, &x, "view", &photos)
+            .await
+            .unwrap();
+        assert!(all.iter().all(|g| *g));
+        tx.commit().await.unwrap();
+
+        tokio::time::sleep(std::time::Duration::from_millis(2300)).await;
+
+        // Photos 2..5 got root's answer from the memo; their cache entries must
+        // still end with root's expiring tuple.
+        let mut tx = fx.tx(h).await;
+        for photo in &photos {
+            assert!(!engine.check(&mut tx, &x, "view", photo).await.unwrap());
+        }
     }
 
     fn cached(engine: &Engine) -> u64 {
