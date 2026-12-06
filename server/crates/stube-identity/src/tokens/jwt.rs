@@ -16,7 +16,7 @@ use stube_sdk::{AccountId, HouseholdId};
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
-use super::keys::{ActiveKey, KeyAlg, KeyError};
+use super::keys::{ActiveKey, KeyAlg, KeyError, b64};
 
 /// How long access and ID tokens are valid.
 pub const TOKEN_LIFETIME: Duration = Duration::seconds(600);
@@ -122,10 +122,6 @@ struct Header {
     alg: String,
     typ: String,
     kid: String,
-}
-
-fn b64(bytes: &[u8]) -> String {
-    URL_SAFE_NO_PAD.encode(bytes)
 }
 
 /// Signs `claims` with `key` as a JWS compact serialisation with header

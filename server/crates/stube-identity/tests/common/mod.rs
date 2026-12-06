@@ -169,6 +169,39 @@ impl Fixture {
         .router()
     }
 
+    /// The signing keys on this database and sealer.
+    #[must_use]
+    pub fn signing_keys(&self) -> stube_identity::tokens::keys::SigningKeys {
+        stube_identity::tokens::keys::SigningKeys::new(
+            self.db().clone(),
+            self.sealer.clone(),
+            self.clock.clone(),
+        )
+    }
+
+    /// `/oauth/token` for `https://home.example`, with
+    /// signing keys created.
+    pub async fn token_endpoint(&self) -> axum::Router {
+        let keys = self.signing_keys();
+        keys.rotate().await.unwrap();
+        stube_identity::oauth::token::TokenEndpoint::new(
+            self.db().clone(),
+            stube_identity::oauth::clients::Clients::new(self.db().clone(), self.clock.clone()),
+            keys,
+            &oauth::ISSUER.parse().unwrap(),
+            self.clock.clone(),
+        )
+        .router()
+    }
+
+    /// The published JWK Set's keys.
+    pub async fn jwks(&self) -> Vec<serde_json::Value> {
+        self.signing_keys().jwks().await.unwrap()["keys"]
+            .as_array()
+            .unwrap()
+            .clone()
+    }
+
     /// The first-run bootstrap for `https://home.example` with
     /// [`Self::data_dir`].
     #[must_use]

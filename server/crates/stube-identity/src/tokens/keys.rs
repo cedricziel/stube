@@ -121,7 +121,7 @@ pub(crate) struct NewKey {
     pub(crate) public_jwk: Value,
 }
 
-fn b64(bytes: &[u8]) -> String {
+pub(super) fn b64(bytes: &[u8]) -> String {
     URL_SAFE_NO_PAD.encode(bytes)
 }
 
