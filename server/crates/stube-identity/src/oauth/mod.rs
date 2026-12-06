@@ -3,3 +3,4 @@
 pub mod clients;
 pub mod metadata;
 pub mod redirect;
+pub mod register;

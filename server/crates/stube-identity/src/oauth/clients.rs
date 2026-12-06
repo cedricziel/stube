@@ -16,6 +16,7 @@ use stube_db::{Db, DbError};
 use time::OffsetDateTime;
 
 use crate::clock::Clock;
+use crate::crypto::{OpaqueKind, OpaqueToken, RandomError};
 use crate::oauth::redirect;
 
 /// The mobile and desktop apps' client ID.
@@ -33,6 +34,12 @@ pub const GRANT_AUTHORIZATION_CODE: &str = "authorization_code";
 pub const GRANT_REFRESH_TOKEN: &str = "refresh_token";
 /// The token exchange grant (RFC 8693), used to switch households.
 pub const GRANT_TOKEN_EXCHANGE: &str = "urn:ietf:params:oauth:grant-type:token-exchange";
+/// The device authorization grant (RFC 8628).
+pub const GRANT_DEVICE_CODE: &str = "urn:ietf:params:oauth:grant-type:device_code";
+
+/// A dynamic client that never obtained a token is deleted this long after
+/// it registered (design.md, open DCR risk).
+pub const UNUSED_CLIENT_TTL: time::Duration = time::Duration::days(30);
 
 /// How a client came to be registered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -126,6 +133,9 @@ pub enum ClientError {
     /// A client of another kind holds a first-party client ID.
     #[error("the first-party client ID {0} belongs to another client")]
     IdTaken(&'static str),
+    /// No random bytes for an ID or secret.
+    #[error(transparent)]
+    Random(#[from] RandomError),
     /// A stored row does not decode.
     #[error("client {0} has an invalid row")]
     Corrupt(String),
@@ -179,6 +189,37 @@ type Row = (
     OffsetDateTime,
     Option<OffsetDateTime>,
 );
+
+/// A dynamic client to register (RFC 7591), already validated.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct NewDynamicClient {
+    /// Display name.
+    pub name: String,
+    /// Valid redirect URIs (see [`redirect::validate`]).
+    pub redirect_uris: Vec<String>,
+    /// Allowed grants.
+    pub grant_types: Vec<String>,
+    /// Whether the client authenticates with a secret
+    /// (`client_secret_basic`) rather than being public (`none`).
+    pub confidential: bool,
+    /// `RS256` or `EdDSA`.
+    pub id_token_alg: &'static str,
+}
+
+impl NewDynamicClient {
+    /// A public client named `name`.
+    #[must_use]
+    pub fn new(name: String, redirect_uris: Vec<String>, grant_types: Vec<String>) -> Self {
+        Self {
+            name,
+            redirect_uris,
+            grant_types,
+            confidential: false,
+            id_token_alg: "RS256",
+        }
+    }
+}
 
 /// The client registry.
 #[derive(Clone)]
@@ -237,6 +278,81 @@ impl Clients {
         }
         tx.commit().await?;
         Ok(())
+    }
+
+    /// Registers a dynamic client under a fresh random ID. A confidential
+    /// client's secret is returned once; only its hash is stored.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::Random`] or [`ClientError::Db`].
+    pub async fn register_dynamic(
+        &self,
+        new: NewDynamicClient,
+    ) -> Result<(Client, Option<OpaqueToken>), ClientError> {
+        let id = OpaqueToken::generate(OpaqueKind::Bare)?;
+        let secret = if new.confidential {
+            Some(OpaqueToken::generate(OpaqueKind::ClientSecret)?)
+        } else {
+            None
+        };
+        let auth_method = if new.confidential {
+            "client_secret_basic"
+        } else {
+            "none"
+        };
+        let now = self.clock.now();
+        let mut tx = self.db.instance_tx().await?;
+        sqlx::query(
+            "INSERT INTO core.oauth_clients (id, kind, name, redirect_uris, grant_types, \
+             auth_method, id_token_alg, secret_hash, created_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+        )
+        .bind(id.expose())
+        .bind(ClientKind::Dynamic.as_str())
+        .bind(&new.name)
+        .bind(&new.redirect_uris)
+        .bind(&new.grant_types)
+        .bind(auth_method)
+        .bind(new.id_token_alg)
+        .bind(secret.as_ref().map(|s| s.hash().as_bytes().to_vec()))
+        .bind(now)
+        .execute(tx.conn())
+        .await?;
+        tx.commit().await?;
+        let client = Client {
+            id: id.expose().to_owned(),
+            kind: ClientKind::Dynamic,
+            name: new.name,
+            redirect_uris: new.redirect_uris,
+            claimed_redirect_uris: &[],
+            grant_types: new.grant_types,
+            auth_method: auth_method.to_owned(),
+            created_at: now,
+            last_used_at: None,
+        };
+        Ok((client, secret))
+    }
+
+    /// Deletes dynamic clients that never obtained a token within
+    /// [`UNUSED_CLIENT_TTL`] of registering; returns how many.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::Db`].
+    pub async fn sweep_unused(&self) -> Result<u64, ClientError> {
+        let mut tx = self.db.instance_tx().await?;
+        let deleted = sqlx::query(
+            "DELETE FROM core.oauth_clients \
+             WHERE kind = $1 AND last_used_at IS NULL AND created_at < $2",
+        )
+        .bind(ClientKind::Dynamic.as_str())
+        .bind(self.clock.now() - UNUSED_CLIENT_TTL)
+        .execute(tx.conn())
+        .await?
+        .rows_affected();
+        tx.commit().await?;
+        Ok(deleted)
     }
 
     /// The client `id`, if registered.
