@@ -57,6 +57,30 @@ export async function call<T = undefined>(
   };
 }
 
+/** The parts of `/.well-known/stube` the system apps read. */
+export interface Discovery {
+  readonly public_url?: string;
+  readonly modules?: readonly {
+    readonly id: string;
+    readonly protocols: readonly string[];
+  }[];
+  /** Not served yet (search group); an older server offers no languages. */
+  readonly search?: { readonly languages?: readonly string[] };
+}
+
+/** The server's discovery document, or an empty one when it cannot be read. */
+export async function discover(
+  api: ApiAccess,
+  signal: AbortSignal,
+): Promise<Discovery> {
+  try {
+    const response = await api.fetch("/.well-known/stube", { signal });
+    return response.ok ? ((await response.json()) as Discovery) : {};
+  } catch {
+    return {};
+  }
+}
+
 interface Page<T> {
   readonly items: readonly T[];
   /** Absent on lists the server does not page. */
