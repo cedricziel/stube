@@ -59,11 +59,21 @@ Each window's module content SHALL render inside its own shadow root with the bu
 
 ### Requirement: Client routes are module-qualified
 
-`ClientSurface` routes, `open_with` routes and object deep links SHALL start with `/<module id>/`, and the web URL of a deep link SHALL be `<public_url>/app<deep_link>`. Inside a window, `ctx.route.path` and `ctx.navigate` SHALL be module-relative, with the host removing and adding the module prefix.
+`ClientSurface` routes, `open_with` routes and object deep links SHALL be `/<module id>` or start with `/<module id>/`, and the web URL of a deep link SHALL be `<public_url>/app<deep_link>`. Inside a window, `ctx.route.path` and `ctx.navigate` SHALL be module-relative, with the host removing and adding the module prefix.
 
 #### Scenario: Route without the module prefix
 
 - **WHEN** Files declares the client route `/folder/{id}`
+- **THEN** startup fails naming the module and the route
+
+#### Scenario: Module root route
+
+- **WHEN** Music declares the client route `/music` and a member opens `/app/music`
+- **THEN** startup succeeds and the Music window's `ctx.route.path` is `/`
+
+#### Scenario: Prefix of another word
+
+- **WHEN** Files declares the client route `/filesx/{id}`
 - **THEN** startup fails naming the module and the route
 
 #### Scenario: Route handed to the module
