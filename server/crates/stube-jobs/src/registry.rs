@@ -72,6 +72,15 @@ impl KindRegistry {
         self.default_off.iter().copied()
     }
 
+    /// Every queue a registered kind runs on.
+    #[must_use]
+    pub fn queues(&self) -> BTreeSet<String> {
+        self.kinds
+            .values()
+            .map(|info| info.kind.queue.clone())
+            .collect()
+    }
+
     /// The kinds that run on `queue`, with their leases.
     #[must_use]
     pub fn kinds_on(&self, queue: &str) -> BTreeMap<String, Duration> {

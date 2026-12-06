@@ -25,6 +25,7 @@ pub fn migrations() -> MigrationSource {
     MigrationSource::core("jobs", &MIGRATIONS)
 }
 
+pub mod config;
 mod enqueue;
 pub mod maintenance;
 pub mod metrics;
@@ -33,7 +34,10 @@ pub mod queue;
 pub mod reaper;
 pub mod registry;
 pub mod runner;
+pub mod runtime;
 pub mod schedule;
 
+pub use config::{JobsConfig, QueueConfig, RunIn};
 pub use enqueue::{ModuleJobs, enqueue_instance};
 pub use registry::{KindInfo, KindRegistry};
+pub use runtime::JobRuntime;

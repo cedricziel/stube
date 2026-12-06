@@ -215,6 +215,9 @@ pub enum StartupError {
     /// Identity could not start.
     #[error("identity: {0}")]
     Identity(#[from] stube_identity::StartError),
+    /// A declared recurring job could not be upserted.
+    #[error("{0}")]
+    Schedules(#[from] stube_jobs::schedule::DeclaredError),
 }
 
 /// Runs the core part of startup after the listener is bound (database, role,

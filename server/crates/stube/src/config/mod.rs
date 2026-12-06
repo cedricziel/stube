@@ -212,6 +212,10 @@ pub fn register_sections(sections: &mut ConfigSections) {
         stube_authz::AuthzConfig::SECTION,
         stube_authz::AuthzConfig::SECRET_KEYS,
     );
+    sections.register::<stube_jobs::JobsConfig>(
+        stube_jobs::JobsConfig::SECTION,
+        stube_jobs::JobsConfig::SECRET_KEYS,
+    );
 }
 
 /// The namespace of module sections, `[modules.<id>]`.

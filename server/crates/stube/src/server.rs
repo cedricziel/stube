@@ -11,9 +11,11 @@ use serde_json::Value;
 use stube_db::ModuleTxSource;
 use stube_db::household_modules::{HouseholdModulesStore, ModuleAvailability};
 use stube_db::migrate::MigrationSource;
+use stube_jobs::{JobRuntime, KindRegistry, ModuleJobs};
 use stube_sdk::contributions::{self, Validators};
 use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics};
 use stube_sdk::household_modules::HouseholdModules;
+use stube_sdk::jobs::{Jobs, RecurringJob};
 use stube_sdk::sealer::Sealer;
 use stube_sdk::{
     Capability, Manifest, Module, ModuleCtx, ModulesConfig, Registry, SharedMetrics, TxSource,
@@ -41,6 +43,8 @@ pub struct Loaded {
     identity: stube_identity::IdentityConfig,
     /// The `[server.cors]` section.
     cors: stube_gateway::CorsConfig,
+    /// The `[jobs]` section.
+    jobs: stube_jobs::JobsConfig,
 }
 
 impl fmt::Debug for Loaded {
@@ -129,11 +133,13 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
         config.section(stube_identity::IdentityConfig::SECTION)?;
     let cors_policy: stube_gateway::CorsConfig =
         config.section(stube_gateway::CorsConfig::SECTION)?;
+    let jobs: stube_jobs::JobsConfig = config.section(stube_jobs::JobsConfig::SECTION)?;
     // Read by the audit prune (authorization group 14); validated now.
     config.section::<stube_authz::AuthzConfig>(stube_authz::AuthzConfig::SECTION)?;
 
     let mut registry = Registry::default();
     registry.provide(Capability::Db);
+    registry.provide(Capability::Jobs);
     registry.register_core(Box::new(core_module()))?;
     for module in modules {
         registry.register(module)?;
@@ -151,6 +157,7 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
         sections: module_sections,
         identity,
         cors: cors_policy,
+        jobs,
     })
 }
 
@@ -215,10 +222,12 @@ pub async fn serve(
         sections,
         identity: identity_config,
         cors: cors_policy,
+        jobs: jobs_config,
         ..
     } = loaded;
     let order = registry.resolve(&modules_config)?;
-    let table = route_table(&order);
+    let collected = collect(&order);
+    let table = route_table(&collected);
     let discovery = discovery(&core, &order)?;
     let listener = tokio::net::TcpListener::bind(core.server.listen).await?;
     tracing::info!(addr = %listener.local_addr()?, "stube listening");
@@ -273,7 +282,12 @@ pub async fn serve(
         }
     };
 
-    let services = shared_services(db, sealer, &registry, &modules_config, metrics.shared());
+    let services = shared_services(
+        (db, sealer),
+        (&registry, &collected),
+        &modules_config,
+        metrics.shared(),
+    );
     let mut started = Vec::new();
     let identity = (&core, &identity_config, &identity_pages);
     let gateway = (&table, &gateway);
@@ -295,23 +309,17 @@ pub async fn serve(
     let identity = match start_result {
         Ok(identity) => identity,
         Err(error) => {
-            stop_modules(&started).await;
+            services.stop(None, &started, None).await;
             server.abort();
             Admin::abort(admin);
-            services.db.pool().close().await;
             return Err(error.into());
         }
     };
-    if !*signalled.borrow() {
-        readiness.set_ready();
-        tracing::info!("stube ready");
-    }
+    let job_runtime = (!*signalled.borrow()).then(|| services.go_live(&jobs_config, &readiness));
 
     until_stopped().await;
     let outcome = finish(server, &abort, core.server.shutdown_timeout).await;
-    stop_modules(&started).await;
-    drop(identity);
-    services.db.pool().close().await;
+    services.stop(job_runtime, &started, identity).await;
     // Last: probes and scrapes keep working while the public listener drains.
     Admin::shutdown(admin).await;
     outcome
@@ -355,6 +363,13 @@ async fn start_identity_and_modules<'a>(
     started: &mut Vec<(&'static str, &'a dyn Module)>,
 ) -> Result<Option<stube_identity::Identity>, StartupError> {
     let identity = start_identity(services, core, identity_config, identity_pages).await?;
+    // A Vec, not a lazy map: a closure here makes this future not `Send` for all
+    // lifetimes.
+    let mut declared: Vec<(&str, &RecurringJob)> = Vec::new();
+    for (module, job) in &services.schedules {
+        declared.push((module, job));
+    }
+    stube_jobs::schedule::upsert_declared(&services.db, &services.job_kinds, declared).await?;
     let contexts = start_modules(order, sections, services, started).await?;
     metric_names_unique(&services.metrics)?;
     // Every route's owner was started: the table holds only enabled modules' routes.
@@ -362,15 +377,52 @@ async fn start_identity_and_modules<'a>(
     Ok(Some(identity))
 }
 
-/// The route table of `order`'s contributions; logs undeclared capabilities.
-fn route_table(order: &stube_sdk::StartupOrder<'_>) -> stube_gateway::RouteTable {
+/// `order`'s contributions, validated by `load`; logs undeclared capabilities.
+fn collect(order: &stube_sdk::StartupOrder<'_>) -> contributions::Collected {
     let collected = contributions::collect(order, &validators())
         .unwrap_or_else(|_| unreachable!("`load` validated the same modules and configuration"));
     for warning in &collected.warnings {
         tracing::warn!(%warning, "undeclared capability");
     }
+    collected
+}
+
+/// The route table of the contributions.
+fn route_table(collected: &contributions::Collected) -> stube_gateway::RouteTable {
     stube_gateway::RouteTable::build(&collected.contributions)
         .unwrap_or_else(|_| unreachable!("`load` built the same route table"))
+}
+
+/// The job kinds of the enabled modules and the core's own.
+fn job_kinds(
+    collected: &contributions::Collected,
+    registry: &Registry,
+    db: &stube_db::Db,
+) -> Arc<KindRegistry> {
+    let manifests = registry.manifests();
+    let mut kinds = KindRegistry::from_contributions(&collected.contributions, |module| {
+        manifests
+            .iter()
+            .find(|manifest| manifest.id == module)
+            .is_none_or(|manifest| manifest.default_enabled)
+    });
+    kinds.register(stube_sdk::CORE_ID, stube_jobs::prune::kind(db.clone()));
+    Arc::new(kinds)
+}
+
+/// Every enabled module's declared recurring jobs and the core's own.
+fn declared_schedules(collected: &contributions::Collected) -> Vec<(&'static str, RecurringJob)> {
+    let mut schedules: Vec<_> = collected
+        .contributions
+        .get::<RecurringJob>()
+        .map(|(module, job)| (module, job.clone()))
+        .collect();
+    schedules.extend(
+        stube_jobs::runtime::core_schedules()
+            .into_iter()
+            .map(|job| (stube_sdk::CORE_ID, job)),
+    );
+    schedules
 }
 
 /// `routes` with the gateway behind them, mounted before startup (handlers need their
@@ -606,17 +658,60 @@ struct SharedServices {
     sealer: Arc<dyn Sealer>,
     household_modules: Arc<dyn HouseholdModules>,
     metrics: Arc<SharedMetrics>,
+    job_kinds: Arc<KindRegistry>,
+    job_metrics: stube_jobs::metrics::JobMetrics,
+    /// Every enabled module's declared recurring jobs and the core's own.
+    schedules: Vec<(&'static str, RecurringJob)>,
+}
+
+impl SharedServices {
+    /// Claims every queue not moved to worker processes (D11).
+    /// Stops the job runtime, while the modules its handlers use still run, then the
+    /// modules in reverse start order and identity, and closes the database.
+    async fn stop(
+        &self,
+        job_runtime: Option<JobRuntime>,
+        started: &[(&'static str, &dyn Module)],
+        identity: Option<stube_identity::Identity>,
+    ) {
+        if let Some(job_runtime) = job_runtime {
+            job_runtime.stop().await;
+        }
+        stop_modules(started).await;
+        drop(identity);
+        self.db.pool().close().await;
+    }
+
+    /// Starts the job runtime, then marks the server ready.
+    fn go_live(&self, config: &stube_jobs::JobsConfig, readiness: &Readiness) -> JobRuntime {
+        let job_runtime = self.start_jobs(config);
+        readiness.set_ready();
+        tracing::info!("stube ready");
+        job_runtime
+    }
+
+    fn start_jobs(&self, config: &stube_jobs::JobsConfig) -> JobRuntime {
+        JobRuntime::start(
+            &self.db,
+            &self.job_kinds,
+            &self.job_metrics,
+            &config.serve_queues(&self.job_kinds),
+            config.shutdown_grace,
+        )
+    }
 }
 
 /// Builds the services for the modules in `registry`: the household-module store needs
 /// every compiled-in module and whether the instance enables it.
 fn shared_services(
-    db: stube_db::Db,
-    sealer: stube_db::sealer::PgSealer,
-    registry: &Registry,
+    (db, sealer): (stube_db::Db, stube_db::sealer::PgSealer),
+    (registry, collected): (&Registry, &contributions::Collected),
     modules_config: &ModulesConfig,
     metrics: Arc<SharedMetrics>,
 ) -> SharedServices {
+    let job_kinds = job_kinds(collected, registry, &db);
+    let job_metrics = stube_jobs::metrics::JobMetrics::default();
+    job_metrics.register(&metrics);
     let availability = registry
         .manifests()
         .into_iter()
@@ -631,6 +726,9 @@ fn shared_services(
         db,
         sealer: Arc::new(sealer),
         metrics,
+        job_kinds,
+        job_metrics,
+        schedules: declared_schedules(collected),
     }
 }
 
@@ -674,6 +772,12 @@ async fn start_module(
             Arc::new(ModuleTxSource::new(services.db.clone(), manifest.id)?);
         builder = builder.tx_source(source);
     }
+    let jobs: Arc<dyn Jobs> = Arc::new(ModuleJobs::new(
+        manifest.id,
+        Arc::clone(&services.job_kinds),
+    ));
+    // Dropped unless the manifest declares `jobs`.
+    builder = builder.service::<dyn Jobs>(Capability::Jobs, jobs);
     let ctx = builder.build()?;
     module
         .start(ctx.clone())

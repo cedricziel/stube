@@ -480,3 +480,28 @@ async fn shutdown_timeout_aborts_and_stops_modules() {
         "{response:?}"
     );
 }
+
+#[test]
+fn unknown_jobs_key_fails_startup() {
+    let dir = TempDir::new().unwrap();
+    let addr = format!("127.0.0.1:{}", closed_port());
+    let env = [
+        ("STUBE_SERVER__LISTEN", addr.clone()),
+        (
+            "STUBE_DATABASE__URL",
+            "postgres://u@localhost/db".to_owned(),
+        ),
+        ("STUBE_JOBS__SHUTDOWN_GRACE", "10s".to_owned()),
+        ("STUBE_JOBS__QUEUES__ML__RUN_IN", "worker".to_owned()),
+        ("STUBE_JOBS__QUEUES__ML__CONCURENCY", "2".to_owned()),
+    ];
+
+    let error = server::load(&sources(&env, &dir), Vec::new()).unwrap_err();
+
+    let message = error.to_string();
+    assert!(message.contains("jobs.queues.ml.concurency"), "{message}");
+    assert!(TcpListener::bind(&addr).is_ok(), "the listener was bound");
+
+    let valid = &env[..4];
+    assert!(server::load(&sources(valid, &dir), Vec::new()).is_ok());
+}
