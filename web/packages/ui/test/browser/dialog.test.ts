@@ -1,0 +1,56 @@
+import { render, screen } from "@testing-library/svelte";
+import { describe, expect, it } from "vitest";
+import { userEvent } from "vitest/browser";
+import { axeViolations } from "../axe.ts";
+import DialogHarness from "./DialogHarness.svelte";
+
+describe("Dialog", () => {
+  it("traps_focus_and_restores", async () => {
+    render(DialogHarness);
+    const opener = screen.getByRole("button", { name: "Rename" });
+    await userEvent.click(opener);
+
+    const dialog = screen.getByRole("dialog", { name: "Rename folder" });
+    expect(dialog.getAttribute("aria-describedby")).toBeTruthy();
+    // Focus moves into the dialog, onto its first control.
+    expect(document.activeElement).toBe(screen.getByLabelText("Name"));
+
+    const inside = (): boolean => dialog.contains(document.activeElement);
+    for (let i = 0; i < 5; i++) {
+      await userEvent.keyboard("{Tab}");
+      expect(inside()).toBe(true);
+    }
+    for (let i = 0; i < 5; i++) {
+      await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+      expect(inside()).toBe(true);
+    }
+
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(opener);
+  });
+
+  it("action_closes_and_restores_focus", async () => {
+    render(DialogHarness);
+    const opener = screen.getByRole("button", { name: "Rename" });
+    await userEvent.click(opener);
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(opener);
+  });
+
+  it("unmounting_open_dialog_restores_focus", async () => {
+    render(DialogHarness, { removable: true });
+    const opener = screen.getByRole("button", { name: "Rename" });
+    await userEvent.click(opener);
+    await userEvent.click(screen.getByRole("button", { name: "Remove" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(opener);
+  });
+
+  it("axe_clean", async () => {
+    const { container } = render(DialogHarness);
+    await userEvent.click(screen.getByRole("button", { name: "Rename" }));
+    expect(await axeViolations(container)).toEqual([]);
+  });
+});

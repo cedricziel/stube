@@ -1,4 +1,4 @@
-.PHONY: check fmt lint test rust-check dart-check deny architecture spec-check semver web web-check tokens tokens-check tokens-import
+.PHONY: check fmt lint test rust-check dart-check deny architecture spec-check semver web web-browsers web-check tokens tokens-check tokens-import
 
 check: rust-check deny architecture dart-check spec-check semver web-check tokens-check
 
@@ -34,7 +34,11 @@ spec-check:
 web:
 	pnpm install --frozen-lockfile
 
-web-check: web
+# Chromium for the component tests that need a real browser (`web/packages/ui/test/browser`).
+web-browsers: web
+	pnpm --filter @stube/ui exec playwright install chromium
+
+web-check: web web-browsers
 	pnpm run format:check
 	pnpm run lint
 	@# svelte-check fails on "no input files" until the first component lands.

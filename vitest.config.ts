@@ -23,6 +23,7 @@ export default defineConfig({
         },
       },
       "web/packages/ui/vitest.config.ts",
+      "web/packages/ui/vitest.browser.config.ts",
     ],
   },
 });

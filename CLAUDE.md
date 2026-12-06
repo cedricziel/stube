@@ -6,7 +6,7 @@ Modular, self-hosted home server: a thin Rust core, feature modules, Flutter app
 
 - `make check`: everything CI runs (rustfmt, clippy with `-D warnings`, rustdoc, Rust tests, `cargo deny`, `scripts/check-architecture.py`, `dart format`, `dart analyze --fatal-infos`, Dart tests, and `make web-check`).
 - `make fmt`: format Rust, Dart and the web workspace.
-- `make web-check`: the web workspace alone (frozen `pnpm install`, Prettier, ESLint, `svelte-check`, `tsc`, Vitest). Node comes from `.nvmrc`, pnpm from `packageManager` in `package.json`.
+- `make web-check`: the web workspace alone (frozen `pnpm install`, Prettier, ESLint, `svelte-check`, `tsc`, Vitest in jsdom and, for `web/packages/ui/test/browser`, headless Chromium that it installs through Playwright). Node comes from `.nvmrc`, pnpm from `packageManager` in `package.json`.
 - `cargo run -p stube`: run the server. It needs PostgreSQL: set `STUBE_DATABASE__URL` (a non-superuser role without `TEMP`; the server checks) and optionally `STUBE_SERVER__LISTEN` (default `127.0.0.1:8080`) and `STUBE_SERVER__DATA_DIR` (default `./data`). It answers `not-ready` until migrations ran; `/readyz` says when it is ready.
 - Run the project `verify` skill before opening a PR.
 
