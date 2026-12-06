@@ -16,6 +16,7 @@ bin="${CARGO_TARGET_DIR:-target}/debug/stube"
 work=$(mktemp -d)
 free_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
 port=$(free_port)
+admin_port=$(free_port)
 name="stube_verify_$(date +%s)_$$"
 password=$(python3 -c 'import secrets; print(secrets.token_hex(16))')
 container=""
@@ -46,6 +47,7 @@ admin_psql -c "CREATE ROLE $name LOGIN PASSWORD '$password'" -c "CREATE DATABASE
 admin_psql -c "GRANT CONNECT, CREATE ON DATABASE $name TO $name" -c "REVOKE TEMPORARY ON DATABASE $name FROM PUBLIC"
 
 STUBE_SERVER__LISTEN=127.0.0.1:$port \
+STUBE_OBSERVABILITY__ADMIN_LISTEN=127.0.0.1:$admin_port \
 STUBE_SERVER__DATA_DIR="$work/data" \
 STUBE_DATABASE__URL="$(python3 -c '
 import sys, urllib.parse as u
@@ -76,6 +78,13 @@ print("discovery ok:", doc)
 grep -qi '^cache-control: public, max-age=300' "$work/discovery-headers"
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/does-not-exist" | grep -q '^404$'
 grep -qi '^content-type: application/problem+json' "$work/h"
+# Metrics only on the admin listener, labelled by route template, never by raw path.
+curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/metrics" | grep -q '^404$'
+curl -sf "http://127.0.0.1:$admin_port/metrics" >"$work/metrics"
+grep -q '^stube_build_info{version="' "$work/metrics"
+grep -q 'stube_http_server_request_duration_seconds_count{.*route="/.well-known/stube"' "$work/metrics"
+grep -q 'route="unmatched"' "$work/metrics"
+if grep -q 'does-not-exist' "$work/metrics"; then echo "raw path in metrics"; exit 1; fi
 if grep -qF "$password" "$work/server.log"; then echo "database password leaked into the log"; exit 1; fi
 echo "verify: ok"
 ```
