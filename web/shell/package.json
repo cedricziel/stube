@@ -17,6 +17,8 @@
   "devDependencies": {
     "@stube/vite-plugin": "workspace:*",
     "@sveltejs/vite-plugin-svelte": "catalog:",
+    "@vitest/browser-playwright": "5.1.2",
+    "playwright": "1.65.1",
     "vite": "catalog:"
   }
 }

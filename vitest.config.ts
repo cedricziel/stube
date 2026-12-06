@@ -11,7 +11,12 @@ export default defineConfig({
             "server/crates/*/web/test/**/*.test.ts",
           ],
           // Component tests need a DOM and the Svelte compiler; they run in their own project.
-          exclude: ["**/node_modules/**", "**/dist/**", "web/packages/ui/**"],
+          exclude: [
+            "**/node_modules/**",
+            "**/dist/**",
+            "web/packages/ui/**",
+            "web/shell/test/browser/**",
+          ],
           typecheck: {
             enabled: true,
             include: [
@@ -24,6 +29,7 @@ export default defineConfig({
       },
       "web/packages/ui/vitest.config.ts",
       "web/packages/ui/vitest.browser.config.ts",
+      "web/shell/vitest.browser.config.ts",
     ],
   },
 });
