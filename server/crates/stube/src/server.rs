@@ -501,19 +501,24 @@ fn discovery(
     Ok(builder.build()?)
 }
 
-/// The page routes outside the `/api` route table: identity's pages, mounted before
-/// startup (they need the database) and filled in by [`start_identity`], and the web
+/// The page routes outside the `/api` route table: identity's pages and the web
+/// desktop's backend-for-frontend, mounted before startup (they need the database)
+/// and filled in by [`start_identity`], and the web
 /// shell and the modules' web bundles, which serve code, not data, and need nothing.
 fn page_routes(web: &stube_web::Web, bundles: stube_web::Bundles) -> (LateRouter, axum::Router) {
     let pages = LateRouter::default();
     let mut routes = web.router(bundles);
-    for path in stube_identity::PAGE_PATHS {
+    for path in stube_identity::PAGE_PATHS
+        .iter()
+        .chain(&stube_web::BFF_PATHS)
+    {
         routes = routes.route_service(path, pages.clone());
     }
     (pages, routes)
 }
 
-/// Starts identity on the migrated database and fills its page routes.
+/// Starts identity on the migrated database and fills its page routes and the
+/// backend-for-frontend's.
 async fn start_identity(
     services: &SharedServices,
     core: &CoreConfig,
@@ -526,16 +531,25 @@ async fn start_identity(
     server
         .trusted_proxies
         .clone_from(&core.server.trusted_proxies);
-    server.modules = modules;
+    server.modules = modules.clone();
+    let clock = Arc::new(stube_identity::clock::SystemClock);
     let identity = stube_identity::Identity::start(
         services.db.clone(),
         Arc::clone(&services.sealer),
         config,
         server,
-        Arc::new(stube_identity::clock::SystemClock),
+        clock.clone(),
     )
     .await?;
-    pages.set(identity.protocol_router());
+    let bff = stube_web::BffServices::new(
+        services.db.clone(),
+        Arc::clone(&services.sealer),
+        identity.web_token_service(),
+        core.public_url.clone(),
+        modules.into_iter().collect(),
+        clock,
+    );
+    pages.set(identity.protocol_router().merge(stube_web::bff_router(bff)));
     Ok(identity)
 }
 

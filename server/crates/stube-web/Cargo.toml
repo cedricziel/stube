@@ -12,19 +12,27 @@ publish.workspace = true
 kind = "core"
 
 [dependencies]
+stube-db.workspace = true
+stube-identity.workspace = true
 stube-sdk.workspace = true
-axum = { version = "0.8.9", default-features = false }
+axum = { version = "0.8.9", default-features = false, features = ["query"] }
 base64.workspace = true
 http = "1.6.0"
 serde.workspace = true
+serde_json.workspace = true
 sha2.workspace = true
 thiserror = "2.0.21"
+tracing = "0.1.44"
 url = { version = "2.5.9", features = ["serde"] }
 
 [dev-dependencies]
 http-body-util = "0.1.5"
-serde_json.workspace = true
+sqlx = { workspace = true, features = ["postgres", "runtime-tokio", "uuid"] }
+stube-db = { workspace = true, features = ["testing"] }
+stube-identity = { workspace = true, features = ["testing"] }
+time = "0.3.55"
 tokio = { version = "1.54.1", features = ["macros", "rt"] }
+uuid.workspace = true
 tower = { version = "0.5.3", features = ["util"] }
 
 [lints]

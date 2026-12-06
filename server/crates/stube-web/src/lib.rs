@@ -9,13 +9,16 @@ use http::HeaderValue;
 mod bff;
 mod bundles;
 pub mod config;
+mod migrations;
 mod pwa;
 mod serve;
 pub mod shell;
 pub mod validator;
 
+pub use bff::BffServices;
 pub use bundles::Bundles;
 pub use config::{WebConfig, WebConfigError};
+pub use migrations::migrations;
 pub use shell::{Shell, ShellError};
 pub use validator::{BundleWarning, WebBundleValidator, bundle_warnings};
 
@@ -56,12 +59,19 @@ impl Web {
 
     /// `GET /`, `GET /app/{*path}`, `GET /assets/{*file}`, `GET /manifest.webmanifest`,
     /// `GET /sw.js` and `GET /ui/modules/{id}/{*file}` for `bundles`, which need no
-    /// authentication since they serve code, not data; and the BFF's `GET /bff/session`
-    /// and `GET /bff/login`, both signed out until web sessions exist.
+    /// authentication since they serve code, not data. The BFF's routes need the
+    /// started core and come from [`bff_router`].
     pub fn router(&self, bundles: Bundles) -> axum::Router {
         serve::router(Arc::clone(&self.state))
             .merge(pwa::router(Arc::clone(&self.state)))
             .merge(bundles::router(bundles))
-            .merge(bff::router())
     }
 }
+
+/// The backend-for-frontend's routes ([`BFF_PATHS`]), built once the core has
+/// started.
+pub fn bff_router(services: BffServices) -> axum::Router {
+    bff::router(services)
+}
+
+pub use bff::PATHS as BFF_PATHS;
