@@ -14,6 +14,7 @@ pub mod http;
 pub mod icons;
 pub mod idempotency;
 pub mod ids;
+pub mod jobs;
 mod migration;
 mod module;
 pub mod page;
@@ -57,6 +58,10 @@ pub use ctx::{
 pub use http::HouseholdPrincipal;
 pub use idempotency::{IdemBegin, IdemKey, IdemTicket, Idempotency, StoredResponse};
 pub use ids::{AccountId, GlobalId, HouseholdId, Id, IdError, IdKind, SessionId};
+pub use jobs::{
+    EnqueueRequest, ErrorCode, JobCtx, JobError, JobHandler, JobId, JobKind, JobOutcome,
+    JobPayload, Jobs, RecurringJob, ScheduleId, ScheduleRequest, typed_handler,
+};
 pub use migration::Migration;
 pub use module::{Capability, Hosts, MODULE_CONTRACT_VERSION, Manifest, Module, ModuleError};
 pub use page::{Cursors, Page, PageRequest};

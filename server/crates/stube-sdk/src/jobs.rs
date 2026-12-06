@@ -1,0 +1,693 @@
+//! Background jobs (jobs-and-events D2): the job kinds and recurring jobs a module
+//! contributes, the [`Jobs`] service it enqueues with, and the [`JobHandler`] the host
+//! calls for each claimed job.
+//!
+//! Every type maps to WIT: payloads are JSON strings and transactions are handles.
+
+use std::borrow::Cow;
+use std::fmt;
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use time::OffsetDateTime;
+
+use crate::BoxFuture;
+use crate::contributions::Contribution;
+use crate::ctx::CapabilityError;
+use crate::ids::HouseholdId;
+use crate::module::Capability;
+use crate::scope::{HouseholdTx, TxScope};
+
+crate::id_kind!(Job, "core", "job");
+/// `stube:core:job:<uuid>`.
+pub type JobId = crate::Id<Job>;
+crate::id_kind!(Schedule, "core", "schedule");
+/// `stube:core:schedule:<uuid>`.
+pub type ScheduleId = crate::Id<Schedule>;
+
+/// A machine-readable failure reason: a lowercase slug matching `[a-z][a-z0-9-]{0,63}`,
+/// such as `exif-unreadable`. Jobs store only the code; free-text detail belongs in logs
+/// and traces (D6).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ErrorCode(Cow<'static, str>);
+
+/// A string that is not a valid [`ErrorCode`].
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("error codes must match `[a-z][a-z0-9-]{{0,63}}`")]
+pub struct InvalidErrorCode;
+
+impl ErrorCode {
+    /// The payload did not deserialize into the handler's payload type.
+    pub const PAYLOAD_INVALID: Self = Self(Cow::Borrowed("payload-invalid"));
+    /// The handler panicked.
+    pub const PANICKED: Self = Self(Cow::Borrowed("panicked"));
+    /// The job's lease expired before it finished.
+    pub const LEASE_EXPIRED: Self = Self(Cow::Borrowed("lease-expired"));
+    /// The job was cancelled.
+    pub const CANCELLED: Self = Self(Cow::Borrowed("cancelled"));
+
+    /// Validates `code`.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidErrorCode`] unless `code` matches `[a-z][a-z0-9-]{0,63}`.
+    pub fn new(code: impl Into<Cow<'static, str>>) -> Result<Self, InvalidErrorCode> {
+        let code = code.into();
+        let bytes = code.as_bytes();
+        let valid = bytes.len() <= 64
+            && bytes.first().is_some_and(u8::is_ascii_lowercase)
+            && bytes
+                .iter()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-');
+        if valid {
+            Ok(Self(code))
+        } else {
+            Err(InvalidErrorCode)
+        }
+    }
+
+    /// The slug.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for ErrorCode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// What a handler reports for one attempt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum JobOutcome {
+    /// The job succeeded.
+    Done,
+    /// The attempt failed; run again after `after`, or after the default backoff.
+    Retry {
+        /// The delay before the next attempt; `None` uses exponential backoff.
+        after: Option<Duration>,
+        /// Why it failed.
+        code: ErrorCode,
+    },
+    /// The job can never succeed; it goes `dead` without further attempts.
+    Permanent {
+        /// Why it failed.
+        code: ErrorCode,
+    },
+}
+
+/// Why a [`Jobs`] call failed.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum JobError {
+    /// No module contributes this job kind.
+    #[error("unknown job kind `{0}`")]
+    UnknownKind(String),
+    /// The kind belongs to another module than the caller.
+    #[error("job kind `{0}` belongs to another module")]
+    ForeignKind(String),
+    /// The kind's module is disabled for the household.
+    #[error("module-disabled")]
+    ModuleDisabled,
+    /// The household is being deleted.
+    #[error("household-deleted")]
+    HouseholdDeleted,
+    /// No such job or schedule in the household.
+    #[error("not-found")]
+    NotFound,
+    /// The job's claim is no longer current; the handler's transaction must roll back.
+    #[error("lease-lost")]
+    LeaseLost,
+    /// A request field is invalid, e.g. a payload that is not JSON or a bad cron line.
+    #[error("invalid {field}: {reason}")]
+    Invalid {
+        /// The field.
+        field: &'static str,
+        /// What is wrong.
+        reason: String,
+    },
+    /// The module did not declare the `jobs` capability.
+    #[error(transparent)]
+    Capability(#[from] CapabilityError),
+    /// The database failed; the cause is logged.
+    #[error("internal")]
+    Internal,
+}
+
+/// A request to run a job once, built with [`EnqueueRequest::new`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct EnqueueRequest {
+    /// The job kind, `<module>.<name>`.
+    pub kind: String,
+    /// The payload, as JSON.
+    pub payload: String,
+    /// Not before this time; `None` runs as soon as possible.
+    pub run_at: Option<OffsetDateTime>,
+    /// While a job of the same kind and key is scheduled or pending, enqueue returns it
+    /// instead of adding another.
+    pub dedup_key: Option<String>,
+    /// Overrides the kind's attempt limit.
+    pub max_attempts: Option<u32>,
+}
+
+impl EnqueueRequest {
+    /// A request to run `kind` with the JSON `payload`.
+    #[must_use]
+    pub fn new(kind: impl Into<String>, payload: impl Into<String>) -> Self {
+        Self {
+            kind: kind.into(),
+            payload: payload.into(),
+            run_at: None,
+            dedup_key: None,
+            max_attempts: None,
+        }
+    }
+
+    /// A request for the typed payload `payload` of kind [`JobPayload::KIND`].
+    ///
+    /// # Errors
+    ///
+    /// The payload does not serialize.
+    pub fn typed<P: JobPayload>(payload: &P) -> Result<Self, serde_json::Error> {
+        Ok(Self::new(P::KIND, serde_json::to_string(payload)?))
+    }
+
+    /// Runs the job no earlier than `at`.
+    #[must_use]
+    pub const fn run_at(mut self, at: OffsetDateTime) -> Self {
+        self.run_at = Some(at);
+        self
+    }
+
+    /// Deduplicates against scheduled and pending jobs with the same kind and `key`.
+    #[must_use]
+    pub fn dedup_key(mut self, key: impl Into<String>) -> Self {
+        self.dedup_key = Some(key.into());
+        self
+    }
+
+    /// Overrides the kind's attempt limit; [`Jobs::enqueue`] refuses 0.
+    #[must_use]
+    pub const fn max_attempts(mut self, max: u32) -> Self {
+        self.max_attempts = Some(max);
+        self
+    }
+}
+
+/// A household's own recurring job, built with [`ScheduleRequest::new`]. Upserting the
+/// same name replaces it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ScheduleRequest {
+    /// The schedule name, `<module>.<name>`, unique per household.
+    pub name: String,
+    /// The job kind it enqueues.
+    pub kind: String,
+    /// The payload, as JSON.
+    pub payload: String,
+    /// A 5-field cron line.
+    pub cron: String,
+    /// The IANA time zone the cron line is read in.
+    pub timezone: String,
+}
+
+impl ScheduleRequest {
+    /// A schedule `name` that enqueues `kind` with `payload` on `cron`, in UTC.
+    #[must_use]
+    pub fn new(
+        name: impl Into<String>,
+        kind: impl Into<String>,
+        payload: impl Into<String>,
+        cron: impl Into<String>,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            kind: kind.into(),
+            payload: payload.into(),
+            cron: cron.into(),
+            timezone: "UTC".to_owned(),
+        }
+    }
+
+    /// Reads the cron line in the IANA time zone `tz`, e.g. `Europe/Berlin`.
+    #[must_use]
+    pub fn timezone(mut self, tz: impl Into<String>) -> Self {
+        self.timezone = tz.into();
+        self
+    }
+}
+
+/// The jobs service, bound to the calling module; from `ModuleCtx::jobs()`.
+pub trait Jobs: Send + Sync {
+    /// Enqueues a job in the transaction's household; it exists only if `tx` commits.
+    /// A `max_attempts` of 0 fails with [`JobError::Invalid`].
+    fn enqueue<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        req: EnqueueRequest,
+    ) -> BoxFuture<'a, Result<JobId, JobError>>;
+
+    /// Requests cancellation of a job of the transaction's household.
+    fn cancel<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        id: JobId,
+    ) -> BoxFuture<'a, Result<(), JobError>>;
+
+    /// Creates or replaces the household's schedule `req.name`.
+    fn upsert_schedule<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        req: ScheduleRequest,
+    ) -> BoxFuture<'a, Result<ScheduleId, JobError>>;
+
+    /// Deletes the household's schedule `name`.
+    fn delete_schedule<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        name: &'a str,
+    ) -> BoxFuture<'a, Result<(), JobError>>;
+}
+
+/// Runs claimed jobs of one kind. Handlers get no open transaction: they open short
+/// ones with `ctx.begin(&job.scope())` as they go.
+pub trait JobHandler: Send + Sync {
+    /// Runs one attempt with the JSON `payload`.
+    fn run(&self, ctx: JobCtx, payload: String) -> BoxFuture<'static, JobOutcome>;
+}
+
+/// The host's side of a running job: cancellation and fenced completion.
+#[doc(hidden)]
+pub trait JobControl: Send + Sync {
+    /// Resolves once the job is cancelled, its lease is lost or the process shuts down.
+    fn cancelled(&self) -> BoxFuture<'static, ()>;
+
+    /// Marks the job succeeded inside `tx`, fenced by the claim token.
+    fn complete_in<'a>(&'a self, tx: &'a mut HouseholdTx) -> BoxFuture<'a, Result<(), JobError>>;
+}
+
+/// One running attempt of a job, given to [`JobHandler::run`]. Cheap to clone.
+#[derive(Clone)]
+pub struct JobCtx {
+    id: JobId,
+    kind: Arc<str>,
+    household: Option<HouseholdId>,
+    attempt: u32,
+    control: Arc<dyn JobControl>,
+}
+
+impl JobCtx {
+    /// The context of attempt `attempt` of job `id`; `household` is `None` for instance
+    /// jobs.
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "core-mint"))]
+    #[must_use]
+    pub fn new(
+        id: JobId,
+        kind: &str,
+        household: Option<HouseholdId>,
+        attempt: u32,
+        control: Arc<dyn JobControl>,
+    ) -> Self {
+        Self {
+            id,
+            kind: kind.into(),
+            household,
+            attempt,
+            control,
+        }
+    }
+
+    /// The job id.
+    #[must_use]
+    pub const fn job_id(&self) -> JobId {
+        self.id
+    }
+
+    /// The job kind.
+    #[must_use]
+    pub fn kind(&self) -> &str {
+        &self.kind
+    }
+
+    /// The household; `None` for instance jobs, which only the core runs.
+    #[must_use]
+    pub const fn household(&self) -> Option<HouseholdId> {
+        self.household
+    }
+
+    /// The attempt number, starting at 1.
+    #[must_use]
+    pub const fn attempt(&self) -> u32 {
+        self.attempt
+    }
+
+    /// Resolves once the job is cancelled, its lease is lost or the process shuts down;
+    /// the handler should stop and return.
+    pub fn cancelled(&self) -> BoxFuture<'static, ()> {
+        self.control.cancelled()
+    }
+
+    /// The transaction scope of this job's household, for `ModuleCtx::begin`; `None` for
+    /// instance jobs.
+    #[must_use]
+    pub fn scope(&self) -> Option<TxScope> {
+        self.household
+            .map(|household| TxScope::mint_for_job(household, &*self.kind))
+    }
+
+    /// Marks the job succeeded inside the handler's final transaction, so its writes and
+    /// the success commit together.
+    ///
+    /// # Errors
+    ///
+    /// [`JobError::LeaseLost`] when this attempt no longer owns the job; `tx` must then
+    /// roll back.
+    pub fn complete_in<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+    ) -> BoxFuture<'a, Result<(), JobError>> {
+        self.control.complete_in(tx)
+    }
+}
+
+impl fmt::Debug for JobCtx {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("JobCtx")
+            .field("id", &self.id)
+            .field("kind", &self.kind)
+            .field("household", &self.household)
+            .field("attempt", &self.attempt)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A typed job payload; [`typed_handler`] deserializes it before calling the handler.
+/// Typed sugar outside the WIT surface.
+pub trait JobPayload: Serialize + DeserializeOwned + Send + 'static {
+    /// The job kind, `<module>.<name>`.
+    const KIND: &'static str;
+}
+
+/// A handler that deserializes the payload into `P` and calls `f`. A payload that does
+/// not deserialize fails permanently with `payload-invalid`; `f` is not called.
+pub fn typed_handler<P, F, Fut>(f: F) -> Arc<dyn JobHandler>
+where
+    P: JobPayload,
+    F: Fn(JobCtx, P) -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = JobOutcome> + Send + 'static,
+{
+    Arc::new(Typed(f, std::marker::PhantomData::<fn() -> P>))
+}
+
+struct Typed<F, P>(F, std::marker::PhantomData<fn() -> P>);
+
+impl<P, F, Fut> JobHandler for Typed<F, P>
+where
+    P: JobPayload,
+    F: Fn(JobCtx, P) -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = JobOutcome> + Send + 'static,
+{
+    fn run(&self, ctx: JobCtx, payload: String) -> BoxFuture<'static, JobOutcome> {
+        match serde_json::from_str::<P>(&payload) {
+            Ok(payload) => Box::pin((self.0)(ctx, payload)),
+            Err(error) => {
+                tracing::warn!(job.id = %ctx.job_id(), %error, "job payload invalid");
+                Box::pin(async {
+                    JobOutcome::Permanent {
+                        code: ErrorCode::PAYLOAD_INVALID,
+                    }
+                })
+            }
+        }
+    }
+}
+
+/// A job kind a module runs, built with [`JobKind::new`].
+#[derive(Clone)]
+#[non_exhaustive]
+pub struct JobKind {
+    /// `<module>.<name>`.
+    pub kind: String,
+    /// The queue its jobs run on.
+    pub queue: String,
+    /// -1, 0 or 1; a higher priority overtakes the household's own backlog only.
+    pub priority: i8,
+    /// How long a claim lasts without a heartbeat.
+    pub lease: Duration,
+    /// Attempts before the job goes `dead`.
+    pub max_attempts: u32,
+    /// Runs the jobs.
+    pub handler: Arc<dyn JobHandler>,
+}
+
+impl JobKind {
+    /// Kind `kind` on queue `default`, priority 0, a 60 s lease and 10 attempts.
+    #[must_use]
+    pub fn new(kind: impl Into<String>, handler: Arc<dyn JobHandler>) -> Self {
+        Self {
+            kind: kind.into(),
+            queue: "default".to_owned(),
+            priority: 0,
+            lease: Duration::from_secs(60),
+            max_attempts: 10,
+            handler,
+        }
+    }
+
+    /// Kind [`JobPayload::KIND`] run by [`typed_handler`]`(f)`, so typed enqueues and
+    /// the handler always agree on the kind.
+    #[must_use]
+    pub fn typed<P, F, Fut>(f: F) -> Self
+    where
+        P: JobPayload,
+        F: Fn(JobCtx, P) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = JobOutcome> + Send + 'static,
+    {
+        Self::new(P::KIND, typed_handler(f))
+    }
+
+    /// Runs on `queue`.
+    #[must_use]
+    pub fn queue(mut self, queue: impl Into<String>) -> Self {
+        self.queue = queue.into();
+        self
+    }
+
+    /// Sets the priority (-1, 0 or 1).
+    #[must_use]
+    pub const fn priority(mut self, priority: i8) -> Self {
+        self.priority = priority;
+        self
+    }
+
+    /// Sets the lease.
+    #[must_use]
+    pub const fn lease(mut self, lease: Duration) -> Self {
+        self.lease = lease;
+        self
+    }
+
+    /// Sets the attempt limit.
+    #[must_use]
+    pub const fn max_attempts(mut self, max: u32) -> Self {
+        self.max_attempts = max;
+        self
+    }
+}
+
+impl fmt::Debug for JobKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("JobKind")
+            .field("kind", &self.kind)
+            .field("queue", &self.queue)
+            .field("priority", &self.priority)
+            .field("lease", &self.lease)
+            .field("max_attempts", &self.max_attempts)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Contribution for JobKind {
+    const KIND: &'static str = "job-kind";
+
+    fn key(&self) -> Option<String> {
+        Some(self.kind.clone())
+    }
+
+    fn required_capability(&self) -> Option<Capability> {
+        Some(Capability::Jobs)
+    }
+}
+
+/// A module-declared recurring job, built with [`RecurringJob::new`]; the host upserts
+/// it at startup.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct RecurringJob {
+    /// `<module>.<name>`.
+    pub name: String,
+    /// The job kind it enqueues.
+    pub kind: String,
+    /// The payload, as JSON.
+    pub payload: String,
+    /// A 5-field cron line.
+    pub cron: String,
+    /// The IANA time zone the cron line is read in.
+    pub timezone: String,
+    /// Enqueues one job per household that has the module enabled, instead of one
+    /// instance job.
+    pub per_household: bool,
+}
+
+impl RecurringJob {
+    /// Schedule `name` that enqueues `kind` with payload `{}` on `cron`, in UTC.
+    #[must_use]
+    pub fn new(name: impl Into<String>, kind: impl Into<String>, cron: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            kind: kind.into(),
+            payload: "{}".to_owned(),
+            cron: cron.into(),
+            timezone: "UTC".to_owned(),
+            per_household: false,
+        }
+    }
+
+    /// Sets the JSON payload.
+    #[must_use]
+    pub fn payload(mut self, payload: impl Into<String>) -> Self {
+        self.payload = payload.into();
+        self
+    }
+
+    /// Reads the cron line in the IANA time zone `tz`.
+    #[must_use]
+    pub fn timezone(mut self, tz: impl Into<String>) -> Self {
+        self.timezone = tz.into();
+        self
+    }
+
+    /// Fans out to every household with the module enabled.
+    #[must_use]
+    pub const fn per_household(mut self) -> Self {
+        self.per_household = true;
+        self
+    }
+}
+
+impl Contribution for RecurringJob {
+    const KIND: &'static str = "recurring-job";
+
+    fn key(&self) -> Option<String> {
+        Some(self.name.clone())
+    }
+
+    fn required_capability(&self) -> Option<Capability> {
+        Some(Capability::Jobs)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use super::*;
+
+    struct NoControl;
+
+    impl JobControl for NoControl {
+        fn cancelled(&self) -> BoxFuture<'static, ()> {
+            Box::pin(std::future::pending())
+        }
+
+        fn complete_in<'a>(
+            &'a self,
+            _tx: &'a mut HouseholdTx,
+        ) -> BoxFuture<'a, Result<(), JobError>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    #[derive(serde::Serialize, serde::Deserialize)]
+    struct Thumbnail {
+        file: String,
+    }
+
+    impl JobPayload for Thumbnail {
+        const KIND: &'static str = "files.thumbnail";
+    }
+
+    fn ctx() -> JobCtx {
+        JobCtx::new(
+            JobId::new(),
+            Thumbnail::KIND,
+            Some(HouseholdId::new()),
+            1,
+            Arc::new(NoControl),
+        )
+    }
+
+    #[tokio::test]
+    async fn typed_handler_turns_bad_json_into_permanent_payload_invalid() {
+        let called = Arc::new(AtomicBool::new(false));
+        let seen = Arc::clone(&called);
+        let handler = typed_handler(move |_ctx, _payload: Thumbnail| {
+            seen.store(true, Ordering::SeqCst);
+            async { JobOutcome::Done }
+        });
+
+        let outcome = handler.run(ctx(), r#"{"fiel": 1}"#.to_owned()).await;
+
+        assert_eq!(
+            outcome,
+            JobOutcome::Permanent {
+                code: ErrorCode::PAYLOAD_INVALID
+            }
+        );
+        assert!(!called.load(Ordering::SeqCst));
+
+        let request = EnqueueRequest::typed(&Thumbnail { file: "a".into() }).unwrap();
+        let kind = JobKind::typed(|_ctx, _payload: Thumbnail| async { JobOutcome::Done });
+        assert_eq!(kind.kind, request.kind);
+        let outcome = handler.run(ctx(), request.payload).await;
+        assert_eq!(outcome, JobOutcome::Done);
+        assert!(called.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn error_code_rejects_free_text() {
+        for bad in [
+            "cannot read holiday.jpg",
+            "Exif-Unreadable",
+            "-leading",
+            "1digit",
+            "",
+            &"a".repeat(65),
+        ] {
+            assert_eq!(
+                ErrorCode::new(bad.to_owned()),
+                Err(InvalidErrorCode),
+                "{bad:?}"
+            );
+        }
+        for good in ["exif-unreadable", "a", "e2", &"a".repeat(64)] {
+            assert_eq!(ErrorCode::new(good.to_owned()).unwrap().as_str(), good);
+        }
+        assert_eq!(ErrorCode::PAYLOAD_INVALID.as_str(), "payload-invalid");
+    }
+
+    #[test]
+    fn job_ctx_scope_is_the_job_household() {
+        let ctx = ctx();
+        let scope = ctx.scope().unwrap();
+        assert_eq!(Some(scope.household()), ctx.household());
+        assert!(matches!(scope.actor(), crate::Actor::Job(j) if j.as_str() == "files.thumbnail"));
+    }
+}
