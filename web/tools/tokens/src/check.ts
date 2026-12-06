@@ -4,7 +4,13 @@ import { join } from "node:path";
 import { checkContrast } from "./contrast.ts";
 import { handwrittenErrors, roleErrors, syncErrors } from "./sync.ts";
 import { outputs } from "./generate.ts";
-import { loadSources, ROOT, TOKENS_DIR, type TokenGroup } from "./model.ts";
+import {
+  HANDOFF_FILE,
+  loadSources,
+  readJson,
+  ROOT,
+  TOKENS_DIR,
+} from "./model.ts";
 
 /** The generated files whose committed content differs from a fresh generation. */
 export function staleOutputs(
@@ -22,9 +28,7 @@ if (import.meta.main) {
     const file = join(ROOT, path);
     return existsSync(file) ? readFileSync(file, "utf8") : undefined;
   };
-  const handoff = JSON.parse(
-    readFileSync(join(ROOT, "docs/design/tokens.json"), "utf8"),
-  ) as TokenGroup;
+  const handoff = readJson(HANDOFF_FILE);
   const sourceErrors = [
     ...syncErrors(handoff, sources),
     ...handwrittenErrors(sources),

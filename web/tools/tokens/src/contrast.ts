@@ -4,6 +4,7 @@
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { rgbChannels } from "./format.ts";
 import {
   checkedThemes,
   resolveValue,
@@ -32,15 +33,12 @@ interface Colour {
   readonly alpha: number;
 }
 
-function colour(value: unknown, name: string): Colour {
-  const v = value as { hex?: unknown; alpha?: unknown };
-  if (typeof v.hex !== "string") throw new Error(`${name} is not a colour`);
-  const rgb = [1, 3, 5].map(
-    (i) => parseInt(String(v.hex).slice(i, i + 2), 16) / 255,
-  );
+function colour(value: unknown): Colour {
+  const [r, g, b] = rgbChannels(value);
+  const alpha = (value as { alpha?: unknown }).alpha;
   return {
-    rgb: rgb as unknown as Rgb,
-    alpha: typeof v.alpha === "number" ? v.alpha : 1,
+    rgb: [r / 255, g / 255, b / 255],
+    alpha: typeof alpha === "number" ? alpha : 1,
   };
 }
 
@@ -52,8 +50,8 @@ const luminance = ([r, g, b]: Rgb): number =>
 
 /** WCAG 2.x contrast of `fg` drawn over the opaque `bg` (a translucent `fg` is composited). */
 export function contrastRatio(fgValue: unknown, bgValue: unknown): number {
-  const fg = colour(fgValue, "foreground");
-  const bg = colour(bgValue, "background");
+  const fg = colour(fgValue);
+  const bg = colour(bgValue);
   if (bg.alpha !== 1) throw new Error("background must be opaque");
   const shown = fg.rgb.map(
     (c, i) => c * fg.alpha + (bg.rgb[i] ?? 0) * (1 - fg.alpha),

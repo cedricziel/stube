@@ -1,13 +1,9 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { handwrittenErrors, syncErrors } from "../src/sync.ts";
-import { ROOT, type TokenGroup } from "../src/model.ts";
+import { HANDOFF_FILE, readJson, type TokenGroup } from "../src/model.ts";
 import { sources } from "./sources.ts";
 
-const handoff = JSON.parse(
-  readFileSync(join(ROOT, "docs/design/tokens.json"), "utf8"),
-) as TokenGroup;
+const handoff = readJson(HANDOFF_FILE);
 
 describe("sync", () => {
   it("committed_import_is_fresh", () => {

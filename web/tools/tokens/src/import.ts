@@ -4,12 +4,13 @@
  * `$value`) and `semantic.dark` (the Evening value), every other token goes to `base`. Names,
  * `$type`, `$description` and value forms are copied unchanged, so aliases stay aliases.
  */
-import { readFileSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
+  HANDOFF_FILE,
   IMPORTED_FILES,
   isObject,
-  ROOT,
+  readJson,
   TOKENS_DIR,
   type TokenGroup,
 } from "./model.ts";
@@ -83,9 +84,7 @@ export const serialize = (group: TokenGroup): string =>
   `${JSON.stringify(group, null, 2)}\n`;
 
 if (import.meta.main) {
-  const handoff = JSON.parse(
-    readFileSync(join(ROOT, "docs/design/tokens.json"), "utf8"),
-  ) as TokenGroup;
+  const handoff = readJson(HANDOFF_FILE);
   const split = splitHandoff(handoff);
   for (const which of ["base", "light", "dark"] as const) {
     writeFileSync(

@@ -8,6 +8,9 @@ export const ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
 /** The build-source directory, `design/tokens/`. */
 export const TOKENS_DIR = join(ROOT, "design/tokens");
 
+/** The design handoff, the only place design values are edited. */
+export const HANDOFF_FILE = join(ROOT, "docs/design/tokens.json");
+
 /** The build-source files that `make tokens-import` derives from the handoff. */
 export const IMPORTED_FILES = {
   base: "base.tokens.json",
@@ -48,16 +51,21 @@ export const isObject = (value: unknown): value is Record<string, unknown> =>
 
 /** Whether a token value contains an alias anywhere (`shadow.focus-ring` does). */
 export const hasAlias = (value: unknown): boolean =>
-  aliasTarget(value) !== undefined ||
-  (typeof value === "object" &&
-    value !== null &&
-    Object.values(value).some(hasAlias));
+  aliasTargets(value).length > 0;
+
+/** Every alias target in a value, including those nested in composites (`shadow.focus-ring`). */
+export function aliasTargets(value: unknown): string[] {
+  const target = aliasTarget(value);
+  if (target !== undefined) return [target];
+  if (typeof value !== "object" || value === null) return [];
+  return Object.values(value).flatMap(aliasTargets);
+}
 
 /** `{color.surface}` → `color.surface`, or undefined when `value` is not an alias. */
 export const aliasTarget = (value: unknown): string | undefined =>
   typeof value === "string" ? /^\{([^{}]+)\}$/.exec(value)?.[1] : undefined;
 
-const readJson = (file: string): TokenGroup =>
+export const readJson = (file: string): TokenGroup =>
   JSON.parse(readFileSync(file, "utf8")) as TokenGroup;
 
 /** Like `readJson`, but an absent file is an empty group. */

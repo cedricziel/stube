@@ -41,17 +41,25 @@ const GENERIC_FAMILIES =
 const fontName = (name: string): string =>
   GENERIC_FAMILIES.test(name) ? name : JSON.stringify(name);
 
+/** The 0–255 channels of a colour's 6-digit `hex`; fails on anything else. */
+export function rgbChannels(value: unknown): [number, number, number] {
+  const hex = (value as { hex?: unknown } | null)?.hex;
+  if (typeof hex !== "string" || !/^#[0-9a-f]{6}$/i.test(hex)) {
+    throw new Error(`colour ${JSON.stringify(value)} has no 6-digit hex`);
+  }
+  const [r = 0, g = 0, b = 0] = [1, 3, 5].map((i) =>
+    parseInt(hex.slice(i, i + 2), 16),
+  );
+  return [r, g, b];
+}
+
 /** A DTCG 2025.10 sRGB colour: its hex, or `rgb(r g b / alpha)` when translucent. */
 function colour(value: Record<string, unknown>): string {
   if (value["colorSpace"] !== "srgb") {
     throw new Error(`colour ${JSON.stringify(value)} is not srgb`);
   }
-  const hex = value["hex"];
-  if (typeof hex !== "string" || !/^#[0-9a-f]{6}$/i.test(hex)) {
-    throw new Error(`colour ${JSON.stringify(value)} has no 6-digit hex`);
-  }
+  const [r, g, b] = rgbChannels(value);
   const alpha = value["alpha"];
-  if (typeof alpha !== "number" || alpha === 1) return hex;
-  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  if (typeof alpha !== "number" || alpha === 1) return String(value["hex"]);
   return `rgb(${String(r)} ${String(g)} ${String(b)} / ${String(alpha)})`;
 }

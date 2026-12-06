@@ -5,6 +5,7 @@
 import { splitHandoff } from "./import.ts";
 import {
   aliasTarget,
+  aliasTargets,
   checkedThemes,
   flatten,
   HANDWRITTEN_FILES,
@@ -68,20 +69,12 @@ export function handwrittenErrors(sources: Sources): string[] {
   return errors;
 }
 
-/** Every alias target, including those nested in composite values (`shadow.focus-ring`). */
-function aliases(value: unknown): string[] {
-  const target = aliasTarget(value);
-  if (target !== undefined) return [target];
-  if (typeof value !== "object" || value === null) return [];
-  return Object.values(value).flatMap(aliases);
-}
-
 /** One message per alias that names no token or closes a cycle, in light, dark and more-contrast. */
 export function roleErrors(sources: Sources): string[] {
   const errors = new Set<string>();
   for (const [theme, tokens] of checkedThemes(sources)) {
     for (const token of tokens.values()) {
-      for (const target of aliases(token.value)) {
+      for (const target of aliasTargets(token.value)) {
         try {
           resolveValue(tokens, target, [token.path]);
         } catch (error) {
