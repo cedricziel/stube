@@ -42,7 +42,7 @@ Each group is one PR of under ~500 changed lines. Database tests use the testcon
 
 ## 4. Claim, leases and fencing
 
-- [ ] 4.1 Add the claim query with `SKIP LOCKED`, the known-kind filter and the disabled-module skip (D5). Prove with failing tests:
+- [x] 4.1 Add the claim query with `SKIP LOCKED`, the known-kind filter and the disabled-module skip (D5). Prove with failing tests:
   - `two_workers_racing_one_job_only_one_wins` (16 concurrent claimers, 1 job)
   - `worker_does_not_claim_kind_without_handler`
   - `jobs_of_disabled_module_stay_pending_and_run_after_reenable`

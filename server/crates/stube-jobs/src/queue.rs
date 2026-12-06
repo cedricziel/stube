@@ -12,6 +12,8 @@ use std::time::Duration;
 use stube_db::InstanceTx;
 use stube_sdk::HouseholdId;
 use stube_sdk::jobs::JobId;
+
+use crate::registry::KindRegistry;
 use uuid::Uuid;
 
 /// Jobs promoted per transaction.
@@ -103,9 +105,10 @@ pub struct Claimed {
 
 type ClaimedRow = (JobId, Option<HouseholdId>, String, String, i32, i32, Uuid);
 
-/// Claims up to `limit` pending jobs of `queue` whose kind is one of `kinds`, each with
-/// its kind's lease, in fair order. Task 4.1 adds the disabled-module and deleted-household
-/// filters.
+/// Claims up to `limit` pending jobs of `queue` in fair order, each with its kind's
+/// lease. Only kinds this process has a handler for (`registry`) are claimed. Jobs of a
+/// module the household turned off, and jobs of a household being deleted, stay
+/// `pending` (R51, D9).
 ///
 /// # Errors
 ///
@@ -113,10 +116,12 @@ type ClaimedRow = (JobId, Option<HouseholdId>, String, String, i32, i32, Uuid);
 pub async fn claim(
     tx: &mut InstanceTx,
     queue: &str,
-    kinds: &BTreeMap<String, Duration>,
+    registry: &KindRegistry,
     limit: i64,
 ) -> Result<Vec<Claimed>, sqlx::Error> {
     // A map: every kind once, each with exactly one lease.
+    let kinds: BTreeMap<String, Duration> = registry.kinds_on(queue);
+    let default_off: Vec<&str> = registry.default_off_modules().collect();
     let (names, lease_secs): (Vec<&str>, Vec<f64>) = kinds
         .iter()
         .map(|(kind, lease)| (kind.as_str(), lease.as_secs_f64()))
@@ -125,9 +130,16 @@ pub async fn claim(
         // A MATERIALIZED CTE runs the locking subquery once; inside `WHERE id IN (…)` the
         // planner may run it again per row and claim more than `limit` jobs.
         "WITH c AS MATERIALIZED ( \
-           SELECT id FROM core.jobs \
-           WHERE state = 'pending' AND queue = $1 AND kind = ANY($2) \
-           ORDER BY vstart, priority DESC, id \
+           SELECT c.id FROM core.jobs c \
+           WHERE c.state = 'pending' AND c.queue = $1 AND c.kind = ANY($2) \
+             AND (c.household_id IS NULL OR coalesce( \
+                   (SELECT m.enabled FROM core.household_modules m \
+                    WHERE m.household_id = c.household_id AND m.module_id = c.module), \
+                   c.module <> ALL($5))) \
+             AND (c.household_id IS NULL OR NOT EXISTS ( \
+                   SELECT 1 FROM core.households h \
+                   WHERE h.id = c.household_id AND h.deleted_at IS NOT NULL)) \
+           ORDER BY c.vstart, c.priority DESC, c.id \
            LIMIT $4 FOR UPDATE SKIP LOCKED) \
          UPDATE core.jobs j SET state = 'running', attempt = attempt + 1, \
                 claim_token = gen_random_uuid(), updated_at = now(), \
@@ -142,6 +154,7 @@ pub async fn claim(
     .bind(&names)
     .bind(&lease_secs)
     .bind(limit)
+    .bind(&default_off)
     .fetch_all(tx.conn())
     .await?;
     Ok(rows

@@ -284,8 +284,9 @@ Each process runs one claim loop per queue it serves, with `concurrency` permits
 WITH c AS MATERIALIZED (  -- runs once; inside `WHERE id IN (…)` it may run per row and overshoot LIMIT
   SELECT c.id FROM core.jobs c
   WHERE c.state='pending' AND c.queue=$q AND c.kind = ANY($known_kinds)
-    AND (c.household_id IS NULL OR NOT EXISTS (SELECT 1 FROM core.household_modules m
-         WHERE m.household_id=c.household_id AND m.module_id=c.module AND NOT m.enabled))
+    AND (c.household_id IS NULL OR coalesce((SELECT m.enabled FROM core.household_modules m
+         WHERE m.household_id=c.household_id AND m.module_id=c.module),
+         c.module <> ALL($default_off_modules)))  -- no choice: the module's default_enabled
     AND (c.household_id IS NULL OR NOT EXISTS (SELECT 1 FROM core.households h
          WHERE h.id=c.household_id AND h.deleted_at IS NOT NULL))  -- D9
   ORDER BY c.vstart, c.priority DESC, c.id
