@@ -36,6 +36,9 @@ pub struct Loaded {
     /// Filled with identity's services once it started; its `/api/v1`
     /// routes answer `not-ready` until then.
     identity_api: stube_identity::api::ApiHandle,
+    /// Filled with the UI manifest's services once the core started; the
+    /// manifest answers `not-ready` until then.
+    manifest: stube_web::manifest::ManifestHandle,
     /// The `[server.cors]` section.
     cors: stube_gateway::CorsConfig,
     /// The gateway's rate limits, from `[server.rate_limit]`.
@@ -165,7 +168,8 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
     registry.provide(Capability::Db);
     registry.provide(Capability::Authz);
     let identity_api = stube_identity::api::ApiHandle::default();
-    registry.register_core(Box::new(core_module(&identity_api)))?;
+    let manifest = stube_web::manifest::ManifestHandle::default();
+    registry.register_core(Box::new(core_module(&identity_api, &manifest)))?;
     for module in modules {
         registry.register(module)?;
     }
@@ -182,6 +186,7 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
         sections: module_sections,
         identity,
         identity_api,
+        manifest,
         cors: cors_policy,
         limits,
         web,
@@ -190,9 +195,13 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
 }
 
 /// The core pseudo-module with every core crate's contributions.
-pub(crate) fn core_module(identity_api: &stube_identity::api::ApiHandle) -> CoreModule {
+pub(crate) fn core_module(
+    identity_api: &stube_identity::api::ApiHandle,
+    manifest: &stube_web::manifest::ManifestHandle,
+) -> CoreModule {
     CoreModule::new()
         .with_part("identity", stube_identity::api::contribute(identity_api))
+        .with_part("web", stube_web::manifest::contribute(manifest))
         .with_part("authz", stube_authz::builtins::contribute)
         .with_part("blobs", stube_blobs::contribute)
 }
@@ -256,6 +265,7 @@ pub async fn serve(
         sections,
         identity: identity_config,
         identity_api,
+        manifest,
         cors: cors_policy,
         limits,
         web,
@@ -263,7 +273,7 @@ pub async fn serve(
         ..
     } = loaded;
     let order = registry.resolve(&modules_config)?;
-    let (table, authz, bundles) = route_table_and_authz(&order);
+    let (table, authz, bundles, manifest_build) = route_table_and_authz(&order, web.shell());
     let discovery = discovery(&core, &order)?;
     let listener = tokio::net::TcpListener::bind(core.server.listen).await?;
     tracing::info!(addr = %listener.local_addr()?, "stube listening");
@@ -315,6 +325,7 @@ pub async fn serve(
     };
 
     let services = shared_services(db, sealer, &registry, &modules_config, &metrics, authz);
+    manifest.start(services.db.clone(), manifest_build);
     let mut started = Vec::new();
     let identity = (&core, &identity_config, (&identity_pages, &identity_api));
     let starting = start_identity_and_modules(
@@ -455,14 +466,17 @@ fn rate_limits(
     )
 }
 
-/// The route table, the authorization engine and the web bundles of `order`'s
-/// contributions; logs undeclared capabilities and bundle warnings.
+/// The route table, the authorization engine, the web bundles and the UI
+/// manifest (with `shell`) of `order`'s contributions; logs undeclared
+/// capabilities and bundle warnings.
 fn route_table_and_authz(
     order: &stube_sdk::StartupOrder<'_>,
+    shell: &stube_web::Shell,
 ) -> (
     stube_gateway::RouteTable,
     Arc<stube_authz::engine::Engine>,
     stube_web::Bundles,
+    stube_web::manifest::ManifestBuild,
 ) {
     let collected = contributions::collect(order, &validators())
         .unwrap_or_else(|_| unreachable!("`load` validated the same modules and configuration"));
@@ -477,7 +491,22 @@ fn route_table_and_authz(
         .unwrap_or_else(|_| unreachable!("`load` built the same route table"));
     let authz = crate::ctx::authz_engine(&collected.contributions)
         .unwrap_or_else(|_| unreachable!("`load` compiled the same authorization schema"));
-    (table, authz, bundles)
+    let versions = order
+        .iter()
+        .map(|(manifest, _)| (manifest.id, manifest.version))
+        .filter(|(id, _)| *id != stube_sdk::CORE_ID)
+        .collect();
+    let manifest_modules = stube_web::manifest::ManifestModule::from_contributions(
+        &collected.contributions,
+        &versions,
+    );
+    // No `notify` provider or semantic search exists yet: every feature off.
+    let manifest = stube_web::manifest::ManifestBuild::new(
+        shell,
+        manifest_modules,
+        stube_web::manifest::Features::default(),
+    );
+    (table, authz, bundles, manifest)
 }
 
 /// `routes` with the gateway behind them, mounted before startup (handlers need their

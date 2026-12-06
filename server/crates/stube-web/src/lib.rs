@@ -9,6 +9,7 @@ use http::HeaderValue;
 mod bff;
 mod bundles;
 pub mod config;
+pub mod manifest;
 mod migrations;
 mod pwa;
 mod serve;
