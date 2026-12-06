@@ -22,9 +22,21 @@ const HELPERS: &[&str] = &[
 /// Core tables that may have a nullable `household_id` (instance-wide jobs).
 const NULLABLE_HOUSEHOLD_TABLES: &[&str] = &["core.jobs", "core.job_schedules"];
 
-/// Schema in which the helpers build reference policies, inside a
-/// transaction that is always rolled back.
-const REFERENCE_SCHEMA: &str = "stube_invariant_reference";
+/// Roles whose members can run programs or touch files as the server's OS
+/// user, outside any policy.
+const SERVER_ACCESS_ROLES: &[&str] = &[
+    "pg_execute_server_program",
+    "pg_read_server_files",
+    "pg_write_server_files",
+];
+
+/// A stable digest of a function: its language, source, signature (type
+/// oids), security, volatility, parallel safety and settings. Unlike the
+/// deparsed `pg_get_functiondef`, it does not change across PostgreSQL
+/// versions. Must match the expression in `core/db` migration 1.
+const HELPER_DIGEST: &str = "sha256(convert_to(concat_ws('|', l.lanname, p.prosrc, \
+     p.proargtypes::text, p.prorettype::text, p.prosecdef::text, p.provolatile::text, \
+     p.proparallel::text, coalesce(array_to_string(p.proconfig, ','), '')), 'UTF8'))";
 
 /// The startup check failed.
 #[derive(Debug, thiserror::Error)]
@@ -33,9 +45,10 @@ pub enum InvariantError {
     /// The database role can bypass household isolation.
     #[error(
         "the database role cannot be used: {}. Stube needs a role that is not a superuser, \
-         has no BYPASSRLS and cannot create temporary tables, for example: CREATE ROLE stube \
-         LOGIN PASSWORD '…'; GRANT CREATE ON DATABASE stube TO stube; REVOKE TEMP ON DATABASE \
-         stube FROM PUBLIC;",
+         has no BYPASSRLS or CREATEROLE, is in no server file or program role and cannot \
+         create temporary tables, for example: CREATE ROLE stube LOGIN PASSWORD '…'; GRANT \
+         CREATE ON DATABASE stube TO stube; REVOKE TEMP ON DATABASE stube FROM PUBLIC; (if the \
+         role owns the database, also REVOKE TEMP ON DATABASE stube FROM stube;)",
         .0.join("; ")
     )]
     Role(Vec<String>),
@@ -53,8 +66,9 @@ impl From<sqlx::Error> for InvariantError {
     }
 }
 
-/// Refuses a role that is, or is a member of, a superuser or `BYPASSRLS`
-/// role, or that has the `TEMP` privilege on the database.
+/// Refuses a role that is, or is a member of, a superuser, `BYPASSRLS` or
+/// `CREATEROLE` role or a server file or program role, or that has the
+/// `TEMP` privilege on the database.
 ///
 /// # Errors
 ///
@@ -63,9 +77,11 @@ pub async fn check_role(db: &Db) -> Result<(), InvariantError> {
     let mut conn = db.pool().acquire().await?;
     let bypassing: Vec<String> = sqlx::query_scalar(
         "SELECT r.rolname::text FROM pg_roles r \
-         WHERE (r.rolsuper OR r.rolbypassrls) AND pg_has_role(current_user, r.oid, 'MEMBER') \
+         WHERE (r.rolsuper OR r.rolbypassrls OR r.rolcreaterole OR r.rolname = ANY($1)) \
+           AND pg_has_role(current_user, r.oid, 'MEMBER') \
          ORDER BY 1",
     )
+    .bind(SERVER_ACCESS_ROLES)
     .fetch_all(&mut *conn)
     .await?;
     let temp: bool = sqlx::query_scalar(
@@ -76,7 +92,8 @@ pub async fn check_role(db: &Db) -> Result<(), InvariantError> {
     let mut problems = Vec::new();
     if !bypassing.is_empty() {
         problems.push(format!(
-            "it is, or is a member of, a superuser or BYPASSRLS role ({})",
+            "it is, or is a member of, a superuser, BYPASSRLS, CREATEROLE or server \
+             file or program role ({})",
             bypassing.join(", ")
         ));
     }
@@ -183,9 +200,10 @@ async fn relations(conn: &mut PgConnection) -> Result<Vec<Relation>, InvariantEr
          WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') \
            AND n.nspname NOT LIKE 'pg\\_%' \
            AND c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S', 'c') \
-           AND NOT EXISTS (SELECT 1 FROM pg_depend d \
-                           WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid \
-                             AND d.deptype = 'e') \
+           AND NOT (n.nspname <> 'core' AND n.nspname NOT LIKE 'm\\_%' \
+                    AND EXISTS (SELECT 1 FROM pg_depend d \
+                                WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid \
+                                  AND d.deptype = 'e')) \
          ORDER BY 2, 1",
     )
     .fetch_all(conn)
@@ -240,13 +258,13 @@ fn relation_violations(relation: &Relation) -> Vec<String> {
 }
 
 async fn helper_violations(conn: &mut PgConnection) -> Result<Vec<String>, InvariantError> {
-    let rows: Vec<HelperRow> = sqlx::query_as(
-        "SELECT p.proname::text, p.prosecdef, \
-                sha256(convert_to(pg_get_functiondef(p.oid), 'UTF8')), d.digest \
+    let rows: Vec<HelperRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT p.proname::text, p.prosecdef, {HELPER_DIGEST}, d.digest \
          FROM pg_proc p \
+         JOIN pg_language l ON l.oid = p.prolang \
          LEFT JOIN core.helper_digests d ON d.name = p.proname \
-         WHERE p.pronamespace = 'core'::regnamespace AND p.proname = ANY($1)",
-    )
+         WHERE p.pronamespace = 'core'::regnamespace AND p.proname = ANY($1)"
+    )))
     .bind(HELPERS)
     .fetch_all(&mut *conn)
     .await?;
@@ -290,6 +308,14 @@ async fn policy_violations(
                 "{} has policy {}, which the core helpers did not create",
                 policy.table, policy.name
             )),
+            Some(_)
+                if policy.name == "stube_household_self" && policy.table != "core.households" =>
+            {
+                violations.push(format!(
+                    "{} has policy {}, which only core.households may have",
+                    policy.table, policy.name
+                ));
+            }
             Some(expected)
                 if (&expected.cmd, &expected.qual, &expected.with_check)
                     != (&policy.cmd, &policy.qual, &policy.with_check) =>
@@ -320,14 +346,19 @@ async fn policy_violations(
 }
 
 /// The policies the helpers write, deparsed by this server: built on a
-/// scratch table in [`REFERENCE_SCHEMA`], which the caller's rollback
-/// removes.
+/// scratch table in a schema unique to this run, which the caller's
+/// rollback removes.
 async fn reference_policies(
     conn: &mut PgConnection,
 ) -> Result<BTreeMap<String, Policy>, InvariantError> {
+    let schema: String = sqlx::query_scalar(
+        "SELECT 'stube_invariant_ref_' || pg_backend_pid() || '_' || txid_current()",
+    )
+    .fetch_one(&mut *conn)
+    .await?;
     conn.execute(sqlx::AssertSqlSafe(format!(
-        "CREATE SCHEMA {REFERENCE_SCHEMA}; \
-         SELECT set_config('search_path', '{REFERENCE_SCHEMA}, core, public', true); \
+        "CREATE SCHEMA {schema}; \
+         SELECT set_config('search_path', '{schema}, core, public', true); \
          CREATE TABLE reference (household_id uuid NOT NULL, id uuid NOT NULL); \
          SELECT core.enable_tenant_isolation('reference'); \
          SELECT core.enable_instance_scope('reference', ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE']); \
@@ -339,7 +370,7 @@ async fn reference_policies(
         "SELECT tablename::text AS table, policyname::text AS name, cmd, qual, with_check \
          FROM pg_policies WHERE schemaname = $1",
     )
-    .bind(REFERENCE_SCHEMA)
+    .bind(&schema)
     .fetch_all(conn)
     .await?;
     Ok(policies

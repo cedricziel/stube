@@ -72,13 +72,19 @@ SELECT core.enable_instance_scope('core.households', ARRAY['SELECT', 'INSERT', '
 SELECT core.enable_household_self('core.households');
 
 -- Digests of the helper definitions, checked at every startup: a replaced
--- or overloaded helper refuses the start.
+-- or overloaded helper refuses the start. Catalog fields, not the deparsed
+-- definition, so the digest survives PostgreSQL upgrades; the startup check
+-- (stube_db::invariants::HELPER_DIGEST) uses the same expression.
 CREATE TABLE core.helper_digests (
   name text PRIMARY KEY,
   digest bytea NOT NULL
 );
 INSERT INTO core.helper_digests (name, digest)
-  SELECT p.proname, sha256(convert_to(pg_get_functiondef(p.oid), 'UTF8'))
+  SELECT p.proname,
+         sha256(convert_to(concat_ws('|', l.lanname, p.prosrc, p.proargtypes::text,
+                p.prorettype::text, p.prosecdef::text, p.provolatile::text, p.proparallel::text,
+                coalesce(array_to_string(p.proconfig, ','), '')), 'UTF8'))
   FROM pg_proc p
+  JOIN pg_language l ON l.oid = p.prolang
   WHERE p.pronamespace = 'core'::regnamespace;
 SELECT core.enable_instance_scope('core.helper_digests', ARRAY['SELECT']);

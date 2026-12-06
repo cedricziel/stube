@@ -130,6 +130,11 @@ fn check_statement(schema: &str, tokens: &[Token]) -> Result<(), String> {
         ["create", "function" | "procedure", ..]
             | ["create", "or", "replace", "function" | "procedure", ..]
     );
+    if matches!(words.as_slice(), ["alter", "extension", ..]) {
+        // Adding a table to an extension would hide it from the startup
+        // invariants.
+        return Err("ALTER EXTENSION statement".into());
+    }
     let routine_alter = matches!(
         words.as_slice(),
         ["alter", "function" | "procedure" | "routine", ..]

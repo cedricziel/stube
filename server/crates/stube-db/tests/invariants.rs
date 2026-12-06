@@ -56,12 +56,14 @@ async fn superuser_role_is_refused() {
     })
     .unwrap();
 
+    let name: String = sqlx::query_scalar("SELECT current_user::text")
+        .fetch_one(admin.pool())
+        .await
+        .unwrap();
+
     let err = check_role(&admin).await.unwrap_err().to_string();
 
-    assert!(
-        err.contains("superuser") && err.contains("BYPASSRLS"),
-        "{err}"
-    );
+    assert!(err.contains(&name), "{err}");
 }
 
 #[tokio::test]
@@ -80,14 +82,15 @@ async fn inherited_superuser_membership_is_refused() {
         admin.execute(sqlx::AssertSqlSafe(sql)).await.unwrap();
     }
 
-    let err = check_role(test_db.db()).await.unwrap_err().to_string();
-
+    let result = check_role(test_db.db()).await;
     admin
         .execute(sqlx::AssertSqlSafe(format!(
             "DROP OWNED BY {parent}; DROP ROLE {parent}"
         )))
         .await
         .unwrap();
+
+    let err = result.unwrap_err().to_string();
     assert!(err.contains(&parent), "{err}");
 }
 
@@ -133,7 +136,8 @@ async fn materialized_view_is_named() {
 #[tokio::test]
 async fn extension_objects_are_ignored() {
     let test_db = healthy().await.unwrap();
-    // A relation that belongs to an extension, as pg_depend records it.
+    // A relation outside core and m_* that belongs to an extension, as
+    // pg_depend records it.
     as_admin(
         &test_db,
         "CREATE TABLE public.ext_state (x int); ALTER EXTENSION vector ADD TABLE public.ext_state",
@@ -294,4 +298,67 @@ async fn helper_overload_is_named() {
             .await
             .contains("current_household")
     );
+}
+
+#[tokio::test]
+async fn server_program_role_is_refused() {
+    let test_db = healthy().await.unwrap();
+    let role: String = sqlx::query_scalar("SELECT current_user::text")
+        .fetch_one(test_db.db().pool())
+        .await
+        .unwrap();
+    let mut admin = PgConnection::connect(test_db.admin_url()).await.unwrap();
+    admin
+        .execute(sqlx::AssertSqlSafe(format!(
+            "GRANT pg_execute_server_program TO {role}"
+        )))
+        .await
+        .unwrap();
+
+    let err = check_role(test_db.db()).await.unwrap_err().to_string();
+
+    assert!(err.contains("pg_execute_server_program"), "{err}");
+}
+
+#[tokio::test]
+async fn extension_member_in_a_managed_schema_is_still_checked() {
+    let test_db = healthy().await.unwrap();
+    as_admin(
+        &test_db,
+        "CREATE TABLE m_files.leak (x int); ALTER EXTENSION vector ADD TABLE m_files.leak",
+    )
+    .await
+    .unwrap();
+
+    assert!(schema_violations(&test_db).await.contains("m_files.leak"));
+}
+
+#[tokio::test]
+async fn household_self_policy_is_only_for_households() {
+    let test_db = healthy().await.unwrap();
+    as_admin(
+        &test_db,
+        "CREATE POLICY stube_household_self ON m_files.items FOR SELECT \
+           USING (id = core.current_household())",
+    )
+    .await
+    .unwrap();
+
+    let violations = schema_violations(&test_db).await;
+    assert!(
+        violations.contains("m_files.items") && violations.contains("stube_household_self"),
+        "{violations}"
+    );
+}
+
+#[tokio::test]
+async fn leftover_reference_schema_does_not_break_the_check() {
+    let test_db = healthy().await.unwrap();
+    as_admin(&test_db, "CREATE SCHEMA stube_invariant_reference")
+        .await
+        .unwrap();
+
+    let violations = schema_violations(&test_db).await;
+
+    assert!(!violations.contains("already exists"), "{violations}");
 }
