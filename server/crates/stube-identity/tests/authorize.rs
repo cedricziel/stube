@@ -636,3 +636,30 @@ async fn role_gained_in_the_chosen_household_shows_the_page_again() {
     );
     assert_eq!(codes(&fx).await.len(), 0);
 }
+
+#[tokio::test]
+async fn single_household_swapped_after_the_page_is_access_denied() {
+    let fx = Fixture::new().await;
+    app_client(&fx).await;
+    let (browser, home, account) = member(&fx, "member").await;
+
+    let page = browser
+        .authorize(&params(APP_CLIENT_ID, APP_PRIVATE_USE_REDIRECT, "openid"))
+        .await;
+    let shown = page.field("household");
+    assert_eq!(shown, home.to_string());
+    // Home is gone and Cabin is now the only household.
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    sqlx::query("DELETE FROM core.memberships WHERE household_id = $1")
+        .bind(home)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let cabin = fx.household("Cabin").await;
+    fx.member(cabin, account, "member").await;
+
+    let answer = browser.decide(&page, "allow", Some(&shown)).await;
+    assert_eq!(answer.param("error").as_deref(), Some("access_denied"));
+    assert_eq!(codes(&fx).await.len(), 0);
+}
