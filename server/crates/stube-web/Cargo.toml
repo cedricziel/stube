@@ -12,6 +12,7 @@ publish.workspace = true
 kind = "core"
 
 [dependencies]
+stube-sdk.workspace = true
 axum = { version = "0.8.9", default-features = false }
 base64.workspace = true
 http = "1.6.0"
