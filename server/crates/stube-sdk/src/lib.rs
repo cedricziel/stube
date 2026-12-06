@@ -9,6 +9,7 @@ pub mod http;
 pub mod ids;
 mod migration;
 mod module;
+pub mod principal;
 pub mod problem;
 mod registry;
 pub mod snapshot;
@@ -26,6 +27,10 @@ pub use contributions::{
 pub use ids::{AccountId, GlobalId, HouseholdId, Id, IdError, IdKind, SessionId};
 pub use migration::Migration;
 pub use module::{Capability, Hosts, MODULE_CONTRACT_VERSION, Manifest, Module, ModuleError};
+pub use principal::{
+    AppPasswordVerifier, BoxFuture, ClientId, Jti, LinkLookup, LinkState, Principal, PrincipalKind,
+    Role, Scopes, TokenVerifier,
+};
 pub use problem::{CoreProblem, FieldError, Problem};
 pub use registry::{ModulesConfig, RESERVED_IDS, Registry, RegistryError, StartupOrder};
 pub use snapshot::{BackfillDecl, SnapshotRecord, SnapshotSource};
