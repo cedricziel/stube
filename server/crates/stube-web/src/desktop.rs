@@ -4,18 +4,18 @@
 //! preferences.
 
 use axum::Extension;
-use axum::body::Bytes;
 use axum::extract::State;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, put};
-use http::header::{CACHE_CONTROL, CONTENT_TYPE};
-use http::{HeaderValue, Method};
+use http::header::CACHE_CONTROL;
+use http::{HeaderName, HeaderValue, Method, StatusCode};
 use serde_json::{Map, Value};
+use stube_sdk::http::Json;
 use stube_sdk::openapi::openapi::path::OperationBuilder;
 use stube_sdk::scope::{TxScope, TxSource as _};
 use stube_sdk::{
-    CoreProblem, ETag, FieldError, IfMatch, ModuleCtx, Principal, Problem, RouteMeta, RouteSpec,
-    ScopeLevel,
+    AccountId, CoreProblem, ETag, FieldError, HouseholdId, IfMatch, ModuleCtx, Principal, Problem,
+    RouteMeta, RouteSpec, ScopeLevel,
 };
 
 use crate::manifest::{ManifestHandle, household_user};
@@ -99,10 +99,7 @@ async fn read(
     principal: Principal,
 ) -> Result<Response, Problem> {
     let services = handle.get()?;
-    let household = household_user(&principal, "core:read")?;
-    let account = principal
-        .account_id()
-        .ok_or_else(|| Problem::core(CoreProblem::Forbidden))?;
+    let (household, account) = caller(&principal, "core:read")?;
     let mut tx = services
         .desktops
         .begin(&TxScope::from_principal(&principal)?)
@@ -117,28 +114,26 @@ async fn read(
     .await
     .map_err(|e| Problem::internal(&e))?;
     tx.commit().await?;
-    if let Some((state, version)) = stored {
-        return answer(&state, Some(etag(version)?));
-    }
-    let enabled = ctx.household_modules().enabled_set(household).await?;
-    answer(&default_state(&services.build.pinned(&enabled)), None)
+    let (state, etag) = if let Some((state, version)) = stored {
+        (state, Some(etag(version)?))
+    } else {
+        let enabled = ctx.household_modules().enabled_set(household).await?;
+        (default_state(&services.build.pinned(&enabled)), None)
+    };
+
+    Ok((PRIVATE, etag, Json(state)).into_response())
 }
 
 /// Replaces the desktop when `If-Match` names its version (or is absent);
-/// answers the stored state and its new version.
+/// answers `204` with the new version as the `ETag`.
 async fn replace(
     Extension(handle): Extension<ManifestHandle>,
     principal: Principal,
     if_match: IfMatch,
-    body: Bytes,
+    Json(state): Json<Value>,
 ) -> Result<Response, Problem> {
     let services = handle.get()?;
-    let household = household_user(&principal, "core:write")?;
-    let account = principal
-        .account_id()
-        .ok_or_else(|| Problem::core(CoreProblem::Forbidden))?;
-    let state: Value = serde_json::from_slice(&body)
-        .map_err(|_| Problem::validation([FieldError::new("", "must be a JSON object")]))?;
+    let (household, account) = caller(&principal, "core:write")?;
     let errors = validate(&state);
     if !errors.is_empty() {
         return Err(Problem::validation(errors));
@@ -171,14 +166,18 @@ async fn replace(
     .bind(&state)
     .fetch_one(tx.conn())
     .await
-    .map_err(|e| match e.as_database_error() {
-        // The stored form outgrew the column's limit: `jsonb` spells it out
-        // with spaces, so a body under the limit can still be too large.
-        Some(db) if db.is_check_violation() => Problem::core(CoreProblem::PayloadTooLarge),
-        _ => Problem::internal(&e),
-    })?;
+    .map_err(|e| Problem::internal(&e))?;
     tx.commit().await?;
-    answer(&state, Some(etag(version)?))
+    Ok((StatusCode::NO_CONTENT, etag(version)?, ()).into_response())
+}
+
+/// The household and account of a person signed in to one with `scope`.
+fn caller(principal: &Principal, scope: &'static str) -> Result<(HouseholdId, AccountId), Problem> {
+    let household = household_user(principal, scope)?;
+    let account = principal
+        .account_id()
+        .ok_or_else(|| Problem::core(CoreProblem::Forbidden))?;
+    Ok((household, account))
 }
 
 fn etag(version: i64) -> Result<ETag, Problem> {
@@ -187,14 +186,9 @@ fn etag(version: i64) -> Result<ETag, Problem> {
         .map_err(|_| Problem::core(CoreProblem::Internal))
 }
 
-fn answer(state: &Value, etag: Option<ETag>) -> Result<Response, Problem> {
-    let body = serde_json::to_vec(state).map_err(|e| Problem::internal(&e))?;
-    let headers = [
-        (CACHE_CONTROL, HeaderValue::from_static("private, no-cache")),
-        (CONTENT_TYPE, HeaderValue::from_static("application/json")),
-    ];
-    Ok((headers, etag, body).into_response())
-}
+/// Each browser revalidates the desktop it cached.
+const PRIVATE: [(HeaderName, HeaderValue); 1] =
+    [(CACHE_CONTROL, HeaderValue::from_static("private, no-cache"))];
 
 /// The default desktop: no windows, `pinned` in the dock at the bottom,
 /// appearance as the system says.
@@ -213,129 +207,112 @@ pub(crate) fn default_state(pinned: &[&str]) -> Value {
 /// JSON pointer, none when it is valid.
 pub(crate) fn validate(state: &Value) -> Vec<FieldError> {
     let mut errors = Vec::new();
-    let Some(root) = object(state, "", &mut errors) else {
+    let e = &mut errors;
+    let Some(mut root) = Fields::of(Some(state), "", e) else {
         return errors;
     };
-    let mut fields = Fields::new(root, "", &mut errors);
-    if fields.take("v").and_then(Value::as_u64) != Some(1) {
-        fields.error("/v", "must be 1");
+    if root.take("v").and_then(Value::as_u64) != Some(1) {
+        e.push(FieldError::new("/v", "must be 1"));
     }
-    match fields.take("windows").map(|w| (w, w.as_array())) {
-        Some((_, Some(windows))) if windows.len() > MAX_WINDOWS => {
-            fields.error("/windows", format!("at most {MAX_WINDOWS} windows"));
-        }
-        Some((_, Some(windows))) => {
-            for (i, window) in windows.iter().enumerate() {
-                validate_window(window, &format!("/windows/{i}"), fields.errors);
-            }
-        }
-        _ => fields.error("/windows", "must be an array"),
+    array(
+        root.take("windows"),
+        "/windows",
+        MAX_WINDOWS,
+        e,
+        validate_window,
+    );
+    array(root.take("order"), "/order", MAX_WINDOWS, e, id);
+    if let Some(focused) = non_null(root.take("focused")) {
+        id(focused, "/focused", e);
     }
-    string_list(fields.take("order"), "/order", MAX_WINDOWS, fields.errors);
-    match fields.take("focused") {
-        Some(Value::Null) => {}
-        focused => {
-            string(focused, "/focused", MAX_ID, fields.errors);
-        }
+    if let Some(mut dock) = Fields::of(root.take("dock"), "/dock", e) {
+        array(dock.take("pinned"), "/dock/pinned", MAX_PINNED, e, id);
+        choice(dock.take("position"), "/dock/position", &POSITIONS, e);
+        dock.finish(e);
     }
-    if let Some(dock) = object_field(fields.take("dock"), "/dock", fields.errors) {
-        let mut dock = Fields::new(dock, "/dock", fields.errors);
-        let pinned = dock.take("pinned");
-        string_list(pinned, "/dock/pinned", MAX_PINNED, dock.errors);
-        let position = dock.take("position");
-        choice(position, "/dock/position", &POSITIONS, dock.errors);
-        dock.finish();
+    if let Some(mut preferences) = Fields::of(root.take("preferences"), "/preferences", e) {
+        choice(preferences.take("theme"), "/preferences/theme", &THEMES, e);
+        choice(
+            preferences.take("contrast"),
+            "/preferences/contrast",
+            &CONTRASTS,
+            e,
+        );
+        choice(
+            preferences.take("motion"),
+            "/preferences/motion",
+            &MOTIONS,
+            e,
+        );
+        preferences.finish(e);
     }
-    if let Some(preferences) =
-        object_field(fields.take("preferences"), "/preferences", fields.errors)
-    {
-        let mut preferences = Fields::new(preferences, "/preferences", fields.errors);
-        for (key, allowed) in [
-            ("theme", &THEMES[..]),
-            ("contrast", &CONTRASTS[..]),
-            ("motion", &MOTIONS[..]),
-        ] {
-            let value = preferences.take(key);
-            choice(
-                value,
-                &format!("/preferences/{key}"),
-                allowed,
-                preferences.errors,
-            );
-        }
-        preferences.finish();
-    }
-    fields.finish();
+    root.finish(e);
     errors
 }
 
-fn validate_window(window: &Value, at: &str, errors: &mut Vec<FieldError>) {
-    let Some(window) = object(window, at, errors) else {
+fn validate_window(window: &Value, at: &str, e: &mut Vec<FieldError>) {
+    let Some(mut window) = Fields::of(Some(window), at, e) else {
         return;
     };
-    let mut fields = Fields::new(window, at, errors);
-    let id = fields.take("id");
-    string(id, &format!("{at}/id"), MAX_ID, fields.errors);
-    let app = fields.take("app");
-    string(app, &format!("{at}/app"), MAX_ID, fields.errors);
-    let route = fields.take("route");
-    if let Some(route) = string(route, &format!("{at}/route"), MAX_ROUTE, fields.errors)
-        && !route.starts_with('/')
+    string(window.take("id"), &format!("{at}/id"), MAX_ID, e);
+    string(window.take("app"), &format!("{at}/app"), MAX_ID, e);
+    let route = format!("{at}/route");
+    if let Some(text) = string(window.take("route"), &route, MAX_ROUTE, e)
+        && !text.starts_with('/')
     {
-        fields.error(&format!("{at}/route"), "must start with /");
+        e.push(FieldError::new(route, "must start with /"));
     }
     for (key, min) in [("x", -MAX_PX), ("y", -MAX_PX), ("w", 0), ("h", 0)] {
-        let value = fields.take(key).and_then(Value::as_i64);
+        let value = window.take(key).and_then(Value::as_i64);
         if !value.is_some_and(|v| (min..=MAX_PX).contains(&v)) {
-            fields.error(
-                &format!("{at}/{key}"),
+            e.push(FieldError::new(
+                format!("{at}/{key}"),
                 format!("must be an integer from {min} to {MAX_PX}"),
-            );
+            ));
         }
     }
-    let state = fields.take("state");
-    choice(state, &format!("{at}/state"), &STATES, fields.errors);
-    match fields.take("snap") {
-        Some(Value::Null) => {}
-        snap => choice(snap, &format!("{at}/snap"), &SNAPS, fields.errors),
+    choice(window.take("state"), &format!("{at}/state"), &STATES, e);
+    if let Some(snap) = non_null(window.take("snap")) {
+        choice(Some(snap), &format!("{at}/snap"), &SNAPS, e);
     }
-    fields.finish();
+    window.finish(e);
 }
 
 /// An object's members, taken one by one; [`Fields::finish`] reports the
-/// rest as unknown.
-struct Fields<'a, 'e> {
-    members: Map<String, Value>,
+/// others as unknown.
+struct Fields<'a> {
+    members: &'a Map<String, Value>,
     at: &'a str,
-    errors: &'e mut Vec<FieldError>,
-    source: &'a Map<String, Value>,
+    taken: Vec<&'static str>,
 }
 
-impl<'a, 'e> Fields<'a, 'e> {
-    fn new(source: &'a Map<String, Value>, at: &'a str, errors: &'e mut Vec<FieldError>) -> Self {
-        Self {
-            members: source.clone(),
+impl<'a> Fields<'a> {
+    /// The members of `value`, or `None` (reported) when it is no object.
+    fn of(value: Option<&'a Value>, at: &'a str, e: &mut Vec<FieldError>) -> Option<Self> {
+        let Some(members) = value.and_then(Value::as_object) else {
+            e.push(FieldError::new(at, "must be an object"));
+            return None;
+        };
+        Some(Self {
+            members,
             at,
-            errors,
-            source,
-        }
+            taken: Vec::new(),
+        })
     }
 
-    fn take(&mut self, key: &str) -> Option<&'a Value> {
-        self.members.remove(key);
-        self.source.get(key)
+    fn take(&mut self, key: &'static str) -> Option<&'a Value> {
+        self.taken.push(key);
+        self.members.get(key)
     }
 
-    fn error(&mut self, pointer: &str, detail: impl Into<String>) {
-        self.errors.push(FieldError::new(pointer, detail));
-    }
-
-    fn finish(self) {
+    fn finish(self, e: &mut Vec<FieldError>) {
         for key in self.members.keys() {
-            self.errors.push(FieldError::new(
-                format!("{}/{}", self.at, escape(key)),
-                "is not a known field",
-            ));
+            if !self.taken.contains(&key.as_str()) {
+                e.push(FieldError::new(
+                    format!("{}/{}", self.at, escape(key)),
+                    "is not a known field",
+                ));
+            }
         }
     }
 }
@@ -345,28 +322,35 @@ fn escape(key: &str) -> String {
     key.replace('~', "~0").replace('/', "~1")
 }
 
-fn object<'a>(
-    value: &'a Value,
-    at: &str,
-    errors: &mut Vec<FieldError>,
-) -> Option<&'a Map<String, Value>> {
-    let object = value.as_object();
-    if object.is_none() {
-        errors.push(FieldError::new(at, "must be an object"));
-    }
-    object
+/// `value` unless it is absent or `null`.
+fn non_null(value: Option<&Value>) -> Option<&Value> {
+    value.filter(|v| !v.is_null())
 }
 
-fn object_field<'a>(
-    value: Option<&'a Value>,
+/// Checks `value` is an array of at most `max` items, each with `item`.
+fn array(
+    value: Option<&Value>,
     at: &str,
-    errors: &mut Vec<FieldError>,
-) -> Option<&'a Map<String, Value>> {
-    let Some(value) = value else {
-        errors.push(FieldError::new(at, "is required"));
-        return None;
-    };
-    object(value, at, errors)
+    max: usize,
+    e: &mut Vec<FieldError>,
+    item: fn(&Value, &str, &mut Vec<FieldError>),
+) {
+    match value.and_then(Value::as_array) {
+        Some(items) if items.len() > max => {
+            e.push(FieldError::new(at, format!("at most {max} items")));
+        }
+        Some(items) => {
+            for (i, value) in items.iter().enumerate() {
+                item(value, &format!("{at}/{i}"), e);
+            }
+        }
+        None => e.push(FieldError::new(at, "must be an array")),
+    }
+}
+
+/// A window id or app id.
+fn id(value: &Value, at: &str, e: &mut Vec<FieldError>) {
+    string(Some(value), at, MAX_ID, e);
 }
 
 /// `value` when it is a string of 1 to `max` characters.
@@ -374,32 +358,18 @@ fn string<'a>(
     value: Option<&'a Value>,
     at: &str,
     max: usize,
-    errors: &mut Vec<FieldError>,
+    e: &mut Vec<FieldError>,
 ) -> Option<&'a str> {
     let text = value
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty() && s.chars().count() <= max);
     if text.is_none() {
-        errors.push(FieldError::new(
+        e.push(FieldError::new(
             at,
             format!("must be a string of 1 to {max} characters"),
         ));
     }
     text
-}
-
-fn string_list(value: Option<&Value>, at: &str, max: usize, errors: &mut Vec<FieldError>) {
-    match value.and_then(Value::as_array) {
-        Some(items) if items.len() > max => {
-            errors.push(FieldError::new(at, format!("at most {max} items")));
-        }
-        Some(items) => {
-            for (i, item) in items.iter().enumerate() {
-                string(Some(item), &format!("{at}/{i}"), MAX_ID, errors);
-            }
-        }
-        None => errors.push(FieldError::new(at, "must be an array")),
-    }
 }
 
 fn choice(value: Option<&Value>, at: &str, allowed: &[&str], errors: &mut Vec<FieldError>) {
@@ -506,6 +476,7 @@ mod tests {
         assert_eq!(pointers(&validate(&Value::from("x"))), [""]);
         let mut missing = state(0);
         missing.as_object_mut().unwrap().remove("dock");
+        assert_eq!(validate(&missing)[0].detail, "must be an object");
         assert_eq!(pointers(&validate(&missing)), ["/dock"]);
     }
 }

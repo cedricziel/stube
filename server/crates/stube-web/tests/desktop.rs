@@ -127,41 +127,7 @@ async fn fixture() -> Fixture {
     for (household, account) in [(a, alice), (b, alice), (a, bob)] {
         member(&db, household, account).await;
     }
-    let user = |account: AccountId, household: HouseholdId, scopes: &[&str]| {
-        Principal::mint(
-            PrincipalKind::User,
-            Jti::new(&format!("{account}-{household}-{}", scopes.len())),
-            scopes.iter().copied().collect(),
-        )
-        .with_account_id(account)
-        .with_household_id(household)
-        .with_membership_role(Role::Member)
-    };
-    let rw = ["core:read", "core:write"];
-    let tokens = Tokens(HashMap::from([
-        ("alice", user(alice, a, &rw)),
-        ("alice-b", user(alice, b, &rw)),
-        ("alice-read", user(alice, a, &["core:read"])),
-        ("bob", user(bob, a, &rw)),
-        (
-            "link",
-            Principal::mint(
-                PrincipalKind::Link,
-                Jti::new("link"),
-                rw.into_iter().collect(),
-            )
-            .with_household_id(a),
-        ),
-        (
-            "admin",
-            Principal::mint(
-                PrincipalKind::User,
-                Jti::new("admin"),
-                ["instance:admin"].into_iter().collect(),
-            )
-            .with_account_id(alice),
-        ),
-    ]));
+    let tokens = tokens(a, b, alice, bob);
 
     let handle = ManifestHandle::default();
     let shell = Shell::from_files(&SHELL_FILES).unwrap();
@@ -218,6 +184,45 @@ async fn fixture() -> Fixture {
         a,
         api,
     }
+}
+
+/// The fixture's tokens by name.
+fn tokens(a: HouseholdId, b: HouseholdId, alice: AccountId, bob: AccountId) -> Tokens {
+    let user = |account: AccountId, household: HouseholdId, scopes: &[&str]| {
+        Principal::mint(
+            PrincipalKind::User,
+            Jti::new(format!("{account}-{household}-{}", scopes.len())),
+            scopes.iter().copied().collect(),
+        )
+        .with_account_id(account)
+        .with_household_id(household)
+        .with_membership_role(Role::Member)
+    };
+    let rw = ["core:read", "core:write"];
+    Tokens(HashMap::from([
+        ("alice", user(alice, a, &rw)),
+        ("alice-b", user(alice, b, &rw)),
+        ("alice-read", user(alice, a, &["core:read"])),
+        ("bob", user(bob, a, &rw)),
+        (
+            "link",
+            Principal::mint(
+                PrincipalKind::Link,
+                Jti::new("link"),
+                rw.into_iter().collect(),
+            )
+            .with_household_id(a),
+        ),
+        (
+            "admin",
+            Principal::mint(
+                PrincipalKind::User,
+                Jti::new("admin"),
+                ["instance:admin"].into_iter().collect(),
+            )
+            .with_account_id(alice),
+        ),
+    ]))
 }
 
 async fn account(db: &stube_db::Db, username: &str) -> AccountId {
@@ -358,16 +363,15 @@ async fn default_state_without_row() {
 async fn put_then_get_round_trips_with_etag() {
     let fx = fixture().await;
     let saved = put(&fx, "alice", &[], &desktop(40)).await;
-    assert_eq!(saved.status, StatusCode::OK, "{}", saved.body);
+    assert_eq!(saved.status, StatusCode::NO_CONTENT, "{}", saved.body);
     assert_eq!(saved.headers["etag"], "\"1\"");
-    assert_eq!(saved.json(), desktop(40));
     let read = get(&fx, "alice").await;
     assert_eq!(read.status, StatusCode::OK);
     assert_eq!(read.headers["etag"], "\"1\"");
     assert_eq!(read.json(), desktop(40));
 
     let saved = put(&fx, "alice", &[("if-match", "\"1\"")], &desktop(80)).await;
-    assert_eq!(saved.status, StatusCode::OK, "{}", saved.body);
+    assert_eq!(saved.status, StatusCode::NO_CONTENT, "{}", saved.body);
     assert_eq!(saved.headers["etag"], "\"2\"");
     assert_eq!(get(&fx, "alice").await.json(), desktop(80));
     // Another member of the household has a desktop of their own.
@@ -433,9 +437,9 @@ async fn retry_with_same_key_replays() {
     let fx = fixture().await;
     let key = [("idempotency-key", "\"save-1\"")];
     let first = put(&fx, "alice", &key, &desktop(40)).await;
-    assert_eq!(first.status, StatusCode::OK, "{}", first.body);
+    assert_eq!(first.status, StatusCode::NO_CONTENT, "{}", first.body);
     let retry = put(&fx, "alice", &key, &desktop(40)).await;
-    assert_eq!(retry.status, StatusCode::OK, "{}", retry.body);
+    assert_eq!(retry.status, StatusCode::NO_CONTENT, "{}", retry.body);
     assert_eq!(retry.headers["idempotency-replayed"], "true");
     assert_eq!(retry.headers["etag"], "\"1\"");
     // The version advanced once.

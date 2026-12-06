@@ -5,7 +5,9 @@
 CREATE TABLE core.web_desktops (
   household_id uuid NOT NULL,
   account_id uuid NOT NULL,
-  state jsonb NOT NULL CHECK (octet_length(state::text) <= 65536),
+  -- A backstop: the API's 64 KiB body limit is the rule. `jsonb` prints a
+  -- spaced form, larger than the body, but never twice its size.
+  state jsonb NOT NULL CHECK (octet_length(state::text) <= 131072),
   version bigint NOT NULL DEFAULT 1,
   updated_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (household_id, account_id)

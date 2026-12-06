@@ -44,6 +44,7 @@ impl ManifestHandle {
     /// Serves `build` from `db` once the core started; later calls change
     /// nothing.
     pub fn start(&self, db: Db, build: ManifestBuild) {
+        // Fails only for an invalid module id, which `core` is not.
         let desktops = match ModuleTxSource::new(db.clone(), CORE_ID) {
             Ok(source) => source,
             Err(error) => {
