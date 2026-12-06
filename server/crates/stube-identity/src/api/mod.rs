@@ -5,6 +5,7 @@
 
 mod credentials;
 mod household;
+mod invitations;
 mod me;
 
 use std::sync::{Arc, OnceLock};
@@ -33,6 +34,7 @@ use crate::authn::recovery::RecoveryCodes;
 use crate::clock::Clock;
 use crate::config::HouseholdCreation;
 use crate::household::HouseholdStore;
+use crate::invitations::Invitations;
 
 /// How recent `auth_time` must be for a sensitive operation (RFC 9470).
 pub const STEP_UP_MAX_AGE: Duration = Duration::minutes(10);
@@ -47,6 +49,7 @@ pub struct ApiServices {
     passwords: Passwords,
     recovery: RecoveryCodes,
     households: HouseholdStore,
+    invitations: Invitations,
     household_creation: HouseholdCreation,
 }
 
@@ -69,15 +72,17 @@ impl ApiServices {
         clock: Arc<dyn Clock>,
     ) -> Result<Self, PasskeyError> {
         let passkeys = Passkeys::new(db.clone(), public_url, clock.clone())?;
-        Ok(Self::with_passkeys(db, sealer, passkeys, clock))
+        Ok(Self::with_passkeys(db, sealer, passkeys, public_url, clock))
     }
 
-    /// The services on `db`, sharing the `passkeys` service of the pages.
+    /// The services on `db` for an instance at `public_url`, sharing the
+    /// `passkeys` service of the pages.
     #[must_use]
     pub fn with_passkeys(
         db: Db,
         sealer: Arc<dyn Sealer>,
         passkeys: Passkeys,
+        public_url: &Url,
         clock: Arc<dyn Clock>,
     ) -> Self {
         Self {
@@ -86,6 +91,7 @@ impl ApiServices {
             passwords: Passwords::new(db.clone(), sealer.clone(), clock.clone()),
             recovery: RecoveryCodes::new(db.clone(), sealer),
             households: HouseholdStore::new(db.clone()),
+            invitations: Invitations::new(db.clone(), public_url.clone(), clock.clone()),
             household_creation: HouseholdCreation::default(),
             db,
             clock,
@@ -159,6 +165,7 @@ pub fn routes(handle: &ApiHandle) -> Vec<RouteSpec> {
         .into_iter()
         .chain(credentials::routes())
         .chain(household::routes())
+        .chain(invitations::routes())
         .map(|(method, path, id, handler)| {
             let op = OperationBuilder::new()
                 .operation_id(Some(id))
@@ -185,17 +192,22 @@ pub fn routes(handle: &ApiHandle) -> Vec<RouteSpec> {
 
 /// Routes whose response carries a secret: a retry replays it from a sealed
 /// copy (design.md §5).
-const SEALED: [(&str, &str); 1] = [("POST", "/me/recovery-codes")];
+const SEALED: [(&str, &str); 2] = [
+    ("POST", "/me/recovery-codes"),
+    ("POST", "/household/invitations"),
+];
 
 /// Requests an `instance:admin` token may make although it carries no
 /// household scope: the gateway leaves the scope check to the handler
 /// ([`own_scope`]: `core:read` for the reads, `core:write` for creating a
-/// household).
-const OWN_SCOPE_CHECK: [(&str, &str); 4] = [
+/// household and for accepting an invitation, which joins a household other
+/// than the token's).
+const OWN_SCOPE_CHECK: [(&str, &str); 5] = [
     ("GET", "/me"),
     ("GET", "/me/session"),
     ("GET", "/me/households"),
     ("POST", "/households"),
+    ("POST", "/invitations/accept"),
 ];
 
 /// The scope check of [`OWN_SCOPE_CHECK`]: `scope`, or `instance:admin`
@@ -306,6 +318,6 @@ fn account_problem(error: AccountError) -> Problem {
         AccountError::NotFound => Problem::core(CoreProblem::NotFound),
         AccountError::Forbidden => Problem::core(CoreProblem::Forbidden),
         AccountError::VersionMismatch => Problem::core(CoreProblem::PreconditionFailed),
-        error @ AccountError::Db(_) => internal(error),
+        error @ (AccountError::Db(_) | AccountError::Random(_)) => internal(error),
     }
 }

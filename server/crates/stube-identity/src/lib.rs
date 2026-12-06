@@ -11,6 +11,7 @@ pub mod config;
 pub mod crypto;
 pub mod egress;
 pub mod household;
+pub mod invitations;
 pub mod oauth;
 pub mod pages;
 pub mod tokens;
@@ -22,7 +23,7 @@ use stube_db::migrate::MigrationSource;
 use stube_sdk::Migration;
 
 /// The migrations of `core/identity`, applied after `core/db`.
-const MIGRATIONS: [Migration; 8] = [
+const MIGRATIONS: [Migration; 9] = [
     Migration {
         version: 1,
         name: "accounts",
@@ -62,6 +63,11 @@ const MIGRATIONS: [Migration; 8] = [
         version: 8,
         name: "token_amr",
         sql: include_str!("../migrations/0008_token_amr.sql"),
+    },
+    Migration {
+        version: 9,
+        name: "invitation_created_at",
+        sql: include_str!("../migrations/0009_invitation_created_at.sql"),
     },
 ];
 
@@ -250,6 +256,7 @@ impl Identity {
             db.clone(),
             sealer.clone(),
             passkeys.clone(),
+            &server.public_url,
             clock.clone(),
         )
         .with_household_creation(config.household_creation);
