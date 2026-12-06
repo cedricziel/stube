@@ -11,6 +11,13 @@ const options = [
 ];
 
 describe("Select", () => {
+  it("hidden_label_still_names_the_combobox", () => {
+    render(Select, { label: "Theme", hideLabel: true, options });
+    const label = screen.getByText("Theme");
+    expect(label.classList).toContain("hidden");
+    expect(screen.getByRole("combobox", { name: "Theme" })).toBeTruthy();
+  });
+
   it("keyboard_and_roles", async () => {
     const user = userEvent.setup();
     const onchange = vi.fn();
