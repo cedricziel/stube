@@ -1,6 +1,7 @@
 //! HTTP surface of the Stube server.
 
 pub mod config;
+pub mod core_module;
 
 use std::any::Any;
 use std::sync::Arc;
@@ -152,6 +153,44 @@ mod tests {
         assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
         assert_eq!(problem_type(&headers, &body), "urn:stube:problem:internal");
         assert!(!body.contains("query failed"), "{body}");
+    }
+
+    #[test]
+    fn core_module_contributions_pass_the_same_validators() {
+        use stube_sdk::contributions::collect;
+        use stube_sdk::{ModulesConfig, Validators, WellKnownClaim};
+
+        use crate::core_module::CoreModule;
+
+        let core = CoreModule::new()
+            .with_part("identity", |c| {
+                c.add(WellKnownClaim::new("caldav", "/dav/core/"));
+                Ok(())
+            })
+            .with_part("authz", |c| {
+                c.add(WellKnownClaim::new("caldav", "/dav/core/"))
+                    .add(WellKnownClaim::new("openid-configuration", "/dav/core/"));
+                Ok(())
+            });
+        let mut registry = Registry::default();
+        registry.register_core(Box::new(core)).unwrap();
+        registry.register(Box::new(Files)).unwrap();
+        let order = registry.resolve(&ModulesConfig::default()).unwrap();
+        assert_eq!(order.ids().collect::<Vec<_>>(), ["core", "files"]);
+
+        let errors = collect(&order, &Validators::new()).unwrap_err();
+
+        let items: Vec<_> = errors
+            .iter()
+            .map(|e| (e.modules.clone(), e.item.as_str()))
+            .collect();
+        assert_eq!(
+            items,
+            [
+                (vec!["core", "core"], "caldav"),
+                (vec!["core"], "openid-configuration"),
+            ]
+        );
     }
 
     #[tokio::test]

@@ -39,7 +39,7 @@ Each group is one PR (under ~500 changed lines). Within a task, write the named 
 
 - [x] 5.1 Add `Contribution`, `Contributions` (type map `add`/`get`), `ContributionValidator`; fail on kinds without a validator; prove with failing tests `contributions::tests::duplicate_keyed_contribution_is_rejected`, `contributions::tests::kind_without_validator_fails_startup`, `contributions::tests::contribution_needing_undeclared_capability_warns`
 - [x] 5.2 Add `WellKnownClaim` with its validator; prove with failing tests `contributions::tests::duplicate_well_known_claim_names_both_modules`, `contributions::tests::core_owned_well_known_name_is_refused`, `contributions::tests::claim_target_outside_dav_mount_is_refused`
-- [ ] 5.3 Add `CoreModule` assembled in `stube` and validated like any module; prove with failing test `tests::core_module_contributions_pass_the_same_validators`
+- [x] 5.3 Add `CoreModule` assembled in `stube` and validated like any module; prove with failing test `tests::core_module_contributions_pass_the_same_validators`
 - [ ] 5.4 Add `SnapshotSource`, `SnapshotRecord`, `BackfillDecl` and the backfill validator; prove with failing tests `contributions::tests::backfill_without_snapshot_source_fails`, `contributions::tests::second_snapshot_source_for_prefix_fails`, `contributions::tests::snapshot_record_type_has_snapshot_suffix`
 
 ## 6. Principal, TxScope and ModuleCtx (`stube-sdk`)
