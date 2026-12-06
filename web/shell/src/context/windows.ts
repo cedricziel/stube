@@ -1,0 +1,272 @@
+/**
+ * The shell's open windows: the window manager's geometry (`wm`) plus what modules set through
+ * their window handles (title, badge, route, close guards). The desktop components render it.
+ */
+import type {
+  Intent,
+  Unsubscribe,
+  WindowState as HandleState,
+} from "@stube/sdk";
+import { toModulePath, toQualifiedPath } from "@stube/sdk";
+import type { ManifestModule } from "../boot/types.ts";
+import * as wm from "../wm/index.ts";
+import type { Toasts } from "./toasts.ts";
+
+export interface WindowEntry {
+  readonly id: string;
+  readonly module: ManifestModule;
+  readonly title: string;
+  readonly badge: number | null;
+  /** Module-qualified route with its query, such as `/files/folder/x?view=grid`. */
+  readonly route: string;
+  readonly intent: Intent | null;
+}
+
+export interface OpenOptions {
+  /** Module-qualified route; the module's root when absent or outside the module. */
+  readonly route?: string | undefined;
+  readonly intent?: Intent | null | undefined;
+  /** Opens another window of a multi-window app instead of reusing its latest one. */
+  readonly newWindow?: boolean | undefined;
+}
+
+export interface WindowsOptions {
+  readonly area: wm.Size;
+  /** `w_<uuidv7>`. */
+  newId(): string;
+  readonly toasts: Toasts;
+}
+
+type Guard = () => boolean | Promise<boolean>;
+
+interface Listeners {
+  readonly route: Set<() => void>;
+  readonly state: Set<() => void>;
+  readonly guards: Set<Guard>;
+}
+
+const size = (value: readonly [number, number] | undefined) =>
+  value && { width: value[0], height: value[1] };
+
+/** A same-origin, module-relative path: one leading slash, no scheme or backslash. */
+export function parseModulePath(path: string): URL {
+  if (!path.startsWith("/") || path.startsWith("//") || path.includes("\\"))
+    throw new TypeError(`not a module-relative path: ${path}`);
+  return new URL(path, "http://module.invalid");
+}
+
+export class Windows {
+  #desktop: wm.Desktop;
+  readonly #entries = new Map<string, WindowEntry>();
+  readonly #listeners = new Map<string, Listeners>();
+  readonly #changes = new Set<() => void>();
+  /** Last reported `[focused, state]` per window, to fire `onStateChange` only on change. */
+  readonly #states = new Map<string, string>();
+  readonly #options: WindowsOptions;
+
+  constructor(options: WindowsOptions) {
+    this.#options = options;
+    this.#desktop = wm.createDesktop(options.area);
+  }
+
+  get desktop(): wm.Desktop {
+    return this.#desktop;
+  }
+
+  get(id: string): WindowEntry | undefined {
+    return this.#entries.get(id);
+  }
+
+  /** The window that has focus, if any is not minimised. */
+  focusedEntry(): WindowEntry | undefined {
+    const top = wm.focused(this.#desktop);
+    return top && this.#entries.get(top.id);
+  }
+
+  handleState(id: string): { focused: boolean; state: HandleState } {
+    const window = this.#desktop.windows.find((w) => w.id === id);
+    const state: HandleState = window?.minimised
+      ? "minimized"
+      : window?.snapped?.zone === "maximised"
+        ? "maximized"
+        : "normal";
+    return { focused: wm.focused(this.#desktop)?.id === id, state };
+  }
+
+  /**
+   * Opens a window of `module`, or focuses one: a single-window app's window, or without a route
+   * and `newWindow` the app's most recent window. Null when the window limit is reached.
+   */
+  open(module: ManifestModule, opts: OpenOptions = {}): string | null {
+    const multi = module.bundle?.windows.multi ?? false;
+    const route =
+      opts.route !== undefined &&
+      toModulePath(module.id, opts.route.split("?")[0] ?? "")
+        ? opts.route
+        : toQualifiedPath(module.id, "/");
+    const latest = this.#desktop.windows.find((w) => w.app === module.id);
+    if (latest && multi && !opts.newWindow && opts.route === undefined) {
+      this.focus(latest.id);
+      return latest.id;
+    }
+    const result = wm.open(
+      this.#desktop,
+      {
+        app: module.id,
+        multi,
+        defaultSize: size(module.bundle?.windows.default_size),
+        minSize: size(module.bundle?.windows.min_size),
+      },
+      this.#options.newId(),
+    );
+    if (result.outcome === "limit") {
+      this.#options.toasts.show(
+        `Close a window to open another one; ${String(wm.MAX_WINDOWS)} is the limit.`,
+      );
+      return null;
+    }
+    if (result.outcome === "opened") {
+      this.#entries.set(result.id, {
+        id: result.id,
+        module,
+        title: module.surface.nav?.name ?? module.id,
+        badge: null,
+        route,
+        intent: opts.intent ?? null,
+      });
+      this.#listeners.set(result.id, {
+        route: new Set(),
+        state: new Set(),
+        guards: new Set(),
+      });
+    } else if (opts.route !== undefined) {
+      this.#setRoute(result.id, route);
+    }
+    this.#setDesktop(result.desktop);
+    return result.id;
+  }
+
+  focus(id: string): void {
+    this.#setDesktop(wm.focus(this.#desktop, id));
+  }
+
+  minimise(id: string): void {
+    this.#setDesktop(wm.minimise(this.#desktop, id));
+  }
+
+  toggleMaximise(id: string): void {
+    this.#setDesktop(wm.toggleMaximise(this.#desktop, id));
+  }
+
+  /** Applies a window-manager change made by the desktop components (move, resize, snap). */
+  update(change: (desktop: wm.Desktop) => wm.Desktop): void {
+    this.#setDesktop(change(this.#desktop));
+  }
+
+  /** Asks the close guards, then closes; false when a guard kept the window open. */
+  async close(id: string): Promise<boolean> {
+    for (const guard of this.#listeners.get(id)?.guards ?? []) {
+      let ok = true;
+      try {
+        ok = await guard();
+      } catch (error) {
+        // A failing module must not make its window impossible to close.
+        console.error(error);
+      }
+      if (!ok) return false;
+    }
+    if (!this.#entries.delete(id)) return true;
+    this.#listeners.delete(id);
+    this.#states.delete(id);
+    this.#setDesktop(wm.close(this.#desktop, id));
+    return true;
+  }
+
+  setTitle(id: string, title: string): void {
+    this.#patch(id, { title });
+  }
+
+  setBadge(id: string, badge: number | null): void {
+    this.#patch(id, { badge });
+  }
+
+  /** Moves a window to a module-relative path such as `/folder/x?view=grid`. */
+  navigate(id: string, path: string): void {
+    const entry = this.#entries.get(id);
+    if (!entry) return;
+    const url = parseModulePath(path);
+    this.#setRoute(
+      id,
+      toQualifiedPath(entry.module.id, url.pathname) + url.search,
+    );
+  }
+
+  onRoute(id: string, cb: () => void): Unsubscribe {
+    return this.#listen(id, "route", cb);
+  }
+
+  onState(id: string, cb: () => void): Unsubscribe {
+    return this.#listen(id, "state", cb);
+  }
+
+  guard(id: string, cb: Guard): Unsubscribe {
+    return this.#listen(id, "guards", cb);
+  }
+
+  /** Runs `cb` after every change, for rendering. */
+  subscribe(cb: () => void): Unsubscribe {
+    this.#changes.add(cb);
+    return () => this.#changes.delete(cb);
+  }
+
+  /** The URL of the focused window (`/app/files/folder/x`), or `/` without one. */
+  deepLink(): string {
+    const entry = this.focusedEntry();
+    return entry ? `/app${entry.route}` : "/";
+  }
+
+  /** `document.title`: the focused window's title followed by "· Stube" (design D7). */
+  documentTitle(): string {
+    const entry = this.focusedEntry();
+    return entry ? `${entry.title} · Stube` : "Stube";
+  }
+
+  #listen<K extends keyof Listeners>(
+    id: string,
+    kind: K,
+    cb: Listeners[K] extends Set<infer T> ? T : never,
+  ): Unsubscribe {
+    const set = this.#listeners.get(id)?.[kind] as Set<typeof cb> | undefined;
+    set?.add(cb);
+    return () => set?.delete(cb);
+  }
+
+  #setRoute(id: string, route: string): void {
+    this.#patch(id, { route });
+    for (const cb of this.#listeners.get(id)?.route ?? []) cb();
+  }
+
+  #patch(id: string, change: Partial<WindowEntry>): void {
+    const entry = this.#entries.get(id);
+    if (!entry) return;
+    this.#entries.set(id, { ...entry, ...change });
+    this.#emit();
+  }
+
+  #setDesktop(desktop: wm.Desktop): void {
+    this.#desktop = desktop;
+    for (const [id, listeners] of this.#listeners) {
+      const { focused, state } = this.handleState(id);
+      const key = `${String(focused)} ${state}`;
+      const before = this.#states.get(id);
+      this.#states.set(id, key);
+      if (before !== undefined && before !== key)
+        for (const cb of listeners.state) cb();
+    }
+    this.#emit();
+  }
+
+  #emit(): void {
+    for (const cb of this.#changes) cb();
+  }
+}
