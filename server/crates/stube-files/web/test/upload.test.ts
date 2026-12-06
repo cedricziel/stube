@@ -1,0 +1,255 @@
+import type { ProgressState } from "@stube/sdk";
+import { describe, expect, it } from "vitest";
+import { UploadQueue } from "../src/upload.ts";
+import { folderId, problem } from "./fixtures.ts";
+import { fakeServer, fileOf } from "./upload-server.ts";
+
+const DOCS = folderId(3);
+const HASH = "ab".repeat(32);
+
+function setup(options: { parallel?: number } = {}) {
+  const server = fakeServer();
+  const progress: (ProgressState | null)[] = [];
+  const queue = new UploadQueue({
+    chunkSize: 4,
+    hash: () => Promise.resolve(HASH),
+    retryDelay: () => 0,
+    ...options,
+  });
+  queue.attach({
+    api: server.api,
+    progress: (_, state) => progress.push(state),
+  });
+  return { server, queue, progress };
+}
+
+describe("UploadQueue", () => {
+  it("interrupted_upload_resumes_from_server_offset", async () => {
+    const { server, queue, progress } = setup();
+    let dropped = false;
+    server.onAppend = (id, offset) => {
+      if (offset !== 4 || dropped) return;
+      // The server keeps two bytes of the chunk, then the connection drops.
+      dropped = true;
+      const stored = server.uploads.get(id);
+      if (!stored) throw new Error("no upload");
+      stored.bytes.push(new Uint8Array(2).fill(7));
+      stored.offset = 6;
+      throw new TypeError("Failed to fetch");
+    };
+
+    queue.add([{ file: fileOf("video.mp4", 10), parent: DOCS }]);
+    await queue.idle();
+
+    expect(
+      server.log.filter((l) => l.startsWith("PATCH") || l.startsWith("HEAD")),
+    ).toEqual([
+      "PATCH /api/v1/uploads/u1 @0",
+      "PATCH /api/v1/uploads/u1 @4",
+      "HEAD /api/v1/uploads/u1",
+      "PATCH /api/v1/uploads/u1 @6",
+    ]);
+    expect(server.files).toEqual([
+      {
+        parent: DOCS,
+        name: "video.mp4",
+        blob: "a".padStart(64, "0"),
+        media_type: "application/octet-stream",
+        on_conflict: "rename",
+        modified_at: "2026-11-30T00:00:00.000Z",
+      },
+    ]);
+    expect(server.uploads.get("u1")?.blake3).toBe(HASH);
+    // Finished uploads leave the list once the queue empties.
+    expect(queue.items).toEqual([]);
+    expect(progress.at(-1)).toBeNull();
+    expect(progress.at(-2)).toEqual({
+      label: "Uploading 1 file",
+      done: 10,
+      total: 10,
+    });
+  });
+
+  it("quota_error_pauses_queue", async () => {
+    const { server, queue, progress } = setup({ parallel: 1 });
+    server.onCreate = (length) =>
+      length === 20
+        ? problem(
+            507,
+            "urn:stube:problem:insufficient-storage",
+            "Your storage is full",
+          )
+        : undefined;
+
+    queue.add([
+      { file: fileOf("a.jpg", 5), parent: DOCS },
+      { file: fileOf("big.mov", 20), parent: DOCS },
+      { file: fileOf("c.jpg", 5), parent: DOCS },
+    ]);
+    await queue.idle();
+
+    expect(queue.paused).toBe(true);
+    expect(queue.items.map((i) => [i.name, i.state, i.error])).toEqual([
+      ["a.jpg", "done", null],
+      ["big.mov", "failed", "Your storage is full"],
+      ["c.jpg", "queued", null],
+    ]);
+    expect(progress.at(-1)?.label).toBe("Uploads paused: Your storage is full");
+
+    // Space freed: retrying the failed file resumes the queue.
+    server.onCreate = null;
+    const big = queue.items[1];
+    if (!big) throw new Error("no item");
+    queue.retry(big.id);
+    await queue.idle();
+    expect(queue.paused).toBe(false);
+    expect(server.files.map((f) => f.name)).toEqual([
+      "a.jpg",
+      "big.mov",
+      "c.jpg",
+    ]);
+    expect(progress.at(-1)).toBeNull();
+  });
+
+  it("runs_at_most_three_uploads_at_once", async () => {
+    const { server, queue } = setup();
+    queue.add(
+      Array.from({ length: 6 }, (_, i) => ({
+        file: fileOf(`f${String(i)}.bin`, 12),
+        parent: DOCS,
+      })),
+    );
+    await queue.idle();
+    expect(server.maxInFlight).toBe(3);
+    expect(server.files).toHaveLength(6);
+  });
+
+  it("dropped_folder_tree_is_recreated", async () => {
+    const { server, queue } = setup();
+    // `Trip` already exists; the queue reuses it.
+    server.folders.push({ parent: DOCS, name: "Trip", id: folderId(800) });
+
+    queue.add([
+      { file: fileOf("cover.jpg", 3), parent: DOCS, path: ["Trip"] },
+      { file: fileOf("a.jpg", 3), parent: DOCS, path: ["Trip", "Day 1"] },
+      { file: fileOf("b.jpg", 3), parent: DOCS, path: ["Trip", "Day 1"] },
+      { file: fileOf("c.jpg", 3), parent: DOCS, path: ["Trip", "Day 2"] },
+    ]);
+    await queue.idle();
+
+    const day = (name: string) =>
+      server.folders.find((f) => f.name === name && f.parent === folderId(800))
+        ?.id;
+    expect(server.folders.map((f) => f.name).sort()).toEqual([
+      "Day 1",
+      "Day 2",
+      "Trip",
+    ]);
+    expect(
+      server.files
+        .map((f) => [f.name, f.parent])
+        .sort(([a], [b]) => String(a).localeCompare(String(b))),
+    ).toEqual([
+      ["a.jpg", day("Day 1")],
+      ["b.jpg", day("Day 1")],
+      ["c.jpg", day("Day 2")],
+      ["cover.jpg", folderId(800)],
+    ]);
+  });
+
+  it("cancel_deletes_the_server_upload", async () => {
+    const { server, queue } = setup();
+    server.onAppend = () => {
+      const item = queue.items[0];
+      if (item) queue.cancel(item.id);
+    };
+    queue.add([{ file: fileOf("a.bin", 12), parent: DOCS }]);
+    await queue.idle();
+    expect(queue.items).toEqual([]);
+    expect(server.log).toContain("DELETE /api/v1/uploads/u1");
+    expect(server.files).toEqual([]);
+  });
+
+  it("outage_outlasting_one_retry_still_resumes", async () => {
+    const { server, queue } = setup();
+    // The connection drops on the second append and stays down for two more requests.
+    let down = 0;
+    server.onRequest = (method) => {
+      if (method === "PATCH" && server.log.length === 3 && down === 0) down = 3;
+      if (down === 0) return undefined;
+      down -= 1;
+      throw new TypeError("Failed to fetch");
+    };
+    queue.add([{ file: fileOf("a.bin", 10), parent: DOCS }]);
+    await queue.idle();
+    expect(server.files.map((f) => f.name)).toEqual(["a.bin"]);
+  });
+
+  it("gateway_error_is_retried", async () => {
+    const { server, queue } = setup();
+    let failed = false;
+    server.onRequest = (method) => {
+      if (method !== "PATCH" || failed) return undefined;
+      failed = true;
+      return problem(502, "about:blank", "Bad gateway");
+    };
+    queue.add([{ file: fileOf("a.bin", 6), parent: DOCS }]);
+    await queue.idle();
+    expect(server.files.map((f) => f.name)).toEqual(["a.bin"]);
+  });
+
+  it("retry_after_expiry_starts_a_new_upload", async () => {
+    const { server, queue } = setup({ parallel: 1 });
+    // The first upload stops after one chunk, then expires on the server.
+    server.onAppend = (id, offset) => {
+      if (offset !== 4) return undefined;
+      server.uploads.delete(id);
+      return problem(404, "urn:stube:problem:not-found", "Not found");
+    };
+    queue.add([{ file: fileOf("a.bin", 8), parent: DOCS }]);
+    await queue.idle();
+    const item = queue.items[0];
+    expect(item?.state).toBe("failed");
+
+    server.onAppend = null;
+    if (item) queue.retry(item.id);
+    await queue.idle();
+    expect(
+      server.log.filter((l) => l.startsWith("POST /api/v1/uploads")),
+    ).toHaveLength(2);
+    expect(server.files.map((f) => f.name)).toEqual(["a.bin"]);
+  });
+
+  it("resume_after_quota_requeues_its_failures", async () => {
+    const { server, queue } = setup();
+    server.onCreate = () =>
+      problem(507, "urn:stube:problem:insufficient-storage", "Full");
+    queue.add([
+      { file: fileOf("a.bin", 4), parent: DOCS },
+      { file: fileOf("b.bin", 4), parent: DOCS },
+    ]);
+    await queue.idle();
+    expect(queue.items.map((i) => i.state)).toEqual(["failed", "failed"]);
+
+    server.onCreate = null;
+    queue.resume();
+    await queue.idle();
+    expect(server.files.map((f) => f.name).sort()).toEqual(["a.bin", "b.bin"]);
+  });
+
+  it("folder_name_taken_by_a_file_fails_the_upload", async () => {
+    const { server, queue } = setup();
+    server.onRequest = (method, path) =>
+      method === "POST" && path === "/api/files/v1/folders"
+        ? problem(409, "urn:stube:problem:files:name-conflict", "Taken", {
+            existing: "stube:files:file:0190aa00-0000-7000-8000-000000000077",
+          })
+        : undefined;
+    queue.add([{ file: fileOf("a.bin", 4), parent: DOCS, path: ["Photos"] }]);
+    await queue.idle();
+    expect(queue.items.map((i) => [i.state, i.error])).toEqual([
+      ["failed", "Taken"],
+    ]);
+    expect(server.files).toEqual([]);
+  });
+});

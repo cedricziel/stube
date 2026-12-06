@@ -1,0 +1,456 @@
+/**
+ * The upload queue (files design D21): uploads through blob storage's resumable uploads
+ * (spec `resumable-uploads`), then creates the file. It lives in module scope, so it keeps running
+ * when every Files window is closed, and reports through `ctx.progress`, never a background
+ * surface.
+ */
+import { type ApiAccess, type ProgressState, ProblemError } from "@stube/sdk";
+import {
+  appendUpload,
+  createFile,
+  createUpload,
+  deleteUpload,
+  ensureFolder,
+  uploadOffset,
+} from "./api.ts";
+
+export interface UploadRequest {
+  readonly file: File;
+  /** The folder the upload goes to. */
+  readonly parent: string;
+  /** Folders below `parent` to create first, outermost first, for a dropped folder tree. */
+  readonly path?: readonly string[];
+}
+
+export type UploadState =
+  "queued" | "uploading" | "done" | "failed" | "cancelled";
+
+export interface UploadItem {
+  readonly id: string;
+  readonly name: string;
+  readonly size: number;
+  /** Bytes the server holds. */
+  readonly sent: number;
+  readonly state: UploadState;
+  /** The problem's title when `failed`. */
+  readonly error: string | null;
+}
+
+/** Where the queue sends requests and reports progress: the last Files window that opened. */
+export interface UploadHost {
+  readonly api: ApiAccess;
+  progress(taskId: string, state: ProgressState | null): void;
+}
+
+export interface UploadOptions {
+  /** Uploads at a time. */
+  readonly parallel?: number;
+  /** Bytes per append. */
+  readonly chunkSize?: number;
+  /** The content's BLAKE3 as 64 hex digits, sent as `Stube-Blake3`; null sends none. */
+  readonly hash?: (file: File, signal: AbortSignal) => Promise<string | null>;
+  /** Milliseconds to wait before the nth retry of a broken append. */
+  readonly retryDelay?: (attempt: number) => number;
+  /** Broken or mismatched appends in a row before an upload fails. */
+  readonly retries?: number;
+}
+
+interface Item {
+  readonly id: string;
+  readonly request: UploadRequest;
+  sent: number;
+  state: UploadState;
+  error: string | null;
+  location: string | null;
+  blake3: string | null;
+  controller: AbortController | null;
+  /** Whether the tray's batch counts it. */
+  counted: boolean;
+  /** Failed on a full quota; resuming the queue retries it. */
+  full: boolean;
+}
+
+const TASK = "files-upload";
+const INSUFFICIENT_STORAGE = "urn:stube:problem:insufficient-storage";
+const MISMATCHING_OFFSET =
+  "https://iana.org/assignments/http-problem-types#mismatching-upload-offset";
+
+/** A broken connection or a server error that a later request may not meet. */
+const transient = (error: unknown): boolean =>
+  !(error instanceof ProblemError) ||
+  error.status === 408 ||
+  error.status === 429 ||
+  (error.status >= 500 && error.type !== INSUFFICIENT_STORAGE);
+
+const plural = (n: number, one: string): string =>
+  `${String(n)} ${one}${n === 1 ? "" : "s"}`;
+
+const sleep = (ms: number, signal: AbortSignal): Promise<void> =>
+  new Promise((resolve, reject) => {
+    const abort = (): void => {
+      clearTimeout(timer);
+      reject(signal.reason as Error);
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", abort);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", abort, { once: true });
+  });
+
+const snapshot = (item: Item): UploadItem => ({
+  id: item.id,
+  name: item.request.file.name,
+  size: item.request.file.size,
+  sent: item.sent,
+  state: item.state,
+  error: item.error,
+});
+
+export class UploadQueue {
+  readonly #parallel: number;
+  readonly #chunkSize: number;
+  readonly #hash: NonNullable<UploadOptions["hash"]>;
+  readonly #retryDelay: NonNullable<UploadOptions["retryDelay"]>;
+  readonly #retries: number;
+  #host: UploadHost | null = null;
+  /** Items the window lists; finished ones leave when the queue empties. */
+  readonly #items = new Map<string, Item>();
+  #queued: Item[] = [];
+  #running = 0;
+  /** The tray's label while paused; null while running. */
+  #paused: string | null = null;
+  /** The batch the tray shows: every item counted since the queue last emptied. */
+  #batch = { count: 0, sent: 0, total: 0 };
+  #next = 0;
+  /** Folders created for the current batch, by `<parent>/<name>`. */
+  #folders = new Map<string, Promise<string>>();
+  #view: readonly UploadItem[] | null = null;
+  readonly #listeners = new Set<() => void>();
+  #idle: (() => void)[] = [];
+
+  constructor(options: UploadOptions = {}) {
+    this.#parallel = options.parallel ?? 3;
+    this.#chunkSize = options.chunkSize ?? 8 * 1024 * 1024;
+    this.#hash = options.hash ?? (() => Promise.resolve(null));
+    this.#retryDelay =
+      options.retryDelay ??
+      ((attempt) => Math.min(30_000, 1000 * 2 ** attempt));
+    this.#retries = options.retries ?? 8;
+  }
+
+  /** Sends later requests through `host`; the queue keeps it after its window closes. */
+  attach(host: UploadHost): void {
+    this.#host = host;
+  }
+
+  get items(): readonly UploadItem[] {
+    this.#view ??= [...this.#items.values()].map(snapshot);
+    return this.#view;
+  }
+
+  /** True while a quota problem or the person holds the queue. */
+  get paused(): boolean {
+    return this.#paused !== null;
+  }
+
+  subscribe(cb: () => void): () => void {
+    this.#listeners.add(cb);
+    return () => this.#listeners.delete(cb);
+  }
+
+  add(requests: readonly UploadRequest[]): void {
+    for (const request of requests) {
+      this.#next += 1;
+      const item: Item = {
+        id: `upload-${String(this.#next)}`,
+        request,
+        sent: 0,
+        state: "queued",
+        error: null,
+        location: null,
+        blake3: null,
+        controller: null,
+        counted: false,
+        full: false,
+      };
+      this.#items.set(item.id, item);
+      this.#enqueue(item);
+    }
+    this.#pump();
+  }
+
+  pause(): void {
+    this.#pause("Uploads paused");
+  }
+
+  resume(): void {
+    this.#paused = null;
+    const full = [...this.#items.values()].filter(
+      (item) => item.state === "failed" && item.full,
+    );
+    for (const item of full.reverse()) this.#enqueue(item, true);
+    this.#pump();
+  }
+
+  /** Queues a failed upload again, from the offset the server holds, and resumes the queue. */
+  retry(id: string): void {
+    const item = this.#items.get(id);
+    if (item?.state !== "failed") return;
+    this.#enqueue(item, true);
+    this.resume();
+  }
+
+  cancel(id: string): void {
+    const item = this.#items.get(id);
+    if (!item || item.state === "done" || item.state === "cancelled") return;
+    const running = item.state === "uploading";
+    item.state = "cancelled";
+    this.#uncount(item);
+    this.#queued = this.#queued.filter((i) => i !== item);
+    if (running) item.controller?.abort();
+    else this.#discard(item);
+    this.#pump();
+  }
+
+  /** Settles once nothing runs and nothing more will start. */
+  idle(): Promise<void> {
+    if (this.#settled()) return Promise.resolve();
+    return new Promise((resolve) => this.#idle.push(resolve));
+  }
+
+  /** Queues an item, a retried one first. */
+  #enqueue(item: Item, first = false): void {
+    item.state = "queued";
+    item.error = null;
+    item.full = false;
+    if (first) this.#queued.unshift(item);
+    else this.#queued.push(item);
+    if (item.counted) return;
+    item.counted = true;
+    this.#batch.count += 1;
+    this.#batch.sent += item.sent;
+    this.#batch.total += item.request.file.size;
+  }
+
+  #uncount(item: Item): void {
+    if (!item.counted) return;
+    item.counted = false;
+    this.#batch.count -= 1;
+    this.#batch.sent -= item.sent;
+    this.#batch.total -= item.request.file.size;
+  }
+
+  #settled(): boolean {
+    return (
+      this.#running === 0 &&
+      (this.#paused !== null || this.#queued.length === 0)
+    );
+  }
+
+  #pause(label: string): void {
+    this.#paused ??= label;
+    this.#changed();
+  }
+
+  #pump(): void {
+    while (this.#paused === null && this.#running < this.#parallel) {
+      const item = this.#queued.shift();
+      if (!item) break;
+      this.#running += 1;
+      item.state = "uploading";
+      void this.#run(item).finally(() => {
+        this.#running -= 1;
+        this.#pump();
+      });
+    }
+    if (this.#settled()) {
+      if (this.#paused === null) this.#endBatch();
+      for (const resolve of this.#idle.splice(0)) resolve();
+    }
+    this.#changed();
+  }
+
+  /** The queue emptied: the tray entry ends and finished uploads leave the list. */
+  #endBatch(): void {
+    if (this.#batch.count > 0) this.#host?.progress(TASK, null);
+    this.#batch = { count: 0, sent: 0, total: 0 };
+    this.#folders = new Map();
+    for (const [id, item] of this.#items) {
+      item.counted = false;
+      if (item.state === "done" || item.state === "cancelled")
+        this.#items.delete(id);
+    }
+  }
+
+  #changed(): void {
+    this.#view = null;
+    if (this.#batch.count > 0)
+      this.#host?.progress(TASK, {
+        label: this.#paused ?? `Uploading ${plural(this.#batch.count, "file")}`,
+        done: this.#batch.sent,
+        total: this.#batch.total,
+      });
+    for (const cb of this.#listeners) cb();
+  }
+
+  #sent(item: Item, offset: number): void {
+    if (item.counted) this.#batch.sent += offset - item.sent;
+    item.sent = offset;
+  }
+
+  async #run(item: Item): Promise<void> {
+    const controller = new AbortController();
+    item.controller = controller;
+    const { signal } = controller;
+    try {
+      const api = this.#api();
+      const parent = await this.#folder(api, item.request);
+      const { file } = item.request;
+      item.blake3 ??= await this.#hash(file, signal);
+      item.location ??= await createUpload(api, file.size, item.blake3, signal);
+      const blob = await this.#append(api, item, item.location, signal);
+      signal.throwIfAborted();
+      await createFile(
+        api,
+        {
+          parent,
+          name: file.name,
+          blob,
+          ...(file.type ? { media_type: file.type } : {}),
+          on_conflict: "rename",
+          modified_at: new Date(file.lastModified).toISOString(),
+        },
+        signal,
+      );
+      // A cancel that came too late to stop the creation stays a cancel.
+      if (item.state === "uploading") item.state = "done";
+    } catch (error) {
+      if (item.state === "cancelled") {
+        this.#discard(item);
+        return;
+      }
+      const problem = error instanceof ProblemError ? error : null;
+      item.state = "failed";
+      item.error = problem?.title ?? "The upload failed.";
+      item.full = problem?.type === INSUFFICIENT_STORAGE;
+      if (item.full) this.#pause(`Uploads paused: ${item.error}`);
+    } finally {
+      item.controller = null;
+    }
+  }
+
+  #api(): ApiAccess {
+    if (!this.#host)
+      throw new Error("the upload queue has no window to send through");
+    return this.#host.api;
+  }
+
+  /**
+   * Creates the request's folders once per batch, reusing existing ones. The creation is shared
+   * by siblings, so it runs without any one upload's signal.
+   */
+  async #folder(api: ApiAccess, request: UploadRequest): Promise<string> {
+    let parent = request.parent;
+    for (const name of request.path ?? []) {
+      const key = `${parent}/${name}`;
+      let id = this.#folders.get(key);
+      if (!id) {
+        id = ensureFolder(api, parent, name, new AbortController().signal);
+        this.#folders.set(key, id);
+        id.catch(() => this.#folders.delete(key));
+      }
+      parent = await id;
+    }
+    return parent;
+  }
+
+  /** Appends from the server's offset to the end; answers the blob's BLAKE3. */
+  async #append(
+    api: ApiAccess,
+    item: Item,
+    location: string,
+    signal: AbortSignal,
+  ): Promise<string> {
+    const { file } = item.request;
+    let setbacks = 0;
+    for (;;) {
+      signal.throwIfAborted();
+      const end = Math.min(item.sent + this.#chunkSize, file.size);
+      try {
+        const result = await appendUpload(
+          api,
+          location,
+          item.sent,
+          file.slice(item.sent, end),
+          end === file.size,
+          signal,
+        );
+        setbacks = 0;
+        if ("blake3" in result) {
+          this.#sent(item, file.size);
+          this.#changed();
+          return result.blake3;
+        }
+        this.#sent(item, result.offset);
+      } catch (error) {
+        setbacks += 1;
+        if (signal.aborted || setbacks > this.#retries) throw error;
+        try {
+          await this.#recover(api, item, location, error, setbacks, signal);
+        } catch (fatal) {
+          // The upload expired or was dropped: a retry starts a new one.
+          if (fatal instanceof ProblemError && fatal.status === 404) {
+            item.location = null;
+            this.#sent(item, 0);
+          }
+          throw fatal;
+        }
+      }
+      this.#changed();
+    }
+  }
+
+  /**
+   * Moves `item` to the offset to go on from after a failed append: the one a mismatch names,
+   * or, after a break or a transient server error, the server's. Any other problem is final.
+   */
+  async #recover(
+    api: ApiAccess,
+    item: Item,
+    location: string,
+    error: unknown,
+    attempt: number,
+    signal: AbortSignal,
+  ): Promise<void> {
+    if (error instanceof ProblemError && error.type === MISMATCHING_OFFSET) {
+      const expected = error.extensions["expected-offset"];
+      if (
+        typeof expected === "number" &&
+        Number.isSafeInteger(expected) &&
+        expected >= 0 &&
+        expected <= item.request.file.size
+      ) {
+        this.#sent(item, expected);
+        return;
+      }
+    } else if (!transient(error)) throw error;
+    await sleep(this.#retryDelay(attempt), signal);
+    try {
+      this.#sent(item, await uploadOffset(api, location, signal));
+    } catch (failed) {
+      // Still down: the next append tries again from where it was.
+      if (signal.aborted || !transient(failed)) throw failed;
+    }
+  }
+
+  /** Releases a cancelled upload's staged bytes; a failure only leaves them to expire. */
+  #discard(item: Item): void {
+    const { location } = item;
+    if (!location || !this.#host) return;
+    item.location = null;
+    deleteUpload(this.#host.api, location).catch((error: unknown) => {
+      console.error(error);
+    });
+  }
+}
