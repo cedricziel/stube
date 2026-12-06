@@ -32,6 +32,8 @@
     listChildren,
     listSpaces,
     recentActivity,
+    renameNode,
+    trashNode,
     toProblem,
   } from "./api.ts";
   import Details from "./Details.svelte";
@@ -40,7 +42,7 @@
   import { followSpace } from "./live.ts";
   import { ACCEPT, canReceive, dropInto, refOf } from "./moves.ts";
   import MountBanner from "./MountBanner.svelte";
-  import NewFolder from "./NewFolder.svelte";
+  import NameDialog from "./NameDialog.svelte";
   import PlaceList from "./PlaceList.svelte";
   import {
     type Entry,
@@ -477,6 +479,11 @@
   const dropFolder = $derived(uploadTarget.folder ?? undefined);
   const dropLabel = $derived(view.kind === "folder" ? labelOf(view.folder) : "");
 
+  /** Whether the shown folder takes new folders and uploads. */
+  const canCreate = $derived(
+    view.kind === "folder" && uploadTarget.refusal === null,
+  );
+
   /** True while the New folder dialog is open. */
   let naming = $state(false);
 
@@ -502,6 +509,128 @@
     selected = [id];
   }
 
+  /** The item the Rename dialog is for, kept while it closes. */
+  let renaming = $state<FileNode | null>(null);
+  let renameOpen = $state(false);
+
+  /** Renames in place; the live follow brings the server's listing after it. */
+  async function rename(name: string): Promise<void> {
+    const item = renaming;
+    if (!item || name === item.name) return;
+    await renameNode(ctx.api, item.id, name, ctx.signal);
+    if (name.startsWith(".") && !settings.show_hidden)
+      ctx.toast(`${name} is hidden now. Hidden items are not shown here.`);
+    if (view.kind !== "folder") return;
+    view = {
+      ...view,
+      items: view.items.map((node) =>
+        node.id === item.id ? { ...node, name } : node,
+      ),
+    };
+  }
+
+  /** Moves `items` to the trash and drops them from the list; failures stay and are reported. */
+  async function trash(items: readonly FileNode[]): Promise<void> {
+    const managed = items.filter((item) => item.origin === "managed");
+    if (managed.length === 0) return;
+    const results = await Promise.allSettled(
+      managed.map((item) => trashNode(ctx.api, item.id, ctx.signal)),
+    );
+    const gone = new Set(
+      managed.filter((_, i) => results[i]?.status === "fulfilled").map((item) => item.id),
+    );
+    const failed = managed.length - gone.size;
+    if (view.kind === "folder")
+      view = { ...view, items: view.items.filter((node) => !gone.has(node.id)) };
+    selected = selected.filter((id) => !gone.has(id));
+    if (gone.size > 0)
+      ctx.toast(
+        gone.size === 1
+          ? `${managed.find((item) => gone.has(item.id))?.name ?? "1 item"} moved to the trash.`
+          : `${String(gone.size)} items moved to the trash.`,
+      );
+    if (failed > 0)
+      ctx.toast(
+        `${String(failed)} ${failed === 1 ? "item" : "items"} could not be moved to the trash.`,
+        { kind: "error" },
+      );
+  }
+
+  /** The window's regions in F6 order; a closed one is skipped. */
+  const REGIONS = [
+    "nav[aria-label=Places]",
+    "nav[aria-label=Breadcrumb]",
+    ".content",
+    "aside[aria-label=Details]",
+  ];
+  const FOCUSABLE =
+    'a[href], button:not(:disabled), input:not(:disabled), [tabindex]:not([tabindex="-1"])';
+
+  /** Where focus lands in a region: the item list, the current place, else its first control. */
+  const entryOf = (region: Element): HTMLElement | null =>
+    region.querySelector<HTMLElement>(
+      '[role=listbox], button[aria-current="page"], a[aria-current="page"]',
+    ) ?? region.querySelector<HTMLElement>(FOCUSABLE);
+
+  function cycleRegion(root: Element, from: EventTarget | null, step: 1 | -1): void {
+    const regions = REGIONS.flatMap((selector) => {
+      const region = root.querySelector(selector);
+      const entry = region && entryOf(region);
+      return region && entry ? [{ region, entry }] : [];
+    });
+    const at = regions.findIndex(
+      ({ region }) => from instanceof Node && region.contains(from),
+    );
+    // From outside every region, such as the toolbar, F6 starts at the first and Shift+F6 at the last.
+    const next =
+      at < 0
+        ? step > 0
+          ? 0
+          : regions.length - 1
+        : (at + step + regions.length) % regions.length;
+    regions[next]?.entry.focus();
+  }
+
+  /** Keys anywhere in the window. */
+  function onkeydown(event: KeyboardEvent & { currentTarget: HTMLElement }): void {
+    // A dialog's keys are its own.
+    if (naming || renameOpen) return;
+    const mod = event.ctrlKey || event.metaKey;
+    if (event.key === "F6") {
+      event.preventDefault();
+      cycleRegion(event.currentTarget, event.target, event.shiftKey ? -1 : 1);
+    } else if (mod && event.shiftKey && event.key.toLowerCase() === "n") {
+      event.preventDefault();
+      if (canCreate) naming = true;
+    }
+  }
+
+  /** Keys on the item list beyond moving, selecting and type-ahead, which it handles itself. */
+  function onitemkey(event: KeyboardEvent, item: FileNode | undefined): void {
+    if (event.key === "Escape" && selected.length > 0) {
+      event.preventDefault();
+      selected = [];
+      return;
+    }
+    if (event.key === "Delete") {
+      event.preventDefault();
+      const ids = new Set(selected);
+      void trash(shown.filter((node) => ids.has(node.id)));
+      return;
+    }
+    if (event.key === "F2" && item?.origin === "managed") {
+      event.preventDefault();
+      renaming = item;
+      renameOpen = true;
+      return;
+    }
+    const up = event.key === "Backspace" || (event.altKey && event.key === "ArrowUp");
+    const parent = trail.at(-2);
+    if (!up || !parent) return;
+    event.preventDefault();
+    go(parent.id);
+  }
+
   function onsort(key: SortKey): void {
     chosen = true;
     if (key === sort) descending = !descending;
@@ -515,6 +644,7 @@
 <div
   class="files"
   role="presentation"
+  {onkeydown}
   onpaste={(event: ClipboardEvent) => {
     const data = event.clipboardData;
     if (!data || data.files.length === 0) return;
@@ -591,7 +721,7 @@
         <IconButton
           label="New folder"
           icon="folder"
-          disabled={uploadTarget.refusal !== null}
+          disabled={!canCreate}
           onclick={() => {
             naming = true;
           }}
@@ -604,7 +734,7 @@
               id: "files",
               label: "Upload files",
               icon: "file",
-              disabled: uploadTarget.refusal !== null,
+              disabled: !canCreate,
               onselect: () => {
                 pick(filePicker);
               },
@@ -613,7 +743,7 @@
               id: "folder",
               label: "Upload folder",
               icon: "folder",
-              disabled: uploadTarget.refusal !== null,
+              disabled: !canCreate,
               onselect: () => {
                 pick(folderPicker);
               },
@@ -674,6 +804,7 @@
           {descending}
           {onsort}
           onopen={open}
+          onkey={onitemkey}
           attach={attachRow}
           tapToOpen={touch.current}
           {formats}
@@ -681,7 +812,20 @@
       {/if}
     </div>
     <UploadPanel queue={uploads} />
-    <NewFolder bind:open={naming} create={newFolder} />
+    <NameDialog
+      bind:open={naming}
+      title="New folder"
+      action="Create"
+      initial="New folder"
+      submit={newFolder}
+    />
+    <NameDialog
+      bind:open={renameOpen}
+      title="Rename"
+      action="Rename"
+      initial={renaming?.name ?? ""}
+      submit={rename}
+    />
   </section>
   {#if details && focus}
     <Details

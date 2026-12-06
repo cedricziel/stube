@@ -1,23 +1,41 @@
 <script lang="ts">
   import { Button, Dialog, TextField } from "@stube/ui";
+  import { untrack } from "svelte";
   import { toProblem } from "./api.ts";
 
   let {
     open = $bindable(false),
-    create,
+    title,
+    action,
+    initial,
+    submit: apply,
   }: {
     open?: boolean;
-    /** Creates the folder; a rejection with a problem shows its detail on the field. */
-    create: (name: string) => Promise<void>;
+    title: string;
+    /** The submit button's label. */
+    action: string;
+    /** The name the field starts with each time the dialog opens. */
+    initial: string;
+    /** Applies the name; a rejection with a problem shows its detail on the field. */
+    submit: (name: string) => Promise<void>;
   } = $props();
 
   const id = $props.id();
-  const DEFAULT = "New folder";
-  let name = $state(DEFAULT);
+  let name = $state("");
   let error = $state<string | undefined>();
   let busy = $state(false);
   /** Counts openings, so an answer from an earlier one is ignored. */
   let opening = 0;
+  // Each opening starts afresh; a live update of `initial` must not overwrite what is typed.
+  $effect.pre(() => {
+    if (!open) {
+      opening += 1;
+      busy = false;
+      return;
+    }
+    name = untrack(() => initial);
+    error = undefined;
+  });
 
   async function submit(event: SubmitEvent): Promise<void> {
     event.preventDefault();
@@ -30,7 +48,7 @@
     busy = true;
     error = undefined;
     try {
-      await create(trimmed);
+      await apply(trimmed);
       if (mine === opening) open = false;
     } catch (failure) {
       // Closed meanwhile: the outcome no longer has a field to show on.
@@ -43,16 +61,7 @@
   }
 </script>
 
-<Dialog
-  bind:open
-  title="New folder"
-  onclose={() => {
-    opening += 1;
-    busy = false;
-    name = DEFAULT;
-    error = undefined;
-  }}
->
+<Dialog bind:open {title}>
   <form id="{id}-form" onsubmit={submit}>
     <TextField
       label="Name"
@@ -73,7 +82,7 @@
       Cancel
     </Button>
     <Button variant="primary" type="submit" form="{id}-form" loading={busy}>
-      Create
+      {action}
     </Button>
   {/snippet}
 </Dialog>

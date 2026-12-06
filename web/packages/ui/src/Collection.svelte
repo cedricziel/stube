@@ -11,6 +11,7 @@
     selected = $bindable([]),
     onselectionchange,
     onactivate,
+    onkey,
     dragSource,
     row,
     empty,
@@ -135,8 +136,11 @@
   }
 
   function onkeydown(event: KeyboardEvent): void {
-    // Alt+arrows and Alt+Home belong to the browser (Back, Home).
-    if (event.altKey) return;
+    // Alt+arrows and Alt+Home belong to the browser (Back, Home), or to `onkey`.
+    if (event.altKey) {
+      onkey?.(event, items[active]);
+      return;
+    }
     const mod = event.ctrlKey || event.metaKey;
     const page = pageRows * columns;
     const grid = columns > 1;
@@ -178,7 +182,11 @@
         },
       );
       if (match !== undefined) moveTo(match);
-    } else return;
+    } else {
+      // Backspace in the middle of a type-ahead run corrects it rather than acting.
+      if (!typeAhead.running) onkey?.(event, items[active]);
+      return;
+    }
     event.preventDefault();
   }
 

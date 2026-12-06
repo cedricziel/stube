@@ -6,12 +6,14 @@
     names,
     selection = "multiple",
     onactivate,
+    onkey,
     dragSource,
   }: {
     count?: number;
     names?: readonly string[];
     selection?: "single" | "multiple";
     onactivate?: (item: string) => void;
+    onkey?: (event: KeyboardEvent, item: string | undefined) => void;
     dragSource?: (el: HTMLElement, item: string) => void;
   } = $props();
 
@@ -31,6 +33,7 @@
     {selection}
     bind:selected
     {onactivate}
+    {onkey}
     {dragSource}
   >
     {#snippet row(item)}<span>{item}</span>{/snippet}

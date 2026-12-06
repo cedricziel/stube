@@ -90,6 +90,24 @@ describe("ListView", () => {
     expect(onactivate).toHaveBeenCalledWith("File 3");
   });
 
+  it("unhandled_keys_reach_onkey_with_the_active_item", async () => {
+    const onkey =
+      vi.fn<(event: KeyboardEvent, item: string | undefined) => void>();
+    render(ListHarness, { count: 3, onkey });
+    await userEvent.keyboard("{Tab}{ArrowDown}");
+    // Keys the list handles itself never reach `onkey`.
+    expect(onkey).not.toHaveBeenCalled();
+    await userEvent.keyboard("{F2}{Alt>}{ArrowUp}{/Alt}");
+    // Pressing Alt itself is a key event too.
+    const keys = onkey.mock.calls
+      .filter(([event]) => event.key !== "Alt")
+      .map(([event, item]) => [event.key, item]);
+    expect(keys).toEqual([
+      ["F2", "File 2"],
+      ["ArrowUp", "File 2"],
+    ]);
+  });
+
   it("rows_are_drag_sources", () => {
     const dragSource = vi.fn<(el: HTMLElement, item: string) => void>((el) => {
       el.draggable = true;

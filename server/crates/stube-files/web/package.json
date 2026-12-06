@@ -18,6 +18,7 @@
     "@sveltejs/vite-plugin-svelte": "catalog:",
     "@testing-library/dom": "10.4.2",
     "@testing-library/svelte": "5.4.2",
+    "axe-core": "4.14.1",
     "jsdom": "31.0.1",
     "vite": "catalog:"
   }
