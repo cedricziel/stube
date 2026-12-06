@@ -188,6 +188,9 @@ pub enum AccountError {
     /// The household name is invalid.
     #[error(transparent)]
     Household(HouseholdError),
+    /// The operating system could not supply randomness for a token.
+    #[error(transparent)]
+    Random(#[from] crate::crypto::RandomError),
     /// The database failed.
     #[error(transparent)]
     Db(#[from] DbError),
@@ -468,6 +471,23 @@ impl Accounts {
         role: Role,
     ) -> Result<(), AccountError> {
         let mut tx = self.db.instance_tx().await?;
+        Self::add_member_in(&mut tx, household, account, role).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// [`Self::add_member`] inside `tx`, so the caller can record what
+    /// admitted the account in the same transaction.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::add_member`].
+    pub async fn add_member_in(
+        tx: &mut InstanceTx,
+        household: HouseholdId,
+        account: AccountId,
+        role: Role,
+    ) -> Result<(), AccountError> {
         // Accounts before households: the lock order every operation follows.
         let (kind, status): (String, String) =
             sqlx::query_as("SELECT kind, status FROM core.accounts WHERE id = $1 FOR SHARE")
@@ -489,7 +509,7 @@ impl Accounts {
                 return Err(AccountError::Forbidden);
             }
         }
-        lock_household(&mut tx, household).await?;
+        lock_household(tx, household).await?;
         let inserted = sqlx::query(
             "INSERT INTO core.memberships (household_id, account_id, role, created_at) \
              VALUES ($1, $2, $3, now()) ON CONFLICT DO NOTHING",
@@ -502,7 +522,6 @@ impl Accounts {
         if inserted.rows_affected() == 0 {
             return Err(AccountError::AlreadyMember);
         }
-        tx.commit().await?;
         Ok(())
     }
 
@@ -725,7 +744,7 @@ pub(crate) fn parse_role(role: &str) -> Result<Role, AccountError> {
 }
 
 /// The stored spelling of `role`.
-const fn role_str(role: Role) -> &'static str {
+pub(crate) const fn role_str(role: Role) -> &'static str {
     match role {
         Role::Owner => "owner",
         Role::Admin => "admin",
