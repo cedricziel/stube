@@ -17,6 +17,7 @@ use crate::events::Events;
 use crate::household_modules::HouseholdModules;
 use crate::jobs::Jobs;
 use crate::module::Capability;
+use crate::page::Cursors;
 use crate::problem::{CoreProblem, Problem};
 use crate::scope::{HouseholdTx, TxScope, TxSource};
 use crate::sealer::Sealer;
@@ -218,6 +219,8 @@ struct Inner {
     sealer: Option<Arc<dyn Sealer>>,
     /// Always set once built; see [`ModuleCtxBuilder::build`].
     household_modules: Option<Arc<dyn HouseholdModules>>,
+    /// Set by the host; contexts built without it refuse to page.
+    cursors: Option<Arc<dyn Cursors>>,
 }
 
 /// A module's handle on the core, given to `Module::start`. Cheap to clone.
@@ -267,6 +270,18 @@ impl ModuleCtx {
             Some(sealer) => sealer.as_ref(),
             None => unreachable!("ModuleCtxBuilder::build requires a sealer"),
         }
+    }
+
+    /// The sealed pagination cursors (R30), for list operations.
+    ///
+    /// # Errors
+    ///
+    /// `internal` (the cause is logged) when the host registered none.
+    pub fn cursors(&self) -> Result<&dyn Cursors, Problem> {
+        self.0.cursors.as_deref().ok_or_else(|| {
+            tracing::error!(module = self.0.module, "no cursor service registered");
+            Problem::core(CoreProblem::Internal)
+        })
     }
 
     /// The service of `capability`, as the trait object `T` it was registered as.
@@ -392,6 +407,7 @@ impl ModuleCtxBuilder {
                 services: BTreeMap::new(),
                 sealer: None,
                 household_modules: None,
+                cursors: None,
             },
         }
     }
@@ -426,6 +442,14 @@ impl ModuleCtxBuilder {
     #[must_use]
     pub fn household_modules(mut self, modules: Arc<dyn HouseholdModules>) -> Self {
         self.inner.household_modules = Some(modules);
+        self
+    }
+
+    /// Registers the pagination cursors; every module gets them.
+    #[cfg(any(test, feature = "core-mint"))]
+    #[must_use]
+    pub fn cursors(mut self, cursors: Arc<dyn Cursors>) -> Self {
+        self.inner.cursors = Some(cursors);
         self
     }
 
@@ -791,6 +815,19 @@ mod tests {
         ) -> BoxFuture<'a, Result<Vec<bool>, crate::AuthzError>> {
             Box::pin(async { Ok(vec![false; objects.len()]) })
         }
+    }
+
+    #[test]
+    fn cursors_without_host_service_are_internal() {
+        let manifest = Manifest::new("notes", "0.1.0").contract("^1");
+        let ctx = ModuleCtxBuilder::new(&manifest, serde_json::Value::Null, metrics("notes"))
+            .sealer(test_sealer())
+            .household_modules(test_household_modules())
+            .build()
+            .unwrap();
+
+        let problem = ctx.cursors().map(|_| ()).unwrap_err();
+        assert_eq!(problem.type_uri(), "urn:stube:problem:internal");
     }
 
     #[test]

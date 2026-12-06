@@ -7,13 +7,14 @@ use serde_json::Value;
 use stube_authz::engine::Engine;
 use stube_db::ModuleTxSource;
 use stube_db::household_modules::{HouseholdModulesStore, ModuleAvailability};
+use stube_gateway::SealedCursors;
 use stube_sdk::authz::Authz;
 use stube_sdk::contributions::{AllContributions, ContributionError};
 use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics};
 use stube_sdk::household_modules::HouseholdModules;
 use stube_sdk::sealer::Sealer;
 use stube_sdk::{
-    Capability, Manifest, ModuleCtx, ModulesConfig, Registry, SharedMetrics, TxSource,
+    Capability, Cursors, Manifest, ModuleCtx, ModulesConfig, Registry, SharedMetrics, TxSource,
 };
 
 use crate::startup::StartupError;
@@ -26,6 +27,8 @@ pub(crate) struct SharedServices {
     pub(crate) metrics: Arc<SharedMetrics>,
     /// The authorization engine, for modules declaring `authz`.
     pub(crate) authz: Arc<dyn Authz>,
+    /// The sealed pagination cursors, for every module and the authorization engine.
+    pub(crate) cursors: Arc<dyn Cursors>,
 }
 
 /// Builds the services for the modules in `registry`: the household-module store needs
@@ -36,9 +39,12 @@ pub(crate) fn shared_services(
     registry: &Registry,
     modules_config: &ModulesConfig,
     metrics: &crate::metrics::Metrics,
-    authz: Arc<Engine>,
+    authz: Engine,
 ) -> SharedServices {
     let metrics = metrics.shared();
+    let sealer: Arc<dyn Sealer> = Arc::new(sealer);
+    let cursors: Arc<dyn Cursors> = Arc::new(SealedCursors::new(Arc::clone(&sealer)));
+    let authz = authz.with_cursors(Arc::clone(&cursors));
     authz.register_metrics(&metrics);
     let availability = registry
         .manifests()
@@ -52,16 +58,15 @@ pub(crate) fn shared_services(
     SharedServices {
         household_modules: Arc::new(HouseholdModulesStore::new(db.clone(), availability)),
         db,
-        sealer: Arc::new(sealer),
+        sealer,
         metrics,
-        authz,
+        authz: Arc::new(authz),
+        cursors,
     }
 }
 
 /// The authorization engine over every enabled module's `authz-type` declarations and
-/// the core's built-ins. Listing cursors are wired once the gateway provides its
-/// sealed-cursor service (api-gateway group 11); until then a listing needing a second
-/// page fails closed.
+/// the core's built-ins; [`shared_services`] gives it the sealed cursors.
 ///
 /// # Errors
 ///
@@ -69,9 +74,9 @@ pub(crate) fn shared_services(
 /// first).
 pub(crate) fn authz_engine(
     contributions: &AllContributions,
-) -> Result<Arc<Engine>, Vec<ContributionError>> {
+) -> Result<Engine, Vec<ContributionError>> {
     let schema = stube_authz::validator::compile(contributions)?;
-    Ok(Arc::new(Engine::new(Arc::new(schema))))
+    Ok(Engine::new(Arc::new(schema)))
 }
 
 /// The context of the module `manifest` describes, with `section` as its configuration.
@@ -92,6 +97,7 @@ pub(crate) fn module_ctx(
     )
     .sealer(Arc::clone(&services.sealer))
     .household_modules(Arc::clone(&services.household_modules))
+    .cursors(Arc::clone(&services.cursors))
     // Registered only when the manifest declares `authz`.
     .service::<dyn Authz>(Capability::Authz, Arc::clone(&services.authz));
     if manifest
@@ -206,7 +212,10 @@ mod tests {
             db: db.clone(),
             sealer: Arc::new(NoSealer),
             metrics: Arc::new(SharedMetrics::default()),
-            authz,
+            authz: Arc::new(authz),
+            cursors: Arc::new(stube_gateway::SealedCursors::new(Arc::new(
+                stube_db::sealer::PgSealer::new(stube_db::sealer::KeyRing::generate(1).unwrap().0),
+            ))),
         };
 
         let ctx = super::module_ctx(&Notes.manifest(), serde_json::Value::Null, &services).unwrap();
@@ -233,6 +242,20 @@ mod tests {
                 .await
                 .is_err(),
             "undeclared permissions fail closed"
+        );
+
+        // Every module pages with the sealed cursors.
+        let alice = user(h, Role::Member);
+        let keyset = serde_json::json!({"id": 7});
+        let cursors = ctx.cursors().unwrap();
+        let cursor = cursors
+            .seal(&alice, "notes.list", [0; 32], &keyset)
+            .unwrap();
+        assert_eq!(
+            cursors
+                .open(&alice, "notes.list", [0; 32], &cursor)
+                .unwrap(),
+            keyset
         );
     }
 }
