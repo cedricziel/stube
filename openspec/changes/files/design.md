@@ -35,6 +35,8 @@ Manifest::new("files", env!("CARGO_PKG_VERSION"))
     .secret_keys(&[])
 ```
 
+The registry refuses a declared capability the server does not provide, and discovery would advertise a protocol nobody serves, so the manifest declares each capability and protocol in the task group that first uses it (`db` and `authz` with the scaffold, `webdav` with group 21) and reaches the list above as the core services land. The `contract` range stays `^1` while `MODULE_CONTRACT_VERSION` is 1.0.0 (files task 1.3). Until the core hands modules its own host paths (Cross-change needs, core-foundation), `validate_config` checks mounts against `/proc`, `/sys` and `/dev` only; the check against `server.data_dir`, `blobs.path`, `blobs.staging_dir` and the master key's directory is implemented (`FilesConfig::validate`) and must be wired before mounts can be attached (group 25). Warnings (a missing mount path) are logged from `Module::start`, because logging is not set up yet while `validate_config` runs.
+
 ### D2. Schema `m_files` (migration `0001_files.sql`, forward-only)
 
 ```sql

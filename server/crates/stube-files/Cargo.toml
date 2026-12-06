@@ -11,5 +11,16 @@ publish.workspace = true
 [package.metadata.stube]
 kind = "module"
 
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+serde_path_to_error = "0.1.20"
+stube-sdk.workspace = true
+tracing = "0.1.44"
+uuid.workspace = true
+
+[dev-dependencies]
+tempfile = "3.27.0"
+
 [lints]
 workspace = true

@@ -12,7 +12,10 @@ const EXIT_CONFIG: u8 = 2;
 
 /// The modules compiled into this binary.
 fn modules() -> Vec<Box<dyn Module>> {
-    Vec::new()
+    vec![
+        #[cfg(feature = "files")]
+        Box::new(stube_files::Files),
+    ]
 }
 
 #[tokio::main]

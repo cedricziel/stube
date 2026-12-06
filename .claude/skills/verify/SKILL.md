@@ -74,10 +74,11 @@ assert doc["name"] == "stube", doc
 assert doc["public_url"].startswith("http://127.0.0.1:"), doc
 assert isinstance(doc["links"], dict), doc
 assert isinstance(doc["modules"], list), doc
-# Empty until the server registers compiled-in modules (core-foundation group 12).
 for module in doc["modules"]:
     assert module["api"] == "/api/" + module["id"] + "/v1", module
     assert isinstance(module["protocols"], list), module
+# Files is compiled in by default (the `files` feature).
+assert any(m["id"] == "files" for m in doc["modules"]), doc
 print("discovery ok:", doc)
 '
 grep -qi '^cache-control: public, max-age=300' "$work/discovery-headers"

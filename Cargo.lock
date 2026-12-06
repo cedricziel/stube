@@ -3641,6 +3641,7 @@ dependencies = [
  "stube-authz",
  "stube-blobs",
  "stube-db",
+ "stube-files",
  "stube-gateway",
  "stube-identity",
  "stube-jobs",
@@ -3728,6 +3729,15 @@ dependencies = [
 [[package]]
 name = "stube-files"
 version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "serde_path_to_error",
+ "stube-sdk",
+ "tempfile",
+ "tracing",
+ "uuid",
+]
 
 [[package]]
 name = "stube-gateway"
