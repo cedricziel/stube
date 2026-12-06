@@ -215,6 +215,9 @@ pub enum StartupError {
     /// Identity could not start.
     #[error("identity: {0}")]
     Identity(#[from] stube_identity::StartError),
+    /// A worker found migrations the server has not applied yet.
+    #[error("pending migrations ({0}); start the server first, it applies them")]
+    PendingMigrations(String),
     /// A declared recurring job could not be upserted.
     #[error("{0}")]
     Schedules(#[from] stube_jobs::schedule::DeclaredError),
@@ -233,6 +236,29 @@ pub async fn start(
     health: &Health,
     module_sources: Vec<migrate::MigrationSource>,
 ) -> Result<(Db, stube_db::sealer::PgSealer), StartupError> {
+    start_as(core, health, module_sources, Migrations::Apply).await
+}
+
+/// Whether a process applies pending migrations or refuses to start on them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Migrations {
+    /// The server: applies them.
+    Apply,
+    /// A worker: refuses to start while any is pending.
+    Require,
+}
+
+/// [`start`], for the server or for a worker.
+///
+/// # Errors
+///
+/// The first failing step; with [`Migrations::Require`], also pending migrations.
+pub async fn start_as(
+    core: &CoreConfig,
+    health: &Health,
+    module_sources: Vec<migrate::MigrationSource>,
+    migrations: Migrations,
+) -> Result<(Db, stube_db::sealer::PgSealer), StartupError> {
     let settings = DbSettings {
         url: core.database_url.expose().to_owned(),
         max_connections: core.database.max_connections,
@@ -248,7 +274,21 @@ pub async fn start(
         stube_jobs::migrations(),
     ];
     sources.extend(module_sources);
-    migrate::migrate(&db, &sources).await?;
+    match migrations {
+        Migrations::Apply => {
+            migrate::migrate(&db, &sources).await?;
+        }
+        Migrations::Require => {
+            let pending = migrate::pending(&db, &sources).await?;
+            if !pending.is_empty() {
+                let names: Vec<String> = pending
+                    .iter()
+                    .map(|(source, version)| format!("{source} {version}"))
+                    .collect();
+                return Err(StartupError::PendingMigrations(names.join(", ")));
+            }
+        }
+    }
     health.migrations_applied.store(true, Ordering::Release);
     invariants::check_schema(&db).await?;
 

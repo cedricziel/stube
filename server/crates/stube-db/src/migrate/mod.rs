@@ -227,6 +227,44 @@ pub async fn migrate(db: &Db, sources: &[MigrationSource]) -> Result<MigrateRepo
     result
 }
 
+/// The migrations of `sources` the database has not applied yet, as
+/// `(tracking key, version)`, without applying anything: for processes that
+/// must not migrate, such as workers.
+///
+/// # Errors
+///
+/// See [`MigrateError`]: invalid sources, edited or unknown applied migrations,
+/// or a failed query.
+pub async fn pending(
+    db: &Db,
+    sources: &[MigrationSource],
+) -> Result<Vec<(String, u32)>, MigrateError> {
+    for source in sources {
+        source.validate()?;
+    }
+    let mut conn = db.pool().acquire().await?;
+    let tracked: bool =
+        sqlx::query_scalar("SELECT to_regclass('core.schema_migrations') IS NOT NULL")
+            .fetch_one(&mut *conn)
+            .await?;
+    let mut pending = Vec::new();
+    for source in sources {
+        let recorded = if tracked {
+            check_recorded(&mut conn, source).await?
+        } else {
+            HashMap::new()
+        };
+        pending.extend(
+            source
+                .migrations
+                .iter()
+                .filter(|migration| !recorded.contains_key(&db_version(migration)))
+                .map(|migration| (source.key.clone(), migration.version)),
+        );
+    }
+    Ok(pending)
+}
+
 async fn migrate_locked(
     conn: &mut PgConnection,
     sources: &[MigrationSource],

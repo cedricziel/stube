@@ -2,7 +2,7 @@
 
 use std::process::ExitCode;
 
-use stube::config::Sources;
+use stube::config::{Command, Sources, parse_command, process_args};
 use stube::server;
 use stube::telemetry::{Redactor, Telemetry};
 use stube_sdk::Module;
@@ -17,10 +17,12 @@ fn modules() -> Vec<Box<dyn Module>> {
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    let loaded = Sources::from_process()
+    let loaded = process_args()
+        .and_then(parse_command)
+        .and_then(|(command, rest)| Ok((command, Sources::from_process_args(rest)?)))
         .map_err(server::LoadError::from)
-        .and_then(|sources| server::load(&sources, modules()));
-    let mut loaded = match loaded {
+        .and_then(|(command, sources)| Ok((command, server::load(&sources, modules())?)));
+    let (command, mut loaded) = match loaded {
         Ok(loaded) => loaded,
         Err(error) => {
             report_startup_error(&error);
@@ -42,7 +44,14 @@ async fn main() -> ExitCode {
         tracing::warn!(%error, "OTLP exporter unavailable; traces are not exported");
     }
 
-    let exit = match server::serve(loaded, axum::Router::new(), shutdown_signal()).await {
+    let result = match command {
+        Command::Serve => server::serve(loaded, axum::Router::new(), shutdown_signal()).await,
+        Command::Worker {
+            queues,
+            concurrency,
+        } => server::work(loaded, queues, concurrency, shutdown_signal()).await,
+    };
+    let exit = match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             tracing::error!(%error, "server failed");

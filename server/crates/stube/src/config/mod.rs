@@ -39,12 +39,18 @@ impl Sources {
     ///
     /// [`ConfigError::Argument`] for an unknown or incomplete argument.
     pub fn from_process() -> Result<Self, ConfigError> {
+        Self::from_process_args(process_args()?)
+    }
+
+    /// [`Self::from_process`] with `args` in place of the process arguments, such as
+    /// those [`parse_command`] left.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::from_process`].
+    pub fn from_process_args(args: Vec<String>) -> Result<Self, ConfigError> {
         Ok(Self {
-            config_arg: parse_args(std::env::args_os().skip(1).map(|arg| {
-                arg.into_string().map_err(|arg| ConfigError::Argument {
-                    reason: format!("argument {} is not valid UTF-8", arg.display()),
-                })
-            }))?,
+            config_arg: parse_args(args.into_iter().map(Ok))?,
             env: std::env::vars_os()
                 .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
                 .collect(),
@@ -70,6 +76,96 @@ impl Sources {
             Err(ConfigError::MissingFile { path })
         }
     }
+}
+
+/// The process arguments after the program name.
+///
+/// # Errors
+///
+/// [`ConfigError::Argument`] for an argument that is not valid UTF-8.
+pub fn process_args() -> Result<Vec<String>, ConfigError> {
+    std::env::args_os()
+        .skip(1)
+        .map(|arg| {
+            arg.into_string().map_err(|arg| ConfigError::Argument {
+                reason: format!("argument {} is not valid UTF-8", arg.display()),
+            })
+        })
+        .collect()
+}
+
+/// What the binary runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Command {
+    /// `stube`: the server.
+    Serve,
+    /// `stube worker --queues <q,…> [--concurrency <n>]`: claims only the named queues
+    /// and serves no public HTTP.
+    Worker {
+        /// The queues to claim.
+        queues: Vec<String>,
+        /// Jobs per queue at a time, overriding `jobs.queues.<q>.concurrency`.
+        concurrency: Option<usize>,
+    },
+}
+
+const WORKER_USAGE: &str =
+    "usage: stube worker --queues <queue,…> [--concurrency <n>] [--config <path>]";
+
+/// Splits the subcommand and its options off `args`; returns the command and the
+/// arguments left for [`parse_args`].
+///
+/// # Errors
+///
+/// [`ConfigError::Argument`] for `worker` without `--queues`, an empty queue name or
+/// a bad `--concurrency`.
+pub fn parse_command(args: Vec<String>) -> Result<(Command, Vec<String>), ConfigError> {
+    let usage = |what: &str| ConfigError::Argument {
+        reason: format!("{what}; {WORKER_USAGE}"),
+    };
+    if args.first().map(String::as_str) != Some("worker") {
+        return Ok((Command::Serve, args));
+    }
+    let mut rest = Vec::new();
+    let mut queues: Option<Vec<String>> = None;
+    let mut concurrency = None;
+    let mut args = args.into_iter().skip(1);
+    while let Some(arg) = args.next() {
+        let (name, inline) = match arg.split_once('=') {
+            Some((name, value)) => (name.to_owned(), Some(value.to_owned())),
+            None => (arg.clone(), None),
+        };
+        if name != "--queues" && name != "--concurrency" {
+            rest.push(arg);
+            continue;
+        }
+        let value = inline
+            .or_else(|| args.next())
+            .ok_or_else(|| usage(&format!("`{name}` needs a value")))?;
+        if name == "--queues" {
+            let names: Vec<String> = value.split(',').map(str::trim).map(str::to_owned).collect();
+            if names.iter().any(String::is_empty) {
+                return Err(usage("`--queues` needs queue names"));
+            }
+            queues = Some(names);
+        } else {
+            let n: usize = value
+                .parse()
+                .ok()
+                .filter(|n| *n > 0)
+                .ok_or_else(|| usage("`--concurrency` needs a positive number"))?;
+            concurrency = Some(n);
+        }
+    }
+    let queues = queues.ok_or_else(|| usage("`stube worker` needs `--queues`"))?;
+    Ok((
+        Command::Worker {
+            queues,
+            concurrency,
+        },
+        rest,
+    ))
 }
 
 /// Parses the server's arguments: `--config <path>` or `--config=<path>`.

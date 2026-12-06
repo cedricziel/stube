@@ -29,3 +29,20 @@ fn invalid_config_exits_nonzero_without_binding() {
     assert!(stderr.contains("server.lisen"), "{stderr}");
     assert!(stderr.contains(file.to_str().unwrap()), "{stderr}");
 }
+
+#[test]
+fn worker_requires_queues_argument() {
+    let dir = tempfile::TempDir::new().unwrap();
+    for args in [&["worker"][..], &["worker", "--queues"], &["worker", "--queues="]] {
+        let output = Command::new(env!("CARGO_BIN_EXE_stube"))
+            .args(args)
+            .env_clear()
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(2), "{args:?}: {stderr}");
+        assert!(stderr.contains("--queues"), "{args:?}: {stderr}");
+    }
+}

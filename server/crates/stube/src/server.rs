@@ -325,6 +325,76 @@ pub async fn serve(
     outcome
 }
 
+/// Runs a worker process (`stube worker --queues …`, D11): claims only `queues`,
+/// whatever their `run_in`, with `concurrency` overriding the configured one, and
+/// serves no public HTTP, only the admin listener. It starts the enabled modules, so
+/// their handlers run as in the server, and refuses to start while migrations are
+/// pending: the server applies them.
+///
+/// # Errors
+///
+/// Anything that prevents working; modules started so far are stopped first.
+pub async fn work(
+    loaded: Loaded,
+    queues: Vec<String>,
+    concurrency: Option<usize>,
+    shutdown: impl Future<Output = ()> + Send + 'static,
+) -> Result<(), ServeError> {
+    let Loaded {
+        core,
+        modules_config,
+        registry,
+        sections,
+        jobs: jobs_config,
+        ..
+    } = loaded;
+    let order = registry.resolve(&modules_config)?;
+    let collected = collect(&order);
+    let readiness = Readiness::new();
+    let health = Health::new(readiness.clone());
+    let metrics = Metrics::new();
+    let admin = Admin::bind(&core, &metrics, &health).await?;
+    let migrations = module_migrations(&order);
+    let started = startup::start_as(&core, &health, migrations, startup::Migrations::Require);
+    let (db, sealer) = match started.await {
+        Ok(started) => started,
+        Err(error) => {
+            Admin::abort(admin);
+            health.close_database().await;
+            return Err(error.into());
+        }
+    };
+    let services = shared_services(
+        (db, sealer),
+        (&registry, &collected),
+        &modules_config,
+        metrics.shared(),
+    );
+    let mut started = Vec::new();
+    let result = start_modules(&order, &sections, &services, &mut started).await;
+    if let Err(error) = result.and_then(|_| metric_names_unique(&services.metrics)) {
+        services.stop(None, &started, None).await;
+        Admin::abort(admin);
+        return Err(error.into());
+    }
+    let plan = jobs_config.worker_queues(&queues, concurrency);
+    let job_runtime = JobRuntime::start(
+        &services.db,
+        &services.job_kinds,
+        &services.job_metrics,
+        &plan,
+        jobs_config.shutdown_grace,
+    );
+    readiness.set_ready();
+    tracing::info!(?queues, "stube worker ready");
+
+    shutdown.await;
+    readiness.set_stopping();
+    services.stop(Some(job_runtime), &started, None).await;
+    Admin::shutdown(admin).await;
+    Ok(())
+}
+
 /// Serves `app` on `listener` until `stopped` turns true, recording each
 /// client's address (the pages throttle by it).
 fn spawn_server(

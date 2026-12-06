@@ -556,3 +556,30 @@ fn authz_retention_zero_fails_startup() {
     let authz: stube_authz::AuthzConfig = defaults.section("authz").unwrap();
     assert_eq!(authz.audit_retention_days.get(), 365);
 }
+
+#[test]
+fn parses_worker_command() {
+    let parse = |a: &[&str]| parse_command(a.iter().map(|s| (*s).to_owned()).collect());
+    assert_eq!(
+        parse(&["--config", "a.toml"]).unwrap(),
+        (Command::Serve, vec!["--config".to_owned(), "a.toml".to_owned()])
+    );
+    assert_eq!(
+        parse(&["worker", "--queues", "ml, media", "--config=a.toml", "--concurrency=2"]).unwrap(),
+        (
+            Command::Worker {
+                queues: vec!["ml".to_owned(), "media".to_owned()],
+                concurrency: Some(2),
+            },
+            vec!["--config=a.toml".to_owned()]
+        )
+    );
+    for bad in [
+        &["worker"][..],
+        &["worker", "--queues"],
+        &["worker", "--queues", "ml,"],
+        &["worker", "--queues", "ml", "--concurrency", "0"],
+    ] {
+        assert!(parse(bad).is_err(), "{bad:?}");
+    }
+}

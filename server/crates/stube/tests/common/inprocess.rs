@@ -34,8 +34,8 @@ pub(crate) fn sources(env: &[(&str, String)], dir: &TempDir) -> Sources {
 
 /// A running in-process server.
 pub(crate) struct Running {
-    stop: Option<oneshot::Sender<()>>,
-    task: tokio::task::JoinHandle<Result<(), server::ServeError>>,
+    pub(crate) stop: Option<oneshot::Sender<()>>,
+    pub(crate) task: tokio::task::JoinHandle<Result<(), server::ServeError>>,
 }
 
 impl Running {
