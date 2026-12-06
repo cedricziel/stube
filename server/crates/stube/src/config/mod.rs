@@ -199,10 +199,8 @@ pub enum ConfigError {
 /// sections and `[identity]`. Module sections are registered separately.
 pub fn register_sections(sections: &mut ConfigSections) {
     CoreConfig::register(sections);
-    sections.register::<stube_identity::IdentityConfig>(
-        stube_identity::IdentityConfig::SECTION,
-        stube_identity::IdentityConfig::SECRET_KEYS,
-    );
+    sections
+        .register::<stube_identity::IdentityConfig>(stube_identity::IdentityConfig::SECTION, &[]);
 }
 
 /// The namespace of module sections, `[modules.<id>]`.

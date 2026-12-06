@@ -3,6 +3,7 @@
 //! verification (the `identity` change).
 
 pub mod config;
+pub mod crypto;
 
 pub use config::{HouseholdCreation, IdentityConfig};
 

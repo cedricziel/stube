@@ -16,12 +16,12 @@ kind = "core"
 testing = ["dep:uuid", "tokio/rt"]
 
 [dependencies]
-base64 = "0.23.1"
+base64.workspace = true
 chacha20poly1305 = "0.11.0"
 hkdf = "0.13.0"
 hmac = "0.13.0"
 rustix = { version = "1.1.6", features = ["process"] }
-sha2 = "0.11.3"
+sha2.workspace = true
 sqlx = { workspace = true, features = ["postgres", "runtime-tokio", "time", "tls-rustls-ring-native-roots", "uuid"] }
 stube-sdk = { workspace = true, features = ["core-mint"] }
 thiserror = "2.0.21"
@@ -29,7 +29,7 @@ time = "0.3.55"
 tokio = { version = "1.54.1", features = ["time"] }
 tracing = "0.1.44"
 uuid = { workspace = true, optional = true }
-zeroize = "1.9.2"
+zeroize.workspace = true
 
 [dev-dependencies]
 # The integration tests use the `testing` harness; enable it for them always.

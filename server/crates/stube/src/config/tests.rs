@@ -456,7 +456,9 @@ fn unknown_identity_key_fails_startup() {
 
     let known = load("[identity]\nhousehold_creation = \"anyone\"\n");
     known.check_unknown().unwrap();
-    let identity: stube_identity::IdentityConfig = known.section("identity").unwrap();
+    let identity: stube_identity::IdentityConfig = known
+        .section(stube_identity::IdentityConfig::SECTION)
+        .unwrap();
     assert_eq!(
         identity.household_creation,
         stube_identity::HouseholdCreation::Anyone

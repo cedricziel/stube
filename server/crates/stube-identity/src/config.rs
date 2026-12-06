@@ -27,14 +27,12 @@ pub struct IdentityConfig {
 impl IdentityConfig {
     /// The section path the server registers this type under.
     pub const SECTION: &'static str = "identity";
-    /// The keys of the section that hold secrets.
-    pub const SECRET_KEYS: &'static [&'static str] = &[];
 }
 
 impl Default for IdentityConfig {
     fn default() -> Self {
         Self {
-            household_creation: HouseholdCreation::Admins,
+            household_creation: HouseholdCreation::default(),
             household_purge_after_days: 30,
         }
     }
