@@ -225,14 +225,15 @@ pub(crate) fn normalize_username(username: &str) -> Result<String, AccountError>
 
 /// Trims `name` and checks its length and characters.
 fn normalize_display_name(name: &str) -> Result<String, AccountError> {
-    let name = name.trim();
-    if name.is_empty()
-        || name.chars().count() > MAX_DISPLAY_NAME
-        || name.chars().any(char::is_control)
-    {
-        return Err(AccountError::InvalidDisplayName);
-    }
-    Ok(name.into())
+    normalize_label(name, MAX_DISPLAY_NAME).ok_or(AccountError::InvalidDisplayName)
+}
+
+/// `label` trimmed, when 1 to `max` characters without control characters
+/// remain: the rule for display names and credential names.
+pub(crate) fn normalize_label(label: &str, max: usize) -> Option<String> {
+    let label = label.trim();
+    (!label.is_empty() && label.chars().count() <= max && !label.chars().any(char::is_control))
+        .then(|| label.to_owned())
 }
 
 /// Accounts, households and memberships.

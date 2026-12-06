@@ -27,7 +27,7 @@ The login page SHALL offer passkey sign-in with discoverable credentials and con
 
 ### Requirement: Passkey signature counter check
 
-The server SHALL store each passkey's signature counter and reject an assertion whose non-zero counter does not exceed the stored value, marking the passkey as possibly cloned (WebAuthn Level 3 §6.1.1 and the `signCount` step of §7.2). A passkey whose stored and asserted counters are both 0 (an authenticator that never increments, such as a synced passkey) is exempt.
+The server SHALL store each passkey's signature counter and, when the asserted or the stored counter is non-zero, reject an assertion whose counter does not exceed the stored value, marking the passkey as possibly cloned (WebAuthn Level 3 §6.1.1 and the `signCount` step of §7.2). A passkey whose stored and asserted counters are both 0 (an authenticator that never increments, such as a synced passkey) is exempt.
 
 #### Scenario: Counter regression
 

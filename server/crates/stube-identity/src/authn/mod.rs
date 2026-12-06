@@ -2,6 +2,7 @@
 
 pub mod ip;
 pub mod login;
+pub mod passkey;
 pub mod password;
 pub mod recovery;
 pub mod throttle;

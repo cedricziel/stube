@@ -31,16 +31,16 @@ Each numbered group is one PR (< ~500 changed lines). Write the named test first
 
 ## 5. Passkeys
 
-- [ ] 5.1 Add `webauthn-rs` with state serialisation; migration `0004_passkeys` (passkeys, webauthn_ceremonies); registration with RP ID from `public_url`; prove with `tests/passkeys.rs::registration_round_trip_with_soft_authenticator`
-- [ ] 5.2 Discoverable authentication with user verification required; prove with `tests/passkeys.rs::usernameless_login_resolves_account` and `tests/passkeys.rs::deleted_credential_fails_generically`
-- [ ] 5.3 Counter regression flags `possibly_cloned` and fails; prove with `tests/passkeys.rs::counter_regression_flags_clone`
-- [ ] 5.4 A `possibly_cloned` passkey rejects every later assertion, a counter-0 authenticator stays exempt, and a flagged passkey can be deleted even as the last credential (WebAuthn L3 §6.1.1); prove with failing tests `tests/passkeys.rs::flagged_passkey_rejects_higher_counter`, `tests/passkeys.rs::zero_counter_passkey_not_flagged`, `tests/passkeys.rs::flagged_last_passkey_can_be_deleted` and `tests/passkeys.rs::foreign_flagged_passkey_delete_is_404`
+- [x] 5.1 Add `webauthn-rs` with state serialisation; migration `0004_passkeys` (passkeys, webauthn_ceremonies); registration with RP ID from `public_url`; prove with `tests/passkeys.rs::registration_round_trip_with_soft_authenticator`
+- [x] 5.2 Discoverable authentication with user verification required; prove with `tests/passkeys.rs::usernameless_login_resolves_account` and `tests/passkeys.rs::deleted_credential_fails_generically`
+- [x] 5.3 Counter regression flags `possibly_cloned` and fails; prove with `tests/passkeys.rs::counter_regression_flags_clone`
+- [x] 5.4 A `possibly_cloned` passkey rejects every later assertion, a counter-0 authenticator stays exempt, and a flagged passkey can be deleted even as the last credential (WebAuthn L3 §6.1.1); prove with failing tests `tests/passkeys.rs::flagged_passkey_rejects_higher_counter`, `tests/passkeys.rs::zero_counter_passkey_not_flagged`, `tests/passkeys.rs::flagged_last_passkey_can_be_deleted` and `tests/passkeys.rs::foreign_flagged_passkey_delete_is_404`
 
 ## 6. Sessions and login pages
 
 - [ ] 6.1 Migration `0005_sessions`; session create/lookup by hash, 7 d idle / 30 d absolute, `__Host-` cookie attributes; prove with `tests/sessions.rs::idle_session_expires` and `tests/sessions.rs::cookie_attributes_are_strict`
 - [ ] 6.2 askama base layout, CSP with `frame-ancestors 'none'`, CSRF token + Origin check; prove with `tests/pages.rs::foreign_origin_post_is_403` and `tests/pages.rs::pages_send_csp`
-- [ ] 6.3 `/login`, `/login/password`, `/login/recovery` (restricted session), `/logout` with generic failure text; prove with `tests/pages.rs::wrong_totp_and_unknown_user_render_same_body` and `tests/pages.rs::restricted_session_only_reaches_account_security`
+- [ ] 6.3 `/login`, `/login/password`, `/login/recovery` (restricted session), `/logout` with generic failure text; starting a passkey sign-in ceremony counts in a `passkey_start:ip` bucket (60 per 15 min), so unauthenticated starts cannot grow `core.webauthn_ceremonies` without bound; prove with `tests/pages.rs::wrong_totp_and_unknown_user_render_same_body` and `tests/pages.rs::restricted_session_only_reaches_account_security`
 - [ ] 6.4 Session cookie never authenticates `/api` or `/mcp`; prove with `tests/sessions.rs::cookie_is_not_a_bearer`
 
 ## 7. Session-backed credential page
