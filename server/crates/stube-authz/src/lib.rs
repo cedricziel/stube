@@ -10,6 +10,7 @@ pub mod engine;
 mod hooks;
 mod list;
 pub mod schema;
+mod service;
 pub mod store;
 #[cfg(test)]
 mod test_support;

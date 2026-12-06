@@ -198,7 +198,7 @@ impl Engine {
                 principal,
                 LIST_OBJECTS_OP,
                 fingerprint,
-                &serde_json::json!({ "after": last }),
+                &serde_json::json!({ "after": last.to_string() }),
             )
             .map_err(|problem| AuthzError::Internal(format!("sealing a cursor: {problem:?}")))
     }

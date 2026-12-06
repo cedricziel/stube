@@ -2,6 +2,7 @@
 
 pub mod config;
 pub mod core_module;
+mod ctx;
 pub mod discovery;
 pub mod metrics;
 pub mod server;
