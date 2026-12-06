@@ -96,6 +96,9 @@ pub enum StartError {
     /// The token signing keys could not be created.
     #[error(transparent)]
     Keys(#[from] tokens::keys::KeyError),
+    /// The first-party OAuth clients could not be written.
+    #[error(transparent)]
+    Clients(#[from] oauth::clients::ClientError),
 }
 
 /// How often expired throttle counters are deleted.
@@ -142,13 +145,14 @@ impl Drop for Background {
 impl Identity {
     /// Starts identity on a migrated database: builds the services, runs
     /// the first-run bootstrap (logging the `/setup` URL while setup is not
-    /// done), creates or rotates the token signing keys (then hourly) and
+    /// done), writes the first-party OAuth clients, creates or rotates the token signing keys (then hourly) and
     /// starts the sweep of expired throttle counters every 15 minutes.
     ///
     /// # Errors
     ///
     /// [`StartError`] when passkeys cannot serve a domain-name `public_url`,
-    /// the bootstrap fails or the token signing keys cannot be created.
+    /// the bootstrap fails, or the first-party clients or the token signing
+    /// keys cannot be written.
     pub async fn start(
         db: stube_db::Db,
         sealer: std::sync::Arc<dyn stube_sdk::sealer::Sealer>,
@@ -171,6 +175,9 @@ impl Identity {
         if let Some(url) = bootstrap.prepare().await? {
             tracing::warn!(%url, "Stube is not set up yet; open this URL to create the first account");
         }
+        oauth::clients::Clients::new(db.clone(), clock.clone())
+            .seed_first_party()
+            .await?;
         let server_url = server.public_url.clone();
         let mut page_config = pages::PagesConfig::new(server.public_url);
         page_config.trusted_proxies = server.trusted_proxies;
