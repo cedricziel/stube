@@ -19,7 +19,7 @@ Without one shared egress guard, each of these re-implements "fetch a URL safely
   - Notification preferences per household and account: channels `in_app`, `push`, `email` per category, plus `push_preview`.
   - Web Push (RFC 8030, VAPID RFC 8292, message encryption RFC 8291) for the web desktop; opt-in per instance. Mobile push is out of scope except that the same sender serves UnifiedPush endpoints with no extra server code (design D8).
   - Core-derived notifications: share received (from `dev.stube.core.share.created`) and member joined (from `dev.stube.core.membership.created`).
-- **SDK surface (additive, minor contract bump):** `stube_sdk::http_outbound`, `stube_sdk::mail`, `stube_sdk::notify` modules, accessors `ctx.http_outbound()`, `ctx.mail()`, `ctx.notify()` gated by the matching capability, contribution kinds `MailTemplate` and `NotificationKind`, the `AccountContacts` trait, and the reserved module ids `egress`, `mail`, `notify`. WIT interfaces for all three.
+- **SDK surface (additive, next minor contract version):** `stube_sdk::http_outbound`, `stube_sdk::mail`, `stube_sdk::notify` modules, accessors `ctx.http_outbound()`, `ctx.mail()`, `ctx.notify()` gated by the matching capability, contribution kinds `MailTemplate` and `NotificationKind`, the `AccountContacts` trait, and the reserved module ids `egress`, `mail`, `notify`. WIT interfaces for all three.
 - **Amends** core-foundation (providers, reserved ids, discovery object), identity (egress guard moves, invitation email, `AccountContacts`) and authorization (`actor` in the share event). See design.md "Amendments".
 
 Placement: **core.** A core addition must name two or more modules that need it:
