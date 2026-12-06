@@ -126,7 +126,7 @@ impl fmt::Debug for StartupOrder<'_> {
 }
 
 /// The id of the core pseudo-module.
-const CORE_ID: &str = "core";
+pub const CORE_ID: &str = "core";
 
 /// Ids the core uses for itself and its crates (R26).
 pub const RESERVED_IDS: [&str; 10] = [

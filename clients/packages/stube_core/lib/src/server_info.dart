@@ -1,7 +1,8 @@
 /// What a Stube server reports about itself at `/.well-known/stube`.
 ///
-/// Members the client does not know are ignored, so newer servers can add to
-/// the document without breaking older apps.
+/// Members the client does not know, and link or protocol entries of a shape
+/// it does not know, are ignored, so newer servers can add to the document
+/// without breaking older apps.
 class ServerInfo {
   /// Creates a [ServerInfo] from already-parsed values.
   ServerInfo({
@@ -24,7 +25,7 @@ class ServerInfo {
       },
       links: {
         for (final entry in links.entries)
-          entry.key: Uri.parse(entry.value as String),
+          if (entry.value case final String url) entry.key: Uri.parse(url),
       },
     );
   }
@@ -66,7 +67,8 @@ class ModuleInfo {
       version: json['version'] as String,
       apiBase: json['api'] as String? ?? '/api/$id/v1',
       protocols: [
-        for (final p in (json['protocols'] as List?) ?? const []) p as String,
+        for (final p in (json['protocols'] as List?) ?? const [])
+          if (p case final String name) name,
       ],
     );
   }

@@ -205,6 +205,10 @@ fn public_url(config: &Config, server: &ServerConfig) -> Result<Url, ConfigError
     if url.path() != "/" || url.query().is_some() || url.fragment().is_some() {
         return Err(invalid("must not have a path, query or fragment"));
     }
+    // It is published in the anonymous discovery document.
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err(invalid("must not contain a user name or password"));
+    }
     let loopback = match url.host() {
         Some(Host::Domain(domain)) => domain.eq_ignore_ascii_case("localhost"),
         Some(Host::Ipv4(ip)) => IpAddr::V4(ip).is_loopback(),

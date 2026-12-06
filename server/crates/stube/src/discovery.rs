@@ -9,7 +9,7 @@ use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 use serde_json::Value;
-use stube_sdk::StartupOrder;
+use stube_sdk::{CORE_ID, StartupOrder};
 use url::Url;
 
 /// Members of the document no core component may replace.
@@ -32,6 +32,9 @@ pub enum DiscoveryError {
         /// The server's public URL.
         public_url: String,
     },
+    /// The capability name does not match `[a-z][a-z0-9-]*`, or its value is not an object.
+    #[error("discovery capability `{0}` must be named `[a-z][a-z0-9-]*` and be a JSON object")]
+    Capability(String),
     /// The capability object would replace a member defined by the core.
     #[error("discovery member `{0}` is defined by the core and cannot be replaced")]
     Reserved(String),
@@ -76,11 +79,7 @@ impl DiscoveryBuilder {
     ///
     /// A malformed or duplicate name, or a URL outside `public_url`.
     pub fn link(mut self, name: &str, url: &Url) -> Result<Self, DiscoveryError> {
-        let valid_name = name.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
-            && name
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
-        if !valid_name {
+        if !is_member_name(name) {
             return Err(DiscoveryError::LinkName(name.to_owned()));
         }
         // `public_url` has no path, so its serialization ends in `/` and a prefix match
@@ -109,6 +108,9 @@ impl DiscoveryBuilder {
     ///
     /// A member defined by the core, or one already added.
     pub fn capability(mut self, name: &str, object: Value) -> Result<Self, DiscoveryError> {
+        if !is_member_name(name) || !object.is_object() {
+            return Err(DiscoveryError::Capability(name.to_owned()));
+        }
         if RESERVED_MEMBERS.contains(&name) {
             return Err(DiscoveryError::Reserved(name.to_owned()));
         }
@@ -138,6 +140,14 @@ impl DiscoveryBuilder {
     }
 }
 
+/// Whether `name` matches `[a-z][a-z0-9-]*`.
+fn is_member_name(name: &str) -> bool {
+    name.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
 /// The served discovery document.
 #[derive(Debug, Clone)]
 pub struct Discovery {
@@ -154,7 +164,7 @@ impl Discovery {
             modules: order
                 .iter()
                 .map(|(manifest, _)| manifest)
-                .filter(|manifest| manifest.id != "core")
+                .filter(|manifest| manifest.id != CORE_ID)
                 .map(|manifest| ModuleEntry {
                     id: manifest.id,
                     version: manifest.version,
@@ -216,16 +226,26 @@ mod tests {
             builder().link("x", &inside).unwrap().link("x", &inside),
             Err(DiscoveryError::Duplicate(_))
         ));
+        let object = || serde_json::json!({});
         assert!(matches!(
-            builder().capability("modules", Value::Null),
+            builder().capability("modules", object()),
             Err(DiscoveryError::Reserved(_))
         ));
         assert!(matches!(
             builder()
-                .capability("mcp", Value::Null)
+                .capability("mcp", object())
                 .unwrap()
-                .capability("mcp", Value::Null),
+                .capability("mcp", object()),
             Err(DiscoveryError::Duplicate(_))
         ));
+        for (name, value) in [("", object()), ("MCP", object()), ("mcp", Value::Null)] {
+            assert!(
+                matches!(
+                    builder().capability(name, value),
+                    Err(DiscoveryError::Capability(_))
+                ),
+                "{name}"
+            );
+        }
     }
 }

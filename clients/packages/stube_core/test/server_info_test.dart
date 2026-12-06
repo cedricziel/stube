@@ -47,15 +47,21 @@ void main() {
           'id': 'files',
           'version': '0.1.0',
           'api': '/api/files/v1',
-          'protocols': <String>[],
+          'protocols': [
+            'webdav',
+            {'name': 'future'},
+          ],
           'surface': 'future',
         },
       ],
-      'links': <String, dynamic>{},
+      'links': {
+        'events': {'href': 'https://home.example.org/events'},
+      },
     });
 
     expect(info.version, '0.3.0');
     expect(info.modules['files']!.apiBase, '/api/files/v1');
+    expect(info.modules['files']!.protocols, ['webdav']);
     expect(info.links, isEmpty);
   });
 
