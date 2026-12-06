@@ -129,3 +129,117 @@ async fn setup_page_reachable_on_fresh_start() {
     let missing = get(&addr, "/does-not-exist").unwrap();
     assert!(missing.contains("application/problem+json"), "{missing}");
 }
+
+/// One HTTP/1.1 GET with the header line `header`; returns the raw response.
+fn get_with(addr: &str, path: &str, header: &str) -> String {
+    use std::io::{Read as _, Write as _};
+    let mut stream = std::net::TcpStream::connect(addr).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    write!(
+        stream,
+        "GET {path} HTTP/1.1\r\nHost: {addr}\r\n{header}\r\n\
+         Connection: close\r\n\r\n"
+    )
+    .unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).unwrap();
+    response
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn api_accepts_identity_issued_token() {
+    use std::sync::Arc;
+    use stube_identity::tokens::{jwt, keys};
+
+    let db = TestDb::new().await.unwrap();
+    let addr = format!("127.0.0.1:{}", closed_port());
+    let dir = tempfile::TempDir::new().unwrap();
+    let _server = Killed(
+        Command::new(env!("CARGO_BIN_EXE_stube"))
+            .current_dir(dir.path())
+            .env_clear()
+            .env("STUBE_SERVER__LISTEN", &addr)
+            .env("STUBE_SERVER__PUBLIC_URL", format!("http://{addr}"))
+            .env("STUBE_SERVER__DATA_DIR", dir.path().join("data"))
+            .env("STUBE_DATABASE__URL", db.url())
+            .env("STUBE_OBSERVABILITY__ADMIN_ENABLED", "false")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    wait_for(&addr, "/readyz", Duration::from_secs(60), |r| {
+        status(r) == "200"
+    });
+
+    // A member of a household, and an access token signed with the
+    // server's own key, as its token endpoint would issue it.
+    let household = stube_db::households::Households::new(db.db().clone())
+        .create("Home")
+        .await
+        .unwrap()
+        .id;
+    let account = stube_sdk::AccountId::new();
+    let mut tx = db.db().instance_tx().await.unwrap();
+    stube_sdk::db::sqlx::query(
+        "INSERT INTO core.accounts (id, kind, username, display_name, created_at) \
+         VALUES ($1, 'person', 'alice', 'Alice', now())",
+    )
+    .bind(account)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    stube_sdk::db::sqlx::query(
+        "INSERT INTO core.memberships (household_id, account_id, role, created_at) \
+         VALUES ($1, $2, 'member', now())",
+    )
+    .bind(household)
+    .bind(account)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let ring = stube_db::master_key::open_key_ring(db.db(), &dir.path().join("data/master.key"))
+        .await
+        .unwrap();
+    let key = keys::SigningKeys::new(
+        db.db().clone(),
+        Arc::new(stube_db::sealer::PgSealer::new(ring)),
+        Arc::new(stube_identity::clock::SystemClock),
+    )
+    .active(keys::KeyAlg::EdDSA)
+    .await
+    .unwrap();
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    let claims = serde_json::json!({
+        "iss": format!("http://{addr}"), "sub": account.to_string(),
+        "aud": format!("http://{addr}/api"), "exp": now + 600, "iat": now,
+        "jti": uuid::Uuid::now_v7(), "client_id": "stube-app", "scope": "core:read",
+        "hh": household.to_string(), "kind": "user", "sid": uuid::Uuid::now_v7(),
+        "auth_time": now,
+    });
+    let token = jwt::sign(&key, jwt::ACCESS_TYP, &claims).unwrap();
+
+    let me = get_with(
+        &addr,
+        "/api/v1/me",
+        &format!("Authorization: Bearer {token}"),
+    );
+    assert_eq!(status(&me), "200", "{me}");
+    assert!(me.contains("alice"), "{me}");
+    let forged = get_with(
+        &addr,
+        "/api/v1/me",
+        &format!("Authorization: Bearer {token}x"),
+    );
+    assert_eq!(status(&forged), "401", "{forged}");
+    // Identity's sign-in session cookie never authenticates `/api`.
+    let cookie = get_with(
+        &addr,
+        "/api/v1/me",
+        &format!("Cookie: __Host-stube_session={token}"),
+    );
+    assert_eq!(status(&cookie), "401", "{cookie}");
+}

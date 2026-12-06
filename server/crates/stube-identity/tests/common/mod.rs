@@ -195,6 +195,22 @@ impl Fixture {
         .router()
     }
 
+    /// Identity's bearer token verifier for `resource` at
+    /// `https://home.example`.
+    #[must_use]
+    pub fn token_verifier(
+        &self,
+        resource: stube_identity::tokens::verify::Resource,
+    ) -> Arc<dyn stube_sdk::TokenVerifier> {
+        stube_identity::tokens::verify::TokenVerifiers::new(
+            self.db().clone(),
+            self.signing_keys(),
+            &oauth::ISSUER.parse().unwrap(),
+            self.clock.clone(),
+        )
+        .verifier(resource)
+    }
+
     /// The web client's in-process token service for `https://home.example`,
     /// with signing keys created.
     pub async fn web_token_service(&self) -> stube_identity::web::WebTokenService {

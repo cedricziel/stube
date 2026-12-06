@@ -431,7 +431,9 @@ async fn start_identity_and_modules<'a>(
     let contexts = start_modules(order, sections, services, started).await?;
     metric_names_unique(&services.metrics)?;
     // Every route's owner was started: the table holds only enabled modules' routes.
-    let verifiers = crate::verifiers::verifiers()?;
+    let verifiers = crate::verifiers::verifiers(
+        identity.token_verifier(stube_identity::tokens::verify::Resource::Api),
+    )?;
     let binding = stube_gateway::HouseholdBinding::new(
         services.db.clone(),
         Arc::clone(&services.household_modules),

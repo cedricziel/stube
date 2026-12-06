@@ -183,3 +183,26 @@ async fn abandoned_sessions_are_swept_and_user_agent_capped() {
         .unwrap();
     assert_eq!(rows(&fx).await, 1, "the abandoned session was swept");
 }
+
+#[tokio::test]
+async fn cookie_is_not_a_bearer() {
+    use stube_identity::tokens::verify::Resource;
+    let fx = Fixture::new().await;
+    fx.signing_keys().rotate().await.unwrap();
+    let account = alice(&fx).await;
+    let household = fx.household("Home").await;
+    fx.member(household, account, "owner").await;
+    let (token, _) = fx
+        .sessions()
+        .create(new_session(account, fx.clock.now()))
+        .await
+        .unwrap();
+    for resource in [Resource::Api, Resource::Mcp] {
+        let problem = fx
+            .token_verifier(resource)
+            .verify(token.expose())
+            .await
+            .unwrap_err();
+        assert_eq!(problem.type_uri(), "urn:stube:problem:unauthenticated");
+    }
+}

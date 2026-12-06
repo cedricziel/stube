@@ -306,18 +306,26 @@ impl SigningKeys {
     ///
     /// [`KeyError::Db`].
     pub async fn jwks(&self) -> Result<Value, KeyError> {
-        let now = self.clock.now();
         let mut tx = self.db.instance_tx().await?;
-        let keys: Vec<Value> = sqlx::query_scalar(
+        let keys = self.published(&mut tx).await?;
+        tx.commit().await?;
+        Ok(json!({ "keys": keys }))
+    }
+
+    /// The published public keys, newest first, read in `tx`.
+    ///
+    /// # Errors
+    ///
+    /// [`KeyError::Db`].
+    pub(crate) async fn published(&self, tx: &mut InstanceTx) -> Result<Vec<Value>, KeyError> {
+        Ok(sqlx::query_scalar(
             "SELECT public_jwk FROM core.signing_keys \
              WHERE publish_at <= $1 AND (unpublish_at IS NULL OR unpublish_at > $1) \
              ORDER BY activate_at DESC, kid",
         )
-        .bind(now)
+        .bind(self.clock.now())
         .fetch_all(tx.conn())
-        .await?;
-        tx.commit().await?;
-        Ok(json!({ "keys": keys }))
+        .await?)
     }
 
     /// The key that signs with `alg` now: the newest active one, unsealed.
