@@ -240,7 +240,15 @@ impl Problem {
     /// redacts secrets and adds the trace id) and never reaches the client.
     #[must_use]
     pub fn internal(error: &(dyn std::error::Error + 'static)) -> Self {
-        tracing::error!(error = %error, "internal error");
+        // The whole chain: the outermost message alone rarely says what went wrong.
+        let mut chain = error.to_string();
+        let mut source = error.source();
+        while let Some(cause) = source {
+            chain.push_str(": ");
+            chain.push_str(&cause.to_string());
+            source = cause.source();
+        }
+        tracing::error!(error = %chain, "internal error");
         Self::core(CoreProblem::Internal)
     }
 

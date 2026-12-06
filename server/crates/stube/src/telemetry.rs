@@ -288,9 +288,8 @@ where
         if let Some(trace_id) = trace_id {
             line.insert("trace_id".into(), trace_id.into());
         }
-        let mut line = Value::Object(line);
-        self.redactor.scrub_json(&mut line);
-        writeln!(writer, "{line}")
+        self.redactor.scrub_line(&mut line);
+        writeln!(writer, "{}", Value::Object(line))
     }
 }
 
@@ -299,8 +298,9 @@ where
 /// secret value. Each becomes `[redacted]`.
 #[derive(Debug, Clone, Default)]
 pub struct Redactor {
-    /// Longest first, so a secret containing another is replaced whole.
-    secrets: Arc<[String]>,
+    /// `(secret, replacement)`, longest secret first, so a secret containing another is
+    /// replaced whole.
+    secrets: Arc<[(String, String)]>,
 }
 
 /// What a scrubbed secret is replaced with.
@@ -310,9 +310,25 @@ impl Redactor {
     /// A redactor for these secret values (empty ones are ignored).
     #[must_use]
     pub fn new(secrets: impl IntoIterator<Item = String>) -> Self {
-        let mut secrets: Vec<String> = secrets.into_iter().filter(|s| !s.is_empty()).collect();
-        secrets.sort_unstable_by_key(|s| std::cmp::Reverse(s.len()));
-        secrets.dedup();
+        let mut forms = Vec::new();
+        for secret in secrets.into_iter().filter(|s| !s.is_empty()) {
+            // Debug-formatted fields escape quotes, backslashes and control characters.
+            let escaped = format!("{secret:?}");
+            let escaped = &escaped[1..escaped.len() - 1];
+            if escaped != secret {
+                forms.push(escaped.to_owned());
+            }
+            forms.push(secret);
+        }
+        forms.sort_unstable_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+        forms.dedup();
+        let secrets: Vec<(String, String)> = forms
+            .into_iter()
+            .map(|secret| {
+                let replacement = url_replacement(&secret).unwrap_or_else(|| REDACTED.to_owned());
+                (secret, replacement)
+            })
+            .collect();
         Self {
             secrets: secrets.into(),
         }
@@ -322,17 +338,29 @@ impl Redactor {
     /// to remove, which is almost always.
     #[must_use]
     pub fn scrub<'a>(&self, text: &'a str) -> Cow<'a, str> {
-        let has_secret = self.secrets.iter().any(|s| text.contains(s.as_str()));
+        let has_secret = self.secrets.iter().any(|(s, _)| text.contains(s.as_str()));
         if !has_secret && !text.contains("://") {
             return Cow::Borrowed(text);
         }
-        let mut text = strip_url_userinfo(text);
-        for secret in self.secrets.iter() {
+        // Whole secrets first: a URL-shaped secret must go entirely, query and all,
+        // before its userinfo is cut out.
+        let mut text = text.to_owned();
+        for (secret, replacement) in self.secrets.iter() {
             if text.contains(secret.as_str()) {
-                text = text.replace(secret.as_str(), REDACTED);
+                text = text.replace(secret.as_str(), replacement);
             }
         }
-        Cow::Owned(text)
+        Cow::Owned(strip_url_userinfo(&text))
+    }
+
+    /// Scrubs every string of a JSON log line except its own members (`timestamp`,
+    /// `level`, `target`, `trace_id`), which carry no secrets.
+    fn scrub_line(&self, line: &mut Map<String, Value>) {
+        for (key, value) in line.iter_mut() {
+            if !matches!(key.as_str(), "timestamp" | "level" | "target" | "trace_id") {
+                self.scrub_json(value);
+            }
+        }
     }
 
     /// Scrubs every string in `value`.
@@ -350,6 +378,25 @@ impl Redactor {
     }
 }
 
+/// For a URL-shaped secret, what to log instead: the URL without userinfo and with its
+/// query redacted (`postgres://[redacted]@db/stube?[redacted]`), keeping what helps
+/// debugging. `None` for other secrets.
+fn url_replacement(secret: &str) -> Option<String> {
+    let (scheme, _) = secret.split_once("://")?;
+    if scheme.is_empty()
+        || !scheme
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"+-.".contains(&b))
+    {
+        return None;
+    }
+    let stripped = strip_url_userinfo(secret);
+    Some(match stripped.split_once('?') {
+        Some((base, _)) => format!("{base}?{REDACTED}"),
+        None => stripped,
+    })
+}
+
 /// Replaces the userinfo of every `scheme://userinfo@host` in `text`.
 fn strip_url_userinfo(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -357,9 +404,9 @@ fn strip_url_userinfo(text: &str) -> String {
     while let Some(at) = rest.find("://") {
         let (before, after) = rest.split_at(at + 3);
         out.push_str(before);
-        // The authority ends at the first `/`, `?`, `#` or whitespace.
+        // The authority ends at the first character that cannot be part of one.
         let authority_end = after
-            .find(|c: char| c == '/' || c == '?' || c == '#' || c.is_whitespace())
+            .find(|c: char| c.is_whitespace() || "/?#\"'`,;<>(){}\\".contains(c))
             .unwrap_or(after.len());
         match after[..authority_end].rfind('@') {
             Some(userinfo_end) => {
@@ -569,5 +616,21 @@ pub(crate) mod tests {
         );
         assert_eq!(redactor.scrub("nothing here"), "nothing here");
         assert_eq!(redactor.scrub("a://@b"), "a://[redacted]@b");
+        assert_eq!(
+            redactor.scrub(r#"{"url":"http://host","owner":"a@b.c"}"#),
+            r#"{"url":"http://host","owner":"a@b.c"}"#
+        );
+
+        // Whole URL secrets go before userinfo stripping, so their query goes too.
+        let redactor = Redactor::new(["postgres://u:p@db/stube?sslpassword=k3y".to_owned()]);
+        assert_eq!(
+            redactor.scrub("using postgres://u:p@db/stube?sslpassword=k3y now"),
+            "using postgres://[redacted]@db/stube?[redacted] now"
+        );
+
+        // Debug-escaped forms of a secret are redacted too.
+        let redactor = Redactor::new([r#"pa"ss\1word"#.to_owned()]);
+        let escaped = format!("{:?}", r#"pa"ss\1word"#);
+        assert!(!redactor.scrub(&escaped).contains("ss"), "{escaped}");
     }
 }

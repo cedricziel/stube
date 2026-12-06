@@ -331,7 +331,8 @@ impl Config {
 
     /// The values of every registered secret key that is set, for log redaction.
     /// Tables under a secret key contribute all their values. Booleans and values shorter
-    /// than 4 characters are left out: redacting them would garble every log line.
+    /// than 8 characters (a PIN, say) are left out: redacting them would garble timestamps,
+    /// trace ids and ordinary text in every log line.
     #[must_use]
     pub fn secret_values(&self) -> Vec<String> {
         fn collect(value: &figment::value::Value, out: &mut Vec<String>) {
@@ -356,7 +357,7 @@ impl Config {
                 collect(&value, &mut values);
             }
         }
-        values.retain(|v| v.chars().count() >= 4);
+        values.retain(|v| v.chars().count() >= 8);
         values
     }
 

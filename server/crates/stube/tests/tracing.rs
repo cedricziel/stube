@@ -251,8 +251,7 @@ async fn panic_log_redacts_secrets_and_keeps_trace_id() {
     }
     let harness = Harness::with_secrets("info", &["postgres://u:p@db"]);
     let routes = Router::new().route("/boom", axum::routing::get(boom));
-    let previous_hook = std::panic::take_hook();
-    stube::install_panic_hook();
+    let hook = PanicHookGuard::install();
 
     let (status, body) = send_to(
         app_with(routes),
@@ -260,7 +259,7 @@ async fn panic_log_redacts_secrets_and_keeps_trace_id() {
     )
     .await;
 
-    std::panic::set_hook(previous_hook);
+    drop(hook);
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
     assert_eq!(body["type"], "urn:stube:problem:internal");
     assert!(!body.to_string().contains("connection string"), "{body}");
@@ -275,4 +274,26 @@ async fn panic_log_redacts_secrets_and_keeps_trace_id() {
         .unwrap_or_else(|| panic!("no redacted panic line in {logs}"));
     assert_eq!(logged["trace_id"], body["trace_id"]);
     assert!(logged["location"].as_str().unwrap().contains("tracing.rs"));
+}
+
+/// Installs the server's panic hook and restores the previous one when dropped, also when
+/// an assertion fails first.
+type PanicHook = Box<dyn Fn(&std::panic::PanicHookInfo<'_>) + Sync + Send>;
+
+struct PanicHookGuard(Option<PanicHook>);
+
+impl PanicHookGuard {
+    fn install() -> Self {
+        let previous = std::panic::take_hook();
+        stube::install_panic_hook();
+        Self(Some(previous))
+    }
+}
+
+impl Drop for PanicHookGuard {
+    fn drop(&mut self) {
+        if let Some(previous) = self.0.take() {
+            std::panic::set_hook(previous);
+        }
+    }
 }
