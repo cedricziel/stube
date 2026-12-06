@@ -4,6 +4,10 @@ all-features = true
 [advisories]
 unmaintained = "all"
 yanked = "deny"
+ignore = [
+    { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained, not vulnerable; reached only through object_store (stube-blobs). Revisit when object_store drops it: https://github.com/cedricziel/stube/issues/164" },
+    { id = "RUSTSEC-2026-0542", reason = "humantime is unmaintained, not vulnerable; reached only through object_store (stube-blobs). Revisit when object_store drops it: https://github.com/cedricziel/stube/issues/164" },
+]
 
 [licenses]
 # Permissive licenses compatible with distributing AGPL-3.0-only binaries.
