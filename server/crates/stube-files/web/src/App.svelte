@@ -36,6 +36,17 @@
   import Items from "./Items.svelte";
   import { followSpace } from "./live.ts";
   import MountBanner from "./MountBanner.svelte";
+  import PlaceList from "./PlaceList.svelte";
+  import {
+    type Entry,
+    type Place,
+    type PlaceTarget,
+    type PlaceView,
+    isAdmin,
+    loadPlace,
+    placeLink,
+    placeOf,
+  } from "./places.ts";
   import Sidebar from "./Sidebar.svelte";
 
   let { ctx }: { ctx: ModuleContext } = $props();
@@ -47,10 +58,20 @@
   /** A touch screen opens an entry on tap; it has no reliable double click. */
   const touch = new MediaQuery("(pointer: coarse)");
 
-  /** The folder a module-relative route names; null for the home folder. */
   const FOLDER = "/folder/{id}";
-  const folderOf = (route: Route): string | null =>
-    matchRoute([FOLDER], route.path)?.params["id"] ?? null;
+  type Target =
+    /** `id` null is the home folder. */
+    | { readonly kind: "folder"; readonly id: string | null }
+    | { readonly kind: "place"; readonly place: PlaceTarget };
+  function targetOf(route: Route): Target {
+    const place = placeOf(route.path);
+    if (place) return { kind: "place", place };
+    return {
+      kind: "folder",
+      id: matchRoute([FOLDER], route.path)?.params["id"] ?? null,
+    };
+  }
+  const admin = untrack(() => isAdmin(ctx.session));
 
   let route = $state(untrack(() => ctx.route));
   $effect(() =>
@@ -111,7 +132,8 @@
   type View =
     | { readonly kind: "loading" }
     | { readonly kind: "failed"; readonly problem: ProblemError }
-    | FolderView;
+    | FolderView
+    | PlaceView;
   let view = $state.raw<View>({ kind: "loading" });
   let selected = $state<readonly string[]>([]);
   let details = $state(false);
@@ -145,11 +167,11 @@
   /** Bumped to load the same route again. */
   let attempt = $state(0);
   /** What to load; a retry makes a new target for the same folder. */
-  const target = $derived({ folder: folderOf(route), attempt });
+  const target = $derived({ at: targetOf(route), attempt });
 
   // Each target loads afresh; leaving it cancels its requests.
   $effect(() => {
-    const { folder } = target;
+    const { at } = target;
     const leave = new AbortController();
     const { signal } = leave;
     const stop = (): void => {
@@ -158,11 +180,16 @@
     ctx.signal.addEventListener("abort", stop, { once: true });
     view = { kind: "loading" };
     selected = [];
-    load(folder, signal).then(
+    (at.kind === "folder"
+      ? load(at.id, signal)
+      : loadPlace(ctx, at.place, formats, signal)
+    ).then(
       (next) => {
         if (signal.aborted) return;
         view = next;
-        ctx.window.setTitle(labelOf(next.folder));
+        ctx.window.setTitle(
+          next.kind === "folder" ? labelOf(next.folder) : next.title,
+        );
       },
       (error: unknown) => {
         if (!signal.aborted)
@@ -183,18 +210,24 @@
     ctx.navigate(fillRoute(FOLDER, { id }));
   };
 
-  function open(item: FileNode): void {
-    if (item.kind === "folder") {
-      go(item.id);
-      return;
-    }
-    ctx.objects
-      .open(item.id, item.media_type ? { mime: item.media_type } : {})
-      .catch((error: unknown) => {
-        console.error(error);
-        ctx.toast(`${item.name} could not be opened.`, { kind: "error" });
-      });
+  function openObject(id: string, name: string, mime: string | null): void {
+    ctx.objects.open(id, mime ? { mime } : {}).catch((error: unknown) => {
+      console.error(error);
+      ctx.toast(`${name} could not be opened.`, { kind: "error" });
+    });
   }
+
+  function open(item: FileNode): void {
+    if (item.kind === "folder") go(item.id);
+    else openObject(item.id, item.name, item.media_type);
+  }
+
+  function openEntry(entry: Entry): void {
+    const ref = entry.opens;
+    if (ref?.type === "files/folder") go(ref.id);
+    else if (ref) openObject(ref.id, entry.name, ref.mime ?? null);
+  }
+
 
   const shown = $derived(
     view.kind === "folder"
@@ -223,6 +256,26 @@
   );
   const currentSpace = $derived(
     trail[0] ? (spaces.find((s) => s.root === trail[0]?.id)?.id ?? null) : null,
+  );
+  /** The space whose trash the sidebar offers: the shown one, else Home. */
+  const trashSpace = $derived(
+    (target.at.kind === "place" && target.at.place.key === "trash"
+      ? target.at.place.space
+      : currentSpace) ?? spaces.find((s) => s.kind === "home")?.id,
+  );
+  const places: Place[] = $derived([
+    ...spaces.map((space) => ({
+      key: space.id,
+      label: space.name ?? "Home",
+      icon: space.kind === "home" ? ("household" as const) : ("folder" as const),
+      path: fillRoute(FOLDER, { id: space.root }),
+    })),
+    placeLink({ key: "shared" }),
+    ...(trashSpace ? [placeLink({ key: "trash", space: trashSpace })] : []),
+    ...(admin ? [placeLink({ key: "mounts" })] : []),
+  ]);
+  const currentPlace = $derived(
+    target.at.kind === "place" ? target.at.place.key : currentSpace,
   );
   const focus = $derived(
     view.kind === "folder"
@@ -291,10 +344,10 @@
 <div class="files">
 <div class="layout" class:details>
   <Sidebar
-    {spaces}
-    current={currentSpace}
-    onopen={(space: Space) => {
-      go(space.root);
+    {places}
+    current={currentPlace}
+    onopen={(place: Place) => {
+      ctx.navigate(place.path);
     }}
   />
   <section class="main">
@@ -312,14 +365,14 @@
       </div>
       <div class="spaces">
         <MenuButton
-          label="Spaces"
+          label="Places"
           icon="files"
-          items={spaces.map((space) => ({
-            id: space.id,
-            label: space.name ?? "Home",
-            icon: space.id === currentSpace ? "check" : "files",
+          items={places.map((place) => ({
+            id: place.key,
+            label: place.label,
+            icon: place.key === currentPlace ? "check" : place.icon,
             onselect: () => {
-              go(space.root);
+              ctx.navigate(place.path);
             },
           }))}
         />
@@ -333,14 +386,16 @@
             mode = mode === "list" ? "grid" : "list";
           }}
         />
-        <IconButton
-          label="Details"
-          icon="info"
-          aria-pressed={details}
-          onclick={() => {
-            details = !details;
-          }}
-        />
+        {#if view.kind !== "place"}
+          <IconButton
+            label="Details"
+            icon="info"
+            aria-pressed={details}
+            onclick={() => {
+              details = !details;
+            }}
+          />
+        {/if}
       </Toolbar>
     </header>
     <div>
@@ -357,6 +412,8 @@
           <!-- A problem the client raised has no type that offers a retry. -->
           <div class="center"><Button onclick={retry}>Try again</Button></div>
         {/if}
+      {:else if view.kind === "place"}
+        <PlaceList place={view} onopen={openEntry} />
       {:else}
         <Items
           items={shown}

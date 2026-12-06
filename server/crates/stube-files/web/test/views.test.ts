@@ -132,12 +132,14 @@ describe("Files views", () => {
   it("sidebar_lists_spaces", async () => {
     const { el, ctx } = open("/", folder(HOME_ROOT, []));
     const family = await waitFor(() => {
-      const found = [...el.querySelectorAll("nav[aria-label=Spaces] button")];
+      const found = [...el.querySelectorAll("nav[aria-label=Places] button")];
       expect(found.map((b) => b.textContent.trim())).toEqual([
         "Home",
         "Family",
+        "Shared with me",
+        "Trash",
       ]);
-      expect(found[0]?.getAttribute("aria-current")).toBe("true");
+      expect(found[0]?.getAttribute("aria-current")).toBe("page");
       return found[1];
     });
     if (!family) throw new Error("no Family");
