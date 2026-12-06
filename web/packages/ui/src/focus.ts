@@ -34,3 +34,53 @@ export function trapTab(root: Element, event: KeyboardEvent): void {
     first.focus();
   }
 }
+
+/**
+ * The index an arrow, Home or End key moves to from `at` among `count` items, or undefined for
+ * other keys. `wrap` cycles past the ends; otherwise movement stops there.
+ */
+export function navTarget(
+  key: string,
+  at: number,
+  count: number,
+  {
+    orientation,
+    wrap,
+  }: { orientation: "horizontal" | "vertical"; wrap: boolean },
+): number | undefined {
+  if (count === 0) return undefined;
+  const [back, forward] =
+    orientation === "horizontal"
+      ? ["ArrowLeft", "ArrowRight"]
+      : ["ArrowUp", "ArrowDown"];
+  if (key === "Home") return 0;
+  if (key === "End") return count - 1;
+  // From outside the list, back enters at the end and forward at the start.
+  if (at < 0 && key === back) return count - 1;
+  const to = key === back ? at - 1 : key === forward ? at + 1 : undefined;
+  if (to === undefined) return undefined;
+  return wrap ? (to + count) % count : Math.min(Math.max(to, 0), count - 1);
+}
+
+/** A printable key without a command modifier: input for type-ahead. */
+export const isTypeAheadKey = (event: KeyboardEvent): boolean =>
+  event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey;
+
+/** Collects keys typed within half a second of each other into one lower-case search string. */
+export class TypeAhead {
+  #typed = "";
+  #at = 0;
+
+  /** True while a run is under way; a space then belongs to the label being typed. */
+  get running(): boolean {
+    return Date.now() - this.#at < 500;
+  }
+
+  /** Adds `key` and returns the search string. */
+  push(key: string): string {
+    const lower = key.toLowerCase();
+    this.#typed = this.running ? this.#typed + lower : lower;
+    this.#at = Date.now();
+    return this.#typed;
+  }
+}

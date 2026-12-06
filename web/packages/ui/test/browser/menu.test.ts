@@ -1,0 +1,87 @@
+import { render, screen } from "@testing-library/svelte";
+import { describe, expect, it, vi } from "vitest";
+import { userEvent } from "vitest/browser";
+import { axeViolations } from "../axe.ts";
+import MenuHarness from "./MenuHarness.svelte";
+
+const focused = (): string | null | undefined =>
+  document.activeElement?.textContent.trim();
+
+describe("MenuButton", () => {
+  it("enter_opens_arrow_moves_escape_returns_focus", async () => {
+    const onselect = vi.fn();
+    render(MenuHarness, { onselect });
+    const button = screen.getByRole("button", { name: "Actions" });
+    expect(button.getAttribute("aria-haspopup")).toBe("menu");
+    button.focus();
+
+    await userEvent.keyboard("{Enter}");
+    expect(button.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByRole("menu", { name: "Actions" })).toBeTruthy();
+    expect(focused()).toBe("Rename");
+
+    // Disabled items are skipped; the ends wrap.
+    await userEvent.keyboard("{ArrowDown}");
+    expect(focused()).toBe("Share");
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}");
+    expect(focused()).toBe("Rename");
+    await userEvent.keyboard("{End}");
+    expect(focused()).toBe("Delete");
+    await userEvent.keyboard("s");
+    expect(focused()).toBe("Share");
+
+    await userEvent.keyboard("{Escape}");
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(button);
+    expect(onselect).not.toHaveBeenCalled();
+
+    await userEvent.keyboard("{ArrowUp}");
+    expect(focused()).toBe("Delete");
+    await userEvent.keyboard("{Enter}");
+    expect(onselect).toHaveBeenCalledWith("delete");
+    expect(document.activeElement).toBe(button);
+  });
+
+  it("click_selects_and_outside_click_closes", async () => {
+    const onselect = vi.fn();
+    render(MenuHarness, { onselect });
+    const button = screen.getByRole("button", { name: "Actions" });
+    await userEvent.click(button);
+    await userEvent.click(screen.getByRole("menuitem", { name: "Share" }));
+    expect(onselect).toHaveBeenCalledWith("share");
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+
+    await userEvent.click(button);
+    await userEvent.click(document.body, { position: { x: 400, y: 400 } });
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("space_activates_and_repeated_letters_cycle", async () => {
+    const onselect = vi.fn();
+    render(MenuHarness, { onselect });
+    const button = screen.getByRole("button", { name: "Actions" });
+    button.focus();
+    await userEvent.keyboard("{Enter}");
+    await userEvent.keyboard("ss");
+    expect(focused()).toBe("Save");
+    await userEvent.keyboard("{Home}");
+    // Outside a type-ahead run, Space activates.
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    await userEvent.keyboard(" ");
+    expect(onselect).toHaveBeenCalledWith("rename");
+  });
+
+  it("keeps_focus_that_an_item_moved", async () => {
+    render(MenuHarness, { onselect: () => undefined });
+    await userEvent.click(screen.getByRole("button", { name: "Actions" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Share" }));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(document.activeElement).toBe(screen.getByLabelText("Share with"));
+  });
+
+  it("axe_clean", async () => {
+    const { container } = render(MenuHarness, { onselect: () => undefined });
+    await userEvent.click(screen.getByRole("button", { name: "Actions" }));
+    expect(await axeViolations(container)).toEqual([]);
+  });
+});

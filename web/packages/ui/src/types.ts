@@ -25,3 +25,16 @@ export interface IconButtonProps extends Omit<
   icon: IconName;
   size?: ControlSize;
 }
+
+/** Attributes an overlay hands its trigger snippet; spread them on a `Button` or `IconButton`. */
+export type TriggerProps = HTMLButtonAttributes;
+
+export interface MenuItem {
+  readonly id: string;
+  readonly label: string;
+  readonly icon?: IconName;
+  readonly disabled?: boolean;
+  /** Destructive: shown in the danger colour, after a separator from the rest. */
+  readonly danger?: boolean;
+  readonly onselect: () => void;
+}
