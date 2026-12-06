@@ -48,3 +48,14 @@ export interface HouseholdModule {
   readonly surface?: { readonly nav?: { readonly name: string } | null } | null;
   readonly content_reads?: readonly string[];
 }
+
+/**
+ * An item of `GET /api/v1/storage/quotas` (blob-storage group 14): one per member, with the
+ * account's logical usage. `limit_bytes` is null without a quota. The JSON is assumed.
+ */
+export interface AccountQuota {
+  readonly account_id: string;
+  limit_bytes: number | null;
+  readonly used_bytes: number;
+  readonly reserved_bytes: number;
+}
