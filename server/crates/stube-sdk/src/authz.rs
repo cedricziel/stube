@@ -11,13 +11,21 @@ use crate::contributions::Contribution;
 use crate::ids::{GlobalId, IdError};
 use crate::module::Capability;
 
-/// Whether `name` is a valid relation, permission or local type name:
-/// `[a-z][a-z0-9_]*`.
+/// Whether `name` is a valid relation or permission name: `[a-z][a-z0-9_]*`. Local
+/// type names follow the global ID type segment instead (`[a-z][a-z0-9-]*`, at most 32
+/// characters; [`is_valid_type_name`]), so every declared type has global IDs.
 #[must_use]
 pub fn is_valid_name(name: &str) -> bool {
     let mut chars = name.chars();
     chars.next().is_some_and(|c| c.is_ascii_lowercase())
         && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+}
+
+/// Whether `name` is a valid local type name, i.e. a global ID type segment:
+/// `[a-z][a-z0-9-]*`, at most 32 characters.
+#[must_use]
+pub const fn is_valid_type_name(name: &str) -> bool {
+    crate::ids::is_valid_segment(name)
 }
 
 /// A subject type a relation accepts: a type (`core/account`) or a userset of it
@@ -362,6 +370,16 @@ fn global_id(type_name: &str, id: Uuid) -> Result<GlobalId, IdError> {
     format!("stube:{module}:{ty}:{}", id.hyphenated()).parse()
 }
 
+/// Writes the global ID form `stube:<module>:<type>:<uuid>`, which `FromStr` reads back.
+fn write_global(f: &mut fmt::Formatter<'_>, type_name: &str, id: Uuid) -> fmt::Result {
+    write!(
+        f,
+        "stube:{}:{}",
+        type_name.replacen('/', ":", 1),
+        id.hyphenated()
+    )
+}
+
 impl From<&GlobalId> for ObjectRef {
     fn from(id: &GlobalId) -> Self {
         Self::new(format!("{}/{}", id.module(), id.type_name()), id.uuid())
@@ -393,7 +411,7 @@ impl std::str::FromStr for ObjectRef {
 
 impl fmt::Display for ObjectRef {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}:{}", self.type_name, self.id.hyphenated())
+        write_global(f, &self.type_name, self.id)
     }
 }
 
@@ -464,7 +482,7 @@ impl std::str::FromStr for SubjectRef {
             Some((id, relation)) if is_valid_name(relation) => {
                 Ok(Self::from(id.parse::<GlobalId>()?).with_relation(relation))
             }
-            Some(_) => Err(IdError::Segments),
+            Some(_) => Err(IdError::Relation),
             None => Ok(Self::from(s.parse::<GlobalId>()?)),
         }
     }
@@ -472,7 +490,7 @@ impl std::str::FromStr for SubjectRef {
 
 impl fmt::Display for SubjectRef {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}:{}", self.type_name, self.id.hyphenated())?;
+        write_global(f, &self.type_name, self.id)?;
         if let Some(relation) = &self.relation {
             write!(f, "#{relation}")?;
         }
@@ -496,6 +514,9 @@ mod tests {
         assert_eq!(object.id, id.uuid());
         assert_eq!(object.to_global_id().unwrap(), id);
         assert_eq!(FOLDER.parse::<ObjectRef>().unwrap(), object);
+        assert_eq!(object.to_string(), FOLDER);
+        assert_eq!(object.to_string().parse::<ObjectRef>().unwrap(), object);
+        assert!(is_valid_type_name("photo-album") && !is_valid_type_name("photo_album"));
 
         let group = format!("stube:core:group:{}#member", id.uuid());
         let subject: SubjectRef = group.parse().unwrap();
@@ -506,6 +527,8 @@ mod tests {
             group.trim_end_matches("#member")
         );
         assert_eq!(SubjectRef::from(&id).relation, None);
+        assert_eq!(subject.to_string(), group);
+        assert_eq!(subject.to_string().parse::<SubjectRef>().unwrap(), subject);
     }
 
     #[test]
@@ -520,8 +543,14 @@ mod tests {
             assert!(bad.parse::<ObjectRef>().is_err(), "{bad}");
             assert!(bad.parse::<SubjectRef>().is_err(), "{bad}");
         }
-        assert!(format!("{FOLDER}#").parse::<SubjectRef>().is_err());
-        assert!(format!("{FOLDER}#Member").parse::<SubjectRef>().is_err());
+        assert_eq!(
+            format!("{FOLDER}#").parse::<SubjectRef>(),
+            Err(IdError::Relation)
+        );
+        assert_eq!(
+            format!("{FOLDER}#Member").parse::<SubjectRef>(),
+            Err(IdError::Relation)
+        );
 
         let id: GlobalId = FOLDER.parse().unwrap();
         for bad_type in ["files", "files/folder/x", "files:x/folder", "/folder"] {

@@ -107,7 +107,7 @@ c.add(AuthzTypeDef::new("folder")
     .share_role("editor", "edit"));
 ```
 
-Startup validation (all errors collected, then abort): name syntax `[a-z][a-z0-9_]*`; type prefix equals the contributing module id, `core/*` only from `CoreModule`; relation/permission name collision; every `Ref` resolves; `Arrow.tupleset` is a relation and `Arrow.computed` exists on every type it accepts; `Household(p)` names a `core/household` permission; computed-userset graph acyclic per type; `visibility` is a permission; share roles name a relation accepting the sharee set and a permission to imply; a type with share roles has `share` and `edit`-or-`view`; userset subjects limited to `core/group#member` and `core/household#{view,edit}`.
+Startup validation (all errors collected, then abort): relation and permission names `[a-z][a-z0-9_]*`, local type names the global ID type segment `[a-z][a-z0-9-]*` (at most 32 characters) so every type has global IDs; malformed terms kept by the builder; no type declared twice; type prefix equals the contributing module id, `core/*` only from `CoreModule`; relation/permission name collision; every `Ref` resolves; `Arrow.tupleset` is a relation and `Arrow.computed` exists on every type it accepts; `Household(p)` names a `core/household` permission; computed-userset graph acyclic per type; `visibility` is a permission; share roles name a relation accepting the sharee set and a permission to imply; a type with share roles has `share` and `edit`-or-`view`; userset subjects limited to `core/group#member` and `core/household#{view,edit}`.
 
 Built-ins (R8):
 
