@@ -53,10 +53,22 @@ def check(metadata: dict[str, Any]) -> list[str]:
         else:
             kinds[pkg["name"]] = kind
 
+    sdk_crates = {name for name, kind in kinds.items() if kind == "sdk"}
     for pkg in packages.values():
         src = kinds.get(pkg["name"])
         if src is None:
             continue
+        if src == "module":
+            # `[features] x = ["stube-sdk/core-mint"]` (or `stube-sdk?/core-mint`)
+            # would enable it without touching the dependency's own feature list.
+            for feature, enables in sorted((pkg.get("features") or {}).items()):
+                for entry in enables:
+                    dep, _, flag = entry.replace("?/", "/").partition("/")
+                    if dep in sdk_crates and flag == CORE_MINT:
+                        errors.append(
+                            f"{pkg['name']} (module) must not enable {dep}/{CORE_MINT} "
+                            f"through its feature {feature!r}"
+                        )
         for dep in pkg["dependencies"]:
             if dep.get("kind") == "dev":
                 continue

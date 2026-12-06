@@ -174,7 +174,10 @@ impl ModuleCtx {
     pub fn begin<'a>(&'a self, scope: &'a TxScope) -> BoxFuture<'a, Result<HouseholdTx, Problem>> {
         match self.service::<dyn TxSource>(Capability::Db) {
             Ok(source) => source.begin(scope),
-            Err(_) => Box::pin(async { Err(Problem::core(CoreProblem::Internal)) }),
+            Err(error) => {
+                tracing::error!(%error, "household transaction unavailable");
+                Box::pin(async { Err(Problem::core(CoreProblem::Internal)) })
+            }
         }
     }
 }
@@ -203,6 +206,10 @@ impl ModuleCtxBuilder {
         mut section: serde_json::Value,
         metrics: ModuleMetrics,
     ) -> Self {
+        if section.is_null() {
+            // No `[modules.<id>]` table: the module's defaults apply.
+            section = serde_json::Value::Object(serde_json::Map::new());
+        }
         if let Some(table) = section.as_object_mut() {
             table.remove("enabled");
         }
@@ -217,8 +224,9 @@ impl ModuleCtxBuilder {
         }
     }
 
-    /// Registers the service of `capability`, read back as `T`. A service for a
-    /// capability the module did not declare is dropped.
+    /// Registers the service of `capability`, read back as `T`; name the trait object
+    /// (`service::<dyn Blobs>(…)`) so accessors find it. A service for a capability the
+    /// module did not declare is dropped.
     #[cfg(any(test, feature = "core-mint"))]
     #[must_use]
     pub fn service<T: ?Sized + Send + Sync + 'static>(
@@ -231,6 +239,13 @@ impl ModuleCtxBuilder {
             self.inner.services.insert(name, Box::new(service));
         }
         self
+    }
+
+    /// Registers the database for the `db` capability.
+    #[cfg(any(test, feature = "core-mint"))]
+    #[must_use]
+    pub fn tx_source(self, source: Arc<dyn TxSource>) -> Self {
+        self.service::<dyn TxSource>(Capability::Db, source)
     }
 
     /// The context.
@@ -289,6 +304,12 @@ mod tests {
         root: String,
     }
 
+    #[derive(Debug, Default, serde::Deserialize, PartialEq)]
+    #[serde(default)]
+    struct Optional {
+        limit: u32,
+    }
+
     #[test]
     fn module_reads_only_its_section_without_enabled() {
         let manifest = Manifest::new("files", "0.1.0").contract("^1");
@@ -315,6 +336,12 @@ mod tests {
         .config::<FilesConfig>()
         .unwrap_err();
         assert!(error.to_string().contains("modules.files"), "{error}");
+
+        // Without a section the module's defaults apply.
+        let ctx = ModuleCtxBuilder::new(&manifest, serde_json::Value::Null, metrics("files"))
+            .build()
+            .unwrap();
+        assert_eq!(ctx.config::<Optional>().unwrap(), Optional::default());
     }
 
     #[test]

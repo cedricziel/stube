@@ -88,6 +88,14 @@ class CheckArchitectureTest(unittest.TestCase):
         self.assertIn("files", errors[0])
         self.assertIn("core-mint", errors[0])
 
+        # Through the module's own feature table, too.
+        files["dependencies"] = [{"name": "stube-sdk", "kind": None, "features": []}]
+        files["features"] = {"default": ["stube-sdk?/core-mint"]}
+        errors = check_architecture.check(metadata(sdk, files))
+        self.assertEqual(len(errors), 1)
+        self.assertIn("'default'", errors[0])
+        files["features"] = {}
+
         # Tests may mint principals and scopes; production builds may not.
         files["dependencies"] = [
             {"name": "stube-sdk", "kind": None, "features": []},
