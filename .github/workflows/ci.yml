@@ -99,49 +99,12 @@ jobs:
           tool: cargo-semver-checks@0.51.0
       - run: make semver
 
-  # Server image (distribution group 11): built for amd64, never pushed, then tested.
+  # Server image (distribution groups 11, 13, 20): amd64, loaded and tested, never pushed.
   image:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: make deploy-check
-      - run: docker run --rm -i -v "$PWD/.hadolint.yaml:/hadolint.yaml:ro" hadolint/hadolint:v2.15.1@sha256:32dac94127fd60b7b7e3fbfc65e1383b9b5e25c9bfd7b8536de7a539fe68a12d hadolint --config /hadolint.yaml - < server/Dockerfile
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          file: server/Dockerfile
-          platforms: linux/amd64
-          push: false
-          load: true
-          tags: stube:ci
-          build-args: |
-            VERSION=ci
-            REVISION=${{ github.sha }}
-          cache-from: type=gha,scope=server-linux-amd64
-          cache-to: type=gha,mode=max,scope=server-linux-amd64
-      - run: deploy/tests/image_test.sh stube:ci
-        env:
-          EXPECT_VERSION: ci
-          EXPECT_REVISION: ${{ github.sha }}
-      # The Compose stack (distribution group 13) reaches healthy on the image just built.
-      - name: Compose stack starts
-        working-directory: deploy/compose
-        env:
-          STUBE_IMAGE: stube:ci
-          STUBE_SERVER__PUBLIC_URL: https://stube.example.test
-        run: |
-          ./init.sh
-          docker compose up -d --wait --wait-timeout 180 || { docker compose logs; exit 1; }
-          curl -fsS http://127.0.0.1:8080/readyz
-          docker compose up -d --wait
-          curl -fsS http://127.0.0.1:8080/readyz
-      - if: always()
-        working-directory: deploy/compose
-        env:
-          STUBE_IMAGE: stube:ci
-          STUBE_SERVER__PUBLIC_URL: https://stube.example.test
-        run: docker compose down --volumes --remove-orphans || true
+    permissions:
+      contents: read
+      packages: read
+    uses: ./.github/workflows/images.yml
 
   # Single required check for the main-branch ruleset.
   ci:

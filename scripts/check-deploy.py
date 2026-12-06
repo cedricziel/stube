@@ -220,6 +220,23 @@ def check_compose(config: dict) -> list[str]:
     return errors
 
 
+def job_permissions(workflow: str, job: str) -> dict[str, str]:
+    """The `permissions:` map of one job in a workflow file (two-space YAML, as in this repo)."""
+    permissions: dict[str, str] = {}
+    in_job = in_permissions = False
+    for line in workflow.splitlines():
+        if re.match(r"^  \S", line):
+            in_job = line.strip() == f"{job}:"
+            in_permissions = False
+        elif in_job and re.match(r"^    permissions:\s*$", line):
+            in_permissions = True
+        elif in_job and in_permissions and (match := re.match(r"^      ([\w-]+):\s*(\S+)", line)):
+            permissions[match.group(1)] = match.group(2)
+        elif re.match(r"^    \S", line):
+            in_permissions = False
+    return permissions
+
+
 def main() -> int:
     import tomllib  # Python 3.11+; imported here so the unit tests run on older interpreters.
 
