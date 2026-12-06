@@ -1,0 +1,375 @@
+//! `GET /api/v1/ui/manifest` (design D6): what the shell needs to boot for
+//! the signed-in household. The build id, contract and import map; the
+//! household; the modules enabled for it, with their surfaces and bundles;
+//! the system apps the role may open; and the features the server offers.
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, OnceLock};
+
+use axum::Extension;
+use axum::extract::State;
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use http::header::{CACHE_CONTROL, CONTENT_TYPE, WWW_AUTHENTICATE};
+use http::{HeaderValue, Method};
+use serde::Serialize;
+use serde_json::value::RawValue;
+use sha2::{Digest as _, Sha256};
+use stube_db::Db;
+use stube_db::households::Households;
+use stube_identity::accounts::Accounts;
+use stube_sdk::contributions::AllContributions;
+use stube_sdk::openapi::openapi::path::OperationBuilder;
+use stube_sdk::surface::ClientSurface;
+use stube_sdk::web::{Runtime, WebBundle};
+use stube_sdk::web_contract::WEB_CONTRACT_VERSION;
+use stube_sdk::{
+    Contributions, CoreProblem, ETag, IfNoneMatch, ModuleCtx, ModuleError, Principal,
+    PrincipalKind, Problem, Role, RouteMeta, RouteSpec, ScopeLevel,
+};
+
+use crate::Shell;
+use crate::validator::SHELL_SVELTE;
+
+/// The manifest's path under `/api/v1`.
+const PATH: &str = "/ui/manifest";
+
+/// The services of a started core, set once it started. The route is
+/// contributed when the server loads; until then it answers `not-ready`.
+#[derive(Debug, Clone, Default)]
+pub struct ManifestHandle(Arc<OnceLock<ManifestServices>>);
+
+impl ManifestHandle {
+    /// Serves `build` from `db` once the core started; later calls change
+    /// nothing.
+    pub fn start(&self, db: Db, build: ManifestBuild) {
+        let _ = self.0.set(ManifestServices {
+            households: Households::new(db.clone()),
+            accounts: Accounts::new(db),
+            build,
+        });
+    }
+
+    fn get(&self) -> Result<&ManifestServices, Problem> {
+        self.0
+            .get()
+            .ok_or_else(|| Problem::core(CoreProblem::NotReady))
+    }
+}
+
+/// The features the server offers, from discovery (design D6).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
+pub struct Features {
+    /// A `notify` provider is present.
+    pub notifications: bool,
+    /// The `notify` provider advertises a VAPID key.
+    pub web_push: bool,
+    /// `search.semantic_spaces` is not empty.
+    pub semantic_search: bool,
+}
+
+/// One module the instance runs, as the manifest lists it once a household
+/// has it on.
+#[derive(Debug, Clone)]
+pub struct ManifestModule {
+    id: &'static str,
+    version: &'static str,
+    surface: ClientSurface,
+    bundle: Option<WebBundle>,
+    /// `<id>:read`, which a token needs to open the module.
+    read_scope: String,
+}
+
+impl ManifestModule {
+    /// Module `id` at `version` with its `surface` and web `bundle`, if it
+    /// contributes one.
+    #[must_use]
+    pub fn new(
+        id: &'static str,
+        version: &'static str,
+        surface: ClientSurface,
+        bundle: Option<WebBundle>,
+    ) -> Self {
+        Self {
+            id,
+            version,
+            surface,
+            bundle,
+            read_scope: format!("{id}:read"),
+        }
+    }
+
+    /// Each module of `versions` (id → version, the instance's modules)
+    /// with its surface and bundle among the validated `all`.
+    #[must_use]
+    pub fn from_contributions(
+        all: &AllContributions,
+        versions: &BTreeMap<&'static str, &'static str>,
+    ) -> Vec<Self> {
+        let surfaces: BTreeMap<_, _> = all.get::<ClientSurface>().collect();
+        let bundles: BTreeMap<_, _> = all
+            .get::<WebBundle>()
+            .map(|(owner, bundle)| (owner, *bundle))
+            .collect();
+        versions
+            .iter()
+            .map(|(&id, &version)| {
+                let surface = surfaces.get(id).map(|s| (*s).clone()).unwrap_or_default();
+                Self::new(id, version, surface, bundles.get(id).copied())
+            })
+            .collect()
+    }
+
+    /// The module's entry in the manifest: the bundle's paths absolute
+    /// under `/ui/modules/<id>/`, or `bundle: null` with the reason.
+    fn entry(&self, authorized: bool) -> serde_json::Value {
+        let (bundle, reason) = match &self.bundle {
+            Some(bundle) if bundle.meta.built => (bundle_json(self.id, bundle), None),
+            Some(_) => (serde_json::Value::Null, Some("not-built")),
+            None => (serde_json::Value::Null, None),
+        };
+        let mut entry = serde_json::json!({
+            "id": self.id,
+            "version": self.version,
+            "authorized": authorized,
+            "surface": self.surface,
+            "bundle": bundle,
+            "content_reads": [],
+        });
+        if let Some(reason) = reason {
+            entry["reason"] = reason.into();
+        }
+        entry
+    }
+
+    /// The dock's sort key: modules with a nav entry first, by its name
+    /// regardless of case, then the id.
+    fn dock_key(&self) -> (bool, String, &'static str) {
+        let name = self.surface.nav.as_ref().map(|nav| nav.name.to_lowercase());
+        (name.is_none(), name.unwrap_or_default(), self.id)
+    }
+}
+
+fn bundle_json(id: &str, bundle: &WebBundle) -> serde_json::Value {
+    let meta = &bundle.meta;
+    let at = |path: &str| format!("/ui/modules/{id}/{path}");
+    let mut windows = serde_json::json!({ "multi": meta.windows.multi });
+    if let Some((w, h)) = meta.windows.default_size {
+        windows["default_size"] = serde_json::json!([w, h]);
+    }
+    if let Some((w, h)) = meta.windows.min_size {
+        windows["min_size"] = serde_json::json!([w, h]);
+    }
+    serde_json::json!({
+        "entry": at(meta.entry),
+        "css": meta.css.iter().map(|css| at(css)).collect::<Vec<_>>(),
+        "contract": meta.contract,
+        "runtime": match meta.runtime {
+            Runtime::Shared { .. } => "shared",
+            _ => "bundled",
+        },
+        "windows": windows,
+        "backgrounds": meta.backgrounds.iter().map(|b| serde_json::json!({
+            "id": b.id,
+            "slot": b.slot,
+            "title": b.title,
+            "autostart": b.autostart,
+        })).collect::<Vec<_>>(),
+        "accepts": meta.accepts,
+    })
+}
+
+/// What the manifest is built from once the core has started.
+#[derive(Debug)]
+struct ManifestServices {
+    households: Households,
+    accounts: Accounts,
+    build: ManifestBuild,
+}
+
+/// The part of the manifest every household shares, known when the server
+/// loads.
+#[derive(Debug)]
+pub struct ManifestBuild {
+    build: String,
+    import_map: Option<Box<RawValue>>,
+    modules: Vec<ManifestModule>,
+    features: Features,
+}
+
+impl ManifestBuild {
+    /// The manifest part of `shell` and the instance's `modules`.
+    #[must_use]
+    pub fn new(shell: &Shell, mut modules: Vec<ManifestModule>, features: Features) -> Self {
+        // `Shell` admits only a JSON import map. Unbuilt, the shell has none
+        // (`null`); its placeholder page never asks for the manifest.
+        let import_map = shell
+            .import_map()
+            .and_then(|map| RawValue::from_string(map.to_owned()).ok());
+        modules.sort_by_key(ManifestModule::dock_key);
+        let mut hash = Sha256::new();
+        hash.update(shell.index());
+        for module in &modules {
+            hash.update(module.entry(true).to_string().as_bytes());
+        }
+        let build = format!("sha256:{}", &hex(&hash.finalize())[..32]);
+        Self {
+            build,
+            import_map,
+            modules,
+            features,
+        }
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    bytes.iter().fold(String::new(), |mut out, b| {
+        let _ = write!(out, "{b:02x}");
+        out
+    })
+}
+
+/// The manifest route, served by the services `handle` holds.
+#[must_use]
+pub fn routes(handle: &ManifestHandle) -> Vec<RouteSpec> {
+    let op = OperationBuilder::new()
+        .operation_id(Some("getUiManifest"))
+        .tag("web")
+        .build();
+    vec![
+        RouteSpec::new(
+            1,
+            Method::GET,
+            PATH,
+            get(manifest).layer(Extension(handle.clone())),
+            op,
+        )
+        // An `instance:admin` token carries no `core:read`; the handler
+        // checks the scope so it learns it needs a household.
+        .with_meta(RouteMeta::rest(&Method::GET).with_scope(ScopeLevel::ExtraOnly)),
+    ]
+}
+
+/// The core part that contributes the manifest route.
+pub fn contribute(
+    handle: &ManifestHandle,
+) -> impl Fn(&mut Contributions) -> Result<(), ModuleError> + Send + Sync + 'static {
+    let handle = handle.clone();
+    move |contributions| {
+        for route in routes(&handle) {
+            contributions.add(route);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Serialize)]
+struct Document<'a> {
+    build: &'a str,
+    contract: &'a str,
+    runtime: RuntimeInfo,
+    import_map: Option<&'a RawValue>,
+    household: HouseholdInfo,
+    modules: Vec<serde_json::Value>,
+    system_apps: Vec<&'static str>,
+    features: Features,
+}
+
+#[derive(Serialize)]
+struct RuntimeInfo {
+    svelte: &'static str,
+}
+
+#[derive(Serialize)]
+struct HouseholdInfo {
+    id: stube_sdk::HouseholdId,
+    name: String,
+}
+
+async fn manifest(
+    State(ctx): State<ModuleCtx>,
+    Extension(handle): Extension<ManifestHandle>,
+    principal: Principal,
+    if_none_match: IfNoneMatch,
+) -> Result<Response, Problem> {
+    let services = handle.get()?;
+    let shared = &services.build;
+    // The desktop belongs to a person in a household: share links, agents
+    // and service accounts have no shell.
+    if principal.kind() != PrincipalKind::User {
+        return Err(Problem::core(CoreProblem::Forbidden));
+    }
+    let Some(household) = principal.household_id() else {
+        return Err(Problem::core(CoreProblem::HouseholdRequired));
+    };
+    if !principal.scopes().has("core:read") {
+        return Err(Problem::core(CoreProblem::Forbidden).with_header(
+            WWW_AUTHENTICATE,
+            HeaderValue::from_static("Bearer error=\"insufficient_scope\", scope=\"core:read\""),
+        ));
+    }
+    let name = services
+        .households
+        .get(household)
+        .await
+        .map_err(|e| Problem::internal(&e))?
+        .ok_or_else(|| Problem::core(CoreProblem::HouseholdRequired))?
+        .name;
+    let enabled = ctx.household_modules().enabled_set(household).await?;
+    let modules = shared
+        .modules
+        .iter()
+        .filter(|module| enabled.contains(module.id))
+        .map(|module| module.entry(principal.scopes().has(&module.read_scope)))
+        .collect();
+    // A household token never carries `instance:admin`: the account says
+    // whether its holder administers the instance.
+    let admin = matches!(principal.membership_role(), Some(Role::Owner | Role::Admin))
+        || instance_admin(&services.accounts, &principal).await?;
+    let mut system_apps = vec!["search", "settings"];
+    if admin {
+        system_apps.push("admin");
+    }
+    let document = Document {
+        build: &shared.build,
+        contract: WEB_CONTRACT_VERSION,
+        runtime: RuntimeInfo {
+            svelte: SHELL_SVELTE,
+        },
+        import_map: shared.import_map.as_deref(),
+        household: HouseholdInfo {
+            id: household,
+            name,
+        },
+        modules,
+        system_apps,
+        features: shared.features,
+    };
+    let body = serde_json::to_vec(&document).map_err(|e| Problem::internal(&e))?;
+    let etag = ETag::new(format!(
+        "{}-{}",
+        shared.build,
+        &hex(&Sha256::digest(&body))[..16]
+    ))
+    .ok_or_else(|| Problem::core(CoreProblem::Internal))?;
+    let cache = [(CACHE_CONTROL, HeaderValue::from_static("private, no-cache"))];
+    if let Err(unchanged) = if_none_match.check(&etag) {
+        return Ok((cache, unchanged).into_response());
+    }
+    let json = [(CONTENT_TYPE, HeaderValue::from_static("application/json"))];
+    Ok((cache, json, etag, body).into_response())
+}
+
+/// Whether `principal`'s account administers the instance.
+async fn instance_admin(accounts: &Accounts, principal: &Principal) -> Result<bool, Problem> {
+    let Some(account) = principal.account_id() else {
+        return Ok(false);
+    };
+    let account = accounts
+        .get(account)
+        .await
+        .map_err(|e| Problem::internal(&e))?;
+    Ok(account.is_some_and(|account| account.instance_admin))
+}

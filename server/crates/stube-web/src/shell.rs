@@ -106,6 +106,10 @@ fn import_map(document: &str) -> Result<&str, ShellError> {
     if map.contains('\r') {
         return Err(ShellError::CarriageReturn);
     }
+    // The UI manifest repeats it as JSON (design D6).
+    if serde_json::from_str::<&serde_json::value::RawValue>(map).is_err() {
+        return Err(ShellError::ImportMapNotJson);
+    }
     Ok(map)
 }
 
@@ -126,6 +130,9 @@ pub enum ShellError {
     /// `index.html` must carry exactly one complete import map.
     #[error("the shell's index.html must contain exactly one complete import map, found {0}")]
     ImportMaps(usize),
+    /// The import map is not a JSON value.
+    #[error("the shell's import map is not JSON")]
+    ImportMapNotJson,
 }
 
 #[cfg(test)]
@@ -147,6 +154,10 @@ mod tests {
             import_map("<script type=\"importmap\">{\r\n}</script>"),
             Err(ShellError::CarriageReturn)
         );
+        assert_eq!(
+            import_map(r#"<script type="importmap">{"imports":</script>"#),
+            Err(ShellError::ImportMapNotJson)
+        );
     }
 
     #[test]
@@ -160,12 +171,12 @@ mod tests {
     #[test]
     fn import_map_source_is_sha256_of_its_text() {
         static FILES: &[(&str, &[u8])] =
-            &[("index.html", b"<script type=\"importmap\">abc</script>")];
+            &[("index.html", b"<script type=\"importmap\">{}</script>")];
         let shell = Shell::from_files(FILES).unwrap();
-        // printf abc | openssl dgst -sha256 -binary | base64
+        // printf '{}' | openssl dgst -sha256 -binary | base64
         assert_eq!(
             shell.import_map_source().as_deref(),
-            Some("'sha256-ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0='")
+            Some("'sha256-RBNvo1WzZ4oRRq0W9+hknpT7T8If536DEMBg9hyq/4o='")
         );
     }
 }
