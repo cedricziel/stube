@@ -26,7 +26,7 @@ use stube_sdk::{
 use time::OffsetDateTime;
 use url::Url;
 
-use super::jwt::{ACCESS_TYP, AccessClaims, TokenKind, verify_signature};
+use super::jwt::{ACCESS_TYP, AccessClaims, TOKEN_LIFETIME, TokenKind, verify_signature};
 use super::keys::{KeyAlg, KeyError, SigningKeys};
 use crate::clock::Clock;
 use crate::oauth::metadata::issuer;
@@ -240,12 +240,19 @@ impl TokenVerifiers {
         let now = self.0.clock.now();
         let mut tx = self.0.db.instance_tx().await?;
         let mut deleted = 0;
-        for sql in [
-            "DELETE FROM core.revoked_jti WHERE expires_at <= $1",
-            "DELETE FROM core.revoked_sids WHERE expires_at <= $1",
+        // A revoked `sid` stays listed a full token lifetime past its
+        // `expires_at`: some writers set that to the moment of revocation,
+        // and an access token issued just before it lives on until
+        // `exp + SKEW`, with room for verifiers whose clocks lag.
+        for (sql, before) in [
+            ("DELETE FROM core.revoked_jti WHERE expires_at <= $1", now),
+            (
+                "DELETE FROM core.revoked_sids WHERE expires_at <= $1",
+                now - TOKEN_LIFETIME - time::Duration::seconds(2 * SKEW),
+            ),
         ] {
             deleted += sqlx::query(sql)
-                .bind(now)
+                .bind(before)
                 .execute(tx.conn())
                 .await?
                 .rows_affected();

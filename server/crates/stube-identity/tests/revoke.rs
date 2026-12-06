@@ -155,5 +155,34 @@ async fn expired_revocations_are_swept() {
     assert_eq!(verifiers.sweep().await.unwrap(), 0);
     assert!(!accepted(&s.fx, &s.access_token).await);
     s.fx.clock.advance(time::Duration::minutes(12));
-    assert_eq!(verifiers.sweep().await.unwrap(), 2);
+    assert_eq!(verifiers.sweep().await.unwrap(), 1, "the jti");
+    s.fx.clock.advance(time::Duration::minutes(11));
+    assert_eq!(verifiers.sweep().await.unwrap(), 1, "the sid");
+}
+
+#[tokio::test]
+async fn sid_listed_until_its_last_token_expires() {
+    use stube_identity::clock::Clock;
+    let s = setup().await;
+    // Some writers (session revocation through `/api/v1/me`) list a sid
+    // only until the moment it was revoked.
+    let (claims, _) = common::oauth::claims(&s.access_token, &s.fx.jwks().await);
+    let sid: uuid::Uuid = claims["sid"].as_str().unwrap().parse().unwrap();
+    let mut tx = s.fx.db().instance_tx().await.unwrap();
+    sqlx::query("INSERT INTO core.revoked_sids (sid, revoked_at, expires_at) VALUES ($1, $2, $2)")
+        .bind(sid)
+        .bind(s.fx.clock.now())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let verifiers = stube_identity::tokens::verify::TokenVerifiers::new(
+        s.fx.db().clone(),
+        s.fx.signing_keys(),
+        &common::oauth::ISSUER.parse().unwrap(),
+        s.fx.clock.clone(),
+    );
+    s.fx.clock.advance(time::Duration::minutes(10));
+    assert_eq!(verifiers.sweep().await.unwrap(), 0);
+    assert!(!accepted(&s.fx, &s.access_token).await);
 }
