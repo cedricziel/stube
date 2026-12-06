@@ -5,7 +5,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./testing": "./src/testing.ts"
+    "./testing": "./src/testing.ts",
+    "./shared-specifiers.json": "./shared-specifiers.json"
   },
   "devDependencies": {
     "vite": "catalog:"

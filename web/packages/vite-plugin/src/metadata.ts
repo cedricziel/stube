@@ -26,10 +26,15 @@ export interface BundleOptions {
   readonly accepts?: readonly string[];
 }
 
+/** How the bundle gets its framework runtime (design D4). */
+export type Runtime =
+  | { readonly mode: "shared"; readonly svelte: string }
+  | { readonly mode: "bundled" };
+
 export interface BundleMetadata {
   readonly id: string;
   readonly contract: string;
-  readonly runtime: { readonly mode: "shared" } | { readonly mode: "bundled" };
+  readonly runtime: Runtime;
   /** Paths relative to the output directory. */
   readonly entry: string;
   readonly css: readonly string[];
@@ -42,6 +47,7 @@ export interface BundleMetadata {
 
 export function bundleMetadata(
   options: BundleOptions,
+  runtime: Runtime,
   bundle: Rolldown.OutputBundle,
 ): BundleMetadata {
   const outputs = Object.values(bundle);
@@ -55,7 +61,7 @@ export function bundleMetadata(
   return {
     id: options.id,
     contract: options.contract ?? "^1",
-    runtime: { mode: "shared" },
+    runtime,
     entry: entry.fileName,
     css: files.filter((file) => file.endsWith(".css")),
     windows: options.windows ?? { multi: true },

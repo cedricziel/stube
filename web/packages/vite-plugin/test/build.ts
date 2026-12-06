@@ -1,6 +1,12 @@
-import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build, type InlineConfig } from "vite";
 import { stube, type StubeOptions } from "../src/index.ts";
@@ -14,6 +20,17 @@ export interface Built {
   readonly bundle: Record<string, unknown>;
 }
 
+/** Builds a one-file module whose `src/index.ts` is `source`, in a temporary root. */
+export async function buildSource(
+  source: string,
+  options: StubeOptions,
+): Promise<Built> {
+  const root = mkdtempSync(join(tmpdir(), "stube-src-"));
+  mkdirSync(join(root, "src"));
+  writeFileSync(join(root, "src/index.ts"), source);
+  return buildFixture(root, options);
+}
+
 /** Builds a fixture with the plugin into a fresh temporary directory. */
 export async function buildFixture(
   fixture: string,
@@ -22,7 +39,7 @@ export async function buildFixture(
 ): Promise<Built> {
   const dir = mkdtempSync(join(tmpdir(), "stube-vite-"));
   await build({
-    root: join(FIXTURES, fixture),
+    root: resolve(FIXTURES, fixture),
     configFile: false,
     logLevel: "silent",
     ...config,

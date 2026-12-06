@@ -1,0 +1,89 @@
+import { describe, expect, it } from "vitest";
+import { generateSharedSpecifiers } from "../scripts/shared-specifiers.ts";
+import { ROOT, sharedSpecifiers } from "../src/shared.ts";
+import { buildFixture, buildSource } from "./build.ts";
+
+const imports = (code: string): string[] =>
+  [...code.matchAll(/^import .*?"([^"]+)";$/gm)].map(([, id]) => id ?? "");
+
+describe("runtime modes", () => {
+  it("shared_mode_keeps_bare_svelte_imports", async () => {
+    const built = await buildFixture("shared-module", { id: "files" });
+    const entry = built.read(built.bundle["entry"] as string);
+    expect(imports(entry)).toEqual(
+      expect.arrayContaining([
+        "svelte",
+        "svelte/internal/client",
+        "@stube/sdk",
+      ]),
+    );
+    expect(built.bundle["runtime"]).toEqual({
+      mode: "shared",
+      svelte: sharedSpecifiers().svelte,
+    });
+  });
+
+  it("bundled_mode_externalises_only_sdk", async () => {
+    const built = await buildFixture("shared-module", {
+      id: "files",
+      runtime: "bundled",
+    });
+    const code = built.files
+      .filter((file) => file.endsWith(".js"))
+      .map((file) => built.read(file))
+      .join("\n");
+    expect(imports(code).filter((id) => !id.startsWith("./"))).toEqual([
+      "@stube/sdk",
+    ]);
+    expect(built.bundle["runtime"]).toEqual({ mode: "bundled" });
+  });
+
+  it("rejects_shell_import", async () => {
+    await expect(
+      buildSource(`import "${ROOT}web/shell/src/desktop.ts";`, { id: "files" }),
+    ).rejects.toThrow(/imports shell source .*web\/shell\/src\/desktop\.ts/);
+    await expect(
+      buildSource(`import "@stube/shell";`, { id: "files" }),
+    ).rejects.toThrow(/imports shell source @stube\/shell/);
+  });
+
+  it("rejects_server_urls", async () => {
+    await expect(
+      buildSource(`import "/ui/modules/photos/index-1234.js";`, {
+        id: "files",
+      }),
+    ).rejects.toThrow(/\/ui\/modules\/photos\/index-1234\.js: .*server URL/);
+  });
+
+  it("rejects_unmapped_svelte_subpath", async () => {
+    await expect(
+      buildSource(`import "svelte/compiler"; export const mount = 1;`, {
+        id: "files",
+      }),
+    ).rejects.toThrow(/svelte\/compiler is not in the shell's import map/);
+  });
+
+  it("fails_on_svelte_version_drift", async () => {
+    await expect(
+      buildFixture("shared-module", {
+        id: "files",
+        shared: { ...sharedSpecifiers(), svelte: "5.0.0" },
+      }),
+    ).rejects.toThrow(/Svelte 5\.60\.\d+.*shell's Svelte 5\.0\.0/);
+  });
+});
+
+describe("shared-specifiers.json", () => {
+  it("is_fresh_from_svelte_exports", () => {
+    const generated = generateSharedSpecifiers();
+    expect(sharedSpecifiers()).toEqual(generated);
+    expect(generated.specifiers).toEqual(
+      expect.arrayContaining([
+        "svelte/internal/client",
+        "svelte/store",
+        "@stube/ui",
+      ]),
+    );
+    expect(generated.specifiers).not.toContain("svelte/compiler");
+  });
+});
