@@ -16,7 +16,7 @@ use opentelemetry::propagation::{Extractor, TextMapPropagator};
 use opentelemetry::trace::{TraceContextExt, TracerProvider as _};
 use opentelemetry_sdk::Resource;
 use opentelemetry_sdk::propagation::TraceContextPropagator;
-use opentelemetry_sdk::trace::{SdkTracerProvider, SpanExporter, TracerProviderBuilder};
+use opentelemetry_sdk::trace::{Sampler, SdkTracerProvider, SpanExporter, TracerProviderBuilder};
 use serde_json::{Map, Value};
 use stube_sdk::time;
 use time::format_description::well_known::Rfc3339;
@@ -26,8 +26,9 @@ use tracing::{Dispatch, Event, Span, Subscriber};
 use tracing_opentelemetry::OpenTelemetrySpanExt;
 use tracing_subscriber::fmt::format::{Format, Writer};
 use tracing_subscriber::fmt::{FmtContext, FormatEvent, FormatFields, MakeWriter};
-use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::layer::{Layer as _, SubscriberExt};
 use tracing_subscriber::registry::LookupSpan;
+use tracing_subscriber::util::{SubscriberInitExt, TryInitError};
 use tracing_subscriber::{EnvFilter, Registry};
 
 use crate::config::{LogFormat, ObservabilityConfig};
@@ -78,8 +79,11 @@ impl Telemetry {
         W: for<'w> MakeWriter<'w> + Send + Sync + 'static,
     {
         let provider = builder
+            // The server decides: a client's "not sampled" flag must not hide its spans.
+            .with_sampler(Sampler::AlwaysOn)
+            // SDK defaults (`telemetry.sdk.*`, `OTEL_RESOURCE_ATTRIBUTES`) plus the name.
             .with_resource(
-                Resource::builder_empty()
+                Resource::builder()
                     .with_service_name(config.service_name.clone())
                     .build(),
             )
@@ -90,13 +94,16 @@ impl Telemetry {
             json: matches!(config.log_format, LogFormat::Json),
             dispatch: Arc::clone(&own_dispatch),
         };
+        // The log filter applies to log lines only: request spans exist (and carry trace
+        // ids) at every log level.
         let subscriber = Registry::default()
-            .with(filter)
             .with(tracing_opentelemetry::layer().with_tracer(tracer))
             .with(
                 tracing_subscriber::fmt::layer()
+                    .with_ansi(false)
                     .event_format(format)
-                    .with_writer(writer),
+                    .with_writer(writer)
+                    .with_filter(filter),
             );
         let dispatch = Dispatch::new(subscriber);
         // Set once, right here; the formatter cannot use the thread's default dispatcher
@@ -109,14 +116,13 @@ impl Telemetry {
     ///
     /// # Errors
     ///
-    /// A global subscriber is already installed.
-    pub fn install(
-        config: &ObservabilityConfig,
-    ) -> Result<Self, tracing::dispatcher::SetGlobalDefaultError> {
+    /// A global subscriber or `log` logger is already installed.
+    pub fn install(config: &ObservabilityConfig) -> Result<Self, TryInitError> {
         let filter = EnvFilter::try_from_default_env()
             .unwrap_or_else(|_| EnvFilter::new(&config.log_filter));
         let (dispatch, telemetry) = Self::subscriber(config, filter, std::io::stdout);
-        tracing::dispatcher::set_global_default(dispatch)?;
+        // Also forwards records of crates that use the `log` crate.
+        dispatch.try_init()?;
         Ok(telemetry)
     }
 
@@ -139,7 +145,11 @@ pub fn with_request_spans(router: Router) -> Router {
                 |response: &Response<Body>, latency: Duration, span: &Span| {
                     let status = response.status().as_u16();
                     span.record("http.response.status_code", status);
-                    tracing::info!(status, latency_ms = latency.as_millis(), "request finished");
+                    tracing::info!(
+                        status,
+                        latency_ms = latency.as_secs_f64() * 1000.0,
+                        "request finished"
+                    );
                 },
             ),
     )
@@ -158,6 +168,7 @@ fn request_span(request: &Request<Body>) -> Span {
         http.request.method = %method,
         http.route = %route,
         http.response.status_code = tracing::field::Empty,
+        otel.status_code = tracing::field::Empty,
     );
     let parent = TraceContextPropagator::new().extract(&HeaderExtractor(request.headers()));
     if let Err(error) = span.set_parent(parent) {
@@ -216,13 +227,17 @@ where
         event: &Event<'_>,
     ) -> stdfmt::Result {
         let dispatch = self.dispatch.get().and_then(WeakDispatch::upgrade);
-        let trace_id = ctx
-            .lookup_current()
-            .zip(dispatch)
-            .and_then(|(span, dispatch)| {
-                tracing_opentelemetry::get_otel_context(&span.id(), &dispatch)
-            })
-            .and_then(|cx| trace_id(&cx));
+        // The event's explicit parent, else the current span, as the dispatcher sees
+        // them: this layer's own filter may hide the request span from `ctx`.
+        let otel_context = dispatch.and_then(|dispatch| {
+            let span = match event.parent() {
+                Some(parent) => Some(parent.clone()),
+                None if event.is_contextual() => dispatch.current_span().id().cloned(),
+                None => None,
+            }?;
+            tracing_opentelemetry::get_otel_context(&span, &dispatch)
+        });
+        let trace_id = otel_context.and_then(|cx| trace_id(&cx));
 
         if !self.json {
             // The built-in format (spans and their fields included), plus the trace id.
@@ -247,6 +262,12 @@ where
         line.insert("target".into(), metadata.target().into());
         line.insert("message".into(), fields.message.unwrap_or_default().into());
         for (key, value) in fields.values {
+            // Event fields never replace the line's own members.
+            let key = if RESERVED_KEYS.contains(&key.as_str()) {
+                format!("fields.{key}")
+            } else {
+                key
+            };
             line.insert(key, value);
         }
         if let Some(trace_id) = trace_id {
@@ -255,6 +276,9 @@ where
         writeln!(writer, "{}", Value::Object(line))
     }
 }
+
+/// Members of a JSON log line that event fields may not replace.
+const RESERVED_KEYS: [&str; 5] = ["timestamp", "level", "target", "message", "trace_id"];
 
 /// An event's message and other fields.
 #[derive(Default)]
@@ -381,5 +405,40 @@ pub(crate) mod tests {
         assert_eq!(line["trace_id"], expected.as_str());
         assert_eq!(expected.len(), 32);
         assert_ne!(expected, "0".repeat(32));
+    }
+
+    #[test]
+    fn event_fields_do_not_replace_line_members() {
+        let captured = Captured::default();
+        let (dispatch, _telemetry) =
+            Telemetry::subscriber(&json_config(), EnvFilter::new("info"), captured.clone());
+
+        tracing::dispatcher::with_default(&dispatch, || {
+            tracing::info!(level = "admin", trace_id = "forged", "granted");
+        });
+
+        let line: Value = serde_json::from_str(&captured.lines()[0]).unwrap();
+        assert_eq!(line["level"], "INFO");
+        assert_eq!(line["fields.level"], "admin");
+        assert_eq!(line.get("trace_id"), None);
+        assert_eq!(line["fields.trace_id"], "forged");
+    }
+
+    #[test]
+    fn spans_get_trace_ids_whatever_the_log_level() {
+        let captured = Captured::default();
+        let (dispatch, _telemetry) =
+            Telemetry::subscriber(&json_config(), EnvFilter::new("error"), captured.clone());
+
+        let trace_id = tracing::dispatcher::with_default(&dispatch, || {
+            let span = tracing::info_span!("request");
+            let _entered = span.enter();
+            tracing::error!("failed");
+            current_trace_id()
+        });
+
+        let trace_id = trace_id.unwrap();
+        let line: Value = serde_json::from_str(&captured.lines()[0]).unwrap();
+        assert_eq!(line["trace_id"], trace_id.as_str());
     }
 }
