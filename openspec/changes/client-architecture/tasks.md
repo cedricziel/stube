@@ -195,7 +195,8 @@ Requires: client-architecture group 18 ("End-to-end harness and fixture modules"
 
 ## 26. Compact mode
 
-- [ ] 26.1 Breakpoint switching, fullscreen presentation, bottom bar with launcher, switcher, tray and account menu, history-based back, no desktop save, transitions both ways, 44 px targets; prove with failing tests `compact.test.ts::only_one_app_visible`, `back_returns_to_previous_screen`, `does_not_save_desktop`, `growing_viewport_turns_apps_into_windows_without_remount`, and e2e `e2e/compact.spec.ts::phone_390x844_flow`.
+- [x] 26.1 Breakpoint switching, fullscreen presentation, bottom bar with launcher, switcher, tray and account menu, history-based back, no desktop save, transitions both ways, 44 px targets; prove with failing tests `compact.test.ts::only_one_app_visible`, `back_returns_to_previous_screen`, `does_not_save_desktop`, `growing_viewport_turns_apps_into_windows_without_remount`.
+- [ ] 26.2 Prove compact mode in real browsers with e2e `e2e/compact.spec.ts::phone_390x844_flow`. Blocked on group 18 (the Playwright harness).
 
 ## 27. `@stube/ui`: controls and feedback
 

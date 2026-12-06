@@ -9,6 +9,7 @@
     children,
     actions,
     onclose,
+    fullscreen = false,
   }: {
     open?: boolean;
     title: string;
@@ -18,6 +19,8 @@
     actions?: Snippet;
     /** Called after the dialog closes, however it closed. */
     onclose?: () => void;
+    /** Fills the viewport, as a page on a phone. */
+    fullscreen?: boolean;
   } = $props();
 
   const id = $props.id();
@@ -51,6 +54,7 @@
 <dialog
   bind:this={dialog}
   class="dialog"
+  class:fullscreen
   aria-labelledby="{id}-title"
   aria-describedby={description === undefined ? undefined : `${id}-description`}
   tabindex="-1"
@@ -85,6 +89,16 @@
     box-shadow: var(--shadow-overlay);
     font: var(--type-body);
     letter-spacing: var(--type-body-tracking);
+  }
+  .dialog.fullscreen {
+    box-sizing: border-box;
+    width: 100%;
+    max-width: none;
+    height: 100%;
+    max-height: none;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
   }
   .dialog::backdrop {
     background: var(--scrim);

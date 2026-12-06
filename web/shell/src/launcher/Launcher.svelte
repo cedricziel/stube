@@ -6,11 +6,14 @@
     open = $bindable(false),
     apps,
     onopen,
+    fullscreen = false,
   }: {
     open?: boolean;
     apps: readonly LauncherApp[];
     /** Opens or focuses the chosen app. */
     onopen: (app: LauncherApp) => void;
+    /** A full page with touch-sized rows, in compact mode. */
+    fullscreen?: boolean;
   } = $props();
 
   const id = $props.id();
@@ -48,6 +51,7 @@
 
 <Dialog
   bind:open
+  {fullscreen}
   title="Launcher"
   onclose={() => {
     query = "";
@@ -76,7 +80,12 @@
     {onkeydown}
   />
   <h3 id="{id}-apps-label" class="section">Apps</h3>
-  <ul id="{id}-apps" role="listbox" aria-labelledby="{id}-apps-label">
+  <ul
+    id="{id}-apps"
+    class:touch={fullscreen}
+    role="listbox"
+    aria-labelledby="{id}-apps-label"
+  >
     {#each matches as app, i (app.id)}
       <!-- The combobox keeps focus and handles the keys; pressing an option chooses it. -->
       <li
@@ -136,6 +145,10 @@
     padding: var(--space-2) var(--space-3);
     border-radius: var(--radius-md);
     cursor: pointer;
+  }
+
+  .touch [role="option"] {
+    min-block-size: var(--touch-target);
   }
 
   [role="option"]:hover {

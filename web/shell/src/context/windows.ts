@@ -344,6 +344,12 @@ export class Windows {
     this.#setRoute(id, qualify(entry.module.id, path));
   }
 
+  /** Moves a window back to a module-qualified route it had, such as `/files/folder/x`. */
+  returnTo(id: string, route: string): void {
+    const entry = this.#entries.get(id);
+    if (entry) this.#setRoute(id, ownRoute(entry.module.id, route));
+  }
+
   onRoute(id: string, cb: () => void): Unsubscribe {
     return this.#listen(id, "route", cb);
   }

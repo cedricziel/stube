@@ -67,6 +67,10 @@ export interface Shell {
    * starts empty and never saves, so it never overwrites a layout it could not read.
    */
   loadDesktop(): Promise<DesktopState>;
+  /** Whether the shell shows one app at a time (design D15). */
+  readonly compact: boolean;
+  /** Switches compact mode, which neither saves nor changes the stored layout. */
+  setCompact(compact: boolean): void;
   /** Opens what a deep link (`/app/…` or `/?open=…`) points at. */
   openLocation(href: string): Promise<void>;
 }
@@ -81,6 +85,7 @@ export function createShell(booted: Booted, env: ShellEnv): Shell {
   let session = booted.session;
   let persistence: Persistence | null = null;
   let desktop: DesktopState | null = null;
+  let compact = false;
   /** A deep link being opened, so a sign-in redirect on the way returns to it. */
   let pendingLink: string | null = null;
   // Questions for different purposes wait in line; the dialog shows the first.
@@ -187,7 +192,13 @@ export function createShell(booted: Booted, env: ShellEnv): Shell {
       return () => listeners.delete(cb);
     },
     context: (windowId, signal) => {
-      const ctx = createModuleContext({ windows, windowId, services, signal });
+      const ctx = createModuleContext({
+        windows,
+        windowId,
+        services,
+        signal,
+        compact: () => compact,
+      });
       return windows.get(windowId)?.module.id === "system:settings"
         ? Object.assign(ctx, { appearance })
         : ctx;
@@ -204,8 +215,19 @@ export function createShell(booted: Booted, env: ShellEnv): Shell {
         state: stored,
         document: env.document,
       });
+      persistence.paused = compact;
       persistence.start();
       return stored;
+    },
+    get compact() {
+      return compact;
+    },
+    setCompact(value) {
+      compact = value;
+      if (!persistence) return;
+      persistence.paused = value;
+      // What changed on the phone, such as windows opened there, is saved now.
+      if (!value) void persistence.save();
     },
     async openLocation(href) {
       pendingLink = returnTarget(href);

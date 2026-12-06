@@ -24,6 +24,8 @@ export interface ContextOptions {
   readonly services: ModuleServices;
   /** Aborted by the loader after `unmount`. */
   readonly signal: AbortSignal;
+  /** Whether the shell shows one app at a time (design D15). */
+  readonly compact?: () => boolean;
 }
 
 export function createModuleContext({
@@ -31,6 +33,7 @@ export function createModuleContext({
   windowId,
   services,
   signal,
+  compact = () => false,
 }: ContextOptions): ModuleContext {
   const entry = windows.get(windowId);
   if (!entry) throw new Error(`no window ${windowId}`);
@@ -58,7 +61,9 @@ export function createModuleContext({
 
   const handle: WindowHandle = {
     id: windowId,
-    presentation: "window",
+    get presentation() {
+      return compact() ? "fullscreen" : "window";
+    },
     get focused() {
       return windows.handleState(windowId).focused;
     },

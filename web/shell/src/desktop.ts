@@ -9,7 +9,6 @@ import App from "./App.svelte";
 import type { Booted } from "./boot/boot.ts";
 import type { ShellTheme } from "./context/services.ts";
 import { createShell } from "./context/shell.ts";
-import { syncLocation } from "./desktop/deeplink.ts";
 import { ManifestWatch } from "./desktop/updates.ts";
 import { uuidv7 } from "./context/uuid.ts";
 import { importModule } from "./system.ts";
@@ -50,6 +49,8 @@ export async function startDesktop(
         "link[rel=stylesheet], style",
       ),
   };
+  // Before mounting, which starts keeping the URL on the focused window.
+  const href = location.href;
   const apple = /Mac|iPhone|iPad|iPod/.test(navigator.platform);
   mount(App, {
     target,
@@ -68,8 +69,6 @@ export async function startDesktop(
     },
     document,
   }).start();
-  const href = location.href;
-  syncLocation(shell.windows, { location, history, document });
   // After mounting: opening an object may ask to sign in again, which needs the dialog.
   shell.openLocation(href).catch((error: unknown) => {
     console.error(error);

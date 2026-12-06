@@ -20,6 +20,7 @@
     layer,
     area,
     onpreview,
+    compact = false,
     children,
   }: {
     windows: Windows;
@@ -32,6 +33,8 @@
     area: () => DOMRect;
     /** The snap preview while a move hovers a snap zone, else null. */
     onpreview: (rect: wm.Rect | null) => void;
+    /** Full screen, and hidden unless on top (design D15). */
+    compact?: boolean;
     children: Snippet;
   } = $props();
 
@@ -64,7 +67,7 @@
   let grab: wm.Grab = { x: 0, y: 0 };
   const moveDrag = pointerDrag({
     start: (event) => {
-      if (onControl(event)) return false;
+      if (compact || onControl(event)) return false;
       grab = wm.grabAt(windows.desktop, state.id, at(event));
       return true;
     },
@@ -165,12 +168,13 @@
   data-window={state.id}
   tabindex="-1"
   aria-labelledby="{uid}-title"
-  hidden={state.minimised}
-  inert={state.minimised}
-  style:left="{state.rect.x}px"
-  style:top="{state.rect.y}px"
-  style:width="{state.rect.width}px"
-  style:height="{state.rect.height}px"
+  class:compact
+  hidden={state.minimised || (compact && !focused)}
+  inert={state.minimised || (compact && !focused)}
+  style:left={compact ? null : `${String(state.rect.x)}px`}
+  style:top={compact ? null : `${String(state.rect.y)}px`}
+  style:width={compact ? null : `${String(state.rect.width)}px`}
+  style:height={compact ? null : `${String(state.rect.height)}px`}
   style:z-index="calc(var(--layer-window) + {layer})"
   {@attach (el: HTMLElement) => {
     // A press or keyboard focus inside a background window raises it (design D7); in a
@@ -197,17 +201,20 @@
     {@attach moveDrag}
     {@attach (el: HTMLElement) =>
       on(el, "dblclick", (event) => {
-        if (!onControl(event)) windows.toggleMaximise(state.id);
+        if (!compact && !onControl(event)) windows.toggleMaximise(state.id);
       })}
   >
-    <MenuButton label="Window menu" icon="menu" size="sm" items={menuItems} />
+    {#if !compact}
+      <MenuButton label="Window menu" icon="menu" size="sm" items={menuItems} />
+    {/if}
     <h2 id="{uid}-title" class="title">{entry.title}</h2>
     <div class="controls">
-      {#each controls as control (control.id)}
+      <!-- In compact mode only Close is left, at touch size. -->
+      {#each compact ? controls.slice(2) : controls as control (control.id)}
         <IconButton
           label={control.label}
           icon={control.icon}
-          size="sm"
+          size={compact ? "lg" : "sm"}
           onclick={control.onselect}
         />
       {/each}
@@ -219,7 +226,7 @@
   {/if}
   <!-- Always present, so screen readers announce the text when it appears. -->
   <span class="visually-hidden" role="status">{adjusting ? hint : ""}</span>
-  {#if !maximised}
+  {#if !maximised && !compact}
     {#each EDGES as edge (edge)}
       <div
         class="edge {edge}"
@@ -287,6 +294,13 @@
   .window.maximised {
     border-color: transparent;
     border-radius: 0;
+  }
+
+  .window.compact {
+    inset: 0;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
   }
 
   .window[hidden] {

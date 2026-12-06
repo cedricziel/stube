@@ -393,7 +393,7 @@ When the viewport is narrower than `size.breakpoint-compact` (720 px), checked w
 - One app is shown full screen (`window.presentation = "fullscreen"`); a bottom bar holds Home (the launcher as a full page), an app switcher listing open windows (several windows of one module are listed separately), the tray and the account menu; the mini-player host sits above the bottom bar.
 - Each app navigation pushes a history entry, so the browser and system back gestures go back inside the app and then to the switcher. On the desktop the URL reflects the focused window with `replaceState`.
 - Drag and drop between windows is unavailable; "Send to…" (D13) is the path.
-- The desktop state is neither saved nor applied; switching from compact to desktop width restores the stored layout plus windows opened in compact mode at default geometry, and switching from desktop to compact keeps open windows as the switcher list in MRU order.
+- The desktop state is never saved, and its geometry is left alone: the windows it stores become the switcher list in MRU order, as open windows do when the viewport shrinks, and the phone's screen does not clamp them. Switching from compact to desktop width shows the stored layout plus windows opened in compact mode at default geometry, and saves that.
 - Touch targets use `size.touch-target`.
 
 ### D16. Browser sessions (BFF)

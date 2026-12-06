@@ -10,7 +10,10 @@
   import Desktop from "./desktop/Desktop.svelte";
   import { Button, EmptyState, IconButton } from "@stube/ui";
   import AccountMenu from "./dock/AccountMenu.svelte";
+  import BottomBar from "./dock/BottomBar.svelte";
   import Dock from "./dock/Dock.svelte";
+  import { compactQuery } from "./desktop/compact.ts";
+  import { syncLocation } from "./desktop/deeplink.ts";
   import { type LauncherApp, launcherApps } from "./launcher/apps.ts";
   import Launcher from "./launcher/Launcher.svelte";
   import { ShellKeys } from "./keys/keys.ts";
@@ -38,10 +41,31 @@
   } = $props();
 
   const pinned = $derived(desktop.dock.pinned);
-  let position = $state(untrack(() => desktop.dock.position));
+  /** The dock position chosen in Settings; compact mode always uses the bottom bar. */
+  let chosenPosition = $state(untrack(() => desktop.dock.position));
   $effect(() =>
     shell.appearance.onChange((appearance) => {
-      position = appearance.dock;
+      chosenPosition = appearance.dock;
+    }),
+  );
+  const compact = compactQuery();
+  const position = $derived(compact.current ? "bottom" : chosenPosition);
+  $effect(() => {
+    shell.setCompact(compact.current);
+  });
+
+  /** Back past the first app shows the open apps, or the launcher without any. */
+  function home(): void {
+    const switcher = document.querySelector<HTMLElement>(
+      ".bottom-bar .switcher button",
+    );
+    if (switcher) switcher.click();
+    else launcher = true;
+  }
+  $effect(() =>
+    syncLocation(shell.windows, window, {
+      compact: () => compact.current,
+      onhome: home,
     }),
   );
 
@@ -101,6 +125,7 @@
     <Desktop
       windows={shell.windows}
       label="Desktop of {booted.manifest.household.name}"
+      compact={compact.current}
     >
       {#snippet content(entry: WindowEntry)}
         {#if entry.turnedOff}
@@ -128,39 +153,55 @@
       {/snippet}
     </Desktop>
   </div>
-  <Dock
-    windows={shell.windows}
-    modules={booted.manifest.modules}
-    {pinned}
-    {position}
-    {apple}
-  >
-    {#snippet start()}
-      <IconButton
-        label="Launcher"
-        icon="search"
-        size="lg"
-        aria-haspopup="dialog"
-        onclick={() => {
-          launcher = true;
-        }}
-      />
-    {/snippet}
-    {#snippet end()}
-      <AccountMenu
-        account={shell.account}
-        name={booted.session.display_name}
-        household={booted.manifest.household}
-        toasts={shell.toasts}
-        onsettings={settings && openApp.bind(null, settings)}
-        onshortcuts={() => {
-          overview = true;
-        }}
-      />
-    {/snippet}
-  </Dock>
+  {#snippet account()}
+    <AccountMenu
+      account={shell.account}
+      name={booted.session.display_name}
+      household={booted.manifest.household}
+      toasts={shell.toasts}
+      onsettings={settings && openApp.bind(null, settings)}
+      onshortcuts={() => {
+        overview = true;
+      }}
+    />
+  {/snippet}
+  {#if compact.current}
+    <BottomBar
+      windows={shell.windows}
+      onhome={() => {
+        launcher = true;
+      }}
+      end={account}
+    />
+  {:else}
+    <Dock
+      windows={shell.windows}
+      modules={booted.manifest.modules}
+      {pinned}
+      {position}
+      {apple}
+    >
+      {#snippet start()}
+        <IconButton
+          label="Launcher"
+          icon="search"
+          size="lg"
+          aria-haspopup="dialog"
+          onclick={() => {
+            launcher = true;
+          }}
+        />
+      {/snippet}
+      {#snippet end()}{@render account()}{/snippet}
+    </Dock>
+  {/if}
 </div>
-<Launcher bind:open={launcher} {apps} onopen={openApp} />
+<Launcher
+  bind:open={launcher}
+  {apps}
+  onopen={openApp}
+  fullscreen={compact.current}
+/>
 <ShortcutOverview bind:open={overview} {apple} />
 <ToastRegion toasts={shell.toasts} />
 <ReauthDialog request={reauth} />
