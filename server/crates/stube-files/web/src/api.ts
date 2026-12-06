@@ -637,3 +637,30 @@ export async function unshare(
     signal,
   });
 }
+
+/** A member of the household (identity `GET /api/v1/household/members`). */
+export interface Member {
+  readonly id: string;
+  readonly display_name: string;
+  readonly role: string;
+}
+
+export async function listMembers(
+  api: ApiAccess,
+  signal: AbortSignal,
+): Promise<Member[]> {
+  return (
+    await listAll<Paged<Member>>(api, "/api/v1/household/members", signal)
+  ).items;
+}
+
+/** Grants `role` on `object` to `subject`. */
+export async function share(
+  api: ApiAccess,
+  object: string,
+  subject: string,
+  role: string,
+  signal: AbortSignal,
+): Promise<void> {
+  await post(api, "/api/v1/shares", { object, subject, role }, signal);
+}
