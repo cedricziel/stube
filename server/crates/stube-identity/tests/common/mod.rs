@@ -22,6 +22,7 @@ use stube_identity::authn::passkey::Passkeys;
 use stube_identity::authn::password::Passwords;
 use stube_identity::authn::recovery::RecoveryCodes;
 use stube_identity::authn::session::Sessions;
+use stube_identity::bootstrap::Bootstrap;
 use stube_identity::clock::ManualClock;
 use stube_identity::pages::{PageServices, Pages, PagesConfig};
 use stube_sdk::sealer::Sealer;
@@ -39,6 +40,8 @@ pub struct Fixture {
     pub sealer: Arc<dyn Sealer>,
     /// A clock the test moves by hand.
     pub clock: Arc<ManualClock>,
+    /// The server's data directory.
+    pub data_dir: tempfile::TempDir,
 }
 
 impl std::fmt::Debug for Fixture {
@@ -59,6 +62,7 @@ impl Fixture {
         .unwrap();
         let (keys, keys_text) = KeyRing::generate(1).unwrap();
         Self {
+            data_dir: tempfile::TempDir::new().unwrap(),
             test_db,
             keys_text,
             sealer: Arc::new(PgSealer::new(keys.clone())),
@@ -115,10 +119,22 @@ impl Fixture {
                 self.passkeys(),
                 stube_identity::accounts::Accounts::new(self.db().clone()),
                 self.sealer.clone(),
+                self.bootstrap(),
                 self.clock.clone(),
             ),
         )
         .router()
+    }
+
+    /// The first-run bootstrap for `https://home.example` with
+    /// [`Self::data_dir`].
+    #[must_use]
+    pub fn bootstrap(&self) -> Bootstrap {
+        Bootstrap::new(
+            self.db().clone(),
+            self.data_dir.path().to_path_buf(),
+            authenticator::ORIGIN.parse().unwrap(),
+        )
     }
 
     /// The password service on this database, sealer and clock.

@@ -448,7 +448,7 @@ An instance admin SHALL be able to issue a one-time recovery link for another ac
 
 ### Requirement: First-run bootstrap
 
-While no instance admin exists, the server SHALL generate a one-time setup token at startup, log the `/setup` URL containing it and write it to `<server.data_dir>/setup-token` with mode 0600. `/setup` with that token creates the first account with a credential, sets `instance_admin`, creates the first household with that account as owner, and then disables `/setup`.
+While no instance admin exists, the server SHALL generate a one-time setup token at startup, log the `/setup` URL containing it and write it to `<server.data_dir>/setup-token` with mode 0600. `/setup` with that token creates the first account, sets `instance_admin`, creates the first household with that account as owner, and starts a restricted session in which the account enrols its first credential. `/setup` is disabled once that account has a sign-in method.
 
 #### Scenario: First start
 
@@ -464,6 +464,11 @@ While no instance admin exists, the server SHALL generate a one-time setup token
 
 - **WHEN** setup succeeds
 - **THEN** the account is an instance admin and owner of the new household, the setup-token file is deleted, and later `/setup` requests return 404
+
+#### Scenario: Session lost before a credential
+
+- **WHEN** setup created the account but its browser lost the session before enrolling a credential, and the server restarts
+- **THEN** a new setup token is logged, and `/setup` with it resumes with the same account in a restricted session instead of creating another account
 
 #### Scenario: Setup submitted twice
 

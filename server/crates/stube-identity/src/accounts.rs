@@ -339,6 +339,21 @@ impl Accounts {
         name: &str,
     ) -> Result<Household, AccountError> {
         let mut tx = self.db.instance_tx().await?;
+        let household = Self::create_household_in(&mut tx, creator, name).await?;
+        tx.commit().await?;
+        Ok(household)
+    }
+
+    /// Creates a household with `creator` as its first owner inside `tx`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::create_household`].
+    pub async fn create_household_in(
+        tx: &mut InstanceTx,
+        creator: AccountId,
+        name: &str,
+    ) -> Result<Household, AccountError> {
         // Locks the creator so a concurrent deletion cannot leave an
         // ownerless household behind. Service accounts belong to exactly one
         // household and disabled accounts act nowhere, so neither may own a
@@ -355,7 +370,7 @@ impl Accounts {
             }
             Some(_) => {}
         }
-        let household = Households::create_in(&mut tx, name).await?;
+        let household = Households::create_in(tx, name).await?;
         sqlx::query("INSERT INTO core.household_settings (household_id) VALUES ($1)")
             .bind(household.id)
             .execute(tx.conn())
@@ -368,7 +383,6 @@ impl Accounts {
         .bind(creator)
         .execute(tx.conn())
         .await?;
-        tx.commit().await?;
         Ok(household)
     }
 
