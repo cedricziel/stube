@@ -141,8 +141,8 @@ impl Identity {
     ///
     /// # Errors
     ///
-    /// [`StartError`] when passkeys cannot serve a domain-name `public_url`
-    /// or the bootstrap fails.
+    /// [`StartError`] when passkeys cannot serve a domain-name `public_url`,
+    /// the bootstrap fails or the token signing keys cannot be created.
     pub async fn start(
         db: stube_db::Db,
         sealer: std::sync::Arc<dyn stube_sdk::sealer::Sealer>,

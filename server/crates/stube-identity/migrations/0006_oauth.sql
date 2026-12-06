@@ -35,8 +35,8 @@ SELECT core.enable_tenant_isolation('consent_grants');
 
 CREATE TABLE authorization_codes (
   code_hash bytea PRIMARY KEY,
-  client_id text NOT NULL,
-  account_id uuid NOT NULL,
+  client_id text NOT NULL REFERENCES oauth_clients ON DELETE CASCADE,
+  account_id uuid NOT NULL REFERENCES accounts ON DELETE CASCADE,
   household_id uuid,
   redirect_uri text NOT NULL,
   code_challenge text NOT NULL,
@@ -51,11 +51,12 @@ CREATE TABLE authorization_codes (
 );
 SELECT core.enable_instance_scope('authorization_codes', ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE']);
 
--- The family ID is the `sid` of the tokens it issues.
+-- The family ID is the `sid` of the tokens it issues. Deleting the account
+-- or the client takes its grants along.
 CREATE TABLE refresh_families (
   id uuid PRIMARY KEY,
-  client_id text NOT NULL,
-  account_id uuid NOT NULL,
+  client_id text NOT NULL REFERENCES oauth_clients ON DELETE CASCADE,
+  account_id uuid NOT NULL REFERENCES accounts ON DELETE CASCADE,
   household_id uuid,
   resource text NOT NULL,
   scopes text[] NOT NULL,
@@ -94,14 +95,14 @@ SELECT core.enable_instance_scope('revoked_jti', ARRAY['SELECT', 'INSERT', 'UPDA
 CREATE TABLE device_authorizations (
   device_code_hash bytea PRIMARY KEY,
   user_code text NOT NULL UNIQUE,
-  client_id text NOT NULL,
+  client_id text NOT NULL REFERENCES oauth_clients ON DELETE CASCADE,
   scopes text[] NOT NULL,
   resource text NOT NULL,
   interval_s int NOT NULL,
   last_poll_at timestamptz,
   expires_at timestamptz NOT NULL,
   status text NOT NULL CHECK (status IN ('pending', 'approved', 'denied', 'consumed')),
-  account_id uuid,
+  account_id uuid REFERENCES accounts ON DELETE CASCADE,
   household_id uuid,
   auth_time timestamptz
 );

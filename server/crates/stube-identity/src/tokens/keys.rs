@@ -70,9 +70,12 @@ pub enum KeyError {
     /// No active key exists for the algorithm.
     #[error("no active {0} signing key")]
     NoActiveKey(&'static str),
-    /// Generating, encoding or sealing a key failed.
+    /// Generating or encoding a key failed.
     #[error("signing key could not be processed: {0}")]
     Crypto(String),
+    /// Sealing or opening a private key failed.
+    #[error(transparent)]
+    Seal(#[from] SealError),
     /// The database failed.
     #[error(transparent)]
     Db(#[from] DbError),
@@ -81,12 +84,6 @@ pub enum KeyError {
 impl From<sqlx::Error> for KeyError {
     fn from(error: sqlx::Error) -> Self {
         Self::Db(DbError::Sqlx(error))
-    }
-}
-
-impl From<SealError> for KeyError {
-    fn from(error: SealError) -> Self {
-        Self::Crypto(error.to_string())
     }
 }
 
@@ -251,15 +248,15 @@ impl SigningKeys {
             _ => {}
         }
         if let Some(active) = newest_active {
-            // Older keys retire once a newer one signs.
+            // Older keys retired when the newer one began to sign, whenever
+            // this check notices.
             sqlx::query(
-                "UPDATE core.signing_keys SET retire_at = $3, unpublish_at = $4 \
+                "UPDATE core.signing_keys SET retire_at = $2, unpublish_at = $3 \
                  WHERE alg = $1 AND activate_at < $2 AND retire_at IS NULL",
             )
             .bind(alg.as_str())
             .bind(active)
-            .bind(now)
-            .bind(now + KEEP_PUBLISHED)
+            .bind(active + KEEP_PUBLISHED)
             .execute(tx.conn())
             .await?;
         }
@@ -321,7 +318,7 @@ impl SigningKeys {
     /// # Errors
     ///
     /// [`KeyError::NoActiveKey`] before the first rotation check, or
-    /// [`KeyError::Crypto`] when the key does not open.
+    /// [`KeyError::Seal`] when the key does not open.
     pub async fn active(&self, alg: KeyAlg) -> Result<ActiveKey, KeyError> {
         let now = self.clock.now();
         let mut tx = self.db.instance_tx().await?;
