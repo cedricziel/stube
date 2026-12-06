@@ -8,7 +8,12 @@ use http::{HeaderMap, HeaderValue, StatusCode};
 use serde::ser::SerializeMap;
 use serde_json::{Map, Value};
 
-use crate::ids::is_valid_segment;
+/// Whether `s` matches `[a-z][a-z0-9-]*`.
+fn is_slug(s: &str) -> bool {
+    s.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+        && s.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
 
 /// Media type of problem responses.
 pub const PROBLEM_JSON: &str = "application/problem+json";
@@ -227,8 +232,13 @@ impl Problem {
         )
     }
 
-    /// A module-specific problem `urn:stube:problem:<module>:<slug>`. Module and slug
-    /// match `[a-z][a-z0-9-]*`; core crates use their reserved ids as `module`.
+    /// A module-specific problem `urn:stube:problem:<module>:<slug>`; core crates use
+    /// their reserved ids as `module`.
+    ///
+    /// # Panics
+    ///
+    /// If `module` or `slug` does not match `[a-z][a-z0-9-]*`, or `status` is not 4xx or
+    /// 5xx. Both are programming errors; in a handler the panic becomes `internal`.
     #[must_use]
     pub fn module(
         module: &'static str,
@@ -236,8 +246,8 @@ impl Problem {
         status: StatusCode,
         title: &'static str,
     ) -> Self {
-        debug_assert!(
-            is_valid_segment(module) && is_valid_segment(slug),
+        assert!(
+            is_slug(module) && is_slug(slug),
             "invalid module problem type `{module}:{slug}`"
         );
         Self::new(
@@ -248,19 +258,31 @@ impl Problem {
     }
 
     /// A problem type registered by an IETF or IANA specification, used verbatim.
+    ///
+    /// # Panics
+    ///
+    /// If `status` is not 4xx or 5xx.
     #[must_use]
     pub fn standard(type_uri: &'static str, status: StatusCode, title: &'static str) -> Self {
         Self::new(Cow::Borrowed(type_uri), status, title)
     }
 
-    /// A `validation` problem listing each invalid field.
+    /// A `validation` problem listing each invalid field. An empty list becomes one
+    /// error for the whole document.
     #[must_use]
     pub fn validation(errors: impl IntoIterator<Item = FieldError>) -> Self {
-        let errors: Vec<FieldError> = errors.into_iter().collect();
+        let mut errors: Vec<FieldError> = errors.into_iter().collect();
+        if errors.is_empty() {
+            errors.push(FieldError::new("", "the request is invalid"));
+        }
         Self::core(CoreProblem::Validation).with_extension("errors", errors)
     }
 
     fn new(type_: Cow<'static, str>, status: StatusCode, title: &'static str) -> Self {
+        assert!(
+            status.is_client_error() || status.is_server_error(),
+            "a problem needs a 4xx or 5xx status, not {status}"
+        );
         Self {
             type_,
             title: Cow::Borrowed(title),
@@ -271,17 +293,21 @@ impl Problem {
         }
     }
 
-    /// Adds a `detail` that says more than the title.
+    /// Adds a `detail` that says more than the title. An empty detail or one equal to
+    /// the title is dropped.
     #[must_use]
     pub fn with_detail(mut self, detail: impl Into<String>) -> Self {
-        self.detail = Some(detail.into());
+        let detail = detail.into();
+        if !detail.is_empty() && detail != self.title {
+            self.detail = Some(detail);
+        }
         self
     }
 
-    /// Adds an extension member. Members named like a standard member are ignored.
+    /// Adds an extension member. Members named like an RFC 9457 member are ignored.
     #[must_use]
     pub fn with_extension(mut self, key: &str, value: impl serde::Serialize) -> Self {
-        if !matches!(key, "type" | "title" | "status" | "detail") {
+        if !matches!(key, "type" | "title" | "status" | "detail" | "instance") {
             // A value that cannot be represented as JSON is dropped rather than failing
             // the error response itself.
             if let Ok(value) = serde_json::to_value(value) {
@@ -484,5 +510,41 @@ mod tests {
 
         assert_eq!(status, StatusCode::CONFLICT);
         assert_eq!(body["type"], uri);
+    }
+
+    #[test]
+    fn module_slug_is_not_length_capped() {
+        let slug = "upload-offset-does-not-match-server-state";
+        let problem = Problem::module("files", slug, StatusCode::CONFLICT, "Mismatch");
+        assert_eq!(
+            problem.type_uri(),
+            format!("urn:stube:problem:files:{slug}")
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "invalid module problem type")]
+    fn module_problem_rejects_invalid_segments() {
+        let _ = Problem::module("files:quota", "x", StatusCode::CONFLICT, "Bad");
+    }
+
+    #[test]
+    #[should_panic(expected = "4xx or 5xx")]
+    fn problem_rejects_non_error_status() {
+        let _ = Problem::module("files", "moved", StatusCode::FOUND, "Moved");
+    }
+
+    #[test]
+    fn empty_validation_points_at_document_and_empty_detail_is_dropped() {
+        let problem = Problem::validation([]);
+        assert_eq!(problem.extensions()["errors"][0]["pointer"], "");
+
+        let problem = Problem::core(CoreProblem::Conflict)
+            .with_detail("")
+            .with_extension("instance", 42);
+        assert_eq!(problem.detail(), None);
+        assert!(!problem.extensions().contains_key("instance"));
+        let problem = Problem::core(CoreProblem::Conflict).with_detail("Conflict");
+        assert_eq!(problem.detail(), None);
     }
 }
