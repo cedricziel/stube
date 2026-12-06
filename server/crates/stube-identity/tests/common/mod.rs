@@ -58,7 +58,11 @@ impl Fixture {
         let test_db = TestDb::new().await.unwrap();
         migrate(
             test_db.db(),
-            &[stube_db::core_migrations(), stube_identity::migrations()],
+            &[
+                stube_db::core_migrations(),
+                stube_identity::migrations(),
+                stube_authz::migrations(),
+            ],
         )
         .await
         .unwrap();

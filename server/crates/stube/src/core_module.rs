@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-use stube_sdk::{Contributions, Manifest, Module, ModuleError};
+use stube_sdk::{Capability, Contributions, Manifest, Module, ModuleError};
 
 /// One core crate's contributions.
 pub type CorePart = Box<dyn Fn(&mut Contributions) -> Result<(), ModuleError> + Send + Sync>;
@@ -45,7 +45,11 @@ impl fmt::Debug for CoreModule {
 
 impl Module for CoreModule {
     fn manifest(&self) -> Manifest {
-        Manifest::new("core", env!("CARGO_PKG_VERSION")).contract("^1")
+        // Identity's household routes check `core/household` permissions in
+        // household transactions.
+        Manifest::new("core", env!("CARGO_PKG_VERSION"))
+            .contract("^1")
+            .capabilities(&[Capability::Db, Capability::Authz])
     }
 
     fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {

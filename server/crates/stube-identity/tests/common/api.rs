@@ -15,11 +15,13 @@ use http::{HeaderMap, Method, Request, StatusCode};
 use http_body_util::BodyExt as _;
 use serde_json::Value;
 use stube_identity::api::{ApiHandle, ApiServices};
+use stube_sdk::authz::Authz;
 use stube_sdk::ctx::ModuleCtxBuilder;
 use stube_sdk::principal::{ClientId, Jti, PrincipalKind, Scopes};
+use stube_sdk::scope::TxSource;
 use stube_sdk::{
-    AccountId, BoxFuture, HouseholdId, Manifest, ModuleMetrics, Principal, Problem, Role,
-    SharedMetrics,
+    AccountId, BoxFuture, Capability, HouseholdId, Manifest, ModuleMetrics, Principal, Problem,
+    Role, SharedMetrics,
 };
 use time::OffsetDateTime;
 use tower::ServiceExt as _;
@@ -138,13 +140,25 @@ impl Fixture {
 
     /// Identity's REST routes, mounted as the gateway mounts core routes.
     pub async fn api(&self) -> Api {
+        self.api_from(self.api_services()).await
+    }
+
+    /// Identity's REST routes served by `services`.
+    pub async fn api_from(&self, services: ApiServices) -> Api {
         stube_identity::oauth::clients::Clients::new(self.db().clone(), self.clock.clone())
             .seed_first_party(&super::authenticator::ORIGIN.parse().unwrap())
             .await
             .unwrap();
         let handle = ApiHandle::default();
-        handle.set(self.api_services());
-        let manifest = Manifest::new("core", "0.1.0").contract("^1");
+        handle.set(services);
+        let manifest = Manifest::new("core", "0.1.0")
+            .contract("^1")
+            .capabilities(&[Capability::Db, Capability::Authz]);
+        let builtins = stube_authz::builtins::builtins();
+        let schema =
+            stube_authz::schema::compile(builtins.iter().map(|def| ("core", def))).unwrap();
+        let authz: Arc<dyn Authz> = Arc::new(stube_authz::engine::Engine::new(Arc::new(schema)));
+        let source: Arc<dyn TxSource> = Arc::new(self.tx_source());
         let ctx = ModuleCtxBuilder::new(
             &manifest,
             Value::Null,
@@ -152,6 +166,8 @@ impl Fixture {
         )
         .sealer(self.sealer.clone())
         .household_modules(Arc::new(AllOn))
+        .service::<dyn Authz>(Capability::Authz, authz)
+        .tx_source(source)
         .build()
         .unwrap();
         let mut router = axum::Router::new();

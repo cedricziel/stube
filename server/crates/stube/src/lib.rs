@@ -169,13 +169,21 @@ mod tests {
         }
     }
 
+    /// A registry that provides the capabilities the core pseudo-module declares.
+    fn registry() -> Registry {
+        let mut registry = Registry::default();
+        registry.provide(stube_sdk::Capability::Db);
+        registry.provide(stube_sdk::Capability::Authz);
+        registry
+    }
+
     fn public_url() -> url::Url {
         "https://home.example.org".parse().unwrap()
     }
 
     /// The app for `modules` with `config`, the core pseudo-module first.
     fn app_with(modules: Vec<Box<dyn Module>>, config: &stube_sdk::ModulesConfig) -> Router {
-        let mut registry = Registry::default();
+        let mut registry = registry();
         registry
             .register_core(Box::new(core_module::CoreModule::new()))
             .unwrap();
@@ -217,7 +225,7 @@ mod tests {
             json!({"openapi": "https://home.example.org/api/openapi.json"})
         );
 
-        let mut registry = Registry::default();
+        let mut registry = registry();
         registry.register(Box::new(Files)).unwrap();
         let order = registry
             .resolve(&stube_sdk::ModulesConfig::default())
@@ -381,7 +389,7 @@ mod tests {
                     .add(WellKnownClaim::new("openid-configuration", "/dav/core/"));
                 Ok(())
             });
-        let mut registry = Registry::default();
+        let mut registry = registry();
         registry.register_core(Box::new(core)).unwrap();
         registry.register(Box::new(Files)).unwrap();
         let order = registry.resolve(&ModulesConfig::default()).unwrap();

@@ -54,7 +54,8 @@ pub const REFRESH_IDLE: Duration = Duration::days(30);
 pub const REFRESH_ABSOLUTE: Duration = Duration::days(90);
 /// A revoked `sid` is kept until every access token it could name has
 /// expired, with room for the verifiers' clock skew.
-const REVOKED_SID_KEEP: Duration = Duration::seconds(TOKEN_LIFETIME.whole_seconds() + 2 * SKEW);
+pub(crate) const REVOKED_SID_KEEP: Duration =
+    Duration::seconds(TOKEN_LIFETIME.whole_seconds() + 2 * SKEW);
 /// The largest token request body.
 const MAX_BODY: usize = 16 * 1024;
 
