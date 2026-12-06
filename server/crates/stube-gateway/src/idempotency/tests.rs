@@ -99,6 +99,38 @@ async fn instance_scope_can_select_and_delete_but_not_insert() {
 }
 
 #[tokio::test]
+async fn sweeper_deletes_only_expired_rows() {
+    let db = migrated().await;
+    let a = household(&db, "A").await;
+    let b = household(&db, "B").await;
+    for h in [a, b] {
+        let mut tx = household_tx(&db, h).await;
+        for _ in 0..3 {
+            insert(tx.conn(), h).await.unwrap();
+        }
+        // Two of each household's three records expire; past by a second.
+        sqlx::query(
+            "UPDATE core.idempotency_keys SET expires_at = now() - interval '1 second' \
+             WHERE ctid IN (SELECT ctid FROM core.idempotency_keys LIMIT 2)",
+        )
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    assert_eq!(super::sweep_expired(db.db()).await.unwrap(), 4);
+
+    let mut tx = db.db().instance_tx().await.unwrap();
+    let live: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM core.idempotency_keys WHERE expires_at > now()")
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+    assert_eq!((count(tx.conn()).await, live), (2, 2));
+}
+
+#[tokio::test]
 async fn rls_startup_check_passes_on_idempotency_table() {
     let db = migrated().await;
 

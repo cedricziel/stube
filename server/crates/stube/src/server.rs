@@ -326,6 +326,7 @@ pub async fn serve(
 
     let services = shared_services(db, sealer, &registry, &modules_config, &metrics, authz);
     manifest.start(services.db.clone(), manifest_build);
+    let idempotency_sweeper = stube_gateway::IdempotencySweeper::spawn(services.db.clone());
     let mut started = Vec::new();
     let identity = (&core, &identity_config, (&identity_pages, &identity_api));
     let starting = start_identity_and_modules(
@@ -362,6 +363,7 @@ pub async fn serve(
     let outcome = finish(server, &abort, core.server.shutdown_timeout).await;
     stop_modules(&started).await;
     drop(identity);
+    drop(idempotency_sweeper);
     services.db.pool().close().await;
     // Last: probes and scrapes keep working while the public listener drains.
     Admin::shutdown(admin).await;
