@@ -56,6 +56,10 @@ async fn module_declared_schedule_upserted_once_across_restarts() {
     let rows = schedules(&fx).await;
     assert_eq!((rows[0].0, rows[0].3.as_str()), (id, "0 * * * *"));
 
+    // A schedule no module declares any more is removed.
+    upsert_declared(fx.db(), &fx.registry, []).await.unwrap();
+    assert_eq!(schedules(&fx).await, []);
+
     // A bad declaration fails startup.
     let bad = RecurringJob::new("files.bad", "files.thumbnail", "61 * * * *").per_household();
     assert!(
@@ -96,4 +100,187 @@ async fn household_schedule_upsert_and_delete() {
     jobs.delete_schedule(&mut tx, "files.rescan").await.unwrap();
     tx.commit().await.unwrap();
     assert_eq!(schedules(&fx).await, []);
+}
+
+async fn make_due(fx: &Fixture, ago: &str) {
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "UPDATE core.job_schedules SET next_run_at = now() - interval '{ago}'"
+    )))
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+}
+
+async fn job_households(fx: &Fixture) -> Vec<Option<Uuid>> {
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    let rows = sqlx::query_scalar("SELECT household_id FROM core.jobs ORDER BY household_id")
+        .fetch_all(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    rows
+}
+
+#[tokio::test]
+async fn occurrence_enqueued_once_with_three_processes() {
+    let fx = Fixture::new().await;
+    let a = fx.household("A").await;
+    let mut tx = fx.tx("files", a).await;
+    fx.jobs("files")
+        .upsert_schedule(
+            &mut tx,
+            ScheduleRequest::new("files.rescan", "files.thumbnail", "{}", "*/5 * * * *"),
+        )
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    make_due(&fx, "1 minute").await;
+
+    let processes: Vec<_> = (0..3)
+        .map(|_| {
+            let db = fx.db().clone();
+            let registry = std::sync::Arc::clone(&fx.registry);
+            tokio::spawn(async move { stube_jobs::schedule::run_due(&db, &registry).await })
+        })
+        .collect();
+    let mut enqueued = 0;
+    for process in processes {
+        enqueued += process.await.unwrap().unwrap().jobs;
+    }
+
+    assert_eq!(enqueued, 1);
+    assert_eq!(job_households(&fx).await, [Some(a.uuid())]);
+}
+
+#[tokio::test]
+async fn missed_occurrences_coalesce_into_one_run() {
+    let fx = Fixture::new().await;
+    let a = fx.household("A").await;
+    let mut tx = fx.tx("files", a).await;
+    fx.jobs("files")
+        .upsert_schedule(
+            &mut tx,
+            ScheduleRequest::new("files.hourly", "files.thumbnail", "{}", "0 * * * *"),
+        )
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    // The server was down for three occurrences.
+    make_due(&fx, "3 hours 5 minutes").await;
+
+    assert_eq!(
+        stube_jobs::schedule::run_due(fx.db(), &fx.registry)
+            .await
+            .unwrap()
+            .jobs,
+        1
+    );
+    assert_eq!(
+        stube_jobs::schedule::run_due(fx.db(), &fx.registry)
+            .await
+            .unwrap()
+            .jobs,
+        0
+    );
+    let next = schedules(&fx).await[0].5;
+    let now = OffsetDateTime::now_utc();
+    assert!(
+        next > now && next <= now + time::Duration::hours(1),
+        "{next}"
+    );
+    assert_eq!((next.minute(), next.second()), (0, 0));
+}
+
+#[test]
+fn berlin_0300_schedule_fires_at_local_time_across_dst() {
+    use time::macros::datetime;
+    let spec = stube_jobs::schedule::Spec::parse("0 3 * * *", "Europe/Berlin").unwrap();
+    for (after, next) in [
+        // CET (UTC+1) before the spring change on 2026-03-29, CEST (UTC+2) after it.
+        (
+            datetime!(2026-03-27 12:00 UTC),
+            datetime!(2026-03-28 02:00 UTC),
+        ),
+        (
+            datetime!(2026-03-28 12:00 UTC),
+            datetime!(2026-03-29 01:00 UTC),
+        ),
+        // CEST before the autumn change on 2026-10-25, CET after it.
+        (
+            datetime!(2026-10-23 12:00 UTC),
+            datetime!(2026-10-24 01:00 UTC),
+        ),
+        (
+            datetime!(2026-10-24 12:00 UTC),
+            datetime!(2026-10-25 02:00 UTC),
+        ),
+    ] {
+        assert_eq!(spec.next_after(after), Some(next), "after {after}");
+    }
+}
+
+#[tokio::test]
+async fn per_household_schedule_skips_disabled_households() {
+    let fx = Fixture::new().await;
+    let a = fx.household("A").await;
+    let b = fx.household("B").await;
+    let c = fx.household("C").await;
+    let deleted = fx.household("D").await;
+    fx.set_module(b, "files", false).await;
+    stube_db::households::Households::new(fx.db().clone())
+        .soft_delete(deleted)
+        .await
+        .unwrap();
+    let nightly =
+        RecurringJob::new("files.nightly", "files.thumbnail", "0 3 * * *").per_household();
+    upsert_declared(fx.db(), &fx.registry, [("files", &nightly)])
+        .await
+        .unwrap();
+    make_due(&fx, "1 minute").await;
+
+    stube_jobs::schedule::run_due(fx.db(), &fx.registry)
+        .await
+        .unwrap();
+
+    let mut expected = vec![Some(a.uuid()), Some(c.uuid())];
+    expected.sort();
+    assert_eq!(job_households(&fx).await, expected);
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    let linked: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM core.jobs j JOIN core.job_schedules s ON s.id = j.schedule_id",
+    )
+    .fetch_one(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(linked, 2, "jobs carry their schedule's id");
+}
+
+#[tokio::test]
+async fn deleted_households_own_schedule_stops() {
+    let fx = Fixture::new().await;
+    let a = fx.household("A").await;
+    let mut tx = fx.tx("files", a).await;
+    fx.jobs("files")
+        .upsert_schedule(
+            &mut tx,
+            ScheduleRequest::new("files.rescan", "files.thumbnail", "{}", "*/5 * * * *"),
+        )
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    stube_db::households::Households::new(fx.db().clone())
+        .soft_delete(a)
+        .await
+        .unwrap();
+    make_due(&fx, "1 minute").await;
+
+    let due = stube_jobs::schedule::run_due(fx.db(), &fx.registry)
+        .await
+        .unwrap();
+
+    assert_eq!((due.schedules, due.jobs), (0, 0));
+    assert_eq!(job_households(&fx).await, []);
 }

@@ -34,13 +34,18 @@ impl Jobs for ModuleJobs {
         req: EnqueueRequest,
     ) -> BoxFuture<'a, Result<JobId, JobError>> {
         let household = tx.household();
-        Box::pin(insert(
-            tx.conn(),
-            &self.registry,
-            self.module,
-            Some(household),
-            req,
-        ))
+        Box::pin(async move {
+            insert(
+                tx.conn(),
+                &self.registry,
+                self.module,
+                Some(household),
+                None,
+                req,
+            )
+            .await
+            .map(|inserted| inserted.id)
+        })
     }
 
     fn cancel<'a>(
@@ -118,7 +123,17 @@ pub async fn enqueue_instance(
     registry: &KindRegistry,
     req: EnqueueRequest,
 ) -> Result<JobId, JobError> {
-    insert(tx.conn(), registry, CORE_ID, None, req).await
+    insert(tx.conn(), registry, CORE_ID, None, None, req)
+        .await
+        .map(|inserted| inserted.id)
+}
+
+/// The job an enqueue wrote, or the scheduled or pending duplicate it returned.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Inserted {
+    pub(crate) id: JobId,
+    /// `false` for a dedup no-op.
+    pub(crate) new: bool,
 }
 
 /// Writes one job for `caller` (a module id, or the core) in `household`.
@@ -127,8 +142,9 @@ pub(crate) async fn insert(
     registry: &KindRegistry,
     caller: &'static str,
     household: Option<HouseholdId>,
+    schedule: Option<ScheduleId>,
     req: EnqueueRequest,
-) -> Result<JobId, JobError> {
+) -> Result<Inserted, JobError> {
     let info = registry
         .get(&req.kind)
         .ok_or_else(|| JobError::UnknownKind(req.kind.clone()))?;
@@ -187,9 +203,9 @@ pub(crate) async fn insert(
     let id = loop {
         let inserted: Option<JobId> = sqlx::query_scalar(
             "INSERT INTO core.jobs (id, household_id, queue, kind, module, payload, priority, \
-                                    state, max_attempts, run_at, dedup_key) \
+                                    state, max_attempts, run_at, dedup_key, schedule_id) \
              VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, 'scheduled', $8, coalesce($9, now()), \
-                     $10) \
+                     $10, $11) \
              ON CONFLICT (household_id, kind, dedup_key) \
                WHERE dedup_key IS NOT NULL AND state IN ('scheduled', 'pending') DO NOTHING \
              RETURNING id",
@@ -204,6 +220,7 @@ pub(crate) async fn insert(
         .bind(max_attempts)
         .bind(req.run_at)
         .bind(&req.dedup_key)
+        .bind(schedule)
         .fetch_optional(&mut *conn)
         .await
         .map_err(payload_or_internal)?;
@@ -222,7 +239,7 @@ pub(crate) async fn insert(
         .await
         .map_err(internal)?;
         if let Some(id) = existing {
-            return Ok(id);
+            return Ok(Inserted { id, new: false });
         }
     };
     // Delivered only on commit; wakes the promoters and claim loops.
@@ -231,7 +248,7 @@ pub(crate) async fn insert(
         .execute(&mut *conn)
         .await
         .map_err(internal)?;
-    Ok(id)
+    Ok(Inserted { id, new: true })
 }
 
 /// JSON that `jsonb` refuses (a `\u0000` escape, SQLSTATE 22P05) is an invalid payload,

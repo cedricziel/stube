@@ -9,7 +9,7 @@ use croner::Cron;
 use croner::parser::{CronParser, Seconds, Year};
 use sqlx::PgConnection;
 use stube_db::{Db, DbError};
-use stube_sdk::jobs::{JobError, RecurringJob, ScheduleId, ScheduleRequest};
+use stube_sdk::jobs::{EnqueueRequest, JobError, RecurringJob, ScheduleId, ScheduleRequest};
 use stube_sdk::{CORE_ID, HouseholdId};
 use time::OffsetDateTime;
 
@@ -113,6 +113,7 @@ pub(crate) async fn upsert(
            next_run_at = CASE \
              WHEN core.job_schedules.cron = EXCLUDED.cron \
               AND core.job_schedules.timezone = EXCLUDED.timezone \
+              AND core.job_schedules.enabled \
              THEN core.job_schedules.next_run_at ELSE EXCLUDED.next_run_at END, \
            cron = EXCLUDED.cron, timezone = EXCLUDED.timezone \
          RETURNING id",
@@ -132,10 +133,22 @@ pub(crate) async fn upsert(
     .map_err(internal)
 }
 
+/// `<module>.<segment>[.<segment>…]` with segments matching `[a-z][a-z0-9_-]*`, the rule
+/// startup applies to declared names.
 fn has_prefix(module: &str, name: &str) -> bool {
     name.strip_prefix(module)
         .and_then(|rest| rest.strip_prefix('.'))
-        .is_some_and(|rest| !rest.is_empty())
+        .is_some_and(|rest| {
+            rest.split('.').all(|segment| {
+                segment
+                    .as_bytes()
+                    .first()
+                    .is_some_and(u8::is_ascii_lowercase)
+                    && segment.bytes().all(|b| {
+                        b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-')
+                    })
+            })
+        })
 }
 
 /// The household's schedule from a [`ScheduleRequest`] of `module`.
@@ -180,8 +193,9 @@ pub(crate) async fn delete(
     Ok(())
 }
 
-/// Upserts every module-declared `RecurringJob` as an instance schedule; run at startup
-/// before the schedule loop. Idempotent across restarts.
+/// Upserts every module-declared `RecurringJob` as an instance schedule and deletes the
+/// instance schedules no longer declared; run at startup, with every enabled module's
+/// declarations, before the schedule loop. Idempotent across restarts.
 ///
 /// # Errors
 ///
@@ -193,7 +207,9 @@ pub async fn upsert_declared<'a>(
     declared: impl IntoIterator<Item = (&'a str, &'a RecurringJob)>,
 ) -> Result<(), DeclaredError> {
     let mut tx = db.instance_tx().await?;
+    let mut names = Vec::new();
     for (module, job) in declared {
+        names.push(job.name.clone());
         upsert(
             tx.conn(),
             registry,
@@ -211,6 +227,11 @@ pub async fn upsert_declared<'a>(
             error,
         })?;
     }
+    sqlx::query("DELETE FROM core.job_schedules WHERE household_id IS NULL AND name <> ALL($1)")
+        .bind(&names)
+        .execute(tx.conn())
+        .await
+        .map_err(DbError::from)?;
     tx.commit().await?;
     Ok(())
 }
@@ -229,4 +250,125 @@ pub enum DeclaredError {
     /// The database failed.
     #[error(transparent)]
     Db(#[from] DbError),
+}
+
+type DueRow = (
+    ScheduleId,
+    Option<HouseholdId>,
+    String,
+    String,
+    String,
+    String,
+    String,
+    bool,
+    OffsetDateTime,
+    OffsetDateTime,
+);
+
+/// Schedules handled per round.
+pub const DUE_BATCH: i64 = 100;
+
+/// Enqueues the due occurrence of up to [`DUE_BATCH`] schedules and plans each one's
+/// next run as the first occurrence after now, so missed occurrences coalesce into one
+/// run. Rows are locked with `SKIP LOCKED` and each occurrence carries the dedup key
+/// `schedule:<id>:<occurrence>`, so concurrent processes enqueue it once. A
+/// per-household schedule fans out over the active households that have the module
+/// enabled. A household's own schedule stops once the household is being deleted.
+/// Returns the number of schedules handled and of jobs newly enqueued.
+///
+/// # Errors
+///
+/// The database failed.
+pub async fn run_due(db: &Db, registry: &KindRegistry) -> Result<Due, DbError> {
+    let mut tx = db.instance_tx().await?;
+    let due: Vec<DueRow> = sqlx::query_as(
+        "SELECT s.id, s.household_id, s.module, s.kind, s.payload::text, s.cron, s.timezone, \
+                s.per_household, s.next_run_at, now() \
+         FROM core.job_schedules s \
+         WHERE s.enabled AND s.next_run_at <= now() \
+           AND (s.household_id IS NULL OR NOT EXISTS ( \
+                 SELECT 1 FROM core.households h \
+                 WHERE h.id = s.household_id AND h.deleted_at IS NOT NULL)) \
+         ORDER BY s.next_run_at LIMIT $1 FOR UPDATE OF s SKIP LOCKED",
+    )
+    .bind(DUE_BATCH)
+    .fetch_all(tx.conn())
+    .await?;
+    let mut handled = Due {
+        schedules: due.len(),
+        jobs: 0,
+    };
+    for (id, household, module, kind, payload, cron, timezone, per_household, occurrence, now) in
+        due
+    {
+        let key = format!("schedule:{}:{}", id.uuid(), occurrence.unix_timestamp());
+        let targets: Vec<Option<HouseholdId>> = if per_household {
+            sqlx::query_scalar("SELECT id FROM core.households WHERE deleted_at IS NULL")
+                .fetch_all(tx.conn())
+                .await?
+                .into_iter()
+                .map(Some)
+                .collect()
+        } else {
+            vec![household]
+        };
+        for target in targets {
+            let req = EnqueueRequest::new(kind.clone(), payload.clone()).dedup_key(key.clone());
+            // A savepoint per job: one failed insert must not abort the batch.
+            sqlx::query("SAVEPOINT schedule_job")
+                .execute(tx.conn())
+                .await?;
+            let inserted =
+                crate::enqueue::insert(tx.conn(), registry, CORE_ID, target, Some(id), req).await;
+            match inserted {
+                Ok(inserted) => {
+                    handled.jobs += usize::from(inserted.new);
+                    sqlx::query("RELEASE SAVEPOINT schedule_job")
+                        .execute(tx.conn())
+                        .await?;
+                }
+                // Households with the module off get no job (R51).
+                Err(JobError::ModuleDisabled) => {
+                    sqlx::query("RELEASE SAVEPOINT schedule_job")
+                        .execute(tx.conn())
+                        .await?;
+                }
+                Err(error) => {
+                    tracing::warn!(schedule = %id, module, %error, "scheduled job not enqueued");
+                    sqlx::query("ROLLBACK TO SAVEPOINT schedule_job")
+                        .execute(tx.conn())
+                        .await?;
+                }
+            }
+        }
+        // Planned from the database clock, never before the occurrence that just fired.
+        let next = match Spec::parse(&cron, &timezone) {
+            Ok(spec) => spec.next_after(occurrence.max(now)),
+            Err(error) => {
+                tracing::warn!(schedule = %id, %error, "schedule no longer parses; disabling it");
+                None
+            }
+        };
+        if next.is_none() {
+            tracing::warn!(schedule = %id, "schedule has no next occurrence; disabling it");
+        }
+        sqlx::query("UPDATE core.job_schedules SET next_run_at = $2, enabled = $3 WHERE id = $1")
+            .bind(id)
+            .bind(next.unwrap_or(occurrence))
+            .bind(next.is_some())
+            .execute(tx.conn())
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(handled)
+}
+
+/// What one [`run_due`] round did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Due {
+    /// Due schedules handled; [`DUE_BATCH`] means more may be waiting.
+    pub schedules: usize,
+    /// Jobs newly enqueued (dedup no-ops not counted).
+    pub jobs: usize,
 }
