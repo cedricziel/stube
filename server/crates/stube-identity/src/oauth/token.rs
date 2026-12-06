@@ -41,7 +41,7 @@ use crate::crypto::{OpaqueKind, OpaqueToken};
 use crate::oauth::authorize::parse_role;
 use crate::oauth::clients::{
     AUTH_NONE, Client, ClientError, ClientKind, Clients, GRANT_AUTHORIZATION_CODE,
-    GRANT_REFRESH_TOKEN,
+    GRANT_REFRESH_TOKEN, GRANT_TOKEN_EXCHANGE,
 };
 use crate::oauth::metadata::issuer;
 use crate::oauth::no_store;
@@ -50,7 +50,10 @@ use crate::tokens::jwt::{ACCESS_TYP, AccessGrant, ID_TYP, TOKEN_LIFETIME, TokenK
 use crate::tokens::keys::{KeyAlg, KeyError, SigningKeys};
 use crate::tokens::verify::{Checked, Resource, SKEW, TokenVerifiers};
 
+mod exchange;
 mod revocation;
+
+use exchange::Exchange;
 
 /// A refresh token unused this long expires.
 pub const REFRESH_IDLE: Duration = Duration::days(30);
@@ -271,6 +274,9 @@ pub(crate) struct Issued {
     pub nonce: Option<String>,
     /// When the grant was decided; the tokens' `iat`.
     pub at: OffsetDateTime,
+    /// The access token expires no later than this (an exchanged one
+    /// never outlives its subject).
+    pub not_after: Option<OffsetDateTime>,
     pub refresh: Option<OpaqueToken>,
     pub standing: Standing,
 }
@@ -279,6 +285,8 @@ pub(crate) struct Issued {
 pub(crate) struct Granted {
     pub issued: Issued,
     pub access_token: String,
+    /// The access token's lifetime in seconds.
+    pub expires_in: i64,
     /// When `openid` was granted over HTTP; the in-process path signs none.
     pub id_token: Option<String>,
 }
@@ -398,32 +406,46 @@ impl TokenEndpoint {
         }
         let grant_type = form.require("grant_type", "grant_type is missing")?;
         let client = self.authenticate(headers, &form).await?;
-        if ![GRANT_AUTHORIZATION_CODE, GRANT_REFRESH_TOKEN].contains(&grant_type) {
-            return Err(oauth(
-                "unsupported_grant_type",
-                "the grant type is not supported",
-            ));
-        }
         // Before the grant's own parameters, which it checks again.
-        may_use(&client, grant_type)?;
-        let granted = if grant_type == GRANT_AUTHORIZATION_CODE {
-            let code = form.require("code", "code is missing")?;
-            let verifier = form.require("code_verifier", "code_verifier is missing")?;
-            let redirect_uri = form.require("redirect_uri", "redirect_uri is missing")?;
-            self.code_grant(&client, code, verifier, redirect_uri, Caller::Http)
-                .await?
-        } else {
-            let presented = form.require("refresh_token", "refresh_token is missing")?;
-            self.refresh_grant(&client, presented, form.get("scope")?, Caller::Http)
-                .await?
+        let granted = match grant_type {
+            GRANT_AUTHORIZATION_CODE => {
+                may_use(&client, grant_type)?;
+                let code = form.require("code", "code is missing")?;
+                let verifier = form.require("code_verifier", "code_verifier is missing")?;
+                let redirect_uri = form.require("redirect_uri", "redirect_uri is missing")?;
+                self.code_grant(&client, code, verifier, redirect_uri, Caller::Http)
+                    .await?
+            }
+            GRANT_REFRESH_TOKEN => {
+                may_use(&client, grant_type)?;
+                let presented = form.require("refresh_token", "refresh_token is missing")?;
+                self.refresh_grant(&client, presented, form.get("scope")?, Caller::Http)
+                    .await?
+            }
+            GRANT_TOKEN_EXCHANGE => {
+                if !exchange::may_exchange(&client) {
+                    return Err(unauthorized_client());
+                }
+                let request = Exchange::from_form(&form)?;
+                self.exchange_grant(&client, request, Caller::Http).await?
+            }
+            _ => {
+                return Err(oauth(
+                    "unsupported_grant_type",
+                    "the grant type is not supported",
+                ));
+            }
         };
         let issued = &granted.issued;
         let mut body = json!({
             "access_token": granted.access_token,
             "token_type": "Bearer",
-            "expires_in": TOKEN_LIFETIME.whole_seconds(),
+            "expires_in": granted.expires_in,
             "scope": issued.scopes.join(" "),
         });
+        if grant_type == GRANT_TOKEN_EXCHANGE {
+            body["issued_token_type"] = exchange::ACCESS_TOKEN_TYPE.into();
+        }
         if let Some(refresh) = &issued.refresh {
             body["refresh_token"] = refresh.expose().into();
         }
@@ -591,10 +613,11 @@ impl TokenEndpoint {
                     amr: row.amr,
                     nonce: row.nonce,
                     at: now,
+                    not_after: None,
                     refresh,
                     standing,
                 },
-                caller,
+                caller == Caller::Http,
             )
             .await?;
         tx.commit().await?;
@@ -687,23 +710,25 @@ impl TokenEndpoint {
                     amr: family.amr,
                     nonce: None,
                     at: now,
+                    not_after: None,
                     refresh: Some(refresh),
                     standing,
                 },
-                caller,
+                caller == Caller::Http,
             )
             .await?;
         tx.commit().await?;
         Ok(granted)
     }
 
-    /// The tokens of `issued`. The RS256 ID token is signed off the async
+    /// The tokens of `issued`, with an ID token when `with_id_token` and
+    /// `openid` was granted. The RS256 ID token is signed off the async
     /// workers.
     async fn sign_tokens(
         &self,
         client: &Client,
         issued: Issued,
-        caller: Caller,
+        with_id_token: bool,
     ) -> Result<Granted, Failure> {
         let now = issued.at;
         let kind = self.kind_for(&issued.resource);
@@ -719,9 +744,14 @@ impl TokenEndpoint {
             auth_time: Some(issued.auth_time),
         };
         let access_key = self.0.keys.active(KeyAlg::EdDSA).await?;
-        let access_token = sign(&access_key, ACCESS_TYP, &access.claims(now))?;
+        let mut claims = access.claims(now);
+        if let Some(not_after) = issued.not_after {
+            claims.exp = claims.exp.min(not_after.unix_timestamp());
+        }
+        let expires_in = claims.exp - now.unix_timestamp();
+        let access_token = sign(&access_key, ACCESS_TYP, &claims)?;
         let mut id_token = None;
-        if caller == Caller::Http && issued.scopes.iter().any(|s| s == "openid") {
+        if with_id_token && issued.scopes.iter().any(|s| s == "openid") {
             let mut id = json!({
                 "iss": self.0.issuer,
                 "sub": issued.account.to_string(),
@@ -748,6 +778,7 @@ impl TokenEndpoint {
         Ok(Granted {
             issued,
             access_token,
+            expires_in,
             id_token,
         })
     }
@@ -948,11 +979,15 @@ fn may_use(client: &Client, grant_type: &str) -> Result<(), Failure> {
     if client.may_use(grant_type) {
         Ok(())
     } else {
-        Err(oauth(
-            "unauthorized_client",
-            "the client may not use this grant type",
-        ))
+        Err(unauthorized_client())
     }
+}
+
+fn unauthorized_client() -> Failure {
+    oauth(
+        "unauthorized_client",
+        "the client may not use this grant type",
+    )
 }
 
 /// Whether `client` gets a refresh token for `scopes`: first-party clients
