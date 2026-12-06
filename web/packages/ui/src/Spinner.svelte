@@ -43,10 +43,8 @@
       opacity: 0.4;
     }
   }
-  @media (prefers-reduced-motion: reduce) {
-    .spinner {
-      animation: pulse calc(var(--duration-slow) * 6) var(--easing-standard)
-        infinite;
-    }
+  :global([data-motion="reduce"]) .spinner {
+    animation: pulse calc(var(--duration-slow) * 6) var(--easing-standard)
+      infinite;
   }
 </style>

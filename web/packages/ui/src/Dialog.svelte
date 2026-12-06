@@ -116,14 +116,12 @@
       transform: translateY(var(--space-2));
     }
   }
-  @media (prefers-reduced-motion: reduce) {
-    .dialog[open] {
-      animation: fade var(--duration-fast) var(--easing-standard);
-    }
-    @keyframes fade {
-      from {
-        opacity: 0;
-      }
+  :global([data-motion="reduce"]) .dialog[open] {
+    animation: fade var(--duration-fast) var(--easing-standard);
+  }
+  @keyframes fade {
+    from {
+      opacity: 0;
     }
   }
 </style>

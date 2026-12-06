@@ -57,9 +57,7 @@
     width: var(--control-lg);
     height: var(--control-lg);
   }
-  @media (prefers-reduced-motion: reduce) {
-    .icon-button {
-      transition: none;
-    }
+  :global([data-motion="reduce"]) .icon-button {
+    transition: none;
   }
 </style>

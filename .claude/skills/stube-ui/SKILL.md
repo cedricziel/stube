@@ -16,14 +16,14 @@ The web shell, the general app and how modules ship UI to them are defined by th
 
 ## Where things go
 
-| UI                               | Location                              | Rules                                                                                               |
-| -------------------------------- | ------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| Design tokens and shared widgets | `clients/packages/stube_ui`           | The only source of colours, type, spacing and icons. Apps and modules never hard-code them.         |
-| Web tokens and shared components | `@stube/tokens`, `@stube/ui` (`web/packages/`) | Web tokens are generated from `design/tokens/`; the components are built on them. See [Shared web components](#shared-web-components). |
-| Auth, sync, server discovery     | `clients/packages/stube_core`         | Screens use it; they never handle tokens or cursors themselves.                                     |
-| API calls                        | the generated `stube_api` package     | Regenerated from OpenAPI, never edited by hand and never bypassed with hand-written HTTP.           |
-| App screens | one package per app in the `clients/` workspace (none exist yet) | Compose `stube_ui` widgets. A widget used by two apps moves into `stube_ui`.                        |
-| Login, consent, share pages      | identity's `pages` (askama templates) | Server-rendered with one stylesheet and a strict CSP; forms carry CSRF tokens. No client framework. |
+| UI                               | Location                                                         | Rules                                                                                                                                  |
+| -------------------------------- | ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Design tokens and shared widgets | `clients/packages/stube_ui`                                      | The only source of colours, type, spacing and icons. Apps and modules never hard-code them.                                            |
+| Web tokens and shared components | `@stube/tokens`, `@stube/ui` (`web/packages/`)                   | Web tokens are generated from `design/tokens/`; the components are built on them. See [Shared web components](#shared-web-components). |
+| Auth, sync, server discovery     | `clients/packages/stube_core`                                    | Screens use it; they never handle tokens or cursors themselves.                                                                        |
+| API calls                        | the generated `stube_api` package                                | Regenerated from OpenAPI, never edited by hand and never bypassed with hand-written HTTP.                                              |
+| App screens                      | one package per app in the `clients/` workspace (none exist yet) | Compose `stube_ui` widgets. A widget used by two apps moves into `stube_ui`.                                                           |
+| Login, consent, share pages      | identity's `pages` (askama templates)                            | Server-rendered with one stylesheet and a strict CSP; forms carry CSRF tokens. No client framework.                                    |
 
 ## What a module declares
 
@@ -38,7 +38,13 @@ import { defineConfig } from "vite";
 import { stube } from "@stube/vite-plugin";
 
 export default defineConfig({
-  plugins: [stube({ id: "files", windows: { multi: true, default_size: [880, 600] }, accepts: ["files/file"] })],
+  plugins: [
+    stube({
+      id: "files",
+      windows: { multi: true, default_size: [880, 600] },
+      accepts: ["files/file"],
+    }),
+  ],
 });
 ```
 
@@ -55,11 +61,11 @@ export default defineConfig({
 
 | Component     | Use it for                                                                                                         |
 | ------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `Button`      | Actions. Variants `primary`, `secondary`, `quiet`, `danger`; `loading` sets `aria-busy` and blocks clicks.          |
+| `Button`      | Actions. Variants `primary`, `secondary`, `quiet`, `danger`; `loading` sets `aria-busy` and blocks clicks.         |
 | `IconButton`  | Icon-only actions. `label` is required and becomes the accessible name.                                            |
-| `Icon`        | A decorative icon from the registry (`aria-hidden`); put meaning in the surrounding text.                                                      |
+| `Icon`        | A decorative icon from the registry (`aria-hidden`); put meaning in the surrounding text.                          |
 | `Switch`      | An on/off setting that applies at once.                                                                            |
-| `Checkbox`    | A choice that is submitted later; supports the indeterminate state.                                                       |
+| `Checkbox`    | A choice that is submitted later; supports the indeterminate state.                                                |
 | `RadioGroup`  | One choice among a few visible options; arrow keys move and select.                                                |
 | `TextField`   | Text input with label, description and error text tied by `aria-describedby`; `pointer` maps problem errors to it. |
 | `Select`      | One choice among many, as a listbox popup.                                                                         |
@@ -108,7 +114,7 @@ Check each of these before a component or view is done:
 - [ ] Status never relies on colour alone: an icon and a word go with every status colour.
 - [ ] Text and controls meet contrast (4.5:1 for text, 3:1 for focus rings and control borders) in Day, Evening and high contrast; using token roles keeps you there.
 - [ ] Targets are at least `--target-min` (24 px), and `--touch-target` (44 px) in compact mode.
-- [ ] Under `prefers-reduced-motion`, window, popover and menu movement becomes a fade of at most `--duration-fast`; busy indicators may keep a slow pulse.
+- [ ] Under reduced motion, window, popover and menu movement becomes a fade of at most `--duration-fast`; busy indicators may keep a slow pulse. Select on `:global([data-motion="reduce"])`, not the media query: the shell sets the attribute from the system setting or the person's preference, on the page and inside every module's shadow root.
 - [ ] Changes that happen out of sight (selection counts, saved, failed) are announced in a live region.
 - [ ] Tests cover the states (empty, loading, error, populated), the keyboard behaviour and an axe check (`axeViolations` in `web/packages/ui/test/axe.ts`).
 

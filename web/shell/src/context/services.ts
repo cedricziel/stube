@@ -49,36 +49,100 @@ type Query = (query: string) => {
   removeEventListener(type: "change", cb: () => void): void;
 };
 
-/** Theme from the system's media queries; desktop preferences override it later (group 23). */
-export function mediaTheme(matchMedia: Query): ThemeState {
+/** The person's choices; `"system"` (or anything unknown) follows the media queries. */
+export interface Preferences {
+  /** `"light"`, `"dark"` or `"system"`. */
+  readonly theme: string;
+  /** `"more"` or `"system"`. */
+  readonly contrast: string;
+  /** `"reduced"` or `"system"`. */
+  readonly motion: string;
+}
+
+export interface ShellTheme {
+  /** What modules see; read-only, so only the shell changes the preferences. */
+  readonly state: ThemeState;
+  /** Applies the person's choices on top of the system settings. */
+  readonly prefer: (preferences: Preferences) => void;
+}
+
+const SYSTEM: Preferences = {
+  theme: "system",
+  contrast: "system",
+  motion: "system",
+};
+
+/** Theme from the desktop preferences, falling back to the system's media queries. */
+export function shellTheme(matchMedia: Query): ShellTheme {
   const queries = {
     dark: matchMedia("(prefers-color-scheme: dark)"),
     more: matchMedia("(prefers-contrast: more)"),
     reduce: matchMedia("(prefers-reduced-motion: reduce)"),
   };
-  const theme: ThemeState = {
+  let chosen = SYSTEM;
+  const listeners = new Set<(theme: ThemeState) => void>();
+  const changed = (): void => {
+    for (const cb of listeners) cb(state);
+  };
+  for (const query of Object.values(queries))
+    query.addEventListener("change", changed);
+  const state: ThemeState = {
     get scheme() {
+      if (chosen.theme === "light" || chosen.theme === "dark")
+        return chosen.theme;
       return queries.dark.matches ? "dark" : "light";
     },
     get contrast() {
-      return queries.more.matches ? "more" : "normal";
+      return chosen.contrast === "more" || queries.more.matches
+        ? "more"
+        : "normal";
     },
     get reducedMotion() {
-      return queries.reduce.matches;
+      return chosen.motion === "reduced" || queries.reduce.matches;
     },
     onChange(cb) {
-      const changed = (): void => {
+      // One entry per subscription, so subscribing a callback twice needs two unsubscribes.
+      const entry = (theme: ThemeState): void => {
         cb(theme);
       };
-      for (const query of Object.values(queries))
-        query.addEventListener("change", changed);
+      listeners.add(entry);
       return () => {
-        for (const query of Object.values(queries))
-          query.removeEventListener("change", changed);
+        listeners.delete(entry);
       };
     },
   };
-  return theme;
+  return {
+    state,
+    prefer: (preferences) => {
+      chosen = preferences;
+      changed();
+    },
+  };
+}
+
+/**
+ * Mirrors the theme into `data-theme`, `data-contrast` and `data-motion` on `el`, which the
+ * token and component styles select on. `only` limits it to some of them.
+ */
+export function reflectTheme(
+  theme: ThemeState,
+  el: HTMLElement,
+  only: readonly ("theme" | "contrast" | "motion")[] = [
+    "theme",
+    "contrast",
+    "motion",
+  ],
+): () => void {
+  const apply = (): void => {
+    const values = {
+      theme: theme.scheme,
+      contrast: theme.contrast,
+      motion: theme.reducedMotion ? "reduce" : "normal",
+    };
+    for (const name of only) el.dataset[name] = values[name];
+  };
+  apply();
+  return theme.onChange(apply);
 }
 
 export function createServices(options: ServicesOptions): ModuleServices {

@@ -425,9 +425,7 @@
     opacity: 1;
   }
 
-  @media (prefers-reduced-motion: reduce) {
-    .se::after {
-      transition: none;
-    }
+  :global([data-motion="reduce"]) .se::after {
+    transition: none;
   }
 </style>

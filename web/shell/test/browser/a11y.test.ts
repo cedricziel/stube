@@ -1,11 +1,23 @@
+import "@stube/tokens/tokens.css";
+import { createTestContext } from "@stube/sdk/testing";
+import { Switch } from "@stube/ui";
 import { createRawSnippet, flushSync, mount, tick, unmount } from "svelte";
 import { afterEach, describe, expect, it } from "vitest";
 import { userEvent } from "vitest/browser";
+import { shellTheme } from "../../src/context/services.ts";
 import type { Windows } from "../../src/context/windows.ts";
 import Desktop from "../../src/desktop/Desktop.svelte";
 import { ShellKeys } from "../../src/keys/keys.ts";
 import { cycleRegion } from "../../src/keys/regions.ts";
+import { ModuleLoader } from "../../src/loader/loader.ts";
 import { filesFixture, windowsFixture } from "../fixtures.ts";
+
+/** System settings that request nothing. */
+const noMedia = () => ({
+  matches: false,
+  addEventListener: () => undefined,
+  removeEventListener: () => undefined,
+});
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
@@ -172,5 +184,47 @@ describe("desktop accessibility", () => {
     expect(frame(id).inert).toBe(true);
     button(id, "First").focus();
     expect(document.activeElement).not.toBe(button(id, "First"));
+  });
+
+  it("reduced_motion_disables_animation", async () => {
+    const theme = shellTheme(noMedia);
+    const files = filesFixture();
+    const loader = new ModuleLoader({
+      contract: "1.0.0",
+      svelte: "5.60.2",
+      manifestSvelte: "5.60.2",
+      importModule: () =>
+        Promise.resolve({
+          mount: (el: HTMLElement) => {
+            const view = mount(Switch, {
+              target: el,
+              props: { label: "Wi-Fi" },
+            });
+            return { unmount: () => unmount(view) };
+          },
+        }),
+      // Vite injects the components' styles into the page, as `vite dev` does for the shell.
+      sharedStyles: () => document.querySelectorAll("style"),
+    });
+    const host = document.createElement("div");
+    document.body.append(host);
+    const abort = new AbortController();
+    cleanup.push(() => {
+      abort.abort();
+    });
+    const ctx = {
+      ...createTestContext({ module: files }),
+      theme: theme.state,
+      signal: abort.signal,
+    };
+    const handle = await loader.mount(host, files, ctx);
+    cleanup.push(() => handle.unmount());
+    const thumb = host.shadowRoot?.querySelector(".thumb");
+    if (!thumb) throw new Error("no switch in the shadow root");
+    const duration = () => getComputedStyle(thumb).transitionDuration;
+    expect(duration()).not.toBe("0s");
+
+    theme.prefer({ theme: "system", contrast: "system", motion: "reduced" });
+    expect(duration()).toBe("0s");
   });
 });

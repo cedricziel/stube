@@ -2,10 +2,14 @@ import "@stube/tokens/tokens.css";
 import "./shell.css";
 import { mount } from "svelte";
 import BootFailed from "./BootFailed.svelte";
+import { reflectTheme, shellTheme } from "./context/services.ts";
 import { boot } from "./boot/boot.ts";
 import { browserSupported } from "./unsupported.ts";
 
 async function start(target: HTMLElement): Promise<void> {
+  // Before boot, so the boot error page follows the system settings too.
+  const theme = shellTheme((query) => window.matchMedia(query));
+  reflectTheme(theme.state, document.documentElement);
   try {
     const [booted, { startDesktop }] = await Promise.all([
       boot({
@@ -16,7 +20,7 @@ async function start(target: HTMLElement): Promise<void> {
       }),
       import("./desktop.ts"),
     ]);
-    if (booted) await startDesktop(target, booted);
+    if (booted) await startDesktop(target, booted, theme);
   } catch (error) {
     console.error(error);
     mount(BootFailed, { target });

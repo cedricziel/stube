@@ -4,6 +4,7 @@
  */
 import type { ModuleBundle, ModuleContext, MountHandle } from "@stube/sdk";
 import type { ManifestModule } from "../boot/types.ts";
+import { reflectTheme } from "../context/services.ts";
 
 /** Why a module could not be loaded; shown in its window's error panel. */
 export class LoadError extends Error {
@@ -145,6 +146,13 @@ export class ModuleLoader {
     ];
     const container = document.createElement("div");
     container.className = "module";
+    // Selectors cannot see the page's attributes from inside a shadow root, so motion is
+    // repeated here. Theme and contrast reach it as inherited token values instead; a
+    // `data-theme` here would let the copied token sheet override the contrast set.
+    const unreflect = reflectTheme(ctx.theme, container, ["motion"]);
+    // The window may have closed while the bundle loaded.
+    if (ctx.signal.aborted) unreflect();
+    else ctx.signal.addEventListener("abort", unreflect, { once: true });
     // Styles first, so the module's first layout and measurements see them.
     const styled = styles
       .filter((style) => style instanceof HTMLLinkElement)

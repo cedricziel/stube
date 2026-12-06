@@ -7,6 +7,7 @@ import shared from "@stube/sdk/shared-specifiers.json";
 import { mount } from "svelte";
 import App from "./App.svelte";
 import type { Booted } from "./boot/boot.ts";
+import type { ShellTheme } from "./context/services.ts";
 import { createShell } from "./context/shell.ts";
 import { syncLocation } from "./desktop/deeplink.ts";
 import { ManifestWatch } from "./desktop/updates.ts";
@@ -16,10 +17,11 @@ import { importModule } from "./system.ts";
 export async function startDesktop(
   target: HTMLElement,
   booted: Booted,
+  theme: ShellTheme,
 ): Promise<void> {
   const shell = createShell(booted, {
     fetch: (input, init) => fetch(input, init),
-    matchMedia: (query) => window.matchMedia(query),
+    theme,
     openPopup: (url) => window.open(url, "stube-sign-in", "popup"),
     channel: (name) => new BroadcastChannel(name),
     assign: (url) => {
