@@ -14,6 +14,7 @@ mod module;
 pub mod principal;
 pub mod problem;
 mod registry;
+pub mod route;
 pub mod scope;
 pub mod sealer;
 pub mod snapshot;
@@ -28,6 +29,10 @@ pub mod db {
     pub use sqlx;
 }
 
+/// The `utoipa` crate (`OpenAPI` 3.1 types and derive macros) modules use to describe
+/// their operations in a route contribution (R65).
+pub use utoipa as openapi;
+
 /// The `semver` crate, whose `Version` the contract API uses.
 pub use semver;
 /// The `time` crate, whose `OffsetDateTime` the contract API uses.
@@ -38,6 +43,7 @@ pub use contributions::{
     DuplicateValidator, Validators,
 };
 pub use ctx::{CapabilityError, ModuleConfigError, ModuleCtx, ModuleMetrics};
+pub use http::HouseholdPrincipal;
 pub use ids::{AccountId, GlobalId, HouseholdId, Id, IdError, IdKind, SessionId};
 pub use migration::Migration;
 pub use module::{Capability, Hosts, MODULE_CONTRACT_VERSION, Manifest, Module, ModuleError};
@@ -47,6 +53,10 @@ pub use principal::{
 };
 pub use problem::{CoreProblem, FieldError, Problem};
 pub use registry::{CORE_ID, ModulesConfig, RESERVED_IDS, Registry, RegistryError, StartupOrder};
+pub use route::{
+    AuthMethods, Deprecation, DeprecationError, ErrorFormat, IdempotencyMode, ProtocolMethods,
+    ProtocolSpec, RouteMeta, RouteSpec, ScopeLevel,
+};
 pub use scope::{Actor, EventRef, HouseholdTx, JobRef, TxScope, TxSource};
 pub use snapshot::{BackfillDecl, SnapshotPage, SnapshotRecord, SnapshotSource};
 pub use well_known::WellKnownClaim;

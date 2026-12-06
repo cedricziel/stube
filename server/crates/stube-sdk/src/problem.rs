@@ -419,6 +419,18 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn problem_response_has_problem_json_content_type_and_status() {
+        for problem in CoreProblem::ALL {
+            let (status, headers, body) = render(Problem::core(problem)).await;
+
+            assert_eq!(status, problem.status(), "{problem:?}");
+            assert_eq!(headers[CONTENT_TYPE], PROBLEM_JSON, "{problem:?}");
+            assert_eq!(body["status"], status.as_u16(), "{problem:?}");
+            assert_eq!(body["type"], problem.type_uri(), "{problem:?}");
+        }
+    }
+
+    #[tokio::test]
     async fn renders_rfc9457_members() {
         let (status, headers, body) = render(Problem::core(CoreProblem::Conflict)).await;
 
