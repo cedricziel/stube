@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use http::header::{CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, REFERRER_POLICY};
 use http::{HeaderMap, HeaderValue, StatusCode};
 use stube_db::Db;
@@ -24,13 +24,14 @@ mod api;
 mod callback;
 mod flow;
 mod login;
+mod logout;
 mod return_to;
 mod session;
 mod store;
 mod sweeper;
 
 /// The paths the BFF serves.
-pub const PATHS: [&str; 3] = ["/bff/session", "/bff/login", "/bff/callback"];
+pub const PATHS: [&str; 4] = ["/bff/session", "/bff/login", "/bff/callback", "/bff/logout"];
 
 const NO_STORE: HeaderValue = HeaderValue::from_static("no-store");
 
@@ -96,6 +97,7 @@ pub(crate) fn router(services: BffServices) -> Router {
         .route("/bff/session", get(session::session))
         .route("/bff/login", get(login::login))
         .route("/bff/callback", get(callback::callback))
+        .route("/bff/logout", post(logout::logout))
         .with_state(Arc::new(services))
 }
 
@@ -110,6 +112,13 @@ fn cookies(headers: &HeaderMap) -> impl Iterator<Item = (&str, &str)> {
             let (name, value) = pair.trim().split_once('=')?;
             Some((name.trim(), value.trim()))
         })
+}
+
+/// The first non-empty value of cookie `name`, as the gateway picks it.
+fn cookie<'h>(headers: &'h HeaderMap, name: &str) -> Option<&'h str> {
+    cookies(headers)
+        .find(|(n, value)| *n == name && !value.is_empty())
+        .map(|(_, value)| value)
 }
 
 /// A `Set-Cookie` value for a `__Host-` cookie.

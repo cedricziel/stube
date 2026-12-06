@@ -391,7 +391,7 @@ pub(crate) async fn drop_family(
     }
 }
 
-async fn delete_id(tx: &mut InstanceTx, id: Uuid) -> Result<(), StoreError> {
+pub(crate) async fn delete_id(tx: &mut InstanceTx, id: Uuid) -> Result<(), StoreError> {
     sqlx::query("DELETE FROM core.web_sessions WHERE id = $1")
         .bind(id)
         .execute(tx.conn())
@@ -405,6 +405,21 @@ pub(crate) fn csrf_token(secret: &[u8]) -> String {
         .unwrap_or_else(|_| unreachable!("HMAC takes keys of any length"));
     mac.update(CSRF_MESSAGE);
     URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes())
+}
+
+/// Locks the session behind `cookie` until `tx` ends, expired or not, and
+/// returns its id and CSRF token; `None` without one.
+pub(crate) async fn lock_for_logout(
+    tx: &mut InstanceTx,
+    cookie: &str,
+) -> Result<Option<(Uuid, String)>, StoreError> {
+    let row: Option<(Uuid, Vec<u8>)> = sqlx::query_as(
+        "SELECT id, csrf_secret FROM core.web_sessions WHERE token_hash = $1 FOR UPDATE",
+    )
+    .bind(hash(cookie).as_slice())
+    .fetch_optional(tx.conn())
+    .await?;
+    Ok(row.map(|(id, secret)| (id, csrf_token(&secret))))
 }
 
 /// Deletes the session behind `cookie`, if any.

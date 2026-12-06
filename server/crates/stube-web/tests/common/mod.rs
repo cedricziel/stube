@@ -225,6 +225,25 @@ impl Harness {
         uri: &str,
         form: Option<String>,
     ) -> Answer {
+        self.send_with(browser, method, uri, form, &[]).await
+    }
+
+    /// `POST uri` from `browser` with `headers` and no body.
+    pub async fn post(&self, browser: &mut Browser, uri: &str, headers: &[(&str, &str)]) -> Answer {
+        self.send_with(browser, Method::POST, uri, None, headers)
+            .await
+    }
+
+    /// Sends a request with `headers` from `browser`, keeping the cookies it
+    /// sets.
+    async fn send_with(
+        &self,
+        browser: &mut Browser,
+        method: Method,
+        uri: &str,
+        form: Option<String>,
+        headers: &[(&str, &str)],
+    ) -> Answer {
         let uri = uri.strip_prefix(ORIGIN).unwrap_or(uri);
         let mut request =
             Request::builder()
@@ -234,6 +253,9 @@ impl Harness {
                     [192, 0, 2, 10],
                     40000,
                 ))));
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
         if !browser.jar.is_empty() {
             let cookies: Vec<String> = browser
                 .jar
@@ -315,6 +337,95 @@ impl Harness {
             "{answer:?}"
         );
         answer
+    }
+
+    /// A member of "Home" signed in to the web desktop.
+    pub async fn web_member(&self) -> (Browser, HouseholdId, AccountId) {
+        let household = self.household("Home").await;
+        let account = self.account("alice").await;
+        self.member(household, account, "member").await;
+        let mut browser = self.signed_in(account).await;
+        let callback = self.sign_in_until_callback(&mut browser, "").await;
+        let done = self.get(&mut browser, callback.location().unwrap()).await;
+        assert_eq!(done.status, StatusCode::SEE_OTHER, "{}", done.body);
+        (browser, household, account)
+    }
+
+    /// Makes `account` an instance admin.
+    pub async fn make_instance_admin(&self, account: AccountId) {
+        let mut tx = self.db().instance_tx().await.unwrap();
+        sqlx::query("UPDATE core.accounts SET instance_admin = true WHERE id = $1")
+            .bind(account)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    /// Stores an instance-admin family beside the household family of the
+    /// only web session, as the admin callback will, for the instance
+    /// admin signed in by `browser`; returns its `sid`.
+    pub async fn add_admin_family(&self, browser: &mut Browser) -> uuid::Uuid {
+        use base64::Engine as _;
+        use sha2::Digest as _;
+        let verifier = "admin-verifier-0123456789-0123456789-0123456789";
+        let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .encode(sha2::Sha256::digest(verifier.as_bytes()));
+        let authorize = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("response_type", "code")
+            .append_pair("client_id", "stube-web")
+            .append_pair("redirect_uri", &format!("{ORIGIN}/bff/callback"))
+            .append_pair("scope", "openid instance:admin")
+            .append_pair("state", "admin-state")
+            .append_pair("nonce", "admin-nonce")
+            .append_pair("code_challenge", &challenge)
+            .append_pair("code_challenge_method", "S256")
+            .append_pair("resource", &format!("{ORIGIN}/api"))
+            .finish();
+        let callback = self
+            .authorize_until_callback(browser, &format!("/oauth/authorize?{authorize}"))
+            .await;
+        let location = url::Url::parse(callback.location().unwrap()).unwrap();
+        let code = location
+            .query_pairs()
+            .find(|(k, _)| k == "code")
+            .unwrap()
+            .1
+            .into_owned();
+        let grant = self
+            .bff
+            .tokens
+            .exchange_code(&code, verifier)
+            .await
+            .unwrap();
+        assert_eq!(grant.household, None);
+        let mut tx = self.db().instance_tx().await.unwrap();
+        let id: uuid::Uuid = sqlx::query_scalar("SELECT id FROM core.web_sessions")
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+        let sealed = self
+            .bff
+            .sealer
+            .seal(
+                "stube/web-session/admin/v1",
+                id.as_bytes(),
+                grant.refresh_token.unwrap().expose().as_bytes(),
+            )
+            .unwrap();
+        sqlx::query(
+            "UPDATE core.web_sessions SET admin_refresh_sealed = $2, admin_sid = $3, \
+               admin_auth_time = $4 WHERE id = $1",
+        )
+        .bind(id)
+        .bind(sealed)
+        .bind(grant.sid)
+        .bind(grant.auth_time)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        grant.sid
     }
 
     /// How many web sessions are stored.
