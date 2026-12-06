@@ -19,6 +19,7 @@ The web shell, the general app and how modules ship UI to them are defined by th
 | UI                               | Location                              | Rules                                                                                               |
 | -------------------------------- | ------------------------------------- | --------------------------------------------------------------------------------------------------- |
 | Design tokens and shared widgets | `clients/packages/stube_ui`           | The only source of colours, type, spacing and icons. Apps and modules never hard-code them.         |
+| Web tokens and shared components | `@stube/tokens`, `@stube/ui` (`web/packages/`) | Web tokens are generated from `design/tokens/`; the components are built on them. See [Shared web components](#shared-web-components). |
 | Auth, sync, server discovery     | `clients/packages/stube_core`         | Screens use it; they never handle tokens or cursors themselves.                                     |
 | API calls                        | the generated `stube_api` package     | Regenerated from OpenAPI, never edited by hand and never bypassed with hand-written HTTP.           |
 | App screens | one package per app in the `clients/` workspace (none exist yet) | Compose `stube_ui` widgets. A widget used by two apps moves into `stube_ui`.                        |
@@ -48,12 +49,75 @@ export default defineConfig({
 - `vite dev` proxies `/api`, `/bff` and `/ui` to `STUBE_DEV_SERVER` (or the `devServer` option).
 - Unit-test `mount` with `createTestContext` from `@stube/sdk/testing`.
 
+## Shared web components
+
+`@stube/ui` (client-architecture design D20) holds the shared Svelte components. Each one follows its WAI-ARIA Authoring Practices pattern and takes its looks only from tokens. Use them before writing your own; a test checks that this table matches the package's exports.
+
+| Component     | Use it for                                                                                                         |
+| ------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `Button`      | Actions. Variants `primary`, `secondary`, `quiet`, `danger`; `loading` sets `aria-busy` and blocks clicks.          |
+| `IconButton`  | Icon-only actions. `label` is required and becomes the accessible name.                                            |
+| `Icon`        | A decorative icon from the registry (`aria-hidden`); put meaning in the surrounding text.                                                      |
+| `Switch`      | An on/off setting that applies at once.                                                                            |
+| `Checkbox`    | A choice that is submitted later; supports the indeterminate state.                                                       |
+| `RadioGroup`  | One choice among a few visible options; arrow keys move and select.                                                |
+| `TextField`   | Text input with label, description and error text tied by `aria-describedby`; `pointer` maps problem errors to it. |
+| `Select`      | One choice among many, as a listbox popup.                                                                         |
+| `Popover`     | Non-modal content anchored to a trigger.                                                                           |
+| `Tooltip`     | A short label shown on hover or focus. Never put interactive content in it.                                        |
+| `MenuButton`  | A button that opens a `Menu`.                                                                                      |
+| `Menu`        | A list of commands with arrow keys and type-ahead.                                                                 |
+| `Dialog`      | Modal content: traps focus, closes on `Escape`, returns focus to its opener.                                       |
+| `Tabs`        | Switching between views in one place; automatic activation.                                                        |
+| `Toolbar`     | A row of controls that is one tab stop, with arrow keys inside.                                                    |
+| `ListView`    | A virtualised list with single or multiple selection; one tab stop; can be a drag source.                          |
+| `GridView`    | The same as `ListView` laid out as a grid of tiles.                                                                |
+| `Breadcrumbs` | The path to the current location; the last item has `aria-current="page"`.                                         |
+| `ProgressBar` | Determinate or indeterminate progress with a label.                                                                |
+| `Spinner`     | Short waits where progress is unknown.                                                                             |
+| `EmptyState`  | An empty list or view: one icon in a soft tile, a title and an optional action.                                    |
+| `ProblemView` | A server problem: shows its `title` and `detail` and picks actions by problem `type`, never by status.             |
+| `SchemaForm`  | A settings form rendered from a JSON Schema; submits only changed keys as a merge patch.                           |
+
+## Token roles
+
+A test checks that every custom property named in this section, the component table and the accessibility checklist is defined in `tokens.css`. Components and module UI read these CSS custom properties from `@stube/tokens`; never write a raw colour, size or duration. Each colour role has a Day, an Evening and a high-contrast value, so pick a role by meaning, not by how it looks in one theme.
+
+- Surfaces: `--surface` (window bodies, pages), `--surface-raised` (menus, dialogs, popovers), `--surface-sunken` (sidebars, wells, inputs on raised surfaces), `--surface-hover` (hover fill of rows, menu items and quiet buttons).
+- Lines: `--line` (dividers; never the only boundary of a control), `--line-strong` (control borders), `--edge` (window and overlay edges).
+- Text: `--ink`, `--ink-muted` (secondary text), `--ink-disabled`.
+- Accent: `--accent` (primary buttons, selection, links), `--accent-hover`, `--on-accent` (text on accent), `--accent-soft` (selected rows and tiles), `--accent-ink` (accent text on soft fills).
+- Status: `--success`, `--warning`, `--danger`, `--info`, each with a `-soft` fill (for example `--danger-soft`); `--on-danger` is text on `--danger`.
+- Glow: `--glow`, `--on-glow`, `--glow-soft`, `--glow-ink` are reserved for the dock, the mini player, now-playing and unread indicators; the ESLint rule `stube/glow-allow-list` rejects them elsewhere.
+- Overlays: `--scrim` behind modal dialogs; `--shadow-rest`, `--shadow-overlay` and `--shadow-window` for depth; `--layer-menu` and `--layer-modal` for stacking.
+- Type: the classes from `typography.css`, or inside components `font: var(--type-body)` with `letter-spacing: var(--type-body-tracking)` (also `-label`, `-meta`, `-heading`, `-title`, `-display`, `-code`, and `-body-touch` in compact mode).
+- Spacing and shape: `--space-1` to `--space-6`, `--space-8`, `--space-10`, `--space-12`, `--space-16`, `--radius-xs` to `--radius-xl` and `--radius-full`, `--control-sm`, `--control-md`, `--control-lg`, `--icon-sm`, `--icon-md`, `--icon-lg`, `--target-min`, `--touch-target`.
+- Motion: `--duration-fast` (hover, toggles), `--duration-base` (menus, popovers), `--duration-slow` (windows), with `--easing-standard`, `--easing-enter` and `--easing-exit`.
+- State: `--focus-ring` for every focus indicator, `--opacity-disabled` for disabled controls.
+
+## Accessibility checklist
+
+Check each of these before a component or view is done:
+
+- [ ] Every interactive element has an accessible name; icon-only controls use `IconButton` with a `label`.
+- [ ] Keyboard alone reaches and operates everything: Tab order follows reading order, Enter and Space activate, Escape closes the innermost popup, arrow keys move inside lists, grids, menus, tabs and toolbars.
+- [ ] A list, grid, toolbar or tab list is one tab stop.
+- [ ] Focus shows `box-shadow: var(--focus-ring)` on `:focus-visible` and is never removed.
+- [ ] Opening a dialog or menu moves focus into it; closing returns focus to the control that opened it.
+- [ ] Labels, descriptions and errors are tied to their control (`aria-describedby`, `aria-invalid`); errors come from the problem's JSON pointers.
+- [ ] Status never relies on colour alone: an icon and a word go with every status colour.
+- [ ] Text and controls meet contrast (4.5:1 for text, 3:1 for focus rings and control borders) in Day, Evening and high contrast; using token roles keeps you there.
+- [ ] Targets are at least `--target-min` (24 px), and `--touch-target` (44 px) in compact mode.
+- [ ] Under `prefers-reduced-motion`, window, popover and menu movement becomes a fade of at most `--duration-fast`; busy indicators may keep a slow pulse.
+- [ ] Changes that happen out of sight (selection counts, saved, failed) are announced in a live region.
+- [ ] Tests cover the states (empty, loading, error, populated), the keyboard behaviour and an axe check (`axeViolations` in `web/packages/ui/test/axe.ts`).
+
 ## Building a component
 
-1. Check `stube_ui` for an existing widget before creating one.
+1. Check `stube_ui` (Flutter) or `@stube/ui` (web) for an existing component before creating one.
 2. Read every visual value from the theme tokens. The build reads them from `design/tokens/` (client-architecture), whose values come from the design handoff in `docs/design/tokens.json`; the design principles and component rules are in `docs/design/README.md`.
-3. Give every interactive element a semantics label and full keyboard support (focus, Enter, Escape, arrow keys where a list is involved).
-4. Cover the component's states (empty, loading, error, populated) and its semantics in widget tests; write each test first.
+3. Give every interactive element a semantics label and full keyboard support (focus, Enter, Escape, arrow keys where a list is involved). On the web, meet the [accessibility checklist](#accessibility-checklist).
+4. Cover the component's states (empty, loading, error, populated) and its semantics in widget or component tests; write each test first.
 5. Show errors from the server's problem `title` and `detail`, keyed by the problem `type`, never by status code alone.
 
 ## Before you report done
