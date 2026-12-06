@@ -206,9 +206,43 @@ export function toggleMaximise(desktop: Desktop, id: string): Desktop {
   );
 }
 
+/** Returns a snapped or maximised window to its geometry from before. */
+export function unsnap(desktop: Desktop, id: string): Desktop {
+  return update(desktop, id, (w) =>
+    w.snapped ? free(w, w.snapped.restore) : w,
+  );
+}
+
 /** Snaps a window to `zone` from the keyboard or the window menu. */
 export function snap(desktop: Desktop, id: string, zone: SnapZone): Desktop {
   return update(focus(desktop, id), id, (w) => snapTo(w, zone, desktop.area));
+}
+
+/**
+ * Moves a window by `delta` from the keyboard, keeping the title bar reachable. Like a drag, a
+ * snapped or maximised window gets its previous size back.
+ */
+export function nudge(desktop: Desktop, id: string, delta: Point): Desktop {
+  return update(desktop, id, (w) => {
+    const { width, height } = w.snapped?.restore ?? w.rect;
+    const rect = {
+      x: w.rect.x + delta.x,
+      y: w.rect.y + delta.y,
+      width,
+      height,
+    };
+    return free(w, reachable(rect, desktop.area));
+  });
+}
+
+/** Grows or shrinks a window's bottom-right corner by `delta` from the keyboard. */
+export function grow(desktop: Desktop, id: string, delta: Point): Desktop {
+  const rect = desktop.windows.find((w) => w.id === id)?.rect;
+  if (!rect) return desktop;
+  return resize(desktop, id, "se", {
+    x: rect.x + rect.width + delta.x,
+    y: rect.y + rect.height + delta.y,
+  });
 }
 
 /** Where `pointer` holds the window, for the `move` calls of one drag. */

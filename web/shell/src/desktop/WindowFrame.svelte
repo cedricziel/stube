@@ -7,7 +7,7 @@
   } from "@stube/ui";
   import type { Snippet } from "svelte";
   import { on } from "svelte/events";
-  import type { WindowEntry, Windows } from "../context/windows.ts";
+  import type { AdjustMode, WindowEntry, Windows } from "../context/windows.ts";
   import * as wm from "../wm/index.ts";
   import { pointerDrag } from "./pointer.ts";
 
@@ -47,6 +47,9 @@
 
   const uid = $props.id();
   const maximised = $derived(state.snapped?.zone === "maximised");
+  const adjusting = $derived(
+    windows.adjusting?.id === state.id ? windows.adjusting.mode : null,
+  );
 
   const at = (event: PointerEvent): wm.Point => {
     const box = area();
@@ -137,7 +140,15 @@
       onselect: close,
     },
   ]);
+  const hint = $derived(
+    `${adjusting === "resize" ? "Resize" : "Move"} with the arrow keys, Shift for 1 px. Enter to finish, Escape to cancel.`,
+  );
+  const adjust = (mode: AdjustMode) => () => {
+    windows.startAdjust(state.id, mode);
+  };
   const menuItems: readonly MenuItem[] = $derived([
+    { id: "move", label: "Move", onselect: adjust("move") },
+    { id: "resize", label: "Resize", onselect: adjust("resize") },
     ...controls.slice(0, 2),
     { id: "snap-left", label: "Snap left", onselect: snapTo("left") },
     { id: "snap-right", label: "Snap right", onselect: snapTo("right") },
@@ -149,6 +160,8 @@
   class="window"
   class:focused
   class:maximised
+  class:adjusting
+  data-window={state.id}
   aria-labelledby="{uid}-title"
   hidden={state.minimised}
   inert={state.minimised}
@@ -195,6 +208,11 @@
     </div>
   </header>
   <div class="body">{@render children()}</div>
+  {#if adjusting}
+    <p class="adjust-hint" aria-hidden="true">{hint}</p>
+  {/if}
+  <!-- Always present, so screen readers announce the text when it appears. -->
+  <span class="visually-hidden" role="status">{adjusting ? hint : ""}</span>
   {#if !maximised}
     {#each EDGES as edge (edge)}
       <div
@@ -221,6 +239,34 @@
 
   .window.focused {
     box-shadow: var(--shadow-window);
+  }
+
+  .window.adjusting {
+    box-shadow: var(--shadow-window), var(--focus-ring);
+  }
+
+  .adjust-hint {
+    position: absolute;
+    inset-block-start: calc(var(--titlebar) + var(--space-3));
+    inset-inline: var(--space-3);
+    z-index: 2;
+    margin: 0;
+    padding: var(--space-2) var(--space-3);
+    border-radius: var(--radius-md);
+    background: var(--surface-raised);
+    box-shadow: var(--shadow-overlay);
+    color: var(--ink);
+    font: var(--type-body);
+    text-align: center;
+  }
+
+  .visually-hidden {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 
   .window.maximised {

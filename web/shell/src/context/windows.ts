@@ -25,6 +25,9 @@ export interface WindowEntry {
   readonly turnedOff: boolean;
 }
 
+/** A keyboard move or resize from the window menu (design D14). */
+export type AdjustMode = "move" | "resize";
+
 export interface OpenOptions {
   /** Module-qualified route; the module's root when absent or outside the module. */
   readonly route?: string | undefined;
@@ -87,6 +90,11 @@ export class Windows {
   /** Last reported `[focused, state]` per window, to fire `onStateChange` only on change. */
   readonly #states = new Map<string, string>();
   readonly #options: WindowsOptions;
+  #adjust: {
+    readonly id: string;
+    readonly mode: AdjustMode;
+    readonly before: wm.WindowState;
+  } | null = null;
   /** Makes the getters reactive in Svelte components and effects. */
   readonly #track = createSubscriber((update) => this.subscribe(update));
 
@@ -186,6 +194,7 @@ export class Windows {
     windows: readonly wm.WindowState[],
     entries: readonly Pick<WindowEntry, "id" | "module" | "route">[],
   ): void {
+    this.#adjust = null;
     this.#entries.clear();
     this.#listeners.clear();
     this.#states.clear();
@@ -221,6 +230,50 @@ export class Windows {
     this.#setDesktop(wm.toggleMaximise(this.#desktop, id));
   }
 
+  /** The window being moved or resized from the keyboard, if any. */
+  get adjusting(): { id: string; mode: AdjustMode } | null {
+    this.#track();
+    const adjust = this.#adjust;
+    return adjust && { id: adjust.id, mode: adjust.mode };
+  }
+
+  /** Starts a keyboard move or resize of a window, focusing it; `adjustBy` then changes it. */
+  startAdjust(id: string, mode: AdjustMode): void {
+    this.endAdjust(true);
+    const before = this.#desktop.windows.find((w) => w.id === id);
+    if (!before) return;
+    this.#adjust = { id, mode, before };
+    this.focus(id);
+  }
+
+  /** Moves the window, or its bottom-right corner when resizing, by `delta` pixels. */
+  adjustBy(delta: wm.Point): void {
+    const adjust = this.#adjust;
+    if (!adjust) return;
+    const change = adjust.mode === "move" ? wm.nudge : wm.grow;
+    this.#setDesktop(change(this.#desktop, adjust.id, delta));
+  }
+
+  /** Ends a keyboard move or resize; without `keep` the window gets its geometry back. */
+  endAdjust(keep: boolean): void {
+    const adjust = this.#adjust;
+    if (!adjust) return;
+    this.#adjust = null;
+    if (keep) this.#emit();
+    else {
+      const desktop = {
+        ...this.#desktop,
+        windows: this.#desktop.windows.map((w) =>
+          w.id === adjust.id
+            ? { ...w, rect: adjust.before.rect, snapped: adjust.before.snapped }
+            : w,
+        ),
+      };
+      // The area may have shrunk since the move started.
+      this.#setDesktop(wm.setArea(desktop, desktop.area));
+    }
+  }
+
   /** Applies a window-manager change made by the desktop components (move, resize, snap). */
   update(change: (desktop: wm.Desktop) => wm.Desktop): void {
     this.#setDesktop(change(this.#desktop));
@@ -234,6 +287,7 @@ export class Windows {
     if (!this.#entries.get(id)?.turnedOff && !(await this.#guardsAllow(id)))
       return false;
     if (!this.#entries.delete(id)) return true;
+    if (this.#adjust?.id === id) this.#adjust = null;
     this.#listeners.delete(id);
     this.#states.delete(id);
     this.#setDesktop(wm.close(this.#desktop, id));
@@ -344,6 +398,9 @@ export class Windows {
 
   #setDesktop(desktop: wm.Desktop): void {
     this.#desktop = desktop;
+    // Focusing another window ends a keyboard move or resize where it is.
+    if (this.#adjust && wm.focused(desktop)?.id !== this.#adjust.id)
+      this.#adjust = null;
     for (const [id, listeners] of this.#listeners) {
       const { focused, state } = this.handleState(id);
       const key = `${String(focused)} ${state}`;
