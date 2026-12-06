@@ -162,7 +162,7 @@ The server SHALL apply embedded migrations at startup: the `core` schema first, 
 
 ### Requirement: Migrations change schema only
 
-Migrations SHALL contain only schema statements on their own schema. The server SHALL refuse a migration with a top-level `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `COPY` or `DO`, a data-modifying statement (`INSERT`, `UPDATE`, `DELETE` or `MERGE`) inside a `WITH` clause, dollar-quoted code outside a function or procedure definition, references to other schemas except the core isolation helpers, or row-level security and policy statements.
+Migrations SHALL contain only schema statements on their own schema. The server SHALL refuse a migration with a top-level `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `COPY`, `TRUNCATE` or `DO`, a data-modifying statement (`INSERT`, `UPDATE`, `DELETE` or `MERGE`) inside a `WITH` clause, dollar-quoted code outside a function or procedure definition, references to other schemas except the core isolation helpers, or row-level security and policy statements.
 
 #### Scenario: Backfill in a migration
 
