@@ -2,6 +2,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { checkContrast } from "./contrast.ts";
+import { FONTS_DIR, fontErrors } from "./fonts.ts";
 import { handwrittenErrors, roleErrors, syncErrors } from "./sync.ts";
 import { outputs } from "./generate.ts";
 import {
@@ -43,6 +44,7 @@ if (import.meta.main) {
             (path) => `${path} is stale: run make tokens`,
           ),
           ...checkContrast(sources),
+          ...fontErrors(FONTS_DIR),
         ];
   for (const failure of failures) console.error(`tokens-check: ${failure}`);
   process.exitCode = failures.length > 0 ? 1 : 0;
