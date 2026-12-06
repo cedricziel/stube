@@ -124,6 +124,13 @@ impl Health {
         })))
     }
 
+    /// Closes the pool, if startup got as far as creating it.
+    pub async fn close_database(&self) {
+        if let Some(db) = self.db.get() {
+            db.pool().close().await;
+        }
+    }
+
     /// `SELECT 1` within 2 s; a success is reused for 1 s.
     async fn database_ok(&self) -> bool {
         let Some(db) = self.db.get() else {
@@ -186,17 +193,30 @@ pub enum StartupError {
     /// The master key file and the database disagree.
     #[error("master key: {0}")]
     MasterKey(#[from] MasterKeyError),
+    /// A module failed to start; the modules started before it were stopped.
+    #[error("module `{0}` did not start: {1}")]
+    ModuleStart(&'static str, stube_sdk::ModuleError),
+    /// A module's context could not be built.
+    #[error("{0}")]
+    ModuleContext(#[from] stube_sdk::ctx::MissingService),
     /// The data directory could not be created.
     #[error("data directory {0}: {1}")]
     DataDir(String, std::io::ErrorKind),
 }
 
-/// Runs the startup sequence after the listener is bound and marks the server ready.
+/// Runs the core part of startup after the listener is bound (database, role,
+/// migrations of the core and of `module_sources` in startup order, schema, master key)
+/// and returns the pool and the instance sealer. The caller starts the modules and then
+/// calls [`Readiness::set_ready`].
 ///
 /// # Errors
 ///
 /// The first failing step; the caller exits non-zero.
-pub async fn start(core: &CoreConfig, health: &Health) -> Result<Db, StartupError> {
+pub async fn start(
+    core: &CoreConfig,
+    health: &Health,
+    module_sources: Vec<migrate::MigrationSource>,
+) -> Result<(Db, stube_db::sealer::PgSealer), StartupError> {
     let settings = DbSettings {
         url: core.database_url.expose().to_owned(),
         max_connections: core.database.max_connections,
@@ -206,7 +226,9 @@ pub async fn start(core: &CoreConfig, health: &Health) -> Result<Db, StartupErro
     let _ = health.db.set(db.clone());
     wait_for_database(&db, core.database.connect_timeout).await?;
     invariants::check_role(&db).await?;
-    migrate::migrate(&db, &[stube_db::core_migrations()]).await?;
+    let mut sources = vec![stube_db::core_migrations()];
+    sources.extend(module_sources);
+    migrate::migrate(&db, &sources).await?;
     health.migrations_applied.store(true, Ordering::Release);
     invariants::check_schema(&db).await?;
 
@@ -218,11 +240,8 @@ pub async fn start(core: &CoreConfig, health: &Health) -> Result<Db, StartupErro
         .master_key_file
         .clone()
         .unwrap_or_else(|| data_dir.join("master.key"));
-    master_key::open_key_ring(&db, &key_file).await?;
-
-    health.readiness.set_ready();
-    tracing::info!("stube ready");
-    Ok(db)
+    let ring = master_key::open_key_ring(&db, &key_file).await?;
+    Ok((db, stube_db::sealer::PgSealer::new(ring)))
 }
 
 /// Retries `SELECT 1` with backoff until it succeeds or `timeout` passes.

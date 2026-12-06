@@ -1,0 +1,409 @@
+//! The server's life (design D11): load and validate the configuration of the core and
+//! every compiled-in module, then bind, start, serve and stop.
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::future::{Future, IntoFuture as _};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use prometheus_client::registry::Registry as MetricsRegistry;
+use serde_json::Value;
+use stube_db::ModuleTxSource;
+use stube_db::household_modules::{HouseholdModulesStore, ModuleAvailability};
+use stube_db::migrate::MigrationSource;
+use stube_sdk::contributions::{self, Validators};
+use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics};
+use stube_sdk::household_modules::HouseholdModules;
+use stube_sdk::sealer::Sealer;
+use stube_sdk::{Capability, Manifest, Module, ModulesConfig, Registry, TxSource};
+
+use crate::config::{ConfigError, ConfigSections, CoreConfig, Sources};
+use crate::core_module::CoreModule;
+use crate::discovery::Discovery;
+use crate::startup::{self, Health, Readiness, StartupError};
+
+/// The validated configuration and modules, before anything is bound.
+pub struct Loaded {
+    /// The core sections.
+    pub core: CoreConfig,
+    /// Every configured secret value, for log redaction.
+    pub secrets: Vec<String>,
+    /// Which modules the instance enables.
+    modules_config: ModulesConfig,
+    /// The core and every compiled-in module, checked to fit together.
+    registry: Registry,
+    /// Each compiled-in module's `[modules.<id>]` section without `enabled`.
+    sections: BTreeMap<&'static str, Value>,
+}
+
+impl fmt::Debug for Loaded {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Secrets and module sections (with `_FILE` secrets resolved) stay out.
+        f.debug_struct("Loaded")
+            .field("core", &self.core)
+            .field("modules", &self.registry)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Why the configuration or the set of modules cannot be served; reported before
+/// anything is bound.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum LoadError {
+    /// A configuration key is invalid, missing or unknown.
+    #[error("{0}")]
+    Config(#[from] ConfigError),
+    /// The modules do not fit together (ids, contract, requirements, capabilities).
+    #[error("{0}")]
+    Registry(#[from] stube_sdk::RegistryError),
+    /// A contribution was refused.
+    #[error("{}", .0.iter().map(ToString::to_string).collect::<Vec<_>>().join("; "))]
+    Contributions(Vec<stube_sdk::ContributionError>),
+}
+
+/// Loads the configuration from `sources` for the core and `modules`, runs every enabled
+/// module's `validate_config`, reports unknown keys, then resolves the startup order and
+/// validates every contribution. Nothing is bound.
+///
+/// # Errors
+///
+/// The first invalid, missing or unknown key (naming it and its source), modules that do
+/// not fit together, or a refused contribution.
+pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, LoadError> {
+    let mut sections = ConfigSections::default();
+    CoreConfig::register(&mut sections);
+    for module in &modules {
+        let manifest = module.manifest();
+        sections.register_module(manifest.id, manifest.secret_keys);
+    }
+    let config = sections.load(sources)?;
+    let secrets = config.secret_values();
+
+    let mut modules_config = ModulesConfig::default();
+    let mut module_sections = BTreeMap::new();
+    for module in &modules {
+        let id = module.manifest().id;
+        let path = format!("modules.{id}");
+        let mut section: Value = config.section(&path)?;
+        let on = match section.as_object_mut().and_then(|t| t.remove("enabled")) {
+            None => true,
+            Some(Value::Bool(on)) => on,
+            Some(_) => {
+                return Err(ConfigError::Invalid {
+                    key: format!("{path}.enabled"),
+                    origin: config.origin(&format!("{path}.enabled"), None),
+                    reason: "must be true or false".into(),
+                }
+                .into());
+            }
+        };
+        if section.is_null() {
+            section = Value::Object(serde_json::Map::new());
+        }
+        if on {
+            module
+                .validate_config(&section)
+                .map_err(|error| ConfigError::Invalid {
+                    key: path.clone(),
+                    origin: config.origin(&path, None),
+                    // Printed before log redaction is set up: never echo a secret.
+                    reason: without_secrets(&error.to_string(), &secrets),
+                })?;
+            module_sections.insert(id, section);
+        } else {
+            modules_config.set_enabled(id, false);
+        }
+    }
+    // After every module validated its section: what is left is a typo.
+    config.check_unknown()?;
+    let core = CoreConfig::from_config(&config)?;
+
+    let mut registry = Registry::default();
+    registry.provide(Capability::Db);
+    registry.register_core(Box::new(CoreModule::new()))?;
+    for module in modules {
+        registry.register(module)?;
+    }
+    let order = registry.resolve(&modules_config)?;
+    contributions::collect(&order, &Validators::new()).map_err(LoadError::Contributions)?;
+    Ok(Loaded {
+        core,
+        secrets,
+        modules_config,
+        registry,
+        sections: module_sections,
+    })
+}
+
+fn without_secrets(text: &str, secrets: &[String]) -> String {
+    secrets.iter().fold(text.to_owned(), |text, secret| {
+        text.replace(secret.as_str(), "[redacted]")
+    })
+}
+
+/// Why the server stopped with an error.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum ServeError {
+    /// Binding or serving failed.
+    #[error("{0}")]
+    Io(#[from] std::io::Error),
+    /// The modules do not fit together.
+    #[error("{0}")]
+    Registry(#[from] stube_sdk::RegistryError),
+    /// The discovery document could not be built.
+    #[error("{0}")]
+    Discovery(#[from] serde_json::Error),
+    /// Startup failed.
+    #[error("{0}")]
+    Startup(#[from] StartupError),
+}
+
+/// Binds, starts the core and the enabled `modules` in startup order (the listener
+/// answers `not-ready` meanwhile), serves until `shutdown` completes, then stops the
+/// modules in reverse within `server.shutdown_timeout`.
+///
+/// # Errors
+///
+/// Anything that prevents serving; modules started so far are stopped first.
+pub async fn serve(
+    loaded: Loaded,
+    extra_routes: axum::Router,
+    shutdown: impl Future<Output = ()> + Send + 'static,
+) -> Result<(), ServeError> {
+    let Loaded {
+        core,
+        modules_config,
+        registry,
+        sections,
+        ..
+    } = loaded;
+    let order = registry.resolve(&modules_config)?;
+    let collected = contributions::collect(&order, &Validators::new())
+        .unwrap_or_else(|_| unreachable!("`load` validated the same modules and configuration"));
+    for warning in &collected.warnings {
+        tracing::warn!(%warning, "undeclared capability");
+    }
+    let discovery = Discovery::builder(core.public_url.clone(), &order).build()?;
+    let listener = tokio::net::TcpListener::bind(core.server.listen).await?;
+    tracing::info!(addr = %listener.local_addr()?, "stube listening");
+
+    let readiness = Readiness::new();
+    let health = Health::new(readiness.clone());
+    // Requests still running when the shutdown timeout ends are dropped through this.
+    let (abort, aborted) = tokio::sync::watch::channel(false);
+    let app = abortable(
+        crate::app_with_readiness(
+            discovery,
+            health.routes().merge(extra_routes),
+            readiness.clone(),
+        ),
+        aborted,
+    );
+
+    // One shutdown signal for the server, a startup and module starts in progress.
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    tokio::spawn(async move {
+        shutdown.await;
+        let _ = stop.send(true);
+    });
+    let mut server_stopped = stopped.clone();
+    let stopping = readiness.clone();
+    let server = tokio::spawn(
+        axum::serve(listener, app)
+            .with_graceful_shutdown(async move {
+                let _ = server_stopped.wait_for(|stop| *stop).await;
+                stopping.set_stopping();
+            })
+            .into_future(),
+    );
+    let signalled = stopped;
+    let until_stopped = || {
+        let mut signalled = signalled.clone();
+        async move {
+            let _ = signalled.wait_for(|stop| *stop).await;
+        }
+    };
+
+    let module_sources: Vec<MigrationSource> = order
+        .iter()
+        .filter(|(manifest, _)| manifest.id != stube_sdk::CORE_ID)
+        .map(|(manifest, module)| MigrationSource::module(manifest.id, module.migrations()))
+        .collect();
+    let (db, sealer) = tokio::select! {
+        result = startup::start(&core, &health, module_sources) => match result {
+            Ok(started) => started,
+            Err(error) => {
+                server.abort();
+                health.close_database().await;
+                return Err(error.into());
+            }
+        },
+        () = until_stopped() => {
+            tracing::info!("shutdown requested during startup");
+            let outcome = finish(server, &abort, core.server.shutdown_timeout).await;
+            health.close_database().await;
+            return outcome;
+        }
+    };
+
+    let services = shared_services(db, sealer, &registry, &modules_config);
+    let mut started = Vec::new();
+    let starting = start_modules(&order, &sections, &services, &mut started);
+    let start_result = tokio::select! {
+        result = starting => result,
+        () = until_stopped() => {
+            tracing::info!("shutdown requested while modules were starting");
+            Ok(())
+        }
+    };
+    if let Err(error) = start_result {
+        stop_modules(&started).await;
+        server.abort();
+        services.db.pool().close().await;
+        return Err(error.into());
+    }
+    if !*signalled.borrow() {
+        readiness.set_ready();
+        tracing::info!("stube ready");
+    }
+
+    until_stopped().await;
+    let outcome = finish(server, &abort, core.server.shutdown_timeout).await;
+    stop_modules(&started).await;
+    services.db.pool().close().await;
+    outcome
+}
+
+/// Drops a request's handler (cancelling it) and answers `not-ready` once `aborted`
+/// turns true: axum runs connections in their own tasks, which aborting the accept loop
+/// does not cancel.
+fn abortable(app: axum::Router, aborted: tokio::sync::watch::Receiver<bool>) -> axum::Router {
+    app.layer(axum::middleware::from_fn(
+        move |request, next: axum::middleware::Next| {
+            let mut aborted = aborted.clone();
+            async move {
+                tokio::select! {
+                    response = next.run(request) => response,
+                    () = async { let _ = aborted.wait_for(|abort| *abort).await; } => {
+                        axum::response::IntoResponse::into_response(
+                            stube_sdk::Problem::core(stube_sdk::CoreProblem::NotReady),
+                        )
+                    }
+                }
+            }
+        },
+    ))
+}
+
+/// Waits for the server to finish its in-flight requests, for at most `timeout`; then
+/// drops the requests still running.
+async fn finish(
+    mut server: tokio::task::JoinHandle<std::io::Result<()>>,
+    abort: &tokio::sync::watch::Sender<bool>,
+    timeout: Duration,
+) -> Result<(), ServeError> {
+    let joined = if let Ok(joined) = tokio::time::timeout(timeout, &mut server).await {
+        joined
+    } else {
+        tracing::warn!(
+            ?timeout,
+            "shutdown timeout reached; dropping remaining requests"
+        );
+        let _ = abort.send(true);
+        // Dropped handlers answer at once; the accept loop then ends.
+        server.await
+    };
+    joined.map_err(std::io::Error::other)??;
+    Ok(())
+}
+
+/// The core services every module context gets.
+struct SharedServices {
+    db: stube_db::Db,
+    sealer: Arc<dyn Sealer>,
+    household_modules: Arc<dyn HouseholdModules>,
+    metrics: Arc<Mutex<MetricsRegistry>>,
+}
+
+/// Builds the services for the modules in `registry`: the household-module store needs
+/// every compiled-in module and whether the instance enables it.
+fn shared_services(
+    db: stube_db::Db,
+    sealer: stube_db::sealer::PgSealer,
+    registry: &Registry,
+    modules_config: &ModulesConfig,
+) -> SharedServices {
+    let availability = registry
+        .manifests()
+        .into_iter()
+        .filter(|manifest| manifest.id != stube_sdk::CORE_ID)
+        .map(|manifest| ModuleAvailability {
+            id: manifest.id.to_owned(),
+            default_enabled: manifest.default_enabled,
+            instance_enabled: modules_config.is_enabled(manifest.id),
+        });
+    SharedServices {
+        household_modules: Arc::new(HouseholdModulesStore::new(db.clone(), availability)),
+        db,
+        sealer: Arc::new(sealer),
+        metrics: Arc::new(Mutex::new(MetricsRegistry::default())),
+    }
+}
+
+/// Starts the modules of `order` one after another, recording each started one in
+/// `started` (so a caller that gives up can still stop them).
+async fn start_modules<'a>(
+    order: &stube_sdk::StartupOrder<'a>,
+    sections: &BTreeMap<&'static str, Value>,
+    services: &SharedServices,
+    started: &mut Vec<(&'static str, &'a dyn Module)>,
+) -> Result<(), StartupError> {
+    for (manifest, module) in order.iter() {
+        start_module(manifest, module, sections, services).await?;
+        started.push((manifest.id, module));
+    }
+    Ok(())
+}
+
+async fn start_module(
+    manifest: &Manifest,
+    module: &dyn Module,
+    sections: &BTreeMap<&'static str, Value>,
+    services: &SharedServices,
+) -> Result<(), StartupError> {
+    let section = sections.get(manifest.id).cloned().unwrap_or(Value::Null);
+    let mut builder = ModuleCtxBuilder::new(
+        manifest,
+        section,
+        ModuleMetrics::new(manifest.id, Arc::clone(&services.metrics)),
+    )
+    .sealer(Arc::clone(&services.sealer))
+    .household_modules(Arc::clone(&services.household_modules));
+    if manifest
+        .capabilities
+        .iter()
+        .any(|c| c.name() == Capability::Db.name())
+    {
+        let source: Arc<dyn TxSource> =
+            Arc::new(ModuleTxSource::new(services.db.clone(), manifest.id)?);
+        builder = builder.tx_source(source);
+    }
+    let ctx = builder.build()?;
+    module
+        .start(ctx)
+        .await
+        .map_err(|error| StartupError::ModuleStart(manifest.id, error))?;
+    tracing::info!(module = manifest.id, "module started");
+    Ok(())
+}
+
+/// Stops `started` in reverse start order.
+async fn stop_modules(started: &[(&'static str, &dyn Module)]) {
+    for (id, module) in started.iter().rev() {
+        module.stop().await;
+        tracing::info!(module = id, "module stopped");
+    }
+}
