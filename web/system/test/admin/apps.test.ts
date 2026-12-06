@@ -79,6 +79,21 @@ describe("Admin: apps", () => {
     ]);
   });
 
+  it("content_reads_follow_a_renamed_app", async () => {
+    const user = userEvent.setup();
+    const filesOff = { ...files, enabled: false, surface: undefined };
+    openAdmin({
+      route: "/apps",
+      api: {
+        "GET /api/v1/household/modules": { items: [filesOff, photos] },
+        "PUT /api/v1/household/modules/files": json(files),
+      },
+    });
+    expect((await row("Photos")).getByText("Can read: files")).toBeTruthy();
+    await user.click(screen.getByRole("switch", { name: "files" }));
+    expect(await screen.findByText("Can read: Files")).toBeTruthy();
+  });
+
   it("turning_off_puts_enabled_false", async () => {
     const user = userEvent.setup();
     const bodies: unknown[] = [];

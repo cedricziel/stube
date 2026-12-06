@@ -13,7 +13,7 @@
     /** The nav name, kept after turning the app off, which drops its surface. */
     name: string;
     enabled: boolean;
-    /** Names of the apps whose content this one may read. */
+    /** Ids of the apps whose content this one may read. */
     readonly reads: readonly string[];
   }
 
@@ -35,24 +35,21 @@
       "/household/modules",
       ctx.signal,
     );
-    const names = new Map(
-      items.map((m) => [m.id, m.surface?.nav?.name ?? m.id]),
-    );
-    const nameOf = (id: string) => names.get(id) ?? id;
     apps = items.map((m) => ({
       id: m.id,
-      name: nameOf(m.id),
+      name: m.surface?.nav?.name ?? m.id,
       enabled: m.enabled,
       // `files/file` is read from Files: the type's prefix is the owning module.
       reads: [
         ...new Set(
-          (m.content_reads ?? []).map((type) =>
-            nameOf(type.split("/")[0] ?? type),
-          ),
+          (m.content_reads ?? []).map((type) => type.split("/")[0] ?? type),
         ),
       ],
     }));
   }
+
+  /** Current names, so a reader's line follows an app renamed by turning it on. */
+  const nameOf = (id: string) => apps.find((a) => a.id === id)?.name ?? id;
 
   async function toggle(app: App, enabled: boolean): Promise<void> {
     saving.add(app.id);
@@ -122,7 +119,7 @@
           />
           {#if app.reads.length > 0}
             <span class="type-meta muted">
-              Can read: {app.reads.join(", ")}
+              Can read: {app.reads.map(nameOf).join(", ")}
             </span>
           {/if}
         </div>
