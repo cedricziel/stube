@@ -32,11 +32,9 @@ pub fn with_error_rendering(router: Router) -> Router {
         .layer(middleware::from_fn(render))
 }
 
-/// The panic message never reaches the client; the server's panic hook logs it. A
-/// rejection, so a protocol route's panic stays bare even when a catcher inside the
-/// route lookup (the idempotency layer's) answers it.
-pub(crate) fn panic_response(_panic: Box<dyn Any + Send + 'static>) -> Response {
-    rejection(Problem::core(CoreProblem::Internal))
+/// The panic message never reaches the client; the server's panic hook logs it.
+fn panic_response(_panic: Box<dyn Any + Send + 'static>) -> Response {
+    Problem::core(CoreProblem::Internal).into_response()
 }
 
 /// The format of a response the route table did not stamp (a fallback, a panic): the

@@ -411,6 +411,24 @@ mod layer {
             send_body(self.app.clone(), method, path, headers, body).await
         }
 
+        /// Sends the request twice and asserts both ran, neither was a replay and no
+        /// record was stored.
+        async fn assert_runs_unstored(
+            &self,
+            method: &str,
+            path: &str,
+            headers: &[(&str, &str)],
+            status: StatusCode,
+        ) {
+            for _ in 0..2 {
+                let (got, response_headers, body) = self.send(method, path, headers, "x").await;
+                assert_eq!(got, status, "{body}");
+                assert!(!response_headers.contains_key("idempotency-replayed"));
+            }
+            assert_eq!(self.calls(), 2, "the retry runs again");
+            assert_eq!(self.records().await, 0);
+        }
+
         fn calls(&self) -> usize {
             self.calls.load(Ordering::SeqCst)
         }
@@ -484,6 +502,7 @@ mod layer {
             let update = counted(&calls);
             let fail = counted(&calls);
             let slow = counted(&calls);
+            let crash = counted(&calls);
             let read = counted(&calls);
             let dav = counted(&calls);
             c.add(RouteSpec::new(
@@ -539,6 +558,16 @@ mod layer {
             )
             .add(RouteSpec::new(
                 1,
+                Method::POST,
+                "/crash",
+                post(move || async move {
+                    crash();
+                    panic!("handler panic");
+                }),
+                Operation::new(),
+            ))
+            .add(RouteSpec::new(
+                1,
                 Method::GET,
                 "/items",
                 get(move || async move { read().to_string() }),
@@ -551,11 +580,10 @@ mod layer {
         })
     }
 
-    fn auth(token: &str) -> (&'static str, String) {
-        ("authorization", format!("Bearer {token}"))
-    }
-
     const ALICE: (&str, &str) = ("authorization", "Bearer alice");
+    const ALICE_MCP: (&str, &str) = ("authorization", "Bearer alice-mcp");
+    const BOB: (&str, &str) = ("authorization", "Bearer bob");
+    const ADMIN: (&str, &str) = ("authorization", "Bearer admin");
     const KEY: (&str, &str) = ("idempotency-key", "\"k1\"");
 
     #[tokio::test]
@@ -632,79 +660,70 @@ mod layer {
 
     #[tokio::test]
     async fn key_on_get_creates_no_record() {
-        let fx = Fixture::new().await;
-        for _ in 0..2 {
-            let (status, headers, _) = fx
-                .send("GET", "/api/files/v1/items", &[ALICE, KEY], "")
-                .await;
-            assert_eq!(status, StatusCode::OK);
-            assert!(!headers.contains_key("idempotency-replayed"));
-        }
-
-        assert_eq!(fx.calls(), 2);
-        assert_eq!(fx.records().await, 0);
+        Fixture::new()
+            .await
+            .assert_runs_unstored("GET", "/api/files/v1/items", &[ALICE, KEY], StatusCode::OK)
+            .await;
     }
 
     #[tokio::test]
     async fn anonymous_post_with_key_creates_no_record() {
-        let fx = Fixture::new().await;
-        for _ in 0..2 {
-            let (status, headers, _) = fx.send("POST", "/api/files/v1/folders", &[KEY], "a").await;
-            assert_eq!(status, StatusCode::CREATED);
-            assert!(!headers.contains_key("idempotency-replayed"));
-        }
-
-        assert_eq!(fx.calls(), 2);
-        assert_eq!(fx.records().await, 0);
+        Fixture::new()
+            .await
+            .assert_runs_unstored("POST", "/api/files/v1/folders", &[KEY], StatusCode::CREATED)
+            .await;
     }
 
     #[tokio::test]
     async fn instance_admin_without_household_creates_no_record() {
-        let fx = Fixture::new().await;
-        let admin = auth("admin");
-        for _ in 0..2 {
-            let (status, _, body) = fx
-                .send(
-                    "POST",
-                    "/api/files/v1/folders",
-                    &[(admin.0, &admin.1), KEY],
-                    "a",
-                )
-                .await;
-            assert_eq!(status, StatusCode::CREATED, "{body}");
-        }
-
-        assert_eq!(fx.calls(), 2);
-        assert_eq!(fx.records().await, 0);
+        Fixture::new()
+            .await
+            .assert_runs_unstored(
+                "POST",
+                "/api/files/v1/folders",
+                &[ADMIN, KEY],
+                StatusCode::CREATED,
+            )
+            .await;
     }
 
     #[tokio::test]
     async fn response_500_is_not_stored() {
-        let fx = Fixture::new().await;
-        for _ in 0..2 {
-            let (status, headers, _) = fx
-                .send("POST", "/api/files/v1/fail", &[ALICE, KEY], "")
-                .await;
-            assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
-            assert!(!headers.contains_key("idempotency-replayed"));
-        }
-
-        assert_eq!(fx.calls(), 2, "the retry runs again");
-        assert_eq!(fx.records().await, 0);
+        Fixture::new()
+            .await
+            .assert_runs_unstored(
+                "POST",
+                "/api/files/v1/fail",
+                &[ALICE, KEY],
+                StatusCode::INTERNAL_SERVER_ERROR,
+            )
+            .await;
     }
 
     #[tokio::test]
     async fn timed_out_request_is_not_stored() {
-        let fx = Fixture::new().await;
-        for _ in 0..2 {
-            let (status, _, _) = fx
-                .send("POST", "/api/files/v1/slow", &[ALICE, KEY], "")
-                .await;
-            assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
-        }
+        Fixture::new()
+            .await
+            .assert_runs_unstored(
+                "POST",
+                "/api/files/v1/slow",
+                &[ALICE, KEY],
+                StatusCode::INTERNAL_SERVER_ERROR,
+            )
+            .await;
+    }
 
-        assert_eq!(fx.calls(), 2, "the retry runs again");
-        assert_eq!(fx.records().await, 0);
+    #[tokio::test]
+    async fn panicking_request_is_not_stored() {
+        Fixture::new()
+            .await
+            .assert_runs_unstored(
+                "POST",
+                "/api/files/v1/crash",
+                &[ALICE, KEY],
+                StatusCode::INTERNAL_SERVER_ERROR,
+            )
+            .await;
     }
 
     #[tokio::test]
@@ -713,23 +732,11 @@ mod layer {
         let (_, _, first) = fx
             .send("POST", "/api/files/v1/folders", &[ALICE, KEY], "a")
             .await;
-        let bob = auth("bob");
         let (status, headers, second) = fx
-            .send(
-                "POST",
-                "/api/files/v1/folders",
-                &[(bob.0, &bob.1), KEY],
-                "a",
-            )
+            .send("POST", "/api/files/v1/folders", &[BOB, KEY], "a")
             .await;
-        let mcp = auth("alice-mcp");
         let (_, _, third) = fx
-            .send(
-                "POST",
-                "/api/files/v1/folders",
-                &[(mcp.0, &mcp.1), KEY],
-                "a",
-            )
+            .send("POST", "/api/files/v1/folders", &[ALICE_MCP, KEY], "a")
             .await;
 
         assert_eq!(status, StatusCode::CREATED);
@@ -742,21 +749,14 @@ mod layer {
 
     #[tokio::test]
     async fn protocol_route_ignores_key() {
-        let fx = Fixture::new().await;
-        for _ in 0..2 {
-            let (status, headers, _) = fx
-                .send(
-                    "PUT",
-                    "/dav/files/a.txt",
-                    &[ALICE, ("idempotency-key", "not-quoted")],
-                    "x",
-                )
-                .await;
-            assert_eq!(status, StatusCode::OK);
-            assert!(!headers.contains_key("idempotency-replayed"));
-        }
-
-        assert_eq!(fx.calls(), 2);
-        assert_eq!(fx.records().await, 0);
+        Fixture::new()
+            .await
+            .assert_runs_unstored(
+                "PUT",
+                "/dav/files/a.txt",
+                &[ALICE, ("idempotency-key", "not-quoted")],
+                StatusCode::OK,
+            )
+            .await;
     }
 }

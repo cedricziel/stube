@@ -3,27 +3,28 @@
 //! its stored response on retry.
 //!
 //! It runs after the household binding, so the principal is known, and outside the
-//! timeout and a panic catcher of its own, so a timed-out or panicking request is
-//! seen as a 5xx and its record discarded. Compression runs outside it, so stored
-//! bodies are never encoded.
+//! timeout, so a timed-out request is seen as a 5xx and its record discarded; a
+//! panicking request discards its record before the panic goes on to the outer
+//! catcher. Compression runs outside it, so stored bodies are never encoded.
 
+use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 
 use axum::Router;
-use axum::body::Body;
+use axum::body::{Body, HttpBody};
 use axum::extract::{Request, State};
 use axum::middleware::{self, Next};
 use axum::response::Response;
+use futures_util::FutureExt;
 use http::header::{CONTENT_TYPE, ETAG, LOCATION};
 use http::{HeaderName, HeaderValue, Method};
 use stube_sdk::{
     CoreProblem, IdemBegin, IdemKey, Idempotency, IdempotencyMode, Principal, Problem,
     StoredResponse,
 };
-use tower_http::catch_panic::CatchPanicLayer;
 
 use super::rest_fingerprint;
-use crate::errors::{panic_response, rejection};
+use crate::errors::rejection;
 use crate::limits::entry;
 
 /// The request header carrying the key.
@@ -44,11 +45,7 @@ const MAX_KEY_LEN: usize = 255;
 /// Puts the idempotency layer around `routes`, which must already carry the timeout
 /// layer. The route lookup and household binding layers must wrap the result.
 pub(crate) fn with_idempotency(routes: Router, service: Arc<dyn Idempotency>) -> Router {
-    routes
-        // A panic becomes a 500 here, so the record is discarded before the outer
-        // panic catcher answers.
-        .layer(CatchPanicLayer::custom(panic_response))
-        .layer(middleware::from_fn_with_state(service, idempotency))
+    routes.layer(middleware::from_fn_with_state(service, idempotency))
 }
 
 async fn idempotency(
@@ -64,19 +61,17 @@ async fn idempotency(
         *request.method(),
         Method::POST | Method::PUT | Method::PATCH | Method::DELETE
     );
-    let principal = request
+    let has_household = request
         .extensions()
         .get::<Principal>()
-        .filter(|principal| principal.household_id().is_some())
-        .cloned();
-    let (Some(principal), true, false, true) = (
-        principal,
-        unsafe_method,
-        mode == IdempotencyMode::None,
-        request.headers().contains_key(IDEMPOTENCY_KEY),
-    ) else {
+        .is_some_and(|principal| principal.household_id().is_some());
+    if !unsafe_method
+        || mode == IdempotencyMode::None
+        || !has_household
+        || !request.headers().contains_key(IDEMPOTENCY_KEY)
+    {
         return next.run(request).await;
-    };
+    }
     let Some(key) = parse_key(request.headers().get_all(IDEMPOTENCY_KEY).iter()) else {
         return rejection(
             Problem::core(CoreProblem::Validation)
@@ -89,10 +84,13 @@ async fn idempotency(
     let Ok(body) = axum::body::to_bytes(body, usize::MAX).await else {
         return rejection(Problem::core(CoreProblem::Validation));
     };
+    let Some(principal) = parts.extensions.get::<Principal>() else {
+        return rejection(Problem::core(CoreProblem::Internal));
+    };
     let fingerprint = rest_fingerprint(&parts, &body);
     let begun = service
         .begin(IdemKey {
-            principal: &principal,
+            principal,
             key: &key,
             fingerprint,
             sealed: mode == IdempotencyMode::ReplaySealed,
@@ -108,7 +106,19 @@ async fn idempotency(
         Err(problem) => return rejection(problem),
     };
 
-    let response = next.run(Request::from_parts(parts, Body::from(body))).await;
+    let run = next.run(Request::from_parts(parts, Body::from(body)));
+    let response = match AssertUnwindSafe(run).catch_unwind().await {
+        Ok(response) => response,
+        Err(panic) => {
+            service.abandon(ticket).await;
+            std::panic::resume_unwind(panic);
+        }
+    };
+    // Too large to store: sent as it comes, and a retry runs again.
+    if response.body().size_hint().lower() > MAX_STORED_BODY as u64 {
+        service.abandon(ticket).await;
+        return response;
+    }
     let (parts, body) = response.into_parts();
     let body = match axum::body::to_bytes(body, usize::MAX).await {
         Ok(body) => body,
@@ -118,7 +128,7 @@ async fn idempotency(
             return rejection(Problem::core(CoreProblem::Internal));
         }
     };
-    // 5xx (timeouts and panics included) and oversized bodies: a retry runs again.
+    // 5xx (timeouts included) and oversized bodies: a retry runs again.
     if parts.status.is_server_error() || body.len() > MAX_STORED_BODY {
         service.abandon(ticket).await;
     } else {
@@ -185,8 +195,8 @@ fn parse_key<'a>(mut values: impl Iterator<Item = &'a HeaderValue>) -> Option<St
 mod tests {
     use super::*;
 
-    fn key(value: &'static str) -> Option<String> {
-        parse_key([HeaderValue::from_static(value)].iter())
+    fn key(value: &str) -> Option<String> {
+        parse_key([HeaderValue::from_str(value).unwrap()].iter())
     }
 
     #[test]
@@ -197,9 +207,9 @@ mod tests {
             assert_eq!(key(malformed), None, "{malformed}");
         }
         let longest = format!("\"{}\"", "k".repeat(255));
-        assert!(parse_key([HeaderValue::from_str(&longest).unwrap()].iter()).is_some());
+        assert!(key(&longest).is_some());
         let too_long = format!("\"{}\"", "k".repeat(256));
-        assert!(parse_key([HeaderValue::from_str(&too_long).unwrap()].iter()).is_none());
+        assert_eq!(key(&too_long), None);
         let two = [
             HeaderValue::from_static("\"a\""),
             HeaderValue::from_static("\"b\""),

@@ -35,7 +35,7 @@ impl CorsConfig {
 const ALLOWED_HEADERS: [HeaderName; 6] = [
     AUTHORIZATION,
     CONTENT_TYPE,
-    HeaderName::from_static("idempotency-key"),
+    crate::IDEMPOTENCY_KEY,
     IF_MATCH,
     IF_NONE_MATCH,
     X_REQUEST_ID,
@@ -47,7 +47,7 @@ const EXPOSED_HEADERS: [HeaderName; 10] = [
     RETRY_AFTER,
     HeaderName::from_static("ratelimit"),
     HeaderName::from_static("ratelimit-policy"),
-    HeaderName::from_static("idempotency-replayed"),
+    crate::IDEMPOTENCY_REPLAYED,
     X_REQUEST_ID,
     HeaderName::from_static("deprecation"),
     HeaderName::from_static("sunset"),
