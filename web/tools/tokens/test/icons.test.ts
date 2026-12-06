@@ -1,0 +1,103 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import {
+  buildIcons,
+  CUSTOM_DIR,
+  LUCIDE_DIR,
+  loadIconMap,
+  noticeErrors,
+  normalizeIcon,
+} from "../src/icons.ts";
+
+const svg = (inner: string, attrs = 'viewBox="0 0 24 24"') =>
+  `<svg xmlns="http://www.w3.org/2000/svg" ${attrs}>${inner}</svg>`;
+
+describe("icon registry", () => {
+  it("maps_files_to_lucide_folder", () => {
+    const { icons, errors } = buildIcons(
+      { files: "folder" },
+      LUCIDE_DIR,
+      CUSTOM_DIR,
+    );
+    expect(errors).toEqual([]);
+    expect(icons.get("files")).toContain('<path d="M20 20a2 2 0 0 0 2-2V8');
+  });
+
+  it("unknown_lucide_name_fails", () => {
+    const { errors } = buildIcons({ files: "folderz" }, LUCIDE_DIR, CUSTOM_DIR);
+    expect(errors).toEqual(['files: Lucide 1.82.0 has no icon "folderz"']);
+  });
+
+  it("stroke_width_is_1_75", () => {
+    const { icons } = buildIcons({ files: "folder" }, LUCIDE_DIR, CUSTOM_DIR);
+    const files = icons.get("files") ?? "";
+    expect(files).toContain('stroke-width="1.75"');
+    expect(files).toContain('stroke="currentColor"');
+    expect(files).toContain('fill="none"');
+    expect(files).not.toContain('stroke-width="2"');
+    expect(files).not.toContain("class=");
+  });
+
+  it("rejects_script_element", () => {
+    expect(() => normalizeIcon(svg("<script>alert(1)</script>"), "x")).toThrow(
+      "x: <script> is not allowed in an icon",
+    );
+  });
+
+  it("rejects_onload_attribute", () => {
+    expect(() =>
+      normalizeIcon(svg('<path onload="alert(1)" d="M0 0"/>'), "x"),
+    ).toThrow("x: attribute onload is not allowed in an icon");
+  });
+
+  it("rejects_external_href", () => {
+    expect(() =>
+      normalizeIcon(
+        svg('<path href="https://example.com/x.svg#a" d="M0 0"/>'),
+        "x",
+      ),
+    ).toThrow("x: attribute href is not allowed in an icon");
+  });
+
+  it("rejects_literal_fill", () => {
+    expect(() =>
+      normalizeIcon(svg('<path fill="#ff0000" d="M0 0"/>'), "x"),
+    ).toThrow('x: fill="#ff0000" is a literal colour; icons use currentColor');
+  });
+
+  it("rejects_other_view_box", () => {
+    expect(() =>
+      normalizeIcon(svg('<path d="M0 0"/>', 'viewBox="0 0 16 16"'), "x"),
+    ).toThrow('x: viewBox must be "0 0 24 24"');
+  });
+
+  it("custom_icon_takes_part", () => {
+    const custom = mkdtempSync(join(tmpdir(), "stube-icons-"));
+    try {
+      writeFileSync(
+        join(custom, "stove.svg"),
+        svg('<rect x="4" y="4" width="16" height="16"/>'),
+      );
+      const { icons, errors } = buildIcons({}, LUCIDE_DIR, custom);
+      expect(errors).toEqual([]);
+      expect(icons.get("stove")).toContain(
+        '<rect x="4" y="4" width="16" height="16"/>',
+      );
+    } finally {
+      rmSync(custom, { recursive: true });
+    }
+  });
+
+  it("committed_icons_and_notices_pass", () => {
+    expect(buildIcons(loadIconMap()).errors).toEqual([]);
+    expect(noticeErrors()).toEqual([]);
+  });
+
+  it("missing_isc_notice_fails", () => {
+    expect(noticeErrors(["/nonexistent/LICENSE-lucide.txt"])).toEqual([
+      "/nonexistent/LICENSE-lucide.txt: Lucide's ISC notice is missing",
+    ]);
+  });
+});

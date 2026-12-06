@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { checkContrast } from "./contrast.ts";
 import { FONTS_DIR, fontErrors } from "./fonts.ts";
+import { buildIcons, loadIconMap, noticeErrors } from "./icons.ts";
 import { handwrittenErrors, roleErrors, syncErrors } from "./sync.ts";
 import { outputs } from "./generate.ts";
 import {
@@ -36,11 +37,12 @@ if (import.meta.main) {
     ...roleErrors(sources),
   ];
   const fonts = fontErrors(FONTS_DIR);
-  // Contrast and generation need resolvable sources and a valid font lock; the font check
-  // itself needs neither, so it always runs.
+  const icons = [...buildIcons(loadIconMap()).errors, ...noticeErrors()];
+  // Contrast and generation need resolvable sources, a valid font lock and valid icons; those
+  // checks need nothing else, so they always run.
   const failures =
-    sourceErrors.length > 0 || fonts.length > 0
-      ? [...sourceErrors, ...fonts]
+    sourceErrors.length > 0 || fonts.length > 0 || icons.length > 0
+      ? [...sourceErrors, ...fonts, ...icons]
       : [
           ...staleOutputs(outputs(sources), read).map(
             (path) => `${path} is stale: run make tokens`,
