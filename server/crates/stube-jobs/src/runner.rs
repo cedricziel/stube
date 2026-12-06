@@ -73,7 +73,7 @@ pub async fn finish(
         JobOutcome::Retry { after, code } => (
             "scheduled",
             Some(code),
-            Some(after.map_or_else(|| backoff(job.attempt), |d| d.min(MAX_RETRY_DELAY))),
+            Some(retry_delay(*after, job.attempt, random_unit())),
         ),
         JobOutcome::Permanent { code } => ("dead", Some(code), None),
         // A newer SDK outcome this host does not know: fail safe.
@@ -161,12 +161,30 @@ impl From<Problem> for RecordError {
 /// The longest delay a handler may ask for in `Retry { after }`.
 pub const MAX_RETRY_DELAY: Duration = Duration::from_secs(24 * 3600);
 
-/// The default retry delay: `10 s · 2^(attempt − 1)`, capped at one hour.
-fn backoff(attempt: i32) -> Duration {
-    let exponent = u32::try_from(attempt.saturating_sub(1))
-        .unwrap_or(0)
-        .min(12);
-    Duration::from_secs(10 * 2_u64.pow(exponent)).min(Duration::from_secs(3600))
+/// The delay before the next attempt after failed attempt `attempt` (D5): the handler's
+/// `after` (at most [`MAX_RETRY_DELAY`]) or `min(1 h, 10 s · 2^(attempt − 1))`, times a
+/// jitter factor `0.5 + unit / 2` for `unit` in `[0, 1)`, so retries of a burst spread out.
+#[must_use]
+pub fn retry_delay(after: Option<Duration>, attempt: i32, unit: f64) -> Duration {
+    let base = after.map_or_else(
+        || {
+            let exponent = u32::try_from(attempt.saturating_sub(1))
+                .unwrap_or(0)
+                .min(12);
+            Duration::from_secs(10 * 2_u64.pow(exponent)).min(Duration::from_secs(3600))
+        },
+        |after| after.min(MAX_RETRY_DELAY),
+    );
+    base.mul_f64(0.5 + unit.clamp(0.0, 1.0) / 2.0)
+}
+
+/// A uniform draw from `[0, 1)`; 0.5 if the OS has no randomness to give.
+fn random_unit() -> f64 {
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "53 random bits fit an f64 mantissa exactly"
+    )]
+    getrandom::u64().map_or(0.5, |bits| (bits >> 11) as f64 / (1_u64 << 53) as f64)
 }
 
 /// The host side of one running attempt.
