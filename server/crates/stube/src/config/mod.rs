@@ -140,6 +140,34 @@ pub enum ConfigError {
         /// Why reading failed.
         reason: String,
     },
+    /// A key no registered section accepts.
+    #[error("unknown configuration key `{key}` (from {origin})")]
+    UnknownKey {
+        /// The dotted key path.
+        key: String,
+        /// The file path or environment variable that set it.
+        origin: String,
+    },
+    /// A key outside any section.
+    #[error("configuration key `{key}` (from {origin}) must be inside a section{}", suggestion.as_ref().map(|s| format!("; did you mean `{s}`?")).unwrap_or_default())]
+    TopLevelKey {
+        /// The key.
+        key: String,
+        /// The file path or environment variable that set it.
+        origin: String,
+        /// The section key it probably belongs to.
+        suggestion: Option<String>,
+    },
+    /// A `[modules.<id>]` section for a module that is not compiled in.
+    #[error(
+        "configuration section `modules.{id}` (from {origin}) names a module that is not compiled in"
+    )]
+    UnknownModule {
+        /// The module id.
+        id: String,
+        /// The file path or environment variable that set it.
+        origin: String,
+    },
     /// The same section path was registered twice.
     #[error("configuration section `{path}` is registered twice")]
     DuplicateSection {
@@ -154,7 +182,6 @@ struct Section {
     path: String,
     secret_keys: Vec<String>,
     /// Reports the keys the section's type ignores; `None` accepts any key.
-    #[expect(dead_code, reason = "read by the unknown-key check (task 3.4)")]
     probe: Option<Probe>,
 }
 
@@ -224,6 +251,18 @@ impl ConfigSections {
             .collect()
     }
 
+    fn find(&self, path: &str) -> Option<&Section> {
+        self.sections.iter().find(|s| s.path == path)
+    }
+
+    /// Whether a section is registered at `path` or below it.
+    fn covers(&self, path: &str) -> bool {
+        let prefix = format!("{path}.");
+        self.sections
+            .iter()
+            .any(|s| s.path == path || s.path.starts_with(&prefix))
+    }
+
     /// Whether `key` is a secret key or lies inside one.
     fn is_secret(&self, key: &str) -> bool {
         self.secret_paths()
@@ -278,10 +317,94 @@ impl Config {
             .map_err(|e| self.invalid(path, &e))
     }
 
+    /// Reports the first key no registered section accepts. Call it after
+    /// every owner registered and every module validated its section.
+    ///
+    /// # Errors
+    ///
+    /// [`ConfigError::UnknownKey`], [`ConfigError::TopLevelKey`] or
+    /// [`ConfigError::UnknownModule`] naming the key and its source.
+    pub fn check_unknown(&self) -> Result<(), ConfigError> {
+        let root: figment::value::Dict =
+            self.figment.extract().map_err(|e| self.invalid("", &e))?;
+        for (key, value) in &root {
+            self.check_path(key, value)?;
+        }
+        Ok(())
+    }
+
+    fn check_path(&self, path: &str, value: &figment::value::Value) -> Result<(), ConfigError> {
+        if let Some(section) = self.sections.find(path) {
+            let Some(probe) = &section.probe else {
+                return Ok(());
+            };
+            for ignored in probe(value) {
+                let key = format!("{path}.{ignored}");
+                if !self.sections.covers(&key) {
+                    return Err(self.unknown(&key));
+                }
+                if let Ok(inner) = self.figment.find_value(&key) {
+                    self.check_path(&key, &inner)?;
+                }
+            }
+            return Ok(());
+        }
+        if path != "modules" && !self.sections.covers(path) {
+            return Err(self.unknown(path));
+        }
+        let figment::value::Value::Dict(_, children) = value else {
+            return Err(ConfigError::Invalid {
+                origin: self.origin(path, None),
+                reason: "expected a table".into(),
+                key: path.into(),
+            });
+        };
+        for (child, inner) in children {
+            self.check_path(&format!("{path}.{child}"), inner)?;
+        }
+        Ok(())
+    }
+
+    fn unknown(&self, key: &str) -> ConfigError {
+        let origin = self.origin(key, None);
+        if let Some(id) = key.strip_prefix("modules.") {
+            return ConfigError::UnknownModule {
+                id: id.into(),
+                origin,
+            };
+        }
+        if key.contains('.') {
+            return ConfigError::UnknownKey {
+                key: key.into(),
+                origin,
+            };
+        }
+        ConfigError::TopLevelKey {
+            key: key.into(),
+            suggestion: self.suggest(key),
+            origin,
+        }
+    }
+
+    /// The section key a misplaced top-level `key` probably belongs to: the
+    /// first section whose type accepts it.
+    fn suggest(&self, key: &str) -> Option<String> {
+        let value = self.figment.find_value(key).ok()?;
+        let mut probe_input = figment::value::Dict::new();
+        probe_input.insert(key.into(), value);
+        let probe_input = figment::value::Value::from(probe_input);
+        self.sections.sections.iter().find_map(|section| {
+            let probe = section.probe.as_ref()?;
+            (!probe(&probe_input).contains(&key.to_owned()))
+                .then(|| format!("{}.{key}", section.path))
+        })
+    }
+
     /// Rebuilds a figment error for the section at `section`, naming the
     /// full key and its source.
     fn invalid(&self, section: &str, error: &figment::Error) -> ConfigError {
         let key = std::iter::once(section)
+            .filter(|s| !s.is_empty())
             .chain(error.path.iter().map(String::as_str))
             .collect::<Vec<_>>()
             .join(".");

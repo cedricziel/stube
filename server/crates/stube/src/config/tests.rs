@@ -129,6 +129,7 @@ fn subsection_registered_by_other_crate_is_accepted() {
     let cors: Cors = config.section("server.cors").unwrap();
     assert_eq!(cors.allowed_origins, ["https://a.example"]);
     assert!(CoreConfig::from_config(&config).is_ok());
+    config.check_unknown().unwrap();
 }
 
 #[test]
@@ -253,4 +254,88 @@ fn numeric_secret_is_read_as_string() {
     let fx = fixture().env("STUBE_DATABASE__URL", "123456");
 
     assert_eq!(fx.core().unwrap().database.url.unwrap().expose(), "123456");
+}
+
+#[test]
+fn typo_names_key_and_file() {
+    let fx = fixture().file("[database]\nmax_conections = 5\n");
+    let config = fx.sections(|_| {}).unwrap();
+
+    let err = config.check_unknown().unwrap_err().to_string();
+    assert!(err.contains("database.max_conections"), "{err}");
+    assert!(
+        err.contains(fx.path("stube.toml").to_str().unwrap()),
+        "{err}"
+    );
+}
+
+#[test]
+fn unknown_env_key_names_variable() {
+    let fx = fixture().env("STUBE_SERVER__LISEN", "127.0.0.1:1");
+    let config = fx.sections(|_| {}).unwrap();
+
+    let err = config.check_unknown().unwrap_err().to_string();
+    assert!(err.contains("server.lisen"), "{err}");
+    assert!(err.contains("STUBE_SERVER__LISEN"), "{err}");
+}
+
+#[test]
+fn top_level_key_points_to_section() {
+    let fx = fixture().file("listen = \"0.0.0.0:8080\"\n");
+    let config = fx.sections(|_| {}).unwrap();
+
+    let err = config.check_unknown().unwrap_err().to_string();
+    assert!(err.contains("`listen`"), "{err}");
+    assert!(err.contains("server.listen"), "{err}");
+}
+
+#[test]
+fn later_registered_section_is_not_unknown() {
+    #[derive(Debug, Default, Deserialize)]
+    #[serde(default)]
+    struct Identity {
+        household_creation: String,
+    }
+    let fx = fixture().file("[identity]\nhousehold_creation = \"admins\"\n");
+    assert!(fx.sections(|_| {}).unwrap().check_unknown().is_err());
+
+    let config = fx
+        .sections(|s| s.register::<Identity>("identity", &[]).unwrap())
+        .unwrap();
+    config.check_unknown().unwrap();
+    let identity: Identity = config.section("identity").unwrap();
+    assert_eq!(identity.household_creation, "admins");
+}
+
+#[test]
+fn unknown_module_section_is_an_error() {
+    let fx = fixture().file("[modules.music]\nenabled = true\n[modules.files]\nenabled = true\n");
+    let config = fx
+        .sections(|s| s.register_module("files", &[]).unwrap())
+        .unwrap();
+
+    let err = config.check_unknown().unwrap_err().to_string();
+    assert!(err.contains("modules.music"), "{err}");
+    assert!(!err.contains("modules.files"), "{err}");
+}
+
+#[test]
+fn unknown_key_in_unregistered_subsection_is_an_error() {
+    let fx = fixture().file("[server.cors]\nallowed_origins = []\n");
+    let err = fx.sections(|_| {}).unwrap().check_unknown().unwrap_err();
+    assert!(err.to_string().contains("server.cors"), "{err}");
+
+    let config = fx
+        .sections(|s| s.register::<Cors>("server.cors", &[]).unwrap())
+        .unwrap();
+    config.check_unknown().unwrap();
+}
+
+#[test]
+fn wrong_type_names_key_and_source() {
+    let fx = fixture().env("STUBE_DATABASE__MAX_CONNECTIONS", "many");
+
+    let err = fx.core().unwrap_err().to_string();
+    assert!(err.contains("database.max_connections"), "{err}");
+    assert!(err.contains("STUBE_DATABASE__MAX_CONNECTIONS"), "{err}");
 }
