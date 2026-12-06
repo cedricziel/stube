@@ -3216,6 +3216,7 @@ dependencies = [
  "stube-db",
  "stube-gateway",
  "stube-identity",
+ "stube-jobs",
  "stube-sdk",
  "tempfile",
  "thiserror 2.0.21",
@@ -3309,6 +3310,17 @@ dependencies = [
  "uuid",
  "webauthn-rs",
  "zeroize",
+]
+
+[[package]]
+name = "stube-jobs"
+version = "0.1.0"
+dependencies = [
+ "sqlx",
+ "stube-db",
+ "stube-sdk",
+ "tokio",
+ "uuid",
 ]
 
 [[package]]

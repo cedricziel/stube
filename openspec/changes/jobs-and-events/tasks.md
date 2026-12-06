@@ -15,7 +15,7 @@ Each group is one PR of under ~500 changed lines. Database tests use the testcon
 
 ## 2. Job schema
 
-- [ ] 2.1 Create `server/crates/stube-jobs` and wire it into the workspace and `stube`. Add migration `0001_jobs.sql` per D1, using `core.enable_tenant_isolation` and `core.enable_instance_scope` with no hand-written policy. Prove with failing tests:
+- [x] 2.1 Create `server/crates/stube-jobs` and wire it into the workspace and `stube`. Add migration `0001_jobs.sql` per D1, using `core.enable_tenant_isolation` and `core.enable_instance_scope` with no hand-written policy. Prove with failing tests:
   - `startup_rls_check_accepts_jobs_tables`
   - `household_tx_sees_only_its_jobs`
   - `household_tx_never_sees_instance_jobs`

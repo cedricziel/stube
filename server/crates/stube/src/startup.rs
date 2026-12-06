@@ -236,7 +236,7 @@ pub async fn start(
     let _ = health.db.set(db.clone());
     wait_for_database(&db, core.database.connect_timeout).await?;
     invariants::check_role(&db).await?;
-    let mut sources = vec![stube_db::core_migrations()];
+    let mut sources = vec![stube_db::core_migrations(), stube_jobs::migrations()];
     sources.extend(module_sources);
     migrate::migrate(&db, &sources).await?;
     health.migrations_applied.store(true, Ordering::Release);
