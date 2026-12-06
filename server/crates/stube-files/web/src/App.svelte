@@ -6,13 +6,14 @@
     type ProblemError,
     type Route,
   } from "@stube/sdk";
-  import { ProblemView, Spinner } from "@stube/ui";
+  import { Button, ProblemView, Spinner } from "@stube/ui";
   import { untrack } from "svelte";
   import {
     type FileNode,
     getNode,
     listChildren,
     listSpaces,
+    clientProblem,
     toProblem,
   } from "./api.ts";
 
@@ -48,22 +49,36 @@
       const home = (await listSpaces(ctx.api, signal)).find(
         (s) => s.kind === "home",
       );
-      if (!home) throw new Error("no home space");
-      const page = await listChildren(ctx.api, home.root, signal);
-      return { kind: "folder", title: "Home", items: page.items };
+      if (!home)
+        throw clientProblem(
+          "No home folder",
+          "This account has no home folder in this household.",
+        );
+      const items = await listChildren(ctx.api, home.root, signal);
+      return { kind: "folder", title: "Home", items };
     }
-    const [self, page] = await Promise.all([
+    const [self, items] = await Promise.all([
       getNode(ctx.api, folder, signal),
       listChildren(ctx.api, folder, signal),
     ]);
-    return { kind: "folder", title: self.name, items: page.items };
+    // A space's root folder has no name of its own.
+    return { kind: "folder", title: self.name || "Home", items };
   }
 
-  // Each route loads afresh; leaving it cancels its requests.
+  /** Bumped to load the same route again. */
+  let attempt = $state(0);
+  /** What to load; a retry makes a new target for the same folder. */
+  const target = $derived({ folder: folderOf(route), attempt });
+
+  // Each target loads afresh; leaving it cancels its requests.
   $effect(() => {
-    const folder = folderOf(route);
+    const { folder } = target;
     const leave = new AbortController();
-    const signal = AbortSignal.any([ctx.signal, leave.signal]);
+    const { signal } = leave;
+    const stop = (): void => {
+      leave.abort();
+    };
+    ctx.signal.addEventListener("abort", stop, { once: true });
     view = { kind: "loading" };
     load(folder, signal).then(
       (next) => {
@@ -76,17 +91,26 @@
       },
     );
     return () => {
+      ctx.signal.removeEventListener("abort", stop);
       leave.abort();
     };
   });
 
+  function retry(): void {
+    attempt += 1;
+  }
+
   function open(item: FileNode): void {
-    if (item.kind === "folder") ctx.navigate(fillRoute(FOLDER, { id: item.id }));
-    else
-      void ctx.objects.open(
-        item.id,
-        item.media_type ? { mime: item.media_type } : {},
-      );
+    if (item.kind === "folder") {
+      ctx.navigate(fillRoute(FOLDER, { id: item.id }));
+      return;
+    }
+    ctx.objects
+      .open(item.id, item.media_type ? { mime: item.media_type } : {})
+      .catch((error: unknown) => {
+        console.error(error);
+        ctx.toast(`${item.name} could not be opened.`, { kind: "error" });
+      });
   }
 </script>
 
@@ -94,7 +118,11 @@
   {#if view.kind === "loading"}
     <div class="center"><Spinner label="Loading" /></div>
   {:else if view.kind === "failed"}
-    <ProblemView problem={view.problem} />
+    <ProblemView problem={view.problem} onretry={retry} />
+    {#if view.problem.type === "about:blank"}
+      <!-- A problem the client raised has no type that offers a retry. -->
+      <div class="center"><Button onclick={retry}>Try again</Button></div>
+    {/if}
   {:else}
     <ul class="items" aria-label={view.title}>
       {#each view.items as item (item.id)}
@@ -103,11 +131,8 @@
             type="button"
             class="item"
             data-node={item.id}
-            ondblclick={() => {
+            onclick={() => {
               open(item);
-            }}
-            onkeydown={(event) => {
-              if (event.key === "Enter") open(item);
             }}
           >
             {item.name}
@@ -123,7 +148,7 @@
     block-size: 100%;
     overflow: auto;
     background: var(--surface);
-    color: var(--text);
+    color: var(--ink);
   }
 
   .center {

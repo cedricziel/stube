@@ -4,6 +4,7 @@ import { mount } from "../src/index.ts";
 import {
   HOME,
   SPACES,
+  childrenPath,
   fileId,
   filesContext,
   folder,
@@ -28,10 +29,10 @@ afterEach(async () => {
   document.body.replaceChildren();
 });
 
-function open(route: string) {
+function open(route: string, fixtures: Record<string, unknown> = api) {
   const el = document.createElement("div");
   document.body.append(el);
-  const ctx = filesContext({ route, api });
+  const ctx = filesContext({ route, api: fixtures });
   const handle = mount(el, ctx);
   cleanup.push(() => handle.unmount());
   return { el, ctx, handle };
@@ -54,7 +55,7 @@ describe("Files bundle", () => {
       (e) => e.textContent.trim() === "2024",
     );
     if (!year) throw new Error("no 2024 row");
-    fireEvent.dblClick(year);
+    fireEvent.click(year);
     await waitFor(() => {
       expect(names(b.el)).toEqual(["receipt.pdf"]);
     });
@@ -70,6 +71,78 @@ describe("Files bundle", () => {
       expect(names(el)).toEqual(["Photos", "Documents"]);
     });
     expect(ctx.calls.window).toContainEqual(["setTitle", "Home"]);
+  });
+
+  it("follows_every_page_of_a_folder", async () => {
+    const { el } = open(`/folder/${DOCS.id}`, {
+      ...api,
+      [childrenPath(DOCS.id)]: { items: [YEAR], next_cursor: "c 1", state: "s1" },
+      [childrenPath(DOCS.id, "&cursor=c%201")]: {
+        items: [node(fileId(6), "taxes.pdf")],
+        next_cursor: null,
+        state: "s1",
+      },
+    });
+    await waitFor(() => {
+      expect(names(el)).toEqual(["2024", "taxes.pdf"]);
+    });
+  });
+
+  it("retries_after_a_failed_load", async () => {
+    let calls = 0;
+    const { el } = open(`/folder/${PHOTOS.id}`, {
+      ...api,
+      [childrenPath(PHOTOS.id)]: () => {
+        calls += 1;
+        return calls === 1
+          ? Response.json(
+              {
+                type: "urn:stube:problem:internal",
+                title: "Something went wrong",
+                status: 500,
+              },
+              { status: 500 },
+            )
+          : Response.json({ items: [node(fileId(5), "beach.jpg")], next_cursor: null, state: "s1" });
+      },
+    });
+    const retry = await waitFor(() => {
+      const button = [...el.querySelectorAll("button")].find(
+        (b) => b.textContent.trim() === "Try again",
+      );
+      if (!button) throw new Error("no retry");
+      return button;
+    });
+    fireEvent.click(retry);
+    await waitFor(() => {
+      expect(names(el)).toEqual(["beach.jpg"]);
+    });
+  });
+
+  it("failed_open_shows_a_toast", async () => {
+    const el = document.createElement("div");
+    document.body.append(el);
+    const base = filesContext({ route: `/folder/${PHOTOS.id}`, api });
+    const ctx = {
+      ...base,
+      objects: {
+        ...base.objects,
+        open: () => Promise.reject(new Error("no viewer")),
+      },
+    };
+    const handle = mount(el, ctx);
+    cleanup.push(() => handle.unmount());
+    const row = await waitFor(() => {
+      const found = el.querySelector<HTMLElement>("[data-node]");
+      if (!found) throw new Error("no row");
+      return found;
+    });
+    fireEvent.click(row);
+    await waitFor(() => {
+      expect(base.calls.toast).toEqual([
+        { message: "beach.jpg could not be opened.", opts: { kind: "error" } },
+      ]);
+    });
   });
 
   it("refuses_an_incompatible_host", async () => {

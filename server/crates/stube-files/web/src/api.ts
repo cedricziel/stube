@@ -39,19 +39,15 @@ export interface Page<T> {
 
 const BASE = "/api/files/v1";
 
-/** A problem for a failure that has no problem body, such as a lost connection. */
-export function toProblem(error: unknown): ProblemError {
-  return error instanceof ProblemError
+/** A problem raised in the client, without a server answer. */
+export const clientProblem = (title: string, detail: string): ProblemError =>
+  new ProblemError({ type: "about:blank", title, detail }, new Response(null, { status: 503 }));
+
+/** The problem to show for a failed load; anything but a server problem is a lost connection. */
+export const toProblem = (error: unknown): ProblemError =>
+  error instanceof ProblemError
     ? error
-    : new ProblemError(
-        {
-          type: "about:blank",
-          title: "Files could not be loaded",
-          detail: "Check your connection and try again.",
-        },
-        new Response(null, { status: 503 }),
-      );
-}
+    : clientProblem("Files could not be loaded", "Check your connection and try again.");
 
 async function get<T>(
   api: ApiAccess,
@@ -96,17 +92,23 @@ export function getNode(
   return get(api, `/nodes/${encodeURIComponent(id)}`, signal);
 }
 
-/** One page of a folder's children, folders first, by name. */
-export function listChildren(
+/** Every child of a folder, folders first, by name, following the cursor to the last page. */
+export async function listChildren(
   api: ApiAccess,
   folder: string,
   signal: AbortSignal,
-  cursor: string | null = null,
-): Promise<Page<FileNode>> {
-  const after = cursor === null ? "" : `&cursor=${encodeURIComponent(cursor)}`;
-  return get(
-    api,
-    `/folders/${encodeURIComponent(folder)}/children?sort=name&order=asc&limit=200${after}`,
-    signal,
-  );
+): Promise<FileNode[]> {
+  const items: FileNode[] = [];
+  let cursor: string | null = null;
+  do {
+    const after = cursor === null ? "" : `&cursor=${encodeURIComponent(cursor)}`;
+    const page: Page<FileNode> = await get(
+      api,
+      `/folders/${encodeURIComponent(folder)}/children?sort=name&order=asc&limit=200${after}`,
+      signal,
+    );
+    items.push(...page.items);
+    cursor = page.next_cursor;
+  } while (cursor !== null);
+  return items;
 }
