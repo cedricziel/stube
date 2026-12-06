@@ -1,0 +1,17 @@
+# Prettier owns the web workspace only; Rust, Dart and docs have their own formatters.
+/*
+!/web
+!/package.json
+!/pnpm-workspace.yaml
+!/tsconfig*.json
+!/eslint.config.js
+!/vitest.config.ts
+!/.prettierrc.json
+!/server
+/server/*
+!/server/crates
+/server/crates/*
+!/server/crates/*/web
+**/node_modules
+**/dist
+pnpm-lock.yaml

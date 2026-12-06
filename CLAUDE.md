@@ -4,8 +4,9 @@ Modular, self-hosted home server: a thin Rust core, feature modules, Flutter app
 
 ## Commands
 
-- `make check`: everything CI runs (rustfmt, clippy with `-D warnings`, rustdoc, Rust tests, `cargo deny`, `scripts/check-architecture.py`, `dart format`, `dart analyze --fatal-infos`, Dart tests).
-- `make fmt`: format Rust and Dart.
+- `make check`: everything CI runs (rustfmt, clippy with `-D warnings`, rustdoc, Rust tests, `cargo deny`, `scripts/check-architecture.py`, `dart format`, `dart analyze --fatal-infos`, Dart tests, and `make web-check`).
+- `make fmt`: format Rust, Dart and the web workspace.
+- `make web-check`: the web workspace alone (frozen `pnpm install`, Prettier, ESLint, `svelte-check`, `tsc`, Vitest). Node comes from `.nvmrc`, pnpm from `packageManager` in `package.json`.
 - `cargo run -p stube`: run the server. It needs PostgreSQL: set `STUBE_DATABASE__URL` (a non-superuser role without `TEMP`; the server checks) and optionally `STUBE_SERVER__LISTEN` (default `127.0.0.1:8080`) and `STUBE_SERVER__DATA_DIR` (default `./data`). It answers `not-ready` until migrations ran; `/readyz` says when it is ready.
 - Run the project `verify` skill before opening a PR.
 
@@ -15,6 +16,7 @@ Modular, self-hosted home server: a thin Rust core, feature modules, Flutter app
 - `server/crates/stube`: server binary and HTTP routes (`/healthz`, `/.well-known/stube`).
 - `server/crates/stube-<module>`: one crate per module (none yet).
 - `clients/`: Dart pub workspace. `packages/stube_*` are shared; `apps/` holds the Flutter apps (none yet).
+- `web/`: pnpm workspace for the web client. `packages/` holds `@stube/*` packages, `tools/` the build and lint tools (`tools/lint` is the `@stube/eslint-plugin`).
 - `openspec/`: specs and changes.
 
 ## Rules

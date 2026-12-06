@@ -1,6 +1,6 @@
-.PHONY: check fmt lint test rust-check dart-check deny architecture spec-check semver
+.PHONY: check fmt lint test rust-check dart-check deny architecture spec-check semver web web-check
 
-check: rust-check deny architecture dart-check spec-check semver
+check: rust-check deny architecture dart-check spec-check semver web-check
 
 rust-check:
 	cargo fmt --all --check
@@ -29,6 +29,20 @@ spec-check:
 	python3 -m unittest discover -s scripts/tests
 	python3 scripts/check-requires.py
 
-fmt:
+# Web workspace (design D1, D26). Node and pnpm versions come from .nvmrc and package.json.
+web:
+	pnpm install --frozen-lockfile
+
+web-check: web
+	pnpm run format:check
+	pnpm run lint
+	@# svelte-check fails on "no input files" until the first component lands.
+	@if git ls-files --cached --others --exclude-standard '*.svelte' | grep -q .; then pnpm run svelte-check; \
+	else echo "svelte-check: no .svelte files yet"; fi
+	pnpm run typecheck
+	pnpm run test
+
+fmt: web
 	cargo fmt --all
 	cd clients && dart format .
+	pnpm run format

@@ -1,0 +1,16 @@
+{
+  "name": "@stube/eslint-plugin",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "postcss": "8.5.34",
+    "@eslint/css": "2.0.1"
+  },
+  "peerDependencies": {
+    "eslint": "^10.0.0"
+  }
+}
