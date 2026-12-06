@@ -85,6 +85,9 @@ function stubeBundle(options: StubeOptions): Plugin {
     // Before Vite's resolver, which would report a forbidden import as merely unresolved.
     enforce: "pre",
     config: () => ({
+      // The shell serves a module under `/ui/modules/<id>/`: emitted assets such as workers
+      // resolve against the importing chunk, not the origin's root.
+      base: "./",
       build: {
         target: "es2022",
         cssCodeSplit: true,

@@ -13,6 +13,7 @@ import {
   ensureFolder,
   uploadOffset,
 } from "./api.ts";
+import { hashInWorker } from "./hash.ts";
 
 export interface UploadRequest {
   readonly file: File;
@@ -180,13 +181,24 @@ export class UploadQueue {
     this.#pump();
   }
 
-  /** Creates folders below `parent` that no upload needs, such as a dropped tree's empty ones. */
-  createFolders(parent: string, paths: readonly (readonly string[])[]): void {
+  /**
+   * Creates folders below `parent` that no upload needs, such as a dropped tree's empty ones;
+   * answers the paths that could not be created.
+   */
+  async createFolders(
+    parent: string,
+    paths: readonly (readonly string[])[],
+  ): Promise<string[]> {
     const api = this.#api();
-    for (const path of paths)
-      this.#folder(api, parent, path).catch((error: unknown) => {
-        console.error(error);
-      });
+    const results = await Promise.allSettled(
+      paths.map((path) => this.#folder(api, parent, path)),
+    );
+    return paths.flatMap((path, i) => {
+      const result = results[i];
+      if (result?.status !== "rejected") return [];
+      console.error(result.reason);
+      return [path.join("/")];
+    });
   }
 
   pause(): void {
@@ -314,13 +326,13 @@ export class UploadQueue {
     const { signal } = controller;
     try {
       const api = this.#api();
-      const parent = await this.#folder(
-        api,
-        item.request.parent,
-        item.request.path ?? [],
-      );
       const { file } = item.request;
-      item.blake3 ??= await this.#hash(file, signal);
+      // Hashing reads the whole file; it needs no folder, so the two overlap.
+      const [parent, blake3] = await Promise.all([
+        this.#folder(api, item.request.parent, item.request.path ?? []),
+        item.blake3 ?? this.#hash(file, signal),
+      ]);
+      item.blake3 = blake3;
       item.location ??= await createUpload(api, file.size, item.blake3, signal);
       const blob = await this.#append(api, item, item.location, signal);
       signal.throwIfAborted();
@@ -350,6 +362,8 @@ export class UploadQueue {
       if (item.full) this.#pause(`Uploads paused: ${item.error}`);
     } finally {
       item.controller = null;
+      // Nothing of this run outlives it, such as a hash still reading after a folder failed.
+      controller.abort();
     }
   }
 
@@ -473,4 +487,4 @@ export class UploadQueue {
 }
 
 /** The page's one queue: the shell imports a bundle once per page, so it outlives every window. */
-export const uploads = new UploadQueue();
+export const uploads = new UploadQueue({ hash: hashInWorker });

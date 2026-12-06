@@ -7,6 +7,15 @@ class NoResize {
 globalThis.ResizeObserver = NoResize;
 Element.prototype.scrollIntoView = () => undefined;
 
+// Nor modal dialogs.
+HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) {
+  this.open = true;
+};
+HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) {
+  this.open = false;
+  this.dispatchEvent(new Event("close"));
+};
+
 // No touch screen unless a test says so.
 window.matchMedia = (query: string) =>
   ({ matches: false, media: query }) as MediaQueryList;
