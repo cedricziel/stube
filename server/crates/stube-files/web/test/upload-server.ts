@@ -188,8 +188,12 @@ export function fakeServer(): FakeServer {
   return server;
 }
 
-export const fileOf = (name: string, size: number): File =>
-  new File([new Uint8Array(size).fill(7)], name, {
+export function fileOf(name: string, size: number, relativePath = ""): File {
+  const file = new File([new Uint8Array(size).fill(7)], name, {
     type: "application/octet-stream",
     lastModified: Date.UTC(2026, 10, 30),
   });
+  // jsdom's File lacks it; browsers give a dropped or single picked file an empty one.
+  Object.defineProperty(file, "webkitRelativePath", { value: relativePath });
+  return file;
+}
