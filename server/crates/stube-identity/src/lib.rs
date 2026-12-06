@@ -117,6 +117,7 @@ pub const PAGE_PATHS: &[&str] = &[
     "/account/security/{*rest}",
     "/static/{*rest}",
     "/oauth/jwks.json",
+    "/oauth/register",
     "/.well-known/oauth-authorization-server",
     "/.well-known/openid-configuration",
     "/.well-known/oauth-protected-resource/api",
@@ -126,7 +127,7 @@ pub const PAGE_PATHS: &[&str] = &[
 #[derive(Debug, Clone)]
 pub struct Identity {
     pages: pages::Pages,
-    metadata: axum::Router,
+    protocol: axum::Router,
     _background: std::sync::Arc<Background>,
 }
 
@@ -146,7 +147,8 @@ impl Identity {
     /// Starts identity on a migrated database: builds the services, runs
     /// the first-run bootstrap (logging the `/setup` URL while setup is not
     /// done), writes the first-party OAuth clients, creates or rotates the token signing keys (then hourly) and
-    /// starts the sweep of expired throttle counters every 15 minutes.
+    /// starts the sweep of expired throttle counters and unused dynamic
+    /// clients every 15 minutes.
     ///
     /// # Errors
     ///
@@ -175,13 +177,19 @@ impl Identity {
         if let Some(url) = bootstrap.prepare().await? {
             tracing::warn!(%url, "Stube is not set up yet; open this URL to create the first account");
         }
-        oauth::clients::Clients::new(db.clone(), clock.clone())
-            .seed_first_party()
-            .await?;
+        let clients = oauth::clients::Clients::new(db.clone(), clock.clone());
+        clients.seed_first_party().await?;
+        let client_ip =
+            authn::ip::ClientIpConfig::new(server.trusted_proxies, config.forwarded_header);
+        let registration = oauth::register::router(
+            clients.clone(),
+            authn::throttle::Throttle::new(db.clone()),
+            clock.clone(),
+            client_ip.clone(),
+        );
         let server_url = server.public_url.clone();
         let mut page_config = pages::PagesConfig::new(server.public_url);
-        page_config.trusted_proxies = server.trusted_proxies;
-        page_config.forwarded_header = config.forwarded_header;
+        page_config.client_ip = client_ip;
         let pages = pages::Pages::new(
             page_config,
             pages::PageServices::new(
@@ -197,7 +205,7 @@ impl Identity {
         let keys = tokens::keys::SigningKeys::new(db.clone(), sealer_for_keys, clock.clone());
         // Keys exist before anything is served; afterwards hourly checks.
         keys.rotate().await?;
-        let metadata = oauth::metadata::router(&server_url, keys.clone());
+        let protocol = oauth::metadata::router(&server_url, keys.clone()).merge(registration);
         let rotation = tokio::spawn(async move {
             let mut every = tokio::time::interval(ROTATION_INTERVAL);
             every.tick().await;
@@ -217,11 +225,15 @@ impl Identity {
                     Ok(deleted) => tracing::debug!(deleted, "swept expired throttle counters"),
                     Err(error) => tracing::warn!(%error, "could not sweep throttle counters"),
                 }
+                match clients.sweep_unused().await {
+                    Ok(deleted) => tracing::debug!(deleted, "swept unused dynamic clients"),
+                    Err(error) => tracing::warn!(%error, "could not sweep unused clients"),
+                }
             }
         });
         Ok(Self {
             pages,
-            metadata,
+            protocol,
             _background: std::sync::Arc::new(Background(vec![
                 sweep.abort_handle(),
                 rotation.abort_handle(),
@@ -230,8 +242,9 @@ impl Identity {
     }
 
     /// The pages (sign-in, setup, account security and their static files),
-    /// the discovery documents and the JWK Set, to mount at [`PAGE_PATHS`].
+    /// the discovery documents, the JWK Set and dynamic client registration,
+    /// to mount at [`PAGE_PATHS`].
     pub fn protocol_router(&self) -> axum::Router {
-        self.pages.router().merge(self.metadata.clone())
+        self.pages.router().merge(self.protocol.clone())
     }
 }

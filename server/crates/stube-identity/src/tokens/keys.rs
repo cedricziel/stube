@@ -61,6 +61,13 @@ impl KeyAlg {
             Self::RS256 => "RS256",
         }
     }
+
+    /// The algorithm a JOSE `alg` value names, if the provider keeps keys
+    /// for it.
+    #[must_use]
+    pub fn from_jose(alg: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|a| a.as_str() == alg)
+    }
 }
 
 /// A key operation failed.

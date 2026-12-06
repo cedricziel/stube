@@ -27,6 +27,49 @@ pub enum ForwardedHeader {
     Forwarded,
 }
 
+/// Where a request's client address comes from: the proxies trusted to
+/// name it (`server.trusted_proxies`) and the one header they write
+/// (`identity.forwarded_header`).
+#[derive(Debug, Clone, Default)]
+#[non_exhaustive]
+pub struct ClientIpConfig {
+    /// `server.trusted_proxies`.
+    pub trusted_proxies: Vec<IpNet>,
+    /// `identity.forwarded_header`.
+    pub forwarded_header: ForwardedHeader,
+}
+
+impl ClientIpConfig {
+    /// Proxies trusted to name the client, and the header they write.
+    #[must_use]
+    pub fn new(trusted_proxies: Vec<IpNet>, forwarded_header: ForwardedHeader) -> Self {
+        Self {
+            trusted_proxies,
+            forwarded_header,
+        }
+    }
+
+    /// The client IP of a request (design.md §7). `None` (logged) when the
+    /// listener did not record the TCP peer: without it every client would
+    /// share one throttle bucket, so the request must be refused.
+    #[must_use]
+    pub fn resolve(&self, extensions: &http::Extensions, headers: &HeaderMap) -> Option<IpAddr> {
+        let Some(peer) = extensions.get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+        else {
+            tracing::error!(
+                "the listener records no client address (ConnectInfo); refusing a throttled request"
+            );
+            return None;
+        };
+        Some(client_ip(
+            peer.0.ip(),
+            headers,
+            &self.trusted_proxies,
+            self.forwarded_header,
+        ))
+    }
+}
+
 /// The client IP of a request from `peer` carrying `headers`, reading only
 /// `header` from trusted proxies.
 #[must_use]

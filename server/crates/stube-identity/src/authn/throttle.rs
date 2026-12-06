@@ -23,15 +23,18 @@ pub enum Bucket {
     PasskeyStartIp,
     /// Failed `/setup` attempts per client IP: 5 per 15 minutes.
     SetupIp,
+    /// Dynamic client registrations per client IP: 10 per hour.
+    DcrIp,
 }
 
 impl Bucket {
     /// Every bucket.
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::LoginUsername,
         Self::LoginIp,
         Self::PasskeyStartIp,
         Self::SetupIp,
+        Self::DcrIp,
     ];
 
     /// The `scope` column value.
@@ -42,6 +45,7 @@ impl Bucket {
             Self::LoginIp => "login:ip",
             Self::PasskeyStartIp => "passkey_start:ip",
             Self::SetupIp => "setup:ip",
+            Self::DcrIp => "dcr:ip",
         }
     }
 
@@ -50,6 +54,7 @@ impl Bucket {
     pub const fn limit(self) -> i32 {
         match self {
             Self::LoginUsername | Self::SetupIp => 5,
+            Self::DcrIp => 10,
             Self::LoginIp => 30,
             Self::PasskeyStartIp => 60,
         }
@@ -62,6 +67,7 @@ impl Bucket {
             Self::LoginUsername | Self::LoginIp | Self::PasskeyStartIp | Self::SetupIp => {
                 Duration::minutes(15)
             }
+            Self::DcrIp => Duration::hours(1),
         }
     }
 }

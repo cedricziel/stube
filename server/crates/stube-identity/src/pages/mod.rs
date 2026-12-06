@@ -10,23 +10,22 @@
 
 pub mod csrf;
 
-use std::net::{IpAddr, SocketAddr};
+use std::net::IpAddr;
 use std::sync::Arc;
 
 use askama::Template;
-use axum::extract::{ConnectInfo, FromRequest, Query, Request, State};
+use axum::extract::{FromRequest, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Form, Json, Router};
-use ipnet::IpNet;
 use serde::Deserialize;
 use serde_json::json;
 use webauthn_rs::prelude::{PublicKeyCredential, RegisterPublicKeyCredential, Url, Uuid};
 
 use crate::accounts::{AccountError, Accounts};
-use crate::authn::ip::{ForwardedHeader, client_ip};
+use crate::authn::ip::ClientIpConfig;
 use crate::authn::login::{Login, LoginError};
 use crate::authn::passkey::{CeremonyId, Passkeys};
 use crate::authn::passkey::{PasskeyError, PasskeyId};
@@ -59,10 +58,8 @@ const WEBAUTHN_JS: &str = include_str!("../../static/webauthn.js");
 pub struct PagesConfig {
     /// `server.public_url`; its origin is the only accepted `Origin`.
     pub public_url: Url,
-    /// `server.trusted_proxies`.
-    pub trusted_proxies: Vec<IpNet>,
-    /// `identity.forwarded_header`.
-    pub forwarded_header: ForwardedHeader,
+    /// How the client IP is found.
+    pub client_ip: ClientIpConfig,
 }
 
 impl PagesConfig {
@@ -71,8 +68,7 @@ impl PagesConfig {
     pub fn new(public_url: Url) -> Self {
         Self {
             public_url,
-            trusted_proxies: Vec::new(),
-            forwarded_header: ForwardedHeader::default(),
+            client_ip: ClientIpConfig::default(),
         }
     }
 }
@@ -228,18 +224,10 @@ impl Pages {
     /// listener did not record the TCP peer: without it every client would
     /// share one throttle bucket, so the request must be refused.
     fn request_ip(&self, request: &Request) -> Option<IpAddr> {
-        let Some(peer) = request.extensions().get::<ConnectInfo<SocketAddr>>() else {
-            tracing::error!(
-                "the listener records no client address (ConnectInfo); refusing a sign-in request"
-            );
-            return None;
-        };
-        Some(client_ip(
-            peer.0.ip(),
-            request.headers(),
-            &self.0.config.trusted_proxies,
-            self.0.config.forwarded_header,
-        ))
+        self.0
+            .config
+            .client_ip
+            .resolve(request.extensions(), request.headers())
     }
 
     /// Starts a session after a successful sign-in and returns its
