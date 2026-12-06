@@ -4,7 +4,10 @@
 
 use serde::{Deserialize, Serialize};
 
+use std::fmt;
+
 use crate::BoxFuture;
+use crate::authz::{Authz, MAX_BATCH, ObjectRef};
 use crate::ids::GlobalId;
 use crate::principal::Principal;
 use crate::problem::Problem;
@@ -115,6 +118,74 @@ pub trait ChangeFilter: Send + Sync {
         principal: &'a Principal,
         ids: &'a [GlobalId],
     ) -> BoxFuture<'a, Result<Vec<GlobalId>, Problem>>;
+}
+
+/// The production [`ChangeFilter`]: a caller sees a created or updated object when it
+/// holds `view` on it now ([`Authz::check_batch`]), and a destroyed one when it held
+/// `view` when the object was removed ([`Authz::check_removed`], from the tuples
+/// authorization retains for the change-log retention window). Modules whose deletes
+/// keep an object's tuples (a trash) pass their own filter.
+pub struct AuthzChangeFilter<'a>(&'a dyn Authz);
+
+impl<'a> AuthzChangeFilter<'a> {
+    /// The filter over `authz`, usually `ctx.authz()?`.
+    #[must_use]
+    pub fn new(authz: &'a dyn Authz) -> Self {
+        Self(authz)
+    }
+}
+
+impl fmt::Debug for AuthzChangeFilter<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AuthzChangeFilter").finish_non_exhaustive()
+    }
+}
+
+impl ChangeFilter for AuthzChangeFilter<'_> {
+    fn visible<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        principal: &'a Principal,
+        ids: &'a [GlobalId],
+    ) -> BoxFuture<'a, Result<Vec<GlobalId>, Problem>> {
+        Box::pin(async move {
+            let mut kept = Vec::new();
+            for chunk in ids.chunks(MAX_BATCH) {
+                let objects: Vec<ObjectRef> = chunk.iter().map(ObjectRef::from).collect();
+                let answers = self.0.check_batch(tx, principal, VIEW, &objects).await?;
+                kept.extend(keep(chunk, &answers));
+            }
+            Ok(kept)
+        })
+    }
+
+    fn was_visible<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        principal: &'a Principal,
+        ids: &'a [GlobalId],
+    ) -> BoxFuture<'a, Result<Vec<GlobalId>, Problem>> {
+        Box::pin(async move {
+            let mut kept = Vec::new();
+            for chunk in ids.chunks(MAX_BATCH) {
+                let objects: Vec<ObjectRef> = chunk.iter().map(ObjectRef::from).collect();
+                let answers = self.0.check_removed(tx, principal, VIEW, &objects).await?;
+                kept.extend(keep(chunk, &answers));
+            }
+            Ok(kept)
+        })
+    }
+}
+
+/// The permission a change filter checks.
+const VIEW: &str = "view";
+
+/// The ids whose answer is true.
+fn keep<'a>(ids: &'a [GlobalId], answers: &'a [bool]) -> impl Iterator<Item = GlobalId> + 'a {
+    ids.iter()
+        .zip(answers)
+        .filter(|(_, ok)| **ok)
+        .map(|(id, _)| id.clone())
 }
 
 /// The change log of the household's collections. A collection is named

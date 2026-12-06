@@ -27,7 +27,7 @@ mod web_session;
 mod testing;
 
 pub use auth::{MissingVerifier, Verifiers, VerifiersBuilder};
-pub use changes::{AclEpoch, PgChanges, ZeroEpoch, prune_changes};
+pub use changes::{AclEpoch, AuthzEpoch, PgChanges, ZeroEpoch, prune_changes};
 pub use compression::with_compression;
 pub use cors::{CorsConfig, with_cors};
 pub use csrf::{CSRF_HEADER, carries_csrf_token, csrf_failed, same_origin};
