@@ -99,11 +99,14 @@ impl CompiledSchema {
             .is_some_and(|relations| relations.contains(relation))
     }
 
-    /// The relation names in the visibility closure, for the expiry probe (D16).
+    /// The visibility closure as parallel `(object types, relations)` arrays, for the
+    /// expiry probe (D16).
     #[must_use]
-    pub fn visibility_relations(&self) -> Vec<String> {
-        let names: BTreeSet<&String> = self.visibility.values().flatten().collect();
-        names.into_iter().cloned().collect()
+    pub fn visibility_pairs(&self) -> (Vec<String>, Vec<String>) {
+        self.visibility
+            .iter()
+            .flat_map(|(ty, relations)| relations.iter().map(move |r| (ty.clone(), r.clone())))
+            .unzip()
     }
 
     /// The types whose listings a write of an `object_type` tuple can change, so
@@ -660,10 +663,12 @@ mod tests {
         assert!(!schema.affects_visibility("files/note", "commenter"));
         // A group's own visibility reads its managers.
         assert!(schema.affects_visibility("core/group", "manager"));
+        let (types, relations) = schema.visibility_pairs();
         assert!(
-            !schema
-                .visibility_relations()
-                .contains(&"commenter".to_owned())
+            !types
+                .iter()
+                .zip(&relations)
+                .any(|(t, r)| t == "files/note" && r == "commenter")
         );
 
         assert_eq!(

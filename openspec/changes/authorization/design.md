@@ -281,7 +281,7 @@ Forward expansion (Zanzibar `Expand`): collect direct subjects of every relation
 
 Modules call `remove_object(obj)` in the transaction that deletes the object. It deletes every tuple where the object is the object or the subject, revokes the object's share links, and audits each removal. The module walkthroughs and the Files/Photos changes must call it. A task adds a debug-build check that flags tuples whose object `ObjectResolver` no longer knows.
 
-The deleted tuples are copied into `core.authz_removed_tuples` in the same statement (`WITH d AS (DELETE … RETURNING *) INSERT … SELECT`). `check`, `check_batch`, `access`, `list_objects`, `list_subjects` and explain never read that table, so a removed object's tuples grant nothing on live objects. Only `check_removed(p, permission, objects)` reads it: it evaluates the permission with the same engine, taking each removed object's own tuples (and those of removed ancestors reached through arrows) from `authz_removed_tuples` and everything else, including groups and memberships, from the live graph. The gateway's `AuthzChangeFilter::was_visible` calls it with `view` so `/changes` returns a `destroyed` id only to a principal who could view the object when it was deleted (api-gateway D-changes). Rows are kept for the 30-day change-log retention window and deleted by the prune job (D17). The table is tenant-isolated and is deleted by the household purge. `check_removed` is an additive `Authz` method (module contract minor bump), with a matching `check-removed` function in `authz.wit`.
+The object's own deleted tuples (those with the object as object, not those naming it as subject, which belong to other objects) are copied into `core.authz_removed_tuples` in the same statement (`WITH d AS (DELETE … RETURNING *) INSERT … (columns) SELECT … WHERE object = removed object`), and all removals are audited in one batched statement. `check`, `check_batch`, `access`, `list_objects`, `list_subjects` and explain never read that table, so a removed object's tuples grant nothing on live objects. Only `check_removed(p, permission, objects)` reads it: it evaluates the permission with the same engine, taking each removed object's own tuples (and those of removed ancestors reached through arrows) from `authz_removed_tuples` and everything else, including groups and memberships, from the live graph. The gateway's `AuthzChangeFilter::was_visible` calls it with `view` so `/changes` returns a `destroyed` id only to a principal who could view the object when it was deleted (api-gateway D-changes). Rows are kept for the 30-day change-log retention window and deleted by the prune job (D17). The table is tenant-isolated and is deleted by the household purge. `check_removed` is an additive `Authz` method (module contract minor bump), with a matching `check-removed` function in `authz.wit`.
 
 ### D12. Sharing
 
@@ -365,7 +365,7 @@ Problem types (all from the core registry; this change adds no slugs):
 
 ### D16. ACL epoch (R31)
 
-`authz_revisions.acl_epoch` increases by one in any transaction that does one of the following in that household:
+`authz_revisions.acl_epoch` moves to a fresh value of `authz_revision_seq` (so a value handed out by a transaction that rolled back is never reused) in any transaction that does one of the following in that household:
 
 - writes or removes a tuple whose relation lies in the compiled closure of some type's `visibility` permission;
 - changes a membership;
@@ -374,15 +374,16 @@ Problem types (all from the core registry; this change adds no slugs):
 `Authz::acl_epoch(tx)` returns the epoch of the transaction's household (the household R70 names; a module cannot read another household's). Modules read it through `ctx.authz()` to invalidate their own protocol sync tokens, such as WebDAV sync, CalDAV and CardDAV (R70). The gateway's `/changes` helper reads it the same way and returns 410 `cannot-calculate-changes` for states from an older epoch. Expiry of a tuple changes visibility without a write, so expiry counts as a change too. `authz_revisions.expiry_watermark` records the latest expiry instant already folded into the epoch. `acl_epoch(tx)` first runs, under the revisions row lock:
 
 ```sql
-UPDATE core.authz_revisions r SET acl_epoch = acl_epoch + 1, expiry_watermark = now()
+UPDATE core.authz_revisions r SET acl_epoch = nextval('core.authz_revision_seq'), expiry_watermark = now()
  WHERE r.household_id = $hh AND EXISTS (
    SELECT 1 FROM core.authz_tuples t
-    WHERE t.household_id = $hh AND t.relation = ANY($visibility_relations)
+    WHERE t.household_id = $hh
+      AND (t.object_type, t.relation) IN (SELECT * FROM unnest($closure_types, $closure_relations))
       AND t.expires_at > r.expiry_watermark AND t.expires_at <= now())
 RETURNING acl_epoch;
 ```
 
-and returns the stored epoch when nothing matched. A visibility tuple that passed `expires_at` therefore moves the epoch on the first epoch read after it expired, exactly as deleting it would, and every sync token issued before that is rejected (410 on `/changes`, invalid sync token for WebDAV, CalDAV and CardDAV). The partial index `authz_tuples_by_expiry (household_id, expires_at) WHERE expires_at IS NOT NULL` keeps the probe to an index range scan. The daily prune (D17) still deletes long-expired tuples; that delete bumps the epoch again, which costs one extra resync at most.
+and returns the stored epoch when nothing matched. The probe matches `(object type, relation)` pairs of the visibility closure, never bare relation names. Folding locks the revision row like a write, so callers read the epoch late in long transactions. A visibility tuple that passed `expires_at` therefore moves the epoch on the first epoch read after it expired, exactly as deleting it would, and every sync token issued before that is rejected (410 on `/changes`, invalid sync token for WebDAV, CalDAV and CardDAV). The partial index `authz_tuples_by_expiry (household_id, expires_at) WHERE expires_at IS NOT NULL` keeps the probe to an index range scan. The daily prune (D17) still deletes long-expired tuples; that delete bumps the epoch again, which costs one extra resync at most.
 
 The gateway's `/changes` is filtered per object: `created` and `updated` ids pass `check(view)`, and a `destroyed` id is returned only when `check_removed(view)` (D11) says the caller could view the object at deletion. The epoch reset sits on top of that filter. The filter hides objects the caller cannot see now; it cannot retract objects a client already synced, nor announce objects newly shared with it. A changed epoch, from a visibility write, a membership change, `remove_object` or a visibility tuple passing `expires_at`, forces the full resync that covers both.
 
