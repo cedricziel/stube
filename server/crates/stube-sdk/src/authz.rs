@@ -5,11 +5,16 @@
 use std::borrow::Cow;
 use std::fmt;
 
+use time::OffsetDateTime;
 use uuid::Uuid;
 
+use crate::BoxFuture;
 use crate::contributions::Contribution;
-use crate::ids::{GlobalId, IdError};
+use crate::ids::{GlobalId, HouseholdId, IdError};
 use crate::module::Capability;
+use crate::principal::{Principal, Scopes};
+use crate::problem::{CoreProblem, FieldError, Problem};
+use crate::scope::HouseholdTx;
 
 /// Whether `name` is a valid relation or permission name: `[a-z][a-z0-9_]*`. Local
 /// type names follow the global ID type segment instead (`[a-z][a-z0-9-]*`, at most 32
@@ -364,10 +369,7 @@ impl ObjectRef {
 
 fn global_id(type_name: &str, id: Uuid) -> Result<GlobalId, IdError> {
     let (module, ty) = type_name.split_once('/').ok_or(IdError::Segments)?;
-    if ty.contains(['/', ':']) || module.contains(':') {
-        return Err(IdError::Segments);
-    }
-    format!("stube:{module}:{ty}:{}", id.hyphenated()).parse()
+    GlobalId::from_parts(module, ty, id)
 }
 
 /// Writes the global ID form `stube:<module>:<type>:<uuid>`, which `FromStr` reads back.
@@ -389,14 +391,6 @@ impl From<&GlobalId> for ObjectRef {
 impl From<GlobalId> for ObjectRef {
     fn from(id: GlobalId) -> Self {
         Self::from(&id)
-    }
-}
-
-impl TryFrom<&ObjectRef> for GlobalId {
-    type Error = IdError;
-
-    fn try_from(object: &ObjectRef) -> Result<Self, IdError> {
-        object.to_global_id()
     }
 }
 
@@ -498,6 +492,296 @@ impl fmt::Display for SubjectRef {
     }
 }
 
+/// The most objects one `check_batch` takes.
+pub const MAX_BATCH: usize = 1000;
+
+/// A relationship tuple `object#relation@subject`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct TupleKey {
+    /// The object.
+    pub object: ObjectRef,
+    /// The relation (never a permission).
+    pub relation: String,
+    /// The subject.
+    pub subject: SubjectRef,
+}
+
+impl TupleKey {
+    /// The tuple `object#relation@subject`.
+    #[must_use]
+    pub fn new(object: ObjectRef, relation: impl Into<String>, subject: SubjectRef) -> Self {
+        Self {
+            object,
+            relation: relation.into(),
+            subject,
+        }
+    }
+}
+
+impl fmt::Display for TupleKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}#{}@{}", self.object, self.relation, self.subject)
+    }
+}
+
+/// A tuple to add, with its expiry; adding an existing tuple sets its expiry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TupleWrite {
+    /// The tuple.
+    pub key: TupleKey,
+    /// When it stops granting anything; `None` = permanent.
+    pub expires_at: Option<OffsetDateTime>,
+}
+
+impl TupleWrite {
+    /// A permanent tuple.
+    #[must_use]
+    pub const fn permanent(key: TupleKey) -> Self {
+        Self {
+            key,
+            expires_at: None,
+        }
+    }
+
+    /// A tuple that expires at `expires_at`.
+    #[must_use]
+    pub const fn expiring(key: TupleKey, expires_at: OffsetDateTime) -> Self {
+        Self {
+            key,
+            expires_at: Some(expires_at),
+        }
+    }
+}
+
+/// One page of `list_objects` (design D7).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub struct ListedObjects {
+    /// The principal holds the permission on every object of the type (through a
+    /// household permission); `items` is empty and the module enumerates its own table.
+    pub all_objects: bool,
+    /// The UUIDs of the objects on this page, ascending.
+    pub items: Vec<Uuid>,
+    /// The sealed cursor of the next page, if any.
+    pub next_cursor: Option<String>,
+}
+
+impl ListedObjects {
+    /// Every object of the type.
+    #[must_use]
+    pub fn all() -> Self {
+        Self {
+            all_objects: true,
+            ..Self::default()
+        }
+    }
+
+    /// One page of objects.
+    #[must_use]
+    pub const fn page(items: Vec<Uuid>, next_cursor: Option<String>) -> Self {
+        Self {
+            all_objects: false,
+            items,
+            next_cursor,
+        }
+    }
+}
+
+/// The outcome of [`Authz::access`] (design D10).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Access {
+    /// The principal holds the required permission.
+    Allowed,
+    /// The principal sees the object but lacks the required permission.
+    Forbidden,
+    /// The principal does not see the object (or it does not exist).
+    NotFound,
+}
+
+impl Access {
+    /// `Ok` when allowed, otherwise the `forbidden` or `not-found` problem.
+    ///
+    /// # Errors
+    ///
+    /// 403 `forbidden` or 404 `not-found`.
+    pub fn require(self) -> Result<(), Problem> {
+        match self {
+            Self::Allowed => Ok(()),
+            Self::Forbidden => Err(Problem::core(CoreProblem::Forbidden)),
+            Self::NotFound => Err(Problem::core(CoreProblem::NotFound)),
+        }
+    }
+}
+
+/// Why an authorization call failed. Every error denies: none of them grants access.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum AuthzError {
+    /// The request is invalid, e.g. a tuple whose relation is a permission or does not
+    /// accept the subject type.
+    #[error("invalid authorization request: {}", .0.iter().map(|e| format!("{} {}", e.pointer, e.detail)).collect::<Vec<_>>().join("; "))]
+    Invalid(Vec<FieldError>),
+    /// More objects than [`MAX_BATCH`] in one call.
+    #[error("{got} objects in one call; at most {MAX_BATCH} are allowed")]
+    BatchTooLarge {
+        /// The number of objects given.
+        got: usize,
+    },
+    /// The type, or the relation or permission on it, is not declared: the call fails
+    /// closed.
+    #[error("`{}` is not declared", match name { Some(name) => format!("{type_name}#{name}"), None => type_name.clone() })]
+    Undeclared {
+        /// The type.
+        type_name: String,
+        /// The relation or permission; `None` when the type itself is undeclared.
+        name: Option<String>,
+    },
+    /// The principal is bound to no household.
+    #[error("the principal is bound to no household")]
+    HouseholdRequired,
+    /// The principal may not perform this operation (e.g. a link principal writing).
+    #[error("the principal may not perform this operation")]
+    Forbidden,
+    /// The engine failed (e.g. the database); details are logged.
+    #[error("authorization engine failure: {0}")]
+    Internal(String),
+}
+
+impl From<AuthzError> for Problem {
+    fn from(error: AuthzError) -> Self {
+        match error {
+            AuthzError::Invalid(errors) => Self::validation(errors),
+            AuthzError::BatchTooLarge { got } => Self::validation([FieldError::new(
+                "/objects",
+                format!("{got} objects given; at most {MAX_BATCH} are allowed"),
+            )]),
+            AuthzError::HouseholdRequired => Self::core(CoreProblem::HouseholdRequired),
+            AuthzError::Forbidden => Self::core(CoreProblem::Forbidden),
+            error @ (AuthzError::Undeclared { .. } | AuthzError::Internal(_)) => {
+                Self::internal(&error)
+            }
+        }
+    }
+}
+
+/// The authorization engine (design D1, D5). Every call runs in the caller's household
+/// transaction, so tuple writes commit or roll back with the data they protect, and
+/// checks see the transaction's own writes.
+pub trait Authz: Send + Sync {
+    /// Whether `p` holds `permission` on `object`.
+    fn check<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        p: &'a Principal,
+        permission: &'a str,
+        object: &'a ObjectRef,
+    ) -> BoxFuture<'a, Result<bool, AuthzError>>;
+
+    /// [`Authz::check`] for up to [`MAX_BATCH`] objects, in order.
+    fn check_batch<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        p: &'a Principal,
+        permission: &'a str,
+        objects: &'a [ObjectRef],
+    ) -> BoxFuture<'a, Result<Vec<bool>, AuthzError>>;
+
+    /// Whether `p` holds `required` on `object`, and if not, whether it sees the object
+    /// at all (the type's visibility permission).
+    fn access<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        p: &'a Principal,
+        required: &'a str,
+        object: &'a ObjectRef,
+    ) -> BoxFuture<'a, Result<Access, AuthzError>>;
+
+    /// The objects of `type_name` on which `p` holds `permission`, one page of at most
+    /// `limit` after the sealed `cursor`.
+    fn list_objects<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        p: &'a Principal,
+        permission: &'a str,
+        type_name: &'a str,
+        cursor: Option<&'a str>,
+        limit: u16,
+    ) -> BoxFuture<'a, Result<ListedObjects, AuthzError>>;
+
+    /// The accounts and links holding `permission` on `object`, deduplicated.
+    fn list_subjects<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        object: &'a ObjectRef,
+        permission: &'a str,
+    ) -> BoxFuture<'a, Result<Vec<SubjectRef>, AuthzError>>;
+
+    /// Adds and removes tuples in the transaction's household; all or nothing.
+    fn write<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        actor: &'a Principal,
+        add: &'a [TupleWrite],
+        remove: &'a [TupleKey],
+    ) -> BoxFuture<'a, Result<(), AuthzError>>;
+
+    /// Removes every tuple naming `object` as object or subject and revokes its share
+    /// links; call it in the transaction that deletes the object.
+    fn remove_object<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        actor: &'a Principal,
+        object: &'a ObjectRef,
+    ) -> BoxFuture<'a, Result<(), AuthzError>>;
+
+    /// The ACL epoch of the transaction's household; it rises whenever visibility may
+    /// have changed (design D16).
+    fn acl_epoch<'a>(&'a self, tx: &'a mut HouseholdTx) -> BoxFuture<'a, Result<u64, AuthzError>>;
+}
+
+/// A short-lived access token minted for a redeemed share link.
+#[derive(Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct IssuedToken {
+    /// The bearer token.
+    pub access_token: String,
+    /// When it expires.
+    pub expires_at: OffsetDateTime,
+}
+
+impl IssuedToken {
+    /// A token that expires at `expires_at`.
+    #[must_use]
+    pub const fn new(access_token: String, expires_at: OffsetDateTime) -> Self {
+        Self {
+            access_token,
+            expires_at,
+        }
+    }
+}
+
+impl fmt::Debug for IssuedToken {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("IssuedToken")
+            .field("access_token", &"<redacted>")
+            .field("expires_at", &self.expires_at)
+            .finish()
+    }
+}
+
+/// Mints link tokens (implemented by identity): `kind=link`,
+/// `sub=stube:core:link:<id>`, the household, `aud=<public_url>/api`, the given scopes,
+/// valid for 10 minutes, without a refresh token.
+pub trait LinkTokenIssuer: Send + Sync {
+    /// A token for link `link_id` of `household` with `scopes`.
+    fn issue<'a>(
+        &'a self,
+        household: HouseholdId,
+        link_id: &'a GlobalId,
+        scopes: &'a Scopes,
+    ) -> BoxFuture<'a, Result<IssuedToken, Problem>>;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -562,6 +846,61 @@ mod tests {
                 .to_global_id()
                 .is_err()
         );
+    }
+
+    #[test]
+    fn access_maps_to_problem_types() {
+        assert!(Access::Allowed.require().is_ok());
+        assert_eq!(
+            Access::Forbidden.require().unwrap_err().type_uri(),
+            "urn:stube:problem:forbidden"
+        );
+        assert_eq!(
+            Access::NotFound.require().unwrap_err().type_uri(),
+            "urn:stube:problem:not-found"
+        );
+
+        let cases = [
+            (
+                AuthzError::Invalid(vec![FieldError::new("/relation", "is a permission")]),
+                "urn:stube:problem:validation",
+                400,
+            ),
+            (
+                AuthzError::BatchTooLarge { got: 1001 },
+                "urn:stube:problem:validation",
+                400,
+            ),
+            (
+                AuthzError::Undeclared {
+                    type_name: "core/account".into(),
+                    name: Some("view".into()),
+                },
+                "urn:stube:problem:internal",
+                500,
+            ),
+            (
+                AuthzError::HouseholdRequired,
+                "urn:stube:problem:household-required",
+                403,
+            ),
+            (AuthzError::Forbidden, "urn:stube:problem:forbidden", 403),
+            (
+                AuthzError::Internal("db down".into()),
+                "urn:stube:problem:internal",
+                500,
+            ),
+        ];
+        for (error, type_uri, status) in cases {
+            let problem = Problem::from(error.clone());
+            assert_eq!(
+                (problem.type_uri(), problem.status().as_u16()),
+                (type_uri, status),
+                "{error}"
+            );
+        }
+        let problem = Problem::from(AuthzError::Invalid(vec![FieldError::new("/object", "bad")]));
+        assert_eq!(problem.extensions()["errors"][0]["pointer"], "/object");
     }
 
     #[test]

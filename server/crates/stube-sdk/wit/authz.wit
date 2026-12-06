@@ -1,0 +1,51 @@
+// Authorization host interface (authorization design D1, D2). The principal and the
+// household transaction are implicit in the host call context, so a WASM module cannot
+// check or write on behalf of anyone else.
+package stube:core@1.0.0;
+
+interface authz-types {
+  // `<module>/<type>` and the object's UUID.
+  record object-ref { type-name: string, id: string }
+  // `relation` set for a userset subject such as `core/group#member`.
+  record subject-ref { type-name: string, id: string, relation: option<string> }
+  record tuple-key { object: object-ref, relation: string, subject: subject-ref }
+  // `expires-at` in seconds since the Unix epoch; none = permanent.
+  record tuple-write { key: tuple-key, expires-at: option<u64> }
+  record listed-objects { all-objects: bool, items: list<string>, next-cursor: option<string> }
+  enum access { allowed, forbidden, not-found }
+  record field-error { pointer: string, detail: string }
+  variant authz-error {
+    invalid(list<field-error>),
+    batch-too-large(u32),
+    undeclared(tuple<string, string>),
+    household-required,
+    forbidden,
+    internal,
+  }
+
+  // Declarations, returned by a module's contribution export (`authz-type`).
+  record subject-type { type-name: string, relation: option<string> }
+  record relation-def { name: string, allowed: list<subject-type> }
+  variant term { ref(string), arrow(tuple<string, string>), household(string) }
+  record permission-def { name: string, union: list<term> }
+  record share-role { relation: string, implies: string }
+  record authz-type-def {
+    name: string,
+    relations: list<relation-def>,
+    permissions: list<permission-def>,
+    visibility: string,
+    share-roles: list<share-role>,
+  }
+}
+
+interface authz {                    // host import; needs the `authz` capability
+  use authz-types.{object-ref, subject-ref, tuple-key, tuple-write, listed-objects, access, authz-error};
+  check: func(permission: string, object: object-ref) -> result<bool, authz-error>;
+  check-batch: func(permission: string, objects: list<object-ref>) -> result<list<bool>, authz-error>;
+  access: func(required: string, object: object-ref) -> result<access, authz-error>;
+  list-objects: func(permission: string, type-name: string, cursor: option<string>, limit: u16) -> result<listed-objects, authz-error>;
+  list-subjects: func(object: object-ref, permission: string) -> result<list<subject-ref>, authz-error>;
+  write: func(add: list<tuple-write>, remove: list<tuple-key>) -> result<_, authz-error>;
+  remove-object: func(object: object-ref) -> result<_, authz-error>;
+  acl-epoch: func() -> result<u64, authz-error>;
+}
