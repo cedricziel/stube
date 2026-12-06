@@ -321,6 +321,7 @@ c.add(AuthzTypeDef::new("playlist")
 - Every REST handler, MCP tool and Subsonic method checks before touching data: single objects through `Authz::access(p, required, obj)` (404 `not-found` when invisible, 403 `forbidden` when visible but the permission is missing); lists through the visible-track set below. Personal data (annotations, plays, queue) is keyed by `account_id = principal.account_id` and never readable by another account.
 - **Visible-track set.** List endpoints call `Authz::list_objects(p, "view", "music/track")`. When it returns `all_objects` (the common family case: the household's music is in shared folders), queries run unfiltered over the household. Otherwise the ids are paged in and kept in an in-memory set keyed by `(household, account, acl_epoch)` for 60 s, and queries join against it (`= ANY($ids)`). Album and artist lists are derived from visible tracks in SQL, not checked per row.
 - **Playlists and hidden tracks.** A playlist's entries are filtered to tracks the caller can view; positions are renumbered in the response and no count of hidden entries is returned. Entry-wise edits (append, remove by entry id, move) work for editors regardless of hidden entries; a full replacement fails with 409 `urn:stube:problem:music:playlist-has-hidden-entries` when the playlist holds entries the caller cannot see, so an editor cannot silently delete them.
+- **Aggregates are per caller.** Album and artist track counts, durations and genre lists, artist album counts and playlist entry counts in every response (REST, MCP, OpenSubsonic, resolver subtitles) are computed over the tracks the caller can view, never read from the stored `track_count`, `duration_ms`, `genres` or `entry_count` columns, which are household totals used only internally (ordering, the refresh job).
 - **Object resolution.** Resolvers return `{title, subtitle, icon, mime, updated_at, deep_link, web_url}`: track (title; "artist · album"; `music-track`; the track's MIME; `/music/track/{id}`), album (title; album artists; `music-album`), artist (name; "n albums"; `music-artist`), playlist (name; "n tracks"; `music-playlist`).
 
 ### D8. Streaming and transcoding
@@ -339,16 +340,16 @@ c.add(AuthzTypeDef::new("playlist")
 | `opus` | `libopus` VBR, Ogg         | `audio/ogg`  | 64, 96, 128, 160, 192, 256        | 128     |
 | `aac`  | `aac` (native) LC, ADTS    | `audio/aac`  | 96, 128, 160, 192, 256            | 192     |
 
-**ffmpeg invocation.** Built from a fixed template; the only variable parts are validated integers and a scratch path:
+**ffmpeg invocation.** Built from a fixed template; the only variable parts are validated integers and an input demuxer name chosen from a fixed table:
 
 ```
-ffmpeg -hide_banner -nostats -loglevel error -protocol_whitelist pipe,file
-       [-ss <offset>] -i pipe:0 | -i file:<scratch path>
+ffmpeg -hide_banner -nostats -loglevel error -protocol_whitelist pipe,fd
+       [-ss <offset>] -f <demuxer> -i pipe:0 | -i fd:3
        -map 0:a:0 -vn -sn -dn -map_metadata -1 -threads 1
        -c:a <codec> -b:a <bitrate>k -ar 48000|44100 -ac 2 -f <mp3|ogg|adts> pipe:1
 ```
 
-The source streams into stdin from `ctx.content().read`. When `seekable_input_required` is set (MP4 with `moov` after `mdat`), the source is first copied into the scratch directory (`src/<key>`, evicted with the cache) and passed as a file. The child gets an empty environment, the scratch directory as working directory, `kill_on_drop`, and is killed when the client disconnects or after `transcode_timeout` (default 30 min). `-ss` before `-i` makes the offset a decoder-side skip (OpenSubsonic `transcodeOffset`).
+**Input confinement** (security review of PR #25). ffmpeg never gets the `file` protocol, so no demuxer can open a secondary path (an HLS or concat playlist, a `file:` segment, a reference in a MOV `dref` atom); `pipe` and `fd` reach only the descriptors Music hands over. The input demuxer is pinned with `-f`: the index job records the container `lofty` identified (`mp3`, `flac`, `ogg`, `mov` for MP4/M4A, `wav`, `aiff`, `ape`, `wv`, `asf`), and only that table maps to demuxer names; a track whose container is unknown or not in the table is never transcoded (`format` requests get the original, or 503 `transcoding-unavailable` when the original is not playable either), so probing never runs and playlist demuxers (`hls`, `concat`, `ffconcat`, `image2`, `tee`) are unreachable. If the bytes do not match the pinned demuxer, ffmpeg exits non-zero and the request ends without a body change. The source streams into stdin from `ctx.content().read`. When `seekable_input_required` is set (MP4 with `moov` after `mdat`), the source is first copied into the scratch directory (`src/<key>`, evicted with the cache), opened by Music, and passed to the child only as inherited descriptor 3 (`-i fd:3`), never as a path. On Linux the child additionally runs under a Landlock ruleset applied between `fork` and `exec` that allows only read and execute on the ffmpeg binary and the system library directories (`/usr`, `/lib`, `/lib64`, `/etc/ld.so.cache`) and no access to the data directory, the scratch directory, blob storage or external mounts; when the kernel lacks Landlock, Music logs a warning once and relies on the protocol and demuxer pinning. The child gets an empty environment, an empty directory as working directory, `kill_on_drop`, and is killed when the client disconnects or after `transcode_timeout` (default 30 min). `-ss` before `-i` makes the offset a decoder-side skip (OpenSubsonic `transcodeOffset`).
 
 **Live response.** 200, `Transfer-Encoding: chunked`, `Accept-Ranges: none`, no `ETag`; a `Range` header is ignored. Clients seek in transcoded streams by requesting a new `offset`. Subsonic requests with `estimateContentLength=true` get `Content-Length = ceil(duration_s × bitrate / 8)` and the body is padded or truncated to exactly that length (padding with the codec's silence frames is not attempted; the stream ends early and clients treat the short read as end of track, which is how other servers behave).
 
@@ -458,9 +459,11 @@ All `ToolSpec`s use the same service functions as REST and have a `ParityCase`:
 | type     | title         | body                                                              | facets                                             |
 | -------- | ------------- | ----------------------------------------------------------------- | -------------------------------------------------- |
 | track    | title         | artists, album, album artists, composer, genres, year, comment    | `kind=track`, `genre`, `year`, `artist`            |
-| album    | title         | album artists, track titles (first 200), genres, year, label      | `kind=album`, `genre`, `year`, `artist`            |
-| artist   | name          | album titles                                                      | `kind=artist`                                      |
-| playlist | name          | comment, track titles (first 200)                                 | `kind=playlist`                                    |
+| album    | title         | album artists, year, label                                        | `kind=album`, `year`, `artist`                     |
+| artist   | name          | sort name                                                         | `kind=artist`                                      |
+| playlist | name          | comment                                                           | `kind=playlist`                                    |
+
+A document holds only fields that anyone with `view` on that object may read (security review of PR #25). Album and artist `view` is granted by any single track and playlist `view` by a share role, while their children may be hidden from the same caller, so no child title (track, album, or a file-name fallback) is copied into a parent's document and search snippets cannot quote it. A track is found through its own document, which carries its album and artist names.
 
 `revision` = the row's `revision`. Documents are submitted in the transaction that changes the row; removals in the deleting transaction. `DocumentSource` pages each table by `(id)` for reindex. Results render through the resolvers (D7), so the global search window opens Music at the right object.
 
@@ -469,11 +472,11 @@ All `ToolSpec`s use the same service functions as REST and have a `ParityCase`:
 **Emitted** (`EventType`, `client_visible: true`, `read_permission: "view"`), committed in the changing transaction with `subject_version = revision`:
 
 - `dev.stube.music.track.created|updated|deleted`: data `{album, artists: [gid], file}`.
-- `dev.stube.music.album.created|updated|deleted`: data `{artists: [gid], track_count}`.
+- `dev.stube.music.album.created|updated|deleted`: data `{artists: [gid]}` (album artists only).
 - `dev.stube.music.artist.created|updated|deleted`: data `{}`.
-- `dev.stube.music.playlist.created|updated|deleted`: data `{owner, entry_count}`.
+- `dev.stube.music.playlist.created|updated|deleted`: data `{owner}`.
 
-Data carries ids and counts, never titles: titles reach clients through resolution and authorization. Annotations, plays and the queue emit nothing (they are private and change at playback rate).
+Data carries ids, never titles or counts: events are gated by `view` on the subject, and a stored count (playlist entries, album tracks) includes children the recipient may not be able to view, so it would reveal how many hidden entries exist (security review of PR #25). Titles and counts reach clients only through reads that compute them for the caller. Annotations, plays and the queue emit nothing (they are private and change at playback rate).
 
 **Consumed:** `dev.stube.files.file.created|updated|moved|trashed|restored|deleted` and `dev.stube.files.file.snapshot` (`music.files`, backfill), `dev.stube.files.folder.moved|updated|deleted` (`music.folders`; `updated` only when `changed` contains `name` or `path`), `dev.stube.core.membership.removed` (`music.membership`: deletes the departed account's annotations, plays and queue in that household, and transfers ownership of its playlists to the household owner, the `owner` membership with the earliest `created_at`, as blob-storage does for charges). `dev.stube.core.module.enabled` and `module.purged` are handled by the backfill machinery (jobs-and-events D12), which re-delivers snapshots.
 
@@ -595,7 +598,7 @@ The `Module` trait and `ModuleCtx` keep their shape; the only SDK change is the 
 - [Visibility via `source->view` makes list endpoints depend on `list_objects` over all tracks] → `all_objects` fast path for shared libraries; 60 s cached id sets keyed by ACL epoch; album/artist lists derived in SQL. A household with 100k tracks visible only partially pays one paged listing per minute per member.
 - [Artist `track->view` checks scale with an artist's track count] → single-object checks use the authz cache; lists never check per row; the check stops at the first visible track.
 - [Arrow into `files/file` couples Music's authz types to Files' type names] → binding decision 1 fixes those names; when Files is disabled for a household, its tuples stay and its checks still evaluate (authorization D14), so Music keeps working on existing data.
-- [ffmpeg is a large native attack surface fed with user files] → no network protocols, no user strings in arguments, `-threads 1`, timeout, empty environment, scratch-only working directory, killed on disconnect; distribution pins and updates the build (N10). A later change can add seccomp/landlock confinement.
+- [ffmpeg is a large native attack surface fed with user files] → no network protocols, no user strings in arguments, no `file` protocol, a pinned input demuxer, input only through stdin or one inherited descriptor, Landlock on Linux, `-threads 1`, timeout, empty environment, killed on disconnect; distribution pins and updates the build (N10). A later change can add seccomp/landlock confinement.
 - [Tag parsing of hostile files] → `lofty` is pure Rust; allocation and picture size limits; parse in `spawn_blocking` with a time budget; failures index the file with fallbacks instead of failing the library.
 - [No token auth breaks some older clients (e.g. DSub defaults)] → they work with "legacy/plain" authentication and an app password; error 41 tells modern clients to switch; the decision is reversible by adding a sealed secret later.
 - [Live transcodes cannot be byte-range seeked] → `offset` restarts the transcode at the seek point; completed transcodes are cached with ranges.

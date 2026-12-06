@@ -91,12 +91,22 @@ The stream endpoint SHALL transcode when `format` is `mp3`, `opus` or `aac` and 
 
 ### Requirement: Transcoder process confinement
 
-The module SHALL run `ffmpeg` from a fixed argument template whose only variables are validated numbers and module scratch paths, with no network protocols, an empty environment and a timeout, and SHALL terminate it when the client disconnects.
+The module SHALL run `ffmpeg` from a fixed argument template whose only variables are validated numbers and a demuxer pinned from the track's indexed container, with only the `pipe` and `fd` protocols, input only on stdin or one inherited descriptor, a Landlock jail on Linux, an empty environment and a timeout, and SHALL terminate it when the client disconnects.
 
 #### Scenario: Hostile file name
 
 - **WHEN** a track's file name is `-i http:evil.example x.flac` and a member requests a transcode
 - **THEN** the ffmpeg argument list contains no part of the file name and ffmpeg opens no network connection
+
+#### Scenario: Playlist-shaped payload
+
+- **WHEN** a member uploads an HLS playlist named `song.mp3` that references `file:/data/other/private.flac` and requests `format=opus` for it
+- **THEN** ffmpeg runs with the `mp3` demuxer and without the `file` protocol, opens no path, and the response contains no audio from the referenced file
+
+#### Scenario: Unknown container is not transcoded
+
+- **WHEN** a track's container was not identified at indexing and a member requests `format=mp3`
+- **THEN** no ffmpeg process starts and the original is served if playable, else the response is 503 with problem type `urn:stube:problem:music:transcoding-unavailable`
 
 #### Scenario: Client disconnects
 

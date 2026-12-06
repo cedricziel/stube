@@ -324,6 +324,16 @@ The module SHALL contribute search sources for `music/track`, `music/album`, `mu
 - **WHEN** a member searches `GET /api/v1/search?q=abbey` and can view the album `Abbey Road`
 - **THEN** the results include the album with its resolved title and deep link `/music/album/{id}`
 
+#### Scenario: Parent search documents hold no hidden child titles
+
+- **WHEN** member B can view one track of an album whose other track `Secret Song` is in A's private folder, and B searches for `Secret Song`
+- **THEN** the results contain neither the album nor any snippet with `Secret Song`
+
+#### Scenario: Album counts are per caller
+
+- **WHEN** member B can view 3 of an album's 10 tracks and calls `GET /api/music/v1/albums/{id}`
+- **THEN** the response reports 3 tracks and their total duration
+
 #### Scenario: Search hides invisible tracks
 
 - **WHEN** member B searches for a title that exists only in A's private folder
@@ -342,6 +352,11 @@ The module SHALL emit `dev.stube.music.track|album|artist|playlist.created|updat
 
 - **WHEN** a new album becomes indexed and a member who can view it has the event stream open
 - **THEN** the member receives `dev.stube.music.album.created` with the album's global id as subject
+
+#### Scenario: Playlist event carries no entry count
+
+- **WHEN** a playlist shared with B gains an entry whose track B cannot view
+- **THEN** B receives `dev.stube.music.playlist.updated` whose data holds only the owner, with no entry count
 
 #### Scenario: Event withheld from a member who cannot view
 
