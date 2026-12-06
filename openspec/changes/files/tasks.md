@@ -227,7 +227,7 @@ Requires: client-architecture group 4 ("`@stube/sdk`: contract and helpers"), cl
 ## 30. Web UI: open-with, sharing, link mode, phone layout
 
 Requires: client-architecture group 4 ("`@stube/sdk`: contract and helpers"), client-architecture group 17 ("Shell implementation of `ModuleContext`"), client-architecture group 26 ("Compact mode").
-TODO-REQUIRES: client-architecture ("Public share page")
+Requires: client-architecture group 38 ("Public share page")
 
 - [ ] 30.1 Implement open-object dispatch, the "Open with" menu and the built-in viewer (text, PDF, image, audio, video, download otherwise); prove with `opening_audio_delegates_to_music`, `unknown_type_offers_download_only`
 - [ ] 30.2 Implement the sharing panel through `/api/v1/shares` and `/api/v1/share-links`; prove with `create_link_shows_url_once` and `share_actions_hidden_without_share_permission`
@@ -283,7 +283,7 @@ Requires: files group 35 ("Core: instance-admin routes and module instance setti
 ## 37. Notifications
 
 Requires: files group 16 ("Resolver, client surface, settings and member departure"), files group 27 ("External mounts: watching, loss and detach").
-TODO-REQUIRES: notifications-and-outbound ("`stube-notify`: kinds, preferences resolution and `Notify::send`")
+Requires: notifications-and-outbound group 16 ("`stube-notify`: kinds, preferences resolution and `Notify::send`")
 
 - [ ] 37.1 Declare the `notify` capability and contribute `files.mount-unavailable` (category `storage`) and `files.shared-with-you` (category `sharing`, core's title and defaults); prove with `files_kinds_agree_with_core_sharing_category`
 - [ ] 37.2 Send `files.mount-unavailable` to owners and admins when an attachment becomes `unavailable` or `removal_held`; prove with `unavailable_mount_notifies_owners_and_admins_once` and `members_get_no_mount_notification`
