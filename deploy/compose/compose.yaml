@@ -1,0 +1,166 @@
+# Stube stack (distribution design D1, D9). Run deploy/compose/init.sh once, then
+# `docker compose up -d` in this directory. Settings come from .env (see .env.example).
+name: stube
+
+x-hardening: &hardening
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  user: ${STUBE_UID:-10001}:${STUBE_GID:-10001}
+
+services:
+  db:
+    image: ${STUBE_DB_IMAGE:-pgvector/pgvector:0.8.7-pg17-trixie@sha256:89947206f52eac3a9df9b663df7e76987cbdc623be6576b3a524953d568700d7}
+    environment:
+      POSTGRES_USER: stube_admin
+      POSTGRES_DB: stube
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_admin_password
+    secrets: [db_admin_password]
+    volumes: [db:/var/lib/postgresql/data]
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U stube_admin -d stube]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    security_opt: [no-new-privileges:true]
+    stop_signal: SIGINT
+    stop_grace_period: 60s
+    restart: unless-stopped
+    networks: [backend]
+
+  # Provisions the server's database role and writes /keys/db/app.url. Until
+  # `stube upgrade` exists (distribution groups 3 and 8) it runs provision.sh with psql.
+  upgrade:
+    <<: *hardening
+    image: ${STUBE_IMAGE:-ghcr.io/cedricziel/stube:edge}
+    entrypoint: [/bin/sh, /etc/stube/provision.sh]
+    depends_on:
+      db: { condition: service_healthy }
+    environment:
+      STUBE_OPS__DB_HOST: db
+      STUBE_OPS__ADMIN_USER: stube_admin
+      STUBE_OPS__ADMIN_PASSWORD_FILE: /run/secrets/db_admin_password
+    configs:
+      - { source: provision, target: /etc/stube/provision.sh }
+    secrets: [db_admin_password]
+    volumes: [keys:/keys]
+    restart: "no"
+    networks: [backend]
+
+  stube:
+    <<: *hardening
+    image: ${STUBE_IMAGE:-ghcr.io/cedricziel/stube:edge}
+    depends_on:
+      upgrade: { condition: service_completed_successfully }
+    environment:
+      STUBE_SERVER__PUBLIC_URL: ${STUBE_SERVER__PUBLIC_URL:?set STUBE_SERVER__PUBLIC_URL in .env (see .env.example)}
+      STUBE_DATABASE__URL_FILE: /keys/db/app.url
+    volumes:
+      - data:/data
+      - keys:/keys
+      - backups:/backups:ro
+    # Until `stube healthcheck` exists (distribution task 1.4): GET /readyz with bash alone.
+    healthcheck:
+      test:
+        - CMD
+        - /bin/bash
+        - -c
+        - exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /readyz HTTP/1.0\r\n\r\n' >&3 && head -n1 <&3 | grep -q ' 200 '
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+    # server.shutdown_timeout (30s) plus 10s.
+    stop_grace_period: 40s
+    restart: unless-stopped
+    networks: [backend, frontend]
+    ports: ["${STUBE_BIND:-127.0.0.1}:${STUBE_PORT:-8080}:8080"]
+
+  # Profile `backup` until `stube backup schedule` exists (distribution group 7).
+  backup:
+    <<: *hardening
+    image: ${STUBE_IMAGE:-ghcr.io/cedricziel/stube:edge}
+    command: [backup, schedule]
+    profiles: [backup]
+    depends_on:
+      upgrade: { condition: service_completed_successfully }
+    volumes:
+      - data:/data:ro
+      - keys:/keys:ro
+      - backups:/backups
+    healthcheck:
+      test: [CMD, stube, backup, healthcheck]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    restart: unless-stopped
+    networks: [backend]
+
+  # Photo intelligence (profile `ml`) until photo-intelligence publishes stube-ml.
+  ml-models:
+    <<: *hardening
+    image: ${STUBE_ML_IMAGE:-ghcr.io/cedricziel/stube-ml:edge}
+    command: [fetch-models, --models, "${STUBE_ML_PROFILE:-default}"]
+    profiles: [ml]
+    volumes: [models:/models]
+    restart: "no"
+    networks: [fetch]
+
+  ml:
+    <<: *hardening
+    image: ${STUBE_ML_IMAGE:-ghcr.io/cedricziel/stube-ml:edge}
+    command: [serve]
+    profiles: [ml]
+    depends_on:
+      ml-models: { condition: service_completed_successfully }
+    environment:
+      STUBE_ML_TOKEN_FILE: /run/ml/token
+    volumes:
+      - models:/models:ro
+      - { type: volume, source: keys, target: /run/ml, read_only: true, volume: { subpath: ml } }
+    healthcheck:
+      test: [CMD, stube-ml, healthcheck]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 120s
+    restart: unless-stopped
+    networks: [backend]
+
+  # Profile `geo-data` until `stube data fetch` exists (distribution task 12.4).
+  geo-data:
+    <<: *hardening
+    image: ${STUBE_IMAGE:-ghcr.io/cedricziel/stube:edge}
+    command: [data, fetch]
+    profiles: [geo-data]
+    volumes:
+      - { type: volume, source: data, target: /data/photos, volume: { subpath: photos } }
+    restart: "no"
+    networks: [fetch]
+
+networks:
+  # No route out: the database, the ML worker and the ops one-shots.
+  backend:
+    internal: true
+  # Egress for the server (SMTP, web push, federation, http_outbound).
+  frontend: {}
+  # Egress for the downloaders, which reach neither the database nor the server.
+  fetch: {}
+
+volumes:
+  db: {}
+  data: {}
+  keys: {}
+  backups: {}
+  models: {}
+
+configs:
+  provision:
+    file: ./provision.sh
+
+secrets:
+  db_admin_password:
+    file: ./secrets/db_admin_password

@@ -18,7 +18,7 @@ Defines the canonical Docker Compose stack: its services, networks, volumes, sta
 #### Scenario: First start on a clean host
 
 - **WHEN** an operator runs `deploy/compose/init.sh` and then `docker compose up -d`
-- **THEN** `init.sh` has created `.env` and `secrets/db_admin_password` (32 random bytes, mode `0600`), all services reach `healthy` or exit 0 (the one-shots), and `GET /readyz` answers `200`
+- **THEN** `init.sh` has created `.env` and `secrets/db_admin_password` (32 random bytes, hex; mode `0644` inside the `0700` directory `secrets/`, because Compose bind-mounts file secrets with their host owner), all services reach `healthy` or exit 0 (the one-shots), and `GET /readyz` answers `200`
 
 #### Scenario: Init does not overwrite
 

@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
-"""Checks the deployment inputs (distribution design D2): image pins and runtime packages.
+"""Checks the deployment inputs (distribution design D2, D9): image pins, runtime packages and the Compose stack.
 
 Usage: scripts/check-deploy.py. Exits 1 and prints one line per problem.
 """
 
 from __future__ import annotations
 
+import json
+import os
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -116,6 +121,104 @@ def check_node_version(dockerfile_path: str, dockerfile: str, nvmrc: str) -> lis
     ]
 
 
+class ComposeError(Exception):
+    """`docker compose config` refused the stack."""
+
+
+def render_compose(env: dict[str, str], raw: bool = False):
+    """`docker compose config` of deploy/compose with every profile, `.env.example` and `env` on top.
+
+    Runs on a copy with a placeholder secret, so it never reads or writes an operator's files.
+    """
+    with tempfile.TemporaryDirectory() as directory:
+        stack = Path(directory) / "compose"
+        shutil.copytree(ROOT / "deploy/compose", stack, ignore=shutil.ignore_patterns(".env", "secrets"))
+        (stack / "secrets").mkdir()
+        (stack / "secrets/db_admin_password").write_text("placeholder\n")
+        clean = {k: v for k, v in os.environ.items() if not k.startswith(("STUBE_", "COMPOSE_"))}
+        result = subprocess.run(
+            ["docker", "compose", "--env-file", ".env.example", "--profile", "*", "config", "--format", "json"],
+            cwd=stack,
+            env={**clean, **env},
+            capture_output=True,
+            text=True,
+        )
+    if result.returncode != 0:
+        raise ComposeError(result.stderr.strip())
+    return result.stdout if raw else json.loads(result.stdout)
+
+
+# Compose rules (compose-deployment spec).
+HARDENING = {
+    "read_only": lambda v: v is True,
+    "tmpfs": lambda v: "/tmp" in (v or []),
+    "cap_drop": lambda v: v == ["ALL"],
+    "security_opt": lambda v: "no-new-privileges:true" in (v or []),
+    "user": lambda v: bool(v) and v.split(":")[0] not in ("0", "root"),
+}
+NETWORKS = {
+    "db": {"backend"},
+    "upgrade": {"backend"},
+    "backup": {"backend"},
+    "ml": {"backend"},
+    "stube": {"backend", "frontend"},
+    "ml-models": {"fetch"},
+    "geo-data": {"fetch"},
+}
+DEPENDS_ON = {
+    "upgrade": {"db": "service_healthy"},
+    "stube": {"upgrade": "service_completed_successfully"},
+    "backup": {"upgrade": "service_completed_successfully"},
+    "ml": {"ml-models": "service_completed_successfully"},
+}
+READ_ONLY_MOUNTS = {("stube", "/backups"), ("backup", "/data"), ("backup", "/keys"), ("ml", "/models"), ("ml", "/run/ml")}
+VOLUMES = {"db", "data", "keys", "backups", "models"}
+
+
+def check_compose(config: dict) -> list[str]:
+    errors: list[str] = []
+    services = config.get("services", {})
+    if set(services) != set(NETWORKS):
+        errors.append(f"compose: services are {sorted(services)}, expected {sorted(NETWORKS)}")
+    if set(config.get("volumes", {})) != VOLUMES:
+        errors.append(f"compose: volumes are {sorted(config.get('volumes', {}))}, expected {sorted(VOLUMES)}")
+    if not config.get("networks", {}).get("backend", {}).get("internal"):
+        errors.append("compose: network `backend` must be `internal: true`")
+    for name, service in services.items():
+        where = f"compose: service `{name}`"
+        if name == "db":
+            if "no-new-privileges:true" not in (service.get("security_opt") or []):
+                errors.append(f"{where} lacks security_opt no-new-privileges:true")
+            if service.get("stop_signal") != "SIGINT" or service.get("stop_grace_period") != "1m0s":
+                errors.append(f"{where} needs stop_signal SIGINT and stop_grace_period 60s")
+        else:
+            errors += [f"{where} lacks hardening `{key}`" for key, ok in HARDENING.items() if not ok(service.get(key))]
+        if service.get("privileged"):
+            errors.append(f"{where} sets privileged")
+        for key in ("network_mode", "pid", "ipc"):
+            if service.get(key) == "host":
+                errors.append(f"{where} sets {key}: host")
+        if str(service.get("image", "")).split("@")[0].endswith(":latest"):
+            errors.append(f"{where} uses image `latest`")
+        for mount in service.get("volumes") or []:
+            if "docker.sock" in str(mount.get("source", "")):
+                errors.append(f"{where} mounts the Docker socket ({mount['source']})")
+            if (name, mount.get("target")) in READ_ONLY_MOUNTS and not mount.get("read_only"):
+                errors.append(f"{where} must mount {mount['target']} read-only")
+        ports = service.get("ports") or []
+        if ports and name != "stube":
+            errors.append(f"{where} publishes a port; only `stube` may")
+        elif any(int(port.get("target", 0)) != 8080 for port in ports):
+            errors.append(f"{where} publishes a port other than 8080")
+        if name in NETWORKS and set(service.get("networks") or {}) != NETWORKS[name]:
+            errors.append(f"{where} is on networks {sorted(service.get('networks') or {})}, expected {sorted(NETWORKS[name])}")
+        depends = {dep: (spec or {}).get("condition") for dep, spec in (service.get("depends_on") or {}).items()}
+        if name in DEPENDS_ON or depends:
+            if depends != DEPENDS_ON.get(name, {}):
+                errors.append(f"{where} depends_on {depends}, expected {DEPENDS_ON.get(name, {})}")
+    return errors
+
+
 def main() -> int:
     import tomllib  # Python 3.11+; imported here so the unit tests run on older interpreters.
 
@@ -128,6 +231,10 @@ def main() -> int:
         versions,
     )
     errors += check_node_version(dockerfile, (ROOT / dockerfile).read_text(), (ROOT / ".nvmrc").read_text())
+    try:
+        errors += check_compose(render_compose({"STUBE_SERVER__PUBLIC_URL": "https://stube.example.test"}))
+    except (ComposeError, OSError) as error:
+        errors.append(f"deploy/compose/compose.yaml: docker compose config failed: {error}")
     for error in errors:
         print(error, file=sys.stderr)
     return 1 if errors else 0
