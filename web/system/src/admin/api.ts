@@ -112,8 +112,8 @@ export interface RecoveryEntry {
 }
 
 /**
- * `POST /api/v1/exports` and `GET /api/v1/exports/{id}` (core-foundation portability).
- * The spec names `pending` and `complete`; `running`, `failed` and `download_url` are assumed.
+ * `POST /api/v1/exports` and `GET /api/v1/exports/{id}`: the statuses of core-foundation's
+ * `core.exports`; `download_url` on a complete export is assumed.
  */
 export interface Export {
   readonly id: string;

@@ -1,3 +1,13 @@
+<script lang="ts" module>
+  import { SvelteMap } from "svelte/reactivity";
+
+  /**
+   * The Idempotency-Key of each household's export, kept until the export ends, so trying
+   * again or reopening the section continues the same export instead of starting another.
+   */
+  const exportKeys = new SvelteMap<string, string>();
+</script>
+
 <script lang="ts">
   import type { ModuleContext } from "@stube/sdk";
   import { Button, Dialog, TextField } from "@stube/ui";
@@ -6,6 +16,7 @@
     asProblem,
     call,
     explain,
+    isStoredRefusal,
     pause,
     type Reply,
     sectionSignal,
@@ -18,13 +29,12 @@
   /** How often a running export is checked. */
   const POLL_MS = 2000;
 
-  const isOwner = $derived(ctx.session.role === "owner");
   let name = $state("");
   let current = $state<Export | null>(null);
   let exporting = $state(false);
   let failure: string | null = $state(null);
-  /** Kept until the server answers, so trying again cannot start a second export. */
-  let key = crypto.randomUUID();
+  /** Kept until the server answers, so trying again cannot delete twice. */
+  let deleteKey = crypto.randomUUID();
 
   let deleting = $state(false);
   let typed = $state("");
@@ -45,15 +55,18 @@
   }
 
   async function startExport(): Promise<void> {
+    const household = ctx.session.householdId;
+    const key = exportKeys.get(household) ?? crypto.randomUUID();
+    exportKeys.set(household, key);
     exporting = true;
     failure = null;
+    current = null;
     try {
       const reply = await call<Export>(ctx.api, "POST", "/exports", {
         body: { scope: "household" },
         idempotencyKey: key,
         signal,
       });
-      key = crypto.randomUUID();
       let latest: Export = reply.data;
       current = latest;
       while (running(latest)) {
@@ -67,14 +80,14 @@
         latest = next.data;
         current = latest;
       }
+      exportKeys.delete(household);
     } catch (error) {
       if (signal.aborted) return;
       const problem = asProblem(error);
       failure = explain(problem);
-      // The server stores a refusal under its key; only an unanswered request, a server
-      // failure or one still running (409) keeps the key for the next try.
-      if (problem.status > 0 && problem.status < 500 && problem.status !== 409)
-        key = crypto.randomUUID();
+      // A failed status check keeps the key: trying again picks the same export up.
+      if (isStoredRefusal(problem) && !running(current))
+        exportKeys.delete(household);
       if (running(current)) current = null;
     } finally {
       exporting = false;
@@ -86,12 +99,17 @@
     busy = true;
     refusal = null;
     try {
-      await call(ctx.api, "DELETE", "/household", { signal });
+      await call(ctx.api, "DELETE", "/household", {
+        idempotencyKey: deleteKey,
+        signal,
+      });
       deleting = false;
       deleted = true;
     } catch (error) {
-      if (deleting) refusal = explain(error);
-      else failure = explain(error);
+      const problem = asProblem(error);
+      if (isStoredRefusal(problem)) deleteKey = crypto.randomUUID();
+      if (deleting) refusal = explain(problem);
+      else failure = explain(problem);
     } finally {
       busy = false;
     }
@@ -99,9 +117,7 @@
 </script>
 
 <h2 class="type-title">Household data</h2>
-{#if !isOwner}
-  <p class="type-body">Only the household's owners can export or delete it.</p>
-{:else if deleted}
+{#if deleted}
   <div class="part">
     <p class="type-body" role="status">The household {name} was deleted.</p>
     <p class="type-body">
@@ -131,7 +147,7 @@
           {#if running(current)}
             Preparing the export…
           {:else if current?.status === "complete" && current.download_url}
-            <a href={current.download_url}>Download the export</a>
+            <a href={current.download_url} download>Download the export</a>
           {:else if current?.status === "failed"}
             The export failed. Try again later.
           {/if}

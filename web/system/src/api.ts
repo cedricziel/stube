@@ -174,3 +174,11 @@ export function pause(ms: number, signal: AbortSignal): Promise<void> {
     signal.addEventListener("abort", abort, { once: true });
   });
 }
+
+/**
+ * Whether the server answered `problem` and stored that answer under the request's
+ * Idempotency-Key, so a retry needs a new key. An unanswered request, a server failure or a
+ * request still running (409) keeps its key, so the retry is the same request.
+ */
+export const isStoredRefusal = (problem: ProblemError): boolean =>
+  problem.status > 0 && problem.status < 500 && problem.status !== 409;

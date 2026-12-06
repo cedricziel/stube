@@ -78,15 +78,77 @@ describe("Admin: household data", () => {
     expect(keys[1]).toBe(keys[0]);
   });
 
-  it("admin_sees_owner_only_note", async () => {
-    const { ctx } = openAdmin({ route: "/data", api });
+  it("admin_has_no_household_data_section", async () => {
+    openAdmin({
+      route: "/data",
+      api: { ...api, "GET /api/v1/household/members": { items: [] } },
+    });
     expect(
-      await screen.findByText(
-        "Only the household's owners can export or delete it.",
-      ),
+      await screen.findByRole("textbox", { name: "Household name" }),
     ).toBeTruthy();
-    expect(screen.queryByRole("button")).toBeNull();
-    expect(ctx.calls.api).toEqual([]);
+    expect(screen.queryByRole("link", { name: "Household data" })).toBeNull();
+  });
+
+  it("export_key_kept_until_export_ends", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const keys: (string | null)[] = [];
+    openAdmin({
+      ...owner,
+      api: {
+        ...api,
+        "POST /api/v1/exports": (r: Request) => {
+          keys.push(r.headers.get("Idempotency-Key"));
+          return json({ id: "e1", status: "pending" }, 202);
+        },
+        "GET /api/v1/exports/e1": () => {
+          throw new TypeError("Failed to fetch");
+        },
+      },
+    });
+    const exportButton = await screen.findByRole("button", {
+      name: "Export household",
+    });
+    await user.click(exportButton);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "Stube could not be reached",
+    );
+    await user.click(exportButton);
+    expect(keys).toHaveLength(2);
+    expect(keys[1]).toBe(keys[0]);
+  });
+
+  it("delete_retry_reuses_idempotency_key", async () => {
+    const user = userEvent.setup();
+    const keys: (string | null)[] = [];
+    openAdmin({
+      ...owner,
+      api: {
+        ...api,
+        "DELETE /api/v1/household": (r: Request) => {
+          keys.push(r.headers.get("Idempotency-Key"));
+          if (keys.length === 1) throw new TypeError("Failed to fetch");
+          return json(undefined, 204);
+        },
+      },
+    });
+    await user.click(
+      await screen.findByRole("button", { name: "Delete household" }),
+    );
+    const dialog = within(screen.getByRole("dialog"));
+    await user.type(
+      dialog.getByRole("textbox", { name: "Type Lovelace to confirm" }),
+      "Lovelace",
+    );
+    const confirm = dialog.getByRole("button", { name: "Delete household" });
+    await user.click(confirm);
+    await dialog.findByRole("alert");
+    await user.click(confirm);
+    await screen.findByText("The household Lovelace was deleted.");
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).toBeTruthy();
+    expect(keys[1]).toBe(keys[0]);
   });
 
   it("delete_sent_only_after_typed_name", async () => {

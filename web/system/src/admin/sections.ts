@@ -16,5 +16,10 @@ export const SECTIONS: Sections = [
   { path: "/storage", label: "Storage", view: Storage },
   { path: "/search", label: "Search", view: Search },
   { path: "/sign-in", label: "Sign-in", view: SignIn },
-  { path: "/data", label: "Household data", view: HouseholdData },
+  {
+    path: "/data",
+    label: "Household data",
+    view: HouseholdData,
+    roles: ["owner"],
+  },
 ];
