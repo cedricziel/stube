@@ -112,6 +112,7 @@ Requires: authorization group 3 ("Tuple store, RLS and writes")
 
 - [x] 19.1 Read the epoch from `Authz::acl_epoch` in `PgChanges::since`; integration test `sharing_an_object_invalidates_state_with_410`.
 - [x] 19.2 `AuthzChangeFilter` (`visible` = `Authz::check(view)`, `was_visible` = `view` against the destroyed object's retained tuples); integration tests `changes_omit_ids_of_objects_the_member_cannot_view`, `changes_report_destroyed_id_only_to_former_viewers`.
+- [x] 19.3 Give modules declaring `db` the change log as `ModuleCtx::changes()`, bound to their own collections (`<module>/…`), with `AuthzEpoch` from the host's engine; tests `changes_accessor_needs_db_capability`, `changes_are_bound_to_the_module`, `module_ctx_records_and_reads_its_own_changes`.
 
 ## 20. Household purge of gateway tables (scope `server`)
 
