@@ -67,7 +67,11 @@
         ...invitations.filter((i) => i.id !== pending.id),
       ];
     } catch (error) {
-      failure = asProblem(error).title;
+      const problem = asProblem(error);
+      failure = problem.title;
+      // The server stores refusals under their key: only an unanswered request or a server
+      // failure keeps it for the next try.
+      if (problem.status > 0 && problem.status < 500) keyFor = "";
     } finally {
       creating = false;
     }
@@ -158,7 +162,12 @@
           </div>
           <Button
             loading={revoking.has(invitation.id)}
-            aria-label="Revoke {invitation.role} invitation"
+            aria-label="Revoke {ROLE_LABELS[
+              invitation.role
+            ]} invitation, expires {dateTime(
+              ctx.session,
+              invitation.expires_at,
+            )}"
             onclick={() => void revoke(invitation)}
           >
             Revoke

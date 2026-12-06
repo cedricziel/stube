@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { ModuleContext } from "@stube/sdk";
   import { Button, Dialog, Select } from "@stube/ui";
+  import { SvelteSet } from "svelte/reactivity";
   import { asProblem, call, listAll } from "../api.ts";
   import Loaded from "../Loaded.svelte";
   import type { Member } from "./api.ts";
@@ -16,6 +17,8 @@
   let members: Member[] = $state([]);
   /** Roles as the server last confirmed them, to undo a refused change. */
   const confirmed: Record<string, Role> = {};
+  /** Members whose role change is on its way; their role waits for the answer. */
+  const changing = new SvelteSet<string>();
   let failure: string | null = $state(null);
   /** The member whose removal waits for confirmation. */
   let removing: Member | null = $state(null);
@@ -29,6 +32,7 @@
   }
 
   async function changeRole(member: Member, role: Role): Promise<void> {
+    changing.add(member.id);
     failure = null;
     try {
       await call(ctx.api, "PATCH", path(member), {
@@ -40,6 +44,8 @@
     } catch (error) {
       member.role = confirmed[member.id] ?? member.role;
       failure = asProblem(error).title;
+    } finally {
+      changing.delete(member.id);
     }
   }
 
@@ -82,6 +88,7 @@
               hideLabel
               {options}
               bind:value={member.role}
+              disabled={changing.has(member.id)}
               onchange={(role: Role) => void changeRole(member, role)}
             />
           </div>

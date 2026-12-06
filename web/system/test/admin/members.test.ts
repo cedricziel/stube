@@ -1,6 +1,6 @@
 import { screen, within } from "@testing-library/svelte";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { axeViolations } from "../axe.ts";
 import { json, members, openAdmin, problem } from "./fixtures.ts";
 
@@ -68,6 +68,29 @@ describe("Admin: members", () => {
     expect(ctx.calls.toast.map((t) => t.message)).toEqual([
       "Ada Lovelace's role is now Guest.",
     ]);
+  });
+
+  it("role_select_disabled_while_saving", async () => {
+    const user = userEvent.setup();
+    let answer: (r: Response) => void = () => undefined;
+    openAdmin({
+      route: "/members",
+      api: {
+        "GET /api/v1/household/members": members,
+        [`PATCH /api/v1/household/members/${ADA}`]: () =>
+          new Promise<Response>((resolve) => (answer = resolve)),
+      },
+    });
+    const role = (await row("Ada Lovelace")).getByRole("combobox", {
+      name: "Role of Ada Lovelace",
+    });
+    await user.click(role);
+    await user.click(screen.getByRole("option", { name: "Guest" }));
+    expect(role.getAttribute("aria-disabled")).toBe("true");
+    answer(json({ ...members.items[2], role: "guest" }));
+    await vi.waitFor(() => {
+      expect(role.getAttribute("aria-disabled")).toBeNull();
+    });
   });
 
   it("refused_role_change_shows_problem_and_keeps_role", async () => {

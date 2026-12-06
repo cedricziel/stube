@@ -94,6 +94,28 @@ describe("Admin: invitations", () => {
     expect(keys[2]).not.toBe(keys[0]);
   });
 
+  it("refused_creation_gets_a_new_key", async () => {
+    const user = userEvent.setup();
+    const keys: (string | null)[] = [];
+    openAdmin({
+      route: "/invitations",
+      api: {
+        "GET /api/v1/household/invitations": list,
+        "POST /api/v1/household/invitations": (r: Request) => {
+          keys.push(r.headers.get("Idempotency-Key"));
+          return problem(429, "urn:stube:problem:rate-limited", "Slow down");
+        },
+      },
+    });
+    const create = await screen.findByRole("button", { name: "Create link" });
+    await user.click(create);
+    await screen.findByRole("alert");
+    await user.click(create);
+    // The server stores a refusal under its key; only a new key asks again.
+    expect(keys).toHaveLength(2);
+    expect(keys[1]).not.toBe(keys[0]);
+  });
+
   it("admin_offers_member_and_guest", async () => {
     const user = userEvent.setup();
     openAdmin({
@@ -116,7 +138,9 @@ describe("Admin: invitations", () => {
       },
     });
     await user.click(
-      await screen.findByRole("button", { name: "Revoke guest invitation" }),
+      await screen.findByRole("button", {
+        name: "Revoke Guest invitation, expires Dec 10, 2026, 8:00 AM",
+      }),
     );
     expect(ctx.calls.api).toContain("DELETE /api/v1/household/invitations/i1");
     expect(screen.queryByRole("button", { name: /Revoke/ })).toBeNull();
