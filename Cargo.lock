@@ -2036,8 +2036,13 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "sqlx",
+ "stube-db",
+ "stube-sdk",
  "subtle",
  "thiserror",
+ "tokio",
+ "uuid",
  "zeroize",
 ]
 

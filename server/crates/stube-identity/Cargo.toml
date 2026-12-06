@@ -12,6 +12,8 @@ publish.workspace = true
 kind = "core"
 
 [dependencies]
+stube-db.workspace = true
+stube-sdk.workspace = true
 base64.workspace = true
 getrandom = "0.4.3"
 serde.workspace = true
@@ -22,6 +24,11 @@ zeroize.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
+sqlx = { workspace = true, features = ["postgres", "runtime-tokio", "uuid"] }
+stube-db = { workspace = true, features = ["testing"] }
+stube-sdk = { workspace = true, features = ["core-mint"] }
+tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread"] }
+uuid.workspace = true
 
 [lints]
 workspace = true
