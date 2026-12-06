@@ -148,3 +148,34 @@ async fn start_succeeds_after_retiring_old_version() {
         "{err}"
     );
 }
+
+#[tokio::test]
+async fn unreadable_key_directory_is_not_reported_as_missing() {
+    let test_db = TestDb::migrated().await.unwrap();
+    let dir = TempDir::new().unwrap();
+    let path = key_path(&dir);
+    open_key_ring(test_db.db(), &path).await.unwrap();
+    let data = path.parent().unwrap();
+    std::fs::set_permissions(data, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+    let result = open_key_ring(test_db.db(), &path).await;
+    std::fs::set_permissions(data, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    let err = result.unwrap_err();
+    assert!(matches!(err, MasterKeyError::Io { .. }), "{err}");
+}
+
+#[tokio::test]
+async fn first_start_leaves_no_temporary_file() {
+    let test_db = TestDb::migrated().await.unwrap();
+    let dir = TempDir::new().unwrap();
+    let path = key_path(&dir);
+
+    open_key_ring(test_db.db(), &path).await.unwrap();
+
+    let names: Vec<_> = std::fs::read_dir(path.parent().unwrap())
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(names, ["master.key"]);
+}

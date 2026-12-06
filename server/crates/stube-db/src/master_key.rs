@@ -102,6 +102,20 @@ pub async fn open_key_ring(db: &Db, path: &Path) -> Result<KeyRing, MasterKeyErr
         path: path.to_owned(),
         reason: e.kind().to_string(),
     };
+    // Read the file before locking the table; only a first start writes
+    // under the lock. An unreadable path is an error, never "missing".
+    let existing = if path.try_exists().map_err(io)? {
+        check_permissions(path)?;
+        let text = zeroize::Zeroizing::new(std::fs::read_to_string(path).map_err(io)?);
+        Some(
+            KeyRing::parse(&text).map_err(|source| MasterKeyError::Malformed {
+                path: path.to_owned(),
+                source,
+            })?,
+        )
+    } else {
+        None
+    };
     let mut tx = db.instance_tx().await?;
     // Serialize concurrent first starts of several instances.
     sqlx::query("LOCK TABLE core.sealing_keys IN SHARE ROW EXCLUSIVE MODE")
@@ -114,13 +128,8 @@ pub async fn open_key_ring(db: &Db, path: &Path) -> Result<KeyRing, MasterKeyErr
             .into_iter()
             .collect();
 
-    let ring = if path.exists() {
-        check_permissions(path)?;
-        let text = zeroize::Zeroizing::new(std::fs::read_to_string(path).map_err(io)?);
-        KeyRing::parse(&text).map_err(|source| MasterKeyError::Malformed {
-            path: path.to_owned(),
-            source,
-        })?
+    let ring = if let Some(ring) = existing {
+        ring
     } else if recorded.is_empty() {
         let (ring, text) = KeyRing::generate(1).map_err(|_| MasterKeyError::Io {
             path: path.to_owned(),
@@ -178,26 +187,40 @@ fn check_permissions(path: &Path) -> Result<(), MasterKeyError> {
     if mode & 0o077 != 0 {
         return Err(problem(format!("it has mode {mode:04o}")));
     }
-    // The owner of /proc/self is the process's user; unavailable outside
-    // Linux, where the check is skipped.
-    if let Ok(process) = std::fs::metadata("/proc/self")
-        && process.uid() != metadata.uid()
-    {
-        return Err(problem(format!("it is owned by uid {}", metadata.uid())));
+    let euid = rustix::process::geteuid().as_raw();
+    if metadata.uid() != euid {
+        return Err(problem(format!(
+            "it is owned by uid {}, the server runs as uid {euid}",
+            metadata.uid()
+        )));
     }
     Ok(())
 }
 
-/// Creates `path` (and its directory) with mode 0600; never overwrites.
+/// Creates `path` (and its directory) with mode 0600, durably and never
+/// overwriting: the key goes to a temporary file that is synced and then
+/// hard-linked into place, and the directory is synced, so a crash leaves
+/// either no key file or a complete one.
 fn write_owner_only(path: &Path, text: &str) -> std::io::Result<()> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
+    let dir = path.parent().unwrap_or_else(|| Path::new("."));
+    std::fs::create_dir_all(dir)?;
+    let temp = dir.join(format!(".master.key.{}.tmp", std::process::id()));
+    let _ = std::fs::remove_file(&temp);
+    let written = (|| {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&temp)?;
+        file.write_all(text.as_bytes())?;
+        file.sync_all()?;
+        std::fs::hard_link(&temp, path)
+    })();
+    let _ = std::fs::remove_file(&temp);
+    written?;
+    std::fs::File::open(dir)?.sync_all()?;
+    if let Some(grandparent) = dir.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::File::open(grandparent)?.sync_all()?;
     }
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)?;
-    file.write_all(text.as_bytes())?;
-    file.sync_all()
+    Ok(())
 }
