@@ -118,6 +118,10 @@ async fn publish_rejects_undeclared_type() {
         matches!(data_error, EventError::Invalid(_)),
         "{data_error:?}"
     );
+    assert!(
+        matches!(collection_error, EventError::Invalid(_)),
+        "{collection_error:?}"
+    );
     assert_eq!(event_count(&fx).await, 0);
 }
 
