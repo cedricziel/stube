@@ -1,0 +1,109 @@
+/**
+ * The `ModuleContext` a window's `mount` receives (design D3): the module's shared services plus
+ * this window's handle and route. Listeners a module registers end with the mount's signal.
+ */
+import type {
+  BaseContext,
+  ModuleContext,
+  Route,
+  Unsubscribe,
+  WindowHandle,
+} from "@stube/sdk";
+import { CONTRACT_VERSION, toModulePath } from "@stube/sdk";
+import type { Windows } from "./windows.ts";
+
+/** What every window and background surface of one module shares. */
+export type ModuleServices = Omit<
+  BaseContext,
+  "contractVersion" | "module" | "basePath" | "signal"
+>;
+
+export interface ContextOptions {
+  readonly windows: Windows;
+  readonly windowId: string;
+  readonly services: ModuleServices;
+  /** Aborted by the loader after `unmount`. */
+  readonly signal: AbortSignal;
+}
+
+export function createModuleContext({
+  windows,
+  windowId,
+  services,
+  signal,
+}: ContextOptions): ModuleContext {
+  const entry = windows.get(windowId);
+  if (!entry) throw new Error(`no window ${windowId}`);
+  const { module } = entry;
+
+  /** Registers until `stop` or the end of the mount, whichever comes first. */
+  const scoped = (register: () => Unsubscribe): Unsubscribe => {
+    if (signal.aborted) return () => undefined;
+    const stop = register();
+    signal.addEventListener("abort", stop, { once: true });
+    return () => {
+      stop();
+      signal.removeEventListener("abort", stop);
+    };
+  };
+
+  const route = (): Route => {
+    const current = windows.get(windowId)?.route ?? `/${module.id}`;
+    const url = new URL(current, "http://module.invalid");
+    return {
+      path: toModulePath(module.id, url.pathname) ?? "/",
+      query: url.searchParams,
+    };
+  };
+
+  const handle: WindowHandle = {
+    id: windowId,
+    presentation: "window",
+    get focused() {
+      return windows.handleState(windowId).focused;
+    },
+    get state() {
+      return windows.handleState(windowId).state;
+    },
+    setTitle: (title) => {
+      windows.setTitle(windowId, title);
+    },
+    setBadge: (count) => {
+      windows.setBadge(windowId, count);
+    },
+    focus: () => {
+      windows.focus(windowId);
+    },
+    close: () => void windows.close(windowId),
+    onStateChange: (cb) =>
+      scoped(() =>
+        windows.onState(windowId, () => {
+          cb(handle);
+        }),
+      ),
+    onBeforeClose: (cb) => scoped(() => windows.guard(windowId, cb)),
+  };
+
+  return {
+    ...services,
+    contractVersion: CONTRACT_VERSION,
+    module: { id: module.id, version: module.version },
+    basePath: `/app/${module.id}`,
+    signal,
+    window: handle,
+    get route() {
+      return route();
+    },
+    intent: entry.intent,
+    onRouteChange: (cb) =>
+      scoped(() =>
+        windows.onRoute(windowId, () => {
+          cb(route());
+        }),
+      ),
+    // `replace` matters for compact mode's history (group 26); windows keep no history.
+    navigate: (path) => {
+      windows.navigate(windowId, path);
+    },
+  };
+}
