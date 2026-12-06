@@ -77,6 +77,48 @@ class CheckArchitectureTest(unittest.TestCase):
         md = metadata(package("core", "core", [("serde", "normal")]))
         self.assertEqual(check_architecture.check(md), [])
 
+    def test_module_enabling_core_mint_fails(self) -> None:
+        sdk = package("stube-sdk", "sdk")
+        files = package("files", "module")
+        files["dependencies"] = [
+            {"name": "stube-sdk", "kind": None, "features": ["core-mint"]},
+        ]
+        errors = check_architecture.check(metadata(sdk, files))
+        self.assertEqual(len(errors), 1)
+        self.assertIn("files", errors[0])
+        self.assertIn("core-mint", errors[0])
+
+        # Through the module's own feature table, too.
+        files["dependencies"] = [{"name": "stube-sdk", "kind": None, "features": []}]
+        files["features"] = {"default": ["stube-sdk?/core-mint"]}
+        errors = check_architecture.check(metadata(sdk, files))
+        self.assertEqual(len(errors), 1)
+        self.assertIn("'default'", errors[0])
+        files["features"] = {}
+
+        # Tests may mint principals and scopes; production builds may not.
+        files["dependencies"] = [
+            {"name": "stube-sdk", "kind": None, "features": []},
+            {"name": "stube-sdk", "kind": "dev", "features": ["core-mint"]},
+        ]
+        self.assertEqual(check_architecture.check(metadata(sdk, files)), [])
+
+        # Core crates and the binary may enable it.
+        core = package("stube-db", "core")
+        core["dependencies"] = [
+            {"name": "stube-sdk", "kind": None, "features": ["core-mint"]},
+        ]
+        self.assertEqual(check_architecture.check(metadata(sdk, core)), [])
+
+    def test_module_crates_are_listed_for_standalone_builds(self) -> None:
+        md = metadata(
+            package("stube-sdk", "sdk"),
+            package("photos", "module"),
+            package("files", "module"),
+            package("stube", "bin"),
+        )
+        self.assertEqual(check_architecture.module_crates(md), ["files", "photos"])
+
 
 if __name__ == "__main__":
     unittest.main()
