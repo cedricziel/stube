@@ -355,13 +355,24 @@ pub async fn token_request(
     form: &[(&str, &str)],
     basic: Option<(&str, &str)>,
 ) -> TokenAnswer {
+    oauth_post(router, "/oauth/token", form, basic).await
+}
+
+/// Posts `form` to the protocol endpoint `path`, with `basic` client
+/// credentials if given.
+pub async fn oauth_post(
+    router: &axum::Router,
+    path: &str,
+    form: &[(&str, &str)],
+    basic: Option<(&str, &str)>,
+) -> TokenAnswer {
     use base64::Engine;
     let body = url::form_urlencoded::Serializer::new(String::new())
         .extend_pairs(form)
         .finish();
     let mut request = Request::builder()
         .method(Method::POST)
-        .uri("/oauth/token")
+        .uri(path)
         .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
     if let Some((id, secret)) = basic {
         let encode =

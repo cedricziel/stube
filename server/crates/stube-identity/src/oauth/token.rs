@@ -1,6 +1,7 @@
 //! The token endpoint (`POST /oauth/token`, the `oidc-provider` spec) with
 //! the `authorization_code` and `refresh_token` grants, client
-//! authentication, and `/oauth/userinfo`.
+//! authentication, `/oauth/userinfo`, and revocation and introspection
+//! (`revocation`).
 //!
 //! Every grant runs in one instance transaction that consumes what it is
 //! given (the code, or the presented refresh token) before anything is
@@ -47,6 +48,8 @@ use crate::oauth::no_store;
 use crate::tokens::jwt::{ACCESS_TYP, AccessGrant, ID_TYP, TOKEN_LIFETIME, TokenKind, sign};
 use crate::tokens::keys::{KeyAlg, KeyError, SigningKeys};
 use crate::tokens::verify::{Checked, Resource, SKEW, TokenVerifiers};
+
+mod revocation;
 
 /// A refresh token unused this long expires.
 pub const REFRESH_IDLE: Duration = Duration::days(30);
@@ -196,12 +199,26 @@ impl IntoResponse for Failure {
 struct Form(Vec<(String, String)>);
 
 impl Form {
-    fn parse(body: &[u8]) -> Self {
-        Self(
+    /// The parameters of a request `body`, which must be form-encoded.
+    fn from_request(headers: &HeaderMap, body: &[u8]) -> Result<Self, Failure> {
+        let form_encoded = headers
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.split(';').next())
+            .is_some_and(|v| {
+                v.trim()
+                    .eq_ignore_ascii_case("application/x-www-form-urlencoded")
+            });
+        if !form_encoded {
+            return Err(invalid_request(
+                "the body must be application/x-www-form-urlencoded",
+            ));
+        }
+        Ok(Self(
             url::form_urlencoded::parse(body)
                 .map(|(k, v)| (k.into_owned(), v.into_owned()))
                 .collect(),
-        )
+        ))
     }
 
     /// The value of `name`; a repeated parameter is `invalid_request`
@@ -301,6 +318,34 @@ struct FamilyRow {
     rotated_at: Option<OffsetDateTime>,
 }
 
+impl FamilyRow {
+    /// The family of the refresh token `token` if it was issued to
+    /// `client`, whatever its state.
+    async fn of(
+        tx: &mut InstanceTx,
+        token: &OpaqueToken,
+        client: &Client,
+    ) -> Result<Option<Self>, sqlx::Error> {
+        sqlx::query_as(
+            "SELECT f.id, f.client_id, f.account_id, f.household_id, f.resource, f.scopes, \
+               f.auth_time, f.absolute_expires_at, f.revoked_at, f.amr, \
+               t.idle_expires_at, t.rotated_at \
+             FROM core.refresh_tokens t JOIN core.refresh_families f ON f.id = t.family_id \
+             WHERE t.token_hash = $1 AND f.client_id = $2",
+        )
+        .bind(token.hash().as_bytes().as_slice())
+        .bind(&client.id)
+        .fetch_optional(tx.conn())
+        .await
+    }
+
+    /// When the presented token stops being usable: it idles out or the
+    /// family ends.
+    fn expires_at(&self) -> OffsetDateTime {
+        self.idle_expires_at.min(self.absolute_expires_at)
+    }
+}
+
 impl TokenEndpoint {
     /// The endpoints of the provider at `public_url`.
     #[must_use]
@@ -323,11 +368,14 @@ impl TokenEndpoint {
         }))
     }
 
-    /// `POST /oauth/token` and `GET`/`POST /oauth/userinfo`, callable from
-    /// any origin (they take no cookies).
+    /// `POST /oauth/token`, `/oauth/revoke` and `/oauth/introspect` and
+    /// `GET`/`POST /oauth/userinfo`, callable from any origin (they take no
+    /// cookies).
     pub fn router(self) -> Router {
         Router::new()
             .route("/oauth/token", post(token))
+            .route("/oauth/revoke", post(revocation::revoke))
+            .route("/oauth/introspect", post(revocation::introspect))
             .route("/oauth/userinfo", get(userinfo).post(userinfo))
             .layer(DefaultBodyLimit::max(MAX_BODY))
             .layer(
@@ -340,20 +388,7 @@ impl TokenEndpoint {
     }
 
     async fn handle(&self, headers: &HeaderMap, body: &[u8]) -> Result<Value, Failure> {
-        let form_encoded = headers
-            .get(header::CONTENT_TYPE)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.split(';').next())
-            .is_some_and(|v| {
-                v.trim()
-                    .eq_ignore_ascii_case("application/x-www-form-urlencoded")
-            });
-        if !form_encoded {
-            return Err(invalid_request(
-                "the body must be application/x-www-form-urlencoded",
-            ));
-        }
-        let form = Form::parse(body);
+        let form = Form::from_request(headers, body)?;
         // Share-link tokens come only from `LinkTokenIssuer`.
         if form.get("kind")? == Some("link")
             || form
@@ -584,18 +619,8 @@ impl TokenEndpoint {
         let hash = token.hash();
         let now = self.0.clock.now();
         let mut tx = self.0.db.instance_tx().await?;
-        let family: Option<FamilyRow> = sqlx::query_as(
-            "SELECT f.id, f.client_id, f.account_id, f.household_id, f.resource, f.scopes, \
-               f.auth_time, f.absolute_expires_at, f.revoked_at, f.amr, \
-               t.idle_expires_at, t.rotated_at \
-             FROM core.refresh_tokens t JOIN core.refresh_families f ON f.id = t.family_id \
-             WHERE t.token_hash = $1",
-        )
-        .bind(hash.as_bytes().as_slice())
-        .fetch_optional(tx.conn())
-        .await?;
         // Another client's token is refused without touching it.
-        let Some(family) = family.filter(|f| f.client_id == client.id) else {
+        let Some(family) = FamilyRow::of(&mut tx, &token, client).await? else {
             return Err(invalid_grant("the refresh token is not valid"));
         };
         if caller == Caller::Web && family.resource != self.api_resource() {
@@ -606,9 +631,7 @@ impl TokenEndpoint {
         if family.revoked_at.is_some() {
             return Err(invalid_grant("the refresh token was revoked"));
         }
-        if family.rotated_at.is_none()
-            && (family.idle_expires_at <= now || family.absolute_expires_at <= now)
-        {
+        if family.rotated_at.is_none() && family.expires_at() <= now {
             return Err(invalid_grant("the refresh token has expired"));
         }
         let narrowed: Option<Vec<String>> = match requested {
@@ -684,11 +707,7 @@ impl TokenEndpoint {
         caller: Caller,
     ) -> Result<Granted, Failure> {
         let now = issued.at;
-        let kind = if issued.resource == self.0.verifiers.audience(Resource::Mcp) {
-            TokenKind::Agent
-        } else {
-            TokenKind::User
-        };
+        let kind = self.kind_for(&issued.resource);
         let access = AccessGrant {
             issuer: &self.0.issuer,
             account: issued.account,
@@ -732,6 +751,15 @@ impl TokenEndpoint {
             access_token,
             id_token,
         })
+    }
+
+    /// The kind of the access tokens a grant for `resource` issues.
+    fn kind_for(&self, resource: &str) -> TokenKind {
+        if resource == self.0.verifiers.audience(Resource::Mcp) {
+            TokenKind::Agent
+        } else {
+            TokenKind::User
+        }
     }
 
     /// The in-process token service of `stube-web` on this endpoint's grant
@@ -808,19 +836,21 @@ async fn token(
     headers: HeaderMap,
     body: Result<Bytes, BytesRejection>,
 ) -> Response {
-    let body = match body {
-        Ok(body) => body,
-        // Too large or unreadable: still the RFC 6749 form.
-        Err(rejection) => {
-            return Failure::OAuth {
-                status: rejection.status(),
-                error: "invalid_request",
-                description: "the request body could not be read",
-            }
-            .into_response();
-        }
-    };
-    match endpoint.handle(&headers, &body).await {
+    respond(async { endpoint.handle(&headers, &read(body)?).await }.await)
+}
+
+/// The request body; too large or unreadable is still the RFC 6749 form.
+fn read(body: Result<Bytes, BytesRejection>) -> Result<Bytes, Failure> {
+    body.map_err(|rejection| Failure::OAuth {
+        status: rejection.status(),
+        error: "invalid_request",
+        description: "the request body could not be read",
+    })
+}
+
+/// A protocol endpoint's JSON answer or its RFC 6749 error.
+fn respond(result: Result<Value, Failure>) -> Response {
+    match result {
         Ok(body) => no_store(StatusCode::OK, &body),
         Err(failure) => failure.into_response(),
     }
