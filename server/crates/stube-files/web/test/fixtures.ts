@@ -85,3 +85,15 @@ export function filesContext(options: Omit<TestContextOptions, "module"> = {}) {
     ...options,
   });
 }
+
+/** An RFC 9457 problem response; `extras` adds extension members. */
+export const problem = (
+  status: number,
+  type: string,
+  title = "Failed",
+  extras: Record<string, unknown> = {},
+): Response =>
+  Response.json(
+    { type, title, status, ...extras },
+    { status, headers: { "content-type": "application/problem+json" } },
+  );

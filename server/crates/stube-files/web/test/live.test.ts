@@ -13,6 +13,7 @@ import {
   folderId,
   node,
   nodePath,
+  problem,
 } from "./fixtures.ts";
 
 const HOME_ROOT = node(HOME, "");
@@ -33,11 +34,6 @@ const NO_CHANGES = {
   new_state: "s1",
   has_more: false,
 };
-const problem = (status: number, type: string, title = "Failed"): Response =>
-  Response.json(
-    { type, title, status },
-    { status, headers: { "content-type": "application/problem+json" } },
-  );
 /** Documents' children: one listing per call, counted in `listed`. */
 function children(pages: (call: number) => readonly unknown[]) {
   const counter = {
