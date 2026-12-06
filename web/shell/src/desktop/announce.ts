@@ -33,6 +33,7 @@ export function announcement(
     const old = was.get(w.id);
     if (!old) continue;
     if (w.minimised && !old.minimised) return `${title(w.id)} minimised`;
+    if (!w.minimised && old.minimised) return `${title(w.id)} restored`;
     if (w.snapped?.zone !== old.snapped?.zone)
       return `${title(w.id)} ${w.snapped ? ZONES[w.snapped.zone] : "restored"}`;
   }

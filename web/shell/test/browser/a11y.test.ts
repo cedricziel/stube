@@ -67,7 +67,9 @@ const button = (id: string, name: string): HTMLElement => {
 };
 const dockItem = (): HTMLElement | null => document.querySelector("nav button");
 const status = (): string =>
-  document.querySelector(".desktop > [role=status]")?.textContent ?? "";
+  (
+    document.querySelector(".desktop > [role=status]")?.textContent ?? ""
+  ).trim();
 const settle = async (): Promise<void> => {
   flushSync();
   await tick();
@@ -87,6 +89,17 @@ describe("desktop accessibility", () => {
       button(id, "Last"),
     );
     await userEvent.keyboard("{Shift>}{F6}{/Shift}");
+    expect(document.activeElement).toBe(dockItem());
+
+    // A remembered control that can no longer take focus falls back to the frame.
+    button(id, "Last").setAttribute("disabled", "");
+    await userEvent.keyboard("{F6}");
+    expect(document.activeElement).toBe(frame(id));
+    // F6 also leaves a text field, which the other shortcuts leave alone.
+    const field = document.createElement("textarea");
+    frame(id).append(field);
+    field.focus();
+    await userEvent.keyboard("{F6}");
     expect(document.activeElement).toBe(dockItem());
   });
 
@@ -129,6 +142,26 @@ describe("desktop accessibility", () => {
     windows.minimise(windows.focusedEntry()?.id ?? "");
     await settle();
     expect(status()).toBe("Files minimised");
+    // The same text again still changes the live region, so it is spoken again.
+    const before = document.querySelector(
+      ".desktop > [role=status]",
+    )?.textContent;
+    windows.open(filesFixture(), { newWindow: true });
+    await settle();
+    windows.open(filesFixture(), { newWindow: true });
+    await settle();
+    expect(status()).toBe("Files window opened");
+    expect(
+      document.querySelector(".desktop > [role=status]")?.textContent,
+    ).not.toBe(before);
+  });
+
+  it("moving_focus_never_closes_a_turned_off_window", async () => {
+    const { windows, ids } = showDesktop(3);
+    windows.turnOff("files");
+    await windows.close(ids[2] ?? "");
+    await settle();
+    expect(windows.entries()).toHaveLength(2);
   });
 
   it("minimised_window_is_inert", async () => {

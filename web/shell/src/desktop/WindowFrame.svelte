@@ -10,7 +10,7 @@
   import type { AdjustMode, WindowEntry, Windows } from "../context/windows.ts";
   import * as wm from "../wm/index.ts";
   import { pointerDrag } from "./pointer.ts";
-  import { remember } from "../keys/regions.ts";
+  import { movingFocus, remember } from "../keys/regions.ts";
 
   let {
     windows,
@@ -183,7 +183,8 @@
       on(el, "pointerdown", raise, { capture: true }),
       on(el, "focusin", (event) => {
         remember(el, event);
-        raise();
+        // Focus the shell moves here is not the person using a turned-off window.
+        if (!(entry.turnedOff && movingFocus())) raise();
       }),
     ];
     return () => {
@@ -246,12 +247,13 @@
     outline: none;
   }
 
-  .window:focus-visible {
-    box-shadow: var(--shadow-window), var(--focus-ring);
-  }
-
   .window.focused {
     box-shadow: var(--shadow-window);
+  }
+
+  /* After the focused rule: a frame with keyboard focus is always the focused window. */
+  .window:focus-visible {
+    box-shadow: var(--shadow-window), var(--focus-ring);
   }
 
   .window.adjusting {

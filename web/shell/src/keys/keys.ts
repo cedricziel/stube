@@ -187,7 +187,12 @@ export class ShellKeys {
     }
     const action = actionOf(event, this.#options.apple);
     if (!action) return;
-    if (isTextField(event.composedPath()[0]) && action.kind !== "launcher")
+    // F6 types nothing, and it is the way out of a field that keeps Tab.
+    if (
+      isTextField(event.composedPath()[0]) &&
+      action.kind !== "launcher" &&
+      action.kind !== "region"
+    )
       return;
     if (action.kind !== "cycle") this.#cycle = null;
     windows.endAdjust(true);

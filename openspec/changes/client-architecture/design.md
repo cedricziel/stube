@@ -366,7 +366,7 @@ A bundle declares background surfaces (`backgrounds: [{ id: "player", slot: "min
 
 ### D14. Keyboard model and accessibility
 
-Shell shortcuts (`Mod` = Ctrl, ⌘ on Apple platforms); modules cannot override them, and the shell ignores them while focus is in a text field except `Mod+K` and `Escape`:
+Shell shortcuts (`Mod` = Ctrl, ⌘ on Apple platforms); modules cannot override them, and the shell ignores them while focus is in a text field except `Mod+K`, `F6`, `Shift+F6` and `Escape`:
 
 | keys                          | action                                                                                                                                                 |
 | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |

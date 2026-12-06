@@ -32,8 +32,8 @@
     </tbody>
   </table>
   <p class="note">
-    Shortcuts other than {keyLabel("Mod+K", apple)} and Escape do nothing while you
-    type in a text field.
+    Shortcuts other than {keyLabel("Mod+K", apple)}, F6 and Escape do nothing
+    while you type in a text field.
   </p>
   {#snippet actions()}
     <Button

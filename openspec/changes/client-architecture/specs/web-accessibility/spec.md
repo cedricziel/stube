@@ -27,7 +27,7 @@ Every action available with a pointer in the shell (open, focus, move, resize, s
 
 ### Requirement: Shell shortcuts are reserved and documented
 
-The shell SHALL handle its shortcuts before module code, SHALL ignore them while a text field has focus except `Mod+K` and `Escape`, and SHALL list all of them in an overview opened with `Mod+/`.
+The shell SHALL handle its shortcuts before module code, SHALL ignore them while a text field has focus except `Mod+K`, `F6`, `Shift+F6` and `Escape`, and SHALL list all of them in an overview opened with `Mod+/`.
 
 #### Scenario: Typing in a field
 

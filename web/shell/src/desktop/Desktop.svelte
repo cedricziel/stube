@@ -54,8 +54,10 @@
     const after = desktop;
     const current = windows.entries().map((e) => [e.id, e.title] as const);
     const known = new Map([...titles, ...current]);
-    message =
-      announcement(before, after, (id) => known.get(id) ?? "App") ?? message;
+    const said = announcement(before, after, (id) => known.get(id) ?? "App");
+    // A trailing no-break space on every other message changes the text, so a repeated
+    // announcement is spoken again.
+    if (said) message = said + (message.endsWith("\u00a0") ? "" : "\u00a0");
     const moved = wm.focused(before)?.id !== top;
     before = after;
     titles = new Map(current);

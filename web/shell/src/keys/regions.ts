@@ -10,7 +10,33 @@ const lastFocus = new WeakMap<Element, Element>();
 /** Records `event`'s real target as the place to return to in `frame`. */
 export function remember(frame: Element, event: FocusEvent): void {
   const target = event.composedPath()[0];
-  if (target instanceof Element) lastFocus.set(frame, target);
+  // A click on plain content focuses the frame; keep the control the person last used.
+  if (target instanceof Element && target !== frame)
+    lastFocus.set(frame, target);
+}
+
+let moving = false;
+
+/** Whether the shell, not the person, is moving focus right now. */
+export const movingFocus = (): boolean => moving;
+
+/** Focuses `el` as the shell; true when focus landed on it. */
+function moveFocus(el: HTMLElement): boolean {
+  moving = true;
+  try {
+    el.focus({ preventScroll: true });
+  } finally {
+    moving = false;
+  }
+  return deepActive() === el;
+}
+
+/** The focused element, inside shadow roots too. */
+function deepActive(): Element | null {
+  let active = document.activeElement;
+  while (active?.shadowRoot?.activeElement)
+    active = active.shadowRoot.activeElement;
+  return active;
 }
 
 const frameOf = (id: string): HTMLElement | null =>
@@ -19,14 +45,13 @@ const frameOf = (id: string): HTMLElement | null =>
 const dock = (): HTMLElement | null =>
   document.querySelector<HTMLElement>('nav[aria-label="Dock"]');
 
-/** Focuses the dock's current item; false when there is no dock. */
+/** Focuses the dock's current item; false when focus did not land there. */
 export function focusDock(): boolean {
   const item = dock()?.querySelector<HTMLElement>('[tabindex="0"]');
-  item?.focus();
-  return item !== undefined && item !== null;
+  return item ? moveFocus(item) : false;
 }
 
-/** Focuses where window `id` last had focus, else the window itself. */
+/** Focuses where window `id` last had focus, else the window itself; false when neither took it. */
 export function focusWindow(id: string): boolean {
   const frame = frameOf(id);
   if (!frame) return false;
@@ -34,11 +59,11 @@ export function focusWindow(id: string): boolean {
   if (
     last instanceof HTMLElement &&
     last.isConnected &&
-    frame.contains(hostOf(last))
+    frame.contains(hostOf(last)) &&
+    moveFocus(last)
   )
-    last.focus();
-  else frame.focus();
-  return true;
+    return true;
+  return moveFocus(frame);
 }
 
 /** The element in the document that contains `el`, crossing shadow roots. */
