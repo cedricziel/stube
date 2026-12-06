@@ -42,11 +42,11 @@ Each group is one PR of under ~500 changed lines. Database tests use the testcon
 
 ## 4. Claim, leases and fencing
 
-- [ ] 4.1 Add the claim query with `SKIP LOCKED`, the known-kind filter and the disabled-module skip (D5). Prove with failing tests:
+- [x] 4.1 Add the claim query with `SKIP LOCKED`, the known-kind filter and the disabled-module skip (D5). Prove with failing tests:
   - `two_workers_racing_one_job_only_one_wins` (16 concurrent claimers, 1 job)
   - `worker_does_not_claim_kind_without_handler`
   - `jobs_of_disabled_module_stay_pending_and_run_after_reenable`
-- [ ] 4.2 Add the run loop with permits, heartbeats and `claim_token` fencing, plus `complete_in`. Prove with failing tests:
+- [x] 4.2 Add the run loop with permits, heartbeats and `claim_token` fencing, plus `complete_in`. Prove with failing tests:
   - `heartbeat_keeps_long_job_leased`
   - `stale_attempt_cannot_complete_job_reclaimed_by_same_process`
   - `complete_in_commits_result_and_success_atomically`

@@ -84,9 +84,8 @@ async fn priority_one_overtakes_own_backlog() {
     tx.commit().await.unwrap();
     fx.promote().await;
 
-    let kinds = fx.registry.kinds_on("default");
     let mut tx = fx.db().instance_tx().await.unwrap();
-    let next = stube_jobs::queue::claim(&mut tx, "default", &kinds, 1)
+    let next = stube_jobs::queue::claim(&mut tx, "default", &fx.registry, 1)
         .await
         .unwrap();
     tx.commit().await.unwrap();

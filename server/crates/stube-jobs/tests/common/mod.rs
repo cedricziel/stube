@@ -31,6 +31,24 @@ impl JobHandler for Done {
     }
 }
 
+/// A handler made of a closure.
+pub struct FnHandler<F>(pub F);
+
+impl<F> std::fmt::Debug for FnHandler<F> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("FnHandler")
+    }
+}
+
+impl<F> JobHandler for FnHandler<F>
+where
+    F: Fn(JobCtx, String) -> BoxFuture<'static, JobOutcome> + Send + Sync,
+{
+    fn run(&self, ctx: JobCtx, payload: String) -> BoxFuture<'static, JobOutcome> {
+        (self.0)(ctx, payload)
+    }
+}
+
 /// A migrated database and a registry with `files.thumbnail` (queue `default`).
 #[derive(Debug)]
 pub struct Fixture {
@@ -48,13 +66,16 @@ impl Fixture {
 
     /// A fresh database and a registry of `(module, kind, queue, priority)`.
     pub async fn with_kinds(kinds: &[(&'static str, &str, &str, i8)]) -> Self {
-        let test_db = TestDb::new().await.unwrap();
-        migrate(
-            test_db.db(),
-            &[stube_db::core_migrations(), stube_jobs::migrations()],
-        )
-        .await
-        .unwrap();
+        Self::with_pool(5, kinds, &[]).await
+    }
+
+    /// A fresh database with a pool of `connections`, a registry of
+    /// `(module, kind, queue, priority)`, and `default_off` modules.
+    pub async fn with_pool(
+        connections: u32,
+        kinds: &[(&'static str, &str, &str, i8)],
+        default_off: &[&'static str],
+    ) -> Self {
         let mut registry = KindRegistry::default();
         for (module, kind, queue, priority) in kinds {
             registry.register(
@@ -64,6 +85,21 @@ impl Fixture {
                     .priority(*priority),
             );
         }
+        for module in default_off {
+            registry.default_off(module);
+        }
+        Self::from_registry(connections, registry).await
+    }
+
+    /// A fresh database with a pool of `connections` and `registry`.
+    pub async fn from_registry(connections: u32, registry: KindRegistry) -> Self {
+        let test_db = TestDb::with_max_connections(connections).await.unwrap();
+        migrate(
+            test_db.db(),
+            &[stube_db::core_migrations(), stube_jobs::migrations()],
+        )
+        .await
+        .unwrap();
         Self {
             test_db,
             registry: Arc::new(registry),
@@ -145,12 +181,71 @@ impl Fixture {
 
     /// Claims the next job of `queue` and returns its household.
     pub async fn claim_one(&self, queue: &str) -> Option<HouseholdId> {
-        let kinds = self.registry.kinds_on(queue);
         let mut tx = self.db().instance_tx().await.unwrap();
-        let claimed = stube_jobs::queue::claim(&mut tx, queue, &kinds, 1)
+        let claimed = stube_jobs::queue::claim(&mut tx, queue, &self.registry, 1)
             .await
             .unwrap();
         tx.commit().await.unwrap();
         claimed.first().map(|c| c.household.unwrap())
+    }
+
+    /// Records household `household`'s choice for `module`.
+    pub async fn set_module(&self, household: HouseholdId, module: &str, enabled: bool) {
+        let mut tx = self.tx(module, household).await;
+        sqlx::query(
+            "INSERT INTO core.household_modules (household_id, module_id, enabled) \
+             VALUES ($1, $2, $3) \
+             ON CONFLICT (household_id, module_id) DO UPDATE SET enabled = EXCLUDED.enabled",
+        )
+        .bind(household)
+        .bind(module)
+        .bind(enabled)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    /// The state, attempt and claim token of job `id`.
+    pub async fn job(&self, id: stube_sdk::jobs::JobId) -> (String, i32, Option<Uuid>) {
+        let mut tx = self.db().instance_tx().await.unwrap();
+        let row =
+            sqlx::query_as("SELECT state::text, attempt, claim_token FROM core.jobs WHERE id = $1")
+                .bind(id)
+                .fetch_one(tx.conn())
+                .await
+                .unwrap();
+        tx.commit().await.unwrap();
+        row
+    }
+
+    /// Enqueues one job of `kind` for `module` in `household` and promotes it.
+    pub async fn pending(
+        &self,
+        module: &'static str,
+        household: HouseholdId,
+        kind: &str,
+    ) -> stube_sdk::jobs::JobId {
+        let mut tx = self.tx(module, household).await;
+        let id = stube_sdk::jobs::Jobs::enqueue(
+            &self.jobs(module),
+            &mut tx,
+            stube_sdk::jobs::EnqueueRequest::new(kind, "{}"),
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        self.promote().await;
+        id
+    }
+
+    /// Claims up to `n` jobs of `queue`.
+    pub async fn claim(&self, queue: &str, n: i64) -> Vec<stube_jobs::queue::Claimed> {
+        let mut tx = self.db().instance_tx().await.unwrap();
+        let claimed = stube_jobs::queue::claim(&mut tx, queue, &self.registry, n)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        claimed
     }
 }

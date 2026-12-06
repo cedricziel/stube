@@ -22,6 +22,7 @@ mod enqueue;
 pub mod maintenance;
 pub mod queue;
 pub mod registry;
+pub mod runner;
 
 pub use enqueue::{ModuleJobs, enqueue_instance};
 pub use registry::{KindInfo, KindRegistry};

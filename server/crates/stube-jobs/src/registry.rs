@@ -67,6 +67,11 @@ impl KindRegistry {
         !self.default_off.contains(module)
     }
 
+    /// The modules that are off for households that made no choice.
+    pub fn default_off_modules(&self) -> impl Iterator<Item = &'static str> + '_ {
+        self.default_off.iter().copied()
+    }
+
     /// The kinds that run on `queue`, with their leases.
     #[must_use]
     pub fn kinds_on(&self, queue: &str) -> BTreeMap<String, Duration> {
