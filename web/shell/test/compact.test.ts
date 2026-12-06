@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type Page, syncLocation } from "../src/desktop/deeplink.ts";
 import type { DesktopState } from "../src/desktop/persist.ts";
+import type { SettingsContext } from "@stube/system/settings";
+import { SYSTEM_MODULES } from "../src/system.ts";
 import { filesFixture, shellFixture, windowsFixture } from "./fixtures.ts";
 
 /** A page whose history lives in memory; `back` fires `popstate` like a browser. */
@@ -153,5 +155,44 @@ describe("compact mode", () => {
       "/api/v1/ui/desktop",
       expect.objectContaining({ method: "PUT" }),
     );
+  });
+
+  it("appearance_saves_on_the_phone_without_the_layout", async () => {
+    vi.useFakeTimers();
+    const stored: DesktopState = {
+      v: 1,
+      windows: [],
+      order: [],
+      focused: null,
+      dock: { pinned: [], position: "left" },
+      preferences: { theme: "system", contrast: "system", motion: "system" },
+    };
+    const fetch = vi.fn((_: string, init?: RequestInit) =>
+      Promise.resolve(
+        init?.method === "PUT"
+          ? new Response(null, { status: 204 })
+          : Response.json(stored),
+      ),
+    );
+    const { shell } = shellFixture(fetch);
+    shell.setCompact(true);
+    await shell.loadDesktop();
+    const settings = SYSTEM_MODULES.find((m) => m.id === "system:settings");
+    if (!settings) throw new Error("no Settings app");
+    const ctx = shell.context(
+      shell.windows.open(settings) ?? "",
+      new AbortController().signal,
+    ) as SettingsContext;
+    ctx.appearance?.set({ theme: "dark" });
+    await vi.advanceTimersByTimeAsync(2000);
+
+    const put = fetch.mock.calls.find(([, init]) => init?.method === "PUT");
+    const sent = put?.[1]?.body;
+    if (typeof sent !== "string") throw new Error("no desktop PUT");
+    const body = JSON.parse(sent) as DesktopState;
+    expect(body.preferences.theme).toBe("dark");
+    expect(body.dock.position).toBe("left");
+    // The Settings window opened on the phone stays out of the stored layout.
+    expect(body.windows).toEqual([]);
   });
 });
