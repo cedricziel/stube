@@ -882,8 +882,9 @@ mod tests {
         assert_eq!(names, ["stube_a_b_x", "stube_files_latency_count"]);
     }
 
-    /// A blob store whose `put` reports the module it was bound to in its receipt, as
-    /// the host binds each module's handle.
+    /// A blob store whose `put` reports the module it was bound to in its receipt. The
+    /// SDK half of the binding: `ctx.blobs()` hands each module the handle registered for
+    /// it. Registering one handle per module id is the host's half (blob-storage task 2.1).
     struct BoundBlobs(&'static str);
 
     impl Blobs for BoundBlobs {

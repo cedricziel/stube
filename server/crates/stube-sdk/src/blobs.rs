@@ -15,7 +15,6 @@
 //! ```wit
 //! interface blobs {
 //!     use types.{household-tx, tx-scope, principal, global-id};
-//!     use wasi:io/streams@0.3.0.{input-stream};
 //!
 //!     type blob-hash = string;                 // 64 lowercase hex characters
 //!     variant byte-range { full, starting-at(u64), bounded(tuple<u64, u64>), suffix(u64) }
@@ -31,9 +30,9 @@
 //!     }
 //!     resource put-receipt { hash: func() -> blob-hash; }
 //!     variant grant { claim, via(global-id), receipt(borrow<put-receipt>) }
-//!     record blob-read { meta: blob-meta, first: u64, end: u64, body: input-stream }
+//!     record blob-read { meta: blob-meta, first: u64, end: u64, body: stream<u8> }
 //!
-//!     put: async func(scope: borrow<tx-scope>, body: input-stream, expect: option<blob-hash>,
+//!     put: async func(scope: borrow<tx-scope>, body: stream<u8>, expect: option<blob-hash>,
 //!                     media-type: option<string>) -> result<tuple<blob-meta, put-receipt>, blob-error>;
 //!     read: async func(scope: borrow<tx-scope>, owner: global-id, hash: blob-hash,
 //!                      range: byte-range) -> result<blob-read, blob-error>;
@@ -116,7 +115,7 @@ impl fmt::Display for BlobHash {
             pair[1] = DIGITS[usize::from(byte & 0xf)];
         }
         // Only ASCII hex digits were written.
-        f.write_str(std::str::from_utf8(&hex).map_err(|_| fmt::Error)?)
+        f.pad(std::str::from_utf8(&hex).map_err(|_| fmt::Error)?)
     }
 }
 
@@ -233,7 +232,7 @@ impl fmt::Debug for BlobRead {
 
 /// Proof that a [`Blobs`] handle just stored `hash` for `household`; it has no public
 /// constructor, so a module can only get one from `put` on its own handle.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct PutReceipt {
     hash: BlobHash,
     household: HouseholdId,
@@ -273,7 +272,8 @@ impl PutReceipt {
     }
 }
 
-/// Why the caller may attach a blob it did not just upload in this request.
+/// Why the caller may attach a blob: a claim from an upload or check, a viewable object
+/// that references it, or a receipt from `put` on this handle.
 #[derive(Debug, Clone, Copy)]
 #[non_exhaustive]
 pub enum Grant<'a> {

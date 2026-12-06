@@ -48,10 +48,10 @@ pub struct BlobMeta { pub hash: BlobHash, pub size: u64, pub sha256: [u8; 32],
 pub enum ByteRange { Full, StartingAt(u64), Bounded { first: u64, last: u64 }, Suffix(u64) }
 #[non_exhaustive]
 pub struct BlobRead { pub meta: BlobMeta, pub range: std::ops::Range<u64>, pub body: ByteStream }
-pub type ByteStream = BoxStream<'static, Result<Bytes, std::io::Error>>;
+pub type ByteStream = Pin<Box<dyn Stream<Item = Result<Bytes, std::io::Error>> + Send>>;
 
 /// Unforgeable proof that this handle just stored `hash` (no public constructor).
-pub struct PutReceipt { hash: BlobHash, household: HouseholdId, module: ModuleId }
+pub struct PutReceipt { hash: BlobHash, household: HouseholdId, module: &'static str } // not Clone
 
 /// Why the caller may attach a blob it did not just `put`.
 #[non_exhaustive]
@@ -95,7 +95,7 @@ WIT mapping (interface `stube:core/blobs@1.x`, versioned with `MODULE_CONTRACT_V
 | `blob-hash`                                            | `string`                       |
 | `byte-range`, `grant`, `blob-error`                    | `variant`                      |
 | `put-receipt`, `household-tx`, `tx-scope`, `principal` | `resource`                     |
-| `ByteStream`                                           | `wasi:io/streams.input-stream` |
+| `ByteStream`                                           | `stream<u8>`                   |
 | `BoxFuture` methods                                    | WASI 0.3 async functions       |
 
 ### 2. Layout and portability
