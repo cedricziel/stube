@@ -5,19 +5,53 @@ description: Launch a throwaway Stube server, exercise its HTTP endpoints, and c
 
 # Verify Stube
 
-Runs a disposable server on a free local port with no access to user data, checks the endpoints that exist today, and stops it even when a check fails.
+Runs a disposable server on a free local port, against a throwaway PostgreSQL database and a temporary data directory, with no access to user data. The database role is not a superuser and cannot create temporary tables, as in production. The script waits for `/readyz`, checks the endpoints that exist today, and cleans up even when a check fails.
+
+The database comes from `STUBE_TEST_DATABASE_URL` (an admin URL; a database and role are created and dropped) when it is set, otherwise from a `pgvector/pgvector:pg16` Docker container that is removed afterwards. Either way `psql` runs inside a client that is available: the local one, or the container's.
 
 ```bash
 set -euo pipefail
 cargo build -q -p stube
+bin="${CARGO_TARGET_DIR:-target}/debug/stube"
 work=$(mktemp -d)
-port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
-STUBE_LISTEN=127.0.0.1:$port RUST_LOG=warn ./target/debug/stube >"$work/server.log" 2>&1 &
+free_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
+port=$(free_port)
+name="stube_verify_$(date +%s)_$$"
+password=$(python3 -c 'import secrets; print(secrets.token_hex(16))')
+container=""
+pid=""
+cleanup() {
+  [ -n "$pid" ] && { kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; }
+  if [ -n "$container" ]; then
+    docker rm -f "$container" >/dev/null 2>&1 || true
+  elif [ -n "${STUBE_TEST_DATABASE_URL:-}" ]; then
+    psql "$STUBE_TEST_DATABASE_URL" -q -c "DROP DATABASE IF EXISTS $name WITH (FORCE)" -c "DROP ROLE IF EXISTS $name" >/dev/null 2>&1 || true
+  fi
+  rm -rf "$work"
+}
+trap cleanup EXIT
+
+if [ -n "${STUBE_TEST_DATABASE_URL:-}" ]; then
+  admin_psql() { psql "$STUBE_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -q "$@"; }
+  db_host_port=$(python3 -c 'import sys, urllib.parse as u; p=u.urlsplit(sys.argv[1]); print(f"{p.hostname}:{p.port or 5432}")' "$STUBE_TEST_DATABASE_URL")
+else
+  db_port=$(free_port)
+  container=$(docker run -d --rm -e POSTGRES_PASSWORD=postgres -p "127.0.0.1:$db_port:5432" pgvector/pgvector:pg16)
+  admin_psql() { docker exec -i "$container" psql -U postgres -v ON_ERROR_STOP=1 -q "$@"; }
+  for _ in $(seq 100); do admin_psql -c 'SELECT 1' >/dev/null 2>&1 && break; sleep 0.2; done
+  db_host_port="127.0.0.1:$db_port"
+fi
+admin_psql -c "CREATE ROLE $name LOGIN PASSWORD '$password'" -c "CREATE DATABASE $name"
+admin_psql -c "GRANT CONNECT, CREATE ON DATABASE $name TO $name" -c "REVOKE TEMPORARY ON DATABASE $name FROM PUBLIC"
+
+STUBE_SERVER__LISTEN=127.0.0.1:$port \
+STUBE_SERVER__DATA_DIR="$work/data" \
+STUBE_DATABASE__URL="postgres://$name:$password@$db_host_port/$name" \
+RUST_LOG=warn "$bin" >"$work/server.log" 2>&1 &
 pid=$!
-trap 'kill $pid 2>/dev/null || true; wait $pid 2>/dev/null || true; rm -rf "$work"' EXIT
 
-for _ in $(seq 50); do curl -sf "http://127.0.0.1:$port/healthz" >/dev/null && break; sleep 0.1; done
-
+for _ in $(seq 300); do curl -sf "http://127.0.0.1:$port/readyz" >/dev/null && break; sleep 0.1; done
+curl -sf "http://127.0.0.1:$port/readyz" | grep -q '"status":"ready"' || { cat "$work/server.log"; exit 1; }
 curl -sf "http://127.0.0.1:$port/healthz" | grep -q '"status":"ok"'
 curl -sf -D "$work/discovery-headers" "http://127.0.0.1:$port/.well-known/stube" | python3 -c '
 import json, sys
@@ -35,6 +69,7 @@ print("discovery ok:", doc)
 grep -qi '^cache-control: public, max-age=300' "$work/discovery-headers"
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/does-not-exist" | grep -q '^404$'
 grep -qi '^content-type: application/problem+json' "$work/h"
+if grep -qF "$password" "$work/server.log"; then echo "database password leaked into the log"; exit 1; fi
 echo "verify: ok"
 ```
 
@@ -42,4 +77,4 @@ The trap deletes the server log on exit. To investigate a failure, run `./target
 
 ## Keep this current
 
-When a change adds an endpoint, a module, a storage backend or the MCP endpoint, add a check for it here. Once the server needs PostgreSQL or a blob store, start a throwaway instance on a free port with a temporary data directory, and never point at an existing database.
+When a change adds an endpoint, a module, a storage backend or the MCP endpoint, add a check for it here. Every backing service gets a throwaway instance (or a database and role created for this run) on a free port, with a temporary data directory; never point at an existing database. To investigate a failure, run the script with `set -x` and keep `$work/server.log` by removing `rm -rf "$work"` from `cleanup`.
