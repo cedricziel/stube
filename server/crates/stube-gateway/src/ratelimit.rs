@@ -12,7 +12,7 @@ use std::collections::{HashMap, VecDeque};
 use std::hash::Hash;
 use std::net::IpAddr;
 use std::num::NonZeroU32;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use axum::Router;
@@ -118,12 +118,67 @@ struct Decision {
 
 /// The keyed buckets of one limiter.
 struct Buckets<K> {
-    /// Each key's theoretical arrival time.
-    tats: HashMap<K, Instant>,
-    /// The keys of `tats`, oldest first.
-    order: VecDeque<K>,
+    /// Each key's theoretical arrival time, with the stamp of its last use.
+    tats: HashMap<K, (Instant, u64)>,
+    /// Keys by use, least recent first; an entry whose stamp is not its key's current
+    /// one is stale and skipped.
+    order: VecDeque<(K, u64)>,
+    /// The last stamp handed out.
+    stamp: u64,
     /// When idle keys were last dropped.
     swept: Instant,
+}
+
+impl<K: Hash + Eq + Clone> Buckets<K> {
+    /// `key`'s arrival time; a key not held has a full bucket.
+    fn tat(&self, key: &K, now: Instant) -> Instant {
+        self.tats.get(key).map_or(now, |(tat, _)| *tat)
+    }
+
+    /// Drops idle keys once a minute: a key whose arrival time has passed has a full
+    /// bucket, so forgetting it changes nothing.
+    fn sweep(&mut self, now: Instant) {
+        if now.saturating_duration_since(self.swept) >= SWEEP_EVERY {
+            self.tats.retain(|_, (tat, _)| *tat > now);
+            self.compact();
+            self.swept = now;
+        }
+    }
+
+    /// Drops the stale entries of `order`.
+    fn compact(&mut self) {
+        let tats = &self.tats;
+        self.order
+            .retain(|(key, stamp)| tats.get(key).is_some_and(|(_, current)| current == stamp));
+    }
+
+    /// Records a request for `key` that moved its arrival time to `tat`; at
+    /// `capacity`, a new key drops the least recently used one.
+    fn take(&mut self, key: &K, tat: Instant, capacity: usize) {
+        self.stamp += 1;
+        let stamp = self.stamp;
+        if let Some(entry) = self.tats.get_mut(key) {
+            *entry = (tat, stamp);
+        } else {
+            while self.tats.len() >= capacity {
+                let Some((oldest, used)) = self.order.pop_front() else {
+                    break;
+                };
+                if self
+                    .tats
+                    .get(&oldest)
+                    .is_some_and(|(_, current)| *current == used)
+                {
+                    self.tats.remove(&oldest);
+                }
+            }
+            self.tats.insert(key.clone(), (tat, stamp));
+        }
+        self.order.push_back((key.clone(), stamp));
+        if self.order.len() > 2 * self.tats.len().max(1024) {
+            self.compact();
+        }
+    }
 }
 
 /// One keyed GCRA limit.
@@ -144,6 +199,7 @@ impl<K: Hash + Eq + Clone> Limiter<K> {
             buckets: Mutex::new(Buckets {
                 tats: HashMap::new(),
                 order: VecDeque::new(),
+                stamp: 0,
                 swept: Instant::now(),
             }),
         }
@@ -174,37 +230,19 @@ impl<K: Hash + Eq + Clone> Limiter<K> {
         }
     }
 
-    /// What a request for `key` at `now` would get, without taking it.
-    fn peek(&self, key: &K, now: Instant) -> Decision {
-        let buckets = self.buckets.lock().unwrap_or_else(PoisonError::into_inner);
-        self.decide(buckets.tats.get(key).copied().unwrap_or(now), now)
+    /// The buckets, swept of idle keys.
+    fn lock(&self, now: Instant) -> MutexGuard<'_, Buckets<K>> {
+        let mut buckets = self.buckets.lock().unwrap_or_else(PoisonError::into_inner);
+        buckets.sweep(now);
+        buckets
     }
 
     /// Takes one request for `key` at `now` when the bucket allows it.
     fn acquire(&self, key: &K, now: Instant) -> Decision {
-        let mut buckets = self.buckets.lock().unwrap_or_else(PoisonError::into_inner);
-        if now.saturating_duration_since(buckets.swept) >= SWEEP_EVERY {
-            // A key whose arrival time has passed has a full bucket: forgetting it
-            // changes nothing.
-            buckets.tats.retain(|_, tat| *tat > now);
-            let Buckets { tats, order, .. } = &mut *buckets;
-            order.retain(|key| tats.contains_key(key));
-            buckets.swept = now;
-        }
-        let decision = self.decide(buckets.tats.get(key).copied().unwrap_or(now), now);
+        let mut buckets = self.lock(now);
+        let decision = self.decide(buckets.tat(key, now), now);
         if decision.allowed {
-            if let Some(tat) = buckets.tats.get_mut(key) {
-                *tat = decision.tat;
-            } else {
-                while buckets.tats.len() >= self.capacity {
-                    let Some(oldest) = buckets.order.pop_front() else {
-                        break;
-                    };
-                    buckets.tats.remove(&oldest);
-                }
-                buckets.tats.insert(key.clone(), decision.tat);
-                buckets.order.push_back(key.clone());
-            }
+            buckets.take(key, decision.tat, self.capacity);
         }
         decision
     }
@@ -363,26 +401,32 @@ async fn limit_principal(
         ..
     } = &*limits.0;
     let now = Instant::now();
-    // Take from both buckets or from neither: a refused request costs no quota.
-    let mut wait = Duration::ZERO;
-    let mut refused = Vec::new();
-    let client_peek = by_client.peek(&client_key, now);
-    if !client_peek.allowed {
-        wait = wait.max(client_peek.retry_after);
-        refused.extend(by_client.items(&client_peek));
-    }
-    if let Some(account) = account {
-        let account_peek = by_account.peek(&account, now);
-        if !account_peek.allowed {
-            wait = wait.max(account_peek.retry_after);
-            refused.extend(by_account.items(&account_peek));
+    // Decide and take under both locks (always client, then account): a refused
+    // request costs no quota, and concurrent requests cannot all pass one check.
+    let (client, account) = {
+        let mut clients = by_client.lock(now);
+        let mut accounts = by_account.lock(now);
+        let client = by_client.decide(clients.tat(&client_key, now), now);
+        let account = account.map(|id| (id, by_account.decide(accounts.tat(&id, now), now)));
+        let mut wait = Duration::ZERO;
+        let mut refused = Vec::new();
+        if !client.allowed {
+            wait = wait.max(client.retry_after);
+            refused.extend(by_client.items(&client));
         }
-    }
-    if !refused.is_empty() {
-        return limited(wait, refused);
-    }
-    let client = by_client.acquire(&client_key, now);
-    let account = account.map(|account| by_account.acquire(&account, now));
+        if let Some((_, account)) = account.filter(|(_, decision)| !decision.allowed) {
+            wait = wait.max(account.retry_after);
+            refused.extend(by_account.items(&account));
+        }
+        if !refused.is_empty() {
+            return limited(wait, refused);
+        }
+        clients.take(&client_key, client.tat, by_client.capacity);
+        if let Some((id, decision)) = account {
+            accounts.take(&id, decision.tat, by_account.capacity);
+        }
+        (client, account.map(|(_, decision)| decision))
+    };
     let mut response = next.run(request).await;
     annotate(response.headers_mut(), by_client.items(&client));
     if let Some(account) = account {
@@ -672,7 +716,7 @@ mod tests {
         for key in [1, 2, 3] {
             assert!(limiter.acquire(&key, now).allowed);
         }
-        // Key 1 was dropped for key 3, so its bucket is full again; 2 and 3 are spent.
+        // Key 1 was dropped for key 3, so its bucket is full again; 3 is spent.
         assert!(limiter.acquire(&1, now).allowed);
         assert!(!limiter.acquire(&3, now).allowed);
     }
@@ -685,6 +729,26 @@ mod tests {
         assert!(limiter.acquire(&2, Instant::now()).allowed);
         let buckets = limiter.buckets.lock().unwrap();
         assert_eq!(buckets.tats.keys().collect::<Vec<_>>(), [&2]);
-        assert_eq!(buckets.order, [2]);
+        assert_eq!(
+            buckets
+                .order
+                .iter()
+                .map(|(key, _)| *key)
+                .collect::<Vec<_>>(),
+            [2]
+        );
+    }
+
+    #[test]
+    fn recently_used_key_outlives_older_ones_at_capacity() {
+        let limiter = Limiter::new("ip", quota(60, 5), 2);
+        let now = Instant::now();
+        for key in [1, 2, 1, 3] {
+            assert!(limiter.acquire(&key, now).allowed);
+        }
+        let buckets = limiter.buckets.lock().unwrap();
+        let mut held: Vec<_> = buckets.tats.keys().copied().collect();
+        held.sort_unstable();
+        assert_eq!(held, [1, 3], "key 2 was the least recently used");
     }
 }

@@ -174,4 +174,25 @@ mod tests {
         assert_eq!(headers[DEPRECATION], "@1798761600");
         assert_eq!(headers[SUNSET], "Thu, 01 Jul 2027 00:00:00 GMT");
     }
+
+    #[test]
+    fn deprecation_link_that_breaks_the_link_header_fails_startup() {
+        let files = TestModule::new("files", |c| {
+            c.add(
+                RouteSpec::new(
+                    1,
+                    Method::GET,
+                    "/old",
+                    get(|| async { "old" }),
+                    Operation::new(),
+                )
+                .with_meta(
+                    RouteMeta::rest(&Method::GET)
+                        .deprecated(deprecation().with_link("https://x/doc>; rel=\"next")),
+                ),
+            );
+        });
+        let errors = contributions(vec![files]).unwrap_err();
+        assert!(errors[0].reason.contains("deprecation links"), "{errors:?}");
+    }
 }

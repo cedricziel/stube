@@ -271,6 +271,15 @@ fn meta_problem(meta: &RouteMeta, kind: RouteKind) -> Option<&'static str> {
         _ if !meta.extra_scopes.iter().all(|scope| is_scope_token(scope)) => {
             Some("extra scopes must be RFC 6749 scope tokens")
         }
+        _ if !meta.deprecation.as_ref().is_none_or(|deprecation| {
+            [deprecation.link(), deprecation.sunset_link()]
+                .into_iter()
+                .flatten()
+                .all(is_link_target)
+        }) =>
+        {
+            Some("deprecation links must be URLs that fit a `Link` header")
+        }
         _ => None,
     }
 }
@@ -282,6 +291,15 @@ fn is_scope_token(scope: &str) -> bool {
         && scope
             .bytes()
             .all(|b| (0x21..=0x7e).contains(&b) && b != b'"' && b != b'\\')
+}
+
+/// Whether `url` can stand between `<` and `>` in a `Link` header (RFC 8288): an
+/// absolute URL of printable ASCII without spaces, `<` or `>`.
+fn is_link_target(url: &str) -> bool {
+    url.contains("://")
+        && url
+            .bytes()
+            .all(|b| (0x21..=0x7e).contains(&b) && b != b'<' && b != b'>')
 }
 
 /// Collects one kind's errors: per-route problems, routes whose key is taken, and

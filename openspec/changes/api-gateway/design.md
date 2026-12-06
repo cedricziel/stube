@@ -85,7 +85,7 @@ Outer layers wrap the whole router (run for every request, matched or not). Inne
  5 ErrorRendering + CatchPanic         by table entry: Problem routes -> problem+json (5xx: fixed internal, 4xx: slug by status, body dropped); Raw routes -> pass handler errors, pipeline errors as empty bodies
    │  ── inner (per matched route) ──
  6 RouteLookup                         MatchedPath -> method map -> RouteMeta; unknown method -> 405; no entry -> 500
- 6a Deprecation                        Deprecation/Sunset/Link headers on every response of the route, rejections included
+ 6a Deprecation                        Deprecation/Sunset/Link headers on every response of a matched (path, method), rejections included (not a 405: no method matched)
  7 IpRateLimit                         per IP (/64 for IPv6) -> 429, before any credential work
  8 BodyLimit                           Content-Length check -> 413; else body wrapped with a counting limit
  9 Authenticate                        Bearer -> TokenVerifier; Basic -> AppPasswordVerifier (protocol routes only) -> 401
@@ -240,7 +240,7 @@ Per-object filtering: after folding, `since` passes the `created` and `updated` 
 
 ### 12. Versioning and deprecation
 
-Major version in the path only. `RouteMeta.deprecation = Some(Deprecation { since, sunset, link })` (Unix seconds) drives `Deprecation: @<unix>`, `Sunset: <IMF-fixdate>`, `Link: <url>; rel="deprecation"` and `deprecated: true` in the document. Building a `Deprecation` with `sunset - since < 180 days` fails startup.
+Major version in the path only. `RouteMeta.deprecation = Some(Deprecation { since, sunset, link })` (Unix seconds) drives `Deprecation: @<unix>`, `Sunset: <IMF-fixdate>`, `Link: <url>; rel="deprecation"` and `deprecated: true` in the document. Building a `Deprecation` with `sunset - since < 180 days` fails startup. So does a deprecation or sunset link that is not an absolute URL fit for a `Link` header (printable ASCII, no spaces, `<` or `>`).
 
 ### 13. OpenAPI generation and composition
 
