@@ -91,9 +91,9 @@ Each group is one PR (under ~500 changed lines). Within a task, write the named 
 
 ## 13. Discovery (`stube`, `clients/packages/stube_core`)
 
-- [ ] 13.1 Extend `/.well-known/stube` with `public_url`, module `api` and `protocols`, `links`, `Cache-Control`; update `discovery_document_lists_enabled_modules`; prove with failing tests `tests::discovery_includes_public_url_and_links`, `tests::discovery_lists_module_protocols`, `tests::discovery_omits_disabled_modules`, `tests::discovery_is_cacheable_and_identical_for_all_callers`
-- [ ] 13.2 Extend Dart `ServerInfo` (`publicUrl`, `links`, `ModuleInfo.apiBase`, `ModuleInfo.protocols`); prove with failing tests in `test/server_info_test.dart`: `ignores unknown members`, `parses a document from an older server`
-- [ ] 13.3 Extend the verify skill to assert `public_url`, `links` and module `api`; verify by running it
+- [x] 13.1 Extend `/.well-known/stube` with `public_url`, module `api` and `protocols`, `links`, `Cache-Control`; update `discovery_document_lists_enabled_modules`; prove with failing tests `tests::discovery_includes_public_url_and_links`, `tests::discovery_lists_module_protocols`, `tests::discovery_omits_disabled_modules`, `tests::discovery_is_cacheable_and_identical_for_all_callers`
+- [x] 13.2 Extend Dart `ServerInfo` (`publicUrl`, `links`, `ModuleInfo.apiBase`, `ModuleInfo.protocols`); prove with failing tests in `test/server_info_test.dart`: `ignores unknown members`, `parses a document from an older server`
+- [x] 13.3 Extend the verify skill to assert `public_url`, `links` and module `api`; verify by running it
 
 ## 14. Logs and traces (`stube`)
 

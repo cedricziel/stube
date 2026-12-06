@@ -3,7 +3,9 @@
 use std::process::ExitCode;
 
 use stube::config::{ConfigError, ConfigSections, CoreConfig, Sources};
-use stube_sdk::Registry;
+use stube::core_module::CoreModule;
+use stube::discovery::Discovery;
+use stube_sdk::{ModulesConfig, Registry};
 use tracing_subscriber::EnvFilter;
 
 /// Exit status for an invalid configuration (before any listener is bound).
@@ -59,7 +61,19 @@ async fn serve(core: &CoreConfig) -> std::io::Result<()> {
     let listener = tokio::net::TcpListener::bind(core.server.listen).await?;
     tracing::info!(addr = %listener.local_addr()?, "stube listening");
 
-    axum::serve(listener, stube::app(Registry::default()))
+    let mut registry = Registry::default();
+    registry
+        .register_core(Box::new(CoreModule::new()))
+        .map_err(std::io::Error::other)?;
+    // Group 12 registers the compiled-in modules and reads their `enabled` keys.
+    let order = registry
+        .resolve(&ModulesConfig::default())
+        .map_err(std::io::Error::other)?;
+    let discovery = Discovery::builder(core.public_url.clone(), &order)
+        .build()
+        .map_err(std::io::Error::other)?;
+
+    axum::serve(listener, stube::app(discovery))
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
         })

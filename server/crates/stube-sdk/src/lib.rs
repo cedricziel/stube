@@ -43,7 +43,7 @@ pub use principal::{
     Scopes, TokenVerifier,
 };
 pub use problem::{CoreProblem, FieldError, Problem};
-pub use registry::{ModulesConfig, RESERVED_IDS, Registry, RegistryError, StartupOrder};
+pub use registry::{CORE_ID, ModulesConfig, RESERVED_IDS, Registry, RegistryError, StartupOrder};
 pub use scope::{Actor, EventRef, HouseholdTx, JobRef, TxScope, TxSource};
 pub use snapshot::{BackfillDecl, SnapshotPage, SnapshotRecord, SnapshotSource};
 pub use well_known::WellKnownClaim;

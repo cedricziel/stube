@@ -2,24 +2,24 @@
 
 pub mod config;
 pub mod core_module;
+pub mod discovery;
 
 use std::any::Any;
-use std::sync::Arc;
 
-use axum::extract::State;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
-use serde_json::{Value, json};
-use stube_sdk::{CoreProblem, Problem, Registry};
+use serde_json::json;
+use stube_sdk::{CoreProblem, Problem};
+
+use crate::discovery::Discovery;
 use tower_http::catch_panic::CatchPanicLayer;
 
-/// Builds the HTTP router serving the given modules.
-pub fn app(registry: Registry) -> Router {
+/// Builds the HTTP router serving `discovery`.
+pub fn app(discovery: Discovery) -> Router {
     let router = Router::new()
         .route("/healthz", get(|| async { Json(json!({"status": "ok"})) }))
-        .route("/.well-known/stube", get(discovery))
-        .with_state(Arc::new(registry));
+        .route("/.well-known/stube", get(move || async move { discovery }));
     with_problem_handling(router)
 }
 
@@ -48,14 +48,6 @@ pub fn install_panic_hook() {
     }));
 }
 
-async fn discovery(State(registry): State<Arc<Registry>>) -> Json<Value> {
-    Json(json!({
-        "name": "stube",
-        "version": env!("CARGO_PKG_VERSION"),
-        "modules": registry.manifests(),
-    }))
-}
-
 #[cfg(test)]
 mod tests {
     use axum::body::Body;
@@ -63,7 +55,7 @@ mod tests {
     use axum::http::{HeaderMap, Request, StatusCode};
     use http_body_util::BodyExt;
     use serde_json::{Value, json};
-    use stube_sdk::{Manifest, Module};
+    use stube_sdk::{Manifest, Module, Registry};
     use tower::ServiceExt;
 
     use super::*;
@@ -86,19 +78,136 @@ mod tests {
         (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
     }
 
+    struct Calendar;
+
+    impl Module for Calendar {
+        fn manifest(&self) -> Manifest {
+            Manifest::new("calendar", "0.2.0")
+                .contract("^1")
+                .protocols(&["caldav", "webdav-sync"])
+        }
+    }
+
+    fn public_url() -> url::Url {
+        "https://home.example.org".parse().unwrap()
+    }
+
+    /// The app for `modules` with `config`, the core pseudo-module first.
+    fn app_with(modules: Vec<Box<dyn Module>>, config: &stube_sdk::ModulesConfig) -> Router {
+        let mut registry = Registry::default();
+        registry
+            .register_core(Box::new(core_module::CoreModule::new()))
+            .unwrap();
+        for module in modules {
+            registry.register(module).unwrap();
+        }
+        let order = registry.resolve(config).unwrap();
+        app(Discovery::builder(public_url(), &order).build().unwrap())
+    }
+
+    fn default_app() -> Router {
+        app_with(Vec::new(), &stube_sdk::ModulesConfig::default())
+    }
+
     #[tokio::test]
     async fn discovery_document_lists_enabled_modules() {
-        let mut registry = Registry::default();
-        registry.register(Box::new(Files)).unwrap();
+        let app = app_with(vec![Box::new(Files)], &stube_sdk::ModulesConfig::default());
 
-        let (status, body) = get(app(registry), "/.well-known/stube").await;
+        let (status, body) = get(app, "/.well-known/stube").await;
 
         assert_eq!(status, StatusCode::OK);
         assert_eq!(
             body["modules"],
-            json!([{"id": "files", "version": "0.1.0"}])
+            json!([{"id": "files", "version": "0.1.0", "api": "/api/files/v1", "protocols": []}])
         );
+        assert_eq!(body["name"], "stube");
         assert_eq!(body["version"], env!("CARGO_PKG_VERSION"));
+    }
+
+    #[tokio::test]
+    async fn discovery_includes_public_url_and_links() {
+        let (_, body) = get(default_app(), "/.well-known/stube").await;
+        assert_eq!(body["public_url"], "https://home.example.org");
+        assert_eq!(body["links"], json!({}));
+
+        let mut registry = Registry::default();
+        registry.register(Box::new(Files)).unwrap();
+        let order = registry
+            .resolve(&stube_sdk::ModulesConfig::default())
+            .unwrap();
+        let builder = Discovery::builder(public_url(), &order);
+        let openid: url::Url = "https://home.example.org/.well-known/openid-configuration"
+            .parse()
+            .unwrap();
+        let app = app(builder
+            .link("openid-configuration", &openid)
+            .unwrap()
+            .capability("mcp", json!({"endpoint": "/mcp"}))
+            .unwrap()
+            .build()
+            .unwrap());
+        let (_, body) = get(app, "/.well-known/stube").await;
+        assert_eq!(body["links"]["openid-configuration"], openid.as_str());
+        assert_eq!(body["mcp"], json!({"endpoint": "/mcp"}));
+    }
+
+    #[tokio::test]
+    async fn discovery_lists_module_protocols() {
+        let app = app_with(
+            vec![Box::new(Files), Box::new(Calendar)],
+            &stube_sdk::ModulesConfig::default(),
+        );
+
+        let (_, body) = get(app, "/.well-known/stube").await;
+
+        assert_eq!(
+            body["modules"],
+            json!([
+                {"id": "calendar", "version": "0.2.0", "api": "/api/calendar/v1", "protocols": ["caldav", "webdav-sync"]},
+                {"id": "files", "version": "0.1.0", "api": "/api/files/v1", "protocols": []},
+            ])
+        );
+    }
+
+    #[tokio::test]
+    async fn discovery_omits_disabled_modules() {
+        let app = app_with(
+            vec![Box::new(Files), Box::new(Calendar)],
+            &stube_sdk::ModulesConfig::default().disable("calendar"),
+        );
+
+        let (_, body) = get(app, "/.well-known/stube").await;
+
+        let ids: Vec<_> = body["modules"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["id"].clone())
+            .collect();
+        assert_eq!(ids, [json!("files")]);
+    }
+
+    #[tokio::test]
+    async fn discovery_is_cacheable_and_identical_for_all_callers() {
+        let app = app_with(vec![Box::new(Files)], &stube_sdk::ModulesConfig::default());
+        let anonymous = Request::get("/.well-known/stube")
+            .body(Body::empty())
+            .unwrap();
+        let signed_in = Request::get("/.well-known/stube")
+            .header("authorization", "Bearer some-token")
+            .header("cookie", "session=abc")
+            .body(Body::empty())
+            .unwrap();
+
+        let (status_a, headers_a, body_a) = send(app.clone(), anonymous).await;
+        let (status_b, headers_b, body_b) = send(app, signed_in).await;
+
+        assert_eq!((status_a, status_b), (StatusCode::OK, StatusCode::OK));
+        assert_eq!(body_a, body_b);
+        for headers in [headers_a, headers_b] {
+            assert_eq!(headers["cache-control"], "public, max-age=300");
+            assert_eq!(headers[CONTENT_TYPE], "application/json");
+        }
     }
 
     async fn send(app: Router, request: Request<Body>) -> (StatusCode, HeaderMap, String) {
@@ -120,7 +229,7 @@ mod tests {
             .body(Body::empty())
             .unwrap();
 
-        let (status, headers, body) = send(app(Registry::default()), request).await;
+        let (status, headers, body) = send(default_app(), request).await;
 
         assert_eq!(status, StatusCode::NOT_FOUND);
         assert_eq!(problem_type(&headers, &body), "urn:stube:problem:not-found");
@@ -130,7 +239,7 @@ mod tests {
     async fn wrong_method_returns_405_with_allow() {
         let request = Request::delete("/healthz").body(Body::empty()).unwrap();
 
-        let (status, headers, body) = send(app(Registry::default()), request).await;
+        let (status, headers, body) = send(default_app(), request).await;
 
         assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
         assert_eq!(
@@ -195,7 +304,7 @@ mod tests {
 
     #[tokio::test]
     async fn health_endpoint_reports_ok() {
-        let (status, _) = get(app(Registry::default()), "/healthz").await;
+        let (status, _) = get(default_app(), "/healthz").await;
 
         assert_eq!(status, StatusCode::OK);
     }

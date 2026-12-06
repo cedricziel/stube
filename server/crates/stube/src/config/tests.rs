@@ -339,6 +339,8 @@ fn public_http_url_rejected() {
         "https://h.example?a=1",
         "https://h.example#x",
         "ftp://h.example",
+        "https://admin:secret@home.example.org",
+        "https://admin@home.example.org",
     ] {
         let fx = fixture().env("STUBE_SERVER__PUBLIC_URL", url);
         let err = fx.core().unwrap_err().to_string();
