@@ -500,6 +500,35 @@ fn unknown_identity_key_fails_startup() {
 }
 
 #[test]
+fn identity_app_links_load() {
+    let load = |toml: &str| {
+        let fx = fixture().file(toml);
+        let mut sections = ConfigSections::default();
+        register_sections(&mut sections);
+        sections.load(&fx.sources()).unwrap()
+    };
+    let print = ["AB"; 32].join(":");
+    let known = load(&format!(
+        "[identity.app_links]\nios_team_id = \"ABCDE12345\"\nios_bundle_id = \"dev.stube.app\"\n\
+         android_package = \"dev.stube.app\"\nandroid_sha256_fingerprints = [\"{print}\"]\n"
+    ));
+    known.check_unknown().unwrap();
+    let identity: stube_identity::IdentityConfig = known
+        .section(stube_identity::IdentityConfig::SECTION)
+        .unwrap();
+    let links = identity.app_links.unwrap();
+    assert_eq!(links.ios.unwrap().app_id(), "ABCDE12345.dev.stube.app");
+    assert_eq!(links.android.unwrap().sha256_fingerprints, [print]);
+
+    let typo = load("[identity.app_links]\nios_team = \"ABCDE12345\"\n");
+    // The nested table refuses unknown keys itself.
+    let err = typo
+        .section::<stube_identity::IdentityConfig>(stube_identity::IdentityConfig::SECTION)
+        .unwrap_err();
+    assert!(err.to_string().contains("ios_team"), "{err}");
+}
+
+#[test]
 fn authz_retention_zero_fails_startup() {
     let load = |toml: &str| {
         let fx = fixture().file(toml);

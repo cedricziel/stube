@@ -110,6 +110,9 @@ assert doc["client_id"] and "client_secret" not in doc, doc
 curl -s -o /dev/null -w '%{http_code}' -H 'content-type: application/json' \
   -d '{"redirect_uris":["https://a.example/cb"],"grant_types":["client_credentials"]}' \
   "http://127.0.0.1:$port/oauth/register" | grep -q '^400$'
+# App-link association files are absent without [identity.app_links].
+curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/.well-known/assetlinks.json" | grep -q '^404$'
+grep -qi '^content-type: application/problem+json' "$work/h"
 if grep -qF "$password" "$work/server.log"; then echo "database password leaked into the log"; exit 1; fi
 echo "verify: ok"
 ```

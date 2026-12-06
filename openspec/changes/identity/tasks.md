@@ -66,7 +66,7 @@ Each numbered group is one PR (< ~500 changed lines). Write the named test first
 - [x] 10.2 Redirect URI validation and matching (exact, loopback port exempt for clients that registered loopback); prove with `oauth::redirect::tests::trailing_slash_does_not_match` and `oauth::redirect::tests::loopback_port_may_differ`
 - [x] 10.3 `POST /oauth/register` rejecting `client_credentials`, `token-exchange`, `jwks_uri`; 10/h per IP; sweep of unused dynamic clients; prove with `tests/dcr.rs::client_credentials_registration_rejected` and `tests/dcr.rs::eleventh_registration_rate_limited`
 - [x] 10.4 Seed `stube-app` with the claimed `https://stube.58lab.org/oauth/app-callback` redirect next to the private-use one (RFC 8252 §7.2) and record which redirect is claimed; prove with failing test `tests/clients.rs::stube_app_registers_claimed_https_redirect`
-- [ ] 10.5 Serve `/.well-known/assetlinks.json` and `/.well-known/apple-app-site-association` from `[identity.app_links]` (404 when unset); prove with failing tests `pages::tests::assetlinks_lists_configured_fingerprints` and `pages::tests::aasa_names_app_callback_path`
+- [x] 10.5 Serve `/.well-known/assetlinks.json` and `/.well-known/apple-app-site-association` from `[identity.app_links]` (404 when unset); prove with failing tests `pages::tests::assetlinks_lists_configured_fingerprints` and `pages::tests::aasa_names_app_callback_path`
 
 ## 11. Client ID Metadata Documents
 
