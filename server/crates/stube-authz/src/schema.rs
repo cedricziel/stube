@@ -1,10 +1,15 @@
 //! The compiled schema (design D2): every declared object type, namespaced by the
 //! contributing module, validated once at startup.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use stube_sdk::authz::{AuthzTypeDef, PermissionDef, RelationDef, is_valid_type_name};
+use stube_sdk::authz::{
+    AuthzTypeDef, PermissionDef, RelationDef, SubjectType, Term, is_valid_name, is_valid_type_name,
+};
+
+/// The household type; `household:<permission>` terms name its permissions.
+pub const HOUSEHOLD: &str = "core/household";
 
 /// The module id of the core, the only one that may declare `core/*` types.
 pub const CORE_MODULE: &str = "core";
@@ -118,6 +123,13 @@ pub fn compile<'a>(
             ));
             continue;
         }
+        if types.contains_key(&name) {
+            errors.push(error(&name, "the type is declared twice".to_owned()));
+            continue;
+        }
+        for term in &def.errors {
+            errors.push(error(&name, term.to_string()));
+        }
         types.insert(
             name.clone(),
             CompiledType {
@@ -127,10 +139,219 @@ pub fn compile<'a>(
             },
         );
     }
+    let schema = CompiledSchema { types };
+    for ty in schema.types() {
+        let mut report = |message: String| {
+            errors.push(SchemaError {
+                module: ty.module.clone(),
+                type_name: ty.name.clone(),
+                message,
+            });
+        };
+        validate_type(&schema, ty, &mut report);
+    }
     if errors.is_empty() {
-        Ok(CompiledSchema { types })
+        Ok(schema)
     } else {
         Err(errors)
+    }
+}
+
+/// Usersets a relation may accept: group members and the household audiences.
+fn is_supported_userset(subject: &SubjectType) -> bool {
+    matches!(
+        (subject.type_name.as_ref(), subject.relation.as_deref()),
+        ("core/group", Some("member")) | (HOUSEHOLD, Some("view" | "edit"))
+    )
+}
+
+/// Every rule of design D2 that concerns one type, reported through `report`.
+fn validate_type(schema: &CompiledSchema, ty: &CompiledType, report: &mut impl FnMut(String)) {
+    let def = &ty.def;
+    let mut names = BTreeSet::new();
+    let relation_names = def.relations.iter().map(|r| r.name.as_str());
+    let permission_names = def.permissions.iter().map(|p| p.name.as_str());
+    for name in relation_names.chain(permission_names) {
+        if !is_valid_name(name) {
+            report(format!("name `{name}` must match `[a-z][a-z0-9_]*`"));
+        }
+        if !names.insert(name) {
+            report(format!(
+                "`{name}` is declared more than once (relations and permissions share one namespace)"
+            ));
+        }
+    }
+
+    for relation in &def.relations {
+        for subject in &relation.allowed {
+            if schema.get(&subject.type_name).is_none() {
+                report(format!(
+                    "relation `{}` accepts unknown type `{}`",
+                    relation.name, subject.type_name
+                ));
+            }
+            if subject.relation.is_some() && !is_supported_userset(subject) {
+                report(format!(
+                    "relation `{}` accepts userset `{subject}`; only `core/group#member`, \
+                     `core/household#view` and `core/household#edit` are supported",
+                    relation.name
+                ));
+            }
+        }
+    }
+
+    for permission in &def.permissions {
+        for term in &permission.union {
+            validate_term(schema, ty, permission, term, report);
+        }
+    }
+
+    if let Some(cycle) = computed_cycle(def) {
+        report(format!(
+            "computed usersets form a cycle: {}",
+            cycle
+                .iter()
+                .map(|p| format!("`{p}`"))
+                .collect::<Vec<_>>()
+                .join(" -> ")
+        ));
+    }
+
+    // Subject-only types (`core/account`, `core/link`) declare no permissions.
+    if !def.permissions.is_empty() && def.find_permission(&def.visibility).is_none() {
+        report(format!(
+            "visibility `{}` is not a permission of the type",
+            def.visibility
+        ));
+    }
+
+    validate_share_roles(def, report);
+}
+
+fn validate_term(
+    schema: &CompiledSchema,
+    ty: &CompiledType,
+    permission: &PermissionDef,
+    term: &Term,
+    report: &mut impl FnMut(String),
+) {
+    let def = &ty.def;
+    let p = &permission.name;
+    match term {
+        Term::Ref(name) => {
+            if def.find_relation(name).is_none() && def.find_permission(name).is_none() {
+                report(format!("permission `{p}` refers to unknown `{name}`"));
+            }
+        }
+        Term::Arrow { tupleset, computed } => {
+            let Some(relation) = def.find_relation(tupleset) else {
+                let what = if def.find_permission(tupleset).is_some() {
+                    "a permission, not a relation"
+                } else {
+                    "not declared"
+                };
+                report(format!(
+                    "permission `{p}` uses arrow `{tupleset}->{computed}`, but `{tupleset}` is {what}"
+                ));
+                return;
+            };
+            for subject in &relation.allowed {
+                let Some(target) = schema.get(&subject.type_name) else {
+                    continue; // reported as an unknown type
+                };
+                if target.relation(computed).is_none() && target.permission(computed).is_none() {
+                    report(format!(
+                        "permission `{p}` uses arrow `{tupleset}->{computed}`, but `{}` has no `{computed}`",
+                        subject.type_name
+                    ));
+                }
+            }
+        }
+        Term::Household(name) => {
+            let declared = schema
+                .get(HOUSEHOLD)
+                .is_some_and(|household| household.permission(name).is_some());
+            if !declared {
+                report(format!(
+                    "permission `{p}` names unknown household permission `household:{name}`"
+                ));
+            }
+        }
+        _ => report(format!(
+            "permission `{p}` uses an unsupported term `{term}`"
+        )),
+    }
+}
+
+/// A cycle of permissions referring to each other through `Ref` terms, if any.
+fn computed_cycle(def: &AuthzTypeDef) -> Option<Vec<String>> {
+    fn visit<'a>(
+        def: &'a AuthzTypeDef,
+        name: &'a str,
+        path: &mut Vec<&'a str>,
+        done: &mut BTreeSet<&'a str>,
+    ) -> Option<Vec<String>> {
+        if let Some(start) = path.iter().position(|p| *p == name) {
+            let mut cycle: Vec<String> = path[start..].iter().map(|p| (*p).to_owned()).collect();
+            cycle.push(name.to_owned());
+            return Some(cycle);
+        }
+        if !done.insert(name) {
+            return None;
+        }
+        let permission = def.find_permission(name)?;
+        path.push(name);
+        for term in &permission.union {
+            if let Term::Ref(next) = term
+                && def.find_permission(next).is_some()
+                && let Some(cycle) = visit(def, next, path, done)
+            {
+                return Some(cycle);
+            }
+        }
+        path.pop();
+        None
+    }
+    let mut done = BTreeSet::new();
+    def.permissions
+        .iter()
+        .find_map(|p| visit(def, &p.name, &mut Vec::new(), &mut done))
+}
+
+fn validate_share_roles(def: &AuthzTypeDef, report: &mut impl FnMut(String)) {
+    if def.share_roles.is_empty() {
+        return;
+    }
+    if def.find_permission("share").is_none() {
+        report("share roles need a `share` permission".to_owned());
+    }
+    if def.find_permission("edit").is_none() && def.find_permission("view").is_none() {
+        report("share roles need an `edit` or `view` permission".to_owned());
+    }
+    for role in &def.share_roles {
+        match def.find_relation(&role.relation) {
+            None => report(format!(
+                "share role `{}` is not a relation of the type",
+                role.relation
+            )),
+            Some(relation) => {
+                if let Some(missing) = SubjectType::SHAREES
+                    .iter()
+                    .find(|sharee| !relation.allowed.contains(sharee))
+                {
+                    report(format!(
+                        "share role `{}` must accept every sharee, but not `{missing}`",
+                        role.relation
+                    ));
+                }
+            }
+        }
+        if def.find_permission(&role.implies).is_none() {
+            report(format!(
+                "share role `{}` implies `{}`, which is not a permission",
+                role.relation, role.implies
+            ));
+        }
     }
 }
 
@@ -140,18 +361,240 @@ mod tests {
 
     use super::*;
 
+    /// Minimal core types until the built-ins exist.
+    fn core() -> Vec<AuthzTypeDef> {
+        vec![
+            AuthzTypeDef::new("account"),
+            AuthzTypeDef::new("link"),
+            AuthzTypeDef::new("group")
+                .relation("member", [S::ACCOUNT, S::GROUP_MEMBERS])
+                .permission("view", ["member"])
+                .visibility("view"),
+            AuthzTypeDef::new("household")
+                .relation("member", [])
+                .permission("view", ["member"])
+                .permission("edit", ["member"])
+                .permission("manage", ["member"])
+                .visibility("view"),
+        ]
+    }
+
+    fn compile_with(
+        module: &str,
+        defs: &[AuthzTypeDef],
+    ) -> Result<CompiledSchema, Vec<SchemaError>> {
+        let core = core();
+        compile(
+            core.iter()
+                .map(|d| (CORE_MODULE, d))
+                .chain(defs.iter().map(|d| (module, d))),
+        )
+    }
+
+    /// The single error compiling `def` in module `files`.
+    fn single_error(def: AuthzTypeDef) -> String {
+        let errors = compile_with("files", &[def]).unwrap_err();
+        assert_eq!(errors.len(), 1, "{errors:#?}");
+        errors[0].to_string()
+    }
+
     fn folder() -> AuthzTypeDef {
         AuthzTypeDef::new("folder")
+            .relation("parent", [S::type_("files/folder")])
+            .relation("owner", [S::ACCOUNT])
+            .relation("editor", S::SHAREES)
+            .relation("viewer", S::SHAREES_AND_LINK)
+            .permission("edit", ["owner", "editor", "parent->edit"])
+            .permission("view", ["viewer", "edit", "parent->view"])
+            .permission("share", ["owner", "parent->share", "household:manage"])
+            .visibility("view")
+            .share_role("viewer", "view")
+            .share_role("editor", "edit")
+    }
+
+    #[test]
+    fn design_folder_compiles() {
+        assert!(compile_with("files", &[folder()]).is_ok());
+    }
+
+    #[test]
+    fn rejects_arrow_through_permission() {
+        let message = single_error(
+            AuthzTypeDef::new("folder")
+                .relation("owner", [S::ACCOUNT])
+                .permission("parent", ["owner"])
+                .permission("view", ["owner", "parent->view"])
+                .visibility("view"),
+        );
+        assert!(
+            message.contains("files/folder")
+                && message.contains("`view`")
+                && message.contains("`parent` is a permission"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn rejects_computed_cycle() {
+        let message = single_error(
+            AuthzTypeDef::new("folder")
+                .relation("owner", [S::ACCOUNT])
+                .permission("view", ["owner", "edit"])
+                .permission("edit", ["view"])
+                .visibility("view"),
+        );
+        assert!(
+            message.contains("cycle") && message.contains("`view`") && message.contains("`edit`"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn rejects_relation_permission_name_clash() {
+        let clash = AuthzTypeDef::new("folder")
+            .relation("view", [S::ACCOUNT])
             .relation("owner", [S::ACCOUNT])
             .permission("view", ["owner"])
-            .visibility("view")
+            .visibility("view");
+        let message = single_error(clash);
+        assert!(
+            message.contains("`view` is declared more than once"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn rejects_unknown_ref() {
+        let message = single_error(
+            AuthzTypeDef::new("folder")
+                .relation("owner", [S::ACCOUNT])
+                .permission("view", ["owner", "viewer"])
+                .visibility("view"),
+        );
+        assert!(message.contains("unknown `viewer`"), "{message}");
+
+        let message = single_error(
+            AuthzTypeDef::new("folder")
+                .relation("parent", [S::type_("files/missing")])
+                .permission("view", ["parent"])
+                .visibility("view"),
+        );
+        assert!(
+            message.contains("unknown type `files/missing`"),
+            "{message}"
+        );
+
+        let message = single_error(
+            AuthzTypeDef::new("folder")
+                .relation("owner", [S::ACCOUNT])
+                .permission("view", ["owner"])
+                .visibility("see"),
+        );
+        assert!(message.contains("visibility `see`"), "{message}");
+    }
+
+    #[test]
+    fn rejects_share_roles_without_share_permission() {
+        let message = single_error(
+            AuthzTypeDef::new("folder")
+                .relation("viewer", S::SHAREES)
+                .permission("view", ["viewer"])
+                .visibility("view")
+                .share_role("viewer", "view"),
+        );
+        assert!(message.contains("`share` permission"), "{message}");
+
+        let message = single_error(
+            AuthzTypeDef::new("folder")
+                .relation("viewer", [S::ACCOUNT])
+                .permission("view", ["viewer"])
+                .permission("share", ["viewer"])
+                .visibility("view")
+                .share_role("viewer", "view"),
+        );
+        assert!(message.contains("every sharee"), "{message}");
+    }
+
+    #[test]
+    fn rejects_arrow_target_missing_on_subject_type() {
+        let message = single_error(
+            AuthzTypeDef::new("folder")
+                .relation("owner", [S::ACCOUNT])
+                .relation("group", [S::type_("core/group")])
+                .permission("view", ["owner", "group->share"])
+                .visibility("view"),
+        );
+        assert!(message.contains("`core/group` has no `share`"), "{message}");
+    }
+
+    #[test]
+    fn rejects_unsupported_userset_subject() {
+        let message = single_error(
+            AuthzTypeDef::new("folder")
+                .relation("viewer", [S::userset("files/folder", "viewer")])
+                .permission("view", ["viewer"])
+                .visibility("view"),
+        );
+        assert!(
+            message.contains("userset `files/folder#viewer`"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn rejects_household_term_naming_unknown_permission() {
+        let message = single_error(
+            AuthzTypeDef::new("folder")
+                .relation("owner", [S::ACCOUNT])
+                .permission("share", ["owner", "household:superadmin"])
+                .visibility("share"),
+        );
+        assert!(message.contains("`household:superadmin`"), "{message}");
+    }
+
+    #[test]
+    fn rejects_duplicate_type() {
+        let errors = compile_with("files", &[folder(), folder()]).unwrap_err();
+        assert_eq!(errors.len(), 1, "{errors:#?}");
+        assert!(errors[0].to_string().contains("declared twice"));
+    }
+
+    #[test]
+    fn rejects_type_name_that_is_not_a_global_id_segment() {
+        for name in ["photo_album", "Album", "a23456789012345678901234567890123"] {
+            let def = AuthzTypeDef::new(name)
+                .relation("owner", [S::ACCOUNT])
+                .permission("view", ["owner"])
+                .visibility("view");
+            let message = single_error(def);
+            assert!(message.contains("`[a-z][a-z0-9-]*`"), "{message}");
+        }
+    }
+
+    #[test]
+    fn rejects_malformed_term_kept_by_builder() {
+        let message = single_error(
+            AuthzTypeDef::new("folder")
+                .relation("owner", [S::ACCOUNT])
+                .permission("view", ["owner", "parent->"])
+                .visibility("view"),
+        );
+        assert!(message.contains("`parent->`"), "{message}");
+    }
+
+    #[test]
+    fn collects_every_error() {
+        let bad = AuthzTypeDef::new("folder")
+            .relation("Owner", [S::ACCOUNT])
+            .permission("view", ["nobody", "household:root"])
+            .visibility("see");
+        let errors = compile_with("files", &[bad]).unwrap_err();
+        assert_eq!(errors.len(), 4, "{errors:#?}");
     }
 
     #[test]
     fn module_type_is_namespaced() {
-        let def = folder();
-
-        let schema = compile([("files", &def)]).unwrap();
+        let schema = compile_with("files", &[folder()]).unwrap();
 
         let folder = schema.get("files/folder").unwrap();
         assert_eq!((folder.name(), folder.module()), ("files/folder", "files"));
@@ -170,7 +613,7 @@ mod tests {
             .permission("view", ["owner"])
             .visibility("view");
 
-        let errors = compile([("files", &def)]).unwrap_err();
+        let errors = compile_with("files", &[def]).unwrap_err();
 
         assert_eq!(errors.len(), 1);
         let message = errors[0].to_string();
