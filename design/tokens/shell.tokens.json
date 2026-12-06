@@ -1,0 +1,48 @@
+{
+  "$description": "Hand-written shell roles the handoff does not cover (design D19): aliases to handoff tokens or plain dimensions only, never a name the handoff defines.",
+  "color": {
+    "$type": "color",
+    "snap-preview": {
+      "$value": "{color.accent-soft}",
+      "$description": "Preview of the area a dragged window snaps to."
+    },
+    "drop-target": {
+      "$value": "{color.accent-soft}",
+      "$description": "Fill of a valid drop target while something is dragged over it."
+    },
+    "drop-target-line": {
+      "$value": "{color.accent}",
+      "$description": "Outline of a valid drop target and the insertion line in lists."
+    }
+  },
+  "size": {
+    "$type": "dimension",
+    "touch-target": {
+      "$value": { "value": 44, "unit": "px" },
+      "$description": "Minimum touch target in compact mode."
+    },
+    "target-min": {
+      "$value": { "value": 24, "unit": "px" },
+      "$description": "Minimum pointer target (WCAG 2.2 target size)."
+    },
+    "snap-threshold": {
+      "$value": { "value": 8, "unit": "px" },
+      "$description": "Distance from a screen edge at which a dragged window snaps."
+    },
+    "breakpoint-compact": {
+      "$value": { "value": 720, "unit": "px" },
+      "$description": "Viewport width below which the shell switches to compact mode."
+    }
+  },
+  "layer": {
+    "$type": "number",
+    "desktop": {
+      "$value": 0,
+      "$description": "The desktop and its icons, below every window."
+    },
+    "drag": {
+      "$value": 5000,
+      "$description": "The drag preview, above everything else."
+    }
+  }
+}

@@ -11,6 +11,9 @@ final class StubeColors {
     required this.appMusic,
     required this.appSearch,
     required this.appSettings,
+    required this.snapPreview,
+    required this.dropTarget,
+    required this.dropTargetLine,
     required this.desktop,
     required this.desktopTile,
     required this.surface,
@@ -63,6 +66,15 @@ final class StubeColors {
 
   /// Settings and Admin app tiles. White glyph.
   final int appSettings;
+
+  /// Preview of the area a dragged window snaps to.
+  final int snapPreview;
+
+  /// Fill of a valid drop target while something is dragged over it.
+  final int dropTarget;
+
+  /// Outline of a valid drop target and the insertion line in lists.
+  final int dropTargetLine;
 
   /// Desktop wallpaper ground behind all windows.
   final int desktop;
@@ -171,6 +183,9 @@ final class StubeColors {
     appMusic: 0xFF6B4A8E,
     appSearch: 0xFF2F5B86,
     appSettings: 0xFF5E564C,
+    snapPreview: 0xFFD8EAE5,
+    dropTarget: 0xFFD8EAE5,
+    dropTargetLine: 0xFF1B6B62,
     desktop: 0xFFE7DFD3,
     desktopTile: 0xFFDDD3C5,
     surface: 0xFFFBF8F4,
@@ -189,7 +204,7 @@ final class StubeColors {
     accentSoft: 0xFFD8EAE5,
     accentInk: 0xFF155B53,
     glow: 0xFFC27313,
-    onGlow: 0xFFFFFFFF,
+    onGlow: 0xFF24190A,
     glowSoft: 0xFFF7E7CC,
     glowInk: 0xFF87500A,
     focus: 0xFF155B53,
@@ -214,6 +229,9 @@ final class StubeColors {
     appMusic: 0xFF6B4A8E,
     appSearch: 0xFF2F5B86,
     appSettings: 0xFF5E564C,
+    snapPreview: 0xFF1D3632,
+    dropTarget: 0xFF1D3632,
+    dropTargetLine: 0xFF72C6B8,
     desktop: 0xFF141210,
     desktopTile: 0xFF1B1815,
     surface: 0xFF1F1B18,
@@ -458,6 +476,18 @@ abstract final class StubeDimensions {
 
   /// Smallest window height.
   static const windowMinHeight = 240.0;
+
+  /// Minimum touch target in compact mode.
+  static const touchTarget = 44.0;
+
+  /// Minimum pointer target (WCAG 2.2 target size).
+  static const targetMin = 24.0;
+
+  /// Distance from a screen edge at which a dragged window snaps.
+  static const snapThreshold = 8.0;
+
+  /// Viewport width below which the shell switches to compact mode.
+  static const breakpointCompact = 720.0;
 }
 
 /// Motion durations.
@@ -518,6 +548,12 @@ abstract final class StubeLayers {
 
   /// Toasts, above everything.
   static const toast = 4000;
+
+  /// The desktop and its icons, below every window.
+  static const desktop = 0;
+
+  /// The drag preview, above everything else.
+  static const drag = 5000;
 }
 
 /// Opacities.

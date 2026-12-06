@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "import": "node src/import.ts",
-    "generate": "node src/generate.ts"
+    "generate": "node src/generate.ts",
+    "check": "node src/check.ts"
   }
 }

@@ -47,11 +47,15 @@ describe("tokens.css", () => {
         color: { $type: "color", "ink-muted": { $value: "{color.ink}" } },
       }),
     );
-    expect(block(more, ':root[data-contrast="more"]')).toContain(
-      "--ink-muted: var(--ink);",
-    );
+    // Nested themed subtrees declare their own values, so they get the overrides too.
+    expect(
+      block(
+        more,
+        ':root[data-contrast="more"],\n:root[data-contrast="more"] [data-theme]',
+      ),
+    ).toContain("--ink-muted: var(--ink);");
     expect(more).toContain(
-      '@media (prefers-contrast: more) {\n  :root:not([data-contrast="normal"]) {\n    --ink-muted: var(--ink);',
+      '@media (prefers-contrast: more) {\n  :root:not([data-contrast="normal"]),\n  :root:not([data-contrast="normal"]) [data-theme] {\n    --ink-muted: var(--ink);',
     );
     // Same specificity as the system-dark rule, and later, so the override wins there too.
     expect(more.indexOf("prefers-contrast")).toBeGreaterThan(

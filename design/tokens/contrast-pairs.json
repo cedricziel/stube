@@ -1,0 +1,24 @@
+{
+  "$description": "Every text and ground pair named in a docs/design/tokens.json $description, plus the shell roles of shell.tokens.json. make tokens-check checks each in every theme: text needs 4.5:1, non-text (borders, focus ring, marks, glyphs) 3:1.",
+  "pairs": [
+    {"fg": "ink", "bg": ["surface", "surface-raised", "surface-sunken", "surface-hover", "accent-soft"], "kind": "text"},
+    {"fg": "ink-muted", "bg": ["surface", "surface-raised", "surface-sunken", "surface-hover"], "kind": "text"},
+    {"fg": "accent", "bg": ["surface", "surface-sunken"], "kind": "text"},
+    {"fg": "on-accent", "bg": ["accent", "accent-hover"], "kind": "text"},
+    {"fg": "accent-ink", "bg": ["accent-soft"], "kind": "text"},
+    {"fg": "on-glow", "bg": ["glow"], "kind": "text"},
+    {"fg": "glow-ink", "bg": ["surface", "surface-raised", "glow-soft"], "kind": "text"},
+    {"fg": "success", "bg": ["surface", "surface-raised", "surface-sunken", "success-soft"], "kind": "text"},
+    {"fg": "warning", "bg": ["surface", "surface-raised", "surface-sunken", "warning-soft"], "kind": "text"},
+    {"fg": "danger", "bg": ["surface", "surface-raised", "surface-sunken", "danger-soft"], "kind": "text"},
+    {"fg": "on-danger", "bg": ["danger"], "kind": "text"},
+    {"fg": "info", "bg": ["surface", "surface-raised", "surface-sunken", "info-soft"], "kind": "text"},
+    {"fg": "on-media", "bg": ["media"], "kind": "text"},
+    {"fg": "line-strong", "bg": ["surface", "surface-raised", "surface-sunken", "surface-hover"], "kind": "non-text"},
+    {"fg": "focus", "bg": ["surface", "surface-raised", "surface-sunken", "surface-hover", "accent-soft"], "kind": "non-text"},
+    {"fg": "glow", "bg": ["surface", "surface-raised", "surface-sunken"], "kind": "non-text"},
+    {"fg": "#ffffff", "bg": ["app-files", "app-photos", "app-music", "app-search", "app-settings"], "kind": "non-text"},
+    {"fg": "ink", "bg": ["snap-preview", "drop-target"], "kind": "text"},
+    {"fg": "drop-target-line", "bg": ["drop-target", "surface", "surface-raised"], "kind": "non-text"}
+  ]
+}
