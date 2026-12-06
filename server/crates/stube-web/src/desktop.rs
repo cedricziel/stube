@@ -3,8 +3,25 @@
 //! their stacking order, the focused window, the dock and the appearance
 //! preferences.
 
+use axum::Extension;
+use axum::body::Bytes;
+use axum::extract::State;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, put};
+use http::header::{CACHE_CONTROL, CONTENT_TYPE};
+use http::{HeaderValue, Method};
 use serde_json::{Map, Value};
-use stube_sdk::FieldError;
+use stube_sdk::openapi::openapi::path::OperationBuilder;
+use stube_sdk::scope::{TxScope, TxSource as _};
+use stube_sdk::{
+    CoreProblem, ETag, FieldError, IfMatch, ModuleCtx, Principal, Problem, RouteMeta, RouteSpec,
+    ScopeLevel,
+};
+
+use crate::manifest::{ManifestHandle, household_user};
+
+/// The desktop's path under `/api/v1`.
+const PATH: &str = "/ui/desktop";
 
 /// The largest desktop state, in bytes.
 pub const MAX_BYTES: usize = 64 * 1024;
@@ -38,6 +55,146 @@ const POSITIONS: [&str; 3] = ["bottom", "left", "right"];
 const THEMES: [&str; 3] = ["system", "light", "dark"];
 const CONTRASTS: [&str; 2] = ["system", "more"];
 const MOTIONS: [&str; 2] = ["system", "reduced"];
+
+/// `GET` and `PUT /api/v1/ui/desktop`, served by the services `handle`
+/// holds.
+#[must_use]
+pub fn routes(handle: &ManifestHandle) -> Vec<RouteSpec> {
+    let operation = |id: &str| {
+        OperationBuilder::new()
+            .operation_id(Some(id))
+            .tag("web")
+            .build()
+    };
+    vec![
+        RouteSpec::new(
+            1,
+            Method::GET,
+            PATH,
+            get(read).layer(Extension(handle.clone())),
+            operation("getUiDesktop"),
+        )
+        .with_meta(RouteMeta::rest(&Method::GET).with_scope(ScopeLevel::ExtraOnly)),
+        // `Replay` idempotency is the default for `PUT`.
+        RouteSpec::new(
+            1,
+            Method::PUT,
+            PATH,
+            put(replace).layer(Extension(handle.clone())),
+            operation("putUiDesktop"),
+        )
+        .with_meta(
+            RouteMeta::rest(&Method::PUT)
+                .with_scope(ScopeLevel::ExtraOnly)
+                .with_body_limit(MAX_BYTES),
+        ),
+    ]
+}
+
+/// The stored desktop with its version as the `ETag`, or the default one
+/// (without a tag), which is not stored.
+async fn read(
+    State(ctx): State<ModuleCtx>,
+    Extension(handle): Extension<ManifestHandle>,
+    principal: Principal,
+) -> Result<Response, Problem> {
+    let services = handle.get()?;
+    let household = household_user(&principal, "core:read")?;
+    let account = principal
+        .account_id()
+        .ok_or_else(|| Problem::core(CoreProblem::Forbidden))?;
+    let mut tx = services
+        .desktops
+        .begin(&TxScope::from_principal(&principal)?)
+        .await?;
+    let stored: Option<(Value, i64)> = sqlx::query_as(
+        "SELECT state, version FROM core.web_desktops \
+         WHERE household_id = $1 AND account_id = $2",
+    )
+    .bind(household)
+    .bind(account)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    tx.commit().await?;
+    if let Some((state, version)) = stored {
+        return answer(&state, Some(etag(version)?));
+    }
+    let enabled = ctx.household_modules().enabled_set(household).await?;
+    answer(&default_state(&services.build.pinned(&enabled)), None)
+}
+
+/// Replaces the desktop when `If-Match` names its version (or is absent);
+/// answers the stored state and its new version.
+async fn replace(
+    Extension(handle): Extension<ManifestHandle>,
+    principal: Principal,
+    if_match: IfMatch,
+    body: Bytes,
+) -> Result<Response, Problem> {
+    let services = handle.get()?;
+    let household = household_user(&principal, "core:write")?;
+    let account = principal
+        .account_id()
+        .ok_or_else(|| Problem::core(CoreProblem::Forbidden))?;
+    let state: Value = serde_json::from_slice(&body)
+        .map_err(|_| Problem::validation([FieldError::new("", "must be a JSON object")]))?;
+    let errors = validate(&state);
+    if !errors.is_empty() {
+        return Err(Problem::validation(errors));
+    }
+    let mut tx = services
+        .desktops
+        .begin(&TxScope::from_principal(&principal)?)
+        .await?;
+    let current: Option<i64> = sqlx::query_scalar(
+        "SELECT version FROM core.web_desktops \
+         WHERE household_id = $1 AND account_id = $2 FOR UPDATE",
+    )
+    .bind(household)
+    .bind(account)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    match current {
+        Some(version) => if_match.check(&etag(version)?)?,
+        None => if_match.check_missing()?,
+    }
+    let version: i64 = sqlx::query_scalar(
+        "INSERT INTO core.web_desktops (household_id, account_id, state) VALUES ($1, $2, $3) \
+         ON CONFLICT (household_id, account_id) DO UPDATE \
+           SET state = EXCLUDED.state, version = web_desktops.version + 1, updated_at = now() \
+         RETURNING version",
+    )
+    .bind(household)
+    .bind(account)
+    .bind(&state)
+    .fetch_one(tx.conn())
+    .await
+    .map_err(|e| match e.as_database_error() {
+        // The stored form outgrew the column's limit: `jsonb` spells it out
+        // with spaces, so a body under the limit can still be too large.
+        Some(db) if db.is_check_violation() => Problem::core(CoreProblem::PayloadTooLarge),
+        _ => Problem::internal(&e),
+    })?;
+    tx.commit().await?;
+    answer(&state, Some(etag(version)?))
+}
+
+fn etag(version: i64) -> Result<ETag, Problem> {
+    u64::try_from(version)
+        .map(ETag::strong)
+        .map_err(|_| Problem::core(CoreProblem::Internal))
+}
+
+fn answer(state: &Value, etag: Option<ETag>) -> Result<Response, Problem> {
+    let body = serde_json::to_vec(state).map_err(|e| Problem::internal(&e))?;
+    let headers = [
+        (CACHE_CONTROL, HeaderValue::from_static("private, no-cache")),
+        (CONTENT_TYPE, HeaderValue::from_static("application/json")),
+    ];
+    Ok((headers, etag, body).into_response())
+}
 
 /// The default desktop: no windows, `pinned` in the dock at the bottom,
 /// appearance as the system says.
@@ -99,7 +256,12 @@ pub(crate) fn validate(state: &Value) -> Vec<FieldError> {
             ("motion", &MOTIONS[..]),
         ] {
             let value = preferences.take(key);
-            choice(value, &format!("/preferences/{key}"), allowed, preferences.errors);
+            choice(
+                value,
+                &format!("/preferences/{key}"),
+                allowed,
+                preferences.errors,
+            );
         }
         preferences.finish();
     }
@@ -117,10 +279,10 @@ fn validate_window(window: &Value, at: &str, errors: &mut Vec<FieldError>) {
     let app = fields.take("app");
     string(app, &format!("{at}/app"), MAX_ID, fields.errors);
     let route = fields.take("route");
-    if let Some(route) = string(route, &format!("{at}/route"), MAX_ROUTE, fields.errors) {
-        if !route.starts_with('/') {
-            fields.error(&format!("{at}/route"), "must start with /");
-        }
+    if let Some(route) = string(route, &format!("{at}/route"), MAX_ROUTE, fields.errors)
+        && !route.starts_with('/')
+    {
+        fields.error(&format!("{at}/route"), "must start with /");
     }
     for (key, min) in [("x", -MAX_PX), ("y", -MAX_PX), ("w", 0), ("h", 0)] {
         let value = fields.take(key).and_then(Value::as_i64);
@@ -200,13 +362,11 @@ fn object_field<'a>(
     at: &str,
     errors: &mut Vec<FieldError>,
 ) -> Option<&'a Map<String, Value>> {
-    match value {
-        Some(value) => object(value, at, errors),
-        None => {
-            errors.push(FieldError::new(at, "is required"));
-            None
-        }
-    }
+    let Some(value) = value else {
+        errors.push(FieldError::new(at, "is required"));
+        return None;
+    };
+    object(value, at, errors)
 }
 
 /// `value` when it is a string of 1 to `max` characters.
@@ -279,14 +439,18 @@ mod tests {
         state
     }
 
+    fn assert_valid(state: &Value) {
+        assert_eq!(pointers(&validate(state)), Vec::<&str>::new());
+    }
+
     fn pointers(errors: &[FieldError]) -> Vec<&str> {
         errors.iter().map(|e| e.pointer.as_str()).collect()
     }
 
     #[test]
     fn accepts_the_design_example_and_the_default() {
-        assert!(validate(&state(24)).is_empty(), "{:?}", validate(&state(24)));
-        assert!(validate(&default_state(&[])).is_empty());
+        assert_valid(&state(24));
+        assert_valid(&default_state(&[]));
         let mut snapped = state(1);
         snapped["windows"][0]["snap"] = "top-left".into();
         snapped["windows"][0]["state"] = "minimized".into();
@@ -294,7 +458,7 @@ mod tests {
         snapped["dock"]["position"] = "left".into();
         snapped["preferences"] =
             serde_json::json!({"theme": "dark", "contrast": "more", "motion": "reduced"});
-        assert!(validate(&snapped).is_empty(), "{:?}", validate(&snapped));
+        assert_valid(&snapped);
     }
 
     #[test]
@@ -309,7 +473,7 @@ mod tests {
         long["windows"][1]["route"] = format!("/{}", "a".repeat(2048)).into();
         assert_eq!(pointers(&validate(&long)), ["/windows/1/route"]);
         long["windows"][1]["route"] = format!("/{}", "a".repeat(2047)).into();
-        assert!(validate(&long).is_empty());
+        assert_valid(&long);
     }
 
     #[test]

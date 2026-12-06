@@ -122,6 +122,11 @@ for file in assetlinks.json apple-app-site-association; do
 done
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:$port/.well-known/assetlinks.json" | grep -q '^405$'
 grep -qi '^content-type: application/problem+json' "$work/h"
+# The web desktop's API needs a signed-in person: a problem, never a page.
+for path in ui/manifest ui/desktop; do
+  curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/v1/$path" | grep -q '^401$'
+  grep -qi '^content-type: application/problem+json' "$work/h"
+done
 if grep -qF "$password" "$work/server.log"; then echo "database password leaked into the log"; exit 1; fi
 echo "verify: ok"
 ```

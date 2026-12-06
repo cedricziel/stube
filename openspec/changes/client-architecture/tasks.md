@@ -84,7 +84,7 @@ Requires: core-foundation group 17 ("Household modules: REST and MCP (`stube`)")
 Requires: api-gateway group 10 ("Idempotency layer, sealing and sweeper (scope `server`)"); jobs-and-events group 13 ("Router and delivery lanes"); identity group 27 ("Household, membership and token events")
 
 - [x] 11.1 Migration `core/web` 2 (`core.web_desktops`) and the state JSON Schema; prove with failing tests `migrations::tests::web_desktops_is_tenant_isolated`, `desktop::tests::rejects_25_windows_with_pointer`, `desktop::tests::rejects_route_over_2048_chars`.
-- [ ] 11.2 `GET` and `PUT /api/v1/ui/desktop` (`Replay`, 64 KiB limit, `If-Match`); prove with failing tests `tests/desktop.rs::default_state_without_row`, `put_then_get_round_trips_with_etag`, `stale_if_match_is_412`, `oversized_body_is_413`, `retry_with_same_key_replays`, `reused_key_other_body_is_422`, `link_principal_is_forbidden`, `instance_admin_token_is_household_required`, `missing_write_scope_is_forbidden`, `households_are_isolated`.
+- [x] 11.2 `GET` and `PUT /api/v1/ui/desktop` (`Replay`, 64 KiB limit, `If-Match`); prove with failing tests `tests/desktop.rs::default_state_without_row`, `put_then_get_round_trips_with_etag`, `stale_if_match_is_412`, `oversized_body_is_413`, `retry_with_same_key_replays`, `reused_key_other_body_is_422`, `link_principal_is_forbidden`, `instance_admin_token_is_household_required`, `missing_write_scope_is_forbidden`, `households_are_isolated`.
 - [ ] 11.3 Subscribers for `dev.stube.core.household.deleted` and `dev.stube.core.membership.removed`; prove with failing tests `purge::tests::household_deleted_removes_its_rows`, `purge::tests::membership_removed_removes_account_row`.
 
 ## 12. Identity amendments for the web client
