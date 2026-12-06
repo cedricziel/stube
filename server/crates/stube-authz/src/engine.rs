@@ -12,9 +12,10 @@ use stube_sdk::authz::{
 };
 use stube_sdk::principal::Role;
 use stube_sdk::{HouseholdId, HouseholdTx, Principal, PrincipalKind};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::consistency::{PrincipalKey, TxAuthz, read_revision};
+use crate::consistency::{CacheKey, CheckCache, PrincipalKey, TxAuthz, read_revision};
 use crate::schema::{CompiledSchema, HOUSEHOLD};
 use crate::write::internal;
 
@@ -47,6 +48,8 @@ pub struct SubjectSet {
     role: Option<Role>,
     /// Group nesting went deeper than [`MAX_DEPTH`]; results are not cached.
     truncated: bool,
+    /// The earliest expiry of the group memberships the set rests on.
+    expires: Option<OffsetDateTime>,
 }
 
 impl SubjectSet {
@@ -126,6 +129,17 @@ pub async fn expand(tx: &mut HouseholdTx, principal: &Principal) -> Result<Subje
     Ok(set)
 }
 
+/// The earlier of two optional instants (`None` = never).
+pub(crate) fn earliest(
+    a: Option<OffsetDateTime>,
+    b: Option<OffsetDateTime>,
+) -> Option<OffsetDateTime> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    }
+}
+
 /// The household audiences a role belongs to: members `view` and `edit`, guests
 /// `view` only.
 const fn household_usersets(role: Role) -> &'static [&'static str] {
@@ -157,12 +171,13 @@ async fn expand_groups(
             ..SubjectSet::default()
         };
         let (types, ids, relations) = frontier_set.columns();
-        let groups: Vec<Uuid> = sqlx::query_scalar(
-            "SELECT DISTINCT object_id FROM core.authz_tuples \
+        let groups: Vec<(Uuid, Option<OffsetDateTime>)> = sqlx::query_as(
+            "SELECT object_id, min(expires_at) FROM core.authz_tuples \
               WHERE household_id = $1 AND object_type = 'core/group' AND relation = 'member' \
                 AND (subject_type, subject_id, coalesce(subject_relation, '')) IN \
                     (SELECT * FROM unnest($2::text[], $3::uuid[], $4::text[])) \
-                AND (expires_at IS NULL OR expires_at > clock_timestamp())",
+                AND (expires_at IS NULL OR expires_at > clock_timestamp()) \
+              GROUP BY object_id",
         )
         .bind(household)
         .bind(types)
@@ -171,9 +186,16 @@ async fn expand_groups(
         .fetch_all(&mut *conn)
         .await
         .map_err(internal)?;
-        let found = groups
+        let found: Vec<SubjectRef> = groups
             .into_iter()
-            .map(|g| SubjectRef::new("core/group", g).with_relation("member"));
+            .map(|(g, expires)| {
+                if depth < MAX_DEPTH {
+                    set.expires = earliest(set.expires, expires);
+                }
+                SubjectRef::new("core/group", g).with_relation("member")
+            })
+            .collect();
+        let found = found.into_iter();
         if depth == MAX_DEPTH {
             // Groups beyond the limit stay out of the set; their existence marks it.
             if found.into_iter().any(|g| !set.subjects.contains(&g)) {
@@ -193,6 +215,8 @@ async fn expand_groups(
 pub struct Engine {
     schema: Arc<CompiledSchema>,
     depth_exceeded: Counter,
+    /// `None` disables the shared cache (the perf test's cold runs).
+    cache: Option<CheckCache>,
 }
 
 impl Engine {
@@ -202,6 +226,22 @@ impl Engine {
         Self {
             schema,
             depth_exceeded: Counter::default(),
+            cache: Some(CheckCache::new()),
+        }
+    }
+
+    /// Entries in the shared check cache, after pending maintenance.
+    #[must_use]
+    pub fn cached_entries(&self) -> u64 {
+        self.cache.as_ref().map_or(0, CheckCache::len)
+    }
+
+    /// An engine without the shared check cache (per-transaction memo only).
+    #[must_use]
+    pub fn without_cache(schema: Arc<CompiledSchema>) -> Self {
+        Self {
+            cache: None,
+            ..Self::new(schema)
         }
     }
 
@@ -263,12 +303,12 @@ impl Engine {
     }
 
     /// Reads the household revision for a top-level call (D6).
-    async fn sync(&self, tx: &mut HouseholdTx) -> Result<(), AuthzError> {
+    async fn sync(&self, tx: &mut HouseholdTx) -> Result<i64, AuthzError> {
         let household = tx.household();
         let (conn, state) = tx.conn_and_state::<TxAuthz>();
         let revision = read_revision(conn, household).await?;
         state.sync(revision);
-        Ok(())
+        Ok(revision)
     }
 
     /// Writes tuples (see [`crate::write::write`]) and makes the transaction dirty:
@@ -321,9 +361,34 @@ impl Engine {
         if subjects.household != Some(tx.household()) {
             return Err(AuthzError::HouseholdRequired);
         }
-        self.sync(tx).await?;
-        self.walk(tx, subjects, permission, object, Tuples::Live)
-            .await
+        let revision = self.sync(tx).await?;
+        // A dirty transaction holds uncommitted tuples: it neither reads nor fills
+        // the shared cache.
+        let shared = self.cache.as_ref().filter(|_| !tx.state::<TxAuthz>().dirty);
+        let key: CacheKey = (
+            tx.household(),
+            revision,
+            Arc::new(subjects.clone()),
+            object.clone(),
+            permission.to_owned(),
+        );
+        if let Some(granted) = shared.and_then(|cache| cache.get(&key)) {
+            return Ok(granted);
+        }
+        let walked = self
+            .walk(tx, subjects, permission, object, Tuples::Live)
+            .await?;
+        if let Some(cache) = shared
+            && !walked.tainted
+            && !subjects.truncated()
+        {
+            cache.insert(
+                key,
+                walked.granted,
+                earliest(walked.expires, subjects.expires),
+            );
+        }
+        Ok(walked.granted)
     }
 
     /// For each removed object, whether `principal` held `permission` on it when it
@@ -350,7 +415,8 @@ impl Engine {
         for object in objects {
             granted.push(
                 self.walk(tx, &subjects, permission, object, Tuples::WithRemoved)
-                    .await?,
+                    .await?
+                    .granted,
             );
         }
         Ok(granted)
@@ -363,7 +429,7 @@ impl Engine {
         permission: &str,
         object: &ObjectRef,
         tuples: Tuples,
-    ) -> Result<bool, AuthzError> {
+    ) -> Result<Walked, AuthzError> {
         let household = tx.household();
         let (conn, state) = tx.conn_and_state::<TxAuthz>();
         // Removed-tuple walks answer another question: they never share the memo.
@@ -381,6 +447,7 @@ impl Engine {
             path: Vec::new(),
             memo,
             nodes: 0,
+            expires: None,
             depth_exceeded: false,
         };
         let outcome = walk
@@ -392,8 +459,19 @@ impl Engine {
             self.depth_exceeded.inc();
             tracing::warn!(%object, permission, "authz check denied after a cut at the limits");
         }
-        Ok(outcome.granted)
+        Ok(Walked {
+            granted: outcome.granted,
+            tainted: outcome.tainted,
+            expires: walk.expires,
+        })
     }
+}
+
+/// The result of a top-level walk.
+struct Walked {
+    granted: bool,
+    tainted: bool,
+    expires: Option<OffsetDateTime>,
 }
 
 /// Which tuples a walk reads.
@@ -441,16 +519,19 @@ struct Walk<'s> {
     memo: &'s mut HashMap<(ObjectRef, String), bool>,
     /// Nodes evaluated so far, against [`MAX_NODES`].
     nodes: usize,
+    /// The earliest expiry among the tuples read; a cached result lives no longer.
+    expires: Option<OffsetDateTime>,
     depth_exceeded: bool,
 }
 
 /// One probe: an unexpired tuple on the object with one of the relations naming a
 /// subject in the set.
-const DIRECT_LIVE: &str = "SELECT EXISTS (SELECT 1 FROM core.authz_tuples \
+/// It also yields the earliest expiry among the granting tuples.
+const DIRECT_LIVE: &str = "SELECT count(*) > 0, min(expires_at) FROM core.authz_tuples \
     WHERE household_id = $1 AND object_type = $2 AND object_id = $3 AND relation = ANY($4) \
       AND (subject_type, subject_id, coalesce(subject_relation, '')) IN \
           (SELECT * FROM unnest($5::text[], $6::uuid[], $7::text[])) \
-      AND (expires_at IS NULL OR expires_at > clock_timestamp()))";
+      AND (expires_at IS NULL OR expires_at > clock_timestamp())";
 
 /// [`DIRECT_LIVE`], also over removed objects' tuples valid when they were removed.
 const DIRECT_WITH_REMOVED: &str = "SELECT EXISTS (SELECT 1 FROM core.authz_tuples \
@@ -462,21 +543,22 @@ const DIRECT_WITH_REMOVED: &str = "SELECT EXISTS (SELECT 1 FROM core.authz_tuple
     WHERE household_id = $1 AND object_type = $2 AND object_id = $3 AND relation = ANY($4) \
       AND (subject_type, subject_id, coalesce(subject_relation, '')) IN \
           (SELECT * FROM unnest($5::text[], $6::uuid[], $7::text[])) \
-      AND (expires_at IS NULL OR expires_at > removed_at))";
+      AND (expires_at IS NULL OR expires_at > removed_at)), NULL::timestamptz";
 
 /// The objects the unexpired direct tupleset tuples of the object point at.
-const TUPLESET_LIVE: &str = "SELECT subject_type, subject_id FROM core.authz_tuples \
+const TUPLESET_LIVE: &str = "SELECT subject_type, subject_id, expires_at FROM core.authz_tuples \
     WHERE household_id = $1 AND object_type = $2 AND object_id = $3 \
       AND relation = $4 AND subject_relation IS NULL \
       AND (expires_at IS NULL OR expires_at > clock_timestamp()) \
     ORDER BY subject_type, subject_id";
 
 /// [`TUPLESET_LIVE`], also over removed objects' tuples valid when they were removed.
-const TUPLESET_WITH_REMOVED: &str = "SELECT subject_type, subject_id FROM core.authz_tuples \
+const TUPLESET_WITH_REMOVED: &str = "SELECT subject_type, subject_id, NULL::timestamptz \
+    FROM core.authz_tuples \
     WHERE household_id = $1 AND object_type = $2 AND object_id = $3 \
       AND relation = $4 AND subject_relation IS NULL \
       AND (expires_at IS NULL OR expires_at > clock_timestamp()) \
-    UNION SELECT subject_type, subject_id FROM core.authz_removed_tuples \
+    UNION SELECT subject_type, subject_id, NULL::timestamptz FROM core.authz_removed_tuples \
     WHERE household_id = $1 AND object_type = $2 AND object_id = $3 \
       AND relation = $4 AND subject_relation IS NULL \
       AND (expires_at IS NULL OR expires_at > removed_at) \
@@ -622,7 +704,7 @@ impl Walk<'_> {
     /// One probe: an unexpired tuple on `object` with one of `relations` naming a
     /// subject in the set.
     async fn direct(
-        &self,
+        &mut self,
         conn: &mut PgConnection,
         object: &ObjectRef,
         relations: &[&str],
@@ -635,7 +717,7 @@ impl Walk<'_> {
             Tuples::Live => DIRECT_LIVE,
             Tuples::WithRemoved => DIRECT_WITH_REMOVED,
         };
-        sqlx::query_scalar(sql)
+        let (granted, expires): (bool, Option<OffsetDateTime>) = sqlx::query_as(sql)
             .bind(self.household)
             .bind(&object.type_name)
             .bind(object.id)
@@ -645,12 +727,14 @@ impl Walk<'_> {
             .bind(subject_relations)
             .fetch_one(conn)
             .await
-            .map_err(internal)
+            .map_err(internal)?;
+        self.expires = earliest(self.expires, expires);
+        Ok(granted)
     }
 
     /// The objects the unexpired direct `tupleset` tuples of `object` point at.
     async fn tupleset(
-        &self,
+        &mut self,
         conn: &mut PgConnection,
         object: &ObjectRef,
         tupleset: &str,
@@ -659,7 +743,7 @@ impl Walk<'_> {
             Tuples::Live => TUPLESET_LIVE,
             Tuples::WithRemoved => TUPLESET_WITH_REMOVED,
         };
-        let rows: Vec<(String, Uuid)> = sqlx::query_as(sql)
+        let rows: Vec<(String, Uuid, Option<OffsetDateTime>)> = sqlx::query_as(sql)
             .bind(self.household)
             .bind(&object.type_name)
             .bind(object.id)
@@ -669,7 +753,10 @@ impl Walk<'_> {
             .map_err(internal)?;
         Ok(rows
             .into_iter()
-            .map(|(type_name, id)| ObjectRef::new(type_name, id))
+            .map(|(type_name, id, expires)| {
+                self.expires = earliest(self.expires, expires);
+                ObjectRef::new(type_name, id)
+            })
             .collect())
     }
 }

@@ -66,6 +66,89 @@ impl TxAuthz {
     }
 }
 
+/// How long a cached check result lives at most (D6).
+pub(crate) const CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(60);
+/// Entries the shared check cache holds at most.
+const CACHE_CAPACITY: u64 = 200_000;
+
+/// `(household, revision, subject set, object, permission)`: any committed change
+/// moves the revision, so an entry never outlives the state it was computed on.
+pub(crate) type CacheKey = (HouseholdId, i64, Arc<SubjectSet>, ObjectRef, String);
+
+#[derive(Debug, Clone, Copy)]
+struct Cached {
+    granted: bool,
+    ttl: std::time::Duration,
+}
+
+/// Each entry lives until the earliest expiry of the tuples it was computed from,
+/// and never longer than [`CACHE_TTL`].
+struct PerEntryTtl;
+
+impl moka::Expiry<CacheKey, Cached> for PerEntryTtl {
+    fn expire_after_create(
+        &self,
+        _: &CacheKey,
+        value: &Cached,
+        _: std::time::Instant,
+    ) -> Option<std::time::Duration> {
+        Some(value.ttl)
+    }
+}
+
+/// The shared check cache across transactions; dirty transactions never use it.
+#[derive(Clone)]
+pub(crate) struct CheckCache(moka::sync::Cache<CacheKey, Cached>);
+
+impl std::fmt::Debug for CheckCache {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CheckCache")
+            .field("entries", &self.0.entry_count())
+            .finish()
+    }
+}
+
+impl CheckCache {
+    pub(crate) fn new() -> Self {
+        Self(
+            moka::sync::Cache::builder()
+                .max_capacity(CACHE_CAPACITY)
+                .expire_after(PerEntryTtl)
+                .build(),
+        )
+    }
+
+    pub(crate) fn len(&self) -> u64 {
+        self.0.run_pending_tasks();
+        self.0.entry_count()
+    }
+
+    pub(crate) fn get(&self, key: &CacheKey) -> Option<bool> {
+        self.0.get(key).map(|c| c.granted)
+    }
+
+    /// Stores an untainted result computed from tuples of which the earliest expires
+    /// at `expires`; nothing is stored when that moment has passed.
+    pub(crate) fn insert(
+        &self,
+        key: CacheKey,
+        granted: bool,
+        expires: Option<time::OffsetDateTime>,
+    ) {
+        let ttl = match expires {
+            None => CACHE_TTL,
+            Some(at) => {
+                let left = at - time::OffsetDateTime::now_utc();
+                match std::time::Duration::try_from(left) {
+                    Ok(left) if !left.is_zero() => left.min(CACHE_TTL),
+                    _ => return,
+                }
+            }
+        };
+        self.0.insert(key, Cached { granted, ttl });
+    }
+}
+
 /// The household's current revision, `0` before its first tuple (one key probe).
 pub(crate) async fn read_revision(
     conn: &mut PgConnection,
@@ -226,5 +309,127 @@ mod tests {
         revoke.commit().await.unwrap();
 
         assert!(!engine.check(&mut long, &x, "view", &f).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn committed_revocation_not_served_from_cache() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let x = user(h, "member");
+        let f = folder();
+        let engine = engine();
+        let key = TupleKey::new(f.clone(), "viewer", account_of(&x));
+        let mut tx = fx.tx(h).await;
+        engine
+            .write(
+                &mut tx,
+                &admin(h),
+                &[TupleWrite::permanent(key.clone())],
+                &[],
+            )
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let mut tx = fx.tx(h).await;
+        assert!(engine.check(&mut tx, &x, "view", &f).await.unwrap());
+        tx.commit().await.unwrap();
+        assert_eq!(cached(&engine), 1, "the grant was cached");
+
+        let mut tx = fx.tx(h).await;
+        engine.write(&mut tx, &admin(h), &[], &[key]).await.unwrap();
+        tx.commit().await.unwrap();
+
+        let mut tx = fx.tx(h).await;
+        assert!(!engine.check(&mut tx, &x, "view", &f).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn cache_entry_expires_with_earliest_tuple_expiry() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let x = user(h, "member");
+        let f = folder();
+        let engine = engine();
+        let soon = time::OffsetDateTime::now_utc() + time::Duration::milliseconds(800);
+        let mut tx = fx.tx(h).await;
+        let add = [TupleWrite::expiring(
+            TupleKey::new(f.clone(), "viewer", account_of(&x)),
+            soon,
+        )];
+        engine.write(&mut tx, &admin(h), &add, &[]).await.unwrap();
+        tx.commit().await.unwrap();
+        let mut tx = fx.tx(h).await;
+        assert!(engine.check(&mut tx, &x, "view", &f).await.unwrap());
+        tx.commit().await.unwrap();
+        assert_eq!(cached(&engine), 1);
+
+        // No write happens, so the revision stays: only the entry's own expiry can
+        // stop it from answering.
+        tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
+
+        let mut tx = fx.tx(h).await;
+        assert!(!engine.check(&mut tx, &x, "view", &f).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn membership_change_invalidates_cache() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let household = ObjectRef::new("core/household", h.uuid());
+        let engine = engine();
+        let member = user(h, "member");
+        let as_guest = Principal::mint(
+            stube_sdk::PrincipalKind::User,
+            stube_sdk::Jti::new("t"),
+            stube_sdk::Scopes::default(),
+        )
+        .with_account_id(member.account_id().unwrap())
+        .with_household_id(h)
+        .with_membership_role(stube_sdk::principal::Role::Guest);
+        let mut tx = fx.tx(h).await;
+        assert!(
+            engine
+                .check(&mut tx, &member, "edit", &household)
+                .await
+                .unwrap()
+        );
+        tx.commit().await.unwrap();
+
+        // The role is part of the subject set, so the cached member answer is not
+        // served to the same account as a guest.
+        let mut tx = fx.tx(h).await;
+        assert!(
+            !engine
+                .check(&mut tx, &as_guest, "edit", &household)
+                .await
+                .unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn dirty_transaction_fills_no_cache() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let x = user(h, "member");
+        let f = folder();
+        let engine = engine();
+        let mut tx = fx.tx(h).await;
+        engine
+            .write(
+                &mut tx,
+                &admin(h),
+                &grant(&f, "viewer", account_of(&x)),
+                &[],
+            )
+            .await
+            .unwrap();
+
+        assert!(engine.check(&mut tx, &x, "view", &f).await.unwrap());
+
+        assert_eq!(cached(&engine), 0);
+    }
+
+    fn cached(engine: &Engine) -> u64 {
+        engine.cached_entries()
     }
 }
