@@ -30,7 +30,8 @@ pub struct ClientSurface {
 pub struct NavEntry {
     /// The label.
     pub name: &'static str,
-    /// An icon name from the shared `stube_ui` icon set.
+    /// An icon name from the shared icon set, [`crate::icons::NAMES`]; the
+    /// `ClientSurface` validator refuses any other name at startup.
     pub icon: &'static str,
 }
 
@@ -85,12 +86,8 @@ impl ClientSurface {
             if nav.name.trim().is_empty() {
                 problems.push("the navigation entry has no name".into());
             }
-            let icon_ok = !nav.icon.is_empty()
-                && nav.icon.bytes().all(|b| {
-                    b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-'
-                });
-            if !icon_ok {
-                problems.push(format!("icon `{}` is not an icon name", nav.icon));
+            if !crate::icons::contains(nav.icon) {
+                problems.push(format!("icon `{}` is not in the shared icon set", nav.icon));
             }
         }
         let handlers = self.open_with.iter().chain(&self.share_targets);
