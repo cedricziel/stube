@@ -66,7 +66,7 @@ pub(crate) fn router(state: Arc<ShellState>) -> Router {
 }
 
 /// Headers on every response of this router.
-fn base_headers(headers: &mut HeaderMap) {
+pub(crate) fn base_headers(headers: &mut HeaderMap) {
     headers.insert(X_CONTENT_TYPE_OPTIONS, NOSNIFF);
     headers.insert(CORP, SAME_ORIGIN);
 }

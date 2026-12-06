@@ -50,7 +50,8 @@ impl Web {
     }
 
     /// `GET /`, `GET /app/{*path}` and `GET /assets/{*file}`, which need no
-    /// authentication since they serve code, not data; and the BFF's `GET /bff/session`.
+    /// authentication since they serve code, not data; and the BFF's `GET /bff/session`
+    /// and `GET /bff/login`, both signed out until web sessions exist.
     pub fn router(&self) -> axum::Router {
         serve::router(Arc::clone(&self.state)).merge(bff::router())
     }
