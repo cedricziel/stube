@@ -8,9 +8,10 @@
 
 use std::time::Duration;
 
-use sqlx::postgres::PgConnection;
-use sqlx::{AssertSqlSafe, Connection, Executor};
-use url::Url;
+use std::str::FromStr;
+
+use sqlx::postgres::{PgConnectOptions, PgConnection};
+use sqlx::{AssertSqlSafe, ConnectOptions, Connection, Executor};
 
 use crate::{Db, DbError, DbSettings};
 
@@ -22,6 +23,9 @@ pub const TEST_DATABASE_URL: &str = "STUBE_TEST_DATABASE_URL";
 pub struct TestDb {
     db: Db,
     url: String,
+    /// The server's admin URL, for cleanup.
+    server_admin_url: String,
+    /// An admin URL for the test database.
     admin_url: String,
     name: String,
     container: Option<String>,
@@ -62,13 +66,20 @@ impl TestDb {
             admin.execute(AssertSqlSafe(statement)).await?;
         }
         admin.close().await?;
-        let admin_in_db = with_database(&admin_url, &name, None)?;
-        let mut conn = PgConnection::connect(&admin_in_db).await?;
+        let admin_db = PgConnectOptions::from_str(&admin_url)
+            .map_err(|_| DbError::InvalidUrl)?
+            .database(&name);
+        let mut conn = PgConnection::connect_with(&admin_db).await?;
         conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
             .await?;
         conn.close().await?;
 
-        let url = with_database(&admin_url, &name, Some((&name, &password)))?;
+        let url = admin_db
+            .clone()
+            .username(&name)
+            .password(&password)
+            .to_url_lossy()
+            .to_string();
         let db = Db::connect_lazy(&DbSettings {
             url: url.clone(),
             max_connections,
@@ -77,7 +88,8 @@ impl TestDb {
         Ok(Self {
             db,
             url,
-            admin_url,
+            server_admin_url: admin_url,
+            admin_url: admin_db.to_url_lossy().to_string(),
             name,
             container,
         })
@@ -97,19 +109,16 @@ impl TestDb {
 
     /// An admin URL for the test database, for setting up states the test
     /// role cannot create (such as a superuser role).
-    ///
-    /// # Errors
-    ///
-    /// [`DbError::InvalidUrl`] when the admin URL cannot be parsed.
-    pub fn admin_url(&self) -> Result<String, DbError> {
-        with_database(&self.admin_url, &self.name, None)
+    #[must_use]
+    pub fn admin_url(&self) -> &str {
+        &self.admin_url
     }
 }
 
 impl Drop for TestDb {
     fn drop(&mut self) {
-        let admin_url = self.admin_url.clone();
-        let name = self.name.clone();
+        let admin_url = std::mem::take(&mut self.server_admin_url);
+        let name = std::mem::take(&mut self.name);
         let container = self.container.take();
         // Drop runs inside the test's runtime; clean up on a fresh one.
         let cleanup = std::thread::spawn(move || {
@@ -140,18 +149,6 @@ impl Drop for TestDb {
         });
         let _ = cleanup.join();
     }
-}
-
-/// `url` with its database replaced, and its credentials when given.
-fn with_database(url: &str, database: &str, user: Option<(&str, &str)>) -> Result<String, DbError> {
-    let mut url = Url::parse(url).map_err(|_| DbError::InvalidUrl)?;
-    url.set_path(database);
-    if let Some((name, password)) = user {
-        url.set_username(name).map_err(|()| DbError::InvalidUrl)?;
-        url.set_password(Some(password))
-            .map_err(|()| DbError::InvalidUrl)?;
-    }
-    Ok(url.into())
 }
 
 /// Starts a throwaway PostgreSQL container; returns its admin URL and id.

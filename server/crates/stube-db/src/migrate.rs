@@ -1,12 +1,17 @@
 //! The migration runner: one tracking row per applied migration, applied
 //! in source order under a cluster-wide advisory lock.
 
+use std::collections::HashMap;
+
 use sha2::{Digest, Sha256};
 use sqlx::postgres::PgConnection;
 use sqlx::{AssertSqlSafe, Connection, Executor};
 use stube_sdk::Migration;
 
 use crate::Db;
+
+/// Versions are stored in an `integer` column.
+const MAX_VERSION: u32 = i32::MAX.unsigned_abs();
 
 /// `pg_advisory_lock` key held while migrating ("STUBE").
 const LOCK_KEY: i64 = 0x0053_5455_4245;
@@ -52,6 +57,13 @@ impl MigrationSource {
         }
     }
 
+    /// The embedded migration with the recorded `version`; versions are
+    /// positions after [`Self::validate`].
+    fn embedded(&self, version: i32) -> Option<&'static Migration> {
+        let index = usize::try_from(version).ok()?.checked_sub(1)?;
+        self.migrations.get(index)
+    }
+
     /// Checks that versions run 1, 2, … without gaps and that the schema is
     /// a plain lowercase identifier.
     fn validate(&self) -> Result<(), MigrateError> {
@@ -59,6 +71,13 @@ impl MigrationSource {
         if self.schema.is_empty() || self.schema.len() > 63 || !self.schema.chars().all(plain) {
             return Err(MigrateError::InvalidSchema {
                 schema: self.schema.clone(),
+            });
+        }
+        if self.migrations.len() > MAX_VERSION as usize {
+            return Err(MigrateError::VersionGap {
+                source_key: self.key.clone(),
+                expected: MAX_VERSION,
+                found: u32::MAX,
             });
         }
         for (expected, migration) in (1..).zip(self.migrations) {
@@ -111,7 +130,7 @@ pub enum MigrateError {
         /// The source's tracking key.
         source_key: String,
         /// The recorded version.
-        version: u32,
+        version: i64,
     },
     /// A migration's SQL failed; its changes were rolled back.
     #[error("migration {schema} version {version} ({name}) failed: {reason}")]
@@ -151,20 +170,15 @@ pub async fn migrate(db: &Db, sources: &[MigrationSource]) -> Result<MigrateRepo
     for source in sources {
         source.validate()?;
     }
-    let mut conn = db.pool().acquire().await?;
+    // A dedicated connection: closing it releases the session-level lock,
+    // even when the run fails half-way.
+    let mut conn = PgConnection::connect_with(&db.pool().connect_options()).await?;
     sqlx::query("SELECT pg_advisory_lock($1)")
         .bind(LOCK_KEY)
-        .execute(&mut *conn)
+        .execute(&mut conn)
         .await?;
     let result = migrate_locked(&mut conn, sources).await;
-    let unlocked = sqlx::query("SELECT pg_advisory_unlock($1)")
-        .bind(LOCK_KEY)
-        .execute(&mut *conn)
-        .await;
-    if unlocked.is_err() {
-        // Never return a connection that may still hold the lock.
-        let _ = conn.detach().close().await;
-    }
+    let _ = conn.close().await;
     result
 }
 
@@ -180,33 +194,30 @@ async fn migrate_locked(
             source.schema
         )))
         .await?;
-        let recorded: Vec<(i32, Vec<u8>)> = sqlx::query_as(
+        let recorded: HashMap<i32, Vec<u8>> = sqlx::query_as(
             "SELECT version, checksum FROM core.schema_migrations WHERE source = $1",
         )
         .bind(&source.key)
         .fetch_all(&mut *conn)
-        .await?;
-        for (version, checksum) in &recorded {
-            let version = u32::try_from(*version).unwrap_or(0);
-            let embedded = source.migrations.iter().find(|m| m.version == version);
-            let Some(migration) = embedded else {
+        .await?
+        .into_iter()
+        .collect();
+        for (&version, checksum) in &recorded {
+            let Some(migration) = source.embedded(version) else {
                 return Err(MigrateError::UnknownVersion {
                     source_key: source.key.clone(),
-                    version,
+                    version: i64::from(version),
                 });
             };
-            if checksum.as_slice() != Sha256::digest(migration.sql).as_slice() {
+            if checksum.as_slice() != checksum_of(migration).as_slice() {
                 return Err(MigrateError::ChecksumMismatch {
                     source_key: source.key.clone(),
-                    version,
+                    version: migration.version,
                 });
             }
         }
         for migration in source.migrations {
-            let applied = recorded
-                .iter()
-                .any(|(v, _)| u32::try_from(*v).is_ok_and(|v| v == migration.version));
-            if !applied {
+            if !recorded.contains_key(&db_version(migration)) {
                 apply(conn, source, migration).await?;
                 report
                     .applied
@@ -242,13 +253,23 @@ async fn apply(
          VALUES ($1, $2, $3, $4)",
     )
     .bind(&source.key)
-    .bind(i32::try_from(migration.version).unwrap_or(i32::MAX))
+    .bind(db_version(migration))
     .bind(migration.name)
-    .bind(Sha256::digest(migration.sql).as_slice())
+    .bind(checksum_of(migration).as_slice())
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
     Ok(())
+}
+
+fn checksum_of(migration: &Migration) -> Vec<u8> {
+    Sha256::digest(migration.sql).to_vec()
+}
+
+/// The stored version; [`MigrationSource::validate`] keeps versions within
+/// `1..=MAX_VERSION`, so the conversion is exact.
+fn db_version(migration: &Migration) -> i32 {
+    i32::try_from(migration.version).unwrap_or(i32::MAX)
 }
 
 #[cfg(test)]

@@ -1626,10 +1626,10 @@ version = "0.1.0"
 dependencies = [
  "sha2",
  "sqlx",
+ "stube-db",
  "stube-sdk",
  "thiserror",
  "tokio",
- "url",
  "uuid",
 ]
 
