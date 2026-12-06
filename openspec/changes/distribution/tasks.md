@@ -6,9 +6,9 @@ Each numbered group is one PR of under ~500 changed lines. This change lands aft
 Requires: core-foundation group 3 ("Configuration (`stube`)"); core-foundation group 11 ("Server startup and readiness (`stube`)")
 
 - [ ] 1.1 Create `server/crates/stube-ops` with `[package.metadata.stube] kind = "core"` and wire it into the workspace; prove with the architecture check passing and `cargo build -p stube-ops`
-- [ ] 1.2 Add the subcommand parser to the `stube` binary (`serve` default, `worker`, `healthcheck`, `upgrade`, `backup`, `restore`, `key`, `admin`); prove with `cli::tests::no_subcommand_means_serve`, `cli::tests::unknown_subcommand_exits_2_and_lists_subcommands` and `cli::tests::config_flag_still_works_without_subcommand`
+- [ ] 1.2 Add the subcommand parser to the `stube` binary (`serve` default, `worker`, `healthcheck`, `upgrade`, `backup`, `restore`, `key`, `admin`); prove with `cli::tests::no_subcommand_means_serve`, `cli::tests::unknown_subcommand_exits_2_and_lists_subcommands` and `cli::tests::config_flag_still_works_without_subcommand`; set the server image's `CMD ["serve"]` and change `deploy/tests/image_test.sh::subcommand_default_is_serve` to expect it
 - [ ] 1.3 Register `[ops]`, `[backup]` and `[upgrade]` with `ops.admin_password` secret; prove with `config::tests::defaults_match_design`, `config::tests::unknown_backup_key_names_backup_dot_key`, `config::tests::admin_password_file_is_read_and_redacted` and `tests/startup.rs::serve_refuses_ops_admin_password`
-- [ ] 1.4 Implement `stube healthcheck`; prove with `tests/healthcheck.rs::ready_server_exits_0`, `tests/healthcheck.rs::migrating_server_exits_1` and `tests/healthcheck.rs::closed_port_exits_1_within_3s`
+- [ ] 1.4 Implement `stube healthcheck`; prove with `tests/healthcheck.rs::ready_server_exits_0`, `tests/healthcheck.rs::migrating_server_exits_1` and `tests/healthcheck.rs::closed_port_exits_1_within_3s`, and add `deploy/tests/image_test.sh::healthcheck_exits_1_on_closed_port` (moved from 11.3)
 
 ## 2. Instance state and key commands
 Requires: core-foundation group 7 ("`stube-db`: pool and migration runner"); core-foundation group 8 ("`stube-db`: tenancy and transactions"); core-foundation group 10 ("Sealing (`stube-sdk`, `stube-db`)")
@@ -71,9 +71,9 @@ Requires: api-gateway group 1 ("stube-sdk: extractors and route contracts (scope
 Requires: client-architecture group 1 ("Web workspace and toolchain")
 
 - [x] 11.1 Add `deploy/image/versions.toml` and `deploy/image/runtime-packages.txt` and the checker `scripts/check-deploy.py` image rules (digest-pinned `FROM`, declared packages, client tool major equals database major); prove with `scripts/tests/test_check_deploy.py::test_unpinned_from_is_reported`, `::test_undeclared_package_fails_naming_it` and `::test_client_major_must_equal_database_major`
-- [ ] 11.2 Write the three-stage `server/Dockerfile` (web stage running `make web` with `STUBE_WEB_REQUIRED=1`, `cargo auditable --locked`, Debian runtime, user 10001, ENV defaults, licenses, labels); prove with the image test `deploy/tests/image_test.sh::web_stage_failure_fails_the_build`, `::contents_have_no_node_cargo_git_or_source`, `::labels_match_release_inputs` and `::pg_dump_major_matches_pinned_database`
-- [ ] 11.3 Prove runtime behaviour in the image with `deploy/tests/image_test.sh::starts_read_only_with_cap_drop_all`, `::runs_as_arbitrary_non_root_user_on_owned_volumes`, `::subcommand_default_is_serve` and `::healthcheck_exits_1_on_closed_port`
-- [ ] 11.4 Generate `THIRD-PARTY.txt` from Cargo and npm trees at build time; prove with `deploy/tests/image_test.sh::third_party_licenses_list_every_direct_dependency`
+- [x] 11.2 Write the three-stage `server/Dockerfile` (web stage running `make web` with `STUBE_WEB_REQUIRED=1`, `cargo auditable --locked`, Debian runtime, user 10001, ENV defaults, licenses, labels); prove with the image test `deploy/tests/image_test.sh::web_stage_failure_fails_the_build`, `::contents_have_no_node_cargo_git_or_source`, `::labels_match_release_inputs` and `::pg_dump_major_matches_pinned_database`
+- [x] 11.3 Prove runtime behaviour in the image with `deploy/tests/image_test.sh::starts_read_only_with_cap_drop_all`, `::runs_as_arbitrary_non_root_user_on_owned_volumes` and `::subcommand_default_is_serve` (`::healthcheck_exits_1_on_closed_port` moved to 1.4, which adds the command)
+- [x] 11.4 Generate `THIRD-PARTY.txt` from Cargo and npm trees at build time; prove with `deploy/tests/image_test.sh::third_party_licenses_list_every_direct_dependency`
 
 ## 12. ML wiring, model fetch and geo data
 Requires: photo-intelligence group 2 ("Worker skeleton: configuration, token, health and metrics (`stube-ml`)"); photo-intelligence group 3 ("Model fetch and verification (`stube-ml`)"); photos group 9 ("Offline geocoding and map"); distribution group 3 ("Provisioning and generated credentials")

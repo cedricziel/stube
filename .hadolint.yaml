@@ -1,0 +1,4 @@
+# Dockerfile lint (server/Dockerfile). Base images are pinned by digest; Debian
+# package versions follow the pinned base's suite, so they are not pinned per package.
+ignored:
+  - DL3008
