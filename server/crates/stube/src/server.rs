@@ -240,6 +240,7 @@ pub async fn serve(
         identity: identity_config,
         cors: cors_policy,
         web,
+        blobs: blobs_config,
         ..
     } = loaded;
     let order = registry.resolve(&modules_config)?;
@@ -279,8 +280,8 @@ pub async fn serve(
         }
     };
 
-    let (db, sealer) = tokio::select! {
-        result = startup::start(&core, &health, module_migrations(&order)) => match result {
+    let ((db, sealer), _blobs) = tokio::select! {
+        result = start_core(&core, &health, &order, &blobs_config) => match result {
             Ok(started) => started,
             Err(error) => {
                 server.abort();
@@ -340,6 +341,24 @@ pub async fn serve(
     // Last: probes and scrapes keep working while the public listener drains.
     Admin::shutdown(admin).await;
     outcome
+}
+
+/// The core part of startup: the database (see [`startup::start`]) and the blob backend.
+async fn start_core(
+    core: &CoreConfig,
+    health: &Health,
+    order: &stube_sdk::StartupOrder<'_>,
+    blobs: &stube_blobs::BlobsConfig,
+) -> Result<
+    (
+        (stube_db::Db, stube_db::sealer::PgSealer),
+        stube_blobs::Backend,
+    ),
+    StartupError,
+> {
+    let started = startup::start(core, health, module_migrations(order)).await?;
+    let backend = stube_blobs::Backend::open(blobs, &core.server.data_dir).await?;
+    Ok((started, backend))
 }
 
 /// Serves `app` on `listener` until `stopped` turns true, recording each

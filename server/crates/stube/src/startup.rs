@@ -219,6 +219,9 @@ pub enum StartupError {
     /// Identity could not start.
     #[error("identity: {0}")]
     Identity(#[from] stube_identity::StartError),
+    /// The blob backend or staging directory cannot be used.
+    #[error("blob storage {0}")]
+    Blobs(#[from] stube_blobs::BackendError),
 }
 
 /// Runs the core part of startup after the listener is bound (database, role,

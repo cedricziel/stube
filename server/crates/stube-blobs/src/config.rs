@@ -137,7 +137,7 @@ pub struct S3Config {
     pub bucket: Option<String>,
     /// The region; the SDK default when unset.
     pub region: Option<String>,
-    /// A custom endpoint, such as a MinIO server.
+    /// A custom endpoint, such as a `MinIO` server.
     pub endpoint: Option<String>,
     /// The key prefix inside the bucket.
     pub prefix: String,
