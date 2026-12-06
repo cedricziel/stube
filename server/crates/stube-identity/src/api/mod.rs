@@ -3,6 +3,7 @@
 //! these handlers read the [`Principal`] it stored and apply identity's own
 //! rules (step-up, ownership, invariants).
 
+mod credentials;
 mod me;
 
 use std::sync::{Arc, OnceLock};
@@ -17,7 +18,8 @@ use stube_sdk::openapi::openapi::path::OperationBuilder;
 use stube_sdk::problem::FieldError;
 use stube_sdk::sealer::Sealer;
 use stube_sdk::{
-    AccountId, Contributions, CoreProblem, ModuleCtx, ModuleError, Principal, Problem, RouteSpec,
+    AccountId, Contributions, CoreProblem, IdempotencyMode, ModuleCtx, ModuleError, Principal,
+    Problem, RouteMeta, RouteSpec,
 };
 use time::Duration;
 use url::Url;
@@ -128,11 +130,16 @@ impl ApiHandle {
 pub fn routes(handle: &ApiHandle) -> Vec<RouteSpec> {
     me::routes()
         .into_iter()
+        .chain(credentials::routes())
         .map(|(method, path, id, handler)| {
             let op = OperationBuilder::new()
                 .operation_id(Some(id))
                 .tag("identity")
                 .build();
+            let mut meta = RouteMeta::rest(&method);
+            if SEALED.contains(&(method.as_str(), path)) {
+                meta = meta.with_idempotency(IdempotencyMode::ReplaySealed);
+            }
             RouteSpec::new(
                 1,
                 method,
@@ -140,9 +147,14 @@ pub fn routes(handle: &ApiHandle) -> Vec<RouteSpec> {
                 handler.layer(Extension(handle.clone())),
                 op,
             )
+            .with_meta(meta)
         })
         .collect()
 }
+
+/// Routes whose response carries a secret: a retry replays it from a sealed
+/// copy (design.md §5).
+const SEALED: [(&str, &str); 1] = [("POST", "/me/recovery-codes")];
 
 /// The core part that contributes identity's `/api/v1` routes.
 pub fn contribute(
@@ -158,12 +170,7 @@ pub fn contribute(
 }
 
 /// One route: method, path below `/api/v1`, operation id, handler.
-type Route = (
-    Method,
-    &'static str,
-    &'static str,
-    MethodRouter<ModuleCtx>,
-);
+type Route = (Method, &'static str, &'static str, MethodRouter<ModuleCtx>);
 
 /// The caller's account; a link visitor has none.
 fn account_of(principal: &Principal) -> Result<AccountId, Problem> {
@@ -195,15 +202,14 @@ fn account_problem(error: AccountError) -> Problem {
         AccountError::Household(e) => {
             Problem::validation([FieldError::new("/name", e.to_string())])
         }
-        AccountError::UsernameTaken | AccountError::AlreadyMember => {
+        AccountError::UsernameTaken
+        | AccountError::AlreadyMember
+        | AccountError::LastInstanceAdmin => {
             Problem::core(CoreProblem::Conflict).with_detail(error.to_string())
         }
         AccountError::LastOwner { household } => Problem::core(CoreProblem::Conflict)
             .with_detail(error.to_string())
             .with_extension("household_id", household),
-        AccountError::LastInstanceAdmin => {
-            Problem::core(CoreProblem::Conflict).with_detail(error.to_string())
-        }
         AccountError::NotFound => Problem::core(CoreProblem::NotFound),
         AccountError::Forbidden => Problem::core(CoreProblem::Forbidden),
         AccountError::VersionMismatch => Problem::core(CoreProblem::PreconditionFailed),

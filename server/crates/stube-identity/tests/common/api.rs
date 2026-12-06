@@ -84,7 +84,9 @@ impl Api {
         body: Option<Value>,
         headers: &[(&str, &str)],
     ) -> Response {
-        let mut request = Request::builder().method(method).uri(format!("/api/v1{path}"));
+        let mut request = Request::builder()
+            .method(method)
+            .uri(format!("/api/v1{path}"));
         for (name, value) in headers {
             request = request.header(*name, *value);
         }

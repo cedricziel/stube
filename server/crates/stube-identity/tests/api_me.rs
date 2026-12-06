@@ -1,7 +1,5 @@
 //! `/api/v1/me`: the caller's own account, sessions and credentials.
 
-#![expect(clippy::unwrap_used, reason = "tests fail by panicking")]
-
 pub mod common;
 
 use common::Fixture;
@@ -31,7 +29,12 @@ async fn self_promotion_is_validation_error() {
         )
         .await;
 
-    assert_eq!(promoted.status, StatusCode::BAD_REQUEST, "{}", promoted.text);
+    assert_eq!(
+        promoted.status,
+        StatusCode::BAD_REQUEST,
+        "{}",
+        promoted.text
+    );
     assert_eq!(promoted.problem(), "urn:stube:problem:validation");
     assert_eq!(promoted.body["errors"][0]["pointer"], "/instance_admin");
     let after = api.get(&me, "/me").await;
@@ -99,7 +102,10 @@ async fn export_contains_no_secrets() {
         "totp".to_owned(),
     ] {
         assert!(
-            !export.text.to_lowercase().contains(&secret_text.to_lowercase()),
+            !export
+                .text
+                .to_lowercase()
+                .contains(&secret_text.to_lowercase()),
             "export contains {secret_text}: {}",
             export.text
         );
@@ -171,4 +177,247 @@ async fn current_household_flagged() {
             json!({"id": b.to_string(), "name": "B", "role": "guest", "current": false}),
         ]
     );
+}
+
+#[tokio::test]
+async fn stale_auth_time_requires_step_up() {
+    let f = Fixture::new().await;
+    let api = f.api().await;
+    let alice = f.account("alice").await;
+    let stale = f
+        .principal(alice, None, &["openid"])
+        .with_auth_time(f.now() - time::Duration::minutes(30));
+
+    for (method, path) in [
+        (Method::POST, "/me/recovery-codes"),
+        (Method::POST, "/me/passkeys/registration"),
+        (Method::PUT, "/me/password"),
+        (Method::DELETE, "/me"),
+    ] {
+        let response = api
+            .send(&stale, method.clone(), path, Some(json!({})), &[])
+            .await;
+
+        assert_eq!(response.status, StatusCode::UNAUTHORIZED, "{method} {path}");
+        assert_eq!(response.problem(), "urn:stube:problem:step-up-required");
+        assert_eq!(
+            response.headers["www-authenticate"],
+            "Bearer error=\"insufficient_user_authentication\", max_age=600"
+        );
+    }
+    let mut tx = f.db().instance_tx().await.unwrap();
+    let stored: i64 = sqlx::query_scalar("SELECT count(*) FROM core.recovery_codes")
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(stored, 0);
+
+    // Within ten minutes the same request passes.
+    let fresh = f.principal(alice, None, &["openid"]);
+    let codes = api
+        .send(&fresh, Method::POST, "/me/recovery-codes", None, &[])
+        .await;
+    assert_eq!(codes.status, StatusCode::CREATED, "{}", codes.text);
+    assert_eq!(codes.body["codes"].as_array().unwrap().len(), 10);
+}
+
+#[tokio::test]
+async fn third_party_client_cannot_change_password() {
+    let f = Fixture::new().await;
+    let api = f.api().await;
+    let alice = f.account("alice").await;
+    let mut tx = f.db().instance_tx().await.unwrap();
+    sqlx::query(
+        "INSERT INTO core.oauth_clients \
+           (id, kind, name, redirect_uris, grant_types, auth_method, created_at) \
+         VALUES ('dyn-1', 'dynamic', 'Some app', '{}', '{authorization_code}', 'none', now())",
+    )
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let third_party = f
+        .principal(alice, None, &["openid"])
+        .with_client_id(ClientId::new("dyn-1"));
+    let secret = TotpSecret::generate().unwrap();
+    let body = json!({
+        "password": "correct horse battery",
+        "totp_secret": secret.to_base32(),
+        "totp_code": secret.code_at(stube_identity::clock::Clock::now_unix(f.clock.as_ref())),
+    });
+
+    let refused = api
+        .send(
+            &third_party,
+            Method::PUT,
+            "/me/password",
+            Some(body.clone()),
+            &[],
+        )
+        .await;
+
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.text);
+    assert_eq!(refused.problem(), "urn:stube:problem:forbidden");
+    assert!(!f.passwords().has_password(alice).await.unwrap());
+
+    // The first-party app may, and a short password is a validation error.
+    let me = f.principal(alice, None, &["openid"]);
+    let mut short = body.clone();
+    short["password"] = json!("too short");
+    let short = api
+        .send(&me, Method::PUT, "/me/password", Some(short), &[])
+        .await;
+    assert_eq!(short.status, StatusCode::BAD_REQUEST, "{}", short.text);
+    let set = api
+        .send(&me, Method::PUT, "/me/password", Some(body), &[])
+        .await;
+    assert_eq!(set.status, StatusCode::NO_CONTENT, "{}", set.text);
+    assert!(f.passwords().has_password(alice).await.unwrap());
+}
+
+#[tokio::test]
+async fn passkeys_register_list_and_delete() {
+    let f = Fixture::new().await;
+    let api = f.api().await;
+    let alice = f.account("alice").await;
+    let me = f.principal(alice, None, &["openid"]);
+
+    let started = api
+        .send(&me, Method::POST, "/me/passkeys/registration", None, &[])
+        .await;
+    assert_eq!(started.status, StatusCode::OK, "{}", started.text);
+    let options = serde_json::from_value(started.body["options"].clone()).unwrap();
+    let (_, credential) = common::authenticator::SoftKey::register(7, &options);
+    let finished = api
+        .send(
+            &me,
+            Method::POST,
+            "/me/passkeys/registration/finish",
+            Some(json!({
+                "ceremony": started.body["ceremony"],
+                "name": "Laptop",
+                "credential": credential,
+            })),
+            &[],
+        )
+        .await;
+    assert_eq!(finished.status, StatusCode::CREATED, "{}", finished.text);
+    let id = finished.body["id"].as_str().unwrap().to_owned();
+
+    let listed = api.get(&me, "/me/passkeys").await;
+    assert_eq!(listed.body["items"][0]["name"], "Laptop");
+    assert_eq!(listed.body["items"][0]["possibly_cloned"], false);
+
+    // The only credential stays; another account's id is unknown.
+    let last = api
+        .send(
+            &me,
+            Method::DELETE,
+            &format!("/me/passkeys/{id}"),
+            None,
+            &[],
+        )
+        .await;
+    assert_eq!(last.status, StatusCode::CONFLICT, "{}", last.text);
+    let bob = f.account("bob").await;
+    let other = api
+        .send(
+            &f.principal(bob, None, &["openid"]),
+            Method::DELETE,
+            &format!("/me/passkeys/{id}"),
+            None,
+            &[],
+        )
+        .await;
+    assert_eq!(other.status, StatusCode::NOT_FOUND, "{}", other.text);
+    let malformed = api
+        .send(&me, Method::DELETE, "/me/passkeys/not-a-uuid", None, &[])
+        .await;
+    assert_eq!(malformed.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn sessions_list_and_sign_out() {
+    let f = Fixture::new().await;
+    let api = f.api().await;
+    let alice = f.account("alice").await;
+    let home = f.household("Home").await;
+    let (_, browser) = f
+        .sessions()
+        .create(stube_identity::authn::session::NewSession {
+            account: alice,
+            restricted: false,
+            amr: vec![stube_identity::authn::session::Amr::Hwk],
+            auth_time: f.now(),
+            ip: Some("192.0.2.7".parse().unwrap()),
+            user_agent: Some("Firefox".into()),
+        })
+        .await
+        .unwrap();
+    let family = uuid::Uuid::now_v7();
+    let mut tx = f.db().instance_tx().await.unwrap();
+    sqlx::query(
+        "INSERT INTO core.refresh_families (id, client_id, account_id, household_id, resource, \
+           scopes, auth_time, created_at, absolute_expires_at) \
+         VALUES ($1, 'stube-app', $2, $3, 'https://home.example/api', '{openid}', now(), now(), \
+                 now() + interval '90 days')",
+    )
+    .bind(family)
+    .bind(alice)
+    .bind(home)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let me = f.principal(alice, Some((home, Role::Owner)), &["openid"]);
+
+    let listed = api.get(&me, "/me/sessions").await;
+    assert_eq!(listed.status, StatusCode::OK, "{}", listed.text);
+    let items = listed.body["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2, "{}", listed.text);
+    let grant = items.iter().find(|i| i["type"] == "grant").unwrap();
+    assert_eq!(grant["client_id"], "stube-app");
+    assert_eq!(grant["household_id"], home.to_string());
+    let page = items.iter().find(|i| i["type"] == "browser").unwrap();
+    assert_eq!(page["ip"], "192.0.2.7");
+
+    // Another account cannot end them.
+    let bob = f.account("bob").await;
+    let bobs = f.principal(bob, None, &["openid"]);
+    for id in [family.to_string(), browser.id.uuid().to_string()] {
+        let refused = api
+            .send(
+                &bobs,
+                Method::DELETE,
+                &format!("/me/sessions/{id}"),
+                None,
+                &[],
+            )
+            .await;
+        assert_eq!(refused.status, StatusCode::NOT_FOUND);
+    }
+
+    for id in [family.to_string(), browser.id.uuid().to_string()] {
+        let ended = api
+            .send(
+                &me,
+                Method::DELETE,
+                &format!("/me/sessions/{id}"),
+                None,
+                &[],
+            )
+            .await;
+        assert_eq!(ended.status, StatusCode::NO_CONTENT, "{}", ended.text);
+    }
+    assert_eq!(api.get(&me, "/me/sessions").await.body["items"], json!([]));
+    let mut tx = f.db().instance_tx().await.unwrap();
+    let revoked: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM core.revoked_sids WHERE sid = $1)")
+            .bind(family)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+    tx.commit().await.unwrap();
+    assert!(revoked);
 }

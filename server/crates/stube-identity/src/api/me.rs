@@ -22,7 +22,12 @@ pub(super) fn routes() -> Vec<Route> {
         (Method::DELETE, "/me", "deleteMe", delete(remove)),
         (Method::GET, "/me/export", "exportMe", get(export)),
         (Method::GET, "/me/session", "getMySession", get(session)),
-        (Method::GET, "/me/households", "listMyHouseholds", get(households)),
+        (
+            Method::GET,
+            "/me/households",
+            "listMyHouseholds",
+            get(households),
+        ),
     ]
 }
 
