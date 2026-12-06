@@ -55,6 +55,11 @@ async fn scope_beyond_grant_prompts_again() {
         .await;
     assert!(again.param("code").is_some(), "{:?}", again.location);
 
+    // A grant says nothing about `/mcp`: that asks again.
+    let mut mcp = params(TOOL, TOOL_REDIRECT, "files:read");
+    mcp.push(("resource", "https://home.example/mcp"));
+    assert_eq!(browser.authorize(&mcp).await.status, StatusCode::OK);
+
     // prompt=consent asks anyway.
     let mut forced = params(TOOL, TOOL_REDIRECT, "files:read");
     forced.push(("prompt", "consent"));

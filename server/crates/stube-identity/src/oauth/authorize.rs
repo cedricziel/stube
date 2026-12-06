@@ -267,6 +267,9 @@ const RESUME_PURPOSE: &str = "identity/authorize-resume/v1";
 pub const RESUME_PARAM: &str = "stube_login";
 /// How long after it was set a marker counts.
 const RESUME_LIFETIME: Duration = Duration::minutes(10);
+/// How recent the sign-in of a resumed request must be: the marker stands
+/// for the sign-in the person was just sent to, not a later reload.
+pub const RESUME_SIGN_IN_GRACE: Duration = Duration::minutes(2);
 
 /// The authorization service.
 #[derive(Clone)]
@@ -403,6 +406,12 @@ impl Authorizer {
         }
     }
 
+    /// The `/api` resource.
+    #[must_use]
+    pub fn api_resource(&self) -> String {
+        format!("{}/api", self.issuer)
+    }
+
     /// The issuer, for `iss` in responses.
     #[must_use]
     pub fn issuer(&self) -> &str {
@@ -500,6 +509,11 @@ impl Authorizer {
                 return Err((request, $error, $description))
             };
         }
+        // Checked first: every later error echoes `state`.
+        if request.state.as_ref().is_some_and(|s| s.len() > MAX_ECHOED) {
+            request.state = None;
+            fail!("invalid_request", "state is too long");
+        }
         if params.has_repeats() {
             fail!("invalid_request", "a parameter is repeated");
         }
@@ -557,10 +571,6 @@ impl Authorizer {
                 Ok(max_age) => request.max_age = Some(i64::from(max_age)),
                 Err(_) => fail!("invalid_request", "max_age must be a non-negative integer"),
             }
-        }
-        if request.state.as_ref().is_some_and(|s| s.len() > MAX_ECHOED) {
-            request.state = None;
-            fail!("invalid_request", "state is too long");
         }
         if let Some(nonce) = get("nonce") {
             if nonce.len() > MAX_ECHOED {

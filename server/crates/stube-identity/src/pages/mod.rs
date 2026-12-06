@@ -18,6 +18,7 @@ use std::net::IpAddr;
 use std::sync::Arc;
 
 use askama::Template;
+use axum::extract::rejection::QueryRejection;
 use axum::extract::{FromRequest, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
@@ -450,6 +451,7 @@ struct PasswordPage {
     message: Option<String>,
     username: String,
     next: String,
+    login_link: String,
 }
 
 #[derive(Template)]
@@ -509,20 +511,41 @@ fn next_or_home(next: &str) -> &str {
     authorize::valid_next(next).unwrap_or("/")
 }
 
-async fn login_page(State(pages): State<Pages>, Query(query): Query<NextQuery>) -> Response {
+/// The `next` of a page's query; a malformed query shows the page without
+/// one.
+fn query_next(query: Result<Query<NextQuery>, QueryRejection>) -> String {
+    query
+        .ok()
+        .and_then(|Query(query)| authorize::valid_next(&query.next).map(str::to_owned))
+        .unwrap_or_default()
+}
+
+/// The link back to `/login`, keeping `next`.
+fn login_link(next: &str) -> String {
+    if next.is_empty() {
+        return "/login".into();
+    }
+    let query: String = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("next", next)
+        .finish();
+    format!("/login?{query}")
+}
+
+async fn login_page(
+    State(pages): State<Pages>,
+    query: Result<Query<NextQuery>, QueryRejection>,
+) -> Response {
     render(
         &LoginPage {
             message: None,
             passkeys: pages.0.passkeys.available(),
-            next: authorize::valid_next(&query.next)
-                .unwrap_or_default()
-                .to_owned(),
+            next: query_next(query),
         },
         StatusCode::OK,
     )
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 struct UsernameQuery {
     #[serde(default)]
     username: String,
@@ -530,15 +553,21 @@ struct UsernameQuery {
     next: String,
 }
 
-async fn password_page(State(pages): State<Pages>, Query(query): Query<UsernameQuery>) -> Response {
+async fn password_page(
+    State(pages): State<Pages>,
+    query: Result<Query<UsernameQuery>, QueryRejection>,
+) -> Response {
+    let query = query.map(|Query(query)| query).unwrap_or_default();
+    let next = authorize::valid_next(&query.next)
+        .unwrap_or_default()
+        .to_owned();
     render(
         &PasswordPage {
             passkeys_available: pages.0.passkeys.available(),
             message: None,
             username: query.username.chars().take(256).collect(),
-            next: authorize::valid_next(&query.next)
-                .unwrap_or_default()
-                .to_owned(),
+            login_link: login_link(&next),
+            next,
         },
         StatusCode::OK,
     )
@@ -588,6 +617,7 @@ async fn password_sign_in(State(pages): State<Pages>, request: Request) -> Respo
                 message: Some(FAILED.into()),
                 username: String::new(),
                 next: String::new(),
+                login_link: login_link(""),
             },
             StatusCode::BAD_REQUEST,
         );
@@ -618,6 +648,7 @@ async fn password_sign_in(State(pages): State<Pages>, request: Request) -> Respo
                 next: authorize::valid_next(&form.next)
                     .unwrap_or_default()
                     .to_owned(),
+                login_link: login_link(authorize::valid_next(&form.next).unwrap_or_default()),
             },
             StatusCode::UNAUTHORIZED,
         ),

@@ -22,7 +22,7 @@ use crate::authn::session::Session;
 use crate::crypto::fill_random;
 use crate::oauth::authorize::{
     AuthorizeRequest, Authorizer, CORE_ADMIN, CodeGrant, ErrorRedirect, INSTANCE_ADMIN, Membership,
-    Rejection,
+    RESUME_SIGN_IN_GRACE, Rejection,
 };
 use crate::oauth::clients::ClientKind;
 
@@ -86,7 +86,11 @@ pub(super) async fn authorize(State(pages): State<Pages>, request: Request) -> R
                 || req
                     .max_age
                     .is_some_and(|max| now - session.auth_time > time::Duration::seconds(max));
-            let resumed = signed_in_after.is_some_and(|at| session.auth_time >= at);
+            // The sign-in the person was sent to for this request, and only
+            // shortly after it; `max_age` above already accepts any session
+            // young enough.
+            let resumed = signed_in_after.is_some_and(|at| session.auth_time >= at)
+                && now - session.auth_time <= RESUME_SIGN_IN_GRACE;
             (!stale || resumed).then_some(session)
         }
         None => None,
@@ -165,9 +169,12 @@ async fn proceed(
         Err(refused) => return refused,
     };
     let first_party = req.client.kind == ClientKind::FirstParty;
-    // A third-party client within an existing grant needs no page.
+    // A third-party client within an existing grant needs no page. Grants
+    // say nothing about `/mcp`, whose approval the MCP consent extension
+    // records (design.md §6), so an `/mcp` request always asks.
     if !first_party
         && !req.prompt.consent
+        && req.resource == authorizer.api_resource()
         && let [membership] = memberships.as_slice()
     {
         let scopes = req.scopes_for(Some(membership.role));
@@ -295,7 +302,15 @@ fn authorization_page(
         unverified: matches!(req.client.kind, ClientKind::Dynamic | ClientKind::Cimd),
         display_name: account.display_name.clone(),
         username: account.username.clone(),
-        scopes: req.scopes.iter().map(|s| describe(s)).collect(),
+        // `core:admin` only where the person could receive it.
+        scopes: if memberships.iter().any(|m| admin(m.role)) {
+            req.scopes.clone()
+        } else {
+            req.scopes_for(None)
+        }
+        .iter()
+        .map(|s| describe(s))
+        .collect(),
         admin_notes,
         households: memberships
             .iter()
@@ -366,27 +381,27 @@ pub(super) async fn decide(State(pages): State<Pages>, request: Request) -> Resp
             "This form has expired. Reload the page and try again.",
         );
     }
-    let expired =
-        || error_page("This request has expired. Return to the application and start again.");
-    let query = match pages
-        .0
-        .sessions
-        .take_pending(session.id, &form.request)
-        .await
-    {
-        Ok(Some(pending)) => match pending.get("query").and_then(|q| q.as_str()) {
-            Some(query) => query.to_owned(),
-            None => return expired(),
-        },
-        Ok(None) => return expired(),
-        Err(error) => {
-            tracing::error!(%error, "could not read the authorization request");
-            return unavailable();
-        }
+    let query = match pending_query(&pages, &session, &form.request).await {
+        Ok(query) => query,
+        Err(refused) => return refused,
     };
     let req = match authorizer.validate(&query, ip).await {
         Ok(req) => req,
-        Err(rejection) => return rejected(rejection),
+        Err(rejection) => {
+            // A passing failure keeps the request for another try.
+            if matches!(
+                rejection,
+                Rejection::RateLimited(_) | Rejection::Unavailable(_)
+            ) && let Err(error) = pages
+                .0
+                .sessions
+                .put_pending(session.id, &form.request, json!({ "query": query }))
+                .await
+            {
+                tracing::error!(%error, "could not keep the authorization request");
+            }
+            return rejected(rejection);
+        }
     };
     if form.decision != "allow" {
         return oauth_error(&req.error(
@@ -443,6 +458,25 @@ pub(super) async fn decide(State(pages): State<Pages>, request: Request) -> Resp
         &scopes,
     )
     .await
+}
+
+/// Removes and returns the query of the pending request `id`, or the
+/// answer when it is gone.
+async fn pending_query(pages: &Pages, session: &Session, id: &str) -> Result<String, Response> {
+    let expired =
+        || error_page("This request has expired. Return to the application and start again.");
+    match pages.0.sessions.take_pending(session.id, id).await {
+        Ok(Some(pending)) => pending
+            .get("query")
+            .and_then(|q| q.as_str())
+            .map(str::to_owned)
+            .ok_or_else(expired),
+        Ok(None) => Err(expired()),
+        Err(error) => {
+            tracing::error!(%error, "could not read the authorization request");
+            Err(unavailable())
+        }
+    }
 }
 
 async fn issue(

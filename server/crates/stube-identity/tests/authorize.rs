@@ -52,6 +52,15 @@ async fn plain_pkce_is_invalid_request() {
         assert_eq!(answer.param("state").as_deref(), Some("xyz"));
         assert_eq!(answer.param("iss").as_deref(), Some(ISSUER));
     }
+    // An oversized state is never echoed, whatever else is wrong.
+    let long_state = "s".repeat(2000);
+    let mut long = params(TOOL, TOOL_REDIRECT, "openid");
+    long.retain(|(k, _)| *k != "state" && *k != "response_type");
+    long.push(("state", &long_state));
+    let answer = browser.authorize(&long).await;
+    assert_eq!(answer.param("error").as_deref(), Some("invalid_request"));
+    assert_eq!(answer.param("state"), None);
+
     let mut missing = params(TOOL, TOOL_REDIRECT, "openid");
     missing.retain(|(k, _)| *k != "code_challenge");
     let answer = browser.authorize(&missing).await;
