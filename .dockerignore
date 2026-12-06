@@ -1,0 +1,16 @@
+# Build context for server/Dockerfile: sources and lock files only.
+**/node_modules
+**/target
+**/.dart_tool
+.git
+.github
+.claude
+clients
+docs
+openspec
+assets
+**/.DS_Store
+# Local server state and secrets never enter the build.
+/data
+**/*.key
+**/.env*

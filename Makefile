@@ -1,6 +1,6 @@
-.PHONY: check fmt lint test rust-check dart-check deny architecture spec-check semver web web-browsers web-check tokens tokens-check tokens-import
+.PHONY: check fmt lint test rust-check dart-check deny architecture spec-check semver web web-browsers web-check tokens tokens-check tokens-import deploy-check
 
-check: rust-check deny architecture dart-check spec-check semver web-check tokens-check
+check: rust-check deny architecture dart-check spec-check semver web-check tokens-check deploy-check
 
 rust-check:
 	cargo fmt --all --check
@@ -11,6 +11,10 @@ rust-check:
 architecture:
 	python3 -m unittest discover -s scripts/tests
 	python3 scripts/check-architecture.py
+
+# Deployment inputs (distribution design D2): image pins and runtime packages.
+deploy-check:
+	python3 scripts/check-deploy.py
 
 semver:
 	scripts/sdk-semver.sh

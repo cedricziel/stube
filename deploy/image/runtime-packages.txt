@@ -1,0 +1,4 @@
+# Debian packages the server image installs, besides postgresql-client-<major>
+# (distribution design D2). One per line: `<package>  # <owning change>: <reason>`.
+# A module that runs an external program adds its package here.
+ca-certificates  # distribution: TLS roots for outbound HTTPS (OTLP, web push, egress)
