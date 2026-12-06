@@ -157,6 +157,8 @@ All async methods return `BoxFuture` (R24). All structs are `#[non_exhaustive]` 
 - Priority must be one of -1, 0, 1.
 - Patterns must parse.
 - Instance-scope subscribers are allowed only for `CoreModule`.
+- A module's `RecurringJob` must be `per_household`; only `CoreModule` declares instance schedules, because instance jobs are core-only.
+- A client-visible `EventType` carries a `read_permission`; a server-only one carries none.
 - Every module that uses `ctx.jobs()` or `ctx.events()` must declare the `jobs` or `events` capability (R50).
 
 ```rust
