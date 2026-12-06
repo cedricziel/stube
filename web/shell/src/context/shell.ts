@@ -63,10 +63,7 @@ export function createShell(booted: Booted, env: ShellEnv): Shell {
   const windows = new Windows({ area: env.area, newId: env.newId, toasts });
   const modules = () => booted.manifest.modules;
   /** What windows can show: modules and system apps. */
-  const openable = () => [
-    ...booted.manifest.modules,
-    ...systemModules(booted.manifest),
-  ];
+  const openable = () => [...booted.manifest.modules, ...systemModules()];
 
   let session = booted.session;
   let persistence: Persistence | null = null;

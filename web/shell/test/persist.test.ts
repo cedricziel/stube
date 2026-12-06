@@ -192,10 +192,7 @@ describe("desktop persistence", () => {
         order: ["w_settings"],
         focused: "w_settings",
       },
-      [
-        ...manifestFixture.modules,
-        ...systemModules({ ...manifestFixture, system_apps: ["settings"] }),
-      ],
+      [...manifestFixture.modules, ...systemModules()],
     );
     expect(windows.entries().map((e) => [e.id, e.route])).toEqual([
       ["w_settings", "/system:settings/sessions"],

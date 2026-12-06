@@ -12,7 +12,10 @@ export interface LauncherApp {
   readonly module: ManifestModule | null;
 }
 
-const SYSTEM: Record<Manifest["system_apps"][number], [string, IconName]> = {
+export const SYSTEM_APPS: Record<
+  Manifest["system_apps"][number],
+  [string, IconName]
+> = {
   search: ["Search", "search"],
   settings: ["Settings", "settings"],
   admin: ["Admin", "admin"],
@@ -25,7 +28,7 @@ export function launcherApps(manifest: Manifest): LauncherApp[] {
       .filter((m) => m.surface.nav)
       .map((m) => ({ id: m.id, name: nameOf(m), icon: iconOf(m), module: m })),
     ...manifest.system_apps.map((app) => {
-      const [name, icon] = SYSTEM[app];
+      const [name, icon] = SYSTEM_APPS[app];
       return { id: `system:${app}`, name, icon, module: null };
     }),
   ];

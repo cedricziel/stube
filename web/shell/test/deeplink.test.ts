@@ -100,7 +100,7 @@ describe("deep links", () => {
   it("system_app_link_opens_the_app_at_its_route", async () => {
     const { windows, go } = setup({}, [
       ...manifestFixture.modules,
-      ...systemModules({ ...manifestFixture, system_apps: ["settings"] }),
+      ...systemModules(),
     ]);
     await go("/app/system/settings/sessions");
     expect(windows.focusedEntry()?.route).toBe("/system:settings/sessions");
