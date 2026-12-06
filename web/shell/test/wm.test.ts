@@ -15,6 +15,8 @@ import {
   release,
   resize,
   setArea,
+  snap,
+  snapPreview,
   snapZone,
   toggleMaximise,
   type AppSpec,
@@ -164,6 +166,21 @@ describe("window manager", () => {
       width: 600,
       height: 800,
     });
+  });
+
+  it("snap_from_the_window_menu_restores_on_move", () => {
+    let desktop = opened(createDesktop(area), files, "a");
+    const before = win(desktop, "a").rect;
+    desktop = snap(desktop, "a", "right");
+    expect(win(desktop, "a").rect).toEqual(
+      snapPreview(area, { x: 1199, y: 400 }),
+    );
+    desktop = move(desktop, "a", { x: 600, y: 300 }, { x: 0.5, y: 10 });
+    expect(win(desktop, "a").rect).toMatchObject({
+      width: before.width,
+      height: before.height,
+    });
+    expect(snapPreview(area, { x: 600, y: 400 })).toBeUndefined();
   });
 
   it("snaps_to_quarters_and_maximises_at_the_top", () => {

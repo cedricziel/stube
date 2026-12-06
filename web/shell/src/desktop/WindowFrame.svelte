@@ -1,0 +1,341 @@
+<script lang="ts">
+  import {
+    IconButton,
+    MenuButton,
+    type IconName,
+    type MenuItem,
+  } from "@stube/ui";
+  import type { Snippet } from "svelte";
+  import { on } from "svelte/events";
+  import type { WindowEntry, Windows } from "../context/windows.ts";
+  import * as wm from "../wm/index.ts";
+  import { pointerDrag } from "./pointer.ts";
+
+  let {
+    windows,
+    state,
+    entry,
+    focused,
+    layer,
+    area,
+    onpreview,
+    children,
+  }: {
+    windows: Windows;
+    state: wm.WindowState;
+    entry: WindowEntry;
+    focused: boolean;
+    /** Stacking position above `--layer-window`; higher is on top. */
+    layer: number;
+    /** The desktop area's box in the viewport, to turn pointer positions into area positions. */
+    area: () => DOMRect;
+    /** The snap preview while a move hovers a snap zone, else null. */
+    onpreview: (rect: wm.Rect | null) => void;
+    children: Snippet;
+  } = $props();
+
+  const EDGES: readonly wm.ResizeEdge[] = [
+    "n",
+    "s",
+    "e",
+    "w",
+    "ne",
+    "nw",
+    "se",
+    "sw",
+  ];
+
+  const uid = $props.id();
+  const maximised = $derived(state.snapped?.zone === "maximised");
+
+  const at = (event: PointerEvent): wm.Point => {
+    const box = area();
+    return { x: event.clientX - box.left, y: event.clientY - box.top };
+  };
+
+  const onButton = (event: Event): boolean =>
+    (event.target as Element).closest("button") !== null;
+
+  let grab: wm.Grab = { x: 0, y: 0 };
+  const moveDrag = pointerDrag({
+    start: (event) => {
+      if (onButton(event)) return false;
+      grab = wm.grabAt(windows.desktop, state.id, at(event));
+      return true;
+    },
+    move: (event) => {
+      const point = at(event);
+      windows.update((d) => wm.move(d, state.id, point, grab));
+      onpreview(wm.snapPreview(windows.desktop.area, point) ?? null);
+    },
+    end: (event, released) => {
+      onpreview(null);
+      if (released) windows.update((d) => wm.release(d, state.id, at(event)));
+    },
+  });
+
+  const resizeDrag = (edge: wm.ResizeEdge) =>
+    pointerDrag({
+      start: () => true,
+      move: (event) => {
+        windows.update((d) => wm.resize(d, state.id, edge, at(event)));
+      },
+    });
+
+  const close = (): void => {
+    void windows.close(state.id);
+  };
+  const snapTo = (zone: wm.SnapZone) => () => {
+    windows.update((d) => wm.snap(d, state.id, zone));
+  };
+
+  type Action = MenuItem & { readonly icon: IconName };
+  const controls: readonly Action[] = $derived([
+    {
+      id: "minimise",
+      label: "Minimise",
+      icon: "minimize",
+      onselect: () => {
+        windows.minimise(state.id);
+      },
+    },
+    {
+      id: "maximise",
+      label: maximised ? "Restore" : "Maximise",
+      icon: maximised ? "restore" : "maximize",
+      onselect: () => {
+        windows.toggleMaximise(state.id);
+      },
+    },
+    {
+      id: "close",
+      label: "Close",
+      icon: "close",
+      danger: true,
+      onselect: close,
+    },
+  ]);
+  const menuItems: readonly MenuItem[] = $derived([
+    ...controls.slice(0, 2),
+    { id: "snap-left", label: "Snap left", onselect: snapTo("left") },
+    { id: "snap-right", label: "Snap right", onselect: snapTo("right") },
+    ...controls.slice(2),
+  ]);
+</script>
+
+<section
+  class="window"
+  class:focused
+  class:maximised
+  aria-labelledby="{uid}-title"
+  hidden={state.minimised}
+  inert={state.minimised}
+  style:left="{state.rect.x}px"
+  style:top="{state.rect.y}px"
+  style:width="{state.rect.width}px"
+  style:height="{state.rect.height}px"
+  style:z-index="calc(var(--layer-window) + {layer})"
+  {@attach (el: HTMLElement) =>
+    on(
+      el,
+      "pointerdown",
+      () => {
+        if (!focused) windows.focus(state.id);
+      },
+      { capture: true },
+    )}
+>
+  <header
+    class="title-bar"
+    {@attach moveDrag}
+    {@attach (el: HTMLElement) =>
+      on(el, "dblclick", (event) => {
+        if (!onButton(event)) windows.toggleMaximise(state.id);
+      })}
+  >
+    <MenuButton label="Window menu" icon="menu" size="sm" items={menuItems} />
+    <h2 id="{uid}-title" class="title">{entry.title}</h2>
+    <div class="controls">
+      {#each controls as control (control.id)}
+        <IconButton
+          label={control.label}
+          icon={control.icon}
+          size="sm"
+          onclick={control.onselect}
+        />
+      {/each}
+    </div>
+  </header>
+  <div class="body">{@render children()}</div>
+  {#if !maximised}
+    {#each EDGES as edge (edge)}
+      <div
+        class="edge {edge}"
+        data-edge={edge}
+        aria-hidden="true"
+        {@attach resizeDrag(edge)}
+      ></div>
+    {/each}
+  {/if}
+</section>
+
+<style>
+  .window {
+    position: absolute;
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+    border: 1px solid var(--edge);
+    border-radius: var(--radius-lg);
+    background: var(--surface);
+    box-shadow: var(--shadow-window-inactive);
+  }
+
+  .window.focused {
+    box-shadow: var(--shadow-window);
+  }
+
+  .window.maximised {
+    border-color: transparent;
+    border-radius: 0;
+  }
+
+  .window[hidden] {
+    display: none;
+  }
+
+  .title-bar {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: var(--space-2);
+    height: var(--titlebar);
+    padding-inline: var(--space-2);
+    border-bottom: 1px solid var(--line);
+    border-start-start-radius: inherit;
+    border-start-end-radius: inherit;
+    background: var(--surface-sunken);
+    cursor: default;
+    touch-action: none;
+    user-select: none;
+  }
+
+  .focused .title-bar {
+    background: var(--surface-raised);
+  }
+
+  .title {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+    overflow: hidden;
+    color: var(--ink-muted);
+    font: var(--type-label);
+    letter-spacing: var(--type-label-tracking);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .focused .title {
+    color: var(--ink);
+  }
+
+  .controls {
+    display: flex;
+    gap: var(--space-1);
+  }
+
+  .body {
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+    border-end-start-radius: inherit;
+    border-end-end-radius: inherit;
+  }
+
+  .edge {
+    position: absolute;
+    touch-action: none;
+  }
+
+  .n,
+  .s {
+    inset-inline: var(--resize-edge);
+    height: var(--resize-edge);
+    cursor: ns-resize;
+  }
+
+  .e,
+  .w {
+    inset-block: var(--resize-edge);
+    width: var(--resize-edge);
+    cursor: ew-resize;
+  }
+
+  .ne,
+  .nw,
+  .se,
+  .sw {
+    width: calc(2 * var(--resize-edge));
+    height: calc(2 * var(--resize-edge));
+  }
+
+  .n,
+  .ne,
+  .nw {
+    top: calc(-1 * var(--resize-edge) / 2);
+  }
+
+  .s,
+  .se,
+  .sw {
+    bottom: calc(-1 * var(--resize-edge) / 2);
+  }
+
+  .e,
+  .ne,
+  .se {
+    right: calc(-1 * var(--resize-edge) / 2);
+  }
+
+  .w,
+  .nw,
+  .sw {
+    left: calc(-1 * var(--resize-edge) / 2);
+  }
+
+  .ne,
+  .sw {
+    cursor: nesw-resize;
+  }
+
+  .nw,
+  .se {
+    cursor: nwse-resize;
+  }
+
+  /* The corner grip shows on hover. */
+  .se::after {
+    position: absolute;
+    right: calc(var(--resize-edge) / 2 + 2px);
+    bottom: calc(var(--resize-edge) / 2 + 2px);
+    width: var(--resize-edge);
+    height: var(--resize-edge);
+    border-right: 2px solid var(--line-strong);
+    border-bottom: 2px solid var(--line-strong);
+    border-end-end-radius: var(--radius-xs);
+    content: "";
+    opacity: 0;
+    transition: opacity var(--duration-fast) var(--easing-standard);
+  }
+
+  .window:hover .se::after {
+    opacity: 1;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .se::after {
+      transition: none;
+    }
+  }
+</style>

@@ -1,0 +1,39 @@
+/**
+ * Starts the desktop once boot succeeded. `main.ts` imports it while boot waits for the server,
+ * so only boot counts against the initial-load budget (design D18).
+ */
+import { CONTRACT_VERSION } from "@stube/sdk";
+import shared from "@stube/sdk/shared-specifiers.json";
+import { mount } from "svelte";
+import App from "./App.svelte";
+import type { Booted } from "./boot/boot.ts";
+import { createShell } from "./context/shell.ts";
+import { uuidv7 } from "./context/uuid.ts";
+
+export function startDesktop(target: HTMLElement, booted: Booted): void {
+  const shell = createShell(booted, {
+    fetch: (input, init) => fetch(input, init),
+    matchMedia: (query) => window.matchMedia(query),
+    openPopup: (url) => window.open(url, "stube-sign-in", "popup"),
+    channel: (name) => new BroadcastChannel(name),
+    assign: (url) => {
+      location.assign(url);
+    },
+    newId: () => `w_${uuidv7()}`,
+    newKey: () => crypto.randomUUID(),
+    area: { width: innerWidth, height: innerHeight },
+    locale: navigator.language,
+    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+  });
+  const loaderOptions = {
+    contract: CONTRACT_VERSION,
+    svelte: shared.svelte,
+    manifestSvelte: booted.manifest.runtime.svelte,
+    // The shell's stylesheets, this chunk's included, carry the `@stube/ui` styles that shared
+    // bundles render.
+    sharedCss: [
+      ...document.querySelectorAll<HTMLLinkElement>("link[rel=stylesheet]"),
+    ].map((link) => link.href),
+  };
+  mount(App, { target, props: { booted, shell, loaderOptions } });
+}

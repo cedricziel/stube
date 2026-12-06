@@ -8,6 +8,7 @@ import type {
   WindowState as HandleState,
 } from "@stube/sdk";
 import { toModulePath, toQualifiedPath } from "@stube/sdk";
+import { createSubscriber } from "svelte/reactivity";
 import type { ManifestModule } from "../boot/types.ts";
 import * as wm from "../wm/index.ts";
 import type { Toasts } from "./toasts.ts";
@@ -82,6 +83,8 @@ export class Windows {
   /** Last reported `[focused, state]` per window, to fire `onStateChange` only on change. */
   readonly #states = new Map<string, string>();
   readonly #options: WindowsOptions;
+  /** Makes the getters reactive in Svelte components and effects. */
+  readonly #track = createSubscriber((update) => this.subscribe(update));
 
   constructor(options: WindowsOptions) {
     this.#options = options;
@@ -89,11 +92,19 @@ export class Windows {
   }
 
   get desktop(): wm.Desktop {
+    this.#track();
     return this.#desktop;
   }
 
   get(id: string): WindowEntry | undefined {
+    this.#track();
     return this.#entries.get(id);
+  }
+
+  /** The open windows in the order they opened. */
+  entries(): WindowEntry[] {
+    this.#track();
+    return [...this.#entries.values()];
   }
 
   /** The window that has focus, if any is not minimised. */
