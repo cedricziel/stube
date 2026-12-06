@@ -85,7 +85,6 @@ export function createShell(booted: Booted, env: ShellEnv): Shell {
   let session = booted.session;
   let persistence: Persistence | null = null;
   let desktop: DesktopState | null = null;
-  let compact = false;
   /** A deep link being opened, so a sign-in redirect on the way returns to it. */
   let pendingLink: string | null = null;
   // Questions for different purposes wait in line; the dialog shows the first.
@@ -197,7 +196,6 @@ export function createShell(booted: Booted, env: ShellEnv): Shell {
         windowId,
         services,
         signal,
-        compact: () => compact,
       });
       return windows.get(windowId)?.module.id === "system:settings"
         ? Object.assign(ctx, { appearance })
@@ -215,15 +213,16 @@ export function createShell(booted: Booted, env: ShellEnv): Shell {
         state: stored,
         document: env.document,
       });
-      persistence.paused = compact;
+      persistence.paused = windows.compact;
       persistence.start();
       return stored;
     },
     get compact() {
-      return compact;
+      return windows.compact;
     },
     setCompact(value) {
-      compact = value;
+      if (value === windows.compact) return;
+      windows.setCompact(value);
       if (!persistence) return;
       persistence.paused = value;
       // What changed on the phone, such as windows opened there, is saved now.

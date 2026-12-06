@@ -9,6 +9,7 @@ import App from "./App.svelte";
 import type { Booted } from "./boot/boot.ts";
 import type { ShellTheme } from "./context/services.ts";
 import { createShell } from "./context/shell.ts";
+import { COMPACT_AREA, COMPACT_MEDIA } from "./desktop/compact.ts";
 import { ManifestWatch } from "./desktop/updates.ts";
 import { uuidv7 } from "./context/uuid.ts";
 import { importModule } from "./system.ts";
@@ -32,7 +33,9 @@ export async function startDesktop(
     newId: () => `w_${uuidv7()}`,
     // A Structured Field string, as the server requires (RFC 9651 §3.3.3).
     newKey: () => `"${crypto.randomUUID()}"`,
-    area: { width: innerWidth, height: innerHeight },
+    area: window.matchMedia(COMPACT_MEDIA).matches
+      ? COMPACT_AREA
+      : { width: innerWidth, height: innerHeight },
     locale: navigator.language,
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     document,

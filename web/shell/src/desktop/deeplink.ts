@@ -109,7 +109,8 @@ export function syncLocation(
 ): Unsubscribe {
   /** Set while going back, so the steps there add no entries of their own. */
   let returning = false;
-  const sync = (): void => {
+  /** Adds an entry only in compact mode, for a change that is not a replacing navigation. */
+  const sync = (replace = false): void => {
     if (returning) return;
     const link = windows.deepLink();
     const focused = windows.focusedEntry();
@@ -122,7 +123,8 @@ export function syncLocation(
       pathname + search === link &&
       (isEntry(current) ? current.window : null) === (state?.window ?? null);
     if (!same) {
-      if (compact()) page.history.pushState(state, "", link);
+      if (compact() && !replace && !windows.replacing)
+        page.history.pushState(state, "", link);
       else page.history.replaceState(state, "", link);
     }
     const title = windows.documentTitle();
@@ -131,7 +133,9 @@ export function syncLocation(
   const popped = ({ state }: { state: unknown }): void => {
     const entry = isEntry(state) ? windows.get(state.window) : undefined;
     if (!entry || !isEntry(state)) {
-      onhome?.();
+      if (compact()) onhome?.();
+      // The URL shows what is on screen, not an entry of a closed window.
+      sync(true);
       return;
     }
     returning = true;
@@ -143,9 +147,12 @@ export function syncLocation(
     }
     sync();
   };
-  sync();
+  // The page the shell started on is already an entry.
+  sync(true);
   page.addEventListener("popstate", popped);
-  const unsubscribe = windows.subscribe(sync);
+  const unsubscribe = windows.subscribe(() => {
+    sync();
+  });
   return () => {
     unsubscribe();
     page.removeEventListener("popstate", popped);

@@ -86,6 +86,8 @@ export class Windows {
   /** Modules that left the manifest; their new windows open turned off. */
   readonly #turnedOff = new Set<string>();
   readonly #listeners = new Map<string, Listeners>();
+  #compact = false;
+  #replacing = false;
   readonly #changes = new Set<() => void>();
   /** Last reported `[focused, state]` per window, to fire `onStateChange` only on change. */
   readonly #states = new Map<string, string>();
@@ -337,11 +339,38 @@ export class Windows {
     });
   }
 
-  /** Moves a window to a module-relative path such as `/folder/x?view=grid`. */
-  navigate(id: string, path: string): void {
+  /**
+   * Moves a window to a module-relative path such as `/folder/x?view=grid`. With `replace`, the
+   * change takes no history entry of its own in compact mode.
+   */
+  navigate(id: string, path: string, replace = false): void {
     const entry = this.#entries.get(id);
     if (!entry) return;
-    this.#setRoute(id, qualify(entry.module.id, path));
+    this.#replacing = replace;
+    try {
+      this.#setRoute(id, qualify(entry.module.id, path));
+    } finally {
+      this.#replacing = false;
+    }
+  }
+
+  /** Whether the change being reported replaces the current route rather than adding one. */
+  get replacing(): boolean {
+    return this.#replacing;
+  }
+
+  /** One app at a time, full screen (design D15); geometry is left alone meanwhile. */
+  get compact(): boolean {
+    return this.#compact;
+  }
+
+  setCompact(compact: boolean): void {
+    if (compact === this.#compact) return;
+    this.#compact = compact;
+    // Window handles report the new presentation through their state listeners.
+    for (const listeners of this.#listeners.values())
+      for (const cb of listeners.state) cb();
+    this.#emit();
   }
 
   /** Moves a window back to a module-qualified route it had, such as `/files/folder/x`. */

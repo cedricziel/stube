@@ -242,6 +242,8 @@ export class ShellKeys {
       }
     }
     if (!focused) return false;
+    // Compact mode leaves geometry alone (design D15); closing still works.
+    if (windows.compact && action.kind !== "close") return false;
     switch (action.kind) {
       case "snap":
         windows.update((d) => wm.snap(d, focused.id, action.zone));

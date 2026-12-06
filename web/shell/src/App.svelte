@@ -51,7 +51,11 @@
   const compact = compactQuery();
   const position = $derived(compact.current ? "bottom" : chosenPosition);
   $effect(() => {
-    shell.setCompact(compact.current);
+    const value = compact.current;
+    // Saving reads the windows; this effect must follow only the breakpoint.
+    untrack(() => {
+      shell.setCompact(value);
+    });
   });
 
   /** Back past the first app shows the open apps, or the launcher without any. */
@@ -63,10 +67,12 @@
     else launcher = true;
   }
   $effect(() =>
-    syncLocation(shell.windows, window, {
-      compact: () => compact.current,
-      onhome: home,
-    }),
+    untrack(() =>
+      syncLocation(shell.windows, window, {
+        compact: () => compact.current,
+        onhome: home,
+      }),
+    ),
   );
 
   const apps = $derived(launcherApps(booted.manifest));

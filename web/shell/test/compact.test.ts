@@ -68,6 +68,42 @@ describe("compact mode", () => {
     expect(home).toHaveBeenCalledOnce();
   });
 
+  it("replacing_navigation_and_page_load_add_no_entries", () => {
+    const windows = windowsFixture();
+    const { page, length } = pageFixture();
+    const id = windows.open(filesFixture()) ?? "";
+    syncLocation(windows, page, { compact: () => true });
+    expect(length()).toBe(1);
+    windows.navigate(id, "/search?q=a", true);
+    windows.navigate(id, "/search?q=ab", true);
+    expect(length()).toBe(1);
+    expect(page.location.search).toBe("?q=ab");
+  });
+
+  it("back_to_a_closed_window_shows_the_app_on_screen", async () => {
+    const windows = windowsFixture();
+    const { page, back } = pageFixture();
+    const home = vi.fn();
+    syncLocation(windows, page, { compact: () => true, onhome: home });
+    const files = filesFixture();
+    const first = windows.open(files, { newWindow: true }) ?? "";
+    windows.navigate(first, "/folder/a");
+    const second = windows.open(files, { newWindow: true }) ?? "";
+    await windows.close(second);
+    back();
+    expect(home).toHaveBeenCalledOnce();
+    expect(page.location.pathname).toBe("/app/files/folder/a");
+  });
+
+  it("presentation_changes_are_reported_to_the_window", () => {
+    const windows = windowsFixture();
+    const id = windows.open(filesFixture()) ?? "";
+    const changed = vi.fn();
+    windows.onState(id, changed);
+    windows.setCompact(true);
+    expect(changed).toHaveBeenCalledOnce();
+  });
+
   it("desktop_width_replaces_the_history_entry", () => {
     const windows = windowsFixture();
     const { page, length } = pageFixture();
