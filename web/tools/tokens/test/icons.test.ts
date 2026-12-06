@@ -9,6 +9,10 @@ import {
   loadIconMap,
   noticeErrors,
   normalizeIcon,
+  renderIconsDart,
+  renderIconsRust,
+  renderIconsTs,
+  renderSprite,
 } from "../src/icons.ts";
 
 const svg = (inner: string, attrs = 'viewBox="0 0 24 24"') =>
@@ -99,5 +103,34 @@ describe("icon registry", () => {
     expect(noticeErrors(["/nonexistent/LICENSE-lucide.txt"])).toEqual([
       "/nonexistent/LICENSE-lucide.txt: Lucide's ISC notice is missing",
     ]);
+  });
+});
+
+describe("icon outputs", () => {
+  const { icons } = buildIcons(loadIconMap());
+
+  it("sprite_has_symbol_per_file", () => {
+    const sprite = renderSprite(icons);
+    expect(sprite.match(/<symbol /g)).toHaveLength(icons.size);
+    expect(sprite).toContain(
+      '<symbol id="icon-files" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"',
+    );
+    expect(sprite).not.toMatch(/<symbol[^>]*xmlns/);
+  });
+
+  it("icon_names_are_typed", () => {
+    const ts = renderIconsTs(icons);
+    expect(ts).toContain('  "files",\n');
+    expect(ts).toContain("export type IconName = (typeof ICON_NAMES)[number];");
+  });
+
+  it("rust_and_dart_list_every_name", () => {
+    const rust = renderIconsRust(icons);
+    const dart = renderIconsDart(icons);
+    for (const name of icons.keys()) {
+      expect(rust).toContain(`    "${name}",\n`);
+      expect(dart).toContain(`  '${name}': `);
+    }
+    expect(rust).toContain("fn names_sorted_and_unique()");
   });
 });

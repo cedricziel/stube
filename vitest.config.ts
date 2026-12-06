@@ -7,5 +7,13 @@ export default defineConfig({
       "server/crates/*/web/test/**/*.test.ts",
     ],
     exclude: ["**/node_modules/**", "**/dist/**"],
+    typecheck: {
+      enabled: true,
+      include: [
+        "web/**/test/**/*.test-d.ts",
+        "server/crates/*/web/test/**/*.test-d.ts",
+      ],
+      tsconfig: "tsconfig.json",
+    },
   },
 });
