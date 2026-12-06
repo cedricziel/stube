@@ -14,6 +14,7 @@ pub mod principal;
 pub mod problem;
 mod registry;
 pub mod scope;
+pub mod sealer;
 pub mod snapshot;
 pub mod well_known;
 
