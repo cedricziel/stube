@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+use crate::builtins::HOUSEHOLD_ROLES;
 use stube_sdk::authz::{
     AuthzTypeDef, PermissionDef, RelationDef, SubjectType, Term, is_valid_name, is_valid_type_name,
 };
@@ -64,15 +65,120 @@ impl CompiledType {
     pub const fn def(&self) -> &AuthzTypeDef {
         &self.def
     }
+
+    /// Whether `relation` is a virtual household role, read from memberships (D3).
+    #[must_use]
+    pub fn is_virtual(&self, relation: &str) -> bool {
+        self.name == HOUSEHOLD && HOUSEHOLD_ROLES.contains(&relation)
+    }
+
+    /// Whether tuples may name `relation`: a declared, non-virtual relation.
+    #[must_use]
+    pub fn is_writable(&self, relation: &str) -> bool {
+        self.relation(relation).is_some() && !self.is_virtual(relation)
+    }
 }
 
-/// Every declared object type, by full name.
+/// A relation of a type: `(type, relation)`.
+type Edge = (String, String);
+
+/// Every declared object type, by full name, with the closures compiled from it.
 #[derive(Debug, Clone, Default)]
 pub struct CompiledSchema {
     types: BTreeMap<String, CompiledType>,
+    /// Relations whose tuples can change some type's visibility (D16).
+    visibility: BTreeSet<Edge>,
+    /// Per type, the object types whose tuples its permissions read (D7).
+    reads: BTreeMap<String, BTreeSet<String>>,
 }
 
 impl CompiledSchema {
+    /// Whether writing or removing a `type_name#relation` tuple can change any type's
+    /// visibility, so it moves the ACL epoch (D16).
+    #[must_use]
+    pub fn affects_visibility(&self, type_name: &str, relation: &str) -> bool {
+        self.visibility
+            .contains(&(type_name.to_owned(), relation.to_owned()))
+    }
+
+    /// The relation names in the visibility closure, for the expiry probe (D16).
+    #[must_use]
+    pub fn visibility_relations(&self) -> Vec<String> {
+        let names: BTreeSet<&str> = self.visibility.iter().map(|(_, r)| r.as_str()).collect();
+        names.into_iter().map(str::to_owned).collect()
+    }
+
+    /// The types whose listings a write of an `object_type` tuple can change, so
+    /// their type revisions move (D7).
+    pub fn dependents_of<'a>(&'a self, object_type: &'a str) -> impl Iterator<Item = &'a str> {
+        self.reads
+            .iter()
+            .filter(move |(_, read)| read.contains(object_type))
+            .map(|(ty, _)| ty.as_str())
+    }
+
+    /// Every relation `name` on `type_name` reads, directly or through other
+    /// permissions, arrows and nested groups.
+    fn closure(&self, type_name: &str, name: &str, seen: &mut BTreeSet<Edge>) {
+        let Some(ty) = self.get(type_name) else {
+            return;
+        };
+        if !seen.insert((type_name.to_owned(), name.to_owned())) {
+            return;
+        }
+        if let Some(relation) = ty.relation(name) {
+            if relation.allowed.contains(&SubjectType::GROUP_MEMBERS) {
+                self.closure("core/group", "member", seen);
+            }
+        } else if let Some(permission) = ty.permission(name) {
+            for term in &permission.union {
+                match term {
+                    Term::Ref(next) => self.closure(type_name, next, seen),
+                    Term::Arrow { tupleset, computed } => {
+                        self.closure(type_name, tupleset, seen);
+                        let targets = ty.relation(tupleset).map(|r| r.allowed.as_slice());
+                        for target in targets.unwrap_or_default() {
+                            self.closure(&target.type_name, computed, seen);
+                        }
+                    }
+                    // Household terms read memberships, which bump on their own.
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    /// Only relations remain in a closure; permissions were walked through.
+    fn relations_only(&self, edges: BTreeSet<Edge>) -> BTreeSet<Edge> {
+        edges
+            .into_iter()
+            .filter(|(ty, name)| self.get(ty).is_some_and(|t| t.relation(name).is_some()))
+            .collect()
+    }
+
+    fn compile_closures(&mut self) {
+        let mut visibility = BTreeSet::new();
+        let mut reads = BTreeMap::new();
+        for ty in self.types.values() {
+            if ty.def.permissions.is_empty() {
+                continue;
+            }
+            self.closure(&ty.name, &ty.def.visibility, &mut visibility);
+            let mut all = BTreeSet::new();
+            for permission in &ty.def.permissions {
+                self.closure(&ty.name, &permission.name, &mut all);
+            }
+            let types = self
+                .relations_only(all)
+                .into_iter()
+                .map(|(t, _)| t)
+                .collect();
+            reads.insert(ty.name.clone(), types);
+        }
+        self.visibility = self.relations_only(visibility);
+        self.reads = reads;
+    }
+
     /// The type called `name` (e.g. `files/folder`).
     #[must_use]
     pub fn get(&self, name: &str) -> Option<&CompiledType> {
@@ -147,7 +253,10 @@ pub fn compile<'a>(
             },
         );
     }
-    let schema = CompiledSchema { types };
+    let mut schema = CompiledSchema {
+        types,
+        ..CompiledSchema::default()
+    };
     for ty in schema.types() {
         let mut report = |message: String| {
             errors.push(SchemaError {
@@ -159,6 +268,7 @@ pub fn compile<'a>(
         validate_type(&schema, ty, &mut report);
     }
     if errors.is_empty() {
+        schema.compile_closures();
         Ok(schema)
     } else {
         Err(errors)
@@ -410,22 +520,8 @@ mod tests {
 
     use super::*;
 
-    /// Minimal core types until the built-ins exist.
     fn core() -> Vec<AuthzTypeDef> {
-        vec![
-            AuthzTypeDef::new("account"),
-            AuthzTypeDef::new("link"),
-            AuthzTypeDef::new("group")
-                .relation("member", [S::ACCOUNT, S::GROUP_MEMBERS])
-                .permission("view", ["member"])
-                .visibility("view"),
-            AuthzTypeDef::new("household")
-                .relation("member", [])
-                .permission("view", ["member"])
-                .permission("edit", ["member"])
-                .permission("manage", ["member"])
-                .visibility("view"),
-        ]
+        crate::builtins::builtins()
     }
 
     fn compile_with(
@@ -459,6 +555,113 @@ mod tests {
             .visibility("view")
             .share_role("viewer", "view")
             .share_role("editor", "edit")
+    }
+
+    #[test]
+    fn builtins_compile() {
+        let schema = compile_with("files", &[]).unwrap();
+
+        let names: Vec<&str> = schema.types().map(CompiledType::name).collect();
+        assert_eq!(
+            names,
+            ["core/account", "core/group", "core/household", "core/link"]
+        );
+        let account = schema.get("core/account").unwrap();
+        assert!(account.def().relations.is_empty() && account.def().permissions.is_empty());
+        let group = schema.get("core/group").unwrap();
+        assert_eq!(
+            group.permission("manage").unwrap().union,
+            [
+                Term::Ref("manager".into()),
+                Term::Household("manage".into())
+            ]
+        );
+    }
+
+    #[test]
+    fn household_permission_table_matches_roles() {
+        let schema = compile_with("files", &[]).unwrap();
+        let household = schema.get(HOUSEHOLD).unwrap();
+        let roles = |p: &str| -> Vec<String> {
+            household
+                .permission(p)
+                .unwrap()
+                .union
+                .iter()
+                .map(ToString::to_string)
+                .collect()
+        };
+
+        let all = ["owner", "admin", "member", "guest"];
+        assert_eq!(roles("view"), all);
+        assert_eq!(roles("view_members"), all);
+        assert_eq!(roles("edit"), ["owner", "admin", "member"]);
+        for p in [
+            "manage",
+            "manage_members",
+            "manage_join_rules",
+            "manage_service_accounts",
+            "manage_groups",
+            "view_audit",
+        ] {
+            assert_eq!(roles(p), ["owner", "admin"], "{p}");
+        }
+        for p in ["own", "manage_owners", "delete"] {
+            assert_eq!(roles(p), ["owner"], "{p}");
+        }
+        assert_eq!(household.def().permissions.len(), 12);
+        assert_eq!(household.def().visibility, "view");
+    }
+
+    #[test]
+    fn household_role_relations_are_not_writable() {
+        let schema = compile_with("files", &[folder()]).unwrap();
+        let household = schema.get(HOUSEHOLD).unwrap();
+
+        for role in ["owner", "admin", "member", "guest"] {
+            assert!(household.is_virtual(role), "{role}");
+            assert!(!household.is_writable(role), "{role}");
+        }
+        assert!(!household.is_writable("view"));
+        assert!(schema.get("core/group").unwrap().is_writable("member"));
+        let folder = schema.get("files/folder").unwrap();
+        assert!(folder.is_writable("viewer") && !folder.is_virtual("owner"));
+        assert!(!folder.is_writable("view"));
+    }
+
+    #[test]
+    fn visibility_closure_includes_parent_and_viewer() {
+        let notes = AuthzTypeDef::new("note")
+            .relation("folder", [S::type_("files/folder")])
+            .relation("commenter", [S::ACCOUNT])
+            .permission("view", ["folder->view"])
+            .permission("comment", ["commenter"])
+            .visibility("view");
+
+        let schema = compile_with("files", &[folder(), notes]).unwrap();
+
+        for relation in ["parent", "viewer", "editor", "owner"] {
+            assert!(
+                schema.affects_visibility("files/folder", relation),
+                "{relation}"
+            );
+        }
+        assert!(schema.affects_visibility("files/note", "folder"));
+        assert!(schema.affects_visibility("core/group", "member"));
+        assert!(!schema.affects_visibility("files/note", "commenter"));
+        // A group's own visibility reads its managers.
+        assert!(schema.affects_visibility("core/group", "manager"));
+        assert!(
+            !schema
+                .visibility_relations()
+                .contains(&"commenter".to_owned())
+        );
+
+        let dependents: Vec<&str> = schema.dependents_of("files/folder").collect();
+        assert_eq!(dependents, ["files/folder", "files/note"]);
+        let of_group: Vec<&str> = schema.dependents_of("core/group").collect();
+        assert!(of_group.contains(&"files/folder") && of_group.contains(&"core/group"));
+        assert_eq!(schema.dependents_of("files/note").count(), 1);
     }
 
     #[test]
