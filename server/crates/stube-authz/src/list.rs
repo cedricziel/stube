@@ -79,6 +79,23 @@ fn query_fingerprint(type_name: &str, permission: &str) -> [u8; 32] {
     hash.finalize().into()
 }
 
+/// Fails closed unless `type_name` declares `name` as a relation or permission.
+fn declared(schema: &CompiledSchema, type_name: &str, name: &str) -> Result<(), AuthzError> {
+    let ty = schema
+        .get(type_name)
+        .ok_or_else(|| AuthzError::Undeclared {
+            type_name: type_name.to_owned(),
+            name: None,
+        })?;
+    if ty.permission(name).is_none() && ty.relation(name).is_none() {
+        return Err(AuthzError::Undeclared {
+            type_name: type_name.to_owned(),
+            name: Some(name.to_owned()),
+        });
+    }
+    Ok(())
+}
+
 fn invalid_cursor() -> AuthzError {
     AuthzError::Invalid(vec![FieldError::new(
         "/cursor",
@@ -107,19 +124,7 @@ impl Engine {
         let limit = usize::from(limit.clamp(1, MAX_LIST_LIMIT));
         let snapshot = self.sync(tx).await?;
         let subjects = self.subjects(tx, principal, snapshot).await?;
-        let target = self
-            .schema()
-            .get(type_name)
-            .ok_or_else(|| AuthzError::Undeclared {
-                type_name: type_name.to_owned(),
-                name: None,
-            })?;
-        if target.permission(permission).is_none() && target.relation(permission).is_none() {
-            return Err(AuthzError::Undeclared {
-                type_name: type_name.to_owned(),
-                name: Some(permission.to_owned()),
-            });
-        }
+        declared(self.schema(), type_name, permission)?;
         let fingerprint = query_fingerprint(type_name, permission);
         let after = cursor
             .map(|cursor| self.open_cursor(principal, fingerprint, cursor))
@@ -248,12 +253,12 @@ impl Engine {
         let household = tx.household();
         let dirty = tx.state::<TxAuthz>().dirty;
         // Uncommitted tuples never reach the shared cache; nor do truncated sets.
-        let cache = self
+        let cached = match self
             .sets
             .as_ref()
-            .filter(|_| !dirty && !subjects.truncated());
-        let key = match cache {
-            Some(_) => {
+            .filter(|_| !dirty && !subjects.truncated())
+        {
+            Some(cache) => {
                 // Read before any tuple, like the check revision (D6).
                 let (type_revision, membership_revision): (i64, i64) = sqlx::query_as(
                     "SELECT coalesce((SELECT revision FROM core.authz_type_revisions \
@@ -266,18 +271,19 @@ impl Engine {
                 .fetch_one(tx.conn())
                 .await
                 .map_err(internal)?;
-                Some((
+                let key = (
                     household,
                     type_revision,
                     membership_revision,
                     Arc::clone(subjects),
                     type_name.to_owned(),
                     permission.to_owned(),
-                ))
+                );
+                Some((cache, key))
             }
             None => None,
         };
-        if let (Some(cache), Some(key)) = (cache, &key)
+        if let Some((cache, key)) = &cached
             && let Some(set) = cache.0.get(key)
         {
             return Ok(Some(set));
@@ -289,16 +295,14 @@ impl Engine {
             return Ok(None);
         }
         let set: Arc<[Uuid]> = holders.ids.into_iter().collect();
-        if let (Some(cache), Some(key)) = (cache, key)
+        if let Some((cache, key)) = cached
             && set.len() <= MAX_CACHED_SET
         {
             cache.0.insert(key, Arc::clone(&set));
         }
         Ok(Some(set))
     }
-}
 
-impl Engine {
     /// The accounts and links holding `permission` on `object`, each once, sorted:
     /// groups, household audiences and household terms expanded (design D8).
     ///
@@ -312,19 +316,7 @@ impl Engine {
         object: &ObjectRef,
         permission: &str,
     ) -> Result<Vec<SubjectRef>, AuthzError> {
-        let ty = self
-            .schema()
-            .get(&object.type_name)
-            .ok_or_else(|| AuthzError::Undeclared {
-                type_name: object.type_name.clone(),
-                name: None,
-            })?;
-        if ty.permission(permission).is_none() && ty.relation(permission).is_none() {
-            return Err(AuthzError::Undeclared {
-                type_name: object.type_name.clone(),
-                name: Some(permission.to_owned()),
-            });
-        }
+        declared(self.schema(), &object.type_name, permission)?;
         let mut expansion = Expansion {
             schema: self.schema(),
             household: tx.household(),
@@ -435,20 +427,16 @@ impl Expansion<'_> {
                         self.expand(conn, household, p.clone(), depth + 1).await?;
                     }
                     Term::Arrow { tupleset, computed } => {
-                        let parents: Vec<(String, Uuid)> = sqlx::query_as(
-                            "SELECT subject_type, subject_id FROM core.authz_tuples \
-                              WHERE household_id = $1 AND object_type = $2 AND object_id = $3 \
-                                AND relation = $4 AND subject_relation IS NULL \
-                                AND (expires_at IS NULL OR expires_at > clock_timestamp())",
-                        )
-                        .bind(self.household)
-                        .bind(&object.type_name)
-                        .bind(object.id)
-                        .bind(tupleset)
-                        .fetch_all(&mut *conn)
-                        .await
-                        .map_err(internal)?;
-                        for (type_name, id) in parents {
+                        let parents: Vec<(String, Uuid, Option<String>)> = sqlx::query_as(SUBJECTS)
+                            .bind(self.household)
+                            .bind(&object.type_name)
+                            .bind(object.id)
+                            .bind(tupleset)
+                            .fetch_all(&mut *conn)
+                            .await
+                            .map_err(internal)?;
+                        // Arrows follow direct subjects only, as the check does.
+                        for (type_name, id, _) in parents.into_iter().filter(|p| p.2.is_none()) {
                             let parent = ObjectRef::new(type_name, id);
                             self.expand(conn, parent, computed.clone(), depth + 1)
                                 .await?;
@@ -473,13 +461,6 @@ struct Holders {
     ids: BTreeSet<Uuid>,
 }
 
-/// What an arrow edge `(permission node, tupleset, subject type)` already queried.
-#[derive(Debug, Default)]
-struct EdgeSeen {
-    all: bool,
-    ids: BTreeSet<Uuid>,
-}
-
 /// Unexpired direct tuples of one relation on one type naming a subject in the set.
 const SEEDS: &str = "SELECT DISTINCT object_id FROM core.authz_tuples \
     WHERE household_id = $1 AND object_type = $2 AND relation = $3 \
@@ -487,17 +468,11 @@ const SEEDS: &str = "SELECT DISTINCT object_id FROM core.authz_tuples \
           (SELECT * FROM unnest($4::text[], $5::uuid[], $6::text[])) \
       AND (expires_at IS NULL OR expires_at > clock_timestamp())";
 
-/// Objects of a type whose unexpired direct tupleset tuples point at any object of
-/// the subject type (a wildcard seed).
-const ARROW_ALL: &str = "SELECT DISTINCT object_id FROM core.authz_tuples \
+/// Objects of a type whose unexpired direct tupleset tuples point at an object of the
+/// subject type with one of the given IDs, or at any (a wildcard seed) for `NULL`.
+const ARROW: &str = "SELECT DISTINCT object_id FROM core.authz_tuples \
     WHERE household_id = $1 AND relation = $2 AND subject_type = $3 AND object_type = $4 \
-      AND subject_relation IS NULL \
-      AND (expires_at IS NULL OR expires_at > clock_timestamp())";
-
-/// [`ARROW_ALL`] restricted to the given subject IDs.
-const ARROW_IDS: &str = "SELECT DISTINCT object_id FROM core.authz_tuples \
-    WHERE household_id = $1 AND relation = $2 AND subject_type = $3 AND object_type = $4 \
-      AND subject_relation IS NULL AND subject_id = ANY($5) \
+      AND subject_relation IS NULL AND ($5::uuid[] IS NULL OR subject_id = ANY($5)) \
       AND (expires_at IS NULL OR expires_at > clock_timestamp())";
 
 /// Step 2 of D7: seeds from the subject set, propagated along the reverse graph to a
@@ -507,7 +482,11 @@ struct ReverseWalk<'s> {
     household: HouseholdId,
     subjects: &'s SubjectSet,
     holders: HashMap<Node, Holders>,
-    edges: HashMap<(Node, String, String), EdgeSeen>,
+    /// What each arrow edge `(permission node, tupleset, subject type)` already
+    /// queried.
+    edges: HashMap<(Node, String, String), Holders>,
+    /// The subject set as SQL arrays, built once per walk.
+    columns: (Vec<String>, Vec<Uuid>, Vec<String>),
 }
 
 impl<'s> ReverseWalk<'s> {
@@ -518,6 +497,7 @@ impl<'s> ReverseWalk<'s> {
             subjects,
             holders: HashMap::new(),
             edges: HashMap::new(),
+            columns: subjects.columns(),
         }
     }
 
@@ -577,8 +557,10 @@ impl<'s> ReverseWalk<'s> {
             }
             self.holders.insert(node, holders);
         }
-        // Each round takes every permission one step further; MAX_DEPTH + 1 rounds
-        // reach at least as deep as a check does.
+        // Collected target first: evaluate dependencies first, so most schemas settle
+        // in a round or two. Each round takes every permission at least one step
+        // further; MAX_DEPTH + 1 rounds reach at least as deep as a check does.
+        permissions.reverse();
         for round in 0..=MAX_DEPTH {
             let mut changed = false;
             for node in &permissions {
@@ -599,7 +581,7 @@ impl<'s> ReverseWalk<'s> {
         conn: &mut PgConnection,
         node: &Node,
     ) -> Result<BTreeSet<Uuid>, AuthzError> {
-        let (types, ids, relations) = self.subjects.columns();
+        let (types, ids, relations) = &self.columns;
         if types.is_empty() {
             return Ok(BTreeSet::new());
         }
@@ -647,9 +629,6 @@ impl<'s> ReverseWalk<'s> {
                             continue;
                         }
                         let source = (subject.type_name.to_string(), computed.clone());
-                        let Some(source) = self.holders.get(&source).cloned() else {
-                            continue;
-                        };
                         let edge_key = (
                             node.clone(),
                             tupleset.clone(),
@@ -675,36 +654,38 @@ impl<'s> ReverseWalk<'s> {
         &mut self,
         conn: &mut PgConnection,
         edge_key: &(Node, String, String),
-        source: &Holders,
+        source: &Node,
     ) -> Result<Vec<Uuid>, AuthzError> {
-        let edge = self.edges.entry(edge_key.clone()).or_default();
-        if edge.all {
+        let Some(source) = self.holders.get(source) else {
             return Ok(Vec::new());
-        }
-        let ((object_type, _), tupleset, subject_type) = edge_key;
-        let query = if source.all {
+        };
+        let edge = self.edges.entry(edge_key.clone()).or_default();
+        let ids = if edge.all {
+            return Ok(Vec::new());
+        } else if source.all {
             edge.all = true;
-            sqlx::query_scalar(ARROW_ALL)
-                .bind(self.household)
-                .bind(tupleset)
-                .bind(subject_type)
-                .bind(object_type)
+            None
         } else {
             let new: Vec<Uuid> = source.ids.difference(&edge.ids).copied().collect();
             if new.is_empty() {
                 return Ok(Vec::new());
             }
             edge.ids.extend(new.iter().copied());
-            sqlx::query_scalar(ARROW_IDS)
-                .bind(self.household)
-                .bind(tupleset)
-                .bind(subject_type)
-                .bind(object_type)
-                .bind(new)
+            Some(new)
         };
-        query.fetch_all(conn).await.map_err(internal)
+        let ((object_type, _), tupleset, subject_type) = edge_key;
+        sqlx::query_scalar(ARROW)
+            .bind(self.household)
+            .bind(tupleset)
+            .bind(subject_type)
+            .bind(object_type)
+            .bind(ids)
+            .fetch_all(conn)
+            .await
+            .map_err(internal)
     }
 }
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
