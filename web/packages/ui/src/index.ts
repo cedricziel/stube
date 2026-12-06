@@ -1,8 +1,10 @@
 /** `@stube/ui` (design D20): shared Svelte components styled only by design tokens. */
+export { default as Breadcrumbs } from "./Breadcrumbs.svelte";
 export { default as Button } from "./Button.svelte";
 export { default as Checkbox } from "./Checkbox.svelte";
 export { default as Dialog } from "./Dialog.svelte";
 export { default as EmptyState } from "./EmptyState.svelte";
+export { default as GridView } from "./GridView.svelte";
 export { default as Icon } from "./Icon.svelte";
 export { default as IconButton } from "./IconButton.svelte";
 export { default as ListView } from "./ListView.svelte";
@@ -21,6 +23,7 @@ export { default as Toolbar } from "./Toolbar.svelte";
 export { default as Tooltip } from "./Tooltip.svelte";
 export { presentProblem, type ProblemPresentation } from "./problem.ts";
 export type {
+  BreadcrumbItem,
   ButtonProps,
   CollectionProps,
   ControlSize,

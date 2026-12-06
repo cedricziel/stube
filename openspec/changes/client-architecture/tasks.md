@@ -201,7 +201,7 @@ Requires: client-architecture group 18 ("End-to-end harness and fixture modules"
 ## 28. `@stube/ui`: overlays, collections and forms
 
 - [x] 28.1 `MenuButton`/`Menu`, `Dialog`, `Popover`, `Tooltip`, `Tabs`, `Toolbar` using `popover` and `<dialog>`; prove with failing tests `menu.test.ts::enter_opens_arrow_moves_escape_returns_focus`, `dialog.test.ts::traps_focus_and_restores`, `toolbar.test.ts::roving_tabindex`, each with `axe_clean`.
-- [ ] 28.2 Virtualised `ListView` and `GridView` with selection, type-ahead and drag-source support, `Breadcrumbs`; prove with failing tests `list-view.test.ts::shift_arrow_extends_selection_and_announces`, `type_ahead_moves_focus`, `renders_only_visible_rows`.
+- [x] 28.2 Virtualised `ListView` and `GridView` with selection, type-ahead and drag-source support, `Breadcrumbs`; prove with failing tests `list-view.test.ts::shift_arrow_extends_selection_and_announces`, `type_ahead_moves_focus`, `renders_only_visible_rows`.
 - [ ] 28.3 `SchemaForm` (design D21 subset, merge patch of changed keys, pointer errors, read-only fallback); prove with failing tests `schema-form.test.ts::sends_only_changed_keys`, `maps_validation_pointer_to_field`, `one_of_property_is_read_only_json`, `read_only_mode_sends_nothing`.
 - [ ] 28.4 Add the shared components, token roles and accessibility checklist to `.claude/skills/stube-ui/SKILL.md`; verify every component named there exists in `@stube/ui`.
 
