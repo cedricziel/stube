@@ -7,11 +7,14 @@ use std::sync::Arc;
 use prometheus_client::metrics::counter::Counter;
 use sqlx::PgConnection;
 use stube_sdk::BoxFuture;
-use stube_sdk::authz::{AuthzError, ObjectRef, SubjectRef, SubjectType, Term};
+use stube_sdk::authz::{
+    AuthzError, ObjectRef, SubjectRef, SubjectType, Term, TupleKey, TupleWrite,
+};
 use stube_sdk::principal::Role;
 use stube_sdk::{HouseholdId, HouseholdTx, Principal, PrincipalKind};
 use uuid::Uuid;
 
+use crate::consistency::{PrincipalKey, TxAuthz, read_revision};
 use crate::schema::{CompiledSchema, HOUSEHOLD};
 use crate::write::internal;
 
@@ -35,7 +38,7 @@ pub const fn role_relation(role: Role) -> &'static str {
 }
 
 /// `S(principal)`: every subject a tuple may name to grant the principal something.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub struct SubjectSet {
     /// The household it was expanded in; it applies to no other.
     household: Option<HouseholdId>,
@@ -238,8 +241,69 @@ impl Engine {
         permission: &str,
         object: &ObjectRef,
     ) -> Result<bool, AuthzError> {
-        let subjects = expand(tx, principal).await?;
+        let subjects = self.subjects(tx, principal).await?;
         self.check_subjects(tx, &subjects, permission, object).await
+    }
+
+    /// `S(principal)`, expanded once per transaction and revision.
+    async fn subjects(
+        &self,
+        tx: &mut HouseholdTx,
+        principal: &Principal,
+    ) -> Result<Arc<SubjectSet>, AuthzError> {
+        self.sync(tx).await?;
+        let key = PrincipalKey::of(principal);
+        let own = principal.household_id() == Some(tx.household());
+        if let Some(set) = tx.state::<TxAuthz>().subjects.get(&key).filter(|_| own) {
+            return Ok(Arc::clone(set));
+        }
+        let set = Arc::new(expand(tx, principal).await?);
+        tx.state::<TxAuthz>().subjects.insert(key, Arc::clone(&set));
+        Ok(set)
+    }
+
+    /// Reads the household revision for a top-level call (D6).
+    async fn sync(&self, tx: &mut HouseholdTx) -> Result<(), AuthzError> {
+        let household = tx.household();
+        let (conn, state) = tx.conn_and_state::<TxAuthz>();
+        let revision = read_revision(conn, household).await?;
+        state.sync(revision);
+        Ok(())
+    }
+
+    /// Writes tuples (see [`crate::write::write`]) and makes the transaction dirty:
+    /// its memo and subject sets are dropped, and it no longer uses the shared cache.
+    ///
+    /// # Errors
+    ///
+    /// As [`crate::write::write`].
+    pub async fn write(
+        &self,
+        tx: &mut HouseholdTx,
+        actor: &Principal,
+        add: &[TupleWrite],
+        remove: &[TupleKey],
+    ) -> Result<(), AuthzError> {
+        let result = crate::write::write(tx, &self.schema, actor, add, remove).await;
+        tx.state::<TxAuthz>().mark_dirty();
+        result.map(|_| ())
+    }
+
+    /// Removes an object's tuples (see [`crate::write::remove_object`]) and makes
+    /// the transaction dirty.
+    ///
+    /// # Errors
+    ///
+    /// As [`crate::write::remove_object`].
+    pub async fn remove_object(
+        &self,
+        tx: &mut HouseholdTx,
+        actor: &Principal,
+        object: &ObjectRef,
+    ) -> Result<(), AuthzError> {
+        let result = crate::write::remove_object(tx, &self.schema, actor, object).await;
+        tx.state::<TxAuthz>().mark_dirty();
+        result.map(|_| ())
     }
 
     /// [`Engine::check`] for an expanded subject set.
@@ -257,6 +321,7 @@ impl Engine {
         if subjects.household != Some(tx.household()) {
             return Err(AuthzError::HouseholdRequired);
         }
+        self.sync(tx).await?;
         self.walk(tx, subjects, permission, object, Tuples::Live)
             .await
     }
@@ -280,7 +345,7 @@ impl Engine {
         if objects.len() > stube_sdk::authz::MAX_BATCH {
             return Err(AuthzError::BatchTooLarge { got: objects.len() });
         }
-        let subjects = expand(tx, principal).await?;
+        let subjects = self.subjects(tx, principal).await?;
         let mut granted = Vec::with_capacity(objects.len());
         for object in objects {
             granted.push(
@@ -299,19 +364,27 @@ impl Engine {
         object: &ObjectRef,
         tuples: Tuples,
     ) -> Result<bool, AuthzError> {
+        let household = tx.household();
+        let (conn, state) = tx.conn_and_state::<TxAuthz>();
+        // Removed-tuple walks answer another question: they never share the memo.
+        let mut removed_memo = HashMap::new();
+        let memo = match tuples {
+            Tuples::Live => state.memo.entry(Arc::new(subjects.clone())).or_default(),
+            Tuples::WithRemoved => &mut removed_memo,
+        };
         let mut walk = Walk {
             schema: &self.schema,
-            household: tx.household(),
+            household,
             subjects,
             tuples,
             columns: subjects.columns(),
             path: Vec::new(),
-            memo: HashMap::new(),
+            memo,
             nodes: 0,
             depth_exceeded: false,
         };
         let outcome = walk
-            .eval(tx.conn(), object.clone(), permission.to_owned(), 0)
+            .eval(conn, object.clone(), permission.to_owned(), 0)
             .await?;
         // Counted only when a cut decided a denial, or the subject set was cut.
         let cut = walk.depth_exceeded && !outcome.granted;
@@ -365,7 +438,7 @@ struct Walk<'s> {
     columns: (Vec<String>, Vec<Uuid>, Vec<String>),
     /// The nodes on the current path, for cycle cuts.
     path: Vec<(ObjectRef, String)>,
-    memo: HashMap<(ObjectRef, String), bool>,
+    memo: &'s mut HashMap<(ObjectRef, String), bool>,
     /// Nodes evaluated so far, against [`MAX_NODES`].
     nodes: usize,
     depth_exceeded: bool,

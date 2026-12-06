@@ -122,6 +122,24 @@ pub struct HouseholdTx {
     tx: Transaction<'static, Postgres>,
     household: HouseholdId,
     search_path: String,
+    /// Built only by the host (`new` is behind `core-mint`), so only there is it read.
+    #[cfg(any(test, feature = "core-mint"))]
+    state: TxState,
+}
+
+#[cfg(any(test, feature = "core-mint"))]
+/// Per-transaction state core services keep with a transaction (for example the
+/// authorization engine's memo), one value per type; dropped with the transaction.
+#[derive(Default)]
+struct TxState(std::collections::HashMap<std::any::TypeId, Box<dyn std::any::Any + Send>>);
+
+#[cfg(any(test, feature = "core-mint"))]
+impl std::fmt::Debug for TxState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TxState")
+            .field("entries", &self.0.len())
+            .finish()
+    }
 }
 
 impl HouseholdTx {
@@ -129,7 +147,7 @@ impl HouseholdTx {
     #[doc(hidden)]
     #[cfg(any(test, feature = "core-mint"))]
     #[must_use]
-    pub const fn new(
+    pub fn new(
         tx: Transaction<'static, Postgres>,
         household: HouseholdId,
         search_path: String,
@@ -138,7 +156,36 @@ impl HouseholdTx {
             tx,
             household,
             search_path,
+            state: TxState::default(),
         }
+    }
+
+    /// This transaction's state of type `T`, created on first use; for core services
+    /// (behind `core-mint`), which use their own private types as keys.
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "core-mint"))]
+    pub fn state<T: Default + Send + 'static>(&mut self) -> &mut T {
+        self.state
+            .0
+            .entry(std::any::TypeId::of::<T>())
+            .or_insert_with(|| Box::new(T::default()))
+            .downcast_mut::<T>()
+            .unwrap_or_else(|| unreachable!("entries are keyed by their own type"))
+    }
+
+    /// The connection and this transaction's state of type `T` together, so a core
+    /// service can query while it holds its state.
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "core-mint"))]
+    pub fn conn_and_state<T: Default + Send + 'static>(&mut self) -> (&mut PgConnection, &mut T) {
+        let state = self
+            .state
+            .0
+            .entry(std::any::TypeId::of::<T>())
+            .or_insert_with(|| Box::new(T::default()))
+            .downcast_mut::<T>()
+            .unwrap_or_else(|| unreachable!("entries are keyed by their own type"));
+        (&mut self.tx, state)
     }
 
     /// The household this transaction is bound to.

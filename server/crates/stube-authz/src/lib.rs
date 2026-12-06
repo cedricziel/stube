@@ -4,6 +4,7 @@
 
 pub mod builtins;
 pub mod config;
+mod consistency;
 pub mod engine;
 pub mod schema;
 pub mod store;
