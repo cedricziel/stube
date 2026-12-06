@@ -59,13 +59,16 @@ export class ProblemError extends Error {
     );
   }
 
-  /** The response's problem, or null when it is not an `application/problem+json` object. */
+  /**
+   * The response's problem, or null when it is not an `application/problem+json` object. Reads a
+   * clone, so the caller can still read the body.
+   */
   static async fromResponse(response: Response): Promise<ProblemError | null> {
     const type = response.headers.get("content-type") ?? "";
     if (!/^application\/problem\+json\s*(;|$)/i.test(type)) return null;
     let body: unknown;
     try {
-      body = await response.json();
+      body = await response.clone().json();
     } catch {
       return null;
     }

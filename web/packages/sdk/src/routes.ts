@@ -7,7 +7,14 @@ const NAME = "\\{([a-z_][a-z0-9_]*)\\}";
 const PARAM = new RegExp(`^${NAME}$`);
 const PARAMS = new RegExp(NAME, "g");
 
-const segments = (path: string): string[] => path.split("/").slice(1);
+/** The segments of an absolute path, ignoring one trailing slash; null for a relative path. */
+const segments = (path: string): string[] | null =>
+  path.startsWith("/")
+    ? path
+        .replace(/(.)\/$/, "$1")
+        .split("/")
+        .slice(1)
+    : null;
 
 /** Fills every `{name}` of `pattern`, percent-encoding each value as a path segment. */
 export function fillRoute(
@@ -17,6 +24,8 @@ export function fillRoute(
   return pattern.replace(PARAMS, (_, name: string) => {
     const value = params[name];
     if (value === undefined) throw new Error(`no value for {${name}}`);
+    if (value === "" || value === "." || value === "..")
+      throw new Error(`{${name}} cannot be ${JSON.stringify(value)}`);
     // `:` and `@` are valid in a path segment, so global ids stay readable.
     return encodeURIComponent(value).replace(/%3A/g, ":").replace(/%40/g, "@");
   });
@@ -30,7 +39,7 @@ export interface RouteMatch {
 function matchOne(pattern: string, path: string): RouteMatch | null {
   const want = segments(pattern);
   const have = segments(path);
-  if (want.length !== have.length) return null;
+  if (!want || want.length !== have?.length) return null;
   const params: Record<string, string> = {};
   for (const [i, segment] of want.entries()) {
     const value = have[i] ?? "";

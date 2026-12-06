@@ -33,6 +33,8 @@ describe("client routes", () => {
     expect(matchRoute(patterns, "/files/folder")).toBeNull();
     expect(matchRoute(patterns, `/files/folder/${ID}/x`)).toBeNull();
     expect(matchRoute(patterns, "/files")?.pattern).toBe("/files");
+    expect(matchRoute(patterns, "/files/")?.pattern).toBe("/files");
+    expect(matchRoute(["/x"], "files/x")).toBeNull();
   });
 
   it("strips_and_restores_module_prefix", () => {

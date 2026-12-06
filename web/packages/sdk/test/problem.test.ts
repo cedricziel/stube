@@ -42,7 +42,9 @@ describe("ProblemError", () => {
     expect(
       await ProblemError.fromResponse(respond("{}", "application/json")),
     ).toBeNull();
-    expect(await ProblemError.fromResponse(respond("not json"))).toBeNull();
+    const notJson = respond("not json");
+    expect(await ProblemError.fromResponse(notJson)).toBeNull();
+    expect(await notJson.text()).toBe("not json");
   });
 
   it("missing_fields_fall_back_to_the_response", async () => {
