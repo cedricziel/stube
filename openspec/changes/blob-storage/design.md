@@ -215,6 +215,8 @@ CREATE TABLE core.blob_claims (
   PRIMARY KEY (household_id, hash, account_id),
   FOREIGN KEY (household_id, hash) REFERENCES core.blobs ON DELETE RESTRICT
 );
+CREATE INDEX blob_claims_expiry ON core.blob_claims (expires_at);
+CREATE INDEX blob_claims_account ON core.blob_claims (household_id, account_id);
 
 -- One row per (blob, account) that the account pays for: it holds a claim or created a reference.
 CREATE TABLE core.blob_charges (
@@ -224,6 +226,8 @@ CREATE TABLE core.blob_charges (
   PRIMARY KEY (household_id, account_id, hash),
   FOREIGN KEY (household_id, hash) REFERENCES core.blobs ON DELETE RESTRICT
 );
+-- Serves the foreign key and per-blob charge lookups (GC, release).
+CREATE INDEX blob_charges_blob ON core.blob_charges (household_id, hash);
 
 CREATE TABLE core.uploads (
   household_id     uuid   NOT NULL,
@@ -231,9 +235,9 @@ CREATE TABLE core.uploads (
   account_id       uuid   NOT NULL,
   client_id        text   NOT NULL,
   state            text   NOT NULL CHECK (state IN ('open','committing','complete','failed','cancelled','expired')),
-  length           bigint,
-  "offset"         bigint NOT NULL DEFAULT 0,
-  reserved         bigint NOT NULL DEFAULT 0,
+  length           bigint CHECK (length >= 0),
+  "offset"         bigint NOT NULL DEFAULT 0 CHECK ("offset" >= 0),
+  reserved         bigint NOT NULL DEFAULT 0 CHECK (reserved >= 0),
   media_type       text,
   expect_blake3    bytea,
   expect_sha256    bytea,
@@ -262,8 +266,8 @@ CREATE TABLE core.storage_quotas (
 CREATE TABLE core.storage_usage (
   household_id   uuid   NOT NULL,
   account_id     uuid,                                    -- NULL = household (physical) total
-  used_bytes     bigint NOT NULL DEFAULT 0,
-  reserved_bytes bigint NOT NULL DEFAULT 0,
+  used_bytes     bigint NOT NULL DEFAULT 0 CHECK (used_bytes >= 0),
+  reserved_bytes bigint NOT NULL DEFAULT 0 CHECK (reserved_bytes >= 0),
   UNIQUE NULLS NOT DISTINCT (household_id, account_id)
 );
 

@@ -38,18 +38,25 @@ mod tests {
 
     #[test]
     fn blob_migration_contains_no_current_setting_call() {
-        // Policies come only from the core-foundation helpers (R22).
+        // Policies come only from the core-foundation helpers (R22). The startup
+        // `check_schema` test covers what this text check cannot.
         for migration in MIGRATIONS {
-            assert!(
-                !migration.sql.to_lowercase().contains("current_setting"),
-                "{}",
-                migration.name
-            );
-            assert!(
-                !migration.sql.to_uppercase().contains("CREATE POLICY"),
-                "{}",
-                migration.name
-            );
+            let sql = migration
+                .sql
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .to_uppercase();
+            for forbidden in [
+                "CURRENT_SETTING",
+                "CREATE POLICY",
+                "ALTER POLICY",
+                "DROP POLICY",
+                "DISABLE ROW LEVEL SECURITY",
+                "NO FORCE ROW LEVEL SECURITY",
+            ] {
+                assert!(!sql.contains(forbidden), "{}: {forbidden}", migration.name);
+            }
         }
     }
 }
