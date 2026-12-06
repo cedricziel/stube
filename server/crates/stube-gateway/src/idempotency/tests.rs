@@ -253,6 +253,26 @@ mod store {
     }
 
     #[tokio::test]
+    async fn takeover_keeps_the_record_alive_while_it_holds_the_lock() {
+        let fx = Fixture::new().await;
+        fx.execute("k1", 1).await;
+        fx.age(
+            "UPDATE core.idempotency_keys \
+             SET locked_until = now() - interval '1 second', expires_at = now() + interval '1 second'",
+        )
+        .await;
+        fx.execute("k1", 1).await;
+
+        let mut tx = household_tx(&fx.db, fx.household).await;
+        let outlives_lock: bool =
+            sqlx::query_scalar("SELECT expires_at >= locked_until FROM core.idempotency_keys")
+                .fetch_one(tx.conn())
+                .await
+                .unwrap();
+        assert!(outlives_lock);
+    }
+
+    #[tokio::test]
     async fn superseded_ticket_complete_is_ignored() {
         let fx = Fixture::new().await;
         let first = fx.execute("k1", 1).await;

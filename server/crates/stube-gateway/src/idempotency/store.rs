@@ -3,8 +3,8 @@
 use axum::body::Bytes;
 use sha2::{Digest, Sha256};
 use sqlx::postgres::{PgArguments, Postgres};
-use sqlx::query::Query;
-use sqlx::{PgConnection, query};
+use sqlx::query::{Query, QueryAs};
+use sqlx::{PgConnection, query, query_as};
 use stube_db::{Db, DbError, ModuleTxSource};
 use stube_sdk::problem::{CoreProblem, Problem};
 use stube_sdk::scope::{TxScope, TxSource};
@@ -50,6 +50,18 @@ impl RecordKey {
     /// `sql` with this key bound as `$1` to `$4`; further parameters follow from `$5`.
     fn bind(&self, sql: &'static str) -> Query<'_, Postgres, PgArguments> {
         query(sql)
+            .bind(self.household)
+            .bind(self.principal_id)
+            .bind(&self.client_id)
+            .bind(&self.key_hash[..])
+    }
+
+    /// [`RecordKey::bind`] for a query that returns rows of `O`.
+    fn bind_as<O>(&self, sql: &'static str) -> QueryAs<'_, Postgres, O, PgArguments>
+    where
+        O: for<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow>,
+    {
+        query_as(sql)
             .bind(self.household)
             .bind(self.principal_id)
             .bind(&self.client_id)
@@ -126,22 +138,19 @@ impl Idempotency for PgIdempotency {
                     return Ok(execute(scope, record, token));
                 }
 
-                let existing: Option<Existing> = sqlx::query_as(
-                    "SELECT fingerprint, state = 'completed' AS completed, \
+                let existing: Option<Existing> = record
+                    .bind_as(
+                        "SELECT fingerprint, state = 'completed' AS completed, \
                        coalesce(locked_until > now(), false) AS locked, \
                        expires_at < now() AS expired, status, headers::text AS headers, body \
                      FROM core.idempotency_keys \
                      WHERE household_id = $1 AND principal_id = $2 AND client_id = $3 \
                        AND key_hash = $4 \
                      FOR UPDATE",
-                )
-                .bind(record.household)
-                .bind(record.principal_id)
-                .bind(&record.client_id)
-                .bind(&record.key_hash[..])
-                .fetch_optional(&mut *conn)
-                .await
-                .map_err(|e| Problem::internal(&e))?;
+                    )
+                    .fetch_optional(&mut *conn)
+                    .await
+                    .map_err(|e| Problem::internal(&e))?;
                 let Some(existing) = existing else {
                     // Deleted since the insert conflicted: try the insert again.
                     continue;
@@ -162,11 +171,14 @@ impl Idempotency for PgIdempotency {
                 if existing.locked {
                     return Err(Problem::core(CoreProblem::Conflict));
                 }
-                // The request that held the lock is gone: take the key over.
+                // The request that held the lock is gone: take the key over. The record
+                // must outlive the new lock, or a retry would find it expired and run
+                // the request a second time while this one still runs.
                 record
                     .bind(
                         "UPDATE core.idempotency_keys \
-                         SET lock_token = $5, locked_until = now() + interval '60 seconds' \
+                         SET lock_token = $5, locked_until = now() + interval '60 seconds', \
+                           expires_at = greatest(expires_at, now() + interval '60 seconds') \
                          WHERE household_id = $1 AND principal_id = $2 AND client_id = $3 \
                            AND key_hash = $4",
                     )

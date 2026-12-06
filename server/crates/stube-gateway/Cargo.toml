@@ -25,7 +25,8 @@ serde_json.workspace = true
 sha2.workspace = true
 sqlx = { workspace = true, features = ["postgres", "uuid"] }
 stube-db.workspace = true
-stube-sdk.workspace = true
+# `IdemTicket::new`: the idempotency store issues tickets.
+stube-sdk = { workspace = true, features = ["core-mint"] }
 thiserror = "2.0.21"
 time = { version = "0.3.55", features = ["formatting", "macros"] }
 tokio = { version = "1.54.1", features = ["time"] }
@@ -40,11 +41,9 @@ axum = { version = "0.8.9", default-features = false, features = ["json", "match
 http-body-util = { version = "0.1.5", features = ["channel"] }
 # Trusted proxy networks for identity's client IP rule, which the IP limit uses.
 ipnet = "2.12.3"
-serde_json.workspace = true
 stube-db = { workspace = true, features = ["testing"] }
 # Its migrations create `core.memberships`, which the household binding reads.
 stube-identity.workspace = true
-stube-sdk = { workspace = true, features = ["core-mint"] }
 tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "test-util"] }
 tower = { version = "0.5.3", features = ["util"] }
 

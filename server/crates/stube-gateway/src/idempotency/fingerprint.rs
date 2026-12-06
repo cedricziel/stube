@@ -16,13 +16,20 @@ pub fn rest_fingerprint(parts: &Parts, body: &[u8]) -> [u8; 32] {
     // Borrows the path unless it has escapes.
     let path: Cow<'_, [u8]> = percent_encoding::percent_decode_str(parts.uri.path()).into();
     let query = parts.uri.query().unwrap_or_default();
+    // Every value of a repeated header, joined as one field line would carry them.
     let header = |name| {
-        parts
-            .headers
-            .get(name)
-            .map_or(&[][..], http::HeaderValue::as_bytes)
+        let mut joined = Vec::new();
+        for (i, value) in parts.headers.get_all(name).iter().enumerate() {
+            if i > 0 {
+                joined.extend_from_slice(b", ");
+            }
+            joined.extend_from_slice(value.as_bytes());
+        }
+        joined
     };
-    let content_type = header(CONTENT_TYPE).to_ascii_lowercase();
+    let mut content_type = header(CONTENT_TYPE);
+    content_type.make_ascii_lowercase();
+    let if_match = header(IF_MATCH);
 
     let mut hash = Sha256::new();
     for field in [
@@ -30,7 +37,7 @@ pub fn rest_fingerprint(parts: &Parts, body: &[u8]) -> [u8; 32] {
         &path,
         query.as_bytes(),
         &content_type,
-        header(IF_MATCH),
+        &if_match,
         body,
     ] {
         // A body over 4 GiB never reaches here: the body limit is far lower.
@@ -105,6 +112,11 @@ mod tests {
         );
 
         let matched = parts("/api/x", &[("if-match", "\"v1\"")]);
+        let both = parts("/api/x", &[("if-match", "\"v1\""), ("if-match", "\"v2\"")]);
+        assert_ne!(
+            rest_fingerprint(&matched, b""),
+            rest_fingerprint(&both, b"")
+        );
         assert_ne!(
             rest_fingerprint(&matched, b""),
             rest_fingerprint(&parts("/api/x", &[]), b"")
