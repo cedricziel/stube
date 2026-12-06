@@ -40,10 +40,7 @@ async fn require_scope(request: Request, next: Next) -> Response {
         return next.run(request).await;
     };
     let Some(entry) = request.extensions().get::<Arc<RouteEntry>>() else {
-        tracing::error!(
-            path = request.uri().path(),
-            "no route entry for a scope check"
-        );
+        tracing::error!(route = ?crate::auth::template(&request), "no route entry for a scope check");
         return rejection(Problem::core(CoreProblem::Internal));
     };
     let missing: Vec<String> = required(entry, request.method())
@@ -60,7 +57,7 @@ async fn require_scope(request: Request, next: Next) -> Response {
     if let Ok(value) = HeaderValue::from_str(&challenge) {
         rejection(Problem::core(CoreProblem::Forbidden).with_header(WWW_AUTHENTICATE, value))
     } else {
-        // A module declared a scope that is no header text: its bug, not the client's.
+        // Startup validates scope names; one that is no header text is a bug.
         tracing::error!(?missing, "required scopes do not form a header");
         rejection(Problem::core(CoreProblem::Internal))
     }

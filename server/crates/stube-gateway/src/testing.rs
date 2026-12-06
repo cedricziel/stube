@@ -198,6 +198,12 @@ impl FakeVerifier {
         self
     }
 
+    /// Answers `token` with `problem`.
+    pub(crate) fn fail(mut self, token: &str, problem: Problem) -> Self {
+        self.answers.insert(token.to_owned(), Err(problem));
+        self
+    }
+
     /// Counts each call in `calls`.
     pub(crate) fn counting(mut self, calls: Arc<std::sync::atomic::AtomicUsize>) -> Self {
         self.calls = Some(calls);

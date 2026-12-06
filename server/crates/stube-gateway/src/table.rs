@@ -255,8 +255,20 @@ fn meta_problem(meta: &RouteMeta, kind: RouteKind) -> Option<&'static str> {
             Some("protocol routes render their own errors (raw)")
         }
         RouteKind::Protocol if replayed => Some("protocol routes have no idempotency"),
+        _ if !meta.extra_scopes.iter().all(|scope| is_scope_token(scope)) => {
+            Some("extra scopes must be RFC 6749 scope tokens")
+        }
         _ => None,
     }
+}
+
+/// Whether `scope` is one RFC 6749 §3.3 scope token: printable ASCII except space,
+/// `"` and `\\`, so it can be quoted in a `WWW-Authenticate` challenge.
+fn is_scope_token(scope: &str) -> bool {
+    !scope.is_empty()
+        && scope
+            .bytes()
+            .all(|b| (0x21..=0x7e).contains(&b) && b != b'"' && b != b'\\')
 }
 
 /// Collects one kind's errors: per-route problems, routes whose key is taken, and
@@ -641,6 +653,17 @@ mod tests {
         })]);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].2, "a non-streaming route needs a positive timeout");
+    }
+
+    #[test]
+    fn extra_scope_that_is_no_scope_token_fails_startup() {
+        for scope in ["", "admin write", "files:\"x"] {
+            let all = contributions(vec![TestModule::new("files", move |c| {
+                let meta = RouteMeta::rest(&Method::GET).with_extra_scope(scope);
+                c.add(rest(1, Method::GET, "/x", "x").with_meta(meta));
+            })]);
+            assert!(all.is_err(), "{scope:?}");
+        }
     }
 
     #[test]

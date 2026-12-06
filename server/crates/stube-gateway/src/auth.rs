@@ -7,16 +7,20 @@
 //! ones included: a client must not mistake an expired token for anonymous access.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::Router;
-use axum::extract::Request;
+
+use axum::extract::{MatchedPath, Request};
 use axum::middleware::{self, Next};
 use axum::response::Response;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use http::HeaderValue;
 use http::header::{AUTHORIZATION, WWW_AUTHENTICATE};
-use http::{HeaderValue, StatusCode};
-use stube_sdk::{AppPasswordVerifier, AuthMethods, CoreProblem, Principal, Problem, TokenVerifier};
+use stube_sdk::{
+    AppPasswordVerifier, AuthMethods, BoxFuture, CoreProblem, Principal, Problem, TokenVerifier,
+};
 
 use crate::errors::rejection;
 use crate::table::RouteEntry;
@@ -109,15 +113,15 @@ pub(crate) fn with_authentication(routes: Router, verifiers: Verifiers) -> Route
 }
 
 /// The credentials of a request.
-enum Credentials<'a> {
+enum Credentials {
     None,
-    Bearer(&'a str),
+    Bearer(String),
     Basic(String, String),
     /// An `Authorization` header this gateway cannot read.
     Malformed,
 }
 
-fn credentials(request: &Request) -> Credentials<'_> {
+fn credentials(request: &Request) -> Credentials {
     let Some(header) = request.headers().get(AUTHORIZATION) else {
         return Credentials::None;
     };
@@ -126,7 +130,7 @@ fn credentials(request: &Request) -> Credentials<'_> {
     };
     let value = value.trim();
     if scheme.eq_ignore_ascii_case("bearer") && !value.is_empty() {
-        Credentials::Bearer(value)
+        Credentials::Bearer(value.to_owned())
     } else if scheme.eq_ignore_ascii_case("basic") {
         STANDARD
             .decode(value)
@@ -144,35 +148,61 @@ fn credentials(request: &Request) -> Credentials<'_> {
     }
 }
 
+/// How long a verifier may take; its store is a database, which may stall.
+const VERIFY_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The matched path template, for logs: paths can name private files.
+pub(crate) fn template(request: &Request) -> Option<String> {
+    request
+        .extensions()
+        .get::<MatchedPath>()
+        .map(|matched| matched.as_str().to_owned())
+}
+
+/// `verifying`, or `500 internal` once [`VERIFY_TIMEOUT`] passes.
+async fn within_limit(
+    verifying: BoxFuture<'_, Result<Principal, Problem>>,
+    route: Option<&str>,
+) -> Result<Principal, Problem> {
+    tokio::time::timeout(VERIFY_TIMEOUT, verifying)
+        .await
+        .unwrap_or_else(|_| {
+            tracing::error!(?route, "credential verification timed out");
+            Err(Problem::core(CoreProblem::Internal))
+        })
+}
+
 async fn authenticate(verifiers: &Verifiers, mut request: Request, next: Next) -> Response {
     let Some(entry) = request.extensions().get::<Arc<RouteEntry>>().cloned() else {
-        tracing::error!(
-            path = request.uri().path(),
-            "no route entry to authenticate"
-        );
+        tracing::error!(route = ?template(&request), "no route entry to authenticate");
         return rejection(Problem::core(CoreProblem::Internal));
     };
     let app_passwords = entry.meta.auth == AuthMethods::BearerOrAppPassword;
+    let route = template(&request);
     let verified = match credentials(&request) {
         Credentials::None if app_passwords => return challenge(app_passwords, None),
         Credentials::None => None,
-        Credentials::Bearer(token) => Some(verifiers.token.verify(token).await),
-        Credentials::Basic(user, password) if app_passwords => {
-            Some(verifiers.app_password.verify(&user, &password).await)
+        Credentials::Bearer(token) => {
+            Some(within_limit(verifiers.token.verify(&token), route.as_deref()).await)
         }
-        Credentials::Basic(..) | Credentials::Malformed => {
-            return challenge(app_passwords, Some("invalid_token"));
-        }
+        Credentials::Basic(user, password) if app_passwords => Some(
+            within_limit(
+                verifiers.app_password.verify(&user, &password),
+                route.as_deref(),
+            )
+            .await,
+        ),
+        Credentials::Basic(..) => return challenge(app_passwords, Some("invalid_token")),
+        Credentials::Malformed => return challenge(app_passwords, Some("invalid_request")),
     };
     match verified {
         None => {}
         Some(Ok(principal)) => {
             request.extensions_mut().insert::<Principal>(principal);
         }
-        // Anything but a rejection (the verifier's store is down) passes as it is.
-        Some(Err(problem)) if problem.status() != StatusCode::UNAUTHORIZED => {
-            return rejection(problem);
-        }
+        // A failure of the verifier itself (its store is down) passes as it is; every
+        // other answer is a rejection of the credential.
+        Some(Err(problem)) if problem.status().is_server_error() => return rejection(problem),
         Some(Err(_)) => return challenge(app_passwords, Some("invalid_token")),
     }
     next.run(request).await
@@ -203,7 +233,7 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use axum::routing::{any, get};
-    use http::Method;
+    use http::{Method, StatusCode};
     use stube_sdk::openapi::openapi::path::Operation;
     use stube_sdk::{GlobalId, HouseholdId, ProtocolSpec, RouteMeta, RouteSpec};
 
@@ -280,7 +310,9 @@ mod tests {
             FakeVerifier::default()
                 .accept("good", user("tok-1", &["files:read"]))
                 .accept("link", link)
-                .reject("expired"),
+                .reject("expired")
+                .fail("forbidden", Problem::core(CoreProblem::Forbidden))
+                .fail("broken", Problem::core(CoreProblem::Internal)),
             FakeAppPasswordVerifier::default().accept(
                 "alice",
                 "pw",
@@ -324,7 +356,7 @@ mod tests {
 
     #[tokio::test]
     async fn verifier_rejection_is_401_invalid_token() {
-        for token in ["Bearer expired", "Bearer unknown", "Token x", "Bearer"] {
+        for token in ["Bearer expired", "Bearer unknown", "Bearer forbidden"] {
             let (status, headers, body) = send(
                 app(),
                 "GET",
@@ -338,6 +370,40 @@ mod tests {
             assert_eq!(headers.get_all(WWW_AUTHENTICATE).iter().count(), 1);
             assert!(body.contains("urn:stube:problem:unauthenticated"), "{body}");
         }
+    }
+
+    #[tokio::test]
+    async fn malformed_credentials_are_401_invalid_request() {
+        for value in ["Token x", "Bearer", "Basic not-base64!"] {
+            let (status, headers, _) = send(
+                app(),
+                "GET",
+                "/api/files/v1/me",
+                &[("authorization", value)],
+            )
+            .await;
+
+            assert_eq!(status, StatusCode::UNAUTHORIZED, "{value}");
+            assert_eq!(
+                headers[WWW_AUTHENTICATE],
+                "Bearer error=\"invalid_request\""
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn verifier_failure_passes_as_internal() {
+        let (status, headers, body) = send(
+            app(),
+            "GET",
+            "/api/files/v1/me",
+            &[("authorization", "Bearer broken")],
+        )
+        .await;
+
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(headers.get(WWW_AUTHENTICATE).is_none());
+        assert!(body.contains("urn:stube:problem:internal"), "{body}");
     }
 
     #[tokio::test]
