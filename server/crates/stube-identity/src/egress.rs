@@ -57,6 +57,42 @@ pub enum EgressError {
     Failed(String),
 }
 
+/// A fetched document and how long its server allows caching it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Fetched {
+    /// The body of the 200 answer.
+    pub body: Vec<u8>,
+    /// `Cache-Control: max-age` in seconds; 0 for `no-store`/`no-cache`,
+    /// `None` when absent.
+    pub max_age: Option<u64>,
+}
+
+impl Fetched {
+    /// A document with its cache lifetime.
+    #[must_use]
+    pub fn new(body: Vec<u8>, max_age: Option<u64>) -> Self {
+        Self { body, max_age }
+    }
+}
+
+/// `Cache-Control: max-age`, or 0 when the answer must not be cached.
+fn max_age(headers: &http::HeaderMap) -> Option<u64> {
+    let mut found = None;
+    for value in headers.get_all(http::header::CACHE_CONTROL) {
+        for directive in value.to_str().unwrap_or("").split(',') {
+            let directive = directive.trim().to_ascii_lowercase();
+            if directive == "no-store" || directive == "no-cache" {
+                return Some(0);
+            }
+            if let Some(secs) = directive.strip_prefix("max-age=") {
+                found = secs.trim_matches('"').parse().ok().or(found);
+            }
+        }
+    }
+    found
+}
+
 /// The guarded HTTP client. Build one and share its clones: building loads
 /// the system root certificates, and clones share one connection pool.
 #[derive(Debug, Clone)]
@@ -153,7 +189,7 @@ impl Egress {
     /// # Errors
     ///
     /// [`EgressError`] naming the rule or failure.
-    pub async fn get(&self, url: &Url) -> Result<Vec<u8>, EgressError> {
+    pub async fn get(&self, url: &Url) -> Result<Fetched, EgressError> {
         if url.scheme() != "https" {
             return Err(EgressError::NotHttps);
         }
@@ -185,7 +221,7 @@ impl Egress {
 
 /// The body of a 200 answer of at most [`MAX_BODY`] bytes. A redirect is an
 /// error like any other status, since the client follows none.
-async fn read_body(mut response: reqwest::Response) -> Result<Vec<u8>, EgressError> {
+async fn read_body(mut response: reqwest::Response) -> Result<Fetched, EgressError> {
     if response.status() != http::StatusCode::OK {
         return Err(EgressError::Status(response.status().as_u16()));
     }
@@ -202,7 +238,7 @@ async fn read_body(mut response: reqwest::Response) -> Result<Vec<u8>, EgressErr
         }
         body.extend_from_slice(&chunk);
     }
-    Ok(body)
+    Ok(Fetched::new(body, max_age(response.headers())))
 }
 
 fn classify(error: &reqwest::Error) -> EgressError {
@@ -379,6 +415,7 @@ mod tests {
                 http::Response::builder()
                     .status(status)
                     .header(http::header::LOCATION, "https://10.0.0.1/")
+                    .header(http::header::CACHE_CONTROL, "public, max-age=600")
                     .body(body)
                     .unwrap(),
             )
@@ -393,12 +430,12 @@ mod tests {
         );
         assert_eq!(
             read_body(answer(200, b"{}".to_vec())).await,
-            Ok(b"{}".to_vec())
+            Ok(Fetched::new(b"{}".to_vec(), Some(600)))
         );
         assert_eq!(
             read_body(answer(200, vec![b'x'; MAX_BODY]))
                 .await
-                .map(|b| b.len()),
+                .map(|f| f.body.len()),
             Ok(MAX_BODY)
         );
     }

@@ -213,6 +213,25 @@ pub(crate) struct NewDynamicClient {
     pub id_token_alg: KeyAlg,
 }
 
+/// SQL: client `c` holds no grant (consent, code, refresh family or device
+/// authorization), so deleting it revokes nothing.
+macro_rules! holds_no_grant {
+    () => {
+        "NOT EXISTS (SELECT 1 FROM core.consent_grants g WHERE g.client_id = c.id) \
+         AND NOT EXISTS (SELECT 1 FROM core.authorization_codes a WHERE a.client_id = c.id) \
+         AND NOT EXISTS (SELECT 1 FROM core.refresh_families f WHERE f.client_id = c.id) \
+         AND NOT EXISTS (SELECT 1 FROM core.device_authorizations d WHERE d.client_id = c.id)"
+    };
+}
+
+/// The columns a [`Row`] decodes.
+macro_rules! client_columns {
+    () => {
+        "id, kind, name, redirect_uris, grant_types, auth_method, id_token_alg, created_at, \
+         last_used_at"
+    };
+}
+
 /// The client registry.
 #[derive(Clone)]
 pub struct Clients {
@@ -332,14 +351,11 @@ impl Clients {
     /// [`ClientError::Db`].
     pub async fn sweep_unused(&self) -> Result<u64, ClientError> {
         let mut tx = self.db.instance_tx().await?;
-        let deleted = sqlx::query(
+        let deleted = sqlx::query(concat!(
             "DELETE FROM core.oauth_clients c \
-             WHERE kind = $1 AND last_used_at IS NULL AND created_at < $2 \
-             AND NOT EXISTS (SELECT 1 FROM core.consent_grants g WHERE g.client_id = c.id) \
-             AND NOT EXISTS (SELECT 1 FROM core.authorization_codes a WHERE a.client_id = c.id) \
-             AND NOT EXISTS (SELECT 1 FROM core.refresh_families f WHERE f.client_id = c.id) \
-             AND NOT EXISTS (SELECT 1 FROM core.device_authorizations d WHERE d.client_id = c.id)",
-        )
+             WHERE kind = $1 AND last_used_at IS NULL AND created_at < $2 AND ",
+            holds_no_grant!()
+        ))
         .bind(ClientKind::Dynamic.as_str())
         .bind(self.clock.now() - UNUSED_CLIENT_TTL)
         .execute(tx.conn())
@@ -356,15 +372,101 @@ impl Clients {
     /// [`ClientError::Db`] or [`ClientError::Corrupt`].
     pub async fn get(&self, id: &str) -> Result<Option<Client>, ClientError> {
         let mut tx = self.db.instance_tx().await?;
-        let row: Option<Row> = sqlx::query_as(
-            "SELECT id, kind, name, redirect_uris, grant_types, auth_method, \
-             id_token_alg, created_at, last_used_at FROM core.oauth_clients WHERE id = $1",
-        )
+        let row: Option<Row> = sqlx::query_as(concat!(
+            "SELECT ",
+            client_columns!(),
+            " FROM core.oauth_clients WHERE id = $1"
+        ))
         .bind(id)
         .fetch_optional(tx.conn())
         .await?;
         tx.commit().await?;
         row.map(decode).transpose()
+    }
+
+    /// The Client ID Metadata Document client `id` while its cached document
+    /// is fresh, marked as used now (for least-recently-used eviction).
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::Db`] or [`ClientError::Corrupt`].
+    pub(crate) async fn fresh_cimd(&self, id: &str) -> Result<Option<Client>, ClientError> {
+        let now = self.clock.now();
+        let mut tx = self.db.instance_tx().await?;
+        let row: Option<Row> = sqlx::query_as(concat!(
+            "UPDATE core.oauth_clients SET last_used_at = $3 \
+             WHERE id = $1 AND kind = $2 AND metadata_expires_at > $3 RETURNING ",
+            client_columns!()
+        ))
+        .bind(id)
+        .bind(ClientKind::Cimd.as_str())
+        .bind(now)
+        .fetch_optional(tx.conn())
+        .await?;
+        tx.commit().await?;
+        row.map(decode).transpose()
+    }
+
+    /// Stores a fetched Client ID Metadata Document as client `id` until
+    /// `expires_at`, then evicts the least recently used documents beyond
+    /// `cap` among those holding no grant, so eviction never revokes access.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::Db`], or [`ClientError::Corrupt`] when a client of
+    /// another kind holds `id` (impossible for an `https` URL).
+    pub(crate) async fn store_cimd(
+        &self,
+        id: &str,
+        new: NewDynamicClient,
+        expires_at: OffsetDateTime,
+        cap: u32,
+    ) -> Result<Client, ClientError> {
+        let now = self.clock.now();
+        let mut tx = self.db.instance_tx().await?;
+        // One writer at a time, so concurrent stores cannot both skip eviction.
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('stube/identity/cimd', 0))")
+            .execute(tx.conn())
+            .await?;
+        let row: Option<Row> = sqlx::query_as(concat!(
+            "INSERT INTO core.oauth_clients (id, kind, name, redirect_uris, grant_types, \
+             auth_method, id_token_alg, metadata_expires_at, created_at, last_used_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9) \
+             ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, \
+             redirect_uris = EXCLUDED.redirect_uris, grant_types = EXCLUDED.grant_types, \
+             auth_method = EXCLUDED.auth_method, id_token_alg = EXCLUDED.id_token_alg, \
+             metadata_expires_at = EXCLUDED.metadata_expires_at, last_used_at = EXCLUDED.last_used_at \
+             WHERE oauth_clients.kind = EXCLUDED.kind RETURNING ",
+            client_columns!()
+        ))
+        .bind(id)
+        .bind(ClientKind::Cimd.as_str())
+        .bind(&new.name)
+        .bind(&new.redirect_uris)
+        .bind(&new.grant_types)
+        .bind(new.auth_method)
+        .bind(new.id_token_alg.as_str())
+        .bind(expires_at)
+        .bind(now)
+        .fetch_optional(tx.conn())
+        .await?;
+        let Some(row) = row else {
+            return Err(ClientError::Corrupt(id.to_owned()));
+        };
+        sqlx::query(concat!(
+            "DELETE FROM core.oauth_clients WHERE id IN ( \
+               SELECT id FROM core.oauth_clients c WHERE kind = $1 AND id <> $2 AND ",
+            holds_no_grant!(),
+            " ORDER BY last_used_at NULLS FIRST, id \
+               LIMIT GREATEST((SELECT count(*) FROM core.oauth_clients WHERE kind = $1) - $3, 0))"
+        ))
+        .bind(ClientKind::Cimd.as_str())
+        .bind(id)
+        .bind(i64::from(cap))
+        .execute(tx.conn())
+        .await?;
+        tx.commit().await?;
+        decode(row)
     }
 
     /// Deletes the client `id` and, through the foreign keys, its consent
