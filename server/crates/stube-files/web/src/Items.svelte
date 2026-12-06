@@ -1,0 +1,260 @@
+<script lang="ts">
+  import { EmptyState, GridView, Icon, ListView } from "@stube/ui";
+  import type { FileNode } from "./api.ts";
+  import {
+    type SortKey,
+    type Formats,
+    iconOf,
+    kindOf,
+  } from "./format.ts";
+
+  let {
+    items,
+    label,
+    view,
+    selected = $bindable([]),
+    sort,
+    descending,
+    onsort,
+    onopen,
+    tapToOpen = false,
+    formats,
+  }: {
+    /** Already filtered and sorted. */
+    items: readonly FileNode[];
+    label: string;
+    view: "list" | "grid";
+    selected?: readonly string[];
+    sort: SortKey;
+    descending: boolean;
+    onsort: (key: SortKey) => void;
+    onopen: (item: FileNode) => void;
+    /** On a touch screen a tap opens; a double tap zooms instead of activating. */
+    tapToOpen?: boolean;
+    formats: Formats;
+  } = $props();
+
+  const COLUMNS: readonly [SortKey, string][] = [
+    ["name", "Name"],
+    ["modified", "Modified"],
+    ["size", "Size"],
+    ["kind", "Kind"],
+  ];
+
+  function ontap(event: MouseEvent): void {
+    if (!tapToOpen || !(event.target instanceof Element)) return;
+    const id =
+      event.target.closest<HTMLElement>("[data-node]")?.dataset["node"];
+    const item = items.find((candidate) => candidate.id === id);
+    if (item) onopen(item);
+  }
+
+  const common = $derived({
+    label,
+    items,
+    key: (item: FileNode) => item.id,
+    textOf: (item: FileNode) => item.name,
+    onactivate: onopen,
+  });
+</script>
+
+{#snippet empty()}
+  <EmptyState
+    icon="folder"
+    title="This folder is empty"
+    description="Files you add here appear in this list."
+  />
+{/snippet}
+
+<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+<div
+  class="items {view}"
+  class:headed={view === "list" && items.length > 0}
+  onclick={ontap}
+>
+  {#if view === "list"}
+    {#if items.length > 0}
+      <div class="header" role="presentation">
+        {#each COLUMNS as [key, name] (key)}
+          <button
+            type="button"
+            class="column {key}"
+            aria-label="Sort by {name.toLowerCase()}"
+            aria-pressed={sort === key}
+            onclick={() => {
+              onsort(key);
+            }}
+          >
+            {name}
+            {#if sort === key}
+              <Icon
+                name={descending ? "chevron-down" : "chevron-up"}
+                size="sm"
+              />
+            {/if}
+          </button>
+        {/each}
+      </div>
+    {/if}
+    <div class="body">
+      <ListView {...common} bind:selected rowHeight={44} {empty}>
+        {#snippet row(item: FileNode)}
+          <div class="row" data-node={item.id}>
+            <span class="title">
+              <Icon name={iconOf(item)} />
+              <span class="name">{item.name}</span>
+            </span>
+            <span class="meta modified">
+              {formats.date(item.modified_at)}
+            </span>
+            <span class="meta size">{formats.size(item.size)}</span>
+            <span class="meta kind">{kindOf(item)}</span>
+          </div>
+        {/snippet}
+      </ListView>
+    </div>
+  {:else}
+    <div class="body">
+      <GridView
+        {...common}
+        bind:selected
+        cellWidth={128}
+        rowHeight={120}
+        {empty}
+      >
+        {#snippet row(item: FileNode)}
+          <div class="tile" data-node={item.id}>
+            <span class="glyph"><Icon name={iconOf(item)} size="lg" /></span>
+            <span class="name">{item.name}</span>
+          </div>
+        {/snippet}
+      </GridView>
+    </div>
+  {/if}
+</div>
+
+<style>
+  .items {
+    display: grid;
+    grid-template-rows: 1fr;
+    min-block-size: 0;
+    block-size: 100%;
+  }
+
+  .headed {
+    grid-template-rows: auto 1fr;
+  }
+
+  .body {
+    min-block-size: 0;
+  }
+
+  .header,
+  .row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 11rem 6rem 5rem;
+    gap: var(--space-3);
+    align-items: center;
+    padding-inline: var(--space-3);
+  }
+
+  .header {
+    border-block-end: 1px solid var(--line);
+  }
+
+  .column {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+    padding: var(--space-2) 0;
+    border: 0;
+    background: none;
+    color: var(--ink-muted);
+    font: var(--type-label);
+    text-align: start;
+  }
+
+  .column.size {
+    justify-content: end;
+  }
+
+  .column[aria-pressed="true"] {
+    color: var(--ink);
+  }
+
+  /* Collection rows are flex items with their own padding. */
+  .row {
+    flex: 1;
+    block-size: 100%;
+    padding-inline: 0;
+  }
+
+  .title {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-inline-size: 0;
+  }
+
+  .name {
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .meta {
+    overflow: hidden;
+    color: var(--ink-muted);
+    font: var(--type-meta);
+    white-space: nowrap;
+  }
+
+  .size {
+    text-align: end;
+  }
+
+  .tile {
+    flex: 1;
+    display: grid;
+    justify-items: center;
+    align-content: center;
+    gap: var(--space-2);
+    block-size: 100%;
+    padding: var(--space-2);
+    text-align: center;
+  }
+
+  .tile .name {
+    display: -webkit-box;
+    max-inline-size: 100%;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .glyph {
+    display: grid;
+    place-items: center;
+    inline-size: 3rem;
+    block-size: 3rem;
+    border-radius: var(--radius-md);
+    background: var(--accent-soft);
+    color: var(--accent-ink);
+  }
+
+  /* Narrow windows and phones keep the name and the size. */
+  @container files (inline-size < 560px) {
+    .header,
+    .row {
+      grid-template-columns: minmax(0, 1fr) 5rem;
+    }
+
+    .modified,
+    .kind {
+      display: none;
+    }
+  }
+</style>

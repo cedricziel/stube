@@ -1,0 +1,97 @@
+/** How the Files window shows sizes, dates and kinds. */
+import type { IconName } from "@stube/ui";
+import type { FileNode } from "./api.ts";
+
+const UNITS = ["byte", "kilobyte", "megabyte", "gigabyte", "terabyte"] as const;
+
+/** A window's formatters, built once for its locale and time zone. */
+export class Formats {
+  readonly #units: Intl.NumberFormat[];
+  readonly #date: Intl.DateTimeFormat;
+  readonly collator: Intl.Collator;
+
+  constructor(locale: string, timeZone: string) {
+    this.#units = UNITS.map(
+      (unit, i) =>
+        new Intl.NumberFormat(locale, {
+          style: "unit",
+          unit,
+          unitDisplay: i === 0 ? "long" : "short",
+          maximumFractionDigits: i === 0 ? 0 : 1,
+        }),
+    );
+    this.#date = new Intl.DateTimeFormat(locale, {
+      dateStyle: "medium",
+      timeStyle: "short",
+      timeZone,
+    });
+    this.collator = new Intl.Collator(locale, {
+      numeric: true,
+      sensitivity: "base",
+    });
+  }
+
+  /** Decimal units, as desktop file managers show them: 2 500 000 bytes is 2.5 MB. */
+  size(bytes: number | null): string {
+    if (bytes === null) return "";
+    let value = bytes;
+    let unit = 0;
+    // Compare the shown value, so 999.96 kB moves up to "1 MB" instead of showing "1,000 kB".
+    while (Math.round(value * 10) / 10 >= 1000 && unit < UNITS.length - 1) {
+      value /= 1000;
+      unit += 1;
+    }
+    return (this.#units[unit] ?? this.#units[0])?.format(value) ?? "";
+  }
+
+  date(iso: string): string {
+    return this.#date.format(new Date(iso));
+  }
+}
+
+/** A short kind for the list's Kind column. */
+export function kindOf(node: FileNode): string {
+  if (node.kind === "folder") return "Folder";
+  const type = node.media_type ?? "";
+  if (type.startsWith("image/")) return "Image";
+  if (type.startsWith("audio/")) return "Audio";
+  if (type.startsWith("video/")) return "Video";
+  if (type === "application/pdf") return "PDF";
+  if (type.startsWith("text/")) return "Text";
+  return "File";
+}
+
+export function iconOf(node: FileNode): IconName {
+  if (node.kind === "folder") return "folder";
+  const type = node.media_type ?? "";
+  if (type.startsWith("image/")) return "photos";
+  if (type.startsWith("audio/")) return "music";
+  if (type.startsWith("text/") || type === "application/pdf")
+    return "file-text";
+  return "file";
+}
+
+export type SortKey = "name" | "modified" | "size" | "kind";
+
+/** Folders first, then by `key`; names break ties. */
+export function sortNodes(
+  nodes: readonly FileNode[],
+  key: SortKey,
+  descending: boolean,
+  collator: Intl.Collator,
+): FileNode[] {
+  // Each item's kind is worked out once, not in every comparison.
+  const kinds = key === "kind" ? new Map(nodes.map((n) => [n, kindOf(n)])) : null;
+  const by = (a: FileNode, b: FileNode): number => {
+    if (key === "modified")
+      return Date.parse(a.modified_at) - Date.parse(b.modified_at);
+    if (key === "size") return (a.size ?? 0) - (b.size ?? 0);
+    if (kinds) return collator.compare(kinds.get(a) ?? "", kinds.get(b) ?? "");
+    return 0;
+  };
+  return [...nodes].sort((a, b) => {
+    if (a.kind !== b.kind) return a.kind === "folder" ? -1 : 1;
+    const order = by(a, b) || collator.compare(a.name, b.name);
+    return descending ? -order : order;
+  });
+}

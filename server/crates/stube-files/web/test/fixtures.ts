@@ -39,13 +39,19 @@ export const childrenPath = (folder: string, query = ""): string =>
 export const nodePath = (id: string): string =>
   `GET /api/files/v1/nodes/${encodeURIComponent(id)}`;
 
-/** A folder's fixtures: its stat and one page of children. */
+export const pathPath = (id: string): string =>
+  `GET /api/files/v1/nodes/${encodeURIComponent(id)}/path`;
+export const SETTINGS = "GET /api/v1/settings/files";
+
+/** A folder's fixtures: its stat, its ancestors and one page of children. */
 export function folder(
   self: FileNode,
   children: readonly FileNode[],
+  ancestors: readonly FileNode[] = [],
 ): Record<string, unknown> {
   return {
     [nodePath(self.id)]: self,
+    [pathPath(self.id)]: { items: ancestors },
     [childrenPath(self.id)]: {
       items: children,
       next_cursor: null,
@@ -54,15 +60,26 @@ export function folder(
   };
 }
 
+export const FAMILY = folderId(90);
+
+export const SPACES_PATH = "GET /api/files/v1/spaces";
+
 export const SPACES = {
-  "GET /api/files/v1/spaces": {
-    items: [{ id: "sp_home", kind: "home", name: null, root: HOME, state: "s1" }],
+  [SPACES_PATH]: {
+    items: [
+      { id: "sp_home", kind: "home", name: null, root: HOME, state: "s1" },
+      {
+        id: "sp_family",
+        kind: "shared",
+        name: "Family",
+        root: FAMILY,
+        state: "s1",
+      },
+    ],
   },
 };
 
-export function filesContext(
-  options: Omit<TestContextOptions, "module"> = {},
-) {
+export function filesContext(options: Omit<TestContextOptions, "module"> = {}) {
   return createTestContext({
     module: { id: "files", version: "0.1.0" },
     ...options,

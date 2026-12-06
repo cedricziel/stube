@@ -39,7 +39,9 @@ function open(route: string, fixtures: Record<string, unknown> = api) {
 }
 
 const names = (el: HTMLElement): string[] =>
-  [...el.querySelectorAll("[data-node]")].map((e) => e.textContent.trim());
+  [...el.querySelectorAll("[data-node] .name")].map((e) =>
+    e.textContent.trim(),
+  );
 
 describe("Files bundle", () => {
   it("two_windows_keep_independent_state", async () => {
@@ -52,10 +54,10 @@ describe("Files bundle", () => {
 
     await a.handle.unmount();
     const year = [...b.el.querySelectorAll<HTMLElement>("[data-node]")].find(
-      (e) => e.textContent.trim() === "2024",
+      (e) => e.querySelector(".name")?.textContent.trim() === "2024",
     );
     if (!year) throw new Error("no 2024 row");
-    fireEvent.click(year);
+    fireEvent.dblClick(year);
     await waitFor(() => {
       expect(names(b.el)).toEqual(["receipt.pdf"]);
     });
@@ -68,7 +70,7 @@ describe("Files bundle", () => {
   it("root_route_shows_home", async () => {
     const { el, ctx } = open("/");
     await waitFor(() => {
-      expect(names(el)).toEqual(["Photos", "Documents"]);
+      expect(names(el)).toEqual(["Documents", "Photos"]);
     });
     expect(ctx.calls.window).toContainEqual(["setTitle", "Home"]);
   });
@@ -76,7 +78,11 @@ describe("Files bundle", () => {
   it("follows_every_page_of_a_folder", async () => {
     const { el } = open(`/folder/${DOCS.id}`, {
       ...api,
-      [childrenPath(DOCS.id)]: { items: [YEAR], next_cursor: "c 1", state: "s1" },
+      [childrenPath(DOCS.id)]: {
+        items: [YEAR],
+        next_cursor: "c 1",
+        state: "s1",
+      },
       [childrenPath(DOCS.id, "&cursor=c%201")]: {
         items: [node(fileId(6), "taxes.pdf")],
         next_cursor: null,
@@ -103,7 +109,11 @@ describe("Files bundle", () => {
               },
               { status: 500 },
             )
-          : Response.json({ items: [node(fileId(5), "beach.jpg")], next_cursor: null, state: "s1" });
+          : Response.json({
+              items: [node(fileId(5), "beach.jpg")],
+              next_cursor: null,
+              state: "s1",
+            });
       },
     });
     const retry = await waitFor(() => {
@@ -137,7 +147,7 @@ describe("Files bundle", () => {
       if (!found) throw new Error("no row");
       return found;
     });
-    fireEvent.click(row);
+    fireEvent.dblClick(row);
     await waitFor(() => {
       expect(base.calls.toast).toEqual([
         { message: "beach.jpg could not be opened.", opts: { kind: "error" } },

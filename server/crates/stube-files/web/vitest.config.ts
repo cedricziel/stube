@@ -8,5 +8,6 @@ export default defineProject({
     name: "files",
     environment: "jsdom",
     include: ["test/**/*.test.ts"],
+    setupFiles: ["test/setup.ts"],
   },
 });
