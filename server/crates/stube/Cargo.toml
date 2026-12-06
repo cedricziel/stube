@@ -14,6 +14,7 @@ kind = "bin"
 axum = "0.8.9"
 figment = { version = "0.10.19", features = ["parse-value", "toml"] }
 ipnet = { version = "2.12.3", features = ["serde"] }
+prometheus-client.workspace = true
 opentelemetry = { version = "0.33.1", default-features = false, features = ["trace"] }
 opentelemetry-otlp = { version = "0.33.1", default-features = false, features = ["trace", "grpc-tonic", "tls-ring", "tls-roots", "internal-logs"] }
 opentelemetry_sdk = { version = "0.33.1", default-features = false, features = ["trace"] }

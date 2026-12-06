@@ -84,10 +84,10 @@ Each group is one PR (under ~500 changed lines). Within a task, write the named 
 
 ## 12. Module lifecycle in the server (`stube`)
 
-- [ ] 12.1 Run `validate_config` for every enabled module and resolve module secret keys before binding; prove with failing tests `tests/lifecycle.rs::unknown_module_key_fails_before_bind`, `tests/lifecycle.rs::module_secret_read_from_file`
-- [ ] 12.2 Migrate `core/*` then `m_<module>` in startup order and start modules in order; skip instance-disabled modules; prove with failing tests `tests/lifecycle.rs::required_module_migrated_and_started_first`, `tests/lifecycle.rs::disabled_module_contributes_nothing`, `tests/lifecycle.rs::disabled_module_data_survives_reenable`
-- [ ] 12.3 Stop started modules in reverse on start failure and exit non-zero; prove with failing test `tests/lifecycle.rs::start_failure_stops_started_modules_in_reverse`
-- [ ] 12.4 Graceful shutdown with `server.shutdown_timeout`; prove with failing tests `tests/lifecycle.rs::in_flight_request_completes_on_sigterm`, `tests/lifecycle.rs::shutdown_timeout_aborts_and_stops_modules`
+- [x] 12.1 Run `validate_config` for every enabled module and resolve module secret keys before binding; prove with failing tests `tests/lifecycle.rs::unknown_module_key_fails_before_bind`, `tests/lifecycle.rs::module_secret_read_from_file`
+- [x] 12.2 Migrate `core/*` then `m_<module>` in startup order and start modules in order; skip instance-disabled modules; prove with failing tests `tests/lifecycle.rs::required_module_migrated_and_started_first`, `tests/lifecycle.rs::disabled_module_contributes_nothing`, `tests/lifecycle.rs::disabled_module_data_survives_reenable`
+- [x] 12.3 Stop started modules in reverse on start failure and exit non-zero; prove with failing test `tests/lifecycle.rs::start_failure_stops_started_modules_in_reverse`
+- [x] 12.4 Graceful shutdown with `server.shutdown_timeout`; prove with failing tests `tests/lifecycle.rs::in_flight_request_completes_on_sigterm`, `tests/lifecycle.rs::shutdown_timeout_aborts_and_stops_modules`
 
 ## 13. Discovery (`stube`, `clients/packages/stube_core`)
 

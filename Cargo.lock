@@ -1983,6 +1983,7 @@ dependencies = [
  "opentelemetry-otlp",
  "opentelemetry-proto",
  "opentelemetry_sdk",
+ "prometheus-client",
  "serde",
  "serde_ignored",
  "serde_json",
