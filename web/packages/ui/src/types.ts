@@ -39,6 +39,12 @@ export interface MenuItem {
   readonly onselect: () => void;
 }
 
+export interface BreadcrumbItem {
+  readonly label: string;
+  /** Leave out on the current page, the last crumb. */
+  readonly href?: string;
+}
+
 /** What `ListView` and `GridView` share; `T` is the item type. */
 export interface CollectionProps<T> {
   /** Names the list for assistive technology. */
