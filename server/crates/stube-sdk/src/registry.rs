@@ -1,6 +1,7 @@
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use crate::module::MODULE_CONTRACT_VERSION;
+use crate::module::{Capability, MODULE_CONTRACT_VERSION};
 use crate::{Manifest, Module};
 
 /// Why a module could not be registered.
@@ -18,6 +19,44 @@ pub enum RegistryError {
         /// Why it was rejected.
         reason: &'static str,
     },
+    /// The module configuration names a module that is not compiled in, or tries to
+    /// disable the core.
+    #[error("the module configuration names `{0}`, which is not a module it can configure")]
+    UnknownConfiguredModule(String),
+    /// An enabled module requires a module that is not compiled in or is disabled.
+    #[error(
+        "module `{module}` requires module `{required}`, which is {}",
+        if *disabled { "disabled" } else { "not compiled in" }
+    )]
+    MissingRequirement {
+        /// The requiring module.
+        module: &'static str,
+        /// The missing module.
+        required: &'static str,
+        /// Whether the required module is compiled in but disabled.
+        disabled: bool,
+    },
+    /// A module declares a capability name the core does not know.
+    #[error("module `{module}` declares the unknown capability `{capability}`")]
+    UnknownCapability {
+        /// The module id.
+        module: &'static str,
+        /// The declared name.
+        capability: &'static str,
+    },
+    /// A module declares a capability that no compiled-in component provides.
+    #[error(
+        "module `{module}` declares capability `{capability}`, which this server does not provide"
+    )]
+    CapabilityNotProvided {
+        /// The module id.
+        module: &'static str,
+        /// The capability name.
+        capability: &'static str,
+    },
+    /// Module requirements form a cycle; the path starts and ends with the same id.
+    #[error("module requirements form a cycle: {}", .0.join(" -> "))]
+    Cycle(Vec<&'static str>),
     /// The module's contract range does not include the core's contract version.
     #[error(
         "module `{module}` was built for module contract `{range}`, \
@@ -33,9 +72,65 @@ pub enum RegistryError {
     },
 }
 
+/// Which compiled-in modules the instance enables (`[modules.<id>] enabled`). Every
+/// module is enabled unless disabled here; resolving refuses to disable the core or to
+/// configure a module that is not compiled in.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ModulesConfig {
+    /// Every module id the configuration names, with its `enabled` value.
+    configured: BTreeMap<String, bool>,
+}
+
+impl ModulesConfig {
+    /// Disables module `id` for the whole instance.
+    #[must_use]
+    pub fn disable(mut self, id: impl Into<String>) -> Self {
+        self.set_enabled(id, false);
+        self
+    }
+
+    /// Enables or disables module `id` for the whole instance.
+    pub fn set_enabled(&mut self, id: impl Into<String>, enabled: bool) {
+        self.configured.insert(id.into(), enabled);
+    }
+
+    /// Whether module `id` is enabled.
+    #[must_use]
+    pub fn is_enabled(&self, id: &str) -> bool {
+        self.configured.get(id).copied().unwrap_or(true)
+    }
+}
+
+/// The enabled modules in startup order: the core first, then every module after the
+/// modules it requires, ties broken by id.
+pub struct StartupOrder<'a> {
+    modules: Vec<(&'a Manifest, &'a dyn Module)>,
+}
+
+impl<'a> StartupOrder<'a> {
+    /// Module ids in startup order.
+    pub fn ids(&self) -> impl Iterator<Item = &'static str> + '_ {
+        self.modules.iter().map(|(m, _)| m.id)
+    }
+
+    /// Manifests and modules in startup order.
+    pub fn iter(&self) -> impl Iterator<Item = (&'a Manifest, &'a dyn Module)> + '_ {
+        self.modules.iter().copied()
+    }
+}
+
+impl fmt::Debug for StartupOrder<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_list().entries(self.ids()).finish()
+    }
+}
+
+/// The id of the core pseudo-module.
+const CORE_ID: &str = "core";
+
 /// Ids the core uses for itself and its crates (R26).
 pub const RESERVED_IDS: [&str; 10] = [
-    "core", "identity", "authz", "jobs", "events", "blobs", "search", "mcp", "admin", "api",
+    CORE_ID, "identity", "authz", "jobs", "events", "blobs", "search", "mcp", "admin", "api",
 ];
 
 fn check_id(id: &'static str) -> Result<(), RegistryError> {
@@ -76,6 +171,8 @@ fn check_contract(manifest: &Manifest, core: &semver::Version) -> Result<(), Reg
 pub struct Registry {
     /// Each module with the manifest it returned at registration.
     modules: Vec<(Manifest, Box<dyn Module>)>,
+    /// Names of the capabilities some compiled-in component provides.
+    provided: BTreeSet<&'static str>,
 }
 
 impl fmt::Debug for Registry {
@@ -109,10 +206,16 @@ impl Registry {
     #[cfg(any(test, feature = "core-mint"))]
     pub fn register_core(&mut self, module: Box<dyn Module>) -> Result<(), RegistryError> {
         let manifest = module.manifest();
-        if manifest.id != "core" {
+        if manifest.id != CORE_ID {
             return Err(RegistryError::InvalidId {
                 id: manifest.id,
                 reason: "only the core pseudo-module registers through `register_core`",
+            });
+        }
+        if !manifest.requires.is_empty() {
+            return Err(RegistryError::InvalidId {
+                id: manifest.id,
+                reason: "the core pseudo-module starts first and cannot require modules",
             });
         }
         self.insert(manifest, module)
@@ -127,6 +230,100 @@ impl Registry {
         Ok(())
     }
 
+    /// Records that a compiled-in component provides `capability` (compared by name).
+    pub fn provide(&mut self, capability: Capability) {
+        self.provided.insert(capability.name());
+    }
+
+    /// The enabled modules in startup order.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RegistryError::UnknownConfiguredModule`] when `config` disables the core
+    /// or names a module that is not registered,
+    /// [`RegistryError::MissingRequirement`] when an enabled module requires a
+    /// module that is not compiled in or is disabled, and [`RegistryError::Cycle`] when
+    /// requirements form a cycle, [`RegistryError::UnknownCapability`] and
+    /// [`RegistryError::CapabilityNotProvided`] when an enabled module declares a
+    /// capability the server does not know or provide.
+    pub fn resolve(&self, config: &ModulesConfig) -> Result<StartupOrder<'_>, RegistryError> {
+        if let Some((unknown, _)) = config.configured.iter().find(|(id, enabled)| {
+            (id.as_str() == CORE_ID && !**enabled)
+                || !self.modules.iter().any(|(m, _)| m.id == id.as_str())
+        }) {
+            return Err(RegistryError::UnknownConfiguredModule(unknown.clone()));
+        }
+        let enabled: BTreeMap<&'static str, (&Manifest, &dyn Module)> = self
+            .modules
+            .iter()
+            .filter(|(m, _)| config.is_enabled(m.id))
+            .map(|(m, module)| (m.id, (m, &**module)))
+            .collect();
+
+        for (manifest, _) in enabled.values() {
+            for &required in manifest.requires {
+                if !enabled.contains_key(required) {
+                    return Err(RegistryError::MissingRequirement {
+                        module: manifest.id,
+                        required,
+                        disabled: self.modules.iter().any(|(m, _)| m.id == required),
+                    });
+                }
+            }
+        }
+
+        for (manifest, _) in enabled.values() {
+            for capability in manifest.capabilities {
+                let name = capability.name();
+                if !capability.is_known() {
+                    return Err(RegistryError::UnknownCapability {
+                        module: manifest.id,
+                        capability: name,
+                    });
+                }
+                if !self.provided.contains(name) {
+                    return Err(RegistryError::CapabilityNotProvided {
+                        module: manifest.id,
+                        capability: name,
+                    });
+                }
+            }
+        }
+
+        // Kahn's algorithm; the ready set orders the core first, then by id.
+        let key = |id: &'static str| (id != CORE_ID, id);
+        let mut waiting: BTreeMap<&'static str, usize> = enabled
+            .iter()
+            .map(|(id, (m, _))| (*id, m.requires.iter().collect::<BTreeSet<_>>().len()))
+            .collect();
+        let mut ready: BTreeSet<(bool, &'static str)> = waiting
+            .iter()
+            .filter(|(_, n)| **n == 0)
+            .map(|(id, _)| key(id))
+            .collect();
+        let mut order = Vec::with_capacity(enabled.len());
+        while let Some((_, id)) = ready.pop_first() {
+            waiting.remove(id);
+            order.push(enabled[id]);
+            for (dependent, (m, _)) in &enabled {
+                if m.requires.contains(&id)
+                    && let Some(n) = waiting.get_mut(dependent)
+                {
+                    *n -= 1;
+                    if *n == 0 {
+                        ready.insert(key(dependent));
+                    }
+                }
+            }
+        }
+
+        if waiting.is_empty() {
+            Ok(StartupOrder { modules: order })
+        } else {
+            Err(RegistryError::Cycle(find_cycle(&enabled, &waiting)))
+        }
+    }
+
     /// Manifests of all registered modules, in registration order.
     #[must_use]
     pub fn manifests(&self) -> Vec<Manifest> {
@@ -134,9 +331,36 @@ impl Registry {
     }
 }
 
+/// Walks requirements among the modules left after ordering, all of which wait on a
+/// cycle, from the smallest id until an id repeats; returns that cycle.
+fn find_cycle(
+    enabled: &BTreeMap<&'static str, (&Manifest, &dyn Module)>,
+    waiting: &BTreeMap<&'static str, usize>,
+) -> Vec<&'static str> {
+    let mut path: Vec<&'static str> = Vec::new();
+    let mut current = waiting.keys().next().copied();
+    while let Some(id) = current {
+        if let Some(start) = path.iter().position(|p| *p == id) {
+            let mut cycle = path.split_off(start);
+            cycle.push(id);
+            return cycle;
+        }
+        path.push(id);
+        current = enabled[id]
+            .0
+            .requires
+            .iter()
+            .copied()
+            .filter(|r| waiting.contains_key(r))
+            .min();
+    }
+    path
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Capability;
 
     struct Fake(&'static str);
 
@@ -281,5 +505,246 @@ mod tests {
             Registry::default().register_core(Box::new(Fake("files"))),
             Err(RegistryError::InvalidId { id: "files", .. })
         ));
+        assert!(matches!(
+            Registry::default().register_core(Box::new(Requiring("core", &["files"]))),
+            Err(RegistryError::InvalidId { id: "core", .. })
+        ));
+    }
+
+    struct Requiring(&'static str, &'static [&'static str]);
+
+    impl Module for Requiring {
+        fn manifest(&self) -> Manifest {
+            Manifest::new(self.0, "0.1.0")
+                .contract("^1")
+                .requires(self.1)
+        }
+    }
+
+    fn build(modules: &[(&'static str, &'static [&'static str])]) -> Registry {
+        let mut registry = Registry::default();
+        for (id, requires) in modules {
+            if *id == "core" {
+                registry
+                    .register_core(Box::new(Requiring(id, requires)))
+                    .unwrap();
+            } else {
+                registry
+                    .register(Box::new(Requiring(id, requires)))
+                    .unwrap();
+            }
+        }
+        registry
+    }
+
+    fn order(registry: &Registry, config: &ModulesConfig) -> Vec<&'static str> {
+        registry.resolve(config).unwrap().ids().collect()
+    }
+
+    #[test]
+    fn required_module_starts_first() {
+        let registry = build(&[("photos", &["files"]), ("files", &[]), ("core", &[])]);
+
+        assert_eq!(
+            order(&registry, &ModulesConfig::default()),
+            ["core", "files", "photos"]
+        );
+
+        let registry = registry_chain();
+        assert_eq!(
+            order(&registry, &ModulesConfig::default()),
+            ["core", "notes", "zfiles", "albums", "photos"]
+        );
+    }
+
+    /// `photos` requires `albums` and `zfiles`; `albums` requires `zfiles`.
+    fn registry_chain() -> Registry {
+        build(&[
+            ("photos", &["albums", "zfiles"]),
+            ("albums", &["zfiles"]),
+            ("zfiles", &[]),
+            ("notes", &[]),
+            ("core", &[]),
+        ])
+    }
+
+    #[test]
+    fn independent_modules_order_by_id() {
+        let registry = build(&[
+            ("photos", &[]),
+            ("files", &[]),
+            ("core", &[]),
+            ("calendar", &[]),
+        ]);
+
+        assert_eq!(
+            order(&registry, &ModulesConfig::default()),
+            ["core", "calendar", "files", "photos"]
+        );
+        assert_eq!(
+            order(&registry, &ModulesConfig::default().disable("files")),
+            ["core", "calendar", "photos"]
+        );
+    }
+
+    #[test]
+    fn missing_or_disabled_requirement_is_an_error() {
+        let registry = build(&[("photos", &["files"]), ("files", &[])]);
+        let error = registry
+            .resolve(&ModulesConfig::default().disable("files"))
+            .unwrap_err();
+        assert_eq!(
+            error,
+            RegistryError::MissingRequirement {
+                module: "photos",
+                required: "files",
+                disabled: true,
+            }
+        );
+        let message = error.to_string();
+        assert!(
+            message.contains("`photos`") && message.contains("`files`"),
+            "{message}"
+        );
+
+        let registry = build(&[("photos", &["files"])]);
+        let error = registry.resolve(&ModulesConfig::default()).unwrap_err();
+        assert_eq!(
+            error,
+            RegistryError::MissingRequirement {
+                module: "photos",
+                required: "files",
+                disabled: false,
+            }
+        );
+
+        // Disabling an unknown module or the core is a configuration error.
+        for id in ["fiels", "core"] {
+            assert_eq!(
+                build(&[("files", &[]), ("core", &[])])
+                    .resolve(&ModulesConfig::default().disable(id))
+                    .unwrap_err(),
+                RegistryError::UnknownConfiguredModule(id.to_owned())
+            );
+        }
+        let mut enabling_unknown = ModulesConfig::default();
+        enabling_unknown.set_enabled("fiels", true);
+        assert_eq!(
+            build(&[("files", &[])])
+                .resolve(&enabling_unknown)
+                .unwrap_err(),
+            RegistryError::UnknownConfiguredModule("fiels".to_owned())
+        );
+        let mut enabling_core = ModulesConfig::default();
+        enabling_core.set_enabled("core", true);
+        assert!(build(&[("core", &[])]).resolve(&enabling_core).is_ok());
+
+        // A disabled module's own requirements do not matter.
+        let registry = build(&[("photos", &["files"])]);
+        assert_eq!(
+            order(&registry, &ModulesConfig::default().disable("photos")),
+            Vec::<&str>::new()
+        );
+    }
+
+    #[test]
+    fn cycle_is_reported_with_path() {
+        let registry = build(&[("a", &["b"]), ("b", &["a"]), ("c", &[])]);
+        let error = registry.resolve(&ModulesConfig::default()).unwrap_err();
+        assert_eq!(error, RegistryError::Cycle(vec!["a", "b", "a"]));
+        assert!(error.to_string().contains("a -> b -> a"), "{error}");
+
+        let registry = build(&[("a", &["a"])]);
+        assert_eq!(
+            registry.resolve(&ModulesConfig::default()).unwrap_err(),
+            RegistryError::Cycle(vec!["a", "a"])
+        );
+
+        let registry = build(&[("photos", &["files", "files"]), ("files", &[])]);
+        assert_eq!(
+            order(&registry, &ModulesConfig::default()),
+            ["files", "photos"]
+        );
+
+        let registry = build(&[("x", &["y"]), ("y", &["z"]), ("z", &["y"])]);
+        assert_eq!(
+            registry.resolve(&ModulesConfig::default()).unwrap_err(),
+            RegistryError::Cycle(vec!["y", "z", "y"])
+        );
+    }
+
+    struct Using(&'static str, &'static [Capability]);
+
+    impl Module for Using {
+        fn manifest(&self) -> Manifest {
+            Manifest::new(self.0, "0.1.0")
+                .contract("^1")
+                .capabilities(self.1)
+        }
+    }
+
+    #[test]
+    fn declared_capability_without_provider_fails() {
+        let mut registry = Registry::default();
+        registry.provide(Capability::Db);
+        registry
+            .register(Box::new(Using(
+                "calendar",
+                &[Capability::Db, Capability::Notify],
+            )))
+            .unwrap();
+
+        let error = registry.resolve(&ModulesConfig::default()).unwrap_err();
+
+        assert_eq!(
+            error,
+            RegistryError::CapabilityNotProvided {
+                module: "calendar",
+                capability: "notify",
+            }
+        );
+        assert!(error.to_string().contains("`calendar`") && error.to_string().contains("`notify`"));
+
+        registry.provide(Capability::Notify);
+        assert!(registry.resolve(&ModulesConfig::default()).is_ok());
+        // Named spellings of known capabilities are the same capability.
+        let mut registry = Registry::default();
+        registry.provide(Capability::Blobs);
+        registry
+            .register(Box::new(Using("notes", &[Capability::Named("blobs")])))
+            .unwrap();
+        assert!(registry.resolve(&ModulesConfig::default()).is_ok());
+        // A disabled module's capabilities are not checked.
+        let mut registry = Registry::default();
+        registry
+            .register(Box::new(Using("calendar", &[Capability::Mail])))
+            .unwrap();
+        assert!(
+            registry
+                .resolve(&ModulesConfig::default().disable("calendar"))
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn unknown_capability_name_fails() {
+        let mut registry = Registry::default();
+        for capability in Capability::KNOWN {
+            registry.provide(*capability);
+        }
+        registry
+            .register(Box::new(Using("mind", &[Capability::Named("telepathy")])))
+            .unwrap();
+
+        let error = registry.resolve(&ModulesConfig::default()).unwrap_err();
+
+        assert_eq!(
+            error,
+            RegistryError::UnknownCapability {
+                module: "mind",
+                capability: "telepathy",
+            }
+        );
+        assert!(error.to_string().contains("`mind`") && error.to_string().contains("`telepathy`"));
     }
 }
