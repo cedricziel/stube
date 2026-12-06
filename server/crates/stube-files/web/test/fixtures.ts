@@ -1,0 +1,70 @@
+/**
+ * Files REST fixtures in the shapes the files specs describe (`files-tree`), served through
+ * `createTestContext`'s API map until the server side exists.
+ */
+import { createTestContext, type TestContextOptions } from "@stube/sdk/testing";
+import type { FileNode } from "../src/api.ts";
+
+export const folderId = (n: number): string =>
+  `stube:files:folder:0190aa00-0000-7000-8000-${String(n).padStart(12, "0")}`;
+export const fileId = (n: number): string =>
+  `stube:files:file:0190aa00-0000-7000-8000-${String(n).padStart(12, "0")}`;
+
+export const HOME = folderId(1);
+
+export function node(
+  id: string,
+  name: string,
+  extra: Partial<FileNode> = {},
+): FileNode {
+  const folder = id.startsWith("stube:files:folder:");
+  return {
+    id,
+    kind: folder ? "folder" : "file",
+    name,
+    size: folder ? null : 1024,
+    media_type: folder ? null : "application/octet-stream",
+    modified_at: "2026-11-30T10:00:00Z",
+    modified_by: "stube:core:account:00000000-0000-7000-8000-000000000001",
+    version: 1,
+    origin: "managed",
+    blake3: null,
+    available: true,
+    ...extra,
+  };
+}
+
+export const childrenPath = (folder: string, query = ""): string =>
+  `GET /api/files/v1/folders/${encodeURIComponent(folder)}/children?sort=name&order=asc&limit=200${query}`;
+export const nodePath = (id: string): string =>
+  `GET /api/files/v1/nodes/${encodeURIComponent(id)}`;
+
+/** A folder's fixtures: its stat and one page of children. */
+export function folder(
+  self: FileNode,
+  children: readonly FileNode[],
+): Record<string, unknown> {
+  return {
+    [nodePath(self.id)]: self,
+    [childrenPath(self.id)]: {
+      items: children,
+      next_cursor: null,
+      state: "s1",
+    },
+  };
+}
+
+export const SPACES = {
+  "GET /api/files/v1/spaces": {
+    items: [{ id: "sp_home", kind: "home", name: null, root: HOME, state: "s1" }],
+  },
+};
+
+export function filesContext(
+  options: Omit<TestContextOptions, "module"> = {},
+) {
+  return createTestContext({
+    module: { id: "files", version: "0.1.0" },
+    ...options,
+  });
+}

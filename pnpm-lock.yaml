@@ -230,6 +230,37 @@ importers:
         specifier: 5.1.2
         version: 5.1.2(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(jsdom@31.0.1)(vite@8.4.1(@types/node@26.6.11))
 
+  server/crates/stube-files/web:
+    dependencies:
+      '@stube/sdk':
+        specifier: workspace:*
+        version: link:../../../../web/packages/sdk
+      '@stube/ui':
+        specifier: workspace:*
+        version: link:../../../../web/packages/ui
+      svelte:
+        specifier: 'catalog:'
+        version: 5.60.2(@typescript-eslint/types@8.74.0)
+    devDependencies:
+      '@stube/vite-plugin':
+        specifier: workspace:*
+        version: link:../../../../web/packages/vite-plugin
+      '@sveltejs/vite-plugin-svelte':
+        specifier: 'catalog:'
+        version: 7.3.3(svelte@5.60.2(@typescript-eslint/types@8.74.0))(vite@8.4.1(@types/node@26.6.11))
+      '@testing-library/dom':
+        specifier: 10.4.2
+        version: 10.4.2
+      '@testing-library/svelte':
+        specifier: 5.4.2
+        version: 5.4.2(svelte@5.60.2(@typescript-eslint/types@8.74.0))(vite@8.4.1(@types/node@26.6.11))(vitest@5.1.2)
+      jsdom:
+        specifier: 31.0.1
+        version: 31.0.1
+      vite:
+        specifier: 'catalog:'
+        version: 8.4.1(@types/node@26.6.11)
+
   web/packages/sdk:
     devDependencies:
       vite:

@@ -35,10 +35,12 @@ spec-check:
 	python3 scripts/check-requires.py
 
 # Web workspace (design D1, D26). Node and pnpm versions come from .nvmrc and package.json.
-# Installs the workspace and builds the shell, which `stube-web` embeds (MVP reconciliation F24).
+# Installs the workspace and builds the shell, which `stube-web` embeds (MVP reconciliation F24),
+# and every module's web UI, which its crate embeds.
 web:
 	pnpm install --frozen-lockfile
 	pnpm --filter @stube/shell build
+	pnpm --filter "./server/crates/*/web" build
 
 # Chromium for the component tests that need a real browser (`web/packages/ui/test/browser`).
 web-browsers: web
