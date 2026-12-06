@@ -28,8 +28,9 @@ tracing = "0.1.44"
 uuid.workspace = true
 
 [dev-dependencies]
+sqlx = { workspace = true, features = ["postgres", "uuid", "runtime-tokio"] }
 http-body-util = "0.1.5"
-tokio = { version = "1.54.1", features = ["macros", "rt"] }
+tokio = { version = "1.54.1", features = ["macros", "rt", "rt-multi-thread"] }
 tower = { version = "0.5.3", features = ["util"] }
 trybuild = "1.0.126"
 

@@ -116,38 +116,92 @@ impl<S: Into<String>> FromIterator<S> for Scopes {
 #[cfg_attr(any(test, feature = "core-mint"), derive(Deserialize))]
 #[non_exhaustive]
 pub struct Principal {
-    /// The account; `None` only for link principals.
-    pub account_id: Option<AccountId>,
-    /// The household the token is bound to; `None` only for instance-admin tokens.
-    pub household_id: Option<HouseholdId>,
-    /// The account's role in that household.
-    pub membership_role: Option<Role>,
-    /// The client the token was issued to.
-    pub client_id: Option<ClientId>,
-    /// The granted scopes.
-    pub scopes: Scopes,
-    /// What kind of caller this is.
-    pub kind: PrincipalKind,
-    /// The share link, for link principals (`stube:core:link:<uuid>`).
-    pub link_id: Option<GlobalId>,
-    /// The token's id.
-    pub token_id: Jti,
-    /// The login session the token belongs to.
-    pub session_id: Option<SessionId>,
-    /// When the account last authenticated, for step-up checks (R62).
-    #[serde(with = "time::serde::rfc3339::option")]
-    pub auth_time: Option<OffsetDateTime>,
+    account_id: Option<AccountId>,
+    household_id: Option<HouseholdId>,
+    membership_role: Option<Role>,
+    client_id: Option<ClientId>,
+    scopes: Scopes,
+    kind: PrincipalKind,
+    link_id: Option<GlobalId>,
+    token_id: Jti,
+    session_id: Option<SessionId>,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    auth_time: Option<OffsetDateTime>,
 }
 
 impl Principal {
-    /// Whether the caller is an instance administrator (the `instance:admin` scope).
+    /// The account; `None` only for link principals.
     #[must_use]
-    pub fn is_instance_admin(&self) -> bool {
-        self.scopes.is_instance_admin()
+    pub const fn account_id(&self) -> Option<AccountId> {
+        self.account_id
     }
 
-    /// A principal with the given kind, token id and scopes and nothing else; the caller
-    /// sets the remaining fields.
+    /// The household the token is bound to; `None` only for instance-admin tokens.
+    #[must_use]
+    pub const fn household_id(&self) -> Option<HouseholdId> {
+        self.household_id
+    }
+
+    /// The account's role in that household.
+    #[must_use]
+    pub const fn membership_role(&self) -> Option<Role> {
+        self.membership_role
+    }
+
+    /// The client the token was issued to.
+    #[must_use]
+    pub const fn client_id(&self) -> Option<&ClientId> {
+        self.client_id.as_ref()
+    }
+
+    /// The granted scopes.
+    #[must_use]
+    pub const fn scopes(&self) -> &Scopes {
+        &self.scopes
+    }
+
+    /// What kind of caller this is.
+    #[must_use]
+    pub const fn kind(&self) -> PrincipalKind {
+        self.kind
+    }
+
+    /// The share link, for link principals (`stube:core:link:<uuid>`).
+    #[must_use]
+    pub const fn link_id(&self) -> Option<&GlobalId> {
+        self.link_id.as_ref()
+    }
+
+    /// The token's id.
+    #[must_use]
+    pub const fn token_id(&self) -> &Jti {
+        &self.token_id
+    }
+
+    /// The login session the token belongs to.
+    #[must_use]
+    pub const fn session_id(&self) -> Option<SessionId> {
+        self.session_id
+    }
+
+    /// When the account last authenticated, for step-up checks (R62).
+    #[must_use]
+    pub const fn auth_time(&self) -> Option<OffsetDateTime> {
+        self.auth_time
+    }
+
+    /// Whether the caller is an instance administrator: an account holding the
+    /// `instance:admin` scope. A link principal never is.
+    #[must_use]
+    pub fn is_instance_admin(&self) -> bool {
+        self.kind != PrincipalKind::Link
+            && self.account_id.is_some()
+            && self.scopes.is_instance_admin()
+    }
+
+    /// A principal with the given kind, token id and scopes and nothing else; the
+    /// `with_*` methods set the rest. Fields stay private so that no code outside the
+    /// verifier can move a principal into another household.
     #[doc(hidden)]
     #[cfg(any(test, feature = "core-mint"))]
     #[must_use]
@@ -180,6 +234,60 @@ impl Principal {
         principal.link_id = Some(link_id);
         principal.household_id = Some(household_id);
         principal
+    }
+
+    /// Sets the field of the same name.
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "core-mint"))]
+    #[must_use]
+    pub fn with_account_id(mut self, value: AccountId) -> Self {
+        self.account_id = Some(value);
+        self
+    }
+
+    /// Sets the field of the same name.
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "core-mint"))]
+    #[must_use]
+    pub fn with_household_id(mut self, value: HouseholdId) -> Self {
+        self.household_id = Some(value);
+        self
+    }
+
+    /// Sets the field of the same name.
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "core-mint"))]
+    #[must_use]
+    pub fn with_membership_role(mut self, value: Role) -> Self {
+        self.membership_role = Some(value);
+        self
+    }
+
+    /// Sets the field of the same name.
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "core-mint"))]
+    #[must_use]
+    pub fn with_client_id(mut self, value: ClientId) -> Self {
+        self.client_id = Some(value);
+        self
+    }
+
+    /// Sets the field of the same name.
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "core-mint"))]
+    #[must_use]
+    pub fn with_session_id(mut self, value: SessionId) -> Self {
+        self.session_id = Some(value);
+        self
+    }
+
+    /// Sets the field of the same name.
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "core-mint"))]
+    #[must_use]
+    pub fn with_auth_time(mut self, value: OffsetDateTime) -> Self {
+        self.auth_time = Some(value);
+        self
     }
 }
 
@@ -283,46 +391,58 @@ mod tests {
             ["files:read"].into_iter().collect(),
         );
 
-        assert_eq!(principal.kind, PrincipalKind::Link);
-        assert_eq!(principal.account_id, None);
-        assert_eq!(principal.link_id, Some(link_id()));
-        assert_eq!(principal.household_id, Some(household));
-        assert!(principal.scopes.has("files:read"));
+        assert_eq!(principal.kind(), PrincipalKind::Link);
+        assert_eq!(principal.account_id(), None);
+        assert_eq!(principal.link_id(), Some(&link_id()));
+        assert_eq!(principal.household_id(), Some(household));
+        assert!(principal.scopes().has("files:read"));
         assert!(!principal.is_instance_admin());
+
+        // Even a link whose scopes include `instance:admin` is not an instance admin.
+        let admin_link = Principal::mint_link(
+            link_id(),
+            household,
+            Jti::new("t1b"),
+            ["instance:admin"].into_iter().collect(),
+        );
+        assert!(!admin_link.is_instance_admin());
     }
 
     #[test]
     fn instance_admin_is_scope_based() {
-        let mut principal = Principal::mint(
+        let admin = Principal::mint(
             PrincipalKind::User,
             Jti::new("t2"),
             ["instance:admin", "files:read"].into_iter().collect(),
-        );
-        principal.account_id = Some(Id::new());
-        assert!(principal.is_instance_admin());
-        assert_eq!(principal.household_id, None);
-
-        principal.scopes = ["files:read"].into_iter().collect();
-        assert!(!principal.is_instance_admin());
+        )
+        .with_account_id(Id::new());
+        assert!(admin.is_instance_admin());
+        assert_eq!(admin.household_id(), None);
 
         // A role, however high, does not make an instance admin.
-        principal.membership_role = Some(Role::Owner);
-        assert!(!principal.is_instance_admin());
+        let owner = Principal::mint(
+            PrincipalKind::User,
+            Jti::new("t2b"),
+            ["files:read"].into_iter().collect(),
+        )
+        .with_account_id(Id::new())
+        .with_membership_role(Role::Owner);
+        assert!(!owner.is_instance_admin());
     }
 
     #[test]
     fn auth_time_round_trips() {
-        let mut principal = Principal::mint(PrincipalKind::User, Jti::new("t3"), Scopes::default());
-        principal.auth_time = Some(OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap());
+        let principal = Principal::mint(PrincipalKind::User, Jti::new("t3"), Scopes::default())
+            .with_auth_time(OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap());
 
-        let json = serde_json::to_value(&principal).unwrap();
+        let mut json = serde_json::to_value(&principal).unwrap();
         assert_eq!(json["auth_time"], "2023-11-14T22:13:20Z");
-        let back: Principal = serde_json::from_value(json).unwrap();
+        let back: Principal = serde_json::from_value(json.clone()).unwrap();
         assert_eq!(back, principal);
 
-        principal.auth_time = None;
-        let back: Principal =
-            serde_json::from_value(serde_json::to_value(&principal).unwrap()).unwrap();
-        assert_eq!(back.auth_time, None);
+        // A payload without `auth_time` reads as never authenticated interactively.
+        json.as_object_mut().unwrap().remove("auth_time");
+        let back: Principal = serde_json::from_value(json).unwrap();
+        assert_eq!(back.auth_time(), None);
     }
 }

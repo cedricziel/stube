@@ -154,7 +154,7 @@ impl TxScope {
     pub fn household(&self) -> HouseholdId;
     pub fn actor(&self) -> &Actor;
 }
-pub struct HouseholdTx { tx: sqlx::Transaction<'static, sqlx::Postgres>, scope_household: HouseholdId }  // no lifetime
+pub struct HouseholdTx { tx: sqlx::Transaction<'static, sqlx::Postgres>, household: HouseholdId, search_path: String }  // no lifetime; commit() checks the binding (D5)
 ```
 
 `TxScope::from_principal` is public (a `Principal` is itself minted only by the verifier); `TxScope::for_job` and `TxScope::for_event` live behind the `core-mint` feature that only core crates enable. CI checks with `cargo tree -e features` that no module crate enables `core-mint`. In-process Rust modules are trusted first-party code, so this guards against bugs (`ctx.begin(body.household_id)` no longer compiles), not malice; the hard boundary for untrusted modules is the WIT host interface (D18).
@@ -195,7 +195,7 @@ pub trait LinkLookup: Send + Sync {                 // R61; authorization implem
 }
 ```
 
-`Principal` is `#[non_exhaustive]`: modules read its fields but cannot build one; `Principal::mint(…)` sits behind the same `core-mint` feature for identity's verifier and test fakes. The instance-admin marker is the `instance:admin` scope (R34), not a separate flag. Services added by later changes follow one pattern: trait in `stube-sdk`, typed accessor reading `services` and checking `declared`, implementation registered with `ModuleCtxBuilder::service::<dyn T>(arc)`.
+`Principal` is `#[non_exhaustive]` with private fields: modules read them through getters but can neither build a principal nor change one (a cloned principal cannot be moved into another household); `with_*` setters sit behind `core-mint`; `Principal::mint(…)` sits behind the same `core-mint` feature for identity's verifier and test fakes. The instance-admin marker is the `instance:admin` scope (R34), not a separate flag. Services added by later changes follow one pattern: trait in `stube-sdk`, typed accessor reading `services` and checking `declared`, implementation registered with `ModuleCtxBuilder::service::<dyn T>(arc)`.
 
 ### D5. Database, RLS and transactions
 

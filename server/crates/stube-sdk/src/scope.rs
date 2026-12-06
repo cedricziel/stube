@@ -61,7 +61,7 @@ impl TxScope {
     /// `household-required` when the token is not bound to a household.
     pub fn from_principal(principal: &Principal) -> Result<Self, Problem> {
         let household = principal
-            .household_id
+            .household_id()
             .ok_or_else(|| Problem::core(CoreProblem::HouseholdRequired))?;
         Ok(Self {
             household,
@@ -106,19 +106,32 @@ impl TxScope {
 
 /// A database transaction bound to one household; every query in it sees only that
 /// household's rows.
+///
+/// Before committing it reads `stube.household_id`, `stube.scope` and `search_path`
+/// back and rolls back if code in the transaction changed any of them (design D5), so
+/// a transaction moved to another household never commits.
 #[derive(Debug)]
 pub struct HouseholdTx {
     tx: Transaction<'static, Postgres>,
     household: HouseholdId,
+    search_path: String,
 }
 
 impl HouseholdTx {
-    /// Wraps a transaction that is already bound to `household`.
+    /// Wraps a transaction the caller has bound to `household` with `search_path`.
     #[doc(hidden)]
     #[cfg(any(test, feature = "core-mint"))]
     #[must_use]
-    pub const fn new(tx: Transaction<'static, Postgres>, household: HouseholdId) -> Self {
-        Self { tx, household }
+    pub const fn new(
+        tx: Transaction<'static, Postgres>,
+        household: HouseholdId,
+        search_path: String,
+    ) -> Self {
+        Self {
+            tx,
+            household,
+            search_path,
+        }
     }
 
     /// The household this transaction is bound to.
@@ -132,23 +145,53 @@ impl HouseholdTx {
         &mut self.tx
     }
 
-    /// Commits the transaction.
+    /// Commits the transaction if its household binding is unchanged.
     ///
     /// # Errors
     ///
-    /// The database error.
-    pub async fn commit(self) -> Result<(), sqlx::Error> {
-        self.tx.commit().await
+    /// `internal` when the binding changed (the transaction is rolled back) or the
+    /// database fails; the cause is logged.
+    pub async fn commit(mut self) -> Result<(), Problem> {
+        let (household, scope, search_path): (Option<String>, Option<String>, String) =
+            sqlx::query_as(
+                "SELECT current_setting('stube.household_id', true), \
+                        current_setting('stube.scope', true), \
+                        current_setting('search_path')",
+            )
+            .fetch_one(&mut *self.tx)
+            .await
+            .map_err(internal)?;
+        let bound = household.as_deref() == Some(self.household.uuid().to_string().as_str())
+            && scope.as_deref().unwrap_or_default().is_empty()
+            && search_path == self.search_path;
+        if !bound {
+            tracing::error!(
+                household = %self.household,
+                "household transaction binding changed inside the transaction; rolling back"
+            );
+            self.tx.rollback().await.map_err(internal)?;
+            return Err(Problem::core(CoreProblem::Internal));
+        }
+        self.tx.commit().await.map_err(internal)
     }
 
     /// Rolls the transaction back.
     ///
     /// # Errors
     ///
-    /// The database error.
-    pub async fn rollback(self) -> Result<(), sqlx::Error> {
-        self.tx.rollback().await
+    /// `internal` when the database fails; the cause is logged.
+    pub async fn rollback(self) -> Result<(), Problem> {
+        self.tx.rollback().await.map_err(internal)
     }
+}
+
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "used as `map_err(internal)`, which passes the error by value"
+)]
+fn internal(error: sqlx::Error) -> Problem {
+    tracing::error!(%error, "household transaction failed");
+    Problem::core(CoreProblem::Internal)
 }
 
 /// Opens household transactions; implemented by `stube-db`.
@@ -164,14 +207,14 @@ mod tests {
 
     #[test]
     fn principal_without_household_is_household_required() {
-        let mut principal = Principal::mint(PrincipalKind::User, Jti::new("t"), Scopes::default());
+        let principal = Principal::mint(PrincipalKind::User, Jti::new("t"), Scopes::default());
 
         let problem = TxScope::from_principal(&principal).unwrap_err();
         assert_eq!(problem.type_uri(), "urn:stube:problem:household-required");
         assert_eq!(problem.status(), http::StatusCode::FORBIDDEN);
 
         let household = HouseholdId::new();
-        principal.household_id = Some(household);
+        let principal = principal.with_household_id(household);
         let scope = TxScope::from_principal(&principal).unwrap();
         assert_eq!(scope.household(), household);
         assert_eq!(scope.actor(), &Actor::Principal(Box::new(principal)));
@@ -183,5 +226,55 @@ mod tests {
     #[test]
     fn module_cannot_build_scope_from_household_id() {
         trybuild::TestCases::new().compile_fail("tests/ui/scope_from_household_id.rs");
+    }
+
+    /// Runs against `STUBE_TEST_DATABASE_URL` when set (CI covers this path through
+    /// `stube-db`'s task 8.2 tests); skipped otherwise. Uses only transaction-local
+    /// settings, so it needs no database of its own.
+    #[tokio::test]
+    async fn binding_changed_in_transaction_rolls_back_at_commit() {
+        let Ok(url) = std::env::var("STUBE_TEST_DATABASE_URL") else {
+            eprintln!("STUBE_TEST_DATABASE_URL not set; skipping");
+            return;
+        };
+        let pool = sqlx::PgPool::connect(&url).await.unwrap();
+        let household = HouseholdId::new();
+        let path = "public, pg_temp";
+        let other = HouseholdId::new().uuid().to_string();
+
+        for (change, expect_ok) in [
+            (None, true),
+            (Some(("stube.household_id", other.as_str())), false),
+            (Some(("stube.scope", "instance")), false),
+            (Some(("search_path", "pg_catalog")), false),
+        ] {
+            let mut tx = pool.begin().await.unwrap();
+            sqlx::query(
+                "SELECT set_config('stube.household_id', $1, true), \
+                        set_config('stube.scope', '', true), \
+                        set_config('search_path', $2, true)",
+            )
+            .bind(household.uuid().to_string())
+            .bind(path)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+            let mut htx = HouseholdTx::new(tx, household, path.to_owned());
+            if let Some((setting, value)) = change {
+                sqlx::query("SELECT set_config($1, $2, true)")
+                    .bind(setting)
+                    .bind(value)
+                    .execute(htx.conn())
+                    .await
+                    .unwrap();
+            }
+
+            let result = htx.commit().await;
+
+            assert_eq!(result.is_ok(), expect_ok, "{change:?}");
+            if let Err(problem) = result {
+                assert_eq!(problem.type_uri(), "urn:stube:problem:internal");
+            }
+        }
     }
 }
