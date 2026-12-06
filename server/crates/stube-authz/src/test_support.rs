@@ -40,6 +40,34 @@ impl Fixture {
             .id
     }
 
+    /// A principal with a fresh account and a membership row with `role` in `h`.
+    pub(crate) async fn member(&self, h: HouseholdId, role: &str) -> stube_sdk::Principal {
+        let p = user(h, role);
+        let account = p.account_id().unwrap().uuid();
+        let mut tx = self.db().instance_tx().await.unwrap();
+        sqlx::query(
+            "INSERT INTO core.accounts (id, kind, username, display_name, created_at) \
+             VALUES ($1, 'person', $2, 'Test', now())",
+        )
+        .bind(account)
+        .bind(format!("u{}", account.simple()))
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO core.memberships (household_id, account_id, role, created_at) \
+             VALUES ($1, $2, $3, now())",
+        )
+        .bind(h)
+        .bind(account)
+        .bind(role)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        p
+    }
+
     /// A household transaction on the core tables.
     pub(crate) async fn tx(&self, household: HouseholdId) -> HouseholdTx {
         ModuleTxSource::new(self.db().clone(), "core")

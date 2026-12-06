@@ -1121,34 +1121,6 @@ mod tests {
         );
     }
 
-    /// A principal with a fresh account and a membership row with `role` in `h`.
-    async fn member(fx: &Fixture, h: HouseholdId, role: &str) -> Principal {
-        let p = user(h, role);
-        let account = p.account_id().unwrap().uuid();
-        let mut tx = fx.db().instance_tx().await.unwrap();
-        sqlx::query(
-            "INSERT INTO core.accounts (id, kind, username, display_name, created_at) \
-             VALUES ($1, 'person', $2, 'Test', now())",
-        )
-        .bind(account)
-        .bind(format!("u{}", account.simple()))
-        .execute(tx.conn())
-        .await
-        .unwrap();
-        sqlx::query(
-            "INSERT INTO core.memberships (household_id, account_id, role, created_at) \
-             VALUES ($1, $2, $3, now())",
-        )
-        .bind(h)
-        .bind(account)
-        .bind(role)
-        .execute(tx.conn())
-        .await
-        .unwrap();
-        tx.commit().await.unwrap();
-        p
-    }
-
     fn accounts(principals: &[&Principal]) -> Vec<SubjectRef> {
         let mut subjects: Vec<SubjectRef> = principals.iter().map(|p| account_of(p)).collect();
         subjects.sort();
@@ -1159,11 +1131,8 @@ mod tests {
     async fn group_members_listed_once() {
         let fx = Fixture::new().await;
         let h = fx.household("H").await;
-        let (x, y) = (
-            member(&fx, h, "member").await,
-            member(&fx, h, "member").await,
-        );
-        let outsider = member(&fx, h, "member").await;
+        let (x, y) = (fx.member(h, "member").await, fx.member(h, "member").await);
+        let outsider = fx.member(h, "member").await;
         let (family, inner) = (
             ObjectRef::new("core/group", Uuid::now_v7()),
             ObjectRef::new("core/group", Uuid::now_v7()),
@@ -1208,10 +1177,10 @@ mod tests {
         let fx = Fixture::new().await;
         let h = fx.household("H").await;
         let o = fx.household("O").await;
-        let owner = member(&fx, h, "owner").await;
-        let x = member(&fx, h, "member").await;
-        let guest = member(&fx, h, "guest").await;
-        let _foreign = member(&fx, o, "member").await;
+        let owner = fx.member(h, "owner").await;
+        let x = fx.member(h, "member").await;
+        let guest = fx.member(h, "guest").await;
+        let _foreign = fx.member(o, "member").await;
         let (everyone, members) = (folder(), folder());
         let audience = |r: &str| SubjectRef::new("core/household", h.uuid()).with_relation(r);
         let mut tx = fx.tx(h).await;
@@ -1243,10 +1212,10 @@ mod tests {
     async fn household_manage_term_expands_to_admins() {
         let fx = Fixture::new().await;
         let h = fx.household("H").await;
-        let owner = member(&fx, h, "owner").await;
-        let admin = member(&fx, h, "admin").await;
-        let x = member(&fx, h, "member").await;
-        let _guest = member(&fx, h, "guest").await;
+        let owner = fx.member(h, "owner").await;
+        let admin = fx.member(h, "admin").await;
+        let x = fx.member(h, "member").await;
+        let _guest = fx.member(h, "guest").await;
         let (parent, f) = (folder(), folder());
         let mut tx = fx.tx(h).await;
         add(
@@ -1270,7 +1239,7 @@ mod tests {
     async fn deep_group_nesting_listed_like_check() {
         let fx = Fixture::new().await;
         let h = fx.household("H").await;
-        let x = member(&fx, h, "member").await;
+        let x = fx.member(h, "member").await;
         let groups: Vec<ObjectRef> = (0..31)
             .map(|_| ObjectRef::new("core/group", Uuid::now_v7()))
             .collect();

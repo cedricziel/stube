@@ -46,7 +46,7 @@ Each `##` group is one PR (< ~500 changed lines). This is change 4; groups 1–1
 
 ## 7. Membership hooks, wiring and performance gate
 
-- [ ] 7.1 Migration `0003_memberships_hooks`: revision/epoch trigger and purge-on-delete trigger on `core.memberships`; test first: `hooks::tests::removed_member_loses_direct_tuples` (membership deleted in an `InstanceTx`), `rejoined_member_does_not_regain_shares`, `membership_change_bumps_acl_epoch`.
+- [x] 7.1 Migration `0003_memberships_hooks`: revision/epoch trigger and purge-on-delete trigger on `core.memberships`; test first: `hooks::tests::removed_member_loses_direct_tuples` (membership deleted in an `InstanceTx`), `rejoined_member_does_not_regain_shares`, `membership_change_bumps_acl_epoch`.
 - [ ] 7.2 Build `Arc<dyn Authz>` in the `stube` binary and expose it through `ModuleCtx::authz()`; test first: `stube` `ctx::tests::module_ctx_exposes_authz_that_checks_builtin_types`.
 - [ ] 7.3 Reference dataset seeder, `perf::check_p99_depth_20` (ignored test), `make perf-authz` and CI job `authz-perf`; test first: the perf test fails against a stub engine with an artificial 20 ms delay, then passes on the real engine within 10 ms cold / 0.5 ms warm.
 
