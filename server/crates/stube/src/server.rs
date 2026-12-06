@@ -295,9 +295,8 @@ pub async fn serve(
     let admin = Admin::bind(&core, &metrics, &health).await?;
 
     // One shutdown signal for the server, a startup and module starts in progress.
-    let stopped = stop_signal(shutdown);
-    let server = spawn_server(listener, app, stopped.clone(), readiness.clone());
-    let signalled = stopped;
+    let signalled = stop_signal(shutdown);
+    let server = spawn_server(listener, app, signalled.clone(), readiness.clone());
     let until_stopped = || {
         let mut signalled = signalled.clone();
         async move {
@@ -353,6 +352,7 @@ pub async fn serve(
             return Err(error.into());
         }
     };
+    let idempotency_sweeper = stube_gateway::IdempotencySweeper::spawn(services.db.clone());
     if !*signalled.borrow() {
         readiness.set_ready();
         tracing::info!("stube ready");
@@ -361,7 +361,7 @@ pub async fn serve(
     until_stopped().await;
     let outcome = finish(server, &abort, core.server.shutdown_timeout).await;
     stop_modules(&started).await;
-    drop(identity);
+    drop((identity, idempotency_sweeper));
     services.db.pool().close().await;
     // Last: probes and scrapes keep working while the public listener drains.
     Admin::shutdown(admin).await;
@@ -443,8 +443,10 @@ async fn start_identity_and_modules<'a>(
         services.db.clone(),
         Arc::clone(&services.household_modules),
     );
-    let idempotency: Arc<dyn stube_sdk::Idempotency> =
-        Arc::new(stube_gateway::PgIdempotency::new(services.db.clone())?);
+    let idempotency: Arc<dyn stube_sdk::Idempotency> = Arc::new(stube_gateway::PgIdempotency::new(
+        services.db.clone(),
+        Arc::clone(&services.sealer),
+    )?);
     gateway.set(table.router(
         &|owner| contexts[owner].clone(),
         &verifiers,

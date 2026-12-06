@@ -99,6 +99,38 @@ async fn instance_scope_can_select_and_delete_but_not_insert() {
 }
 
 #[tokio::test]
+async fn sweeper_deletes_only_expired_rows() {
+    let db = migrated().await;
+    let a = household(&db, "A").await;
+    let b = household(&db, "B").await;
+    for h in [a, b] {
+        let mut tx = household_tx(&db, h).await;
+        for _ in 0..3 {
+            insert(tx.conn(), h).await.unwrap();
+        }
+        // Two of each household's three records expire; past by a second.
+        sqlx::query(
+            "UPDATE core.idempotency_keys SET expires_at = now() - interval '1 second' \
+             WHERE ctid IN (SELECT ctid FROM core.idempotency_keys LIMIT 2)",
+        )
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    assert_eq!(super::sweep_expired(db.db()).await.unwrap(), 4);
+
+    let mut tx = db.db().instance_tx().await.unwrap();
+    let live: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM core.idempotency_keys WHERE expires_at > now()")
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+    assert_eq!((count(tx.conn()).await, live), (2, 2));
+}
+
+#[tokio::test]
 async fn rls_startup_check_passes_on_idempotency_table() {
     let db = migrated().await;
 
@@ -127,7 +159,7 @@ mod store {
         async fn new() -> Self {
             let db = migrated().await;
             let household = household(&db, "A").await;
-            let store = PgIdempotency::new(db.db().clone()).unwrap();
+            let store = PgIdempotency::new(db.db().clone(), crate::testing::sealer()).unwrap();
             let alice = crate::testing::user("t", &[])
                 .with_household_id(household)
                 .with_client_id(ClientId::new("phone"));
@@ -140,14 +172,34 @@ mod store {
         }
 
         async fn begin<'a>(&'a self, key: &'a str, fingerprint: u8) -> Result<IdemBegin, Problem> {
+            self.begin_sealed(key, fingerprint, false).await
+        }
+
+        async fn begin_sealed<'a>(
+            &'a self,
+            key: &'a str,
+            fingerprint: u8,
+            sealed: bool,
+        ) -> Result<IdemBegin, Problem> {
             self.store
                 .begin(IdemKey {
                     principal: &self.alice,
                     key,
                     fingerprint: [fingerprint; 32],
-                    sealed: false,
+                    sealed,
                 })
                 .await
+        }
+
+        /// Runs a sealed request under `key` that answers with `TOKEN`.
+        async fn complete_sealed(&self, key: &str) {
+            let IdemBegin::Execute(ticket) = self.begin_sealed(key, 1, true).await.unwrap() else {
+                panic!("expected Execute");
+            };
+            self.store
+                .complete(ticket, &token_response())
+                .await
+                .unwrap();
         }
 
         async fn execute(&self, key: &str, fingerprint: u8) -> IdemTicket {
@@ -191,6 +243,16 @@ mod store {
                 ("location".into(), "/api/files/v1/folders/X".into()),
             ],
             body: Bytes::from_static(body),
+        }
+    }
+
+    const TOKEN: &str = "stube_pat_s3cr3t-token-value";
+
+    fn token_response() -> StoredResponse {
+        StoredResponse {
+            status: 201,
+            headers: vec![("content-type".into(), "application/json".into())],
+            body: Bytes::from(format!(r#"{{"token":"{TOKEN}"}}"#)),
         }
     }
 
@@ -347,19 +409,53 @@ mod store {
     }
 
     #[tokio::test]
-    async fn sealed_key_is_refused_until_the_store_can_seal() {
+    async fn sealed_body_contains_no_plaintext_token() {
         let fx = Fixture::new().await;
-        let result = fx
-            .store
-            .begin(IdemKey {
-                principal: &fx.alice,
-                key: "k1",
-                fingerprint: [1; 32],
-                sealed: true,
+        let key = "client-secret-key-value";
+        fx.complete_sealed(key).await;
+
+        let mut tx = household_tx(&fx.db, fx.household).await;
+        let (sealed, row): (bool, String) =
+            sqlx::query_as("SELECT sealed, k::text FROM core.idempotency_keys k")
+                .fetch_one(tx.conn())
+                .await
+                .unwrap();
+        assert!(sealed);
+        // The row as text shows `bytea` columns in hex.
+        let hex = |s: &str| {
+            s.bytes().fold(String::new(), |mut out, b| {
+                let _ = std::fmt::Write::write_fmt(&mut out, format_args!("{b:02x}"));
+                out
             })
+        };
+        for secret in [TOKEN, key] {
+            assert!(
+                !row.contains(secret) && !row.contains(&hex(secret)),
+                "{row}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn sealed_replay_returns_original_token() {
+        let fx = Fixture::new().await;
+        fx.complete_sealed("k1").await;
+
+        let IdemBegin::Replay(replayed) = fx.begin_sealed("k1", 1, true).await.unwrap() else {
+            panic!("expected Replay");
+        };
+        assert_eq!(replayed, token_response());
+    }
+
+    #[tokio::test]
+    async fn sealed_record_under_other_key_hash_is_not_replayed() {
+        let fx = Fixture::new().await;
+        fx.complete_sealed("k1").await;
+        // Give the record the hash of `k2`, as if `k2` had sealed it.
+        fx.age("UPDATE core.idempotency_keys SET key_hash = sha256('k2')")
             .await;
 
-        assert_problem(result, CoreProblem::Internal);
+        assert_problem(fx.begin_sealed("k2", 1, true).await, CoreProblem::Internal);
     }
 }
 
@@ -396,7 +492,7 @@ mod layer {
             let household = household(&db, "A").await;
             let calls = Arc::new(AtomicUsize::new(0));
             let store: Arc<dyn Idempotency> =
-                Arc::new(PgIdempotency::new(db.db().clone()).unwrap());
+                Arc::new(PgIdempotency::new(db.db().clone(), crate::testing::sealer()).unwrap());
             let app = app(household, &calls, &store);
             Self { db, calls, app }
         }
@@ -743,16 +839,27 @@ mod layer {
     }
 
     #[tokio::test]
-    async fn sealed_route_runs_without_a_record_until_sealing_exists() {
-        Fixture::new()
-            .await
-            .assert_runs_unstored(
-                "POST",
-                "/api/files/v1/tokens",
-                &[ALICE, KEY],
-                StatusCode::OK,
-            )
+    async fn sealed_route_replays_the_original_token() {
+        let fx = Fixture::new().await;
+        let (_, _, first) = fx
+            .send("POST", "/api/files/v1/tokens", &[ALICE, KEY], "")
             .await;
+        let (status, headers, second) = fx
+            .send("POST", "/api/files/v1/tokens", &[ALICE, KEY], "")
+            .await;
+
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(headers["idempotency-replayed"], "true");
+        assert_eq!(second, first);
+        assert_eq!(fx.calls(), 1);
+        let mut tx = fx.db.db().instance_tx().await.unwrap();
+        let (sealed, body): (bool, Vec<u8>) =
+            sqlx::query_as("SELECT sealed, body FROM core.idempotency_keys")
+                .fetch_one(tx.conn())
+                .await
+                .unwrap();
+        assert!(sealed);
+        assert_ne!(body, first.as_bytes());
     }
 
     #[tokio::test]

@@ -28,7 +28,8 @@ pub use csrf::CSRF_HEADER;
 pub use errors::with_error_rendering;
 pub use household::HouseholdBinding;
 pub use idempotency::{
-    IDEMPOTENCY_KEY, IDEMPOTENCY_REPLAYED, PgIdempotency, migrations, rest_fingerprint,
+    IDEMPOTENCY_KEY, IDEMPOTENCY_REPLAYED, IdempotencySweeper, PgIdempotency, migrations,
+    rest_fingerprint, sweep_expired,
 };
 pub use ratelimit::{ClientIp, Quota, RateLimitConfig, RateLimits};
 pub use request_id::{X_REQUEST_ID, acceptable_request_id, with_request_id};
