@@ -218,9 +218,9 @@ Requires: client-architecture group 4 ("`@stube/sdk`: contract and helpers"), cl
 
 ## 29. Web UI: upload, drag and drop, keyboard
 
-Requires: client-architecture group 4 ("`@stube/sdk`: contract and helpers"), client-architecture group 17 ("Shell implementation of `ModuleContext`"), client-architecture group 19 ("Window manager"), client-architecture group 20 ("Dock, launcher apps and account menu"), client-architecture group 35 ("Notifications tray and Web Push").
+Requires: client-architecture group 4 ("`@stube/sdk`: contract and helpers"), client-architecture group 17 ("Shell implementation of `ModuleContext`"), client-architecture group 19 ("Window manager"), client-architecture group 20 ("Dock, launcher apps and account menu"), client-architecture group 25 ("Background surfaces and mini-player host"), client-architecture group 35 ("Notifications tray and Web Push").
 
-- [ ] 29.1 Implement drop, picker and paste of files and folders, folder creation and the resumable upload queue as a background surface (3 parallel, BLAKE3 in a worker, pause, resume, retry, cancel); prove with `dropped_folder_tree_is_recreated`, `interrupted_upload_resumes_from_server_offset`, `queue_survives_window_close` and `quota_error_pauses_queue`
+- [ ] 29.1 Implement drop, picker and paste of files and folders, folder creation and the resumable upload queue in module scope reporting through `ctx.progress`, never a background surface (3 parallel, BLAKE3 in a worker, pause, resume, retry, cancel); prove with `dropped_folder_tree_is_recreated`, `interrupted_upload_resumes_from_server_offset`, `queue_survives_window_close` and `quota_error_pauses_queue`
 - [ ] 29.2 Implement drag between windows with `application/x-stube-object`; prove with `drag_between_windows_moves_files` and `ctrl_drop_of_files_id_from_other_module_copies`
 - [ ] 29.3 Implement the keyboard model and accessible names; prove with `f2_renames_and_keeps_focus`, `type_ahead_focuses_match`, `f6_cycles_regions` and an axe accessibility check without violations
 
@@ -285,9 +285,8 @@ Requires: files group 35 ("Core: instance-admin routes and module instance setti
 Requires: files group 16 ("Resolver, client surface, settings and member departure"), files group 27 ("External mounts: watching, loss and detach").
 Requires: notifications-and-outbound group 16 ("`stube-notify`: kinds, preferences resolution and `Notify::send`")
 
-- [ ] 37.1 Declare the `notify` capability and contribute `files.mount-unavailable` (category `storage`) and `files.shared-with-you` (category `sharing`, core's title and defaults); prove with `files_kinds_agree_with_core_sharing_category`
+- [ ] 37.1 Declare the `notify` capability and contribute `files.mount-unavailable` (category `storage`); prove with `files_contributes_only_mount_unavailable_kind`
 - [ ] 37.2 Send `files.mount-unavailable` to owners and admins when an attachment becomes `unavailable` or `removal_held`; prove with `unavailable_mount_notifies_owners_and_admins_once` and `members_get_no_mount_notification`
-- [ ] 37.3 Implement subscriber `files.notify-share` on `dev.stube.core.share.created` for `files/*` objects (account or group members, minus sharer, intersected with `list_subjects(view)`, household-wide shares notify nobody, dedup by share id); prove with `folder_share_notifies_recipient_not_sharer`, `household_wide_share_notifies_nobody`, `recipient_who_cannot_view_gets_nothing` and `redelivered_share_event_yields_one_notification`
 
 ## 38. Reconciliation: events, listings, conflicts and links
 
@@ -297,5 +296,4 @@ Requires: files group 12 ("Events and snapshot source"), files group 7 ("Listing
 - [ ] 38.2 Add `blake3` to file items in listings, stat and batch stat; prove with `listing_items_carry_blake3_for_managed_files` and `external_items_have_null_blake3`
 - [ ] 38.3 Add `on_conflict: "skip_if_same"`; prove with `skip_if_same_returns_existing_identical_file`, `skip_if_same_with_other_hash_is_name_conflict`, `skip_if_same_by_viewer_is_forbidden` and `skip_if_same_retry_returns_stored_200`
 - [ ] 38.4 Set resolver `deep_link` to the module-qualified route and `web_url` to `<public_url>/app<deep_link>`; prove with `web_url_uses_app_path`
-- [ ] 38.5 Move the upload queue to module scope with `ctx.progress`; prove with `upload_queue_does_not_touch_background_surfaces` and `upload_progress_reported_through_ctx_progress`
-- [ ] 38.6 Regenerate `server/openapi.json` and the Dart client for the new fields and routes, then run `make check` and the `verify` skill; prove with `make api-check` passing
+- [ ] 38.5 Regenerate `server/openapi.json` and the Dart client for the new fields and routes, then run `make check` and the `verify` skill; prove with `make api-check` passing

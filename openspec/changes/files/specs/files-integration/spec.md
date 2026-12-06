@@ -135,24 +135,19 @@ Object summaries of Files SHALL carry a `web_url` under the web desktop's `/app`
 
 ### Requirement: Notifications
 
-Files SHALL contribute the kinds `files.mount-unavailable` (category `storage`) and `files.shared-with-you` (core's `sharing` category), notify household owners and admins when an attachment becomes `unavailable` or holds removals, and notify the account or group members a file or folder is shared with, except the sharer and accounts that cannot view it; household-wide shares SHALL notify nobody, and each event SHALL notify a recipient at most once.
+Files SHALL contribute the notification kind `files.mount-unavailable` (category `storage`) and send it once to each household owner and admin when an attachment becomes `unavailable` or holds removals. Files SHALL NOT send its own notification for shares; the core's share notification covers files and folders.
 
 #### Scenario: Mount goes away
 
 - **WHEN** an attached mount becomes unavailable
 - **THEN** each owner and admin of the household gets one `files.mount-unavailable` notification naming the mount folder, and members get none
 
+#### Scenario: Redelivered state change
+
+- **WHEN** the job that marked the mount unavailable is retried after committing
+- **THEN** each owner and admin still has exactly one notification for that change
+
 #### Scenario: Folder shared with a person
 
 - **WHEN** member A shares folder `Trips` with member B
-- **THEN** B gets one `files.shared-with-you` notification with A as actor, and A gets none
-
-#### Scenario: Share with the whole household
-
-- **WHEN** an admin shares a folder with `audience: members`
-- **THEN** nobody is notified
-
-#### Scenario: Redelivered share event
-
-- **WHEN** the `dev.stube.core.share.created` event is delivered twice
-- **THEN** B still has exactly one notification for that share
+- **THEN** B gets exactly one notification, the core's `core.share-received`, and Files sends none

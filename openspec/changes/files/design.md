@@ -256,11 +256,11 @@ Folder event `data`, for every folder verb:
   "old_path": "Photos/2026", "old_parent": "stube:files:folder:0190…", "changed": ["parent"] }
 ```
 
-`old_path` and `old_parent` are present on `moved` (and `old_path` on a rename, which is `updated` with `changed: ["name"]`); a subscriber rewrites every stored path that starts with `old_path + "/"`. Folder events carry no descendants; that rewrite rule is what keeps Photos' and Music's folder paths current after a rename or move of an ancestor.
+`name` and `path` always hold the values after the change, so a rename's `updated` event carries the new name and path. `old_path` and `old_parent` are present on `moved` (and `old_path` on a rename, which is `updated` with `changed: ["name"]`); a subscriber rewrites every stored path that starts with `old_path + "/"`. Folder events carry no descendants; that rewrite rule is what keeps Photos' and Music's folder paths current after a rename or move of an ancestor.
 - `subject_version` = the row's `version`; `collection` = `files/folder:<space root uuid>` and `collection_state` = the new `/changes` state (D11), so SSE `StateChange` works.
 - **Subtree sync job** `files.subtree-sync {folder}` (dedup `subtree:<folder>`) walks the subtree in batches of 500 files per transaction, bumps each file's `version`, and publishes `trashed` or `restored` according to the file's current liveness (`live` in data), plus search removal or reindex. Because it reads current state, a trash quickly followed by a restore converges. Ancestor moves enqueue it only for search reindex (no events), and a debounced `files.blob-hints` job refreshes blob reference hints.
 - **Snapshot source** for prefix `dev.stube.files.file`: pages live files (managed and external) in `(id)` order with an opaque `after` = last UUID, 500 per page; record data equals the `created` data above. Folder events have no snapshot source (no subscriber needs one).
-- **Consumed:** `dev.stube.core.membership.removed` (D20), `dev.stube.core.module.enabled` for `files` (re-arm watchers, D14), `dev.stube.core.share.created` (notification, D26).
+- **Consumed:** `dev.stube.core.membership.removed` (D20), `dev.stube.core.module.enabled` for `files` (re-arm watchers, D14).
 
 ### D11. Changes (sync)
 
@@ -463,7 +463,7 @@ Behaviour is specified in `files-web-ui`; implementation follows client-architec
 ### D23. Owned data, events, configuration, spec rules
 
 - **Owned:** schema `m_files` with tables `spaces`, `nodes`, `mounts`, `dav_props`, `dav_locks`.
-- **Emitted:** D10 table. **Consumed:** `dev.stube.core.membership.removed`, `dev.stube.core.module.enabled` (files only), `dev.stube.core.share.created` (D26).
+- **Emitted:** D10 table. **Consumed:** `dev.stube.core.membership.removed`, `dev.stube.core.module.enabled` (files only).
 - **Jobs:** `files.index`, `files.copy-tree`, `files.purge`, `files.subtree-sync`, `files.blob-hints`, `files.mount-scan`, `files.mount-detach`, `files.mount-recover` (recurring 5 min, per household with unavailable mounts), `files.mount-periodic` (recurring 15 min, enqueues scans whose `scan_interval` has elapsed), `files.trash-retention` (daily, per household), `files.dav-lock-sweep` (hourly, per household).
 - **Configuration:** `[modules.files]` `enabled`, `external_mounts.<id>.*` (D14), `max_text_index_bytes` (default 1 MiB), `copy_sync_limit` (default 500).
 - **Metrics:** `stube_files_mount_state{mount,state}`, `stube_files_mount_scan_duration_seconds`, `stube_files_mount_entries{mount}`, `stube_files_mount_watch_degraded{mount}`, `stube_files_dav_requests_total{method,status}`.
@@ -507,15 +507,13 @@ Client-architecture's instance Admin app renders an "External storage" section f
 
 ### D26. Notifications (Part C)
 
-Files declares the `notify` capability and contributes two `NotificationKind`s:
+Files declares the `notify` capability and contributes one `NotificationKind`. Share notifications are not Files' job: the core's `core.share-received` already notifies on every share, including files and folders, so Files contributes no "shared with you" kind (verification pass, Part C).
 
 | kind                        | category (title)          | defaults (in-app / push / email) | urgency | sent when                                                                                       | recipients                                                                     |
 | --------------------------- | ------------------------- | -------------------------------- | ------- | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
 | `files.mount-unavailable`   | `storage` ("Storage")     | on / on / off                    | High    | an attachment becomes `unavailable` or `removal_held` (D14)                                      | household owners and admins (`list_subjects(core/household:H, "manage")`)      |
-| `files.shared-with-you`     | `sharing` (core's title)  | on / on / on (core's)            | Normal  | `dev.stube.core.share.created` for a `files/file` or `files/folder`                              | the account subject, or the group's members; minus the sharer; intersected with `list_subjects(object, "view")`; household-wide shares notify nobody |
 
 - `files.mount-unavailable` is sent by the job that changes the state, in its transaction, with `subject` = the mount folder, `dedup_key` = `mount:<id>:<state>:<since>`, and a fixed text naming the folder and the state (no host path).
-- `files.shared-with-you` is sent by the household subscriber `files.notify-share` with `dedup_key` = the share id, `actor` = the sharer, `subject` = the shared node, and the node's name and kind in the title ("Ana shared the folder “Trips” with you"). It joins core's `sharing` category, so it uses that category's title and defaults, as notifications-and-outbound requires of every kind in a category.
 
 ## Amends
 
@@ -535,10 +533,10 @@ Files declares the `notify` capability and contributes two `NotificationKind`s:
 ## Cross-change needs
 
 - **photos, music:** subscribe to `dev.stube.files.file.*` (and `folder.*` for folder paths) with `backfill: true`, treat `trashed` and `deleted` as removal and `restored` as (re)appearance, honour `subjectversion`, declare `content_reads: ["files/file"]`, and read every file's bytes through `ctx.content()` (Photos' originals for album viewers and link visitors through `read_for` with the asset as `via`); they cite group 34 for tuple writes and receipts from job and event scopes. Drags of photos or tracks should also carry the underlying `stube:files:file:*` ID so dropping on Files works.
-- **mobile-apps:** the Photos app's backup uses `POST /api/files/v1/folders {space: "home", path: "Photos/<device name>/<yyyy>/<mm>", ensure: true}`, then uploads and `POST /files` with `on_conflict: "skip_if_same"` (or `fail` plus the `existing` extension); listings carry `blake3`; it needs `files:write` and `core:write` scopes.
+- **mobile-apps:** the Photos app's backup uses `POST /api/files/v1/folders {space: "home", path: "Photos/<device name>", ensure: true}` (one flat device folder, F31), then uploads and `POST /files` with `on_conflict: "fail"`, treating a 409 whose `existing` file has the same `blake3` as already backed up (`skip_if_same` does the same in one call); listings carry `blake3`; it needs `files:write` and `core:write` scopes.
 - **client-architecture:** the module UI contract members Files relies on (window title and badge setters, open other objects by global ID with open-with dispatch by MIME type, `application/x-stube-object` drag and drop, `ctx.progress` for the upload queue, `StateChange` subscription), the public share page `/s/#<token>` that mounts the Files bundle in link mode, the household Apps admin showing `content_reads`, and an "External storage" section in the instance Admin app on the D25 routes.
 - **distribution:** the TrueNAS app maps each external mount's host dataset read-only into the container at the configured `path`, may map an optional `households` list, uses the id rule `^[a-z0-9][a-z0-9-]{0,23}$`, and documents raising `fs.inotify.max_user_watches`.
-- **notifications-and-outbound:** the `files.*` kinds above; its derived `core.notify-share-created` should skip `files/*` objects, which Files notifies itself with `files.shared-with-you`, so a share produces one notification, not two.
+- **notifications-and-outbound:** the `files.mount-unavailable` kind (category `storage`); share notifications for files and folders stay with the core's `core.share-received`.
 - **core-foundation:** a module needs read access to `server.data_dir`, `blobs.path`, `blobs.staging_dir` and `server.master_key_file` to refuse overlapping mount paths (D14); either `validate_config` receives them or the core performs this check for any module-declared host path.
 
 ## Risks / Trade-offs

@@ -126,7 +126,7 @@ Files SHALL contribute a `SnapshotSource` for `dev.stube.files.file` that pages 
 
 ### Requirement: Folder event data
 
-Folder event data SHALL contain `id`, `space`, `parent`, `name`, `path`, `origin`, `mount` and `live`, and `moved` events (and renames, which are `updated` with `changed: ["name"]`) SHALL also contain `old_path` and, for moves, `old_parent`. Descendants SHALL get no event of their own for an ancestor's rename or move; subscribers rewrite stored paths that start with `old_path` followed by `/`.
+Folder event data SHALL contain `id`, `space`, `parent`, `name`, `path`, `origin`, `mount` and `live`, where `name` and `path` are the values after the change; `moved` events and renames (`updated` with `changed: ["name"]`) SHALL also contain `old_path`, and moves `old_parent`. Descendants SHALL get no event of their own for an ancestor's rename or move; subscribers rewrite stored paths that start with `old_path` followed by `/`.
 
 #### Scenario: Folder moved
 
@@ -136,7 +136,7 @@ Folder event data SHALL contain `id`, `space`, `parent`, `name`, `path`, `origin
 #### Scenario: Folder renamed
 
 - **WHEN** folder `Trips` is renamed to `Travel`
-- **THEN** `dev.stube.files.folder.updated` carries `changed: ["name"]`, `old_path` ending in `Trips` and `path` ending in `Travel`
+- **THEN** `dev.stube.files.folder.updated` carries `changed: ["name"]`, `name: "Travel"`, `path` ending in `Travel` and `old_path` ending in `Trips`
 
 #### Scenario: Private folder event stays private
 
