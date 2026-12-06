@@ -196,7 +196,7 @@ Requires: client-architecture group 18 ("End-to-end harness and fixture modules"
 ## 27. `@stube/ui`: controls and feedback
 
 - [x] 27.1 `Button`, `IconButton` (required `label`), `Switch`, `Checkbox`, `RadioGroup`, `TextField` (description and error wiring, problem pointers), `Select`; prove with failing tests per component (`<name>.test.ts::keyboard_and_roles`, `<name>.test.ts::axe_clean`) and `icon-button.test-d.ts::label_is_required`.
-- [ ] 27.2 `ProgressBar`, `Spinner`, `EmptyState`, `ProblemView` (by problem `type`); prove with failing tests `problem-view.test.ts::chooses_actions_by_type_not_status`, `problem-view.test.ts::axe_clean`.
+- [x] 27.2 `ProgressBar`, `Spinner`, `EmptyState`, `ProblemView` (by problem `type`); prove with failing tests `problem-view.test.ts::chooses_actions_by_type_not_status`, `problem-view.test.ts::axe_clean`.
 
 ## 28. `@stube/ui`: overlays, collections and forms
 
