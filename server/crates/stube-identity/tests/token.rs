@@ -7,8 +7,8 @@ pub mod common;
 
 use common::Fixture;
 use common::oauth::{
-    Browser, TOOL, TOOL_REDIRECT, VERIFIER, claims, code_for, dynamic_client, exchange,
-    token_request,
+    Browser, TOOL, TOOL_REDIRECT, VERIFIER, WEB, claims, code_for, dynamic_client, exchange,
+    token_request, web_client,
 };
 use http::{StatusCode, header};
 
@@ -163,6 +163,7 @@ async fn wrong_verifier_is_invalid_grant() {
 #[tokio::test]
 async fn code_replay_revokes_family_sid() {
     let s = setup().await;
+    web_client(&s.fx).await;
     let code = code_for(
         &s.browser,
         TOOL,
@@ -177,7 +178,8 @@ async fn code_replay_revokes_family_sid() {
     let (claims, _) = claims(&first.str("access_token"), &s.fx.jwks().await);
     let sid: uuid::Uuid = claims["sid"].as_str().unwrap().parse().unwrap();
 
-    let replay = exchange(&s.router, TOOL, TOOL_REDIRECT, &code).await;
+    // Presented again, even by another client, it revokes the family.
+    let replay = exchange(&s.router, WEB, TOOL_REDIRECT, &code).await;
     assert_eq!(replay.status, StatusCode::BAD_REQUEST);
     assert_eq!(replay.error(), Some("invalid_grant"));
 
@@ -195,4 +197,42 @@ async fn code_replay_revokes_family_sid() {
     tx.commit().await.unwrap();
     assert!(family_revoked);
     assert!(sid_listed);
+}
+
+#[tokio::test]
+async fn core_admin_follows_the_role_at_exchange() {
+    let s = setup().await;
+    let mut tx = s.fx.db().instance_tx().await.unwrap();
+    let set_role =
+        "UPDATE core.memberships SET role = $3 WHERE household_id = $1 AND account_id = $2";
+    sqlx::query(set_role)
+        .bind(s.household)
+        .bind(s.account)
+        .bind("admin")
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let code = code_for(
+        &s.browser,
+        TOOL,
+        TOOL_REDIRECT,
+        "core:read core:admin",
+        s.household,
+        &[],
+    )
+    .await;
+    // Demoted between consent and exchange.
+    let mut tx = s.fx.db().instance_tx().await.unwrap();
+    sqlx::query(set_role)
+        .bind(s.household)
+        .bind(s.account)
+        .bind("member")
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let answer = exchange(&s.router, TOOL, TOOL_REDIRECT, &code).await;
+    assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.body);
+    assert_eq!(answer.body["scope"], "core:read");
 }

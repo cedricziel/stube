@@ -13,15 +13,17 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::body::Bytes;
+use axum::extract::rejection::BytesRejection;
 use axum::extract::{DefaultBodyLimit, State};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use http::{HeaderMap, HeaderValue, StatusCode, header};
+use http::{HeaderMap, StatusCode, header};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use stube_db::{Db, DbError, InstanceTx};
+use stube_sdk::principal::Role;
 use stube_sdk::{AccountId, HouseholdId};
 use subtle::ConstantTimeEq;
 use time::{Duration, OffsetDateTime};
@@ -30,7 +32,7 @@ use uuid::Uuid;
 
 use crate::clock::Clock;
 use crate::crypto::{OpaqueKind, OpaqueToken};
-use crate::oauth::authorize::parse_role;
+use crate::oauth::authorize::{CORE_ADMIN, parse_role};
 use crate::oauth::clients::{
     AUTH_NONE, Client, ClientError, ClientKind, Clients, GRANT_AUTHORIZATION_CODE,
     GRANT_REFRESH_TOKEN,
@@ -144,19 +146,10 @@ impl IntoResponse for Failure {
                 status,
                 error,
                 description,
-            } => {
-                let mut response = no_store(
-                    status,
-                    &json!({ "error": error, "error_description": description }),
-                );
-                if status == StatusCode::UNAUTHORIZED {
-                    response.headers_mut().insert(
-                        header::WWW_AUTHENTICATE,
-                        HeaderValue::from_static("Basic realm=\"stube\""),
-                    );
-                }
-                response
-            }
+            } => no_store(
+                status,
+                &json!({ "error": error, "error_description": description }),
+            ),
             Self::Internal => no_store(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 &json!({ "error": "server_error" }),
@@ -295,8 +288,7 @@ impl TokenEndpoint {
         }
         // Keys are loaded first, so nothing is consumed when none can sign.
         let access_key = self.0.keys.active(KeyAlg::EdDSA).await?;
-        let issued = self.code_grant(&client, &form).await?;
-        self.respond(&client, &issued, &access_key)
+        self.code_grant(&client, &form, &access_key).await
     }
 
     /// Identifies the client by `client_id`. Only public clients are
@@ -313,7 +305,14 @@ impl TokenEndpoint {
         }
     }
 
-    async fn code_grant(&self, client: &Client, form: &Form) -> Result<Issued, Failure> {
+    /// Exchanges the code. The tokens are signed before the transaction
+    /// commits, so a signing failure leaves the code unused.
+    async fn code_grant(
+        &self,
+        client: &Client,
+        form: &Form,
+        access_key: &ActiveKey,
+    ) -> Result<Value, Failure> {
         let code = form.require("code", "code is missing")?;
         let verifier = form.require("code_verifier", "code_verifier is missing")?;
         let redirect_uri = form.require("redirect_uri", "redirect_uri is missing")?;
@@ -334,12 +333,9 @@ impl TokenEndpoint {
         let Some(row) = row else {
             return Err(invalid_grant("the code is not valid"));
         };
-        if row.client_id != client.id {
-            return Err(invalid_grant("the code is not valid"));
-        }
         if row.used_at.is_some() {
-            // A replayed code: whoever holds it, the grant it began is no
-            // longer trustworthy.
+            // A replayed code, by any client: whoever holds it, the grant it
+            // began is no longer trustworthy.
             if let Some(family) = row.family_id {
                 revoke_family(&mut tx, family, now).await?;
                 tracing::warn!(client = %client.id, sid = %family, "authorization code replayed; family revoked");
@@ -347,13 +343,17 @@ impl TokenEndpoint {
             tx.commit().await?;
             return Err(invalid_grant("the code was already used"));
         }
+        if row.client_id != client.id {
+            return Err(invalid_grant("the code is not valid"));
+        }
+        let role = may_use(&mut tx, row.account_id, row.household_id).await?;
         let refused = if row.expires_at <= now {
             Some(invalid_grant("the code has expired"))
         } else if row.redirect_uri != redirect_uri {
             Some(invalid_grant("redirect_uri does not match"))
         } else if !pkce_matches(verifier, &row.code_challenge) {
             Some(invalid_grant("code_verifier does not match"))
-        } else if !may_use(&mut tx, row.account_id, row.household_id).await? {
+        } else if role.is_none() {
             Some(invalid_grant("the account may no longer use this grant"))
         } else {
             None
@@ -373,6 +373,11 @@ impl TokenEndpoint {
             tx.commit().await?;
             return Err(failure);
         }
+        // `core:admin` follows the live role, which may have changed since
+        // consent.
+        let admin = matches!(role, Some(Some(Role::Owner | Role::Admin)));
+        let mut scopes = row.scopes;
+        scopes.retain(|s| admin || s != CORE_ADMIN);
         let family_ends = now + REFRESH_ABSOLUTE;
         sqlx::query(
             "INSERT INTO core.refresh_families (id, client_id, account_id, household_id, resource, \
@@ -384,29 +389,34 @@ impl TokenEndpoint {
         .bind(row.account_id)
         .bind(row.household_id)
         .bind(&row.resource)
-        .bind(&row.scopes)
+        .bind(&scopes)
         .bind(row.auth_time)
         .bind(now)
         .bind(family_ends)
         .execute(tx.conn())
         .await?;
-        let refresh = if offers_refresh(client, &row.scopes) {
+        let refresh = if offers_refresh(client, &scopes) {
             Some(insert_refresh(&mut tx, family, now, family_ends).await?)
         } else {
             None
         };
         mark_used(&mut tx, &client.id, now).await?;
+        let body = self.respond(
+            client,
+            &Issued {
+                account: row.account_id,
+                household: row.household_id,
+                resource: row.resource,
+                scopes,
+                family,
+                auth_time: row.auth_time,
+                at: now,
+                refresh,
+            },
+            access_key,
+        )?;
         tx.commit().await?;
-        Ok(Issued {
-            account: row.account_id,
-            household: row.household_id,
-            resource: row.resource,
-            scopes: row.scopes,
-            family,
-            auth_time: row.auth_time,
-            at: now,
-            refresh,
-        })
+        Ok(body)
     }
 
     fn respond(
@@ -445,7 +455,23 @@ impl TokenEndpoint {
     }
 }
 
-async fn token(State(endpoint): State<TokenEndpoint>, headers: HeaderMap, body: Bytes) -> Response {
+async fn token(
+    State(endpoint): State<TokenEndpoint>,
+    headers: HeaderMap,
+    body: Result<Bytes, BytesRejection>,
+) -> Response {
+    let body = match body {
+        Ok(body) => body,
+        // Too large or unreadable: still the RFC 6749 form.
+        Err(rejection) => {
+            return Failure::OAuth {
+                status: rejection.status(),
+                error: "invalid_request",
+                description: "the request body could not be read",
+            }
+            .into_response();
+        }
+    };
     match endpoint.handle(&headers, &body).await {
         Ok(body) => no_store(StatusCode::OK, &body),
         Err(failure) => failure.into_response(),
@@ -475,14 +501,15 @@ fn offers_refresh(client: &Client, scopes: &[String]) -> bool {
         && (client.kind == ClientKind::FirstParty || scopes.iter().any(|s| s == "offline_access"))
 }
 
-/// Whether the account may still use a grant bound to `household`: it is
-/// active and a member of that live household (or, without a household,
-/// still an instance admin).
+/// The account's role, if it may still use a grant bound to `household`:
+/// `Some(Some(role))` for an active member of that live household,
+/// `Some(None)` for a grant without a household held by an active instance
+/// admin, and `None` otherwise.
 async fn may_use(
     tx: &mut InstanceTx,
     account: AccountId,
     household: Option<HouseholdId>,
-) -> Result<bool, sqlx::Error> {
+) -> Result<Option<Option<Role>>, sqlx::Error> {
     let row: Option<(bool, Option<String>)> = sqlx::query_as(
         "SELECT a.instance_admin, \
            (SELECT m.role FROM core.memberships m \
@@ -496,9 +523,9 @@ async fn may_use(
     .bind(household)
     .fetch_optional(tx.conn())
     .await?;
-    Ok(row.is_some_and(|(instance_admin, role)| match household {
-        Some(_) => role.as_deref().and_then(parse_role).is_some(),
-        None => instance_admin,
+    Ok(row.and_then(|(instance_admin, role)| match household {
+        Some(_) => role.as_deref().and_then(parse_role).map(Some),
+        None => instance_admin.then_some(None),
     }))
 }
 

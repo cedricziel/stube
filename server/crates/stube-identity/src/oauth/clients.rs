@@ -231,16 +231,21 @@ macro_rules! holds_no_grant {
     };
 }
 
-/// Deletes the authorization codes that expired unused. Used codes stay:
-/// a replayed code must still find its row.
+/// Deletes the authorization codes that expired unused, and used ones once
+/// the refresh family they began has ended in any case: until then a
+/// replayed code must still find its row to revoke the family.
 async fn delete_expired_codes(
     tx: &mut stube_db::InstanceTx,
     now: OffsetDateTime,
 ) -> Result<(), ClientError> {
-    sqlx::query("DELETE FROM core.authorization_codes WHERE used_at IS NULL AND expires_at <= $1")
-        .bind(now)
-        .execute(tx.conn())
-        .await?;
+    sqlx::query(
+        "DELETE FROM core.authorization_codes \
+         WHERE (used_at IS NULL AND expires_at <= $1) OR used_at <= $2",
+    )
+    .bind(now)
+    .bind(now - crate::oauth::token::REFRESH_ABSOLUTE)
+    .execute(tx.conn())
+    .await?;
     Ok(())
 }
 
