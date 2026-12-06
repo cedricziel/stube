@@ -125,7 +125,8 @@ pub enum StartError {
     Db(#[from] stube_db::DbError),
 }
 
-/// How often expired throttle counters are deleted.
+/// How often expired throttle counters, unused dynamic clients and expired
+/// token revocations are deleted.
 const SWEEP_INTERVAL: std::time::Duration = std::time::Duration::from_secs(15 * 60);
 /// How often the signing keys are checked for rotation (design.md §9).
 const ROTATION_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60 * 60);
@@ -144,6 +145,8 @@ pub const PAGE_PATHS: &[&str] = &[
     "/oauth/jwks.json",
     "/oauth/register",
     "/oauth/token",
+    "/oauth/revoke",
+    "/oauth/introspect",
     "/oauth/userinfo",
     "/.well-known/oauth-authorization-server",
     "/.well-known/openid-configuration",
@@ -169,11 +172,13 @@ struct Background(Vec<tokio::task::AbortHandle>);
 
 impl Background {
     /// Starts the hourly signing key rotation and the 15-minute sweep of
-    /// expired throttle counters and unused dynamic clients.
+    /// expired throttle counters, unused dynamic clients and token
+    /// revocations.
     fn spawn(
         keys: tokens::keys::SigningKeys,
         throttle: authn::throttle::Throttle,
         clients: oauth::clients::Clients,
+        verifiers: tokens::verify::TokenVerifiers,
         clock: std::sync::Arc<dyn clock::Clock>,
     ) -> Self {
         let rotation = tokio::spawn(async move {
@@ -197,6 +202,10 @@ impl Background {
                 match clients.sweep_unused().await {
                     Ok(deleted) => tracing::debug!(deleted, "swept unused dynamic clients"),
                     Err(error) => tracing::warn!(%error, "could not sweep unused clients"),
+                }
+                match verifiers.sweep().await {
+                    Ok(deleted) => tracing::debug!(deleted, "swept expired token revocations"),
+                    Err(error) => tracing::warn!(%error, "could not sweep token revocations"),
                 }
             }
         });
@@ -316,8 +325,13 @@ impl Identity {
             .method_not_allowed_fallback(|| async {
                 stube_sdk::problem::Problem::core(stube_sdk::problem::CoreProblem::MethodNotAllowed)
             });
-        let background =
-            Background::spawn(keys, authn::throttle::Throttle::new(db), clients, clock);
+        let background = Background::spawn(
+            keys,
+            authn::throttle::Throttle::new(db),
+            clients,
+            verifiers.clone(),
+            clock,
+        );
         Ok(Self {
             pages,
             protocol,

@@ -18,7 +18,7 @@
 use std::sync::Arc;
 
 use serde_json::Value;
-use stube_db::Db;
+use stube_db::{Db, DbError};
 use stube_sdk::principal::{ClientId, INSTANCE_ADMIN_SCOPE, Jti, PrincipalKind};
 use stube_sdk::{
     AccountId, BoxFuture, CoreProblem, HouseholdId, Principal, Problem, SessionId, TokenVerifier,
@@ -26,7 +26,7 @@ use stube_sdk::{
 use time::OffsetDateTime;
 use url::Url;
 
-use super::jwt::{ACCESS_TYP, AccessClaims, TokenKind, verify_signature};
+use super::jwt::{ACCESS_TYP, AccessClaims, TOKEN_LIFETIME, TokenKind, verify_signature};
 use super::keys::{KeyAlg, KeyError, SigningKeys};
 use crate::clock::Clock;
 use crate::oauth::metadata::issuer;
@@ -79,6 +79,20 @@ pub(crate) struct Checked {
     pub standing: Standing,
 }
 
+impl Checked {
+    /// The token's scopes, `core:admin` only while the live role allows it.
+    pub(crate) fn scopes(&self) -> Vec<String> {
+        self.standing.allowed(
+            self.claims
+                .scope
+                .split(' ')
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .collect(),
+        )
+    }
+}
+
 impl TokenVerifiers {
     /// Verifiers for the tokens `keys` sign for the provider at
     /// `public_url`.
@@ -124,28 +138,9 @@ impl TokenVerifiers {
         token: &str,
         resources: &[Resource],
     ) -> Result<Option<Checked>, KeyError> {
-        let keys = self.access_keys().await?;
-        let Ok(verified) = verify_signature(token, &keys) else {
+        let Some(claims) = self.decode(token, resources).await? else {
             return Ok(None);
         };
-        let Ok(claims) = serde_json::from_value::<AccessClaims>(verified.claims) else {
-            return Ok(None);
-        };
-        let now = self.0.clock.now().unix_timestamp();
-        let instance_admin = claims.scope.split(' ').any(|s| s == INSTANCE_ADMIN_SCOPE);
-        let valid = verified.typ == ACCESS_TYP
-            && claims.iss == self.0.issuer
-            && resources.iter().any(|r| claims.aud == self.audience(*r))
-            && claims.exp + SKEW > now
-            && claims.iat - SKEW <= now
-            // Link tokens need the link's live state, which this verifier
-            // does not read yet; until then none is accepted.
-            && claims.kind != TokenKind::Link
-            // `instance:admin` tokens never name a household.
-            && !(claims.hh.is_some() && instance_admin);
-        if !valid {
-            return Ok(None);
-        }
         let (Ok(account), Ok(household)) = (
             claims.sub.parse::<AccountId>(),
             claims
@@ -177,6 +172,93 @@ impl TokenVerifiers {
             household,
             standing,
         }))
+    }
+
+    /// The claims of `token` if it is an access token for one of
+    /// `resources` that this provider signed and that has not expired; it
+    /// may still be revoked or its account no longer allowed to use it.
+    ///
+    /// # Errors
+    ///
+    /// [`KeyError`] when the keys cannot be read.
+    pub(crate) async fn decode(
+        &self,
+        token: &str,
+        resources: &[Resource],
+    ) -> Result<Option<AccessClaims>, KeyError> {
+        let keys = self.access_keys().await?;
+        let Ok(verified) = verify_signature(token, &keys) else {
+            return Ok(None);
+        };
+        let Ok(claims) = serde_json::from_value::<AccessClaims>(verified.claims) else {
+            return Ok(None);
+        };
+        let now = self.0.clock.now().unix_timestamp();
+        let instance_admin = claims.scope.split(' ').any(|s| s == INSTANCE_ADMIN_SCOPE);
+        let valid = verified.typ == ACCESS_TYP
+            && claims.iss == self.0.issuer
+            && resources.iter().any(|r| claims.aud == self.audience(*r))
+            && claims.exp + SKEW > now
+            && claims.iat - SKEW <= now
+            // Link tokens need the link's live state, which this verifier
+            // does not read yet; until then none is accepted.
+            && claims.kind != TokenKind::Link
+            // `instance:admin` tokens never name a household.
+            && !(claims.hh.is_some() && instance_admin);
+        Ok(valid.then_some(claims))
+    }
+
+    /// Denies the access token `claims` until no verifier would accept it
+    /// any more, with room for verifiers whose clocks lag the sweeper's.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`] when the database cannot be written.
+    pub(crate) async fn revoke_jti(&self, claims: &AccessClaims) -> Result<(), DbError> {
+        let expires_at = OffsetDateTime::from_unix_timestamp(claims.exp + 2 * SKEW)
+            .unwrap_or(time::PrimitiveDateTime::MAX.assume_utc());
+        let mut tx = self.0.db.instance_tx().await?;
+        sqlx::query(
+            "INSERT INTO core.revoked_jti (jti, expires_at) VALUES ($1, $2) \
+             ON CONFLICT (jti) DO NOTHING",
+        )
+        .bind(claims.jti)
+        .bind(expires_at)
+        .execute(tx.conn())
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Deletes the revoked `jti`s and `sid`s no access token can name any
+    /// more; returns how many.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError`] when the database cannot be written.
+    pub async fn sweep(&self) -> Result<u64, DbError> {
+        let now = self.0.clock.now();
+        let mut tx = self.0.db.instance_tx().await?;
+        let mut deleted = 0;
+        // A revoked `sid` stays listed a full token lifetime past its
+        // `expires_at`: some writers set that to the moment of revocation,
+        // and an access token issued just before it lives on until
+        // `exp + SKEW`, with room for verifiers whose clocks lag.
+        for (sql, before) in [
+            ("DELETE FROM core.revoked_jti WHERE expires_at <= $1", now),
+            (
+                "DELETE FROM core.revoked_sids WHERE expires_at <= $1",
+                now - TOKEN_LIFETIME - time::Duration::seconds(2 * SKEW),
+            ),
+        ] {
+            deleted += sqlx::query(sql)
+                .bind(before)
+                .execute(tx.conn())
+                .await?
+                .rows_affected();
+        }
+        tx.commit().await?;
+        Ok(deleted)
     }
 
     /// The published `EdDSA` keys (access tokens use no other algorithm, so
@@ -235,6 +317,8 @@ fn unauthenticated() -> Problem {
 
 /// The principal of a checked token.
 fn principal(checked: Checked) -> Result<Principal, Problem> {
+    // `core:admin` follows the live role, as at issuance.
+    let scopes = checked.scopes();
     let claims = checked.claims;
     let kind = match claims.kind {
         TokenKind::User => PrincipalKind::User,
@@ -243,17 +327,14 @@ fn principal(checked: Checked) -> Result<Principal, Problem> {
         TokenKind::Link => return Err(unauthenticated()),
     };
     let session = SessionId::from_uuid(claims.sid).map_err(|_| unauthenticated())?;
-    // `core:admin` follows the live role, as at issuance.
-    let scopes = checked
-        .standing
-        .allowed(claims.scope.split(' ').map(str::to_owned).collect())
-        .into_iter()
-        .filter(|s| !s.is_empty())
-        .collect();
-    let mut principal = Principal::mint(kind, Jti::new(claims.jti.to_string()), scopes)
-        .with_account_id(checked.account)
-        .with_client_id(ClientId::new(claims.client_id))
-        .with_session_id(session);
+    let mut principal = Principal::mint(
+        kind,
+        Jti::new(claims.jti.to_string()),
+        scopes.into_iter().collect(),
+    )
+    .with_account_id(checked.account)
+    .with_client_id(ClientId::new(claims.client_id))
+    .with_session_id(session);
     if let Some(household) = checked.household {
         principal = principal.with_household_id(household);
     }
