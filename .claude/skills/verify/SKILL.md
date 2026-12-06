@@ -85,6 +85,13 @@ grep -q '^stube_build_info{version="' "$work/metrics"
 grep -q 'stube_http_server_request_duration_seconds_count{.*route="/.well-known/stube"' "$work/metrics"
 grep -q 'route="unmatched"' "$work/metrics"
 if grep -q 'does-not-exist' "$work/metrics"; then echo "raw path in metrics"; exit 1; fi
+# Identity: sign-in pages with a strict CSP, and the first-run setup token (0600)
+# that opens /setup while no admin exists.
+curl -sf -D "$work/login-headers" -o /dev/null "http://127.0.0.1:$port/login"
+grep -qi "^content-security-policy:.*frame-ancestors 'none'" "$work/login-headers"
+test -n "$(find "$work/data/setup-token" -perm 600)"
+curl -sf -o /dev/null "http://127.0.0.1:$port/setup?token=$(cat "$work/data/setup-token")"
+curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/setup?token=wrong" | grep -q '^404$'
 if grep -qF "$password" "$work/server.log"; then echo "database password leaked into the log"; exit 1; fi
 echo "verify: ok"
 ```

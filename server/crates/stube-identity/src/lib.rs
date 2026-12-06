@@ -51,22 +51,141 @@ pub fn migrations() -> MigrationSource {
     MigrationSource::core("identity", &MIGRATIONS)
 }
 
-/// The identity services the server binary wires into its routers.
+/// Where identity runs, from the `[server]` section.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct ServerSettings {
+    /// `server.public_url`, validated.
+    pub public_url: webauthn_rs::prelude::Url,
+    /// `server.data_dir`; holds the setup-token file.
+    pub data_dir: std::path::PathBuf,
+    /// `server.trusted_proxies`.
+    pub trusted_proxies: Vec<ipnet::IpNet>,
+}
+
+impl ServerSettings {
+    /// Settings for an instance at `public_url` with its data in `data_dir`
+    /// and no trusted proxy.
+    #[must_use]
+    pub fn new(public_url: webauthn_rs::prelude::Url, data_dir: std::path::PathBuf) -> Self {
+        Self {
+            public_url,
+            data_dir,
+            trusted_proxies: Vec::new(),
+        }
+    }
+}
+
+/// Identity could not start.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum StartError {
+    /// `public_url` has a domain name that cannot serve passkeys.
+    #[error(transparent)]
+    Passkeys(#[from] authn::passkey::PasskeyError),
+    /// The first-run bootstrap failed.
+    #[error(transparent)]
+    Bootstrap(#[from] bootstrap::BootstrapError),
+}
+
+/// How often expired throttle counters are deleted.
+const SWEEP_INTERVAL: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+
+/// The paths of identity's pages, for the binary to mount
+/// [`Identity::protocol_router`] at (axum path syntax).
+pub const PAGE_PATHS: &[&str] = &[
+    "/login",
+    "/login/{*rest}",
+    "/logout",
+    "/setup",
+    "/account/security",
+    "/account/security/{*rest}",
+    "/static/{*rest}",
+];
+
+/// The running identity services the server binary wires into its routers.
 #[derive(Debug, Clone)]
 pub struct Identity {
-    config: IdentityConfig,
+    pages: pages::Pages,
+    _sweeper: std::sync::Arc<Sweeper>,
+}
+
+/// Stops the throttle sweep when the last [`Identity`] is dropped.
+#[derive(Debug)]
+struct Sweeper(tokio::task::AbortHandle);
+
+impl Drop for Sweeper {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
 
 impl Identity {
-    /// Creates the identity services from the `[identity]` section.
-    #[must_use]
-    pub fn new(config: IdentityConfig) -> Self {
-        Self { config }
+    /// Starts identity on a migrated database: builds the services, runs
+    /// the first-run bootstrap (logging the `/setup` URL while setup is not
+    /// done) and starts the sweep of expired throttle counters every 15
+    /// minutes.
+    ///
+    /// # Errors
+    ///
+    /// [`StartError`] when passkeys cannot serve a domain-name `public_url`
+    /// or the bootstrap fails.
+    pub async fn start(
+        db: stube_db::Db,
+        sealer: std::sync::Arc<dyn stube_sdk::sealer::Sealer>,
+        config: &IdentityConfig,
+        server: ServerSettings,
+        clock: std::sync::Arc<dyn clock::Clock>,
+    ) -> Result<Self, StartError> {
+        let passwords = authn::password::Passwords::new(db.clone(), sealer.clone(), clock.clone());
+        let recovery = authn::recovery::RecoveryCodes::new(db.clone(), sealer.clone());
+        let login = authn::login::Login::new(db.clone(), passwords, recovery, clock.clone());
+        let passkeys =
+            authn::passkey::Passkeys::new(db.clone(), &server.public_url, clock.clone())?;
+        let sessions = authn::session::Sessions::new(db.clone(), clock.clone());
+        let bootstrap = bootstrap::Bootstrap::new(
+            db.clone(),
+            server.data_dir.clone(),
+            server.public_url.clone(),
+        );
+        if let Some(url) = bootstrap.prepare().await? {
+            tracing::warn!(%url, "Stube is not set up yet; open this URL to create the first account");
+        }
+        let mut page_config = pages::PagesConfig::new(server.public_url);
+        page_config.trusted_proxies = server.trusted_proxies;
+        page_config.forwarded_header = config.forwarded_header;
+        let pages = pages::Pages::new(
+            page_config,
+            pages::PageServices::new(
+                sessions,
+                login,
+                passkeys,
+                accounts::Accounts::new(db.clone()),
+                sealer,
+                bootstrap,
+                clock.clone(),
+            ),
+        );
+        let throttle = authn::throttle::Throttle::new(db);
+        let sweep = tokio::spawn(async move {
+            let mut every = tokio::time::interval(SWEEP_INTERVAL);
+            loop {
+                every.tick().await;
+                match throttle.sweep(clock.now()).await {
+                    Ok(deleted) => tracing::debug!(deleted, "swept expired throttle counters"),
+                    Err(error) => tracing::warn!(%error, "could not sweep throttle counters"),
+                }
+            }
+        });
+        Ok(Self {
+            pages,
+            _sweeper: std::sync::Arc::new(Sweeper(sweep.abort_handle())),
+        })
     }
 
-    /// The `[identity]` section the services run with.
-    #[must_use]
-    pub fn config(&self) -> &IdentityConfig {
-        &self.config
+    /// The pages (sign-in, setup, account security and their static files),
+    /// to mount at [`PAGE_PATHS`].
+    pub fn protocol_router(&self) -> axum::Router {
+        self.pages.router()
     }
 }

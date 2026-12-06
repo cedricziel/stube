@@ -35,6 +35,8 @@ pub struct Loaded {
     registry: Registry,
     /// Each compiled-in module's `[modules.<id>]` section without `enabled`.
     sections: BTreeMap<&'static str, Value>,
+    /// The `[identity]` section.
+    identity: stube_identity::IdentityConfig,
 }
 
 impl fmt::Debug for Loaded {
@@ -119,9 +121,8 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
     // After every module validated its section: what is left is a typo.
     config.check_unknown()?;
     let core = CoreConfig::from_config(&config)?;
-    // Group 8.4 hands the section to `Identity`; until then it is only
-    // validated, so a bad value still stops startup.
-    config.section::<stube_identity::IdentityConfig>(stube_identity::IdentityConfig::SECTION)?;
+    let identity: stube_identity::IdentityConfig =
+        config.section(stube_identity::IdentityConfig::SECTION)?;
     // Read by the audit prune (authorization group 14); validated now.
     config.section::<stube_authz::AuthzConfig>(stube_authz::AuthzConfig::SECTION)?;
 
@@ -139,6 +140,7 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
         modules_config,
         registry,
         sections: module_sections,
+        identity,
     })
 }
 
@@ -197,6 +199,7 @@ pub async fn serve(
         modules_config,
         registry,
         sections,
+        identity: identity_config,
         ..
     } = loaded;
     let order = registry.resolve(&modules_config)?;
@@ -214,10 +217,11 @@ pub async fn serve(
     let metrics = Metrics::new();
     // Requests still running when the shutdown timeout ends are dropped through this.
     let (abort, aborted) = tokio::sync::watch::channel(false);
+    let (identity_pages, identity_routes) = identity_routes();
     let app = abortable(
         crate::app_with_readiness(
             discovery,
-            health.routes().merge(extra_routes),
+            health.routes().merge(identity_routes).merge(extra_routes),
             readiness.clone(),
             &metrics,
         ),
@@ -233,16 +237,7 @@ pub async fn serve(
         shutdown.await;
         let _ = stop.send(true);
     });
-    let mut server_stopped = stopped.clone();
-    let stopping = readiness.clone();
-    let server = tokio::spawn(
-        axum::serve(listener, app)
-            .with_graceful_shutdown(async move {
-                let _ = server_stopped.wait_for(|stop| *stop).await;
-                stopping.set_stopping();
-            })
-            .into_future(),
-    );
+    let server = spawn_server(listener, app, stopped.clone(), readiness.clone());
     let signalled = stopped;
     let until_stopped = || {
         let mut signalled = signalled.clone();
@@ -272,22 +267,25 @@ pub async fn serve(
 
     let services = shared_services(db, sealer, &registry, &modules_config, metrics.shared());
     let mut started = Vec::new();
-    let starting = start_modules(&order, &sections, &services, &mut started);
+    let identity = (&core, &identity_config, &identity_pages);
+    let starting = start_identity_and_modules(&order, &sections, &services, identity, &mut started);
     let start_result = tokio::select! {
         result = starting => result,
         () = until_stopped() => {
             tracing::info!("shutdown requested while modules were starting");
-            Ok(())
+            Ok(None)
         }
     };
-    let start_result = start_result.and_then(|()| metric_names_unique(&services.metrics));
-    if let Err(error) = start_result {
-        stop_modules(&started).await;
-        server.abort();
-        Admin::abort(admin);
-        services.db.pool().close().await;
-        return Err(error.into());
-    }
+    let identity = match start_result {
+        Ok(identity) => identity,
+        Err(error) => {
+            stop_modules(&started).await;
+            server.abort();
+            Admin::abort(admin);
+            services.db.pool().close().await;
+            return Err(error.into());
+        }
+    };
     if !*signalled.borrow() {
         readiness.set_ready();
         tracing::info!("stube ready");
@@ -296,10 +294,124 @@ pub async fn serve(
     until_stopped().await;
     let outcome = finish(server, &abort, core.server.shutdown_timeout).await;
     stop_modules(&started).await;
+    drop(identity);
     services.db.pool().close().await;
     // Last: probes and scrapes keep working while the public listener drains.
     Admin::shutdown(admin).await;
     outcome
+}
+
+/// Serves `app` on `listener` until `stopped` turns true, recording each
+/// client's address (the pages throttle by it).
+fn spawn_server(
+    listener: tokio::net::TcpListener,
+    app: axum::Router,
+    mut stopped: tokio::sync::watch::Receiver<bool>,
+    readiness: Readiness,
+) -> tokio::task::JoinHandle<std::io::Result<()>> {
+    tokio::spawn(
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .with_graceful_shutdown(async move {
+            let _ = stopped.wait_for(|stop| *stop).await;
+            readiness.set_stopping();
+        })
+        .into_future(),
+    )
+}
+
+/// Starts identity, then the modules of `order` (recording each in
+/// `started`), and checks that module metric names are unique; `Some`
+/// identity, which the caller keeps until shutdown (dropping it stops
+/// identity's background work).
+async fn start_identity_and_modules<'a>(
+    order: &stube_sdk::StartupOrder<'a>,
+    sections: &BTreeMap<&'static str, Value>,
+    services: &SharedServices,
+    (core, identity_config, identity_pages): (
+        &CoreConfig,
+        &stube_identity::IdentityConfig,
+        &LateRouter,
+    ),
+    started: &mut Vec<(&'static str, &'a dyn Module)>,
+) -> Result<Option<stube_identity::Identity>, StartupError> {
+    let identity = start_identity(services, core, identity_config, identity_pages).await?;
+    start_modules(order, sections, services, started).await?;
+    metric_names_unique(&services.metrics)?;
+    Ok(Some(identity))
+}
+
+/// Identity's page routes, mounted before startup (the pages need the
+/// database) and filled in by [`start_identity`].
+fn identity_routes() -> (LateRouter, axum::Router) {
+    let pages = LateRouter::default();
+    let mut routes = axum::Router::new();
+    for path in stube_identity::PAGE_PATHS {
+        routes = routes.route_service(path, pages.clone());
+    }
+    (pages, routes)
+}
+
+/// Starts identity on the migrated database and fills its page routes.
+async fn start_identity(
+    services: &SharedServices,
+    core: &CoreConfig,
+    config: &stube_identity::IdentityConfig,
+    pages: &LateRouter,
+) -> Result<stube_identity::Identity, StartupError> {
+    let mut server =
+        stube_identity::ServerSettings::new(core.public_url.clone(), core.server.data_dir.clone());
+    server
+        .trusted_proxies
+        .clone_from(&core.server.trusted_proxies);
+    let identity = stube_identity::Identity::start(
+        services.db.clone(),
+        Arc::clone(&services.sealer),
+        config,
+        server,
+        Arc::new(stube_identity::clock::SystemClock),
+    )
+    .await?;
+    pages.set(identity.protocol_router());
+    Ok(identity)
+}
+
+/// A router mounted before startup and filled in once its services exist;
+/// answers 503 until then (the readiness gate normally answers first).
+#[derive(Clone, Default)]
+struct LateRouter(Arc<std::sync::OnceLock<axum::Router>>);
+
+impl LateRouter {
+    fn set(&self, router: axum::Router) {
+        let _ = self.0.set(router);
+    }
+}
+
+impl tower::Service<axum::extract::Request> for LateRouter {
+    type Response = axum::response::Response;
+    type Error = std::convert::Infallible;
+    type Future = stube_sdk::BoxFuture<'static, Result<Self::Response, Self::Error>>;
+
+    fn poll_ready(
+        &mut self,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Result<(), Self::Error>> {
+        std::task::Poll::Ready(Ok(()))
+    }
+
+    fn call(&mut self, request: axum::extract::Request) -> Self::Future {
+        let router = self.0.get().cloned();
+        Box::pin(async move {
+            match router {
+                Some(router) => tower::ServiceExt::oneshot(router, request).await,
+                None => Ok(axum::response::IntoResponse::into_response(
+                    stube_sdk::problem::Problem::core(stube_sdk::problem::CoreProblem::NotReady),
+                )),
+            }
+        })
+    }
 }
 
 /// The admin listener: `/metrics`, `/healthz` and `/readyz` from the start, without the

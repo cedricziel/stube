@@ -46,7 +46,9 @@
     if (mediation === "conditional") conditional = controller;
     const start = await postJson("/login/passkey/start", {});
     if (!start.ok || !start.body.options || !start.body.options.publicKey) {
-      showError(start.body.message || "Passkey sign-in is not available right now.");
+      if (mediation !== "conditional") {
+        showError(start.body.message || "Passkey sign-in is not available right now.");
+      }
       return;
     }
     const publicKey = start.body.options.publicKey;
