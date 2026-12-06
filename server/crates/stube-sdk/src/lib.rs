@@ -9,6 +9,7 @@ pub mod changes;
 pub mod conditional;
 pub mod contributions;
 pub mod ctx;
+pub mod events;
 pub mod household_modules;
 pub mod http;
 pub mod icons;
@@ -58,6 +59,10 @@ pub use contributions::{
 };
 pub use ctx::{
     CapabilityError, MetricCollision, ModuleConfigError, ModuleCtx, ModuleMetrics, SharedMetrics,
+};
+pub use events::{
+    DeliveryTx, EventEnvelope, EventError, EventHandler, EventId, EventSubscriber, EventType,
+    Events, NewEvent, SubscriberScope,
 };
 pub use http::HouseholdPrincipal;
 pub use idempotency::{IdemBegin, IdemKey, IdemTicket, Idempotency, StoredResponse};
