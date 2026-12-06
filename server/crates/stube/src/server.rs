@@ -165,7 +165,9 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
 
 /// The core pseudo-module with every core crate's contributions.
 pub(crate) fn core_module() -> CoreModule {
-    CoreModule::new().with_part("authz", stube_authz::builtins::contribute)
+    CoreModule::new()
+        .with_part("authz", stube_authz::builtins::contribute)
+        .with_part("blobs", stube_blobs::contribute)
 }
 
 /// The SDK's validators plus those of the kinds core crates own.
