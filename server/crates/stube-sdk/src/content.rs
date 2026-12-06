@@ -17,12 +17,13 @@ use std::ops::Range;
 use time::OffsetDateTime;
 
 use crate::BoxFuture;
+use crate::authz::is_valid_type_name;
 use crate::blobs::{ByteRange, ByteStream};
 use crate::contributions::{
     AllContributions, Contribution, ContributionError, ContributionValidator, into_result,
 };
 use crate::ctx::ModuleCtx;
-use crate::ids::{GlobalId, is_valid_segment};
+use crate::ids::GlobalId;
 use crate::problem::Problem;
 use crate::scope::TxScope;
 
@@ -166,7 +167,7 @@ impl ContributionValidator for ContentSourceValidator {
 fn is_own_type(module: &str, object_type: &str) -> bool {
     object_type
         .split_once('/')
-        .is_some_and(|(owner, ty)| owner == module && is_valid_segment(ty))
+        .is_some_and(|(owner, ty)| owner == module && is_valid_type_name(ty))
 }
 
 #[cfg(test)]
@@ -218,22 +219,19 @@ mod tests {
         contributions::collect(&order, &Validators::new()).map(|_| ())
     }
 
-    /// The SDK's WIT documents, by file name.
-    const WIT: &[(&str, &str)] = &[
-        ("authz.wit", include_str!("../wit/authz.wit")),
-        ("content.wit", include_str!("../wit/content.wit")),
-    ];
+    const AUTHZ_WIT: &str = include_str!("../wit/authz.wit");
+    const CONTENT_WIT: &str = include_str!("../wit/content.wit");
 
     #[test]
     fn wit_documents_contain_content_interface_at_contract_version() {
         let package = format!("package stube:core@{};", crate::MODULE_CONTRACT_VERSION);
-        for (name, document) in WIT {
+        // One package: every document carries the same version.
+        for document in [AUTHZ_WIT, CONTENT_WIT] {
             assert!(
                 document.lines().any(|line| line == package),
-                "{name} is not `{package}`"
+                "not `{package}`"
             );
         }
-        let content = WIT[1].1;
         for item in [
             "interface content {",
             "read: func(object: string, range: byte-range)",
@@ -243,7 +241,7 @@ mod tests {
             "record content-source { object-type: string }",
             "body: input-stream",
         ] {
-            assert!(content.contains(item), "content.wit lacks `{item}`");
+            assert!(CONTENT_WIT.contains(item), "content.wit lacks `{item}`");
         }
     }
 

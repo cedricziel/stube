@@ -1134,6 +1134,7 @@ mod tests {
     fn blobs_ctx(manifest: &Manifest) -> ModuleCtx {
         ModuleCtxBuilder::new(manifest, serde_json::Value::Null, metrics(manifest.id))
             .service::<dyn Blobs>(Capability::Blobs, Arc::new(BoundBlobs(manifest.id)))
+            .content(Arc::new(NoContent))
             .sealer(test_sealer())
             .household_modules(test_household_modules())
             .cursors(test_cursors())
@@ -1179,20 +1180,9 @@ mod tests {
         }
     }
 
-    fn content_ctx(manifest: &Manifest) -> ModuleCtx {
-        ModuleCtxBuilder::new(manifest, serde_json::Value::Null, metrics(manifest.id))
-            .service::<dyn Blobs>(Capability::Blobs, Arc::new(BoundBlobs(manifest.id)))
-            .content(Arc::new(NoContent))
-            .sealer(test_sealer())
-            .household_modules(test_household_modules())
-            .cursors(test_cursors())
-            .build()
-            .unwrap()
-    }
-
     #[test]
     fn content_accessor_errors_without_blobs_capability() {
-        let ctx = content_ctx(&Manifest::new("notes", "0.1.0").contract("^1"));
+        let ctx = blobs_ctx(&Manifest::new("notes", "0.1.0").contract("^1"));
 
         let error = ctx.content().map(|_| ()).unwrap_err();
 
@@ -1203,7 +1193,7 @@ mod tests {
                 capability: "blobs",
             }
         );
-        let ctx = content_ctx(
+        let ctx = blobs_ctx(
             &Manifest::new("photos", "0.1.0")
                 .contract("^1")
                 .capabilities(&[Capability::Blobs]),
