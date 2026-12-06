@@ -222,6 +222,17 @@
     margin: 0;
   }
 
+  a {
+    border-radius: var(--radius-xs);
+    color: var(--accent-ink);
+    text-underline-offset: 0.2em;
+  }
+
+  a:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
+  }
+
   .muted {
     color: var(--ink-muted);
   }
