@@ -20,6 +20,7 @@ base64 = "0.23.1"
 chacha20poly1305 = "0.11.0"
 hkdf = "0.13.0"
 hmac = "0.13.0"
+rustix = { version = "1.1.6", features = ["process"] }
 sha2 = "0.11.3"
 sqlx = { workspace = true, features = ["postgres", "runtime-tokio", "time", "tls-rustls-ring-native-roots", "uuid"] }
 stube-sdk = { workspace = true, features = ["core-mint"] }
@@ -33,6 +34,7 @@ zeroize = "1.9.2"
 [dev-dependencies]
 # The integration tests use the `testing` harness; enable it for them always.
 stube-db = { path = ".", features = ["testing"] }
+tempfile = "3.27.0"
 tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread"] }
 
 
