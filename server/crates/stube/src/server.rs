@@ -266,11 +266,7 @@ pub async fn serve(
     let admin = Admin::bind(&core, &metrics, &health).await?;
 
     // One shutdown signal for the server, a startup and module starts in progress.
-    let (stop, stopped) = tokio::sync::watch::channel(false);
-    tokio::spawn(async move {
-        shutdown.await;
-        let _ = stop.send(true);
-    });
+    let stopped = stop_signal(shutdown);
     let server = spawn_server(listener, app, stopped.clone(), readiness.clone());
     let signalled = stopped;
     let until_stopped = || {
@@ -280,8 +276,8 @@ pub async fn serve(
         }
     };
 
-    let ((db, sealer), _blobs) = tokio::select! {
-        result = start_core(&core, &health, &order, &blobs_config) => match result {
+    let startup::Started { db, sealer, .. } = tokio::select! {
+        result = startup::start(&core, &health, module_migrations(&order), &blobs_config) => match result {
             Ok(started) => started,
             Err(error) => {
                 server.abort();
@@ -343,22 +339,16 @@ pub async fn serve(
     outcome
 }
 
-/// The core part of startup: the database (see [`startup::start`]) and the blob backend.
-async fn start_core(
-    core: &CoreConfig,
-    health: &Health,
-    order: &stube_sdk::StartupOrder<'_>,
-    blobs: &stube_blobs::BlobsConfig,
-) -> Result<
-    (
-        (stube_db::Db, stube_db::sealer::PgSealer),
-        stube_blobs::Backend,
-    ),
-    StartupError,
-> {
-    let started = startup::start(core, health, module_migrations(order)).await?;
-    let backend = stube_blobs::Backend::open(blobs, &core.server.data_dir).await?;
-    Ok((started, backend))
+/// A receiver that turns true once `shutdown` completes.
+fn stop_signal(
+    shutdown: impl Future<Output = ()> + Send + 'static,
+) -> tokio::sync::watch::Receiver<bool> {
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    tokio::spawn(async move {
+        shutdown.await;
+        let _ = stop.send(true);
+    });
+    stopped
 }
 
 /// Serves `app` on `listener` until `stopped` turns true, recording each
