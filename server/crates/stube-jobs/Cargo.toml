@@ -17,6 +17,7 @@ sqlx = { workspace = true, features = ["postgres", "time", "uuid"] }
 stube-db.workspace = true
 stube-sdk = { workspace = true, features = ["core-mint"] }
 time = "0.3.55"
+tokio = { version = "1.54.1", features = ["macros", "rt", "sync", "time"] }
 tracing = "0.1.44"
 uuid.workspace = true
 

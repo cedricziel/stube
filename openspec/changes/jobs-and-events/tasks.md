@@ -30,7 +30,7 @@ Each group is one PR of under ~500 changed lines. Database tests use the testcon
   - `enqueue_unknown_kind_fails`
   - `enqueue_for_disabled_module_fails_module_disabled`
 - [x] 3.2 Add dedup against `scheduled` and `pending` only. Prove with failing tests `duplicate_dedup_key_returns_existing_id_while_pending`, `running_job_does_not_block_reenqueue` and `dedup_key_reusable_after_success`.
-- [ ] 3.3 Add fair `vstart` per bucket (D4), with no clock table. Prove with failing tests:
+- [x] 3.3 Add fair `vstart` per bucket (D4), with no clock table. Prove with failing tests:
   - `idle_household_job_claimed_after_at_most_one_backlog_job`
   - `simultaneous_bursts_alternate_households`
   - `priority_one_overtakes_own_backlog`
@@ -38,7 +38,7 @@ Each group is one PR of under ~500 changed lines. Database tests use the testcon
   - `duplicate_noop_does_not_shift_vstart`
   - `cancelled_backlog_does_not_penalise_next_job`
   - `enqueue_uses_index_probes_not_scans` (EXPLAIN on 100k pending rows)
-- [ ] 3.4 Add `run_at` → `scheduled` and the promotion loop. Prove with failing test `delayed_job_not_claimable_before_run_at_and_claimable_within_2s_after`.
+- [x] 3.4 Add `run_at` → `scheduled` and the promotion loop. Prove with failing test `delayed_job_not_claimable_before_run_at_and_claimable_within_2s_after`.
 
 ## 4. Claim, leases and fencing
 
