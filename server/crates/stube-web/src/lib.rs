@@ -1,18 +1,23 @@
 //! The web desktop's server side (client-architecture design D1, D2): the shell document
 //! with its import map and Content-Security-Policy, the shell's assets, and the `[web]`
-//! configuration section.
+//! configuration section, the modules' web bundles (D5) and the Web App Manifest.
 
 use std::sync::Arc;
 
 use http::HeaderValue;
 
 mod bff;
+mod bundles;
 pub mod config;
+mod pwa;
 mod serve;
 pub mod shell;
+pub mod validator;
 
+pub use bundles::Bundles;
 pub use config::{WebConfig, WebConfigError};
 pub use shell::{Shell, ShellError};
+pub use validator::{BundleWarning, WebBundleValidator, bundle_warnings};
 
 /// The web desktop's routes, built once at startup.
 #[derive(Debug, Clone)]
@@ -49,10 +54,14 @@ impl Web {
         &self.state.shell
     }
 
-    /// `GET /`, `GET /app/{*path}` and `GET /assets/{*file}`, which need no
+    /// `GET /`, `GET /app/{*path}`, `GET /assets/{*file}`, `GET /manifest.webmanifest`,
+    /// `GET /sw.js` and `GET /ui/modules/{id}/{*file}` for `bundles`, which need no
     /// authentication since they serve code, not data; and the BFF's `GET /bff/session`
     /// and `GET /bff/login`, both signed out until web sessions exist.
-    pub fn router(&self) -> axum::Router {
-        serve::router(Arc::clone(&self.state)).merge(bff::router())
+    pub fn router(&self, bundles: Bundles) -> axum::Router {
+        serve::router(Arc::clone(&self.state))
+            .merge(pwa::router(Arc::clone(&self.state)))
+            .merge(bundles::router(bundles))
+            .merge(bff::router())
     }
 }

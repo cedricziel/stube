@@ -44,4 +44,10 @@ describe("import map", () => {
     expect(written).toEqual(expected);
     expect(written.svelte).toMatch(/^5\.\d+\.\d+$/);
   });
+
+  it("records_runtime_svelte_version_in_the_build", () => {
+    expect(JSON.parse(shell.read("stube-shell.json"))).toEqual({
+      svelte: expected.svelte,
+    });
+  });
 });

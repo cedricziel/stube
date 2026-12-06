@@ -185,7 +185,7 @@ A module compiled without its built UI SHALL start with an unbuilt bundle that t
 
 ### Requirement: Bundle files are served immutably
 
-The server SHALL serve each bundle file at `/ui/modules/<id>/<file>` without authentication, with its content type from an allow-list, `X-Content-Type-Options: nosniff` and `Cache-Control: public, max-age=31536000, immutable`, and SHALL answer 404 for unknown files and instance-disabled modules.
+The server SHALL serve each bundle file at `/ui/modules/<id>/<file>` without authentication, with its content type from an allow-list, `X-Content-Type-Options: nosniff`, and `Cache-Control: public, max-age=31536000, immutable` for content-hashed file names (`no-cache` for the rest, which can change in place), and SHALL answer 404 for unknown files and instance-disabled modules.
 
 #### Scenario: Entry file
 

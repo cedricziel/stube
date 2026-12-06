@@ -7,6 +7,8 @@
 .claude
 clients
 docs
+# The shell build's web app manifest icon.
+!docs/design/stube-mark.svg
 openspec
 assets
 **/.DS_Store
