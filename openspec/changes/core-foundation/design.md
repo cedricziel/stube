@@ -80,17 +80,18 @@ Capabilities (R50): `ModuleCtx` accessors return `Err(CapabilityError::NotDeclar
 pub trait Contribution: Any + Send + Sync {
     const KIND: &'static str;                                   // "object-resolver", "route", "tool", …
     fn key(&self) -> Option<String> { None }                    // Some → duplicates per kind are refused
-    fn required_capability(&self) -> Option<CapabilityName> { None }
+    fn required_capability(&self) -> Option<Capability> { None } // compared by `Capability::name()`
 }
-pub struct Contributions { module: &'static str, items: TypeMap /* TypeId -> Vec<Box<dyn Any + Send + Sync>> */ }
+pub struct Contributions { module: &'static str, slots: HashMap<TypeId, Slot /* kind, items: Vec<Box<dyn Any + Send + Sync>> + key */> }
 impl Contributions {
     pub fn add<T: Contribution>(&mut self, item: T) -> &mut Self;
     pub fn get<T: Contribution>(&self) -> impl Iterator<Item = &T>;
 }
 pub trait ContributionValidator: Send + Sync {                  // registered by the crate that owns the kind
-    fn kind(&self) -> &'static str;
-    fn validate(&self, module: &str, all: &AllContributions) -> Result<(), Vec<ContributionError>>;
+    fn validate(&self, all: &AllContributions) -> Result<(), Vec<ContributionError>>;   // once per kind, over every enabled module
 }
+impl Validators { pub fn register<T: Contribution>(&mut self, v: Box<dyn ContributionValidator>) -> Result<(), DuplicateValidator>; }
+// keyed by TypeId: a type without its own validator aborts startup even if it reuses another kind's name
 ```
 
 Core-foundation reserves no slots for other changes. Owning changes define `RouteSpec`, `ProtocolMount` (api-gateway), `JobKind`, `RecurringJob`, `EventType`, `EventSubscriber` (jobs-and-events), `ToolSpec`, `ResourceSpec`, `PromptSpec` (mcp-host), `AuthzTypeDef` (authorization), `SearchSource` (search-and-activity). This change defines:

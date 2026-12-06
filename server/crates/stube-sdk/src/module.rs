@@ -1,7 +1,10 @@
 use serde::Serialize;
 
+use crate::contributions::Contributions;
+
 /// The module contract version this core implements. Additive changes bump the minor
-/// version, removals and signature changes the major (R49).
+/// version, removals and signature changes the major (R49). 1.0.0 is the contract as of
+/// the first release; changes before that release do not bump it.
 pub const MODULE_CONTRACT_VERSION: semver::Version = semver::Version::new(1, 0, 0);
 
 /// A core service a module may use. Declared in the [`Manifest`]; using an undeclared
@@ -184,9 +187,23 @@ impl Manifest {
     }
 }
 
+/// A module hook failed. The message is logged and aborts startup.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{0}")]
+pub struct ModuleError(pub String);
+
 /// The contract every module implements. It grows through `OpenSpec` changes and must
 /// stay expressible as a WIT interface.
 pub trait Module: Send + Sync {
     /// Describes this module.
     fn manifest(&self) -> Manifest;
+
+    /// Adds this module's contributions; called once at startup for enabled modules.
+    ///
+    /// # Errors
+    ///
+    /// Any error aborts startup naming the module.
+    fn contribute(&self, _contributions: &mut Contributions) -> Result<(), ModuleError> {
+        Ok(())
+    }
 }
