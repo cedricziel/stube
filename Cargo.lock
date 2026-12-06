@@ -3570,6 +3570,7 @@ dependencies = [
  "serde_json",
  "sqlx",
  "stube-db",
+ "stube-identity",
  "stube-sdk",
  "thiserror 2.0.21",
  "tokio",

@@ -36,6 +36,8 @@ axum = { version = "0.8.9", default-features = false, features = ["json", "match
 http-body-util = { version = "0.1.5", features = ["channel"] }
 serde_json.workspace = true
 stube-db = { workspace = true, features = ["testing"] }
+# Its migrations create `core.memberships`, which the household binding reads.
+stube-identity.workspace = true
 stube-sdk = { workspace = true, features = ["core-mint"] }
 tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "test-util"] }
 tower = { version = "0.5.3", features = ["util"] }
