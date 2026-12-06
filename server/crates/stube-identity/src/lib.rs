@@ -246,7 +246,6 @@ impl Identity {
         server: ServerSettings,
         clock: std::sync::Arc<dyn clock::Clock>,
     ) -> Result<Self, StartError> {
-        let sealer_for_keys = sealer.clone();
         let passwords = authn::password::Passwords::new(db.clone(), sealer.clone(), clock.clone());
         let recovery = authn::recovery::RecoveryCodes::new(db.clone(), sealer.clone());
         let login = authn::login::Login::new(db.clone(), passwords, recovery, clock.clone());
@@ -307,13 +306,14 @@ impl Identity {
                 login,
                 passkeys,
                 accounts::Accounts::new(db.clone()),
-                sealer,
+                sealer.clone(),
                 bootstrap,
                 clock.clone(),
             )
-            .with_authorizer(oauth::authorize::Authorizer::new(authorizer)),
+            .with_authorizer(oauth::authorize::Authorizer::new(authorizer))
+            .with_invitations(api.invitations()),
         );
-        let keys = tokens::keys::SigningKeys::new(db.clone(), sealer_for_keys, clock.clone());
+        let keys = tokens::keys::SigningKeys::new(db.clone(), sealer, clock.clone());
         // Keys exist before anything is served; afterwards hourly checks.
         keys.rotate().await?;
         let token_endpoint = oauth::token::TokenEndpoint::new(

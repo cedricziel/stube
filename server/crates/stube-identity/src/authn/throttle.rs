@@ -23,6 +23,8 @@ pub enum Bucket {
     PasskeyStartIp,
     /// Failed `/setup` attempts per client IP: 5 per 15 minutes.
     SetupIp,
+    /// Failed `/invite/{token}` attempts per client IP: 20 per 15 minutes.
+    InviteIp,
     /// Dynamic client registrations per client IP: 10 per hour.
     DcrIp,
     /// Client ID Metadata Document fetches per client IP: 20 per hour.
@@ -33,11 +35,12 @@ pub enum Bucket {
 
 impl Bucket {
     /// Every bucket.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::LoginUsername,
         Self::LoginIp,
         Self::PasskeyStartIp,
         Self::SetupIp,
+        Self::InviteIp,
         Self::DcrIp,
         Self::CimdIp,
         Self::ClientAuth,
@@ -51,6 +54,7 @@ impl Bucket {
             Self::LoginIp => "login:ip",
             Self::PasskeyStartIp => "passkey_start:ip",
             Self::SetupIp => "setup:ip",
+            Self::InviteIp => "invite:ip",
             Self::DcrIp => "dcr:ip",
             Self::CimdIp => "cimd:ip",
             Self::ClientAuth => "client_auth:client",
@@ -63,7 +67,7 @@ impl Bucket {
         match self {
             Self::LoginUsername | Self::SetupIp => 5,
             Self::DcrIp | Self::ClientAuth => 10,
-            Self::CimdIp => 20,
+            Self::CimdIp | Self::InviteIp => 20,
             Self::LoginIp => 30,
             Self::PasskeyStartIp => 60,
         }
@@ -73,9 +77,11 @@ impl Bucket {
     #[must_use]
     pub const fn window(self) -> Duration {
         match self {
-            Self::LoginUsername | Self::LoginIp | Self::PasskeyStartIp | Self::SetupIp => {
-                Duration::minutes(15)
-            }
+            Self::LoginUsername
+            | Self::LoginIp
+            | Self::PasskeyStartIp
+            | Self::SetupIp
+            | Self::InviteIp => Duration::minutes(15),
             Self::DcrIp | Self::CimdIp => Duration::hours(1),
             Self::ClientAuth => Duration::minutes(1),
         }

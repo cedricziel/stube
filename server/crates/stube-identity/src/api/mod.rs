@@ -98,6 +98,11 @@ impl ApiServices {
         }
     }
 
+    /// The invitations service, shared with the `/invite/{token}` page.
+    pub(crate) fn invitations(&self) -> Invitations {
+        self.invitations.clone()
+    }
+
     /// The services with `identity.household_creation` set to `creation`.
     #[must_use]
     pub const fn with_household_creation(mut self, creation: HouseholdCreation) -> Self {

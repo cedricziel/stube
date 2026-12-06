@@ -11,6 +11,7 @@
 pub(crate) mod app_links;
 mod authorize;
 pub mod csrf;
+mod invite;
 #[cfg(test)]
 mod tests;
 
@@ -99,6 +100,8 @@ pub struct PageServices {
     /// The authorization endpoint's rules; without them
     /// `/oauth/authorize` is not found.
     pub authorizer: Option<crate::oauth::authorize::Authorizer>,
+    /// Invitations; without them `/invite/{token}` is not found.
+    pub invitations: Option<crate::invitations::Invitations>,
 }
 
 impl std::fmt::Debug for PageServices {
@@ -128,6 +131,7 @@ impl PageServices {
             bootstrap,
             clock,
             authorizer: None,
+            invitations: None,
         }
     }
 
@@ -135,6 +139,13 @@ impl PageServices {
     #[must_use]
     pub fn with_authorizer(mut self, authorizer: crate::oauth::authorize::Authorizer) -> Self {
         self.authorizer = Some(authorizer);
+        self
+    }
+
+    /// The same services serving `/invite/{token}` through `invitations`.
+    #[must_use]
+    pub fn with_invitations(mut self, invitations: crate::invitations::Invitations) -> Self {
+        self.invitations = Some(invitations);
         self
     }
 }
@@ -150,6 +161,7 @@ struct Inner {
     bootstrap: Bootstrap,
     clock: Arc<dyn Clock>,
     authorizer: Option<crate::oauth::authorize::Authorizer>,
+    invitations: Option<crate::invitations::Invitations>,
 }
 
 /// The sign-in pages.
@@ -178,6 +190,7 @@ impl Pages {
             bootstrap,
             clock,
             authorizer,
+            invitations,
         } = services;
         Self(Arc::new(Inner {
             config,
@@ -190,6 +203,7 @@ impl Pages {
             bootstrap,
             clock,
             authorizer,
+            invitations,
         }))
     }
 
@@ -203,6 +217,7 @@ impl Pages {
             .route("/login/passkey/finish", post(passkey_finish))
             .route("/logout", post(logout))
             .route("/setup", get(setup_page).post(setup_submit))
+            .route("/invite/{token}", get(invite::page).post(invite::submit))
             .route("/account/security", get(account_security))
             .route(
                 "/account/security/passkeys/start",

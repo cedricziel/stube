@@ -197,6 +197,20 @@ impl Login {
             .await?)
     }
 
+    /// Reserves an `/invite/{token}` attempt from client `ip`; release it
+    /// with [`Self::release`] when the token was valid, so only failures
+    /// count.
+    ///
+    /// # Errors
+    ///
+    /// [`LoginError::RateLimited`] after 20 failures in 15 minutes.
+    pub async fn invite_attempt(&self, ip: IpAddr) -> Result<Reservation, LoginError> {
+        Ok(self
+            .throttle
+            .reserve(Bucket::InviteIp, &ip_key(ip), self.clock.now())
+            .await?)
+    }
+
     /// Takes back a reservation whose attempt succeeded.
     pub async fn release(&self, reservation: Reservation) {
         self.release_quietly(reservation).await;
