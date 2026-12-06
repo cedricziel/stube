@@ -32,22 +32,22 @@ Requires: client-architecture group 2 ("Design tokens: source and generator"); c
 Requires: core-foundation group 13 ("Discovery (`stube`, `clients/packages/stube_core`)")
 
 - [ ] 5.1 `ServerRegistry` (add by URL with `https` default, release/debug origin rules, `public_url` switch prompt, persisted servers); failing tests `adds_https_server_from_bare_host`, `release_build_rejects_plain_http`, `debug_build_accepts_emulator_loopback`, `not_a_stube_server_stores_nothing`, `public_url_mismatch_requires_confirmation`.
-- [ ] 5.2 OIDC metadata fetch and cache from `links.openid-configuration`; failing tests `metadata_cached_for_cache_control_lifetime`, `missing_openid_link_is_error`.
+- [ ] 5.2 OIDC metadata fetch and cache from `links.openid-configuration`, refetched from `public_url` after a confirmed switch, accepted only when `issuer` equals `public_url` and the endpoints are same-origin with it; failing tests `metadata_cached_for_cache_control_lifetime`, `missing_openid_link_is_error`, `confirmed_switch_refetches_metadata_and_sends_no_token_request_to_entered_origin`, `cross_origin_token_endpoint_is_refused`, `issuer_differing_from_public_url_is_refused`.
 
 ## 6. Identity: per-app redirects and app links (amendment A1, scope `server`)
 
 Requires: identity group 10 ("Client registry and dynamic registration")
 
-- [ ] 6.1 Seed `stube-app` with `dev.stube.photos:/oauth/callback` and `dev.stube.general:/oauth/callback` next to the existing claimed and private-use redirects; failing tests `tests/clients.rs::stube_app_registers_per_app_private_use_redirects`, `tests/clients.rs::stube_app_admin_scope_refused_on_per_app_redirect` (`invalid_scope`).
-- [ ] 6.2 `[identity.app_links]` accepts several apps (one entry per app: Android package and fingerprints, iOS team and bundle id); both association files list every configured app for `/oauth/app-callback`; failing tests `pages::tests::assetlinks_lists_both_apps`, `pages::tests::aasa_lists_both_app_ids_for_app_callback`, `config::tests::single_app_section_still_parses`.
+- [ ] 6.1 Seed `stube-app` with the claimed redirects `https://<app-link domain>/oauth/app-callback/photos` and `…/general`, adding no private-use redirect; failing tests `tests/clients.rs::stube_app_registers_per_app_claimed_redirects`, `tests/clients.rs::stube_app_has_no_per_app_private_use_redirect`, `tests/clients.rs::stube_app_admin_scope_refused_on_per_app_redirect` (`invalid_scope`).
+- [ ] 6.2 `[identity.app_links]` accepts several apps (one entry per app: Android package and fingerprints, iOS team and bundle id); the Apple association file lists each app only for its own callback path and `assetlinks.json` lists both packages; failing tests `pages::tests::assetlinks_lists_both_apps`, `pages::tests::aasa_maps_each_callback_path_to_one_app`, `config::tests::single_app_section_still_parses`.
 
 ## 7. stube_core: browser sign-in with PKCE (scope `sdk`)
 
 Requires: identity group 12 ("Authorization endpoint, prompt and consent"); identity group 13 ("Token endpoint: code, refresh, ID token")
 
-- [ ] 7.1 `OAuthClient.authorize` building the request (S256, `state`, `nonce`, `resource`, claimed `https` redirect or per-app private-use fallback, scopes per app, never `instance:admin`) behind a `BrowserAuthenticator` interface; failing tests `authorize_url_has_s256_challenge_and_resource`, `scopes_include_enabled_module_scopes`, `fallback_redirect_is_per_app_scheme`.
+- [ ] 7.1 `OAuthClient.authorize` building the request (S256, `state`, `nonce`, `resource`, the app's own claimed `https` redirect path, scopes per app, never `instance:admin`) behind a `BrowserAuthenticator` interface; failing tests `authorize_url_has_s256_challenge_and_resource`, `scopes_include_enabled_module_scopes`, `redirect_is_app_specific_claimed_path`.
 - [ ] 7.2 Callback handling and code exchange with ID token validation (`jose_plus`); failing tests `mismatched_state_makes_no_token_request`, `wrong_iss_makes_no_token_request`, `id_token_with_wrong_nonce_is_rejected`, `access_denied_stores_nothing`, `cancel_returns_without_error`.
-- [ ] 7.3 Flutter `BrowserAuthenticator` on `flutter_web_auth_2` (`ASWebAuthenticationSession` with `https` callback, Android Auth Tab with Custom Tabs fallback), Associated Domains entitlement and Android intent filter for `/oauth/app-callback` from the build-time app-link domain (default `stube.58lab.org`), per-app scheme registration; failing tests `photos_app_declares_app_callback_link_and_photos_scheme` (manifest and entitlements check) and the manual checklist item "passkey and federation sign-in on a device" in `clients/TESTING.md`.
+- [ ] 7.3 Flutter `BrowserAuthenticator` on `flutter_web_auth_2` (`ASWebAuthenticationSession` with `https` callback, Android Auth Tab with Custom Tabs fallback), Associated Domains entitlement and Android intent filter (`autoVerify`) for the app's own `/oauth/app-callback/<app>` path from the build-time app-link domain (default `stube.58lab.org`), no OAuth scheme registration; failing tests `photos_app_declares_only_its_callback_path_and_no_oauth_scheme` (manifest and entitlements check) and the manual checklist item "passkey and federation sign-in on a device" in `clients/TESTING.md`.
 
 ## 8. stube_core: token storage and refresh (scope `sdk`)
 

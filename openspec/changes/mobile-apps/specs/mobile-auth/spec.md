@@ -8,7 +8,7 @@ Lets the Flutter apps find a Stube server and sign a person in through the serve
 
 ### Requirement: Adding a server by URL
 
-`stube_core` SHALL add a server from a URL by fetching `/.well-known/stube` and the OpenID configuration it links to. Release builds SHALL accept only `https` origins with a certificate the platform trusts; debug builds MAY additionally accept `http` on loopback and emulator host addresses. When the discovery `public_url` differs from the entered origin, the app SHALL ask the person before switching to `public_url`.
+`stube_core` SHALL add a server from a URL by fetching `/.well-known/stube` and the OpenID configuration it links to. Release builds SHALL accept only `https` origins with a certificate the platform trusts; debug builds MAY additionally accept `http` on loopback and emulator host addresses. When the discovery `public_url` differs from the entered origin, the app SHALL ask the person before switching to `public_url`,.
 
 #### Scenario: Valid server
 
@@ -30,13 +30,27 @@ Lets the Flutter apps find a Stube server and sign a person in through the serve
 - **WHEN** discovery at `https://192.168.1.10` reports `public_url` `https://home.example.org`
 - **THEN** the app asks whether to use `https://home.example.org` and, if confirmed, stores that origin
 
+### Requirement: OpenID metadata comes from the confirmed origin
+
+After the person confirms a switch to `public_url`, the app SHALL discard every document fetched from the entered origin and fetch discovery and the OpenID configuration again from `public_url`. It SHALL use OpenID metadata only when `issuer` equals `public_url` and `authorization_endpoint`, `token_endpoint` and `jwks_uri` are same-origin with it.
+
+#### Scenario: Metadata from a hostile entered origin
+
+- **WHEN** a person enters `https://evil.example`, whose discovery claims `public_url` `https://home.example.org` and links an OpenID configuration with `issuer` `https://home.example.org` and `token_endpoint` `https://evil.example/token`, and the person confirms the switch
+- **THEN** the app discards that configuration, fetches `https://home.example.org/.well-known/stube` and its OpenID configuration, and never sends a code or `code_verifier` to `https://evil.example`
+
+#### Scenario: Cross-origin endpoint in the metadata
+
+- **WHEN** the OpenID configuration of `https://home.example.org` names `token_endpoint` `https://other.example/token`
+- **THEN** the app refuses to sign in with "This server's sign-in configuration is invalid" and makes no request to `https://other.example`
+
 ### Requirement: Sign-in uses the platform browser with PKCE
 
 Sign-in SHALL use the authorization code flow with PKCE S256, `state`, `nonce` and `resource`, run in the platform's authentication browser (never an embedded webview), and redirect as the next requirement states. The app SHALL reject a callback with a different `state` or `iss`, or an ID token that fails validation.
 
 #### Scenario: Passkey sign-in
 
-- **WHEN** the person taps "Sign in", picks a passkey on the server's login page in the platform browser, and the browser returns to `https://stube.58lab.org/oauth/app-callback` with a code
+- **WHEN** the person taps "Sign in", picks a passkey on the server's login page in the platform browser, and the browser returns to `https://stube.58lab.org/oauth/app-callback/photos` with a code
 - **THEN** the app exchanges the code with its `code_verifier`, stores the refresh token in the platform keystore, and shows the signed-in household
 
 #### Scenario: Upstream federation
@@ -64,9 +78,9 @@ Sign-in SHALL use the authorization code flow with PKCE S256, `state`, `nonce` a
 - **WHEN** the callback carries `error=access_denied`
 - **THEN** the app shows "Sign-in was not allowed" and stores nothing
 
-### Requirement: Sign-in redirects are claimed or per app
+### Requirement: Sign-in redirects are claimed per app
 
-The apps SHALL use identity's claimed redirect `https://<app-link domain>/oauth/app-callback`. Where the Android browser cannot return an `https` redirect to the app, each app SHALL use its own private-use redirect (`dev.stube.photos:/oauth/callback`, `dev.stube.general:/oauth/callback`). The apps SHALL NOT request `instance:admin`.
+Each app SHALL use only its own claimed `https` redirect on the app-link domain (`/oauth/app-callback/photos` for the Photos app, `/oauth/app-callback/general` for the General app), whose association files name only that app for that path. The apps SHALL NOT use a private-use scheme redirect, and SHALL NOT request `instance:admin`.
 
 #### Scenario: Both apps installed
 
@@ -75,8 +89,8 @@ The apps SHALL use identity's claimed redirect `https://<app-link domain>/oauth/
 
 #### Scenario: Android browser without Auth Tab
 
-- **WHEN** the default Android browser cannot hand an `https` redirect back to the app
-- **THEN** the Photos app uses `redirect_uri=dev.stube.photos:/oauth/callback`, and only the Photos app receives the code
+- **WHEN** the default Android browser cannot hand an `https` redirect back through Auth Tab
+- **THEN** the Photos app still uses `redirect_uri=https://stube.58lab.org/oauth/app-callback/photos` in Custom Tabs, Android delivers it as a verified App Link to the Photos app only, and another app that registers a custom scheme cannot receive the code
 
 #### Scenario: Admin scope refused
 

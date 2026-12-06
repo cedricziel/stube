@@ -16,13 +16,13 @@ The MVP promises families two phone apps: a Photos app that backs up the camera 
 - **Store constraints** made explicit: guideline 4.7 rules for HTML5 module bundles, Play's photo and video permission policy and foreground-service declarations, iOS background execution (background `URLSession`, `BGTaskScheduler`, `BGContinuedProcessingTask`) and Android background limits (WorkManager, user-initiated data transfer jobs).
 - **Testing**: widget tests for every screen state, golden tests for `stube_ui`, and `integration_test` suites on the iOS Simulator and Android Emulator in CI against a throwaway server.
 
-- **Identity amendments implemented here** (two small groups in `stube-identity`): per-app private-use fallback redirects for `stube-app` and several apps in `[identity.app_links]` (A1), and optional `/app/*` deep-link paths in the Apple association file (A2).
+- **Identity amendments implemented here** (two small groups in `stube-identity`): per-app claimed `https` callback paths for `stube-app` and several apps in `[identity.app_links]` (A1), and optional `/app/*` deep-link paths in the Apple association file (A2).
 
 REST endpoints and MCP tools: this change adds none. It consumes the core endpoints, client-architecture's UI manifest and webview handoff, and the photos and files module APIs. A1 and A2 change only seeded client data and `/.well-known` files outside `/api`.
 
 ## Standards
 
-- RFC 8252 (OAuth 2.0 for Native Apps: external user agent, private-use URI scheme redirects), RFC 7636 (PKCE S256), RFC 8707 (resource indicators), RFC 9207 (`iss` in authorization responses), RFC 8693 (token exchange for household switching), RFC 7009 (revocation), OpenID Connect Core 1.0 and Discovery 1.0, RFC 9700 (OAuth security BCP).
+- RFC 8252 (OAuth 2.0 for Native Apps: external user agent, claimed `https` redirects), RFC 7636 (PKCE S256), RFC 8707 (resource indicators), RFC 9207 (`iss` in authorization responses), RFC 8693 (token exchange for household switching), RFC 7009 (revocation), OpenID Connect Core 1.0 and Discovery 1.0, RFC 9700 (OAuth security BCP).
 - W3C WebAuthn Level 3, used only through the platform browser; the app itself never handles credentials.
 - draft-ietf-httpbis-resumable-upload (interop version 11, as implemented by blob-storage); BLAKE3 (`Stube-Blake3`) is the only content digest.
 - RFC 8620 §5.2 (JMAP `/changes` semantics), RFC 9110 entity tags with `If-None-Match` for ETag revalidation, and the W3C Server-Sent Events specification for sync.
