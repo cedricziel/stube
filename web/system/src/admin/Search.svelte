@@ -2,7 +2,7 @@
   import type { ModuleContext } from "@stube/sdk";
   import { Button, Select } from "@stube/ui";
   import { onDestroy, untrack } from "svelte";
-  import { call, explain, sectionSignal } from "../api.ts";
+  import { call, discover, explain, sectionSignal } from "../api.ts";
   import Loaded from "../Loaded.svelte";
   import type { ReindexRun, SearchSettings } from "./api.ts";
 
@@ -41,29 +41,17 @@
     })),
   );
 
-  /** `search.languages` from discovery; an older server without it offers no others. */
-  async function advertised(): Promise<string[]> {
-    try {
-      const response = await ctx.api.fetch("/.well-known/stube", { signal });
-      if (!response.ok) return [];
-      const body = (await response.json()) as {
-        search?: { languages?: string[] };
-      };
-      return body.search?.languages ?? [];
-    } catch {
-      return [];
-    }
-  }
-
   async function load(): Promise<void> {
-    const [{ data }, offered] = await Promise.all([
+    const [{ data }, discovery] = await Promise.all([
       call<SearchSettings>(ctx.api, "GET", "/search/settings", {
         signal,
       }),
-      advertised(),
+      discover(ctx.api, signal),
     ]);
     language = confirmed = data.language;
-    languages = [...new Set([...offered, data.language])];
+    languages = [
+      ...new Set([...(discovery.search?.languages ?? []), data.language]),
+    ];
   }
 
   async function changeLanguage(value: string): Promise<void> {
