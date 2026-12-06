@@ -55,8 +55,8 @@ Each numbered group is one PR (< ~500 changed lines). Write the named test first
 
 ## 9. Signing keys, JWKS, discovery and resource metadata
 
-- [ ] 9.1 Migration `0006_oauth` (all OAuth tables in design.md §3, `consent_grants` tenant-isolated); EdDSA and RS256 key generation sealed with `Sealer`; prove with `tests/keys.rs::first_boot_creates_one_active_key_per_alg`
-- [ ] 9.2 Rotation per design.md §9 with a fake clock; prove with `tests/keys.rs::hourly_checks_create_one_pending_key`, `tests/keys.rs::next_key_published_before_use` and `tests/keys.rs::retired_key_still_in_jwks_for_24h`
+- [x] 9.1 Migration `0006_oauth` (all OAuth tables in design.md §3, `consent_grants` tenant-isolated); EdDSA and RS256 key generation sealed with `Sealer`; prove with `tests/keys.rs::first_boot_creates_one_active_key_per_alg`
+- [x] 9.2 Rotation per design.md §9 with a fake clock; prove with `tests/keys.rs::hourly_checks_create_one_pending_key`, `tests/keys.rs::next_key_published_before_use` and `tests/keys.rs::retired_key_still_in_jwks_for_24h`
 - [ ] 9.3 `/oauth/jwks.json`, `/.well-known/oauth-authorization-server`, `/.well-known/openid-configuration` (RS256 + EdDSA ID token algs, prompt values); prove with `tests/discovery.rs::metadata_lists_s256_only_and_no_implicit` and `tests/discovery.rs::id_token_algs_include_rs256`
 - [ ] 9.4 `/.well-known/oauth-protected-resource` for `/api` and `links` in `/.well-known/stube`; prove with `tests/discovery.rs::api_resource_metadata_points_at_issuer` and `tests/discovery.rs::stube_discovery_has_oauth_links`
 

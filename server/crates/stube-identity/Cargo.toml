@@ -20,10 +20,12 @@ argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "pa
 askama = { version = "0.16.1", default-features = false, features = ["derive", "std"] }
 axum = { version = "0.8.9", default-features = false, features = ["form", "json", "query", "tokio"] }
 base64.workspace = true
-getrandom = "0.4.3"
+ed25519-dalek = { version = "3.0.0", features = ["alloc", "pkcs8"] }
+getrandom = { version = "0.4.3", features = ["sys_rng"] }
 hmac = "0.13.0"
 http = "1.6.0"
 ipnet = "2.12.3"
+rsa = "0.10.0"
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

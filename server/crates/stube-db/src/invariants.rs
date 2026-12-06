@@ -19,8 +19,16 @@ const HELPERS: &[&str] = &[
     "enable_household_self",
 ];
 
-/// Core tables that may have a nullable `household_id` (instance-wide jobs).
-const NULLABLE_HOUSEHOLD_TABLES: &[&str] = &["core.jobs", "core.job_schedules"];
+/// Core tables that may have a nullable `household_id`: instance-wide jobs,
+/// and identity's grant tables, where it is the household a token is bound
+/// to and NULL marks an `instance:admin` grant (identity design.md §3, §6).
+const NULLABLE_HOUSEHOLD_TABLES: &[&str] = &[
+    "core.jobs",
+    "core.job_schedules",
+    "core.authorization_codes",
+    "core.refresh_families",
+    "core.device_authorizations",
+];
 
 /// Roles whose members can run programs or touch files as the server's OS
 /// user, outside any policy.
