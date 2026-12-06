@@ -145,6 +145,7 @@ async fn fixture() -> Fixture {
     let (keys, _) = KeyRing::generate(1).unwrap();
     let sealer: Arc<dyn stube_sdk::sealer::Sealer> = Arc::new(PgSealer::new(keys));
     let ctx_modules = household_modules.clone();
+    let ctx_sealer = sealer.clone();
     let ctx = move |id: &'static str| -> ModuleCtx {
         let manifest = Manifest::new(id, "0.1.0").contract("^1");
         ModuleCtxBuilder::new(
@@ -152,7 +153,7 @@ async fn fixture() -> Fixture {
             serde_json::Value::Null,
             ModuleMetrics::new(id, Arc::new(SharedMetrics::default())),
         )
-        .sealer(sealer.clone())
+        .sealer(ctx_sealer.clone())
         .household_modules(ctx_modules.clone())
         .build()
         .unwrap()
@@ -163,7 +164,7 @@ async fn fixture() -> Fixture {
         .build()
         .unwrap();
     let idempotency: Arc<dyn stube_sdk::Idempotency> =
-        Arc::new(stube_gateway::PgIdempotency::new(db.clone()).unwrap());
+        Arc::new(stube_gateway::PgIdempotency::new(db.clone(), sealer).unwrap());
     let api = stube_gateway::with_error_rendering(
         stube_gateway::RouteTable::build(&contributions)
             .unwrap()
