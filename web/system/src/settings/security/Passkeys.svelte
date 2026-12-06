@@ -1,8 +1,8 @@
 <script lang="ts">
-  import type { ModuleContext } from "@stube/sdk";
-  import { Button, TextField } from "@stube/ui";
+  import type { ModuleContext, ProblemError } from "@stube/sdk";
+  import { Button, Dialog, TextField } from "@stube/ui";
   import { SvelteSet } from "svelte/reactivity";
-  import { call, explain } from "../../api.ts";
+  import { asProblem, call, describe, explain } from "../../api.ts";
   import { dateTime } from "../../format.ts";
   import Loaded from "../../Loaded.svelte";
   import {
@@ -27,6 +27,21 @@
   let adding = $state(false);
   const removing = new SvelteSet<string>();
   let failure: string | null = $state(null);
+  /** The last refused registration; the name field shows its `/name` error. */
+  let problem: ProblemError | null = $state(null);
+  /** The passkey whose removal waits for confirmation. */
+  let confirming: Passkey | null = $state(null);
+
+  /** What the alert says about a refused registration, beyond the name field. */
+  function refused(error: unknown): string | null {
+    if (error instanceof DOMException && error.name === "InvalidStateError")
+      return "This device already has a passkey for your account.";
+    const p = asProblem(error);
+    problem = p;
+    if (p.errors.length === 0) return describe(p);
+    const other = p.errors.filter((e) => e.pointer !== "/name");
+    return other.length > 0 ? other.map((e) => e.detail).join(" ") : null;
+  }
 
   async function load(): Promise<void> {
     const { data } = await call<{ items: Passkey[] }>(
@@ -43,6 +58,7 @@
     if (adding) return;
     adding = true;
     failure = null;
+    problem = null;
     const label = name.trim() || "Passkey";
     try {
       const { data: start } = await call<RegistrationStart>(
@@ -81,7 +97,7 @@
       name = "";
       ctx.toast("Passkey added.");
     } catch (error) {
-      failure = explain(error);
+      failure = refused(error);
     } finally {
       adding = false;
     }
@@ -138,7 +154,9 @@
             <Button
               loading={removing.has(passkey.id)}
               aria-label="Remove passkey {passkey.name}"
-              onclick={() => void remove(passkey)}
+              onclick={() => {
+                confirming = passkey;
+              }}
             >
               Remove
             </Button>
@@ -152,6 +170,8 @@
       <TextField
         label="Passkey name"
         bind:value={name}
+        pointer="/name"
+        {problem}
         placeholder="Passkey"
         description="Helps you tell your passkeys apart, such as “Phone”."
       />
@@ -166,6 +186,37 @@
     <p class="error" role="alert">{failure}</p>
   {/if}
 </section>
+
+<Dialog
+  bind:open={
+    () => confirming !== null,
+    (open) => {
+      if (!open) confirming = null;
+    }
+  }
+  title="Remove passkey {confirming?.name ?? ''}?"
+  description="It no longer signs you in."
+>
+  {#snippet actions()}
+    <Button
+      onclick={() => {
+        confirming = null;
+      }}
+    >
+      Cancel
+    </Button>
+    <Button
+      variant="danger"
+      onclick={() => {
+        const passkey = confirming;
+        confirming = null;
+        if (passkey) void remove(passkey);
+      }}
+    >
+      Remove
+    </Button>
+  {/snippet}
+</Dialog>
 
 <style>
   section {

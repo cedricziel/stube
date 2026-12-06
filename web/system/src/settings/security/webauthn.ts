@@ -55,7 +55,10 @@ const encode = (buffer: ArrayBuffer): string =>
 export const passkeysSupported = (): boolean =>
   typeof globalThis.PublicKeyCredential === "function";
 
-/** Asks the browser for a new passkey; null when the person cancels. */
+/**
+ * Asks the browser for a new passkey; null when the person cancels. Other browser failures
+ * reject, such as `InvalidStateError` for a device that already holds one of the account.
+ */
 export async function createPasskey(
   options: CreationOptionsJson,
   signal?: AbortSignal,
@@ -71,7 +74,14 @@ export async function createPasskey(
   };
   const created = (await navigator.credentials
     .create({ publicKey, ...(signal ? { signal } : {}) })
-    .catch(() => null)) as PublicKeyCredential | null;
+    .catch((error: unknown) => {
+      if (
+        error instanceof DOMException &&
+        (error.name === "NotAllowedError" || error.name === "AbortError")
+      )
+        return null;
+      throw error;
+    })) as PublicKeyCredential | null;
   if (!created) return null;
   const response = created.response as AuthenticatorAttestationResponse;
   return {

@@ -14,7 +14,7 @@ export function newSecret(): string {
   return out;
 }
 
-/** The provisioning URI authenticator apps open, as the server builds it. */
+/** The provisioning URI authenticator apps open, with the parameters the server checks. */
 export const otpauthUri = (account: string, secret: string): string =>
   `otpauth://totp/Stube:${encodeURIComponent(account)}?secret=${secret}&issuer=Stube&algorithm=SHA1&digits=6&period=30`;
 

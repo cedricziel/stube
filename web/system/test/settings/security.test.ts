@@ -141,10 +141,62 @@ describe("Settings: security", () => {
     await user.click(
       await screen.findByRole("button", { name: "Remove passkey Laptop" }),
     );
+    await user.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Remove",
+      }),
+    );
     expect((await screen.findByRole("alert")).textContent).toContain(
       "the last sign-in method cannot be removed",
     );
     expect(screen.getByText("Laptop")).toBeTruthy();
+  });
+
+  it("invalid_name_shows_at_the_field", async () => {
+    const user = userEvent.setup();
+    openSecurity({
+      "POST /api/v1/me/passkeys/registration": start,
+      "POST /api/v1/me/passkeys/registration/finish": problem(
+        422,
+        "urn:stube:problem:validation",
+        "Invalid request",
+        { errors: [{ pointer: "/name", detail: "Name is too long" }] },
+      ),
+    });
+    await user.click(
+      await screen.findByRole("button", { name: "Add passkey" }),
+    );
+    expect(await screen.findByText("Name is too long")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("device_with_a_passkey_says_so", async () => {
+    const user = userEvent.setup();
+    create.mockRejectedValueOnce(new DOMException("dup", "InvalidStateError"));
+    openSecurity({ "POST /api/v1/me/passkeys/registration": start });
+    await user.click(
+      await screen.findByRole("button", { name: "Add passkey" }),
+    );
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "This device already has a passkey for your account.",
+    );
+  });
+
+  it("different_repeated_password_is_not_sent", async () => {
+    const user = userEvent.setup();
+    const { ctx } = openSecurity();
+    await user.type(
+      await screen.findByLabelText("New password"),
+      "one password",
+    );
+    await user.type(screen.getByLabelText("Repeat password"), "another one");
+    await user.type(
+      screen.getByRole("textbox", { name: "Code from the app" }),
+      "123456",
+    );
+    await user.click(screen.getByRole("button", { name: "Set password" }));
+    expect(await screen.findByText("The passwords differ.")).toBeTruthy();
+    expect(ctx.calls.api).not.toContain("PUT /api/v1/me/password");
   });
 
   it("without_webauthn_offers_no_passkey", async () => {
@@ -176,15 +228,21 @@ describe("Settings: security", () => {
       })
     ).value.replace(/\s/g, "");
     expect(secret).toMatch(/^[A-Z2-7]{32}$/);
-    expect(
-      screen
-        .getByRole("link", { name: "Open in an authenticator app" })
-        .getAttribute("href"),
-    ).toBe(
-      `otpauth://totp/Stube:Test%20User?secret=${secret}&issuer=Stube&algorithm=SHA1&digits=6&period=30`,
-    );
+    await vi.waitFor(() => {
+      expect(
+        screen
+          .getByRole("link", { name: "Open in an authenticator app" })
+          .getAttribute("href"),
+      ).toBe(
+        `otpauth://totp/Stube:ada?secret=${secret}&issuer=Stube&algorithm=SHA1&digits=6&period=30`,
+      );
+    });
     await user.type(
       screen.getByLabelText("New password"),
+      "correct horse battery",
+    );
+    await user.type(
+      screen.getByLabelText("Repeat password"),
       "correct horse battery",
     );
     const code = screen.getByRole("textbox", { name: "Code from the app" });
@@ -207,6 +265,13 @@ describe("Settings: security", () => {
       );
     });
     expect(sent[1]?.["totp_secret"]).toBe(secret);
+    // The saved key is not offered again; a new change starts with a new one.
+    expect(screen.queryByRole("textbox", { name: "Setup key" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Change again" }));
+    const next = screen.getByRole<HTMLInputElement>("textbox", {
+      name: "Setup key",
+    }).value;
+    expect(next.replace(/\s/g, "")).not.toBe(secret);
     expect(screen.getByLabelText<HTMLInputElement>("New password").value).toBe(
       "",
     );
