@@ -198,3 +198,32 @@ async fn changes_report_destroyed_id_only_to_former_viewers() {
         Vec::<GlobalId>::new()
     );
 }
+
+#[tokio::test]
+async fn removing_an_object_resets_states_with_410() {
+    let home = Household::new(true).await;
+    let gone = folder();
+    home.share(&gone, &home.bob).await;
+    home.record(&[(gone.clone(), ChangeKind::Created)]).await;
+    let state = home.state(&home.bob).await;
+
+    let mut tx = home.tx().await;
+    home.engine
+        .remove_object(&mut tx, &home.admin, &ObjectRef::from(&gone))
+        .await
+        .unwrap();
+    home.changes
+        .record(&mut tx, FOLDERS, &[(gone, ChangeKind::Destroyed)])
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    // The delete moved the epoch: bob resyncs instead of reading a delta.
+    let problem = home.since(&home.bob, &state).await.unwrap_err();
+    assert_eq!(
+        problem.type_uri(),
+        CoreProblem::CannotCalculateChanges.type_uri()
+    );
+    let fresh = home.state(&home.bob).await;
+    assert_eq!(home.since(&home.bob, &fresh).await.unwrap().destroyed, []);
+}

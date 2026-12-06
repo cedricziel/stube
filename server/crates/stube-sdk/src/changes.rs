@@ -124,7 +124,9 @@ pub trait ChangeFilter: Send + Sync {
 /// holds `view` on it now ([`Authz::check_batch`]), and a destroyed one when it held
 /// `view` when the object was removed ([`Authz::check_removed`], from the tuples
 /// authorization retains for the change-log retention window). Modules whose deletes
-/// keep an object's tuples (a trash) pass their own filter.
+/// keep an object's tuples (a trash) pass their own filter. Every id recorded must be
+/// of an authorization type the module declares: the filter fails closed, and an
+/// undeclared type makes the delta `500 internal`.
 pub struct AuthzChangeFilter<'a>(&'a dyn Authz);
 
 impl<'a> AuthzChangeFilter<'a> {
@@ -196,10 +198,17 @@ const VIEW: &str = "view";
 
 /// The change log of the household's collections. A collection is named
 /// `<module>/<type>:<uuid>` or `<module>/<name>`.
+///
+/// Reading the permission epoch (in `state` and `since`) may fold an expired share
+/// into it, which writes and locks the household's authorization row. So commit the
+/// transaction that took a state or a delta, even for a read, or the fold rolls back
+/// and the state's epoch never matches again; and in a write transaction make tuple
+/// writes and take `state` before `record`, so every transaction takes the
+/// authorization row before counter rows.
 pub trait Changes: Send + Sync {
     /// Records the changes of the current transaction to `collection`; they become
     /// visible in commit order. The collection's counter stays locked until commit, so
-    /// a transaction that records to several collections records them in a fixed
+    /// record last in the transaction, and record several collections in a fixed
     /// order (sorted by name), or two such transactions can deadlock.
     fn record<'a>(
         &'a self,
