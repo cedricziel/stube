@@ -34,6 +34,8 @@
   import Details from "./Details.svelte";
   import { Formats, type SortKey, sortNodes } from "./format.ts";
   import Items from "./Items.svelte";
+  import { followSpace } from "./live.ts";
+  import MountBanner from "./MountBanner.svelte";
   import Sidebar from "./Sidebar.svelte";
 
   let { ctx }: { ctx: ModuleContext } = $props();
@@ -97,24 +99,27 @@
     });
   });
 
+  interface FolderView {
+    readonly kind: "folder";
+    readonly folder: FileNode;
+    /** From the highest visible ancestor down to the parent. */
+    readonly ancestors: readonly FileNode[];
+    readonly items: readonly FileNode[];
+    /** The space's change state the listing reflects. */
+    readonly state: string;
+  }
   type View =
     | { readonly kind: "loading" }
     | { readonly kind: "failed"; readonly problem: ProblemError }
-    | {
-        readonly kind: "folder";
-        readonly folder: FileNode;
-        /** From the highest visible ancestor down to the parent. */
-        readonly ancestors: readonly FileNode[];
-        readonly items: readonly FileNode[];
-      };
-  let view = $state<View>({ kind: "loading" });
+    | FolderView;
+  let view = $state.raw<View>({ kind: "loading" });
   let selected = $state<readonly string[]>([]);
   let details = $state(false);
 
   async function load(
     folder: string | null,
     signal: AbortSignal,
-  ): Promise<View> {
+  ): Promise<FolderView> {
     const id =
       folder ?? (await readSpaces()).find((s) => s.kind === "home")?.root;
     if (id === undefined)
@@ -122,12 +127,13 @@
         "No home folder",
         "This account has no home folder in this household.",
       );
-    const [self, ancestors, items] = await Promise.all([
+    // The listing's state predates the metadata, so `/changes` reports a rename in between.
+    const { items, state } = await listChildren(ctx.api, id, signal);
+    const [self, ancestors] = await Promise.all([
       getNode(ctx.api, id, signal),
       getPath(ctx.api, id, signal),
-      listChildren(ctx.api, id, signal),
     ]);
-    return { kind: "folder", folder: self, ancestors, items };
+    return { kind: "folder", folder: self, ancestors, items, state };
   }
 
   /** A space's root folder has no name of its own; it takes the space's. */
@@ -156,7 +162,7 @@
       (next) => {
         if (signal.aborted) return;
         view = next;
-        if (next.kind === "folder") ctx.window.setTitle(labelOf(next.folder));
+        ctx.window.setTitle(labelOf(next.folder));
       },
       (error: unknown) => {
         if (!signal.aborted)
@@ -224,6 +230,54 @@
       : null,
   );
 
+  const shownFolder = $derived(view.kind === "folder" ? view.folder.id : null);
+
+  // The shown folder follows its space's changes and lists again, in place, when they touch it.
+  $effect(() => {
+    const id = shownFolder;
+    const space = spaces.find((s) => s.id === currentSpace);
+    if (id === null || !space) return;
+    const since = untrack(() => (view.kind === "folder" ? view.state : ""));
+    const leave = new AbortController();
+    const signal = AbortSignal.any([ctx.signal, leave.signal]);
+    const stop = followSpace(
+      ctx,
+      space,
+      since,
+      (changes) => {
+        // Changes carry no parent: a created or updated (moved) node may land in this folder.
+        if (changes.created.length + changes.updated.length > 0) return true;
+        if (view.kind !== "folder") return false;
+        const shown = new Set(
+          [view.folder, ...view.ancestors, ...view.items].map((n) => n.id),
+        );
+        return changes.destroyed.some((n) => shown.has(n));
+      },
+      async () => {
+        let next: FolderView;
+        try {
+          next = await load(id, signal);
+        } catch (error) {
+          // The folder itself went away, or cannot be read any more.
+          if (!signal.aborted) view = { kind: "failed", problem: toProblem(error) };
+          throw error;
+        }
+        if (!signal.aborted) {
+          view = next;
+          ctx.window.setTitle(labelOf(next.folder));
+          const ids = new Set(next.items.map((i) => i.id));
+          selected = selected.filter((s) => ids.has(s));
+        }
+        return next.state;
+      },
+      signal,
+    );
+    return () => {
+      stop();
+      leave.abort();
+    };
+  });
+
   function onsort(key: SortKey): void {
     chosen = true;
     if (key === sort) descending = !descending;
@@ -289,6 +343,11 @@
         />
       </Toolbar>
     </header>
+    <div>
+      {#if view.kind === "folder"}
+        <MountBanner {ctx} {trail} {labelOf} />
+      {/if}
+    </div>
     <div class="content">
       {#if view.kind === "loading"}
         <div class="center"><Spinner label="Loading" /></div>
@@ -348,7 +407,7 @@
 
   .main {
     display: grid;
-    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-rows: auto auto minmax(0, 1fr);
     min-inline-size: 0;
   }
 

@@ -96,7 +96,8 @@ Requires: identity group 6 ("Sessions and login pages"); identity group 10 ("Cli
 - [x] 12.3 Amendment I3: scope narrowing for `stube-web`; prove with failing tests `scopes::tests::stube_web_member_gets_no_core_admin`, `stube_web_drops_disabled_module_scope`, `other_clients_still_get_invalid_scope`.
 - [x] 12.4 Amendments I4 and I5: `/me/sessions` lists the `stube-web` grant and deleting it revokes the family; `WebTokenService::end_browser_session`; prove with failing tests `tests/me_sessions.rs::web_grant_listed_and_deletable`, `tests/sessions.rs::end_browser_session_deletes_row`.
 - [x] 12.5 Amendment I2, `refresh` on identity's `refresh_token` grant code (Requires identity group 13); prove with failing tests `tests/web_client.rs::refresh_reuse_revokes_family`, `refresh_refuses_other_clients_tokens`.
-- [ ] 12.6 Amendment I2, rest: `switch_household` and `revoke` on identity's exchange and revocation code (Requires identity groups 14 and 17); prove with failing tests `tests/web_client.rs::switch_household_requires_membership`, `revoke_emits_token_revoked`, `stube_web_rejected_on_revoke_and_introspect`.
+- [x] 12.6 Amendment I2, `revoke` on identity's revocation code (Requires identity group 14); prove with failing tests `tests/web_client.rs::revoke_ends_the_family`, `stube_web_rejected_on_revoke_and_introspect`.
+- [ ] 12.7 Amendment I2, rest: `switch_household` on identity's exchange code (Requires identity group 17), and the `token.revoked` event of `revoke` (Requires identity group 27, which publishes it for `/oauth/revoke`); prove with failing tests `tests/web_client.rs::switch_household_requires_membership`, `revoke_emits_token_revoked`.
 
 ## 13. BFF sign-in
 
@@ -120,7 +121,7 @@ Requires: api-gateway group 6 ("stube-gateway: authentication and scopes (scope 
 Requires: client-architecture group 14 ("Gateway: web-session authentication and CSRF"); client-architecture group 12 ("Identity amendments for the web client")
 
 - [x] 15.1 Serialised refresh (row lock plus single-flight, store before use; built with 14.3); prove with failing tests `tests/bff_api.rs::burst_of_20_refreshes_once`, `tests/bff_api.rs::invalid_grant_deletes_session`.
-- [ ] 15.2 `POST /bff/household`; prove with failing tests `tests/bff_switch.rs::switch_to_member_household`, `foreign_household_is_404_and_binding_kept`, `retry_does_not_exchange_twice`, `missing_csrf_is_403`.
+- [ ] 15.2 `POST /bff/household` (Requires task 12.7 of this change); prove with failing tests `tests/bff_switch.rs::switch_to_member_household`, `foreign_household_is_404_and_binding_kept`, `retry_does_not_exchange_twice`, `missing_csrf_is_403`.
 - [ ] 15.3 `step_up`, `scope` and `admin` purposes in the callback; prove with failing tests `tests/bff_login.rs::step_up_replaces_family_and_revokes_old`, `admin_family_stored_beside_household_family`, `non_admin_admin_family_gets_403_on_admin_api`.
 - [x] 15.4 The hourly expiry sweeper; prove with failing test `bff::sweeper::tests::deletes_idle_and_absolute_expired`.
 - [ ] 15.5 `POST /bff/logout` (Requires identity group 14, task 14.2, and task 12.4 of this change); prove with failing tests `tests/bff_logout.rs::logout_revokes_families_and_ends_login_session`, `retried_logout_is_204`, `tests/bff_api.rs::revoked_grant_signs_browser_out_within_30s`.

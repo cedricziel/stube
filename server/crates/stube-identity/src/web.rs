@@ -153,6 +153,22 @@ impl WebTokenService {
         Ok(granted.into())
     }
 
+    /// Revokes `token` as `/oauth/revoke` does for `stube-web`: a refresh
+    /// token revokes its whole family, whose access tokens then stop at
+    /// once; an access token is revoked alone. A token that is unknown or
+    /// another client's changes nothing (RFC 7009 §2.2), so a retried
+    /// sign-out is harmless.
+    ///
+    /// # Errors
+    ///
+    /// [`WebTokenError::Unavailable`] when the `stube-web` client is not
+    /// registered, or the database or the signing keys fail.
+    pub async fn revoke(&self, token: &str) -> Result<(), WebTokenError> {
+        let client = self.client().await?;
+        self.endpoint.revoke_token(&client, token).await?;
+        Ok(())
+    }
+
     /// Ends the identity login session the `__Host-stube_session` cookie
     /// value `cookie_value` names, so signing out of the web desktop also
     /// signs out of identity's pages (amendment I5). A value that names no

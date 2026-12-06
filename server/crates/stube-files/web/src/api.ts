@@ -49,14 +49,16 @@ export const toProblem = (error: unknown): ProblemError =>
     ? error
     : clientProblem("Files could not be loaded", "Check your connection and try again.");
 
-async function get<T>(
+async function send(
   api: ApiAccess,
   path: string,
-  signal: AbortSignal,
-): Promise<T> {
+  init: Omit<RequestInit, "headers"> & {
+    readonly headers?: Readonly<Record<string, string>>;
+  },
+): Promise<Response> {
   const response = await api.fetch(path, {
-    headers: { accept: "application/json" },
-    signal,
+    ...init,
+    headers: { accept: "application/json", ...init.headers },
   });
   if (!response.ok)
     throw (
@@ -69,7 +71,29 @@ async function get<T>(
         response,
       )
     );
-  return (await response.json()) as T;
+  return response;
+}
+
+async function get<T>(
+  api: ApiAccess,
+  path: string,
+  signal: AbortSignal,
+): Promise<T> {
+  return (await (await send(api, path, { signal })).json()) as T;
+}
+
+async function post(
+  api: ApiAccess,
+  path: string,
+  body: unknown,
+  signal: AbortSignal,
+): Promise<Response> {
+  return send(api, path, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+    signal,
+  });
 }
 
 export async function listSpaces(
@@ -92,13 +116,17 @@ export function getNode(
   return get(api, `${BASE}/nodes/${encodeURIComponent(id)}`, signal);
 }
 
-/** Every child of a folder, folders first, by name, following the cursor to the last page. */
+/**
+ * Every child of a folder, folders first, by name, following the cursor to the last page, with
+ * the space's change state when the first page was read.
+ */
 export async function listChildren(
   api: ApiAccess,
   folder: string,
   signal: AbortSignal,
-): Promise<FileNode[]> {
+): Promise<{ items: FileNode[]; state: string }> {
   const items: FileNode[] = [];
+  let state = "";
   let cursor: string | null = null;
   do {
     const after = cursor === null ? "" : `&cursor=${encodeURIComponent(cursor)}`;
@@ -108,9 +136,67 @@ export async function listChildren(
       signal,
     );
     items.push(...page.items);
+    if (cursor === null) state = page.state;
     cursor = page.next_cursor;
   } while (cursor !== null);
+  return { items, state };
+}
+
+/** What changed in a space since a state (spec `files-sync`), as global ids. */
+export interface Changes {
+  readonly created: readonly string[];
+  readonly updated: readonly string[];
+  readonly destroyed: readonly string[];
+  readonly new_state: string;
+  readonly has_more: boolean;
+}
+
+export function getChanges(
+  api: ApiAccess,
+  space: string,
+  since: string,
+  signal: AbortSignal,
+): Promise<Changes> {
+  return get(
+    api,
+    `${BASE}/spaces/${encodeURIComponent(space)}/changes?since=${encodeURIComponent(since)}&max_changes=500`,
+    signal,
+  );
+}
+
+/** An external mount's attachment, as household admins see it (spec `external-mounts`). */
+export interface Mount {
+  /** `stube:files:mount:<uuid>`. */
+  readonly id: string;
+  /** The folder that represents the mount. */
+  readonly folder: string;
+  readonly state: "scanning" | "ready" | "unavailable" | "removal_held" | "detaching";
+  /** Removals a scan holds back until an admin confirms this exact count. */
+  readonly held_removals: number | null;
+  /** The root came back as another disk; a scan waits for an admin to accept it. */
+  readonly root_changed: boolean;
+}
+
+export async function listMounts(
+  api: ApiAccess,
+  signal: AbortSignal,
+): Promise<readonly Mount[]> {
+  const { items } = await get<{ items: readonly Mount[] }>(
+    api,
+    `${BASE}/mounts`,
+    signal,
+  );
   return items;
+}
+
+/** Starts a scan that accepts a changed root or applies the held removals. */
+export async function scanMount(
+  api: ApiAccess,
+  mount: string,
+  body: { accept_new_root: true } | { confirm_removals: number },
+  signal: AbortSignal,
+): Promise<void> {
+  await post(api, `${BASE}/mounts/${encodeURIComponent(mount)}/scan`, body, signal);
 }
 
 /** The node's ancestors, from the highest one the caller can view down to its parent. */

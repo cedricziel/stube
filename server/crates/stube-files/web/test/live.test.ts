@@ -1,0 +1,355 @@
+import type { CollectionEvent } from "@stube/sdk";
+import { fireEvent, waitFor } from "@testing-library/dom";
+import { afterEach, describe, expect, it } from "vitest";
+import { mount } from "../src/index.ts";
+import { collectionOf, followSpace } from "../src/live.ts";
+import {
+  HOME,
+  SPACES,
+  childrenPath,
+  fileId,
+  filesContext,
+  folder,
+  folderId,
+  node,
+  nodePath,
+} from "./fixtures.ts";
+
+const HOME_ROOT = node(HOME, "");
+const DOCS = node(folderId(3), "Documents");
+const COLLECTION = collectionOf(HOME);
+const HOUSEHOLD = "stube:core:household:00000000-0000-7000-8000-000000000002";
+const changesPath = (since: string): string =>
+  `GET /api/files/v1/spaces/sp_home/changes?since=${since}&max_changes=500`;
+/** A `StateChange` moving the home space to `state`. */
+const changed = (state: string): CollectionEvent => ({
+  kind: "changed",
+  changed: { [COLLECTION]: { [HOUSEHOLD]: state } },
+});
+const NO_CHANGES = {
+  created: [],
+  updated: [],
+  destroyed: [],
+  new_state: "s1",
+  has_more: false,
+};
+const problem = (status: number, type: string, title = "Failed"): Response =>
+  Response.json(
+    { type, title, status },
+    { status, headers: { "content-type": "application/problem+json" } },
+  );
+/** Documents' children: one listing per call, counted in `listed`. */
+function children(pages: (call: number) => readonly unknown[]) {
+  const counter = {
+    listed: 0,
+    fixture: () => {
+      counter.listed += 1;
+      return Response.json({
+        items: pages(counter.listed),
+        next_cursor: null,
+        state: `s${String(counter.listed)}`,
+      });
+    },
+  };
+  return counter;
+}
+
+const cleanup: (() => unknown)[] = [];
+afterEach(async () => {
+  for (const off of cleanup.splice(0)) await off();
+  document.body.replaceChildren();
+});
+
+/** Opens a window whose event stream the test drives through `emit`. */
+function open(route: string, api: Record<string, unknown>, role = "member") {
+  const el = document.createElement("div");
+  document.body.append(el);
+  const base = filesContext({
+    route,
+    api: { ...SPACES, [changesPath("s1")]: NO_CHANGES, ...api },
+    session: { role },
+  });
+  const listeners: {
+    collections: readonly string[];
+    cb: (e: CollectionEvent) => void;
+  }[] = [];
+  const ctx = {
+    ...base,
+    events: {
+      subscribe: (
+        collections: readonly string[],
+        cb: (e: CollectionEvent) => void,
+      ) => {
+        const entry = { collections, cb };
+        listeners.push(entry);
+        return () => {
+          listeners.splice(listeners.indexOf(entry), 1);
+        };
+      },
+    },
+  };
+  const handle = mount(el, ctx);
+  cleanup.push(() => handle.unmount());
+  const emit = (event: CollectionEvent): void => {
+    for (const l of [...listeners]) l.cb(event);
+  };
+  return { el, ctx: base, emit, listeners };
+}
+
+const names = (el: HTMLElement): string[] =>
+  [...el.querySelectorAll("[data-node] .name")].map((e) =>
+    e.textContent.trim(),
+  );
+
+describe("Files live updates", () => {
+  it("remote_upload_appears_without_reload", async () => {
+    const list = children((call) =>
+      call === 1
+        ? [node(fileId(6), "taxes.pdf")]
+        : [node(fileId(6), "taxes.pdf"), node(fileId(9), "upload.jpg")],
+    );
+    let caughtUp = false;
+    const { el, ctx, emit, listeners } = open(`/folder/${DOCS.id}`, {
+      ...folder(DOCS, [], [HOME_ROOT]),
+      [childrenPath(DOCS.id)]: list.fixture,
+      // Nothing changed while the window subscribed; then the upload lands.
+      [changesPath("s1")]: () => {
+        const first = !caughtUp;
+        caughtUp = true;
+        return Response.json(
+          first
+            ? NO_CHANGES
+            : { ...NO_CHANGES, created: [fileId(9)], new_state: "s2" },
+        );
+      },
+    });
+    await waitFor(() => {
+      expect(names(el)).toEqual(["taxes.pdf"]);
+      expect(listeners.map((l) => l.collections)).toEqual([[COLLECTION]]);
+      expect(caughtUp).toBe(true);
+    });
+
+    emit(changed("s2"));
+    await waitFor(() => {
+      expect(names(el)).toEqual(["taxes.pdf", "upload.jpg"]);
+    });
+    expect(el.querySelector("[role=progressbar]")).toBeNull();
+
+    // The state it already holds needs no request.
+    emit(changed("s2"));
+    await Promise.resolve();
+    expect(ctx.calls.api.filter((c) => c.includes("/changes"))).toHaveLength(2);
+  });
+
+  it("changes_that_miss_the_folder_keep_the_listing", async () => {
+    const list = children(() => [node(fileId(6), "taxes.pdf")]);
+    const { el, ctx } = open(`/folder/${DOCS.id}`, {
+      ...folder(DOCS, [], [HOME_ROOT]),
+      [childrenPath(DOCS.id)]: list.fixture,
+      // A file trashed elsewhere in the space.
+      [changesPath("s1")]: { ...NO_CHANGES, destroyed: [fileId(71)] },
+    });
+    await waitFor(() => {
+      expect(names(el)).toEqual(["taxes.pdf"]);
+      expect(ctx.calls.api).toContain(changesPath("s1"));
+    });
+    await Promise.resolve();
+    expect(list.listed).toBe(1);
+  });
+
+  it("expired_state_lists_again", async () => {
+    const list = children((call) =>
+      call === 1 ? [] : [node(fileId(9), "upload.jpg")],
+    );
+    const { el, emit } = open(`/folder/${DOCS.id}`, {
+      ...folder(DOCS, [], [HOME_ROOT]),
+      [childrenPath(DOCS.id)]: list.fixture,
+      [changesPath("s1")]: problem(
+        410,
+        "urn:stube:problem:cannot-calculate-changes",
+      ),
+    });
+    await waitFor(() => {
+      expect(names(el)).toEqual(["upload.jpg"]);
+    });
+    emit({ kind: "reset" });
+    await waitFor(() => {
+      expect(list.listed).toBe(3);
+    });
+  });
+
+  it("live_rename_updates_the_title", async () => {
+    let named = 0;
+    const { ctx } = open(`/folder/${DOCS.id}`, {
+      ...folder(DOCS, [], [HOME_ROOT]),
+      [changesPath("s1")]: {
+        ...NO_CHANGES,
+        updated: [DOCS.id],
+        new_state: "s2",
+      },
+      [nodePath(DOCS.id)]: () => {
+        named += 1;
+        return Response.json(named === 1 ? DOCS : { ...DOCS, name: "Papers" });
+      },
+    });
+    await waitFor(() => {
+      expect(ctx.calls.window).toContainEqual(["setTitle", "Papers"]);
+    });
+  });
+
+  it("failed_catch_up_is_retried", async () => {
+    let calls = 0;
+    const base = filesContext({
+      api: {
+        [changesPath("s1")]: () => {
+          calls += 1;
+          return calls === 1
+            ? problem(503, "urn:stube:problem:unavailable", "Try later")
+            : Response.json({
+                ...NO_CHANGES,
+                created: [fileId(9)],
+                new_state: "s2",
+              });
+        },
+      },
+    });
+    let reloads = 0;
+    followSpace(
+      base,
+      { id: "sp_home", kind: "home", name: null, root: HOME, state: "s1" },
+      "s1",
+      () => true,
+      () => {
+        reloads += 1;
+        return Promise.resolve("s2");
+      },
+      base.signal,
+      () => 0,
+    );
+    await waitFor(() => {
+      expect(reloads).toBe(1);
+    });
+    expect(calls).toBe(2);
+  });
+
+  it("trashed_folder_shows_the_problem", async () => {
+    const { el } = open(`/folder/${DOCS.id}`, {
+      ...folder(DOCS, [], [HOME_ROOT]),
+      [changesPath("s1")]: { ...NO_CHANGES, destroyed: [DOCS.id] },
+      [nodePath(DOCS.id)]: (() => {
+        let calls = 0;
+        return () => {
+          calls += 1;
+          return calls === 1
+            ? Response.json(DOCS)
+            : problem(
+                404,
+                "urn:stube:problem:not-found",
+                "This folder is gone",
+              );
+        };
+      })(),
+    });
+    await waitFor(() => {
+      expect(el.querySelector("[role=alert]")?.textContent).toContain(
+        "This folder is gone",
+      );
+    });
+  });
+});
+
+const MEDIA = node(folderId(20), "Media", {
+  origin: "external",
+  available: false,
+});
+const MOUNT_ID = "stube:files:mount:0190aa00-0000-7000-8000-000000000020";
+const MOUNTS = "GET /api/files/v1/mounts";
+const mediaApi = (state: string, extra: Record<string, unknown> = {}) => ({
+  ...folder(
+    MEDIA,
+    [node(fileId(21), "film.mkv", { origin: "external", available: false })],
+    [HOME_ROOT],
+  ),
+  [MOUNTS]: {
+    items: [
+      {
+        id: MOUNT_ID,
+        folder: MEDIA.id,
+        state,
+        held_removals: state === "removal_held" ? 6000 : null,
+        root_changed: state === "unavailable",
+      },
+    ],
+  },
+  ...extra,
+});
+
+describe("Files mounts", () => {
+  it("unavailable_mount_shows_banner", async () => {
+    const { el, ctx } = open(`/folder/${MEDIA.id}`, mediaApi("unavailable"));
+    await waitFor(() => {
+      expect(names(el)).toEqual(["film.mkv"]);
+      expect(el.querySelector("[role=status]")?.textContent).toContain(
+        "unavailable",
+      );
+    });
+    // Members see no mount administration.
+    expect(ctx.calls.api).not.toContain(MOUNTS);
+    expect(el.querySelector("[role=status] button")).toBeNull();
+  });
+
+  it("admin_accepts_a_changed_root", async () => {
+    let body: unknown = null;
+    const scan = `POST /api/files/v1/mounts/${encodeURIComponent(MOUNT_ID)}/scan`;
+    const { el, ctx } = open(
+      `/folder/${MEDIA.id}`,
+      mediaApi("unavailable", {
+        [scan]: async (request: Request) => {
+          body = await request.json();
+          return new Response(null, { status: 202 });
+        },
+      }),
+      "admin",
+    );
+    const accept = await waitFor(() => {
+      const button = el.querySelector<HTMLButtonElement>(
+        "[role=status] button",
+      );
+      if (!button) throw new Error("no action");
+      return button;
+    });
+    expect(accept.textContent.trim()).toBe("Use the new disk");
+    fireEvent.click(accept);
+    await waitFor(() => {
+      expect(body).toEqual({ accept_new_root: true });
+    });
+    expect(ctx.calls.toast.at(-1)?.message).toBe("Media is being scanned.");
+  });
+
+  it("admin_confirms_held_removals", async () => {
+    let body: unknown = null;
+    const scan = `POST /api/files/v1/mounts/${encodeURIComponent(MOUNT_ID)}/scan`;
+    const { el } = open(
+      `/folder/${MEDIA.id}`,
+      mediaApi("removal_held", {
+        [scan]: async (request: Request) => {
+          body = await request.json();
+          return new Response(null, { status: 202 });
+        },
+      }),
+      "owner",
+    );
+    const status = await waitFor(() => {
+      const found = el.querySelector("[role=status]");
+      if (!found?.querySelector("button")) throw new Error("no action");
+      return found;
+    });
+    expect(status.textContent).toContain("6,000");
+    const button = status.querySelector("button");
+    if (!button) throw new Error("no action");
+    fireEvent.click(button);
+    await waitFor(() => {
+      expect(body).toEqual({ confirm_removals: 6000 });
+    });
+  });
+});
