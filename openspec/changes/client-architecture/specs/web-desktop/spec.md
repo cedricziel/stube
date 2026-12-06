@@ -229,7 +229,7 @@ When a household is deleted, its desktop states SHALL be deleted; when a members
 
 ### Requirement: Phones get one full-screen app at a time
 
-Below the compact breakpoint (600 CSS px) the shell SHALL show one app full screen, offer an app switcher, tray and launcher in a bottom bar, map back navigation to browser history, and neither save nor apply the desktop layout.
+Below the compact breakpoint (720 CSS px) the shell SHALL show one app full screen, offer an app switcher, tray and launcher in a bottom bar, map back navigation to browser history, and neither save nor apply the desktop layout.
 
 #### Scenario: Phone width
 

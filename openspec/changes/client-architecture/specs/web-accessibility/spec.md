@@ -97,12 +97,12 @@ The shell and shared components SHALL drop window, popover and transition animat
 
 ### Requirement: Focus is always visible and targets are large enough
 
-Keyboard focus SHALL always show a focus ring drawn from the focus tokens. Pointer targets SHALL be at least 24×24 CSS px, and at least 44×44 CSS px in compact mode.
+Keyboard focus SHALL always show the `--focus-ring` indicator (a surface-coloured gap and a `focus`-coloured ring). Pointer targets SHALL be at least 24×24 CSS px, and at least 44×44 CSS px in compact mode.
 
 #### Scenario: Focus ring
 
 - **WHEN** a keyboard user tabs to a dock item
-- **THEN** a focus ring with the `focus.ring` width and colour is visible around it
+- **THEN** the `--focus-ring` box shadow is visible around it with at least 3:1 contrast against the dock surface
 
 #### Scenario: Compact targets
 
