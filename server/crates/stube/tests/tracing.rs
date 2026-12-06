@@ -18,6 +18,7 @@ use opentelemetry_proto::tonic::collector::trace::v1::trace_service_server::{
 use opentelemetry_proto::tonic::collector::trace::v1::{
     ExportTraceServiceRequest, ExportTraceServiceResponse,
 };
+use opentelemetry_proto::tonic::common::v1::any_value;
 use opentelemetry_sdk::trace::{InMemorySpanExporter, SpanData};
 use serde_json::Value;
 use stube::config::{LogFormat, ObservabilityConfig};
@@ -364,12 +365,12 @@ async fn exports_spans_to_configured_collector() {
         .iter()
         .flat_map(|rs| rs.resource.iter().flat_map(|r| &r.attributes))
         .filter(|kv| kv.key == "service.name")
-        .map(|kv| format!("{:?}", kv.value))
+        .filter_map(|kv| match kv.value.as_ref()?.value.as_ref()? {
+            any_value::Value::StringValue(name) => Some(name.as_str()),
+            _ => None,
+        })
         .collect();
-    assert!(
-        service_names.iter().any(|v| v.contains("\"stube\"")),
-        "{service_names:?}"
-    );
+    assert_eq!(service_names, ["stube"]);
     let span_names: Vec<_> = resource_spans
         .iter()
         .flat_map(|rs| &rs.scope_spans)

@@ -39,10 +39,18 @@ use crate::config::{LogFormat, ObservabilityConfig};
 #[derive(Debug)]
 pub struct Telemetry {
     provider: SdkTracerProvider,
-    /// Whether finished spans go to an OTLP collector.
-    exports: bool,
-    /// Why the configured OTLP exporter could not be built.
-    export_error: Option<String>,
+    export: Export,
+}
+
+/// Whether finished spans go to an OTLP collector.
+#[derive(Debug)]
+enum Export {
+    /// No collector is configured.
+    Off,
+    /// Spans are exported.
+    On,
+    /// A collector is configured but its exporter could not be built.
+    Failed(String),
 }
 
 impl Telemetry {
@@ -58,25 +66,25 @@ impl Telemetry {
         W: for<'w> MakeWriter<'w> + Send + Sync + 'static,
     {
         let mut builder = SdkTracerProvider::builder();
-        let mut exports = false;
-        let mut export_error = None;
-        if let Some(endpoint) = otlp_endpoint(config, |name| std::env::var(name).ok()) {
-            match opentelemetry_otlp::SpanExporter::builder()
-                .with_tonic()
-                .with_endpoint(endpoint)
-                .build()
-            {
+        let mut export = Export::Off;
+        if exports_traces(config, |name| std::env::var(name).ok()) {
+            let mut exporter = opentelemetry_otlp::SpanExporter::builder().with_tonic();
+            // Without a configured endpoint the exporter reads the `OTEL_EXPORTER_OTLP_*`
+            // variables itself.
+            if let Some(endpoint) = &config.otlp_endpoint {
+                exporter = exporter.with_endpoint(endpoint.as_str());
+            }
+            match exporter.build() {
                 Ok(exporter) => {
                     builder = builder.with_batch_exporter(exporter);
-                    exports = true;
+                    export = Export::On;
                 }
                 // Logging is not up yet; the caller reports it once it is.
-                Err(error) => export_error = Some(error.to_string()),
+                Err(error) => export = Export::Failed(error.to_string()),
             }
         }
         let (dispatch, mut telemetry) = Self::build(config, filter, writer, redactor, builder);
-        telemetry.exports = exports;
-        telemetry.export_error = export_error;
+        telemetry.export = export;
         (dispatch, telemetry)
     }
 
@@ -143,8 +151,7 @@ impl Telemetry {
             dispatch,
             Self {
                 provider,
-                exports: false,
-                export_error: None,
+                export: Export::Off,
             },
         )
     }
@@ -166,13 +173,16 @@ impl Telemetry {
     /// Whether spans are exported to an OTLP collector (only when one is configured).
     #[must_use]
     pub const fn exports(&self) -> bool {
-        self.exports
+        matches!(self.export, Export::On)
     }
 
     /// Why the configured OTLP exporter could not be built; spans are then not exported.
     #[must_use]
     pub fn export_error(&self) -> Option<&str> {
-        self.export_error.as_deref()
+        match &self.export {
+            Export::Failed(error) => Some(error),
+            Export::Off | Export::On => None,
+        }
     }
 
     /// Flushes and stops the tracer provider.
@@ -183,17 +193,17 @@ impl Telemetry {
     }
 }
 
-/// The OTLP endpoint: `observability.otlp_endpoint`, else `OTEL_EXPORTER_OTLP_ENDPOINT`;
-/// `None` means nothing is exported and no telemetry connection is opened.
-fn otlp_endpoint(
-    config: &ObservabilityConfig,
-    env: impl Fn(&str) -> Option<String>,
-) -> Option<String> {
-    config
-        .otlp_endpoint
-        .as_ref()
-        .map(ToString::to_string)
-        .or_else(|| env("OTEL_EXPORTER_OTLP_ENDPOINT").filter(|v| !v.trim().is_empty()))
+/// Whether a collector is configured: `observability.otlp_endpoint`, or one of the
+/// standard `OTEL_EXPORTER_OTLP_ENDPOINT` / `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`
+/// variables. Otherwise nothing is exported and no telemetry connection is opened.
+fn exports_traces(config: &ObservabilityConfig, env: impl Fn(&str) -> Option<String>) -> bool {
+    config.otlp_endpoint.is_some()
+        || [
+            "OTEL_EXPORTER_OTLP_ENDPOINT",
+            "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
+        ]
+        .iter()
+        .any(|name| env(name).is_some_and(|v| !v.trim().is_empty()))
 }
 
 /// Wraps `router` so every request runs in a span that continues an incoming W3C
@@ -688,26 +698,13 @@ pub(crate) mod tests {
     #[test]
     fn no_exporter_without_endpoint() {
         let config = json_config();
-        assert_eq!(otlp_endpoint(&config, |_| None), None);
-        assert_eq!(otlp_endpoint(&config, |_| Some("  ".into())), None);
-        assert_eq!(
-            otlp_endpoint(&config, |_| Some("http://env:4317".into())).as_deref(),
-            Some("http://env:4317")
-        );
+        assert!(!exports_traces(&config, |_| None));
+        assert!(!exports_traces(&config, |_| Some("  ".into())));
+        assert!(exports_traces(&config, |name| {
+            (name == "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT").then(|| "http://env:4317".into())
+        }));
         let mut configured = json_config();
         configured.otlp_endpoint = Some("http://collector:4317".parse().unwrap());
-        assert_eq!(
-            otlp_endpoint(&configured, |_| Some("http://env:4317".into())).as_deref(),
-            Some("http://collector:4317/")
-        );
-
-        let (_dispatch, telemetry) = Telemetry::subscriber(
-            &config,
-            EnvFilter::new("info"),
-            Captured::default(),
-            Redactor::default(),
-        );
-        assert!(!telemetry.exports() || std::env::var("OTEL_EXPORTER_OTLP_ENDPOINT").is_ok());
-        assert_eq!(telemetry.export_error(), None);
+        assert!(exports_traces(&configured, |_| None));
     }
 }
