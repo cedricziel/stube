@@ -156,9 +156,14 @@ pub struct Discovery {
 
 impl Discovery {
     /// A document for the enabled modules in `order` (the core pseudo-module is not
-    /// listed), reachable at `public_url`.
+    /// listed), reachable at `public_url`, linking the `OpenAPI` document.
     #[must_use]
     pub fn builder(public_url: Url, order: &StartupOrder<'_>) -> DiscoveryBuilder {
+        // A relative path always joins onto an http(s) URL.
+        let links = public_url
+            .join("api/openapi.json")
+            .map(|url| BTreeMap::from([("openapi".to_owned(), url.to_string())]))
+            .unwrap_or_default();
         DiscoveryBuilder {
             public_url,
             modules: order
@@ -172,7 +177,7 @@ impl Discovery {
                     protocols: manifest.protocols,
                 })
                 .collect(),
-            links: BTreeMap::new(),
+            links,
             capabilities: BTreeMap::new(),
         }
     }

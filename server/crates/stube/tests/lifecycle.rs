@@ -16,6 +16,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use axum::Router;
+use axum::extract::Path;
 use axum::routing::get as route_get;
 use serde_json::Value;
 use stube::server;
@@ -23,7 +24,7 @@ use stube_db::testing::TestDb;
 use stube_sdk::db::sqlx::{self, Connection as _};
 use stube_sdk::{
     BoxFuture, Capability, Contributions, HouseholdId, Manifest, Migration, Module, ModuleCtx,
-    ModuleError, WellKnownClaim,
+    ModuleError, ProtocolSpec, RouteSpec, WellKnownClaim,
 };
 use tempfile::TempDir;
 
@@ -74,7 +75,19 @@ impl Module for Recorder {
 
     fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
         let target: &'static str = Box::leak(format!("/dav/{}/", self.id).into_boxed_str());
-        contributions.add(WellKnownClaim::new(self.id, target));
+        contributions
+            .add(WellKnownClaim::new(self.id, target))
+            .add(ProtocolSpec::new(
+                target,
+                axum::routing::any(|| async { "dav" }),
+            ))
+            .add(RouteSpec::new(
+                1,
+                axum::http::Method::GET,
+                "/items/{id}",
+                route_get(|Path(id): Path<String>| async move { format!("item {id}") }),
+                stube_sdk::openapi::openapi::path::Operation::new(),
+            ));
         Ok(())
     }
 
@@ -276,6 +289,25 @@ async fn disabled_module_contributes_nothing() {
     };
     assert!(discovery.contains(r#""id":"files""#), "{discovery}");
     assert!(!discovery.contains("photos"), "{discovery}");
+    // The gateway serves the enabled module's routes and claims, not the disabled one's.
+    let fetch = |path: &'static str| {
+        let addr = addr.clone();
+        tokio::task::spawn_blocking(move || get(&addr, path).unwrap())
+    };
+    let files_dav = fetch("/dav/files/").await.unwrap();
+    assert!(files_dav.starts_with("HTTP/1.1 200"), "{files_dav}");
+    assert!(files_dav.ends_with("dav"), "{files_dav}");
+    let item = fetch("/api/files/v1/items/abc").await.unwrap();
+    assert!(
+        item.ends_with("item abc"),
+        "path parameters reach the handler: {item}"
+    );
+    let claim = fetch("/.well-known/files").await.unwrap();
+    assert!(claim.starts_with("HTTP/1.1 301"), "{claim}");
+    for path in ["/dav/photos/", "/.well-known/photos"] {
+        let response = fetch(path).await.unwrap();
+        assert!(response.starts_with("HTTP/1.1 404"), "{path}: {response}");
+    }
     let schemas: Vec<String> = sqlx::query_scalar(
         "SELECT nspname::text FROM pg_namespace WHERE nspname LIKE 'm\\_%' ORDER BY 1",
     )

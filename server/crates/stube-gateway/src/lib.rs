@@ -5,6 +5,7 @@
 mod compression;
 mod cors;
 mod errors;
+mod limits;
 mod lookup;
 mod request_id;
 mod table;

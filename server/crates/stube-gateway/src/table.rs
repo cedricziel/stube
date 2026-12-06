@@ -14,6 +14,7 @@ use stube_sdk::{
     ProtocolMethods, ProtocolSpec, RouteMeta, RouteSpec, Validators, WellKnownClaim,
 };
 
+use crate::limits::with_limits;
 use crate::lookup::{PathMeta, Paths, well_known_routes, with_lookup};
 
 /// One route's owner and metadata, as the pipeline's layers see it.
@@ -117,7 +118,7 @@ impl RouteTable {
                 .map(|(path, routes)| (path.clone(), routes.meta.clone()))
                 .collect(),
         );
-        with_lookup(self.routes(ctx_of), lookup)
+        with_lookup(with_limits(self.routes(ctx_of)), lookup)
             .merge(well_known_routes(&self.well_known))
             .fallback(|| async { Problem::core(CoreProblem::NotFound) })
     }
@@ -229,6 +230,9 @@ fn meta_problem(meta: &RouteMeta, kind: RouteKind) -> Option<&'static str> {
     match kind {
         _ if meta.streaming && replayed => {
             Some("a streaming route cannot be replayed by idempotency")
+        }
+        _ if !meta.streaming && meta.timeout.is_zero() => {
+            Some("a non-streaming route needs a positive timeout")
         }
         RouteKind::Rest if meta.error_format != ErrorFormat::Problem => {
             Some("REST routes render errors as problem documents")
@@ -616,6 +620,16 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn zero_timeout_fails_startup() {
+        let found = errors(vec![TestModule::new("files", |c| {
+            let meta = RouteMeta::rest(&Method::GET).with_timeout(std::time::Duration::ZERO);
+            c.add(rest(1, Method::GET, "/x", "x").with_meta(meta));
+        })]);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].2, "a non-streaming route needs a positive timeout");
     }
 
     #[test]
