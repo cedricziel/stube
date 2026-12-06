@@ -6,7 +6,9 @@
  */
 import { readFileSync, writeFileSync } from "node:fs";
 
-export type TokenGroup = Record<string, unknown>;
+import { isObject, type TokenGroup } from "./model.ts";
+
+export type { TokenGroup };
 
 const MODES = "dev.stube.modes";
 
@@ -15,9 +17,6 @@ export interface Split {
   light: TokenGroup;
   dark: TokenGroup;
 }
-
-const isObject = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** The token without its mode extension, with `$value` replaced. */
 function withValue(token: Record<string, unknown>, value: unknown): TokenGroup {

@@ -1,0 +1,77 @@
+import { describe, expect, it } from "vitest";
+import { renderTokensCss, renderTypographyCss } from "../src/css.ts";
+import { sources } from "./sources.ts";
+
+/** The declarations of the first rule whose selector is exactly `selector`. */
+function block(css: string, selector: string): string {
+  const start = css.indexOf(`${selector} {`);
+  expect(start, `no rule for ${selector}`).toBeGreaterThanOrEqual(0);
+  return css.slice(start, css.indexOf("}", start));
+}
+
+describe("tokens.css", () => {
+  const css = renderTokensCss(sources());
+
+  it("names_match_design_system", () => {
+    const light = block(css, ':root,\n[data-theme="light"]');
+    expect(light).toContain("--surface-raised: #ffffff;");
+    expect(light).toContain("--space-4: 16px;");
+    expect(light).toContain("--radius-md: 10px;");
+    expect(light).toContain("--titlebar: 40px;");
+    expect(light).toContain("--duration-fast: 120ms;");
+    expect(light).toContain("--easing-standard: cubic-bezier(0.2, 0, 0, 1);");
+    expect(light).toContain("--layer-modal: 3000;");
+    expect(light).toContain("--opacity-disabled: 0.45;");
+    expect(light).toContain(
+      '--font-sans: "Atkinson Hyperlegible Next", ui-sans-serif, system-ui, sans-serif;',
+    );
+    expect(light).toContain("--edge: rgb(38 33 28 / 0.122);");
+    expect(light).toContain(
+      "--focus-ring: 0 0 0 2px var(--surface), 0 0 0 4px var(--focus);",
+    );
+    expect(light).toMatch(/--shadow-window: 0 \d+px/);
+    expect(light).not.toContain("--shadow-focus-ring");
+    expect(block(css, '[data-theme="dark"]')).toContain("--accent: #72c6b8;");
+  });
+
+  it("dark_query_skipped_when_light_forced", () => {
+    expect(css).toContain(
+      '@media (prefers-color-scheme: dark) {\n  :root:not([data-theme="light"]) {\n    --desktop: #141210;',
+    );
+  });
+
+  it("contrast_more_selector_present", () => {
+    const more = renderTokensCss(
+      sources({
+        color: { $type: "color", "ink-muted": { $value: "{color.ink}" } },
+      }),
+    );
+    expect(block(more, '[data-contrast="more"]')).toContain(
+      "--ink-muted: var(--ink);",
+    );
+    expect(more).toContain(
+      "@media (prefers-contrast: more) {\n  :root {\n    --ink-muted: var(--ink);",
+    );
+  });
+});
+
+describe("typography.css", () => {
+  it("typography_classes_generated", () => {
+    const css = renderTypographyCss(sources());
+    expect(block(css, ".body")).toContain("font-family: var(--font-sans);");
+    expect(block(css, ".body")).toContain("font-size: 15px;");
+    expect(block(css, ".body")).toContain("line-height: 1.4667;");
+    expect(block(css, ".code")).toContain("font-family: var(--font-mono);");
+    for (const name of [
+      "display",
+      "title",
+      "heading",
+      "body-touch",
+      "body-strong",
+      "label",
+      "meta",
+    ]) {
+      expect(css).toContain(`.${name} {`);
+    }
+  });
+});

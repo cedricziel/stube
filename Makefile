@@ -1,4 +1,4 @@
-.PHONY: check fmt lint test rust-check dart-check deny architecture spec-check semver web web-check tokens-import
+.PHONY: check fmt lint test rust-check dart-check deny architecture spec-check semver web web-check tokens tokens-import
 
 check: rust-check deny architecture dart-check spec-check semver web-check
 
@@ -43,6 +43,9 @@ web-check: web
 	pnpm run test
 
 # Design tokens (design D19): docs/design/tokens.json is the only place values are edited.
+tokens: web
+	pnpm --filter @stube/tokens-tools run generate
+
 tokens-import: web
 	pnpm --filter @stube/tokens-tools run import
 

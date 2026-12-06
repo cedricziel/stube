@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "import": "node src/import.ts"
+    "import": "node src/import.ts",
+    "generate": "node src/generate.ts"
   }
 }
