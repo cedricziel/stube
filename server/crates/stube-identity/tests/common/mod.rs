@@ -21,6 +21,7 @@ use stube_identity::authn::login::Login;
 use stube_identity::authn::passkey::Passkeys;
 use stube_identity::authn::password::Passwords;
 use stube_identity::authn::recovery::RecoveryCodes;
+use stube_identity::authn::session::Sessions;
 use stube_identity::clock::ManualClock;
 use stube_sdk::sealer::Sealer;
 use stube_sdk::{AccountId, HouseholdId};
@@ -95,6 +96,12 @@ impl Fixture {
             self.clock.clone(),
         )
         .unwrap()
+    }
+
+    /// The browser-session service on this database and clock.
+    #[must_use]
+    pub fn sessions(&self) -> Sessions {
+        Sessions::new(self.db().clone(), self.clock.clone())
     }
 
     /// The password service on this database, sealer and clock.

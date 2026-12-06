@@ -27,6 +27,9 @@ pub enum OpaqueKind {
     AppPassword,
     /// `stube_cs_`: client secret.
     ClientSecret,
+    /// No prefix: session cookies, invitation, setup and recovery links and
+    /// device codes (design.md §4).
+    Bare,
 }
 
 impl OpaqueKind {
@@ -38,6 +41,7 @@ impl OpaqueKind {
             Self::PersonalAccess => "stube_pat_",
             Self::AppPassword => "stube_app_",
             Self::ClientSecret => "stube_cs_",
+            Self::Bare => "",
         }
     }
 }
@@ -165,11 +169,12 @@ impl TokenHash {
 mod tests {
     use super::*;
 
-    const KINDS: [OpaqueKind; 4] = [
+    const KINDS: [OpaqueKind; 5] = [
         OpaqueKind::Refresh,
         OpaqueKind::PersonalAccess,
         OpaqueKind::AppPassword,
         OpaqueKind::ClientSecret,
+        OpaqueKind::Bare,
     ];
 
     #[test]
@@ -177,7 +182,7 @@ mod tests {
         let prefixes: Vec<_> = KINDS.iter().map(|k| k.prefix()).collect();
         assert_eq!(
             prefixes,
-            ["stube_rt_", "stube_pat_", "stube_app_", "stube_cs_"]
+            ["stube_rt_", "stube_pat_", "stube_app_", "stube_cs_", ""]
         );
         for kind in KINDS {
             let a = OpaqueToken::generate(kind).unwrap();
