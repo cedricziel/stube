@@ -37,6 +37,7 @@ workspace = true
 http-body-util = "0.1.5"
 opentelemetry-proto = { version = "0.33.1", default-features = false, features = ["gen-tonic", "trace"] }
 opentelemetry_sdk = { version = "0.33.1", default-features = false, features = ["trace", "testing"] }
+stube-db = { workspace = true, features = ["testing"] }
 tempfile = "3.27.0"
 tokio-stream = "0.1.19"
 tonic = { version = "0.14.9", default-features = false, features = ["server", "router"] }

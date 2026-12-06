@@ -3,16 +3,18 @@
 //! then becomes ready. Until then every route but `/healthz` and `/readyz` answers
 //! `not-ready`.
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
-use axum::Router;
 use axum::extract::Request;
 use axum::http::HeaderValue;
 use axum::http::header::RETRY_AFTER;
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use axum::{Json, Router};
+use serde_json::json;
 use stube_db::invariants::{self, InvariantError};
 use stube_db::master_key::{self, MasterKeyError};
 use stube_db::migrate::{self, MigrateError};
@@ -59,6 +61,81 @@ impl Readiness {
     #[must_use]
     pub fn is_starting(&self) -> bool {
         self.0.load(Ordering::Acquire) == STARTING
+    }
+}
+
+/// What `/readyz` reports: startup progress and a cached database probe.
+#[derive(Debug, Default)]
+pub struct Health {
+    readiness: Readiness,
+    migrations_applied: AtomicBool,
+    db: OnceLock<Db>,
+    /// When the database last answered the probe.
+    last_ok: Mutex<Option<Instant>>,
+}
+
+/// How long a successful database probe is trusted.
+const PROBE_CACHE: Duration = Duration::from_secs(1);
+/// How long the probe may take.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
+
+impl Health {
+    /// Health for a server with `readiness`.
+    #[must_use]
+    pub fn new(readiness: Readiness) -> Arc<Self> {
+        Arc::new(Self {
+            readiness,
+            ..Self::default()
+        })
+    }
+
+    /// The `/readyz` route.
+    pub fn routes(self: &Arc<Self>) -> Router {
+        let health = Arc::clone(self);
+        Router::new().route(
+            "/readyz",
+            get(move || {
+                let health = Arc::clone(&health);
+                async move { health.readyz().await }
+            }),
+        )
+    }
+
+    async fn readyz(&self) -> Response {
+        let database = self.database_ok().await;
+        let migrations = self.migrations_applied.load(Ordering::Acquire);
+        let started = !self.readiness.is_starting();
+        if database && self.readiness.is_ready() {
+            return Json(json!({"status": "ready"})).into_response();
+        }
+        Problem::core(CoreProblem::NotReady)
+            .with_extension(
+                "checks",
+                json!({
+                    "database": if database { "ok" } else { "failing" },
+                    "migrations": if migrations { "applied" } else { "pending" },
+                    "modules": if started { "started" } else { "starting" },
+                }),
+            )
+            .with_header(RETRY_AFTER, HeaderValue::from_static(RETRY_AFTER_SECONDS))
+            .into_response()
+    }
+
+    /// `SELECT 1` within 2 s; a success is reused for 1 s.
+    async fn database_ok(&self) -> bool {
+        let Some(db) = self.db.get() else {
+            return false;
+        };
+        let fresh = |at: &Option<Instant>| at.is_some_and(|at| at.elapsed() < PROBE_CACHE);
+        if fresh(&self.last_ok.lock().unwrap_or_else(PoisonError::into_inner)) {
+            return true;
+        }
+        let ok = matches!(
+            tokio::time::timeout(PROBE_TIMEOUT, sqlx_ping(db)).await,
+            Ok(Ok(()))
+        );
+        *self.last_ok.lock().unwrap_or_else(PoisonError::into_inner) = ok.then(Instant::now);
+        ok
     }
 }
 
@@ -112,16 +189,18 @@ pub enum StartupError {
 /// # Errors
 ///
 /// The first failing step; the caller exits non-zero.
-pub async fn start(core: &CoreConfig, readiness: &Readiness) -> Result<Db, StartupError> {
+pub async fn start(core: &CoreConfig, health: &Health) -> Result<Db, StartupError> {
     let settings = DbSettings {
         url: core.database_url.expose().to_owned(),
         max_connections: core.database.max_connections,
         acquire_timeout: core.database.connect_timeout,
     };
     let db = Db::connect_lazy(&settings)?;
+    let _ = health.db.set(db.clone());
     wait_for_database(&db, core.database.connect_timeout).await?;
     invariants::check_role(&db).await?;
     migrate::migrate(&db, &[stube_db::core_migrations()]).await?;
+    health.migrations_applied.store(true, Ordering::Release);
     invariants::check_schema(&db).await?;
 
     let data_dir = &core.server.data_dir;
@@ -134,7 +213,7 @@ pub async fn start(core: &CoreConfig, readiness: &Readiness) -> Result<Db, Start
         .unwrap_or_else(|| data_dir.join("master.key"));
     master_key::open_key_ring(&db, &key_file).await?;
 
-    readiness.set_ready();
+    health.readiness.set_ready();
     tracing::info!("stube ready");
     Ok(db)
 }

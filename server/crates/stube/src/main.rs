@@ -7,7 +7,7 @@ use stube::config::{ConfigError, ConfigSections, CoreConfig, Sources};
 use stube::core_module::CoreModule;
 
 use stube::discovery::Discovery;
-use stube::startup::{self, Readiness, with_readiness_gate};
+use stube::startup::{self, Health, Readiness, with_readiness_gate};
 use stube::telemetry::{Redactor, Telemetry};
 use stube_sdk::{ModulesConfig, Registry};
 
@@ -80,10 +80,8 @@ async fn serve(core: &CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
     let discovery = Discovery::builder(core.public_url.clone(), &order).build()?;
 
     let readiness = Readiness::new();
-    let app = with_readiness_gate(
-        stube::app(discovery, axum::Router::new()),
-        readiness.clone(),
-    );
+    let health = Health::new(readiness.clone());
+    let app = with_readiness_gate(stube::app(discovery, health.routes()), readiness.clone());
     let stopping = readiness.clone();
     let server = tokio::spawn(
         axum::serve(listener, app)
@@ -94,7 +92,7 @@ async fn serve(core: &CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
             .into_future(),
     );
 
-    if let Err(error) = startup::start(core, &readiness).await {
+    if let Err(error) = startup::start(core, &health).await {
         server.abort();
         return Err(error.into());
     }

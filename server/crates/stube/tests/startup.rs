@@ -5,60 +5,13 @@
     reason = "test helpers outside #[test] functions fail loudly on setup errors"
 )]
 
-use std::io::{Read as _, Write as _};
-use std::net::{TcpListener, TcpStream};
-use std::process::{Child, Command, Output, Stdio};
-use std::time::{Duration, Instant};
+mod common;
 
-/// A port nothing listens on.
-fn closed_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
-}
+use std::net::TcpListener;
+use std::process::Output;
+use std::time::Duration;
 
-fn server(listen: &str, database_url: Option<&str>, connect_timeout: &str) -> Command {
-    let data_dir = tempfile::TempDir::new().unwrap().keep();
-    let mut command = Command::new(env!("CARGO_BIN_EXE_stube"));
-    command
-        .current_dir(&data_dir)
-        .env_clear()
-        .env("STUBE_SERVER__LISTEN", listen)
-        .env("STUBE_SERVER__DATA_DIR", data_dir.join("data"))
-        .env("STUBE_DATABASE__CONNECT_TIMEOUT", connect_timeout)
-        .env("STUBE_OBSERVABILITY__LOG_FORMAT", "json")
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    if let Some(url) = database_url {
-        command.env("STUBE_DATABASE__URL", url);
-    }
-    command
-}
-
-/// One HTTP/1.1 GET; returns the raw response.
-fn get(addr: &str, path: &str) -> Option<String> {
-    let mut stream = TcpStream::connect(addr).ok()?;
-    stream.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
-    write!(
-        stream,
-        "GET {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"
-    )
-    .ok()?;
-    let mut response = String::new();
-    stream.read_to_string(&mut response).ok()?;
-    Some(response)
-}
-
-struct Killed(Child);
-
-impl Drop for Killed {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
+use common::{Killed, closed_port, get, server, wait_for};
 
 #[test]
 fn routes_return_not_ready_with_retry_after_during_startup() {
@@ -66,14 +19,7 @@ fn routes_return_not_ready_with_retry_after_during_startup() {
     let url = format!("postgres://stube:secret@127.0.0.1:{}/stube", closed_port());
     let _child = Killed(server(&addr, Some(&url), "60s").spawn().unwrap());
 
-    let deadline = Instant::now() + Duration::from_secs(30);
-    let health = loop {
-        if let Some(response) = get(&addr, "/healthz") {
-            break response;
-        }
-        assert!(Instant::now() < deadline, "server never answered");
-        std::thread::sleep(Duration::from_millis(50));
-    };
+    let health = wait_for(&addr, "/healthz", Duration::from_secs(30), |_| true);
     assert!(health.starts_with("HTTP/1.1 200"), "{health}");
 
     let discovery = get(&addr, "/.well-known/stube").unwrap();

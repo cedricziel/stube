@@ -353,6 +353,20 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn healthz_ok_while_database_down() {
+        // A server that is still starting (the database has not answered yet).
+        let readiness = startup::Readiness::new();
+        let gated = startup::with_readiness_gate(default_app(), readiness);
+
+        let (status, body) = get(gated.clone(), "/healthz").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, json!({"status": "ok"}));
+        let (status, body) = get(gated, "/.well-known/stube").await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(body["type"], "urn:stube:problem:not-ready");
+    }
+
+    #[tokio::test]
     async fn health_endpoint_reports_ok() {
         let (status, _) = get(default_app(), "/healthz").await;
 
