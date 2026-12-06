@@ -72,6 +72,12 @@ impl TxScope {
     #[cfg(any(test, feature = "core-mint"))]
     #[must_use]
     pub fn for_job(household: HouseholdId, job: impl Into<String>) -> Self {
+        Self::mint_for_job(household, job)
+    }
+
+    /// [`TxScope::for_job`] for SDK types only the host can construct, such as
+    /// [`crate::jobs::JobCtx`].
+    pub(crate) fn mint_for_job(household: HouseholdId, job: impl Into<String>) -> Self {
         Self {
             household,
             actor: Actor::Job(JobRef(job.into())),
