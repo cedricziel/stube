@@ -33,17 +33,14 @@ pub(crate) fn router(links: Option<&AppLinksConfig>) -> Router {
         )
     });
     let ios = links.filter(|l| !l.ios.is_empty()).map(|l| {
-        // `appIDs`/`components` for iOS 13+, `appID`/`paths` and `apps` for
-        // older releases.
+        // The iOS 13+ format only: Apple advises against mixing it with the
+        // legacy `appID`/`paths` keys (TN3155), and Flutter apps need iOS 13.
         json!({
             "applinks": {
-                "apps": [],
-                "details": l.ios.iter().map(|app| json!({
-                    "appID": app.app_id(),
-                    "appIDs": [app.app_id()],
-                    "paths": [APP_CALLBACK_PATH],
+                "details": [{
+                    "appIDs": l.ios.iter().map(crate::config::IosApp::app_id).collect::<Vec<_>>(),
                     "components": [{ "/": APP_CALLBACK_PATH }],
-                })).collect::<Vec<_>>(),
+                }],
             },
         })
     });
