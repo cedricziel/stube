@@ -133,5 +133,41 @@ describe("New folder", () => {
     await waitFor(() => {
       expect(dialog.hasAttribute("open")).toBe(false);
     });
+    expect(ctx.calls.toast.at(-1)?.message).toBe(
+      "Taxes was created, but the list could not be refreshed.",
+    );
+  });
+
+  it("answer_from_an_earlier_opening_is_ignored", async () => {
+    let answer: (response: Response) => void = () => undefined;
+    const { el } = open(
+      () =>
+        new Promise<Response>((resolve) => {
+          answer = resolve;
+        }),
+    );
+    const first = await name(el, "Taxes");
+    // Cancel while the create is pending, then open the dialog again.
+    const cancel = [...first.querySelectorAll("button")].find(
+      (b) => b.textContent.trim() === "Cancel",
+    );
+    if (!cancel) throw new Error("no Cancel button");
+    fireEvent.click(cancel);
+    const button = el.querySelector<HTMLElement>(
+      'button[aria-label="New folder"]',
+    );
+    if (!button) throw new Error("no New folder button");
+    fireEvent.click(button);
+    await waitFor(() => {
+      expect(first.hasAttribute("open")).toBe(true);
+    });
+    answer(
+      problem(409, "urn:stube:problem:files:name-conflict", "Name taken", {
+        detail: "Taken.",
+      }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(first.textContent).not.toContain("Taken.");
+    expect(first.hasAttribute("open")).toBe(true);
   });
 });

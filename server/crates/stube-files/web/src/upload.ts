@@ -181,13 +181,24 @@ export class UploadQueue {
     this.#pump();
   }
 
-  /** Creates folders below `parent` that no upload needs, such as a dropped tree's empty ones. */
-  createFolders(parent: string, paths: readonly (readonly string[])[]): void {
+  /**
+   * Creates folders below `parent` that no upload needs, such as a dropped tree's empty ones;
+   * answers the paths that could not be created.
+   */
+  async createFolders(
+    parent: string,
+    paths: readonly (readonly string[])[],
+  ): Promise<string[]> {
     const api = this.#api();
-    for (const path of paths)
-      this.#folder(api, parent, path).catch((error: unknown) => {
-        console.error(error);
-      });
+    const results = await Promise.allSettled(
+      paths.map((path) => this.#folder(api, parent, path)),
+    );
+    return paths.flatMap((path, i) => {
+      const result = results[i];
+      if (result?.status !== "rejected") return [];
+      console.error(result.reason);
+      return [path.join("/")];
+    });
   }
 
   pause(): void {

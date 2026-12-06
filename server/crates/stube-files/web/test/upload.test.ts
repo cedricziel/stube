@@ -254,9 +254,22 @@ describe("UploadQueue", () => {
     expect(server.files).toEqual([]);
   });
 
+  it("failed_empty_folders_are_reported", async () => {
+    const { server, queue } = setup();
+    server.onRequest = (method, path) =>
+      method === "POST" && path === "/api/files/v1/folders"
+        ? problem(403, "urn:stube:problem:forbidden", "Forbidden")
+        : undefined;
+    const failed = await queue.createFolders(DOCS, [
+      ["Trip", "Empty"],
+      ["Old"],
+    ]);
+    expect(failed).toEqual(["Trip/Empty", "Old"]);
+  });
+
   it("empty_dropped_folders_are_created", async () => {
     const { server, queue } = setup();
-    queue.createFolders(DOCS, [
+    void queue.createFolders(DOCS, [
       ["Trip", "Empty"],
       ["Trip", "Also empty"],
     ]);

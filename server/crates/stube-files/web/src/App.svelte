@@ -368,7 +368,12 @@
     try {
       const { requests, folders, unreadable } = await pick(target.folder);
       uploads.add(requests);
-      uploads.createFolders(target.folder, folders);
+      void uploads.createFolders(target.folder, folders).then((failed) => {
+        if (failed.length > 0)
+          ctx.toast(`${formats.list(failed)} could not be created.`, {
+            kind: "error",
+          });
+      });
       if (unreadable.length > 0)
         ctx.toast(`${formats.list(unreadable)} could not be read.`, {
           kind: "error",
@@ -418,6 +423,7 @@
     } catch (error) {
       // The folder exists; the live follow lists it once the connection is back.
       console.error(error);
+      ctx.toast(`${name} was created, but the list could not be refreshed.`);
       return;
     }
     if (view.kind !== "folder" || view.folder.id !== parent) return;

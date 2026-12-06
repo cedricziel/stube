@@ -16,6 +16,8 @@
   let name = $state(DEFAULT);
   let error = $state<string | undefined>();
   let busy = $state(false);
+  /** Counts openings, so an answer from an earlier one is ignored. */
+  let opening = 0;
 
   async function submit(event: SubmitEvent): Promise<void> {
     event.preventDefault();
@@ -24,18 +26,19 @@
       error = "Enter a name.";
       return;
     }
+    const mine = opening;
     busy = true;
     error = undefined;
     try {
       await create(trimmed);
-      open = false;
+      if (mine === opening) open = false;
     } catch (failure) {
       // Closed meanwhile: the outcome no longer has a field to show on.
-      if (!open) return;
+      if (mine !== opening) return;
       const problem = toProblem(failure);
       error = problem.detail ?? problem.title;
     } finally {
-      busy = false;
+      if (mine === opening) busy = false;
     }
   }
 </script>
@@ -44,6 +47,8 @@
   bind:open
   title="New folder"
   onclose={() => {
+    opening += 1;
+    busy = false;
     name = DEFAULT;
     error = undefined;
   }}
