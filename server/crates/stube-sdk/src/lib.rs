@@ -53,6 +53,10 @@ pub use authz::{
     Access, Authz, AuthzError, AuthzTypeDef, IssuedToken, LinkTokenIssuer, ListedObjects,
     ObjectRef, SubjectRef, TupleKey, TupleWrite,
 };
+pub use blobs::{
+    BlobError, BlobHash, BlobMeta, BlobRead, Blobs, BlobsProvider, ByteRange, ByteStream, Grant,
+    PutReceipt, QuotaScope,
+};
 pub use changes::{ChangeFilter, ChangeKind, ChangeSet, Changes, SyncPosition, SyncState};
 pub use conditional::{ETAG_CODINGS, ETag, IfMatch, IfNoneMatch, IfNoneMatchFailed, NotModified};
 pub use contributions::{

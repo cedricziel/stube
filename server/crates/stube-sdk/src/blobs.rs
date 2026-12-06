@@ -1,5 +1,48 @@
 //! The blob storage contract: content-addressed, household-scoped bytes that modules
 //! reference from their own objects (blob-storage design D1).
+//!
+//! A module declares the `blobs` capability and gets its handle from
+//! [`ModuleCtx::blobs`](crate::ModuleCtx::blobs). The handle is bound to the module:
+//! owners must be the module's own objects, and a [`PutReceipt`] counts only on the
+//! handle that minted it.
+//!
+//! # WIT
+//!
+//! The interface maps to `stube:core/blobs@1.x`, versioned with
+//! [`MODULE_CONTRACT_VERSION`](crate::MODULE_CONTRACT_VERSION):
+//!
+//! ```wit
+//! interface blobs {
+//!     use types.{household-tx, tx-scope, principal, global-id};
+//!     use wasi:io/streams@0.3.0.{input-stream};
+//!
+//!     type blob-hash = string;                 // 64 lowercase hex characters
+//!     variant byte-range { full, %from(u64), bounded(tuple<u64, u64>), suffix(u64) }
+//!     enum quota-scope { household, account, instance }
+//!     variant blob-error {
+//!         not-found, foreign-owner, range-not-satisfiable(u64),
+//!         insufficient-storage(quota-scope), too-large(u64),
+//!         digest-mismatch, corrupted, backend(string),
+//!     }
+//!     record blob-meta {
+//!         hash: blob-hash, size: u64, sha256: list<u8>,
+//!         media-type: option<string>, created-at: string,
+//!     }
+//!     resource put-receipt { hash: func() -> blob-hash; }
+//!     variant grant { claim, via(global-id), receipt(borrow<put-receipt>) }
+//!     record blob-read { meta: blob-meta, first: u64, end: u64, body: input-stream }
+//!
+//!     put: async func(scope: borrow<tx-scope>, body: input-stream, expect: option<blob-hash>,
+//!                     media-type: option<string>) -> result<tuple<blob-meta, put-receipt>, blob-error>;
+//!     read: async func(scope: borrow<tx-scope>, owner: global-id, hash: blob-hash,
+//!                      range: byte-range) -> result<blob-read, blob-error>;
+//!     reference: async func(tx: borrow<household-tx>, p: borrow<principal>, hash: blob-hash,
+//!                           owner: global-id, grant: grant, hint: option<string>)
+//!                           -> result<_, blob-error>;
+//!     release: async func(tx: borrow<household-tx>, owner: global-id,
+//!                         hash: option<blob-hash>) -> result<u64, blob-error>;
+//! }
+//! ```
 
 use std::fmt;
 use std::pin::Pin;
@@ -9,8 +52,11 @@ use futures_core::Stream;
 use http::{HeaderValue, StatusCode, header};
 use time::OffsetDateTime;
 
+use crate::BoxFuture;
 use crate::ids::{GlobalId, HouseholdId};
+use crate::principal::Principal;
 use crate::problem::{CoreProblem, Problem};
+use crate::scope::{HouseholdTx, TxScope};
 
 /// The BLAKE3 hash of a blob's content; its text form is 64 lowercase hex characters.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -336,6 +382,78 @@ impl From<BlobError> for Problem {
             BlobError::ForeignOwner | BlobError::Backend(_) => Self::internal(&error),
         }
     }
+}
+
+/// The blob store, bound to the calling module; from [`crate::ModuleCtx::blobs`].
+pub trait Blobs: Send + Sync {
+    /// Stores `body` in `scope`'s household through the same staged, hashed commit as
+    /// uploads (for jobs, derivatives and exports). The receipt lets this handle
+    /// [`reference`](Self::reference) the blob without another grant.
+    ///
+    /// # Errors
+    ///
+    /// [`BlobError::DigestMismatch`] when `expect` is set and differs, and nothing is
+    /// stored; [`BlobError::InsufficientStorage`] or [`BlobError::TooLarge`] past a limit.
+    fn put<'a>(
+        &'a self,
+        scope: &'a TxScope,
+        body: ByteStream,
+        expect: Option<BlobHash>,
+        media_type: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<(BlobMeta, PutReceipt), BlobError>>;
+
+    /// Reads `range` of `hash` through `owner`, an object of the calling module that
+    /// references it. The module checks the caller's `view` on `owner` first.
+    ///
+    /// # Errors
+    ///
+    /// [`BlobError::NotFound`] when `owner` does not reference `hash`;
+    /// [`BlobError::ForeignOwner`] when `owner` belongs to another module.
+    fn read<'a>(
+        &'a self,
+        scope: &'a TxScope,
+        owner: &'a GlobalId,
+        hash: &'a BlobHash,
+        range: ByteRange,
+    ) -> BoxFuture<'a, Result<BlobRead, BlobError>>;
+
+    /// Makes `owner` reference `hash` in the caller's transaction, charging `p`'s account,
+    /// with `hint` as the human path in the recovery manifest. Repeating it updates only
+    /// the hint.
+    ///
+    /// # Errors
+    ///
+    /// [`BlobError::NotFound`] when `grant` does not allow it, exactly as for an unknown
+    /// hash; [`BlobError::ForeignOwner`] when `owner` belongs to another module.
+    fn reference<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        p: &'a Principal,
+        hash: &'a BlobHash,
+        owner: &'a GlobalId,
+        grant: Grant<'a>,
+        hint: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<(), BlobError>>;
+
+    /// Removes `owner`'s reference to `hash`, or all of its references with `None`, in
+    /// the caller's transaction; returns how many were removed.
+    ///
+    /// # Errors
+    ///
+    /// [`BlobError::ForeignOwner`] when `owner` belongs to another module.
+    fn release<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        owner: &'a GlobalId,
+        hash: Option<&'a BlobHash>,
+    ) -> BoxFuture<'a, Result<u64, BlobError>>;
+}
+
+/// Makes the [`Blobs`] handle of one module; the host implements it and passes it to
+/// the context builder, which binds each module's handle to its id.
+pub trait BlobsProvider: Send + Sync {
+    /// The handle for `module`.
+    fn for_module(&self, module: &'static str) -> std::sync::Arc<dyn Blobs>;
 }
 
 #[cfg(test)]

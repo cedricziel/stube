@@ -7,7 +7,7 @@ Each numbered group is one PR of under ~500 changed lines. This is change 7, and
 - [x] 1.1 Add `stube_sdk::blobs::BlobHash` with hex `FromStr`/`Display`; prove with failing tests `blob_hash_round_trips_lowercase_hex` and `blob_hash_rejects_uppercase_short_and_non_hex`
 - [x] 1.2 Add `ByteRange` and `resolve(size)`; prove with `byte_range_resolves_suffix_open_and_bounded` and `byte_range_beyond_size_is_unsatisfiable`
 - [x] 1.3 Add `BlobMeta`, `BlobRead`, `ByteStream`, `PutReceipt`, `Grant`, `BlobError` (all `#[non_exhaustive]`) and `From<BlobError> for Problem` per the Problem types table; prove with `blob_error_maps_to_problem_type_and_status` (table-driven over every variant)
-- [ ] 1.4 Add the `Blobs` trait (`BoxFuture`) and `ModuleCtx::blobs()` gated by the `blobs` capability, plus the WIT sketch `stube:core/blobs` in the crate docs; prove with `blobs_accessor_errors_without_declared_capability` and `module_ctx_blobs_handle_is_bound_to_module_id`
+- [x] 1.4 Add the `Blobs` trait (`BoxFuture`) and `ModuleCtx::blobs()` gated by the `blobs` capability, plus the WIT sketch `stube:core/blobs` in the crate docs; prove with `blobs_accessor_errors_without_declared_capability` and `module_ctx_blobs_handle_is_bound_to_module_id`
 
 ## 2. stube-blobs crate, config and backends
 
