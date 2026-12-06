@@ -238,6 +238,15 @@ class WorkflowTest(unittest.TestCase):
         ci = (check_deploy.ROOT / ".github/workflows/ci.yml").read_text()
         self.assertEqual(check_deploy.job_permissions(ci, "image"), {"contents": "read", "packages": "read"})
 
+    def test_edge_job_can_write_packages_through_the_reusable_workflow(self) -> None:
+        workflows = check_deploy.ROOT / ".github/workflows"
+        self.assertEqual(
+            check_deploy.job_permissions((workflows / "edge.yml").read_text(), "image"),
+            {"contents": "read", "packages": "write"},
+        )
+        # A called workflow's own top-level permissions would cap the caller's grant.
+        self.assertNotRegex((workflows / "images.yml").read_text(), r"(?m)^permissions:")
+
     def test_job_permissions_reads_the_named_job_only(self) -> None:
         workflow = "jobs:\n  a:\n    permissions:\n      packages: write\n  b:\n    permissions:\n      packages: read\n"
         self.assertEqual(check_deploy.job_permissions(workflow, "b"), {"packages": "read"})

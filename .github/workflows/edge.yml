@@ -1,20 +1,24 @@
-# Publishes ghcr.io/cedricziel/stube:edge (and :sha-<commit>) from every push to
+# Publishes ghcr.io/cedricziel/stube:edge (and :sha-<commit>) after CI passes on
 # main, so a demo host can track main. Releases are published by release-please.yml.
 name: edge
 
 on:
-  push:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
     branches: [main]
 
+# Queued, not cancelled: a cancelled run would leave pushed digests untagged.
 concurrency:
   group: edge
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   contents: read
 
 jobs:
   image:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
     permissions:
       contents: read
       packages: write
@@ -22,4 +26,5 @@ jobs:
     with:
       push: true
       platforms: '["linux/amd64", "linux/arm64"]'
-      tags: edge sha-${{ github.sha }}
+      ref: ${{ github.event.workflow_run.head_sha }}
+      tags: edge sha-${{ github.event.workflow_run.head_sha }}

@@ -1,6 +1,7 @@
-# Builds the server image (distribution group 20). Called by ci.yml for pull
-# requests (amd64, loaded and tested, never pushed) and by edge.yml for main
-# (native amd64 and arm64 builds pushed by digest, then merged into one index).
+# Builds the server image (distribution group 20) and tests it on every platform's
+# native runner. Called by ci.yml (amd64, never pushed) and by edge.yml for main
+# (amd64 and arm64, each pushed by digest after its tests, then merged into one index).
+# No top-level permissions: the caller's grant applies (a called workflow can only lower it).
 name: images
 
 on:
@@ -15,15 +16,17 @@ on:
         type: string
         default: '["linux/amd64"]'
       tags:
-        description: Whitespace-separated tags for the merged index (push only).
+        description: Whitespace-separated tags for the merged index (required with push).
+        type: string
+        default: ""
+      ref:
+        description: Commit to build; defaults to the triggering commit.
         type: string
         default: ""
 
-permissions:
-  contents: read
-
 env:
   IMAGE: ghcr.io/cedricziel/stube
+  REVISION: ${{ inputs.ref || github.sha }}
 
 jobs:
   build:
@@ -33,7 +36,11 @@ jobs:
         platform: ${{ fromJSON(inputs.platforms) }}
     runs-on: ${{ matrix.platform == 'linux/arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     steps:
+      - if: inputs.push && inputs.tags == ''
+        run: echo "::error::images.yml needs tags when it pushes" && exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.REVISION }}
       - run: make deploy-check
       - run: docker run --rm -i -v "$PWD/.hadolint.yaml:/hadolint.yaml:ro" hadolint/hadolint:v2.15.1@sha256:32dac94127fd60b7b7e3fbfc65e1383b9b5e25c9bfd7b8536de7a539fe68a12d hadolint --config /hadolint.yaml - < server/Dockerfile
       - id: arch
@@ -41,14 +48,7 @@ jobs:
         env:
           PLATFORM: ${{ matrix.platform }}
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - if: inputs.push
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - id: build
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: server/Dockerfile
@@ -57,18 +57,21 @@ jobs:
           sbom: false
           build-args: |
             VERSION=${{ inputs.push && 'edge' || 'ci' }}
-            REVISION=${{ github.sha }}
-          outputs: ${{ inputs.push && format('type=image,name={0},push-by-digest=true,name-canonical=true,push=true', env.IMAGE) || 'type=docker,name=stube:ci' }}
+            REVISION=${{ env.REVISION }}
+          load: true
+          tags: stube:ci
           cache-from: type=gha,scope=server-${{ steps.arch.outputs.name }}
           cache-to: type=gha,mode=max,scope=server-${{ steps.arch.outputs.name }}
-      - if: ${{ !inputs.push }}
-        run: deploy/tests/image_test.sh stube:ci
+      # image_test.sh reads the crate graph with cargo; the arm64 runner image may lack it.
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - run: deploy/tests/image_test.sh stube:ci
         env:
-          EXPECT_VERSION: ci
-          EXPECT_REVISION: ${{ github.sha }}
+          EXPECT_VERSION: ${{ inputs.push && 'edge' || 'ci' }}
+          EXPECT_REVISION: ${{ env.REVISION }}
       # The Compose stack (distribution group 13) reaches healthy on the image just built.
-      - if: ${{ !inputs.push }}
-        name: Compose stack starts
+      - name: Compose stack starts
         working-directory: deploy/compose
         env:
           STUBE_IMAGE: stube:ci
@@ -79,18 +82,39 @@ jobs:
           curl -fsS http://127.0.0.1:8080/readyz
           docker compose up -d --wait
           curl -fsS http://127.0.0.1:8080/readyz
-      - if: ${{ always() && !inputs.push }}
+      - if: always()
         working-directory: deploy/compose
         env:
           STUBE_IMAGE: stube:ci
           STUBE_SERVER__PUBLIC_URL: https://stube.example.test
         run: docker compose down --volumes --remove-orphans || true
+      # Push the tested build by digest; the same inputs hit the cache, so nothing recompiles.
+      - if: inputs.push
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - if: inputs.push
+        id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: server/Dockerfile
+          platforms: ${{ matrix.platform }}
+          provenance: false
+          sbom: false
+          build-args: |
+            VERSION=edge
+            REVISION=${{ env.REVISION }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=server-${{ steps.arch.outputs.name }}
       - if: inputs.push
         run: |
           mkdir -p "$RUNNER_TEMP/digests"
           touch "$RUNNER_TEMP/digests/${DIGEST#sha256:}"
         env:
-          DIGEST: ${{ steps.build.outputs.digest }}
+          DIGEST: ${{ steps.push.outputs.digest }}
       - if: inputs.push
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -125,4 +149,5 @@ jobs:
           sources=()
           for digest in *; do sources+=("$IMAGE@sha256:$digest"); done
           docker buildx imagetools create "${tag_args[@]}" "${sources[@]}"
-          docker buildx imagetools inspect "$IMAGE:${TAGS%% *}"
+          read -r first _ <<<"$TAGS"
+          docker buildx imagetools inspect "$IMAGE:$first"

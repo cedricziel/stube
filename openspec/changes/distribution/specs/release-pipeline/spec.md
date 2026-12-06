@@ -55,7 +55,7 @@ The publish job SHALL build each image once per platform on a runner of that arc
 
 ### Requirement: Main publishes an edge image
 
-Every push to `main` SHALL build the server image natively for `linux/amd64` and `linux/arm64` through the same reusable workflow, push each by digest and tag the merged index `edge` and `sha-<commit>`. `edge` is neither scanned nor signed and SHALL never be a version, minor, major or `latest` tag.
+After CI passes on a push to `main`, a workflow SHALL build the server image natively for `linux/amd64` and `linux/arm64` through the same reusable workflow, run the image tests on each native runner, push each by digest and tag the merged index `edge` and `sha-<commit>`. `edge` is neither scanned nor signed and SHALL never be a version, minor, major or `latest` tag.
 
 #### Scenario: Push to main
 
