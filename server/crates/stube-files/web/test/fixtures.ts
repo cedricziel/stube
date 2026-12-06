@@ -62,8 +62,10 @@ export function folder(
 
 export const FAMILY = folderId(90);
 
+export const SPACES_PATH = "GET /api/files/v1/spaces";
+
 export const SPACES = {
-  "GET /api/files/v1/spaces": {
+  [SPACES_PATH]: {
     items: [
       { id: "sp_home", kind: "home", name: null, root: HOME, state: "s1" },
       {

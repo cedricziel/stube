@@ -1,22 +1,30 @@
 <script lang="ts">
-  import { Icon } from "@stube/ui";
+  import { Icon, IconButton } from "@stube/ui";
   import type { FileNode } from "./api.ts";
   import { type Formats, iconOf, kindOf } from "./format.ts";
 
   let {
     node,
+    label,
     formats,
+    onclose,
   }: {
     /** The selected item, or the folder itself. */
     node: FileNode;
+    /** The node's name, or its space's for a space's root folder. */
+    label: string;
     formats: Formats;
+    onclose: () => void;
   } = $props();
 </script>
 
 <aside class="details" aria-label="Details">
+  <div class="close">
+    <IconButton label="Close details" icon="close" onclick={onclose} />
+  </div>
   <div class="head">
     <span class="glyph"><Icon name={iconOf(node)} size="lg" /></span>
-    <h2>{node.name || "Home"}</h2>
+    <h2>{label}</h2>
   </div>
   <dl>
     <dt>Kind</dt>
@@ -44,6 +52,11 @@
     border-inline-start: 1px solid var(--line);
     background: var(--surface-raised);
     overflow-y: auto;
+  }
+
+  .close {
+    display: flex;
+    justify-content: end;
   }
 
   .head {

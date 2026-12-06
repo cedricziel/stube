@@ -16,7 +16,7 @@ export class Formats {
         new Intl.NumberFormat(locale, {
           style: "unit",
           unit,
-          unitDisplay: "short",
+          unitDisplay: i === 0 ? "long" : "short",
           maximumFractionDigits: i === 0 ? 0 : 1,
         }),
     );
@@ -84,7 +84,7 @@ export function sortNodes(
   const kinds = key === "kind" ? new Map(nodes.map((n) => [n, kindOf(n)])) : null;
   const by = (a: FileNode, b: FileNode): number => {
     if (key === "modified")
-      return a.modified_at < b.modified_at ? -1 : a.modified_at > b.modified_at ? 1 : 0;
+      return Date.parse(a.modified_at) - Date.parse(b.modified_at);
     if (key === "size") return (a.size ?? 0) - (b.size ?? 0);
     if (kinds) return collator.compare(kinds.get(a) ?? "", kinds.get(b) ?? "");
     return 0;

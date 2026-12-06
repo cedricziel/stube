@@ -67,7 +67,11 @@
 {/snippet}
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-<div class="items {view}" onclick={ontap}>
+<div
+  class="items {view}"
+  class:headed={view === "list" && items.length > 0}
+  onclick={ontap}
+>
   {#if view === "list"}
     {#if items.length > 0}
       <div class="header" role="presentation">
@@ -132,13 +136,13 @@
 <style>
   .items {
     display: grid;
-    grid-template-rows: auto 1fr;
+    grid-template-rows: 1fr;
     min-block-size: 0;
     block-size: 100%;
   }
 
-  .grid {
-    grid-template-rows: 1fr;
+  .headed {
+    grid-template-rows: auto 1fr;
   }
 
   .body {

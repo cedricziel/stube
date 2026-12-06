@@ -11,11 +11,13 @@
     Breadcrumbs,
     Button,
     IconButton,
+    MenuButton,
     ProblemView,
     Spinner,
     Toolbar,
   } from "@stube/ui";
   import { untrack } from "svelte";
+  import { MediaQuery } from "svelte/reactivity";
   import {
     DEFAULT_SETTINGS,
     type FileNode,
@@ -41,7 +43,7 @@
     () => new Formats(ctx.session.locale, ctx.session.timeZone),
   );
   /** A touch screen opens an entry on tap; it has no reliable double click. */
-  const touch = window.matchMedia("(pointer: coarse)").matches;
+  const touch = new MediaQuery("(pointer: coarse)");
 
   /** The folder a module-relative route names; null for the home folder. */
   const FOLDER = "/folder/{id}";
@@ -55,24 +57,45 @@
     }),
   );
 
-  // Spaces and settings are read once per window; every folder waits for them.
   let spaces = $state<readonly Space[]>([]);
   let settings = $state<FilesSettings>(DEFAULT_SETTINGS);
   let mode = $state<"list" | "grid">("list");
   let sort = $state<SortKey>("name");
   let descending = $state(false);
-  const basics = untrack(() =>
-    Promise.all([
-      listSpaces(ctx.api, ctx.signal),
-      getSettings(ctx.api, ctx.signal),
-    ]).then(([all, prefs]) => {
-      spaces = all;
+  /** Set once the person picks a view or a sort, which the stored defaults then leave alone. */
+  let chosen = false;
+
+  // Settings only adjust the view; a folder never waits for them.
+  untrack(() => {
+    void getSettings(ctx.api, ctx.signal).then((prefs) => {
       settings = prefs;
+      if (chosen) return;
       mode = prefs.default_view;
       sort = prefs.sort;
-      return all;
-    }),
-  );
+    });
+  });
+
+  /** The spaces, read once; a failed read is tried again by the next caller. */
+  let spacesRead: Promise<readonly Space[]> | null = null;
+  function readSpaces(): Promise<readonly Space[]> {
+    spacesRead ??= listSpaces(ctx.api, ctx.signal).then(
+      (all) => {
+        spaces = all;
+        return all;
+      },
+      (error: unknown) => {
+        spacesRead = null;
+        throw error;
+      },
+    );
+    return spacesRead;
+  }
+  // The sidebar wants them even when the route names a folder.
+  untrack(() => {
+    readSpaces().catch((error: unknown) => {
+      if (!ctx.signal.aborted) console.error(error);
+    });
+  });
 
   type View =
     | { readonly kind: "loading" }
@@ -92,8 +115,8 @@
     folder: string | null,
     signal: AbortSignal,
   ): Promise<View> {
-    const all = await basics;
-    const id = folder ?? all.find((s) => s.kind === "home")?.root;
+    const id =
+      folder ?? (await readSpaces()).find((s) => s.kind === "home")?.root;
     if (id === undefined)
       throw clientProblem(
         "No home folder",
@@ -202,6 +225,7 @@
   );
 
   function onsort(key: SortKey): void {
+    chosen = true;
     if (key === sort) descending = !descending;
     else {
       sort = key;
@@ -232,11 +256,26 @@
           />
         {/if}
       </div>
+      <div class="spaces">
+        <MenuButton
+          label="Spaces"
+          icon="files"
+          items={spaces.map((space) => ({
+            id: space.id,
+            label: space.name ?? "Home",
+            icon: space.id === currentSpace ? "check" : "files",
+            onselect: () => {
+              go(space.root);
+            },
+          }))}
+        />
+      </div>
       <Toolbar label="View">
         <IconButton
           label={mode === "list" ? "Show as grid" : "Show as list"}
           icon={mode === "list" ? "grid" : "list"}
           onclick={() => {
+            chosen = true;
             mode = mode === "list" ? "grid" : "list";
           }}
         />
@@ -269,14 +308,21 @@
           {descending}
           {onsort}
           onopen={open}
-          tapToOpen={touch}
+          tapToOpen={touch.current}
           {formats}
         />
       {/if}
     </div>
   </section>
   {#if details && focus}
-    <Details node={focus} {formats} />
+    <Details
+      node={focus}
+      label={labelOf(focus)}
+      {formats}
+      onclose={() => {
+        details = false;
+      }}
+    />
   {/if}
 </div>
 </div>
@@ -320,6 +366,11 @@
     overflow-x: auto;
   }
 
+  /* The sidebar lists the spaces on wide windows. */
+  .spaces {
+    display: none;
+  }
+
   .content {
     min-block-size: 0;
   }
@@ -340,6 +391,10 @@
     .layout > :global(.sidebar),
     .layout.details > .main {
       display: none;
+    }
+
+    .spaces {
+      display: block;
     }
   }
 </style>

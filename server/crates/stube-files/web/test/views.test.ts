@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { mount } from "../src/index.ts";
 import {
   FAMILY,
+  SPACES_PATH,
   HOME,
   SETTINGS,
   SPACES,
@@ -24,10 +25,14 @@ afterEach(async () => {
   document.body.replaceChildren();
 });
 
-function open(route: string, api: Record<string, unknown>) {
+function open(
+  route: string,
+  api: Record<string, unknown>,
+  spaces: Record<string, unknown> = SPACES,
+) {
   const el = document.createElement("div");
   document.body.append(el);
-  const ctx = filesContext({ route, api: { ...SPACES, ...api } });
+  const ctx = filesContext({ route, api: { ...spaces, ...api } });
   const handle = mount(el, ctx);
   cleanup.push(() => handle.unmount());
   return { el, ctx };
@@ -188,5 +193,65 @@ describe("Files views", () => {
     expect(ctx.calls.navigate).toEqual([
       { path: `/folder/${YEAR.id}`, replace: false },
     ]);
+  });
+
+  it("named_folder_loads_without_spaces", async () => {
+    const { el } = open(
+      `/folder/${DOCS.id}`,
+      folder(DOCS, [YEAR], [HOME_ROOT]),
+      {},
+    );
+    await waitFor(() => {
+      expect(names(el)).toEqual(["2024"]);
+    });
+  });
+
+  it("retry_recovers_after_spaces_failed", async () => {
+    let calls = 0;
+    const { el } = open("/", folder(HOME_ROOT, [DOCS]), {
+      [SPACES_PATH]: () => {
+        calls += 1;
+        return calls === 1
+          ? Response.json(
+              { type: "urn:stube:problem:internal", title: "Oops", status: 500 },
+              { status: 500, headers: { "content-type": "application/problem+json" } },
+            )
+          : Response.json(SPACES[SPACES_PATH]);
+      },
+    });
+    const retry = await waitFor(() => {
+      const button = [...el.querySelectorAll("button")].find(
+        (b) => b.textContent.trim() === "Try again",
+      );
+      if (!button) throw new Error("no retry");
+      return button;
+    });
+    fireEvent.click(retry);
+    await waitFor(() => {
+      expect(names(el)).toEqual(["Documents"]);
+    });
+  });
+
+  it("details_name_a_space_root_after_its_space", async () => {
+    const { el } = open(`/folder/${FAMILY}`, folder(node(FAMILY, ""), []));
+    await waitFor(() => {
+      expect(el.textContent).toContain("This folder is empty");
+    });
+    const toggle = el.querySelector<HTMLButtonElement>("button[aria-label=Details]");
+    if (!toggle) throw new Error("no details toggle");
+    fireEvent.click(toggle);
+    await waitFor(() => {
+      expect(el.querySelector("aside[aria-label=Details] h2")?.textContent).toBe(
+        "Family",
+      );
+    });
+    const close = el.querySelector<HTMLButtonElement>(
+      "aside button[aria-label='Close details']",
+    );
+    if (!close) throw new Error("no close button");
+    fireEvent.click(close);
+    await waitFor(() => {
+      expect(el.querySelector("aside[aria-label=Details]")).toBeNull();
+    });
   });
 });
