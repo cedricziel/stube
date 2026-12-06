@@ -4,6 +4,8 @@
 pub mod backend;
 pub mod config;
 pub mod layout;
+pub mod staging;
+pub mod usage;
 
 pub use backend::{Backend, BackendError};
 pub use config::{BlobsConfig, BlobsConfigError};

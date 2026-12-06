@@ -1,0 +1,142 @@
+//! Storage usage and quota reservation (design decisions 4 and 5).
+//!
+//! A write reserves its bytes before it stages them: one statement per level, the
+//! household first and then the account, in the caller's household transaction. Each
+//! statement adds to `reserved_bytes` only while used plus reserved plus the new bytes
+//! stay within the level's quota, so of two writers racing for the last bytes the row
+//! lock lets exactly one through.
+
+use sqlx::{Acquire, PgConnection};
+use stube_sdk::{AccountId, BlobError, HouseholdId, QuotaScope};
+use uuid::Uuid;
+
+use crate::config::Quota;
+
+/// The quotas that apply where a household or account has none of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DefaultQuotas {
+    /// `blobs.default_household_quota`.
+    pub household: Quota,
+    /// `blobs.default_account_quota`.
+    pub account: Quota,
+}
+
+impl DefaultQuotas {
+    fn limit(self, scope: QuotaScope) -> Option<i64> {
+        let quota = match scope {
+            QuotaScope::Account => self.account,
+            _ => self.household,
+        };
+        match quota {
+            Quota::Unlimited => None,
+            Quota::Bytes(n) => Some(i64::try_from(n).unwrap_or(i64::MAX)),
+        }
+    }
+}
+
+/// Reserves `bytes` in `household`, and in `account`'s share of it when set, creating
+/// missing usage rows (instance scope may not insert, so this runs in the household's own
+/// transaction).
+///
+/// # Errors
+///
+/// [`BlobError::InsufficientStorage`] naming the level that has no room, with neither
+/// level changed; [`BlobError::Backend`] when the database fails.
+pub async fn reserve(
+    conn: &mut PgConnection,
+    household: HouseholdId,
+    account: Option<AccountId>,
+    bytes: u64,
+    defaults: DefaultQuotas,
+) -> Result<(), BlobError> {
+    let bytes = i64::try_from(bytes).map_err(|_| BlobError::InsufficientStorage {
+        scope: QuotaScope::Household,
+    })?;
+    let account = account.map(|a| a.uuid());
+    sqlx::query(
+        "INSERT INTO core.storage_usage (household_id, account_id) \
+         VALUES ($1, NULL), ($1, $2) ON CONFLICT DO NOTHING",
+    )
+    .bind(household.uuid())
+    .bind(account)
+    .execute(&mut *conn)
+    .await
+    .map_err(backend)?;
+
+    // A savepoint, so a refused account level takes the household level back with it
+    // even if the caller goes on to commit.
+    let mut savepoint = conn.begin().await.map_err(backend)?;
+    let levels = std::iter::once((None, QuotaScope::Household))
+        .chain(account.map(|a| (Some(a), QuotaScope::Account)));
+    for (level, scope) in levels {
+        let default = defaults.limit(scope);
+        let admitted = add_reserved(&mut savepoint, household, level, bytes, default).await?;
+        if !admitted {
+            savepoint.rollback().await.map_err(backend)?;
+            return Err(BlobError::InsufficientStorage { scope });
+        }
+    }
+    savepoint.commit().await.map_err(backend)
+}
+
+/// Adds `bytes` to one level's reservation if its quota (`default` when it has none of
+/// its own) has room; whether it did.
+async fn add_reserved(
+    conn: &mut PgConnection,
+    household: HouseholdId,
+    account: Option<Uuid>,
+    bytes: i64,
+    default: Option<i64>,
+) -> Result<bool, BlobError> {
+    let row: Option<i32> = sqlx::query_scalar(
+        "UPDATE core.storage_usage u SET reserved_bytes = u.reserved_bytes + $3 \
+         FROM (SELECT COALESCE( \
+                 (SELECT q.limit_bytes FROM core.storage_quotas q \
+                   WHERE q.household_id = $1 AND q.account_id IS NOT DISTINCT FROM $2), \
+                 $4::bigint) AS limit_bytes) l \
+         WHERE u.household_id = $1 AND u.account_id IS NOT DISTINCT FROM $2 \
+           AND (l.limit_bytes IS NULL \
+                OR u.used_bytes + u.reserved_bytes + $3 <= l.limit_bytes) \
+         RETURNING 1",
+    )
+    .bind(household.uuid())
+    .bind(account)
+    .bind(bytes)
+    .bind(default)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(backend)?;
+    Ok(row.is_some())
+}
+
+/// Gives back `bytes` reserved by [`reserve`] at both levels.
+///
+/// # Errors
+///
+/// [`BlobError::Backend`] when the database fails.
+pub async fn unreserve(
+    conn: &mut PgConnection,
+    household: HouseholdId,
+    account: Option<AccountId>,
+    bytes: u64,
+) -> Result<(), BlobError> {
+    sqlx::query(
+        "UPDATE core.storage_usage SET reserved_bytes = greatest(reserved_bytes - $3, 0) \
+         WHERE household_id = $1 AND (account_id IS NULL OR account_id = $2)",
+    )
+    .bind(household.uuid())
+    .bind(account.map(|a| a.uuid()))
+    .bind(i64::try_from(bytes).unwrap_or(i64::MAX))
+    .execute(conn)
+    .await
+    .map_err(backend)?;
+    Ok(())
+}
+
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "used as `map_err(backend)`, which passes the error by value"
+)]
+pub(crate) fn backend(error: sqlx::Error) -> BlobError {
+    BlobError::Backend(error.to_string())
+}
