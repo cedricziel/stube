@@ -1,6 +1,6 @@
 import { cssName, GENERATED } from "./css.ts";
 import { formatValue } from "./format.ts";
-import { themeTokens, type Sources, type Theme } from "./model.ts";
+import { isObject, themeTokens, type Sources, type Theme } from "./model.ts";
 
 /** Every custom property of a theme (without `--`) with its value, aliases resolved. */
 export function resolvedValues(
@@ -20,7 +20,14 @@ export function resolvedValues(
   const values: Record<string, string> = {};
   for (const path of tokens.keys()) {
     const name = cssName(path);
-    if (name) values[name.slice(2)] = resolve(path, []);
+    if (!name) continue;
+    values[name.slice(2)] = resolve(path, []);
+    const value = tokens.get(path)?.value;
+    if (isObject(value) && "letterSpacing" in value)
+      values[`${name.slice(2)}-tracking`] = formatValue(
+        value["letterSpacing"],
+        (target) => resolve(target, []),
+      );
   }
   return values;
 }

@@ -95,6 +95,15 @@ describe("tokens.css", () => {
     expect(() => renderTokensCss({ ...clash, base })).toThrow(/--desktop/);
   });
 
+  it("typography_shorthands_reach_shadow_roots", () => {
+    // Classes do not cross shadow boundaries; custom properties inherit into them.
+    const light = block(css, ':root,\n[data-theme="light"]');
+    expect(light).toContain("--type-label: 550 14px/1.4286 var(--font-sans);");
+    expect(light).toContain("--type-code: 450 13px/1.5385 var(--font-mono);");
+    // `font` has no letter-spacing slot.
+    expect(light).toContain("--type-title-tracking: -0.22px;");
+  });
+
   it("quotes_every_named_font_family", () => {
     expect(
       formatValue(["Default", "1Password", "system-ui", "sans-serif"], String),

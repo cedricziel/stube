@@ -24,6 +24,16 @@ export function formatValue(
       if (value["value"] === 0 && value["unit"] === "px") return "0";
       return `${String(value["value"])}${String(value["unit"])}`;
     }
+    if ("fontFamily" in value) {
+      // The `font` shorthand, so components inside shadow roots can use a text style.
+      const [weight, size, lineHeight, family] = [
+        "fontWeight",
+        "fontSize",
+        "lineHeight",
+        "fontFamily",
+      ].map((k) => formatValue(value[k], alias));
+      return `${String(weight)} ${String(size)}/${String(lineHeight)} ${String(family)}`;
+    }
     if ("offsetX" in value) {
       const parts = ["offsetX", "offsetY", "blur", "spread", "color"].map((k) =>
         formatValue(value[k], alias),
