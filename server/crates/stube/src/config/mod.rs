@@ -195,6 +195,16 @@ pub enum ConfigError {
     },
 }
 
+/// Registers every section the server binary owns or links in: the core
+/// sections and `[identity]`. Module sections are registered separately.
+pub fn register_sections(sections: &mut ConfigSections) {
+    CoreConfig::register(sections);
+    sections.register::<stube_identity::IdentityConfig>(
+        stube_identity::IdentityConfig::SECTION,
+        stube_identity::IdentityConfig::SECRET_KEYS,
+    );
+}
+
 /// The namespace of module sections, `[modules.<id>]`.
 const MODULES: &str = "modules";
 

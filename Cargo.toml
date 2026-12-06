@@ -12,6 +12,7 @@ publish = false
 
 [workspace.dependencies]
 stube-db = { path = "server/crates/stube-db" }
+stube-identity = { path = "server/crates/stube-identity" }
 stube-sdk = { path = "server/crates/stube-sdk" }
 prometheus-client = "0.26.0"
 serde = { version = "1.0.229", features = ["derive"] }

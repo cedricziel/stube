@@ -1,0 +1,21 @@
+[package]
+name = "stube-identity"
+description = "Accounts, authentication, the OAuth 2.1/OIDC provider and token verification for the Stube core."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[package.metadata.stube]
+kind = "core"
+
+[dependencies]
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

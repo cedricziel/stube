@@ -18,7 +18,7 @@ use stube_sdk::household_modules::HouseholdModules;
 use stube_sdk::sealer::Sealer;
 use stube_sdk::{Capability, Manifest, Module, ModulesConfig, Registry, TxSource};
 
-use crate::config::{ConfigError, ConfigSections, CoreConfig, Sources};
+use crate::config::{ConfigError, ConfigSections, CoreConfig, Sources, register_sections};
 use crate::core_module::CoreModule;
 use crate::discovery::Discovery;
 use crate::startup::{self, Health, Readiness, StartupError};
@@ -73,7 +73,7 @@ pub enum LoadError {
 /// not fit together, or a refused contribution.
 pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, LoadError> {
     let mut sections = ConfigSections::default();
-    CoreConfig::register(&mut sections);
+    register_sections(&mut sections);
     for module in &modules {
         let manifest = module.manifest();
         sections.register_module(manifest.id, manifest.secret_keys);
@@ -119,6 +119,9 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
     // After every module validated its section: what is left is a typo.
     config.check_unknown()?;
     let core = CoreConfig::from_config(&config)?;
+    // Group 8.4 hands the section to `Identity`; until then it is only
+    // validated, so a bad value still stops startup.
+    config.section::<stube_identity::IdentityConfig>(stube_identity::IdentityConfig::SECTION)?;
 
     let mut registry = Registry::default();
     registry.provide(Capability::Db);
