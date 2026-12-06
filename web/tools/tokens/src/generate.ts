@@ -6,8 +6,7 @@ import { loadSources, ROOT, TOKENS_DIR, type Sources } from "./model.ts";
 import { renderDart } from "./dart.ts";
 import { loadFontLock, renderFontsCss, type FontLock } from "./fonts.ts";
 import {
-  buildIcons,
-  loadIconMap,
+  loadIcons,
   renderIconsDart,
   renderIconsRust,
   renderIconsTs,
@@ -19,7 +18,7 @@ import { renderTokensTs } from "./ts.ts";
 export function outputs(
   sources: Sources,
   fonts: FontLock = loadFontLock(),
-  icons: Map<string, string> = buildIcons(loadIconMap()).icons,
+  icons: Map<string, string> = loadIcons(),
 ): Map<string, string> {
   return new Map([
     ["web/packages/tokens/dist/fonts.css", renderFontsCss(fonts)],

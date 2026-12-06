@@ -3,7 +3,7 @@
  * hand-drawn icons in `design/icons/custom/`, normalized to one stroke style.
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { dartString } from "./dart.ts";
 import { readJson, ROOT } from "./model.ts";
@@ -58,7 +58,7 @@ const ATTRIBUTES = new Set([
   "clip-rule",
   "opacity",
 ]);
-const PAINT = new Set(["none", "currentColor"]);
+const PAINT = new Set(["none", "currentcolor"]);
 const ROOT_ATTRIBUTES =
   'xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"';
 
@@ -70,7 +70,10 @@ export function normalizeIcon(svg: string, name: string): string {
   const fail = (why: string): never => {
     throw new Error(`${name}: ${why}`);
   };
-  const source = svg.replace(/<!--[\s\S]*?-->/g, "").trim();
+  const source = svg
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .trim()
+    .replace(/^<\?xml\b[^>]*\?>\s*/, "");
   const root =
     /^<svg\b([^>]*)>([\s\S]*)<\/svg>$/.exec(source) ??
     fail("not a single <svg> element");
@@ -94,10 +97,19 @@ export function normalizeIcon(svg: string, name: string): string {
     const pairs = [...rest.matchAll(/\s*([^\s=]+)="([^"]*)"/g)];
     if (pairs.map(([text]) => text).join("") !== rest.trimEnd())
       fail(`<${element}> has attributes that are not name="value" pairs`);
+    const seen = new Set<string>();
     for (const [, attribute = "", value = ""] of pairs) {
       if (!ATTRIBUTES.has(attribute))
         fail(`attribute ${attribute} is not allowed in an icon`);
-      if ((attribute === "fill" || attribute === "stroke") && !PAINT.has(value))
+      if (seen.has(attribute))
+        fail(`attribute ${attribute} appears twice on <${element}>`);
+      seen.add(attribute);
+      if (/[<&]/.test(value))
+        fail(`attribute ${attribute} has a value with < or &`);
+      if (
+        (attribute === "fill" || attribute === "stroke") &&
+        !PAINT.has(value.toLowerCase())
+      )
         fail(
           `${attribute}="${value}" is a literal colour; icons use currentColor`,
         );
@@ -135,11 +147,11 @@ export function buildIcons(
     }
   }
   const custom = existsSync(customDir)
-    ? readdirSync(customDir).filter((file) => file.endsWith(".svg"))
+    ? readdirSync(customDir).filter((file) => /\.svg$/i.test(file))
     : [];
   for (const file of custom) {
-    const name = basename(file, ".svg");
-    if (name in mapping) {
+    const name = file.slice(0, -".svg".length);
+    if (Object.hasOwn(mapping, name)) {
       errors.push(`${name}: both in icons.json and in design/icons/custom/`);
     } else {
       sources.set(name, readFileSync(join(customDir, file), "utf8"));
@@ -158,6 +170,13 @@ export function buildIcons(
     }
   }
   return { icons, errors };
+}
+
+/** The committed icon set; throws listing every error, so generation never drops an icon. */
+export function loadIcons(mapping = loadIconMap()): Map<string, string> {
+  const { icons, errors } = buildIcons(mapping);
+  if (errors.length > 0) throw new Error(errors.join("\n"));
+  return icons;
 }
 
 export const loadIconMap = (file = ICONS_FILE): Record<string, string> =>

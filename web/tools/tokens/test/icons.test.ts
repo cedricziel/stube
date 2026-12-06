@@ -7,6 +7,7 @@ import {
   CUSTOM_DIR,
   LUCIDE_DIR,
   loadIconMap,
+  loadIcons,
   noticeErrors,
   normalizeIcon,
   renderIconsDart,
@@ -31,7 +32,9 @@ describe("icon registry", () => {
 
   it("unknown_lucide_name_fails", () => {
     const { errors } = buildIcons({ files: "folderz" }, LUCIDE_DIR, CUSTOM_DIR);
-    expect(errors).toEqual(['files: Lucide 1.82.0 has no icon "folderz"']);
+    expect(errors).toEqual([
+      expect.stringMatching(/^files: Lucide [\d.]+ has no icon "folderz"$/),
+    ]);
   });
 
   it("stroke_width_is_1_75", () => {
@@ -89,6 +92,43 @@ describe("icon registry", () => {
       expect(icons.get("stove")).toContain(
         '<rect x="4" y="4" width="16" height="16"/>',
       );
+    } finally {
+      rmSync(custom, { recursive: true });
+    }
+  });
+
+  it("generation_refuses_invalid_icons", () => {
+    expect(() => loadIcons({ files: "folderz" })).toThrow(
+      /has no icon "folderz"/,
+    );
+  });
+
+  it("rejects_markup_in_values_and_duplicate_attributes", () => {
+    expect(() => normalizeIcon(svg('<path d="M0 0 &amp;"/>'), "x")).toThrow(
+      "x: attribute d has a value with < or &",
+    );
+    expect(() =>
+      normalizeIcon(svg('<path fill="none" fill="none"/>'), "x"),
+    ).toThrow("x: attribute fill appears twice on <path>");
+  });
+
+  it("accepts_any_case_current_color_and_xml_prolog", () => {
+    expect(
+      normalizeIcon(
+        `<?xml version="1.0"?>\n${svg('<circle fill="currentcolor" r="2"/>')}`,
+        "x",
+      ),
+    ).toContain('<circle fill="currentcolor" r="2"/>');
+  });
+
+  it("custom_icon_named_like_object_property_is_not_a_duplicate", () => {
+    const custom = mkdtempSync(join(tmpdir(), "stube-icons-"));
+    try {
+      writeFileSync(
+        join(custom, "constructor.svg"),
+        svg('<rect width="1" height="1"/>'),
+      );
+      expect(buildIcons({}, LUCIDE_DIR, custom).errors).toEqual([]);
     } finally {
       rmSync(custom, { recursive: true });
     }
