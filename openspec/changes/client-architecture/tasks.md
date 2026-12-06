@@ -61,7 +61,7 @@ Requires: core-foundation group 3 ("Configuration (`stube`)"); core-foundation g
 
 - [x] 8.1 Create `server/crates/stube-web` (`kind = "core"`) registering `[web]` (`dev_origins`); prove with failing tests `config::tests::dev_origins_refused_for_non_loopback_public_url` and `config::tests::unknown_web_key_fails_startup`.
 - [x] 8.2 Embed `web/shell/dist` and serve `GET /`, `GET /app/{*path}` and `/assets/{file}` with the design D2 headers; compute the import-map hash at startup; prove with failing tests `serve::tests::index_csp_contains_import_map_hash`, `serve::tests::app_paths_serve_index_with_no_cache`, `serve::tests::assets_are_immutable_and_nosniff`, `serve::tests::index_has_coop_and_referrer_policy`.
-- [ ] 8.3 Merge `Web::router()` in the `stube` binary; prove with failing test `tests/app.rs::shell_served_at_root_without_auth`.
+- [x] 8.3 Merge `Web::router()` in the `stube` binary; prove with failing test `tests/app.rs::shell_served_at_root_without_auth`.
 
 ## 9. `stube-web`: bundle serving and validation
 

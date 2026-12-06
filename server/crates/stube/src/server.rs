@@ -41,6 +41,8 @@ pub struct Loaded {
     identity: stube_identity::IdentityConfig,
     /// The `[server.cors]` section.
     cors: stube_gateway::CorsConfig,
+    /// The `[web]` section, checked against `server.public_url`.
+    web: stube_web::WebConfig,
 }
 
 impl fmt::Debug for Loaded {
@@ -158,6 +160,7 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
         sections: module_sections,
         identity,
         cors: cors_policy,
+        web,
     })
 }
 
@@ -201,6 +204,9 @@ pub enum ServeError {
     /// Startup failed.
     #[error("{0}")]
     Startup(#[from] StartupError),
+    /// The embedded web shell is unusable.
+    #[error("{0}")]
+    Shell(#[from] stube_web::ShellError),
 }
 
 /// Binds, starts the core and the enabled `modules` in startup order (the listener
@@ -222,6 +228,7 @@ pub async fn serve(
         sections,
         identity: identity_config,
         cors: cors_policy,
+        web,
         ..
     } = loaded;
     let order = registry.resolve(&modules_config)?;
@@ -236,7 +243,14 @@ pub async fn serve(
     // Requests still running when the shutdown timeout ends are dropped through this.
     let (abort, aborted) = tokio::sync::watch::channel(false);
     let (identity_pages, identity_routes) = identity_routes();
-    let routes = health.routes().merge(identity_routes).merge(extra_routes);
+    // The shell and its assets are code, not data: served without authentication, outside
+    // the `/api` route table, like identity's pages.
+    let web = stube_web::Web::new(&web)?;
+    let routes = health
+        .routes()
+        .merge(identity_routes)
+        .merge(web.router())
+        .merge(extra_routes);
     let (gateway, routes) = with_gateway_routes(routes);
     let app = abortable(
         crate::app_with_readiness(discovery, routes, readiness.clone(), &metrics, &cors_policy),
