@@ -1,5 +1,7 @@
 //! Enqueue in the caller's transaction (tasks 3.1, 3.2).
 
+#![expect(clippy::unwrap_used, reason = "helpers fail the test by panicking")]
+
 pub mod common;
 
 use common::Fixture;
@@ -90,6 +92,24 @@ async fn enqueue_unknown_kind_fails() {
             ..
         })
     ));
+    let nul = jobs
+        .enqueue(
+            &mut tx,
+            EnqueueRequest::new("files.thumbnail", r#"{"name":"a\u0000b"}"#),
+        )
+        .await;
+    assert!(
+        matches!(
+            nul,
+            Err(JobError::Invalid {
+                field: "payload",
+                ..
+            })
+        ),
+        "{nul:?}"
+    );
+    tx.rollback().await.unwrap();
+    let mut tx = fx.tx("files", a).await;
     let zero = jobs.enqueue(&mut tx, thumbnail().max_attempts(0)).await;
     assert!(matches!(
         zero,
@@ -101,6 +121,14 @@ async fn enqueue_unknown_kind_fails() {
 
     tx.commit().await.unwrap();
     assert_eq!(fx.jobs_in_db().await, []);
+
+    // Instance jobs are core-only: a module kind cannot become one.
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    let instance = stube_jobs::enqueue_instance(&mut tx, &fx.registry, thumbnail()).await;
+    assert_eq!(
+        instance,
+        Err(JobError::ForeignKind("files.thumbnail".into()))
+    );
 }
 
 #[tokio::test]
@@ -132,4 +160,69 @@ async fn enqueue_for_disabled_module_fails_module_disabled() {
         .unwrap();
     tx.commit().await.unwrap();
     assert_eq!(fx.jobs_in_db().await.len(), 1);
+}
+
+async fn set_state(fx: &Fixture, id: stube_sdk::jobs::JobId, state: &str) {
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    sqlx::query("UPDATE core.jobs SET state = $2::core.job_state WHERE id = $1")
+        .bind(id)
+        .bind(state)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+}
+
+async fn enqueue_key(fx: &Fixture, household: stube_sdk::HouseholdId) -> stube_sdk::jobs::JobId {
+    let mut tx = fx.tx("files", household).await;
+    let id = fx
+        .jobs("files")
+        .enqueue(&mut tx, thumbnail().dedup_key("photo:123"))
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    id
+}
+
+#[tokio::test]
+async fn duplicate_dedup_key_returns_existing_id_while_pending() {
+    let fx = Fixture::new().await;
+    let a = fx.household("A").await;
+    let b = fx.household("B").await;
+
+    let first = enqueue_key(&fx, a).await;
+    assert_eq!(enqueue_key(&fx, a).await, first, "while scheduled");
+    set_state(&fx, first, "pending").await;
+    assert_eq!(enqueue_key(&fx, a).await, first, "while pending");
+
+    // Keys are per household: B's job with the same key is its own.
+    assert_ne!(enqueue_key(&fx, b).await, first);
+    assert_eq!(fx.jobs_in_db().await.len(), 2);
+}
+
+#[tokio::test]
+async fn running_job_does_not_block_reenqueue() {
+    let fx = Fixture::new().await;
+    let a = fx.household("A").await;
+    let first = enqueue_key(&fx, a).await;
+    set_state(&fx, first, "running").await;
+
+    let second = enqueue_key(&fx, a).await;
+
+    assert_ne!(second, first);
+    assert_eq!(enqueue_key(&fx, a).await, second);
+    assert_eq!(fx.jobs_in_db().await.len(), 2);
+}
+
+#[tokio::test]
+async fn dedup_key_reusable_after_success() {
+    let fx = Fixture::new().await;
+    let a = fx.household("A").await;
+    let first = enqueue_key(&fx, a).await;
+    set_state(&fx, first, "succeeded").await;
+
+    let second = enqueue_key(&fx, a).await;
+
+    assert_ne!(second, first);
+    assert_eq!(fx.jobs_in_db().await.len(), 2);
 }

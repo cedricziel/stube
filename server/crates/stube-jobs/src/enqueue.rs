@@ -98,7 +98,13 @@ pub(crate) async fn insert(
     let info = registry
         .get(&req.kind)
         .ok_or_else(|| JobError::UnknownKind(req.kind.clone()))?;
-    if caller != CORE_ID && info.module != caller {
+    // Modules enqueue their own kinds; instance jobs are core-only.
+    let allowed = if household.is_none() {
+        info.module == CORE_ID
+    } else {
+        caller == CORE_ID || info.module == caller
+    };
+    if !allowed {
         return Err(JobError::ForeignKind(req.kind));
     }
     if serde_json::from_str::<serde_json::Value>(&req.payload).is_err() {
@@ -116,6 +122,16 @@ pub(crate) async fn insert(
             reason: "must be between 1 and 2^31 - 1".to_owned(),
         })?;
     if let Some(household) = household {
+        // Shared with other enqueues, exclusive with a toggle or purge of the module
+        // (`HouseholdModulesStore::lock`), so no job slips in behind a purge.
+        sqlx::query("SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0))")
+            .bind(format!(
+                "stube/household-module/{household}/{}",
+                info.module
+            ))
+            .execute(&mut *conn)
+            .await
+            .map_err(internal)?;
         let choice: Option<bool> = sqlx::query_scalar(
             "SELECT enabled FROM core.household_modules \
              WHERE household_id = $1 AND module_id = $2",
@@ -130,25 +146,51 @@ pub(crate) async fn insert(
         }
     }
 
-    let id = JobId::new();
-    sqlx::query(
-        "INSERT INTO core.jobs (id, household_id, queue, kind, module, payload, priority, \
-                                state, max_attempts, run_at, dedup_key) \
-         VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, 'scheduled', $8, coalesce($9, now()), $10)",
-    )
-    .bind(id)
-    .bind(household)
-    .bind(&info.kind.queue)
-    .bind(&info.kind.kind)
-    .bind(info.module)
-    .bind(&req.payload)
-    .bind(i16::from(info.kind.priority))
-    .bind(max_attempts)
-    .bind(req.run_at)
-    .bind(&req.dedup_key)
-    .execute(&mut *conn)
-    .await
-    .map_err(internal)?;
+    // A duplicate of a scheduled or pending job is a no-op that returns that job: it
+    // changes nothing, so it cannot move the household in the fair order (D3, D4). The
+    // duplicate can leave `scheduled`/`pending` between the insert and the lookup (a
+    // claim, a cancel); the next insert then succeeds, so this loop ends.
+    let id = loop {
+        let inserted: Option<JobId> = sqlx::query_scalar(
+            "INSERT INTO core.jobs (id, household_id, queue, kind, module, payload, priority, \
+                                    state, max_attempts, run_at, dedup_key) \
+             VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, 'scheduled', $8, coalesce($9, now()), \
+                     $10) \
+             ON CONFLICT (household_id, kind, dedup_key) \
+               WHERE dedup_key IS NOT NULL AND state IN ('scheduled', 'pending') DO NOTHING \
+             RETURNING id",
+        )
+        .bind(JobId::new())
+        .bind(household)
+        .bind(&info.kind.queue)
+        .bind(&info.kind.kind)
+        .bind(info.module)
+        .bind(&req.payload)
+        .bind(i16::from(info.kind.priority))
+        .bind(max_attempts)
+        .bind(req.run_at)
+        .bind(&req.dedup_key)
+        .fetch_optional(&mut *conn)
+        .await
+        .map_err(payload_or_internal)?;
+        if let Some(id) = inserted {
+            break id;
+        }
+        let existing: Option<JobId> = sqlx::query_scalar(
+            "SELECT id FROM core.jobs \
+             WHERE household_id IS NOT DISTINCT FROM $1 AND kind = $2 AND dedup_key = $3 \
+               AND state IN ('scheduled', 'pending')",
+        )
+        .bind(household)
+        .bind(&info.kind.kind)
+        .bind(&req.dedup_key)
+        .fetch_optional(&mut *conn)
+        .await
+        .map_err(internal)?;
+        if let Some(id) = existing {
+            return Ok(id);
+        }
+    };
     // Delivered only on commit; wakes the promoters and claim loops.
     sqlx::query("SELECT pg_notify('core_jobs', $1)")
         .bind(&info.kind.queue)
@@ -156,6 +198,21 @@ pub(crate) async fn insert(
         .await
         .map_err(internal)?;
     Ok(id)
+}
+
+/// JSON that `jsonb` refuses (a `\u0000` escape, SQLSTATE 22P05) is an invalid payload,
+/// not a database failure.
+fn payload_or_internal(error: sqlx::Error) -> JobError {
+    let code = error
+        .as_database_error()
+        .and_then(sqlx::error::DatabaseError::code);
+    if code.as_deref() == Some("22P05") {
+        return JobError::Invalid {
+            field: "payload",
+            reason: "not storable as jsonb".to_owned(),
+        };
+    }
+    internal(error)
 }
 
 #[expect(

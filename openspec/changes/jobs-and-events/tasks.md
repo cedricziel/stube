@@ -29,7 +29,7 @@ Each group is one PR of under ~500 changed lines. Database tests use the testcon
   - `enqueue_rolled_back_leaves_no_job`
   - `enqueue_unknown_kind_fails`
   - `enqueue_for_disabled_module_fails_module_disabled`
-- [ ] 3.2 Add dedup against `scheduled` and `pending` only. Prove with failing tests `duplicate_dedup_key_returns_existing_id_while_pending`, `running_job_does_not_block_reenqueue` and `dedup_key_reusable_after_success`.
+- [x] 3.2 Add dedup against `scheduled` and `pending` only. Prove with failing tests `duplicate_dedup_key_returns_existing_id_while_pending`, `running_job_does_not_block_reenqueue` and `dedup_key_reusable_after_success`.
 - [ ] 3.3 Add fair `vstart` per bucket (D4), with no clock table. Prove with failing tests:
   - `idle_household_job_claimed_after_at_most_one_backlog_job`
   - `simultaneous_bursts_alternate_households`
