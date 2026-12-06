@@ -42,7 +42,7 @@ The `music` module SHALL derive its library from `dev.stube.files.file.*` events
 
 ### Requirement: File changes keep the library current
 
-A changed file SHALL be re-indexed; a moved or renamed file SHALL keep its track id and update its folder and name; a deleted or trashed file SHALL remove its track, its playlist entries and annotations, keep play history rows with their metadata and no track reference, release Music's blob reference, remove its authorization tuples and search document, and refresh its album and artists. Albums and artists without remaining tracks SHALL be deleted.
+A changed file SHALL be re-indexed; a moved or renamed file SHALL keep its track id and update its folder and name; a permanently deleted file SHALL remove its track, its playlist entries and annotations, keep play history rows with their metadata and no track reference, remove its authorization tuples and search document, and refresh its album and artists. Albums and artists without remaining tracks SHALL be deleted.
 
 #### Scenario: Retagged file
 
@@ -63,6 +63,44 @@ A changed file SHALL be re-indexed; a moved or renamed file SHALL keep its track
 
 - **WHEN** a track that appears in an account's play history is deleted
 - **THEN** `GET /api/music/v1/plays` still lists the play with its title and artist and without a track id
+
+### Requirement: Trashed files are hidden and restored files reappear
+
+On `dev.stube.files.file.trashed` the module SHALL hide the track from every REST, MCP, OpenSubsonic, search, stream and artwork path while keeping its row, annotations and playlist entries, and SHALL emit `dev.stube.music.track.deleted`; on `dev.stube.files.file.restored` it SHALL show the track again and emit `dev.stube.music.track.created`. Albums and artists with only trashed tracks SHALL be hidden.
+
+#### Scenario: Trashed track hidden
+
+- **WHEN** a member moves an indexed FLAC file to the Files trash
+- **THEN** `GET /api/music/v1/tracks` no longer lists it, `GET /api/music/v1/tracks/{id}/stream` answers 404 with problem type `urn:stube:problem:not-found`, and global search no longer finds it
+
+#### Scenario: Trashed track hidden over MCP and OpenSubsonic
+
+- **WHEN** an agent calls `music_get_track` and a Subsonic client calls `getSong` for a trashed track
+- **THEN** the tool returns a `urn:stube:problem:not-found` error and the client receives error code 70
+
+#### Scenario: Restored track reappears
+
+- **WHEN** the member restores the file from the trash
+- **THEN** the track is listed again with the same id, its stars and playlist entries are back, and `dev.stube.music.track.created` is emitted
+
+#### Scenario: Album of a trashed folder
+
+- **WHEN** a member trashes a folder that holds a whole album
+- **THEN** the album disappears from `GET /api/music/v1/albums` and reappears with the same id after the folder is restored
+
+#### Scenario: Another member cannot see a trashed track either
+
+- **WHEN** member B, who can view the trashed file's folder, requests the track
+- **THEN** the response is 404 with problem type `urn:stube:problem:not-found`
+
+### Requirement: Folder renames and moves update paths
+
+On `dev.stube.files.folder.moved` and on a renaming `dev.stube.files.folder.updated`, the module SHALL rewrite the stored folder path prefix from `old_path` to `path` within the folder's space and refresh affected albums, without re-reading audio content.
+
+#### Scenario: Folder renamed
+
+- **WHEN** a member renames the folder `Music/Beatls` to `Music/Beatles`
+- **THEN** every track below it reports a folder path starting with `Music/Beatles` and keeps its id
 
 ### Requirement: Tags are read from the common formats
 

@@ -54,11 +54,14 @@ The one core addition is the `scratch` provider (D16). It belongs in the core be
 
 ```rust
 Manifest::new("music", env!("CARGO_PKG_VERSION"))
-    .contract("^1")
+    .contract("^1.N")                       // N = the minor that contains both `Content` and `Scratch` (D16, F25)
     .capabilities(&[Db, Blobs, Search, Jobs, Events, Mcp, Authz, Scratch])
+    .content_reads(&["files/file"])         // explicit, shown in the household Apps admin (reconciliation F21)
     .protocols(&["opensubsonic"])
     .default_enabled(true)
 ```
+
+Contract range (reconciliation F25): each core addition is "the next minor" of `MODULE_CONTRACT_VERSION`, taken in landing order (the first to land is 1.1.0). Music requires the minor that contains both Files' `Content` service and this change's `Scratch` service, whichever lands later; the exact number is filled in when the second of them merges.
 
 No `requires`: Music learns about files only from events (like Photos). No `activity`: library changes are machine-made and would flood the feed; playlist edits are too minor for it in the MVP.
 
@@ -69,7 +72,7 @@ No `requires`: Music learns about files only from events (like Photos). No `acti
 | `AuthzTypeDef`                       | `music/track`, `music/album`, `music/artist`, `music/playlist` (D7)                                                                                                                     |
 | `ObjectResolver`                     | one per type (D7)                                                                                                                                                                       |
 | `EventType`                          | `dev.stube.music.{track,album,artist,playlist}.{created,updated,deleted}` (D13)                                                                                                         |
-| `EventSubscriber`                    | `music.files` (`dev.stube.files.file.*`, `backfill: true`), `music.folders` (`dev.stube.files.folder.moved`, `…deleted`), `music.membership` (`dev.stube.core.membership.removed`)      |
+| `EventSubscriber`                    | `music.files` (`dev.stube.files.file.*`, `backfill: true`), `music.folders` (`dev.stube.files.folder.moved`, `…updated`, `…deleted`), `music.membership` (`dev.stube.core.membership.removed`)      |
 | `JobKind`                            | `music.index` (queue `media`, lease 5 min, 5 attempts), `music.album-refresh` (queue `media`, lease 1 min), `music.artwork` (queue `media`, lease 2 min), `music.rescan` (queue `media`) |
 | `SearchSource`                       | the four types (D12)                                                                                                                                                                    |
 | `ToolSpec`, `ResourceSpec`, `ParityExemption` | D11                                                                                                                                                                            |
@@ -80,21 +83,11 @@ No `requires`: Music learns about files only from events (like Photos). No `acti
 
 No `SnapshotSource`: no module derives data from music objects in the MVP.
 
-### D3. Source content: managed blobs and external mounts
+### D3. Source content through `ctx.content()`
 
-A track's bytes live in Files. Two kinds exist (brief decisions 2 and 3):
+A track's bytes live in Files, managed or on an external mount (brief decisions 2 and 3). Music reads **every** file's content, managed and external alike, through the SDK's object content service (Files D15): `ctx.content().read(scope, &file_gid, range)` returns `ContentRead { meta: {size, media_type, etag, modified_at}, range, body }`. Music stores only the file's id (`file_id`), never a blob hash, mount id or path on the host, and holds no blob reference to the audio (reconciliation F13). The manifest declares `content_reads: ["files/file"]` (F21), and the `music.files` subscriber is the declared consumer that lets job and event scopes read; request paths read with the caller's `TxScope`, so the service checks the caller's `view` on the file.
 
-- **Managed**: the file event carries the BLAKE3 hash of a blob that Files references. Music references the same blob from the track's global ID (D5) and reads it with `Blobs::read(scope, track_gid, hash, range)`. No copy is made; the household is not charged twice (blob-storage charges per (account, blob); Music's reference has `account_id` NULL, so it is charged to the household like other derived references).
-- **External**: the file event carries `{mount, rel_path, size, mtime}` and no blob. Music reads the bytes through the external-content read path that Files or the SDK provides (Cross-change need N2), with the same `ByteRange` semantics. The track row stores the locator, never a host path.
-
-`SourceReader` inside the module hides the difference:
-
-```rust
-enum SourceRef { Blob { hash: BlobHash }, External { mount: String, rel_path: String, size: u64, mtime: OffsetDateTime } }
-trait SourceReader { fn read(&self, scope: &TxScope, track: &GlobalId, src: &SourceRef, range: ByteRange) -> BoxFuture<'_, Result<BlobRead, SourceError>>; }
-```
-
-`RangedSource` adapts it to `std::io::Read + Seek` for `lofty` with a 256 KiB block cache and at most 64 range reads per parse, so tag reading fetches the head and tail of a file, not the whole file. A mount that is offline or a path that no longer resolves gives `SourceError::Unavailable`, which maps to 503 `urn:stube:problem:music:source-unavailable`; the track stays in the library.
+`RangedSource` adapts `Content::read` to `std::io::Read + Seek` for `lofty` with a 256 KiB block cache and at most 64 range reads per parse, so tag reading fetches the head and tail of a file, not the whole file. `files:mount-unavailable` (an offline mount, or an entry that vanished underneath) maps to 503 `urn:stube:problem:music:source-unavailable`; the track stays in the library. `meta.etag` is the content version Music keys caches and `ETag`s on (D8).
 
 ### D4. Schema `m_music` (migration `0001_music.sql`)
 
@@ -145,9 +138,10 @@ CREATE TABLE album_artists (
 CREATE TABLE tracks (
   household_id uuid NOT NULL, id uuid NOT NULL,
   file_id uuid NOT NULL, file_version bigint NOT NULL,          -- stube:files:file:<file_id>, subject_version
-  source_kind text NOT NULL CHECK (source_kind IN ('blob','external')),
-  content_hash text, mount_id text, mount_path text, mount_mtime timestamptz,
+  content_etag text,                                            -- ContentMeta.etag at the last parse
+  space_id uuid NOT NULL, folder_id uuid NOT NULL,              -- from event data `space`, `parent`
   size bigint NOT NULL, mime text NOT NULL, folder_path text NOT NULL, file_name text NOT NULL,
+  trashed_at timestamptz,                                       -- set on files.file.trashed, cleared on restored
   state text NOT NULL CHECK (state IN ('pending','indexed','failed')), error_code text,
   tag_status text NOT NULL DEFAULT 'none' CHECK (tag_status IN ('none','partial','full')),
   container text, codec text, duration_ms integer, bitrate_kbps integer, sample_rate integer,
@@ -163,7 +157,8 @@ CREATE TABLE tracks (
   PRIMARY KEY (household_id, id), UNIQUE (household_id, file_id),
   FOREIGN KEY (household_id, album_id) REFERENCES albums);
 CREATE INDEX tracks_album ON tracks (household_id, album_id, disc_no, track_no);
-CREATE INDEX tracks_folder ON tracks (household_id, folder_path);
+CREATE INDEX tracks_folder ON tracks (household_id, space_id, folder_path);
+CREATE INDEX tracks_live ON tracks (household_id, album_id) WHERE trashed_at IS NULL;
 CREATE INDEX tracks_title ON tracks (household_id, title_key);
 CREATE INDEX tracks_genres ON tracks USING gin (household_id, genres);   -- btree_gin (search-and-activity requires it)
 
@@ -178,10 +173,11 @@ CREATE INDEX track_artists_artist ON track_artists (household_id, artist_id);
 
 CREATE TABLE folder_images (
   household_id uuid NOT NULL, file_id uuid NOT NULL, file_version bigint NOT NULL,
-  folder_path text NOT NULL, role text NOT NULL CHECK (role IN ('album','artist')), priority smallint NOT NULL,
-  source_kind text NOT NULL, content_hash text, mount_id text, mount_path text, mount_mtime timestamptz, size bigint NOT NULL,
+  space_id uuid NOT NULL, folder_id uuid NOT NULL, folder_path text NOT NULL,
+  role text NOT NULL CHECK (role IN ('album','artist')), priority smallint NOT NULL,
+  content_etag text, size bigint NOT NULL, trashed_at timestamptz,
   PRIMARY KEY (household_id, file_id));
-CREATE INDEX folder_images_path ON folder_images (household_id, folder_path, priority);
+CREATE INDEX folder_images_path ON folder_images (household_id, space_id, folder_path, priority);
 
 CREATE TABLE playlists (
   household_id uuid NOT NULL, id uuid NOT NULL, owner_account_id uuid NOT NULL,
@@ -226,29 +222,33 @@ CREATE TABLE play_queues (                    -- one saved queue per account
 SELECT core.enable_tenant_isolation('artists');        -- … and every table above
 ```
 
-`artwork_id` columns are plain `uuid` (no foreign key) because artwork rows are replaced independently; the album-refresh job repairs dangling ids. Play counts and last-played times come from `plays` by index; there is no counter column to drift.
+Paths are per Files space, so every path lookup is keyed by `(space_id, folder_path)`. `artwork.content_hash` is the BLAKE3 of Music's own artwork blob, not of any Files content. `artwork_id` columns are plain `uuid` (no foreign key) because artwork rows are replaced independently; the album-refresh job repairs dangling ids. Play counts and last-played times come from `plays` by index; there is no counter column to drift.
 
 ### D5. Library pipeline
 
 ```
 files event ──► music.files subscriber (DeliveryTx) ──► upsert tracks row (pending) + blob/authz refs
                                                        └► enqueue music.index {file_id}  (dedup index:<file_id>)
-music.index job ──► read head/tail via SourceReader ──► lofty parse ──► normalise (D6)
+music.index job ──► read head/tail via ctx.content() ──► lofty parse ──► normalise (D6)
                 └► one HouseholdTx: track fields, artists, album assignment, artwork link,
                    authz tuples, search doc, events ──► enqueue music.album-refresh {album} (dedup)
 ```
 
-**Filter.** The subscriber acts on files whose MIME type is in the audio allowlist (`audio/mpeg`, `audio/flac`, `audio/x-flac`, `audio/ogg`, `audio/opus`, `audio/vorbis`, `application/ogg`, `audio/mp4`, `audio/x-m4a`, `audio/aac`, `audio/wav`, `audio/x-wav`, `audio/aiff`, `audio/x-aiff`, `audio/x-ape`, `audio/wavpack`, `audio/x-wavpack`, `audio/x-ms-wma`) or whose name matches a folder-image pattern (D6). Everything else is acknowledged and ignored. `.snapshot` records from the backfill are handled exactly like `created`.
+**Filter.** The subscriber matches `dev.stube.files.file.*` (`created`, `updated`, `moved`, `trashed`, `restored`, `deleted`, and the `.snapshot` records) and acts on files whose MIME type is in the audio allowlist (`audio/mpeg`, `audio/flac`, `audio/x-flac`, `audio/ogg`, `audio/opus`, `audio/vorbis`, `application/ogg`, `audio/mp4`, `audio/x-m4a`, `audio/aac`, `audio/wav`, `audio/x-wav`, `audio/aiff`, `audio/x-aiff`, `audio/x-ape`, `audio/wavpack`, `audio/x-wavpack`, `audio/x-ms-wma`) or whose name matches a folder-image pattern (D6). Everything else is acknowledged and ignored. `.snapshot` records from the backfill are handled exactly like `created`.
 
 **Ordering and idempotency.** Each file event carries `subject_version`. The handler ignores an event whose version is lower than or equal to the stored `file_version` (snapshot records may repeat a version; equal versions are no-ops), so redelivery and the backfill/live overlap (jobs-and-events D12) are harmless.
 
-**Created/updated/snapshot.** In the delivery transaction: upsert the `tracks` row keyed by `file_id` (new rows get `id = Id::new()`, `state = 'pending'`, `title` = file name without extension); for a managed file, `Blobs::reference(tx, hash, track_gid, <event-scope grant>, hint "music/<folder>/<name>")` and, when the hash changed, `release` of the old one (Cross-change need N3); write the authz tuple `music/track:T#source@files/file:F` (Cross-change need N4); enqueue `music.index`. When only the name or folder changed and the content did not, the job is still enqueued (folder-based album keys may change) but skips the parse.
+**Created/updated/snapshot.** In the delivery transaction: upsert the `tracks` row keyed by `file_id` from event data `{id, space, parent, name, path, media_type, size, content_version, live}` (new rows get `id = Id::new()`, `state = 'pending'`, `title` = file name without extension; a snapshot record with `live: false` is stored with `trashed_at` set); write the authz tuple `music/track:T#source@files/file:F` through the job/event-scope write path (Files group "Core: writes from job and event scopes", reconciliation F3); enqueue `music.index`. When only the name or folder changed (`changed` without `content`), the job is still enqueued (folder-based album keys may change) but skips the parse.
 
-**Moved.** Updates `folder_path`/`file_name`, bumps `revision`, re-enqueues `music.index` with `reparse: false`.
+**Moved.** Updates `space_id`, `folder_id`, `folder_path` and `file_name`, bumps `revision`, re-enqueues `music.index` with `reparse: false`.
 
-**Deleted** (including Files moving a file to its trash, Cross-change need N1). Deletes the track row (cascade to `track_artists`), deletes its playlist entries, sets `plays.track_id = NULL`, releases the blob reference, calls `Authz::remove_object`, `Search::remove`, publishes `track.deleted`, and enqueues `music.album-refresh` for its album and each credited artist. Annotations of the track are deleted.
+**Trashed** (reconciliation F8). Files keeps the file's `parent` tuple on trash, so `source->view` stays true; Music therefore hides the track itself: it sets `trashed_at`, removes the search document, publishes `track.deleted` (from a client's point of view the track is gone) and enqueues `music.album-refresh` for its album and artists. The row, its annotations and its playlist entries are kept. Every listing, detail, stream, artwork, Subsonic and MCP path filters `trashed_at IS NULL` and answers 404 (Subsonic error 70) for a trashed track; playlist entries and queue items pointing at a trashed track are omitted like invisible entries; plays of it stay in history. Albums and artists count only live tracks and are hidden while they have none; they are deleted only when their last track row is deleted.
 
-**Folder events** (`music.folders`, no backfill). `folder.moved {old_path, new_path}` rewrites the `folder_path` prefix of tracks and folder images in one statement and enqueues album refreshes for affected albums; `folder.deleted` is a no-op when Files also emits per-file deletions, otherwise deletes the subtree (whichever Files specifies; N1).
+**Restored.** Clears `trashed_at`, re-submits the search document, publishes `track.created` and enqueues the album refresh; annotations and playlist entries reappear. A file trashed and restored before Music processed either event converges, because both handlers apply the event's `live` value at a newer `subject_version`.
+
+**Deleted** (permanent deletion, external entry gone, mount detached). Deletes the track row (cascade to `track_artists`), deletes its playlist entries and annotations, sets `plays.track_id = NULL`, calls `Authz::remove_object` through the job/event-scope path, `Search::remove`, publishes `track.deleted` unless it was already trashed, and enqueues `music.album-refresh` for its album and each credited artist.
+
+**Folder events** (`music.folders`, no backfill; data per Files, reconciliation F9: `{id, space, parent, name, path, old_path, old_parent}`). `folder.moved` and a renaming `folder.updated` rewrite the `folder_path` prefix `old_path` → `path` of tracks and folder images in that space in one statement and enqueue album refreshes for the affected albums. `folder.deleted` deletes the subtree's rows with the same steps as a file `deleted` (a safety net; Files also emits per-file events for subtree trash and restore).
 
 **Index job.** Runs `lofty` in `spawn_blocking` with `ParseOptions` limits (no picture larger than 20 MiB, allocation limit 64 MiB, 30 s budget), then opens one `HouseholdTx` and re-reads the track row `FOR UPDATE`; if `file_version` advanced since the job read it, the job exits `Done` (the newer event enqueued another run). Outcomes: tags parsed (`indexed`, `tag_status = full|partial`), no tags (`indexed`, `none`, file-name fallbacks), unreadable (`failed`, `error_code` `tags-unreadable`, the track stays playable with fallbacks), source unavailable (`Retry`). The job detects MP4/M4A files whose `moov` atom follows `mdat` and sets `seekable_input_required` (D8).
 
@@ -293,7 +293,7 @@ FLAC files are read through their Vorbis comment and `PICTURE` blocks; a FLAC fi
 
 **Missing values.** No title → file name without extension; no artist → the synthetic `Unknown Artist` (`kind = 'unknown'`).
 
-**Artwork.** Candidates per album, best first: the front-cover picture (`APIC` type 3, FLAC `PICTURE` type 3, MP4 `covr`) of the lowest disc/track that has one; any other embedded picture; a folder image in the album's folder by priority `cover`, `folder`, `front`, `album`, `albumart` (case-insensitive, `.jpg`, `.jpeg`, `.png`, `.webp`). Artist artwork: a folder image named `artist.*` in the parent folder of the artist's album folders, else the artwork of the artist's most recent album. Embedded pictures are decoded once per distinct content hash: the original is stored with `Blobs::put` and referenced from the artwork's global ID (`Grant::Receipt`, hint `music/artwork/<id>/original.<ext>`); folder images are read in place through `SourceReader` and not copied. The `music.artwork` job derives JPEG sizes 128, 300, 600 and 1200 px (longest edge, never upscaled, quality 85, EXIF orientation applied, metadata stripped) as derived blobs referenced from the artwork (brief decision 2). Images whose header declares more than 64 megapixels or that fail to decode are skipped (`error_code` `artwork-unreadable`), and the next candidate is used.
+**Artwork.** Candidates per album, best first: the front-cover picture (`APIC` type 3, FLAC `PICTURE` type 3, MP4 `covr`) of the lowest disc/track that has one; any other embedded picture; a folder image in the album's folder by priority `cover`, `folder`, `front`, `album`, `albumart` (case-insensitive, `.jpg`, `.jpeg`, `.png`, `.webp`). Artist artwork: a folder image named `artist.*` in the parent folder of the artist's album folders, else the artwork of the artist's most recent album. Embedded pictures are decoded once per distinct content hash: the original is stored with `Blobs::put` and referenced from the artwork's global ID with `Grant::Receipt` from the job scope (allowed by Files' group "Core: writes from job and event scopes", F3; hint `music/artwork/<id>/original.<ext>`); folder images are read in place through `ctx.content()` and not copied. The `music.artwork` job derives JPEG sizes 128, 300, 600 and 1200 px (longest edge, never upscaled, quality 85, EXIF orientation applied, metadata stripped) as derived blobs referenced from the artwork (brief decision 2). Images whose header declares more than 64 megapixels or that fail to decode are skipped (`error_code` `artwork-unreadable`), and the next candidate is used.
 
 ### D7. Authorization
 
@@ -314,7 +314,7 @@ c.add(AuthzTypeDef::new("playlist")
     .visibility("view").share_role("viewer", "view").share_role("editor", "edit"));
 ```
 
-- A track is visible exactly when its source file is (`source->view`), so a file shared to one member, moved into a private folder or trashed changes music visibility with no music-specific state. Albums and artists are visible when at least one of their tracks is; their titles therefore never leak from private folders. Tuples: one per track (`source`), one per (album, track) and one per (artist, credited track), written by the index and refresh jobs (Cross-change need N4).
+- A track is visible exactly when its source file is (`source->view`), so a file shared to one member, moved into a private folder or trashed changes music visibility with no music-specific state. Albums and artists are visible when at least one of their tracks is; their titles therefore never leak from private folders. Tuples: one per track (`source`), one per (album, track) and one per (artist, credited track), written by the subscriber and the index and refresh jobs through the job/event-scope write path (F3), audited with `actor_type = 'system'`. Because Files keeps `view` on trashed files, Music additionally excludes trashed tracks on every path (D5).
 - Tracks, albums and artists are not shareable in Music; sharing the files is how a library is shared. Playlists are shareable through authorization's sharing endpoints (shares, groups, household audiences); share links to playlists are out of scope (`core/link` is not a playlist sharee).
 - Every REST handler, MCP tool and Subsonic method checks before touching data: single objects through `Authz::access(p, required, obj)` (404 `not-found` when invisible, 403 `forbidden` when visible but the permission is missing); lists through the visible-track set below. Personal data (annotations, plays, queue) is keyed by `account_id = principal.account_id` and never readable by another account.
 - **Visible-track set.** List endpoints call `Authz::list_objects(p, "view", "music/track")`. When it returns `all_objects` (the common family case: the household's music is in shared folders), queries run unfiltered over the household. Otherwise the ids are paged in and kept in an in-memory set keyed by `(household, account, acl_epoch)` for 60 s, and queries join against it (`= ANY($ids)`). Album and artist lists are derived from visible tracks in SQL, not checked per row.
@@ -327,7 +327,7 @@ c.add(AuthzTypeDef::new("playlist")
 
 **Decision.** `format` ∈ `raw` (default), `mp3`, `opus`, `aac`. `bitrate` (kbps) is clamped to the profile's allowed set. The server serves the original when `format=raw`, or when `format` equals the source codec and the source bitrate is at most `bitrate`; otherwise it transcodes.
 
-**Originals.** Served through `SourceReader` with `ByteRange` from the `Range` header (single range; multi-range requests get the full representation, as RFC 9110 §14.2 allows). Responses: 200 with `Content-Length`, 206 with `Content-Range`, 416 `urn:stube:problem:blobs:range-not-satisfiable` with `Content-Range: bytes */<size>`; `Accept-Ranges: bytes`; strong `ETag` `"<content hash>"` (external: `"x-<sha256(mount, path, size, mtime)>"`); `If-None-Match` → 304, `If-Range` honoured; `Cache-Control: private, no-cache`; `Content-Type` = the track's MIME; `download=true` adds `Content-Disposition: attachment; filename*=UTF-8''<file name>` (RFC 6266).
+**Originals.** Served through `ctx.content().read` with the caller's scope and `ByteRange` from the `Range` header (single range; multi-range requests get the full representation, as RFC 9110 §14.2 allows). Responses: 200 with `Content-Length`, 206 with `Content-Range`, 416 `urn:stube:problem:blobs:range-not-satisfiable` with `Content-Range: bytes */<size>`; `Accept-Ranges: bytes`; strong `ETag` derived from `ContentMeta.etag` (`"c-<etag>"`); `If-None-Match` → 304, `If-Range` honoured; `Cache-Control: private, no-cache`; `Content-Type` = the track's MIME; `download=true` adds `Content-Disposition: attachment; filename*=UTF-8''<file name>` (RFC 6266).
 
 **Profiles.**
 
@@ -346,11 +346,11 @@ ffmpeg -hide_banner -nostats -loglevel error -protocol_whitelist pipe,file
        -c:a <codec> -b:a <bitrate>k -ar 48000|44100 -ac 2 -f <mp3|ogg|adts> pipe:1
 ```
 
-The source streams into stdin through `SourceReader`. When `seekable_input_required` is set (MP4 with `moov` after `mdat`), the source is first copied into the scratch directory (`src/<key>`, evicted with the cache) and passed as a file. The child gets an empty environment, the scratch directory as working directory, `kill_on_drop`, and is killed when the client disconnects or after `transcode_timeout` (default 30 min). `-ss` before `-i` makes the offset a decoder-side skip (OpenSubsonic `transcodeOffset`).
+The source streams into stdin from `ctx.content().read`. When `seekable_input_required` is set (MP4 with `moov` after `mdat`), the source is first copied into the scratch directory (`src/<key>`, evicted with the cache) and passed as a file. The child gets an empty environment, the scratch directory as working directory, `kill_on_drop`, and is killed when the client disconnects or after `transcode_timeout` (default 30 min). `-ss` before `-i` makes the offset a decoder-side skip (OpenSubsonic `transcodeOffset`).
 
 **Live response.** 200, `Transfer-Encoding: chunked`, `Accept-Ranges: none`, no `ETag`; a `Range` header is ignored. Clients seek in transcoded streams by requesting a new `offset`. Subsonic requests with `estimateContentLength=true` get `Content-Length = ceil(duration_s × bitrate / 8)` and the body is padded or truncated to exactly that length (padding with the codec's silence frames is not attempted; the stream ends early and clients treat the short read as end of track, which is how other servers behave).
 
-**Cache.** A transcode with `offset = 0` is teed into `<scratch>/transcodes/<household>/<key>.part`, where `key = sha256(source identity ‖ profile ‖ bitrate ‖ profile_version)`, and renamed to `<key>.<ext>` when ffmpeg exits 0; a failed or aborted run deletes the part file. A cached entry is served like an original (200/206/416, `Content-Length`, strong `ETag "t-<key>"`). Two concurrent requests for the same key: the second waits up to 2 s for the first to finish its header, then streams from the growing part file (tail-follow), so a popular track is transcoded once. Eviction is LRU by last access to stay under `transcode_cache_bytes` (default 2 GiB, at most the module's scratch quota); entries are per household, never shared across households, and the whole directory is wiped on restart by the scratch provider.
+**Cache.** A transcode with `offset = 0` is teed into `<scratch>/transcodes/<household>/<key>.part`, where `key = BLAKE3(file_id ‖ content etag ‖ profile ‖ bitrate ‖ profile_version)`, and renamed to `<key>.<ext>` when ffmpeg exits 0; a failed or aborted run deletes the part file. A cached entry is served like an original (200/206/416, `Content-Length`, strong `ETag "t-<key>"`). Two concurrent requests for the same key: the second waits up to 2 s for the first to finish its header, then streams from the growing part file (tail-follow), so a popular track is transcoded once. Eviction is LRU by last access to stay under `transcode_cache_bytes` (default 2 GiB, at most the module's scratch quota); entries are per household, never shared across households, and the whole directory is wiped on restart by the scratch provider.
 
 **Limits.** At most `max_concurrent_transcodes` ffmpeg processes per instance (default: half the CPUs, at least 1) and 2 per account; a request beyond either gets 503 `urn:stube:problem:music:transcoder-busy` with `Retry-After: 5`. With no usable ffmpeg (probed with `ffmpeg -version` at start; the version is logged and exported as `stube_music_ffmpeg_info`), `GET /formats` lists only `raw` and any request that needs transcoding gets 503 `urn:stube:problem:music:transcoding-unavailable`; Subsonic `stream` falls back to the original instead (D9).
 
@@ -481,7 +481,7 @@ Data carries ids and counts, never titles: titles reach clients through resoluti
 
 **Exporter** (`Exporter::formats`: `{name: "m3u8", standard: "Extended M3U (de-facto; UTF-8 .m3u8)", ext: "m3u8"}`, `{name: "json", standard: "RFC 8259", ext: "json"}`, `{name: "listenbrainz-jsonl", standard: "ListenBrainz JSON listen format", ext: "jsonl"}`):
 
-- `music/playlists/<sanitised name>-<id8>.m3u8`: `#EXTM3U`, then per visible entry `#EXTINF:<seconds>,<artist> - <title>` and the path of the track's file relative to the playlist file inside the archive (`../../files/<path>`, matching the Files exporter's `files/` tree, Cross-change need N6). Entries whose file is on an external mount carry the mount-relative path the Files tree shows for the attached folder; a player outside Stube resolves them when that folder is copied alongside.
+- `music/playlists/<sanitised name>-<id8>.m3u8`: `#EXTM3U`, then per visible entry `#EXTINF:<seconds>,<artist> - <title>` and the path of the track's file relative to the playlist file inside the archive, `../../files/<space dir>/<path>`, matching the Files exporter's `files/<space dir>/<path>` layout, where `<space dir>` is the shared space's name or `home-<username>` (Files D19, reconciliation F33). Music takes `<space dir>` and `<path>` for each file id from Files' `files/index.json` rules through object resolution of the space (N6). Files does not export external content; entries for external files keep the same path form and resolve when the mount directory is copied into that place.
 - `music/favourites.json`: `{tracks|albums|artists: [{id, title, artists, starred_at, rating}]}` for the exporting account.
 - `music/listens.jsonl`: one ListenBrainz-style listen per line (`listened_at`, `track_metadata {artist_name, track_name, release_name, additional_info {duration_ms, recording_mbid, release_mbid}}`) for the exporting account.
 - Account export: playlists the account owns, its favourites and its listens. Household export: every playlist in the household plus the requesting owner's own favourites and listens; other members' listening history is personal and leaves only through their own account export.
@@ -496,7 +496,7 @@ Built against the client-architecture module contract (brief decision 4): the bu
 
 - `ClientSurface`: nav `{name: "Music", icon: "music"}`; routes `/music`, `/music/albums`, `/music/artists`, `/music/tracks`, `/music/genres`, `/music/playlists`, `/music/favourites`, `/music/history`, `/music/album/{id}`, `/music/artist/{id}`, `/music/playlist/{id}`, `/music/track/{id}`, `/music/queue`, `/music/play/file/{id}`; `open_with` `audio/*` → `/music/play/file/{id}`.
 - **Window** (one or more): library views (albums grid with artwork; artists list grouped by initial; virtualised tracks table with sortable columns; genres; playlists; favourites; history), detail pages, a module-local filter box (`q`), and the queue view.
-- **Background surface `player`**: registered when the shell loads and the module is enabled for the household. It owns the single `HTMLAudioElement`, the queue state and the Media Session (`navigator.mediaSession`: metadata with artwork, play/pause/next/previous/seek handlers). It renders the mini-player into the shell's mini-player host: artwork, title, artist, play/pause, previous, next, seek bar with elapsed/remaining time, volume, shuffle, repeat (off/all/one), a queue popover, and a button that opens or focuses a Music window at the current track. It keeps playing when every Music window is closed and while other apps' windows are used; it stops only on sign-out, household switch, pause, or module disable.
+- **Background surface `player`**: declared in the bundle's `BackgroundDecl` with `autostart` (reconciliation F22), so the shell starts it at load when the module is enabled for the household and a saved queue exists, without a Music window. It owns the single `HTMLAudioElement`, the queue state and the Media Session (`navigator.mediaSession`: metadata with artwork, play/pause/next/previous/seek handlers). It renders the mini-player into the shell's mini-player host: artwork, title, artist, play/pause, previous, next, seek bar with elapsed/remaining time, volume, shuffle, repeat (off/all/one), a queue popover, and a button that opens or focuses a Music window at the current track. It keeps playing when every Music window is closed and while other apps' windows are used; it stops only on sign-out, household switch, pause, or module disable.
 
 **Player behaviour.**
 
@@ -528,7 +528,7 @@ pub enum ScratchError { InvalidPath, QuotaExceeded { quota: u64 }, Io(std::io::E
 - Config `[scratch]`: `dir` (default `<data_dir>/scratch`), `default_quota` (default 2 GiB), `quotas` (`{ music = "8GiB" }`). Unknown module ids in `quotas` fail startup.
 - At startup the provider deletes and recreates `<dir>/<module>` for every module that declares `scratch` (mode 0700, owned by the process user), refusing to start if `dir` is a symlink or not writable. Paths are resolved relative to the module directory only; `rel` is validated syntactically and opened with `O_NOFOLLOW` per component, so a module cannot escape its directory.
 - The quota counts bytes written through `ScratchFile` and existing file sizes found by `usage()`; a write that would exceed it fails with `QuotaExceeded`, which callers handle (Music evicts its cache). Scratch is per module and per instance; household separation inside it is the module's job (Music uses `transcodes/<household>/`).
-- Contract version: additive (new service trait and accessor), minor bump. WIT: a `scratch` host import with `create: func(rel: string) -> result<output-stream, scratch-error>`, `open: func(rel: string) -> result<input-stream, scratch-error>`, `remove`, `usage`; a WASM guest could alternatively receive the directory as a `wasi:filesystem` preopen.
+- Contract version: additive (new service trait and accessor), "the next minor" of `MODULE_CONTRACT_VERSION` in landing order (reconciliation F25; Files' `Content` may take 1.1.0 first, in which case `Scratch` is 1.2.0). WIT: a `scratch` host import with `create: func(rel: string) -> result<output-stream, scratch-error>`, `open: func(rel: string) -> result<input-stream, scratch-error>`, `remove`, `usage`; a WASM guest could alternatively receive the directory as a `wasi:filesystem` preopen.
 - Data portability: scratch contents are temporary by definition; nothing in it is exported, backed up or recovered.
 
 ### D17. Configuration and settings
@@ -569,24 +569,23 @@ The `Module` trait and `ModuleCtx` keep their shape; the only SDK change is the 
 
 | id | what                                                                                                                                                                                                                                       | from                         |
 | -- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------- |
-| N1 | `dev.stube.files.file.*` events (and `.snapshot` records) carrying `subject_version` and data `{name, path, parent, mime, size, content}` where `content` is `{kind: "blob", blake3}` or `{kind: "external", mount, rel_path, mtime}`; `deleted` when a file goes to the trash and `created` on restore; folder moves either as per-file `moved` events or as `dev.stube.files.folder.moved {old_path, new_path}`, and folder deletion as per-file `deleted` events | files                        |
-| N2 | A read path for external-mount file content usable by other modules without calling Files: `ByteRange` reads (stream plus size and a change token) by `{mount, rel_path}`, confined to the household's attached mounts, with symlink and traversal defence and an "unavailable" error when the mount is offline | files (or a core SDK service it proposes) |
-| N3 | A blob grant usable in host-minted event and job scopes, where no `Principal` exists: reference a blob from Music's own object when the delivered event's source object references that hash in the same household (account charge NULL). Photos needs the same | blob-storage (amendment A2)  |
-| N4 | Writing authz tuples of the module's own types (`music/track#source@files/file:…`, album/artist `track` tuples) from host-minted event and job scopes with no `Principal`; audited as the module | authorization (amendment A3) |
+| N1 | File events and snapshot records as Files D10 specifies (`subject_version`, data `{id, space, parent, name, path, media_type, size, content_version, live, changed}`), including `trashed` and `restored` | files (MET) |
+| N2 | Folder event data `{id, space, parent, name, path, old_path, old_parent}` (reconciliation F9), with `old_path` also on a renaming `folder.updated` | files |
+| N3 | `ctx.content().read` for `files/file` with the `content_reads` manifest declaration (F13, F21) and `files:mount-unavailable` for offline mounts | files groups 1–2 |
+| N4 | `Authz::write`/`remove_object` and `Blobs::reference` with `Grant::Receipt` from job and event scopes, for the module's own types (F3) | files group "Core: writes from job and event scopes" |
 | N5 | `files/file` declares a `view` permission (the `source->view` arrow)                                                                                                                                                                        | files                        |
-| N6 | The Files exporter writes the household tree under `files/<path>` with the same paths Files events report, so M3U8 entries resolve                                                                                                          | files                        |
+| N6 | The Files exporter's `files/<space dir>/<path>` layout and a way to name a space's export directory (resolver title of the space or `files/index.json`) | files                        |
 | N7 | Delegated protocol authentication for credentials in query/form parameters (amendment A1) and key-only app-password verification (amendment A4)                                                                                            | api-gateway, identity        |
 | N8 | Module UI contract: `mount(el, ctx)`, `ModuleContext` with api fetch, navigate, theme tokens, window title, open object, `application/x-stube-object` drag and drop, the client event stream, and **background surfaces**: a module-registered component that lives outside any window for the shell session, renders into the shell's mini-player host (desktop: shell chrome; mobile collapse: docked above bottom navigation), can open/focus the module's window, and is torn down on sign-out or household switch | client-architecture          |
 | N9 | General app: hosting the Music bundle and its background surface; background audio when the app is backgrounded (a bridge to native audio session/MediaSession) or an explicit statement that playback stops when backgrounded | mobile-apps                  |
-| N10 | A pinned `ffmpeg` build (with `libmp3lame`, `libopus`, native `aac`; no non-free components) in the server image on `PATH`, and the `scratch` directory on a local volume sized for the transcode cache | distribution                 |
+| N10 | (Music task 14.3 writes the line into `deploy/image/runtime-packages.txt`, F16.) A pinned `ffmpeg` build (with `libmp3lame`, `libopus`, native `aac`; no non-free components) in the server image on `PATH`, and the `scratch` directory on a local volume sized for the transcode cache | distribution                 |
 | N11 | The Settings system app renders `SettingsSchema` (Music account settings) and the app-password page shows a "Subsonic / music apps" hint (server URL `https://host/dav/music`, username, key) | client-architecture          |
 
 ## Amendments to core changes
 
-- **A1, api-gateway (`AuthMethods::Delegated`).** A protocol route may declare `auth: Delegated`: the `Authenticate`, `RequireScope`, `HouseholdBinding` and `PrincipalRateLimit` layers do not reject the request; instead the handler gets a `ProtocolAuth` service (SDK trait, `ctx.protocol_auth()`, no capability needed because protocol routes already require registration) with `authenticate(cred: AppPasswordCredential, scopes: &[Scope]) -> Result<Principal, Problem>` that runs the same verifier, household binding, module-enablement check and rate limits and returns the problem the layers would have produced. `AppPasswordCredential` is `UserPassword { username, password } | Key(secret)`. This keeps vendor dialects (Subsonic's parameter names, its error codes) in the module, as `openspec/config.yaml` requires of compatibility layers. Music uses it from task group 21.
-- **A2, blob-storage.** `Grant::Source(&GlobalId)` (or an equivalent method) valid only in host-minted job and event scopes: succeeds when the source object references the hash in the scope's household; the reference has `account_id` NULL; any failure is `NotFound`.
-- **A3, authorization.** An `Authz` write path for host-minted job and event scopes (no `Principal`), restricted to tuples whose object type belongs to the calling module, audited with the module id as actor.
-- **A4, identity.** `AppPasswordVerifier::verify_key(secret)` that looks an app password up by hash alone (the `stube_app_` value is 256 random bits, so no username is needed to locate it), applies the same state checks and failure buckets (`app_password:ip`), and returns the same `Principal`.
+- **A1, api-gateway (`AuthMethods::Delegated`, implemented in Music group 21).** A protocol route may declare `auth: Delegated`: the `Authenticate`, `RequireScope`, `HouseholdBinding` and `PrincipalRateLimit` layers do not reject the request; instead the handler gets a `ProtocolAuth` service (SDK trait, `ctx.protocol_auth()`, no capability needed because protocol routes already require registration) with `authenticate(cred: AppPasswordCredential, scopes: &[Scope]) -> Result<Principal, Problem>` that runs the same verifier, household binding, module-enablement check and rate limits and returns the problem the layers would have produced. `AppPasswordCredential` is `UserPassword { username, password } | Key(secret)`. This keeps vendor dialects (Subsonic's parameter names, its error codes) in the module, as `openspec/config.yaml` requires of compatibility layers. Music implements A1 and A4 itself in task group 21 ("Delegated protocol authentication", reconciliation F15), before its OpenSubsonic groups.
+- **Writes from job and event scopes** (formerly A2 and A3). Settled by reconciliation F3: Files owns the core-amendment group "Core: writes from job and event scopes" (`Authz::write`/`remove_object` with a job or event `TxScope` for the module's own types, `actor_type = 'system'`; `Blobs::reference` with `Grant::Receipt` in job and event scopes). `Grant::Source` is not added; Music no longer references Files' blobs at all (D3).
+- **A4, identity.** (implemented in Music group 21) `AppPasswordVerifier::verify_key(secret)` that looks an app password up by hash alone (the `stube_app_` value is 256 random bits, so no username is needed to locate it), applies the same state checks and failure buckets (`app_password:ip`), and returns the same `Principal`.
 - **Core-foundation Music walkthrough.** Transcoding is not a `JobKind` and its output is not a derived blob: it runs per request and its cache lives in `scratch` (brief: "caching transcodes in scratch"), so transcodes never count against household quotas and are rebuilt on demand. Artwork is the derived blob data. The walkthrough's gap (2) is closed by D16; gap (1) is resolved by D9 (token auth unsupported, error 41). Protocol id is `opensubsonic`.
 
 ## Risks / Trade-offs
@@ -598,8 +597,8 @@ The `Module` trait and `ModuleCtx` keep their shape; the only SDK change is the 
 - [Tag parsing of hostile files] → `lofty` is pure Rust; allocation and picture size limits; parse in `spawn_blocking` with a time budget; failures index the file with fallbacks instead of failing the library.
 - [No token auth breaks some older clients (e.g. DSub defaults)] → they work with "legacy/plain" authentication and an app password; error 41 tells modern clients to switch; the decision is reversible by adding a sealed secret later.
 - [Live transcodes cannot be byte-range seeked] → `offset` restarts the transcode at the seek point; completed transcodes are cached with ranges.
-- [Event-scope grants and authz writes depend on amendments A2, A3] → the subscriber groups carry them as requirements; until they land, groups 5 onward cannot merge.
-- [External-mount reads depend on N2] → `SourceReader` isolates it; managed files work without it.
+- [Job/event-scope authz writes and receipt grants come from Files' core-amendment group] → Music's subscriber and artwork groups carry it as a requirement; until it lands they cannot merge.
+- [Trashed files stay viewable in authorization] → Music filters `trashed_at` on every path, and a test per path (REST, MCP, Subsonic, search, stream, artwork) proves it.
 
 ## Migration Plan
 
@@ -609,6 +608,5 @@ The `Module` trait and `ModuleCtx` keep their shape; the only SDK change is the 
 
 ## Open Questions
 
-- Whether Files reports folder moves per file or per folder (N1); both are handled, but the choice affects event volume on large moves.
 - Whether the General app can keep audio playing in the background (N9); until then, mobile listening relies on Subsonic clients.
 - A `media.transcode` host import for WASM modules.

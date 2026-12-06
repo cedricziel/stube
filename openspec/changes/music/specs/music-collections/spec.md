@@ -224,7 +224,7 @@ The module SHALL contribute an exporter writing `music/playlists/<name>-<id8>.m3
 #### Scenario: Playlist exported as M3U8
 
 - **WHEN** an account export runs for an owner of the playlist `Road trip` with two managed tracks
-- **THEN** the ZIP contains `music/playlists/Road trip-<id8>.m3u8` starting with `#EXTM3U` and two `#EXTINF` entries whose paths point into `files/`
+- **THEN** the ZIP contains `music/playlists/Road trip-<id8>.m3u8` starting with `#EXTM3U` and two `#EXTINF` entries whose paths point to `files/<space dir>/<path>`
 
 #### Scenario: Other members' history excluded
 
@@ -233,7 +233,7 @@ The module SHALL contribute an exporter writing `music/playlists/<name>-<id8>.m3
 
 ### Requirement: Module purge
 
-Purging the module's data for a household SHALL delete every `m_music` row of the household and the household's transcode cache directory; blob references, authorization tuples and search documents SHALL be removed by their owners' purge subscribers.
+Purging the module's data for a household SHALL delete every `m_music` row of the household and the household's transcode cache directory; Music's artwork blob references, authorization tuples and search documents SHALL be removed by their owners' purge subscribers.
 
 #### Scenario: Purge then re-enable
 

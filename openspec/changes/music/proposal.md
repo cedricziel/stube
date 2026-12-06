@@ -7,7 +7,7 @@ Music is one of the three MVP must-haves: households want their own music librar
 ## What Changes
 
 - New module `music` (crate `server/crates/stube-music`, `kind = "module"`, capabilities `db, blobs, search, jobs, events, mcp, authz, scratch`, protocol `opensubsonic`), using only `stube-sdk`:
-  - **Library** built by a `backfill: true` subscriber on `dev.stube.files.file.*` (managed files and external mounts alike) filtered to audio MIME types and folder images; tags read with `lofty` from ID3v2.3/2.4, Vorbis comments, MP4 atoms and FLAC metadata, including MusicBrainz ids, multi-artist credits, compilations, ReplayGain and embedded lyrics; artists, albums, tracks and genres derived deterministically.
+  - **Library** built by a `backfill: true` subscriber on `dev.stube.files.file.*` (managed files and external mounts alike, all bytes read through `ctx.content()`, storing only the file id) filtered to audio MIME types and folder images, with trash and restore hiding and showing tracks; tags read with `lofty` from ID3v2.3/2.4, Vorbis comments, MP4 atoms and FLAC metadata, including MusicBrainz ids, multi-artist credits, compilations, ReplayGain and embedded lyrics; artists, albums, tracks and genres derived deterministically.
   - **Artwork** from embedded pictures and folder images (`cover.jpg`, `folder.jpg`, …), stored as derived blobs in four sizes.
   - **Playlists** (shareable through authorization), **favourites/ratings**, **play history**, **now playing** and a **saved play queue** per account.
   - **Streaming** of originals with HTTP range requests (RFC 9110) and **on-the-fly transcoding** through an `ffmpeg` subprocess to MP3, Opus or AAC at fixed bitrates, cached in the module's `scratch` directory with LRU eviction.
@@ -15,7 +15,7 @@ Music is one of the three MVP must-haves: households want their own music librar
   - **MCP tools** with REST parity, a **search source** for tracks, albums, artists and playlists, **CloudEvents**, an **exporter** (M3U8 playlists, favourites JSON, ListenBrainz-format listens) and a **purge hook**.
   - **Web UI** bundle: library views, queue, and a mini-player that runs as a background surface of the web desktop, so playback continues across windows.
 - Core addition: the provider for the reserved `scratch` capability (`ctx.scratch()`, `[scratch]` config, per-module directories wiped at startup, per-module quotas). It belongs in the core because the capability is core-reserved and Music (transcode cache), Photos (video and HEIC working files) and photo-intelligence (model input staging) need it.
-- Amendments requested from core changes: delegated protocol authentication for credentials in query parameters (api-gateway), key-only app-password verification (identity), a blob grant and authz tuple writes usable from event and job scopes without a principal (blob-storage, authorization).
+- Core amendments implemented here: delegated protocol authentication for credentials in query parameters (api-gateway) and key-only app-password verification (identity), in one task group before the OpenSubsonic groups. Writes from job and event scopes (authz tuples, receipt grants) come from Files' core-amendment group (reconciliation F3).
 
 REST endpoints added (all under `/api/music/v1`): `GET /tracks`, `GET /tracks/{id}`, `GET|HEAD /tracks/{id}/stream`, `GET /tracks/{id}/lyrics`, `GET /albums`, `GET /albums/{id}`, `GET /artists`, `GET /artists/{id}`, `GET /genres`, `GET /artwork/{id}`, `GET /formats`, `GET|POST /playlists`, `GET|PATCH|DELETE /playlists/{id}`, `POST|PUT /playlists/{id}/entries`, `POST /playlists/{id}/entries/remove`, `POST /playlists/{id}/entries/move`, `GET /favourites`, `PUT|DELETE /favourites/{object}`, `PUT /ratings/{object}`, `GET|POST|DELETE /plays`, `GET /now-playing`, `GET|PUT /queue`, `GET /library`, `POST /library/rescan`.
 
@@ -62,7 +62,7 @@ All eight core changes. Other MVP changes: `files` (file events, external conten
 
 ## Impact
 
-- Module, plus one core provider: new crate `server/crates/stube-music`; `stube-sdk` gains the `Scratch` trait and accessor (additive, contract minor bump); `stube` registers the provider and the `[scratch]` section.
+- Module, plus one core provider: new crate `server/crates/stube-music`; `stube-sdk` gains the `Scratch` trait and accessor (additive, the next minor of the module contract in landing order); `stube` registers the provider and the `[scratch]` section.
 - New database schema `m_music`; derived blobs (artwork) in each household's blob prefix; temporary files under `<data_dir>/scratch/music/`.
 - OpenAPI grows by the music routes; the Dart client is regenerated. The web module bundle is embedded in the crate.
 - Operations: the server image needs `ffmpeg` on `PATH` for transcoding; without it Music serves originals only.
