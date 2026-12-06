@@ -1,5 +1,6 @@
 //! The public Stube SDK: the module contract and the registry that holds modules.
 
+pub mod http;
 pub mod ids;
 mod module;
 pub mod problem;
