@@ -7,15 +7,15 @@
     label: string;
     value?: string;
     /** Text-like types only: `bind:value` stays a string. */
-    type?: "text" | "email" | "url" | "search" | "tel" | "password";
+    type?: "text" | "email" | "url" | "search" | "tel" | "password" | "date";
     /** Help text tied to the input by `aria-describedby`. */
-    description?: string;
+    description?: string | undefined;
     /** An error to show; wins over one taken from `problem`. */
-    error?: string;
+    error?: string | undefined;
     /** This field's JSON pointer in the request body, such as `/name`. */
-    pointer?: string;
+    pointer?: string | undefined;
     /** A validation problem whose field error at `pointer` this field shows. */
-    problem?: ProblemError | null;
+    problem?: ProblemError | null | undefined;
   }
 
   let {

@@ -1,5 +1,6 @@
 <script lang="ts" generics="T extends string">
   import { isTypeAheadKey, TypeAhead } from "./focus.ts";
+  import FieldError from "./FieldError.svelte";
   import Icon from "./Icon.svelte";
 
   interface Option {
@@ -14,14 +15,17 @@
     value = $bindable(),
     placeholder = "Choose…",
     disabled = false,
+    error,
     onchange,
   }: {
     label: string;
     options: readonly Option[];
-    value?: T;
+    value?: T | undefined;
     /** Shown while nothing is selected. */
     placeholder?: string;
     disabled?: boolean;
+    /** An error tied to the combobox by `aria-describedby`. */
+    error?: string | undefined;
     onchange?: (value: T) => void;
   } = $props();
 
@@ -138,6 +142,8 @@
     role="combobox"
     tabindex={disabled ? -1 : 0}
     aria-labelledby="{id}-label"
+    aria-describedby={error === undefined ? undefined : `${id}-error`}
+    aria-invalid={error === undefined ? undefined : true}
     aria-haspopup="listbox"
     aria-controls="{id}-listbox"
     aria-expanded={open}
@@ -188,6 +194,7 @@
       {/each}
     </ul>
   {/if}
+  {#if error !== undefined}<FieldError id="{id}-error" message={error} />{/if}
 </div>
 
 <style>
