@@ -26,6 +26,7 @@
     sortNodes,
   } from "./format.ts";
   import { saveBlob } from "./save.ts";
+  import { MediaQuery } from "svelte/reactivity";
 
   /**
    * A share link's window (files-sharing "Link mode"): the linked folder and what is below it,
@@ -45,6 +46,8 @@
   } = $props();
 
   const FOLDER = "/folder/{id}";
+  /** A touch screen opens an entry on tap; it has no reliable double click. */
+  const touch = new MediaQuery("(pointer: coarse)");
   const formats = $derived(
     new Formats(ctx.session.locale, ctx.session.timeZone),
   );
@@ -87,9 +90,9 @@
     ]).then(
       ([self, ancestors, { items }]) => {
         ctx.window.setTitle(self.name);
-        // Ancestors above the link are left out, even when the server names them.
+        // The server's path stops at the link; any ancestor above it is left out anyway.
         const start = ancestors.findIndex((node) => node.id === root);
-        const trail = [...(start < 0 ? [] : ancestors.slice(start)), self];
+        const trail = [...ancestors.slice(Math.max(start, 0)), self];
         shown = { kind: "folder", self, trail, items };
       },
       (error: unknown) => {
@@ -196,6 +199,8 @@
         {descending}
         {onsort}
         onopen={open}
+        tapToOpen={touch.current}
+        emptyHint="Nothing has been shared in this folder."
         {formats}
       />
     {/if}

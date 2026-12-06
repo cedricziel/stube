@@ -108,24 +108,32 @@
   }
 </script>
 
+{#snippet backButton()}
+  {#if back}
+    {@const to = back}
+    <IconButton
+      label="Back"
+      icon="chevron-left"
+      onclick={() => {
+        ctx.navigate(to);
+      }}
+    />
+  {/if}
+{/snippet}
+
 <div class="viewer">
   {#if shown.kind === "loading"}
     <div class="center"><Spinner label="Loading" /></div>
   {:else if shown.kind === "failed"}
+    {#if back}
+      <header class="bar">{@render backButton()}</header>
+    {/if}
     <ProblemView problem={shown.problem} />
   {:else}
     {@const { node, preview, body } = shown}
     {@const url = preview === "text" ? null : body}
     <header class="bar">
-      {#if back}
-        <IconButton
-          label="Back"
-          icon="chevron-left"
-          onclick={() => {
-            if (back) ctx.navigate(back);
-          }}
-        />
-      {/if}
+      {@render backButton()}
       <Icon name={iconOf(node)} />
       <span class="name">{node.name}</span>
       <span class="size">{formats.size(node.size)}</span>

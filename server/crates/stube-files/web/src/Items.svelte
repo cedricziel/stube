@@ -16,6 +16,7 @@
     tapToOpen = false,
     formats,
     attach,
+    emptyHint = "Files you add here appear in this list.",
   }: {
     /** Already filtered and sorted. */
     items: readonly FileNode[];
@@ -34,6 +35,8 @@
     formats: Formats;
     /** Runs for each row's element, e.g. to make it draggable; a returned function cleans up. */
     attach?: ((el: HTMLElement, item: FileNode) => unknown) | undefined;
+    /** Below "This folder is empty". */
+    emptyHint?: string;
   } = $props();
 
   const COLUMNS: readonly [SortKey, string][] = [
@@ -67,7 +70,7 @@
   <EmptyState
     icon="folder"
     title="This folder is empty"
-    description="Files you add here appear in this list."
+    description={emptyHint}
   />
 {/snippet}
 
