@@ -14,9 +14,15 @@ use common::Fixture;
 
 async fn seeded(fx: &Fixture) -> Clients {
     let clients = Clients::new(fx.db().clone(), fx.clock.clone());
-    clients.seed_first_party().await.unwrap();
+    clients
+        .seed_first_party(&common::oauth::ISSUER.parse().unwrap())
+        .await
+        .unwrap();
     // Seeding again at the next start changes nothing.
-    clients.seed_first_party().await.unwrap();
+    clients
+        .seed_first_party(&common::oauth::ISSUER.parse().unwrap())
+        .await
+        .unwrap();
     clients
 }
 
@@ -99,7 +105,10 @@ async fn seeding_never_takes_over_another_client() {
     tx.commit().await.unwrap();
 
     let clients = Clients::new(fx.db().clone(), fx.clock.clone());
-    let err = clients.seed_first_party().await.unwrap_err();
+    let err = clients
+        .seed_first_party(&common::oauth::ISSUER.parse().unwrap())
+        .await
+        .unwrap_err();
     assert!(matches!(err, ClientError::IdTaken(APP_CLIENT_ID)), "{err}");
     let row = clients.get(APP_CLIENT_ID).await.unwrap().unwrap();
     assert_eq!(row.kind, ClientKind::Dynamic);

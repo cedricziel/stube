@@ -91,14 +91,15 @@ Requires: api-gateway group 10 ("Idempotency layer, sealing and sweeper (scope `
 
 Requires: identity group 6 ("Sessions and login pages"); identity group 10 ("Client registry and dynamic registration"); identity group 13 ("Token endpoint: code, refresh, ID token"); identity group 17 ("Token exchange and service accounts"); identity group 21 ("`/api/v1/me` endpoints")
 
-- [ ] 12.1 Amendment I1: preregister `stube-web` (first-party, confidential, in-process authentication, redirect `<public_url>/bff/callback`, not deletable); prove with failing tests `oauth::tests::stube_web_shows_continue_as_page`, `stube_web_code_rejected_on_http_token_endpoint`, `stube_web_rejected_on_revoke_and_introspect`, `stube_web_cannot_be_deleted`.
-- [ ] 12.2 Amendment I2: `WebTokenService` (`exchange_code`, `refresh`, `switch_household`, `revoke`) sharing the grant code paths; prove with failing tests `web_token_service::tests::code_exchange_matches_http_grant_claims`, `refresh_reuse_revokes_family`, `switch_household_requires_membership`, `revoke_emits_token_revoked`.
+- [x] 12.1 Amendment I1: preregister `stube-web` (first-party, confidential without a secret, so only in-process authentication, redirect `<public_url>/bff/callback`, not deletable); prove with failing tests `stube-identity/tests/web_client.rs::stube_web_shows_continue_as_page`, `stube_web_code_rejected_on_http_token_endpoint`, `stube_web_cannot_be_deleted` (`stube_web_rejected_on_revoke_and_introspect` moves to 12.5: those endpoints come with identity group 14).
+- [x] 12.2 Amendment I2, first part: `Identity::web_token_service()` with `exchange_code`, on the same code path as `/oauth/token`, returning the authorization request's nonce in place of an ID token (the exchange never leaves the process); prove with failing tests `stube-identity/tests/web_client.rs::code_exchange_matches_http_grant_claims`, `exchange_code_refuses_other_clients_codes_and_wrong_verifiers`.
 - [ ] 12.3 Amendment I3: scope narrowing for `stube-web`; prove with failing tests `scopes::tests::stube_web_member_gets_no_core_admin`, `stube_web_drops_disabled_module_scope`, `other_clients_still_get_invalid_scope`.
+- [ ] 12.5 Amendment I2, rest: `refresh`, `switch_household` and `revoke` on identity's refresh, exchange and revocation code (Requires identity groups 13, 14 and 17); prove with failing tests `tests/web_client.rs::refresh_reuse_revokes_family`, `switch_household_requires_membership`, `revoke_emits_token_revoked`, `stube_web_rejected_on_revoke_and_introspect`.
 - [ ] 12.4 Amendments I4 and I5: `/me/sessions` lists the `stube-web` grant and deleting it revokes the family; `Identity::end_browser_session`; prove with failing tests `tests/me_sessions.rs::web_grant_listed_and_deletable`, `sessions::tests::end_browser_session_deletes_row`.
 
 ## 13. BFF sign-in
 
-Requires: core-foundation group 10 ("Sealing (`stube-sdk`, `stube-db`)"); identity group 12 ("Authorization endpoint, prompt and consent"); client-architecture group 12 ("Identity amendments for the web client")
+Requires: core-foundation group 10 ("Sealing (`stube-sdk`, `stube-db`)"); identity group 12 ("Authorization endpoint, prompt and consent"); client-architecture group 12 ("Identity amendments for the web client", tasks 12.1 and 12.2 only)
 
 - [ ] 13.1 Migration `core/web` 2 (`core.web_sessions`, instance scope only); prove with failing test `migrations::tests::web_sessions_invisible_to_household_tx`.
 - [ ] 13.2 `GET /bff/login` (return-target validation, sealed Lax flow cookie, at most 3, scopes and `max_age` per purpose, PKCE S256); prove with failing tests `bff::tests::return_to_rejects_protocol_relative_and_backslash`, `return_to_rejects_dot_segments`, `return_to_rejects_encoded_dot_segments_and_separators`, `return_to_rejects_control_characters`, `return_to_keeps_valid_deep_link_with_query`, `callback_location_equals_validated_string`, `flow_cookie_is_sealed_host_prefixed_lax`, `fourth_flow_drops_oldest`, `admin_purpose_requests_instance_admin_with_max_age_0`.
@@ -115,7 +116,7 @@ Requires: api-gateway group 6 ("stube-gateway: authentication and scopes (scope 
 
 ## 15. BFF refresh, switching, step-up and sign-out
 
-Requires: client-architecture group 14 ("Gateway: web-session authentication and CSRF")
+Requires: client-architecture group 14 ("Gateway: web-session authentication and CSRF"); client-architecture group 12 ("Identity amendments for the web client")
 
 - [ ] 15.1 Serialised refresh (row lock plus single-flight, store before use); prove with failing tests `refresh::tests::burst_of_20_refreshes_once`, `refresh::tests::invalid_grant_deletes_session`.
 - [ ] 15.2 `POST /bff/household`; prove with failing tests `tests/bff_switch.rs::switch_to_member_household`, `foreign_household_is_404_and_binding_kept`, `retry_does_not_exchange_twice`, `missing_csrf_is_403`.

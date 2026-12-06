@@ -4,8 +4,9 @@
 //! Every grant runs in one instance transaction that consumes what it is
 //! given before anything is issued, so a replayed code is noticed even under
 //! concurrency and revokes the whole refresh family it began, whose ID is
-//! the `sid` of every access token it issued. Tokens are signed after the
-//! transaction commits, with keys loaded before it starts.
+//! the `sid` of every access token it issued. Keys are loaded before the
+//! transaction starts and tokens signed before it commits, so a signing
+//! failure leaves the code unused.
 //!
 //! Errors use the RFC 6749 §5.2 JSON form.
 
@@ -75,7 +76,7 @@ impl std::fmt::Debug for TokenEndpoint {
 
 /// Why a request failed.
 #[derive(Debug)]
-enum Failure {
+pub(crate) enum Failure {
     /// An RFC 6749 §5.2 error.
     OAuth {
         status: StatusCode,
@@ -187,16 +188,24 @@ impl Form {
 }
 
 /// What a grant issues, decided inside its transaction.
-struct Issued {
-    account: AccountId,
-    household: Option<HouseholdId>,
-    resource: String,
-    scopes: Vec<String>,
-    family: Uuid,
-    auth_time: OffsetDateTime,
+pub(crate) struct Issued {
+    pub account: AccountId,
+    pub household: Option<HouseholdId>,
+    pub resource: String,
+    pub scopes: Vec<String>,
+    pub family: Uuid,
+    pub auth_time: OffsetDateTime,
     /// When the grant was decided; the tokens' `iat`.
-    at: OffsetDateTime,
-    refresh: Option<OpaqueToken>,
+    pub at: OffsetDateTime,
+    pub refresh: Option<OpaqueToken>,
+}
+
+/// A redeemed authorization code: what was issued, the signed access token
+/// and the `OpenID` Connect nonce of the authorization request.
+pub(crate) struct Granted {
+    pub issued: Issued,
+    pub access_token: String,
+    pub nonce: Option<String>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -212,6 +221,7 @@ struct CodeRow {
     expires_at: OffsetDateTime,
     used_at: Option<OffsetDateTime>,
     family_id: Option<Uuid>,
+    nonce: Option<String>,
 }
 
 impl TokenEndpoint {
@@ -286,14 +296,28 @@ impl TokenEndpoint {
                 "the client may not use this grant type",
             ));
         }
-        // Keys are loaded first, so nothing is consumed when none can sign.
-        let access_key = self.0.keys.active(KeyAlg::EdDSA).await?;
-        self.code_grant(&client, &form, &access_key).await
+        let code = form.require("code", "code is missing")?;
+        let verifier = form.require("code_verifier", "code_verifier is missing")?;
+        let redirect_uri = form.require("redirect_uri", "redirect_uri is missing")?;
+        let granted = self
+            .code_grant(&client, code, verifier, redirect_uri)
+            .await?;
+        let issued = &granted.issued;
+        let mut body = json!({
+            "access_token": granted.access_token,
+            "token_type": "Bearer",
+            "expires_in": TOKEN_LIFETIME.whole_seconds(),
+            "scope": issued.scopes.join(" "),
+        });
+        if let Some(refresh) = &issued.refresh {
+            body["refresh_token"] = refresh.expose().into();
+        }
+        Ok(body)
     }
 
     /// Identifies the client by `client_id`. Only public clients are
     /// served; confidential clients are refused until their authentication
-    /// is in place.
+    /// is in place, and `stube-web`, which has no secret, always is.
     async fn authenticate(&self, form: &Form) -> Result<Client, Failure> {
         let Some(id) = form.get("client_id")? else {
             return Err(invalid_client("client authentication is missing"));
@@ -305,17 +329,17 @@ impl TokenEndpoint {
         }
     }
 
-    /// Exchanges the code. The tokens are signed before the transaction
-    /// commits, so a signing failure leaves the code unused.
-    async fn code_grant(
+    /// Exchanges the code for `client`, which may use the grant. The
+    /// signing key is loaded first and the access token signed before the
+    /// transaction commits, so a signing failure leaves the code unused.
+    pub(crate) async fn code_grant(
         &self,
         client: &Client,
-        form: &Form,
-        access_key: &ActiveKey,
-    ) -> Result<Value, Failure> {
-        let code = form.require("code", "code is missing")?;
-        let verifier = form.require("code_verifier", "code_verifier is missing")?;
-        let redirect_uri = form.require("redirect_uri", "redirect_uri is missing")?;
+        code: &str,
+        verifier: &str,
+        redirect_uri: &str,
+    ) -> Result<Granted, Failure> {
+        let access_key = self.0.keys.active(KeyAlg::EdDSA).await?;
         let Some(code) = OpaqueToken::parse(OpaqueKind::Bare, code) else {
             return Err(invalid_grant("the code is not valid"));
         };
@@ -324,7 +348,7 @@ impl TokenEndpoint {
         let mut tx = self.0.db.instance_tx().await?;
         let row: Option<CodeRow> = sqlx::query_as(
             "SELECT client_id, account_id, household_id, redirect_uri, code_challenge, resource, \
-               scopes, auth_time, expires_at, used_at, family_id \
+               scopes, auth_time, expires_at, used_at, family_id, nonce \
              FROM core.authorization_codes WHERE code_hash = $1 FOR UPDATE",
         )
         .bind(hash.as_bytes().as_slice())
@@ -401,30 +425,32 @@ impl TokenEndpoint {
             None
         };
         mark_used(&mut tx, &client.id, now).await?;
-        let body = self.respond(
-            client,
-            &Issued {
-                account: row.account_id,
-                household: row.household_id,
-                resource: row.resource,
-                scopes,
-                family,
-                auth_time: row.auth_time,
-                at: now,
-                refresh,
-            },
-            access_key,
-        )?;
+        let issued = Issued {
+            account: row.account_id,
+            household: row.household_id,
+            resource: row.resource,
+            scopes,
+            family,
+            auth_time: row.auth_time,
+            at: now,
+            refresh,
+        };
+        let access_token = self.sign_access(client, &issued, &access_key)?;
         tx.commit().await?;
-        Ok(body)
+        Ok(Granted {
+            issued,
+            access_token,
+            nonce: row.nonce,
+        })
     }
 
-    fn respond(
+    /// The access token of `issued`.
+    fn sign_access(
         &self,
         client: &Client,
         issued: &Issued,
         access_key: &ActiveKey,
-    ) -> Result<Value, Failure> {
+    ) -> Result<String, Failure> {
         let now = issued.at;
         let kind = if issued.resource == self.0.mcp_resource {
             TokenKind::Agent
@@ -442,16 +468,33 @@ impl TokenEndpoint {
             sid: issued.family,
             auth_time: Some(issued.auth_time),
         };
-        let mut body = json!({
-            "access_token": sign(access_key, ACCESS_TYP, &access.claims(now))?,
-            "token_type": "Bearer",
-            "expires_in": TOKEN_LIFETIME.whole_seconds(),
-            "scope": issued.scopes.join(" "),
-        });
-        if let Some(refresh) = &issued.refresh {
-            body["refresh_token"] = refresh.expose().into();
-        }
-        Ok(body)
+        Ok(sign(access_key, ACCESS_TYP, &access.claims(now))?)
+    }
+
+    /// The in-process token service of `stube-web` on this endpoint's grant
+    /// code.
+    #[must_use]
+    pub fn web_token_service(&self) -> crate::web::WebTokenService {
+        crate::web::WebTokenService::new(self.clone())
+    }
+
+    /// The client registry.
+    pub(crate) fn clients(&self) -> &Clients {
+        &self.0.clients
+    }
+
+    /// The `/api` resource.
+    pub(crate) fn api_resource(&self) -> String {
+        format!("{}/api", self.0.issuer)
+    }
+
+    /// `stube-web`'s redirect URI.
+    pub(crate) fn web_redirect_uri(&self) -> String {
+        format!(
+            "{}{}",
+            self.0.issuer,
+            crate::oauth::clients::WEB_CALLBACK_PATH
+        )
     }
 }
 

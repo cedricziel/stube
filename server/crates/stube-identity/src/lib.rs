@@ -12,6 +12,7 @@ pub mod egress;
 pub mod oauth;
 pub mod pages;
 pub mod tokens;
+pub mod web;
 
 pub use config::{HouseholdCreation, IdentityConfig};
 
@@ -148,6 +149,7 @@ pub const PAGE_PATHS: &[&str] = &[
 pub struct Identity {
     pages: pages::Pages,
     protocol: axum::Router,
+    web_tokens: web::WebTokenService,
     _background: std::sync::Arc<Background>,
 }
 
@@ -235,7 +237,7 @@ impl Identity {
             tracing::warn!(%url, "Stube is not set up yet; open this URL to create the first account");
         }
         let clients = oauth::clients::Clients::new(db.clone(), clock.clone());
-        clients.seed_first_party().await?;
+        clients.seed_first_party(&server.public_url).await?;
         let client_ip =
             authn::ip::ClientIpConfig::new(server.trusted_proxies, config.forwarded_header);
         let registration = oauth::register::router(
@@ -288,6 +290,7 @@ impl Identity {
             &server_url,
             clock.clone(),
         );
+        let web_tokens = token_endpoint.web_token_service();
         let protocol = oauth::metadata::router(&server_url, keys.clone())
             .merge(registration)
             .merge(token_endpoint.router())
@@ -300,6 +303,7 @@ impl Identity {
         Ok(Self {
             pages,
             protocol,
+            web_tokens,
             _background: std::sync::Arc::new(background),
         })
     }
@@ -309,5 +313,12 @@ impl Identity {
     /// the app-link association files, to mount at [`PAGE_PATHS`].
     pub fn protocol_router(&self) -> axum::Router {
         self.pages.router().merge(self.protocol.clone())
+    }
+
+    /// The in-process token service of the web desktop's client `stube-web`
+    /// (client-architecture amendment I2).
+    #[must_use]
+    pub fn web_token_service(&self) -> web::WebTokenService {
+        self.web_tokens.clone()
     }
 }
