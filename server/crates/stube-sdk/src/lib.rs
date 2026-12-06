@@ -28,7 +28,7 @@ pub mod db {
     pub use sqlx;
 }
 
-/// The `utoipa` crate (OpenAPI 3.1 types and derive macros) modules use to describe
+/// The `utoipa` crate (`OpenAPI` 3.1 types and derive macros) modules use to describe
 /// their operations in a route contribution (R65).
 pub use utoipa as openapi;
 
@@ -42,6 +42,7 @@ pub use contributions::{
     DuplicateValidator, Validators,
 };
 pub use ctx::{CapabilityError, ModuleConfigError, ModuleCtx, ModuleMetrics};
+pub use http::HouseholdPrincipal;
 pub use ids::{AccountId, GlobalId, HouseholdId, Id, IdError, IdKind, SessionId};
 pub use migration::Migration;
 pub use module::{Capability, Hosts, MODULE_CONTRACT_VERSION, Manifest, Module, ModuleError};
