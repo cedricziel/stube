@@ -1,20 +1,23 @@
 //! `/households` and `/household`: creating households, and the current
-//! household (the `accounts` spec). Every household route
+//! household and its members (the `accounts` spec). Every household route
 //! asks `Authz` for its `core/household` permission (design.md §11).
 
 use axum::body::Bytes;
-use axum::extract::State;
+use axum::extract::{Path, State};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch, post};
 use axum::{Extension, Json};
 use http::{HeaderMap, Method, StatusCode, header};
 use serde::{Deserialize, Serialize};
-use stube_sdk::{CoreProblem, ETag, HouseholdId, IfMatch, ModuleCtx, Principal, Problem};
+use serde_json::{Value, json};
+use stube_sdk::{
+    AccountId, CoreProblem, ETag, HouseholdId, IfMatch, ModuleCtx, Principal, Problem, Role,
+};
 use time::OffsetDateTime;
 
-use super::{ApiHandle, Route, account_of, account_problem, authorize, json, own_scope};
+use super::{ApiHandle, Route, account_of, account_problem, authorize, json, own_scope, permitted};
 use crate::config::HouseholdCreation;
-use crate::household::HouseholdInfo;
+use crate::household::{HouseholdInfo, Member};
 
 pub(super) fn routes() -> Vec<Route> {
     vec![
@@ -31,6 +34,24 @@ pub(super) fn routes() -> Vec<Route> {
             "/household",
             "deleteHousehold",
             delete(remove),
+        ),
+        (
+            Method::GET,
+            "/household/members",
+            "listHouseholdMembers",
+            get(members),
+        ),
+        (
+            Method::PATCH,
+            "/household/members/{id}",
+            "updateHouseholdMember",
+            patch(change_role),
+        ),
+        (
+            Method::DELETE,
+            "/household/members/{id}",
+            "removeHouseholdMember",
+            delete(remove_member),
         ),
     ]
 }
@@ -166,6 +187,117 @@ async fn remove(
     services
         .households
         .delete(household)
+        .await
+        .map_err(account_problem)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Serialize)]
+struct MemberBody {
+    id: AccountId,
+    username: String,
+    display_name: String,
+    /// Shown to owners and admins only.
+    email: Option<String>,
+    role: Role,
+}
+
+impl MemberBody {
+    fn new(member: Member, show_email: bool) -> Self {
+        Self {
+            id: member.id,
+            username: member.username,
+            display_name: member.display_name,
+            email: member.email.filter(|_| show_email),
+            role: member.role,
+        }
+    }
+}
+
+async fn members(
+    State(ctx): State<ModuleCtx>,
+    Extension(handle): Extension<ApiHandle>,
+    principal: Principal,
+) -> Result<Json<Value>, Problem> {
+    let household = authorize(&ctx, &principal, "view_members").await?;
+    let (_, show_email) = permitted(&ctx, &principal, "manage_members").await?;
+    let items: Vec<MemberBody> = handle
+        .get()?
+        .households
+        .members(household)
+        .await
+        .map_err(account_problem)?
+        .into_iter()
+        .map(|m| MemberBody::new(m, show_email))
+        .collect();
+    Ok(Json(json!({ "items": items, "next_cursor": null })))
+}
+
+/// The member a path names; an id that is no account id names no member.
+fn target(id: &str) -> Result<AccountId, Problem> {
+    id.parse().map_err(|_| Problem::core(CoreProblem::NotFound))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RoleChange {
+    role: Role,
+}
+
+async fn change_role(
+    State(ctx): State<ModuleCtx>,
+    Extension(handle): Extension<ApiHandle>,
+    principal: Principal,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> Result<Json<MemberBody>, Problem> {
+    let household = authorize(&ctx, &principal, "manage_members").await?;
+    let RoleChange { role } = json(&body)?;
+    if matches!(role, Role::Owner | Role::Admin) {
+        authorize(&ctx, &principal, "manage_owners").await?;
+    }
+    let target = target(&id)?;
+    let actor = account_of(&principal)?;
+    let services = handle.get()?;
+    // Read before the change: a removal right after it must not turn the
+    // applied change into a 404.
+    let mut member = services
+        .households
+        .member(household, target)
+        .await
+        .map_err(account_problem)?
+        .ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
+    // `Accounts` repeats the role rules under lock: the target's current
+    // role decides too, and the last owner stays.
+    services
+        .accounts
+        .change_role(household, actor, target, role)
+        .await
+        .map_err(account_problem)?;
+    member.role = role;
+    // An owner who demoted themselves no longer sees emails.
+    let show_email = target != actor || matches!(role, Role::Owner | Role::Admin);
+    Ok(Json(MemberBody::new(member, show_email)))
+}
+
+async fn remove_member(
+    State(ctx): State<ModuleCtx>,
+    Extension(handle): Extension<ApiHandle>,
+    principal: Principal,
+    Path(id): Path<String>,
+) -> Result<StatusCode, Problem> {
+    let actor = account_of(&principal)?;
+    // Leaving needs only membership; removing someone else needs
+    // `manage_members` (and `Accounts` checks the target's role).
+    let household = authorize(&ctx, &principal, "view").await?;
+    let target = target(&id)?;
+    if target != actor {
+        authorize(&ctx, &principal, "manage_members").await?;
+    }
+    handle
+        .get()?
+        .accounts
+        .remove_member(household, actor, target)
         .await
         .map_err(account_problem)?;
     Ok(StatusCode::NO_CONTENT)

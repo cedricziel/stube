@@ -543,8 +543,9 @@ impl Accounts {
         Ok(())
     }
 
-    /// Removes `target` from `household` on behalf of `actor` and records a
-    /// join block: `left` when `actor` is `target`, `removed` otherwise.
+    /// Removes `target` from `household` on behalf of `actor`, revokes
+    /// `target`'s token families bound to it and records a join block:
+    /// `left` when `actor` is `target`, `removed` otherwise.
     /// Anyone may leave; removing someone else follows the rules of
     /// [`Self::change_role`].
     ///
@@ -583,6 +584,7 @@ impl Accounts {
         .bind(if actor == target { "left" } else { "removed" })
         .execute(tx.conn())
         .await?;
+        crate::household::revoke_families(&mut tx, household, Some(target)).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -709,7 +711,7 @@ impl Accounts {
     }
 }
 
-fn parse_role(role: &str) -> Result<Role, AccountError> {
+pub(crate) fn parse_role(role: &str) -> Result<Role, AccountError> {
     match role {
         "owner" => Ok(Role::Owner),
         "admin" => Ok(Role::Admin),

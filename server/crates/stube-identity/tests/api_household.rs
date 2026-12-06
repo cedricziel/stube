@@ -38,6 +38,41 @@ async fn make_instance_admin(f: &Fixture, account: AccountId) {
     tx.commit().await.unwrap();
 }
 
+/// A refresh family of `account` bound to `household`.
+async fn family(f: &Fixture, account: AccountId, household: HouseholdId) -> uuid::Uuid {
+    let id = uuid::Uuid::now_v7();
+    let mut tx = f.db().instance_tx().await.unwrap();
+    sqlx::query(
+        "INSERT INTO core.refresh_families (id, client_id, account_id, household_id, resource, \
+           scopes, auth_time, created_at, absolute_expires_at) \
+         VALUES ($1, $2, $3, $4, 'api', '{core:read}', now(), now(), now() + interval '90 days')",
+    )
+    .bind(id)
+    .bind(stube_identity::oauth::clients::APP_CLIENT_ID)
+    .bind(account)
+    .bind(household)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    id
+}
+
+async fn sid_revoked(f: &Fixture, sid: uuid::Uuid) -> bool {
+    let mut tx = f.db().instance_tx().await.unwrap();
+    let revoked = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM core.revoked_sids WHERE sid = $1) \
+           AND EXISTS (SELECT 1 FROM core.refresh_families WHERE id = $1 \
+             AND revoked_at IS NOT NULL)",
+    )
+    .bind(sid)
+    .fetch_one(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    revoked
+}
+
 /// A household with an owner, an admin, a member and a guest.
 struct Home {
     id: HouseholdId,
@@ -291,4 +326,156 @@ async fn deleted_household_tokens_rejected() {
         api.get(&owner, "/household").await.status,
         StatusCode::NOT_FOUND
     );
+}
+
+#[tokio::test]
+async fn member_sees_no_emails() {
+    let f = Fixture::new().await;
+    let api = f.api().await;
+    let home = Home::new(&f).await;
+
+    let guest = home.as_(&f, home.guest, Role::Guest);
+    let listed = api.get(&guest, "/household/members").await;
+    assert_eq!(listed.status, StatusCode::OK, "{}", listed.text);
+    let items = listed.body["items"].as_array().unwrap();
+    assert_eq!(items.len(), 4);
+    assert!(
+        items.iter().all(|m| m["email"].is_null()),
+        "{}",
+        listed.text
+    );
+    assert!(!listed.text.contains("@example.org"));
+    let olga = items.iter().find(|m| m["username"] == "olga").unwrap();
+    assert_eq!(olga["id"], home.owner.to_string());
+    assert_eq!(olga["display_name"], "olga");
+    assert_eq!(olga["role"], "owner");
+
+    let admin = home.as_(&f, home.admin, Role::Admin);
+    let listed = api.get(&admin, "/household/members").await;
+    let items = listed.body["items"].as_array().unwrap();
+    assert!(
+        items
+            .iter()
+            .all(|m| m["email"] == format!("{}@example.org", m["id"].as_str().unwrap())),
+        "{}",
+        listed.text
+    );
+}
+
+#[tokio::test]
+async fn admin_cannot_grant_admin_is_403() {
+    let f = Fixture::new().await;
+    let api = f.api().await;
+    let home = Home::new(&f).await;
+    let admin = home.as_(&f, home.admin, Role::Admin);
+    let owner = home.as_(&f, home.owner, Role::Owner);
+    let member = home.as_(&f, home.member, Role::Member);
+    let patch = |who: &Principal, target: AccountId, role: &str| {
+        let (api, who, role) = (api.clone(), who.clone(), role.to_owned());
+        async move {
+            api.send(
+                &who,
+                Method::PATCH,
+                &format!("/household/members/{target}"),
+                Some(json!({ "role": role })),
+                &[],
+            )
+            .await
+        }
+    };
+
+    for role in ["admin", "owner"] {
+        let refused = patch(&admin, home.member, role).await;
+        assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.text);
+        assert_eq!(refused.problem(), "urn:stube:problem:forbidden");
+    }
+    let by_member = patch(&member, home.guest, "member").await;
+    assert_eq!(by_member.status, StatusCode::FORBIDDEN);
+
+    let demoted = patch(&admin, home.member, "guest").await;
+    assert_eq!(demoted.status, StatusCode::OK, "{}", demoted.text);
+    assert_eq!(demoted.body["role"], "guest");
+    let promoted = patch(&owner, home.member, "admin").await;
+    assert_eq!(promoted.status, StatusCode::OK, "{}", promoted.text);
+    assert_eq!(promoted.body["role"], "admin");
+
+    let stranger = f.account("stranger").await;
+    let unknown = patch(&owner, stranger, "member").await;
+    assert_eq!(unknown.status, StatusCode::NOT_FOUND);
+    let last_owner = patch(&owner, home.owner, "admin").await;
+    assert_eq!(last_owner.status, StatusCode::CONFLICT);
+    assert_eq!(last_owner.problem(), "urn:stube:problem:conflict");
+    let bad = patch(&owner, home.guest, "boss").await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+
+    // Removal: admins remove guests, members only themselves, the last
+    // owner never leaves.
+    let remove = |who: &Principal, target: AccountId| {
+        let (api, who) = (api.clone(), who.clone());
+        async move {
+            api.send(
+                &who,
+                Method::DELETE,
+                &format!("/household/members/{target}"),
+                None,
+                &[],
+            )
+            .await
+        }
+    };
+    let guest = home.as_(&f, home.guest, Role::Guest);
+    assert_eq!(
+        remove(&guest, home.owner).await.status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        remove(&owner, home.owner).await.status,
+        StatusCode::CONFLICT
+    );
+    // The guest's token families bound to this household end with the
+    // membership; one bound to another household stays.
+    let elsewhere = f.household("Elsewhere").await;
+    f.member(elsewhere, home.guest, "member").await;
+    let here = family(&f, home.guest, home.id).await;
+    let there = family(&f, home.guest, elsewhere).await;
+    assert_eq!(
+        remove(&admin, home.guest).await.status,
+        StatusCode::NO_CONTENT
+    );
+    assert!(sid_revoked(&f, here).await);
+    assert!(!sid_revoked(&f, there).await);
+    let left = remove(&admin, home.admin).await;
+    assert_eq!(left.status, StatusCode::NO_CONTENT, "{}", left.text);
+    let listed = api.get(&owner, "/household/members").await;
+    assert_eq!(listed.body["items"].as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn instance_admin_token_is_household_required() {
+    let f = Fixture::new().await;
+    let api = f.api().await;
+    let home = Home::new(&f).await;
+    make_instance_admin(&f, home.owner).await;
+    let admin = Principal::mint(
+        PrincipalKind::User,
+        Jti::new("admin"),
+        ["openid", "instance:admin"].into_iter().collect::<Scopes>(),
+    )
+    .with_account_id(home.owner)
+    .with_client_id(ClientId::new("stube-web"))
+    .with_auth_time(f.now());
+
+    for (method, path) in [
+        (Method::GET, "/household"),
+        (Method::GET, "/household/members"),
+        (Method::DELETE, "/household"),
+    ] {
+        let refused = api.send(&admin, method, path, None, &[]).await;
+        assert_eq!(refused.status, StatusCode::FORBIDDEN, "{path}");
+        assert_eq!(
+            refused.problem(),
+            "urn:stube:problem:household-required",
+            "{path}"
+        );
+    }
 }
