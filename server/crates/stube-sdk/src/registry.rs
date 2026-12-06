@@ -96,7 +96,7 @@ impl ModulesConfig {
     /// Whether module `id` is enabled.
     #[must_use]
     pub fn is_enabled(&self, id: &str) -> bool {
-        id == "core" || !self.disabled.contains(id)
+        id == CORE_ID || !self.disabled.contains(id)
     }
 }
 
@@ -124,9 +124,12 @@ impl fmt::Debug for StartupOrder<'_> {
     }
 }
 
+/// The id of the core pseudo-module.
+const CORE_ID: &str = "core";
+
 /// Ids the core uses for itself and its crates (R26).
 pub const RESERVED_IDS: [&str; 10] = [
-    "core", "identity", "authz", "jobs", "events", "blobs", "search", "mcp", "admin", "api",
+    CORE_ID, "identity", "authz", "jobs", "events", "blobs", "search", "mcp", "admin", "api",
 ];
 
 fn check_id(id: &'static str) -> Result<(), RegistryError> {
@@ -202,7 +205,7 @@ impl Registry {
     #[cfg(any(test, feature = "core-mint"))]
     pub fn register_core(&mut self, module: Box<dyn Module>) -> Result<(), RegistryError> {
         let manifest = module.manifest();
-        if manifest.id != "core" {
+        if manifest.id != CORE_ID {
             return Err(RegistryError::InvalidId {
                 id: manifest.id,
                 reason: "only the core pseudo-module registers through `register_core`",
@@ -273,7 +276,7 @@ impl Registry {
         }
 
         // Kahn's algorithm; the ready set orders the core first, then by id.
-        let key = |id: &'static str| (id != "core", id);
+        let key = |id: &'static str| (id != CORE_ID, id);
         let mut waiting: BTreeMap<&'static str, usize> = enabled
             .iter()
             .map(|(id, (m, _))| (*id, m.requires.iter().collect::<BTreeSet<_>>().len()))
@@ -328,15 +331,13 @@ fn find_cycle(
             return cycle;
         }
         path.push(id);
-        let mut next: Vec<&'static str> = enabled[id]
+        current = enabled[id]
             .0
             .requires
             .iter()
             .copied()
             .filter(|r| waiting.contains_key(r))
-            .collect();
-        next.sort_unstable();
-        current = next.first().copied();
+            .min();
     }
     path
 }

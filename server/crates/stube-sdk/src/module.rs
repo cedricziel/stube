@@ -79,7 +79,10 @@ impl Capability {
     /// Whether this names one of the [`Capability::KNOWN`] capabilities.
     #[must_use]
     pub fn is_known(&self) -> bool {
-        Self::KNOWN.iter().any(|known| known.name() == self.name())
+        match self {
+            Self::Named(name) => Self::KNOWN.iter().any(|known| known.name() == *name),
+            _ => true,
+        }
     }
 }
 
