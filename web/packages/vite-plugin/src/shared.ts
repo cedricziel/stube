@@ -10,9 +10,8 @@ import { fileURLToPath } from "node:url";
 /** The repository root, with a trailing slash. */
 export const ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
 
-export const SPECIFIERS_FILE = join(
-  ROOT,
-  "web/packages/sdk/shared-specifiers.json",
+export const SPECIFIERS_FILE = createRequire(import.meta.url).resolve(
+  "@stube/sdk/shared-specifiers.json",
 );
 
 export interface SharedSpecifiers {

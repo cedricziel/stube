@@ -6,7 +6,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build, type InlineConfig } from "vite";
 import { stube, type StubeOptions } from "../src/index.ts";
@@ -20,15 +20,22 @@ export interface Built {
   readonly bundle: Record<string, unknown>;
 }
 
-/** Builds a one-file module whose `src/index.ts` is `source`, in a temporary root. */
+/**
+ * Builds a module in a temporary root from `files` (path → content); a string is the content of
+ * `src/index.ts`.
+ */
 export async function buildSource(
-  source: string,
+  files: string | Readonly<Record<string, string>>,
   options: StubeOptions,
+  config: InlineConfig = {},
 ): Promise<Built> {
   const root = mkdtempSync(join(tmpdir(), "stube-src-"));
-  mkdirSync(join(root, "src"));
-  writeFileSync(join(root, "src/index.ts"), source);
-  return buildFixture(root, options);
+  const sources = typeof files === "string" ? { "src/index.ts": files } : files;
+  for (const [path, content] of Object.entries(sources)) {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), content);
+  }
+  return buildFixture(root, options, config);
 }
 
 /** Builds a fixture with the plugin into a fresh temporary directory. */

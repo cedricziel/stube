@@ -7,7 +7,8 @@ import {
 import App from "./App.svelte";
 
 export function mount(el: HTMLElement, ctx: ModuleContext): MountHandle {
-  if (!ctx.contractVersion.startsWith(CONTRACT_VERSION.split(".")[0] ?? ""))
+  const major = (version: string): string => version.split(".")[0] ?? "";
+  if (major(ctx.contractVersion) !== major(CONTRACT_VERSION))
     throw new Error("unsupported host");
   const app = mountComponent(App, { target: el, props: { ctx } });
   return { unmount: () => unmount(app) };

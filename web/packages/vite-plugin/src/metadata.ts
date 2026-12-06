@@ -45,6 +45,18 @@ export interface BundleMetadata {
   readonly files: readonly string[];
 }
 
+/** The extensions the server serves bundle files with (design D2). */
+export const SERVED_EXTENSIONS = new Set([
+  "js",
+  "css",
+  "svg",
+  "woff2",
+  "png",
+  "webp",
+  "json",
+  "wasm",
+]);
+
 export function bundleMetadata(
   options: BundleOptions,
   runtime: Runtime,
@@ -58,6 +70,12 @@ export function bundleMetadata(
   if (!entry)
     throw new Error("@stube/vite-plugin: the build has no entry chunk");
   const files = outputs.map((file) => file.fileName).sort();
+  for (const file of files) {
+    if (!SERVED_EXTENSIONS.has(file.split(".").pop() ?? ""))
+      throw new Error(
+        `@stube/vite-plugin: ${file}: the server serves only ${[...SERVED_EXTENSIONS].join(", ")} files; turn off sourcemaps or convert the asset`,
+      );
+  }
   return {
     id: options.id,
     contract: options.contract ?? "^1",
