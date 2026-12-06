@@ -1,0 +1,24 @@
+{
+  "name": "@stube/files-web",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "The Files window (files design D21), embedded in the stube-files crate.",
+  "scripts": {
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@stube/sdk": "workspace:*",
+    "@stube/ui": "workspace:*",
+    "svelte": "catalog:"
+  },
+  "devDependencies": {
+    "@stube/vite-plugin": "workspace:*",
+    "@sveltejs/vite-plugin-svelte": "catalog:",
+    "@testing-library/dom": "10.4.2",
+    "@testing-library/svelte": "5.4.2",
+    "@testing-library/user-event": "14.6.13",
+    "jsdom": "31.0.1",
+    "vite": "catalog:"
+  }
+}

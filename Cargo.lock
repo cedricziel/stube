@@ -3691,6 +3691,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "stube-files"
+version = "0.1.0"
+
+[[package]]
 name = "stube-gateway"
 version = "0.1.0"
 dependencies = [

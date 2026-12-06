@@ -17,6 +17,7 @@ export default defineConfig({
             "web/packages/ui/**",
             "web/system/**",
             "web/shell/test/browser/**",
+            "server/crates/stube-files/web/**",
           ],
           typecheck: {
             enabled: true,
@@ -30,6 +31,7 @@ export default defineConfig({
       },
       "web/packages/ui/vitest.config.ts",
       "web/system/vitest.config.ts",
+      "server/crates/stube-files/web/vitest.config.ts",
       "web/packages/ui/vitest.browser.config.ts",
       "web/shell/vitest.browser.config.ts",
     ],
