@@ -3682,6 +3682,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "stube-web-embed"
+version = "0.1.0"
+dependencies = [
+ "stube-sdk",
+ "stube-web-embed-macros",
+ "trybuild",
+]
+
+[[package]]
+name = "stube-web-embed-macros"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "serde",
+ "serde_json",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "subtle"
 version = "2.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

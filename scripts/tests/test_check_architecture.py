@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import sys
 import unittest
 from pathlib import Path
 from typing import Any, Optional
@@ -43,6 +44,37 @@ class CheckArchitectureTest(unittest.TestCase):
             package("files", "module", [("sdk", "normal"), ("helper", "build")]),
             package("core", "core", [("sdk", "normal")]),
             package("server", "bin", [("core", "normal"), ("files", "normal")]),
+        )
+        self.assertEqual(check_architecture.check(md), [])
+
+    @unittest.skipIf(sys.version_info < (3, 11), "tomllib needs Python 3.11")
+    def test_module_with_web_bundle_passes(self) -> None:
+        # The real kinds of the embedding crates (client-architecture task 7.4).
+        import tomllib
+
+        crates = Path(__file__).resolve().parents[2] / "server" / "crates"
+
+        def kind(name: str) -> str:
+            with open(crates / name / "Cargo.toml", "rb") as f:
+                return tomllib.load(f)["package"]["metadata"]["stube"]["kind"]
+
+        md = metadata(
+            package("stube-sdk", kind("stube-sdk")),
+            package("stube-web-embed-macros", kind("stube-web-embed-macros")),
+            package(
+                "stube-web-embed",
+                kind("stube-web-embed"),
+                [("stube-web-embed-macros", "normal"), ("stube-sdk", "dev")],
+            ),
+            package(
+                "notes",
+                "module",
+                [
+                    ("stube-sdk", "normal"),
+                    ("stube-web-embed", "normal"),
+                    ("stube-web-embed", "build"),
+                ],
+            ),
         )
         self.assertEqual(check_architecture.check(md), [])
 

@@ -170,7 +170,7 @@ Lifecycle: the shell creates a host element per window, attaches an open shadow 
 
 - Web contract version `WEB_CONTRACT_VERSION = 1.0.0`, exported by `@stube/sdk` and mirrored as a Rust constant in `stube-sdk` (a test asserts equality). New optional `ctx` members or bundle metadata fields bump the minor; removing or changing a member bumps the major. The `@stube/sdk` package major equals the contract major.
 - Each bundle declares a `contract` range (`^1`). Startup refuses a bundle whose range does not match; the shell checks again before import.
-- `WebBundle` is a new contribution type in `stube-sdk`: additive, so it ships in the next minor of the Rust module contract (core-foundation D2). Several MVP changes add to that contract; whichever lands first takes 1.1.0, and module crates require the minor that contains `WebBundle`, not a fixed number.
+- `WebBundle` is a new contribution type in `stube-sdk` and additive. It landed before the first release, so it is part of module contract 1.0.0 (`MODULE_CONTRACT_VERSION` documents that pre-release additions bump nothing), and module crates keep requiring `^1`. An addition after the first release ships in the next minor, and modules require the minor that contains it.
 - Runtime mode, recorded by the Vite plugin in the bundle metadata:
   - `shared` (first-party default): the bundle imports `svelte`, every `svelte/*` export the shell maps, `@stube/sdk` and `@stube/ui` as bare specifiers resolved by the import map. The metadata records the exact Svelte version the bundle was compiled with; startup refuses a `shared` bundle whose Svelte version differs from the shell's, naming both versions and the two fixes (rebuild against the workspace catalog, or switch to `bundled`).
   - `bundled`: the bundle carries its own framework runtime (another Svelte version, or any other framework) and may import only `@stube/sdk` from the import map. `@stube/sdk` has no framework dependency, so it is safe to share. `@stube/ui` is then bundled privately.
@@ -197,7 +197,7 @@ pub struct WebBundleMeta {                    // parsed from dist/stube-bundle.j
 impl Contribution for WebBundle { const KIND: &str = "web-bundle"; fn key(&self) -> Option<String> { Some(self.module.into()) } }
 ```
 
-A module writes `c.add(stube_web_embed::bundle!("web/dist"))` and `stube_web_embed::track("web/dist")` in `build.rs`. The macro reads `stube-bundle.json` (written by the Vite plugin) and expands to `include_bytes!` for every listed file. When `web/dist` is missing it expands to an unbuilt bundle (`built: false`), unless `STUBE_WEB_REQUIRED=1` is set, in which case compilation fails. `make web` builds every UI; the release pipeline (`distribution`) sets `STUBE_WEB_REQUIRED=1`, so `cargo check` and Rust-only CI jobs stay Node-free.
+A module writes `c.add(stube_web_embed::bundle!("web/dist"))` in `contribute()` and `stube_web_embed::track("web/dist")` in `build.rs`. The macro reads `stube-bundle.json` (written by the Vite plugin) and expands to `include_bytes!` for every listed file. When `web/dist` is missing it expands to an unbuilt bundle (`built: false`, no files, and `<crate package name>/<build directory>` as `module`, because the metadata that names the module is missing; the validator checks `module` only for built bundles), unless `STUBE_WEB_REQUIRED=1` is set, in which case compilation fails. `make web` builds every UI; the release pipeline (`distribution`) sets `STUBE_WEB_REQUIRED=1`, so `cargo check` and Rust-only CI jobs stay Node-free.
 
 The validator owned by `stube-web` refuses at startup: a bundle whose `module` is not the contributing module; a second bundle for a module; a `contract` range that does not match; a `shared` runtime whose Svelte version differs from the shell's; an `entry` or `css` path not in `files`; file paths that are not relative, contain `..` or use an extension outside D2's allow-list; total size over 8 MiB; duplicate background ids; a background slot other than `mini-player`. An unbuilt bundle logs a warning and appears in the manifest with `bundle: null` and `reason: "not-built"`.
 
@@ -566,7 +566,7 @@ The `web` namespace needs `web` to be a reserved module id (amendment C1).
 - Owned: `core.web_sessions` (instance scope, credentials), `core.web_desktops` (tenant), `core.web_handoffs` (instance scope, D28). Migrations `core/web` 1, 2 and 3, forward-only and schema-only.
 - CloudEvents emitted: none. Consumed: `dev.stube.core.household.deleted` (delete desktops of the household), `dev.stube.core.membership.removed` (delete the account's desktop in that household). Web sessions need no subscriber: a revoked family fails at its next refresh, and identity's verifier rejects its access tokens.
 - Portability: desktop state is presentation state, excluded from exports like idempotency records; web sessions and handoff codes hold credentials and are never exported. Nothing new lands on disk; bundles are embedded in the binary.
-- SDK surface: `WebBundle` is additive (next minor of the Rust contract, D4); the web contract starts at 1.0.0; `stube_tokens` is a new Dart package.
+- SDK surface: `WebBundle` is additive and part of Rust module contract 1.0.0, because it landed before the first release (D4); the web contract starts at 1.0.0; `stube_tokens` is a new Dart package.
 
 ### D24. Amendments to core changes
 

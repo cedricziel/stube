@@ -128,9 +128,11 @@ impl fmt::Debug for StartupOrder<'_> {
 /// The id of the core pseudo-module.
 pub const CORE_ID: &str = "core";
 
-/// Ids the core uses for itself and its crates (R26).
-pub const RESERVED_IDS: [&str; 10] = [
+/// Ids the core uses for itself and its crates (R26), plus `web` (the web shell's problem
+/// namespace) and `system` (the shell's system apps under `/app/system/`).
+pub const RESERVED_IDS: [&str; 12] = [
     CORE_ID, "identity", "authz", "jobs", "events", "blobs", "search", "mcp", "admin", "api",
+    "web", "system",
 ];
 
 fn check_id(id: &'static str) -> Result<(), RegistryError> {
@@ -485,6 +487,19 @@ mod tests {
         let mut registry = Registry::default();
         for id in ["files", "v", "v1x", "photo-albums", &*"a".repeat(32).leak()] {
             assert_eq!(registry.register(Box::new(Fake(id))), Ok(()), "{id}");
+        }
+    }
+
+    #[test]
+    fn web_and_system_ids_are_reserved() {
+        // `urn:stube:problem:web:…` and `/app/system/…` belong to the web shell (amendment C1).
+        for id in ["web", "system"] {
+            let mut registry = Registry::default();
+            let error = registry.register(Box::new(Fake(id))).unwrap_err();
+            assert!(
+                matches!(error, RegistryError::InvalidId { id: rejected, reason } if rejected == id && reason.contains("reserved")),
+                "{id}: {error:?}"
+            );
         }
     }
 

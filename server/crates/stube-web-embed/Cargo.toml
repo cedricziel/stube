@@ -1,0 +1,22 @@
+[package]
+name = "stube-web-embed"
+description = "Embeds a module's Vite build into a `stube_sdk::web::WebBundle` at compile time."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[package.metadata.stube]
+kind = "helper"
+
+[dependencies]
+stube-web-embed-macros = { path = "../stube-web-embed-macros" }
+
+[dev-dependencies]
+stube-sdk.workspace = true
+trybuild = "1.0.126"
+
+[lints]
+workspace = true
