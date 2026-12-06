@@ -1,8 +1,10 @@
 //! The storage backend, chosen once at startup and probed with a write and a delete
 //! (design decision 3), so a misconfiguration stops startup instead of the first upload.
 
+use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use object_store::aws::{AmazonS3Builder, AmazonS3ConfigKey};
 use object_store::local::LocalFileSystem;
@@ -13,11 +15,24 @@ use object_store::{ObjectStore, ObjectStoreExt, PutPayload};
 use crate::config::{BackendKind, BlobsConfig, S3Config, ServerSideEncryption};
 use crate::layout;
 
+/// How long the startup probe may take. `object_store` retries a request for up to
+/// three minutes, so an endpoint that drops packets would otherwise hold startup that long.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// The blob backend and the local staging directory.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Backend {
     store: Arc<dyn ObjectStore>,
     staging_dir: PathBuf,
+}
+
+/// Leaves out the store: the S3 store's `Debug` prints the access key id, a secret.
+impl fmt::Debug for Backend {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Backend")
+            .field("staging_dir", &self.staging_dir)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Why the backend cannot be used, naming the setting to fix.
@@ -31,7 +46,7 @@ pub struct BackendError {
 }
 
 impl BackendError {
-    fn new(key: &'static str, reason: impl std::fmt::Display) -> Self {
+    fn new(key: &'static str, reason: impl fmt::Display) -> Self {
         Self {
             key,
             reason: reason.to_string(),
@@ -46,23 +61,37 @@ impl Backend {
     ///
     /// # Errors
     ///
-    /// [`BackendError`] naming `blobs.path`, `blobs.staging_dir` or `blobs.s3.bucket`.
+    /// [`BackendError`] naming `blobs.path`, `blobs.staging_dir`, `blobs.s3.bucket`
+    /// (when unset) or `blobs.s3` (when the bucket cannot be reached or used).
     pub async fn open(config: &BlobsConfig, data_dir: &Path) -> Result<Self, BackendError> {
+        Self::open_with_timeout(config, data_dir, PROBE_TIMEOUT).await
+    }
+
+    async fn open_with_timeout(
+        config: &BlobsConfig,
+        data_dir: &Path,
+        timeout: Duration,
+    ) -> Result<Self, BackendError> {
         let (store, key): (Arc<dyn ObjectStore>, _) = match config.backend {
-            BackendKind::S3 => (s3(config.s3.as_ref())?, "blobs.s3.bucket"),
+            BackendKind::S3 => (s3(config.s3.as_ref())?, "blobs.s3"),
             BackendKind::Local => {
                 let path = config.path(data_dir);
-                std::fs::create_dir_all(&path).map_err(|e| BackendError::new("blobs.path", e))?;
+                tokio::fs::create_dir_all(&path)
+                    .await
+                    .map_err(|e| BackendError::new("blobs.path", e))?;
                 let local = LocalFileSystem::new_with_prefix(&path)
                     .map_err(|e| BackendError::new("blobs.path", e))?;
                 (Arc::new(local), "blobs.path")
             }
         };
-        probe(store.as_ref())
+        tokio::time::timeout(timeout, probe(store.as_ref()))
             .await
+            .map_err(|_| BackendError::new(key, format!("did not answer within {timeout:?}")))?
             .map_err(|e| BackendError::new(key, e))?;
         let staging_dir = config.staging_dir(data_dir);
-        probe_staging(&staging_dir).map_err(|e| BackendError::new("blobs.staging_dir", e))?;
+        probe_staging(&staging_dir)
+            .await
+            .map_err(|e| BackendError::new("blobs.staging_dir", e))?;
         Ok(Self { store, staging_dir })
     }
 
@@ -113,7 +142,7 @@ fn s3(config: Option<&S3Config>) -> Result<Arc<dyn ObjectStore>, BackendError> {
     }
     let store = builder
         .build()
-        .map_err(|e| BackendError::new("blobs.s3.bucket", e))?;
+        .map_err(|e| BackendError::new("blobs.s3", e))?;
     if config.prefix.is_empty() {
         Ok(Arc::new(store))
     } else {
@@ -144,16 +173,25 @@ async fn probe(store: &dyn ObjectStore) -> Result<(), object_store::Error> {
             PutPayload::from_static(layout::README_TEXT.as_bytes()),
         )
         .await?;
-    let probe = ObjectPath::from(format!("{}/.probe-{}", layout::VERSION, std::process::id()));
+    let probe = ObjectPath::from(format!("{}/{}", layout::VERSION, probe_name()));
     store.put(&probe, PutPayload::from_static(b"probe")).await?;
     store.delete(&probe).await
 }
 
-fn probe_staging(dir: &Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(dir)?;
-    let probe = dir.join(format!(".probe-{}", std::process::id()));
-    std::fs::write(&probe, b"probe")?;
-    std::fs::remove_file(probe)
+async fn probe_staging(dir: &Path) -> std::io::Result<()> {
+    tokio::fs::create_dir_all(dir).await?;
+    let probe = dir.join(probe_name());
+    tokio::fs::write(&probe, b"probe").await?;
+    tokio::fs::remove_file(probe).await
+}
+
+/// A probe object name unique to this start, so instances that share a backend and a
+/// process id (PID 1 in containers) do not delete each other's probe.
+fn probe_name() -> String {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    format!(".probe-{}-{nanos}", std::process::id())
 }
 
 #[cfg(test)]
@@ -248,6 +286,50 @@ mod tests {
 
         let error = Backend::open(&config, data.path()).await.unwrap_err();
 
-        assert_eq!(error.key, "blobs.s3.bucket", "{error}");
+        assert_eq!(error.key, "blobs.s3", "{error}");
+    }
+
+    #[tokio::test]
+    async fn startup_fails_promptly_when_s3_endpoint_never_answers() {
+        let data = tempfile::TempDir::new().unwrap();
+        // The kernel accepts connections into the backlog, but nothing ever replies.
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let config = BlobsConfig {
+            backend: BackendKind::S3,
+            s3: Some(S3Config {
+                bucket: Some("stube".into()),
+                region: Some("us-east-1".into()),
+                endpoint: Some(format!("http://{}", silent.local_addr().unwrap())),
+                allow_http: true,
+                access_key_id: Some(serde_json::from_value(serde_json::json!("id")).unwrap()),
+                secret_access_key: Some(
+                    serde_json::from_value(serde_json::json!("secret")).unwrap(),
+                ),
+                ..S3Config::default()
+            }),
+            ..BlobsConfig::default()
+        };
+
+        let started = std::time::Instant::now();
+        let error = Backend::open_with_timeout(&config, data.path(), Duration::from_millis(300))
+            .await
+            .unwrap_err();
+
+        assert_eq!(error.key, "blobs.s3", "{error}");
+        assert!(error.reason.contains("did not answer"), "{error}");
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn debug_output_leaves_out_the_store() {
+        let backend = Backend {
+            store: Arc::new(object_store::memory::InMemory::new()),
+            staging_dir: PathBuf::from("/s"),
+        };
+
+        assert_eq!(
+            format!("{backend:?}"),
+            r#"Backend { staging_dir: "/s", .. }"#
+        );
     }
 }

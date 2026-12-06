@@ -49,18 +49,18 @@ impl BlobsConfig {
     /// The secret keys, relative to the section.
     pub const SECRET_KEYS: &'static [&'static str] = &["s3.access_key_id", "s3.secret_access_key"];
 
-    /// The local backend's root, resolved against `data_dir`.
+    /// The local backend's root: `blobs.path` (a relative one resolved against
+    /// `data_dir`), by default `<data_dir>/blobs`.
     #[must_use]
     pub fn path(&self, data_dir: &Path) -> PathBuf {
-        self.path.clone().unwrap_or_else(|| data_dir.join("blobs"))
+        data_dir.join(self.path.as_deref().unwrap_or(Path::new("blobs")))
     }
 
-    /// The staging directory, resolved against `data_dir`.
+    /// The staging directory: `blobs.staging_dir` (a relative one resolved against
+    /// `data_dir`), by default `<data_dir>/staging`.
     #[must_use]
     pub fn staging_dir(&self, data_dir: &Path) -> PathBuf {
-        self.staging_dir
-            .clone()
-            .unwrap_or_else(|| data_dir.join("staging"))
+        data_dir.join(self.staging_dir.as_deref().unwrap_or(Path::new("staging")))
     }
 
     /// Checks what types alone cannot: an S3 backend needs a bucket.
@@ -134,12 +134,16 @@ pub enum BackendKind {
 #[non_exhaustive]
 pub struct S3Config {
     /// The bucket; required.
+    #[serde(deserialize_with = "optional_text")]
     pub bucket: Option<String>,
     /// The region; the SDK default when unset.
+    #[serde(deserialize_with = "optional_text")]
     pub region: Option<String>,
     /// A custom endpoint, such as a `MinIO` server.
+    #[serde(deserialize_with = "optional_text")]
     pub endpoint: Option<String>,
     /// The key prefix inside the bucket.
+    #[serde(deserialize_with = "text")]
     pub prefix: String,
     /// The access key id; with `_FILE` read from a file.
     pub access_key_id: Option<Secret>,
@@ -274,6 +278,15 @@ impl<'de> Deserialize<'de> for TextOrInt {
     }
 }
 
+/// A string that the environment layer may have parsed as an integer.
+fn text<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    TextOrInt::deserialize(deserializer).map(|text| text.0)
+}
+
+fn optional_text<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
+    text(deserializer).map(Some)
+}
+
 fn parse_size(text: &str) -> Option<u64> {
     let split = text
         .find(|c: char| !c.is_ascii_digit())
@@ -393,6 +406,33 @@ mod tests {
             serde_json::from_value(serde_json::json!({ "secret_access_key": 123_456 })).unwrap();
         assert_eq!(numeric.secret_access_key.unwrap().expose(), "123456");
         config.validate().unwrap();
+    }
+
+    #[test]
+    fn config_reads_numeric_s3_names_from_the_environment_as_text() {
+        // The environment layer parses `STUBE_BLOBS__S3__BUCKET=20240101` as an integer;
+        // S3 allows all-digit bucket names.
+        let s3: S3Config = serde_json::from_value(serde_json::json!({
+            "bucket": 20_240_101,
+            "region": 1,
+            "endpoint": 2,
+            "prefix": 2024,
+        }))
+        .unwrap();
+
+        assert_eq!(s3.bucket.as_deref(), Some("20240101"));
+        assert_eq!(s3.region.as_deref(), Some("1"));
+        assert_eq!(s3.endpoint.as_deref(), Some("2"));
+        assert_eq!(s3.prefix, "2024");
+    }
+
+    #[test]
+    fn config_resolves_relative_paths_against_data_dir() {
+        let config = parse(serde_json::json!({ "path": "b", "staging_dir": "s" }));
+
+        let data = Path::new("/var/lib/stube");
+        assert_eq!(config.path(data), Path::new("/var/lib/stube/b"));
+        assert_eq!(config.staging_dir(data), Path::new("/var/lib/stube/s"));
 
         for (key, bad) in [
             ("max_upload_size", "64Gb"),

@@ -20,6 +20,7 @@ rustls = { version = "0.23.48", default-features = false, features = ["ring", "s
 serde.workspace = true
 stube-sdk = { workspace = true, features = ["core-mint"] }
 thiserror = "2.0.21"
+tokio = { version = "1.54.1", features = ["fs", "time"] }
 
 [dev-dependencies]
 serde_json.workspace = true
