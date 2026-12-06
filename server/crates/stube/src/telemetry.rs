@@ -46,11 +46,18 @@ impl Telemetry {
         config: &ObservabilityConfig,
         filter: EnvFilter,
         writer: W,
+        redactor: Redactor,
     ) -> (Dispatch, Self)
     where
         W: for<'w> MakeWriter<'w> + Send + Sync + 'static,
     {
-        Self::build(config, filter, writer, SdkTracerProvider::builder())
+        Self::build(
+            config,
+            filter,
+            writer,
+            redactor,
+            SdkTracerProvider::builder(),
+        )
     }
 
     /// Like [`Telemetry::subscriber`], exporting every finished span to `exporter` as it
@@ -59,6 +66,7 @@ impl Telemetry {
         config: &ObservabilityConfig,
         filter: EnvFilter,
         writer: W,
+        redactor: Redactor,
         exporter: E,
     ) -> (Dispatch, Self)
     where
@@ -66,13 +74,14 @@ impl Telemetry {
         E: SpanExporter + 'static,
     {
         let builder = SdkTracerProvider::builder().with_simple_exporter(exporter);
-        Self::build(config, filter, writer, builder)
+        Self::build(config, filter, writer, redactor, builder)
     }
 
     fn build<W>(
         config: &ObservabilityConfig,
         filter: EnvFilter,
         writer: W,
+        redactor: Redactor,
         builder: TracerProviderBuilder,
     ) -> (Dispatch, Self)
     where
@@ -93,6 +102,7 @@ impl Telemetry {
         let format = LogLine {
             json: matches!(config.log_format, LogFormat::Json),
             dispatch: Arc::clone(&own_dispatch),
+            redactor,
         };
         // The log filter applies to log lines only: request spans exist (and carry trace
         // ids) at every log level.
@@ -117,10 +127,10 @@ impl Telemetry {
     /// # Errors
     ///
     /// A global subscriber or `log` logger is already installed.
-    pub fn install(config: &ObservabilityConfig) -> Result<Self, TryInitError> {
+    pub fn install(config: &ObservabilityConfig, redactor: Redactor) -> Result<Self, TryInitError> {
         let filter = EnvFilter::try_from_default_env()
             .unwrap_or_else(|_| EnvFilter::new(&config.log_filter));
-        let (dispatch, telemetry) = Self::subscriber(config, filter, std::io::stdout);
+        let (dispatch, telemetry) = Self::subscriber(config, filter, std::io::stdout, redactor);
         // Also forwards records of crates that use the `log` crate.
         dispatch.try_init()?;
         Ok(telemetry)
@@ -210,6 +220,8 @@ fn trace_id(cx: &opentelemetry::Context) -> Option<String> {
 /// `message`, the event's fields and `trace_id`.
 struct LogLine {
     json: bool,
+    /// Scrubs secrets and URL credentials from every line.
+    redactor: Redactor,
     /// The dispatcher this formatter belongs to, to read the span's OpenTelemetry
     /// context.
     dispatch: Arc<OnceLock<WeakDispatch>>,
@@ -245,8 +257,10 @@ where
             Format::default().format_event(ctx, Writer::new(&mut line), event)?;
             let line = line.trim_end_matches('\n');
             return match trace_id {
-                Some(trace_id) => writeln!(writer, "{line} trace_id={trace_id}"),
-                None => writeln!(writer, "{line}"),
+                Some(trace_id) => {
+                    writeln!(writer, "{} trace_id={trace_id}", self.redactor.scrub(line))
+                }
+                None => writeln!(writer, "{}", self.redactor.scrub(line)),
             };
         }
 
@@ -273,8 +287,80 @@ where
         if let Some(trace_id) = trace_id {
             line.insert("trace_id".into(), trace_id.into());
         }
-        writeln!(writer, "{}", Value::Object(line))
+        let mut line = Value::Object(line);
+        self.redactor.scrub_json(&mut line);
+        writeln!(writer, "{line}")
     }
+}
+
+/// Removes secrets from log lines: the userinfo of any `scheme://user:pass@` URL (so a
+/// credential the configuration does not know is still removed), then every configured
+/// secret value. Each becomes `[redacted]`.
+#[derive(Debug, Clone, Default)]
+pub struct Redactor {
+    /// Longest first, so a secret containing another is replaced whole.
+    secrets: Arc<[String]>,
+}
+
+/// What a scrubbed secret is replaced with.
+const REDACTED: &str = "[redacted]";
+
+impl Redactor {
+    /// A redactor for these secret values (empty ones are ignored).
+    #[must_use]
+    pub fn new(secrets: impl IntoIterator<Item = String>) -> Self {
+        let mut secrets: Vec<String> = secrets.into_iter().filter(|s| !s.is_empty()).collect();
+        secrets.sort_unstable_by_key(|s| std::cmp::Reverse(s.len()));
+        secrets.dedup();
+        Self {
+            secrets: secrets.into(),
+        }
+    }
+
+    /// `text` without URL credentials or secret values.
+    #[must_use]
+    pub fn scrub(&self, text: &str) -> String {
+        let mut text = strip_url_userinfo(text);
+        for secret in self.secrets.iter() {
+            if text.contains(secret.as_str()) {
+                text = text.replace(secret.as_str(), REDACTED);
+            }
+        }
+        text
+    }
+
+    /// Scrubs every string in `value`.
+    fn scrub_json(&self, value: &mut Value) {
+        match value {
+            Value::String(s) => *s = self.scrub(s),
+            Value::Array(items) => items.iter_mut().for_each(|v| self.scrub_json(v)),
+            Value::Object(map) => map.values_mut().for_each(|v| self.scrub_json(v)),
+            _ => {}
+        }
+    }
+}
+
+/// Replaces the userinfo of every `scheme://userinfo@host` in `text`.
+fn strip_url_userinfo(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("://") {
+        let (before, after) = rest.split_at(at + 3);
+        out.push_str(before);
+        // The authority ends at the first `/`, `?`, `#` or whitespace.
+        let authority_end = after
+            .find(|c: char| c == '/' || c == '?' || c == '#' || c.is_whitespace())
+            .unwrap_or(after.len());
+        match after[..authority_end].rfind('@') {
+            Some(userinfo_end) => {
+                out.push_str(REDACTED);
+                rest = &after[userinfo_end..];
+            }
+            None => rest = after,
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Members of a JSON log line that event fields may not replace.
@@ -385,8 +471,12 @@ pub(crate) mod tests {
     #[test]
     fn json_log_line_has_trace_id() {
         let captured = Captured::default();
-        let (dispatch, _telemetry) =
-            Telemetry::subscriber(&json_config(), EnvFilter::new("info"), captured.clone());
+        let (dispatch, _telemetry) = Telemetry::subscriber(
+            &json_config(),
+            EnvFilter::new("info"),
+            captured.clone(),
+            Redactor::default(),
+        );
 
         let expected = tracing::dispatcher::with_default(&dispatch, || {
             let span = tracing::info_span!("request");
@@ -410,8 +500,12 @@ pub(crate) mod tests {
     #[test]
     fn event_fields_do_not_replace_line_members() {
         let captured = Captured::default();
-        let (dispatch, _telemetry) =
-            Telemetry::subscriber(&json_config(), EnvFilter::new("info"), captured.clone());
+        let (dispatch, _telemetry) = Telemetry::subscriber(
+            &json_config(),
+            EnvFilter::new("info"),
+            captured.clone(),
+            Redactor::default(),
+        );
 
         tracing::dispatcher::with_default(&dispatch, || {
             tracing::info!(level = "admin", trace_id = "forged", "granted");
@@ -427,8 +521,12 @@ pub(crate) mod tests {
     #[test]
     fn spans_get_trace_ids_whatever_the_log_level() {
         let captured = Captured::default();
-        let (dispatch, _telemetry) =
-            Telemetry::subscriber(&json_config(), EnvFilter::new("error"), captured.clone());
+        let (dispatch, _telemetry) = Telemetry::subscriber(
+            &json_config(),
+            EnvFilter::new("error"),
+            captured.clone(),
+            Redactor::default(),
+        );
 
         let trace_id = tracing::dispatcher::with_default(&dispatch, || {
             let span = tracing::info_span!("request");
@@ -440,5 +538,26 @@ pub(crate) mod tests {
         let trace_id = trace_id.unwrap();
         let line: Value = serde_json::from_str(&captured.lines()[0]).unwrap();
         assert_eq!(line["trace_id"], trace_id.as_str());
+    }
+
+    #[test]
+    fn redactor_strips_url_userinfo() {
+        let redactor = Redactor::new(["postgres://u:p@db".to_owned(), "hunter2".to_owned()]);
+
+        assert_eq!(
+            redactor.scrub("connection string postgres://u:p@db"),
+            "connection string postgres://[redacted]@db"
+        );
+        assert_eq!(
+            redactor
+                .scrub("fetch https://alice:s3cret@example.org/x?y and http://plain.example/@z"),
+            "fetch https://[redacted]@example.org/x?y and http://plain.example/@z"
+        );
+        assert_eq!(
+            redactor.scrub("password hunter2 used"),
+            "password [redacted] used"
+        );
+        assert_eq!(redactor.scrub("nothing here"), "nothing here");
+        assert_eq!(redactor.scrub("a://@b"), "a://[redacted]@b");
     }
 }

@@ -236,6 +236,14 @@ impl Problem {
         )
     }
 
+    /// An `internal` problem for an unexpected error. The error is logged (the server
+    /// redacts secrets and adds the trace id) and never reaches the client.
+    #[must_use]
+    pub fn internal(error: &(dyn std::error::Error + 'static)) -> Self {
+        tracing::error!(error = %error, "internal error");
+        Self::core(CoreProblem::Internal)
+    }
+
     /// A module-specific problem `urn:stube:problem:<module>:<slug>`; core crates use
     /// their reserved ids as `module`.
     ///

@@ -5,7 +5,7 @@ use std::process::ExitCode;
 use stube::config::{ConfigError, ConfigSections, CoreConfig, Sources};
 use stube::core_module::CoreModule;
 use stube::discovery::Discovery;
-use stube::telemetry::Telemetry;
+use stube::telemetry::{Redactor, Telemetry};
 use stube_sdk::{ModulesConfig, Registry};
 
 /// Exit status for an invalid configuration (before any listener is bound).
@@ -13,14 +13,14 @@ const EXIT_CONFIG: u8 = 2;
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    let core = match load_config() {
-        Ok(core) => core,
+    let (core, secrets) = match load_config() {
+        Ok(loaded) => loaded,
         Err(error) => {
             report_startup_error(&error);
             return ExitCode::from(EXIT_CONFIG);
         }
     };
-    let telemetry = match Telemetry::install(&core.observability) {
+    let telemetry = match Telemetry::install(&core.observability, Redactor::new(secrets)) {
         Ok(telemetry) => telemetry,
         Err(error) => {
             report_startup_error(&error);
@@ -41,7 +41,8 @@ async fn main() -> ExitCode {
 }
 
 /// Reads and validates the configuration; nothing is bound before it passes.
-fn load_config() -> Result<CoreConfig, ConfigError> {
+/// The core configuration and every configured secret value (for log redaction).
+fn load_config() -> Result<(CoreConfig, Vec<String>), ConfigError> {
     let sources = Sources::from_process()?;
     let mut sections = ConfigSections::default();
     CoreConfig::register(&mut sections);
@@ -49,7 +50,7 @@ fn load_config() -> Result<CoreConfig, ConfigError> {
     // Unknown keys first: a typo is reported as a typo, not as the missing
     // value it was meant to set.
     config.check_unknown()?;
-    CoreConfig::from_config(&config)
+    Ok((CoreConfig::from_config(&config)?, config.secret_values()))
 }
 
 #[expect(
@@ -76,7 +77,7 @@ async fn serve(core: &CoreConfig) -> std::io::Result<()> {
         .build()
         .map_err(std::io::Error::other)?;
 
-    axum::serve(listener, stube::app(discovery))
+    axum::serve(listener, stube::app(discovery, axum::Router::new()))
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
         })

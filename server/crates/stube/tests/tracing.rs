@@ -17,7 +17,7 @@ use serde_json::Value;
 use stube::config::{LogFormat, ObservabilityConfig};
 use stube::core_module::CoreModule;
 use stube::discovery::Discovery;
-use stube::telemetry::Telemetry;
+use stube::telemetry::{Redactor, Telemetry};
 use stube_sdk::{ModulesConfig, Registry};
 use tower::ServiceExt;
 use tracing_subscriber::EnvFilter;
@@ -78,12 +78,22 @@ struct Harness {
 impl Harness {
     /// A subscriber at `filter` for the current thread, with spans kept in memory.
     fn new(filter: &str) -> Self {
+        Self::with_secrets(filter, &[])
+    }
+
+    /// Like [`Harness::new`], redacting `secrets` from log lines.
+    fn with_secrets(filter: &str, secrets: &[&str]) -> Self {
         let logs = Captured::default();
         let spans = InMemorySpanExporter::default();
         let mut config = ObservabilityConfig::default();
         config.log_format = LogFormat::Json;
-        let (dispatch, telemetry) =
-            Telemetry::with_exporter(&config, EnvFilter::new(filter), logs.clone(), spans.clone());
+        let (dispatch, telemetry) = Telemetry::with_exporter(
+            &config,
+            EnvFilter::new(filter),
+            logs.clone(),
+            Redactor::new(secrets.iter().map(ToString::to_string)),
+            spans.clone(),
+        );
         let guard = tracing::dispatcher::set_default(&dispatch);
         Self {
             logs,
@@ -99,20 +109,29 @@ impl Harness {
 }
 
 fn app() -> Router {
+    app_with(Router::new())
+}
+
+/// The app with extra routes, standing in for module routes.
+fn app_with(routes: Router) -> Router {
     let mut registry = Registry::default();
     registry.register_core(Box::new(CoreModule::new())).unwrap();
     let order = registry.resolve(&ModulesConfig::default()).unwrap();
     let discovery = Discovery::builder("http://127.0.0.1:8080".parse().unwrap(), &order)
         .build()
         .unwrap();
-    stube::app(discovery)
+    stube::app(discovery, routes)
 }
 
 async fn send(request: Request<Body>) -> StatusCode {
-    let response = app().oneshot(request).await.unwrap();
+    send_to(app(), request).await.0
+}
+
+async fn send_to(app: Router, request: Request<Body>) -> (StatusCode, Value) {
+    let response = app.oneshot(request).await.unwrap();
     let status = response.status();
-    let _ = response.into_body().collect().await.unwrap();
-    status
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
 }
 
 fn request_span(spans: &[SpanData]) -> &SpanData {
@@ -195,4 +214,65 @@ async fn never_records_authorization_cookie_or_query() {
             assert!(!recorded.contains(secret), "{secret} recorded: {recorded}");
         }
     }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn internal_problem_trace_id_matches_log() {
+    async fn fail() -> stube_sdk::Problem {
+        stube_sdk::Problem::internal(&io::Error::other("query failed"))
+    }
+    let harness = Harness::new("info");
+    let routes = Router::new().route("/fail", axum::routing::get(fail));
+
+    let (status, body) = send_to(
+        app_with(routes),
+        Request::get("/fail").body(Body::empty()).unwrap(),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(body["type"], "urn:stube:problem:internal");
+    assert!(!body.to_string().contains("query failed"), "{body}");
+    let trace_id = body["trace_id"].as_str().unwrap();
+    let logged = harness
+        .logs
+        .json_lines()
+        .into_iter()
+        .find(|line| line["message"] == "internal error")
+        .unwrap();
+    assert_eq!(logged["error"], "query failed");
+    assert_eq!(logged["trace_id"], trace_id);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn panic_log_redacts_secrets_and_keeps_trace_id() {
+    async fn boom() -> StatusCode {
+        panic!("connection string postgres://u:p@db")
+    }
+    let harness = Harness::with_secrets("info", &["postgres://u:p@db"]);
+    let routes = Router::new().route("/boom", axum::routing::get(boom));
+    let previous_hook = std::panic::take_hook();
+    stube::install_panic_hook();
+
+    let (status, body) = send_to(
+        app_with(routes),
+        Request::get("/boom").body(Body::empty()).unwrap(),
+    )
+    .await;
+
+    std::panic::set_hook(previous_hook);
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(body["type"], "urn:stube:problem:internal");
+    assert!(!body.to_string().contains("connection string"), "{body}");
+    let logs = harness.logs.text();
+    assert!(!logs.contains("u:p"), "{logs}");
+    assert!(!logs.contains("postgres://u:p@db"), "{logs}");
+    let logged = harness
+        .logs
+        .json_lines()
+        .into_iter()
+        .find(|line| line["message"] == "connection string postgres://[redacted]@db")
+        .unwrap_or_else(|| panic!("no redacted panic line in {logs}"));
+    assert_eq!(logged["trace_id"], body["trace_id"]);
+    assert!(logged["location"].as_str().unwrap().contains("tracing.rs"));
 }

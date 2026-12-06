@@ -329,6 +329,38 @@ impl Config {
         })
     }
 
+    /// The values of every registered secret key that is set, for log redaction.
+    /// Tables under a secret key contribute all their scalar values.
+    #[must_use]
+    pub fn secret_values(&self) -> Vec<String> {
+        fn collect(value: &figment::value::Value, out: &mut Vec<String>) {
+            use figment::value::Value;
+            match value {
+                Value::String(_, s) => out.push(s.clone()),
+                Value::Char(_, c) => out.push(c.to_string()),
+                Value::Bool(_, b) => out.push(b.to_string()),
+                Value::Num(_, n) => {
+                    if let Some(n) = n.to_i128() {
+                        out.push(n.to_string());
+                    } else if let Some(n) = n.to_f64() {
+                        out.push(n.to_string());
+                    }
+                }
+                Value::Dict(_, dict) => dict.values().for_each(|v| collect(v, out)),
+                Value::Array(_, items) => items.iter().for_each(|v| collect(v, out)),
+                Value::Empty(..) => {}
+            }
+        }
+        let mut values = Vec::new();
+        for path in &self.sections.secrets {
+            if let Ok(value) = self.figment.find_value(path) {
+                collect(&value, &mut values);
+            }
+        }
+        values.retain(|v| !v.is_empty());
+        values
+    }
+
     /// Reports the first key no registered section accepts. Call it after
     /// every owner registered and every module validated its section.
     ///
