@@ -30,6 +30,7 @@ pub fn migrations() -> MigrationSource {
 }
 
 mod enqueue;
+pub mod events;
 pub mod maintenance;
 pub mod metrics;
 pub mod prune;
