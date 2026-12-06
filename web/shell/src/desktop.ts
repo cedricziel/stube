@@ -29,11 +29,11 @@ export function startDesktop(target: HTMLElement, booted: Booted): void {
     contract: CONTRACT_VERSION,
     svelte: shared.svelte,
     manifestSvelte: booted.manifest.runtime.svelte,
-    // The shell's stylesheets, this chunk's included, carry the `@stube/ui` styles that shared
-    // bundles render.
-    sharedCss: [
-      ...document.querySelectorAll<HTMLLinkElement>("link[rel=stylesheet]"),
-    ].map((link) => link.href),
+    // A build links the shell's stylesheets; `vite dev` injects `<style>` elements instead.
+    sharedStyles: () =>
+      document.querySelectorAll<HTMLLinkElement | HTMLStyleElement>(
+        "link[rel=stylesheet], style",
+      ),
   };
   mount(App, { target, props: { booted, shell, loaderOptions } });
 }

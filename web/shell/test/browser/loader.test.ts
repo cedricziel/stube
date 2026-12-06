@@ -2,7 +2,7 @@ import type { ModuleContext } from "@stube/sdk";
 import { createTestContext } from "@stube/sdk/testing";
 import { flushSync, mount, unmount } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ModuleLoader } from "../../src/loader/loader.ts";
+import { type LoaderOptions, ModuleLoader } from "../../src/loader/loader.ts";
 import ModuleView from "../../src/loader/ModuleView.svelte";
 import type { ManifestModule } from "../../src/boot/types.ts";
 
@@ -73,12 +73,14 @@ function show(
 const loaderWith = (
   importModule = (url: string) => import(/* @vite-ignore */ url),
   svelte = { shell: "5.60.2", manifest: "5.60.2" },
+  sharedStyles: NonNullable<LoaderOptions["sharedStyles"]> = () => [],
 ) =>
   new ModuleLoader({
     contract: "1.0.0",
     svelte: svelte.shell,
     manifestSvelte: svelte.manifest,
     importModule,
+    sharedStyles,
   });
 
 afterEach(async () => {
@@ -160,6 +162,41 @@ describe("module loader", () => {
       expect(button && getComputedStyle(button).color).toBe("rgb(255, 0, 0)");
     });
     expect(getComputedStyle(dock).color).not.toBe("rgb(255, 0, 0)");
+  });
+
+  it("shared_link_and_style_elements_reach_the_shadow_root", async () => {
+    const page: (HTMLLinkElement | HTMLStyleElement)[] = [];
+    const view = show(
+      moduleWith("files", RENDERS),
+      loaderWith(undefined, undefined, () => page),
+    );
+    // The page's styles are read at mount, after the loader was created: `vite dev` injects
+    // `<style>` elements as modules load, a build `<link>`s per chunk.
+    const link = Object.assign(document.createElement("link"), {
+      rel: "stylesheet",
+      href: blob("button { color: rgb(0, 128, 0); }", "text/css"),
+    });
+    const style = document.createElement("style");
+    style.textContent = "button { background-color: rgb(0, 0, 255); }";
+    document.head.append(link, style);
+    page.push(link, style);
+    try {
+      await vi.waitFor(() => {
+        const button = moduleButton(view.target);
+        expect(button && getComputedStyle(button).color).toBe("rgb(0, 128, 0)");
+        expect(button && getComputedStyle(button).backgroundColor).toBe(
+          "rgb(0, 0, 255)",
+        );
+      });
+      // Copies, not the page's own elements.
+      expect([link.parentNode, style.parentNode]).toEqual([
+        document.head,
+        document.head,
+      ]);
+    } finally {
+      link.remove();
+      style.remove();
+    }
   });
 
   it("slow_unmount_times_out", async () => {
