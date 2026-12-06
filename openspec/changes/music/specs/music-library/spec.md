@@ -93,9 +93,23 @@ On `dev.stube.files.file.trashed` the module SHALL hide the track from every RES
 - **WHEN** member B, who can view the trashed file's folder, requests the track
 - **THEN** the response is 404 with problem type `urn:stube:problem:not-found`
 
+### Requirement: File renames update the track without re-reading content
+
+On `dev.stube.files.file.updated` whose `changed` contains `name` but not `content`, the module SHALL update the track's file name and path, keep its id, refresh its search document and folder-based album grouping, and SHALL NOT re-read the audio content.
+
+#### Scenario: Untagged file renamed
+
+- **WHEN** a member renames the untagged file `Demo 3.wav` to `Final take.wav`
+- **THEN** the track keeps its id, its title becomes `Final take`, and global search finds it under the new title
+
+#### Scenario: Renamed file of another member's private folder
+
+- **WHEN** member A renames a file in a folder only A can view and member B searches for the new name
+- **THEN** B's results contain no music object for it
+
 ### Requirement: Folder renames and moves update paths
 
-On `dev.stube.files.folder.moved` and on a renaming `dev.stube.files.folder.updated`, the module SHALL rewrite the stored folder path prefix from `old_path` to `path` within the folder's space and refresh affected albums, without re-reading audio content.
+On `dev.stube.files.folder.moved` and on `dev.stube.files.folder.updated` whose `changed` contains `name` or `path`, the module SHALL rewrite the stored folder path prefix from `old_path` to `path` within the folder's space and refresh affected albums, without re-reading audio content.
 
 #### Scenario: Folder renamed
 
