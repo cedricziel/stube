@@ -26,6 +26,8 @@ assert doc["name"] == "stube", doc
 assert isinstance(doc["modules"], list), doc
 print("discovery ok:", doc)
 '
+curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/does-not-exist" | grep -q '^404$'
+grep -qi '^content-type: application/problem+json' "$work/h"
 echo "verify: ok"
 ```
 

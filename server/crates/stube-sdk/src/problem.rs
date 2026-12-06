@@ -211,8 +211,12 @@ impl FieldError {
 }
 
 /// An RFC 9457 problem document, returned as an `application/problem+json` response.
+/// Boxed so that `Result<T, Problem>` stays small.
 #[derive(Debug, Clone)]
-pub struct Problem {
+pub struct Problem(Box<Repr>);
+
+#[derive(Debug, Clone)]
+struct Repr {
     type_: Cow<'static, str>,
     title: Cow<'static, str>,
     status: StatusCode,
@@ -283,14 +287,14 @@ impl Problem {
             status.is_client_error() || status.is_server_error(),
             "a problem needs a 4xx or 5xx status, not {status}"
         );
-        Self {
+        Self(Box::new(Repr {
             type_,
             title: Cow::Borrowed(title),
             status,
             detail: None,
             extensions: Map::new(),
             headers: HeaderMap::new(),
-        }
+        }))
     }
 
     /// Adds a `detail` that says more than the title. An empty detail or one equal to
@@ -298,8 +302,8 @@ impl Problem {
     #[must_use]
     pub fn with_detail(mut self, detail: impl Into<String>) -> Self {
         let detail = detail.into();
-        if !detail.is_empty() && detail != self.title {
-            self.detail = Some(detail);
+        if !detail.is_empty() && detail != self.0.title {
+            self.0.detail = Some(detail);
         }
         self
     }
@@ -311,7 +315,7 @@ impl Problem {
             // A value that cannot be represented as JSON is dropped rather than failing
             // the error response itself.
             if let Ok(value) = serde_json::to_value(value) {
-                self.extensions.insert(key.to_owned(), value);
+                self.0.extensions.insert(key.to_owned(), value);
             }
         }
         self
@@ -320,51 +324,51 @@ impl Problem {
     /// Adds a response header, such as `Allow` or `Retry-After`.
     #[must_use]
     pub fn with_header(mut self, name: http::HeaderName, value: HeaderValue) -> Self {
-        self.headers.append(name, value);
+        self.0.headers.append(name, value);
         self
     }
 
     /// The type URI.
     #[must_use]
     pub fn type_uri(&self) -> &str {
-        &self.type_
+        &self.0.type_
     }
 
     /// The title.
     #[must_use]
     pub fn title(&self) -> &str {
-        &self.title
+        &self.0.title
     }
 
     /// The HTTP status.
     #[must_use]
     pub const fn status(&self) -> StatusCode {
-        self.status
+        self.0.status
     }
 
     /// The detail, if any.
     #[must_use]
     pub fn detail(&self) -> Option<&str> {
-        self.detail.as_deref()
+        self.0.detail.as_deref()
     }
 
     /// The extension members.
     #[must_use]
     pub const fn extensions(&self) -> &Map<String, Value> {
-        &self.extensions
+        &self.0.extensions
     }
 }
 
 impl serde::Serialize for Problem {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut map = serializer.serialize_map(None)?;
-        map.serialize_entry("type", &self.type_)?;
-        map.serialize_entry("title", &self.title)?;
-        map.serialize_entry("status", &self.status.as_u16())?;
-        if let Some(detail) = &self.detail {
+        map.serialize_entry("type", &self.0.type_)?;
+        map.serialize_entry("title", &self.0.title)?;
+        map.serialize_entry("status", &self.0.status.as_u16())?;
+        if let Some(detail) = &self.0.detail {
             map.serialize_entry("detail", detail)?;
         }
-        for (key, value) in &self.extensions {
+        for (key, value) in &self.0.extensions {
             map.serialize_entry(key, value)?;
         }
         map.end()
@@ -375,9 +379,9 @@ impl IntoResponse for Problem {
     fn into_response(self) -> Response {
         // Serializing a map of strings and JSON values cannot fail.
         let body = serde_json::to_vec(&self).unwrap_or_default();
-        let mut response = (self.status, body).into_response();
+        let mut response = (self.0.status, body).into_response();
         let headers = response.headers_mut();
-        headers.extend(self.headers);
+        headers.extend(self.0.headers);
         headers.insert(CONTENT_TYPE, HeaderValue::from_static(PROBLEM_JSON));
         response
     }

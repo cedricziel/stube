@@ -14,8 +14,8 @@ Each group is one PR (under ~500 changed lines). Within a task, write the named 
 
 - [x] 2.1 Add `Problem`, `CoreProblem` and `IntoResponse` (`application/problem+json`); prove with failing tests `problem::tests::renders_rfc9457_members` and `problem::tests::core_registry_maps_each_slug_to_its_status` (all 16 slugs)
 - [x] 2.2 Add `Problem::validation` (`FieldError { pointer, detail }`), `Problem::module`, `Problem::standard`; prove with failing tests `problem::tests::validation_lists_json_pointers`, `problem::tests::module_problem_type_is_namespaced` and `problem::tests::standard_type_uri_is_used_verbatim`
-- [ ] 2.3 Add `IdPath<K>` and `stube_sdk::http::Json<T>`; prove with failing tests `http::tests::malformed_path_id_is_not_found` and `http::tests::malformed_body_id_points_at_field`
-- [ ] 2.4 Set `fallback`, `method_not_allowed_fallback`, `CatchPanicLayer` in `stube::app`; prove with failing tests `tests::unknown_path_returns_not_found_problem`, `tests::wrong_method_returns_405_with_allow`, `tests::panic_returns_internal_problem_without_message`
+- [x] 2.3 Add `IdPath<K>` and `stube_sdk::http::Json<T>`; prove with failing tests `http::tests::malformed_path_id_is_not_found` and `http::tests::malformed_body_id_points_at_field`
+- [x] 2.4 Set `fallback`, `method_not_allowed_fallback`, `CatchPanicLayer` in `stube::app`; prove with failing tests `tests::unknown_path_returns_not_found_problem`, `tests::wrong_method_returns_405_with_allow`, `tests::panic_returns_internal_problem_without_message`
 
 ## 3. Configuration (`stube`)
 
