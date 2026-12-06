@@ -209,13 +209,13 @@ impl TokenVerifiers {
     }
 
     /// Denies the access token `claims` until no verifier would accept it
-    /// any more.
+    /// any more, with room for verifiers whose clocks lag the sweeper's.
     ///
     /// # Errors
     ///
     /// [`DbError`] when the database cannot be written.
     pub(crate) async fn revoke_jti(&self, claims: &AccessClaims) -> Result<(), DbError> {
-        let expires_at = OffsetDateTime::from_unix_timestamp(claims.exp + SKEW)
+        let expires_at = OffsetDateTime::from_unix_timestamp(claims.exp + 2 * SKEW)
             .unwrap_or(time::PrimitiveDateTime::MAX.assume_utc());
         let mut tx = self.0.db.instance_tx().await?;
         sqlx::query(

@@ -177,3 +177,12 @@ async fn unauthenticated_introspection_is_invalid_client() {
     assert_eq!(answer.status, StatusCode::UNAUTHORIZED);
     assert_eq!(answer.error(), Some("invalid_client"));
 }
+
+#[tokio::test]
+async fn access_token_is_inactive_once_expired() {
+    let s = setup().await;
+    // Within the verifiers' skew, but past `exp`.
+    s.fx.clock.advance(time::Duration::seconds(610));
+    let answer = s.introspect(&s.own.str("access_token")).await;
+    assert_eq!(answer.body, json!({ "active": false }));
+}

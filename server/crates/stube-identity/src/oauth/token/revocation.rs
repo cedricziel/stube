@@ -65,7 +65,12 @@ impl TokenEndpoint {
                 .verifiers
                 .check(token, &RESOURCES)
                 .await?
-                .filter(|checked| checked.claims.client_id == client.id)
+                // The verifiers' skew is for other clocks; the issuer
+                // reports its own token inactive once it has expired.
+                .filter(|checked| {
+                    checked.claims.client_id == client.id
+                        && checked.claims.exp > self.0.clock.now().unix_timestamp()
+                })
                 .map(|checked| Introspected {
                     active: true,
                     scope: checked.scopes().join(" "),

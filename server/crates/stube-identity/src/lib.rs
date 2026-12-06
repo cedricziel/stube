@@ -125,7 +125,8 @@ pub enum StartError {
     Db(#[from] stube_db::DbError),
 }
 
-/// How often expired throttle counters are deleted.
+/// How often expired throttle counters, unused dynamic clients and expired
+/// token revocations are deleted.
 const SWEEP_INTERVAL: std::time::Duration = std::time::Duration::from_secs(15 * 60);
 /// How often the signing keys are checked for rotation (design.md §9).
 const ROTATION_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60 * 60);
