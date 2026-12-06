@@ -5,6 +5,7 @@
 import { dirname, isAbsolute, resolve } from "node:path";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import type { Plugin } from "vite";
+import { budgetError, DEFAULT_BUDGET } from "./budget.ts";
 import {
   bundleMetadata,
   type BundleOptions,
@@ -30,6 +31,10 @@ export interface StubeOptions extends BundleOptions {
   readonly runtime?: "shared" | "bundled";
   /** The shell's shared specifiers; default `@stube/sdk/shared-specifiers.json`. */
   readonly shared?: SharedSpecifiers;
+  /** Gzip budget in bytes for the entry and its static imports; default 60 KB. */
+  readonly budget?: number;
+  /** Where the dev server proxies `/api`, `/bff` and `/ui`; default `STUBE_DEV_SERVER`. */
+  readonly devServer?: string;
 }
 
 const SHELL_DIR = `${ROOT}web/shell/`;
@@ -106,11 +111,33 @@ function stubeBundle(options: StubeOptions): Plugin {
       return null;
     },
     generateBundle(_, bundle) {
+      const overBudget = budgetError(
+        options.id,
+        bundle,
+        options.budget ?? DEFAULT_BUDGET,
+      );
+      if (overBudget) this.error(`@stube/vite-plugin: ${overBudget}`);
       this.emitFile({
         type: "asset",
         fileName: "stube-bundle.json",
         source: `${JSON.stringify(bundleMetadata(options, runtime, bundle), null, 2)}\n`,
       });
+    },
+  };
+}
+
+/** In `vite dev`, sends the server's paths to a running Stube server. */
+function stubeDev(options: StubeOptions): Plugin {
+  return {
+    name: "stube:dev",
+    apply: "serve",
+    config: () => {
+      const target = options.devServer ?? process.env["STUBE_DEV_SERVER"];
+      if (!target) return {};
+      const route = { target, changeOrigin: false, ws: true };
+      return {
+        server: { proxy: { "/api": route, "/bff": route, "/ui": route } },
+      };
     },
   };
 }
@@ -124,5 +151,6 @@ export function stube(options: StubeOptions): Plugin[] {
       compilerOptions: { css: "external" },
     }),
     stubeBundle(options),
+    stubeDev(options),
   ];
 }
