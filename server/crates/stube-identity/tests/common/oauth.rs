@@ -33,7 +33,7 @@ pub const TOOL_REDIRECT: &str = "https://tool.example/cb";
 /// A first-party client on the instance's own origin (the web desktop).
 pub const WEB: &str = "stube-web";
 /// Its redirect.
-pub const WEB_REDIRECT: &str = "https://home.example/auth/callback";
+pub const WEB_REDIRECT: &str = "https://home.example/bff/callback";
 
 /// Serves no client metadata document.
 #[derive(Debug)]
@@ -213,15 +213,16 @@ pub async fn dynamic_client(fx: &Fixture) {
     insert_client(fx, TOOL, "dynamic", TOOL_REDIRECT).await;
 }
 
-/// Registers the first-party web client [`WEB`] on the instance's origin.
+/// Seeds the first-party clients, among them the web client [`WEB`].
 pub async fn web_client(fx: &Fixture) {
-    insert_client(fx, WEB, "first_party", WEB_REDIRECT).await;
+    app_client(fx).await;
 }
 
-/// Seeds `stube-app` and `stube-cli`.
+/// Seeds the first-party clients `stube-app`, `stube-web` and `stube-cli`
+/// for [`ISSUER`].
 pub async fn app_client(fx: &Fixture) {
     stube_identity::oauth::clients::Clients::new(fx.db().clone(), fx.clock.clone())
-        .seed_first_party()
+        .seed_first_party(&ISSUER.parse().unwrap())
         .await
         .unwrap();
 }

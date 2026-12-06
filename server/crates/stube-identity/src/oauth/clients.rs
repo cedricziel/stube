@@ -4,7 +4,12 @@
 //! `stube-app` is the public client of the Flutter apps. Its redirects are
 //! the claimed `https` app link (RFC 8252 §7.2) and a private-use scheme
 //! for desktop builds that cannot claim links (§7.1); it has no loopback
-//! redirect. `stube-cli` names the tokens the `stube` binary mints offline
+//! redirect. `stube-web` is the web desktop's backend-for-frontend
+//! (client-architecture amendment I1): confidential, with the single
+//! redirect `<public_url>/bff/callback`, and with no secret anyone could
+//! present, because it obtains tokens only in process through
+//! [`crate::web::WebTokenService`]; over HTTP it is `invalid_client`.
+//! `stube-cli` names the tokens the `stube` binary mints offline
 //! and has no redirects and no grants. First-party clients are rewritten at
 //! every start and cannot be deleted. Which redirects are claimed is part
 //! of this build's first-party definitions, never read from client-supplied
@@ -22,6 +27,10 @@ use crate::tokens::keys::KeyAlg;
 
 /// The mobile and desktop apps' client ID.
 pub const APP_CLIENT_ID: &str = "stube-app";
+/// The web desktop's client ID.
+pub const WEB_CLIENT_ID: &str = "stube-web";
+/// The path of `stube-web`'s redirect, on the instance's own origin.
+pub const WEB_CALLBACK_PATH: &str = "/bff/callback";
 /// The command-line client ID.
 pub const CLI_CLIENT_ID: &str = "stube-cli";
 /// The path of `stube-app`'s claimed redirect, on the app-link host.
@@ -173,9 +182,14 @@ struct Seed {
     redirect_uris: &'static [&'static str],
     claimed: &'static [&'static str],
     grant_types: &'static [&'static str],
+    /// [`AUTH_NONE`], or [`AUTH_CLIENT_SECRET_BASIC`] without a secret for a
+    /// client served only in process.
+    auth_method: &'static str,
+    /// Whether [`WEB_CALLBACK_PATH`] on the instance's origin is its redirect.
+    own_callback: bool,
 }
 
-const FIRST_PARTY: [Seed; 2] = [
+const FIRST_PARTY: [Seed; 3] = [
     Seed {
         id: APP_CLIENT_ID,
         name: "Stube",
@@ -186,6 +200,21 @@ const FIRST_PARTY: [Seed; 2] = [
             GRANT_REFRESH_TOKEN,
             GRANT_TOKEN_EXCHANGE,
         ],
+        auth_method: AUTH_NONE,
+        own_callback: false,
+    },
+    Seed {
+        id: WEB_CLIENT_ID,
+        name: "Stube",
+        redirect_uris: &[],
+        claimed: &[],
+        grant_types: &[
+            GRANT_AUTHORIZATION_CODE,
+            GRANT_REFRESH_TOKEN,
+            GRANT_TOKEN_EXCHANGE,
+        ],
+        auth_method: AUTH_CLIENT_SECRET_BASIC,
+        own_callback: true,
     },
     Seed {
         id: CLI_CLIENT_ID,
@@ -193,6 +222,8 @@ const FIRST_PARTY: [Seed; 2] = [
         redirect_uris: &[],
         claimed: &[],
         grant_types: &[],
+        auth_method: AUTH_NONE,
+        own_callback: false,
     },
 ];
 
@@ -277,24 +308,34 @@ impl Clients {
         Self { db, clock }
     }
 
-    /// Writes the first-party clients as this build defines them (run at
-    /// every start), keeping their creation and last-use times.
+    /// Writes the first-party clients as this build defines them for the
+    /// instance at `public_url` (run at every start), keeping their creation
+    /// and last-use times.
     ///
     /// # Errors
     ///
     /// [`ClientError::IdTaken`] when another kind of client holds a
     /// first-party ID, or [`ClientError::Db`].
-    pub async fn seed_first_party(&self) -> Result<(), ClientError> {
+    pub async fn seed_first_party(&self, public_url: &url::Url) -> Result<(), ClientError> {
         let now = self.clock.now();
+        let callback = format!(
+            "{}{WEB_CALLBACK_PATH}",
+            crate::oauth::metadata::issuer(public_url)
+        );
         let mut tx = self.db.instance_tx().await?;
         for seed in &FIRST_PARTY {
+            let redirect_uris = if seed.own_callback {
+                vec![callback.as_str()]
+            } else {
+                seed.redirect_uris.to_vec()
+            };
             let written = sqlx::query(
                 "INSERT INTO core.oauth_clients \
                  (id, kind, name, redirect_uris, grant_types, auth_method, metadata, created_at) \
-                 VALUES ($1, $2, $3, $4, $5, 'none', '{}', $6) \
+                 VALUES ($1, $2, $3, $4, $5, $7, '{}', $6) \
                  ON CONFLICT (id) DO UPDATE SET kind = EXCLUDED.kind, name = EXCLUDED.name, \
                  redirect_uris = EXCLUDED.redirect_uris, grant_types = EXCLUDED.grant_types, \
-                 auth_method = 'none', secret_hash = NULL, service_account_id = NULL, \
+                 auth_method = EXCLUDED.auth_method, secret_hash = NULL, service_account_id = NULL, \
                  allowed_scopes = NULL, metadata = EXCLUDED.metadata, metadata_expires_at = NULL, \
                  id_token_alg = DEFAULT \
                  WHERE oauth_clients.kind = EXCLUDED.kind",
@@ -302,9 +343,10 @@ impl Clients {
             .bind(seed.id)
             .bind(ClientKind::FirstParty.as_str())
             .bind(seed.name)
-            .bind(seed.redirect_uris)
+            .bind(&redirect_uris)
             .bind(seed.grant_types)
             .bind(now)
+            .bind(seed.auth_method)
             .execute(tx.conn())
             .await?;
             // Another kind of client holding a first-party ID is never taken over.

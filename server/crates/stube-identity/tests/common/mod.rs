@@ -194,6 +194,21 @@ impl Fixture {
         .router()
     }
 
+    /// The web client's in-process token service for `https://home.example`,
+    /// with signing keys created.
+    pub async fn web_token_service(&self) -> stube_identity::web::WebTokenService {
+        let keys = self.signing_keys();
+        keys.rotate().await.unwrap();
+        stube_identity::oauth::token::TokenEndpoint::new(
+            self.db().clone(),
+            stube_identity::oauth::clients::Clients::new(self.db().clone(), self.clock.clone()),
+            keys,
+            &oauth::ISSUER.parse().unwrap(),
+            self.clock.clone(),
+        )
+        .web_token_service()
+    }
+
     /// The published JWK Set's keys.
     pub async fn jwks(&self) -> Vec<serde_json::Value> {
         self.signing_keys().jwks().await.unwrap()["keys"]

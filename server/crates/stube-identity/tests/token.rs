@@ -7,10 +7,11 @@ pub mod common;
 
 use common::Fixture;
 use common::oauth::{
-    Browser, TOOL, TOOL_REDIRECT, VERIFIER, WEB, claims, code_for, dynamic_client, exchange,
-    token_request, web_client,
+    Browser, TOOL, TOOL_REDIRECT, VERIFIER, app_client, claims, code_for, dynamic_client, exchange,
+    token_request,
 };
 use http::{StatusCode, header};
+use stube_identity::oauth::clients::APP_CLIENT_ID;
 
 /// A signed-in member of a household, a client and the token endpoint.
 struct Setup {
@@ -163,7 +164,7 @@ async fn wrong_verifier_is_invalid_grant() {
 #[tokio::test]
 async fn code_replay_revokes_family_sid() {
     let s = setup().await;
-    web_client(&s.fx).await;
+    app_client(&s.fx).await;
     let code = code_for(
         &s.browser,
         TOOL,
@@ -179,7 +180,7 @@ async fn code_replay_revokes_family_sid() {
     let sid: uuid::Uuid = claims["sid"].as_str().unwrap().parse().unwrap();
 
     // Presented again, even by another client, it revokes the family.
-    let replay = exchange(&s.router, WEB, TOOL_REDIRECT, &code).await;
+    let replay = exchange(&s.router, APP_CLIENT_ID, TOOL_REDIRECT, &code).await;
     assert_eq!(replay.status, StatusCode::BAD_REQUEST);
     assert_eq!(replay.error(), Some("invalid_grant"));
 

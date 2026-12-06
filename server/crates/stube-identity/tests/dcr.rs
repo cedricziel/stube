@@ -242,7 +242,10 @@ async fn eleventh_registration_rate_limited() {
 async fn unused_dynamic_clients_are_swept() {
     let fx = Fixture::new().await;
     let clients = Clients::new(fx.db().clone(), fx.clock.clone());
-    clients.seed_first_party().await.unwrap();
+    clients
+        .seed_first_party(&common::oauth::ISSUER.parse().unwrap())
+        .await
+        .unwrap();
     let router = router(&fx);
     let (_, _, unused) = post(&router, [192, 0, 2, 1], &mcp_client()).await;
     let (_, _, used) = post(&router, [192, 0, 2, 1], &mcp_client()).await;
