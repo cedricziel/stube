@@ -2,6 +2,7 @@
 //! household isolation.
 
 mod household;
+pub mod household_modules;
 pub mod households;
 mod instance;
 pub mod invariants;
@@ -29,12 +30,17 @@ pub(crate) const CORE_DB_0001: Migration = Migration {
     sql: include_str!("../migrations/0001_tenancy.sql"),
 };
 
-static CORE_DB_MIGRATIONS: [Migration; 2] = [
+static CORE_DB_MIGRATIONS: [Migration; 3] = [
     CORE_DB_0001,
     Migration {
         version: 2,
         name: "sealing_keys",
         sql: include_str!("../migrations/0002_sealing_keys.sql"),
+    },
+    Migration {
+        version: 3,
+        name: "household_modules",
+        sql: include_str!("../migrations/0003_household_modules.sql"),
     },
 ];
 
