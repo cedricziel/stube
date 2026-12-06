@@ -157,6 +157,7 @@ pub struct Identity {
     pages: pages::Pages,
     protocol: axum::Router,
     web_tokens: web::WebTokenService,
+    verifiers: tokens::verify::TokenVerifiers,
     api: api::ApiServices,
     _background: std::sync::Arc<Background>,
 }
@@ -305,6 +306,7 @@ impl Identity {
             clock.clone(),
         );
         let web_tokens = token_endpoint.web_token_service();
+        let verifiers = token_endpoint.token_verifiers();
         let protocol = oauth::metadata::router(&server_url, keys.clone())
             .merge(registration)
             .merge(token_endpoint.router())
@@ -318,6 +320,7 @@ impl Identity {
             pages,
             protocol,
             web_tokens,
+            verifiers,
             api,
             _background: std::sync::Arc::new(background),
         })
@@ -335,6 +338,16 @@ impl Identity {
     #[must_use]
     pub fn web_token_service(&self) -> web::WebTokenService {
         self.web_tokens.clone()
+    }
+
+    /// The bearer token verifier for `resource`, which accepts only tokens
+    /// issued for it (design.md §4).
+    #[must_use]
+    pub fn token_verifier(
+        &self,
+        resource: tokens::verify::Resource,
+    ) -> std::sync::Arc<dyn stube_sdk::TokenVerifier> {
+        self.verifiers.verifier(resource)
     }
 
     /// The services behind the `/api/v1` routes; fill the

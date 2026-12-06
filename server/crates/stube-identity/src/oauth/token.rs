@@ -44,10 +44,8 @@ use crate::oauth::clients::{
 };
 use crate::oauth::metadata::issuer;
 use crate::oauth::no_store;
-use crate::tokens::jwt::{
-    ACCESS_TYP, AccessClaims, AccessGrant, ID_TYP, TOKEN_LIFETIME, TokenKind, sign,
-    verify_signature,
-};
+use crate::tokens::jwt::{ACCESS_TYP, AccessGrant, ID_TYP, TOKEN_LIFETIME, TokenKind, sign};
+use crate::tokens::verify::{Checked, Resource, TokenVerifiers};
 use crate::tokens::keys::{KeyAlg, KeyError, SigningKeys};
 
 /// A refresh token unused this long expires.
@@ -57,8 +55,6 @@ pub const REFRESH_ABSOLUTE: Duration = Duration::days(90);
 /// A revoked `sid` is kept until every access token it could name has
 /// expired, with room for the verifiers' clock skew.
 const REVOKED_SID_KEEP: Duration = Duration::seconds(TOKEN_LIFETIME.whole_seconds() + 60);
-/// Clock skew accepted on an access token's `exp`.
-const SKEW: i64 = 30;
 /// The largest token request body.
 const MAX_BODY: usize = 16 * 1024;
 
@@ -75,6 +71,7 @@ struct Inner {
     issuer: String,
     api_resource: String,
     mcp_resource: String,
+    verifiers: TokenVerifiers,
 }
 
 impl std::fmt::Debug for TokenEndpoint {
@@ -230,7 +227,7 @@ type StandingRow = (String, String, Option<String>, bool, bool, Option<String>);
 
 /// The account behind a grant, as it stands now.
 pub(crate) struct Standing {
-    role: Option<Role>,
+    pub(crate) role: Option<Role>,
     username: String,
     display_name: String,
     email: Option<String>,
@@ -317,6 +314,7 @@ impl TokenEndpoint {
     ) -> Self {
         let issuer = issuer(public_url);
         Self(Arc::new(Inner {
+            verifiers: TokenVerifiers::new(db.clone(), keys.clone(), public_url, clock.clone()),
             throttle: Throttle::new(db.clone()),
             db,
             clients,
@@ -738,6 +736,12 @@ impl TokenEndpoint {
         &self.0.api_resource
     }
 
+    /// The verifiers of the access tokens this endpoint issues.
+    #[must_use]
+    pub fn token_verifiers(&self) -> TokenVerifiers {
+        self.0.verifiers.clone()
+    }
+
     /// `stube-web`'s redirect URI.
     pub(crate) fn web_redirect_uri(&self) -> String {
         format!(
@@ -750,46 +754,14 @@ impl TokenEndpoint {
     /// The `UserInfo` claims for the access token `token`: `None` when the
     /// token is not valid, `Some(None)` when it lacks `openid`.
     async fn userinfo_claims(&self, token: &str) -> Result<Option<Option<Value>>, Failure> {
-        let jwks = self.0.keys.jwks().await?;
-        let keys = jwks["keys"].as_array().map_or(&[][..], Vec::as_slice);
-        let Ok(verified) = verify_signature(token, keys) else {
-            return Ok(None);
-        };
-        let Ok(claims) = serde_json::from_value::<AccessClaims>(verified.claims) else {
-            return Ok(None);
-        };
-        let now = self.0.clock.now().unix_timestamp();
-        if verified.typ != ACCESS_TYP
-            || verified.alg != KeyAlg::EdDSA
-            || claims.iss != self.0.issuer
-            || (claims.aud != self.0.api_resource && claims.aud != self.0.mcp_resource)
-            || claims.exp + SKEW <= now
-            || claims.kind == TokenKind::Link
-        {
-            return Ok(None);
-        }
-        let (Ok(account), Ok(household)) = (
-            claims.sub.parse::<AccountId>(),
-            claims
-                .hh
-                .as_deref()
-                .map(str::parse::<HouseholdId>)
-                .transpose(),
-        ) else {
-            return Ok(None);
-        };
-        let mut tx = self.0.db.instance_tx().await?;
-        let revoked: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM core.revoked_jti WHERE jti = $1) \
-                 OR EXISTS (SELECT 1 FROM core.revoked_sids WHERE sid = $2)",
-        )
-        .bind(claims.jti)
-        .bind(claims.sid)
-        .fetch_one(tx.conn())
-        .await?;
-        let standing = standing(&mut tx, account, household).await?;
-        tx.commit().await?;
-        let Some(standing) = standing.filter(|_| !revoked) else {
+        let Some(Checked {
+            claims, standing, ..
+        }) = self
+            .0
+            .verifiers
+            .check(token, &[Resource::Api, Resource::Mcp])
+            .await?
+        else {
             return Ok(None);
         };
         let scopes: Vec<String> = claims.scope.split(' ').map(str::to_owned).collect();
@@ -925,7 +897,7 @@ fn offers_refresh(client: &Client, scopes: &[String]) -> bool {
 /// The account's standing for a grant bound to `household`: active, and a
 /// member of that live household (or, without a household, still an
 /// instance admin). `None` when the grant may no longer be used.
-async fn standing(
+pub(crate) async fn standing(
     tx: &mut InstanceTx,
     account: AccountId,
     household: Option<HouseholdId>,
