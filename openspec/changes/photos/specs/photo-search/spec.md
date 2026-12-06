@@ -8,17 +8,17 @@ Makes photos, videos and albums findable by text, place, camera, people and (whe
 
 ### Requirement: Assets and albums are search documents
 
-Photos SHALL declare search sources for `photos/asset` and `photos/album` (permission `view`) and submit a document in every changing transaction. Asset documents SHALL hold description, file name, folder, place names, camera, person names from the hook and capture month; facets `kind`, `year`, `country`, `camera`, `person`; and the embedding when present and `semantic_search` is on. Motion partners and trashed assets SHALL not be returned.
+Photos SHALL declare search sources for `photos/asset` and `photos/album` (permission `view`) and submit a document in every changing transaction. Asset documents SHALL hold description, file name, folder, place names, camera and capture month, and no person names or ids; facets `kind`, `year`, `country`, `camera`; and the embedding when present and `semantic_search` is on. Motion partners and trashed assets SHALL not be returned.
 
 #### Scenario: Find by place
 
 - **WHEN** a member searches "Ljubljana" through `GET /api/v1/search`
 - **THEN** their visible photos geocoded to Ljubljana are returned as `photos/asset` results
 
-#### Scenario: Find by person name
+#### Scenario: Guest cannot find photos by person name
 
-- **WHEN** a member searches "Grandma"
-- **THEN** visible photos whose `document_extras` name the person "Grandma" are returned
+- **WHEN** a guest who can view photos of the person "Grandma" searches "Grandma"
+- **THEN** no `photos/asset` result matches on the name and no result carries a person id, because asset documents hold no person data
 
 #### Scenario: Invisible photo
 
@@ -76,7 +76,7 @@ The photos crate SHALL define `PhotoIntelligence`, the only coupling to photo-in
 #### Scenario: Extras reach search
 
 - **WHEN** photo-intelligence calls `PhotosStore::resubmit_documents` after storing an embedding and naming a person
-- **THEN** the asset's search document is re-submitted at a higher revision with the embedding and the person name from `document_extras`
+- **THEN** the asset's search document is re-submitted at a higher revision with the embedding from `document_extras` and without the person name
 
 #### Scenario: Wrong dimension
 

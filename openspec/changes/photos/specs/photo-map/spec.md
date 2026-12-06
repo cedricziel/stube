@@ -47,7 +47,7 @@ Shows where photos were taken on a map that works without any external service, 
 
 ### Requirement: Reverse geocoding is offline
 
-Photos SHALL name an asset's place (nearest populated place within 50 km, first-level region, ISO 3166-1 country code and English names) from a locally installed GeoNames extract, and SHALL make no network request for geocoding. Without the dataset, assets SHALL keep coordinates without place names and `GET /api/photos/v1/status` SHALL report geocoding as unavailable; when the dataset appears later, a recurring job SHALL fill the missing names.
+Photos SHALL name an asset's place (nearest place within 50 km, region, country code, English names) from the GeoNames extract distribution's geo-data fetch places in `/data/photos/geonames/`, with no download step and no network request of its own. Without the dataset, assets SHALL keep coordinates, `GET /api/photos/v1/status` SHALL report geocoding unavailable, and a recurring job SHALL fill names once it appears.
 
 #### Scenario: Photo in Ljubljana
 
@@ -71,7 +71,7 @@ Photos SHALL name an asset's place (nearest populated place within 50 km, first-
 
 ### Requirement: Basemap works offline, external tiles are opt-in
 
-`GET /api/photos/v1/map/basemap` SHALL serve a bundled public-domain GeoJSON basemap with immutable caching. `GET /api/photos/v1/map/config` SHALL return the basemap URL and, only when the instance configures `[modules.photos.map] tile_url`, that tile source with its attribution. Share-link principals SHALL always get the offline basemap only.
+`GET /api/photos/v1/map/basemap` SHALL serve the public-domain GeoJSON basemap that distribution's geo-data fetch places in `/data/photos/basemap/`, with immutable caching, and SHALL answer 404 `urn:stube:problem:not-found` while it is absent. `GET /api/photos/v1/map/config` SHALL return the basemap URL and, only when the instance configures `[modules.photos.map] tile_url`, that tile source with its attribution. Share-link principals SHALL always get the offline basemap only.
 
 #### Scenario: Default instance
 
@@ -87,3 +87,8 @@ Photos SHALL name an asset's place (nearest populated place within 50 km, first-
 
 - **WHEN** a request without credentials asks for the map config
 - **THEN** the response is 401 with problem type `urn:stube:problem:unauthenticated`
+
+#### Scenario: Basemap not fetched yet
+
+- **WHEN** the geo-data fetch has not run and a member requests the basemap
+- **THEN** the response is 404 with problem type `urn:stube:problem:not-found` and the map view shows clusters on a plain background

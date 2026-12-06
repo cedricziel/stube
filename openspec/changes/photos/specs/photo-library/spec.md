@@ -42,7 +42,7 @@ The `photos` module SHALL maintain exactly one `photos/asset` per image or video
 
 ### Requirement: Asset lifecycle follows the file
 
-An asset SHALL follow its file: a new file version SHALL re-run extraction and derivation while keeping user overrides and per-account state; a move SHALL update the asset's path without re-extraction; a trashed file SHALL hide the asset from every listing until restored; a deleted file SHALL delete the asset, its authorization tuples, its album memberships, its faces and its blob references in one transaction and publish `dev.stube.photos.asset.deleted`.
+An asset SHALL follow its file: a new version SHALL re-run extraction and derivation keeping overrides and per-account state; a move or rename of the file or a folder above it SHALL update the path without re-extraction; a trashed file SHALL hide the asset until restored; a deleted file SHALL delete the asset, its tuples, album items and blob references in one transaction and publish `dev.stube.photos.asset.deleted`.
 
 #### Scenario: File replaced with a new version
 
@@ -63,6 +63,16 @@ An asset SHALL follow its file: a new file version SHALL re-run extraction and d
 
 - **WHEN** Files publishes `file.deleted` for a file whose asset is in two albums
 - **THEN** the asset and its album items are gone, the intelligence hook's `asset_deleted` ran in the same transaction, its derivative and sidecar blobs are released, `Authz::remove_object` has run for it, and `dev.stube.photos.asset.deleted` is published
+
+#### Scenario: File renamed
+
+- **WHEN** Files publishes `file.updated` with `changed: ["name"]` renaming `IMG_1.JPG` to `Lake.JPG`
+- **THEN** the asset's file name and path are updated, its sidecar and Live Photo pairing are re-evaluated, its search document is re-submitted, and no extraction job runs
+
+#### Scenario: Folder renamed
+
+- **WHEN** Files publishes `dev.stube.files.folder.updated` with `changed: ["name"]`, `old_path` `Camera` and `path` `Phone camera`
+- **THEN** every asset under `Camera/` has its path under `Phone camera/`
 
 #### Scenario: Folder moved
 

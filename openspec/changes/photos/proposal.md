@@ -6,7 +6,7 @@ Photos is an MVP must-have: family and friends want a timeline of everything the
 
 ## What Changes
 
-A new feature **module** `photos` (crate `server/crates/stube-photos`, `kind = "module"`, commit scope `photos`), built only on the public SDK. It is not a core addition. Capabilities: `db, blobs, search, activity, jobs, events, mcp, authz, scratch, notify`, plus `content_reads: ["files/file"]`.
+A new feature **module** `photos` (crate `server/crates/stube-photos`, `kind = "module"`, commit scope `photos`), built only on the public SDK. It is not a core addition. Capabilities: `db, blobs, search, activity, jobs, events, mcp, authz, scratch`, plus `content_reads: ["files/file"]`.
 
 - **Library from Files.** A `backfill: true` subscriber on `dev.stube.files.file.*` (and the folder events that move or remove subtrees) creates one `photos/asset` per image or video file, including files on external read-only mounts, and pairs Live Photo videos and XMP sidecar files with their image. Originals are read through Files' object-content service (`read` in jobs, `read_for` with the asset as `via` in requests), never copied.
 - **Metadata.** EXIF (incl. HEIC/AVIF/RAW containers), embedded XMP, XMP sidecar files (`IMG_1.JPG.xmp` and `IMG_1.xmp`), and video container metadata (QuickTime/ISO BMFF, Matroska) give capture time with time zone, GPS, dimensions, orientation, camera and lens, duration and description. User edits are stored as overrides and written as a Stube XMP sidecar blob whose path hint sits next to the original (portability principle).
@@ -14,11 +14,11 @@ A new feature **module** `photos` (crate `server/crates/stube-photos`, `kind = "
 - **Timeline.** Month buckets with counts and per-bucket ETags for the scrubber and for client sync, bucket contents with aspect ratios and ThumbHashes for fast scrolling, and a keyset-paginated asset listing with filters; views `timeline`, `favourites`, `archive` and `hidden` (assets whose file is in Files' trash disappear until restored).
 - **Per-account state.** Favourite, archive and hide per account; the hidden view needs recent authentication.
 - **Albums.** Manual albums with owner, editors and viewers, shared with members, groups, the whole household or share links (through authorization's share endpoints), with per-album link options (download originals, show location). Single photos are shared by link too (`viewer` with `core/link` on the asset, location stripped).
-- **Map.** Server-side clusters over a bounding box and zoom, offline reverse geocoding from a bundled GeoNames extract (decision: offline, in scope), and a basemap that works offline with an optional admin-configured tile source.
+- **Map.** Server-side clusters over a bounding box and zoom, offline reverse geocoding from a GeoNames extract fetched by distribution's geo-data one-shot (decision: offline, in scope), and a basemap that works offline with an optional admin-configured tile source.
 - **People surfaces.** The people UI on photo-intelligence's `/persons` API, the route `/photos/person/{id}`, the `person=` filter, MWG face regions in sidecars and export, and the household settings `face_recognition` and `semantic_search`. Persons and faces (data, type, API, tools, events, opt-out purge) are photo-intelligence's (reconciliation F2).
 - **Intelligence hook.** A Rust extension point inside the photos crate (`PhotoIntelligence`) that photo-intelligence implements: `preview_ready()` in Photos' transaction, search-document extras, named regions, the person filter and the `intelligence` section of `GET /status`. It is the only coupling between the two changes. Photos defines no ML.
-- **Search.** A `SearchSource` for `photos/asset` and `photos/album` (place names, camera, description, people names, facets; embeddings when photo-intelligence supplies them) and a Photos search endpoint that is a thin facade over core search returning timeline-ready items.
-- **Activity, events, export.** Album activities; CloudEvents for assets and albums; the notification kind "album shared with you"; a `SnapshotSource` for assets; an `Exporter` writing albums as folders with XMP sidecars and a JSON Lines library file.
+- **Search.** A `SearchSource` for `photos/asset` and `photos/album` (place names, camera, description, facets, no person data; embeddings when photo-intelligence supplies them) and a Photos search endpoint that is a thin facade over core search returning timeline-ready items.
+- **Activity, events, export.** Album activities; CloudEvents for assets and albums (album shares are notified by the core); a `SnapshotSource` for assets; an `Exporter` writing albums as folders with XMP sidecars and a JSON Lines library file.
 - **Web UI.** The module's web bundle (Svelte 5, client-architecture contract): timeline with month scrubber, viewer, albums, map, people, search, public shared-album view; mobile collapse.
 - **Mobile API.** What the Flutter Photos app needs: content-hash lookup to mark backed-up items (backup itself goes through Files' resumable upload into `Photos/<device name>/`), bucket sync with ETags, derivatives with immutable caching, and the same album, people and map endpoints.
 
@@ -59,7 +59,7 @@ Tools `photos_list_assets`, `photos_get_asset`, `photos_update_asset`, `photos_s
 - `photo-derivatives`: thumbnails, previews, poster frames, ThumbHash, formats and negotiation, sandboxed decoding, caching, failure states.
 - `photo-timeline`: month buckets, bucket contents, ETag sync, keyset listing and filters, view semantics.
 - `photo-map`: GPS clusters, offline reverse geocoding, map configuration and basemap.
-- `photo-albums`: album CRUD, membership, sharing roles and share-link behaviour (albums and single assets), activity, events and the "album shared with you" notification.
+- `photo-albums`: album CRUD, membership, sharing roles and share-link behaviour (albums and single assets), activity and events.
 - `photo-people`: the person filter, MWG face export, face settings and the intelligence hook's person surfaces (data and API owned by photo-intelligence).
 - `photo-search`: search source documents, the Photos search facade, and the semantic half of the intelligence hook.
 - `photos-web-ui`: the Photos web module behaviour on the client-architecture contract.
@@ -70,7 +70,7 @@ None (no main specs exist yet). The design states amendments to core-foundation'
 
 ## Dependencies
 
-Requires the eight core changes and, from other MVP changes (checked `Requires:` lines in tasks.md): `files` (content service incl. `read_for`, events and snapshots, `files/file` type, the core amendment for job/event-scope writes, household purge), `music` groups 1–2 (`scratch`), `client-architecture` (module contract, drag and drop, public share page), `notifications-and-outbound` (`notify`), `distribution` (runtime packages, geo data fetch) and `photo-intelligence` (implements the hook, owns persons and faces). `mobile-apps` consumes the API. Details in design.md "Cross-change needs", reconciled with `docs/mvp-reconciliation.md`.
+Requires the eight core changes and, from other MVP changes (checked `Requires:` lines in tasks.md): `files` (content service incl. `read_for`, events and snapshots, `files/file` type, the core amendment for job/event-scope writes, household purge), `music` groups 1–2 (`scratch`), `client-architecture` (module contract, drag and drop, public share page), `distribution` (runtime packages, geo data fetch) and `photo-intelligence` (implements the hook, owns persons and faces). `mobile-apps` consumes the API. Details in design.md "Cross-change needs", reconciled with `docs/mvp-reconciliation.md`.
 
 ## Impact
 

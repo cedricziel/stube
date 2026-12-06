@@ -4,9 +4,9 @@ Each group is one PR (< ~500 changed lines), commit scope `photos` unless noted.
 
 ## 1. Crate scaffold, manifest and configuration
 
-Requires: core-foundation group 4 ("Manifest and registry (`stube-sdk`)"), core-foundation group 5 ("Contributions registry and core pseudo-module (`stube-sdk`, `stube`)"), files group 1 ("SDK: object content contract"), music group 1 ("Scratch contract in stube-sdk"), notifications-and-outbound group 3 ("`notify` contract, reserved ids and core capabilities").
+Requires: core-foundation group 4 ("Manifest and registry (`stube-sdk`)"), core-foundation group 5 ("Contributions registry and core pseudo-module (`stube-sdk`, `stube`)"), files group 1 ("SDK: object content contract"), music group 1 ("Scratch contract in stube-sdk").
 
-- [ ] 1.1 Create `server/crates/stube-photos` (`kind = "module"`, depends on `stube-sdk` only) with the D1 manifest (capabilities incl. `scratch`, `notify`, `content_reads: ["files/file"]`) and Cargo feature `photos` in `stube`; prove with `manifest::tests::declares_expected_capabilities`, `registry_accepts_photos_module`, and the architecture check passing.
+- [ ] 1.1 Create `server/crates/stube-photos` (`kind = "module"`, depends on `stube-sdk` only) with the D1 manifest (capabilities incl. `scratch`, no `notify`, and the manifest field `content_reads: ["files/file"]`) and Cargo feature `photos` in `stube`; prove with `manifest::tests::declares_expected_capabilities`, `registry_accepts_photos_module`, and the architecture check passing.
 - [ ] 1.2 Add `config.rs` for `[modules.photos]` (D19 keys, defaults, ranges) and `validate_config` checking tool paths; prove with `config::tests::defaults_apply`, `decode_memory_out_of_range_is_rejected`, `missing_ffmpeg_fails_naming_key`, `unknown_key_fails_startup`.
 - [ ] 1.3 Add the fake Files module to `server/crates/stube-testkit` (events with Files' data shape, snapshot source, `files/file` type with `view`/`edit`/`share`, in-memory content source with an "offline" switch) and a fake `PhotoIntelligence` for this change's tests; prove with `testkit::fake_files::tests::emits_created_with_version`.
 
@@ -33,7 +33,7 @@ Requires: jobs-and-events group 11 ("Event outbox"), jobs-and-events group 13 ("
 Requires: files group 34 ("Core: writes from job and event scopes")
 
 - [ ] 5.1 Add subscriber `photos.files` (`backfill: true`) creating and updating asset rows (`content_blake3` from `data.blake3`), `source` tuples written in the event scope, and `asset.created` events; prove with `ingest::tests::created_event_makes_pending_asset`, `snapshot_backfill_indexes_existing_files`, `redelivery_is_idempotent`, `non_media_ignored`, `external_file_indexed`, `disabled_module_creates_nothing`, `no_owner_tuple_written`.
-- [ ] 5.2 Handle `updated`, `moved`, `trashed`, `restored`, `deleted` and folder events (D3), including `remove_object`, blob release and `asset.deleted`; prove with `lifecycle::tests::new_version_keeps_overrides`, `move_updates_path_without_extract`, `trashed_hidden_everywhere`, `restore_keeps_albums`, `delete_releases_blobs_and_tuples`, `delete_calls_hook_asset_deleted`, `folder_move_uses_old_path_and_path`.
+- [ ] 5.2 Handle `updated`, `moved`, `trashed`, `restored`, `deleted` and folder events (D3), including `remove_object`, blob release and `asset.deleted`; prove with `lifecycle::tests::new_version_keeps_overrides`, `move_updates_path_without_extract`, `trashed_hidden_everywhere`, `restore_keeps_albums`, `delete_releases_blobs_and_tuples`, `delete_calls_hook_asset_deleted`, `folder_move_uses_old_path_and_path`, `folder_rename_rewrites_path`, `file_rename_updates_path_without_extract`.
 
 ## 6. Extraction job, sidecar pairing and Live Photos
 
@@ -46,11 +46,13 @@ Requires: jobs-and-events group 3 ("Enqueue, dedup and fairness"), files group 2
 
 Requires: blob-storage group 1 ("Contract types in stube-sdk"), blob-storage group 5 ("Reference, release and charges"), music group 2 ("Scratch provider in stube"), distribution group 11 ("Server image").
 Requires: files group 34 ("Core: writes from job and event scopes")
+Requires: distribution group 12 ("ML wiring, model fetch and geo data")
 
 - [ ] 7.1 Implement `derive::sandbox` (child processes, rlimits, timeout, network isolation, pixel check); prove with `sandbox::tests::kills_on_timeout`, `refuses_over_max_pixels_before_decode`, `no_network_in_child` (Linux only), `memory_limit_fails_decode`.
 - [ ] 7.2 Implement `photos.derive` (thumb, preview, poster, extra formats, ThumbHash, metadata stripping, blob put/reference/release, failure codes); prove with `derive::tests::heic_oriented_sizes`, `no_upscale`, `video_poster_at_one_second`, `avif_variant_when_configured`, `raw_uses_embedded_preview`, `outputs_have_no_exif`, `regeneration_releases_old_blobs`, `failure_sets_error_code`, `charged_to_household`, `receipt_reference_in_job_scope`, `external_file_gets_blake3`, `preview_ready_called_in_final_tx`.
 - [ ] 7.3 Add `GET /assets/{id}/thumbnail/{variant}` with negotiation and caching (D6); prove with `http::tests::accept_avif_served`, `fallback_to_primary_format`, `immutable_with_matching_v`, `if_none_match_304`, `pending_is_derivative_unavailable_problem`, `denied_thumbnail_is_404_problem`.
 - [ ] 7.4 Add Photos' lines to `deploy/image/runtime-packages.txt` (`libvips-tools` with libheif, libde265, libavif, libwebp, libjpeg-turbo, libraw; `ffmpeg`) (scope `ci`); prove with distribution's image-build test extended by `image::tests::runtime_packages_include_photos_tools` and a container smoke check that `vips --vips-config` lists heif and `ffprobe -version` runs.
+- [ ] 7.5 Add the GeoNames (`cities1000`, `admin1CodesASCII`, `countryInfo`) and Natural Earth basemap entries (URL with an immutable revision, SHA-256, licence, target `photos/geonames/` or `photos/basemap/`) to `deploy/image/datasets.lock`, and map `[modules.photos.geocoding] dataset` and `[modules.photos.map] basemap` to `/data/photos/geonames/` and `/data/photos/basemap/` (scope `ci`); prove with `scripts/tests/test_check_deploy.py::test_photos_dataset_entries_are_pinned` and `config::tests::geo_defaults_match_distribution_layout`.
 
 ## 8. Stube XMP sidecar writes
 
@@ -62,10 +64,9 @@ Requires: files group 34 ("Core: writes from job and event scopes")
 ## 9. Offline geocoding and map
 
 Requires: api-gateway group 1 ("stube-sdk: extractors and route contracts (scope `core`)").
-Requires: distribution group 12 ("ML wiring, model fetch and geo data")
 
-- [ ] 9.1 Implement `geo::Geocoder` (dataset loader with checksum, k-d tree, 50 km rule) and recurring `photos.geocode-backfill`; prove with `geo::tests::ljubljana`, `ocean_has_no_city`, `missing_dataset_disables`, `backfill_fills_names_once`, `no_outbound_connections`.
-- [ ] 9.2 Add `GET /map/clusters`, `GET /map/config`, `GET /map/basemap`; prove with `map::tests::world_counts_sum`, `street_level_singletons`, `antimeridian_box`, `private_location_excluded`, `invalid_box_is_validation_problem`, `link_principal_is_403_problem`, `tile_url_only_when_configured`, `unauthenticated_is_401_problem`.
+- [ ] 9.1 Implement `geo::Geocoder` (loader for the `/data/photos/geonames/` layout of distribution's geo-data fetch, k-d tree, 50 km rule; no download step) and recurring `photos.geocode-backfill`; prove with `geo::tests::ljubljana`, `ocean_has_no_city`, `missing_dataset_disables`, `backfill_fills_names_once`, `no_outbound_connections`.
+- [ ] 9.2 Add `GET /map/clusters`, `GET /map/config`, `GET /map/basemap`; prove with `map::tests::world_counts_sum`, `street_level_singletons`, `antimeridian_box`, `private_location_excluded`, `invalid_box_is_validation_problem`, `link_principal_is_403_problem`, `tile_url_only_when_configured`, `basemap_absent_is_404_problem`, `basemap_read_from_data_photos_basemap`, `unauthenticated_is_401_problem`.
 
 ## 10. Asset reads, originals and lookup
 
@@ -91,12 +92,11 @@ Requires: authorization group 6 ("Listing").
 
 ## 13. Albums
 
-Requires: search-and-activity group 2 ("Activity contracts and WIT"), authorization group 11 ("Share links: create, list, revoke"), identity group 25 ("Share-link tokens"), authorization group 13 ("CloudEvents for sharing"), notifications-and-outbound group 16 ("`stube-notify`: kinds, preferences resolution and `Notify::send`").
+Requires: search-and-activity group 2 ("Activity contracts and WIT"), authorization group 11 ("Share links: create, list, revoke"), identity group 25 ("Share-link tokens").
 
 - [ ] 13.1 Add migration `0002_albums.sql` and the album service (create, read, patch, delete, list with counts and roles, activities, events); prove with `albums::tests::create_makes_owner_and_activity`, `guest_create_is_403_problem`, `admin_private_album_is_404_problem`, `viewer_rename_is_403_problem`, `editor_delete_is_403_problem`, `stale_rename_is_412_problem`, `blank_title_is_validation_problem`, `retried_create_one_album`, `delete_keeps_assets_and_revokes_links`.
 - [ ] 13.2 Add item add/remove/list (limits, `in_album` tuples, skipped reasons, sort, trashed exclusion); prove with `albums::tests::add_skips_invisible`, `viewer_sees_added_private_photo`, `viewer_add_is_403_problem`, `album_limit_problem`, `retried_add_one_activity`, `remove_hides_from_album_only_viewer`, `trashed_item_not_listed`.
 - [ ] 13.3 Implement link-principal behaviour for album and single-asset links (`link_allow_download`, `link_show_location`, no faces, never location for single assets) end to end with redeemed links; prove with `links::tests::link_lists_album_and_previews`, `link_original_denied_without_download`, `link_other_asset_is_404_problem`, `revoked_link_is_401_problem`, `single_asset_link_creation_needs_share`, `single_asset_link_retried_once`.
-- [ ] 13.4 Contribute `NotificationKind` `photos.album-shared` and subscriber `photos.shares` with job `photos.share-notify` (D17); prove with `notify::tests::member_share_notifies_member_not_sharer`, `household_audience_notifies_members`, `redelivery_deduplicated`, `link_share_notifies_nobody`, `caps_at_200_recipients`.
 
 ## 14. Intelligence hook and face settings
 
@@ -113,7 +113,7 @@ Requires: core-foundation group 20 ("Settings (`stube-sdk`, `stube-db`, `stube`)
 
 Requires: search-and-activity group 1 ("Search contracts in stube-sdk"), search-and-activity group 7 ("Semantic search and fusion").
 
-- [ ] 16.1 Contribute `SearchSource`s with `DocumentSource` paging and document building with the hook's `document_extras` (D14); prove with `search::tests::place_names_in_body`, `person_names_from_extras`, `embedding_only_when_semantic_on`, `wrong_dimension_embedding_dropped`, `motion_partner_not_indexed`, `album_document`.
+- [ ] 16.1 Contribute `SearchSource`s with `DocumentSource` paging and document building with the hook's `document_extras` (D14); prove with `search::tests::place_names_in_body`, `no_person_data_in_asset_documents`, `embedding_only_when_semantic_on`, `wrong_dimension_embedding_dropped`, `motion_partner_not_indexed`, `album_document`.
 - [ ] 16.2 Add `GET /search` facade and `GET /status`; prove with `http::tests::lexical_search_items`, `semantic_without_impl_is_semantic_unavailable_problem`, `hidden_excluded_for_caller`, `link_search_is_403_problem`, `status_counts_pending`, `status_intelligence_section_from_hook`, `status_intelligence_null_without_impl`, `status_unauthenticated_is_401_problem`.
 
 ## 17. Object resolution, client surface, settings and membership cleanup

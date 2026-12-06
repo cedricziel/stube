@@ -24,7 +24,7 @@ The MVP brief fixes: object types `photos/asset`, `photos/album`, `photos/person
 ```rust
 Manifest::new("photos", env!("CARGO_PKG_VERSION"))
     .contract("^1")
-    .capabilities(&[Db, Blobs, Search, Activity, Jobs, Events, Mcp, Authz, Scratch, Notify])
+    .capabilities(&[Db, Blobs, Search, Activity, Jobs, Events, Mcp, Authz, Scratch])
     .content_reads(&["files/file"])          // explicit, shown in the household Apps admin (reconciliation F21)
     .default_enabled(true)
     .secret_keys(&[])
@@ -34,7 +34,6 @@ Manifest::new("photos", env!("CARGO_PKG_VERSION"))
 - Crate layout: `stube-photos/src/{lib.rs, config.rs, authz.rs, ingest/, meta/ (exif, xmp, video, time), derive/ (sandbox, variants, thumbhash), geo/, timeline.rs, albums.rs, people.rs, intelligence.rs, search.rs, http/, mcp.rs, export.rs, events.rs}`, `migrations/`, `web/` (Svelte 5 bundle, built by Vite and embedded with `include_bytes!` through the client-architecture build step).
 - Pure helper crates (`kind = "helper"`): `stube-xmp` (XMP sidecar read/write, MWG regions; no I/O beyond `&[u8]`) so Files or a future importer can reuse it. EXIF and container parsing use `nom-exif` (pure Rust, header-only reads). Pixel work is never done in-process (D6).
 - `scratch` (core-foundation R66) is needed for video poster frames and HEIC/RAW decoding, which need seekable files. Its contract and provider are music groups 1–2 (reconciliation F16).
-- `notify` (notifications-and-outbound) delivers the notification kind `photos.album-shared` (D17).
 - Photos requires the next module-contract minor that contains `Content::read_for`, `content_reads` and job/event-scope writes (reconciliation F25).
 
 ### D2. Reading originals
@@ -49,7 +48,7 @@ Photos never references or reads Files' blobs directly.
 
 ### D3. Ingestion
 
-Subscriber `photos.files` (household scope, `backfill: true`, `reads_content: true`), patterns `dev.stube.files.file.*` and `dev.stube.files.folder.*`. The handler runs in the delivery `HouseholdTx` and only writes rows and enqueues jobs; it never reads bytes.
+Subscriber `photos.files` (household scope, `backfill: true`; content access comes from the manifest's `content_reads`, D1), patterns `dev.stube.files.file.*` and `dev.stube.files.folder.*`. The handler runs in the delivery `HouseholdTx` and only writes rows and enqueues jobs; it never reads bytes.
 
 Accepted files (by `data.media_type`, falling back to the extension when the type is `application/octet-stream`):
 
@@ -64,11 +63,11 @@ Event data is Files' (`id, space, parent, name, path, media_type, size, modified
 | event                                   | effect                                                                                                                                                                                                                                                                   |
 | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `file.created`, `file.snapshot`         | media file: upsert `assets` (`state = 'pending'`, new UUIDv7, `revision = 1`, `content_blake3` from `data.blake3` for managed files), write the `source` tuple (D7) with `Authz::write` in the delivery's event scope (reconciliation F3), enqueue `photos.extract` (dedup `extract:<asset>`). Sidecar file: upsert `sidecar_files` and, when its image is known, enqueue `photos.extract` for that image. Snapshot of a known file with the same version: no-op. |
-| `file.updated` (new version)            | set `state = 'pending'` keeping overrides and per-account state, enqueue `photos.extract`.                                                                                                                                                                              |
-| `file.moved`                            | update `file_path`, `folder_path`; re-pair sidecars and Live Photo partners; re-submit the search document; no re-extraction.                                                                                                                                            |
+| `file.updated` with `changed` containing `content` (new version) | set `state = 'pending'` keeping overrides and per-account state, enqueue `photos.extract`.                                                                                                                                                                              |
+| `file.moved`, and `file.updated` with `changed` containing `name` (rename) | update `file_name`, `file_path`, `folder_path`; re-pair sidecars and Live Photo partners; re-submit the search document; no re-extraction.                                                                                                                                            |
 | `file.trashed` / `file.restored`        | set or clear `trashed_at`; trashed assets are invisible everywhere except to the exporter of the owner (they are still the user's data until purged).                                                                                                                       |
 | `file.deleted`                          | delete the asset in one transaction: `Authz::remove_object`, release its blobs (`Blobs::release(owner, None)`), call the hook's `asset_deleted`, delete rows (album items, state cascade), publish `photos.asset.deleted`. Core search and activity drop it on that event.                         |
-| `folder.moved`                          | rewrite the `folder_path` prefix `data.old_path` → `data.path` for assets and sidecar files (one statement), re-submit search documents in a job (`photos.reindex-folder`, dedup by folder).                                                                                             |
+| `folder.moved`, and `folder.updated` with `changed` containing `name` (rename) | rewrite the `folder_path` prefix `data.old_path` → `data.path` for assets and sidecar files (one statement), re-submit search documents in a job (`photos.reindex-folder`, dedup by folder).                                                                                             |
 | `folder.trashed`/`restored`/`deleted`   | same as the file events for every asset under the folder path, batched in a job (`photos.folder-lifecycle`, 1 000 assets per transaction).                                                                                                                                |
 | other media types                       | ignored (no row).                                                                                                                                                                                                                                                        |
 
@@ -85,7 +84,6 @@ External mounts: files on mounts arrive through the same events with `data.origi
 | `photos.sidecar`          | write the Stube XMP sidecar blob (D5); dedup `sidecar:<asset>`, `run_at` +30 s debounce          | 1 min / 8        |
 | `photos.reindex-folder`, `photos.folder-lifecycle` | batch work from folder events                                         | 5 min / 8        |
 | `photos.member-removed`   | per-account cleanup and album ownership transfer (D20)                                          | 5 min / 8        |
-| `photos.share-notify`     | "album shared with you" notifications (D17)                                                    | 1 min / 5        |
 
 User-triggered `reprocess` enqueues `photos.extract` at priority 1. A permanent failure sets `state = 'failed'` with `error_code` (`unsupported-format`, `decode-failed`, `too-large`, `timeout`, `source-missing`); the asset still appears in the timeline (with its file-derived date) and the UI shows a generic tile.
 
@@ -187,8 +185,8 @@ c.add(AuthzTypeDef::new("album")
 ### D10. Map and geocoding
 
 - **Clusters.** `GET /map/clusters?bbox=w,s,e,n&zoom=0..20[&from&to&view]`: visible geotagged assets (D9 set, hidden excluded) within the bbox, grouped by a grid of `2^(zoom+2)` cells per axis in Web Mercator, one row per non-empty cell `{lat, lon (mean), count, cover: asset id (newest), cover_thumb_v}`; at zoom ≥ 17 or for cells with count 1 the cluster is a single asset. ≤ 2 000 cells per response (coarser grid otherwise). Antimeridian-crossing boxes are split.
-- **Reverse geocoding: offline, in scope.** A GeoNames extract (`cities1000`, `admin1CodesASCII`, `countryInfo`; CC BY 4.0) is downloaded at install time by distribution with a pinned SHA-256 (N7) to `[modules.photos.geocoding] dataset` (default `<data_dir>/photos/geonames/`). At start Photos loads it into an in-memory k-d tree (~150 000 places, ~25 MB). `photos.extract` stores `place_city` (nearest place within 50 km), `place_region`, `place_country` (ISO 3166-1 alpha-2) and English names; nothing leaves the server. Without the dataset geocoding is off (`GET /status` says so), assets keep coordinates, and a later `POST /assets/{id}/reprocess` or the recurring `photos.geocode-backfill` (daily, only when the dataset is newly present) fills names.
-- **Basemap.** Default offline: `GET /map/basemap` serves a bundled Natural Earth 1:50m land, country-boundary and populated-places GeoJSON (public domain, ~3 MB, gzip ~900 KB, `immutable`), rendered by the web UI with MapLibre GL as vector layers. Optional `[modules.photos.map] tile_url` (an XYZ raster or style URL) and `attribution`: when set, `GET /map/config` advertises it and the UI fetches tiles directly from that host; the admin docs warn that this reveals viewed areas to the tile host. Link principals always get the offline basemap.
+- **Reverse geocoding: offline, in scope.** A GeoNames extract (`cities1000`, `admin1CodesASCII`, `countryInfo`; CC BY 4.0) is fetched by distribution's `geo-data` one-shot (`stube data fetch`, distribution group 12; the only download step) from the entries Photos adds to `deploy/image/datasets.lock` (task 7.5) into `/data/photos/geonames/`, which is the default of `[modules.photos.geocoding] dataset` (`<data_dir>/photos/geonames/`). Photos has no download step of its own. At start Photos loads it into an in-memory k-d tree (~150 000 places, ~25 MB). `photos.extract` stores `place_city` (nearest place within 50 km), `place_region`, `place_country` (ISO 3166-1 alpha-2) and English names; nothing leaves the server. Without the dataset geocoding is off (`GET /status` says so), assets keep coordinates, and a later `POST /assets/{id}/reprocess` or the recurring `photos.geocode-backfill` (daily, only when the dataset is newly present) fills names.
+- **Basemap.** Default offline: `GET /map/basemap` serves the Natural Earth 1:50m land, country-boundary and populated-places GeoJSON (public domain, ~3 MB, gzip ~900 KB, `immutable`) that the same one-shot fetches into `/data/photos/basemap/` (`[modules.photos.map] basemap`, default `<data_dir>/photos/basemap/`); until it is present the endpoint answers 404 `not-found` and the UI shows clusters on a plain background, rendered by the web UI with MapLibre GL as vector layers. Optional `[modules.photos.map] tile_url` (an XYZ raster or style URL) and `attribution`: when set, `GET /map/config` advertises it and the UI fetches tiles directly from that host; the admin docs warn that this reveals viewed areas to the tile host. Link principals always get the offline basemap.
 
 ### D11. Albums
 
@@ -224,7 +222,7 @@ pub trait PhotoIntelligence: Send + Sync {
     fn asset_deleted<'a>(&'a self, tx: &'a mut HouseholdTx, asset: Id<Asset>) -> BoxFuture<'a, Result<(), Problem>>;
     /// Named MWG regions parsed from XMP during extraction (D4).
     fn imported_regions<'a>(&'a self, tx: &'a mut HouseholdTx, asset: Id<Asset>, regions: Vec<NamedRegion>) -> BoxFuture<'a, Result<(), Problem>>;
-    /// Search-document additions: embedding, person names, person ids.
+    /// Search-document additions: the embedding only (no person names or ids, reconciliation-2 Part C).
     fn document_extras<'a>(&'a self, tx: &'a mut HouseholdTx, assets: &'a [Id<Asset>]) -> BoxFuture<'a, Result<BTreeMap<Id<Asset>, DocExtras>, Problem>>;
     /// Named faces for sidecars and export.
     fn named_regions<'a>(&'a self, tx: &'a mut HouseholdTx, asset: Id<Asset>) -> BoxFuture<'a, Result<Vec<NamedRegion>, Problem>>;
@@ -236,7 +234,7 @@ pub trait PhotoIntelligence: Send + Sync {
 #[non_exhaustive] pub struct IntelligenceInfo { pub semantic: Option<EmbeddingSpace> }
 #[non_exhaustive] pub struct AssetRef { pub id: Id<Asset>, pub revision: i64, pub kind: AssetKind }
 #[non_exhaustive] pub struct Wants { pub embedding: bool /* semantic_search */, pub faces: bool /* face_recognition */ }
-#[non_exhaustive] pub struct DocExtras { pub embedding: Option<Vec<f32>>, pub person_names: Vec<String>, pub person_ids: Vec<GlobalId> }
+#[non_exhaustive] pub struct DocExtras { pub embedding: Option<Vec<f32>> }
 
 /// Given to photo-intelligence; the only way it touches Photos data.
 pub struct PhotosStore { /* ctx */ }
@@ -256,8 +254,8 @@ impl PhotosStore {
 
 ### D14. Search
 
-- `SearchSource { type_name: "photos/asset", permission: "view", spaces: [info().semantic?], documents }` and `SearchSource { "photos/album", "view" }`. Person names are searchable through asset bodies (from `document_extras`); the `photos/person` search source is photo-intelligence's.
-- Asset document: `title` = description first line, else file name; `body` = description, file name, folder path, place city/region/country names, camera make/model, lens, person names from `document_extras`, month and year words in English (`"July 2026"`), `video` for videos; `language` unset; facets `kind`, `year`, `country`, `camera` (make + model), `person` (person ids); `created_at` = `taken_at`; `updated_at` = asset `updated_at`; `revision` = asset revision; embedding from `document_extras` when present and `semantic_search` on. Hidden assets stay indexed (others may see them); the Photos search facade filters the caller's hidden assets.
+- `SearchSource { type_name: "photos/asset", permission: "view", spaces: [info().semantic?], documents }` and `SearchSource { "photos/album", "view" }`. Asset documents carry no person names or ids, so guests and link visitors cannot find or identify people through asset search; people are found only through photo-intelligence's `photos/person` search source, and `person=` filters go through `person_assets`, which enforces person visibility.
+- Asset document: `title` = description first line, else file name; `body` = description, file name, folder path, place city/region/country names, camera make/model, lens, month and year words in English (`"July 2026"`), `video` for videos; `language` unset; facets `kind`, `year`, `country`, `camera` (make + model); `created_at` = `taken_at`; `updated_at` = asset `updated_at`; `revision` = asset revision; embedding from `document_extras` when present and `semantic_search` on. Hidden assets stay indexed (others may see them); the Photos search facade filters the caller's hidden assets.
 - Album document: title, description; facet `kind=album`.
 - **Facade** `GET /search?q=&mode=auto|lexical|semantic&kind&from&to&person&country&cursor&limit`: calls `ctx.search().query(principal, SearchQuery { types: ["photos/asset"], … })` (mode `auto` = core hybrid), drops the caller's hidden assets and Live Photo partners, and returns timeline items (D9 shape) plus the core cursor. Ordering is core's ranking. The core endpoint `GET /api/v1/search` still returns Photos results for unified search.
 
@@ -314,9 +312,8 @@ Per-account state changes (favourite, archive, hide) emit no CloudEvent: an even
 
 Person events are photo-intelligence's.
 
-Consumed: `dev.stube.files.file.*` (incl. `.snapshot`), `dev.stube.files.folder.*` (D3); `dev.stube.core.membership.removed` (D20); `dev.stube.core.share.created` (below).
+Consumed: `dev.stube.files.file.*` (incl. `.snapshot`), `dev.stube.files.folder.*` (D3); `dev.stube.core.membership.removed` (D20).
 
-**Notification kind** (reconciliation Part C): `NotificationKind { kind: "photos.album-shared", category: "sharing", category_title: "Sharing", default_channels: {in_app: true, push: true, email: false}, urgency: Normal, ttl: 7 days }`. Subscriber `photos.shares` on `dev.stube.core.share.created` whose `data.object` is a `photos/album` enqueues `photos.share-notify`, which sends one notification per recipient account (the account sharee, the members of a group sharee via `list_subjects`, or every member for a household audience; never the sharer; at most 200 per share), title "<sharer> shared an album with you", body the album title, `subject` the album, `dedup_key` `album-shared:<album>:<account>`. Link shares notify nobody. `dev.stube.core.module.enabled/purged` are handled by core (backfill restarts, purges).
 
 Activities (`ctx.activity().record`, AS2): `Create`/`Update`/`Delete` of albums; `Add`/`Remove` of assets with `target`/`origin` = album. Asset ingestion records nothing (Files already records the file's `Create`; thousands of backup activities would be noise).
 
@@ -459,21 +456,20 @@ Reconciled with `docs/mvp-reconciliation.md` (Part A binding).
 | N4 | `Authz::write` / `remove_object` and `Blobs::reference(Grant::Receipt)` in job and event scopes for the calling module's own types (F3).                                                     | `files` core-amendment group "Core: writes from job and event scopes" |
 | N5 | `ModuleContext` (members listed in D21), drag and drop, bundle embedding, public share page for album and single-asset links.                                                              | `client-architecture` groups 4, 7, 17, 24 and "Public share page" |
 | N6 | `scratch` contract and provider.                                                                                                                                                             | `music` groups 1–2 (F16) |
-| N7 | Runtime packages (`vips` with libheif + libde265, libavif, libwebp, libjpeg-turbo, optional libraw; `ffmpeg`/`ffprobe`) through `deploy/image/runtime-packages.txt` lines Photos adds (task 7.4); a `photos-data` fetch of GeoNames and Natural Earth with pinned SHA-256 into `/data/photos-geo` mapped to `[modules.photos.geocoding] dataset`. | `distribution` groups 11–12 (F16) |
+| N7 | Runtime packages (`vips` with libheif + libde265, libavif, libwebp, libjpeg-turbo, optional libraw; `ffmpeg`/`ffprobe`) through `deploy/image/runtime-packages.txt` lines Photos adds (task 7.4); the `geo-data` one-shot (`stube data fetch`) into `/data/photos/geonames/` and `/data/photos/basemap/` from the `deploy/image/datasets.lock` entries Photos adds (task 7.5). | `distribution` groups 11–12 (F16, reconciliation-2 V4) |
 | N8 | Implementation of `PhotoIntelligence` (D13), persons, faces, embeddings, their API, tools, events, resolver, search source and `DELETE /faces` (F2).                                         | `photo-intelligence` |
-| N9 | `notify` contract and `NotificationKind` contribution (Part C).                                                                                                                              | `notifications-and-outbound` groups 3, 16 |
 | N10 | Photos app: BLAKE3 per uploaded original, bucket-ETag sync, single-asset links (F13, F19).                                                                                                 | `mobile-apps` |
 
 ## Amendments to core-foundation's Photos walkthrough
 
-1. Capabilities are `db, blobs, search, activity, jobs, events, mcp, authz, scratch, notify` plus `content_reads: ["files/file"]`.
+1. Capabilities are `db, blobs, search, activity, jobs, events, mcp, authz, scratch` plus `content_reads: ["files/file"]`.
 2. Originals are read through the object-content service (`read` in jobs, `read_for` with the asset as `via` in requests), not by referencing the file's blob with `Grant::Via` (D2). Photos references only its own derived blobs, with `Grant::Receipt`.
 3. The subscriber also covers video MIME types, XMP sidecar files and folder events.
 4. Photos' `AuthzTypeDef`s are `photos/asset` and `photos/album`; `photos/person` is photo-intelligence's.
 5. Embedding and face work belongs to photo-intelligence through the D13 hook, in the same crate and module id.
 6. Settings: household `face_recognition` (as in the walkthrough) plus `semantic_search`; account `default_view`.
 
-No `Module` trait or `ModuleCtx` change is made by this change; the SDK additions it uses (content service, job/event-scope writes, `scratch`, `notify`) are owned by files, music and notifications-and-outbound.
+No `Module` trait or `ModuleCtx` change is made by this change; the SDK additions it uses (content service, job/event-scope writes, `scratch`) are owned by files, music and notifications-and-outbound.
 
 ## Risks / Trade-offs
 
