@@ -1,0 +1,146 @@
+import { render, screen } from "@testing-library/svelte";
+import { describe, expect, it, vi } from "vitest";
+import { userEvent } from "vitest/browser";
+import { axeViolations } from "../axe.ts";
+import ListHarness from "./ListHarness.svelte";
+
+const selected = (): string => screen.getByTestId("selected").textContent;
+const active = (): string | null | undefined => {
+  const list = screen.getByRole("listbox");
+  const id = list.getAttribute("aria-activedescendant");
+  return id ? document.getElementById(id)?.textContent.trim() : undefined;
+};
+
+describe("ListView", () => {
+  it("shift_arrow_extends_selection_and_announces", async () => {
+    render(ListHarness);
+    const list = screen.getByRole("listbox", { name: "Files" });
+    expect(list.getAttribute("aria-multiselectable")).toBe("true");
+    await userEvent.keyboard("{Tab}");
+    expect(document.activeElement).toBe(list);
+    expect(active()).toBe("File 1");
+
+    await userEvent.keyboard("{Shift>}{ArrowDown}{ArrowDown}{/Shift}");
+    expect(selected()).toBe("File 1,File 2,File 3");
+    expect(screen.getByRole("status").textContent).toBe("3 selected");
+    const options = screen.getAllByRole("option", { selected: true });
+    expect(options.map((o) => o.getAttribute("aria-posinset"))).toEqual([
+      "1",
+      "2",
+      "3",
+    ]);
+
+    // A plain arrow collapses the selection; Mod+arrow moves without selecting.
+    await userEvent.keyboard("{ArrowDown}");
+    expect(selected()).toBe("File 4");
+    await userEvent.keyboard("{Control>}{ArrowDown}{/Control}");
+    expect(active()).toBe("File 5");
+    expect(selected()).toBe("File 4");
+    await userEvent.keyboard(" ");
+    expect(selected()).toBe("File 4,File 5");
+  });
+
+  it("type_ahead_moves_focus", async () => {
+    render(ListHarness, {
+      names: ["Budget", "Clouds", "Crops", "Dogs"],
+      selection: "single",
+    });
+    await userEvent.keyboard("{Tab}");
+    await userEvent.keyboard("c");
+    expect(active()).toBe("Clouds");
+    expect(selected()).toBe("Clouds");
+    await userEvent.keyboard("r");
+    expect(active()).toBe("Crops");
+  });
+
+  it("renders_only_visible_rows", async () => {
+    render(ListHarness, { count: 1000 });
+    const list = screen.getByRole("listbox");
+    expect(screen.getAllByRole("option").length).toBeLessThan(20);
+    expect(
+      screen
+        .getByRole("option", { name: "File 1" })
+        .getAttribute("aria-setsize"),
+    ).toBe("1000");
+
+    list.focus();
+    await userEvent.keyboard("{End}");
+    expect(active()).toBe("File 1000");
+    await expect
+      .poll(() => screen.queryByRole("option", { name: "File 1000" }))
+      .not.toBeNull();
+    expect(screen.queryByRole("option", { name: "File 1" })).toBeNull();
+    expect(screen.getAllByRole("option").length).toBeLessThan(20);
+  });
+
+  it("pointer_selection_and_activation", async () => {
+    const onactivate = vi.fn();
+    render(ListHarness, { onactivate });
+    await userEvent.click(screen.getByRole("option", { name: "File 2" }));
+    expect(selected()).toBe("File 2");
+    await userEvent.click(screen.getByRole("option", { name: "File 4" }), {
+      modifiers: ["Shift"],
+    });
+    expect(selected()).toBe("File 2,File 3,File 4");
+    await userEvent.click(screen.getByRole("option", { name: "File 3" }), {
+      modifiers: ["ControlOrMeta"],
+    });
+    expect(selected()).toBe("File 2,File 4");
+    await userEvent.keyboard("{Enter}");
+    expect(onactivate).toHaveBeenCalledWith("File 3");
+  });
+
+  it("rows_are_drag_sources", () => {
+    const dragSource = vi.fn<(el: HTMLElement, item: string) => void>((el) => {
+      el.draggable = true;
+    });
+    render(ListHarness, { count: 3, dragSource });
+    expect(dragSource.mock.calls.map(([, item]) => item)).toEqual([
+      "File 1",
+      "File 2",
+      "File 3",
+    ]);
+    expect(screen.getByRole("option", { name: "File 2" }).draggable).toBe(true);
+  });
+
+  it("follows_the_focused_item_when_items_change", async () => {
+    const onactivate = vi.fn();
+    const { rerender } = render(ListHarness, {
+      names: ["B", "C"],
+      onactivate,
+    });
+    screen.getByRole("listbox").focus();
+    await userEvent.keyboard("{ArrowDown}");
+    expect(active()).toBe("C");
+    await rerender({ names: ["A", "B", "C"] });
+    expect(active()).toBe("C");
+    await userEvent.keyboard("{Enter}");
+    expect(onactivate).toHaveBeenLastCalledWith("C");
+    await rerender({ names: ["A"] });
+    expect(active()).toBe("A");
+  });
+
+  it("keeps_the_active_row_rendered_and_resets_scroll", async () => {
+    const { rerender } = render(ListHarness, { count: 1000 });
+    const list = screen.getByRole("listbox");
+    list.focus();
+    list.scrollTop = 20000;
+    list.dispatchEvent(new Event("scroll"));
+    await expect
+      .poll(() => screen.queryByRole("option", { name: "File 505" }))
+      .not.toBeNull();
+    expect(active()).toBe("File 1");
+
+    await rerender({ names: [] });
+    expect(screen.getByText("Nothing here")).toBeTruthy();
+    await rerender({ names: ["One", "Two"] });
+    expect(screen.getByRole("option", { name: "One" })).toBeTruthy();
+  });
+
+  it("axe_clean", async () => {
+    const { container } = render(ListHarness);
+    screen.getByRole("listbox").focus();
+    await userEvent.keyboard("{Shift>}{ArrowDown}{/Shift}");
+    expect(await axeViolations(container)).toEqual([]);
+  });
+});

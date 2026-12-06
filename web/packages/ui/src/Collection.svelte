@@ -1,0 +1,308 @@
+<script lang="ts" generics="T">
+  import { isTypeAheadKey, TypeAhead, typeAheadMatch } from "./focus.ts";
+  import type { CollectionProps } from "./types.ts";
+
+  let {
+    label,
+    items,
+    key,
+    textOf,
+    selection = "single",
+    selected = $bindable([]),
+    onselectionchange,
+    onactivate,
+    dragSource,
+    row,
+    empty,
+    rowHeight,
+    cellWidth,
+  }: CollectionProps<T> & {
+    /** Row height in px; every row has this height, which virtualisation relies on. */
+    rowHeight: number;
+    /** Minimum cell width in px for a grid; a list has one column. */
+    cellWidth?: number | undefined;
+  } = $props();
+
+  const id = $props.id();
+  /** Rows rendered beyond the viewport on each side. */
+  const OVERSCAN = 3;
+  const typeAhead = new TypeAhead();
+  let viewport: HTMLElement | undefined = $state();
+  let scrollTop = $state(0);
+  let height = $state(0);
+  let width = $state(0);
+  // Focus and the range anchor follow their items by key when `items` changes.
+  let activeKey: string | undefined = $state();
+  /** Where focus was, for when its item disappears. */
+  let activeHint = 0;
+  let anchorKey: string | undefined;
+
+  const multiple = $derived(selection === "multiple");
+  const chosen = $derived(new Set(selected));
+  const indexOf = $derived(new Map(items.map((item, i) => [key(item), i])));
+  const active = $derived(
+    (activeKey === undefined ? undefined : indexOf.get(activeKey)) ??
+      Math.max(0, Math.min(activeHint, items.length - 1)),
+  );
+  /** Selected keys still in `items`, for the announcement. */
+  const count = $derived(selected.filter((k) => indexOf.has(k)).length);
+  const columns = $derived(
+    cellWidth ? Math.max(1, Math.floor(width / cellWidth)) : 1,
+  );
+  const rows = $derived(Math.ceil(items.length / columns));
+  const first = $derived(
+    Math.max(0, Math.floor(scrollTop / rowHeight) - OVERSCAN),
+  );
+  const last = $derived(
+    Math.min(rows, Math.ceil((scrollTop + height) / rowHeight) + OVERSCAN),
+  );
+  const visible = $derived.by(() => {
+    const start = first * columns;
+    const end = last * columns;
+    const rendered = items
+      .slice(start, end)
+      .map((item, i) => ({ item, k: key(item), index: start + i }));
+    // aria-activedescendant must name a rendered row, even when scrolled away.
+    const item = items[active];
+    if (item !== undefined && (active < start || active >= end))
+      rendered.push({ item, k: key(item), index: active });
+    return rendered;
+  });
+  const pageRows = $derived(Math.max(1, Math.floor(height / rowHeight)));
+
+  // A new viewport (after the empty state) starts at the top.
+  $effect(() => {
+    if (viewport) scrollTop = viewport.scrollTop;
+  });
+
+  function select(keys: readonly string[]): void {
+    selected = keys;
+    onselectionchange?.(keys);
+  }
+
+  function setActive(index: number): void {
+    const item = items[index];
+    activeHint = index;
+    activeKey = item === undefined ? undefined : key(item);
+  }
+
+  function setAnchor(index: number): void {
+    const item = items[index];
+    anchorKey = item === undefined ? undefined : key(item);
+  }
+
+  /** The range anchor's index; a range started without one starts at the focused item. */
+  function anchor(): number {
+    const at = anchorKey === undefined ? undefined : indexOf.get(anchorKey);
+    if (at !== undefined) return at;
+    setAnchor(active);
+    return active;
+  }
+
+  const keysBetween = (a: number, b: number): string[] =>
+    items.slice(Math.min(a, b), Math.max(a, b) + 1).map(key);
+
+  /** Moves the active item; `extend` selects from the anchor, `keep` leaves selection alone. */
+  function moveTo(index: number, { extend = false, keep = false } = {}): void {
+    const to = Math.min(Math.max(index, 0), items.length - 1);
+    const item = items[to];
+    if (item === undefined) return;
+    const from = anchor();
+    setActive(to);
+    if (multiple && extend) select(keysBetween(from, to));
+    else if (!(multiple && keep)) {
+      setAnchor(to);
+      select([key(item)]);
+    }
+    reveal(to);
+  }
+
+  /** Scrolls so the item at `index` is fully visible. */
+  function reveal(index: number): void {
+    if (!viewport) return;
+    const top = Math.floor(index / columns) * rowHeight;
+    if (top < viewport.scrollTop) viewport.scrollTop = top;
+    else if (top + rowHeight > viewport.scrollTop + height)
+      viewport.scrollTop = top + rowHeight - height;
+  }
+
+  function toggle(index: number): void {
+    const item = items[index];
+    if (item === undefined) return;
+    const k = key(item);
+    setAnchor(index);
+    select(chosen.has(k) ? selected.filter((s) => s !== k) : [...selected, k]);
+  }
+
+  function onkeydown(event: KeyboardEvent): void {
+    // Alt+arrows and Alt+Home belong to the browser (Back, Home).
+    if (event.altKey) return;
+    const mod = event.ctrlKey || event.metaKey;
+    const page = pageRows * columns;
+    const grid = columns > 1;
+    const to = {
+      ArrowUp: active - columns,
+      ArrowDown: active + columns,
+      ArrowLeft: grid ? active - 1 : undefined,
+      ArrowRight: grid ? active + 1 : undefined,
+      PageUp: active - page,
+      PageDown: active + page,
+      Home: 0,
+      End: items.length - 1,
+    }[event.key];
+
+    if (
+      to !== undefined &&
+      event.key.startsWith("Arrow") &&
+      (to < 0 || to >= items.length)
+    ) {
+      // At an edge an arrow stays put rather than moving sideways.
+    } else if (to !== undefined) {
+      moveTo(to, { extend: event.shiftKey, keep: mod });
+    } else if (event.key === "Enter") {
+      const item = items[active];
+      if (item !== undefined) onactivate?.(item);
+    } else if (event.key === " " && !typeAhead.running) {
+      if (multiple) toggle(active);
+      else moveTo(active);
+    } else if (multiple && mod && event.key.toLowerCase() === "a") {
+      select(items.map(key));
+    } else if (textOf && isTypeAheadKey(event)) {
+      const match = typeAheadMatch(
+        typeAhead.push(event.key),
+        active,
+        items.length,
+        (i) => {
+          const item = items[i];
+          return item === undefined ? "" : textOf(item);
+        },
+      );
+      if (match !== undefined) moveTo(match);
+    } else return;
+    event.preventDefault();
+  }
+
+  /** The index of the item an event happened on, if any. */
+  const indexAt = (event: Event): number | undefined => {
+    const el = (event.target as Element).closest("[data-index]");
+    return el ? Number(el.getAttribute("data-index")) : undefined;
+  };
+
+  function onclick(event: MouseEvent): void {
+    const index = indexAt(event);
+    if (index === undefined) return;
+    const from = anchor();
+    setActive(index);
+    if (multiple && event.shiftKey) select(keysBetween(from, index));
+    else if (multiple && (event.ctrlKey || event.metaKey)) toggle(index);
+    else moveTo(index);
+  }
+</script>
+
+{#if items.length === 0 && empty}
+  {@render empty()}
+{:else}
+  <div
+    bind:this={viewport}
+    bind:clientHeight={height}
+    bind:clientWidth={width}
+    class="collection"
+    role="listbox"
+    tabindex="0"
+    aria-label={label}
+    aria-multiselectable={multiple || undefined}
+    aria-activedescendant={items.length > 0
+      ? `${id}-${String(active)}`
+      : undefined}
+    onscroll={() => {
+      scrollTop = viewport?.scrollTop ?? 0;
+    }}
+    {onkeydown}
+    {onclick}
+    ondblclick={(event) => {
+      const item = items[indexAt(event) ?? -1];
+      if (item !== undefined) onactivate?.(item);
+    }}
+  >
+    <div class="canvas" role="presentation" style:height="{rows * rowHeight}px">
+      {#each visible as { item, k, index } (k)}
+        {@const isSelected = chosen.has(k)}
+        <div
+          id="{id}-{index}"
+          class="item"
+          class:active={index === active}
+          role="option"
+          aria-selected={isSelected}
+          aria-setsize={items.length}
+          aria-posinset={index + 1}
+          style:top="{Math.floor(index / columns) * rowHeight}px"
+          style:left="{((index % columns) * 100) / columns}%"
+          style:width="{100 / columns}%"
+          style:height="{rowHeight}px"
+          data-index={index}
+          {@attach (el: HTMLElement) => {
+            const cleanup = dragSource?.(el, item);
+            return typeof cleanup === "function"
+              ? (cleanup as () => void)
+              : undefined;
+          }}
+        >
+          {@render row(item, {
+            selected: isSelected,
+            active: index === active,
+          })}
+        </div>
+      {/each}
+    </div>
+  </div>
+  <div class="announce" role="status">
+    {multiple && count > 0 ? `${String(count)} selected` : ""}
+  </div>
+{/if}
+
+<style>
+  .collection {
+    position: relative;
+    height: 100%;
+    overflow-y: auto;
+    border-radius: var(--radius-sm);
+    color: var(--ink);
+    font: var(--type-body);
+    letter-spacing: var(--type-body-tracking);
+  }
+  .collection:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
+  }
+  .canvas {
+    position: relative;
+  }
+  .item {
+    position: absolute;
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    padding: 0 var(--space-3);
+    border-radius: var(--radius-sm);
+    cursor: default;
+    user-select: none;
+  }
+  .item:hover {
+    background: var(--surface-hover);
+  }
+  .item[aria-selected="true"] {
+    background: var(--accent-soft);
+    color: var(--accent-ink);
+  }
+  .collection:focus-visible .active {
+    box-shadow: var(--focus-ring);
+  }
+  .announce {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+</style>

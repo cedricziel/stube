@@ -84,3 +84,23 @@ export class TypeAhead {
     return this.#typed;
   }
 }
+
+/**
+ * The index of the first item from `at` whose text starts with `typed`, wrapping. A new key
+ * looks past the current item; a longer run may stay on it; one letter repeated ("ss") cycles
+ * through the items it starts.
+ */
+export function typeAheadMatch(
+  typed: string,
+  at: number,
+  count: number,
+  textAt: (index: number) => string,
+): number | undefined {
+  const search = /^(.)\1+$/.test(typed) ? typed.charAt(0) : typed;
+  const start = search.length > 1 ? at : at + 1;
+  for (let i = 0; i < count; i++) {
+    const index = (((start + i) % count) + count) % count;
+    if (textAt(index).toLowerCase().startsWith(search)) return index;
+  }
+  return undefined;
+}

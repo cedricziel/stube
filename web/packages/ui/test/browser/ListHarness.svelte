@@ -1,0 +1,40 @@
+<script lang="ts">
+  import { ListView } from "../../src/index.ts";
+
+  let {
+    count = 100,
+    names,
+    selection = "multiple",
+    onactivate,
+    dragSource,
+  }: {
+    count?: number;
+    names?: readonly string[];
+    selection?: "single" | "multiple";
+    onactivate?: (item: string) => void;
+    dragSource?: (el: HTMLElement, item: string) => void;
+  } = $props();
+
+  const items = $derived(
+    names ?? Array.from({ length: count }, (_, i) => `File ${String(i + 1)}`),
+  );
+  let selected: readonly string[] = $state([]);
+</script>
+
+<div style="height: 200px">
+  <ListView
+    label="Files"
+    {items}
+    key={(item: string) => item}
+    textOf={(item: string) => item}
+    rowHeight={40}
+    {selection}
+    bind:selected
+    {onactivate}
+    {dragSource}
+  >
+    {#snippet row(item)}<span>{item}</span>{/snippet}
+    {#snippet empty()}<p>Nothing here</p>{/snippet}
+  </ListView>
+</div>
+<pre data-testid="selected">{selected.join(",")}</pre>
