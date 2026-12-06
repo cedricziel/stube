@@ -184,7 +184,7 @@ The server SHALL throttle failed authentication: per submitted username 5 failed
 
 ### Requirement: Client IP determination
 
-The server SHALL use the TCP peer address as the client IP, and SHALL use a forwarding header only when the peer is in the configured `server.trusted_proxies` list. It SHALL read only the header the trusted proxies write, set by `identity.forwarded_header`: `x-forwarded-for` (default) or `forwarded` (RFC 7239 `for=`); a client's copy of the other header is ignored. Login pages, OAuth endpoints, setup, invitations and device pages resolve the client IP with the same rule as the api-gateway rate limiter.
+The server SHALL use the TCP peer address as the client IP, and SHALL use a forwarding header only when the peer is in `server.trusted_proxies`, reading only the header named by `identity.forwarded_header` (`x-forwarded-for` by default, or RFC 7239 `forwarded`). Login pages, OAuth endpoints, setup, invitations and device pages resolve the client IP with the same rule as the api-gateway rate limiter.
 
 #### Scenario: Spoofed header
 
