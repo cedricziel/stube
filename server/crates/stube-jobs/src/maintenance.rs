@@ -6,14 +6,21 @@ use std::time::Duration;
 use stube_db::Db;
 use tokio::sync::watch;
 
+use crate::metrics::JobMetrics;
 use crate::queue::promote_due;
+use crate::reaper::reap;
 
 /// How often the maintenance loop runs.
 pub const TICK: Duration = Duration::from_secs(1);
 
-/// Promotes due jobs every `every` until `stop` turns true, so a delayed job becomes
-/// claimable within one tick of its `run_at`.
-pub async fn run_promoter(db: Db, every: Duration, mut stop: watch::Receiver<bool>) {
+/// Every `every` until `stop` turns true: promotes due jobs, so a delayed job becomes
+/// claimable within one tick of its `run_at`, and reaps expired leases.
+pub async fn run_maintenance(
+    db: Db,
+    metrics: JobMetrics,
+    every: Duration,
+    mut stop: watch::Receiver<bool>,
+) {
     let mut ticker = tokio::time::interval(every);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
@@ -21,7 +28,12 @@ pub async fn run_promoter(db: Db, every: Duration, mut stop: watch::Receiver<boo
             return;
         }
         tokio::select! {
-            _ = ticker.tick() => promote_all(&db, &stop).await,
+            _ = ticker.tick() => {
+                promote_all(&db, &stop).await;
+                if let Err(error) = reap(&db, &metrics).await {
+                    tracing::warn!(%error, "reaping expired jobs failed");
+                }
+            }
             changed = stop.changed() => {
                 if changed.is_err() || *stop.borrow() {
                     return;

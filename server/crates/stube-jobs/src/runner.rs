@@ -9,10 +9,13 @@ use std::time::Duration;
 
 use sqlx::PgConnection;
 use sqlx::postgres::{PgListener, PgPoolOptions};
-use stube_db::Db;
+use stube_db::{Db, ModuleTxSource};
 use stube_sdk::BoxFuture;
+use stube_sdk::CORE_ID;
 use stube_sdk::jobs::{ErrorCode, JobControl, JobCtx, JobError, JobId, JobOutcome};
+use stube_sdk::problem::Problem;
 use stube_sdk::scope::HouseholdTx;
+use stube_sdk::scope::{TxScope, TxSource};
 use tokio::sync::{Semaphore, watch};
 use uuid::Uuid;
 
@@ -106,6 +109,53 @@ pub async fn finish(
     .execute(conn)
     .await?;
     Ok(done.rows_affected() == 1)
+}
+
+/// Records `outcome` for `job` in a transaction of its own: a host-minted `HouseholdTx`
+/// for a household job, so the failure path can publish in the household (D5), and an
+/// `InstanceTx` for an instance job. Returns whether the claim was still current.
+///
+/// # Errors
+///
+/// The database failed.
+pub async fn record(db: &Db, job: &Claimed, outcome: &JobOutcome) -> Result<bool, RecordError> {
+    if let Some(household) = job.household {
+        let source = ModuleTxSource::new(db.clone(), CORE_ID)?;
+        let mut tx = source
+            .begin(&TxScope::for_job(household, job.kind.clone()))
+            .await?;
+        let mine = finish(tx.conn(), job, outcome).await?;
+        tx.commit().await?;
+        Ok(mine)
+    } else {
+        let mut tx = db.instance_tx().await?;
+        let mine = finish(tx.conn(), job, outcome).await?;
+        tx.commit().await?;
+        Ok(mine)
+    }
+}
+
+/// Recording an outcome failed.
+#[derive(Debug, thiserror::Error)]
+pub enum RecordError {
+    /// The instance transaction or the query failed.
+    #[error(transparent)]
+    Db(#[from] stube_db::DbError),
+    /// The household transaction failed; the cause is logged.
+    #[error("household transaction failed: {}", .0.type_uri())]
+    Household(Problem),
+}
+
+impl From<sqlx::Error> for RecordError {
+    fn from(error: sqlx::Error) -> Self {
+        Self::Db(error.into())
+    }
+}
+
+impl From<Problem> for RecordError {
+    fn from(problem: Problem) -> Self {
+        Self::Household(problem)
+    }
 }
 
 /// The longest delay a handler may ask for in `Retry { after }`.
@@ -233,13 +283,7 @@ pub async fn run_claimed(db: Db, registry: Arc<KindRegistry>, job: Claimed) {
     if completed.load(Ordering::Acquire) {
         return;
     }
-    let recorded = async {
-        let mut tx = db.instance_tx().await?;
-        let mine = finish(tx.conn(), &job, &outcome).await?;
-        tx.commit().await?;
-        Ok::<_, stube_db::DbError>(mine)
-    };
-    match recorded.await {
+    match record(&db, &job, &outcome).await {
         Ok(true) => {}
         Ok(false) => {
             tracing::warn!(job.id = %job.id, "job outcome dropped: claim no longer current");
