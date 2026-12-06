@@ -1,0 +1,584 @@
+//! The route table (design §2): every REST and protocol route of every enabled module,
+//! keyed by its full path template, with the metadata the pipeline enforces.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use axum::Router;
+use axum::routing::{MethodFilter, MethodRouter, on_service};
+use stube_sdk::contributions::{
+    AllContributions, Contribution, ContributionError, ContributionValidator,
+};
+use stube_sdk::{
+    AuthMethods, CORE_ID, CoreProblem, ErrorFormat, IdempotencyMode, ModuleCtx, Problem,
+    ProtocolMethods, ProtocolSpec, RouteMeta, RouteSpec, Validators,
+};
+
+/// One route's owner and metadata, as the pipeline's layers see it.
+#[derive(Debug)]
+pub struct RouteEntry {
+    /// The module id, or `core`.
+    pub owner: &'static str,
+    /// What the pipeline enforces.
+    pub meta: RouteMeta,
+}
+
+/// Everything registered on one path template.
+#[derive(Default)]
+struct PathRoutes {
+    /// REST routes by method.
+    methods: BTreeMap<String, Arc<RouteEntry>>,
+    /// The protocol route on this path, with its accepted methods.
+    protocol: Option<(ProtocolMethods, Arc<RouteEntry>)>,
+    /// The handlers, each with the module whose context it runs in and, for REST
+    /// routes, the one method it is mounted for.
+    handlers: Vec<(&'static str, Option<MethodFilter>, MethodRouter<ModuleCtx>)>,
+}
+
+impl std::fmt::Debug for PathRoutes {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PathRoutes")
+            .field("methods", &self.methods)
+            .field("protocol", &self.protocol)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Every route of every enabled module, built once at startup.
+#[derive(Debug)]
+pub struct RouteTable {
+    paths: BTreeMap<String, PathRoutes>,
+}
+
+/// The full path of a REST route: `/api/v<major><path>` for the core,
+/// `/api/<owner>/v<major><path>` for a module.
+fn rest_path(owner: &str, spec: &RouteSpec) -> String {
+    if owner == CORE_ID {
+        format!("/api/v{}{}", spec.major, spec.path)
+    } else {
+        format!("/api/{owner}/v{}{}", spec.major, spec.path)
+    }
+}
+
+impl RouteTable {
+    /// The table of `all`'s REST and protocol routes.
+    ///
+    /// # Errors
+    ///
+    /// The route validators' errors, which [`register_validators`] also reports during
+    /// collection; checked again here so a table never holds clashing routes.
+    pub fn build(all: &AllContributions) -> Result<Self, Vec<ContributionError>> {
+        let mut errors = RestRouteValidator.validate(all).err().unwrap_or_default();
+        errors.extend(
+            ProtocolRouteValidator
+                .validate(all)
+                .err()
+                .unwrap_or_default(),
+        );
+        if !errors.is_empty() {
+            return Err(errors);
+        }
+        let mut paths: BTreeMap<String, PathRoutes> = BTreeMap::new();
+        for (owner, spec) in all.get::<RouteSpec>() {
+            let routes = paths.entry(rest_path(owner, spec)).or_default();
+            let entry = RouteEntry {
+                owner,
+                meta: spec.meta.clone(),
+            };
+            routes
+                .methods
+                .insert(spec.method.as_str().to_owned(), Arc::new(entry));
+            // Validation guarantees a standard method.
+            let filter = MethodFilter::try_from(spec.method.clone()).ok();
+            routes.handlers.push((owner, filter, spec.handler.clone()));
+        }
+        for (owner, spec) in all.get::<ProtocolSpec>() {
+            let routes = paths.entry(spec.path.to_owned()).or_default();
+            let entry = RouteEntry {
+                owner,
+                meta: spec.meta.clone(),
+            };
+            routes.protocol = Some((spec.methods.clone(), Arc::new(entry)));
+            routes.handlers.push((owner, None, spec.handler.clone()));
+        }
+        Ok(Self { paths })
+    }
+
+    /// The router serving every route, each handler with its module's context from
+    /// `ctx_of` (called once per module). Paths outside the table are `404 not-found`.
+    pub fn router(&self, ctx_of: &dyn Fn(&'static str) -> ModuleCtx) -> Router {
+        let mut contexts: BTreeMap<&str, ModuleCtx> = BTreeMap::new();
+        let mut router = Router::new();
+        for (path, routes) in &self.paths {
+            let mut merged: Option<MethodRouter> = None;
+            for (owner, filter, handler) in &routes.handlers {
+                let ctx = contexts
+                    .entry(owner)
+                    .or_insert_with(|| ctx_of(owner))
+                    .clone();
+                let handler: MethodRouter = handler.clone().with_state(ctx);
+                // A REST handler serves only its declared method, whatever methods its
+                // `MethodRouter` was built with.
+                let handler = match filter {
+                    Some(filter) => on_service(*filter, handler),
+                    None => handler,
+                };
+                merged = Some(match merged {
+                    Some(existing) => existing.merge(handler),
+                    None => handler,
+                });
+            }
+            if let Some(handler) = merged {
+                router = router.route(path, handler);
+            }
+        }
+        router.fallback(|| async { Problem::core(CoreProblem::NotFound) })
+    }
+}
+
+/// Registers the validators of the route contribution kinds.
+///
+/// # Panics
+///
+/// When called twice on the same `validators`, a startup wiring mistake.
+pub fn register_validators(validators: &mut Validators) {
+    let registered = validators
+        .register::<RouteSpec>(Box::new(RestRouteValidator))
+        .and_then(|()| validators.register::<ProtocolSpec>(Box::new(ProtocolRouteValidator)));
+    assert!(registered.is_ok(), "route validators registered twice");
+}
+
+/// A path template with every parameter name dropped, so `/a/{id}` and `/a/{x}`, which
+/// axum cannot mount side by side, compare equal.
+fn shape(path: &str) -> String {
+    path.split('/')
+        .map(|segment| {
+            if segment.starts_with("{*") {
+                "{*}"
+            } else if segment.starts_with('{') {
+                "{}"
+            } else {
+                segment
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// Whether a route is a REST operation or a protocol endpoint.
+#[derive(Clone, Copy)]
+enum RouteKind {
+    Rest,
+    Protocol,
+}
+
+/// Why a route's metadata cannot work, if it cannot.
+fn meta_problem(meta: &RouteMeta, kind: RouteKind) -> Option<&'static str> {
+    let replayed = meta.idempotency != IdempotencyMode::None;
+    match kind {
+        _ if meta.streaming && replayed => {
+            Some("a streaming route cannot be replayed by idempotency")
+        }
+        RouteKind::Rest if meta.error_format != ErrorFormat::Problem => {
+            Some("REST routes render errors as problem documents")
+        }
+        RouteKind::Rest if meta.auth != AuthMethods::Bearer => {
+            Some("REST routes accept bearer tokens only")
+        }
+        RouteKind::Protocol if meta.error_format != ErrorFormat::Raw => {
+            Some("protocol routes render their own errors (raw)")
+        }
+        RouteKind::Protocol if replayed => Some("protocol routes have no idempotency"),
+        _ => None,
+    }
+}
+
+/// Collects one kind's errors: per-route problems, routes whose key is taken, and
+/// templates axum's router refuses (malformed, or conflicting with another).
+struct Checker {
+    kind: &'static str,
+    errors: Vec<ContributionError>,
+    seen: BTreeMap<String, &'static str>,
+    templates: matchit::Router<()>,
+    inserted: BTreeMap<String, &'static str>,
+}
+
+impl Checker {
+    fn new(kind: &'static str) -> Self {
+        Self {
+            kind,
+            errors: Vec::new(),
+            seen: BTreeMap::new(),
+            templates: matchit::Router::new(),
+            inserted: BTreeMap::new(),
+        }
+    }
+
+    /// Inserts `template` the way axum will, once per distinct template.
+    fn template(&mut self, module: &'static str, template: &str) {
+        if self.inserted.contains_key(template) {
+            return;
+        }
+        if template
+            .split('/')
+            .any(|segment| segment.starts_with(':') || segment.starts_with('*'))
+        {
+            self.reject(
+                module,
+                template,
+                "use `{name}` and `{*name}` for parameters",
+            );
+            return;
+        }
+        match self.templates.insert(template, ()) {
+            Ok(()) => {
+                self.inserted.insert(template.to_owned(), module);
+            }
+            Err(matchit::InsertError::Conflict { with }) => {
+                let first = self.inserted.get(&with).copied().unwrap_or(module);
+                self.errors.push(ContributionError {
+                    modules: vec![first, module],
+                    kind: self.kind,
+                    item: template.to_owned(),
+                    reason: format!("the path conflicts with `{with}`"),
+                });
+            }
+            Err(error) => self.reject(module, template, &error.to_string()),
+        }
+    }
+
+    fn reject(&mut self, module: &'static str, item: &str, reason: &str) {
+        self.errors.push(ContributionError {
+            modules: vec![module],
+            kind: self.kind,
+            item: item.to_owned(),
+            reason: reason.to_owned(),
+        });
+    }
+
+    /// Records `key`, or reports it against the module that registered it first.
+    fn unique(&mut self, module: &'static str, key: String) {
+        match self.seen.entry(key) {
+            std::collections::btree_map::Entry::Vacant(vacant) => {
+                vacant.insert(module);
+            }
+            std::collections::btree_map::Entry::Occupied(taken) => {
+                self.errors.push(ContributionError {
+                    modules: vec![*taken.get(), module],
+                    kind: self.kind,
+                    item: taken.key().clone(),
+                    reason: "the route is registered twice".to_owned(),
+                });
+            }
+        }
+    }
+
+    fn finish(self) -> Result<(), Vec<ContributionError>> {
+        if self.errors.is_empty() {
+            Ok(())
+        } else {
+            Err(self.errors)
+        }
+    }
+}
+
+/// Module ids of the form `v<number>` are refused by the registry (`check_id`), so a
+/// REST path segment never looks like a version.
+struct RestRouteValidator;
+
+impl ContributionValidator for RestRouteValidator {
+    fn validate(&self, all: &AllContributions) -> Result<(), Vec<ContributionError>> {
+        let mut check = Checker::new(<RouteSpec as Contribution>::KIND);
+        for (owner, spec) in all.get::<RouteSpec>() {
+            let path = rest_path(owner, spec);
+            let item = || format!("{} {path}", spec.method);
+            if !spec.path.starts_with('/') {
+                check.reject(owner, &item(), "the path must start with `/`");
+            }
+            if let Some(reason) = meta_problem(&spec.meta, RouteKind::Rest) {
+                check.reject(owner, &item(), reason);
+            }
+            if MethodFilter::try_from(spec.method.clone()).is_err() {
+                check.reject(owner, &item(), "REST routes use standard HTTP methods");
+            }
+            check.template(owner, &path);
+            check.unique(owner, format!("{} {}", spec.method, shape(&path)));
+        }
+        check.finish()
+    }
+}
+
+struct ProtocolRouteValidator;
+
+impl ContributionValidator for ProtocolRouteValidator {
+    fn validate(&self, all: &AllContributions) -> Result<(), Vec<ContributionError>> {
+        let mut check = Checker::new(<ProtocolSpec as Contribution>::KIND);
+        for (owner, spec) in all.get::<ProtocolSpec>() {
+            let under_own_mount = spec
+                .path
+                .strip_prefix("/dav/")
+                .and_then(|rest| rest.strip_prefix(owner))
+                .is_some_and(|rest| rest.starts_with('/'));
+            if !under_own_mount {
+                check.reject(
+                    owner,
+                    spec.path,
+                    "protocol routes must be under `/dav/<module>/`",
+                );
+            }
+            if matches!(&spec.methods, ProtocolMethods::Only(methods) if methods.is_empty()) {
+                check.reject(owner, spec.path, "the method list is empty");
+            }
+            if let Some(reason) = meta_problem(&spec.meta, RouteKind::Protocol) {
+                check.reject(owner, spec.path, reason);
+            }
+            check.template(owner, spec.path);
+            check.unique(owner, shape(spec.path));
+        }
+        check.finish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::routing::{any, get, post};
+    use http::Method;
+    use http::StatusCode;
+    use stube_sdk::openapi::openapi::path::Operation;
+
+    use super::*;
+    use stube_sdk::Registry;
+
+    use crate::testing::{TestModule, contributions, ctx, send};
+
+    fn rest(major: u16, method: Method, path: &'static str, body: &'static str) -> RouteSpec {
+        let handler = match method {
+            Method::POST => post(move || async move { body }),
+            _ => get(move || async move { body }),
+        };
+        RouteSpec::new(major, method, path, handler, Operation::new())
+    }
+
+    fn app(modules: Vec<TestModule>) -> Router {
+        RouteTable::build(&contributions(modules).unwrap())
+            .unwrap()
+            .router(&ctx)
+    }
+
+    #[tokio::test]
+    async fn module_route_is_mounted_under_module_prefix() {
+        let app = app(vec![
+            TestModule::new("core", |c| {
+                c.add(rest(1, Method::GET, "/household", "core household"));
+            }),
+            TestModule::new("files", |c| {
+                c.add(rest(1, Method::GET, "/folders/{id}", "folder"))
+                    .add(rest(1, Method::POST, "/folders/{id}", "created"));
+            }),
+        ]);
+
+        let (status, _, body) = send(app.clone(), "GET", "/api/files/v1/folders/x", &[]).await;
+        assert_eq!((status, body.as_str()), (StatusCode::OK, "folder"));
+        let (status, _, body) = send(app.clone(), "POST", "/api/files/v1/folders/x", &[]).await;
+        assert_eq!((status, body.as_str()), (StatusCode::OK, "created"));
+        let (status, _, body) = send(app.clone(), "GET", "/api/v1/household", &[]).await;
+        assert_eq!((status, body.as_str()), (StatusCode::OK, "core household"));
+        let (status, _, _) = send(app, "GET", "/folders/x", &[]).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn module_v2_routes_mount_beside_v1() {
+        let app = app(vec![TestModule::new("files", |c| {
+            c.add(rest(1, Method::GET, "/folders", "v1")).add(rest(
+                2,
+                Method::GET,
+                "/folders",
+                "v2",
+            ));
+        })]);
+
+        let (_, _, body) = send(app.clone(), "GET", "/api/files/v1/folders", &[]).await;
+        assert_eq!(body, "v1");
+        let (_, _, body) = send(app, "GET", "/api/files/v2/folders", &[]).await;
+        assert_eq!(body, "v2");
+    }
+
+    #[tokio::test]
+    async fn unknown_api_path_is_404_problem() {
+        let app = app(vec![TestModule::new("files", |c| {
+            c.add(rest(1, Method::GET, "/folders", "v1"));
+        })]);
+
+        for path in ["/api/files/v1/nope", "/api/photos/v1/folders", "/api/v1/x"] {
+            let (status, headers, body) = send(app.clone(), "GET", path, &[]).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+            assert_eq!(headers["content-type"], "application/problem+json");
+            assert!(body.contains("urn:stube:problem:not-found"), "{path}");
+        }
+    }
+
+    #[tokio::test]
+    async fn propfind_reaches_protocol_handler() {
+        let app = app(vec![TestModule::new("calendar", |c| {
+            c.add(ProtocolSpec::new(
+                "/dav/calendar/{*path}",
+                any(|method: Method| async move { method.to_string() }),
+            ));
+        })]);
+
+        let (status, _, body) = send(app, "PROPFIND", "/dav/calendar/alice/home", &[]).await;
+        assert_eq!((status, body.as_str()), (StatusCode::OK, "PROPFIND"));
+    }
+
+    fn errors(modules: Vec<TestModule>) -> Vec<(Vec<&'static str>, String, String)> {
+        contributions(modules)
+            .unwrap_err()
+            .into_iter()
+            .map(|e| (e.modules, e.item, e.reason))
+            .collect()
+    }
+
+    #[test]
+    fn module_id_v2_fails_startup() {
+        // The registry refuses the id (core-foundation), so no `v<number>` module ever
+        // contributes a route.
+        let mut registry = Registry::default();
+        assert!(
+            registry
+                .register(Box::new(TestModule::new("v2", |_| {})))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn protocol_route_outside_dav_fails_startup() {
+        let found = errors(vec![TestModule::new("calendar", |c| {
+            c.add(ProtocolSpec::new("/caldav/{*path}", any(|| async {})))
+                .add(ProtocolSpec::new("/dav/contacts/{*path}", any(|| async {})));
+        })]);
+        let items: Vec<_> = found
+            .iter()
+            .map(|(m, item, _)| (m.clone(), item.as_str()))
+            .collect();
+        assert_eq!(
+            items,
+            [
+                (vec!["calendar"], "/caldav/{*path}"),
+                (vec!["calendar"], "/dav/contacts/{*path}"),
+            ]
+        );
+    }
+
+    #[test]
+    fn duplicate_route_fails_startup() {
+        let found = errors(vec![TestModule::new("files", |c| {
+            c.add(rest(1, Method::GET, "/folders/{id}", "a"))
+                .add(rest(1, Method::GET, "/folders/{id}", "b"))
+                .add(rest(1, Method::POST, "/folders/{id}", "c"));
+        })]);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].0, ["files", "files"]);
+        assert_eq!(found[0].1, "GET /api/files/v1/folders/{}");
+    }
+
+    #[test]
+    fn conflicting_or_malformed_templates_fail_startup() {
+        let found = errors(vec![TestModule::new("files", |c| {
+            c.add(rest(1, Method::GET, "/folders/{id}", "a"))
+                .add(rest(1, Method::POST, "/folders/{folder}", "b"))
+                .add(rest(1, Method::GET, "/blobs/{*rest}/meta", "c"))
+                .add(rest(1, Method::GET, "/old/:id", "d"));
+        })]);
+        let mut items: Vec<_> = found.iter().map(|(_, item, _)| item.as_str()).collect();
+        items.sort_unstable();
+        assert_eq!(
+            items,
+            [
+                "/api/files/v1/blobs/{*rest}/meta",
+                "/api/files/v1/folders/{folder}",
+                "/api/files/v1/old/:id",
+            ],
+            "{found:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn rest_handler_serves_only_its_declared_method() {
+        let app = app(vec![TestModule::new("files", |c| {
+            c.add(RouteSpec::new(
+                1,
+                Method::POST,
+                "/x",
+                get(|| async { "get handler" }).post(|| async { "post" }),
+                Operation::new(),
+            ));
+        })]);
+        let (status, _, body) = send(app.clone(), "POST", "/api/files/v1/x", &[]).await;
+        assert_eq!((status, body.as_str()), (StatusCode::OK, "post"));
+        let (status, _, _) = send(app, "GET", "/api/files/v1/x", &[]).await;
+        assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+    }
+
+    #[test]
+    fn duplicate_names_the_first_module() {
+        let found = errors(vec![TestModule::new("files", |c| {
+            for body in ["a", "b", "c"] {
+                c.add(rest(1, Method::GET, "/x", body));
+            }
+        })]);
+        assert_eq!(found.len(), 2);
+        assert!(
+            found
+                .iter()
+                .all(|(modules, _, _)| modules == &["files", "files"])
+        );
+    }
+
+    #[test]
+    fn raw_error_format_on_rest_route_fails_startup() {
+        let found = errors(vec![TestModule::new("files", |c| {
+            c.add(
+                rest(1, Method::GET, "/raw", "x")
+                    .with_meta(RouteMeta::rest(&Method::GET).with_error_format(ErrorFormat::Raw)),
+            );
+            c.add(
+                ProtocolSpec::new("/dav/files/{*p}", any(|| async {}))
+                    .with_meta(RouteMeta::protocol().with_error_format(ErrorFormat::Problem)),
+            );
+        })]);
+        let mut reasons: Vec<_> = found
+            .iter()
+            .map(|(_, item, reason)| (item.as_str(), reason.as_str()))
+            .collect();
+        reasons.sort_unstable();
+        assert_eq!(
+            reasons,
+            [
+                (
+                    "/dav/files/{*p}",
+                    "protocol routes render their own errors (raw)"
+                ),
+                (
+                    "GET /api/files/v1/raw",
+                    "REST routes render errors as problem documents"
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn streaming_route_with_replay_idempotency_fails_startup() {
+        let found = errors(vec![TestModule::new("files", |c| {
+            let mut meta = RouteMeta::rest(&Method::PUT).streaming();
+            meta = meta.with_idempotency(IdempotencyMode::Replay);
+            c.add(rest(1, Method::PUT, "/blobs/{id}", "x").with_meta(meta));
+        })]);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].1, "PUT /api/files/v1/blobs/{id}");
+        assert_eq!(
+            found[0].2,
+            "a streaming route cannot be replayed by idempotency"
+        );
+    }
+}
