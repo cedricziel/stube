@@ -53,3 +53,13 @@ export interface AccessToken {
 export interface CreatedAccessToken extends AccessToken {
   readonly token: string;
 }
+
+/** An item of `GET /api/v1/me/households`. */
+export interface MyHousehold {
+  readonly id: string;
+  readonly name: string;
+  /** The caller's role there. */
+  readonly role: string;
+  /** True for the household this session is bound to. */
+  readonly current: boolean;
+}
