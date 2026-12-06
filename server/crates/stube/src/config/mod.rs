@@ -6,6 +6,7 @@
 //! section and [`Config::check_unknown`] reports keys no owner claimed.
 
 mod core;
+mod duration;
 mod env;
 mod secret;
 
@@ -17,7 +18,6 @@ use figment::providers::{Format, Toml};
 use serde::de::DeserializeOwned;
 
 pub use self::core::{CoreConfig, DatabaseConfig, LogFormat, ObservabilityConfig, ServerConfig};
-use self::env::{EnvProvider, ListenAlias, SecretFiles};
 pub use self::secret::Secret;
 
 /// Where the configuration comes from: the process arguments, environment and
@@ -178,36 +178,27 @@ pub enum ConfigError {
         /// The file path or environment variable that set it.
         origin: String,
     },
-    /// The same section path was registered twice.
-    #[error("configuration section `{path}` is registered twice")]
-    DuplicateSection {
-        /// The dotted section path.
-        path: String,
-    },
 }
 
-type Probe = Box<dyn Fn(&figment::value::Value) -> Vec<String> + Send + Sync>;
+/// The namespace of module sections, `[modules.<id>]`.
+const MODULES: &str = "modules";
 
+/// Reports the keys a section's type ignores.
+type Probe = fn(&figment::value::Value) -> Vec<String>;
+
+#[derive(Debug)]
 struct Section {
     path: String,
-    secret_keys: Vec<String>,
-    /// Reports the keys the section's type ignores; `None` accepts any key.
+    /// `None` accepts any key (module sections validate their own).
     probe: Option<Probe>,
-}
-
-impl std::fmt::Debug for Section {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Section")
-            .field("path", &self.path)
-            .field("secret_keys", &self.secret_keys)
-            .finish_non_exhaustive()
-    }
 }
 
 /// The registry of configuration sections and their owners.
 #[derive(Debug, Default)]
 pub struct ConfigSections {
     sections: Vec<Section>,
+    /// Full dotted paths of every secret key.
+    secrets: Vec<String>,
 }
 
 impl ConfigSections {
@@ -215,69 +206,49 @@ impl ConfigSections {
     /// `server.cors` is allowed) deserialized as `T`, with the given keys
     /// marked secret.
     ///
-    /// # Errors
+    /// # Panics
     ///
-    /// [`ConfigError::DuplicateSection`] when `path` is already registered.
-    pub fn register<T: DeserializeOwned + 'static>(
-        &mut self,
-        path: &str,
-        secret_keys: &[&str],
-    ) -> Result<(), ConfigError> {
-        self.insert(path, secret_keys, Some(Box::new(probe::<T>)))
+    /// When `path` is already registered: two owners claim one section.
+    pub fn register<T: DeserializeOwned>(&mut self, path: &str, secret_keys: &[&str]) {
+        self.insert(path, secret_keys, Some(probe::<T>));
     }
 
     /// Registers the section `[modules.<id>]` of a compiled-in module; the
     /// module validates its own keys.
     ///
-    /// # Errors
+    /// # Panics
     ///
-    /// [`ConfigError::DuplicateSection`] when the module is already registered.
-    pub fn register_module(&mut self, id: &str, secret_keys: &[&str]) -> Result<(), ConfigError> {
-        self.insert(&format!("modules.{id}"), secret_keys, None)
+    /// When the module is already registered.
+    pub fn register_module(&mut self, id: &str, secret_keys: &[&str]) {
+        self.insert(&format!("{MODULES}.{id}"), secret_keys, None);
     }
 
-    fn insert(
-        &mut self,
-        path: &str,
-        secret_keys: &[&str],
-        probe: Option<Probe>,
-    ) -> Result<(), ConfigError> {
-        if self.sections.iter().any(|s| s.path == path) {
-            return Err(ConfigError::DuplicateSection { path: path.into() });
-        }
+    fn insert(&mut self, path: &str, secret_keys: &[&str], probe: Option<Probe>) {
+        assert!(
+            self.find(path).is_none(),
+            "configuration section `{path}` is registered twice"
+        );
+        self.secrets
+            .extend(secret_keys.iter().map(|k| format!("{path}.{k}")));
         self.sections.push(Section {
             path: path.into(),
-            secret_keys: secret_keys.iter().map(|k| (*k).into()).collect(),
             probe,
         });
-        Ok(())
-    }
-
-    /// The full dotted paths of every registered secret key.
-    fn secret_paths(&self) -> Vec<String> {
-        self.sections
-            .iter()
-            .flat_map(|s| s.secret_keys.iter().map(|k| format!("{}.{k}", s.path)))
-            .collect()
     }
 
     fn find(&self, path: &str) -> Option<&Section> {
         self.sections.iter().find(|s| s.path == path)
     }
 
-    /// Whether a section is registered at `path` or below it.
+    /// Whether a section is registered at `path` or below it; the module
+    /// namespace always is.
     fn covers(&self, path: &str) -> bool {
-        let prefix = format!("{path}.");
-        self.sections
-            .iter()
-            .any(|s| s.path == path || s.path.starts_with(&prefix))
+        path == MODULES || self.sections.iter().any(|s| is_within(&s.path, path))
     }
 
     /// Whether `key` is a secret key or lies inside one.
     fn is_secret(&self, key: &str) -> bool {
-        self.secret_paths()
-            .iter()
-            .any(|p| key == p || key.starts_with(&format!("{p}.")))
+        self.secrets.iter().any(|p| is_within(key, p))
     }
 
     /// Reads the configuration file and environment.
@@ -290,10 +261,10 @@ impl ConfigSections {
         if let Some(file) = sources.file()? {
             figment = figment.merge(Toml::file_exact(file));
         }
-        let secret_files = SecretFiles::read(&sources.env, &self.secret_paths())?;
+        let (secret_files, file_vars) = env::secret_files(&sources.env, &self.secrets)?;
         let figment = figment
-            .merge(ListenAlias::new(&sources.env))
-            .merge(EnvProvider::new(&sources.env, &secret_files))
+            .merge(env::listen_alias(&sources.env))
+            .merge(env::variables(&sources.env, &file_vars))
             .merge(secret_files);
         Ok(Config {
             figment,
@@ -338,6 +309,9 @@ impl Config {
         let root: figment::value::Dict =
             self.figment.extract().map_err(|e| self.invalid("", &e))?;
         for (key, value) in &root {
+            if !self.sections.covers(key) {
+                return Err(self.top_level(key, value));
+            }
             self.check_path(key, value)?;
         }
         Ok(())
@@ -353,13 +327,13 @@ impl Config {
                 if !self.sections.covers(&key) {
                     return Err(self.unknown(&key));
                 }
-                if let Ok(inner) = self.figment.find_value(&key) {
-                    self.check_path(&key, &inner)?;
+                if let Some(inner) = value.find_ref(&ignored) {
+                    self.check_path(&key, inner)?;
                 }
             }
             return Ok(());
         }
-        if path != "modules" && !self.sections.covers(path) {
+        if !self.sections.covers(path) {
             return Err(self.unknown(path));
         }
         let figment::value::Value::Dict(_, children) = value else {
@@ -377,37 +351,37 @@ impl Config {
 
     fn unknown(&self, key: &str) -> ConfigError {
         let origin = self.origin(key, None);
-        if let Some(id) = key.strip_prefix("modules.") {
-            return ConfigError::UnknownModule {
+        match key
+            .strip_prefix(MODULES)
+            .and_then(|id| id.strip_prefix('.'))
+        {
+            Some(id) => ConfigError::UnknownModule {
                 id: id.into(),
                 origin,
-            };
-        }
-        if key.contains('.') {
-            return ConfigError::UnknownKey {
+            },
+            None => ConfigError::UnknownKey {
                 key: key.into(),
                 origin,
-            };
-        }
-        ConfigError::TopLevelKey {
-            key: key.into(),
-            suggestion: self.suggest(key),
-            origin,
+            },
         }
     }
 
-    /// The section key a misplaced top-level `key` probably belongs to: the
-    /// first section whose type accepts it.
-    fn suggest(&self, key: &str) -> Option<String> {
-        let value = self.figment.find_value(key).ok()?;
+    /// A key outside any section, pointing to the first section whose type
+    /// accepts it.
+    fn top_level(&self, key: &str, value: &figment::value::Value) -> ConfigError {
         let mut probe_input = figment::value::Dict::new();
-        probe_input.insert(key.into(), value);
+        probe_input.insert(key.into(), value.clone());
         let probe_input = figment::value::Value::from(probe_input);
-        self.sections.sections.iter().find_map(|section| {
-            let probe = section.probe.as_ref()?;
-            (!probe(&probe_input).contains(&key.to_owned()))
+        let suggestion = self.sections.sections.iter().find_map(|section| {
+            let probe = section.probe?;
+            (!probe(&probe_input).iter().any(|k| k == key))
                 .then(|| format!("{}.{key}", section.path))
-        })
+        });
+        ConfigError::TopLevelKey {
+            key: key.into(),
+            origin: self.origin(key, None),
+            suggestion,
+        }
     }
 
     /// Rebuilds a figment error for the section at `section`, naming the
@@ -444,6 +418,12 @@ impl Config {
     }
 }
 
+/// Whether dotted `key` is `path` or lies below it.
+fn is_within(key: &str, path: &str) -> bool {
+    key.strip_prefix(path)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+}
+
 /// Describes what is wrong with a secret value without the value.
 fn redacted_reason(kind: &figment::error::Kind) -> String {
     use figment::error::Kind;
@@ -457,7 +437,7 @@ fn redacted_reason(kind: &figment::error::Kind) -> String {
 
 /// Deserializes `value` as `T` and returns the keys `T` ignored. Type errors
 /// are left to [`Config::section`].
-fn probe<T: DeserializeOwned + 'static>(value: &figment::value::Value) -> Vec<String> {
+fn probe<T: DeserializeOwned>(value: &figment::value::Value) -> Vec<String> {
     let mut ignored = Vec::new();
     let _ = serde_ignored::deserialize::<_, _, T>(value, |path| {
         ignored.push(path.to_string().replace("?.", ""));

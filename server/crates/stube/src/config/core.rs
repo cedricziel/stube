@@ -26,7 +26,7 @@ pub struct ServerConfig {
     /// Reverse proxies whose forwarding headers are trusted.
     pub trusted_proxies: Vec<IpNet>,
     /// How long graceful shutdown waits for in-flight requests.
-    #[serde(with = "humantime_serde")]
+    #[serde(deserialize_with = "super::duration::deserialize")]
     pub shutdown_timeout: Duration,
 }
 
@@ -43,27 +43,17 @@ impl Default for ServerConfig {
     }
 }
 
-impl ServerConfig {
-    /// The master key file, `<data_dir>/master.key` unless set.
-    #[must_use]
-    pub fn master_key_path(&self) -> PathBuf {
-        self.master_key_file
-            .clone()
-            .unwrap_or_else(|| self.data_dir.join("master.key"))
-    }
-}
-
 /// `[database]`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
 #[non_exhaustive]
 pub struct DatabaseConfig {
     /// The PostgreSQL connection URL.
-    pub url: Option<Secret<String>>,
+    pub url: Option<Secret>,
     /// Upper bound of the connection pool.
     pub max_connections: u32,
     /// How long startup waits for the database.
-    #[serde(with = "humantime_serde")]
+    #[serde(deserialize_with = "super::duration::deserialize")]
     pub connect_timeout: Duration,
 }
 
@@ -136,14 +126,10 @@ pub struct CoreConfig {
 
 impl CoreConfig {
     /// Registers `[server]`, `[database]` and `[observability]`.
-    ///
-    /// # Errors
-    ///
-    /// [`ConfigError::DuplicateSection`] when one is already registered.
-    pub fn register(sections: &mut ConfigSections) -> Result<(), ConfigError> {
-        sections.register::<ServerConfig>("server", &[])?;
-        sections.register::<DatabaseConfig>("database", &["url"])?;
-        sections.register::<ObservabilityConfig>("observability", &[])
+    pub fn register(sections: &mut ConfigSections) {
+        sections.register::<ServerConfig>("server", &[]);
+        sections.register::<DatabaseConfig>("database", &["url"]);
+        sections.register::<ObservabilityConfig>("observability", &[]);
     }
 
     /// Loads the configuration with only the server's sections registered.
@@ -153,7 +139,7 @@ impl CoreConfig {
     /// Any [`ConfigError`] from loading or extracting.
     pub fn load(sources: &Sources) -> Result<(Config, Self), ConfigError> {
         let mut sections = ConfigSections::default();
-        Self::register(&mut sections)?;
+        Self::register(&mut sections);
         let config = sections.load(sources)?;
         let core = Self::from_config(&config)?;
         Ok((config, core))

@@ -1,4 +1,4 @@
-//! `STUBE_*` environment variables as a configuration provider.
+//! `STUBE_*` environment variables as configuration providers.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use figment::value::{Dict, Map, Value};
 use figment::{Error, Metadata, Profile, Provider};
 
-use super::ConfigError;
+use super::{ConfigError, MODULES};
 
 const PREFIX: &str = "STUBE_";
 
@@ -33,155 +33,124 @@ fn key_path(var: &str) -> Option<Vec<String>> {
     if segments.iter().any(String::is_empty) {
         return None;
     }
-    if segments[0] == "modules" && segments.len() > 1 {
+    if segments[0] == MODULES && segments.len() > 1 {
         segments[1] = segments[1].replace('_', "-");
     }
     Some(segments)
 }
 
-/// Inserts `value` at `path` into `dict`, creating intermediate tables.
-pub(super) fn insert(dict: &mut Dict, path: &[String], value: Value) {
-    let Some((last, parents)) = path.split_last() else {
-        return;
-    };
-    let mut current = dict;
-    for segment in parents {
-        let entry = current
-            .entry(segment.clone())
-            .or_insert_with(|| Dict::new().into());
-        if !matches!(entry, Value::Dict(..)) {
-            *entry = Dict::new().into();
-        }
-        let Value::Dict(_, next) = entry else {
-            return;
-        };
-        current = next;
-    }
-    current.insert(last.clone(), value);
-}
-
-/// The `STUBE_<SECTION>__<KEY>` variables.
+/// Values at key paths, with a function naming the variable each came from.
 #[derive(Debug)]
-pub(super) struct EnvProvider {
-    vars: Vec<(Vec<String>, String)>,
+pub(super) struct Vars {
+    name: &'static str,
+    var: fn(&[&str]) -> String,
+    values: Vec<(Vec<String>, Value)>,
 }
 
-impl EnvProvider {
-    /// Reads every configuration variable except the `_FILE` variants of
-    /// secret keys, which [`SecretFiles`] resolves.
-    pub(super) fn new(env: &BTreeMap<String, String>, secret_files: &SecretFiles) -> Self {
-        Self {
-            vars: env
-                .iter()
-                .filter(|(k, _)| !secret_files.file_vars.contains(k))
-                .filter_map(|(k, v)| Some((key_path(k)?, v.clone())))
-                .collect(),
-        }
-    }
-}
-
-impl Provider for EnvProvider {
+impl Provider for Vars {
     fn metadata(&self) -> Metadata {
-        Metadata::named("environment variable")
-            .interpolater(|_: &Profile, keys: &[&str]| var_name(keys))
-    }
-
-    fn data(&self) -> Result<Map<Profile, Dict>, Error> {
-        let mut dict = Dict::new();
-        for (path, value) in &self.vars {
-            let value = value.parse().unwrap_or_else(|never| match never {});
-            insert(&mut dict, path, value);
-        }
-        Ok(Profile::Default.collect(dict))
-    }
-}
-
-/// `STUBE_LISTEN`, the legacy alias of `server.listen`; merged before
-/// [`EnvProvider`] so `STUBE_SERVER__LISTEN` wins.
-#[derive(Debug)]
-pub(super) struct ListenAlias(Option<String>);
-
-impl ListenAlias {
-    pub(super) fn new(env: &BTreeMap<String, String>) -> Self {
-        Self(env.get("STUBE_LISTEN").cloned())
-    }
-}
-
-impl Provider for ListenAlias {
-    fn metadata(&self) -> Metadata {
-        Metadata::named("STUBE_LISTEN")
-            .interpolater(|_: &Profile, _: &[&str]| "STUBE_LISTEN".into())
-    }
-
-    fn data(&self) -> Result<Map<Profile, Dict>, Error> {
-        let mut dict = Dict::new();
-        if let Some(listen) = &self.0 {
-            insert(
-                &mut dict,
-                &["server".into(), "listen".into()],
-                listen.clone().into(),
-            );
-        }
-        Ok(Profile::Default.collect(dict))
-    }
-}
-
-/// Secret values read from the files named by `STUBE_<KEY>_FILE`.
-#[derive(Debug)]
-pub(super) struct SecretFiles {
-    /// The `_FILE` variable of every registered secret key.
-    file_vars: Vec<String>,
-    values: Vec<(Vec<String>, String)>,
-}
-
-impl SecretFiles {
-    /// Reads the file of every secret key whose `_FILE` variable is set,
-    /// dropping one trailing newline.
-    pub(super) fn read(
-        env: &BTreeMap<String, String>,
-        secret_paths: &[String],
-    ) -> Result<Self, ConfigError> {
-        let mut file_vars = Vec::new();
-        let mut values = Vec::new();
-        for path in secret_paths {
-            let segments: Vec<&str> = path.split('.').collect();
-            let var = var_name(&segments);
-            let file_var = format!("{var}_FILE");
-            if let Some(file) = env.get(&file_var) {
-                if env.contains_key(&var) {
-                    return Err(ConfigError::SecretConflict { var, file_var });
-                }
-                let contents =
-                    std::fs::read_to_string(file).map_err(|e| ConfigError::SecretFile {
-                        var: file_var.clone(),
-                        path: PathBuf::from(file),
-                        reason: e.kind().to_string(),
-                    })?;
-                let value = contents
-                    .strip_suffix('\n')
-                    .map_or(contents.as_str(), |v| v.strip_suffix('\r').unwrap_or(v));
-                values.push((
-                    segments.iter().map(ToString::to_string).collect(),
-                    value.to_owned(),
-                ));
-            }
-            file_vars.push(file_var);
-        }
-        Ok(Self { file_vars, values })
-    }
-}
-
-impl Provider for SecretFiles {
-    fn metadata(&self) -> Metadata {
-        Metadata::named("secret file")
-            .interpolater(|_: &Profile, keys: &[&str]| format!("{}_FILE", var_name(keys)))
+        let var = self.var;
+        Metadata::named(self.name).interpolater(move |_: &Profile, keys: &[&str]| var(keys))
     }
 
     fn data(&self) -> Result<Map<Profile, Dict>, Error> {
         let mut dict = Dict::new();
         for (path, value) in &self.values {
-            insert(&mut dict, path, value.clone().into());
+            insert(&mut dict, path, value.clone());
         }
         Ok(Profile::Default.collect(dict))
     }
+}
+
+/// Inserts `value` at `path` into `dict`, replacing non-tables on the way.
+fn insert(dict: &mut Dict, path: &[String], value: Value) {
+    let Some((first, rest)) = path.split_first() else {
+        return;
+    };
+    if rest.is_empty() {
+        dict.insert(first.clone(), value);
+        return;
+    }
+    let entry = dict
+        .entry(first.clone())
+        .or_insert_with(|| Dict::new().into());
+    if !matches!(entry, Value::Dict(..)) {
+        *entry = Dict::new().into();
+    }
+    if let Value::Dict(_, inner) = entry {
+        insert(inner, rest, value);
+    }
+}
+
+/// The `STUBE_<SECTION>__<KEY>` variables, except the `_FILE` variants of
+/// secret keys in `file_vars`.
+pub(super) fn variables(env: &BTreeMap<String, String>, file_vars: &[String]) -> Vars {
+    Vars {
+        name: "environment variable",
+        var: var_name,
+        values: env
+            .iter()
+            .filter(|(k, _)| !file_vars.contains(k))
+            .filter_map(|(k, v)| {
+                Some((
+                    key_path(k)?,
+                    v.parse().unwrap_or_else(|never| match never {}),
+                ))
+            })
+            .collect(),
+    }
+}
+
+/// `STUBE_LISTEN`, the legacy alias of `server.listen`; merged before
+/// [`variables`] so `STUBE_SERVER__LISTEN` wins.
+pub(super) fn listen_alias(env: &BTreeMap<String, String>) -> Vars {
+    Vars {
+        name: "STUBE_LISTEN",
+        var: |_| "STUBE_LISTEN".into(),
+        values: env
+            .get("STUBE_LISTEN")
+            .map(|v| (vec!["server".into(), "listen".into()], v.clone().into()))
+            .into_iter()
+            .collect(),
+    }
+}
+
+/// Reads the file named by `STUBE_<KEY>_FILE` for every secret key path,
+/// dropping one trailing newline. Returns the values and every secret's
+/// `_FILE` variable name.
+pub(super) fn secret_files(
+    env: &BTreeMap<String, String>,
+    secret_paths: &[String],
+) -> Result<(Vars, Vec<String>), ConfigError> {
+    let mut file_vars = Vec::new();
+    let mut values = Vec::new();
+    for path in secret_paths {
+        let segments: Vec<&str> = path.split('.').collect();
+        let var = var_name(&segments);
+        let file_var = format!("{var}_FILE");
+        if let Some(file) = env.get(&file_var) {
+            if env.contains_key(&var) {
+                return Err(ConfigError::SecretConflict { var, file_var });
+            }
+            let contents = std::fs::read_to_string(file).map_err(|e| ConfigError::SecretFile {
+                var: file_var.clone(),
+                path: PathBuf::from(file),
+                reason: e.kind().to_string(),
+            })?;
+            let value = contents
+                .strip_suffix('\n')
+                .map_or(contents.as_str(), |v| v.strip_suffix('\r').unwrap_or(v));
+            values.push((
+                segments.iter().map(ToString::to_string).collect(),
+                value.into(),
+            ));
+        }
+        file_vars.push(file_var);
+    }
+    let vars = Vars {
+        name: "secret file",
+        var: |keys| format!("{}_FILE", var_name(keys)),
+        values,
+    };
+    Ok((vars, file_vars))
 }

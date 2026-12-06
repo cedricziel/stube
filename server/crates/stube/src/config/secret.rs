@@ -9,33 +9,29 @@ use serde::de::{self, Deserialize, Deserializer, Visitor};
 /// Deserializes from any scalar, so a numeric-looking secret such as
 /// `123456` from the environment is read as the string `"123456"`.
 #[derive(Clone, Default, PartialEq, Eq)]
-pub struct Secret<T>(T);
+pub struct Secret(String);
 
-impl<T> Secret<T> {
-    /// Wraps a value.
-    pub fn new(value: T) -> Self {
-        Self(value)
-    }
-
+impl Secret {
     /// The secret value; keep it out of logs and errors.
-    pub fn expose(&self) -> &T {
+    #[must_use]
+    pub fn expose(&self) -> &str {
         &self.0
     }
 }
 
-impl<T> fmt::Debug for Secret<T> {
+impl fmt::Debug for Secret {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("[redacted]")
     }
 }
 
-impl<T> fmt::Display for Secret<T> {
+impl fmt::Display for Secret {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("[redacted]")
     }
 }
 
-impl<'de> Deserialize<'de> for Secret<String> {
+impl<'de> Deserialize<'de> for Secret {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         deserializer.deserialize_any(ScalarVisitor).map(Secret)
     }
@@ -54,10 +50,6 @@ impl Visitor<'_> for ScalarVisitor {
         Ok(v.into())
     }
 
-    fn visit_string<E: de::Error>(self, v: String) -> Result<String, E> {
-        Ok(v)
-    }
-
     fn visit_bool<E: de::Error>(self, v: bool) -> Result<String, E> {
         Ok(v.to_string())
     }
@@ -70,19 +62,7 @@ impl Visitor<'_> for ScalarVisitor {
         Ok(v.to_string())
     }
 
-    fn visit_i128<E: de::Error>(self, v: i128) -> Result<String, E> {
-        Ok(v.to_string())
-    }
-
-    fn visit_u128<E: de::Error>(self, v: u128) -> Result<String, E> {
-        Ok(v.to_string())
-    }
-
     fn visit_f64<E: de::Error>(self, v: f64) -> Result<String, E> {
-        Ok(v.to_string())
-    }
-
-    fn visit_char<E: de::Error>(self, v: char) -> Result<String, E> {
         Ok(v.to_string())
     }
 }

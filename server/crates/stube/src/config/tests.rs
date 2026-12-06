@@ -45,7 +45,7 @@ impl Fixture {
 
     fn sections(&self, register: impl FnOnce(&mut ConfigSections)) -> Result<Config, ConfigError> {
         let mut sections = ConfigSections::default();
-        CoreConfig::register(&mut sections).unwrap();
+        CoreConfig::register(&mut sections);
         register(&mut sections);
         sections.load(&self.sources())
     }
@@ -90,7 +90,7 @@ fn nested_env_key() {
 fn hyphenated_module_id_from_env() {
     let fx = fixture().env("STUBE_MODULES__PHOTO_TAGS__ENABLED", "false");
     let config = fx
-        .sections(|s| s.register_module("photo-tags", &[]).unwrap())
+        .sections(|s| s.register_module("photo-tags", &[]))
         .unwrap();
 
     let toggle: Toggle = config.section("modules.photo-tags").unwrap();
@@ -122,8 +122,11 @@ fn canonical_listen_variable_beats_alias() {
 #[test]
 fn subsection_registered_by_other_crate_is_accepted() {
     let fx = fixture().file("[server]\nlisten = \"127.0.0.1:8080\"\n[server.cors]\nallowed_origins = [\"https://a.example\"]\n");
+    let err = fx.sections(|_| {}).unwrap().check_unknown().unwrap_err();
+    assert!(err.to_string().contains("server.cors"), "{err}");
+
     let config = fx
-        .sections(|s| s.register::<Cors>("server.cors", &[]).unwrap())
+        .sections(|s| s.register::<Cors>("server.cors", &[]))
         .unwrap();
 
     let cors: Cors = config.section("server.cors").unwrap();
@@ -134,7 +137,7 @@ fn subsection_registered_by_other_crate_is_accepted() {
 
 #[test]
 fn explicit_missing_file_is_an_error() {
-    let mut sources = fixture().file("[server]\n").sources();
+    let mut sources = fixture().sources();
     sources.config_arg = Some(PathBuf::from("/etc/stube/missing.toml"));
     let err = CoreConfig::load(&sources).unwrap_err();
     assert!(err.to_string().contains("/etc/stube/missing.toml"), "{err}");
@@ -223,9 +226,12 @@ fn unreadable_secret_file_names_path() {
 fn secret_debug_is_redacted() {
     let fx = fixture().env("STUBE_DATABASE__URL", "postgres://stube:hunter2@db/stube");
     let core = fx.core().unwrap();
-
     assert!(!format!("{core:?}").contains("hunter2"));
     assert_eq!(core.database.url.unwrap().to_string(), "[redacted]");
+
+    // A numeric-looking secret is read as a string, not rejected.
+    let fx = fixture().env("STUBE_DATABASE__URL", "123456");
+    assert_eq!(fx.core().unwrap().database.url.unwrap().expose(), "123456");
 }
 
 #[test]
@@ -237,7 +243,7 @@ fn numeric_secret_error_omits_value() {
     }
     let fx = fixture().env("STUBE_MODULES__MUSIC__API_TOKEN", "123456");
     let config = fx
-        .sections(|s| s.register_module("music", &["api_token"]).unwrap())
+        .sections(|s| s.register_module("music", &["api_token"]))
         .unwrap();
 
     let err = config
@@ -247,13 +253,6 @@ fn numeric_secret_error_omits_value() {
     assert!(err.contains("modules.music.api_token"), "{err}");
     assert!(!err.contains("123456"), "{err}");
     assert!(err.contains("STUBE_MODULES__MUSIC__API_TOKEN"), "{err}");
-}
-
-#[test]
-fn numeric_secret_is_read_as_string() {
-    let fx = fixture().env("STUBE_DATABASE__URL", "123456");
-
-    assert_eq!(fx.core().unwrap().database.url.unwrap().expose(), "123456");
 }
 
 #[test]
@@ -300,7 +299,7 @@ fn later_registered_section_is_not_unknown() {
     assert!(fx.sections(|_| {}).unwrap().check_unknown().is_err());
 
     let config = fx
-        .sections(|s| s.register::<Identity>("identity", &[]).unwrap())
+        .sections(|s| s.register::<Identity>("identity", &[]))
         .unwrap();
     config.check_unknown().unwrap();
     let identity: Identity = config.section("identity").unwrap();
@@ -310,25 +309,11 @@ fn later_registered_section_is_not_unknown() {
 #[test]
 fn unknown_module_section_is_an_error() {
     let fx = fixture().file("[modules.music]\nenabled = true\n[modules.files]\nenabled = true\n");
-    let config = fx
-        .sections(|s| s.register_module("files", &[]).unwrap())
-        .unwrap();
+    let config = fx.sections(|s| s.register_module("files", &[])).unwrap();
 
     let err = config.check_unknown().unwrap_err().to_string();
     assert!(err.contains("modules.music"), "{err}");
     assert!(!err.contains("modules.files"), "{err}");
-}
-
-#[test]
-fn unknown_key_in_unregistered_subsection_is_an_error() {
-    let fx = fixture().file("[server.cors]\nallowed_origins = []\n");
-    let err = fx.sections(|_| {}).unwrap().check_unknown().unwrap_err();
-    assert!(err.to_string().contains("server.cors"), "{err}");
-
-    let config = fx
-        .sections(|s| s.register::<Cors>("server.cors", &[]).unwrap())
-        .unwrap();
-    config.check_unknown().unwrap();
 }
 
 #[test]
@@ -343,14 +328,12 @@ fn wrong_type_names_key_and_source() {
 #[test]
 fn public_http_url_rejected() {
     let fx = fixture().file("[server]\npublic_url = \"http://home.example.org\"\n");
-
     let err = fx.core().unwrap_err().to_string();
-    assert!(err.contains("server.public_url"), "{err}");
-    assert!(err.contains("https"), "{err}");
-}
+    assert!(
+        err.contains("server.public_url") && err.contains("https"),
+        "{err}"
+    );
 
-#[test]
-fn public_url_with_path_rejected() {
     for url in [
         "https://home.example.org/stube",
         "https://h.example?a=1",

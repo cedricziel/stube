@@ -13,7 +13,6 @@ kind = "bin"
 [dependencies]
 axum = "0.8.9"
 figment = { version = "0.10.19", features = ["parse-value", "toml"] }
-humantime-serde = "1.1.1"
 ipnet = { version = "2.12.3", features = ["serde"] }
 serde.workspace = true
 serde_ignored = "0.1.14"
