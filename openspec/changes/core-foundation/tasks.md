@@ -38,15 +38,15 @@ Each group is one PR (under ~500 changed lines). Within a task, write the named 
 ## 5. Contributions registry and core pseudo-module (`stube-sdk`, `stube`)
 
 - [x] 5.1 Add `Contribution`, `Contributions` (type map `add`/`get`), `ContributionValidator`; fail on kinds without a validator; prove with failing tests `contributions::tests::duplicate_keyed_contribution_is_rejected`, `contributions::tests::kind_without_validator_fails_startup`, `contributions::tests::contribution_needing_undeclared_capability_warns`
-- [ ] 5.2 Add `WellKnownClaim` with its validator; prove with failing tests `contributions::tests::duplicate_well_known_claim_names_both_modules`, `contributions::tests::core_owned_well_known_name_is_refused`, `contributions::tests::claim_target_outside_dav_mount_is_refused`
-- [ ] 5.3 Add `CoreModule` assembled in `stube` and validated like any module; prove with failing test `tests::core_module_contributions_pass_the_same_validators`
-- [ ] 5.4 Add `SnapshotSource`, `SnapshotRecord`, `BackfillDecl` and the backfill validator; prove with failing tests `contributions::tests::backfill_without_snapshot_source_fails`, `contributions::tests::second_snapshot_source_for_prefix_fails`, `contributions::tests::snapshot_record_type_has_snapshot_suffix`
+- [x] 5.2 Add `WellKnownClaim` with its validator; prove with failing tests `contributions::tests::duplicate_well_known_claim_names_both_modules`, `contributions::tests::core_owned_well_known_name_is_refused`, `contributions::tests::claim_target_outside_dav_mount_is_refused`
+- [x] 5.3 Add `CoreModule` assembled in `stube` and validated like any module; prove with failing test `tests::core_module_contributions_pass_the_same_validators`
+- [x] 5.4 Add `SnapshotSource` (without `page`, which needs `ModuleCtx` and `HouseholdTx` and arrives in 6.3), `SnapshotRecord`, `BackfillDecl` and the backfill validator; prove with failing tests `contributions::tests::backfill_without_snapshot_source_fails`, `contributions::tests::second_snapshot_source_for_prefix_fails`, `contributions::tests::snapshot_record_type_has_snapshot_suffix`
 
 ## 6. Principal, TxScope and ModuleCtx (`stube-sdk`)
 
 - [ ] 6.1 Add `Role`, `PrincipalKind`, `ClientId`, `Scopes`, `Jti`, `Principal` (with `auth_time`; `#[non_exhaustive]`, `mint` behind `core-mint`) and the traits `TokenVerifier`, `AppPasswordVerifier`, `LinkLookup` with `LinkState` (no implementations); prove with failing tests `principal::tests::link_principal_has_no_account`, `principal::tests::instance_admin_is_scope_based`, `principal::tests::auth_time_round_trips`
 - [ ] 6.2 Add `TxScope` (`from_principal`; `for_job`/`for_event` behind `core-mint`), `TxSource`, `HouseholdTx`; prove with failing tests `scope::tests::principal_without_household_is_household_required` and the compile-fail test `scope::tests::module_cannot_build_scope_from_household_id` (trybuild)
-- [ ] 6.3 Add `ModuleCtx`, `ModuleCtxBuilder` (services type map, declared capabilities), `ModuleMetrics`; prove with failing tests `ctx::tests::module_reads_only_its_section_without_enabled`, `ctx::tests::undeclared_capability_accessor_errors`, `ctx::tests::builder_fails_when_a_required_service_is_missing`
+- [ ] 6.3 Add `ModuleCtx`, `ModuleCtxBuilder` (services type map, declared capabilities), `ModuleMetrics`, and `SnapshotSource::page` with `SnapshotPage`; prove with failing tests `ctx::tests::module_reads_only_its_section_without_enabled`, `ctx::tests::undeclared_capability_accessor_errors`, `ctx::tests::builder_fails_when_a_required_service_is_missing`
 - [ ] 6.4 Extend `scripts/check-architecture.py` to fail when a `kind = "module"` crate enables `stube-sdk/core-mint`; prove with failing test `scripts/tests/test_check_architecture.py::test_module_enabling_core_mint_fails`
 
 ## 7. `stube-db`: pool and migration runner

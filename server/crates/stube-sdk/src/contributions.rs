@@ -7,6 +7,8 @@ use std::fmt;
 
 use crate::module::{Capability, Manifest};
 use crate::registry::StartupOrder;
+use crate::snapshot::{BackfillDecl, BackfillValidator, SnapshotSource, SnapshotSourceValidator};
+use crate::well_known::{WellKnownClaim, WellKnownClaimValidator};
 
 /// Something a module adds to the core: a route, a tool, a well-known claim, …
 ///
@@ -134,17 +136,32 @@ pub trait ContributionValidator: Send + Sync {
     fn validate(&self, all: &AllContributions) -> Result<(), Vec<ContributionError>>;
 }
 
+/// `Ok` when no error was found.
+pub(crate) fn into_result(errors: Vec<ContributionError>) -> Result<(), Vec<ContributionError>> {
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors)
+    }
+}
+
 /// The validators of every compiled-in kind, one per contribution type.
-#[derive(Default)]
 pub struct Validators {
     by_type: HashMap<TypeId, (&'static str, Box<dyn ContributionValidator>)>,
 }
 
 impl Validators {
-    /// An empty set; the SDK's own kinds get their validators as they are added.
+    /// The validators for the kinds the SDK itself defines: [`WellKnownClaim`],
+    /// snapshot sources and [`BackfillDecl`].
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        let mut validators = Self {
+            by_type: HashMap::new(),
+        };
+        validators.insert::<WellKnownClaim>(Box::new(WellKnownClaimValidator));
+        validators.insert::<Box<dyn SnapshotSource>>(Box::new(SnapshotSourceValidator));
+        validators.insert::<BackfillDecl>(Box::new(BackfillValidator));
+        validators
     }
 
     /// Registers the validator for contribution type `T`.
@@ -160,8 +177,18 @@ impl Validators {
         if self.by_type.values().any(|(kind, _)| *kind == T::KIND) {
             return Err(DuplicateValidator(T::KIND));
         }
-        self.by_type.insert(TypeId::of::<T>(), (T::KIND, validator));
+        self.insert::<T>(validator);
         Ok(())
+    }
+
+    fn insert<T: Contribution>(&mut self, validator: Box<dyn ContributionValidator>) {
+        self.by_type.insert(TypeId::of::<T>(), (T::KIND, validator));
+    }
+}
+
+impl Default for Validators {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -290,14 +317,10 @@ pub fn collect(
         }
     }
 
-    if errors.is_empty() {
-        Ok(Collected {
-            contributions: all,
-            warnings,
-        })
-    } else {
-        Err(errors)
-    }
+    into_result(errors).map(|()| Collected {
+        contributions: all,
+        warnings,
+    })
 }
 
 fn undeclared_capabilities(
@@ -330,6 +353,17 @@ fn undeclared_capabilities(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Accepts everything; the unique key is all `collect` checks for test kinds.
+    struct KeyedOnly;
+
+    impl ContributionValidator for KeyedOnly {
+        fn validate(&self, _all: &AllContributions) -> Result<(), Vec<ContributionError>> {
+            Ok(())
+        }
+    }
+    use crate::snapshot::SnapshotRecord;
+    use crate::well_known::WellKnownClaim;
     use crate::{Capability, Manifest, Module, ModuleError, ModulesConfig, Registry};
 
     /// A keyed test contribution.
@@ -351,14 +385,6 @@ mod tests {
 
         fn required_capability(&self) -> Option<Capability> {
             Some(Capability::Search)
-        }
-    }
-
-    struct AcceptAll;
-
-    impl ContributionValidator for AcceptAll {
-        fn validate(&self, _all: &AllContributions) -> Result<(), Vec<ContributionError>> {
-            Ok(())
         }
     }
 
@@ -393,8 +419,8 @@ mod tests {
 
     fn validators() -> Validators {
         let mut validators = Validators::new();
-        validators.register::<Thing>(Box::new(AcceptAll)).unwrap();
-        validators.register::<Indexed>(Box::new(AcceptAll)).unwrap();
+        validators.register::<Thing>(Box::new(KeyedOnly)).unwrap();
+        validators.register::<Indexed>(Box::new(KeyedOnly)).unwrap();
         validators
     }
 
@@ -519,11 +545,11 @@ mod tests {
 
         let mut validators = validators();
         assert_eq!(
-            validators.register::<Impostor>(Box::new(AcceptAll)),
+            validators.register::<Impostor>(Box::new(KeyedOnly)),
             Err(DuplicateValidator("thing"))
         );
         assert_eq!(
-            validators.register::<Thing>(Box::new(AcceptAll)),
+            validators.register::<Thing>(Box::new(KeyedOnly)),
             Err(DuplicateValidator("thing"))
         );
     }
@@ -552,5 +578,268 @@ mod tests {
         assert_eq!(errors.len(), 1, "{errors:?}");
         assert_eq!(errors[0].modules, ["broken"]);
         assert!(errors[0].to_string().contains("config missing"));
+    }
+
+    fn claims(
+        modules: Vec<(&'static str, Contribute)>,
+    ) -> Result<Collected, Vec<ContributionError>> {
+        collect_from(modules, &Validators::new())
+    }
+
+    #[test]
+    fn valid_well_known_claim_is_registered() {
+        let collected = claims(vec![("calendar", |c| {
+            c.add(WellKnownClaim::new("caldav", "/dav/calendar/"));
+        })])
+        .unwrap();
+
+        let claims: Vec<_> = collected.contributions.get::<WellKnownClaim>().collect();
+        assert_eq!(claims.len(), 1);
+        assert_eq!(claims[0].0, "calendar");
+        assert_eq!(claims[0].1.name(), "caldav");
+        assert_eq!(claims[0].1.target(), "/dav/calendar/");
+    }
+
+    #[test]
+    fn duplicate_well_known_claim_names_both_modules() {
+        let errors = claims(vec![
+            ("calendar", |c| {
+                c.add(WellKnownClaim::new("caldav", "/dav/calendar/"));
+            }),
+            ("tasks", |c| {
+                c.add(WellKnownClaim::new("caldav", "/dav/tasks/"));
+            }),
+        ])
+        .unwrap_err();
+
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].kind, "well-known-claim");
+        assert_eq!(errors[0].item, "caldav");
+        assert_eq!(errors[0].modules, ["calendar", "tasks"]);
+    }
+
+    #[test]
+    fn core_owned_well_known_name_is_refused() {
+        for name in [
+            "stube",
+            "openid-configuration",
+            "security.txt",
+            "oauth-authorization-server",
+            "oauth-protected-resource",
+        ] {
+            let validators = Validators::new();
+            let mut registry = Registry::default();
+            registry
+                .register(Box::new(Claiming("calendar", name, "/dav/calendar/")))
+                .unwrap();
+            let order = registry.resolve(&ModulesConfig::default()).unwrap();
+
+            let errors = collect(&order, &validators).unwrap_err();
+
+            assert_eq!(errors.len(), 1, "{name}: {errors:?}");
+            assert_eq!(errors[0].modules, ["calendar"]);
+            assert_eq!(errors[0].item, name);
+            assert!(errors[0].to_string().contains(name));
+        }
+    }
+
+    #[test]
+    fn claim_target_outside_dav_mount_is_refused() {
+        for (name, target) in [
+            ("caldav", "/dav/tasks/"),
+            ("caldav", "/api/calendar/v1/"),
+            ("caldav", "/dav/calendar"),
+            ("caldav", "https://evil.example/dav/calendar/"),
+            ("caldav", "/dav/calendar/../files/"),
+            ("caldav", "/dav/calendar/%2e%2e/files/"),
+            ("caldav", "/dav/calendar/..\\files/"),
+            ("caldav", "/dav/calendar/?x=1"),
+            ("caldav", "/dav/calendar/a b"),
+            ("caldav", "/dav/calendar/\r\nSet-Cookie: x"),
+            ("../caldav", "/dav/calendar/"),
+            ("CalDAV", "/dav/calendar/"),
+        ] {
+            let mut registry = Registry::default();
+            registry
+                .register(Box::new(Claiming("calendar", name, target)))
+                .unwrap();
+            let order = registry.resolve(&ModulesConfig::default()).unwrap();
+
+            let errors = collect(&order, &Validators::new()).unwrap_err();
+
+            assert_eq!(errors.len(), 1, "{name} {target}: {errors:?}");
+            assert_eq!(errors[0].modules, ["calendar"]);
+        }
+    }
+
+    /// A module claiming one well-known name, with values known only at run time.
+    struct Claiming(&'static str, &'static str, &'static str);
+
+    impl Module for Claiming {
+        fn manifest(&self) -> Manifest {
+            Manifest::new(self.0, "0.1.0").contract("^1")
+        }
+
+        fn contribute(&self, c: &mut Contributions) -> Result<(), ModuleError> {
+            c.add(WellKnownClaim::new(self.1, self.2));
+            Ok(())
+        }
+    }
+
+    struct Source(&'static str);
+
+    impl SnapshotSource for Source {
+        fn event_type_prefix(&self) -> &'static str {
+            self.0
+        }
+    }
+
+    fn snapshots(
+        modules: Vec<(&'static str, Contribute)>,
+    ) -> Result<Collected, Vec<ContributionError>> {
+        let mut registry = Registry::default();
+        for (id, contribute) in modules {
+            registry
+                .register(Box::new(Contributing(id, contribute)))
+                .unwrap();
+        }
+        let order = registry
+            .resolve(&ModulesConfig::default().disable("contacts-off"))
+            .unwrap();
+        collect(&order, &Validators::new())
+    }
+
+    #[test]
+    fn backfill_with_a_source_is_accepted() {
+        let collected = snapshots(vec![
+            ("contacts", |c| {
+                c.add::<Box<dyn SnapshotSource>>(Box::new(Source("dev.stube.contacts.contact")));
+            }),
+            ("calendar", |c| {
+                c.add(BackfillDecl::new("birthdays", "dev.stube.contacts.contact"));
+            }),
+            ("contacts-off", |_| {}),
+        ])
+        .unwrap();
+
+        assert_eq!(collected.contributions.get::<BackfillDecl>().count(), 1);
+    }
+
+    #[test]
+    fn backfill_without_snapshot_source_fails() {
+        let errors = snapshots(vec![
+            ("contacts-off", |c| {
+                c.add::<Box<dyn SnapshotSource>>(Box::new(Source("dev.stube.contacts.contact")));
+            }),
+            ("calendar", |c| {
+                c.add(BackfillDecl::new("birthdays", "dev.stube.contacts.contact"));
+            }),
+        ])
+        .unwrap_err();
+
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].modules, ["calendar"]);
+        assert_eq!(errors[0].kind, "backfill");
+        assert_eq!(errors[0].item, "dev.stube.contacts.contact");
+        let message = errors[0].to_string();
+        assert!(message.contains("`calendar`") && message.contains("dev.stube.contacts.contact"));
+    }
+
+    #[test]
+    fn second_snapshot_source_for_prefix_fails() {
+        let errors = snapshots(vec![
+            ("contacts", |c| {
+                c.add::<Box<dyn SnapshotSource>>(Box::new(Source("dev.stube.contacts.contact")));
+            }),
+            ("contacts-v2", |c| {
+                c.add::<Box<dyn SnapshotSource>>(Box::new(Source("dev.stube.contacts.contact")));
+            }),
+            ("contacts-off", |_| {}),
+        ])
+        .unwrap_err();
+
+        // The second module also serves a prefix it does not own; the duplicate is
+        // still reported naming both modules and the prefix.
+        let duplicate = errors
+            .iter()
+            .find(|e| e.reason.contains("more than once"))
+            .unwrap();
+        assert_eq!(duplicate.modules, ["contacts", "contacts-v2"]);
+        assert_eq!(duplicate.kind, "snapshot-source");
+        assert_eq!(duplicate.item, "dev.stube.contacts.contact");
+    }
+
+    #[test]
+    fn snapshot_source_must_serve_its_own_events() {
+        for prefix in [
+            "dev.stube.contacts.contact",
+            "dev.stube.people",
+            "dev.stube.people.",
+            "dev.stube.people.Person",
+            "",
+            "*",
+        ] {
+            let mut registry = Registry::default();
+            registry
+                .register(Box::new(Serving("people", prefix)))
+                .unwrap();
+            let order = registry.resolve(&ModulesConfig::default()).unwrap();
+
+            let errors = collect(&order, &Validators::default()).unwrap_err();
+
+            assert_eq!(errors.len(), 1, "{prefix}: {errors:?}");
+            assert_eq!(errors[0].modules, ["people"]);
+            assert_eq!(errors[0].kind, "snapshot-source");
+        }
+    }
+
+    #[test]
+    fn duplicate_backfill_declaration_is_refused() {
+        let errors = snapshots(vec![
+            ("contacts", |c| {
+                c.add::<Box<dyn SnapshotSource>>(Box::new(Source("dev.stube.contacts.contact")));
+            }),
+            ("calendar", |c| {
+                c.add(BackfillDecl::new("birthdays", "dev.stube.contacts.contact"))
+                    .add(BackfillDecl::new("birthdays", "dev.stube.contacts.contact"));
+            }),
+            ("contacts-off", |_| {}),
+        ])
+        .unwrap_err();
+
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].kind, "backfill");
+    }
+
+    /// A module serving one snapshot prefix known only at run time.
+    struct Serving(&'static str, &'static str);
+
+    impl Module for Serving {
+        fn manifest(&self) -> Manifest {
+            Manifest::new(self.0, "0.1.0").contract("^1")
+        }
+
+        fn contribute(&self, c: &mut Contributions) -> Result<(), ModuleError> {
+            c.add::<Box<dyn SnapshotSource>>(Box::new(Source(self.1)));
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn snapshot_record_type_has_snapshot_suffix() {
+        let source = Source("dev.stube.contacts.contact");
+        assert_eq!(source.event_type(), "dev.stube.contacts.contact.snapshot");
+
+        let subject: crate::GlobalId =
+            "stube:contacts:contact:0193a4f2-7c1e-7b3a-9f00-4d2c1a7e5b10"
+                .parse()
+                .unwrap();
+        let record = SnapshotRecord::new(
+            subject.clone(),
+            serde_json::json!({"birthday": "1990-04-01"}),
+            time::OffsetDateTime::UNIX_EPOCH,
+        );
+        assert_eq!(record.subject, subject);
+        assert_eq!(record.data["birthday"], "1990-04-01");
     }
 }
