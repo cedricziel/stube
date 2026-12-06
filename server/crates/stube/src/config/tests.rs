@@ -528,7 +528,10 @@ fn identity_app_links_load() {
     let err = typo
         .section::<stube_identity::IdentityConfig>(stube_identity::IdentityConfig::SECTION)
         .unwrap_err();
-    assert!(err.to_string().contains("unknown field: found `bundle`"), "{err}");
+    assert!(
+        err.to_string().contains("unknown field: found `bundle`"),
+        "{err}"
+    );
 }
 
 #[test]
