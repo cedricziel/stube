@@ -177,6 +177,9 @@ pub enum ServeError {
     /// The discovery document could not be built.
     #[error("{0}")]
     Discovery(#[from] serde_json::Error),
+    /// A discovery link was refused.
+    #[error("{0}")]
+    DiscoveryLink(#[from] crate::discovery::DiscoveryError),
     /// Startup failed.
     #[error("{0}")]
     Startup(#[from] StartupError),
@@ -208,7 +211,7 @@ pub async fn serve(
     for warning in &collected.warnings {
         tracing::warn!(%warning, "undeclared capability");
     }
-    let discovery = Discovery::builder(core.public_url.clone(), &order).build()?;
+    let discovery = discovery(&core, &order)?;
     let listener = tokio::net::TcpListener::bind(core.server.listen).await?;
     tracing::info!(addr = %listener.local_addr()?, "stube listening");
 
@@ -341,6 +344,18 @@ async fn start_identity_and_modules<'a>(
     start_modules(order, sections, services, started).await?;
     metric_names_unique(&services.metrics)?;
     Ok(Some(identity))
+}
+
+/// The discovery document, with the links identity contributes.
+fn discovery(
+    core: &CoreConfig,
+    order: &stube_sdk::StartupOrder<'_>,
+) -> Result<Discovery, ServeError> {
+    let mut builder = Discovery::builder(core.public_url.clone(), order);
+    for (name, url) in stube_identity::oauth::metadata::discovery_links(&core.public_url) {
+        builder = builder.link(name, &url)?;
+    }
+    Ok(builder.build()?)
 }
 
 /// Identity's page routes, mounted before startup (the pages need the

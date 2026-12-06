@@ -8,6 +8,7 @@ pub mod bootstrap;
 pub mod clock;
 pub mod config;
 pub mod crypto;
+pub mod oauth;
 pub mod pages;
 pub mod tokens;
 
@@ -112,12 +113,18 @@ pub const PAGE_PATHS: &[&str] = &[
     "/account/security",
     "/account/security/{*rest}",
     "/static/{*rest}",
+    "/oauth/{*rest}",
+    "/.well-known/oauth-authorization-server",
+    "/.well-known/openid-configuration",
+    "/.well-known/oauth-protected-resource",
+    "/.well-known/oauth-protected-resource/api",
 ];
 
 /// The running identity services the server binary wires into its routers.
 #[derive(Debug, Clone)]
 pub struct Identity {
     pages: pages::Pages,
+    metadata: axum::Router,
     _background: std::sync::Arc<Background>,
 }
 
@@ -165,6 +172,7 @@ impl Identity {
         if let Some(url) = bootstrap.prepare().await? {
             tracing::warn!(%url, "Stube is not set up yet; open this URL to create the first account");
         }
+        let server_url = server.public_url.clone();
         let mut page_config = pages::PagesConfig::new(server.public_url);
         page_config.trusted_proxies = server.trusted_proxies;
         page_config.forwarded_header = config.forwarded_header;
@@ -183,6 +191,7 @@ impl Identity {
         let keys = tokens::keys::SigningKeys::new(db.clone(), sealer_for_keys, clock.clone());
         // Keys exist before anything is served; afterwards hourly checks.
         keys.rotate().await?;
+        let metadata = oauth::metadata::router(&server_url, keys.clone());
         let rotation = tokio::spawn(async move {
             let mut every = tokio::time::interval(ROTATION_INTERVAL);
             every.tick().await;
@@ -206,6 +215,7 @@ impl Identity {
         });
         Ok(Self {
             pages,
+            metadata,
             _background: std::sync::Arc::new(Background(vec![
                 sweep.abort_handle(),
                 rotation.abort_handle(),
@@ -214,8 +224,8 @@ impl Identity {
     }
 
     /// The pages (sign-in, setup, account security and their static files),
-    /// to mount at [`PAGE_PATHS`].
+    /// the discovery documents and the JWK Set, to mount at [`PAGE_PATHS`].
     pub fn protocol_router(&self) -> axum::Router {
-        self.pages.router()
+        self.pages.router().merge(self.metadata.clone())
     }
 }
