@@ -6,9 +6,11 @@
 //!
 //! Documents are cached for their `max-age`, clamped to 5 minutes–24 hours.
 //! Fetches count towards `cimd:ip` (20 per client IP per hour); cached
-//! documents do not. At most [`STORE_CAP`] documents are kept: the least
-//! recently used ones that hold no grant are evicted, so eviction never
-//! revokes anyone's access.
+//! documents do not. At most [`STORE_CAP`] documents are kept: a new one
+//! evicts the least recently resolved documents that hold no grant, or is
+//! refused when none is evictable, so eviction never revokes anyone's
+//! access. When a refetch fails or is throttled, a client holding grants is
+//! served from its stored copy for up to a day past expiry.
 
 use std::future::Future;
 use std::net::IpAddr;
@@ -16,6 +18,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use serde::Deserialize;
+use serde::de::IgnoredAny;
 use time::Duration;
 use url::Url;
 
@@ -79,6 +82,8 @@ impl From<ThrottleError> for CimdError {
 #[derive(Debug, Deserialize)]
 struct Document {
     client_id: String,
+    client_secret: Option<IgnoredAny>,
+    client_secret_expires_at: Option<IgnoredAny>,
     #[serde(flatten)]
     metadata: register::Request,
 }
@@ -137,21 +142,46 @@ impl Cimd {
             return Ok(client);
         }
         // Every fetch counts, successful or not, so the reservation stays.
-        let _counted = self
+        // When the limit or the document host fails, a client that already
+        // holds grants keeps working from its stored copy for a while; a
+        // document that fetches but no longer validates is never replaced
+        // by the stale copy.
+        let fetched = match self
             .throttle
             .reserve(Bucket::CimdIp, &ip_key(ip), self.clock.now())
-            .await?;
-        let fetched = self
-            .source
-            .fetch(&url)
             .await
-            .map_err(|e| CimdError::InvalidClient(format!("fetching {client_id}: {e}")))?;
+        {
+            Ok(_counted) => self
+                .source
+                .fetch(&url)
+                .await
+                .map_err(|e| CimdError::InvalidClient(format!("fetching {client_id}: {e}"))),
+            Err(error) => Err(error.into()),
+        };
+        let fetched = match fetched {
+            Ok(fetched) => fetched,
+            Err(error @ (CimdError::InvalidClient(_) | CimdError::RateLimited(_))) => {
+                return match self.clients.stale_cimd(client_id).await? {
+                    Some(stale) => {
+                        tracing::warn!(%client_id, %error, "serving a stale client metadata document");
+                        Ok(stale)
+                    }
+                    None => Err(error),
+                };
+            }
+            Err(error) => return Err(error),
+        };
         let document: Document = serde_json::from_slice(&fetched.body)
             .map_err(|e| CimdError::InvalidClient(format!("{client_id}: {e}")))?;
         if document.client_id != client_id {
+            let named: String = document.client_id.chars().take(200).collect();
             return Err(CimdError::InvalidClient(format!(
-                "the document at {client_id} names client_id {}",
-                document.client_id
+                "the document at {client_id} names client_id {named:?}"
+            )));
+        }
+        if document.client_secret.is_some() || document.client_secret_expires_at.is_some() {
+            return Err(CimdError::InvalidClient(format!(
+                "{client_id}: a client metadata document cannot carry a client secret"
             )));
         }
         let mut metadata = document.metadata;
@@ -173,10 +203,16 @@ impl Cimd {
                 Duration::seconds(i64::try_from(secs).unwrap_or(i64::MAX))
             })
             .clamp(MIN_CACHE, MAX_CACHE);
-        Ok(self
+        match self
             .clients
             .store_cimd(client_id, new, self.clock.now() + lifetime, self.store_cap)
-            .await?)
+            .await
+        {
+            Err(ClientError::StoreFull) => Err(CimdError::InvalidClient(format!(
+                "{client_id}: the client metadata document store is full"
+            ))),
+            stored => Ok(stored?),
+        }
     }
 }
 

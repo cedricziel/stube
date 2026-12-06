@@ -83,9 +83,10 @@ fn max_age(headers: &http::HeaderMap) -> Option<u64> {
         .flat_map(|value| value.to_str().unwrap_or("").split(','))
         .find_map(|directive| {
             let directive = directive.trim().to_ascii_lowercase();
-            directive
-                .strip_prefix("max-age=")
-                .and_then(|secs| secs.trim_matches('"').parse().ok())
+            let (name, value) = directive.split_once('=')?;
+            (name.trim() == "max-age")
+                .then(|| value.trim().trim_matches('"').parse().ok())
+                .flatten()
         })
 }
 
@@ -180,7 +181,7 @@ impl Egress {
     }
 
     /// Fetches `url` (expecting JSON) under the rules in the module docs;
-    /// returns the body of a 200 answer.
+    /// returns the body of a 200 answer and its `max-age`.
     ///
     /// # Errors
     ///
@@ -372,6 +373,24 @@ mod tests {
                 "{url}"
             );
         }
+    }
+
+    #[test]
+    fn max_age_forms() {
+        let parse = |values: &[&str]| {
+            let mut headers = http::HeaderMap::new();
+            for value in values {
+                headers.append(http::header::CACHE_CONTROL, value.parse().unwrap());
+            }
+            max_age(&headers)
+        };
+        assert_eq!(parse(&["public, max-age=600"]), Some(600));
+        assert_eq!(parse(&["max-age = 600"]), Some(600));
+        assert_eq!(parse(&["Max-Age=\"60\""]), Some(60));
+        assert_eq!(parse(&["public", "max-age=5"]), Some(5));
+        assert_eq!(parse(&["max-age"]), None);
+        assert_eq!(parse(&["no-store"]), None);
+        assert_eq!(parse(&[]), None);
     }
 
     #[test]

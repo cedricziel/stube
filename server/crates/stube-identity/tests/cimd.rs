@@ -109,6 +109,7 @@ async fn mismatched_client_id_is_invalid_client() {
         json!({"client_id": URL, "redirect_uris": ["https://tool.example/cb"], "grant_types": ["client_credentials"]}),
         json!({"client_id": URL, "redirect_uris": ["https://tool.example/cb"], "jwks_uri": "https://tool.example/jwks"}),
         json!("not an object"),
+        json!({"client_id": URL, "redirect_uris": ["https://tool.example/cb"], "client_secret": "s3cr3t"}),
     ] {
         docs.serve(URL, bad.clone(), None);
         assert!(
@@ -253,4 +254,83 @@ async fn twenty_first_fetch_is_rate_limited() {
         .await
         .unwrap();
     assert_eq!(docs.fetches(), 21);
+}
+
+async fn grant(fx: &Fixture, client_id: &str) {
+    let account = fx.account(&format!("u{}", client_id.len())).await;
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    sqlx::query(
+        "INSERT INTO core.refresh_families (id, client_id, account_id, resource, scopes, \
+         auth_time, created_at, absolute_expires_at) \
+         VALUES (gen_random_uuid(), $1, $2, 'https://home.example/api', '{}', now(), now(), \
+         now() + interval '90 days')",
+    )
+    .bind(client_id)
+    .bind(account)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+}
+
+#[tokio::test]
+async fn full_store_refuses_new_documents() {
+    let fx = Fixture::new().await;
+    let docs = Arc::new(Documents::default());
+    let cimd = cimd(&fx, &docs).with_store_cap(1);
+    let other = "https://other.example/client.json";
+    docs.serve(URL, document(URL), None);
+    docs.serve(other, document(other), None);
+    cimd.resolve(URL, ip()).await.unwrap();
+    grant(&fx, URL).await;
+    assert!(matches!(
+        cimd.resolve(other, ip()).await,
+        Err(CimdError::InvalidClient(_))
+    ));
+    // The stored client still refreshes in place.
+    fx.clock.advance_secs(301);
+    cimd.resolve(URL, ip()).await.unwrap();
+}
+
+#[tokio::test]
+async fn granted_client_survives_a_failed_refetch() {
+    let fx = Fixture::new().await;
+    let docs = Arc::new(Documents::default());
+    let resolver = cimd(&fx, &docs);
+    let ungranted = "https://plain.example/client.json";
+    docs.serve(URL, document(URL), None);
+    docs.serve(ungranted, document(ungranted), None);
+    resolver.resolve(URL, ip()).await.unwrap();
+    resolver.resolve(ungranted, ip()).await.unwrap();
+    grant(&fx, URL).await;
+
+    // The document host goes away after the cache expired.
+    docs.docs.lock().unwrap().clear();
+    fx.clock.advance_secs(301);
+    assert_eq!(resolver.resolve(URL, ip()).await.unwrap().id, URL);
+    assert!(matches!(
+        resolver.resolve(ungranted, ip()).await,
+        Err(CimdError::InvalidClient(_))
+    ));
+    // Only for a day past expiry.
+    fx.clock.advance_secs(86_400);
+    assert!(matches!(
+        resolver.resolve(URL, ip()).await,
+        Err(CimdError::InvalidClient(_))
+    ));
+
+    // A document that fetches but no longer validates is not replaced by
+    // the stored copy.
+    let fx = Fixture::new().await;
+    let docs = Arc::new(Documents::default());
+    let resolver = cimd(&fx, &docs);
+    docs.serve(URL, document(URL), None);
+    resolver.resolve(URL, ip()).await.unwrap();
+    grant(&fx, URL).await;
+    docs.serve(URL, document("https://evil.example/client.json"), None);
+    fx.clock.advance_secs(301);
+    assert!(matches!(
+        resolver.resolve(URL, ip()).await,
+        Err(CimdError::InvalidClient(_))
+    ));
 }

@@ -19,7 +19,7 @@ use stube_db::migrate::MigrationSource;
 use stube_sdk::Migration;
 
 /// The migrations of `core/identity`, applied after `core/db`.
-const MIGRATIONS: [Migration; 6] = [
+const MIGRATIONS: [Migration; 7] = [
     Migration {
         version: 1,
         name: "accounts",
@@ -49,6 +49,11 @@ const MIGRATIONS: [Migration; 6] = [
         version: 6,
         name: "oauth",
         sql: include_str!("../migrations/0006_oauth.sql"),
+    },
+    Migration {
+        version: 7,
+        name: "cimd_recency",
+        sql: include_str!("../migrations/0007_cimd_recency.sql"),
     },
 ];
 
