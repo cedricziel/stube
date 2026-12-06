@@ -77,7 +77,8 @@ async fn fill(db: &Db, household: HouseholdId) {
             .bind(account)
             .execute(tx.conn())
             .await
-            .unwrap_or_else(|e| panic!("{statement}: {e}"));
+            .map_err(|e| format!("{statement}: {e}"))
+            .unwrap();
     }
     tx.commit().await.unwrap();
 }
