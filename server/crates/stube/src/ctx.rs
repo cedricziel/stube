@@ -196,6 +196,7 @@ mod tests {
         let config = ModulesConfig::default();
         let order = registry.resolve(&config).unwrap();
         let mut validators = Validators::new();
+        stube_gateway::register_validators(&mut validators);
         stube_authz::AuthzTypeValidator::register(&mut validators).unwrap();
         let collected = contributions::collect(&order, &validators).unwrap();
         let authz = super::authz_engine(&collected.contributions).unwrap();
