@@ -13,7 +13,7 @@ use axum::extract::FromRequestParts;
 use axum::response::{IntoResponse, IntoResponseParts, Response, ResponseParts};
 use http::header::{ETAG, IF_MATCH, IF_NONE_MATCH};
 use http::request::Parts;
-use http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
+use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 
 use crate::problem::{CoreProblem, Problem};
 
@@ -30,6 +30,29 @@ impl ETag {
     #[must_use]
     pub fn strong(version: u64) -> Self {
         Self(version.to_string())
+    }
+
+    /// A tag with a content-derived opaque value, such as a hash; `None` unless every
+    /// character is allowed in an entity tag (`!` and `#` to `~`).
+    #[must_use]
+    pub fn new(opaque: impl Into<String>) -> Option<Self> {
+        let opaque = opaque.into();
+        (!opaque.is_empty() && is_etagc(&opaque)).then_some(Self(opaque))
+    }
+
+    /// Reads a single strong tag, such as a response's `ETag` header; `None` for a weak,
+    /// listed or malformed value.
+    #[must_use]
+    pub fn parse(value: &HeaderValue) -> Option<Self> {
+        match parse_tags(value.to_str().ok()?)?.as_slice() {
+            [
+                Tag {
+                    weak: false,
+                    opaque,
+                },
+            ] => Some(Self(opaque.clone())),
+            _ => None,
+        }
     }
 
     /// The opaque tag, without quotes.
@@ -51,7 +74,7 @@ impl ETag {
     /// The header value, with quotes.
     #[must_use]
     pub fn header_value(&self) -> HeaderValue {
-        // Built from a decimal number, so always a valid header value.
+        // Built from entity-tag characters only, so always a valid header value.
         HeaderValue::from_str(&format!("\"{}\"", self.0))
             .unwrap_or(HeaderValue::from_static("\"\""))
     }
@@ -84,15 +107,16 @@ enum Condition {
 }
 
 impl Condition {
-    /// Whether the condition names `current`, ignoring a coding suffix; `strong`
-    /// comparison never matches a weak tag.
-    fn matches(&self, current: &ETag, strong: bool) -> bool {
+    /// The tag that names `current`, ignoring a coding suffix (`*` names it as is);
+    /// `strong` comparison never matches a weak tag.
+    fn matching(&self, current: &ETag, strong: bool) -> Option<ETag> {
         match self {
-            Self::Any => true,
+            Self::Any => Some(current.clone()),
             Self::Tags(tags) => {
-                let current = strip_coding(current.opaque());
+                let base = strip_coding(current.opaque());
                 tags.iter()
-                    .any(|tag| !(strong && tag.weak) && strip_coding(&tag.opaque) == current)
+                    .find(|tag| !(strong && tag.weak) && strip_coding(&tag.opaque) == base)
+                    .map(|tag| ETag(tag.opaque.clone()))
             }
         }
     }
@@ -111,10 +135,24 @@ impl IfMatch {
     ///
     /// `412 precondition-failed` otherwise, including for a malformed header.
     pub fn check(&self, current: &ETag) -> Result<(), Problem> {
-        if self.0.as_ref().is_none_or(|c| c.matches(current, true)) {
-            Ok(())
-        } else {
-            Err(Problem::core(CoreProblem::PreconditionFailed))
+        match &self.0 {
+            Some(condition) if condition.matching(current, true).is_none() => {
+                Err(Problem::core(CoreProblem::PreconditionFailed))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// The check for a resource that does not exist (a create by `PUT`): passes only
+    /// when the header is absent, since `*` and every tag name an existing resource.
+    ///
+    /// # Errors
+    ///
+    /// `412 precondition-failed` when the request carries `If-Match`.
+    pub fn check_missing(&self) -> Result<(), Problem> {
+        match self.0 {
+            Some(_) => Err(Problem::core(CoreProblem::PreconditionFailed)),
+            None => Ok(()),
         }
     }
 }
@@ -130,23 +168,54 @@ impl<S: Send + Sync> FromRequestParts<S> for IfMatch {
     }
 }
 
-/// The `If-None-Match` condition of a read; `check` it against the current tag before
-/// building the body.
+/// The `If-None-Match` condition of a request; `check` it against the current tag
+/// before building the body or changing anything.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct IfNoneMatch(Option<Condition>);
+pub struct IfNoneMatch {
+    condition: Option<Condition>,
+    /// `GET` or `HEAD`: a match is `304`; on other methods it is `412` (RFC 9110
+    /// §13.1.2).
+    read: bool,
+}
 
 impl IfNoneMatch {
     /// Passes when the header is absent or malformed, or lists no tag equal to `current`
-    /// (weak comparison, ignoring a coding suffix).
+    /// (weak comparison, ignoring a coding suffix). A resource that does not exist
+    /// passes every `If-None-Match`, so creates need no check.
     ///
     /// # Errors
     ///
-    /// [`NotModified`] when the client's copy is current.
-    pub fn check(&self, current: &ETag) -> Result<(), NotModified> {
-        if self.0.as_ref().is_some_and(|c| c.matches(current, false)) {
-            Err(NotModified(current.clone()))
-        } else {
-            Ok(())
+    /// On `GET` and `HEAD`, [`NotModified`] with the tag the client sent (so a cached
+    /// compressed copy is refreshed); on other methods `412 precondition-failed`.
+    pub fn check(&self, current: &ETag) -> Result<(), IfNoneMatchFailed> {
+        match self
+            .condition
+            .as_ref()
+            .and_then(|c| c.matching(current, false))
+        {
+            None => Ok(()),
+            Some(tag) if self.read => Err(IfNoneMatchFailed::NotModified(NotModified(tag))),
+            Some(_) => Err(IfNoneMatchFailed::PreconditionFailed(Problem::core(
+                CoreProblem::PreconditionFailed,
+            ))),
+        }
+    }
+}
+
+/// Why an [`IfNoneMatch`] check stopped the request.
+#[derive(Debug)]
+pub enum IfNoneMatchFailed {
+    /// A read of an unchanged resource.
+    NotModified(NotModified),
+    /// A write whose condition matched.
+    PreconditionFailed(Problem),
+}
+
+impl IntoResponse for IfNoneMatchFailed {
+    fn into_response(self) -> Response {
+        match self {
+            Self::NotModified(not_modified) => not_modified.into_response(),
+            Self::PreconditionFailed(problem) => problem.into_response(),
         }
     }
 }
@@ -158,11 +227,16 @@ impl<S: Send + Sync> FromRequestParts<S> for IfNoneMatch {
         parts: &mut Parts,
         _state: &S,
     ) -> impl Future<Output = Result<Self, Infallible>> + Send {
-        std::future::ready(Ok(Self(condition(&parts.headers, &IF_NONE_MATCH))))
+        std::future::ready(Ok(Self {
+            condition: condition(&parts.headers, &IF_NONE_MATCH),
+            read: parts.method == Method::GET || parts.method == Method::HEAD,
+        }))
     }
 }
 
-/// `304 Not Modified` with the current `ETag` and no body.
+/// `304 Not Modified` with the matched `ETag` and no body. A handler whose `200` sends
+/// caching headers (`Cache-Control`, `Vary`, …) adds them to this response too
+/// (RFC 9110 §15.4.5).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NotModified(pub ETag);
 
@@ -179,26 +253,30 @@ fn strip_coding(opaque: &str) -> &str {
         .unwrap_or(opaque)
 }
 
-/// Every value of `name`, joined as one list (RFC 9110 §5.3).
+/// Every value of `name`, joined as one list (RFC 9110 §5.3). A line that does not parse
+/// contributes nothing; a header with no usable line matches nothing.
 fn condition(headers: &HeaderMap, name: &HeaderName) -> Option<Condition> {
     if !headers.contains_key(name) {
         return None;
     }
-    let malformed = Some(Condition::Tags(Vec::new()));
     let mut tags = Vec::new();
     for value in headers.get_all(name) {
         let Ok(value) = value.to_str() else {
-            return malformed;
+            continue;
         };
         if value.trim() == "*" {
             return Some(Condition::Any);
         }
-        match parse_tags(value) {
-            Some(parsed) => tags.extend(parsed),
-            None => return malformed,
-        }
+        tags.extend(parse_tags(value).unwrap_or_default());
     }
     Some(Condition::Tags(tags))
+}
+
+/// etagc: `!` and `#` to `~` (obs-text is not accepted).
+fn is_etagc(opaque: &str) -> bool {
+    opaque
+        .bytes()
+        .all(|b| b == 0x21 || (0x23..=0x7e).contains(&b))
 }
 
 /// Parses `#entity-tag` (RFC 9110 §8.8.3); `None` when malformed or empty.
@@ -217,11 +295,7 @@ fn parse_tags(value: &str) -> Option<Vec<Tag>> {
         let body = quoted.strip_prefix('"')?;
         let end = body.find('"')?;
         let opaque = &body[..end];
-        // etagc: %x21 / %x23-7E / obs-text; `to_str` already excluded obs-text.
-        if !opaque
-            .bytes()
-            .all(|b| b == 0x21 || (0x23..=0x7e).contains(&b))
-        {
+        if !is_etagc(opaque) {
             return None;
         }
         tags.push(Tag {
@@ -261,7 +335,18 @@ mod tests {
                 "/r/read",
                 get(|condition: IfNoneMatch| async move {
                     condition.check(&ETag::strong(8))?;
-                    Ok::<_, NotModified>((ETag::strong(8), "body"))
+                    Ok::<_, IfNoneMatchFailed>((ETag::strong(8), "body"))
+                })
+                .put(|condition: IfNoneMatch| async move {
+                    condition.check(&ETag::strong(8))?;
+                    Ok::<_, IfNoneMatchFailed>("replaced")
+                }),
+            )
+            .route(
+                "/missing",
+                axum::routing::put(|condition: IfMatch| async move {
+                    condition.check_missing()?;
+                    Ok::<_, Problem>("created")
                 }),
             )
     }
@@ -324,16 +409,71 @@ mod tests {
 
     #[tokio::test]
     async fn if_none_match_hit_returns_304_with_etag() {
-        for value in [r#""8""#, r#"W/"8-gzip""#, r#""1", "8""#, "*"] {
+        for (value, echoed) in [
+            (r#""8""#, r#""8""#),
+            (r#"W/"8-gzip""#, r#""8-gzip""#),
+            (r#""1", "8""#, r#""8""#),
+            ("*", r#""8""#),
+        ] {
             let (status, headers, body) = send("GET", "/r/read", ("if-none-match", value)).await;
             assert_eq!(status, StatusCode::NOT_MODIFIED, "{value}");
-            assert_eq!(headers[ETAG], r#""8""#);
+            assert_eq!(headers[ETAG], echoed, "{value}");
             assert_eq!(body, "");
         }
         for value in [r#""7""#, "garbage"] {
             let (status, _, body) = send("GET", "/r/read", ("if-none-match", value)).await;
             assert_eq!((status, body.as_str()), (StatusCode::OK, "body"), "{value}");
         }
+    }
+
+    #[tokio::test]
+    async fn if_none_match_on_a_write_is_412() {
+        let (status, _, body) = send("PUT", "/r/read", ("if-none-match", "*")).await;
+        assert_eq!(status, StatusCode::PRECONDITION_FAILED);
+        assert!(body.contains("urn:stube:problem:precondition-failed"));
+        let (status, _, body) = send("PUT", "/r/read", ("if-none-match", r#""7""#)).await;
+        assert_eq!((status, body.as_str()), (StatusCode::OK, "replaced"));
+    }
+
+    #[tokio::test]
+    async fn if_match_on_a_missing_resource_is_412() {
+        for value in ["*", r#""8""#] {
+            let (status, _, _) = send("PUT", "/missing", ("if-match", value)).await;
+            assert_eq!(status, StatusCode::PRECONDITION_FAILED, "{value}");
+        }
+        let (status, _, body) = send("PUT", "/missing", ("x-other", "1")).await;
+        assert_eq!((status, body.as_str()), (StatusCode::OK, "created"));
+    }
+
+    #[test]
+    fn bad_header_lines_are_skipped() {
+        let mut headers = HeaderMap::new();
+        headers.append(IF_MATCH, HeaderValue::from_static("garbage"));
+        headers.append(IF_MATCH, HeaderValue::from_static(r#""8""#));
+        assert!(
+            IfMatch(condition(&headers, &IF_MATCH))
+                .check(&ETag::strong(8))
+                .is_ok()
+        );
+        headers.append(IF_MATCH, HeaderValue::from_static("*"));
+        assert_eq!(condition(&headers, &IF_MATCH), Some(Condition::Any));
+        let mut only_bad = HeaderMap::new();
+        only_bad.append(IF_MATCH, HeaderValue::from_static("garbage"));
+        assert!(
+            IfMatch(condition(&only_bad, &IF_MATCH))
+                .check(&ETag::strong(8))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn opaque_etags_are_validated_and_parsed() {
+        let hash = ETag::new("af1349b9f5f9a1a6a0404dea36dcc949").unwrap();
+        assert_eq!(ETag::parse(&hash.header_value()), Some(hash));
+        assert_eq!(ETag::new("has space"), None);
+        assert_eq!(ETag::new(""), None);
+        assert_eq!(ETag::parse(&HeaderValue::from_static(r#"W/"8""#)), None);
+        assert_eq!(ETag::parse(&HeaderValue::from_static(r#""8", "9""#)), None);
     }
 
     #[test]
