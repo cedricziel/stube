@@ -7,8 +7,7 @@ import 'package:test/test.dart';
 void main() {
   test('light_surface_raised_matches_source', () {
     final source = jsonDecode(
-      File('../../../design/tokens/semantic.light.tokens.json')
-          .readAsStringSync(),
+      _repoFile('design/tokens/semantic.light.tokens.json').readAsStringSync(),
     ) as Map<String, Object?>;
     final colors = source['color']! as Map<String, Object?>;
     final token = colors['surface-raised']! as Map<String, Object?>;
@@ -25,4 +24,13 @@ void main() {
     expect(StubeText.code.fontFamily, StubeFonts.mono);
     expect(StubeText.body.fontSize, 15.0);
   });
+}
+
+/// A file of the repository, found from any working directory inside it.
+File _repoFile(String path) {
+  for (var dir = Directory.current; ; dir = dir.parent) {
+    final file = File('${dir.path}/$path');
+    if (file.existsSync()) return file;
+    if (dir.parent.path == dir.path) throw StateError('$path not found');
+  }
 }

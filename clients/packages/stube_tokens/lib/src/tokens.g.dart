@@ -256,13 +256,13 @@ abstract final class StubeFonts {
   static const sans = 'Atkinson Hyperlegible Next';
 
   /// Fallback families for [sans].
-  static const sansFallback = ['ui-sans-serif', 'system-ui', 'sans-serif'];
+  static const sansFallback = <String>['ui-sans-serif', 'system-ui', 'sans-serif'];
 
   /// Atkinson Hyperlegible Mono, variable 200–800, SIL OFL 1.1. Self-hosted woff2.
   static const mono = 'Atkinson Hyperlegible Mono';
 
   /// Fallback families for [mono].
-  static const monoFallback = ['ui-monospace', 'Menlo', 'monospace'];
+  static const monoFallback = <String>['ui-monospace', 'Menlo', 'monospace'];
 }
 
 /// Plain text-style data; `stube_ui` turns it into Flutter `TextStyle`s.

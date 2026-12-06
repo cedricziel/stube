@@ -13,15 +13,36 @@ import {
 const camel = (name: string): string =>
   name.replace(/-([a-z0-9])/g, (_, c: string) => c.toUpperCase());
 
+const RESERVED = new Set(
+  (
+    "assert break case catch class const continue default do else enum extends false final " +
+    "finally for if in is new null rethrow return super switch this throw true try var void " +
+    "while with"
+  ).split(" "),
+);
+
+/** `name` if it is a usable Dart identifier; generation fails otherwise. */
+function identifier(name: string, path: string): string {
+  if (!/^[a-z][A-Za-z0-9]*$/.test(name) || RESERVED.has(name)) {
+    throw new Error(`${path}: \`${name}\` is not a usable Dart identifier`);
+  }
+  return name;
+}
+
 /** The Dart name of a token: its CSS name in camelCase (`--space-4` → `space4`). */
 function field(path: string): string {
   const name = cssName(path);
   if (!name) throw new Error(`${path} has no CSS name`);
-  return camel(name.slice(2));
+  return identifier(camel(name.slice(2)), path);
 }
 
 /** A token's last path segment in camelCase (`duration.fast` → `fast`). */
-const local = (path: string): string => camel(path.split(".").pop() ?? path);
+const local = (path: string): string =>
+  identifier(camel(path.split(".").pop() ?? path), path);
+
+/** A single-quoted Dart string literal. */
+const dartString = (text: string): string =>
+  `'${text.replace(/[\\'$]/g, (c) => `\\${c}`)}'`;
 
 /** The `StubeFonts` member of a font-family alias (`{font.family.mono}` → `mono`). */
 function fontMember(alias: unknown): string {
@@ -34,14 +55,21 @@ function fontMember(alias: unknown): string {
   return local(target);
 }
 
-const amount = (v: unknown): number => (v as { value: number }).value;
+/** The number of a `{value, unit}` token value; generation fails on any other unit. */
+function amount(path: string, v: unknown, unit: "px" | "ms"): number {
+  const { value, unit: actual } = v as { value: number; unit: string };
+  if (actual !== unit) {
+    throw new Error(`${path}: unit ${actual}; stube_tokens expects ${unit}`);
+  }
+  return value;
+}
 
 const num = (value: number): string =>
   Number.isInteger(value) ? `${String(value)}.0` : String(value);
 
-/** A member's doc comment on one line, or nothing. */
-const doc = (text: string | undefined): string =>
-  text ? `  /// ${text.replace(/\s+/g, " ")}\n` : "";
+/** A token's doc comment on one line: its `$description`, or its path. */
+const doc = (token: Token): string =>
+  `  /// ${(token.description ?? `\`${token.path}\`.`).replace(/\s+/g, " ")}\n`;
 
 /** A DTCG sRGB colour as a Dart ARGB `int` literal. */
 export function argb(colour: Record<string, unknown>): string {
@@ -61,6 +89,17 @@ function colours(sources: Sources): string {
     dark: inGroup(themeTokens(sources, "dark").values(), "color"),
   };
   const roles = themes.light;
+  const names = (tokens: Token[]) => tokens.map((t) => t.path);
+  for (const [which, other] of [
+    ["light", "dark"],
+    ["dark", "light"],
+  ] as const) {
+    const missing = names(themes[which]).find(
+      (p) => !names(themes[other]).includes(p),
+    );
+    if (missing)
+      throw new Error(`${missing} has a ${which} value but no ${other} value`);
+  }
   const theme = (which: Theme): string => {
     const args = themes[which].map((t) => {
       if (!isObject(t.value))
@@ -77,7 +116,7 @@ final class StubeColors {
 ${roles.map((t) => `    required this.${field(t.path)},`).join("\n")}
   });
 
-${roles.map((t) => `${doc(t.description)}  final int ${field(t.path)};`).join("\n\n")}
+${roles.map((t) => `${doc(t)}  final int ${field(t.path)};`).join("\n\n")}
 
 ${theme("light")}
 
@@ -88,12 +127,14 @@ ${theme("dark")}
 
 function fonts(base: Map<string, Token>): string {
   const members = inGroup(base.values(), "font.family").map((t) => {
-    const [family = "", ...fallback] = t.value as string[];
+    const families =
+      typeof t.value === "string" ? [t.value] : (t.value as string[]);
+    const [family = "", ...fallback] = families;
     const name = local(t.path);
-    return `${doc(t.description ?? `The ${name} family.`)}  static const ${name} = '${family}';
+    return `${doc(t)}  static const ${name} = ${dartString(family)};
 
   /// Fallback families for [${name}].
-  static const ${name}Fallback = [${fallback.map((f) => `'${f}'`).join(", ")}];`;
+  static const ${name}Fallback = <String>[${fallback.map(dartString).join(", ")}];`;
   });
   return `/// Font families; the apps bundle the same files as the web shell.
 abstract final class StubeFonts {
@@ -103,11 +144,11 @@ ${members.join("\n\n")}
 }
 
 function text(base: Map<string, Token>): string {
-  const px = (d: unknown): string => num(amount(d));
   const styles = inGroup(base.values(), "typography").map((t) => {
+    const px = (d: unknown): string => num(amount(t.path, d, "px"));
     const v = t.value as Record<string, unknown>;
     const family = fontMember(v["fontFamily"]);
-    return `${doc(t.description)}  static const ${local(t.path)} = StubeTextStyle(
+    return `${doc(t)}  static const ${local(t.path)} = StubeTextStyle(
     fontFamily: StubeFonts.${family},
     fontSize: ${px(v["fontSize"])},
     fontWeight: ${String(v["fontWeight"])},
@@ -172,7 +213,7 @@ interface Constants {
   readonly name: string;
   readonly summary: string;
   readonly groups: readonly string[];
-  readonly format: (value: unknown) => string;
+  readonly format: (value: unknown, path: string) => string;
   /** Member names: the full CSS-derived name, or the last segment within one group. */
   readonly naming: "full" | "local";
 }
@@ -182,7 +223,7 @@ function constants(base: Map<string, Token>, spec: Constants): string {
   const members = spec.groups.flatMap((group) =>
     inGroup(base.values(), group).map(
       (t) =>
-        `${doc(t.description ?? `\`${t.path}\`.`)}  static const ${name(t.path)} = ${spec.format(t.value)};`,
+        `${doc(t)}  static const ${name(t.path)} = ${spec.format(t.value, t.path)};`,
     ),
   );
   return `/// ${spec.summary}\nabstract final class ${spec.name} {\n${members.join("\n\n")}\n}\n`;
@@ -201,14 +242,19 @@ export function renderDart(sources: Sources): string {
       summary: "Spacing, radii and sizes in logical pixels.",
       groups: ["space", "radius", "size"],
       naming: "full",
-      format: (v) => num(amount(v)),
+      format: (v, path) => num(amount(path, v, "px")),
     }),
     constants(base, {
       name: "StubeDurations",
       summary: "Motion durations.",
       groups: ["duration"],
       naming: "local",
-      format: (v) => `Duration(milliseconds: ${String(amount(v))})`,
+      format: (v, path) => {
+        const ms = amount(path, v, "ms");
+        if (!Number.isInteger(ms))
+          throw new Error(`${path}: ${String(ms)} ms is not whole`);
+        return `Duration(milliseconds: ${String(ms)})`;
+      },
     }),
     CUBIC,
     constants(base, {
@@ -230,7 +276,7 @@ export function renderDart(sources: Sources): string {
       summary: "Opacities.",
       groups: ["opacity"],
       naming: "local",
-      format: String,
+      format: (v) => num(Number(v)),
     }),
   ].join("\n");
 }
