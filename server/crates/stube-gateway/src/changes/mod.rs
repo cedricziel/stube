@@ -306,5 +306,9 @@ fn cannot_calculate() -> Problem {
     Problem::core(CoreProblem::CannotCalculateChanges)
 }
 
+mod sweep;
+
+pub use sweep::prune_changes;
+
 #[cfg(test)]
 mod tests;

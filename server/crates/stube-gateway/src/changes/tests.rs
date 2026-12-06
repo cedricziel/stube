@@ -410,3 +410,35 @@ mod service {
         assert_gone(log.since(&SyncState::new("not a state"), 500).await);
     }
 }
+
+#[tokio::test]
+async fn change_log_entries_older_than_30_days_are_pruned() {
+    let db = migrated().await;
+    let a = household(&db, "A").await;
+    let b = household(&db, "B").await;
+    for h in [a, b] {
+        let mut tx = household_tx(&db, h).await;
+        for _ in 0..3 {
+            insert(tx.conn(), h).await.unwrap();
+        }
+        // Two of each household's three transactions are past the window.
+        sqlx::query(
+            "UPDATE core.change_log SET committed_at = now() - interval '30 days 1 second' \
+             WHERE seq <= 2",
+        )
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    assert_eq!(super::prune_changes(db.db()).await.unwrap(), 4);
+
+    let mut tx = db.db().instance_tx().await.unwrap();
+    let left: Vec<i64> = sqlx::query_scalar("SELECT seq FROM core.change_log")
+        .fetch_all(tx.conn())
+        .await
+        .unwrap();
+    // The counters stay, so new transactions keep counting on.
+    assert_eq!((left, counts(tx.conn()).await.0), (vec![3, 3], 2));
+}

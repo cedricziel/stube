@@ -68,7 +68,7 @@ Each group is one PR (under ~500 changed lines). Within a task, write the named 
 
 - [x] 12.1 Migration `0002_changes.sql`; failing tests `change_tables_are_household_isolated`, `instance_scope_can_prune_change_log`.
 - [x] 12.2 `PgChanges::record/since` with epoch source defaulting to 0; integration tests `created_then_updated_reports_created_only`, `created_then_destroyed_reports_neither`, `concurrent_transaction_committing_late_is_not_skipped`, `truncates_on_transaction_boundary_with_has_more`, `single_transaction_larger_than_max_is_410`, `max_changes_zero_is_validation_400`, `state_older_than_retention_is_410`, `epoch_mismatch_is_410_cannot_calculate_changes`.
-- [ ] 12.3 Retention sweeper; failing test `change_log_entries_older_than_30_days_are_pruned`.
+- [x] 12.3 Retention sweeper; failing test `change_log_entries_older_than_30_days_are_pruned`.
 - [ ] 12.4 Seal `SyncState` with `Sealer::derive("stube/sync-state/v1", household)`, AAD (account or link id, household, collection); failing tests `edited_state_with_current_epoch_and_older_seq_is_410`, `state_from_other_account_is_410`, `state_from_other_collection_is_410`, `state_does_not_expose_epoch_or_seq_in_plaintext`.
 - [ ] 12.5 `ChangeFilter` passed to `PgChanges::since`, applied to `created`/`updated` (`visible`) and `destroyed` (`was_visible`) after truncation; integration tests through a test module `hidden_created_updated_and_destroyed_ids_are_omitted`, `visible_and_hidden_updates_in_one_delta_return_only_visible`, `destroyed_visible_object_is_reported`, `filtered_page_keeps_has_more_and_new_state`.
 

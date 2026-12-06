@@ -352,7 +352,7 @@ pub async fn serve(
             return Err(error.into());
         }
     };
-    let idempotency_sweeper = stube_gateway::IdempotencySweeper::spawn(services.db.clone());
+    let sweepers = stube_gateway::Sweepers::spawn(&services.db);
     if !*signalled.borrow() {
         readiness.set_ready();
         tracing::info!("stube ready");
@@ -361,7 +361,7 @@ pub async fn serve(
     until_stopped().await;
     let outcome = finish(server, &abort, core.server.shutdown_timeout).await;
     stop_modules(&started).await;
-    drop((identity, idempotency_sweeper));
+    drop((identity, sweepers));
     services.db.pool().close().await;
     // Last: probes and scrapes keep working while the public listener drains.
     Admin::shutdown(admin).await;

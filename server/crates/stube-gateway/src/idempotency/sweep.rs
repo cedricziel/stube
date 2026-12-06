@@ -1,12 +1,7 @@
-//! Deletes expired idempotency records (design §8): every 10 minutes, in batches of
-//! 1000, each in an `InstanceTx`.
-
-use std::time::Duration;
+//! Deletes expired idempotency records (design §8) in batches of 1000, each in an
+//! `InstanceTx`.
 
 use stube_db::{Db, DbError};
-
-/// How often the sweeper runs.
-const SWEEP_INTERVAL: Duration = Duration::from_secs(10 * 60);
 
 /// Records deleted per transaction.
 const BATCH: i64 = 1000;
@@ -33,34 +28,5 @@ pub async fn sweep_expired(db: &Db) -> Result<u64, DbError> {
         if batch < BATCH.unsigned_abs() {
             return Ok(deleted);
         }
-    }
-}
-
-/// The expiry sweeper; it stops when dropped.
-#[derive(Debug)]
-pub struct IdempotencySweeper(tokio::task::AbortHandle);
-
-impl IdempotencySweeper {
-    /// Sweeps `db` now and every 10 minutes after.
-    #[must_use]
-    pub fn spawn(db: Db) -> Self {
-        let task = tokio::spawn(async move {
-            let mut every = tokio::time::interval(SWEEP_INTERVAL);
-            every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-            loop {
-                every.tick().await;
-                match sweep_expired(&db).await {
-                    Ok(deleted) => tracing::debug!(deleted, "swept expired idempotency records"),
-                    Err(error) => tracing::warn!(%error, "could not sweep idempotency records"),
-                }
-            }
-        });
-        Self(task.abort_handle())
-    }
-}
-
-impl Drop for IdempotencySweeper {
-    fn drop(&mut self) {
-        self.0.abort();
     }
 }
