@@ -76,6 +76,7 @@
     const response = assertion.response;
     const finish = await postJson("/login/passkey/finish", {
       ceremony: start.body.ceremony,
+      next: new URLSearchParams(window.location.search).get("next"),
       credential: {
         id: assertion.id,
         rawId: bytesToB64url(assertion.rawId),

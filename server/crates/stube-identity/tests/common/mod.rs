@@ -9,6 +9,7 @@
 )]
 
 pub mod authenticator;
+pub mod oauth;
 
 use std::sync::Arc;
 
@@ -122,6 +123,48 @@ impl Fixture {
                 self.bootstrap(),
                 self.clock.clone(),
             ),
+        )
+        .router()
+    }
+
+    /// The sign-in pages for `https://home.example` serving
+    /// `/oauth/authorize`, with the `files` module enabled and client
+    /// metadata documents served by `documents`.
+    pub fn authorize_pages(
+        &self,
+        documents: Arc<dyn stube_identity::oauth::cimd::DocumentSource>,
+    ) -> axum::Router {
+        use stube_identity::oauth::authorize::{Authorizer, AuthorizerParts};
+        use stube_identity::oauth::clients::Clients;
+        let clients = Clients::new(self.db().clone(), self.clock.clone());
+        let cimd = stube_identity::oauth::cimd::Cimd::new(
+            clients.clone(),
+            documents,
+            stube_identity::authn::throttle::Throttle::new(self.db().clone()),
+            self.clock.clone(),
+        );
+        let mut parts = AuthorizerParts::new(
+            self.db().clone(),
+            clients,
+            cimd,
+            Arc::new(self.tx_source()),
+            authenticator::ORIGIN.parse().unwrap(),
+            self.sealer.clone(),
+            self.clock.clone(),
+        );
+        parts.modules.insert("files".into());
+        Pages::new(
+            PagesConfig::new(authenticator::ORIGIN.parse().unwrap()),
+            PageServices::new(
+                self.sessions(),
+                self.login(),
+                self.passkeys(),
+                stube_identity::accounts::Accounts::new(self.db().clone()),
+                self.sealer.clone(),
+                self.bootstrap(),
+                self.clock.clone(),
+            )
+            .with_authorizer(Authorizer::new(parts)),
         )
         .router()
     }

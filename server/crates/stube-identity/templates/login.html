@@ -7,6 +7,7 @@
 <p id="passkey-error" class="error" role="alert" hidden></p>
 {% if passkeys %}<button type="button" id="passkey-sign-in" class="primary" hidden>Sign in with a passkey</button>{% endif %}
 <form method="get" action="/login/password">
+{% if !next.is_empty() %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
 <label for="username">Username</label>
 <input id="username" name="username" autocomplete="{% if passkeys %}username webauthn{% else %}username{% endif %}" autocapitalize="none" spellcheck="false" required>
 <button type="submit">Continue with password</button>

@@ -9,6 +9,7 @@
 //! `/account/security` and `/logout`.
 
 pub(crate) mod app_links;
+mod authorize;
 pub mod csrf;
 #[cfg(test)]
 mod tests;
@@ -94,6 +95,9 @@ pub struct PageServices {
     pub bootstrap: Bootstrap,
     /// The time source.
     pub clock: Arc<dyn Clock>,
+    /// The authorization endpoint's rules; without them
+    /// `/oauth/authorize` is not found.
+    pub authorizer: Option<crate::oauth::authorize::Authorizer>,
 }
 
 impl std::fmt::Debug for PageServices {
@@ -122,7 +126,15 @@ impl PageServices {
             sealer,
             bootstrap,
             clock,
+            authorizer: None,
         }
+    }
+
+    /// The same services serving `/oauth/authorize` through `authorizer`.
+    #[must_use]
+    pub fn with_authorizer(mut self, authorizer: crate::oauth::authorize::Authorizer) -> Self {
+        self.authorizer = Some(authorizer);
+        self
     }
 }
 
@@ -136,6 +148,7 @@ struct Inner {
     sealer: Arc<dyn Sealer>,
     bootstrap: Bootstrap,
     clock: Arc<dyn Clock>,
+    authorizer: Option<crate::oauth::authorize::Authorizer>,
 }
 
 /// The sign-in pages.
@@ -163,6 +176,7 @@ impl Pages {
             sealer,
             bootstrap,
             clock,
+            authorizer,
         } = services;
         Self(Arc::new(Inner {
             config,
@@ -174,6 +188,7 @@ impl Pages {
             sealer,
             bootstrap,
             clock,
+            authorizer,
         }))
     }
 
@@ -202,6 +217,10 @@ impl Pages {
             )
             .route("/account/security/password", post(password_set))
             .route("/account/security/recovery-codes", post(recovery_codes))
+            .route(
+                "/oauth/authorize",
+                get(authorize::authorize).post(authorize::decide),
+            )
             .route("/static/stube.css", get(stylesheet))
             .route("/static/webauthn.js", get(script))
             .fallback(page_not_found)
@@ -356,10 +375,11 @@ fn rate_limited(limited: &crate::authn::throttle::RateLimited) -> Response {
 async fn security_headers(request: Request, next: Next) -> Response {
     let mut response = next.run(request).await;
     let headers = response.headers_mut();
-    headers.insert(
-        header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static(CSP),
-    );
+    // A page may widen `form-action` for its own form (the authorization
+    // page); every other response gets the default.
+    headers
+        .entry(header::CONTENT_SECURITY_POLICY)
+        .or_insert(HeaderValue::from_static(CSP));
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
@@ -420,6 +440,7 @@ async fn session_gate(State(pages): State<Pages>, request: Request, next: Next) 
 struct LoginPage {
     message: Option<String>,
     passkeys: bool,
+    next: String,
 }
 
 #[derive(Template)]
@@ -428,6 +449,7 @@ struct PasswordPage {
     passkeys_available: bool,
     message: Option<String>,
     username: String,
+    next: String,
 }
 
 #[derive(Template)]
@@ -475,11 +497,26 @@ struct MessagePage {
     detail: String,
 }
 
-async fn login_page(State(pages): State<Pages>) -> Response {
+#[derive(Deserialize)]
+struct NextQuery {
+    #[serde(default)]
+    next: String,
+}
+
+/// Where a sign-in continues: the resumed authorization request in `next`,
+/// or the start page.
+fn next_or_home(next: &str) -> &str {
+    authorize::valid_next(next).unwrap_or("/")
+}
+
+async fn login_page(State(pages): State<Pages>, Query(query): Query<NextQuery>) -> Response {
     render(
         &LoginPage {
             message: None,
             passkeys: pages.0.passkeys.available(),
+            next: authorize::valid_next(&query.next)
+                .unwrap_or_default()
+                .to_owned(),
         },
         StatusCode::OK,
     )
@@ -489,6 +526,8 @@ async fn login_page(State(pages): State<Pages>) -> Response {
 struct UsernameQuery {
     #[serde(default)]
     username: String,
+    #[serde(default)]
+    next: String,
 }
 
 async fn password_page(State(pages): State<Pages>, Query(query): Query<UsernameQuery>) -> Response {
@@ -497,6 +536,9 @@ async fn password_page(State(pages): State<Pages>, Query(query): Query<UsernameQ
             passkeys_available: pages.0.passkeys.available(),
             message: None,
             username: query.username.chars().take(256).collect(),
+            next: authorize::valid_next(&query.next)
+                .unwrap_or_default()
+                .to_owned(),
         },
         StatusCode::OK,
     )
@@ -530,6 +572,8 @@ struct PasswordForm {
     username: String,
     password: String,
     code: String,
+    #[serde(default)]
+    next: String,
 }
 
 async fn password_sign_in(State(pages): State<Pages>, request: Request) -> Response {
@@ -543,6 +587,7 @@ async fn password_sign_in(State(pages): State<Pages>, request: Request) -> Respo
                 passkeys_available: pages.0.passkeys.available(),
                 message: Some(FAILED.into()),
                 username: String::new(),
+                next: String::new(),
             },
             StatusCode::BAD_REQUEST,
         );
@@ -555,7 +600,14 @@ async fn password_sign_in(State(pages): State<Pages>, request: Request) -> Respo
     {
         Ok(account) => {
             pages
-                .signed_in(account, vec![Amr::Pwd, Amr::Otp], false, ip, &headers, "/")
+                .signed_in(
+                    account,
+                    vec![Amr::Pwd, Amr::Otp],
+                    false,
+                    ip,
+                    &headers,
+                    next_or_home(&form.next),
+                )
                 .await
         }
         Err(LoginError::Failed) => render(
@@ -563,6 +615,9 @@ async fn password_sign_in(State(pages): State<Pages>, request: Request) -> Respo
                 passkeys_available: pages.0.passkeys.available(),
                 message: Some(FAILED.into()),
                 username: String::new(),
+                next: authorize::valid_next(&form.next)
+                    .unwrap_or_default()
+                    .to_owned(),
             },
             StatusCode::UNAUTHORIZED,
         ),
@@ -687,6 +742,8 @@ async fn passkey_start(State(pages): State<Pages>, request: Request) -> Response
 struct PasskeyFinish {
     ceremony: Uuid,
     credential: PublicKeyCredential,
+    #[serde(default)]
+    next: Option<String>,
 }
 
 async fn passkey_finish(State(pages): State<Pages>, request: Request) -> Response {
@@ -727,7 +784,7 @@ async fn passkey_finish(State(pages): State<Pages>, request: Request) -> Respons
     {
         Some(cookie) => (
             [(header::SET_COOKIE, cookie)],
-            Json(json!({ "redirect": "/" })),
+            Json(json!({ "redirect": next_or_home(finish.next.as_deref().unwrap_or_default()) })),
         )
             .into_response(),
         None => json_error(

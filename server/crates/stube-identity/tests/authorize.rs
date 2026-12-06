@@ -1,0 +1,405 @@
+//! `/oauth/authorize`: request validation, sign-in, household selection,
+//! prompts and the "Continue as" confirmation of first-party clients.
+
+pub mod common;
+
+use http::StatusCode;
+use stube_identity::clock::Clock;
+use stube_identity::oauth::clients::{
+    APP_CLAIMED_REDIRECT, APP_CLIENT_ID, APP_PRIVATE_USE_REDIRECT,
+};
+use stube_sdk::{AccountId, HouseholdId};
+
+use common::Fixture;
+use common::oauth::{
+    Browser, ISSUER, TOOL, TOOL_REDIRECT, WEB, WEB_REDIRECT, app_client, codes, dynamic_client,
+    make_instance_admin, params, web_client,
+};
+
+/// A member of one household, signed in.
+async fn member(fx: &Fixture, role: &str) -> (Browser, HouseholdId, AccountId) {
+    let household = fx.household("Home").await;
+    let account = fx.account("alice").await;
+    fx.member(household, account, role).await;
+    let mut browser = Browser::new(fx);
+    browser.sign_in(fx, account).await;
+    (browser, household, account)
+}
+
+#[tokio::test]
+async fn plain_pkce_is_invalid_request() {
+    let fx = Fixture::new().await;
+    dynamic_client(&fx).await;
+    let (browser, _, _) = member(&fx, "member").await;
+
+    for (name, value) in [
+        ("code_challenge_method", "plain"),
+        ("code_challenge_method", ""),
+    ] {
+        let mut request = params(TOOL, TOOL_REDIRECT, "openid");
+        request.retain(|(k, _)| *k != name);
+        request.push((name, value));
+        let answer = browser.authorize(&request).await;
+        assert_eq!(answer.status, StatusCode::SEE_OTHER, "{value:?}");
+        assert!(
+            answer
+                .location
+                .as_deref()
+                .unwrap()
+                .starts_with(TOOL_REDIRECT)
+        );
+        assert_eq!(answer.param("error").as_deref(), Some("invalid_request"));
+        assert_eq!(answer.param("state").as_deref(), Some("xyz"));
+        assert_eq!(answer.param("iss").as_deref(), Some(ISSUER));
+    }
+    let mut missing = params(TOOL, TOOL_REDIRECT, "openid");
+    missing.retain(|(k, _)| *k != "code_challenge");
+    let answer = browser.authorize(&missing).await;
+    assert_eq!(answer.param("error").as_deref(), Some("invalid_request"));
+
+    let mut token = params(TOOL, TOOL_REDIRECT, "openid");
+    token.retain(|(k, _)| *k != "response_type");
+    token.push(("response_type", "token"));
+    let answer = browser.authorize(&token).await;
+    assert_eq!(
+        answer.param("error").as_deref(),
+        Some("unsupported_response_type")
+    );
+    assert_eq!(codes(&fx).await.len(), 0);
+}
+
+#[tokio::test]
+async fn unknown_client_renders_error_page() {
+    let fx = Fixture::new().await;
+    dynamic_client(&fx).await;
+    app_client(&fx).await;
+    let (browser, _, _) = member(&fx, "member").await;
+
+    for request in [
+        params("nobody", TOOL_REDIRECT, "openid"),
+        params(TOOL, "https://evil.example/cb", "openid"),
+        params(TOOL, "https://tool.example/cb/", "openid"),
+        // `stube-app` registered no loopback redirect.
+        params(APP_CLIENT_ID, "http://127.0.0.1:5000/callback", "openid"),
+        // An unresolvable document client.
+        params("https://tool.example/client.json", TOOL_REDIRECT, "openid"),
+    ] {
+        let answer = browser.authorize(&request).await;
+        assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{request:?}");
+        assert_eq!(answer.location, None);
+        assert!(answer.body.contains("Authorization failed"));
+    }
+    let mut twice = params(TOOL, TOOL_REDIRECT, "openid");
+    twice.push(("redirect_uri", TOOL_REDIRECT));
+    assert_eq!(
+        browser.authorize(&twice).await.status,
+        StatusCode::BAD_REQUEST
+    );
+}
+
+#[tokio::test]
+async fn unknown_resource_is_invalid_target() {
+    let fx = Fixture::new().await;
+    dynamic_client(&fx).await;
+    let (browser, _, _) = member(&fx, "member").await;
+
+    let mut request = params(TOOL, TOOL_REDIRECT, "openid");
+    request.push(("resource", "https://other.example/"));
+    let answer = browser.authorize(&request).await;
+    assert_eq!(answer.param("error").as_deref(), Some("invalid_target"));
+
+    // Both resources of this instance are accepted.
+    for resource in ["https://home.example/api", "https://home.example/mcp"] {
+        let mut request = params(TOOL, TOOL_REDIRECT, "openid");
+        request.push(("resource", resource));
+        let answer = browser.authorize(&request).await;
+        assert_eq!(answer.status, StatusCode::OK, "{resource}");
+    }
+}
+
+#[tokio::test]
+async fn non_member_household_is_access_denied() {
+    let fx = Fixture::new().await;
+    dynamic_client(&fx).await;
+    let (browser, _, _) = member(&fx, "member").await;
+    let other = fx.household("Elsewhere").await;
+
+    let other = other.to_string();
+    let mut request = params(TOOL, TOOL_REDIRECT, "openid");
+    request.push(("household", &other));
+    let answer = browser.authorize(&request).await;
+    assert_eq!(answer.param("error").as_deref(), Some("access_denied"));
+    assert_eq!(answer.param("state").as_deref(), Some("xyz"));
+
+    let mut request = params(TOOL, TOOL_REDIRECT, "openid");
+    request.push(("household", "not-an-id"));
+    let answer = browser.authorize(&request).await;
+    assert_eq!(answer.param("error").as_deref(), Some("invalid_request"));
+}
+
+#[tokio::test]
+async fn member_of_two_households_chooses_one() {
+    let fx = Fixture::new().await;
+    app_client(&fx).await;
+    let (browser, _, account) = member(&fx, "member").await;
+    let cabin = fx.household("Cabin").await;
+    fx.member(cabin, account, "member").await;
+
+    let page = browser
+        .authorize(&params(APP_CLIENT_ID, APP_PRIVATE_USE_REDIRECT, "openid"))
+        .await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(page.body.contains("Cabin") && page.body.contains("Home"));
+    let answer = browser
+        .decide(&page, "allow", Some(&cabin.to_string()))
+        .await;
+    assert!(answer.param("code").is_some());
+    assert_eq!(codes(&fx).await[0].household, Some(cabin.uuid()));
+}
+
+#[tokio::test]
+async fn instance_admin_token_has_no_hh() {
+    let fx = Fixture::new().await;
+    web_client(&fx).await;
+    let household = fx.household("Home").await;
+    let account = fx.account("root").await;
+    fx.member(household, account, "owner").await;
+    let mut browser = Browser::new(&fx);
+    browser.sign_in(&fx, account).await;
+    let request = params(WEB, WEB_REDIRECT, "openid instance:admin");
+
+    // Not an instance admin: refused.
+    let answer = browser.authorize(&request).await;
+    assert_eq!(answer.param("error").as_deref(), Some("access_denied"));
+
+    make_instance_admin(&fx, account).await;
+    let page = browser.authorize(&request).await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(page.body.contains("instance:admin"));
+    let answer = browser.decide(&page, "allow", None).await;
+    assert!(answer.location.unwrap().starts_with(WEB_REDIRECT));
+    let codes = codes(&fx).await;
+    assert_eq!(codes.len(), 1);
+    assert_eq!(codes[0].household, None);
+    assert_eq!(codes[0].scopes, ["openid", "instance:admin"]);
+
+    // Never with household scopes or a household.
+    let answer = browser
+        .authorize(&params(WEB, WEB_REDIRECT, "instance:admin core:read"))
+        .await;
+    assert_eq!(answer.param("error").as_deref(), Some("invalid_scope"));
+    let household = household.to_string();
+    let mut bound = params(WEB, WEB_REDIRECT, "instance:admin");
+    bound.push(("household", &household));
+    let answer = browser.authorize(&bound).await;
+    assert_eq!(answer.param("error").as_deref(), Some("invalid_request"));
+}
+
+#[tokio::test]
+async fn first_party_prompt_none_is_interaction_required() {
+    let fx = Fixture::new().await;
+    app_client(&fx).await;
+    let (browser, _, _) = member(&fx, "member").await;
+
+    let mut request = params(APP_CLIENT_ID, APP_PRIVATE_USE_REDIRECT, "openid");
+    request.push(("prompt", "none"));
+    let answer = browser.authorize(&request).await;
+    assert!(
+        answer
+            .location
+            .as_deref()
+            .unwrap()
+            .starts_with(APP_PRIVATE_USE_REDIRECT)
+    );
+    assert_eq!(
+        answer.param("error").as_deref(),
+        Some("interaction_required")
+    );
+
+    // Without a session, prompt=none is login_required.
+    let anonymous = Browser::new(&fx);
+    let answer = anonymous.authorize(&request).await;
+    assert_eq!(answer.param("error").as_deref(), Some("login_required"));
+
+    // Without prompt=none, the "Continue as" page names the person and no
+    // scope list, and the code waits for the confirmation.
+    request.pop();
+    let page = browser.authorize(&request).await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(page.body.contains("Continue as alice"));
+    assert!(!page.body.contains("It will be able to"));
+    assert_eq!(codes(&fx).await.len(), 0);
+    let answer = browser.decide(&page, "allow", None).await;
+    assert!(answer.param("code").is_some());
+    assert_eq!(answer.param("iss").as_deref(), Some(ISSUER));
+    assert_eq!(codes(&fx).await.len(), 1);
+}
+
+#[tokio::test]
+async fn max_age_zero_forces_reauth_and_new_auth_time() {
+    let fx = Fixture::new().await;
+    app_client(&fx).await;
+    let (mut browser, _, account) = member(&fx, "member").await;
+    let first_sign_in = fx.clock.now();
+    fx.clock.advance_secs(3600);
+
+    let mut request = params(APP_CLIENT_ID, APP_CLAIMED_REDIRECT, "openid");
+    request.push(("max_age", "0"));
+    let answer = browser.authorize(&request).await;
+    let login = answer.location.clone().unwrap();
+    assert!(login.starts_with("/login?next="), "{login}");
+    let next = answer.param("next").unwrap();
+    assert!(next.starts_with("/oauth/authorize?"));
+
+    // The old session does not satisfy the resumed request either.
+    assert!(
+        browser
+            .get(&next)
+            .await
+            .location
+            .unwrap()
+            .starts_with("/login?")
+    );
+
+    // A tampered marker is ignored.
+    let tampered = next.replace("stube_login=", "stube_login=1");
+    fx.clock.advance_secs(5);
+    browser.sign_in(&fx, account).await;
+    fx.clock.advance_secs(1);
+    assert!(
+        browser
+            .get(&tampered)
+            .await
+            .location
+            .unwrap()
+            .starts_with("/login?")
+    );
+
+    // After signing in again, the resumed request reaches the page.
+    fx.clock.advance_secs(5);
+    let page = browser.get(&next).await;
+    assert_eq!(page.status, StatusCode::OK, "{:?}", page.location);
+    let answer = browser.decide(&page, "allow", None).await;
+    assert!(answer.param("code").is_some());
+    let code = &codes(&fx).await[0];
+    assert!(code.auth_time > first_sign_in + time::Duration::hours(1));
+
+    // The login page carries `next` on to the password form.
+    let login_page = browser.get(&login).await;
+    assert!(login_page.body.contains("name=\"next\""));
+}
+
+#[tokio::test]
+async fn member_core_admin_is_omitted() {
+    let fx = Fixture::new().await;
+    app_client(&fx).await;
+    let (browser, _, _) = member(&fx, "member").await;
+
+    let page = browser
+        .authorize(&params(
+            APP_CLIENT_ID,
+            APP_PRIVATE_USE_REDIRECT,
+            "openid core:admin",
+        ))
+        .await;
+    assert!(!page.body.contains("core:admin"));
+    browser.decide(&page, "allow", None).await;
+    assert_eq!(codes(&fx).await[0].scopes, ["openid"]);
+}
+
+#[tokio::test]
+async fn dcr_client_cannot_get_instance_admin() {
+    let fx = Fixture::new().await;
+    dynamic_client(&fx).await;
+    let (browser, _, account) = member(&fx, "owner").await;
+    make_instance_admin(&fx, account).await;
+
+    let answer = browser
+        .authorize(&params(TOOL, TOOL_REDIRECT, "openid instance:admin"))
+        .await;
+    assert_eq!(answer.param("error").as_deref(), Some("invalid_scope"));
+    assert_eq!(codes(&fx).await.len(), 0);
+}
+
+#[tokio::test]
+async fn stube_app_instance_admin_is_invalid_scope_on_every_redirect() {
+    let fx = Fixture::new().await;
+    app_client(&fx).await;
+    let (browser, _, account) = member(&fx, "owner").await;
+    make_instance_admin(&fx, account).await;
+
+    for redirect in [APP_PRIVATE_USE_REDIRECT, APP_CLAIMED_REDIRECT] {
+        let answer = browser
+            .authorize(&params(APP_CLIENT_ID, redirect, "openid instance:admin"))
+            .await;
+        assert!(answer.location.as_deref().unwrap().starts_with(redirect));
+        assert_eq!(
+            answer.param("error").as_deref(),
+            Some("invalid_scope"),
+            "{redirect}"
+        );
+        assert!(!answer.body.contains("Continue as"));
+    }
+    assert_eq!(codes(&fx).await.len(), 0);
+}
+
+#[tokio::test]
+async fn continue_as_names_core_admin_before_issuing() {
+    let fx = Fixture::new().await;
+    app_client(&fx).await;
+    let (browser, _, _) = member(&fx, "owner").await;
+
+    let page = browser
+        .authorize(&params(
+            APP_CLIENT_ID,
+            APP_CLAIMED_REDIRECT,
+            "openid core:admin",
+        ))
+        .await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(page.body.contains("Continue as alice"));
+    assert!(
+        page.body
+            .contains("household administration rights (core:admin)")
+    );
+    assert!(
+        codes(&fx).await.is_empty(),
+        "nothing is issued before the confirmation"
+    );
+
+    let answer = browser.decide(&page, "allow", None).await;
+    assert!(answer.param("code").is_some());
+    assert_eq!(codes(&fx).await[0].scopes, ["openid", "core:admin"]);
+}
+
+#[tokio::test]
+async fn cancelled_admin_confirmation_is_access_denied() {
+    let fx = Fixture::new().await;
+    app_client(&fx).await;
+    let (browser, _, _) = member(&fx, "admin").await;
+
+    let page = browser
+        .authorize(&params(
+            APP_CLIENT_ID,
+            APP_CLAIMED_REDIRECT,
+            "openid core:admin",
+        ))
+        .await;
+    assert!(page.body.contains("core:admin"));
+    let answer = browser.decide(&page, "deny", None).await;
+    assert!(
+        answer
+            .location
+            .as_deref()
+            .unwrap()
+            .starts_with(APP_CLAIMED_REDIRECT)
+    );
+    assert_eq!(answer.param("error").as_deref(), Some("access_denied"));
+    assert_eq!(answer.param("state").as_deref(), Some("xyz"));
+    assert_eq!(codes(&fx).await.len(), 0);
+
+    // The answered request is gone: a second answer finds nothing.
+    let again = browser.decide(&page, "allow", None).await;
+    assert_eq!(again.status, StatusCode::BAD_REQUEST);
+    assert_eq!(codes(&fx).await.len(), 0);
+}

@@ -25,6 +25,10 @@ pub const IDLE_TIMEOUT: Duration = Duration::days(7);
 pub const ABSOLUTE_TIMEOUT: Duration = Duration::days(30);
 /// `last_seen_at` is written at most this often.
 const TOUCH_INTERVAL: Duration = Duration::minutes(1);
+/// How long a pending authorization request is kept.
+pub const PENDING_LIFETIME: Duration = Duration::minutes(10);
+/// Most pending authorization requests a session keeps.
+pub const MAX_PENDING: usize = 5;
 /// Longest stored `User-Agent`, in bytes.
 const MAX_USER_AGENT: usize = 512;
 
@@ -321,6 +325,88 @@ impl Sessions {
             .await?;
         tx.commit().await?;
         Ok(())
+    }
+
+    /// Keeps `value` with the session under `key` (a pending authorization
+    /// request, design.md §10) for [`PENDING_LIFETIME`]. Expired entries are
+    /// dropped and at most [`MAX_PENDING`] are kept, the newest.
+    ///
+    /// # Errors
+    ///
+    /// [`SessionError::Db`].
+    pub async fn put_pending(
+        &self,
+        id: SessionId,
+        key: &str,
+        value: serde_json::Value,
+    ) -> Result<(), SessionError> {
+        let now = self.clock.now().unix_timestamp();
+        let mut tx = self.db.instance_tx().await?;
+        let pending: Option<Option<serde_json::Value>> =
+            sqlx::query_scalar("SELECT pending FROM core.sessions WHERE id = $1 FOR UPDATE")
+                .bind(id)
+                .fetch_optional(tx.conn())
+                .await?;
+        let mut entries: Vec<(String, i64, serde_json::Value)> = pending
+            .flatten()
+            .and_then(|p| match p {
+                serde_json::Value::Object(map) => Some(map),
+                _ => None,
+            })
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|(k, v)| {
+                let at = v.get("at")?.as_i64()?;
+                (k != key && now - at < PENDING_LIFETIME.whole_seconds())
+                    .then(|| (k, at, v.get("value").cloned().unwrap_or_default()))
+            })
+            .collect();
+        entries.sort_by_key(|(_, at, _)| std::cmp::Reverse(*at));
+        entries.truncate(MAX_PENDING - 1);
+        entries.push((key.to_owned(), now, value));
+        let map: serde_json::Map<String, serde_json::Value> = entries
+            .into_iter()
+            .map(|(k, at, v)| (k, serde_json::json!({ "at": at, "value": v })))
+            .collect();
+        sqlx::query("UPDATE core.sessions SET pending = $2 WHERE id = $1")
+            .bind(id)
+            .bind(serde_json::Value::Object(map))
+            .execute(tx.conn())
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Removes and returns the value kept under `key`, unless it expired.
+    ///
+    /// # Errors
+    ///
+    /// [`SessionError::Db`].
+    pub async fn take_pending(
+        &self,
+        id: SessionId,
+        key: &str,
+    ) -> Result<Option<serde_json::Value>, SessionError> {
+        let now = self.clock.now().unix_timestamp();
+        let mut tx = self.db.instance_tx().await?;
+        let entry: Option<Option<serde_json::Value>> =
+            sqlx::query_scalar("SELECT pending -> $2 FROM core.sessions WHERE id = $1 FOR UPDATE")
+                .bind(id)
+                .bind(key)
+                .fetch_optional(tx.conn())
+                .await?;
+        sqlx::query("UPDATE core.sessions SET pending = pending - $2 WHERE id = $1")
+            .bind(id)
+            .bind(key)
+            .execute(tx.conn())
+            .await?;
+        tx.commit().await?;
+        Ok(entry.flatten().and_then(|entry| {
+            let at = entry.get("at")?.as_i64()?;
+            (now - at < PENDING_LIFETIME.whole_seconds())
+                .then(|| entry.get("value").cloned())
+                .flatten()
+        }))
     }
 
     /// The `Set-Cookie` value that stores `token` for the session's
