@@ -244,9 +244,9 @@ Contribution records (`job-kind`, `recurring-job`, `event-type`, `event-subscrib
 ### D3. Enqueue
 
 1. Validate that the kind is registered. The registry is built at startup from every compiled-in module, so worker and server agree. The household comes from the `HouseholdTx`. If the kind's module is disabled for that household (`core.household_modules`, R51), enqueue fails with `module-disabled`. If the household is soft-deleted (`core.households.deleted_at` set), enqueue fails with `household-deleted` (D9).
-2. Lock the fairness bucket with `SELECT pg_advisory_xact_lock(hashtextextended(queue||household||priority, 0))` so that concurrent enqueues into the same bucket serialize.
-3. Compute `vstart` (D4). Then run `INSERT … ON CONFLICT (household_id, kind, dedup_key) WHERE dedup_key IS NOT NULL AND state IN ('scheduled','pending') DO NOTHING RETURNING id`. If no row comes back, select the existing id. A dedup no-op changes nothing, so it cannot shift the household's clock.
-4. If `run_at > now()`, the job is inserted as `scheduled` and gets its `vstart` at promotion.
+2. Run `INSERT … ON CONFLICT (household_id, kind, dedup_key) WHERE dedup_key IS NOT NULL AND state IN ('scheduled','pending') DO NOTHING RETURNING id`. If no row comes back, select the existing id. A dedup no-op changes nothing, so it cannot shift the household's place in the fair order.
+3. Every job is inserted as `scheduled` with `run_at` = the requested time or `now()`, and gets its `vstart` (D4) at promotion. A `HouseholdTx` cannot see other households' pending jobs, so it cannot compute the queue-wide `head`; promotion runs in an `InstanceTx` that can, and claim loops promote before they claim, so a job due now is claimable at once.
+4. A job whose kind is unknown, whose kind belongs to another module, whose payload is not JSON or whose `max_attempts` is 0 is refused, and nothing is written.
 5. `pg_notify('core_jobs', queue)` runs in the same transaction.
 
 Dedup matches only `scheduled` and `pending` jobs. A re-enqueue while a job is `running` creates a second job, so an edit made mid-run is not lost.

@@ -24,12 +24,12 @@ Each group is one PR of under ~500 changed lines. Database tests use the testcon
 
 ## 3. Enqueue, dedup and fairness
 
-- [ ] 3.1 Add the kind registry and `Jobs::enqueue` in the caller's `HouseholdTx`, plus `enqueue_instance` (D3). Prove with failing tests:
+- [x] 3.1 Add the kind registry and `Jobs::enqueue` in the caller's `HouseholdTx`, plus `enqueue_instance` (D3). Prove with failing tests:
   - `enqueue_is_visible_only_after_commit`
   - `enqueue_rolled_back_leaves_no_job`
   - `enqueue_unknown_kind_fails`
   - `enqueue_for_disabled_module_fails_module_disabled`
-- [ ] 3.2 Add dedup against `scheduled` and `pending` only. Prove with failing tests `duplicate_dedup_key_returns_existing_id_while_pending`, `running_job_does_not_block_reenqueue` and `dedup_key_reusable_after_success`.
+- [x] 3.2 Add dedup against `scheduled` and `pending` only. Prove with failing tests `duplicate_dedup_key_returns_existing_id_while_pending`, `running_job_does_not_block_reenqueue` and `dedup_key_reusable_after_success`.
 - [ ] 3.3 Add fair `vstart` per bucket (D4), with no clock table. Prove with failing tests:
   - `idle_household_job_claimed_after_at_most_one_backlog_job`
   - `simultaneous_bursts_alternate_households`

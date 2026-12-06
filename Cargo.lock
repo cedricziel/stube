@@ -3320,10 +3320,13 @@ dependencies = [
 name = "stube-jobs"
 version = "0.1.0"
 dependencies = [
+ "serde_json",
  "sqlx",
  "stube-db",
  "stube-sdk",
+ "time",
  "tokio",
+ "tracing",
  "uuid",
 ]
 
