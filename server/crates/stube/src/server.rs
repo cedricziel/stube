@@ -230,6 +230,15 @@ pub async fn serve(
 }
 
 /// The core services every module context gets.
+struct SharedServices {
+    db: stube_db::Db,
+    sealer: Arc<dyn Sealer>,
+    household_modules: Arc<dyn HouseholdModules>,
+    metrics: Arc<Mutex<MetricsRegistry>>,
+}
+
+/// Builds the services for the modules in `registry`: the household-module store needs
+/// every compiled-in module and whether the instance enables it.
 fn shared_services(
     db: stube_db::Db,
     sealer: stube_db::sealer::PgSealer,
@@ -271,14 +280,6 @@ async fn start_modules<'a>(
     Ok(started)
 }
 
-/// The core services every module context gets.
-struct SharedServices {
-    db: stube_db::Db,
-    sealer: Arc<dyn Sealer>,
-    household_modules: Arc<dyn HouseholdModules>,
-    metrics: Arc<Mutex<MetricsRegistry>>,
-}
-
 async fn start_module(
     manifest: &Manifest,
     module: &dyn Module,
@@ -296,7 +297,11 @@ async fn start_module(
     )
     .sealer(Arc::clone(&services.sealer))
     .household_modules(Arc::clone(&services.household_modules));
-    if manifest.capabilities.iter().any(|c| c.name() == "db") {
+    if manifest
+        .capabilities
+        .iter()
+        .any(|c| c.name() == Capability::Db.name())
+    {
         let source: Arc<dyn TxSource> =
             Arc::new(ModuleTxSource::new(services.db.clone(), manifest.id)?);
         builder = builder.tx_source(source);

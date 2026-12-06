@@ -197,14 +197,14 @@ pub enum StartupError {
     DataDir(String, std::io::ErrorKind),
 }
 
-/// Runs the startup sequence after the listener is bound.
+/// Runs the core part of startup after the listener is bound (database, role,
+/// migrations of the core and of `module_sources` in startup order, schema, master key)
+/// and returns the pool and the instance sealer. The caller starts the modules and then
+/// calls [`Readiness::set_ready`].
 ///
 /// # Errors
 ///
 /// The first failing step; the caller exits non-zero.
-/// Runs the core part of startup (database, role, migrations of the core and of
-/// `module_sources` in startup order, schema, master key). The caller starts the modules
-/// and then calls [`Readiness::set_ready`].
 pub async fn start(
     core: &CoreConfig,
     health: &Health,

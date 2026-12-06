@@ -18,17 +18,17 @@ fn modules() -> Vec<Box<dyn Module>> {
 #[tokio::main]
 async fn main() -> ExitCode {
     let modules = modules();
-    let loaded = match Sources::from_process().and_then(|sources| server::load(&sources, &modules))
-    {
-        Ok(loaded) => loaded,
-        Err(error) => {
-            report_startup_error(&error);
-            return ExitCode::from(EXIT_CONFIG);
-        }
-    };
+    let mut loaded =
+        match Sources::from_process().and_then(|sources| server::load(&sources, &modules)) {
+            Ok(loaded) => loaded,
+            Err(error) => {
+                report_startup_error(&error);
+                return ExitCode::from(EXIT_CONFIG);
+            }
+        };
     let telemetry = match Telemetry::install(
         &loaded.core.observability,
-        Redactor::new(loaded.secrets.clone()),
+        Redactor::new(std::mem::take(&mut loaded.secrets)),
     ) {
         Ok(telemetry) => telemetry,
         Err(error) => {
