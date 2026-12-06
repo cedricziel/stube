@@ -155,15 +155,15 @@ pub fn router(public_url: &Url, keys: SigningKeys) -> Router {
     Router::new()
         .route(
             "/.well-known/oauth-authorization-server",
-            get(|State(d): State<Docs>| async move { public_json(&d.authorization_server, "application/json") }),
+            get(|State(d): State<Docs>| async move { public_json(d.authorization_server.to_string(), "application/json") }),
         )
         .route(
             "/.well-known/openid-configuration",
-            get(|State(d): State<Docs>| async move { public_json(&d.openid_configuration, "application/json") }),
+            get(|State(d): State<Docs>| async move { public_json(d.openid_configuration.to_string(), "application/json") }),
         )
         .route(
             "/.well-known/oauth-protected-resource/api",
-            get(|State(d): State<Docs>| async move { public_json(&d.api_resource, "application/json") }),
+            get(|State(d): State<Docs>| async move { public_json(d.api_resource.to_string(), "application/json") }),
         )
         .route("/oauth/jwks.json", get(jwks))
         .with_state(docs)
@@ -177,7 +177,10 @@ pub fn router(public_url: &Url, keys: SigningKeys) -> Router {
 }
 
 /// A public, cacheable JSON document readable from any origin.
-fn public_json(doc: &Value, content_type: &'static str) -> Response {
+pub(crate) fn public_json(
+    body: impl Into<axum::body::Body>,
+    content_type: &'static str,
+) -> Response {
     (
         [
             (header::CONTENT_TYPE, HeaderValue::from_static(content_type)),
@@ -190,7 +193,7 @@ fn public_json(doc: &Value, content_type: &'static str) -> Response {
                 HeaderValue::from_static("nosniff"),
             ),
         ],
-        doc.to_string(),
+        body.into(),
     )
         .into_response()
 }
@@ -199,7 +202,7 @@ fn public_json(doc: &Value, content_type: &'static str) -> Response {
 /// caching never hides a key a token carries.
 async fn jwks(State(docs): State<Docs>) -> Response {
     match docs.keys.jwks().await {
-        Ok(jwks) => public_json(&jwks, "application/jwk-set+json"),
+        Ok(jwks) => public_json(jwks.to_string(), "application/jwk-set+json"),
         Err(error) => {
             tracing::error!(%error, "could not read the JWK Set");
             stube_sdk::problem::Problem::core(stube_sdk::problem::CoreProblem::Internal)

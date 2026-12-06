@@ -36,21 +36,24 @@ pub struct IdentityConfig {
     pub app_links: Option<AppLinksConfig>,
 }
 
-/// `[identity.app_links]` (design.md §6): the apps named in
-/// `/.well-known/assetlinks.json` and `/.well-known/apple-app-site-association`.
-/// Each platform is optional, but a platform's fields come together.
+/// `[identity.app_links]` (design.md §6): the signed apps named in
+/// `/.well-known/assetlinks.json` (`[[identity.app_links.android]]`) and
+/// `/.well-known/apple-app-site-association` (`[[identity.app_links.ios]]`).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(try_from = "RawAppLinks")]
+#[serde(deny_unknown_fields)]
 #[non_exhaustive]
 pub struct AppLinksConfig {
-    /// The Android app, if any.
-    pub android: Option<AndroidApp>,
-    /// The iOS app, if any.
-    pub ios: Option<IosApp>,
+    /// Android apps.
+    #[serde(default)]
+    pub android: Vec<AndroidApp>,
+    /// iOS apps.
+    #[serde(default)]
+    pub ios: Vec<IosApp>,
 }
 
 /// An Android app and the SHA-256 fingerprints of its signing certificates.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "RawAndroidApp")]
 #[non_exhaustive]
 pub struct AndroidApp {
     /// The package name, such as `dev.stube.app`.
@@ -60,7 +63,8 @@ pub struct AndroidApp {
 }
 
 /// An iOS app.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "RawIosApp")]
 #[non_exhaustive]
 pub struct IosApp {
     /// The Apple developer team ID (10 characters).
@@ -79,64 +83,63 @@ impl IosApp {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct RawAppLinks {
-    android_package: Option<String>,
-    #[serde(default)]
-    android_sha256_fingerprints: Vec<String>,
-    ios_team_id: Option<String>,
-    ios_bundle_id: Option<String>,
+struct RawAndroidApp {
+    package: String,
+    sha256_fingerprints: Vec<String>,
 }
 
-impl TryFrom<RawAppLinks> for AppLinksConfig {
+impl TryFrom<RawAndroidApp> for AndroidApp {
     type Error = String;
 
-    fn try_from(raw: RawAppLinks) -> Result<Self, Self::Error> {
-        let android = match (raw.android_package, raw.android_sha256_fingerprints) {
-            (None, prints) if prints.is_empty() => None,
-            (Some(package), prints) if !prints.is_empty() => {
-                if !is_dotted_name(&package, |b| b == b'_') {
-                    return Err(format!("android_package {package:?} is not a package name"));
-                }
-                let sha256_fingerprints = prints
-                    .iter()
-                    .map(|print| {
-                        normalize_fingerprint(print).ok_or_else(|| {
-                            format!("{print:?} is not a SHA-256 fingerprint (32 colon-separated hex bytes)")
-                        })
-                    })
-                    .collect::<Result<_, _>>()?;
-                Some(AndroidApp {
-                    package,
-                    sha256_fingerprints,
-                })
-            }
-            _ => {
-                return Err(
-                    "android_package and android_sha256_fingerprints must be set together".into(),
-                );
-            }
-        };
-        let ios = match (raw.ios_team_id, raw.ios_bundle_id) {
-            (None, None) => None,
-            (Some(team_id), Some(bundle_id)) => {
-                if team_id.len() != 10
-                    || !team_id
-                        .bytes()
-                        .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
-                {
-                    return Err(format!("ios_team_id {team_id:?} is not a team ID"));
-                }
-                if !is_dotted_name(&bundle_id, |b| b == b'-') {
-                    return Err(format!("ios_bundle_id {bundle_id:?} is not a bundle ID"));
-                }
-                Some(IosApp { team_id, bundle_id })
-            }
-            _ => return Err("ios_team_id and ios_bundle_id must be set together".into()),
-        };
-        if android.is_none() && ios.is_none() {
-            return Err("[identity.app_links] names no app".into());
+    fn try_from(raw: RawAndroidApp) -> Result<Self, Self::Error> {
+        if !is_dotted_name(&raw.package, |b| b == b'_') {
+            return Err(format!("{:?} is not an Android package name", raw.package));
         }
-        Ok(Self { android, ios })
+        if raw.sha256_fingerprints.is_empty() {
+            return Err("an Android app needs at least one sha256_fingerprints entry".into());
+        }
+        let sha256_fingerprints = raw
+            .sha256_fingerprints
+            .iter()
+            .map(|print| {
+                normalize_fingerprint(print).ok_or_else(|| {
+                    format!("{print:?} is not a SHA-256 fingerprint (32 colon-separated hex bytes)")
+                })
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(Self {
+            package: raw.package,
+            sha256_fingerprints,
+        })
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawIosApp {
+    team_id: String,
+    bundle_id: String,
+}
+
+impl TryFrom<RawIosApp> for IosApp {
+    type Error = String;
+
+    fn try_from(raw: RawIosApp) -> Result<Self, Self::Error> {
+        if raw.team_id.len() != 10
+            || !raw
+                .team_id
+                .bytes()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+        {
+            return Err(format!("{:?} is not an Apple team ID", raw.team_id));
+        }
+        if !is_dotted_name(&raw.bundle_id, |b| b == b'-') {
+            return Err(format!("{:?} is not a bundle ID", raw.bundle_id));
+        }
+        Ok(Self {
+            team_id: raw.team_id,
+            bundle_id: raw.bundle_id,
+        })
     }
 }
 
@@ -151,10 +154,9 @@ fn is_dotted_name(name: &str, extra: impl Fn(u8) -> bool) -> bool {
 
 /// `AB:CD:…` with 32 hex bytes, upper-cased.
 fn normalize_fingerprint(print: &str) -> Option<String> {
-    let bytes: Vec<&str> = print.split(':').collect();
-    (bytes.len() == 32
-        && bytes
-            .iter()
+    (print.split(':').count() == 32
+        && print
+            .split(':')
             .all(|b| b.len() == 2 && b.bytes().all(|c| c.is_ascii_hexdigit())))
     .then(|| print.to_ascii_uppercase())
 }
@@ -181,6 +183,35 @@ impl Default for IdentityConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn malformed_app_links_are_refused() {
+        let print = ["ab"; 32].join(":");
+        let ok: AppLinksConfig = serde_json::from_value(serde_json::json!({
+            "android": [{"package": "dev.stube.app", "sha256_fingerprints": [print]}],
+            "ios": [{"team_id": "ABCDE12345", "bundle_id": "dev.stube.app"}],
+        }))
+        .unwrap();
+        assert_eq!(
+            ok.android[0].sha256_fingerprints,
+            [print.to_ascii_uppercase()]
+        );
+        for bad in [
+            serde_json::json!({"android": [{"package": "dev.stube.app"}]}),
+            serde_json::json!({"android": [{"package": "dev.stube.app", "sha256_fingerprints": []}]}),
+            serde_json::json!({"android": [{"package": "dev.stube.app", "sha256_fingerprints": ["14:6D"]}]}),
+            serde_json::json!({"android": [{"package": "not a package", "sha256_fingerprints": [print]}]}),
+            serde_json::json!({"ios": [{"team_id": "ABCDE12345"}]}),
+            serde_json::json!({"ios": [{"team_id": "short", "bundle_id": "dev.stube.app"}]}),
+            serde_json::json!({"ios": [{"team_id": "ABCDE12345", "bundle_id": "dev stube"}]}),
+            serde_json::json!({"windows": []}),
+        ] {
+            assert!(
+                serde_json::from_value::<AppLinksConfig>(bad.clone()).is_err(),
+                "{bad}"
+            );
+        }
+    }
 
     #[test]
     fn household_creation_defaults_to_admins() {

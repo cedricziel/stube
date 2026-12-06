@@ -12,7 +12,7 @@ pub mod oauth;
 pub mod pages;
 pub mod tokens;
 
-pub use config::{AppLinksConfig, HouseholdCreation, IdentityConfig};
+pub use config::{HouseholdCreation, IdentityConfig};
 
 use stube_db::migrate::MigrationSource;
 use stube_sdk::Migration;

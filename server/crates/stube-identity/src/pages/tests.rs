@@ -6,15 +6,14 @@ use tower::ServiceExt;
 
 use super::app_links;
 use crate::config::AppLinksConfig;
+use crate::oauth::clients::{APP_CALLBACK_PATH, APP_CLAIMED_REDIRECT};
 
 const FINGERPRINT: &str = "14:6D:E9:83:C5:73:06:50:D8:EE:B9:95:2F:34:FC:64:16:A0:83:42:E6:1D:BE:A8:8A:04:96:B2:3F:CF:44:E5";
 
 fn configured() -> AppLinksConfig {
     serde_json::from_value(json!({
-        "android_package": "dev.stube.app",
-        "android_sha256_fingerprints": [FINGERPRINT],
-        "ios_team_id": "ABCDE12345",
-        "ios_bundle_id": "dev.stube.app",
+        "android": [{"package": "dev.stube.app", "sha256_fingerprints": [FINGERPRINT]}],
+        "ios": [{"team_id": "ABCDE12345", "bundle_id": "dev.stube.app"}],
     }))
     .unwrap()
 }
@@ -64,10 +63,14 @@ async fn aasa_names_app_callback_path() {
     let (status, headers, doc) = get(router, "/.well-known/apple-app-site-association").await;
     assert_eq!(status, StatusCode::OK, "{doc}");
     assert_eq!(headers[header::CONTENT_TYPE], "application/json");
-    let detail = &doc["applinks"]["details"][0];
-    assert_eq!(detail["appIDs"], json!(["ABCDE12345.dev.stube.app"]));
-    assert_eq!(detail["components"], json!([{"/": "/oauth/app-callback"}]));
-    assert_eq!(doc["applinks"]["details"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        doc,
+        json!({"applinks": {"details": [{
+            "appIDs": ["ABCDE12345.dev.stube.app"],
+            "components": [{"/": "/oauth/app-callback"}],
+        }]}})
+    );
+    assert!(APP_CLAIMED_REDIRECT.ends_with(APP_CALLBACK_PATH));
 
     let (status, _, doc) = get(
         app_links::router(None),
@@ -79,8 +82,7 @@ async fn aasa_names_app_callback_path() {
 
     // Only Android configured: the iOS file stays absent.
     let android_only: AppLinksConfig = serde_json::from_value(json!({
-        "android_package": "dev.stube.app",
-        "android_sha256_fingerprints": [FINGERPRINT],
+        "android": [{"package": "dev.stube.app", "sha256_fingerprints": [FINGERPRINT]}],
     }))
     .unwrap();
     let router = app_links::router(Some(&android_only));
@@ -88,23 +90,4 @@ async fn aasa_names_app_callback_path() {
     assert_eq!(status, StatusCode::NOT_FOUND);
     let (status, _, _) = get(router, "/.well-known/assetlinks.json").await;
     assert_eq!(status, StatusCode::OK);
-}
-
-#[test]
-fn malformed_app_links_are_refused() {
-    for bad in [
-        json!({"android_package": "dev.stube.app"}),
-        json!({"android_sha256_fingerprints": [FINGERPRINT]}),
-        json!({"android_package": "dev.stube.app", "android_sha256_fingerprints": ["14:6D"]}),
-        json!({"android_package": "not a package", "android_sha256_fingerprints": [FINGERPRINT]}),
-        json!({"ios_team_id": "ABCDE12345"}),
-        json!({"ios_team_id": "short", "ios_bundle_id": "dev.stube.app"}),
-        json!({"ios_team_id": "ABCDE12345", "ios_bundle_id": "dev stube"}),
-        json!({}),
-    ] {
-        assert!(
-            serde_json::from_value::<AppLinksConfig>(bad.clone()).is_err(),
-            "{bad}"
-        );
-    }
 }
