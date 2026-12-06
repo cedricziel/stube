@@ -37,7 +37,7 @@ Each `##` group is one PR (< ~500 changed lines). This is change 4; groups 1–1
 - [x] 5.1 Revision read per top-level call, request memo, memo and `S` cleared on `write`/`remove_object`, dirty transactions bypass the shared cache; test first: `consistency::tests::false_then_grant_then_true_in_same_tx`, `group_add_then_check_in_same_tx`, `uncommitted_write_not_visible_to_other_tx_cache`, `long_tx_sees_revocation_committed_after_it_began`.
 - [x] 5.2 Shared moka check cache (never stores tainted results) with expiry-aware TTL; test first: `consistency::tests::committed_revocation_not_served_from_cache`, `cache_entry_expires_with_earliest_tuple_expiry`, `membership_change_invalidates_cache`.
 - [x] 5.3 `check_batch` (≤ 1000, shared memo); test first: `engine::tests::batch_equals_individual_checks` and `batch_over_1000_rejected`.
-- [ ] 5.4 `access()` with visibility permission; test first: `access::tests::invisible_object_is_not_found` and `visible_but_not_editable_is_forbidden`.
+- [x] 5.4 `access()` with visibility permission; test first: `access::tests::invisible_object_is_not_found` and `visible_but_not_editable_is_forbidden`.
 
 ## 6. Listing
 
