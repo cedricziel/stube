@@ -1,0 +1,396 @@
+//! [`ModuleCtx`]: a module's only handle on the core. Every service accessor checks that
+//! the module declared the capability (R50).
+
+use std::any::Any;
+use std::collections::BTreeMap;
+use std::fmt;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use prometheus_client::registry::{Metric, Registry};
+use serde::de::DeserializeOwned;
+
+use crate::BoxFuture;
+use crate::module::Capability;
+use crate::problem::{CoreProblem, Problem};
+use crate::scope::{HouseholdTx, TxScope, TxSource};
+
+/// A service accessor was called for a capability the module cannot use.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum CapabilityError {
+    /// The module's manifest does not declare the capability.
+    #[error("module `{module}` uses capability `{capability}` without declaring it")]
+    NotDeclared {
+        /// The module id.
+        module: &'static str,
+        /// The capability name.
+        capability: &'static str,
+    },
+    /// The service was registered as a different type than the one asked for.
+    #[error("the `{capability}` service of module `{module}` is not of the requested type")]
+    WrongType {
+        /// The module id.
+        module: &'static str,
+        /// The capability name.
+        capability: &'static str,
+    },
+}
+
+/// The module's `[modules.<id>]` section did not deserialize.
+#[derive(Debug, thiserror::Error)]
+#[error("configuration section `modules.{module}`: {source}")]
+pub struct ModuleConfigError {
+    /// The module id.
+    pub module: &'static str,
+    /// What is wrong.
+    #[source]
+    pub source: serde_json::Error,
+}
+
+/// A host-built context is missing the service of a declared capability.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("module `{module}` declares capability `{capability}`, but no service for it was provided")]
+pub struct MissingService {
+    /// The module id.
+    pub module: &'static str,
+    /// The capability name.
+    pub capability: &'static str,
+}
+
+/// Registers a module's metrics under `stube_<module>_` (hyphens become underscores).
+#[derive(Clone)]
+pub struct ModuleMetrics {
+    prefix: String,
+    registry: Arc<Mutex<Registry>>,
+}
+
+impl ModuleMetrics {
+    /// Metrics for `module` in the server's `registry`.
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "core-mint"))]
+    #[must_use]
+    pub fn new(module: &str, registry: Arc<Mutex<Registry>>) -> Self {
+        Self {
+            prefix: format!("stube_{}", module.replace('-', "_")),
+            registry,
+        }
+    }
+
+    /// The name prefix, e.g. `stube_files`.
+    #[must_use]
+    pub fn prefix(&self) -> &str {
+        &self.prefix
+    }
+
+    /// Registers `metric` as `<prefix>_<name>`.
+    pub fn register(&self, name: &str, help: &str, metric: impl Metric) {
+        self.registry
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .sub_registry_with_prefix(&self.prefix)
+            .register(name, help, metric);
+    }
+}
+
+impl fmt::Debug for ModuleMetrics {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ModuleMetrics")
+            .field("prefix", &self.prefix)
+            .finish_non_exhaustive()
+    }
+}
+
+/// One service, as `Arc<T>` behind `Any`.
+type Service = Box<dyn Any + Send + Sync>;
+
+struct Inner {
+    module: &'static str,
+    declared: Vec<&'static str>,
+    config: serde_json::Value,
+    metrics: ModuleMetrics,
+    services: BTreeMap<&'static str, Service>,
+}
+
+/// A module's handle on the core, given to `Module::start`. Cheap to clone.
+#[derive(Clone)]
+pub struct ModuleCtx(Arc<Inner>);
+
+impl ModuleCtx {
+    /// The module's id.
+    #[must_use]
+    pub fn module_id(&self) -> &'static str {
+        self.0.module
+    }
+
+    /// The module's `[modules.<id>]` section, without the `enabled` key.
+    ///
+    /// # Errors
+    ///
+    /// The section does not deserialize into `T`.
+    pub fn config<T: DeserializeOwned>(&self) -> Result<T, ModuleConfigError> {
+        serde_json::from_value(self.0.config.clone()).map_err(|source| ModuleConfigError {
+            module: self.0.module,
+            source,
+        })
+    }
+
+    /// The module's metrics.
+    #[must_use]
+    pub fn metrics(&self) -> &ModuleMetrics {
+        &self.0.metrics
+    }
+
+    /// The service of `capability`, as the trait object `T` it was registered as.
+    ///
+    /// # Errors
+    ///
+    /// [`CapabilityError::NotDeclared`] (also logged as a warning) when the manifest does
+    /// not declare `capability`.
+    pub fn service<T: ?Sized + Send + Sync + 'static>(
+        &self,
+        capability: Capability,
+    ) -> Result<&T, CapabilityError> {
+        let name = capability.name();
+        if !self.0.declared.contains(&name) {
+            let error = CapabilityError::NotDeclared {
+                module: self.0.module,
+                capability: name,
+            };
+            tracing::warn!(%error, "undeclared capability");
+            return Err(error);
+        }
+        // The builder refuses to build without a service for each declared capability.
+        self.0
+            .services
+            .get(name)
+            .and_then(|s| s.downcast_ref::<Arc<T>>())
+            .map(AsRef::as_ref)
+            .ok_or(CapabilityError::WrongType {
+                module: self.0.module,
+                capability: name,
+            })
+    }
+
+    /// A transaction in `scope`'s household; needs the `db` capability.
+    pub fn begin<'a>(&'a self, scope: &'a TxScope) -> BoxFuture<'a, Result<HouseholdTx, Problem>> {
+        match self.service::<dyn TxSource>(Capability::Db) {
+            Ok(source) => source.begin(scope),
+            Err(_) => Box::pin(async { Err(Problem::core(CoreProblem::Internal)) }),
+        }
+    }
+}
+
+impl fmt::Debug for ModuleCtx {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ModuleCtx")
+            .field("module", &self.0.module)
+            .field("declared", &self.0.declared)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Builds a [`ModuleCtx`] for one module; used by the host.
+#[doc(hidden)]
+pub struct ModuleCtxBuilder {
+    inner: Inner,
+}
+
+impl ModuleCtxBuilder {
+    /// A builder for the module described by `manifest`, with its configuration section.
+    #[cfg(any(test, feature = "core-mint"))]
+    #[must_use]
+    pub fn new(
+        manifest: &crate::Manifest,
+        mut section: serde_json::Value,
+        metrics: ModuleMetrics,
+    ) -> Self {
+        if let Some(table) = section.as_object_mut() {
+            table.remove("enabled");
+        }
+        Self {
+            inner: Inner {
+                module: manifest.id,
+                declared: manifest.capabilities.iter().map(Capability::name).collect(),
+                config: section,
+                metrics,
+                services: BTreeMap::new(),
+            },
+        }
+    }
+
+    /// Registers the service of `capability`, read back as `T`. A service for a
+    /// capability the module did not declare is dropped.
+    #[cfg(any(test, feature = "core-mint"))]
+    #[must_use]
+    pub fn service<T: ?Sized + Send + Sync + 'static>(
+        mut self,
+        capability: Capability,
+        service: Arc<T>,
+    ) -> Self {
+        let name = capability.name();
+        if self.inner.declared.contains(&name) {
+            self.inner.services.insert(name, Box::new(service));
+        }
+        self
+    }
+
+    /// The context.
+    ///
+    /// # Errors
+    ///
+    /// [`MissingService`] for the first declared capability without a service.
+    pub fn build(self) -> Result<ModuleCtx, MissingService> {
+        if let Some(missing) = self
+            .inner
+            .declared
+            .iter()
+            .find(|name| !self.inner.services.contains_key(*name))
+        {
+            return Err(MissingService {
+                module: self.inner.module,
+                capability: missing,
+            });
+        }
+        Ok(ModuleCtx(Arc::new(self.inner)))
+    }
+}
+
+impl fmt::Debug for ModuleCtxBuilder {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ModuleCtxBuilder")
+            .field("module", &self.inner.module)
+            .finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Manifest;
+
+    fn metrics(module: &str) -> ModuleMetrics {
+        ModuleMetrics::new(module, Arc::new(Mutex::new(Registry::default())))
+    }
+
+    trait Blobs: Send + Sync {
+        fn name(&self) -> &'static str;
+    }
+
+    struct MemoryBlobs;
+
+    impl Blobs for MemoryBlobs {
+        fn name(&self) -> &'static str {
+            "memory"
+        }
+    }
+
+    #[derive(Debug, serde::Deserialize, PartialEq)]
+    #[serde(deny_unknown_fields)]
+    struct FilesConfig {
+        root: String,
+    }
+
+    #[test]
+    fn module_reads_only_its_section_without_enabled() {
+        let manifest = Manifest::new("files", "0.1.0").contract("^1");
+        let section = serde_json::json!({"enabled": true, "root": "/srv/files"});
+
+        let ctx = ModuleCtxBuilder::new(&manifest, section, metrics("files"))
+            .build()
+            .unwrap();
+
+        assert_eq!(ctx.module_id(), "files");
+        assert_eq!(
+            ctx.config::<FilesConfig>().unwrap(),
+            FilesConfig {
+                root: "/srv/files".into()
+            }
+        );
+        let error = ModuleCtxBuilder::new(
+            &manifest,
+            serde_json::json!({"rot": "/x"}),
+            metrics("files"),
+        )
+        .build()
+        .unwrap()
+        .config::<FilesConfig>()
+        .unwrap_err();
+        assert!(error.to_string().contains("modules.files"), "{error}");
+    }
+
+    #[test]
+    fn undeclared_capability_accessor_errors() {
+        let manifest = Manifest::new("notes", "0.1.0")
+            .contract("^1")
+            .capabilities(&[Capability::Blobs]);
+        let ctx = ModuleCtxBuilder::new(&manifest, serde_json::Value::Null, metrics("notes"))
+            .service::<dyn Blobs>(Capability::Blobs, Arc::new(MemoryBlobs))
+            .build()
+            .unwrap();
+
+        assert_eq!(
+            ctx.service::<dyn Blobs>(Capability::Blobs).unwrap().name(),
+            "memory"
+        );
+        let error = ctx
+            .service::<dyn Blobs>(Capability::Search)
+            .map(|_| ())
+            .unwrap_err();
+        assert_eq!(
+            error,
+            CapabilityError::NotDeclared {
+                module: "notes",
+                capability: "search",
+            }
+        );
+        assert!(error.to_string().contains("`notes`") && error.to_string().contains("`search`"));
+    }
+
+    #[tokio::test]
+    async fn begin_without_db_capability_fails() {
+        let manifest = Manifest::new("notes", "0.1.0").contract("^1");
+        let ctx = ModuleCtxBuilder::new(&manifest, serde_json::Value::Null, metrics("notes"))
+            .build()
+            .unwrap();
+        let scope = TxScope::for_job(crate::HouseholdId::new(), "x");
+
+        let problem = ctx.begin(&scope).await.unwrap_err();
+
+        assert_eq!(problem.type_uri(), "urn:stube:problem:internal");
+    }
+
+    #[test]
+    fn builder_fails_when_a_required_service_is_missing() {
+        let manifest = Manifest::new("calendar", "0.1.0")
+            .contract("^1")
+            .capabilities(&[Capability::Blobs, Capability::Db]);
+
+        let error = ModuleCtxBuilder::new(&manifest, serde_json::Value::Null, metrics("calendar"))
+            .service::<dyn Blobs>(Capability::Blobs, Arc::new(MemoryBlobs))
+            .build()
+            .unwrap_err();
+
+        assert_eq!(
+            error,
+            MissingService {
+                module: "calendar",
+                capability: "db",
+            }
+        );
+    }
+
+    #[test]
+    fn module_metrics_are_prefixed() {
+        let registry = Arc::new(Mutex::new(Registry::default()));
+        let metrics = ModuleMetrics::new("photo-tags", registry.clone());
+        metrics.register(
+            "tagged",
+            "Photos tagged",
+            prometheus_client::metrics::counter::Counter::<u64>::default(),
+        );
+
+        let mut text = String::new();
+        prometheus_client::encoding::text::encode(&mut text, &registry.lock().unwrap()).unwrap();
+        assert!(text.contains("stube_photo_tags_tagged_total"), "{text}");
+    }
+}

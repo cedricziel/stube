@@ -692,6 +692,16 @@ mod tests {
         fn event_type_prefix(&self) -> &'static str {
             self.0
         }
+
+        fn page<'a>(
+            &'a self,
+            _ctx: &'a crate::ModuleCtx,
+            _tx: &'a mut crate::HouseholdTx,
+            _after: Option<&'a str>,
+            _limit: u32,
+        ) -> crate::BoxFuture<'a, Result<crate::snapshot::SnapshotPage, crate::Problem>> {
+            Box::pin(async { Ok(crate::snapshot::SnapshotPage::new(Vec::new(), None)) })
+        }
     }
 
     fn snapshots(

@@ -142,8 +142,9 @@ impl ModuleCtx {
     pub fn config<T: DeserializeOwned>(&self) -> Result<T, ConfigError>;   // [modules.<id>] minus `enabled`
     pub fn begin(&self, scope: &TxScope) -> BoxFuture<'_, Result<HouseholdTx, Problem>>;   // needs `db`
     pub fn metrics(&self) -> &ModuleMetrics;
-    pub fn household_modules(&self) -> &dyn HouseholdModules;
-    pub fn sealer(&self) -> &dyn Sealer;
+    pub fn household_modules(&self) -> &dyn HouseholdModules;   // added with the trait (16.1)
+    pub fn sealer(&self) -> &dyn Sealer;                        // added with the trait (10.1)
+    pub fn service<T: ?Sized>(&self, c: Capability) -> Result<&T, CapabilityError>;   // generic accessor the typed ones wrap
     // later changes add: authz(), blobs(), jobs(), events(), search(), activity(), … → Result<&dyn T, CapabilityError>
 }
 

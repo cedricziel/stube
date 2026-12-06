@@ -5,6 +5,7 @@
 #![deny(missing_docs)]
 
 pub mod contributions;
+pub mod ctx;
 pub mod http;
 pub mod ids;
 mod migration;
@@ -33,6 +34,7 @@ pub use contributions::{
     AllContributions, Contribution, ContributionError, ContributionValidator, Contributions,
     DuplicateValidator, Validators,
 };
+pub use ctx::{CapabilityError, ModuleConfigError, ModuleCtx, ModuleMetrics};
 pub use ids::{AccountId, GlobalId, HouseholdId, Id, IdError, IdKind, SessionId};
 pub use migration::Migration;
 pub use module::{Capability, Hosts, MODULE_CONTRACT_VERSION, Manifest, Module, ModuleError};
@@ -43,5 +45,5 @@ pub use principal::{
 pub use problem::{CoreProblem, FieldError, Problem};
 pub use registry::{ModulesConfig, RESERVED_IDS, Registry, RegistryError, StartupOrder};
 pub use scope::{Actor, EventRef, HouseholdTx, JobRef, TxScope, TxSource};
-pub use snapshot::{BackfillDecl, SnapshotRecord, SnapshotSource};
+pub use snapshot::{BackfillDecl, SnapshotPage, SnapshotRecord, SnapshotSource};
 pub use well_known::WellKnownClaim;

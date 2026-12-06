@@ -3,19 +3,29 @@
 
 use time::OffsetDateTime;
 
-use crate::GlobalId;
 use crate::contributions::{
     AllContributions, Contribution, ContributionError, ContributionValidator, into_result,
 };
+use crate::ctx::ModuleCtx;
+use crate::problem::Problem;
+use crate::scope::HouseholdTx;
+use crate::{BoxFuture, GlobalId};
 
 /// Serves snapshot records for one event type prefix, e.g. `dev.stube.contacts.contact`.
 /// Contributed as `Box<dyn SnapshotSource>`; one source per prefix.
-///
-/// Paging through a household's objects (`page`) arrives with `ModuleCtx` and
-/// `HouseholdTx` (task 6.3).
 pub trait SnapshotSource: Send + Sync {
     /// The event type prefix this source serves.
     fn event_type_prefix(&self) -> &'static str;
+
+    /// Up to `limit` records of the transaction's household in a stable order, starting
+    /// after the opaque cursor `after` (from a previous page's `next`).
+    fn page<'a>(
+        &'a self,
+        ctx: &'a ModuleCtx,
+        tx: &'a mut HouseholdTx,
+        after: Option<&'a str>,
+        limit: u32,
+    ) -> BoxFuture<'a, Result<SnapshotPage, Problem>>;
 
     /// The `CloudEvents` type of its records: `<prefix>.snapshot`.
     fn event_type(&self) -> String {
@@ -28,6 +38,24 @@ impl Contribution for Box<dyn SnapshotSource> {
 
     fn key(&self) -> Option<String> {
         Some(self.event_type_prefix().to_owned())
+    }
+}
+
+/// One page of snapshot records.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct SnapshotPage {
+    /// The records, in the source's stable order.
+    pub records: Vec<SnapshotRecord>,
+    /// The cursor for the next page; `None` after the last one.
+    pub next: Option<String>,
+}
+
+impl SnapshotPage {
+    /// A page.
+    #[must_use]
+    pub const fn new(records: Vec<SnapshotRecord>, next: Option<String>) -> Self {
+        Self { records, next }
     }
 }
 
