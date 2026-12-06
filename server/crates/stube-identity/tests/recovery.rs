@@ -133,7 +133,36 @@ async fn code_verifies_after_master_key_rotation() {
     assert!(codes.consume(alice, &set[0]).await.unwrap());
     // New sets are tagged under the newest version and verify too.
     let new = codes.regenerate(alice).await.unwrap();
+    for tag in stored_tags(&fx, alice).await {
+        assert_eq!(
+            tag[..4],
+            2u32.to_be_bytes(),
+            "new tags use the newest key version"
+        );
+    }
     assert!(codes.consume(alice, &new[0]).await.unwrap());
+}
+
+#[tokio::test]
+async fn disabled_account_code_rejected() {
+    let fx = Fixture::new().await;
+    let codes = fx.recovery_codes();
+    let alice = person(&fx, "alice").await;
+    let set = codes.regenerate(alice).await.unwrap();
+    let accounts = Accounts::new(fx.db().clone());
+    accounts
+        .set_status(alice, stube_identity::accounts::AccountStatus::Disabled)
+        .await
+        .unwrap();
+
+    assert!(!codes.consume(alice, &set[0]).await.unwrap());
+    assert!(codes.regenerate(alice).await.is_err());
+    accounts
+        .set_status(alice, stube_identity::accounts::AccountStatus::Active)
+        .await
+        .unwrap();
+    // The refused attempt did not spend the code.
+    assert!(codes.consume(alice, &set[0]).await.unwrap());
 }
 
 #[tokio::test]

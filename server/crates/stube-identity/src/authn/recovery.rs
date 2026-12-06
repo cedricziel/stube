@@ -9,6 +9,7 @@ use std::sync::Arc;
 use stube_db::{Db, DbError};
 use stube_sdk::AccountId;
 use stube_sdk::sealer::Sealer;
+use zeroize::Zeroizing;
 
 use crate::crypto::{RandomError, fill_random};
 
@@ -25,7 +26,7 @@ const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum RecoveryError {
-    /// The account does not exist or is no person.
+    /// The account does not exist, is disabled or is no person.
     #[error("no such account")]
     NotFound,
     /// The operating system's random number generator failed.
@@ -43,30 +44,34 @@ impl From<sqlx::Error> for RecoveryError {
 }
 
 /// A fresh code: 60 random bits as 12 base32 characters.
-fn generate_code() -> Result<String, RandomError> {
-    let mut bytes = [0u8; 8];
-    fill_random(&mut bytes)?;
-    let bits = u64::from_be_bytes(bytes) >> 4;
-    Ok((0..CODE_LEN)
-        .rev()
-        .map(|i| char::from(ALPHABET[usize::try_from((bits >> (5 * i)) & 0x1f).unwrap_or(0)]))
-        .collect())
+fn generate_code() -> Result<Zeroizing<String>, RandomError> {
+    let mut bytes = Zeroizing::new([0u8; 8]);
+    fill_random(bytes.as_mut_slice())?;
+    let bits = Zeroizing::new(u64::from_be_bytes(*bytes) >> 4);
+    Ok(Zeroizing::new(
+        (0..CODE_LEN)
+            .rev()
+            .map(|i| char::from(ALPHABET[usize::try_from((*bits >> (5 * i)) & 0x1f).unwrap_or(0)]))
+            .collect(),
+    ))
 }
 
-/// The canonical form of a typed code: separators (`-`, spaces) dropped,
+/// The canonical form of a typed code: separators (`-`, any whitespace) dropped,
 /// upper case, `I`/`L` read as `1` and `O` as `0`. `None` unless 12
 /// alphabet characters remain.
 #[must_use]
-pub fn normalize(input: &str) -> Option<String> {
-    let code: String = input
-        .chars()
-        .filter(|c| !matches!(c, '-' | ' '))
-        .map(|c| match c.to_ascii_uppercase() {
-            'I' | 'L' => '1',
-            'O' => '0',
-            c => c,
-        })
-        .collect();
+pub fn normalize(input: &str) -> Option<Zeroizing<String>> {
+    let code: Zeroizing<String> = Zeroizing::new(
+        input
+            .chars()
+            .filter(|c| *c != '-' && !c.is_whitespace())
+            .map(|c| match c.to_ascii_uppercase() {
+                'I' | 'L' => '1',
+                'O' => '0',
+                c => c,
+            })
+            .collect(),
+    );
     (code.len() == CODE_LEN && code.bytes().all(|b| ALPHABET.contains(&b))).then_some(code)
 }
 
@@ -95,9 +100,13 @@ impl RecoveryCodes {
     ///
     /// # Errors
     ///
-    /// [`RecoveryError::NotFound`] for an unknown or service account.
-    pub async fn regenerate(&self, account: AccountId) -> Result<Vec<String>, RecoveryError> {
-        let mut codes: Vec<String> = Vec::with_capacity(CODES_PER_SET);
+    /// [`RecoveryError::NotFound`] for an unknown, disabled or service
+    /// account.
+    pub async fn regenerate(
+        &self,
+        account: AccountId,
+    ) -> Result<Vec<Zeroizing<String>>, RecoveryError> {
+        let mut codes: Vec<Zeroizing<String>> = Vec::with_capacity(CODES_PER_SET);
         while codes.len() < CODES_PER_SET {
             let code = generate_code()?;
             if !codes.contains(&code) {
@@ -108,7 +117,8 @@ impl RecoveryCodes {
         let tags: Vec<Vec<u8>> = codes.iter().map(|c| key.mac(c.as_bytes())).collect();
         let mut tx = self.db.instance_tx().await?;
         let person: Option<AccountId> = sqlx::query_scalar(
-            "SELECT id FROM core.accounts WHERE id = $1 AND kind = 'person' FOR UPDATE",
+            "SELECT id FROM core.accounts \
+             WHERE id = $1 AND kind = 'person' AND status = 'active' FOR UPDATE",
         )
         .bind(account)
         .fetch_optional(tx.conn())
@@ -132,8 +142,8 @@ impl RecoveryCodes {
         Ok(codes)
     }
 
-    /// Spends `code` if it is one of `account`'s unused codes; `false`
-    /// otherwise. Each code works once, also under concurrent use.
+    /// Spends `code` if it is one of `account`'s unused codes and the
+    /// account is an active person; `false` otherwise. Each code works once, also under concurrent use.
     ///
     /// # Errors
     ///
@@ -147,8 +157,11 @@ impl RecoveryCodes {
         // At most ten rows; locking them serializes concurrent attempts, and
         // a waiting attempt re-reads `used_at` after the first commits.
         let unused: Vec<Vec<u8>> = sqlx::query_scalar(
-            "SELECT code_mac FROM core.recovery_codes \
-             WHERE account_id = $1 AND used_at IS NULL FOR UPDATE",
+            "SELECT r.code_mac FROM core.recovery_codes r \
+             JOIN core.accounts a ON a.id = r.account_id \
+             WHERE r.account_id = $1 AND r.used_at IS NULL \
+               AND a.status = 'active' AND a.kind = 'person' \
+             FOR UPDATE OF r",
         )
         .bind(account)
         .fetch_all(tx.conn())
@@ -186,12 +199,14 @@ mod tests {
 
     #[test]
     fn code_has_60_bits() {
-        let codes: Vec<String> = (0..2000).map(|_| generate_code().unwrap()).collect();
+        let codes: Vec<String> = (0..2000)
+            .map(|_| generate_code().unwrap().to_string())
+            .collect();
         let mut seen_high = false;
         let mut symbols = std::collections::BTreeSet::new();
         for code in &codes {
             assert_eq!(code.len(), CODE_LEN);
-            assert_eq!(normalize(code).as_deref(), Some(code.as_str()));
+            assert_eq!(normalize(code).as_deref(), Some(code));
             let value = decode(code);
             assert!(value < 1 << 60);
             seen_high |= value >> 59 == 1;
@@ -208,8 +223,14 @@ mod tests {
 
     #[test]
     fn normalize_reads_crockford_lookalikes() {
-        assert_eq!(normalize("abcd-efgh-jkmn").as_deref(), Some("ABCDEFGHJKMN"));
-        assert_eq!(normalize("o1Il 2345 6789").as_deref(), Some("011123456789"));
+        assert_eq!(
+            normalize("abcd-efgh-jkmn\n").unwrap().as_str(),
+            "ABCDEFGHJKMN"
+        );
+        assert_eq!(
+            normalize("o1Il\t2345\u{a0}6789").unwrap().as_str(),
+            "011123456789"
+        );
         for bad in [
             "",
             "ABCDEFGHJKM",
