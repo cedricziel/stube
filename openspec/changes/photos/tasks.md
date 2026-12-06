@@ -30,7 +30,7 @@ Requires: core-foundation group 8 ("`stube-db`: tenancy and transactions"), auth
 ## 5. Ingestion subscriber and asset lifecycle
 
 Requires: jobs-and-events group 11 ("Event outbox"), jobs-and-events group 13 ("Router and delivery lanes"), jobs-and-events group 21 ("Snapshot backfill"), blob-storage group 5 ("Reference, release and charges"), files group 12 ("Events and snapshot source").
-TODO-REQUIRES: files ("Core: writes from job and event scopes")
+Requires: files group 34 ("Core: writes from job and event scopes")
 
 - [ ] 5.1 Add subscriber `photos.files` (`backfill: true`) creating and updating asset rows (`content_blake3` from `data.blake3`), `source` tuples written in the event scope, and `asset.created` events; prove with `ingest::tests::created_event_makes_pending_asset`, `snapshot_backfill_indexes_existing_files`, `redelivery_is_idempotent`, `non_media_ignored`, `external_file_indexed`, `disabled_module_creates_nothing`, `no_owner_tuple_written`.
 - [ ] 5.2 Handle `updated`, `moved`, `trashed`, `restored`, `deleted` and folder events (D3), including `remove_object`, blob release and `asset.deleted`; prove with `lifecycle::tests::new_version_keeps_overrides`, `move_updates_path_without_extract`, `trashed_hidden_everywhere`, `restore_keeps_albums`, `delete_releases_blobs_and_tuples`, `delete_calls_hook_asset_deleted`, `folder_move_uses_old_path_and_path`.
@@ -45,7 +45,7 @@ Requires: jobs-and-events group 3 ("Enqueue, dedup and fairness"), files group 2
 ## 7. Sandboxed decoding and derivatives
 
 Requires: blob-storage group 1 ("Contract types in stube-sdk"), blob-storage group 5 ("Reference, release and charges"), music group 2 ("Scratch provider in stube"), distribution group 11 ("Server image").
-TODO-REQUIRES: files ("Core: writes from job and event scopes")
+Requires: files group 34 ("Core: writes from job and event scopes")
 
 - [ ] 7.1 Implement `derive::sandbox` (child processes, rlimits, timeout, network isolation, pixel check); prove with `sandbox::tests::kills_on_timeout`, `refuses_over_max_pixels_before_decode`, `no_network_in_child` (Linux only), `memory_limit_fails_decode`.
 - [ ] 7.2 Implement `photos.derive` (thumb, preview, poster, extra formats, ThumbHash, metadata stripping, blob put/reference/release, failure codes); prove with `derive::tests::heic_oriented_sizes`, `no_upscale`, `video_poster_at_one_second`, `avif_variant_when_configured`, `raw_uses_embedded_preview`, `outputs_have_no_exif`, `regeneration_releases_old_blobs`, `failure_sets_error_code`, `charged_to_household`, `receipt_reference_in_job_scope`, `external_file_gets_blake3`, `preview_ready_called_in_final_tx`.
@@ -55,14 +55,14 @@ TODO-REQUIRES: files ("Core: writes from job and event scopes")
 ## 8. Stube XMP sidecar writes
 
 Requires: blob-storage group 5 ("Reference, release and charges").
-TODO-REQUIRES: files ("Core: writes from job and event scopes")
+Requires: files group 34 ("Core: writes from job and event scopes")
 
 - [ ] 8.1 Implement `photos.sidecar` (debounced, receipt-referenced, hint `<path>.xmp`, previous blob released); prove with `sidecar::tests::edit_writes_sidecar_with_path_hint`, `five_edits_one_current_blob`, `external_mount_untouched`, `album_titles_not_in_shared_sidecar`, `named_regions_from_hook_written`, `favourites_never_written`.
 
 ## 9. Offline geocoding and map
 
 Requires: api-gateway group 1 ("stube-sdk: extractors and route contracts (scope `core`)").
-TODO-REQUIRES: distribution ("Photos geo data fetch")
+Requires: distribution group 12 ("ML wiring, model fetch and geo data")
 
 - [ ] 9.1 Implement `geo::Geocoder` (dataset loader with checksum, k-d tree, 50 km rule) and recurring `photos.geocode-backfill`; prove with `geo::tests::ljubljana`, `ocean_has_no_city`, `missing_dataset_disables`, `backfill_fills_names_once`, `no_outbound_connections`.
 - [ ] 9.2 Add `GET /map/clusters`, `GET /map/config`, `GET /map/basemap`; prove with `map::tests::world_counts_sum`, `street_level_singletons`, `antimeridian_box`, `private_location_excluded`, `invalid_box_is_validation_problem`, `link_principal_is_403_problem`, `tile_url_only_when_configured`, `unauthenticated_is_401_problem`.
@@ -160,7 +160,7 @@ Requires: client-architecture group 24 ("Drag and drop and Send to").
 ## 23. Web UI: map, people, search, shared album and phone layout (scope `ui`)
 
 Requires: client-architecture group 26 ("Compact mode").
-TODO-REQUIRES: client-architecture ("Public share page")
+Requires: client-architecture group 38 ("Public share page")
 
 - [ ] 23.1 Implement map (MapLibre CSP build with a same-origin worker file and bundle CSS, offline basemap, configured tiles, clusters), people on photo-intelligence's `/api/photos/v1/persons` API (grid, rename, hide, merge by drag, "Not this person", faces-off explanation, hidden for guests) and search views; prove with `map.test.ts` `uses_offline_basemap_by_default`, `worker_url_is_same_origin`, a Playwright test `map_renders_under_shell_csp_without_violations`, `people.test.ts` `merge_by_drop_after_confirm`, `faces_off_shows_explanation`, `hidden_for_guest`, `hidden_without_intelligence`, `search.test.ts` `semantic_toggle_hidden_without_impl`.
 - [ ] 23.2 Implement the link views (album and single photo) mounted by client-architecture's public share page, and the phone layout; prove with `share.test.ts` `link_view_has_no_navigation_or_download`, `single_photo_link_has_no_location`, `expired_link_shows_problem_title`, `phone.test.ts` `bottom_tabs_at_390px`.
