@@ -66,7 +66,7 @@ export function qualify(moduleId: string, path: string): string {
 }
 
 /** `route` normalised (dot segments, encoding) when it stays in the module, else its root. */
-function ownRoute(moduleId: string, route: string | undefined): string {
+export function ownRoute(moduleId: string, route: string | undefined): string {
   if (route !== undefined && isLocalPath(route)) {
     const url = new URL(route, BASE);
     if (toModulePath(moduleId, url.pathname) !== null)

@@ -8,6 +8,7 @@ import { mount } from "svelte";
 import App from "./App.svelte";
 import type { Booted } from "./boot/boot.ts";
 import { createShell } from "./context/shell.ts";
+import { syncLocation } from "./desktop/deeplink.ts";
 import { uuidv7 } from "./context/uuid.ts";
 
 export async function startDesktop(
@@ -47,5 +48,11 @@ export async function startDesktop(
   mount(App, {
     target,
     props: { booted, shell, desktop, loaderOptions, apple },
+  });
+  const href = location.href;
+  syncLocation(shell.windows, { location, history, document });
+  // After mounting: opening an object may ask to sign in again, which needs the dialog.
+  shell.openLocation(href).catch((error: unknown) => {
+    console.error(error);
   });
 }

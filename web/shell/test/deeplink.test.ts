@@ -1,0 +1,153 @@
+import type { ApiAccess } from "@stube/sdk";
+import { describe, expect, it, vi } from "vitest";
+import { createObjects } from "../src/context/objects.ts";
+import { Toasts } from "../src/context/toasts.ts";
+import { Windows } from "../src/context/windows.ts";
+import { openDeepLink, syncLocation } from "../src/desktop/deeplink.ts";
+import { manifestFixture } from "./fixtures.ts";
+
+const FOLDER = "stube:files:folder:0190aa00-0000-7000-8000-000000000001";
+const FILE = "stube:files:file:0190aa00-0000-7000-8000-00000000000f";
+const ORIGIN = "https://stube.example";
+
+function setup(visible: Record<string, unknown> = {}) {
+  let n = 0;
+  const toasts = new Toasts();
+  const windows = new Windows({
+    area: { width: 1440, height: 900 },
+    newId: () => `w_${String(++n)}`,
+    toasts,
+  });
+  const api: ApiAccess = {
+    fetch: (_path, init) => {
+      const { ids } = JSON.parse(init?.body as string) as { ids: string[] };
+      return Promise.resolve(
+        Response.json({
+          items: ids.flatMap((id) => (visible[id] ? [visible[id]] : [])),
+          not_found: ids.filter((id) => !visible[id]),
+        }),
+      );
+    },
+  };
+  const modules = manifestFixture.modules;
+  const { objects } = createObjects({
+    api,
+    modules: () => modules,
+    windows,
+    toasts,
+  });
+  const page = {
+    location: { pathname: "/", search: "" },
+    history: {
+      replaceState: vi.fn((_: unknown, __: string, url: string) => {
+        const parsed = new URL(url, ORIGIN);
+        page.location = { pathname: parsed.pathname, search: parsed.search };
+      }),
+    },
+    document: { title: "" },
+  };
+  const env = { modules, windows, objects, toasts };
+  const go = (path: string) => {
+    const url = new URL(path, ORIGIN);
+    page.location = { pathname: url.pathname, search: url.search };
+    return openDeepLink(url.href, env);
+  };
+  return { windows, toasts, page, go };
+}
+
+describe("deep links", () => {
+  it("opens_module_route_from_app_path", async () => {
+    const { windows, go } = setup();
+    await go(`/app/files/folder/${FOLDER}?view=grid`);
+    expect(windows.focusedEntry()?.route).toBe(
+      `/files/folder/${FOLDER}?view=grid`,
+    );
+  });
+
+  it("focuses_a_restored_window_at_the_same_route", async () => {
+    const { windows, go } = setup();
+    const [files] = manifestFixture.modules;
+    if (!files) throw new Error("fixture has no module");
+    const first = windows.open(files, { route: "/files/folder/a" });
+    windows.open(files, { route: "/files/folder/b" });
+    await go("/app/files/folder/a");
+    expect(windows.entries()).toHaveLength(2);
+    expect(windows.focusedEntry()?.id).toBe(first);
+  });
+
+  it("the_app_root_with_a_slash_focuses_its_window", async () => {
+    const { windows, go } = setup();
+    const [files] = manifestFixture.modules;
+    if (!files) throw new Error("fixture has no module");
+    windows.open(files);
+    await go("/app/files/");
+    expect(windows.entries()).toHaveLength(1);
+  });
+
+  it("unavailable_app_shows_notice", async () => {
+    const { windows, toasts, go } = setup();
+    await go("/app/notes/note/x");
+    expect(windows.entries()).toEqual([]);
+    expect(toasts.list.map((t) => t.message)).toEqual([
+      "This app is not available in this household.",
+    ]);
+  });
+
+  it("open_query_resolves_and_opens_window", async () => {
+    const { windows, go } = setup({
+      [FOLDER]: {
+        id: FOLDER,
+        type: "files/folder",
+        title: "Holidays",
+        deep_link: `/files/folder/${FOLDER}`,
+      },
+    });
+    await go(`/?open=${FOLDER}`);
+    expect(windows.focusedEntry()?.route).toBe(`/files/folder/${FOLDER}`);
+  });
+
+  it("open_query_for_invisible_object_toasts_not_found", async () => {
+    const { windows, toasts, go } = setup();
+    await go(`/?open=${FILE}`);
+    expect(windows.entries()).toEqual([]);
+    expect(toasts.list.map((t) => t.message)).toEqual([
+      "This item was not found.",
+    ]);
+  });
+
+  it("open_query_is_removed_from_url", async () => {
+    const { windows, page, go } = setup({
+      [FOLDER]: {
+        id: FOLDER,
+        type: "files/folder",
+        title: "Holidays",
+        deep_link: `/files/folder/${FOLDER}`,
+      },
+    });
+    await go(`/?open=${FOLDER}`);
+    syncLocation(windows, page);
+    expect(page.history.replaceState).toHaveBeenCalledWith(
+      null,
+      "",
+      `/app/files/folder/${FOLDER}`,
+    );
+
+    const other = setup();
+    await other.go(`/?open=${FILE}`);
+    syncLocation(other.windows, other.page);
+    expect(other.page.location).toEqual({ pathname: "/", search: "" });
+  });
+
+  it("url_and_title_follow_the_focused_window", async () => {
+    const { windows, page, go } = setup();
+    await go("/app/files/folder/a");
+    syncLocation(windows, page);
+    expect(page.document.title).toBe("Files · Stube");
+    const id = windows.focusedEntry()?.id ?? "";
+    windows.navigate(id, "/folder/b");
+    expect(page.location.pathname).toBe("/app/files/folder/b");
+    const calls = page.history.replaceState.mock.calls.length;
+    windows.setBadge(id, 3);
+    expect(page.history.replaceState).toHaveBeenCalledTimes(calls);
+  });
+});
