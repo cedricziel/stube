@@ -14,7 +14,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 
 use askama::Template;
-use axum::extract::{ConnectInfo, FromRequest, Request, State};
+use axum::extract::{ConnectInfo, FromRequest, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Redirect, Response};
@@ -170,13 +170,6 @@ impl Pages {
         ip: IpAddr,
         headers: &HeaderMap,
     ) -> Option<HeaderValue> {
-        // A new sign-in replaces the browser's previous session, so its token
-        // does not stay valid after the cookie is overwritten.
-        if let Some(previous) = session_cookie(headers)
-            && let Err(error) = self.0.sessions.end(&previous).await
-        {
-            tracing::warn!(%error, "could not end the previous browser session");
-        }
         let user_agent = headers
             .get(header::USER_AGENT)
             .and_then(|v| v.to_str().ok())
@@ -194,7 +187,17 @@ impl Pages {
             })
             .await;
         match created {
-            Ok((token, _)) => Some(Sessions::cookie(&token)),
+            Ok((token, _)) => {
+                // The new session replaces the browser's previous one, ended
+                // only once the replacement exists, so a failure keeps the
+                // working session.
+                if let Some(previous) = session_cookie(headers)
+                    && let Err(error) = self.0.sessions.end(&previous).await
+                {
+                    tracing::warn!(%error, "could not end the previous browser session");
+                }
+                Some(Sessions::cookie(&token))
+            }
             Err(error) => {
                 tracing::error!(%error, "could not start a browser session");
                 None
@@ -349,6 +352,7 @@ struct LoginPage {
 #[template(path = "login_password.html")]
 struct PasswordPage {
     message: Option<String>,
+    username: String,
 }
 
 #[derive(Template)]
@@ -375,8 +379,20 @@ async fn login_page() -> Response {
     render(&LoginPage { message: None }, StatusCode::OK)
 }
 
-async fn password_page() -> Response {
-    render(&PasswordPage { message: None }, StatusCode::OK)
+#[derive(Deserialize)]
+struct UsernameQuery {
+    #[serde(default)]
+    username: String,
+}
+
+async fn password_page(Query(query): Query<UsernameQuery>) -> Response {
+    render(
+        &PasswordPage {
+            message: None,
+            username: query.username.chars().take(256).collect(),
+        },
+        StatusCode::OK,
+    )
 }
 
 async fn recovery_page() -> Response {
@@ -418,6 +434,7 @@ async fn password_sign_in(State(pages): State<Pages>, request: Request) -> Respo
         return render(
             &PasswordPage {
                 message: Some(FAILED.into()),
+                username: String::new(),
             },
             StatusCode::BAD_REQUEST,
         );
@@ -436,6 +453,7 @@ async fn password_sign_in(State(pages): State<Pages>, request: Request) -> Respo
         Err(LoginError::Failed) => render(
             &PasswordPage {
                 message: Some(FAILED.into()),
+                username: String::new(),
             },
             StatusCode::UNAUTHORIZED,
         ),

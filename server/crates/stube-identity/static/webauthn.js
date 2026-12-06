@@ -35,7 +35,15 @@
     }
   };
 
+  // The server keeps a ceremony for 5 minutes; a pending conditional request
+  // is renewed before that, so the assertion always matches a live ceremony.
+  const CONDITIONAL_RENEW_MS = 4 * 60 * 1000;
+  let conditional = null;
+
   const signIn = async (mediation) => {
+    if (conditional) conditional.abort();
+    const controller = new AbortController();
+    if (mediation === "conditional") conditional = controller;
     const start = await postJson("/login/passkey/start", {});
     if (!start.ok || !start.body.options || !start.body.options.publicKey) {
       showError(start.body.message || "Passkey sign-in is not available right now.");
@@ -47,11 +55,21 @@
       credential.id = b64urlToBytes(credential.id);
     }
     let assertion;
+    let renew = null;
+    if (mediation === "conditional") {
+      renew = setTimeout(() => signIn("conditional"), CONDITIONAL_RENEW_MS);
+    }
     try {
-      assertion = await navigator.credentials.get({ publicKey, mediation });
+      assertion = await navigator.credentials.get({
+        publicKey,
+        mediation,
+        signal: controller.signal,
+      });
     } catch {
       if (mediation !== "conditional") showError("No passkey was used.");
       return;
+    } finally {
+      if (renew) clearTimeout(renew);
     }
     const response = assertion.response;
     const finish = await postJson("/login/passkey/finish", {

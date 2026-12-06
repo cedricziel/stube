@@ -45,7 +45,8 @@ button {
   cursor: pointer;
 }
 button.primary { width: 100%; border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
-input:focus-visible, button:focus-visible, a:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+/* A transparent outline stays visible in forced colours, where box-shadow is dropped. */
+input:focus-visible, button:focus-visible, a:focus-visible { outline: 2px solid transparent; outline-offset: 2px; box-shadow: var(--focus-ring); }
 a { color: var(--accent); }
 .alternatives { margin: var(--space-6) 0 0; padding: 0; list-style: none; }
 .alternatives li + li { margin-top: var(--space-2); }
