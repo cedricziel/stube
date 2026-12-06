@@ -15,8 +15,8 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::crypto::OpaqueToken;
-use crate::oauth::clients::{GRANT_AUTHORIZATION_CODE, WEB_CLIENT_ID};
-use crate::oauth::token::{Failure, TokenEndpoint};
+use crate::oauth::clients::{Client, WEB_CLIENT_ID};
+use crate::oauth::token::{Caller, Failure, Granted, TokenEndpoint};
 use crate::tokens::jwt::TOKEN_LIFETIME;
 
 /// An access token, redacted in `Debug`.
@@ -36,11 +36,11 @@ impl fmt::Debug for AccessToken {
     }
 }
 
-/// What a redeemed code issued to `stube-web`.
+/// What a redeemed code or a refresh issued to `stube-web`.
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct WebGrant {
-    /// The signed-in account (the ID token's `sub`).
+    /// The signed-in account (the access token's `sub`).
     pub account: AccountId,
     /// The household the grant is bound to; `None` for `instance:admin`.
     pub household: Option<HouseholdId>,
@@ -50,7 +50,8 @@ pub struct WebGrant {
     pub sid: Uuid,
     /// When the account authenticated.
     pub auth_time: OffsetDateTime,
-    /// The authorization request's `OpenID` Connect nonce.
+    /// The authorization request's `OpenID` Connect nonce; `None` after a
+    /// refresh.
     pub nonce: Option<String>,
     /// The access token.
     pub access_token: AccessToken,
@@ -64,8 +65,10 @@ pub struct WebGrant {
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum WebTokenError {
-    /// The grant is not valid (RFC 6749 `invalid_grant`): unknown, used,
-    /// expired, another client's, or a wrong verifier.
+    /// The grant is not valid (RFC 6749 `invalid_grant`): a code or refresh
+    /// token that is unknown, used (a reused refresh token also revokes its
+    /// family), revoked, expired, another client's or not for the API; a
+    /// wrong verifier; or an account that may no longer use the grant.
     #[error("invalid grant: {0}")]
     InvalidGrant(&'static str),
     /// The server failed; logged where it happened.
@@ -116,37 +119,57 @@ impl WebTokenService {
         code: &str,
         verifier: &str,
     ) -> Result<WebGrant, WebTokenError> {
-        let client = match self.endpoint.clients().get(WEB_CLIENT_ID).await {
-            Ok(Some(client)) => client,
-            Ok(None) => {
-                tracing::error!("the stube-web client is not registered");
-                return Err(WebTokenError::Unavailable);
-            }
-            Err(error) => {
-                tracing::error!(%error, "could not read the stube-web client");
-                return Err(WebTokenError::Unavailable);
-            }
-        };
-        // As `/oauth/token` checks before redeeming.
-        if !client
-            .grant_types
-            .iter()
-            .any(|g| g == GRANT_AUTHORIZATION_CODE)
-        {
-            tracing::error!("the stube-web client may not use the authorization code grant");
-            return Err(WebTokenError::Unavailable);
-        }
+        let client = self.client().await?;
         let redirect_uri = self.endpoint.web_redirect_uri();
         let granted = self
             .endpoint
-            .code_grant(&client, code, verifier, &redirect_uri)
+            .code_grant(&client, code, verifier, &redirect_uri, Caller::Web)
             .await?;
-        let issued = granted.issued;
-        // The web session calls the REST API; an MCP token is no use to it.
-        if issued.resource != self.endpoint.api_resource() {
-            return Err(WebTokenError::InvalidGrant("the code is not for the API"));
+        Ok(granted.into())
+    }
+
+    /// Rotates a `stube-web` refresh token, as the `refresh_token` grant of
+    /// `/oauth/token` does: the presented token is used up, and presenting
+    /// it again revokes the whole family. The scopes stay those of the
+    /// family. The caller stores the returned refresh token before using the
+    /// access token; a web session must serialise its refreshes, since two
+    /// concurrent ones count as reuse.
+    ///
+    /// # Errors
+    ///
+    /// [`WebTokenError::InvalidGrant`] for a token that is unknown, used,
+    /// revoked, expired, another client's or not for the API, or whose account may no longer
+    /// use the grant; [`WebTokenError::Unavailable`] when the client may not
+    /// use the grant, or the database or signing fails.
+    pub async fn refresh(&self, refresh_token: &str) -> Result<WebGrant, WebTokenError> {
+        let client = self.client().await?;
+        let granted = self
+            .endpoint
+            .refresh_grant(&client, refresh_token, None, Caller::Web)
+            .await?;
+        Ok(granted.into())
+    }
+
+    /// The preregistered `stube-web` client.
+    async fn client(&self) -> Result<Client, WebTokenError> {
+        match self.endpoint.clients().get(WEB_CLIENT_ID).await {
+            Ok(Some(client)) => Ok(client),
+            Ok(None) => {
+                tracing::error!("the stube-web client is not registered");
+                Err(WebTokenError::Unavailable)
+            }
+            Err(error) => {
+                tracing::error!(%error, "could not read the stube-web client");
+                Err(WebTokenError::Unavailable)
+            }
         }
-        Ok(WebGrant {
+    }
+}
+
+impl From<Granted> for WebGrant {
+    fn from(granted: Granted) -> Self {
+        let issued = granted.issued;
+        Self {
             account: issued.account,
             household: issued.household,
             scopes: issued.scopes,
@@ -156,6 +179,6 @@ impl WebTokenService {
             access_token: AccessToken(Zeroizing::new(granted.access_token)),
             expires_in: TOKEN_LIFETIME.whole_seconds(),
             refresh_token: issued.refresh,
-        })
+        }
     }
 }

@@ -7,7 +7,7 @@ pub mod common;
 use common::Fixture;
 use common::oauth::{
     Browser, ISSUER, TOOL, TOOL_REDIRECT, VERIFIER, WEB, WEB_REDIRECT, claims, code_for,
-    dynamic_client, exchange, web_client,
+    dynamic_client, exchange, refresh, web_client,
 };
 use http::StatusCode;
 use stube_identity::oauth::clients::{ClientError, ClientKind, Clients, WEB_CLIENT_ID};
@@ -22,6 +22,15 @@ async fn member(fx: &Fixture) -> (Browser, stube_sdk::HouseholdId, stube_sdk::Ac
     let mut browser = Browser::new(fx);
     browser.sign_in(fx, account).await;
     (browser, household, account)
+}
+
+/// Fails unless `result` is `invalid_grant`.
+#[track_caller]
+fn assert_invalid_grant<T: std::fmt::Debug>(result: &Result<T, WebTokenError>) {
+    assert!(
+        matches!(result, Err(WebTokenError::InvalidGrant(_))),
+        "{result:?}"
+    );
 }
 
 #[tokio::test]
@@ -132,10 +141,7 @@ async fn code_exchange_matches_http_grant_claims() {
         .await
         .exchange_code(&code, VERIFIER)
         .await;
-    assert!(
-        matches!(again, Err(WebTokenError::InvalidGrant(_))),
-        "{again:?}"
-    );
+    assert_invalid_grant(&again);
 }
 
 #[tokio::test]
@@ -147,18 +153,12 @@ async fn exchange_code_refuses_other_clients_codes_and_wrong_verifiers() {
 
     let tool_code = code_for(&browser, TOOL, TOOL_REDIRECT, "core:read", household, &[]).await;
     let refused = service.exchange_code(&tool_code, VERIFIER).await;
-    assert!(
-        matches!(refused, Err(WebTokenError::InvalidGrant(_))),
-        "{refused:?}"
-    );
+    assert_invalid_grant(&refused);
 
     let code = code_for(&browser, WEB, WEB_REDIRECT, "core:read", household, &[]).await;
     let wrong = "x".repeat(43);
     let refused = service.exchange_code(&code, &wrong).await;
-    assert!(
-        matches!(refused, Err(WebTokenError::InvalidGrant(_))),
-        "{refused:?}"
-    );
+    assert_invalid_grant(&refused);
 }
 
 #[tokio::test]
@@ -172,10 +172,7 @@ async fn exchange_code_refuses_mcp_codes() {
         .await
         .exchange_code(&code, VERIFIER)
         .await;
-    assert!(
-        matches!(refused, Err(WebTokenError::InvalidGrant(_))),
-        "{refused:?}"
-    );
+    assert_invalid_grant(&refused);
 }
 
 #[tokio::test]
@@ -189,4 +186,65 @@ async fn stube_web_redirect_matches_exactly_on_loopback() {
     let web = clients.get(WEB_CLIENT_ID).await.unwrap().unwrap();
     assert!(web.redirect_matches("http://127.0.0.1:8080/bff/callback"));
     assert!(!web.redirect_matches("http://127.0.0.1:9999/bff/callback"));
+}
+
+#[tokio::test]
+async fn refresh_reuse_revokes_family() {
+    let fx = Fixture::new().await;
+    let (browser, household, account) = member(&fx).await;
+    let service = fx.web_token_service().await;
+    let scope = "openid core:read core:write offline_access";
+    let code = code_for(&browser, WEB, WEB_REDIRECT, scope, household, &[]).await;
+    let first = service.exchange_code(&code, VERIFIER).await.unwrap();
+    let presented = first.refresh_token.unwrap();
+
+    let rotated = service.refresh(presented.expose()).await.unwrap();
+    assert_eq!(rotated.account, account);
+    assert_eq!(rotated.household, Some(household));
+    assert_eq!(rotated.sid, first.sid);
+    assert_eq!(rotated.scopes, first.scopes);
+    assert_eq!(rotated.auth_time, first.auth_time);
+    assert_eq!(rotated.nonce, None);
+    let next = rotated.refresh_token.unwrap();
+    assert_ne!(next.expose(), presented.expose());
+    let jwks = fx.jwks().await;
+    let (claims, _) = claims(rotated.access_token.expose(), &jwks);
+    assert_eq!(claims["client_id"], WEB);
+    assert_eq!(claims["sid"], first.sid.to_string());
+
+    // Presenting the used token again revokes the family: the rotated token
+    // dies with it.
+    let reused = service.refresh(presented.expose()).await;
+    assert_invalid_grant(&reused);
+    let after = service.refresh(next.expose()).await;
+    assert_invalid_grant(&after);
+}
+
+#[tokio::test]
+async fn refresh_refuses_other_clients_tokens() {
+    let fx = Fixture::new().await;
+    let (browser, household, _) = member(&fx).await;
+    dynamic_client(&fx).await;
+    let router = fx.token_endpoint().await;
+    let code = code_for(
+        &browser,
+        TOOL,
+        TOOL_REDIRECT,
+        "core:read offline_access",
+        household,
+        &[],
+    )
+    .await;
+    let http = exchange(&router, TOOL, TOOL_REDIRECT, &code).await;
+    assert_eq!(http.status, StatusCode::OK, "{:?}", http.body);
+
+    let service = fx.web_token_service().await;
+    let foreign = http.str("refresh_token");
+    assert_invalid_grant(&service.refresh(&foreign).await);
+    for garbage in ["", "stube_rt_x", "not-a-token"] {
+        assert_invalid_grant(&service.refresh(garbage).await);
+    }
+    // The refusal left the other client's token alone: it still rotates.
+    let rotated = refresh(&router, TOOL, &foreign).await;
+    assert_eq!(rotated.status, StatusCode::OK, "{:?}", rotated.body);
 }
