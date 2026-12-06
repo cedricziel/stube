@@ -16,6 +16,7 @@ pub mod validator;
 pub mod write;
 
 pub use config::AuthzConfig;
+pub use list::MAX_LIST_LIMIT;
 pub use schema::CompiledSchema;
 pub use validator::AuthzTypeValidator;
 

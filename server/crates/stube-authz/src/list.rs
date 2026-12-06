@@ -16,7 +16,7 @@ use crate::schema::{CompiledSchema, HOUSEHOLD};
 use crate::write::internal;
 
 /// The largest page `list_objects` returns.
-pub(crate) const MAX_LIST_LIMIT: u16 = 500;
+pub const MAX_LIST_LIMIT: u16 = 500;
 
 /// The operation listing cursors are sealed for (R30).
 const LIST_OBJECTS_OP: &str = "core/authz.list_objects";
@@ -59,9 +59,10 @@ impl SetCache {
     pub(crate) fn new() -> Self {
         Self(
             moka::sync::Cache::builder()
-                .weigher(|_: &SetKey, set: &Arc<[Uuid]>| {
-                    u32::try_from(set.len().saturating_mul(16).saturating_add(256))
-                        .unwrap_or(u32::MAX)
+                .weigher(|key: &SetKey, set: &Arc<[Uuid]>| {
+                    // The key holds the whole subject set; weigh it with the IDs.
+                    let key_bytes = key.3.iter().count() * 64 + key.4.len() + key.5.len();
+                    u32::try_from(set.len() * 16 + key_bytes + 256).unwrap_or(u32::MAX)
                 })
                 .max_capacity(SET_CACHE_BYTES)
                 .time_to_live(CACHE_TTL)
@@ -252,11 +253,17 @@ impl Engine {
     ) -> Result<Option<Arc<[Uuid]>>, AuthzError> {
         let household = tx.household();
         let dirty = tx.state::<TxAuthz>().dirty;
+        let is_permission = self
+            .schema()
+            .get(type_name)
+            .is_some_and(|ty| ty.permission(permission).is_some());
         // Uncommitted tuples never reach the shared cache; nor do truncated sets.
         let cached = match self
             .sets
             .as_ref()
-            .filter(|_| !dirty && !subjects.truncated())
+            // A relation listed directly may belong to a type whose permissions
+            // never read it, so its writes move no type revision: never cached.
+            .filter(|_| !dirty && !subjects.truncated() && is_permission)
         {
             Some(cache) => {
                 // Read before any tuple, like the check revision (D6).
@@ -320,11 +327,16 @@ impl Engine {
         let mut expansion = Expansion {
             schema: self.schema(),
             household: tx.household(),
-            visited: HashSet::new(),
+            visited: HashMap::new(),
             found: BTreeSet::new(),
         };
         expansion
-            .expand(tx.conn(), object.clone(), permission.to_owned(), 0)
+            .expand(
+                tx.conn(),
+                object.clone(),
+                permission.to_owned(),
+                Depth::default(),
+            )
             .await?;
         Ok(expansion.found.into_iter().collect())
     }
@@ -335,9 +347,26 @@ struct Expansion<'s> {
     schema: &'s CompiledSchema,
     household: HouseholdId,
     /// Nodes already expanded: the union is monotone, so once is enough, and cycles end.
-    visited: HashSet<(ObjectRef, String)>,
+    visited: HashMap<(ObjectRef, String), Depth>,
     /// The accounts and links found.
     found: BTreeSet<SubjectRef>,
+}
+
+/// How deep an expansion went: walk steps, and group nesting counted apart as the
+/// check's subject expansion does.
+#[derive(Debug, Clone, Copy, Default)]
+struct Depth {
+    walk: usize,
+    groups: usize,
+}
+
+impl Depth {
+    const fn step(self) -> Self {
+        Self {
+            walk: self.walk + 1,
+            ..self
+        }
+    }
 }
 
 /// Unexpired tuples of one relation on one object.
@@ -351,19 +380,38 @@ const MEMBERS_WITH_ROLE: &str =
     "SELECT account_id FROM core.memberships WHERE household_id = $1 AND role = $2";
 
 impl Expansion<'_> {
+    /// Records a visit; `false` when an earlier visit had at least as much budget left.
+    /// A node is expanded again only when reached shallower, so a deep first visit
+    /// cannot hide a shallow path.
+    fn visit(&mut self, object: &ObjectRef, name: &str, depth: Depth) -> bool {
+        let key = (object.clone(), name.to_owned());
+        let shallowest = match self.visited.get(&key) {
+            Some(seen) if seen.walk <= depth.walk && seen.groups <= depth.groups => {
+                return false;
+            }
+            Some(seen) => Depth {
+                walk: seen.walk.min(depth.walk),
+                groups: seen.groups.min(depth.groups),
+            },
+            None => depth,
+        };
+        self.visited.insert(key, shallowest);
+        true
+    }
+
     fn expand<'a>(
         &'a mut self,
         conn: &'a mut PgConnection,
         object: ObjectRef,
         name: String,
-        depth: usize,
+        depth: Depth,
     ) -> stube_sdk::BoxFuture<'a, Result<(), AuthzError>> {
         Box::pin(async move {
-            if depth > MAX_DEPTH {
+            if depth.walk > MAX_DEPTH || depth.groups > MAX_DEPTH {
                 tracing::warn!(%object, name, "authz subject listing cut at the depth limit");
                 return Ok(());
             }
-            if !self.visited.insert((object.clone(), name.clone())) {
+            if !self.visit(&object, &name, depth) {
                 return Ok(());
             }
             // A type reached through a tuple but no longer declared adds nobody.
@@ -399,8 +447,18 @@ impl Expansion<'_> {
                 for (type_name, id, relation) in rows {
                     match relation {
                         Some(relation) => {
+                            // As in the check: group nesting has its own budget, and
+                            // household audiences cost nothing.
+                            let next = if type_name == SubjectType::GROUP_MEMBERS.type_name {
+                                Depth {
+                                    groups: depth.groups + 1,
+                                    ..depth
+                                }
+                            } else {
+                                depth
+                            };
                             let userset = ObjectRef::new(type_name, id);
-                            self.expand(conn, userset, relation, depth + 1).await?;
+                            self.expand(conn, userset, relation, next).await?;
                         }
                         None if type_name == SubjectType::ACCOUNT.type_name
                             || type_name == SubjectType::LINK.type_name =>
@@ -419,12 +477,13 @@ impl Expansion<'_> {
             for term in &permission.union {
                 match term {
                     Term::Ref(next) => {
-                        self.expand(conn, object.clone(), next.clone(), depth + 1)
+                        self.expand(conn, object.clone(), next.clone(), depth.step())
                             .await?;
                     }
                     Term::Household(p) => {
                         let household = ObjectRef::new(HOUSEHOLD, self.household.uuid());
-                        self.expand(conn, household, p.clone(), depth + 1).await?;
+                        self.expand(conn, household, p.clone(), depth.step())
+                            .await?;
                     }
                     Term::Arrow { tupleset, computed } => {
                         let parents: Vec<(String, Uuid, Option<String>)> = sqlx::query_as(SUBJECTS)
@@ -438,7 +497,7 @@ impl Expansion<'_> {
                         // Arrows follow direct subjects only, as the check does.
                         for (type_name, id, _) in parents.into_iter().filter(|p| p.2.is_none()) {
                             let parent = ObjectRef::new(type_name, id);
-                            self.expand(conn, parent, computed.clone(), depth + 1)
+                            self.expand(conn, parent, computed.clone(), depth.step())
                                 .await?;
                         }
                     }
@@ -723,6 +782,8 @@ mod tests {
         crate::write::write(tx, &test_schema(), &user(h, "admin"), &writes, &[])
             .await
             .unwrap();
+        // As `Engine::write` does: the transaction stays out of the shared caches.
+        tx.state::<crate::consistency::TxAuthz>().mark_dirty();
     }
 
     /// Every page of a listing, followed to the end; `None` for `all_objects`.
@@ -1203,6 +1264,33 @@ mod tests {
         assert_eq!(sharers, accounts(&[&owner, &admin, &x]));
         let undeclared = engine().list_subjects(&mut tx, &f, "teleport").await;
         assert!(matches!(undeclared, Err(AuthzError::Undeclared { .. })));
+    }
+
+    #[tokio::test]
+    async fn deep_group_nesting_listed_like_check() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let x = member(&fx, h, "member").await;
+        let groups: Vec<ObjectRef> = (0..31)
+            .map(|_| ObjectRef::new("core/group", Uuid::now_v7()))
+            .collect();
+        let members_of =
+            |g: &ObjectRef| SubjectRef::new("core/group", g.id).with_relation("member");
+        let f = folder();
+        let mut keys: Vec<TupleKey> = groups
+            .windows(2)
+            .map(|w| TupleKey::new(w[0].clone(), "member", members_of(&w[1])))
+            .collect();
+        keys.push(TupleKey::new(groups[30].clone(), "member", account_of(&x)));
+        keys.push(TupleKey::new(f.clone(), "viewer", members_of(&groups[0])));
+        let mut tx = fx.tx(h).await;
+        add(&mut tx, h, keys).await;
+        let engine = engine();
+
+        assert!(engine.check(&mut tx, &x, "view", &f).await.unwrap());
+        let subjects = engine.list_subjects(&mut tx, &f, "view").await.unwrap();
+
+        assert_eq!(subjects, accounts(&[&x]));
     }
 
     #[tokio::test]

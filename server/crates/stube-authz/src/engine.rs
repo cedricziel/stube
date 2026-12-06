@@ -222,7 +222,8 @@ pub struct Engine {
     cache: Option<CheckCache>,
     /// Listed object sets per type revision (D7); `None` with `cache`.
     pub(crate) sets: Option<SetCache>,
-    /// Seals listing cursors (R30); without it a listing returns its first page only.
+    /// Seals listing cursors (R30); without it a listing that needs a second page
+    /// fails (`Internal`) rather than silently returning a partial list.
     pub(crate) cursors: Option<CursorService>,
 }
 
