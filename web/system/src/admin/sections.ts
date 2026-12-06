@@ -4,6 +4,7 @@ import Invitations from "./Invitations.svelte";
 import Members from "./Members.svelte";
 import Overview from "./Overview.svelte";
 import Search from "./Search.svelte";
+import SignIn from "./SignIn.svelte";
 import Storage from "./Storage.svelte";
 
 export const SECTIONS: Sections = [
@@ -13,4 +14,5 @@ export const SECTIONS: Sections = [
   { path: "/apps", label: "Apps", view: Apps },
   { path: "/storage", label: "Storage", view: Storage },
   { path: "/search", label: "Search", view: Search },
+  { path: "/sign-in", label: "Sign-in", view: SignIn },
 ];
