@@ -320,3 +320,11 @@ fn only_core_db_migration_one_is_trusted() {
         .unwrap_err();
     assert!(matches!(err, MigrateError::NotSchemaOnly { .. }), "{err}");
 }
+
+#[test]
+fn alter_extension_is_rejected() {
+    rejected(
+        "ALTER EXTENSION btree_gin ADD TABLE leak",
+        "ALTER EXTENSION",
+    );
+}
