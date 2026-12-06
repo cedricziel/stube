@@ -7,6 +7,7 @@ export type TokenGroup = Record<string, unknown>;
 export interface Token {
   readonly path: string;
   readonly value: unknown;
+  readonly description?: string;
 }
 
 /** The build sources in `design/tokens/` (design D19). */
@@ -57,7 +58,12 @@ export function flatten(group: TokenGroup, prefix = ""): Map<string, Token> {
     if (key.startsWith("$") || !isObject(node)) continue;
     const path = prefix + key;
     if ("$value" in node) {
-      tokens.set(path, { path, value: node["$value"] });
+      const description = node["$description"];
+      tokens.set(path, {
+        path,
+        value: node["$value"],
+        ...(typeof description === "string" ? { description } : {}),
+      });
     } else {
       for (const [p, t] of flatten(node, `${path}.`)) tokens.set(p, t);
     }

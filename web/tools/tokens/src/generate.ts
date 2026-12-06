@@ -4,6 +4,7 @@ import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { renderTokensCss, renderTypographyCss } from "./css.ts";
 import { loadSources, type Sources } from "./model.ts";
+import { renderDart } from "./dart.ts";
 import { renderTokensTs } from "./ts.ts";
 
 /** Generated files by path relative to the repository root. */
@@ -12,6 +13,10 @@ export function outputs(sources: Sources): Map<string, string> {
     ["web/packages/tokens/dist/tokens.css", renderTokensCss(sources)],
     ["web/packages/tokens/dist/typography.css", renderTypographyCss(sources)],
     ["web/packages/tokens/dist/tokens.ts", renderTokensTs(sources)],
+    [
+      "clients/packages/stube_tokens/lib/src/tokens.g.dart",
+      renderDart(sources),
+    ],
   ]);
 }
 

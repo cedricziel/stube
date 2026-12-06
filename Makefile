@@ -23,6 +23,7 @@ dart-check:
 	cd clients && dart format --set-exit-if-changed .
 	cd clients && dart analyze --fatal-infos
 	cd clients/packages/stube_core && dart test
+	cd clients/packages/stube_tokens && dart test
 
 spec-check:
 	openspec validate --all --strict
