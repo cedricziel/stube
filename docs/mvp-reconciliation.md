@@ -7,7 +7,7 @@ This document settles the conflicts that an independent review found between the
 Findings that are not listed take the review's proposed resolution and owner unchanged.
 
 - **F1, public share page.** Client-architecture owns it, as the review proposes. The link token stays in memory only.
-- **F2, persons and faces.** Photo-intelligence owns the data, the API, the authorization type, the resolver, the events, the MCP tools and the search source for `photos/person`, faces and embeddings. Photos owns the people UI, the route `/photos/person/{id}`, the `person=` filter, the MWG export and the in-crate `PhotoIntelligence` hook, which is the only coupling between the two (photo-intelligence implements `preview_ready()` and drops `preview_ready` from event data). The REST prefix is `/persons`. The event set is `created|updated|merged|deleted`. Guests do not see persons (`view = household:edit`). The opt-out is `DELETE /faces` (REST only) in photo-intelligence. There is one status endpoint, `GET /api/v1/photos/status`, owned by Photos, with an `intelligence` section that photo-intelligence fills through the hook.
+- **F2, persons and faces.** Photo-intelligence owns the data, the API, the authorization type, the resolver, the events, the MCP tools and the search source for `photos/person`, faces and embeddings. Photos owns the people UI, the route `/photos/person/{id}`, the `person=` filter, the MWG export and the in-crate `PhotoIntelligence` hook, which is the only coupling between the two (photo-intelligence implements `preview_ready()` and drops `preview_ready` from event data). The REST prefix is `/persons`. The event set is `created|updated|merged|deleted`. Guests do not see persons (`view = household:edit`). The opt-out is `DELETE /faces` (REST only) in photo-intelligence. There is one status endpoint, `GET /api/photos/v1/status` (the gateway's module prefix), owned by Photos, with an `intelligence` section that photo-intelligence fills through the hook.
 - **F3, writes from jobs and events.** Files owns a new core-amendment group: `Authz::write` and `Authz::remove_object` accept a job or event `TxScope`, but only for object types of the calling module, and the audit records `actor_type = 'system'`. `Blobs::reference` accepts `Grant::Receipt` in job and event scopes. `Grant::Source` is not added. Photos and Music cite this group with `Requires:` lines.
 - **F4, ML worker.** Photo-intelligence owns the image and adopts the command names `serve`, `fetch-models` and `healthcheck`, and the endpoints `/healthz`, `/readyz` and `/v1/info` (keeping `/v1/models`). The bearer token stays. Distribution generates `ml_token`, mounts it, wires the URL, and adds the TrueNAS question "Photo intelligence: off / default / quality". CUDA is out of the MVP.
 - **F5, webview handoff.** Client-architecture adds the handoff that the review proposes: the code lives at most 60 s, is single use and is stored hashed, and is exchanged for a new, linked `stube-web` token family, so refresh tokens are never shared between app and web session. The manifest gains the import map. Mobile implements every `ModuleContext` member, with `contractVersion` as a string. A host may answer "unsupported" only for `dnd.draggable` and `dnd.dropTarget`. Mobile adds a CSP meta tag equal to that of `index.html`.
@@ -480,8 +480,8 @@ No PI task implements `migrations`, `asset_deleted`, `imported_regions`, `named_
 
 **Fix:**
 
-- PI: answer `/assets/{id}/faces` and `/faces/{id}/thumbnail` with 404 to link principals. For principals without person `view` (guests), omit `person` from each face. Add denied tests.
-- Photos and PI: remove person names from the asset `body` and drop the `person` facet. The `person=` filter goes through `person_assets`, which already enforces visibility, and person hits come from PI's person search source. If the names must stay, state in both designs, explicitly, that a guest can find assets by person name. That reverses part of F2 and needs an owner decision.
+- PI: answer `/assets/{id}/faces` and `/faces/{id}/thumbnail` with 404 to every principal without person `view`, including guests and link principals. Add denied tests for both endpoints and both principal types.
+- Photos and PI: remove person names from the asset `body` and drop the `person` facet. The `person=` filter goes through `person_assets`, which already enforces visibility, and person hits come from PI's person search source.
 
 ##### 3. [major] Photos ignores folder renames and file renames (owner: photos)
 
@@ -490,7 +490,7 @@ No PI task implements `migrations`, `asset_deleted`, `imported_regions`, `named_
 
 **Fix (photos):**
 
-- In `design.md:71`, change the row to "`folder.moved`, and `folder.updated` with `changed` containing `name`".
+- In `design.md:71`, change the row to "`folder.moved`, and `folder.updated` with `changed` containing `name` or `path`".
 - Add a `file.updated` row for `changed: ["name"]`: update `file_path`, re-pair sidecars and Live Photos, and resubmit the search document, with no re-extraction.
 - Add the tests `folder_rename_rewrites_path` and `file_rename_updates_path_without_extract` to task 5.2.
 - Add a scenario to `specs/photo-library/spec.md` near line 69.
@@ -516,8 +516,7 @@ No PI task implements `migrations`, `asset_deleted`, `imported_regions`, `named_
 
 **Fix:**
 
-- notifications-and-outbound: in `specs/notifications/spec.md:242` and design D7, state that `core.share-received` is skipped when the shared object's owning module contributes a `NotificationKind` that handles `share.created` for that type. The alternative is that Files and Photos drop their kinds, which reverses Part C.
-- photos: set `default_channels` to on/on/on, the category's defaults. Make household-audience shares notify nobody, like Files and core, and change the test `household_audience_notifies_members` (`tasks.md:99`) accordingly.
+- Per Part C: Files removes its "shared with you" kind and keeps "mount unavailable"; Photos removes its "album shared with you" kind, its `default_channels` setting and the test `household_audience_notifies_members`. `core.share-received` stays unchanged, with no suppression.
 
 #### client-architecture
 
