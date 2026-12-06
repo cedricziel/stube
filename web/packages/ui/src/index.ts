@@ -5,6 +5,9 @@ export { default as Dialog } from "./Dialog.svelte";
 export { default as EmptyState } from "./EmptyState.svelte";
 export { default as Icon } from "./Icon.svelte";
 export { default as IconButton } from "./IconButton.svelte";
+export { default as Menu } from "./Menu.svelte";
+export { default as MenuButton } from "./MenuButton.svelte";
+export { default as Popover } from "./Popover.svelte";
 export { default as ProblemView } from "./ProblemView.svelte";
 export { default as ProgressBar } from "./ProgressBar.svelte";
 export { default as RadioGroup } from "./RadioGroup.svelte";
@@ -12,10 +15,13 @@ export { default as Select } from "./Select.svelte";
 export { default as Spinner } from "./Spinner.svelte";
 export { default as Switch } from "./Switch.svelte";
 export { default as TextField } from "./TextField.svelte";
+export { default as Tooltip } from "./Tooltip.svelte";
 export { presentProblem, type ProblemPresentation } from "./problem.ts";
 export type {
   ButtonProps,
   ControlSize,
   IconButtonProps,
   IconName,
+  MenuItem,
+  TriggerProps,
 } from "./types.ts";

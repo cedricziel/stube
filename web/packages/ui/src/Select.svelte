@@ -1,4 +1,5 @@
 <script lang="ts" generics="T extends string">
+  import { isTypeAheadKey, TypeAhead } from "./focus.ts";
   import Icon from "./Icon.svelte";
 
   interface Option {
@@ -28,8 +29,7 @@
   let open = $state(false);
   let active = $state(0);
   let combobox: HTMLElement | undefined = $state();
-  let typed = "";
-  let typedAt = 0;
+  const typeAhead = new TypeAhead();
 
   $effect(() => {
     if (open)
@@ -66,10 +66,8 @@
     );
   }
 
-  function typeAhead(key: string): void {
-    const now = Date.now();
-    typed = now - typedAt < 500 ? typed + key.toLowerCase() : key.toLowerCase();
-    typedAt = now;
+  function search(key: string): void {
+    const typed = typeAhead.push(key);
     const match = enabled.find((i) =>
       options[i]?.label.toLowerCase().startsWith(typed),
     );
@@ -110,7 +108,7 @@
       case "Enter":
         handled();
         // A space inside a type-ahead run is part of the label being typed.
-        if (event.key === " " && Date.now() - typedAt < 500) typeAhead(" ");
+        if (event.key === " " && typeAhead.running) search(" ");
         else if (open) choose(active);
         else show();
         break;
@@ -124,14 +122,9 @@
         if (open) choose(active);
         break;
       default:
-        if (
-          event.key.length === 1 &&
-          !event.ctrlKey &&
-          !event.metaKey &&
-          !event.altKey
-        ) {
+        if (isTypeAheadKey(event)) {
           handled();
-          typeAhead(event.key);
+          search(event.key);
         }
     }
   }
