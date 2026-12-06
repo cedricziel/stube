@@ -14,6 +14,7 @@ mod module;
 pub mod principal;
 pub mod problem;
 mod registry;
+pub mod route;
 pub mod scope;
 pub mod sealer;
 pub mod snapshot;
@@ -52,6 +53,10 @@ pub use principal::{
 };
 pub use problem::{CoreProblem, FieldError, Problem};
 pub use registry::{CORE_ID, ModulesConfig, RESERVED_IDS, Registry, RegistryError, StartupOrder};
+pub use route::{
+    AuthMethods, Deprecation, DeprecationError, ErrorFormat, IdempotencyMode, ProtocolMethods,
+    ProtocolSpec, RouteMeta, RouteSpec, ScopeLevel,
+};
 pub use scope::{Actor, EventRef, HouseholdTx, JobRef, TxScope, TxSource};
 pub use snapshot::{BackfillDecl, SnapshotPage, SnapshotRecord, SnapshotSource};
 pub use well_known::WellKnownClaim;

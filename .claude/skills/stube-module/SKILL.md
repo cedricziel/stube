@@ -19,8 +19,8 @@ The contract lives in the core-foundation change (`openspec/changes/core-foundat
 
    | Need                          | Contribution                                                                   | Defined in                   |
    | ----------------------------- | ------------------------------------------------------------------------------ | ---------------------------- |
-   | REST endpoints                | `RouteSpec`                                                                    | api-gateway                  |
-   | CalDAV, CardDAV, WebDAV       | `ProtocolMount`, `WellKnownClaim`                                              | api-gateway, core-foundation |
+   | REST endpoints                | `RouteSpec` (with `RouteMeta`; extract `HouseholdPrincipal`)                   | api-gateway                  |
+   | CalDAV, CardDAV, WebDAV       | `ProtocolSpec`, `WellKnownClaim`                                               | api-gateway, core-foundation |
    | MCP tools, resources, prompts | `ToolSpec`, `ResourceSpec`, `PromptSpec`                                       | mcp-host                     |
    | Object types and permissions  | `AuthzTypeDef`                                                                 | authorization                |
    | Background work               | `JobKind`, `RecurringJob`                                                      | jobs-and-events              |

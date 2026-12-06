@@ -45,21 +45,25 @@ pub struct RouteSpec {        // REST, under /api/<owner>/v<major>/ (core: /api/
 }
 #[non_exhaustive]
 pub struct ProtocolSpec {     // under /dav/<module>/ only; any method; not documented
-    pub path: &'static str, pub methods: MethodFilter /* or Any */, pub handler: MethodRouter<ModuleCtx>, pub meta: RouteMeta,
+    pub path: &'static str, pub methods: ProtocolMethods /* Any | Only(Vec<Method>): MethodFilter cannot name PROPFIND */,
+    pub handler: MethodRouter<ModuleCtx>, pub meta: RouteMeta,
 }
 #[non_exhaustive]
 pub struct RouteMeta {
-    pub scope: ScopeLevel,                 // Read | Write (default from method)
-    pub extra_scopes: Vec<Scope>,          // e.g. core:admin (R46)
+    pub scope: ScopeLevel,                 // Read | Write (REST default from method) | ByMethod (protocol default:
+                                           //   Read for GET, HEAD, OPTIONS, PROPFIND, REPORT; Write otherwise)
+    pub extra_scopes: Vec<String>,         // e.g. core:admin (R46)
     pub body_limit: usize,                 // default 1 MiB
     pub streaming: bool,                   // no buffering, no timeout
     pub timeout: Duration,                 // default 30 s
     pub idempotency: IdempotencyMode,      // Replay | ReplaySealed | None (protocol routes: None, enforced)
     pub auth: AuthMethods,                 // REST: Bearer; protocol: Bearer | AppPassword
     pub error_format: ErrorFormat,         // Problem (REST, enforced) | Raw (protocol, enforced)
-    pub deprecation: Option<Deprecation>,
+    pub deprecation: Option<Deprecation>,  // Deprecation::new(since, sunset: Option<_>)?.with_link(url)
 }
 ```
+
+`RouteMeta::rest(&method)` and `RouteMeta::protocol()` give the defaults; modules adjust them with `with_*` builders, since the struct is `#[non_exhaustive]`. The contribution kinds are `rest-route` and `protocol-route`; the gateway registers their validators (group 3).
 
 `stube_gateway::RouteTable` is built once at startup from all contributions: keyed by matched path template, each holding a method map `Method -> (owner, RouteMeta)`. The gateway registers each handler on the axum router at its full path. Inner layers (section 3) read `MatchedPath` and look up the path first, then the method: a known path with an unregistered method gets 405 `method-not-allowed` with `Allow` listing the registered methods; a matched path with no entry at all gets 500 `internal`; in both cases the handler is never called (fail closed). Startup rejects: module ids matching `v[0-9]+`, protocol paths outside `/dav/<own-id>/`, two specs for the same (method, path), `Raw` on REST or `Problem`/idempotency on protocol routes, and `streaming: true` together with `idempotency: Replay` or `ReplaySealed` (a streamed body can be neither fingerprinted nor stored).
 
