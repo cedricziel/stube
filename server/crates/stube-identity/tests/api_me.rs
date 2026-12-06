@@ -370,7 +370,9 @@ async fn sessions_list_and_sign_out() {
     .await
     .unwrap();
     tx.commit().await.unwrap();
-    let me = f.principal(alice, Some((home, Role::Owner)), &["openid"]);
+    let me = f
+        .principal(alice, Some((home, Role::Owner)), &["openid"])
+        .with_session_id(stube_sdk::SessionId::from_uuid(family).unwrap());
 
     let listed = api.get(&me, "/me/sessions").await;
     assert_eq!(listed.status, StatusCode::OK, "{}", listed.text);
@@ -379,8 +381,12 @@ async fn sessions_list_and_sign_out() {
     let grant = items.iter().find(|i| i["type"] == "grant").unwrap();
     assert_eq!(grant["client_id"], "stube-app");
     assert_eq!(grant["household_id"], home.to_string());
+    assert_eq!(grant["household"], "Home");
+    assert_eq!(grant["current"], true);
     let page = items.iter().find(|i| i["type"] == "browser").unwrap();
     assert_eq!(page["ip"], "192.0.2.7");
+    assert_eq!(page["client"], "Firefox");
+    assert_eq!(page["current"], false);
 
     // Another account cannot end them.
     let bob = f.account("bob").await;

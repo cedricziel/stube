@@ -187,7 +187,7 @@ async fn households(
             role,
         })
         .collect();
-    Ok(Json(json!({ "items": items })))
+    Ok(Json(json!({ "items": items, "next_cursor": null })))
 }
 
 /// Rows of the export, as JSON objects built in SQL: every column is listed

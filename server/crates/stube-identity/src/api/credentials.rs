@@ -79,8 +79,8 @@ async fn sessions(
     let account = account_of(&principal)?;
     let now = services.clock.now();
     let mut tx = services.db.instance_tx().await.map_err(internal)?;
-    let browsers: Vec<(Uuid, OffsetDateTime, OffsetDateTime, Option<String>)> = sqlx::query_as(
-        "SELECT id, created_at, last_seen_at, host(ip) FROM core.sessions \
+    let browsers: Vec<BrowserRow> = sqlx::query_as(
+        "SELECT id, user_agent, created_at, last_seen_at, host(ip) FROM core.sessions \
          WHERE account_id = $1 AND last_seen_at > $2 AND created_at > $3 \
          ORDER BY created_at, id",
     )
@@ -91,9 +91,11 @@ async fn sessions(
     .await
     .map_err(internal)?;
     let grants: Vec<GrantRow> = sqlx::query_as(
-        "SELECT f.id, f.client_id, f.household_id, f.created_at, \
+        "SELECT f.id, f.client_id, c.name, f.household_id, h.name, f.created_at, \
            (SELECT max(t.issued_at) FROM core.refresh_tokens t WHERE t.family_id = f.id) \
          FROM core.refresh_families f \
+         JOIN core.oauth_clients c ON c.id = f.client_id \
+         LEFT JOIN core.households h ON h.id = f.household_id \
          WHERE f.account_id = $1 AND f.revoked_at IS NULL AND f.absolute_expires_at > $2 \
          ORDER BY f.created_at, f.id",
     )
@@ -103,43 +105,61 @@ async fn sessions(
     .await
     .map_err(internal)?;
     tx.commit().await.map_err(internal)?;
+    // The token's `sid` names its refresh family: that grant is this device.
+    let current = principal.session_id().map(|sid| sid.uuid());
     let items: Vec<Value> = browsers
         .into_iter()
-        .map(|(id, created_at, last_used_at, ip)| {
+        .map(|(id, user_agent, created_at, last_used_at, ip)| {
             json!({
                 "id": id,
                 "type": "browser",
+                "client": user_agent.unwrap_or_else(|| "Browser".into()),
                 "client_id": null,
+                "household": null,
                 "household_id": null,
                 "created_at": rfc3339(created_at),
                 "last_used_at": rfc3339(last_used_at),
                 "ip": ip,
+                "current": false,
             })
         })
-        .chain(
-            grants
-                .into_iter()
-                .map(|(id, client, household, created_at, last_used_at)| {
-                    json!({
-                        "id": id,
-                        "type": "grant",
-                        "client_id": client,
-                        "household_id": household,
-                        "created_at": rfc3339(created_at),
-                        "last_used_at": last_used_at.map(rfc3339),
-                        "ip": null,
-                    })
-                }),
-        )
+        .chain(grants.into_iter().map(
+            |(id, client_id, client, household_id, household, created_at, last_used_at)| {
+                json!({
+                    "id": id,
+                    "type": "grant",
+                    "client": client,
+                    "client_id": client_id,
+                    "household": household,
+                    "household_id": household_id,
+                    "created_at": rfc3339(created_at),
+                    "last_used_at": last_used_at.map(rfc3339),
+                    "ip": null,
+                    "current": current == Some(id),
+                })
+            },
+        ))
         .collect();
-    Ok(Json(json!({ "items": items })))
+    Ok(Json(json!({ "items": items, "next_cursor": null })))
 }
 
-/// A refresh-token grant: family id, client, household, created, last used.
+/// A browser session: id, user agent, created, last seen, IP.
+type BrowserRow = (
+    Uuid,
+    Option<String>,
+    OffsetDateTime,
+    OffsetDateTime,
+    Option<String>,
+);
+
+/// A refresh-token grant: family id, client id and name, household id and
+/// name, created, last used.
 type GrantRow = (
     Uuid,
     String,
+    String,
     Option<HouseholdId>,
+    Option<String>,
     OffsetDateTime,
     Option<OffsetDateTime>,
 );
