@@ -15,6 +15,7 @@ use stube_sdk::{
 };
 
 use crate::auth::{Verifiers, with_authentication};
+use crate::deprecation::with_deprecation;
 use crate::household::{HouseholdBinding, with_household_binding};
 use crate::limits::{with_body_limit, with_timeout};
 use crate::lookup::{PathMeta, Paths, well_known_routes, with_lookup};
@@ -114,7 +115,7 @@ impl RouteTable {
 
     /// The router serving every route, each handler with its module's context from
     /// `ctx_of` (called once per module), behind the route lookup,
-    /// IP rate limit (with `limits`), body limit, authentication (with `verifiers`),
+    /// deprecation headers, IP rate limit (with `limits`), body limit, authentication (with `verifiers`),
     /// scope, household binding (with `binding`), principal rate limit and timeout
     /// layers; plus the well-known redirects. Paths outside the table are
     /// `404 not-found`.
@@ -138,7 +139,9 @@ impl RouteTable {
             )),
             verifiers.clone(),
         );
-        let outer = with_ip_limit(with_body_limit(inner), limits.clone());
+        // Deprecation headers right inside the lookup, so every answer of a deprecated
+        // route carries them, the pipeline's rejections included.
+        let outer = with_deprecation(with_ip_limit(with_body_limit(inner), limits.clone()));
         with_lookup(outer, lookup)
             .merge(well_known_routes(&self.well_known))
             .fallback(|| async { Problem::core(CoreProblem::NotFound) })

@@ -5,6 +5,7 @@
 mod auth;
 mod compression;
 mod cors;
+mod deprecation;
 mod errors;
 mod household;
 mod limits;

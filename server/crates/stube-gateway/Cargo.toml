@@ -24,6 +24,7 @@ sqlx = { workspace = true, features = ["postgres", "uuid"] }
 stube-db.workspace = true
 stube-sdk.workspace = true
 thiserror = "2.0.21"
+time = { version = "0.3.55", features = ["formatting", "macros"] }
 tokio = { version = "1.54.1", features = ["time"] }
 tower = { version = "0.5.3", features = ["util"] }
 tower-http = { version = "0.7.1", features = ["catch-panic", "compression-br", "compression-gzip", "compression-zstd", "cors"] }
