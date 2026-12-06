@@ -12,7 +12,7 @@ Each numbered group is one PR of under ~500 changed lines. This is change 7, and
 ## 2. stube-blobs crate, config and backends
 
 - [x] 2.1 Create `server/crates/stube-blobs` (deps `object_store` with `aws`, `blake3`, `sha2`) and wire it into the `core` pseudo-module; verify `cargo build -p stube` succeeds
-- [ ] 2.2 Register and parse `[blobs]`, with sizes, durations and `_FILE` secrets; prove with `config_rejects_s3_without_bucket_naming_blobs_s3_bucket`, `unknown_key_in_blobs_section_fails_startup` and `config_defaults_match_design`
+- [x] 2.2 Register and parse `[blobs]`, with sizes, durations and `_FILE` secrets; prove with `config_rejects_s3_without_bucket_naming_blobs_s3_bucket`, `unknown_key_in_blobs_section_fails_startup` and `config_defaults_match_design`
 - [ ] 2.3 Build the backend and run the startup probe; prove with `startup_fails_when_local_path_not_writable` and `startup_probe_writes_readme_and_removes_probe_object`
 - [ ] 2.4 Implement `object_key(household, hash)`; prove with `object_key_uses_two_level_fanout_under_household`
 

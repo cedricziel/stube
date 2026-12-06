@@ -37,6 +37,8 @@ pub struct Loaded {
     cors: stube_gateway::CorsConfig,
     /// The web shell, with the `[web]` section checked against `server.public_url`.
     web: stube_web::Web,
+    /// The `[blobs]` section.
+    blobs: stube_blobs::BlobsConfig,
 }
 
 impl fmt::Debug for Loaded {
@@ -136,6 +138,16 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
             reason: error.to_string(),
         })?;
     let web = stube_web::Web::new(&web)?;
+    let blobs: stube_blobs::BlobsConfig = config.section(stube_blobs::BlobsConfig::SECTION)?;
+    blobs
+        .validate()
+        .map_err(
+            |stube_blobs::BlobsConfigError { key, var, reason }| ConfigError::Missing {
+                key: key.into(),
+                var: var.into(),
+                reason: reason.into(),
+            },
+        )?;
     // Read by the audit prune (authorization group 14); validated now.
     config.section::<stube_authz::AuthzConfig>(stube_authz::AuthzConfig::SECTION)?;
 
@@ -160,6 +172,7 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
         identity,
         cors: cors_policy,
         web,
+        blobs,
     })
 }
 

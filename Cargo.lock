@@ -3809,8 +3809,11 @@ version = "0.1.0"
 dependencies = [
  "blake3",
  "object_store",
+ "serde",
+ "serde_json",
  "sha2",
  "stube-sdk",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
