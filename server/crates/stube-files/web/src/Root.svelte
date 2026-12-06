@@ -2,6 +2,7 @@
   import { type ModuleContext, matchRoute } from "@stube/sdk";
   import { untrack } from "svelte";
   import App from "./App.svelte";
+  import LinkView from "./LinkView.svelte";
   import Viewer from "./Viewer.svelte";
 
   let { ctx }: { ctx: ModuleContext } = $props();
@@ -14,10 +15,24 @@
     }),
   );
   const file = $derived(matchRoute(["/file/{id}"], route.path)?.params["id"]);
+
+  /** A share link opens its object (client-architecture "Link mode"); it stays the root. */
+  const link = untrack(() =>
+    ctx.session.kind === "link" ? ctx.intent?.objects?.[0]?.id : undefined,
+  );
+  const folder = $derived(
+    matchRoute(["/folder/{id}"], route.path)?.params["id"],
+  );
+  /** In link mode, the folder a file was opened from, to go back to. */
+  const from = $derived(route.query.get("from"));
 </script>
 
-{#if file}
-  <Viewer {ctx} id={file} />
+{#if link?.startsWith("stube:files:file:") && !file}
+  <Viewer {ctx} id={link} />
+{:else if file}
+  <Viewer {ctx} id={file} back={link && from ? `/folder/${from}` : undefined} />
+{:else if link}
+  <LinkView {ctx} root={link} id={folder ?? link} />
 {:else}
   <App {ctx} />
 {/if}
