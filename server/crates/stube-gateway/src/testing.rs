@@ -445,4 +445,36 @@ pub(crate) fn web_verifiers() -> (crate::Verifiers, FakeWebSessions) {
         .build()
         .unwrap();
     (verifiers, sessions)
+
+/// An idempotency service that runs every request and stores nothing.
+struct PassThrough;
+
+impl stube_sdk::Idempotency for PassThrough {
+    fn begin<'a>(
+        &'a self,
+        _: stube_sdk::IdemKey<'a>,
+    ) -> BoxFuture<'a, Result<stube_sdk::IdemBegin, Problem>> {
+        Box::pin(async {
+            Ok(stube_sdk::IdemBegin::Execute(
+                stube_sdk::IdemTicket::new(()),
+            ))
+        })
+    }
+
+    fn complete<'a>(
+        &'a self,
+        _: stube_sdk::IdemTicket,
+        _: &'a stube_sdk::StoredResponse,
+    ) -> BoxFuture<'a, Result<(), Problem>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn abandon(&self, _: stube_sdk::IdemTicket) -> BoxFuture<'_, ()> {
+        Box::pin(async {})
+    }
+}
+
+/// An idempotency service for tests that do not exercise it.
+pub(crate) fn idempotency() -> Arc<dyn stube_sdk::Idempotency> {
+    Arc::new(PassThrough)
 }

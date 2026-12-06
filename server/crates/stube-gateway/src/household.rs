@@ -554,6 +554,7 @@ mod tests {
                         &verifiers,
                         binding,
                         &crate::testing::rate_limits(),
+                        &crate::testing::idempotency(),
                     ),
             )
         }
@@ -891,6 +892,7 @@ mod tests {
                     &verifiers,
                     &binding,
                     &crate::testing::rate_limits(),
+                    &crate::testing::idempotency(),
                 ),
         )
     }

@@ -55,7 +55,7 @@ Each group is one PR (under ~500 changed lines). Within a task, write the named 
 
 ## 10. Idempotency layer, sealing and sweeper (scope `server`)
 
-- [ ] 10.1 Idempotency layer; integration tests `identical_retry_replays_201_with_location_and_replayed_header`, `retry_of_denied_404_replays_404`, `unquoted_key_is_validation_400`, `key_on_get_creates_no_record`, `anonymous_post_with_key_creates_no_record`, `instance_admin_without_household_creates_no_record`, `500_response_is_not_stored`, `timed_out_request_is_not_stored`, `same_key_other_account_executes_independently`, `protocol_route_ignores_key`.
+- [x] 10.1 Idempotency layer; integration tests `identical_retry_replays_201_with_location_and_replayed_header`, `retry_of_denied_404_replays_404`, `unquoted_key_is_validation_400`, `key_on_get_creates_no_record`, `anonymous_post_with_key_creates_no_record`, `instance_admin_without_household_creates_no_record`, `response_500_is_not_stored`, `timed_out_request_is_not_stored`, `same_key_other_account_executes_independently`, `protocol_route_ignores_key`.
 - [ ] 10.2 `ReplaySealed` via `Sealer::derive("stube/idempotency/v1", …)`; failing tests `sealed_body_contains_no_plaintext_token`, `sealed_replay_returns_original_token`, `sealed_body_cannot_be_opened_with_other_key`.
 - [ ] 10.3 Expiry sweeper on `InstanceTx`; failing test `sweeper_deletes_only_expired_rows`.
 
