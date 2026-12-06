@@ -1,0 +1,103 @@
+import { screen, within } from "@testing-library/svelte";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it } from "vitest";
+import { axeViolations } from "../axe.ts";
+import { json, openSettings, problem } from "./fixtures.ts";
+
+const sessions = {
+  items: [
+    {
+      id: "s1",
+      client: "Stube web",
+      household: "Home",
+      created_at: "2026-12-01T08:00:00Z",
+      last_used_at: "2026-12-06T09:00:00Z",
+      ip: "192.0.2.1",
+      current: true,
+    },
+    {
+      id: "s2",
+      client: "Stube for Android",
+      household: "Home",
+      created_at: "2026-11-20T08:00:00Z",
+      last_used_at: null,
+      ip: null,
+      current: false,
+    },
+  ],
+  next_cursor: null,
+};
+
+describe("Settings: sessions", () => {
+  it("marks_current_and_ends_other", async () => {
+    const user = userEvent.setup();
+    const { ctx } = openSettings({
+      route: "/sessions",
+      api: {
+        "GET /api/v1/me/sessions": sessions,
+        "DELETE /api/v1/me/sessions/s2": json(undefined, 204),
+      },
+    });
+    const current = (await screen.findByText("Stube web")).closest("li");
+    const other = screen.getByText("Stube for Android").closest("li");
+    if (!current || !other) throw new Error("rows missing");
+    expect(within(current).getByText("This device")).toBeTruthy();
+    expect(within(current).queryByRole("button")).toBeNull();
+
+    await user.click(
+      within(other).getByRole("button", { name: "Sign out Stube for Android" }),
+    );
+    expect(ctx.calls.api).toContain("DELETE /api/v1/me/sessions/s2");
+    expect(screen.queryByText("Stube for Android")).toBeNull();
+    expect(ctx.calls.toast.map((t) => t.message)).toEqual([
+      "Stube for Android was signed out.",
+    ]);
+  });
+
+  it("failed_sign_out_shows_problem_title", async () => {
+    const user = userEvent.setup();
+    openSettings({
+      route: "/sessions",
+      api: {
+        "GET /api/v1/me/sessions": sessions,
+        "DELETE /api/v1/me/sessions/s2": problem(
+          404,
+          "urn:stube:problem:not-found",
+          "Session not found",
+        ),
+      },
+    });
+    await user.click(
+      await screen.findByRole("button", { name: "Sign out Stube for Android" }),
+    );
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "Session not found",
+    );
+    expect(screen.getByText("Stube for Android")).toBeTruthy();
+  });
+
+  it("load_failure_shows_problem_view", async () => {
+    openSettings({
+      route: "/sessions",
+      api: {
+        "GET /api/v1/me/sessions": problem(
+          503,
+          "urn:stube:problem:unavailable",
+          "Try again later",
+        ),
+      },
+    });
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "Try again later",
+    );
+  });
+
+  it("axe_clean", async () => {
+    const { el } = openSettings({
+      route: "/sessions",
+      api: { "GET /api/v1/me/sessions": sessions },
+    });
+    await screen.findByText("Stube web");
+    expect(await axeViolations(el)).toEqual([]);
+  });
+});
