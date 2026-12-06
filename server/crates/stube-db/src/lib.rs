@@ -1,6 +1,7 @@
 //! PostgreSQL for the Stube core: the connection pool, migrations and
 //! household isolation.
 
+mod household;
 pub mod households;
 mod instance;
 pub mod migrate;
@@ -8,6 +9,7 @@ mod pool;
 #[cfg(feature = "testing")]
 pub mod testing;
 
+pub use household::ModuleTxSource;
 pub use instance::InstanceTx;
 pub use pool::{Db, DbError, DbSettings};
 
