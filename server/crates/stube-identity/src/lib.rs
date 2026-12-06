@@ -121,6 +121,8 @@ pub const PAGE_PATHS: &[&str] = &[
     "/.well-known/oauth-authorization-server",
     "/.well-known/openid-configuration",
     "/.well-known/oauth-protected-resource/api",
+    "/.well-known/assetlinks.json",
+    "/.well-known/apple-app-site-association",
 ];
 
 /// The running identity services the server binary wires into its routers.
@@ -205,7 +207,12 @@ impl Identity {
         let keys = tokens::keys::SigningKeys::new(db.clone(), sealer_for_keys, clock.clone());
         // Keys exist before anything is served; afterwards hourly checks.
         keys.rotate().await?;
-        let protocol = oauth::metadata::router(&server_url, keys.clone()).merge(registration);
+        let protocol = oauth::metadata::router(&server_url, keys.clone())
+            .merge(registration)
+            .merge(pages::app_links::router(config.app_links.as_ref()))
+            .method_not_allowed_fallback(|| async {
+                stube_sdk::problem::Problem::core(stube_sdk::problem::CoreProblem::MethodNotAllowed)
+            });
         let rotation = tokio::spawn(async move {
             let mut every = tokio::time::interval(ROTATION_INTERVAL);
             every.tick().await;
@@ -242,8 +249,8 @@ impl Identity {
     }
 
     /// The pages (sign-in, setup, account security and their static files),
-    /// the discovery documents, the JWK Set and dynamic client registration,
-    /// to mount at [`PAGE_PATHS`].
+    /// the discovery documents, the JWK Set, dynamic client registration and
+    /// the app-link association files, to mount at [`PAGE_PATHS`].
     pub fn protocol_router(&self) -> axum::Router {
         self.pages.router().merge(self.protocol.clone())
     }

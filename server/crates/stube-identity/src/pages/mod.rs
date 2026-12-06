@@ -8,7 +8,10 @@
 //! restricted session (signed in with a recovery code) reaches only
 //! `/account/security` and `/logout`.
 
+pub(crate) mod app_links;
 pub mod csrf;
+#[cfg(test)]
+mod tests;
 
 use std::net::IpAddr;
 use std::sync::Arc;

@@ -24,6 +24,8 @@ use crate::tokens::keys::KeyAlg;
 pub const APP_CLIENT_ID: &str = "stube-app";
 /// The command-line client ID.
 pub const CLI_CLIENT_ID: &str = "stube-cli";
+/// The path of `stube-app`'s claimed redirect, on the app-link host.
+pub const APP_CALLBACK_PATH: &str = "/oauth/app-callback";
 /// `stube-app`'s claimed `https` redirect (RFC 8252 §7.2).
 pub const APP_CLAIMED_REDIRECT: &str = "https://stube.58lab.org/oauth/app-callback";
 /// `stube-app`'s private-use redirect (RFC 8252 §7.1).

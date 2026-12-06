@@ -12,7 +12,7 @@ The database comes from `STUBE_TEST_DATABASE_URL` (an admin URL; a database and 
 ```bash
 set -euo pipefail
 cargo build -q -p stube
-bin="${CARGO_TARGET_DIR:-target}/debug/stube"
+bin="$(cd "${CARGO_TARGET_DIR:-target}/debug" && pwd)/stube"
 work=$(mktemp -d)
 free_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
 port=$(free_port)
@@ -46,6 +46,10 @@ fi
 admin_psql -c "CREATE ROLE $name LOGIN PASSWORD '$password'" -c "CREATE DATABASE $name"
 admin_psql -c "GRANT CONNECT, CREATE ON DATABASE $name TO $name" -c "REVOKE TEMPORARY ON DATABASE $name FROM PUBLIC"
 
+# From the empty work directory and without STUBE_CONFIG, so no developer
+# stube.toml (app links, modules) leaks into the run.
+cd "$work"
+env -u STUBE_CONFIG \
 STUBE_SERVER__LISTEN=127.0.0.1:$port \
 STUBE_OBSERVABILITY__ADMIN_LISTEN=127.0.0.1:$admin_port \
 STUBE_SERVER__DATA_DIR="$work/data" \
@@ -58,6 +62,7 @@ print(u.urlunsplit(p._replace(netloc=f"{name}:{password}@{host}", path="/" + nam
 ' "$admin_url" "$name" "$password")" \
 RUST_LOG=warn "$bin" >"$work/server.log" 2>&1 &
 pid=$!
+cd - >/dev/null
 
 for _ in $(seq 300); do curl -sf "http://127.0.0.1:$port/readyz" >/dev/null && break; sleep 0.1; done
 curl -sf "http://127.0.0.1:$port/readyz" | grep -q '"status":"ready"' || { cat "$work/server.log"; exit 1; }
@@ -110,6 +115,13 @@ assert doc["client_id"] and "client_secret" not in doc, doc
 curl -s -o /dev/null -w '%{http_code}' -H 'content-type: application/json' \
   -d '{"redirect_uris":["https://a.example/cb"],"grant_types":["client_credentials"]}' \
   "http://127.0.0.1:$port/oauth/register" | grep -q '^400$'
+# App-link association files are absent without [identity.app_links].
+for file in assetlinks.json apple-app-site-association; do
+  curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/.well-known/$file" | grep -q '^404$'
+  grep -qi '^content-type: application/problem+json' "$work/h"
+done
+curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:$port/.well-known/assetlinks.json" | grep -q '^405$'
+grep -qi '^content-type: application/problem+json' "$work/h"
 if grep -qF "$password" "$work/server.log"; then echo "database password leaked into the log"; exit 1; fi
 echo "verify: ok"
 ```
