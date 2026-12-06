@@ -10,6 +10,14 @@ pub enum RegistryError {
     /// Another module with the same manifest id is already registered.
     #[error("module `{0}` is already registered")]
     Duplicate(&'static str),
+    /// The module id is malformed or reserved for the core.
+    #[error("module id `{id}` is not allowed: {reason}")]
+    InvalidId {
+        /// The rejected id.
+        id: &'static str,
+        /// Why it was rejected.
+        reason: &'static str,
+    },
     /// The module's contract range does not include the core's contract version.
     #[error(
         "module `{module}` was built for module contract `{range}`, \
@@ -23,6 +31,24 @@ pub enum RegistryError {
         /// The core's contract version.
         core: semver::Version,
     },
+}
+
+/// Ids the core uses for itself and its crates (R26).
+pub const RESERVED_IDS: [&str; 10] = [
+    "core", "identity", "authz", "jobs", "events", "blobs", "search", "mcp", "admin", "api",
+];
+
+fn check_id(id: &'static str) -> Result<(), RegistryError> {
+    let reason = if !crate::ids::is_valid_segment(id) {
+        "it must match `[a-z][a-z0-9-]*` and be at most 32 characters"
+    } else if id.len() > 1 && id.starts_with('v') && id[1..].bytes().all(|b| b.is_ascii_digit()) {
+        "ids of the form `v<number>` are reserved for API versions"
+    } else if RESERVED_IDS.contains(&id) {
+        "it is reserved for the core"
+    } else {
+        return Ok(());
+    };
+    Err(RegistryError::InvalidId { id, reason })
 }
 
 /// Refuses a module whose contract range does not include `core`.
@@ -56,10 +82,35 @@ impl Registry {
     ///
     /// # Errors
     ///
-    /// Returns [`RegistryError::IncompatibleContract`] if the module's contract range
+    /// Returns [`RegistryError::InvalidId`] if the id is malformed, of the form
+    /// `v<number>` or reserved for the core (`core` included),
+    /// [`RegistryError::IncompatibleContract`] if the module's contract range
     /// does not include [`MODULE_CONTRACT_VERSION`], and [`RegistryError::Duplicate`] if a
     /// module with the same id is registered.
     pub fn register(&mut self, module: Box<dyn Module>) -> Result<(), RegistryError> {
+        check_id(module.manifest().id)?;
+        self.insert(module)
+    }
+
+    /// Registers the core pseudo-module, the only holder of the id `core`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RegistryError::InvalidId`] unless the module's id is `core`, and the
+    /// errors of [`Registry::register`] otherwise.
+    #[cfg(any(test, feature = "core-mint"))]
+    pub fn register_core(&mut self, module: Box<dyn Module>) -> Result<(), RegistryError> {
+        let id = module.manifest().id;
+        if id != "core" {
+            return Err(RegistryError::InvalidId {
+                id,
+                reason: "only the core pseudo-module registers through `register_core`",
+            });
+        }
+        self.insert(module)
+    }
+
+    fn insert(&mut self, module: Box<dyn Module>) -> Result<(), RegistryError> {
         let manifest = module.manifest();
         check_contract(&manifest, &MODULE_CONTRACT_VERSION)?;
         let id = manifest.id;
@@ -166,5 +217,47 @@ mod tests {
         let ids: Vec<_> = registry.manifests().iter().map(|m| m.id).collect();
 
         assert_eq!(ids, ["files", "photos"]);
+    }
+
+    #[test]
+    fn rejects_reserved_and_malformed_ids() {
+        let long = Box::leak("a".repeat(33).into_boxed_str());
+        for id in [
+            "core", "identity", "authz", "jobs", "events", "blobs", "search", "mcp", "admin",
+            "api", "Files", "", "1files", "-files", "fi_les", "v1", "v42", long,
+        ] {
+            let mut registry = Registry::default();
+            let error = registry.register(Box::new(Fake(id))).unwrap_err();
+            assert!(
+                matches!(error, RegistryError::InvalidId { id: rejected, .. } if rejected == id),
+                "{id}: {error:?}"
+            );
+            assert!(error.to_string().contains(&format!("`{id}`")), "{error}");
+            assert_eq!(registry.manifests().len(), 0);
+        }
+
+        let mut registry = Registry::default();
+        for id in ["files", "v", "v1x", "photo-albums", &*"a".repeat(32).leak()] {
+            assert_eq!(registry.register(Box::new(Fake(id))), Ok(()), "{id}");
+        }
+    }
+
+    #[test]
+    fn external_module_named_core_is_rejected() {
+        let mut registry = Registry::default();
+        assert!(matches!(
+            registry.register(Box::new(Fake("core"))),
+            Err(RegistryError::InvalidId { id: "core", .. })
+        ));
+
+        assert_eq!(registry.register_core(Box::new(Fake("core"))), Ok(()));
+        assert_eq!(
+            registry.register_core(Box::new(Fake("core"))),
+            Err(RegistryError::Duplicate("core"))
+        );
+        assert!(matches!(
+            Registry::default().register_core(Box::new(Fake("files"))),
+            Err(RegistryError::InvalidId { id: "files", .. })
+        ));
     }
 }

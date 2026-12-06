@@ -10,6 +10,10 @@ publish.workspace = true
 [package.metadata.stube]
 kind = "sdk"
 
+[features]
+# Host-only constructors used by the server binary. Module crates must not enable it.
+core-mint = []
+
 [dependencies]
 axum = { version = "0.8.9", default-features = false, features = ["json"] }
 http = "1.6.0"
