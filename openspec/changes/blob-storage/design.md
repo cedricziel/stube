@@ -338,16 +338,16 @@ An upload reserves its full known length at creation, or each chunk as it arrive
 
 ### 6. Reference, release, GC, scrub, and their races
 
-**`reference`**: `SELECT state … FOR SHARE` on the blob row. The state must be `present`, and the grant must hold:
+**`reference`**: `SELECT state … FOR NO KEY UPDATE` on the blob row, taken before the grant is checked so a concurrent release or GC cannot pull the row away meanwhile. `NO KEY UPDATE` rather than `SHARE`, because two attaches that both clear `unreferenced_since` would otherwise deadlock upgrading their shared locks. The grant is evaluated whatever the row lookup found, so the query count does not depend on the blob. The state must be `present`, and the grant must hold:
 
 - `Claim`: an unexpired claim for `p.account_id`.
-- `Via`: `view` on `via`, plus a reference from `via` to this blob.
+- `Via`: `view` on `via`, plus a reference from `via` to this blob. An undeclared type or permission counts as a denial; any other authorization error is a backend error.
 - `Receipt`: the receipt matches the hash, the household and this handle's module.
 
-Then:
+Then, in a savepoint:
 
-- Upsert the reference, setting `hint` and `account_id = p.account_id`.
-- If `p.account_id` is set, `INSERT … ON CONFLICT DO NOTHING RETURNING` into `blob_charges`; on a new row, add `size` to account usage.
+- Upsert the reference. A new row records `hint` and `account_id = p.account_id`; an existing one updates only `hint`, so the account that made it keeps paying until it is released. The hint is stored with NUL replaced by `_` and cut to 1024 characters.
+- For a new reference, if `p.account_id` is set, `INSERT … ON CONFLICT DO NOTHING RETURNING` into `blob_charges`; on a new row, add `size` to account usage and check the account quota. Over it, roll the savepoint back and return `InsufficientStorage { scope: account }`, so attaching shared content cannot grow an account past its quota.
 - Set `unreferenced_since = NULL`.
 
 Any grant failure returns `NotFound`.
@@ -368,7 +368,7 @@ Two concurrent releases of the last two references now serialize on the row lock
 for hash in SELECT … WHERE unreferenced_since < now() - gc_grace AND state <> 'pending' LIMIT 500:
   pg_advisory_lock(k)
   BEGIN
-    SELECT … FOR UPDATE SKIP LOCKED                      -- skip rows a reference holds FOR SHARE
+    SELECT … FOR UPDATE SKIP LOCKED                      -- skip rows a reference holds locked
     if state = 'pending' or EXISTS refs: (clear hint if refs) COMMIT; continue
     if EXISTS claims WHERE expires_at > now(): COMMIT; continue
     DELETE claims, charges (subtract account usage), blob row (subtract household usage)
@@ -387,7 +387,7 @@ A blob is therefore collected only when it has had no reference for `gc_grace` a
 
 The race cases:
 
-- **Reference against GC.** A reference holding `FOR SHARE` makes GC skip the row. A reference arriving after GC's `FOR UPDATE` waits, then finds no row and returns `NotFound`; the foreign key forbids a dangling reference.
+- **Reference against GC.** A reference holding its row lock makes GC skip the row. A reference arriving after GC's `FOR UPDATE` waits, then finds no row and returns `NotFound`; the foreign key forbids a dangling reference.
 - **Upload against GC.** An upload waits on the advisory lock until GC has deleted the object, then inserts `pending` and publishes a fresh object.
 - **Upload against orphan cleanup.** Covered above.
 - **Release against release.** Serialized by `FOR UPDATE`.

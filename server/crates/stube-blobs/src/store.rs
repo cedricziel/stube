@@ -376,13 +376,13 @@ impl BlobStore {
 }
 
 /// Charges `hash` to `account` unless it already pays for it, adding its size to the
-/// account's usage only for a new charge.
+/// account's usage only for a new charge; whether the charge is new.
 pub(crate) async fn charge(
     conn: &mut PgConnection,
     household: HouseholdId,
     account: AccountId,
     hash: &BlobHash,
-) -> Result<(), BlobError> {
+) -> Result<bool, BlobError> {
     let size: Option<i64> = sqlx::query_scalar(
         "WITH new AS ( \
            INSERT INTO core.blob_charges (household_id, hash, account_id) VALUES ($1, $2, $3) \
@@ -396,8 +396,10 @@ pub(crate) async fn charge(
     .await
     .map_err(backend)?;
     match size {
-        Some(size) => add_used(conn, household, Some(account), size).await,
-        None => Ok(()),
+        Some(size) => add_used(conn, household, Some(account), size)
+            .await
+            .map(|()| true),
+        None => Ok(false),
     }
 }
 

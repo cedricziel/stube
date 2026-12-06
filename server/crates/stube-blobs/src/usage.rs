@@ -109,6 +109,37 @@ async fn add_reserved(
     Ok(row.is_some())
 }
 
+/// Whether `account`'s used plus reserved bytes in `household` stay within its quota
+/// (`defaults.account` when it has none of its own). Run after adding to its usage, in
+/// the same transaction, the usage row lock keeps two such checks from racing.
+///
+/// # Errors
+///
+/// [`BlobError::Backend`] when the database fails.
+pub(crate) async fn within_quota(
+    conn: &mut PgConnection,
+    household: HouseholdId,
+    account: AccountId,
+    defaults: DefaultQuotas,
+) -> Result<bool, BlobError> {
+    let fits: Option<bool> = sqlx::query_scalar(
+        "SELECT l.limit_bytes IS NULL OR u.used_bytes + u.reserved_bytes <= l.limit_bytes \
+           FROM core.storage_usage u, \
+                (SELECT COALESCE( \
+                   (SELECT q.limit_bytes FROM core.storage_quotas q \
+                     WHERE q.household_id = $1 AND q.account_id = $2), \
+                   $3::bigint) AS limit_bytes) l \
+          WHERE u.household_id = $1 AND u.account_id = $2",
+    )
+    .bind(household.uuid())
+    .bind(account.uuid())
+    .bind(defaults.limit(QuotaScope::Account))
+    .fetch_optional(conn)
+    .await
+    .map_err(backend)?;
+    Ok(fits.unwrap_or(true))
+}
+
 /// Gives back `bytes` reserved by [`reserve`] at both levels.
 ///
 /// # Errors

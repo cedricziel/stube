@@ -110,6 +110,17 @@ impl Fixture {
         result
     }
 
+    /// Runs `sql` with `$1` bound to `account` in the household and commits.
+    async fn exec(&self, sql: &'static str, account: Uuid) {
+        let mut tx = common::tx(self.db(), self.household).await;
+        sqlx::query(sql)
+            .bind(account)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+
     async fn release(&self, owner: &GlobalId, hash: Option<&BlobHash>) -> u64 {
         let mut tx = common::tx(self.db(), self.household).await;
         let n = self
@@ -283,6 +294,121 @@ async fn reference_twice_keeps_one_row_with_latest_hint() {
         [(owner.uuid(), Some("new/name.txt".to_owned()))]
     );
     assert_eq!(fx.used(&m).await, 7);
+}
+
+#[tokio::test]
+async fn reference_again_by_another_account_keeps_first_accounts_charge() {
+    let fx = Fixture::new().await;
+    let (m1, m2) = (fx.member(), fx.member());
+    let hash = fx.upload(&m1, b"handed over").await;
+    let owner = file();
+    fx.reference(&m1, &hash, &owner, Grant::Claim)
+        .await
+        .unwrap();
+    fx.views.grant(&owner);
+
+    // M2 renames M1's file: the hint changes, the account paying for it does not.
+    fx.reference(&m2, &hash, &owner, Grant::Via(&owner))
+        .await
+        .unwrap();
+    let payer: Uuid = fx.scalar("SELECT account_id FROM core.blob_refs").await;
+    assert_eq!(payer, m1.account_id().unwrap().uuid());
+    assert_eq!(fx.used(&m2).await, 0);
+
+    // Released with the claim gone, M1 stops paying.
+    fx.exec(
+        "UPDATE core.blob_claims SET expires_at = now() - interval '1 second' \
+         WHERE account_id = $1",
+        m1.account_id().unwrap().uuid(),
+    )
+    .await;
+    assert_eq!(fx.release(&owner, None).await, 1);
+    assert_eq!(fx.used(&m1).await, 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn concurrent_references_of_unreferenced_blob_both_succeed() {
+    let fx = Fixture::new().await;
+    let m = fx.member();
+    let hash = fx.upload(&m, b"attached twice").await;
+
+    let barrier = Arc::new(Barrier::new(2));
+    let attaches = [file(), file()].map(|owner| {
+        let (db, blobs, barrier, household, m, hash) = (
+            fx.db().clone(),
+            fx.blobs("files"),
+            Arc::clone(&barrier),
+            fx.household,
+            m.clone(),
+            hash,
+        );
+        tokio::spawn(async move {
+            let mut tx = common::tx(&db, household).await;
+            barrier.wait().await;
+            let result = blobs
+                .reference(&mut tx, &m, &hash, &owner, Grant::Claim, None)
+                .await;
+            // Hold the row lock a moment, so the other attach has to wait for it.
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            tx.commit().await.unwrap();
+            result
+        })
+    });
+    for attach in attaches {
+        attach.await.unwrap().unwrap();
+    }
+    assert_eq!(fx.refs().await.len(), 2);
+}
+
+#[tokio::test]
+async fn reference_stores_long_or_nul_hint_cleaned() {
+    let fx = Fixture::new().await;
+    let m = fx.member();
+    let hash = fx.upload(&m, b"deep path").await;
+    let hint = format!("a\0b/{}", "x".repeat(2000));
+
+    let mut tx = common::tx(fx.db(), fx.household).await;
+    fx.blobs("files")
+        .reference(&mut tx, &m, &hash, &file(), Grant::Claim, Some(&hint))
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let stored = fx.refs().await.remove(0).1.unwrap();
+    assert_eq!(stored.chars().count(), 1024);
+    assert!(stored.starts_with("a_b/x"));
+}
+
+#[tokio::test]
+async fn reference_via_past_account_quota_fails_and_changes_nothing() {
+    let fx = Fixture::new().await;
+    let (m1, m2) = (fx.member(), fx.member());
+    let hash = fx.upload(&m1, b"shared photo").await;
+    let shared = file();
+    fx.reference(&m1, &hash, &shared, Grant::Claim)
+        .await
+        .unwrap();
+    fx.views.grant(&shared);
+    fx.exec(
+        "INSERT INTO core.storage_quotas (household_id, account_id, limit_bytes, updated_by) \
+         SELECT household_id, $1, 5, $1 FROM core.blobs",
+        m2.account_id().unwrap().uuid(),
+    )
+    .await;
+
+    let error = fx
+        .reference(&m2, &hash, &file(), Grant::Via(&shared))
+        .await
+        .unwrap_err();
+
+    assert_eq!(
+        error,
+        BlobError::InsufficientStorage {
+            scope: stube_sdk::QuotaScope::Account
+        }
+    );
+    assert_eq!(fx.refs().await.len(), 1);
+    assert_eq!(fx.used(&m2).await, 0);
 }
 
 #[tokio::test]

@@ -427,13 +427,16 @@ pub trait Blobs: Send + Sync {
     ) -> BoxFuture<'a, Result<BlobRead, BlobError>>;
 
     /// Makes `owner` reference `hash` in the caller's transaction, charging `p`'s account,
-    /// with `hint` as the human path in the recovery manifest. Repeating it updates only
-    /// the hint.
+    /// with `hint` as the human path in the recovery manifest (cut to 1024 characters).
+    /// Repeating it updates only the hint; the account that made the reference keeps
+    /// paying for it.
     ///
     /// # Errors
     ///
     /// [`BlobError::NotFound`] when `grant` does not allow it, exactly as for an unknown
-    /// hash; [`BlobError::ForeignOwner`] when `owner` belongs to another module.
+    /// hash; [`BlobError::ForeignOwner`] when `owner` belongs to another module;
+    /// [`BlobError::InsufficientStorage`] when the new charge does not fit `p`'s account
+    /// quota.
     fn reference<'a>(
         &'a self,
         tx: &'a mut HouseholdTx,

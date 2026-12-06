@@ -3,15 +3,20 @@
 //! Every grant is checked at a constant cost, so a failed attach reveals nothing about
 //! who else holds the blob: `Claim` is one key lookup, `Via` one authorization check
 //! plus one key lookup, `Receipt` an in-memory comparison. Any failure is `NotFound`.
+//! A new reference charges the acting account, which must have room for it.
 
-use stube_sdk::authz::ObjectRef;
+use sqlx::Acquire;
+use stube_sdk::authz::{AuthzError, ObjectRef};
 use stube_sdk::scope::HouseholdTx;
-use stube_sdk::{BlobError, BlobHash, GlobalId, Grant, Principal};
+use stube_sdk::{BlobError, BlobHash, GlobalId, Grant, Principal, QuotaScope};
 use uuid::Uuid;
 
 use crate::handle::ModuleBlobs;
 use crate::store::charge;
-use crate::usage::backend;
+use crate::usage::{backend, within_quota};
+
+/// Hints longer than this many characters are cut, as `core.blob_refs` allows no more.
+const MAX_HINT: usize = 1024;
 
 /// Attaches `hash` to `owner`, an object of `blobs`' module (see
 /// [`stube_sdk::Blobs::reference`]).
@@ -26,6 +31,20 @@ pub(crate) async fn reference(
 ) -> Result<(), BlobError> {
     let household = tx.household();
     let account = p.account_id();
+    // Lock the blob row first, so neither GC nor a release can pull it away while the
+    // grant is checked. `NO KEY UPDATE` rather than `SHARE`: two attaches that both
+    // un-mark the row would otherwise deadlock upgrading their shared locks.
+    let unreferenced: Option<bool> = sqlx::query_scalar(
+        "SELECT unreferenced_since IS NOT NULL FROM core.blobs \
+         WHERE household_id = $1 AND hash = $2 AND state = 'present' FOR NO KEY UPDATE",
+    )
+    .bind(household.uuid())
+    .bind(hash.as_bytes().as_slice())
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(backend)?;
+    // The grant is checked whatever the row said, so an unknown hash costs the same
+    // queries as one another member holds.
     let granted = match grant {
         Grant::Receipt(receipt) => {
             receipt.module() == blobs.module()
@@ -48,38 +67,32 @@ pub(crate) async fn reference(
             None => false,
         },
         Grant::Via(via) => {
-            // An undeclared type or permission fails closed, like a denial.
-            let view = blobs
-                .authz()
-                .check(tx, p, "view", &ObjectRef::from(via))
-                .await
-                .unwrap_or(false);
+            let object = ObjectRef::from(via);
+            let view = match blobs.authz().check(tx, p, "view", &object).await {
+                Ok(view) => view,
+                // An undeclared type or permission fails closed, like a denial.
+                Err(AuthzError::Undeclared { .. }) => false,
+                Err(error) => return Err(BlobError::Backend(error.to_string())),
+            };
             view && references(tx, hash, via).await?
         }
         _ => false,
     };
-    // The blob's own row is read only after the grant, so an unknown hash costs the
-    // same checks as one another member holds.
-    let unreferenced: Option<bool> = sqlx::query_scalar(
-        "SELECT unreferenced_since IS NOT NULL FROM core.blobs \
-         WHERE household_id = $1 AND hash = $2 AND state = 'present' FOR SHARE",
-    )
-    .bind(household.uuid())
-    .bind(hash.as_bytes().as_slice())
-    .fetch_optional(tx.conn())
-    .await
-    .map_err(backend)?;
     let Some(unreferenced) = unreferenced.filter(|_| granted) else {
         return Err(BlobError::NotFound);
     };
 
-    sqlx::query(
+    // A savepoint, so an account over its quota leaves the caller's transaction as it was.
+    let mut savepoint = tx.conn().begin().await.map_err(backend)?;
+    // Repeating a reference updates only its hint: the account that made it keeps
+    // paying until it is released.
+    let inserted: bool = sqlx::query_scalar(
         "INSERT INTO core.blob_refs \
          (household_id, hash, owner_module, owner_type, owner_id, account_id, hint) \
          VALUES ($1, $2, $3, $4, $5, $6, $7) \
          ON CONFLICT (household_id, hash, owner_module, owner_type, owner_id) \
-         DO UPDATE SET hint = excluded.hint, account_id = excluded.account_id, \
-                       updated_at = now()",
+         DO UPDATE SET hint = excluded.hint, updated_at = now() \
+         RETURNING xmax = 0",
     )
     .bind(household.uuid())
     .bind(hash.as_bytes().as_slice())
@@ -87,12 +100,18 @@ pub(crate) async fn reference(
     .bind(owner.type_name())
     .bind(owner.uuid())
     .bind(account.map(|a| a.uuid()))
-    .bind(hint)
-    .execute(tx.conn())
+    .bind(hint.map(clean_hint))
+    .fetch_one(&mut *savepoint)
     .await
     .map_err(backend)?;
-    if let Some(account) = account {
-        charge(tx.conn(), household, account, hash).await?;
+    if let Some(account) = account.filter(|_| inserted) {
+        let new = charge(&mut savepoint, household, account, hash).await?;
+        if new && !within_quota(&mut savepoint, household, account, blobs.quotas()).await? {
+            savepoint.rollback().await.map_err(backend)?;
+            return Err(BlobError::InsufficientStorage {
+                scope: QuotaScope::Account,
+            });
+        }
     }
     if unreferenced {
         sqlx::query(
@@ -101,11 +120,20 @@ pub(crate) async fn reference(
         )
         .bind(household.uuid())
         .bind(hash.as_bytes().as_slice())
-        .execute(tx.conn())
+        .execute(&mut *savepoint)
         .await
         .map_err(backend)?;
     }
-    Ok(())
+    savepoint.commit().await.map_err(backend)
+}
+
+/// `hint` as `core.blob_refs` can store it: NUL, which `text` refuses, becomes `_`, and
+/// the hint is cut to [`MAX_HINT`] characters.
+fn clean_hint(hint: &str) -> String {
+    hint.chars()
+        .take(MAX_HINT)
+        .map(|c| if c == '\0' { '_' } else { c })
+        .collect()
 }
 
 /// Whether `via` references `hash`: one primary-key lookup.

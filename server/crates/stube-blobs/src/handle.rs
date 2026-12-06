@@ -16,6 +16,7 @@ use crate::refs;
 use crate::reservation::Reservation;
 use crate::staging::{StageError, Staged, StagedWriter, staging_path};
 use crate::store::BlobStore;
+use crate::usage::DefaultQuotas;
 
 /// The blob store as module `module` sees it, checking `Grant::Via` with `authz`.
 #[derive(Clone)]
@@ -50,6 +51,11 @@ impl ModuleBlobs {
     #[must_use]
     pub const fn module(&self) -> &'static str {
         self.module
+    }
+
+    /// The quotas for accounts and households without their own.
+    pub(crate) fn quotas(&self) -> DefaultQuotas {
+        self.store.settings().quotas
     }
 
     /// The engine `Grant::Via` is checked with.
