@@ -330,15 +330,15 @@ impl Config {
     }
 
     /// The values of every registered secret key that is set, for log redaction.
-    /// Tables under a secret key contribute all their scalar values.
+    /// Tables under a secret key contribute all their values. Booleans and values shorter
+    /// than 4 characters are left out: redacting them would garble every log line.
     #[must_use]
     pub fn secret_values(&self) -> Vec<String> {
         fn collect(value: &figment::value::Value, out: &mut Vec<String>) {
             use figment::value::Value;
             match value {
                 Value::String(_, s) => out.push(s.clone()),
-                Value::Char(_, c) => out.push(c.to_string()),
-                Value::Bool(_, b) => out.push(b.to_string()),
+                Value::Char(..) | Value::Bool(..) | Value::Empty(..) => {}
                 Value::Num(_, n) => {
                     if let Some(n) = n.to_i128() {
                         out.push(n.to_string());
@@ -348,7 +348,6 @@ impl Config {
                 }
                 Value::Dict(_, dict) => dict.values().for_each(|v| collect(v, out)),
                 Value::Array(_, items) => items.iter().for_each(|v| collect(v, out)),
-                Value::Empty(..) => {}
             }
         }
         let mut values = Vec::new();
@@ -357,7 +356,7 @@ impl Config {
                 collect(&value, &mut values);
             }
         }
-        values.retain(|v| !v.is_empty());
+        values.retain(|v| v.chars().count() >= 4);
         values
     }
 

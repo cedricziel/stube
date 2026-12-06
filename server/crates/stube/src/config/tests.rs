@@ -243,7 +243,7 @@ fn numeric_secret_error_omits_value() {
     }
     let fx = fixture().env("STUBE_MODULES__MUSIC__API_TOKEN", "123456");
     let config = fx
-        .sections(|s| s.register_module("music", &["api_token"]))
+        .sections(|s| s.register_module("music", &["api_token", "pin", "flag"]))
         .unwrap();
 
     let err = config
@@ -419,11 +419,11 @@ fn relative_secret_file_resolves_against_working_directory() {
 #[test]
 fn secret_values_lists_configured_secrets_only() {
     let fx = fixture()
-        .file("[modules.music]\napi_token = 1234\nname = \"public\"\n")
+        .file("[modules.music]\napi_token = 1234\npin = 12\nflag = true\nname = \"public\"\n")
         .env("STUBE_DATABASE__URL", "postgres://u:p@db");
 
     let config = fx
-        .sections(|s| s.register_module("music", &["api_token"]))
+        .sections(|s| s.register_module("music", &["api_token", "pin", "flag"]))
         .unwrap();
     let mut secrets = config.secret_values();
     secrets.sort();

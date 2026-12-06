@@ -2,6 +2,7 @@
 //! carry the current trace ID, and an always-on OpenTelemetry tracer provider so every
 //! request has a trace ID even when nothing is exported.
 
+use std::borrow::Cow;
 use std::fmt as stdfmt;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -317,22 +318,31 @@ impl Redactor {
         }
     }
 
-    /// `text` without URL credentials or secret values.
+    /// `text` without URL credentials or secret values; borrowed when there is nothing
+    /// to remove, which is almost always.
     #[must_use]
-    pub fn scrub(&self, text: &str) -> String {
+    pub fn scrub<'a>(&self, text: &'a str) -> Cow<'a, str> {
+        let has_secret = self.secrets.iter().any(|s| text.contains(s.as_str()));
+        if !has_secret && !text.contains("://") {
+            return Cow::Borrowed(text);
+        }
         let mut text = strip_url_userinfo(text);
         for secret in self.secrets.iter() {
             if text.contains(secret.as_str()) {
                 text = text.replace(secret.as_str(), REDACTED);
             }
         }
-        text
+        Cow::Owned(text)
     }
 
     /// Scrubs every string in `value`.
     fn scrub_json(&self, value: &mut Value) {
         match value {
-            Value::String(s) => *s = self.scrub(s),
+            Value::String(s) => {
+                if let Cow::Owned(scrubbed) = self.scrub(s) {
+                    *s = scrubbed;
+                }
+            }
             Value::Array(items) => items.iter_mut().for_each(|v| self.scrub_json(v)),
             Value::Object(map) => map.values_mut().for_each(|v| self.scrub_json(v)),
             _ => {}

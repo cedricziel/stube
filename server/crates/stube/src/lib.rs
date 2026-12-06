@@ -72,7 +72,6 @@ fn with_problem_handling(router: Router) -> Router {
 /// The panic message never reaches the client; [`install_panic_hook`] logs it with
 /// secrets redacted.
 fn internal_problem_for_panic(_panic: Box<dyn Any + Send + 'static>) -> Response {
-    tracing::error!("request handler panicked");
     Problem::core(CoreProblem::Internal).into_response()
 }
 
