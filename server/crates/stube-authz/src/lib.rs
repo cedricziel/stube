@@ -9,6 +9,7 @@ pub mod store;
 #[cfg(test)]
 mod test_support;
 pub mod validator;
+pub mod write;
 
 pub use config::AuthzConfig;
 pub use schema::CompiledSchema;
