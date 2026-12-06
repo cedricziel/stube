@@ -5,6 +5,7 @@ mod household;
 pub mod households;
 mod instance;
 pub mod invariants;
+pub mod master_key;
 pub mod migrate;
 mod pool;
 pub mod sealer;
@@ -28,7 +29,14 @@ pub(crate) const CORE_DB_0001: Migration = Migration {
     sql: include_str!("../migrations/0001_tenancy.sql"),
 };
 
-static CORE_DB_MIGRATIONS: [Migration; 1] = [CORE_DB_0001];
+static CORE_DB_MIGRATIONS: [Migration; 2] = [
+    CORE_DB_0001,
+    Migration {
+        version: 2,
+        name: "sealing_keys",
+        sql: include_str!("../migrations/0002_sealing_keys.sql"),
+    },
+];
 
 /// The migrations of this crate, applied first at startup.
 #[must_use]
