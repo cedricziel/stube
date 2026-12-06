@@ -21,6 +21,9 @@ pub enum InvalidRedirect {
     /// `localhost`, which can resolve elsewhere).
     #[error("http redirect URIs must use 127.0.0.1 or [::1]")]
     PlainHttp,
+    /// A loopback URI not in the canonical form (such as `/a/../cb`).
+    #[error("loopback redirect URIs must be in canonical form")]
+    NotCanonical,
     /// Userinfo in the URI.
     #[error("a redirect URI cannot contain user information")]
     UserInfo,
@@ -37,7 +40,7 @@ pub enum InvalidRedirect {
 /// [`InvalidRedirect`] naming the rule it breaks.
 pub fn validate(uri: &str) -> Result<(), InvalidRedirect> {
     let url = Url::parse(uri).map_err(|_| InvalidRedirect::NotAbsolute)?;
-    if url.fragment().is_some() || uri.contains('#') {
+    if url.fragment().is_some() {
         return Err(InvalidRedirect::Fragment);
     }
     if !url.username().is_empty() || url.password().is_some() {
@@ -45,7 +48,14 @@ pub fn validate(uri: &str) -> Result<(), InvalidRedirect> {
     }
     match url.scheme() {
         "https" => Ok(()),
-        "http" if is_loopback(uri) => Ok(()),
+        "http" if is_loopback_host(&url) => {
+            // The port exemption compares canonical forms only.
+            if url.as_str() == uri {
+                Ok(())
+            } else {
+                Err(InvalidRedirect::NotCanonical)
+            }
+        }
         "http" => Err(InvalidRedirect::PlainHttp),
         scheme if is_reverse_domain(scheme) => Ok(()),
         _ => Err(InvalidRedirect::Scheme),
@@ -55,9 +65,8 @@ pub fn validate(uri: &str) -> Result<(), InvalidRedirect> {
 /// A private-use scheme in reverse-domain form (RFC 8252 §7.1): at least
 /// two dot-separated labels of letters, digits and `-`.
 fn is_reverse_domain(scheme: &str) -> bool {
-    let labels: Vec<&str> = scheme.split('.').collect();
-    labels.len() >= 2
-        && labels.iter().all(|label| {
+    scheme.contains('.')
+        && scheme.split('.').all(|label| {
             !label.is_empty()
                 && label
                     .bytes()
@@ -65,12 +74,14 @@ fn is_reverse_domain(scheme: &str) -> bool {
         })
 }
 
+fn is_loopback_host(url: &Url) -> bool {
+    url.scheme() == "http" && matches!(url.host_str(), Some("127.0.0.1" | "[::1]"))
+}
+
 /// Whether `uri` is an `http` loopback URI on `127.0.0.1` or `[::1]`.
 #[must_use]
 pub fn is_loopback(uri: &str) -> bool {
-    Url::parse(uri).is_ok_and(|url| {
-        url.scheme() == "http" && matches!(url.host_str(), Some("127.0.0.1" | "[::1]"))
-    })
+    Url::parse(uri).is_ok_and(|url| is_loopback_host(&url))
 }
 
 /// Whether the redirect `requested` at authorization matches the
@@ -80,20 +91,22 @@ pub fn is_loopback(uri: &str) -> bool {
 #[must_use]
 pub fn matches(registered: &str, requested: &str) -> bool {
     registered == requested
-        || (is_loopback(registered)
-            && is_loopback(requested)
-            && without_port(registered).is_some_and(|r| without_port(requested) == Some(r)))
+        || loopback_without_port(registered)
+            .is_some_and(|r| loopback_without_port(requested) == Some(r))
 }
 
-/// A canonical URI with its port removed; `None` when `uri` is not in the
-/// form the parser would print.
-fn without_port(uri: &str) -> Option<String> {
+/// A canonical loopback URI with its port removed; `None` for any other
+/// URI, including one not in the form the parser would print.
+fn loopback_without_port(uri: &str) -> Option<Url> {
+    if !uri.starts_with("http://") {
+        return None;
+    }
     let mut url = Url::parse(uri).ok()?;
-    if url.as_str() != uri {
+    if !is_loopback_host(&url) || url.as_str() != uri {
         return None;
     }
     url.set_port(None).ok()?;
-    Some(url.into())
+    Some(url)
 }
 
 #[cfg(test)]
@@ -162,6 +175,7 @@ mod tests {
             ("javascript:alert(1)", InvalidRedirect::Scheme),
             ("data:text/html,x", InvalidRedirect::Scheme),
             ("https://user:pw@app.example/cb", InvalidRedirect::UserInfo),
+            ("http://127.0.0.1/a/../cb", InvalidRedirect::NotCanonical),
         ] {
             assert_eq!(validate(bad), Err(why), "{bad}");
         }

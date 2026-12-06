@@ -6,11 +6,12 @@
 //! for desktop builds that cannot claim links (§7.1); it has no loopback
 //! redirect. `stube-cli` names the tokens the `stube` binary mints offline
 //! and has no redirects and no grants. First-party clients are rewritten at
-//! every start and cannot be deleted.
+//! every start and cannot be deleted. Which redirects are claimed is part
+//! of this build's first-party definitions, never read from client-supplied
+//! metadata.
 
 use std::sync::Arc;
 
-use serde_json::{Value, json};
 use stube_db::{Db, DbError};
 use time::OffsetDateTime;
 
@@ -32,9 +33,6 @@ pub const GRANT_AUTHORIZATION_CODE: &str = "authorization_code";
 pub const GRANT_REFRESH_TOKEN: &str = "refresh_token";
 /// The token exchange grant (RFC 8693), used to switch households.
 pub const GRANT_TOKEN_EXCHANGE: &str = "urn:ietf:params:oauth:grant-type:token-exchange";
-
-/// The `metadata` key listing a client's claimed `https` redirects.
-const CLAIMED_REDIRECTS: &str = "claimed_redirect_uris";
 
 /// How a client came to be registered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,8 +84,8 @@ pub struct Client {
     /// Registered redirect URIs.
     pub redirect_uris: Vec<String>,
     /// The redirects among [`Self::redirect_uris`] that the OS delivers only
-    /// to the verified app (claimed `https` links).
-    pub claimed_redirect_uris: Vec<String>,
+    /// to the verified app (claimed `https` links); first-party clients only.
+    pub claimed_redirect_uris: &'static [&'static str],
     /// Grants it may use.
     pub grant_types: Vec<String>,
     /// `none` (public) or `client_secret_basic`.
@@ -111,9 +109,7 @@ impl Client {
     /// Whether `uri` is one of this client's claimed redirects.
     #[must_use]
     pub fn is_claimed_redirect(&self, uri: &str) -> bool {
-        self.claimed_redirect_uris
-            .iter()
-            .any(|claimed| claimed == uri)
+        self.claimed_redirect_uris.contains(&uri)
     }
 }
 
@@ -177,7 +173,6 @@ type Row = (
     Vec<String>,
     Vec<String>,
     String,
-    Value,
     OffsetDateTime,
     Option<OffsetDateTime>,
 );
@@ -215,17 +210,17 @@ impl Clients {
             sqlx::query(
                 "INSERT INTO core.oauth_clients \
                  (id, kind, name, redirect_uris, grant_types, auth_method, metadata, created_at) \
-                 VALUES ($1, 'first_party', $2, $3, $4, 'none', $5, $6) \
-                 ON CONFLICT (id) DO UPDATE SET kind = 'first_party', name = EXCLUDED.name, \
+                 VALUES ($1, $2, $3, $4, $5, 'none', '{}', $6) \
+                 ON CONFLICT (id) DO UPDATE SET kind = EXCLUDED.kind, name = EXCLUDED.name, \
                  redirect_uris = EXCLUDED.redirect_uris, grant_types = EXCLUDED.grant_types, \
                  auth_method = 'none', secret_hash = NULL, service_account_id = NULL, \
                  allowed_scopes = NULL, metadata = EXCLUDED.metadata, metadata_expires_at = NULL",
             )
             .bind(seed.id)
+            .bind(ClientKind::FirstParty.as_str())
             .bind(seed.name)
             .bind(seed.redirect_uris)
             .bind(seed.grant_types)
-            .bind(json!({ CLAIMED_REDIRECTS: seed.claimed }))
             .bind(now)
             .execute(tx.conn())
             .await?;
@@ -242,7 +237,7 @@ impl Clients {
     pub async fn get(&self, id: &str) -> Result<Option<Client>, ClientError> {
         let mut tx = self.db.instance_tx().await?;
         let row: Option<Row> = sqlx::query_as(
-            "SELECT id, kind, name, redirect_uris, grant_types, auth_method, metadata, \
+            "SELECT id, kind, name, redirect_uris, grant_types, auth_method, \
              created_at, last_used_at FROM core.oauth_clients WHERE id = $1",
         )
         .bind(id)
@@ -266,10 +261,11 @@ impl Clients {
                 .bind(id)
                 .fetch_optional(tx.conn())
                 .await?;
-        match kind.as_deref() {
+        match kind.as_deref().map(ClientKind::parse) {
             None => return Err(ClientError::NotFound),
-            Some("first_party") => return Err(ClientError::FirstParty),
-            Some(_) => {}
+            Some(None) => return Err(ClientError::Corrupt(id.to_owned())),
+            Some(Some(ClientKind::FirstParty)) => return Err(ClientError::FirstParty),
+            Some(Some(_)) => {}
         }
         sqlx::query("DELETE FROM core.oauth_clients WHERE id = $1")
             .bind(id)
@@ -281,24 +277,16 @@ impl Clients {
 }
 
 fn decode(row: Row) -> Result<Client, ClientError> {
-    let (
-        id,
-        kind,
-        name,
-        redirect_uris,
-        grant_types,
-        auth_method,
-        metadata,
-        created_at,
-        last_used_at,
-    ) = row;
+    let (id, kind, name, redirect_uris, grant_types, auth_method, created_at, last_used_at) = row;
     let Some(kind) = ClientKind::parse(&kind) else {
         return Err(ClientError::Corrupt(id));
     };
-    let claimed_redirect_uris = match metadata.get(CLAIMED_REDIRECTS) {
-        None => Vec::new(),
-        Some(value) => serde_json::from_value::<Vec<String>>(value.clone())
-            .map_err(|_| ClientError::Corrupt(id.clone()))?,
+    let claimed_redirect_uris = match kind {
+        ClientKind::FirstParty => FIRST_PARTY
+            .iter()
+            .find(|seed| seed.id == id)
+            .map_or(&[][..], |seed| seed.claimed),
+        _ => &[],
     };
     Ok(Client {
         id,

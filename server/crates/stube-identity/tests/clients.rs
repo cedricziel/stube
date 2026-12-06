@@ -5,7 +5,8 @@
 pub mod common;
 
 use stube_identity::oauth::clients::{
-    APP_CLAIMED_REDIRECT, APP_PRIVATE_USE_REDIRECT, ClientError, ClientKind, Clients,
+    APP_CLAIMED_REDIRECT, APP_CLIENT_ID, APP_PRIVATE_USE_REDIRECT, CLI_CLIENT_ID, ClientError,
+    ClientKind, Clients,
 };
 use stube_identity::oauth::redirect;
 
@@ -24,7 +25,7 @@ async fn first_party_client_cannot_be_deleted() {
     let fx = Fixture::new().await;
     let clients = seeded(&fx).await;
 
-    for id in ["stube-app", "stube-cli"] {
+    for id in [APP_CLIENT_ID, CLI_CLIENT_ID] {
         let client = clients.get(id).await.unwrap().unwrap();
         assert_eq!(client.kind, ClientKind::FirstParty, "{id}");
         let err = clients.delete(id).await.unwrap_err();
@@ -36,7 +37,7 @@ async fn first_party_client_cannot_be_deleted() {
         Err(ClientError::NotFound)
     ));
 
-    let cli = clients.get("stube-cli").await.unwrap().unwrap();
+    let cli = clients.get(CLI_CLIENT_ID).await.unwrap().unwrap();
     assert_eq!(cli.redirect_uris, Vec::<String>::new());
     assert_eq!(cli.grant_types, Vec::<String>::new());
 }
@@ -45,7 +46,7 @@ async fn first_party_client_cannot_be_deleted() {
 async fn stube_app_has_no_loopback_redirect() {
     let fx = Fixture::new().await;
     let clients = seeded(&fx).await;
-    let app = clients.get("stube-app").await.unwrap().unwrap();
+    let app = clients.get(APP_CLIENT_ID).await.unwrap().unwrap();
 
     for uri in &app.redirect_uris {
         assert!(!redirect::is_loopback(uri), "{uri}");
@@ -65,7 +66,7 @@ async fn stube_app_has_no_loopback_redirect() {
 async fn stube_app_registers_claimed_https_redirect() {
     let fx = Fixture::new().await;
     let clients = seeded(&fx).await;
-    let app = clients.get("stube-app").await.unwrap().unwrap();
+    let app = clients.get(APP_CLIENT_ID).await.unwrap().unwrap();
 
     assert_eq!(
         APP_CLAIMED_REDIRECT,
