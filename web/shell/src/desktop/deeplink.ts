@@ -10,6 +10,7 @@ import { ownRoute, type Windows } from "../context/windows.ts";
 import { nameOf } from "../dock/dock.ts";
 
 export interface DeepLinkEnv {
+  /** The manifest's modules and the system apps. */
   readonly modules: readonly ManifestModule[];
   readonly windows: Windows;
   readonly objects: ObjectAccess;
@@ -36,13 +37,14 @@ export async function openDeepLink(
     return;
   }
   if (!url.pathname.startsWith("/app/")) return;
-  const route = url.pathname.slice("/app".length) + url.search;
+  // `/app/system/<app>/…` (design D21) is the system app `system:<app>`.
+  const route = (url.pathname.slice("/app".length) + url.search).replace(
+    /^\/system\/(?=[a-z])/,
+    "/system:",
+  );
   const moduleId = route.split(/[/?]/)[1] ?? "";
   const module = env.modules.find((m) => m.id === moduleId);
-  if (moduleId === "system") {
-    // System apps arrive with groups 30 to 34, as in the launcher.
-    toasts.show("This app is not available yet.");
-  } else if (!module) {
+  if (!module) {
     toasts.show("This app is not available in this household.");
   } else if (!module.bundle) {
     toasts.show(`${nameOf(module)} cannot be opened in the browser.`);

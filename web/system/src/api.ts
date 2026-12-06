@@ -1,0 +1,100 @@
+/**
+ * REST calls of the system apps, through the window's `ctx.api.fetch` (design D21). Hand-typed
+ * per section until the generated client (group 5) covers these endpoints.
+ */
+import { type ApiAccess, ProblemError } from "@stube/sdk";
+
+export interface CallOptions {
+  /** Sent as JSON. */
+  readonly body?: unknown;
+  readonly headers?: Readonly<Record<string, string>>;
+  /** Reused on a retry the person asks for, so the server answers it once. */
+  readonly idempotencyKey?: string;
+  /** Usually `ctx.signal`, so a closed window stops its requests. */
+  readonly signal?: AbortSignal;
+}
+
+export interface Reply<T> {
+  /** Undefined for an empty body (204). */
+  readonly data: T;
+  readonly etag: string | null;
+}
+
+const problem = (title: string, response: Response): ProblemError =>
+  new ProblemError({ type: "about:blank", title }, response);
+
+/** Sends `method` to `/api/v1<path>`; throws a `ProblemError` for every failure answer. */
+export async function call<T = undefined>(
+  api: ApiAccess,
+  method: string,
+  path: string,
+  options: CallOptions = {},
+): Promise<Reply<T>> {
+  const headers = new Headers(options.headers);
+  if (options.idempotencyKey !== undefined)
+    headers.set("Idempotency-Key", options.idempotencyKey);
+  const init: RequestInit = { method, headers };
+  if (options.signal) init.signal = options.signal;
+  if (options.body !== undefined) {
+    headers.set("Content-Type", "application/json");
+    init.body = JSON.stringify(options.body);
+  }
+  const response = await api.fetch(`/api/v1${path}`, init);
+  if (!response.ok)
+    throw (
+      (await ProblemError.fromResponse(response)) ??
+      problem(`The server answered ${String(response.status)}`, response)
+    );
+  const text = await response.text();
+  return {
+    data: (text ? JSON.parse(text) : undefined) as T,
+    etag: response.headers.get("ETag"),
+  };
+}
+
+interface Page<T> {
+  readonly items: readonly T[];
+  readonly next_cursor: string | null;
+}
+
+/** Every item of a cursor-paged list (`{items, next_cursor}`). */
+export async function listAll<T>(
+  api: ApiAccess,
+  path: string,
+  signal?: AbortSignal,
+): Promise<T[]> {
+  const items: T[] = [];
+  const seen = new Set<string>();
+  let cursor: string | null = null;
+  do {
+    if (cursor !== null) {
+      if (seen.has(cursor)) throw new Error(`${path}: repeated cursor`);
+      seen.add(cursor);
+    }
+    const sep = path.includes("?") ? "&" : "?";
+    const url: string =
+      cursor === null
+        ? path
+        : `${path}${sep}cursor=${encodeURIComponent(cursor)}`;
+    const { data }: Reply<Page<T>> = await call<Page<T>>(
+      api,
+      "GET",
+      url,
+      signal ? { signal } : {},
+    );
+    items.push(...data.items);
+    cursor = data.next_cursor;
+  } while (cursor !== null);
+  return items;
+}
+
+/** Any thrown value as a problem `ProblemView` can show. */
+export function asProblem(error: unknown): ProblemError {
+  if (error instanceof ProblemError) return error;
+  return problem(
+    error instanceof TypeError
+      ? "Stube could not be reached"
+      : "Something went wrong",
+    Response.error(),
+  );
+}

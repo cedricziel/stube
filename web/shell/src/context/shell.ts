@@ -14,6 +14,7 @@ import { createServices, mediaTheme } from "./services.ts";
 import { Toasts } from "./toasts.ts";
 import { Windows } from "./windows.ts";
 import { openDeepLink } from "../desktop/deeplink.ts";
+import { systemModules } from "../system.ts";
 import {
   type DesktopState,
   defaultState,
@@ -61,6 +62,11 @@ export function createShell(booted: Booted, env: ShellEnv): Shell {
   const toasts = new Toasts();
   const windows = new Windows({ area: env.area, newId: env.newId, toasts });
   const modules = () => booted.manifest.modules;
+  /** What windows can show: modules and system apps. */
+  const openable = () => [
+    ...booted.manifest.modules,
+    ...systemModules(booted.manifest),
+  ];
 
   let session = booted.session;
   let persistence: Persistence | null = null;
@@ -154,7 +160,7 @@ export function createShell(booted: Booted, env: ShellEnv): Shell {
     async loadDesktop() {
       const stored = await loadDesktop(api);
       if (!stored) return defaultState(modules());
-      restoreDesktop(windows, stored, modules());
+      restoreDesktop(windows, stored, openable());
       persistence = new Persistence({
         api,
         windows,
@@ -168,7 +174,7 @@ export function createShell(booted: Booted, env: ShellEnv): Shell {
       pendingLink = returnTarget(href);
       try {
         await openDeepLink(href, {
-          modules: modules(),
+          modules: openable(),
           windows,
           objects,
           toasts,

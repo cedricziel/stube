@@ -15,6 +15,7 @@ export default defineConfig({
             "**/node_modules/**",
             "**/dist/**",
             "web/packages/ui/**",
+            "web/system/**",
             "web/shell/test/browser/**",
           ],
           typecheck: {
@@ -28,6 +29,7 @@ export default defineConfig({
         },
       },
       "web/packages/ui/vitest.config.ts",
+      "web/system/vitest.config.ts",
       "web/packages/ui/vitest.browser.config.ts",
       "web/shell/vitest.browser.config.ts",
     ],

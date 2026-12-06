@@ -11,6 +11,7 @@ import { createShell } from "./context/shell.ts";
 import { syncLocation } from "./desktop/deeplink.ts";
 import { ManifestWatch } from "./desktop/updates.ts";
 import { uuidv7 } from "./context/uuid.ts";
+import { importModule } from "./system.ts";
 
 export async function startDesktop(
   target: HTMLElement,
@@ -39,6 +40,7 @@ export async function startDesktop(
     contract: CONTRACT_VERSION,
     svelte: shared.svelte,
     manifestSvelte: booted.manifest.runtime.svelte,
+    importModule,
     // A build links the shell's stylesheets; `vite dev` injects `<style>` elements instead.
     sharedStyles: () =>
       document.querySelectorAll<HTMLLinkElement | HTMLStyleElement>(

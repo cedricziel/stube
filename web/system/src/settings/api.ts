@@ -1,0 +1,23 @@
+/** `/api/v1/me` shapes (identity specs `accounts` and `authentication`). */
+export interface Me {
+  readonly id: string;
+  readonly username: string;
+  readonly display_name: string;
+  readonly email: string | null;
+  readonly email_verified: boolean;
+  readonly instance_admin: boolean;
+}
+
+/** A browser session or refresh-token grant from `GET /api/v1/me/sessions`. */
+export interface SessionItem {
+  readonly id: string;
+  /** The client's display name. */
+  readonly client: string;
+  /** The household's name, if the session is bound to one. */
+  readonly household: string | null;
+  readonly created_at: string;
+  readonly last_used_at: string | null;
+  readonly ip: string | null;
+  /** True for the session this request came from. */
+  readonly current: boolean;
+}

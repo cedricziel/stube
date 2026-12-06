@@ -315,6 +315,9 @@ importers:
       '@stube/sdk':
         specifier: workspace:*
         version: link:../packages/sdk
+      '@stube/system':
+        specifier: workspace:*
+        version: link:../system
       '@stube/tokens':
         specifier: workspace:*
         version: link:../packages/tokens
@@ -337,6 +340,43 @@ importers:
       playwright:
         specifier: 1.65.1
         version: 1.65.1
+      vite:
+        specifier: 'catalog:'
+        version: 8.4.1(@types/node@26.6.11)
+
+  web/system:
+    dependencies:
+      '@stube/sdk':
+        specifier: workspace:*
+        version: link:../packages/sdk
+      '@stube/tokens':
+        specifier: workspace:*
+        version: link:../packages/tokens
+      '@stube/ui':
+        specifier: workspace:*
+        version: link:../packages/ui
+    devDependencies:
+      '@sveltejs/vite-plugin-svelte':
+        specifier: 'catalog:'
+        version: 7.3.3(svelte@5.60.2(@typescript-eslint/types@8.74.0))(vite@8.4.1(@types/node@26.6.11))
+      '@testing-library/dom':
+        specifier: 10.4.2
+        version: 10.4.2
+      '@testing-library/svelte':
+        specifier: 5.4.2
+        version: 5.4.2(svelte@5.60.2(@typescript-eslint/types@8.74.0))(vite@8.4.1(@types/node@26.6.11))(vitest@5.1.2)
+      '@testing-library/user-event':
+        specifier: 14.6.13
+        version: 14.6.13(@testing-library/dom@10.4.2)
+      axe-core:
+        specifier: 4.14.1
+        version: 4.14.1
+      jsdom:
+        specifier: 31.0.1
+        version: 31.0.1
+      svelte:
+        specifier: 'catalog:'
+        version: 5.60.2(@typescript-eslint/types@8.74.0)
       vite:
         specifier: 'catalog:'
         version: 8.4.1(@types/node@26.6.11)

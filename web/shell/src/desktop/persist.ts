@@ -162,8 +162,7 @@ export async function loadDesktop(
 /**
  * Opens the stored windows of apps that are still in the manifest, with their routes, stacking
  * order and geometry re-clamped to the current area (design D8). A single-window app keeps its
- * most recently used window. System apps arrive with groups 30 to 34; until then their windows
- * are dropped too.
+ * most recently used window. `modules` includes the system apps the shell can open.
  */
 export function restoreDesktop(
   windows: Windows,
