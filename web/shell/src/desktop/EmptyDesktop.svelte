@@ -32,7 +32,7 @@
     <EmptyState
       icon="admin"
       title="No apps yet"
-      description="No apps are turned on for this household. Turn them on in Admin."
+      description="This household has no apps to open yet. Turn apps on in Admin, then reload Stube."
     >
       {#snippet actions()}
         <Button
@@ -48,7 +48,7 @@
     <EmptyState
       icon="info"
       title="No apps yet"
-      description="No apps are turned on for this household. Ask a household admin to turn them on."
+      description="This household has no apps to open yet. Ask a household admin to turn some on."
     />
   {/if}
 </div>

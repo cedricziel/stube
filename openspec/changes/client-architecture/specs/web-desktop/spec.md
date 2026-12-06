@@ -134,7 +134,7 @@ The launcher SHALL list the household's apps with navigation entries and the sys
 
 ### Requirement: An empty desktop points to the apps
 
-While no window is open, the desktop SHALL say so and offer the launcher; when the household has no app with a navigation entry, it SHALL say that no apps are turned on and offer Admin to a person who may use it, or tell anyone else to ask a household admin.
+While no window is open, the desktop SHALL say so and offer the launcher; when the household has no app with a navigation entry, it SHALL say that there are no apps to open and offer Admin to a person who may use it, or tell anyone else to ask a household admin. The shell reads the manifest at boot, so the hint tells the admin to reload after turning apps on.
 
 #### Scenario: No window open
 
@@ -144,7 +144,7 @@ While no window is open, the desktop SHALL say so and offer the launcher; when t
 #### Scenario: No apps turned on
 
 - **WHEN** an owner signs in to a household without enabled apps
-- **THEN** the desktop says that no apps are turned on and a button opens Admin, while a member sees the advice to ask a household admin instead
+- **THEN** the desktop says that there are no apps to open yet and a button opens Admin, while a member sees the advice to ask a household admin instead
 
 ### Requirement: The account menu switches households
 
