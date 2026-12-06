@@ -254,7 +254,7 @@ A `false` whose subtree hit a cycle cut or the depth limit is never memoised or 
 - READ COMMITTED is sufficient: tuple reads in a walk see data at least as new as the revision read first. An entry may therefore contain data newer than its tag, never older, so a reader can be served a commit slightly early, never a revoked grant late.
 - After `write`/`remove_object` the transaction is dirty: the memo and `S` are cleared, and the transaction stops reading and writing the shared cache. That gives read-your-writes and keeps uncommitted state out of the shared cache.
 - Shared check cache: `moka` keyed `(household, revision, subject_set_hash, object, permission) → bool`, 200 000 entries, TTL 60 s, entry expiry shortened to the earliest `expires_at` seen while computing it.
-- Every tuple write locks its household's revision row until commit, so writes per household serialise. Measured by the perf test.
+- Every tuple write locks its household's revision row until commit, so writes per household serialise: `write` and `remove_object` take that lock before they touch tuples (taking it only in the statement trigger, after the tuple rows, would let two writers deadlock), and multi-household statements lock in household order. Revisions never move back (`GREATEST`). `TRUNCATE` of the authz tables is refused outside instance scope, since it bypasses RLS and the revision triggers. Measured by the perf test.
 
 ### D7. `list_objects`
 

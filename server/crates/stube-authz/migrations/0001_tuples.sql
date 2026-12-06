@@ -64,20 +64,56 @@ SELECT core.enable_tenant_isolation('authz_type_revisions');
 SELECT core.enable_instance_scope('authz_type_revisions', ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE']);
 
 -- Every statement that changes tuples moves the revision of each household it
--- touched; the upsert also locks that household's row until commit, so tuple
--- writes per household serialise (D6).
+-- touched, in household order so concurrent multi-household statements lock
+-- alike. `write` and `remove_object` lock their household's row before they
+-- touch tuples, so tuple writes per household serialise (D6). GREATEST keeps a
+-- revision from moving back when a writer waited for the lock after drawing
+-- its number.
 CREATE FUNCTION authz_bump_revision() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   INSERT INTO core.authz_revisions AS r (household_id, revision)
     SELECT c.household_id, nextval('core.authz_revision_seq')
       FROM (SELECT DISTINCT household_id FROM changed) c
-  ON CONFLICT (household_id) DO UPDATE SET revision = EXCLUDED.revision;
+     ORDER BY c.household_id
+  ON CONFLICT (household_id) DO UPDATE SET revision = GREATEST(r.revision, EXCLUDED.revision);
+  RETURN NULL;
+END $$;
+
+-- An update may move a tuple between households (instance scope only): both
+-- sides change.
+CREATE FUNCTION authz_bump_revision_update() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  INSERT INTO core.authz_revisions AS r (household_id, revision)
+    SELECT c.household_id, nextval('core.authz_revision_seq')
+      FROM (SELECT household_id FROM changed UNION SELECT household_id FROM old_changed) c
+     ORDER BY c.household_id
+  ON CONFLICT (household_id) DO UPDATE SET revision = GREATEST(r.revision, EXCLUDED.revision);
   RETURN NULL;
 END $$;
 
 CREATE TRIGGER authz_tuples_rev_insert AFTER INSERT ON authz_tuples
   REFERENCING NEW TABLE AS changed FOR EACH STATEMENT EXECUTE FUNCTION authz_bump_revision();
 CREATE TRIGGER authz_tuples_rev_update AFTER UPDATE ON authz_tuples
-  REFERENCING NEW TABLE AS changed FOR EACH STATEMENT EXECUTE FUNCTION authz_bump_revision();
+  REFERENCING OLD TABLE AS old_changed NEW TABLE AS changed
+  FOR EACH STATEMENT EXECUTE FUNCTION authz_bump_revision_update();
 CREATE TRIGGER authz_tuples_rev_delete AFTER DELETE ON authz_tuples
   REFERENCING OLD TABLE AS changed FOR EACH STATEMENT EXECUTE FUNCTION authz_bump_revision();
+
+-- RLS does not apply to TRUNCATE, which would also skip the revision
+-- triggers: only instance scope (the household purge) may truncate.
+CREATE FUNCTION authz_truncate_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NOT core.in_instance_scope() THEN
+    RAISE EXCEPTION '% can be truncated only in instance scope', TG_TABLE_NAME;
+  END IF;
+  RETURN NULL;
+END $$;
+
+CREATE TRIGGER authz_tuples_truncate BEFORE TRUNCATE ON authz_tuples
+  FOR EACH STATEMENT EXECUTE FUNCTION authz_truncate_guard();
+CREATE TRIGGER authz_removed_tuples_truncate BEFORE TRUNCATE ON authz_removed_tuples
+  FOR EACH STATEMENT EXECUTE FUNCTION authz_truncate_guard();
+CREATE TRIGGER authz_revisions_truncate BEFORE TRUNCATE ON authz_revisions
+  FOR EACH STATEMENT EXECUTE FUNCTION authz_truncate_guard();
+CREATE TRIGGER authz_type_revisions_truncate BEFORE TRUNCATE ON authz_type_revisions
+  FOR EACH STATEMENT EXECUTE FUNCTION authz_truncate_guard();

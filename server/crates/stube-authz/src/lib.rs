@@ -17,8 +17,9 @@ pub use validator::AuthzTypeValidator;
 use stube_db::migrate::MigrationSource;
 use stube_sdk::Migration;
 
-/// The migrations of `core/authz`, applied after `core/db` and `core/identity`
-/// (its triggers read `core.memberships`).
+/// The migrations of `core/authz`, applied after `core/db` (its tables reference
+/// `core.households`); later migrations add triggers on identity's
+/// `core.memberships`, so the server applies them after `core/identity`.
 const MIGRATIONS: [Migration; 2] = [
     Migration {
         version: 1,

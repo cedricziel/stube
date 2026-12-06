@@ -61,7 +61,28 @@ mod tests {
         let a = fx.household("A").await;
         let mut tx = fx.tx(a).await;
         insert_tuple(tx.conn(), a).await.unwrap();
-        assert_eq!(count(tx.conn(), "authz_tuples").await, 1);
+        insert_audit(tx.conn(), a, "account").await.unwrap();
+        sqlx::query(
+            "INSERT INTO core.authz_type_revisions (household_id, object_type, revision) \
+             VALUES ($1, 'files/folder', 1)",
+        )
+        .bind(a)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO core.authz_removed_tuples SELECT *, now() FROM core.authz_tuples")
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        for table in [
+            "authz_tuples",
+            "authz_revisions",
+            "authz_type_revisions",
+            "authz_removed_tuples",
+            "authz_audit",
+        ] {
+            assert_eq!(count(tx.conn(), table).await, 1, "{table}");
+        }
         tx.commit().await.unwrap();
 
         // A connection bound to no household and not in instance scope.
@@ -148,10 +169,68 @@ mod tests {
         drop(tx);
         // The prune and the household purge delete in instance scope.
         let mut tx = fx.db().instance_tx().await.unwrap();
-        sqlx::query("DELETE FROM core.authz_audit")
+        let deleted = sqlx::query("DELETE FROM core.authz_audit")
             .execute(tx.conn())
             .await
             .unwrap();
+        assert_eq!(deleted.rows_affected(), 1);
+    }
+
+    #[tokio::test]
+    async fn household_tx_cannot_truncate_tuples_or_revisions() {
+        let fx = Fixture::new().await;
+        let a = fx.household("A").await;
+        for table in [
+            "authz_tuples",
+            "authz_removed_tuples",
+            "authz_revisions",
+            "authz_type_revisions",
+        ] {
+            let mut tx = fx.tx(a).await;
+            let truncated = sqlx::query(sqlx::AssertSqlSafe(format!("TRUNCATE core.{table}")))
+                .execute(tx.conn())
+                .await;
+            assert!(
+                truncated.is_err(),
+                "household transaction truncated {table}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn moving_a_tuple_moves_both_household_revisions() {
+        let fx = Fixture::new().await;
+        let a = fx.household("A").await;
+        let b = fx.household("B").await;
+        let mut tx = fx.tx(b).await;
+        insert_tuple(tx.conn(), b).await.unwrap();
+        tx.commit().await.unwrap();
+        let mut tx = fx.tx(a).await;
+        insert_tuple(tx.conn(), a).await.unwrap();
+        tx.commit().await.unwrap();
+        let revisions = async || -> Vec<(Uuid, i64)> {
+            let mut tx = fx.db().instance_tx().await.unwrap();
+            sqlx::query_as("SELECT household_id, revision FROM core.authz_revisions ORDER BY 1")
+                .fetch_all(tx.conn())
+                .await
+                .unwrap()
+        };
+        let before = revisions().await;
+
+        let mut tx = fx.db().instance_tx().await.unwrap();
+        sqlx::query("UPDATE core.authz_tuples SET household_id = $1 WHERE household_id = $2")
+            .bind(b)
+            .bind(a)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+
+        let after = revisions().await;
+        assert_eq!(after.len(), 2);
+        for ((h, old), (_, new)) in before.iter().zip(&after) {
+            assert!(new > old, "{h}: {new} <= {old}");
+        }
     }
 
     #[tokio::test]
