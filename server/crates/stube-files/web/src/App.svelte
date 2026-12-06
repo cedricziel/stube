@@ -6,6 +6,7 @@
     type ObjectRef,
     type ProblemError,
     type Route,
+    toModulePath,
   } from "@stube/sdk";
   import {
     type BreadcrumbItem,
@@ -30,6 +31,8 @@
     getPath,
     getSettings,
     listChildren,
+    listOpeners,
+    type Opener,
     listSpaces,
     recentActivity,
     renameNode,
@@ -41,6 +44,7 @@
   import Items from "./Items.svelte";
   import { followSpace } from "./live.ts";
   import { ACCEPT, canReceive, dropInto, refOf } from "./moves.ts";
+  import { openersFor } from "./open.ts";
   import MountBanner from "./MountBanner.svelte";
   import NameDialog from "./NameDialog.svelte";
   import PlaceList from "./PlaceList.svelte";
@@ -297,6 +301,42 @@
       ? (shown.find((item) => item.id === selected[0]) ?? view.folder)
       : null,
   );
+
+  /** What the household's modules open; read when a file is first selected, empty on failure. */
+  let openers = $state.raw<readonly Opener[]>([]);
+  let openersRead = false;
+  $effect(() => {
+    if (focus?.kind !== "file" || openersRead) return;
+    openersRead = true;
+    listOpeners(ctx.api, ctx.signal).then(
+      (all) => {
+        openers = all;
+      },
+      (error: unknown) => {
+        // The next file selected tries again.
+        openersRead = false;
+        if (!ctx.signal.aborted) console.error(error);
+      },
+    );
+  });
+  /** The modules that open the selected file, for "Open with". */
+  const openWith = $derived(
+    focus?.kind === "file"
+      ? openersFor(focus.media_type ?? "application/octet-stream", openers)
+      : [],
+  );
+
+  /** Opens `file` in the module `opener` names rather than the one the shell would pick. */
+  function openIn(opener: Opener, file: FileNode): void {
+    // Routes take the object as `{id}`, as the shell fills them (client-architecture D3).
+    const route = fillRoute(opener.route, { id: file.id });
+    ctx
+      .openModule(opener.module, toModulePath(opener.module, route) ?? undefined)
+      .catch((error: unknown) => {
+        console.error(error);
+        ctx.toast(`${file.name} could not be opened.`, { kind: "error" });
+      });
+  }
 
   const shownFolder = $derived(view.kind === "folder" ? view.folder.id : null);
 
@@ -752,6 +792,19 @@
         />
         <input bind:this={filePicker} type="file" multiple hidden onchange={picked} />
         <input bind:this={folderPicker} type="file" webkitdirectory hidden onchange={picked} />
+      {/if}
+      {#if focus?.kind === "file" && openWith.length > 0}
+        {@const file = focus}
+        <MenuButton
+          label="Open with"
+          items={openWith.map((opener) => ({
+            id: opener.module,
+            label: opener.name,
+            onselect: () => {
+              openIn(opener, file);
+            },
+          }))}
+        />
       {/if}
       <Toolbar label="View">
         <IconButton

@@ -1,0 +1,213 @@
+<script lang="ts">
+  import type { ModuleContext } from "@stube/sdk";
+  import { Button, Icon, ProblemView, Spinner } from "@stube/ui";
+  import { type FileNode, fileContent, getNode, toProblem } from "./api.ts";
+  import { Formats, iconOf } from "./format.ts";
+  import { type Preview, previewOf } from "./open.ts";
+
+  let { ctx, id }: { ctx: ModuleContext; id: string } = $props();
+
+  const formats = $derived(
+    new Formats(ctx.session.locale, ctx.session.timeZone),
+  );
+
+  type Shown =
+    | { readonly kind: "loading" }
+    | {
+        readonly kind: "failed";
+        readonly problem: ReturnType<typeof toProblem>;
+      }
+    | {
+        readonly kind: "file";
+        readonly node: FileNode;
+        /** Null offers a download only. */
+        readonly preview: Preview | null;
+        /** The text for text, an object URL for the rest, null for download only. */
+        readonly body: string | null;
+      };
+
+  /**
+   * Larger files are offered as a download, not read into the page: `ctx.api` gives no URL a
+   * media element could stream from, so a preview holds the whole file in memory.
+   */
+  const LIMIT = { text: 1024 * 1024, media: 64 * 1024 * 1024 };
+  let shown = $state.raw<Shown>({ kind: "loading" });
+  let downloading = $state(false);
+
+  // Each file loads afresh; leaving it cancels its requests and frees its object URL.
+  $effect(() => {
+    const leave = new AbortController();
+    const signal = AbortSignal.any([ctx.signal, leave.signal]);
+    let url: string | null = null;
+    shown = { kind: "loading" };
+    void (async () => {
+      const node = await getNode(ctx.api, id, signal);
+      if (node.kind === "folder") {
+        ctx.navigate(`/folder/${node.id}`, { replace: true });
+        return null;
+      }
+      ctx.window.setTitle(node.name);
+      let preview = node.available ? previewOf(node.media_type) : null;
+      const limit = preview === "text" ? LIMIT.text : LIMIT.media;
+      if ((node.size ?? 0) > limit) preview = null;
+      // An unknown type is never read, so nothing of it reaches the page.
+      if (preview === null)
+        return { kind: "file", node, preview, body: null } as const;
+      const response = await fileContent(ctx.api, id, true, signal);
+      if (preview === "text")
+        return {
+          kind: "file",
+          node,
+          preview,
+          body: await response.text(),
+        } as const;
+      const blob = await response.blob();
+      if (signal.aborted) return null;
+      url = URL.createObjectURL(blob);
+      return { kind: "file", node, preview, body: url } as const;
+    })().then(
+      (next) => {
+        if (next && !signal.aborted) shown = next;
+      },
+      (error: unknown) => {
+        if (!signal.aborted)
+          shown = { kind: "failed", problem: toProblem(error) };
+      },
+    );
+    return () => {
+      leave.abort();
+      if (url) URL.revokeObjectURL(url);
+    };
+  });
+
+  /** Saves the file, reusing the bytes a preview already holds. */
+  async function download(node: FileNode, held: string | null): Promise<void> {
+    downloading = true;
+    try {
+      const url =
+        held ??
+        URL.createObjectURL(
+          await (await fileContent(ctx.api, node.id, false, ctx.signal)).blob(),
+        );
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = node.name;
+      link.click();
+      if (url !== held)
+        setTimeout(() => {
+          URL.revokeObjectURL(url);
+        }, 0);
+    } catch (error) {
+      console.error(error);
+      ctx.toast(`${node.name} could not be downloaded.`, { kind: "error" });
+    } finally {
+      downloading = false;
+    }
+  }
+</script>
+
+<div class="viewer">
+  {#if shown.kind === "loading"}
+    <div class="center"><Spinner label="Loading" /></div>
+  {:else if shown.kind === "failed"}
+    <ProblemView problem={shown.problem} />
+  {:else}
+    {@const { node, preview, body } = shown}
+    {@const url = preview === "text" ? null : body}
+    <header class="bar">
+      <Icon name={iconOf(node)} />
+      <span class="name">{node.name}</span>
+      <span class="size">{formats.size(node.size)}</span>
+      <Button
+        class="download"
+        loading={downloading}
+        disabled={!node.available}
+        onclick={() => void download(node, url)}
+      >
+        Download
+      </Button>
+    </header>
+    <div class="body">
+      {#if preview === "text"}
+        <pre>{body}</pre>
+      {:else if url && preview === "image"}
+        <img src={url} alt={node.name} />
+      {:else if url && preview === "audio"}
+        <audio src={url} controls></audio>
+      {:else if url && preview === "video"}
+        <!-- svelte-ignore a11y_media_has_caption -->
+        <video src={url} controls></video>
+      {:else if url && preview === "pdf"}
+        <iframe src={url} title={node.name}></iframe>
+      {:else}
+        <div class="center">
+          <p>
+            {node.available
+              ? "This file can't be shown here. Download it to open it."
+              : "This file is on a disk that is not available right now."}
+          </p>
+        </div>
+      {/if}
+    </div>
+  {/if}
+</div>
+
+<style>
+  .viewer {
+    display: flex;
+    flex-direction: column;
+    block-size: 100%;
+    background: var(--surface);
+    color: var(--ink);
+  }
+  .bar {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-3);
+    border-block-end: 1px solid var(--line);
+  }
+  .name {
+    flex: 1;
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 600;
+  }
+  .size {
+    color: var(--ink-muted);
+  }
+  .body {
+    flex: 1;
+    min-block-size: 0;
+    overflow: auto;
+    display: grid;
+    place-items: center;
+  }
+  pre {
+    place-self: stretch;
+    margin: 0;
+    padding: var(--space-3);
+    white-space: pre-wrap;
+    font: var(--type-code);
+  }
+  img,
+  video {
+    max-inline-size: 100%;
+    max-block-size: 100%;
+    object-fit: contain;
+  }
+  iframe {
+    place-self: stretch;
+    border: 0;
+    inline-size: 100%;
+    block-size: 100%;
+  }
+  .center {
+    display: grid;
+    place-items: center;
+    padding: var(--space-4);
+    color: var(--ink-muted);
+  }
+</style>
