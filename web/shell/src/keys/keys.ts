@@ -17,11 +17,13 @@ export interface ShellKeysOptions {
   overview(): void;
   /** Opens the window menu of window `id`. */
   windowMenu(id: string): void;
+  /** Moves focus to the next (`1`) or previous (`-1`) region. */
+  region(step: 1 | -1): void;
 }
 
 type Action =
   | { readonly kind: "launcher" | "overview" | "close" | "menu" }
-  | { readonly kind: "cycle"; readonly step: 1 | -1 }
+  | { readonly kind: "cycle" | "region"; readonly step: 1 | -1 }
   | { readonly kind: "app"; readonly index: number }
   | { readonly kind: "snap"; readonly zone: "left" | "right" }
   | { readonly kind: "up" | "down" };
@@ -35,6 +37,10 @@ export interface Shortcut {
 /** Every shell shortcut, as the overview lists them. */
 export const SHORTCUTS: readonly Shortcut[] = [
   { keys: ["Mod+K"], action: "Open the launcher" },
+  {
+    keys: ["F6", "Shift+F6"],
+    action: "Move between the dock and the window",
+  },
   { keys: ["Alt+`", "Alt+Shift+`"], action: "Next or previous window" },
   { keys: ["Alt+1 … Alt+9"], action: "Open or focus the n-th dock app" },
   { keys: ["Alt+Shift+↑"], action: "Maximise the window" },
@@ -98,6 +104,8 @@ export const ADJUST_STEP = 10;
  */
 function actionOf(event: KeyboardEvent, apple: boolean): Action | undefined {
   const { altKey, shiftKey, ctrlKey, metaKey } = event;
+  if (event.key === "F6" && !altKey && !ctrlKey && !metaKey)
+    return { kind: "region", step: shiftKey ? -1 : 1 };
   const mod = apple ? metaKey && !ctrlKey : ctrlKey && !metaKey;
   if (mod && !altKey) {
     const key = event.key.toLowerCase();
@@ -179,7 +187,12 @@ export class ShellKeys {
     }
     const action = actionOf(event, this.#options.apple);
     if (!action) return;
-    if (isTextField(event.composedPath()[0]) && action.kind !== "launcher")
+    // F6 types nothing, and it is the way out of a field that keeps Tab.
+    if (
+      isTextField(event.composedPath()[0]) &&
+      action.kind !== "launcher" &&
+      action.kind !== "region"
+    )
       return;
     if (action.kind !== "cycle") this.#cycle = null;
     windows.endAdjust(true);
@@ -219,6 +232,9 @@ export class ShellKeys {
         return true;
       case "cycle":
         return this.#step(action.step);
+      case "region":
+        this.#options.region(action.step);
+        return true;
       case "app": {
         const module = this.#options.dockApps()[action.index];
         if (module) windows.open(module);

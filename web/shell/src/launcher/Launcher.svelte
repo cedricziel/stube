@@ -20,10 +20,13 @@
   const optionId = (app: LauncherApp) => `${id}-${app.id}`;
   const activeApp = $derived(matches[active]);
 
+  /** The chosen app; it opens once the dialog has closed and given focus back. */
+  let chosen: LauncherApp | null = null;
+
   function choose(app: LauncherApp | undefined): void {
     if (!app) return;
+    chosen = app;
     open = false;
-    onopen(app);
   }
 
   function onkeydown(event: KeyboardEvent): void {
@@ -49,6 +52,10 @@
   onclose={() => {
     query = "";
     active = 0;
+    // Opening after the dialog returned focus lets the new window take focus last.
+    const app = chosen;
+    chosen = null;
+    if (app) onopen(app);
   }}
 >
   <input

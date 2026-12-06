@@ -14,6 +14,7 @@
   import { type LauncherApp, launcherApps } from "./launcher/apps.ts";
   import Launcher from "./launcher/Launcher.svelte";
   import { ShellKeys } from "./keys/keys.ts";
+  import { cycleRegion } from "./keys/regions.ts";
   import ShortcutOverview from "./keys/ShortcutOverview.svelte";
   import { dockItems } from "./dock/dock.ts";
   import { type LoaderOptions, ModuleLoader } from "./loader/loader.ts";
@@ -56,6 +57,9 @@
       },
       overview: () => {
         overview = true;
+      },
+      region: (step) => {
+        cycleRegion(step, shell.windows.focusedEntry()?.id);
       },
       windowMenu: (id) => {
         const button = document.querySelector<HTMLElement>(

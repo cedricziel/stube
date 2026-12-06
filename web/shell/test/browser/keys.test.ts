@@ -24,6 +24,7 @@ function setup(options: Partial<ShellKeysOptions> = {}) {
     launcher: vi.fn(),
     overview: vi.fn(),
     windowMenu: vi.fn(),
+    region: vi.fn(),
   };
   const keys = new ShellKeys({
     windows,
