@@ -124,6 +124,12 @@ impl Health {
         })))
     }
 
+    /// The database, once startup created the pool.
+    #[must_use]
+    pub fn db(&self) -> Option<&Db> {
+        self.db.get()
+    }
+
     /// Closes the pool, if startup got as far as creating it.
     pub async fn close_database(&self) {
         if let Some(db) = self.db.get() {
@@ -155,7 +161,8 @@ pub fn with_readiness_gate(router: Router, readiness: Readiness) -> Router {
     router.layer(middleware::from_fn(move |request: Request, next: Next| {
         let readiness = readiness.clone();
         async move {
-            let always_served = matches!(request.uri().path(), "/healthz" | "/readyz");
+            // `/metrics` lives on the admin listener only; here it falls through to 404.
+            let always_served = matches!(request.uri().path(), "/healthz" | "/readyz" | "/metrics");
             if always_served || readiness.is_ready() {
                 return next.run(request).await;
             }
@@ -199,6 +206,9 @@ pub enum StartupError {
     /// A module's context could not be built.
     #[error("{0}")]
     ModuleContext(#[from] stube_sdk::ctx::MissingService),
+    /// Two registrations expose the same metric name.
+    #[error("{}", .0.iter().map(ToString::to_string).collect::<Vec<_>>().join("; "))]
+    MetricCollision(Vec<stube_sdk::MetricCollision>),
     /// The data directory could not be created.
     #[error("data directory {0}: {1}")]
     DataDir(String, std::io::ErrorKind),

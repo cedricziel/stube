@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use prometheus_client::metrics::MetricType;
 use prometheus_client::registry::{Metric, Registry};
 use serde::de::DeserializeOwned;
 
@@ -59,22 +60,117 @@ pub struct MissingService {
     pub capability: &'static str,
 }
 
-/// Registers a module's metrics under `stube_<module>_` (hyphens become underscores).
+/// The server's metrics registry. Every exposed name has one owner (`core` or a module
+/// id); a second registration of a name is not registered but kept as a
+/// [`MetricCollision`], which the server reports at startup.
+#[derive(Default)]
+pub struct SharedMetrics(Mutex<MetricsInner>);
+
+#[derive(Default)]
+struct MetricsInner {
+    registry: Registry,
+    owners: BTreeMap<String, String>,
+    collisions: Vec<MetricCollision>,
+}
+
+/// Two registrations expose the same metric name.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("metric `{name}` is registered by both `{first}` and `{second}`")]
+pub struct MetricCollision {
+    /// The exposed name, e.g. `stube_a_b_x_total`.
+    pub name: String,
+    /// The owner that registered it first.
+    pub first: String,
+    /// The owner that registered it again.
+    pub second: String,
+}
+
+impl SharedMetrics {
+    /// Registers `metric` as `name` for `owner` (`core` or a module id), unless the
+    /// exposed name is taken.
+    pub fn register(&self, owner: &str, name: &str, help: &str, metric: impl Metric) {
+        // Every name the exposition uses for this metric: the family name on `# TYPE`
+        // and each sample name.
+        let suffixes: &[&str] = match metric.metric_type() {
+            MetricType::Counter => &["_total", "_created", ""],
+            MetricType::Info => &["_info", ""],
+            MetricType::Histogram => &["_bucket", "_sum", "_count", "_created", ""],
+            _ => &[""],
+        };
+        let names: Vec<String> = suffixes.iter().map(|s| format!("{name}{s}")).collect();
+        let mut inner = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((taken, first)) = names
+            .iter()
+            .find_map(|n| inner.owners.get(n).map(|first| (n.clone(), first.clone())))
+        {
+            let collision = MetricCollision {
+                name: taken,
+                first,
+                second: owner.to_owned(),
+            };
+            tracing::warn!(%collision, "metric not registered");
+            inner.collisions.push(collision);
+            return;
+        }
+        for exposed in names {
+            inner.owners.insert(exposed, owner.to_owned());
+        }
+        inner.registry.register(name, help, metric);
+    }
+
+    /// Every name registered twice so far.
+    #[must_use]
+    pub fn collisions(&self) -> Vec<MetricCollision> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .collisions
+            .clone()
+    }
+
+    /// The Prometheus text exposition of every metric.
+    ///
+    /// # Errors
+    ///
+    /// Formatting failed.
+    pub fn encode(&self) -> Result<String, fmt::Error> {
+        let mut text = String::new();
+        prometheus_client::encoding::text::encode(
+            &mut text,
+            &self
+                .0
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .registry,
+        )?;
+        Ok(text)
+    }
+}
+
+impl fmt::Debug for SharedMetrics {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SharedMetrics").finish_non_exhaustive()
+    }
+}
+
+/// Registers a module's metrics as `stube_<module>_<name>` (hyphens become underscores).
 #[derive(Clone)]
 pub struct ModuleMetrics {
+    module: String,
     prefix: String,
-    registry: Arc<Mutex<Registry>>,
+    shared: Arc<SharedMetrics>,
 }
 
 impl ModuleMetrics {
-    /// Metrics for `module` in the server's `registry`.
+    /// Metrics for `module` in the server's `shared` registry.
     #[doc(hidden)]
     #[cfg(any(test, feature = "core-mint"))]
     #[must_use]
-    pub fn new(module: &str, registry: Arc<Mutex<Registry>>) -> Self {
+    pub fn new(module: &str, shared: Arc<SharedMetrics>) -> Self {
         Self {
+            module: module.to_owned(),
             prefix: format!("stube_{}", module.replace('-', "_")),
-            registry,
+            shared,
         }
     }
 
@@ -84,12 +180,16 @@ impl ModuleMetrics {
         &self.prefix
     }
 
-    /// Registers `metric` as `<prefix>_<name>`.
+    /// Registers `metric` as `<prefix>_<name>`. A name another registration already
+    /// exposes is not registered (and logged); registered during `start`, it also makes
+    /// the server refuse to finish startup.
     pub fn register(&self, name: &str, help: &str, metric: impl Metric) {
-        self.registry
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .register(format!("{}_{name}", self.prefix), help, metric);
+        self.shared.register(
+            &self.module,
+            &format!("{}_{name}", self.prefix),
+            help,
+            metric,
+        );
     }
 }
 
@@ -416,7 +516,7 @@ mod tests {
     }
 
     fn metrics(module: &str) -> ModuleMetrics {
-        ModuleMetrics::new(module, Arc::new(Mutex::new(Registry::default())))
+        ModuleMetrics::new(module, Arc::default())
     }
 
     trait Blobs: Send + Sync {
@@ -562,16 +662,43 @@ mod tests {
 
     #[test]
     fn module_metrics_are_prefixed() {
-        let registry = Arc::new(Mutex::new(Registry::default()));
-        let metrics = ModuleMetrics::new("photo-tags", registry.clone());
+        let shared = Arc::new(SharedMetrics::default());
+        let metrics = ModuleMetrics::new("photo-tags", Arc::clone(&shared));
         metrics.register(
             "tagged",
             "Photos tagged",
             prometheus_client::metrics::counter::Counter::<u64>::default(),
         );
 
-        let mut text = String::new();
-        prometheus_client::encoding::text::encode(&mut text, &registry.lock().unwrap()).unwrap();
+        let text = shared.encode().unwrap();
         assert!(text.contains("stube_photo_tags_tagged_total"), "{text}");
+    }
+
+    #[test]
+    fn colliding_exposed_names_are_recorded() {
+        let shared = Arc::new(SharedMetrics::default());
+        let counter = prometheus_client::metrics::counter::Counter::<u64>::default;
+        ModuleMetrics::new("a", Arc::clone(&shared)).register("b_x", "", counter());
+        ModuleMetrics::new("a-b", Arc::clone(&shared)).register("x", "", counter());
+
+        assert_eq!(
+            shared.collisions(),
+            [MetricCollision {
+                name: "stube_a_b_x_total".into(),
+                first: "a".into(),
+                second: "a-b".into(),
+            }]
+        );
+
+        // Family names and the samples of other types clash too.
+        let shared = Arc::new(SharedMetrics::default());
+        let gauge = prometheus_client::metrics::gauge::Gauge::<i64>::default;
+        ModuleMetrics::new("a", Arc::clone(&shared)).register("b_x", "", gauge());
+        ModuleMetrics::new("a-b", Arc::clone(&shared)).register("x", "", counter());
+        let histogram = || prometheus_client::metrics::histogram::Histogram::new([1.0]);
+        ModuleMetrics::new("files", Arc::clone(&shared)).register("latency", "", histogram());
+        ModuleMetrics::new("files", Arc::clone(&shared)).register("latency_count", "", gauge());
+        let names: Vec<String> = shared.collisions().into_iter().map(|c| c.name).collect();
+        assert_eq!(names, ["stube_a_b_x", "stube_files_latency_count"]);
     }
 }

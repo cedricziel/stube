@@ -104,10 +104,10 @@ Each group is one PR (under ~500 changed lines). Within a task, write the named 
 
 ## 15. Metrics and admin listener (`stube`)
 
-- [ ] 15.1 Admin listener (`/metrics`, `/healthz`, `/readyz`) and `stube_build_info`; prove with failing tests `tests/admin.rs::metrics_served_on_admin_listener`, `tests/admin.rs::metrics_not_on_public_listener`, `tests/admin.rs::metrics_answer_during_startup`, `tests/admin.rs::admin_disabled_binds_no_port`
-- [ ] 15.2 HTTP duration by method, route template, status; pool gauges; prove with failing tests `tests/admin.rs::metrics_use_route_template_without_ids`, `tests/admin.rs::unmatched_route_label`
-- [ ] 15.3 `ModuleMetrics` prefix; prove with failing test `tests/admin.rs::module_counter_is_prefixed`, `tests/admin.rs::colliding_exposed_names_fail_startup`
-- [ ] 15.4 Extend the verify skill to scrape `/metrics`; verify by running it
+- [x] 15.1 Admin listener (`/metrics`, `/healthz`, `/readyz`) and `stube_build_info`; prove with failing tests `tests/admin.rs::metrics_served_on_admin_listener`, `tests/admin.rs::metrics_not_on_public_listener`, `tests/admin.rs::metrics_answer_during_startup`, `tests/admin.rs::admin_disabled_binds_no_port`
+- [x] 15.2 HTTP duration by method, route template, status; pool gauges; prove with failing tests `tests/admin.rs::metrics_use_route_template_without_ids`, `tests/admin.rs::unmatched_route_label`
+- [x] 15.3 `ModuleMetrics` prefix; prove with failing test `tests/admin.rs::module_counter_is_prefixed`, `tests/admin.rs::colliding_exposed_names_fail_startup`
+- [x] 15.4 Extend the verify skill to scrape `/metrics`; verify by running it
 
 ## 16. Household modules: storage and service (`stube-sdk`, `stube-db`)
 

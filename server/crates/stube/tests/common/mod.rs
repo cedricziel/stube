@@ -25,7 +25,9 @@ pub(crate) fn server(
         .env("STUBE_SERVER__LISTEN", listen)
         .env("STUBE_SERVER__DATA_DIR", data_dir.join("data"))
         .env("STUBE_DATABASE__CONNECT_TIMEOUT", connect_timeout)
-        .env("STUBE_OBSERVABILITY__LOG_FORMAT", "json");
+        .env("STUBE_OBSERVABILITY__LOG_FORMAT", "json")
+        // Parallel servers would all claim the default admin port.
+        .env("STUBE_OBSERVABILITY__ADMIN_ENABLED", "false");
     if let Some(url) = database_url {
         command.env("STUBE_DATABASE__URL", url);
     }

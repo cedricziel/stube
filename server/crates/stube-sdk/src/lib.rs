@@ -42,7 +42,9 @@ pub use contributions::{
     AllContributions, Contribution, ContributionError, ContributionValidator, Contributions,
     DuplicateValidator, Validators,
 };
-pub use ctx::{CapabilityError, ModuleConfigError, ModuleCtx, ModuleMetrics};
+pub use ctx::{
+    CapabilityError, MetricCollision, ModuleConfigError, ModuleCtx, ModuleMetrics, SharedMetrics,
+};
 pub use http::HouseholdPrincipal;
 pub use ids::{AccountId, GlobalId, HouseholdId, Id, IdError, IdKind, SessionId};
 pub use migration::Migration;

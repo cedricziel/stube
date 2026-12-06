@@ -5,10 +5,11 @@
     reason = "test helpers outside #[test] functions fail loudly on setup errors"
 )]
 
+#[path = "common/inprocess.rs"]
+mod inprocess;
 #[path = "common/net.rs"]
 mod net;
 
-use std::collections::BTreeMap;
 use std::net::TcpListener;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -17,8 +18,7 @@ use std::time::{Duration, Instant};
 use axum::Router;
 use axum::routing::get as route_get;
 use serde_json::Value;
-use stube::config::Sources;
-use stube::server::{self, Loaded};
+use stube::server;
 use stube_db::testing::TestDb;
 use stube_sdk::db::sqlx::{self, Connection as _};
 use stube_sdk::{
@@ -26,9 +26,9 @@ use stube_sdk::{
     ModuleError, WellKnownClaim,
 };
 use tempfile::TempDir;
-use tokio::sync::oneshot;
 
-use net::{closed_port, get, wait_for};
+use inprocess::{base_env, serve, sources, wait_ready};
+use net::{closed_port, get};
 
 type Events = Arc<Mutex<Vec<String>>>;
 
@@ -130,65 +130,6 @@ static PHOTOS_MIGRATIONS: [Migration; 1] = [Migration {
     sql: "CREATE TABLE albums (id uuid PRIMARY KEY, household_id uuid NOT NULL);
           SELECT core.enable_tenant_isolation('albums');",
 }];
-
-/// Sources with `env`, a fresh working directory and data directory.
-fn sources(env: &[(&str, String)], dir: &TempDir) -> Sources {
-    let mut vars: BTreeMap<String, String> = env
-        .iter()
-        .map(|(k, v)| ((*k).to_owned(), v.clone()))
-        .collect();
-    vars.insert(
-        "STUBE_SERVER__DATA_DIR".into(),
-        dir.path().join("data").display().to_string(),
-    );
-    Sources {
-        config_arg: None,
-        env: vars,
-        cwd: dir.path().to_path_buf(),
-    }
-}
-
-/// A running in-process server.
-struct Running {
-    stop: Option<oneshot::Sender<()>>,
-    task: tokio::task::JoinHandle<Result<(), server::ServeError>>,
-}
-
-impl Running {
-    async fn shutdown(mut self) -> Result<(), server::ServeError> {
-        let _ = self.stop.take().unwrap().send(());
-        self.task.await.unwrap()
-    }
-}
-
-fn serve(loaded: Loaded, routes: Router) -> Running {
-    let (stop, stopped) = oneshot::channel();
-    let task = tokio::spawn(server::serve(loaded, routes, async move {
-        let _ = stopped.await;
-    }));
-    Running {
-        stop: Some(stop),
-        task,
-    }
-}
-
-fn base_env(db: &TestDb, addr: &str) -> Vec<(&'static str, String)> {
-    vec![
-        ("STUBE_SERVER__LISTEN", addr.to_owned()),
-        ("STUBE_DATABASE__URL", db.url().to_owned()),
-    ]
-}
-
-async fn wait_ready(addr: &str) {
-    let addr = addr.to_owned();
-    tokio::task::spawn_blocking(move || {
-        wait_for(&addr, "/readyz", Duration::from_secs(60), |r| {
-            r.starts_with("HTTP/1.1 200")
-        })
-    })
-    .await
-    .unwrap();
-}
 
 async fn admin(db: &TestDb) -> sqlx::PgConnection {
     sqlx::PgConnection::connect(db.admin_url()).await.unwrap()

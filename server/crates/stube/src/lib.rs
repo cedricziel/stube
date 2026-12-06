@@ -3,6 +3,7 @@
 pub mod config;
 pub mod core_module;
 pub mod discovery;
+pub mod metrics;
 pub mod server;
 pub mod startup;
 pub mod telemetry;
@@ -24,7 +25,12 @@ use tower_http::catch_panic::CatchPanicLayer;
 /// Builds the HTTP router serving `discovery` and `extra_routes` (module and core-crate
 /// routes).
 pub fn app(discovery: Discovery, extra_routes: Router) -> Router {
-    app_with_readiness(discovery, extra_routes, startup::Readiness::ready())
+    app_with_readiness(
+        discovery,
+        extra_routes,
+        startup::Readiness::ready(),
+        &metrics::Metrics::new(),
+    )
 }
 
 /// Like [`app`], answering `not-ready` until `readiness` says startup completed.
@@ -32,16 +38,22 @@ pub fn app_with_readiness(
     discovery: Discovery,
     extra_routes: Router,
     readiness: startup::Readiness,
+    metrics: &std::sync::Arc<metrics::Metrics>,
 ) -> Router {
     let core = Router::new()
-        .route("/healthz", get(|| async { Json(json!({"status": "ok"})) }))
+        .route("/healthz", get(healthz))
         .route("/.well-known/stube", get(move || async move { discovery }))
         .merge(extra_routes);
     let handled = with_problem_handling(core).layer(middleware::map_response(add_trace_id));
-    let gated = startup::with_readiness_gate(handled, readiness);
+    let gated = metrics.record_requests(startup::with_readiness_gate(handled, readiness));
     // Request spans outermost, so panics, fallbacks, the trace id step and requests turned
     // away during startup all run inside them.
     telemetry::with_request_spans(gated)
+}
+
+/// Liveness: answers while the process runs, whatever the database does.
+pub(crate) async fn healthz() -> Json<serde_json::Value> {
+    Json(json!({"status": "ok"}))
 }
 
 /// Adds the request's `trace_id` to every `internal` problem, so a user can quote it and
@@ -75,7 +87,7 @@ async fn add_trace_id(response: Response) -> Response {
 
 /// Turns unmatched routes, unsupported methods and panics into problem responses.
 /// Apply it last: axum's method fallback and layers cover only routes already added.
-fn with_problem_handling(router: Router) -> Router {
+pub(crate) fn with_problem_handling(router: Router) -> Router {
     router
         .fallback(|| async { Problem::core(CoreProblem::NotFound) })
         .method_not_allowed_fallback(|| async { Problem::core(CoreProblem::MethodNotAllowed) })
