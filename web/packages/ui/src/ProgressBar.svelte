@@ -61,14 +61,12 @@
       opacity: 0.4;
     }
   }
-  @media (prefers-reduced-motion: reduce) {
-    .bar {
-      transition: none;
-    }
-    .indeterminate {
-      width: 100%;
-      animation: pulse calc(var(--duration-slow) * 6) var(--easing-standard)
-        infinite;
-    }
+  :global([data-motion="reduce"]) .bar {
+    transition: none;
+  }
+  :global([data-motion="reduce"]) .indeterminate {
+    width: 100%;
+    animation: pulse calc(var(--duration-slow) * 6) var(--easing-standard)
+      infinite;
   }
 </style>

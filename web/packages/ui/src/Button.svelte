@@ -110,13 +110,11 @@
       transform: rotate(1turn);
     }
   }
-  @media (prefers-reduced-motion: reduce) {
-    .button {
-      transition: none;
-    }
-    .busy {
-      animation: pulse calc(var(--duration-slow) * 6) var(--easing-standard)
-        infinite;
-    }
+  :global([data-motion="reduce"]) .button {
+    transition: none;
+  }
+  :global([data-motion="reduce"]) .busy {
+    animation: pulse calc(var(--duration-slow) * 6) var(--easing-standard)
+      infinite;
   }
 </style>

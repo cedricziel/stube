@@ -87,10 +87,8 @@
     opacity: var(--opacity-disabled);
     cursor: not-allowed;
   }
-  @media (prefers-reduced-motion: reduce) {
-    .switch,
-    .thumb {
-      transition: none;
-    }
+  :global([data-motion="reduce"]) .switch,
+  :global([data-motion="reduce"]) .thumb {
+    transition: none;
   }
 </style>

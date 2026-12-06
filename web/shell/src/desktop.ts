@@ -7,6 +7,7 @@ import shared from "@stube/sdk/shared-specifiers.json";
 import { mount } from "svelte";
 import App from "./App.svelte";
 import type { Booted } from "./boot/boot.ts";
+import { reflectTheme } from "./context/services.ts";
 import { createShell } from "./context/shell.ts";
 import { syncLocation } from "./desktop/deeplink.ts";
 import { ManifestWatch } from "./desktop/updates.ts";
@@ -35,6 +36,7 @@ export async function startDesktop(
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     document,
   });
+  reflectTheme(shell.theme, document.documentElement);
   const desktop = await shell.loadDesktop();
   const loaderOptions = {
     contract: CONTRACT_VERSION,

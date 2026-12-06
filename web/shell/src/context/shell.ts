@@ -10,7 +10,7 @@ import { createApi } from "./api.ts";
 import { createModuleContext, type ModuleServices } from "./context.ts";
 import { createObjects } from "./objects.ts";
 import { createReauth, type ReauthRequest } from "./reauth.ts";
-import { createServices, mediaTheme } from "./services.ts";
+import { createServices, type ShellTheme, shellTheme } from "./services.ts";
 import { Toasts } from "./toasts.ts";
 import { Windows } from "./windows.ts";
 import { openDeepLink } from "../desktop/deeplink.ts";
@@ -26,7 +26,7 @@ import {
 
 export interface ShellEnv {
   readonly fetch: (input: string, init?: RequestInit) => Promise<Response>;
-  readonly matchMedia: Parameters<typeof mediaTheme>[0];
+  readonly matchMedia: Parameters<typeof shellTheme>[0];
   readonly openPopup: (url: string) => { readonly closed: boolean } | null;
   readonly channel: (name: string) => BroadcastChannel;
   readonly assign: (url: string) => void;
@@ -44,6 +44,8 @@ export interface Shell {
   readonly windows: Windows;
   readonly toasts: Toasts;
   readonly account: Account;
+  /** The system settings with the stored desktop preferences on top. */
+  readonly theme: ShellTheme;
   /** The re-authentication question waiting for an answer, if any. */
   reauthRequest(): ReauthRequest | null;
   onReauthRequest(cb: () => void): Unsubscribe;
@@ -127,13 +129,14 @@ export function createShell(booted: Booted, env: ShellEnv): Shell {
     windows,
     toasts,
   });
+  const theme = shellTheme(env.matchMedia);
   const services: ModuleServices = createServices({
     session: () => session,
     api,
     objects,
     openModule,
     toasts,
-    theme: mediaTheme(env.matchMedia),
+    theme,
     locale: env.locale,
     timeZone: env.timeZone,
   });
@@ -141,6 +144,7 @@ export function createShell(booted: Booted, env: ShellEnv): Shell {
   return {
     windows,
     toasts,
+    theme,
     account: createAccount({
       api,
       reload: env.reload,
@@ -157,6 +161,7 @@ export function createShell(booted: Booted, env: ShellEnv): Shell {
     async loadDesktop() {
       const stored = await loadDesktop(api);
       if (!stored) return defaultState(modules());
+      theme.prefer(stored.preferences);
       restoreDesktop(windows, stored, openable());
       persistence = new Persistence({
         api,

@@ -1,4 +1,5 @@
 import type { ModuleContext } from "@stube/sdk";
+import { createTestContext } from "@stube/sdk/testing";
 import { flushSync, mount, unmount } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ManifestModule } from "../../src/boot/types.ts";
@@ -73,7 +74,7 @@ describe("window context", () => {
           createModuleContext({
             windows,
             windowId: id,
-            services: {} as ModuleServices,
+            services: { theme: createTestContext().theme } as ModuleServices,
             signal,
           }),
         onclose: vi.fn(),

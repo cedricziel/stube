@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DesktopState } from "../src/desktop/persist.ts";
-import { mediaTheme } from "../src/context/services.ts";
+import { shellTheme } from "../src/context/services.ts";
 import { createShell, type ShellEnv } from "../src/context/shell.ts";
 import { manifestFixture, sessionFixture } from "./fixtures.ts";
 
@@ -154,7 +154,7 @@ describe("shell services", () => {
   });
 
   it("theme_follows_media_queries", () => {
-    const theme = mediaTheme(
+    const theme = shellTheme(
       media([
         "(prefers-color-scheme: dark)",
         "(prefers-reduced-motion: reduce)",
@@ -165,6 +165,19 @@ describe("shell services", () => {
       "normal",
       true,
     ]);
+  });
+
+  it("preferences_override_the_system", () => {
+    const theme = shellTheme(media(["(prefers-color-scheme: dark)"]));
+    const changes = vi.fn();
+    theme.onChange(changes);
+    theme.prefer({ theme: "light", contrast: "more", motion: "reduced" });
+    expect([theme.scheme, theme.contrast, theme.reducedMotion]).toEqual([
+      "light",
+      "more",
+      true,
+    ]);
+    expect(changes).toHaveBeenCalledWith(theme);
   });
 
   it("restores_the_stored_desktop_and_saves_changes", async () => {
