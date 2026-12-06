@@ -5,7 +5,7 @@
 
 use axum::Router;
 use axum::extract::State;
-use axum::http::{HeaderValue, StatusCode, header};
+use axum::http::{HeaderValue, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use serde_json::{Value, json};
@@ -108,7 +108,9 @@ pub fn openid_configuration(public_url: &Url) -> Value {
 }
 
 /// RFC 9728 protected-resource metadata for the core API at
-/// `<public_url>/api`.
+/// `<public_url>/api`, served at `/.well-known/oauth-protected-resource/api`
+/// (RFC 9728 §3.1: the well-known segment goes before the resource's path,
+/// and `resource` must equal the identifier the URL was built from).
 #[must_use]
 pub fn api_resource(public_url: &Url) -> Value {
     json!({
@@ -160,15 +162,18 @@ pub fn router(public_url: &Url, keys: SigningKeys) -> Router {
             get(|State(d): State<Docs>| async move { public_json(&d.openid_configuration, "application/json") }),
         )
         .route(
-            "/.well-known/oauth-protected-resource",
-            get(|State(d): State<Docs>| async move { public_json(&d.api_resource, "application/json") }),
-        )
-        .route(
             "/.well-known/oauth-protected-resource/api",
             get(|State(d): State<Docs>| async move { public_json(&d.api_resource, "application/json") }),
         )
         .route("/oauth/jwks.json", get(jwks))
         .with_state(docs)
+        // Readable from any origin, preflights included.
+        .layer(
+            tower_http::cors::CorsLayer::new()
+                .allow_origin(tower_http::cors::Any)
+                .allow_methods([http::Method::GET, http::Method::HEAD])
+                .allow_headers(tower_http::cors::Any),
+        )
 }
 
 /// A public, cacheable JSON document readable from any origin.
@@ -179,10 +184,6 @@ fn public_json(doc: &Value, content_type: &'static str) -> Response {
             (
                 header::CACHE_CONTROL,
                 HeaderValue::from_static("public, max-age=3600"),
-            ),
-            (
-                header::ACCESS_CONTROL_ALLOW_ORIGIN,
-                HeaderValue::from_static("*"),
             ),
             (
                 header::X_CONTENT_TYPE_OPTIONS,
@@ -201,7 +202,8 @@ async fn jwks(State(docs): State<Docs>) -> Response {
         Ok(jwks) => public_json(&jwks, "application/jwk-set+json"),
         Err(error) => {
             tracing::error!(%error, "could not read the JWK Set");
-            StatusCode::SERVICE_UNAVAILABLE.into_response()
+            stube_sdk::problem::Problem::core(stube_sdk::problem::CoreProblem::Internal)
+                .into_response()
         }
     }
 }

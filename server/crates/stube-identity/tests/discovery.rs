@@ -59,6 +59,30 @@ async fn metadata_lists_s256_only_and_no_implicit() {
         assert_eq!(status, StatusCode::OK, "{uri}");
         assert_eq!(headers[header::CONTENT_TYPE], "application/json");
         assert_eq!(headers[header::ACCESS_CONTROL_ALLOW_ORIGIN], "*");
+        let preflight = router
+            .clone()
+            .oneshot(
+                Request::options(uri)
+                    .header(header::ORIGIN, "https://client.example")
+                    .header(header::ACCESS_CONTROL_REQUEST_METHOD, "GET")
+                    .header(
+                        header::ACCESS_CONTROL_REQUEST_HEADERS,
+                        "mcp-protocol-version",
+                    )
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert!(
+            preflight.status().is_success(),
+            "{uri}: {}",
+            preflight.status()
+        );
+        assert_eq!(
+            preflight.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN],
+            "*"
+        );
         assert_eq!(doc["issuer"], "https://home.example", "{uri}");
         assert_eq!(strings(&doc["code_challenge_methods_supported"]), ["S256"]);
         assert_eq!(strings(&doc["response_types_supported"]), ["code"]);
@@ -141,12 +165,15 @@ async fn api_resource_metadata_points_at_issuer() {
     let fx = Fixture::new().await;
     let router = router(&fx).await;
 
-    // RFC 9728: at the bare well-known path (spec) and suffixed with the
-    // resource's path.
-    for uri in [
-        "/.well-known/oauth-protected-resource",
-        "/.well-known/oauth-protected-resource/api",
-    ] {
+    // RFC 9728 §3.1: the well-known segment goes before the resource's path.
+    let (status, _, _) = get(&router, "/.well-known/oauth-protected-resource").await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "the origin itself is no resource"
+    );
+    {
+        let uri = "/.well-known/oauth-protected-resource/api";
         let (status, _, doc) = get(&router, uri).await;
         assert_eq!(status, StatusCode::OK, "{uri}");
         assert_eq!(doc["resource"], "https://home.example/api");

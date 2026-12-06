@@ -113,10 +113,9 @@ pub const PAGE_PATHS: &[&str] = &[
     "/account/security",
     "/account/security/{*rest}",
     "/static/{*rest}",
-    "/oauth/{*rest}",
+    "/oauth/jwks.json",
     "/.well-known/oauth-authorization-server",
     "/.well-known/openid-configuration",
-    "/.well-known/oauth-protected-resource",
     "/.well-known/oauth-protected-resource/api",
 ];
 

@@ -17,11 +17,11 @@ The server SHALL publish RFC 8414 metadata at `/.well-known/oauth-authorization-
 
 ### Requirement: Discovery links and resource metadata
 
-Identity SHALL serve RFC 9728 Protected Resource Metadata for the core API at `/.well-known/oauth-protected-resource` (`resource` = `<public_url>/api`, `authorization_servers` = [`public_url`], `scopes_supported`, `bearer_methods_supported: ["header"]`), and SHALL add `links` entries `oauth-authorization-server` and `openid-configuration` to `/.well-known/stube`.
+Identity SHALL serve RFC 9728 Protected Resource Metadata for the core API at `/.well-known/oauth-protected-resource/api` (RFC 9728 §3.1; `resource` = `<public_url>/api`, `authorization_servers` = [`public_url`], `scopes_supported`, `bearer_methods_supported: ["header"]`), and SHALL add `links` entries `oauth-authorization-server` and `openid-configuration` to `/.well-known/stube`.
 
 #### Scenario: Resource metadata for /api
 
-- **WHEN** a client calls `GET /.well-known/oauth-protected-resource`
+- **WHEN** a client calls `GET /.well-known/oauth-protected-resource/api`
 - **THEN** the response is 200 JSON with `resource` = `<public_url>/api` and `authorization_servers` = [`public_url`]
 
 #### Scenario: Discovery links
