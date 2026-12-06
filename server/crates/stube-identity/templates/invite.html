@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Join {{ household }}{% endblock %}
+{% block content %}
+<h1>Join {{ household }}</h1>
+<p>You are invited to join {{ household }} as {{ role }}.</p>
+{% if let Some(message) = message %}<p class="error" role="alert">{{ message }}</p>{% endif %}
+{% if signed_in %}
+<form method="post" action="{{ action }}">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<button type="submit" class="primary">Join {{ household }}</button>
+</form>
+{% else %}
+<p>Already have an account? <a href="{{ login_link }}">Sign in</a> first, then come back to this link.</p>
+<h2>Create an account</h2>
+<p>Next you add {% if passkeys_available %}a passkey, or {% endif %}a password and an authenticator code.</p>
+<form method="post" action="{{ action }}">
+<label for="username">Username</label>
+<input id="username" name="username" value="{{ username }}" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="64" required>
+<label for="display_name">Your name</label>
+<input id="display_name" name="display_name" value="{{ display_name }}" autocomplete="name" maxlength="200" required>
+<button type="submit" class="primary">Create account and join</button>
+</form>
+{% endif %}
+{% endblock %}

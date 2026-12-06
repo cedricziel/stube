@@ -29,11 +29,20 @@ use crate::oauth::clients::ClientKind;
 /// The CSRF form ID of the authorization page.
 const FORM: &str = "authorize";
 
-/// Where sign-in may return to: only a resumed authorization request.
+/// Where sign-in may return to: a resumed authorization request or an
+/// invitation page.
 #[must_use]
 pub(super) fn valid_next(next: &str) -> Option<&str> {
-    (next.starts_with("/oauth/authorize?") && !next.contains(|c: char| c == '\\' || c.is_control()))
-        .then_some(next)
+    let authorize = next.starts_with("/oauth/authorize?")
+        && !next.contains(|c: char| c == '\\' || c.is_control());
+    // An invitation link: a bare token of base64url characters only.
+    let invite = next.strip_prefix("/invite/").is_some_and(|token| {
+        !token.is_empty()
+            && token
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    });
+    (authorize || invite).then_some(next)
 }
 
 fn error_page(detail: &str) -> Response {
@@ -630,12 +639,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn next_must_resume_an_authorization() {
+    fn next_is_an_authorization_or_invitation() {
         assert!(valid_next("/oauth/authorize?client_id=x").is_some());
         assert!(valid_next("/").is_none());
         assert!(valid_next("//evil.example/oauth/authorize?").is_none());
         assert!(valid_next("https://evil.example/oauth/authorize?").is_none());
         assert!(valid_next("/oauth/authorize?\\x").is_none());
+        assert!(valid_next("/invite/AbC-_9").is_some());
+        assert!(valid_next("/invite/").is_none());
+        assert!(valid_next("/invite/x/../../evil").is_none());
+        assert!(valid_next("/invite/x?next=//evil").is_none());
     }
 
     #[test]

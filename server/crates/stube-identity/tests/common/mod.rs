@@ -127,7 +127,12 @@ impl Fixture {
                 self.sealer.clone(),
                 self.bootstrap(),
                 self.clock.clone(),
-            ),
+            )
+            .with_invitations(stube_identity::invitations::Invitations::new(
+                self.db().clone(),
+                authenticator::ORIGIN.parse().unwrap(),
+                self.clock.clone(),
+            )),
         )
         .router()
     }

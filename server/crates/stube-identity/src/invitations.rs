@@ -5,13 +5,13 @@
 
 use std::sync::Arc;
 
-use stube_db::Db;
+use stube_db::{Db, InstanceTx};
 use stube_sdk::{AccountId, HouseholdId, Role};
 use time::{Duration, OffsetDateTime};
 use url::Url;
 use uuid::Uuid;
 
-use crate::accounts::{AccountError, Accounts, parse_role, role_str};
+use crate::accounts::{AccountError, Accounts, NewAccount, parse_role, role_str};
 use crate::clock::Clock;
 use crate::crypto::{OpaqueKind, OpaqueToken};
 
@@ -184,6 +184,28 @@ impl Invitations {
         Ok(())
     }
 
+    /// The household name and role of the live invitation `token` names,
+    /// for the invitation page; `None` for every invalid token alike.
+    ///
+    /// # Errors
+    ///
+    /// [`AccountError::Db`] when the database fails.
+    pub async fn preview(&self, token: &str) -> Result<Option<Preview>, AccountError> {
+        let Some(token) = OpaqueToken::parse(OpaqueKind::Bare, token) else {
+            return Ok(None);
+        };
+        let mut tx = self.db.instance_tx().await?;
+        let live = live(&mut tx, &token, self.clock.now()).await?;
+        tx.commit().await?;
+        let Some(live) = live else {
+            return Ok(None);
+        };
+        Ok(Some(Preview {
+            household_name: live.household_name,
+            role: live.role,
+        }))
+    }
+
     /// Admits `account` with the invitation `token` names, counting one use
     /// in the same transaction.
     ///
@@ -195,42 +217,120 @@ impl Invitations {
     /// refusals of [`Accounts::add_member`].
     pub async fn accept(&self, token: &str, account: AccountId) -> Result<Accepted, AccountError> {
         let token = OpaqueToken::parse(OpaqueKind::Bare, token).ok_or(AccountError::NotFound)?;
-        let hash = token.hash();
         let now = self.clock.now();
         let mut tx = self.db.instance_tx().await?;
-        // Every invalid token is refused here, before membership is looked
-        // at, so an existing member learns nothing about a dead link.
-        let row: Option<(HouseholdId, String)> = sqlx::query_as(
-            "SELECT i.household_id, i.role FROM core.invitations i \
-             JOIN core.households h ON h.id = i.household_id \
-             LEFT JOIN core.household_settings s ON s.household_id = h.id \
-             WHERE i.token_hash = $1 AND h.deleted_at IS NULL AND s.suspended_at IS NULL \
-               AND i.revoked_at IS NULL AND i.expires_at > $2 AND i.uses < i.max_uses",
-        )
-        .bind(hash.as_bytes().as_slice())
-        .bind(now)
-        .fetch_optional(tx.conn())
-        .await?;
-        let (household, role) = row.ok_or(AccountError::NotFound)?;
-        let role = parse_role(&role)?;
-        // Account, then household (the lock order every operation
-        // follows), then the invitation: the conditional update counts
-        // the use only while one is left, so of concurrent accepts of the
-        // last use one wins and the others roll their membership back.
-        Accounts::add_member_in(&mut tx, household, account, role).await?;
-        let counted = sqlx::query(
-            "UPDATE core.invitations SET uses = uses + 1 \
-             WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > $2 \
-               AND uses < max_uses",
-        )
-        .bind(hash.as_bytes().as_slice())
-        .bind(now)
-        .execute(tx.conn())
-        .await?;
-        if counted.rows_affected() == 0 {
-            return Err(AccountError::NotFound);
-        }
+        let live = live(&mut tx, &token, now)
+            .await?
+            .ok_or(AccountError::NotFound)?;
+        let accepted = admit(&mut tx, &token, now, &live, account).await?;
         tx.commit().await?;
-        Ok(Accepted { household, role })
+        Ok(accepted)
     }
+
+    /// Creates the account `new` and admits it with the invitation `token`
+    /// names, all in one transaction: a dead link creates no account, and
+    /// a taken username admits nobody.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::accept`], and the refusals of [`Accounts::create`].
+    pub async fn join(
+        &self,
+        token: &str,
+        new: NewAccount,
+    ) -> Result<(AccountId, Accepted), AccountError> {
+        let token = OpaqueToken::parse(OpaqueKind::Bare, token).ok_or(AccountError::NotFound)?;
+        let now = self.clock.now();
+        let mut tx = self.db.instance_tx().await?;
+        let live = live(&mut tx, &token, now)
+            .await?
+            .ok_or(AccountError::NotFound)?;
+        let account = Accounts::create_in(&mut tx, new).await?.id;
+        let accepted = admit(&mut tx, &token, now, &live, account).await?;
+        tx.commit().await?;
+        Ok((account, accepted))
+    }
+}
+
+/// What the invitation page shows before anyone accepts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Preview {
+    /// The household's name.
+    pub household_name: String,
+    /// The role the invitation grants.
+    pub role: Role,
+}
+
+/// A live invitation, read without a lock.
+struct Live {
+    household: HouseholdId,
+    household_name: String,
+    role: Role,
+}
+
+/// The live invitation `token` names. Every invalid token is refused here,
+/// before membership is looked at, so an existing member learns nothing
+/// about a dead link.
+async fn live(
+    tx: &mut InstanceTx,
+    token: &OpaqueToken,
+    now: OffsetDateTime,
+) -> Result<Option<Live>, AccountError> {
+    let row: Option<(HouseholdId, String, String)> = sqlx::query_as(
+        "SELECT i.household_id, h.name, i.role FROM core.invitations i \
+         JOIN core.households h ON h.id = i.household_id \
+         LEFT JOIN core.household_settings s ON s.household_id = h.id \
+         WHERE i.token_hash = $1 AND h.deleted_at IS NULL AND s.suspended_at IS NULL \
+           AND i.revoked_at IS NULL AND i.expires_at > $2 AND i.uses < i.max_uses",
+    )
+    .bind(token.hash().as_bytes().as_slice())
+    .bind(now)
+    .fetch_optional(tx.conn())
+    .await?;
+    row.map(|(household, household_name, role)| {
+        Ok(Live {
+            household,
+            household_name,
+            role: parse_role(&role)?,
+        })
+    })
+    .transpose()
+}
+
+/// Adds `account` to the household of `live` and counts the use.
+async fn admit(
+    tx: &mut InstanceTx,
+    token: &OpaqueToken,
+    now: OffsetDateTime,
+    live: &Live,
+    account: AccountId,
+) -> Result<Accepted, AccountError> {
+    // Account, then household (the lock order every operation follows),
+    // then the invitation: the conditional update counts the use only
+    // while one is left, so of concurrent accepts of the last use one wins
+    // and the others roll their membership back.
+    Accounts::add_member_in(tx, live.household, account, live.role).await?;
+    // With the household locked, this statement sees a deletion or
+    // suspension that committed after `live` read it.
+    let counted = sqlx::query(
+        "UPDATE core.invitations i SET uses = uses + 1 \
+         WHERE i.token_hash = $1 AND i.revoked_at IS NULL AND i.expires_at > $2 \
+           AND i.uses < i.max_uses \
+           AND EXISTS (SELECT 1 FROM core.households h \
+             LEFT JOIN core.household_settings s ON s.household_id = h.id \
+             WHERE h.id = i.household_id AND h.deleted_at IS NULL \
+               AND s.suspended_at IS NULL)",
+    )
+    .bind(token.hash().as_bytes().as_slice())
+    .bind(now)
+    .execute(tx.conn())
+    .await?;
+    if counted.rows_affected() == 0 {
+        return Err(AccountError::NotFound);
+    }
+    Ok(Accepted {
+        household: live.household,
+        role: live.role,
+    })
 }
