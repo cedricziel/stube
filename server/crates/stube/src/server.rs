@@ -295,9 +295,8 @@ pub async fn serve(
     let admin = Admin::bind(&core, &metrics, &health).await?;
 
     // One shutdown signal for the server, a startup and module starts in progress.
-    let stopped = stop_signal(shutdown);
-    let server = spawn_server(listener, app, stopped.clone(), readiness.clone());
-    let signalled = stopped;
+    let signalled = stop_signal(shutdown);
+    let server = spawn_server(listener, app, signalled.clone(), readiness.clone());
     let until_stopped = || {
         let mut signalled = signalled.clone();
         async move {
@@ -362,8 +361,7 @@ pub async fn serve(
     until_stopped().await;
     let outcome = finish(server, &abort, core.server.shutdown_timeout).await;
     stop_modules(&started).await;
-    drop(identity);
-    drop(idempotency_sweeper);
+    drop((identity, idempotency_sweeper));
     services.db.pool().close().await;
     // Last: probes and scrapes keep working while the public listener drains.
     Admin::shutdown(admin).await;

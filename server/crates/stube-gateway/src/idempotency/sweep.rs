@@ -9,7 +9,7 @@ use stube_db::{Db, DbError};
 const SWEEP_INTERVAL: Duration = Duration::from_secs(10 * 60);
 
 /// Records deleted per transaction.
-const BATCH: u64 = 1000;
+const BATCH: i64 = 1000;
 
 /// Deletes every record past its `expires_at`, batch after batch; returns how many.
 ///
@@ -24,13 +24,13 @@ pub async fn sweep_expired(db: &Db) -> Result<u64, DbError> {
             "DELETE FROM core.idempotency_keys WHERE ctid IN ( \
                SELECT ctid FROM core.idempotency_keys WHERE expires_at < now() LIMIT $1)",
         )
-        .bind(i64::try_from(BATCH).unwrap_or(i64::MAX))
+        .bind(BATCH)
         .execute(tx.conn())
         .await?
         .rows_affected();
         tx.commit().await?;
         deleted += batch;
-        if batch < BATCH {
+        if batch < BATCH.unsigned_abs() {
             return Ok(deleted);
         }
     }

@@ -87,7 +87,7 @@ impl RecordKey {
     /// bytes that cannot run into what follows them.
     fn owner(&self) -> Vec<u8> {
         let client = self.client_id.as_bytes();
-        let mut bytes = Vec::with_capacity(36 + client.len() + 32);
+        let mut bytes = Vec::new();
         bytes.extend_from_slice(self.household.uuid().as_bytes());
         bytes.extend_from_slice(self.principal_id.as_bytes());
         bytes.extend_from_slice(
@@ -130,6 +130,10 @@ struct Lock {
 
 /// The existing record `begin` found.
 #[derive(sqlx::FromRow)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "one field per column of the row `begin` reads"
+)]
 struct Existing {
     fingerprint: Vec<u8>,
     completed: bool,
@@ -212,14 +216,12 @@ impl Idempotency for PgIdempotency {
                     return Err(Problem::core(CoreProblem::IdempotencyKeyReused));
                 }
                 if existing.completed {
-                    let mut response = stored(&existing)?;
-                    if existing.sealed {
-                        let seal = seal.unwrap_or_else(|| self.sealing_key(&record, key.key));
-                        response.body = Bytes::from(seal.open(&record.aad(), &response.body).map_err(|error| {
-                            tracing::error!(%error, "a sealed idempotency record does not open");
-                            Problem::core(CoreProblem::Internal)
-                        })?);
-                    }
+                    // A record keeps the sealing it was stored with, whatever the
+                    // route says now.
+                    let unseal = existing
+                        .sealed
+                        .then(|| seal.unwrap_or_else(|| self.sealing_key(&record, key.key)));
+                    let response = stored(existing, unseal.as_ref(), &record)?;
                     tx.commit().await?;
                     return Ok(IdemBegin::Replay(response));
                 }
@@ -342,15 +344,26 @@ async fn delete(
         .map_err(|e| Problem::internal(&e))
 }
 
-/// The completed record's response.
-fn stored(existing: &Existing) -> Result<StoredResponse, Problem> {
-    let (Some(status), Some(headers)) = (existing.status, &existing.headers) else {
+/// The completed record's response, its body opened with `unseal` when sealed.
+fn stored(
+    existing: Existing,
+    unseal: Option<&DerivedKey>,
+    record: &RecordKey,
+) -> Result<StoredResponse, Problem> {
+    let (Some(status), Some(headers)) = (existing.status, existing.headers) else {
         tracing::error!("a completed idempotency record has no response");
         return Err(Problem::core(CoreProblem::Internal));
     };
+    let mut body = existing.body.unwrap_or_default();
+    if let Some(key) = unseal {
+        body = key.open(&record.aad(), &body).map_err(|error| {
+            tracing::error!(%error, "a sealed idempotency record does not open");
+            Problem::core(CoreProblem::Internal)
+        })?;
+    }
     Ok(StoredResponse {
         status: u16::try_from(status).map_err(|e| Problem::internal(&e))?,
-        headers: serde_json::from_str(headers).map_err(|e| Problem::internal(&e))?,
-        body: Bytes::from(existing.body.clone().unwrap_or_default()),
+        headers: serde_json::from_str(&headers).map_err(|e| Problem::internal(&e))?,
+        body: Bytes::from(body),
     })
 }
