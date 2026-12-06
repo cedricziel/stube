@@ -12,6 +12,12 @@ use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
+use opentelemetry_proto::tonic::collector::trace::v1::trace_service_server::{
+    TraceService, TraceServiceServer,
+};
+use opentelemetry_proto::tonic::collector::trace::v1::{
+    ExportTraceServiceRequest, ExportTraceServiceResponse,
+};
 use opentelemetry_sdk::trace::{InMemorySpanExporter, SpanData};
 use serde_json::Value;
 use stube::config::{LogFormat, ObservabilityConfig};
@@ -296,4 +302,82 @@ impl Drop for PanicHookGuard {
             std::panic::set_hook(previous);
         }
     }
+}
+
+/// A fake OTLP collector that keeps every trace export request.
+#[derive(Clone, Default)]
+struct Collector(Arc<Mutex<Vec<ExportTraceServiceRequest>>>);
+
+#[tonic::async_trait]
+impl TraceService for Collector {
+    async fn export(
+        &self,
+        request: tonic::Request<ExportTraceServiceRequest>,
+    ) -> Result<tonic::Response<ExportTraceServiceResponse>, tonic::Status> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(request.into_inner());
+        Ok(tonic::Response::new(ExportTraceServiceResponse::default()))
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn exports_spans_to_configured_collector() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let collector = Collector::default();
+    tokio::spawn(
+        tonic::transport::Server::builder()
+            .add_service(TraceServiceServer::new(collector.clone()))
+            .serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(listener)),
+    );
+    let mut config = ObservabilityConfig::default();
+    config.otlp_endpoint = Some(format!("http://{address}").parse().unwrap());
+    let (dispatch, telemetry) = Telemetry::subscriber(
+        &config,
+        EnvFilter::new("info"),
+        Captured::default(),
+        Redactor::default(),
+    );
+    assert!(telemetry.exports(), "{:?}", telemetry.export_error());
+
+    {
+        let _guard = tracing::dispatcher::set_default(&dispatch);
+        assert_eq!(
+            send(Request::get("/healthz").body(Body::empty()).unwrap()).await,
+            StatusCode::OK
+        );
+    }
+    // Flushes the batch to the collector.
+    tokio::task::spawn_blocking(move || telemetry.shutdown())
+        .await
+        .unwrap();
+
+    let requests = collector
+        .0
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    let resource_spans: Vec<_> = requests.iter().flat_map(|r| &r.resource_spans).collect();
+    let service_names: Vec<_> = resource_spans
+        .iter()
+        .flat_map(|rs| rs.resource.iter().flat_map(|r| &r.attributes))
+        .filter(|kv| kv.key == "service.name")
+        .map(|kv| format!("{:?}", kv.value))
+        .collect();
+    assert!(
+        service_names.iter().any(|v| v.contains("\"stube\"")),
+        "{service_names:?}"
+    );
+    let span_names: Vec<_> = resource_spans
+        .iter()
+        .flat_map(|rs| &rs.scope_spans)
+        .flat_map(|ss| &ss.spans)
+        .map(|span| span.name.clone())
+        .collect();
+    assert!(
+        span_names.iter().any(|n| n == "GET /healthz"),
+        "{span_names:?}"
+    );
 }
