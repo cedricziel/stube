@@ -3,6 +3,7 @@
 pub mod config;
 pub mod core_module;
 pub mod discovery;
+pub mod startup;
 pub mod telemetry;
 
 use std::any::Any;
@@ -22,13 +23,24 @@ use tower_http::catch_panic::CatchPanicLayer;
 /// Builds the HTTP router serving `discovery` and `extra_routes` (module and core-crate
 /// routes).
 pub fn app(discovery: Discovery, extra_routes: Router) -> Router {
+    app_with_readiness(discovery, extra_routes, startup::Readiness::ready())
+}
+
+/// Like [`app`], answering `not-ready` until `readiness` says startup completed.
+pub fn app_with_readiness(
+    discovery: Discovery,
+    extra_routes: Router,
+    readiness: startup::Readiness,
+) -> Router {
     let core = Router::new()
         .route("/healthz", get(|| async { Json(json!({"status": "ok"})) }))
         .route("/.well-known/stube", get(move || async move { discovery }))
         .merge(extra_routes);
     let handled = with_problem_handling(core).layer(middleware::map_response(add_trace_id));
-    // Request spans outermost, so panics, fallbacks and the trace id step run inside them.
-    telemetry::with_request_spans(handled)
+    let gated = startup::with_readiness_gate(handled, readiness);
+    // Request spans outermost, so panics, fallbacks, the trace id step and requests turned
+    // away during startup all run inside them.
+    telemetry::with_request_spans(gated)
 }
 
 /// Adds the request's `trace_id` to every `internal` problem, so a user can quote it and
@@ -349,6 +361,20 @@ mod tests {
                 (vec!["core"], "openid-configuration"),
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn healthz_ok_while_database_down() {
+        // A server that is still starting (the database has not answered yet).
+        let readiness = startup::Readiness::new();
+        let gated = startup::with_readiness_gate(default_app(), readiness);
+
+        let (status, body) = get(gated.clone(), "/healthz").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, json!({"status": "ok"}));
+        let (status, body) = get(gated, "/.well-known/stube").await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(body["type"], "urn:stube:problem:not-ready");
     }
 
     #[tokio::test]

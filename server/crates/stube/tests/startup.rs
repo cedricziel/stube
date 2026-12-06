@@ -1,0 +1,77 @@
+//! Startup against an unreachable database: the listener answers first, and failures
+//! name what to fix without leaking the database password.
+#![expect(
+    clippy::unwrap_used,
+    reason = "test helpers outside #[test] functions fail loudly on setup errors"
+)]
+
+mod common;
+
+use std::net::TcpListener;
+use std::process::Output;
+use std::time::Duration;
+
+use common::{closed_port, get, server, spawn, wait_for};
+
+#[test]
+fn routes_return_not_ready_with_retry_after_during_startup() {
+    let addr = format!("127.0.0.1:{}", closed_port());
+    let url = format!("postgres://stube:secret@127.0.0.1:{}/stube", closed_port());
+    let mut child = spawn(&addr, Some(&url), "60s");
+
+    let health = wait_for(&addr, "/healthz", Duration::from_secs(30), |_| true);
+    assert!(health.starts_with("HTTP/1.1 200"), "{health}");
+
+    let discovery = get(&addr, "/.well-known/stube").unwrap();
+    assert!(discovery.starts_with("HTTP/1.1 503"), "{discovery}");
+    assert!(
+        discovery.to_ascii_lowercase().contains("retry-after: 5"),
+        "{discovery}"
+    );
+    assert!(
+        discovery.contains("urn:stube:problem:not-ready"),
+        "{discovery}"
+    );
+
+    // Shutdown does not wait for a startup that cannot finish.
+    let status = child.terminate(Duration::from_secs(10));
+    assert!(status.is_some_and(|s| s.success()), "{status:?}");
+}
+
+#[test]
+fn missing_database_url_names_the_env_var() {
+    let addr = format!("127.0.0.1:{}", closed_port());
+
+    let (mut command, _dir) = server(&addr, None, "1s");
+    let output = command.output().unwrap();
+
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("STUBE_DATABASE__URL"), "{stderr}");
+    assert!(TcpListener::bind(&addr).is_ok(), "the listener was bound");
+}
+
+#[test]
+fn refused_connection_error_hides_password() {
+    let addr = format!("127.0.0.1:{}", closed_port());
+    let url = format!(
+        "postgres://stube:hunter2-secret@127.0.0.1:{}/stube",
+        closed_port()
+    );
+
+    let Output {
+        status,
+        stdout,
+        stderr,
+    } = server(&addr, Some(&url), "1s").0.output().unwrap();
+
+    assert_eq!(status.code(), Some(1));
+    let logs = format!(
+        "{}{}",
+        String::from_utf8_lossy(&stdout),
+        String::from_utf8_lossy(&stderr)
+    );
+    assert!(logs.contains("database"), "{logs}");
+    assert!(logs.to_lowercase().contains("refused"), "{logs}");
+    assert!(!logs.contains("hunter2"), "{logs}");
+}

@@ -11,6 +11,7 @@ rust-version = "1.90"
 publish = false
 
 [workspace.dependencies]
+stube-db = { path = "server/crates/stube-db" }
 stube-sdk = { path = "server/crates/stube-sdk" }
 prometheus-client = "0.26.0"
 serde = { version = "1.0.229", features = ["derive"] }
