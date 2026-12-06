@@ -1,12 +1,14 @@
 <script lang="ts">
   import { Icon, IconButton } from "@stube/ui";
-  import type { FileNode } from "./api.ts";
+  import type { Activity, FileNode } from "./api.ts";
   import { type Formats, iconOf, kindOf } from "./format.ts";
+  import RecentActivity from "./RecentActivity.svelte";
 
   let {
     node,
     label,
     formats,
+    loadActivity,
     onclose,
   }: {
     /** The selected item, or the folder itself. */
@@ -14,6 +16,10 @@
     /** The node's name, or its space's for a space's root folder. */
     label: string;
     formats: Formats;
+    loadActivity: (
+      object: string,
+      signal: AbortSignal,
+    ) => Promise<readonly Activity[]>;
     onclose: () => void;
   } = $props();
 </script>
@@ -44,6 +50,7 @@
       <dd>Unavailable</dd>
     {/if}
   </dl>
+  <RecentActivity load={loadActivity} object={node.id} {formats} />
 </aside>
 
 <style>

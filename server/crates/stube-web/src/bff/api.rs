@@ -8,13 +8,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use http::Method;
 use stube_gateway::{WebCredential, WebSessionAuthenticator};
-use stube_identity::web::{AccessToken, WebTokenError};
+use stube_identity::web::{AccessToken, WebGrant, WebTokenError};
 use stube_sdk::{BoxFuture, CoreProblem, Problem};
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use super::BffServices;
-use super::store::{self, Family};
+use super::store::{self, Family, StoreError};
 
 /// Paths under this prefix use the session's admin family, if it has one.
 const ADMIN_PREFIX: &str = "/api/v1/admin/";
@@ -51,24 +51,30 @@ impl Default for TokenCache {
 
 struct Cached {
     token: Arc<AccessToken>,
+    /// The family the token is of: a family replaced through another
+    /// process leaves its token here, and the row names the new one.
+    sid: Uuid,
     /// When the token is no longer handed out.
     stale_at: OffsetDateTime,
 }
 
 impl TokenCache {
-    fn get(&self, key: (Uuid, Family), now: OffsetDateTime) -> Option<Arc<AccessToken>> {
+    /// The cached access token of `key`, if it is of family `sid` and not
+    /// stale at `now`.
+    fn get(&self, key: (Uuid, Family), sid: Uuid, now: OffsetDateTime) -> Option<Arc<AccessToken>> {
         let tokens = self.tokens.lock().unwrap_or_else(PoisonError::into_inner);
         tokens
             .get(&key)
-            .filter(|cached| cached.stale_at > now)
+            .filter(|cached| cached.sid == sid && cached.stale_at > now)
             .map(|cached| Arc::clone(&cached.token))
     }
 
-    /// Caches `token`, which identity issued at `now` for `expires_in`
-    /// seconds, dropping every stale token.
+    /// Caches `token` of family `sid`, which identity issued at `now` for
+    /// `expires_in` seconds, dropping every stale token.
     fn put(
         &self,
         key: (Uuid, Family),
+        sid: Uuid,
         token: AccessToken,
         expires_in: i64,
         now: OffsetDateTime,
@@ -80,6 +86,7 @@ impl TokenCache {
             key,
             Cached {
                 token: Arc::clone(&token),
+                sid,
                 stale_at: now + Duration::seconds(expires_in) - EARLY,
             },
         );
@@ -112,15 +119,20 @@ pub struct WebSessions {
 }
 
 impl BffServices {
-    /// Caches `token`, issued just now for `expires_in` seconds, as the
-    /// access token of `family` of session `id`.
+    /// Caches the access token of `grant`, issued just now, as that of
+    /// `family` of session `id`.
     pub(crate) fn cache_access_token(
         &self,
         key: (Uuid, Family),
-        token: AccessToken,
-        expires_in: i64,
+        grant: WebGrant,
     ) -> Arc<AccessToken> {
-        self.cache.put(key, token, expires_in, self.clock.now())
+        self.cache.put(
+            key,
+            grant.sid,
+            grant.access_token,
+            grant.expires_in,
+            self.clock.now(),
+        )
     }
 
     /// A permit of [`TokenCache::second_connections`]: work that holds a
@@ -133,6 +145,52 @@ impl BffServices {
             .acquire_owned()
             .await
             .ok()
+    }
+
+    /// Puts `grant`'s family in place of `family` of session `id` and
+    /// revokes the family it replaces; `false` when the session is gone. The
+    /// family's refresh flight is held throughout, so no refresh of this
+    /// process caches a token of the old family afterwards. A grant that is
+    /// not stored is revoked.
+    pub(crate) async fn replace_family(
+        &self,
+        id: Uuid,
+        family: Family,
+        grant: WebGrant,
+    ) -> Result<bool, StoreError> {
+        let Some(refresh) = grant
+            .refresh_token
+            .as_ref()
+            .map(|t| zeroize::Zeroizing::new(t.expose().to_owned()))
+        else {
+            return Ok(false);
+        };
+        let key = (id, family);
+        let _flight = self.cache.flight(key).lock_owned().await;
+        let old = match store::replace_family(self, id, family, &grant, &refresh).await {
+            Ok(Some(old)) => old,
+            Ok(None) => {
+                self.revoke_quietly(&refresh, family).await;
+                return Ok(false);
+            }
+            Err(error) => {
+                self.revoke_quietly(&refresh, family).await;
+                return Err(error);
+            }
+        };
+        self.cache_access_token(key, grant);
+        if let Some(old) = old {
+            self.revoke_quietly(&old, family).await;
+        }
+        Ok(true)
+    }
+
+    /// Revokes `refresh`'s family, logging a failure: the token is stored
+    /// nowhere, so it cannot be used, and the family lapses on its own.
+    pub(crate) async fn revoke_quietly(&self, refresh: &str, family: Family) {
+        if let Err(error) = self.tokens.revoke(refresh).await {
+            tracing::warn!(%error, ?family, "could not revoke a web session token family");
+        }
     }
 
     /// Forgets the cached access tokens of session `id`.
@@ -151,7 +209,7 @@ impl WebSessions {
         Self { bff: services }
     }
 
-    /// The access token of `family` of session `id`: the cached one, else a
+    /// The access token of `family` `sid` of session `id`: the cached one, else a
     /// refreshed one; `None` when the family is gone. One request of this
     /// process refreshes at a time, and the refresh runs to its end even if
     /// the request is dropped: identity has rotated the refresh token, and
@@ -160,14 +218,15 @@ impl WebSessions {
         &self,
         id: Uuid,
         family: Family,
+        sid: Uuid,
     ) -> Result<Option<Arc<AccessToken>>, Problem> {
         let key = (id, family);
-        if let Some(token) = self.bff.cache.get(key, self.bff.clock.now()) {
+        if let Some(token) = self.bff.cache.get(key, sid, self.bff.clock.now()) {
             return Ok(Some(token));
         }
         let refreshing = self.bff.cache.flight(key).lock_owned().await;
         // The request that held the lock may have refreshed.
-        if let Some(token) = self.bff.cache.get(key, self.bff.clock.now()) {
+        if let Some(token) = self.bff.cache.get(key, sid, self.bff.clock.now()) {
             return Ok(Some(token));
         }
         let bff = self.bff.clone();
@@ -201,7 +260,7 @@ async fn refresh(
     let refresh = match store::lock_refresh(bff, &mut tx, id, family).await {
         Ok(Some(refresh)) => refresh,
         Ok(None) => return Ok(None),
-        Err(store::StoreError::Open) => {
+        Err(StoreError::Open) => {
             tracing::warn!(?family, "a web session's refresh token does not open");
             return drop_family(bff, tx, (id, family)).await;
         }
@@ -226,11 +285,7 @@ async fn refresh(
         .await
         .map_err(store_failed)?;
     tx.commit().await.map_err(store_failed)?;
-    Ok(Some(bff.cache_access_token(
-        (id, family),
-        grant.access_token,
-        grant.expires_in,
-    )))
+    Ok(Some(bff.cache_access_token((id, family), grant)))
 }
 
 /// Ends `family` of session `id` and forgets its access token: `None`.
@@ -260,11 +315,19 @@ impl WebSessionAuthenticator for WebSessions {
                 .map_err(store_failed)?
                 .ok_or_else(unauthenticated)?;
             let mut token = None;
-            if session.has_admin && path.starts_with(ADMIN_PREFIX) {
-                token = self.access_token(session.id, Family::Admin).await?;
+            if let Some(admin_sid) = session.admin_sid
+                && path.starts_with(ADMIN_PREFIX)
+            {
+                token = self
+                    .access_token(session.id, Family::Admin, admin_sid)
+                    .await?;
             }
-            if token.is_none() {
-                token = self.access_token(session.id, Family::Household).await?;
+            if token.is_none()
+                && let Some(sid) = session.sid
+            {
+                token = self
+                    .access_token(session.id, Family::Household, sid)
+                    .await?;
             }
             let token = token.ok_or_else(unauthenticated)?;
             Ok(WebCredential::new(
@@ -279,7 +342,7 @@ fn unauthenticated() -> Problem {
     Problem::core(CoreProblem::Unauthenticated)
 }
 
-fn store_failed(error: impl Into<store::StoreError>) -> Problem {
+fn store_failed(error: impl Into<StoreError>) -> Problem {
     let error = error.into();
     tracing::error!(%error, "could not use a web session");
     Problem::core(CoreProblem::NotReady)

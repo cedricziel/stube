@@ -3,9 +3,11 @@ import { fireEvent, waitFor } from "@testing-library/dom";
 import { afterEach, describe, expect, it } from "vitest";
 import { mount } from "../src/index.ts";
 import {
+  HOME,
   SPACES,
   fileId,
   filesContext,
+  folder,
   folderId,
   node,
 } from "./fixtures.ts";
@@ -162,5 +164,52 @@ describe("Files places", () => {
     expect(row.textContent).toContain("Removals held");
     fireEvent.click(link(admin.el, "Shared with me"));
     expect(admin.ctx.calls.navigate.at(-1)?.path).toBe("/shared");
+  });
+
+  it("details_show_recent_activity", async () => {
+    const { el } = open(`/folder/${TRIPS.id}`, {
+      ...folder(TRIPS, [], [node(HOME, "")]),
+      [`GET /api/v1/activity?object=${encodeURIComponent(TRIPS.id)}&limit=5`]: {
+        type: "OrderedCollectionPage",
+        orderedItems: [
+          {
+            type: "Update",
+            actor: { type: "Person", id: GRACE, name: "Grace" },
+            object: { id: TRIPS.id },
+            published: "2026-12-02T10:00:00Z",
+          },
+          {
+            type: "Delete",
+            actor: { type: "Person", id: GRACE, name: "Grace" },
+            object: { id: fileId(45), name: "plan.pdf" },
+            published: "2026-12-01T12:00:00Z",
+          },
+          {
+            type: "Create",
+            actor: { type: "Person", id: GRACE },
+            object: { id: TRIPS.id },
+            published: "2026-12-01T10:00:00Z",
+          },
+        ],
+      },
+    });
+    const details = await waitFor(() => {
+      const button = el.querySelector<HTMLElement>(
+        "button[aria-label=Details]",
+      );
+      if (!button) throw new Error("no details button");
+      return button;
+    });
+    fireEvent.click(details);
+    await waitFor(() => {
+      const items = [...el.querySelectorAll("aside .activity li")].map((li) =>
+        li.textContent.replace(/\s+/g, " ").trim(),
+      );
+      expect(items).toEqual([
+        "Grace changed it Dec 2, 2026, 10:00 AM",
+        "Grace trashed plan.pdf Dec 1, 2026, 12:00 PM",
+        "Someone created it Dec 1, 2026, 10:00 AM",
+      ]);
+    });
   });
 });

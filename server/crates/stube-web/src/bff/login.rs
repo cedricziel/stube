@@ -15,7 +15,7 @@ use stube_identity::oauth::clients::{WEB_CALLBACK_PATH, WEB_CLIENT_ID};
 
 use super::flow::{self, Flow, Mode, Purpose};
 use super::return_to::validate_return_to;
-use super::{BffServices, cookies, failure_page, page_headers, set_cookie};
+use super::{BffServices, cookie, cookies, failure_page, page_headers, set_cookie, store};
 
 /// The scopes of a household sign-in besides the modules'.
 const HOUSEHOLD_SCOPES: &str =
@@ -83,6 +83,11 @@ pub(super) async fn login(
         purpose,
         mode,
         return_to,
+        // The login request is same-origin, so it carries the session
+        // cookie; the callback may not.
+        session: (purpose != Purpose::Household)
+            .then(|| cookie(&headers, store::COOKIE).map(store::cookie_hash))
+            .flatten(),
         exp: now + flow::LIFETIME_SECS,
         created_ms: i64::try_from(started.unix_timestamp_nanos() / 1_000_000).unwrap_or(i64::MAX),
     };

@@ -1,20 +1,25 @@
-//! `GET /bff/callback` (design D16, callback): finishes a household sign-in
-//! and starts the web session.
+//! `GET /bff/callback` (design D16, callback): finishes a sign-in. A
+//! household sign-in starts a web session; a step-up or scope sign-in
+//! replaces the household token family of the browser's session, and an
+//! admin sign-in stores the instance-admin family beside it, each revoking
+//! the family it replaces.
 
 use std::sync::{Arc, LazyLock};
 
 use axum::extract::{RawQuery, State};
 use axum::response::Response;
 use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD;
+use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use http::header::{CONTENT_SECURITY_POLICY, SET_COOKIE, USER_AGENT};
 use http::{HeaderMap, HeaderValue, StatusCode};
 use sha2::{Digest as _, Sha256};
-use stube_identity::web::WebTokenError;
+use stube_identity::web::{WebGrant, WebTokenError};
+use stube_sdk::principal::INSTANCE_ADMIN_SCOPE;
 use subtle::ConstantTimeEq as _;
 
 use super::flow::{self, Flow, Mode, Purpose};
 use super::return_to::validate_return_to;
+use super::store::{Family, Session};
 use super::{BffServices, STATIC_CSP, cookies, html, see_other, set_cookie, store};
 
 /// Why a sign-in failed, as the page says it.
@@ -85,46 +90,31 @@ pub(super) async fn callback(
     let Some(code) = param(&pairs, "code") else {
         return fail(StatusCode::BAD_REQUEST, None);
     };
-    if flow.purpose != Purpose::Household {
-        // Step-up, scope and admin sign-ins replace or add a family of an
-        // existing session; they follow with group 15.
-        return fail(StatusCode::BAD_REQUEST, None);
-    }
-    let grant = match bff.tokens.exchange_code(code, &flow.verifier).await {
-        Ok(grant) => grant,
-        Err(WebTokenError::InvalidGrant(reason)) => {
-            tracing::info!(reason, "web sign-in code refused");
-            return fail(StatusCode::BAD_REQUEST, None);
-        }
-        Err(error) => {
-            tracing::error!(%error, "web sign-in failed");
-            return fail(StatusCode::SERVICE_UNAVAILABLE, None);
-        }
+    // Every purpose but `household` changes the browser's live session.
+    let session = match live_session(&bff, &flow).await {
+        Ok(session) => session,
+        Err(status) => return fail(status, None),
     };
-    // In place of the ID token's nonce: the request's, from identity.
-    let nonce_matches = grant
-        .nonce
-        .as_deref()
-        .is_some_and(|n| bool::from(n.as_bytes().ct_eq(flow.nonce.as_bytes())));
-    // The session needs its refresh token to call the API later.
-    if !nonce_matches || grant.household.is_none() || grant.refresh_token.is_none() {
-        tracing::warn!("web sign-in grant does not match its flow");
-        return fail(StatusCode::BAD_REQUEST, None);
-    }
-    let user_agent = headers.get(USER_AGENT).and_then(|v| v.to_str().ok());
-    let cookie = match store::create(&bff, &grant, user_agent).await {
-        Ok((id, cookie)) => {
-            // The session's first API requests need no refresh.
-            bff.cache_access_token(
-                (id, store::Family::Household),
-                grant.access_token,
-                grant.expires_in,
-            );
-            cookie
-        }
+    let user_agent = headers
+        .get(USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    // Once the code is exchanged, the grant is stored or revoked even if the
+    // request is dropped.
+    let finishing = tokio::spawn(finish(
+        Arc::clone(&bff),
+        code.to_owned(),
+        flow.clone(),
+        session,
+        user_agent,
+    ));
+    let cookie = match finishing.await {
+        Ok(Ok(None)) => return signed_in(answer, &flow),
+        Ok(Ok(Some(cookie))) => cookie,
+        Ok(Err(status)) => return fail(status, None),
         Err(error) => {
-            tracing::error!(%error, "could not store a web session");
-            return fail(StatusCode::SERVICE_UNAVAILABLE, None);
+            tracing::error!(%error, "a web sign-in failed");
+            return fail(StatusCode::INTERNAL_SERVER_ERROR, None);
         }
     };
     // A sign-in replaces the browser's previous session.
@@ -141,6 +131,135 @@ pub(super) async fn callback(
     ) {
         answer.append(SET_COOKIE, cookie);
     }
+    signed_in(answer, &flow)
+}
+
+/// Exchanges `code` and stores the grant: for `household`, as a new web
+/// session, whose cookie it returns; otherwise as a family of `session`.
+/// A grant that is not stored is revoked.
+async fn finish(
+    bff: Arc<BffServices>,
+    code: String,
+    flow: Flow,
+    session: Option<Session>,
+    user_agent: Option<String>,
+) -> Result<Option<String>, StatusCode> {
+    let grant = grant(&bff, &code, &flow, session.as_ref()).await?;
+    if let Some(session) = session {
+        let family = if flow.purpose == Purpose::Admin {
+            Family::Admin
+        } else {
+            Family::Household
+        };
+        return match bff.replace_family(session.id, family, grant).await {
+            Ok(true) => Ok(None),
+            Ok(false) => Err(StatusCode::BAD_REQUEST),
+            Err(error) => {
+                tracing::error!(%error, "could not store a web session's token family");
+                Err(StatusCode::SERVICE_UNAVAILABLE)
+            }
+        };
+    }
+    match store::create(&bff, &grant, user_agent.as_deref()).await {
+        Ok((id, cookie)) => {
+            // The session's first API requests need no refresh.
+            bff.cache_access_token((id, Family::Household), grant);
+            Ok(Some(cookie))
+        }
+        Err(error) => {
+            tracing::error!(%error, "could not store a web session");
+            if let Some(refresh) = &grant.refresh_token {
+                bff.revoke_quietly(refresh.expose(), Family::Household)
+                    .await;
+            }
+            Err(StatusCode::SERVICE_UNAVAILABLE)
+        }
+    }
+}
+
+/// The live web session `flow` was started from, which every purpose but
+/// `household` needs; `None` for `household`.
+async fn live_session(bff: &BffServices, flow: &Flow) -> Result<Option<Session>, StatusCode> {
+    if flow.purpose == Purpose::Household {
+        return Ok(None);
+    }
+    let Some(token_hash) = flow
+        .session
+        .as_deref()
+        .and_then(|h| URL_SAFE_NO_PAD.decode(h).ok())
+    else {
+        return Err(StatusCode::BAD_REQUEST);
+    };
+    match store::find_hashed(bff, &token_hash).await {
+        Ok(Some(session)) => Ok(Some(session)),
+        Ok(None) => Err(StatusCode::BAD_REQUEST),
+        Err(error) => {
+            tracing::error!(%error, "could not read a web session");
+            Err(StatusCode::SERVICE_UNAVAILABLE)
+        }
+    }
+}
+
+/// The grant of `code`, if it is what `flow` asked for; one that is not is
+/// revoked.
+async fn grant(
+    bff: &BffServices,
+    code: &str,
+    flow: &Flow,
+    session: Option<&Session>,
+) -> Result<WebGrant, StatusCode> {
+    let grant = match bff.tokens.exchange_code(code, &flow.verifier).await {
+        Ok(grant) => grant,
+        Err(WebTokenError::InvalidGrant(reason)) => {
+            tracing::info!(reason, "web sign-in code refused");
+            return Err(StatusCode::BAD_REQUEST);
+        }
+        Err(error) => {
+            tracing::error!(%error, "web sign-in failed");
+            return Err(StatusCode::SERVICE_UNAVAILABLE);
+        }
+    };
+    // In place of the ID token's nonce: the request's, from identity.
+    let nonce_matches = grant
+        .nonce
+        .as_deref()
+        .is_some_and(|n| bool::from(n.as_bytes().ct_eq(flow.nonce.as_bytes())));
+    // The session needs its refresh token to call the API later.
+    if !nonce_matches || grant.refresh_token.is_none() || !fits(&grant, flow.purpose, session) {
+        tracing::warn!("web sign-in grant does not match its flow");
+        if let Some(refresh) = &grant.refresh_token {
+            bff.revoke_quietly(refresh.expose(), Family::Household)
+                .await;
+        }
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    Ok(grant)
+}
+
+/// Whether `grant` is what a sign-in for `purpose` asked for: for
+/// `household`, a household grant and no `session`; otherwise a grant of
+/// `session`'s account, bound to its household (`step_up`, `scope`) or
+/// carrying `instance:admin` without one (`admin`).
+fn fits(grant: &WebGrant, purpose: Purpose, session: Option<&Session>) -> bool {
+    match (purpose, session) {
+        (Purpose::Household, None) => grant.household.is_some(),
+        (Purpose::Admin, Some(session)) => {
+            grant.account == session.account
+                && grant.household.is_none()
+                && grant.scopes.iter().any(|s| s == INSTANCE_ADMIN_SCOPE)
+        }
+        (Purpose::StepUp | Purpose::Scope, Some(session)) => {
+            grant.account == session.account
+                && grant.household.is_some()
+                && grant.household == session.household
+        }
+        _ => false,
+    }
+}
+
+/// A finished sign-in: back to `return_to`, or the popup page reporting
+/// success.
+fn signed_in(answer: HeaderMap, flow: &Flow) -> Response {
     match flow.mode {
         Mode::Redirect => see_other(answer, validate_return_to(&flow.return_to)),
         Mode::Popup => popup_page(answer, Some(flow.purpose), StatusCode::OK, Ok(())),

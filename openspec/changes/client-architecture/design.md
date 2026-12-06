@@ -410,14 +410,15 @@ Following the IETF browser-based-apps BCP's backend-for-frontend pattern:
    - no path segment may be `.` or `..`; as a second guard, RFC 3986 §5.2.4 `remove_dot_segments` applied to the path must return it unchanged;
    - the path must then be exactly `/` or `/app`, or start with `/app/` (the handoff also allows exactly `/bff/handoff/done`).
    The 303 `Location` is the validated string itself; it is never decoded or rebuilt afterwards, so what the browser resolves is what was checked.
-2. Generate `state` (32 bytes), PKCE verifier, `nonce`; seal `{state, verifier, nonce, purpose, mode, return_to, exp}` with `Sealer::derive("stube/web-flow/v1", …)` into cookie `__Host-stube_web_flow_<first 8 chars of state>` (HttpOnly, Secure, SameSite=Lax because the callback may arrive through a cross-site redirect chain from an upstream identity provider, Path=/, Max-Age 600). No database row before authentication. At most 3 flow cookies; older ones are cleared.
+2. Generate `state` (32 bytes), PKCE verifier, `nonce`; seal `{state, verifier, nonce, purpose, mode, return_to, exp}` (plus, for every purpose but `household`, the SHA-256 of the `__Host-stube_web` cookie the login request carried, because the callback may arrive without that `SameSite=Strict` cookie) with `Sealer::derive("stube/web-flow/v1", …)` into cookie `__Host-stube_web_flow_<first 8 chars of state>` (HttpOnly, Secure, SameSite=Lax because the callback may arrive through a cross-site redirect chain from an upstream identity provider, Path=/, Max-Age 600). No database row before authentication. At most 3 flow cookies; older ones are cleared.
 3. Redirect to `/oauth/authorize` with `client_id=stube-web`, `response_type=code`, PKCE S256, `resource=<public_url>/api`, scopes: `openid profile email offline_access core:read core:write core:admin` plus `<m>:read <m>:write` for every instance-enabled module (household purposes) or `openid instance:admin` (admin); `max_age=0` for `step_up` and `admin`.
 
 **Callback** (`GET /bff/callback`): match the flow cookie by `state`, exchange the code through `WebTokenService` with the verifier, validate the ID token `nonce` and `sub`, then:
 
 - `household`: create a web session row and set `__Host-stube_web` (256 random bits, HttpOnly, Secure, SameSite=Strict, Path=/, Max-Age = absolute lifetime); only the SHA-256 is stored.
-- `step_up`, `scope`: replace the household token family of the existing session (revoking the old family).
-- `admin`: store the admin family next to the household family.
+- `step_up`, `scope`: replace the household token family of the session the flow names (revoking the old family).
+- `admin`: store the admin family next to the household family, replacing and revoking an earlier admin family.
+- The grant must be of the session's account and, for `step_up` and `scope`, bound to its household, or for `admin` carry `instance:admin` without one; a grant that does not fit, or is not stored, is revoked. The exchange and the store run to their end even if the request is dropped. Cached access tokens carry their family's `sid`, so a family replaced through another process is not served from a stale cache.
 - `mode=redirect`: 303 to `return_to`. `mode=popup`: a minimal page whose static script posts `{type: "stube-bff", purpose, ok}` on `BroadcastChannel("stube-bff")` and closes the popup.
 - Errors (missing or expired flow cookie, `state` mismatch, OAuth error such as `access_denied` for an account without a household) render a generic page with "Try again" and, for `access_denied`, the reason that no household membership exists.
 

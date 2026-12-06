@@ -86,6 +86,12 @@ pub(crate) struct Flow {
     pub mode: Mode,
     /// The validated return target.
     pub return_to: String,
+    /// For every purpose but `household`, the SHA-256 (base64url) of the
+    /// web session cookie `/bff/login` was sent with: the callback may
+    /// arrive through a cross-site redirect chain, which does not carry the
+    /// `SameSite=Strict` cookie.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
     /// When the flow expires, in Unix seconds.
     pub exp: i64,
     /// When the flow started, in Unix milliseconds; orders flows started

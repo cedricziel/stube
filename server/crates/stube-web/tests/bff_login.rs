@@ -302,3 +302,182 @@ async fn session_without_cookie_is_401_problem() {
     );
     let _ = ORIGIN;
 }
+
+/// The session's `(sid, admin_sid)` and the refresh families identity has
+/// not revoked.
+async fn families(h: &Harness) -> ((uuid::Uuid, Option<uuid::Uuid>), Vec<uuid::Uuid>) {
+    let mut tx = h.db().instance_tx().await.unwrap();
+    let sids = sqlx::query_as("SELECT sid, admin_sid FROM core.web_sessions")
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+    let live = sqlx::query_scalar(
+        "SELECT id FROM core.refresh_families WHERE revoked_at IS NULL ORDER BY id",
+    )
+    .fetch_all(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    (sids, live)
+}
+
+#[tokio::test]
+async fn step_up_replaces_family_and_revokes_old() {
+    let h = Harness::new().await;
+    let (mut browser, _, _) = h.web_member().await;
+    let web_cookie = browser.jar["__Host-stube_web"].clone();
+    let ((old, _), live) = families(&h).await;
+    assert_eq!(live, vec![old]);
+
+    for purpose in ["step_up", "scope"] {
+        let ((before, _), _) = families(&h).await;
+        let done = h.purpose_sign_in(&mut browser, purpose).await;
+        assert_eq!(done.status, StatusCode::OK, "{}", done.body);
+        assert!(done.body.contains("data-ok=\"true\""), "{}", done.body);
+        assert!(
+            done.body.contains(&format!("data-purpose=\"{purpose}\"")),
+            "{}",
+            done.body
+        );
+        // The same session, with a new household family; the old one is
+        // revoked.
+        assert_eq!(browser.jar["__Host-stube_web"], web_cookie);
+        assert_eq!(h.web_sessions().await, 1);
+        let ((after, admin), live) = families(&h).await;
+        assert_ne!(after, before, "{purpose}");
+        assert_eq!(admin, None);
+        assert_eq!(live, vec![after], "{purpose}");
+    }
+    let session = h.get(&mut browser, "/bff/session").await;
+    assert_eq!(session.status, StatusCode::OK, "{}", session.body);
+}
+
+#[tokio::test]
+async fn admin_family_stored_beside_household_family() {
+    let h = Harness::new().await;
+    let (mut browser, _, account) = h.web_member().await;
+    h.make_instance_admin(account).await;
+    let ((sid, _), _) = families(&h).await;
+
+    let done = h.purpose_sign_in(&mut browser, "admin").await;
+    assert_eq!(done.status, StatusCode::OK, "{}", done.body);
+    assert!(done.body.contains("data-ok=\"true\""), "{}", done.body);
+    let ((household, admin), mut live) = families(&h).await;
+    assert_eq!(household, sid);
+    let admin = admin.unwrap();
+    let mut expected = vec![sid, admin];
+    expected.sort();
+    live.sort();
+    assert_eq!(live, expected);
+    let session = h.get(&mut browser, "/bff/session").await;
+    assert!(!session.json()["admin"].is_null(), "{}", session.body);
+
+    // A second admin sign-in replaces the admin family, revoking the old.
+    h.purpose_sign_in(&mut browser, "admin").await;
+    let ((household, second), live) = families(&h).await;
+    let second = second.unwrap();
+    assert_eq!(household, sid);
+    assert_ne!(second, admin);
+    assert!(!live.contains(&admin), "{live:?}");
+    assert!(live.contains(&second), "{live:?}");
+}
+
+#[tokio::test]
+async fn non_admin_admin_family_gets_403_on_admin_api() {
+    let h = Harness::new().await;
+    let api = common::api::api(&h);
+    let (mut browser, _, _) = h.web_member().await;
+
+    let done = h.purpose_sign_in(&mut browser, "admin").await;
+    assert!(done.body.contains("data-ok=\"false\""), "{}", done.body);
+    // Nothing is stored, and identity's refusal left no live family.
+    let ((sid, admin), live) = families(&h).await;
+    assert_eq!((admin, live), (None, vec![sid]));
+    // The session is kept, and the admin API refuses its household family.
+    assert_eq!(h.web_sessions().await, 1);
+    let (status, body) = common::api::call(&api, &browser, "/api/v1/admin/accounts").await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+}
+
+#[tokio::test]
+async fn purpose_sign_in_without_web_session_fails() {
+    let h = Harness::new().await;
+    let (mut browser, _, account) = alice(&h).await;
+    h.make_instance_admin(account).await;
+    for purpose in ["step_up", "scope", "admin"] {
+        let done = h.purpose_sign_in(&mut browser, purpose).await;
+        assert_eq!(done.status, StatusCode::BAD_REQUEST, "{}", done.body);
+        assert!(done.body.contains("data-ok=\"false\""), "{}", done.body);
+    }
+    // No session was made, and no grant is left live.
+    assert_eq!(h.web_sessions().await, 0);
+    let mut tx = h.db().instance_tx().await.unwrap();
+    let live: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM core.refresh_families WHERE revoked_at IS NULL")
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(live, 0);
+}
+
+/// Runs `/bff/login?purpose={purpose}&mode=popup` from `browser`, then
+/// identity's authorization from `identity`, and the callback as a
+/// cross-site redirect chain would arrive: without the `SameSite=Strict`
+/// session cookie.
+async fn purpose_sign_in_from(
+    h: &Harness,
+    browser: &mut Browser,
+    identity: &mut Browser,
+    purpose: &str,
+) -> common::Answer {
+    let login = h
+        .get(browser, &format!("/bff/login?purpose={purpose}&mode=popup"))
+        .await;
+    assert_eq!(login.status, StatusCode::SEE_OTHER, "{}", login.body);
+    for (name, value) in &browser.jar {
+        if name.starts_with("__Host-stube_web_flow_") {
+            identity.jar.insert(name.clone(), value.clone());
+        }
+    }
+    let callback = h
+        .authorize_until_callback(identity, login.location().unwrap())
+        .await;
+    identity.jar.remove("__Host-stube_web");
+    h.get(identity, callback.location().unwrap()).await
+}
+
+#[tokio::test]
+async fn callback_without_strict_cookie_uses_flow_session() {
+    let h = Harness::new().await;
+    let (mut browser, _, _) = h.web_member().await;
+    let ((before, _), _) = families(&h).await;
+    let mut identity = browser.clone();
+
+    let done = purpose_sign_in_from(&h, &mut browser, &mut identity, "step_up").await;
+    assert!(done.body.contains("data-ok=\"true\""), "{}", done.body);
+    let ((after, _), live) = families(&h).await;
+    assert_ne!(after, before);
+    assert_eq!(live, vec![after]);
+}
+
+#[tokio::test]
+async fn grant_of_another_account_is_revoked() {
+    let h = Harness::new().await;
+    let (mut browser, household, _) = h.web_member().await;
+    let ((sid, _), _) = families(&h).await;
+    // Between login and callback, the browser signed in to identity as bob.
+    let bob = h.account("bob").await;
+    h.member(household, bob, "member").await;
+    let mut identity = h.signed_in(bob).await;
+
+    for purpose in ["step_up", "admin"] {
+        if purpose == "admin" {
+            h.make_instance_admin(bob).await;
+        }
+        let done = purpose_sign_in_from(&h, &mut browser, &mut identity, purpose).await;
+        assert!(done.body.contains("data-ok=\"false\""), "{}", done.body);
+        // Alice's session is unchanged and bob's grant is revoked.
+        assert_eq!(families(&h).await, ((sid, None), vec![sid]), "{purpose}");
+    }
+}
