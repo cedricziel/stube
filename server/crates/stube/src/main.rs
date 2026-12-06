@@ -5,8 +5,8 @@ use std::process::ExitCode;
 use stube::config::{ConfigError, ConfigSections, CoreConfig, Sources};
 use stube::core_module::CoreModule;
 use stube::discovery::Discovery;
+use stube::telemetry::Telemetry;
 use stube_sdk::{ModulesConfig, Registry};
-use tracing_subscriber::EnvFilter;
 
 /// Exit status for an invalid configuration (before any listener is bound).
 const EXIT_CONFIG: u8 = 2;
@@ -16,25 +16,28 @@ async fn main() -> ExitCode {
     let core = match load_config() {
         Ok(core) => core,
         Err(error) => {
-            report_config_error(&error);
+            report_startup_error(&error);
             return ExitCode::from(EXIT_CONFIG);
         }
     };
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| core.observability.log_filter.as_str().into()),
-        )
-        .init();
+    let telemetry = match Telemetry::install(&core.observability) {
+        Ok(telemetry) => telemetry,
+        Err(error) => {
+            report_startup_error(&error);
+            return ExitCode::FAILURE;
+        }
+    };
     stube::install_panic_hook();
 
-    match serve(&core).await {
+    let exit = match serve(&core).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             tracing::error!(%error, "server failed");
             ExitCode::FAILURE
         }
-    }
+    };
+    telemetry.shutdown();
+    exit
 }
 
 /// Reads and validates the configuration; nothing is bound before it passes.
@@ -51,9 +54,9 @@ fn load_config() -> Result<CoreConfig, ConfigError> {
 
 #[expect(
     clippy::print_stderr,
-    reason = "configuration errors are reported before logging is configured"
+    reason = "startup errors are reported before logging is configured"
 )]
-fn report_config_error(error: &ConfigError) {
+fn report_startup_error(error: &dyn std::fmt::Display) {
     eprintln!("stube: {error}");
 }
 

@@ -3,6 +3,7 @@
 pub mod config;
 pub mod core_module;
 pub mod discovery;
+pub mod telemetry;
 
 use std::any::Any;
 
