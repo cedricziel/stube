@@ -16,4 +16,7 @@ CREATE TABLE sessions (
   user_agent text
 );
 CREATE INDEX sessions_account ON sessions (account_id);
+-- Expired sessions are swept on every sign-in.
+CREATE INDEX sessions_last_seen ON sessions (last_seen_at);
+CREATE INDEX sessions_created ON sessions (created_at);
 SELECT core.enable_instance_scope('sessions', ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE']);

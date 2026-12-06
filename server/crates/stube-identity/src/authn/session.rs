@@ -25,6 +25,8 @@ pub const IDLE_TIMEOUT: Duration = Duration::days(7);
 pub const ABSOLUTE_TIMEOUT: Duration = Duration::days(30);
 /// `last_seen_at` is written at most this often.
 const TOUCH_INTERVAL: Duration = Duration::minutes(1);
+/// Longest stored `User-Agent`, in bytes.
+const MAX_USER_AGENT: usize = 512;
 
 /// How the session's account authenticated (the `amr` claim values of
 /// `OpenID` Connect).
@@ -85,8 +87,9 @@ pub struct NewSession {
     pub user_agent: Option<String>,
 }
 
-/// A live browser session.
-#[derive(Clone, PartialEq, Eq)]
+/// A live browser session. Deliberately not `PartialEq`: it carries the
+/// CSRF secret.
+#[derive(Clone)]
 #[non_exhaustive]
 pub struct Session {
     /// The session's ID.
@@ -178,7 +181,21 @@ impl Sessions {
         let now = self.clock.now();
         let id = SessionId::new();
         let amr: Vec<&str> = new.amr.iter().map(|a| a.as_str()).collect();
+        let user_agent = new.user_agent.map(|mut ua| {
+            let mut end = ua.len().min(MAX_USER_AGENT);
+            while !ua.is_char_boundary(end) {
+                end -= 1;
+            }
+            ua.truncate(end);
+            ua
+        });
         let mut tx = self.db.instance_tx().await?;
+        // Sessions whose browser never came back expire here.
+        sqlx::query("DELETE FROM core.sessions WHERE last_seen_at <= $1 OR created_at <= $2")
+            .bind(now - IDLE_TIMEOUT)
+            .bind(now - ABSOLUTE_TIMEOUT)
+            .execute(tx.conn())
+            .await?;
         sqlx::query(
             "INSERT INTO core.sessions (id, token_hash, account_id, restricted, amr, auth_time, \
                csrf_secret, created_at, last_seen_at, ip, user_agent) \
@@ -193,7 +210,7 @@ impl Sessions {
         .bind(csrf_secret.as_slice())
         .bind(now)
         .bind(new.ip.map(ipnet::IpNet::from))
-        .bind(new.user_agent)
+        .bind(user_agent)
         .execute(tx.conn())
         .await?;
         tx.commit().await?;
@@ -226,7 +243,8 @@ impl Sessions {
             "SELECT s.id, s.account_id, s.restricted, s.amr, s.auth_time, s.csrf_secret, \
                     s.created_at, s.last_seen_at \
              FROM core.sessions s JOIN core.accounts a ON a.id = s.account_id \
-             WHERE s.token_hash = $1 AND a.status = 'active' AND a.kind = 'person'",
+             WHERE s.token_hash = $1 AND a.status = 'active' AND a.kind = 'person' \
+             FOR UPDATE OF s",
         )
         .bind(token.hash().as_bytes().as_slice())
         .fetch_optional(tx.conn())
@@ -286,12 +304,7 @@ impl Sessions {
     /// absolute lifetime.
     #[must_use]
     pub fn cookie(token: &OpaqueToken) -> HeaderValue {
-        let value = format!(
-            "{SESSION_COOKIE}={}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age={}",
-            token.expose(),
-            ABSOLUTE_TIMEOUT.whole_seconds()
-        );
-        let mut header = HeaderValue::from_str(&value).unwrap_or(HeaderValue::from_static(""));
+        let mut header = set_cookie(token.expose(), ABSOLUTE_TIMEOUT.whole_seconds());
         header.set_sensitive(true);
         header
     }
@@ -299,8 +312,18 @@ impl Sessions {
     /// The `Set-Cookie` value that removes the session cookie.
     #[must_use]
     pub fn clear_cookie() -> HeaderValue {
-        HeaderValue::from_static(
-            "__Host-stube_session=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0",
-        )
+        set_cookie("", 0)
     }
+}
+
+/// `Set-Cookie` for the session cookie with `value` (base64url or empty).
+#[expect(
+    clippy::expect_used,
+    reason = "the name, attributes and base64url values are all valid header bytes"
+)]
+fn set_cookie(value: &str, max_age: i64) -> HeaderValue {
+    HeaderValue::from_str(&format!(
+        "{SESSION_COOKIE}={value}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age={max_age}"
+    ))
+    .expect("a session cookie is a valid header value")
 }

@@ -159,3 +159,27 @@ async fn cookie_attributes_are_strict() {
         "{cleared}"
     );
 }
+
+#[tokio::test]
+async fn abandoned_sessions_are_swept_and_user_agent_capped() {
+    let fx = Fixture::new().await;
+    let sessions = fx.sessions();
+    let alice = alice(&fx).await;
+    let mut abandoned = new_session(alice, fx.clock.now());
+    abandoned.user_agent = Some("ü".repeat(1000));
+    sessions.create(abandoned).await.unwrap();
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    let stored: String = sqlx::query_scalar("SELECT user_agent FROM core.sessions")
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert!(stored.len() <= 512 && stored.chars().all(|c| c == 'ü'));
+
+    fx.clock.advance_secs(7 * 24 * 3600);
+    sessions
+        .create(new_session(alice, fx.clock.now()))
+        .await
+        .unwrap();
+    assert_eq!(rows(&fx).await, 1, "the abandoned session was swept");
+}
