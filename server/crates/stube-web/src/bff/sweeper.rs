@@ -27,9 +27,12 @@ pub(super) async fn sweep_expired(db: &Db, now: OffsetDateTime) -> Result<u64, D
     loop {
         let mut tx = db.instance_tx().await?;
         let batch = sqlx::query(
+            // The outer condition is checked again on a row a request
+            // extended meanwhile, which the subquery alone would not be.
             "DELETE FROM core.web_sessions WHERE id IN ( \
                SELECT id FROM core.web_sessions \
-               WHERE idle_expires_at <= $1 OR absolute_expires_at <= $1 LIMIT $2)",
+               WHERE idle_expires_at <= $1 OR absolute_expires_at <= $1 LIMIT $2) \
+             AND (idle_expires_at <= $1 OR absolute_expires_at <= $1)",
         )
         .bind(now)
         .bind(i32::from(BATCH))
@@ -153,5 +156,21 @@ mod tests {
         tx.commit().await.unwrap();
         assert_eq!(left, [live]);
         assert_eq!(sweep_expired(db, now).await.unwrap(), 0);
+
+        // More than one batch.
+        let mut tx = db.instance_tx().await.unwrap();
+        sqlx::query(
+            "INSERT INTO core.web_sessions (id, token_hash, account_id, csrf_secret, \
+               created_at, last_seen_at, idle_expires_at, absolute_expires_at) \
+             SELECT gen_random_uuid(), sha256(i::text::bytea), $1, sha256(i::text::bytea), \
+               $2, $2, $2, $2 FROM generate_series(1, 2500) AS i",
+        )
+        .bind(account)
+        .bind(earlier)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(sweep_expired(db, now).await.unwrap(), 2500);
     }
 }
