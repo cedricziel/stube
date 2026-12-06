@@ -50,6 +50,8 @@ describe("dev server", () => {
       const res = await fetch(`${origin}${path}`);
       expect(await res.text()).toBe(`stube GET ${path}`);
     }
+    const own = await fetch(`${origin}/uikit/button.js`);
+    expect(await own.text()).not.toMatch(/^stube /);
     const source = await fetch(`${origin}/src/index.ts`);
     expect(await source.text()).not.toMatch(/^stube /);
   });

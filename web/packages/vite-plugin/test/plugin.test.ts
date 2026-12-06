@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildFixture } from "./build.ts";
+import { buildFixture, buildSource } from "./build.ts";
 
 describe("@stube/vite-plugin", () => {
   it("writes_bundle_metadata", async () => {
@@ -36,5 +36,28 @@ describe("@stube/vite-plugin", () => {
     const entry = built.read(built.bundle["entry"] as string);
     expect(entry).not.toContain(".counter");
     expect(entry).not.toContain("document.head");
+  });
+
+  it("lists_only_files_that_are_written", async () => {
+    const built = await buildSource(
+      {
+        "src/index.ts": 'export const mount = () => import("./print.css");',
+        "src/print.css": ".page { margin: 0; }",
+      },
+      { id: "files" },
+    );
+    expect(built.bundle["files"]).toEqual(
+      built.files.filter((f) => f !== "stube-bundle.json"),
+    );
+  });
+
+  it("refuses_files_the_server_does_not_serve", async () => {
+    await expect(
+      buildFixture(
+        "shared-module",
+        { id: "files" },
+        { build: { sourcemap: true } },
+      ),
+    ).rejects.toThrow(/index-[\w-]+\.js\.map: the server serves only/);
   });
 });

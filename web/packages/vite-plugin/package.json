@@ -9,13 +9,13 @@
   },
   "dependencies": {
     "@sveltejs/vite-plugin-svelte": "catalog:",
-    "svelte": "catalog:"
+    "svelte": "catalog:",
+    "@stube/sdk": "workspace:*"
   },
   "peerDependencies": {
     "vite": "catalog:"
   },
   "devDependencies": {
-    "@stube/sdk": "workspace:*",
     "vite": "catalog:"
   },
   "scripts": {

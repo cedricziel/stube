@@ -47,6 +47,22 @@ describe("runtime modes", () => {
     ).rejects.toThrow(/imports shell source @stube\/shell/);
   });
 
+  it("rejects_shell_import_through_a_resolver", async () => {
+    await expect(
+      buildSource(
+        {
+          "package.json": JSON.stringify({
+            imports: { "#shell/*": "./shell/*" },
+          }),
+          "shell/desktop.ts": "export const desktop = 1;",
+          "src/index.ts":
+            'export { desktop as mount } from "#shell/desktop.ts";',
+        },
+        { id: "files", shellDir: "shell" },
+      ),
+    ).rejects.toThrow(/imports shell source .*shell[\\/]desktop\.ts/);
+  });
+
   it("rejects_server_urls", async () => {
     await expect(
       buildSource(`import "/ui/modules/photos/index-1234.js";`, {
