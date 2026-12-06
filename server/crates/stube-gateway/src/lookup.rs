@@ -33,9 +33,10 @@ pub(crate) struct PathMeta {
 pub(crate) type Paths = Arc<BTreeMap<String, PathMeta>>;
 
 impl PathMeta {
-    /// The entry serving `method`, or the methods this path allows. `HEAD` is served by
+    /// The entry serving `method`, or the methods this path allows (`None` when the
+    /// route's method list has a form this gateway does not know). `HEAD` is served by
     /// a `GET` route, as axum does.
-    fn entry(&self, method: &Method) -> Result<Arc<RouteEntry>, Vec<String>> {
+    fn entry(&self, method: &Method) -> Result<Arc<RouteEntry>, Option<Vec<String>>> {
         let head_as_get = |name: &str| *method == Method::HEAD && name == "GET";
         if let Some((methods, entry)) = &self.protocol {
             return match methods {
@@ -45,16 +46,19 @@ impl PathMeta {
                 {
                     Ok(Arc::clone(entry))
                 }
-                ProtocolMethods::Only(list) => Err(with_head(list.iter().map(Method::as_str))),
-                // `ProtocolMethods` is non-exhaustive: an unknown form allows nothing.
-                _ => Err(Vec::new()),
+                ProtocolMethods::Only(list) => {
+                    Err(Some(with_head(list.iter().map(Method::as_str))))
+                }
+                // `ProtocolMethods` is non-exhaustive: a newer SDK form is a wiring
+                // mistake until the gateway learns it.
+                _ => Err(None),
             };
         }
         self.methods
             .get(method.as_str())
             .or_else(|| self.methods.get("GET").filter(|_| *method == Method::HEAD))
             .cloned()
-            .ok_or_else(|| with_head(self.methods.keys().map(String::as_str)))
+            .ok_or_else(|| Some(with_head(self.methods.keys().map(String::as_str))))
     }
 }
 
@@ -91,12 +95,19 @@ async fn lookup(State(paths): State<Paths>, mut request: Request, next: Next) ->
             request.extensions_mut().insert(entry);
             next.run(request).await
         }
-        Err(allow) => {
-            let allow =
-                HeaderValue::from_str(&allow.join(", ")).unwrap_or(HeaderValue::from_static(""));
-            Problem::core(CoreProblem::MethodNotAllowed)
-                .with_header(ALLOW, allow)
-                .into_response()
+        Err(Some(allow)) => {
+            if let Ok(header) = HeaderValue::from_str(&allow.join(", ")) {
+                Problem::core(CoreProblem::MethodNotAllowed)
+                    .with_header(ALLOW, header)
+                    .into_response()
+            } else {
+                tracing::error!(?allow, "route methods do not form an Allow header");
+                Problem::core(CoreProblem::Internal).into_response()
+            }
+        }
+        Err(None) => {
+            tracing::error!(path = request.uri().path(), "unknown protocol method list");
+            Problem::core(CoreProblem::Internal).into_response()
         }
     }
 }
@@ -231,8 +242,31 @@ mod tests {
 
     fn calendar_claims_caldav() -> TestModule {
         TestModule::new("calendar", |c| {
-            c.add(WellKnownClaim::new("caldav", "/dav/calendar/"));
+            c.add(WellKnownClaim::new("caldav", "/dav/calendar/"))
+                .add(ProtocolSpec::new(
+                    "/dav/calendar/",
+                    any(|| async { "root" }),
+                ))
+                .add(ProtocolSpec::new(
+                    "/dav/calendar/{*path}",
+                    any(|| async { "dav" }),
+                ));
         })
+    }
+
+    #[test]
+    fn claim_without_a_serving_protocol_route_fails_startup() {
+        let all = contributions(vec![TestModule::new("calendar", |c| {
+            c.add(WellKnownClaim::new("caldav", "/dav/calendar/"))
+                .add(ProtocolSpec::new(
+                    "/dav/calendar/{*path}",
+                    any(|| async { "dav" }),
+                ));
+        })])
+        .unwrap();
+        let errors = RouteTable::build(&all).unwrap_err();
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].item, "caldav");
     }
 
     #[tokio::test]
@@ -244,8 +278,10 @@ mod tests {
             assert_eq!(status, StatusCode::MOVED_PERMANENTLY, "{method}");
             assert_eq!(headers[LOCATION], "/dav/calendar/", "{method}");
         }
-        let (status, _, _) = send(app, "DELETE", "/.well-known/caldav", &[]).await;
+        let (status, _, _) = send(app.clone(), "DELETE", "/.well-known/caldav", &[]).await;
         assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+        let (status, _, body) = send(app, "PROPFIND", "/dav/calendar/", &[]).await;
+        assert_eq!((status, body.as_str()), (StatusCode::OK, "root"));
     }
 
     #[tokio::test]

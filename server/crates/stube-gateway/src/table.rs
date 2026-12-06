@@ -103,10 +103,7 @@ impl RouteTable {
             routes.meta.protocol = Some((spec.methods.clone(), Arc::new(entry)));
             routes.handlers.push((owner, None, spec.handler.clone()));
         }
-        let well_known = all
-            .get::<WellKnownClaim>()
-            .map(|(_, claim)| (claim.name(), claim.target()))
-            .collect();
+        let well_known = well_known_claims(all, &paths)?;
         Ok(Self { paths, well_known })
     }
 
@@ -153,6 +150,40 @@ impl RouteTable {
             }
         }
         router
+    }
+}
+
+/// The `(name, target)` of every well-known claim, each target served by a protocol
+/// route; a redirect to a path nothing serves would break discovery (RFC 6764).
+fn well_known_claims(
+    all: &AllContributions,
+    paths: &BTreeMap<String, PathRoutes>,
+) -> Result<Vec<(&'static str, &'static str)>, Vec<ContributionError>> {
+    let mut protocol = matchit::Router::new();
+    for (path, routes) in paths {
+        if routes.meta.protocol.is_some() {
+            // Validated templates, inserted once each.
+            let _ = protocol.insert(path.as_str(), ());
+        }
+    }
+    let mut claims = Vec::new();
+    let mut errors = Vec::new();
+    for (module, claim) in all.get::<WellKnownClaim>() {
+        if protocol.at(claim.target()).is_ok() {
+            claims.push((claim.name(), claim.target()));
+        } else {
+            errors.push(ContributionError {
+                modules: vec![module],
+                kind: <WellKnownClaim as Contribution>::KIND,
+                item: claim.name().to_owned(),
+                reason: format!("no protocol route serves the target `{}`", claim.target()),
+            });
+        }
+    }
+    if errors.is_empty() {
+        Ok(claims)
+    } else {
+        Err(errors)
     }
 }
 
