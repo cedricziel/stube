@@ -63,7 +63,7 @@ const IP: &str = "192.0.2.10";
 
 fn cimd(fx: &Fixture, docs: &Arc<Documents>) -> Cimd {
     Cimd::new(
-        fx.db().clone(),
+        Clients::new(fx.db().clone(), fx.clock.clone()),
         docs.clone(),
         Throttle::new(fx.db().clone()),
         fx.clock.clone(),

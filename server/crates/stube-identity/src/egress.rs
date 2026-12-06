@@ -63,8 +63,7 @@ pub enum EgressError {
 pub struct Fetched {
     /// The body of the 200 answer.
     pub body: Vec<u8>,
-    /// `Cache-Control: max-age` in seconds; 0 for `no-store`/`no-cache`,
-    /// `None` when absent.
+    /// `Cache-Control: max-age` in seconds, when given.
     pub max_age: Option<u64>,
 }
 
@@ -76,21 +75,18 @@ impl Fetched {
     }
 }
 
-/// `Cache-Control: max-age`, or 0 when the answer must not be cached.
+/// `Cache-Control: max-age`, if any.
 fn max_age(headers: &http::HeaderMap) -> Option<u64> {
-    let mut found = None;
-    for value in headers.get_all(http::header::CACHE_CONTROL) {
-        for directive in value.to_str().unwrap_or("").split(',') {
+    headers
+        .get_all(http::header::CACHE_CONTROL)
+        .iter()
+        .flat_map(|value| value.to_str().unwrap_or("").split(','))
+        .find_map(|directive| {
             let directive = directive.trim().to_ascii_lowercase();
-            if directive == "no-store" || directive == "no-cache" {
-                return Some(0);
-            }
-            if let Some(secs) = directive.strip_prefix("max-age=") {
-                found = secs.trim_matches('"').parse().ok().or(found);
-            }
-        }
-    }
-    found
+            directive
+                .strip_prefix("max-age=")
+                .and_then(|secs| secs.trim_matches('"').parse().ok())
+        })
 }
 
 /// The guarded HTTP client. Build one and share its clones: building loads

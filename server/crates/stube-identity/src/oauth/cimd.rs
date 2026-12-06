@@ -16,7 +16,6 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use serde::Deserialize;
-use stube_db::Db;
 use time::Duration;
 use url::Url;
 
@@ -27,9 +26,9 @@ use crate::oauth::clients::{AUTH_NONE, Client, ClientError, Clients};
 use crate::oauth::register;
 
 /// Shortest time a document is cached.
-pub const MIN_CACHE: Duration = Duration::minutes(5);
+const MIN_CACHE: Duration = Duration::minutes(5);
 /// Longest time a document is cached.
-pub const MAX_CACHE: Duration = Duration::hours(24);
+const MAX_CACHE: Duration = Duration::hours(24);
 /// Most documents stored.
 pub const STORE_CAP: u32 = 1000;
 
@@ -59,9 +58,21 @@ pub enum CimdError {
     /// Too many fetches from this client IP.
     #[error("too many client metadata fetches")]
     RateLimited(RateLimited),
-    /// The database failed.
+    /// The client registry failed.
     #[error(transparent)]
     Db(#[from] ClientError),
+    /// The throttle's database failed.
+    #[error(transparent)]
+    Throttle(stube_db::DbError),
+}
+
+impl From<ThrottleError> for CimdError {
+    fn from(error: ThrottleError) -> Self {
+        match error {
+            ThrottleError::Limited(limited) => Self::RateLimited(limited),
+            ThrottleError::Db(error) => Self::Throttle(error),
+        }
+    }
 }
 
 /// The document: RFC 7591 metadata plus its own `client_id`.
@@ -89,16 +100,17 @@ impl std::fmt::Debug for Cimd {
 }
 
 impl Cimd {
-    /// A resolver fetching through `source`.
+    /// A resolver storing documents in `clients` and fetching them
+    /// through `source`.
     #[must_use]
     pub fn new(
-        db: Db,
+        clients: Clients,
         source: Arc<dyn DocumentSource>,
         throttle: Throttle,
         clock: Arc<dyn Clock>,
     ) -> Self {
         Self {
-            clients: Clients::new(db, clock.clone()),
+            clients,
             source,
             throttle,
             clock,
@@ -113,12 +125,6 @@ impl Cimd {
         self
     }
 
-    /// Whether `client_id` names a document rather than a registered ID.
-    #[must_use]
-    pub fn is_document_id(client_id: &str) -> bool {
-        client_id.starts_with("https://")
-    }
-
     /// The client the document at `client_id` describes, fetched for a
     /// request from `ip` unless a fresh copy is stored.
     ///
@@ -130,15 +136,11 @@ impl Cimd {
         if let Some(client) = self.clients.fresh_cimd(client_id).await? {
             return Ok(client);
         }
-        match self
+        // Every fetch counts, successful or not, so the reservation stays.
+        let _counted = self
             .throttle
             .reserve(Bucket::CimdIp, &ip_key(ip), self.clock.now())
-            .await
-        {
-            Ok(_) => {}
-            Err(ThrottleError::Limited(limited)) => return Err(CimdError::RateLimited(limited)),
-            Err(ThrottleError::Db(error)) => return Err(CimdError::Db(ClientError::Db(error))),
-        }
+            .await?;
         let fetched = self
             .source
             .fetch(&url)
@@ -154,13 +156,13 @@ impl Cimd {
         }
         let mut metadata = document.metadata;
         // A document client cannot hold a shared secret: public only.
-        let method = metadata
-            .token_endpoint_auth_method
-            .get_or_insert_with(|| AUTH_NONE.to_owned());
-        if method != AUTH_NONE {
-            return Err(CimdError::InvalidClient(format!(
-                "{client_id}: token_endpoint_auth_method must be none"
-            )));
+        match metadata.token_endpoint_auth_method.as_deref() {
+            None | Some(AUTH_NONE) => metadata.token_endpoint_auth_method = Some(AUTH_NONE.into()),
+            Some(_) => {
+                return Err(CimdError::InvalidClient(format!(
+                    "{client_id}: token_endpoint_auth_method must be none"
+                )));
+            }
         }
         let new = register::validate(metadata).map_err(|refusal| {
             CimdError::InvalidClient(format!("{client_id}: {}", refusal.description()))
