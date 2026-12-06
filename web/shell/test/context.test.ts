@@ -62,6 +62,15 @@ describe("module context", () => {
     expect(contextOf(root ?? "").route.path).toBe("/");
   });
 
+  it("open_normalises_routes_and_keeps_them_in_the_module", () => {
+    const { windows } = setup();
+    const routeOf = (route: string) =>
+      windows.get(windows.open(files, { route, newWindow: true }) ?? "")?.route;
+    expect(routeOf("/files/a/../b c?x=1")).toBe("/files/b%20c?x=1");
+    expect(routeOf("/files/../photos/x")).toBe("/files");
+    expect(routeOf("//files/x")).toBe("/files");
+  });
+
   it("navigate_updates_route_and_deep_link", () => {
     const { windows, contextOf } = setup();
     const id = windows.open(files) ?? "";
