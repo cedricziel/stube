@@ -350,14 +350,14 @@ const DIRECT_LIVE: &str = "SELECT EXISTS (SELECT 1 FROM core.authz_tuples \
     WHERE household_id = $1 AND object_type = $2 AND object_id = $3 AND relation = ANY($4) \
       AND (subject_type, subject_id, coalesce(subject_relation, '')) IN \
           (SELECT * FROM unnest($5::text[], $6::uuid[], $7::text[])) \
-      AND (expires_at IS NULL OR expires_at > now()))";
+      AND (expires_at IS NULL OR expires_at > clock_timestamp()))";
 
 /// [`DIRECT_LIVE`], also over removed objects' tuples valid when they were removed.
 const DIRECT_WITH_REMOVED: &str = "SELECT EXISTS (SELECT 1 FROM core.authz_tuples \
     WHERE household_id = $1 AND object_type = $2 AND object_id = $3 AND relation = ANY($4) \
       AND (subject_type, subject_id, coalesce(subject_relation, '')) IN \
           (SELECT * FROM unnest($5::text[], $6::uuid[], $7::text[])) \
-      AND (expires_at IS NULL OR expires_at > now())) \
+      AND (expires_at IS NULL OR expires_at > clock_timestamp())) \
     OR EXISTS (SELECT 1 FROM core.authz_removed_tuples \
     WHERE household_id = $1 AND object_type = $2 AND object_id = $3 AND relation = ANY($4) \
       AND (subject_type, subject_id, coalesce(subject_relation, '')) IN \
@@ -368,14 +368,14 @@ const DIRECT_WITH_REMOVED: &str = "SELECT EXISTS (SELECT 1 FROM core.authz_tuple
 const TUPLESET_LIVE: &str = "SELECT subject_type, subject_id FROM core.authz_tuples \
     WHERE household_id = $1 AND object_type = $2 AND object_id = $3 \
       AND relation = $4 AND subject_relation IS NULL \
-      AND (expires_at IS NULL OR expires_at > now()) \
+      AND (expires_at IS NULL OR expires_at > clock_timestamp()) \
     ORDER BY subject_type, subject_id";
 
 /// [`TUPLESET_LIVE`], also over removed objects' tuples valid when they were removed.
 const TUPLESET_WITH_REMOVED: &str = "SELECT subject_type, subject_id FROM core.authz_tuples \
     WHERE household_id = $1 AND object_type = $2 AND object_id = $3 \
       AND relation = $4 AND subject_relation IS NULL \
-      AND (expires_at IS NULL OR expires_at > now()) \
+      AND (expires_at IS NULL OR expires_at > clock_timestamp()) \
     UNION SELECT subject_type, subject_id FROM core.authz_removed_tuples \
     WHERE household_id = $1 AND object_type = $2 AND object_id = $3 \
       AND relation = $4 AND subject_relation IS NULL \
