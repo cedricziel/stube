@@ -1,0 +1,25 @@
+# Publishes ghcr.io/cedricziel/stube:edge (and :sha-<commit>) from every push to
+# main, so a demo host can track main. Releases are published by release-please.yml.
+name: edge
+
+on:
+  push:
+    branches: [main]
+
+concurrency:
+  group: edge
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/images.yml
+    with:
+      push: true
+      platforms: '["linux/amd64", "linux/arm64"]'
+      tags: edge sha-${{ github.sha }}

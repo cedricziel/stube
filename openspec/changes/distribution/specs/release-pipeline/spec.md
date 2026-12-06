@@ -53,6 +53,15 @@ The publish job SHALL build each image once per platform on a runner of that arc
 - **WHEN** the index of a released image is inspected
 - **THEN** it contains no `unknown/unknown` platform entry
 
+### Requirement: Main publishes an edge image
+
+Every push to `main` SHALL build the server image natively for `linux/amd64` and `linux/arm64` through the same reusable workflow, push each by digest and tag the merged index `edge` and `sha-<commit>`. `edge` is neither scanned nor signed and SHALL never be a version, minor, major or `latest` tag.
+
+#### Scenario: Push to main
+
+- **WHEN** a commit lands on `main`
+- **THEN** `ghcr.io/cedricziel/stube:edge` resolves to an index of exactly the `linux/amd64` and `linux/arm64` manifests built from that commit
+
 ### Requirement: Nothing is tagged before it is scanned, signed and attested
 
 The publish job SHALL order its steps: push by digest, merge, vulnerability scan of the index, SBOM, signing and attestation of the index digest, and only then apply the tags (`<version>`, `<major>.<minor>`, `<major>` for versions at or above 1.0, and `latest` for stable releases). A failure in any earlier step SHALL leave no tag pointing at an unsigned image.
