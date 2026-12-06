@@ -2,6 +2,55 @@
 //! with its import map and Content-Security-Policy, the shell's assets, and the `[web]`
 //! configuration section.
 
+use std::sync::Arc;
+
+use http::HeaderValue;
+
 pub mod config;
+mod serve;
+pub mod shell;
 
 pub use config::{WebConfig, WebConfigError};
+pub use shell::{Shell, ShellError};
+
+/// The web desktop's routes, built once at startup.
+#[derive(Debug, Clone)]
+pub struct Web {
+    state: Arc<serve::ShellState>,
+}
+
+impl Web {
+    /// The web desktop with the shell compiled into this binary.
+    ///
+    /// # Errors
+    ///
+    /// A shell build the server refuses.
+    pub fn new(config: &WebConfig) -> Result<Self, ShellError> {
+        Ok(Self::with_shell(Shell::embedded()?, config))
+    }
+
+    /// The web desktop with `shell`; computes the document's Content-Security-Policy.
+    #[must_use]
+    pub fn with_shell(shell: Shell, config: &WebConfig) -> Self {
+        let dev: Vec<String> = config.dev_sources().collect();
+        let csp = serve::content_security_policy(shell.import_map_source().as_deref(), &dev);
+        // Built only from the hash and validated origins: always a valid header value.
+        let csp =
+            HeaderValue::from_str(&csp).unwrap_or(HeaderValue::from_static("default-src 'none'"));
+        Self {
+            state: Arc::new(serve::ShellState { shell, csp }),
+        }
+    }
+
+    /// The shell this server serves.
+    #[must_use]
+    pub fn shell(&self) -> &Shell {
+        &self.state.shell
+    }
+
+    /// `GET /`, `GET /app/{*path}` and `GET /assets/{*file}`; no authentication, since
+    /// they serve code, not data.
+    pub fn router(&self) -> axum::Router {
+        serve::router(Arc::clone(&self.state))
+    }
+}
