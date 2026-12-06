@@ -25,6 +25,7 @@ tracing = "0.1.44"
 uuid.workspace = true
 
 [dev-dependencies]
+serde.workspace = true
 sqlx = { workspace = true, features = ["postgres", "runtime-tokio", "time", "uuid"] }
 stube-db = { workspace = true, features = ["testing"] }
 tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread"] }
