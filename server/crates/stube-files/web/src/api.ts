@@ -301,3 +301,26 @@ export function listTrash(
     signal,
   ).then(({ items }) => items);
 }
+
+/** An ActivityStreams activity as the core's feed renders it. */
+export interface Activity {
+  readonly type: "Create" | "Update" | "Delete" | "Add" | "Remove" | "Move";
+  readonly actor: { readonly id: string; readonly name?: string };
+  /** The node acted on; a folder's feed also holds its children's trash, restore and moves. */
+  readonly object: { readonly id: string; readonly name?: string };
+  readonly published: string;
+}
+
+/** The newest activities about one object. */
+export async function recentActivity(
+  api: ApiAccess,
+  object: string,
+  signal: AbortSignal,
+): Promise<readonly Activity[]> {
+  const { orderedItems } = await get<{ orderedItems: readonly Activity[] }>(
+    api,
+    `/api/v1/activity?object=${encodeURIComponent(object)}&limit=5`,
+    signal,
+  );
+  return orderedItems;
+}

@@ -29,6 +29,7 @@
     getSettings,
     listChildren,
     listSpaces,
+    recentActivity,
     toProblem,
   } from "./api.ts";
   import Details from "./Details.svelte";
@@ -435,6 +436,8 @@
       node={focus}
       label={labelOf(focus)}
       {formats}
+      loadActivity={(id: string, signal: AbortSignal) =>
+        recentActivity(ctx.api, id, AbortSignal.any([ctx.signal, signal]))}
       onclose={() => {
         details = false;
       }}
