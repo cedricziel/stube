@@ -234,7 +234,7 @@ pub(crate) struct Standing {
 
 impl Standing {
     /// `scopes` without `core:admin` unless the live role allows it.
-    fn allowed(&self, mut scopes: Vec<String>) -> Vec<String> {
+    pub(crate) fn allowed(&self, mut scopes: Vec<String>) -> Vec<String> {
         let admin = matches!(self.role, Some(Role::Owner | Role::Admin));
         scopes.retain(|s| admin || s != CORE_ADMIN);
         scopes

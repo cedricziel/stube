@@ -127,8 +127,8 @@ async fn setup_page_reachable_on_fresh_start() {
     assert!(missing.contains("application/problem+json"), "{missing}");
 }
 
-/// One HTTP/1.1 GET with a bearer token; returns the raw response.
-fn get_with_bearer(addr: &str, path: &str, token: &str) -> String {
+/// One HTTP/1.1 GET with the header line `header`; returns the raw response.
+fn get_with(addr: &str, path: &str, header: &str) -> String {
     use std::io::{Read as _, Write as _};
     let mut stream = std::net::TcpStream::connect(addr).unwrap();
     stream
@@ -136,7 +136,7 @@ fn get_with_bearer(addr: &str, path: &str, token: &str) -> String {
         .unwrap();
     write!(
         stream,
-        "GET {path} HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer {token}\r\n\
+        "GET {path} HTTP/1.1\r\nHost: {addr}\r\n{header}\r\n\
          Connection: close\r\n\r\n"
     )
     .unwrap();
@@ -219,9 +219,24 @@ async fn api_accepts_identity_issued_token() {
     });
     let token = jwt::sign(&key, jwt::ACCESS_TYP, &claims).unwrap();
 
-    let me = get_with_bearer(&addr, "/api/v1/me", &token);
+    let me = get_with(
+        &addr,
+        "/api/v1/me",
+        &format!("Authorization: Bearer {token}"),
+    );
     assert_eq!(status(&me), "200", "{me}");
     assert!(me.contains("alice"), "{me}");
-    let forged = get_with_bearer(&addr, "/api/v1/me", &format!("{token}x"));
+    let forged = get_with(
+        &addr,
+        "/api/v1/me",
+        &format!("Authorization: Bearer {token}x"),
+    );
     assert_eq!(status(&forged), "401", "{forged}");
+    // Identity's sign-in session cookie never authenticates `/api`.
+    let cookie = get_with(
+        &addr,
+        "/api/v1/me",
+        &format!("Cookie: __Host-stube_session={token}"),
+    );
+    assert_eq!(status(&cookie), "401", "{cookie}");
 }

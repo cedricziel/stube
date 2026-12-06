@@ -45,7 +45,6 @@ workspace = true
 http-body-util = "0.1.5"
 opentelemetry-proto = { version = "0.33.1", default-features = false, features = ["gen-tonic", "trace"] }
 opentelemetry_sdk = { version = "0.33.1", default-features = false, features = ["trace", "testing"] }
-serde_json.workspace = true
 stube-db = { workspace = true, features = ["testing"] }
 stube-identity = { workspace = true, features = ["testing"] }
 tempfile = "3.27.0"

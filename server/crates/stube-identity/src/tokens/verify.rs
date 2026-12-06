@@ -9,11 +9,15 @@
 //! household (or, without a household, still an instance admin). The
 //! membership role comes from that read, never from the token.
 //!
+//! The published keys are cached for [`KEYS_CACHED`], so a token whose
+//! signature does not verify costs no database work. Keys are published a
+//! day before they sign anything, so the cache never misses a new key.
 //! Revoked `sid`s are read with the rest rather than from an in-process
 //! cache, so a revocation by any instance takes effect on the next request.
 
 use std::sync::Arc;
 
+use serde_json::Value;
 use stube_db::Db;
 use stube_sdk::principal::{ClientId, INSTANCE_ADMIN_SCOPE, Jti, PrincipalKind};
 use stube_sdk::{
@@ -30,6 +34,8 @@ use crate::oauth::token::{Standing, standing};
 
 /// Clock skew accepted on `exp` and `iat`, in seconds.
 pub(crate) const SKEW: i64 = 30;
+/// How long the published `EdDSA` keys are cached.
+const KEYS_CACHED: time::Duration = time::Duration::seconds(60);
 
 /// A resource identity issues access tokens for; its URL is the tokens'
 /// `aud`.
@@ -53,6 +59,8 @@ struct Inner {
     issuer: String,
     api: String,
     mcp: String,
+    /// The published `EdDSA` keys and when they were read.
+    keys_cache: std::sync::Mutex<Option<(OffsetDateTime, Arc<[Value]>)>>,
 }
 
 impl std::fmt::Debug for TokenVerifiers {
@@ -84,6 +92,7 @@ impl TokenVerifiers {
             api: format!("{issuer}/api"),
             mcp: format!("{issuer}/mcp"),
             issuer,
+            keys_cache: std::sync::Mutex::new(None),
         }))
     }
 
@@ -115,11 +124,7 @@ impl TokenVerifiers {
         token: &str,
         resources: &[Resource],
     ) -> Result<Option<Checked>, KeyError> {
-        // One transaction reads the keys, the revocations and the account.
-        let mut tx = self.0.db.instance_tx().await?;
-        // Access tokens are `EdDSA` only, so no RSA work is spent on others.
-        let mut keys = self.0.keys.published(&mut tx).await?;
-        keys.retain(|k| k["alg"] == KeyAlg::EdDSA.as_str());
+        let keys = self.access_keys().await?;
         let Ok(verified) = verify_signature(token, &keys) else {
             return Ok(None);
         };
@@ -136,8 +141,8 @@ impl TokenVerifiers {
             // Link tokens need the link's live state, which this verifier
             // does not read yet; until then none is accepted.
             && claims.kind != TokenKind::Link
-            // Only `instance:admin` tokens, and all of them, lack `hh`.
-            && claims.hh.is_some() != instance_admin;
+            // `instance:admin` tokens never name a household.
+            && !(claims.hh.is_some() && instance_admin);
         if !valid {
             return Ok(None);
         }
@@ -151,6 +156,7 @@ impl TokenVerifiers {
         ) else {
             return Ok(None);
         };
+        let mut tx = self.0.db.instance_tx().await?;
         let revoked: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM core.revoked_jti WHERE jti = $1) \
                  OR EXISTS (SELECT 1 FROM core.revoked_sids WHERE sid = $2)",
@@ -171,6 +177,34 @@ impl TokenVerifiers {
             household,
             standing,
         }))
+    }
+
+    /// The published `EdDSA` keys (access tokens use no other algorithm, so
+    /// no RSA work is spent on forged ones), read at most every
+    /// [`KEYS_CACHED`].
+    async fn access_keys(&self) -> Result<Arc<[Value]>, KeyError> {
+        let now = self.0.clock.now();
+        let cached = self.cache().clone();
+        if let Some((read_at, keys)) = cached
+            && (read_at..read_at + KEYS_CACHED).contains(&now)
+        {
+            return Ok(keys);
+        }
+        let mut tx = self.0.db.instance_tx().await?;
+        let mut keys = self.0.keys.published(&mut tx).await?;
+        tx.commit().await?;
+        keys.retain(|k| k["alg"] == KeyAlg::EdDSA.as_str());
+        let keys: Arc<[Value]> = keys.into();
+        *self.cache() = Some((now, keys.clone()));
+        Ok(keys)
+    }
+
+    fn cache(&self) -> std::sync::MutexGuard<'_, Option<(OffsetDateTime, Arc<[Value]>)>> {
+        // The cache holds no invariant a panic could break.
+        self.0
+            .keys_cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
 
@@ -209,7 +243,13 @@ fn principal(checked: Checked) -> Result<Principal, Problem> {
         TokenKind::Link => return Err(unauthenticated()),
     };
     let session = SessionId::from_uuid(claims.sid).map_err(|_| unauthenticated())?;
-    let scopes = claims.scope.split(' ').filter(|s| !s.is_empty()).collect();
+    // `core:admin` follows the live role, as at issuance.
+    let scopes = checked
+        .standing
+        .allowed(claims.scope.split(' ').map(str::to_owned).collect())
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect();
     let mut principal = Principal::mint(kind, Jti::new(claims.jti.to_string()), scopes)
         .with_account_id(checked.account)
         .with_client_id(ClientId::new(claims.client_id))

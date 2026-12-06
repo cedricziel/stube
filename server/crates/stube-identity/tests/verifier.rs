@@ -110,7 +110,7 @@ async fn revoked_sid_rejected_within_30s() {
         sid,
     )
     .await;
-    s.fx.clock.advance(time::Duration::seconds(30));
+    // At once, not only after 30 s: no instance caches revocations.
     assert_unauthenticated(verify(&s.fx, Resource::Api, &s.access_token).await);
 }
 
