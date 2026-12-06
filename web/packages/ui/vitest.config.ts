@@ -8,6 +8,8 @@ export default defineProject({
     name: "ui",
     environment: "jsdom",
     include: ["test/**/*.test.ts"],
+    // jsdom lacks `<dialog>` modality, `popover` and layout; those tests run in Chromium.
+    exclude: ["test/browser/**"],
     setupFiles: ["test/setup.ts"],
   },
 });

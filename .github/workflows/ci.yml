@@ -67,6 +67,10 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: pnpm
+      # Playwright must be installed before it can install Chromium's system libraries.
+      - run: pnpm install --frozen-lockfile
+      # The system libraries Chromium needs; `make web-check` then fetches the browser.
+      - run: pnpm --filter @stube/ui exec playwright install-deps chromium
       - run: make web-check tokens-check
 
   specs:
