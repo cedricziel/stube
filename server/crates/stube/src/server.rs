@@ -205,6 +205,7 @@ pub(crate) fn core_module(
         .with_part("web", stube_web::manifest::contribute(manifest))
         .with_part("authz", stube_authz::builtins::contribute)
         .with_part("blobs", stube_blobs::contribute)
+        .with_part("jobs", stube_jobs::events::contribute)
 }
 
 /// The SDK's validators plus those of the kinds core crates own.

@@ -10,8 +10,22 @@ use sqlx::PgConnection;
 use stube_sdk::contributions::AllContributions;
 use stube_sdk::events::{EventEnvelope, EventError, EventId, EventType, Events, NewEvent};
 use stube_sdk::scope::{HouseholdTx, TxScope};
-use stube_sdk::{BoxFuture, HouseholdId};
+use stube_sdk::jobs::JobId;
+use stube_sdk::{BoxFuture, CORE_ID, Contributions, HouseholdId, ModuleError};
 use time::OffsetDateTime;
+
+/// Published when a household job goes `dead` (D9); admin-only, never sent to clients.
+pub const DEAD_LETTERED: &str = "dev.stube.core.job.dead-lettered";
+
+/// The event types the core declares through `CoreModule`.
+///
+/// # Errors
+///
+/// Never; the signature matches a `CoreModule` part.
+pub fn contribute(contributions: &mut Contributions) -> Result<(), ModuleError> {
+    contributions.add(EventType::new(DEAD_LETTERED));
+    Ok(())
+}
 
 /// A declared event type and the module that declared it.
 #[derive(Debug, Clone)]
@@ -162,6 +176,26 @@ pub(crate) async fn write(
         .await
         .map_err(internal)?;
     Ok(id)
+}
+
+/// Publishes [`DEAD_LETTERED`] for job `id`, which went `dead` in this transaction, with
+/// the job's kind, queue, attempt and error code as data.
+pub(crate) async fn dead_lettered(
+    conn: &mut PgConnection,
+    household: HouseholdId,
+    id: JobId,
+) -> Result<EventId, EventError> {
+    let data: Value = sqlx::query_scalar(
+        "SELECT jsonb_build_object('kind', kind, 'queue', queue, 'attempt', attempt, \
+                                   'error_code', error_code) \
+         FROM core.jobs WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(internal)?;
+    let ev = NewEvent::new(DEAD_LETTERED, id.into(), data.to_string());
+    write(conn, household, CORE_ID, ev).await
 }
 
 #[expect(
