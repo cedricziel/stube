@@ -4,11 +4,16 @@ import { dirname } from "node:path";
 import { renderTokensCss, renderTypographyCss } from "./css.ts";
 import { loadSources, ROOT, TOKENS_DIR, type Sources } from "./model.ts";
 import { renderDart } from "./dart.ts";
+import { loadFontLock, renderFontsCss, type FontLock } from "./fonts.ts";
 import { renderTokensTs } from "./ts.ts";
 
 /** Generated files by path relative to the repository root. */
-export function outputs(sources: Sources): Map<string, string> {
+export function outputs(
+  sources: Sources,
+  fonts: FontLock = loadFontLock(),
+): Map<string, string> {
   return new Map([
+    ["web/packages/tokens/dist/fonts.css", renderFontsCss(fonts)],
     ["web/packages/tokens/dist/tokens.css", renderTokensCss(sources)],
     ["web/packages/tokens/dist/typography.css", renderTypographyCss(sources)],
     ["web/packages/tokens/dist/tokens.ts", renderTokensTs(sources)],
