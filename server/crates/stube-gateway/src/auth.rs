@@ -281,7 +281,11 @@ mod tests {
                 .accept("good", user("tok-1", &["files:read"]))
                 .accept("link", link)
                 .reject("expired"),
-            FakeAppPasswordVerifier::default().accept("alice", "pw", user("app-1", &[])),
+            FakeAppPasswordVerifier::default().accept(
+                "alice",
+                "pw",
+                user("app-1", &["files:read"]),
+            ),
         )
     }
 
@@ -390,7 +394,7 @@ mod tests {
         let app = app_with(
             FakeVerifier::default(),
             FakeAppPasswordVerifier::default()
-                .accept("alice", "pw", user("app-1", &[]))
+                .accept("alice", "pw", user("app-1", &["files:read"]))
                 .counting(Arc::clone(&calls)),
         );
 

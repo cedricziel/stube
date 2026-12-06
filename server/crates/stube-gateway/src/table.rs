@@ -17,6 +17,7 @@ use stube_sdk::{
 use crate::auth::{Verifiers, with_authentication};
 use crate::limits::{with_body_limit, with_timeout};
 use crate::lookup::{PathMeta, Paths, well_known_routes, with_lookup};
+use crate::scope::with_scope_check;
 
 /// One route's owner and metadata, as the pipeline's layers see it.
 #[derive(Debug)]
@@ -111,7 +112,7 @@ impl RouteTable {
 
     /// The router serving every route, each handler with its module's context from
     /// `ctx_of` (called once per module), behind the route lookup, body limit,
-    /// authentication (with `verifiers`) and timeout layers; plus the well-known
+    /// authentication (with `verifiers`), scope and timeout layers; plus the well-known
     /// redirects. Paths outside the table are `404 not-found`.
     pub fn router(
         &self,
@@ -124,7 +125,10 @@ impl RouteTable {
                 .map(|(path, routes)| (path.clone(), routes.meta.clone()))
                 .collect(),
         );
-        let inner = with_authentication(with_timeout(self.routes(ctx_of)), verifiers.clone());
+        let inner = with_authentication(
+            with_scope_check(with_timeout(self.routes(ctx_of))),
+            verifiers.clone(),
+        );
         with_lookup(with_body_limit(inner), lookup)
             .merge(well_known_routes(&self.well_known))
             .fallback(|| async { Problem::core(CoreProblem::NotFound) })

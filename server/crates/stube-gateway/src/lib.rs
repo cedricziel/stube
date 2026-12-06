@@ -9,6 +9,7 @@ mod errors;
 mod limits;
 mod lookup;
 mod request_id;
+mod scope;
 mod table;
 
 #[cfg(test)]
