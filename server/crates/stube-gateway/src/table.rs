@@ -11,8 +11,10 @@ use stube_sdk::contributions::{
 };
 use stube_sdk::{
     AuthMethods, CORE_ID, CoreProblem, ErrorFormat, IdempotencyMode, ModuleCtx, Problem,
-    ProtocolMethods, ProtocolSpec, RouteMeta, RouteSpec, Validators,
+    ProtocolMethods, ProtocolSpec, RouteMeta, RouteSpec, Validators, WellKnownClaim,
 };
+
+use crate::lookup::{PathMeta, Paths, well_known_routes, with_lookup};
 
 /// One route's owner and metadata, as the pipeline's layers see it.
 #[derive(Debug)]
@@ -26,10 +28,8 @@ pub struct RouteEntry {
 /// Everything registered on one path template.
 #[derive(Default)]
 struct PathRoutes {
-    /// REST routes by method.
-    methods: BTreeMap<String, Arc<RouteEntry>>,
-    /// The protocol route on this path, with its accepted methods.
-    protocol: Option<(ProtocolMethods, Arc<RouteEntry>)>,
+    /// The metadata the lookup layer reads.
+    meta: PathMeta,
     /// The handlers, each with the module whose context it runs in and, for REST
     /// routes, the one method it is mounted for.
     handlers: Vec<(&'static str, Option<MethodFilter>, MethodRouter<ModuleCtx>)>,
@@ -38,8 +38,7 @@ struct PathRoutes {
 impl std::fmt::Debug for PathRoutes {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PathRoutes")
-            .field("methods", &self.methods)
-            .field("protocol", &self.protocol)
+            .field("meta", &self.meta)
             .finish_non_exhaustive()
     }
 }
@@ -48,6 +47,8 @@ impl std::fmt::Debug for PathRoutes {
 #[derive(Debug)]
 pub struct RouteTable {
     paths: BTreeMap<String, PathRoutes>,
+    /// `(name, target)` of every well-known claim.
+    well_known: Vec<(&'static str, &'static str)>,
 }
 
 /// The full path of a REST route: `/api/v<major><path>` for the core,
@@ -86,6 +87,7 @@ impl RouteTable {
                 meta: spec.meta.clone(),
             };
             routes
+                .meta
                 .methods
                 .insert(spec.method.as_str().to_owned(), Arc::new(entry));
             // Validation guarantees a standard method.
@@ -98,15 +100,30 @@ impl RouteTable {
                 owner,
                 meta: spec.meta.clone(),
             };
-            routes.protocol = Some((spec.methods.clone(), Arc::new(entry)));
+            routes.meta.protocol = Some((spec.methods.clone(), Arc::new(entry)));
             routes.handlers.push((owner, None, spec.handler.clone()));
         }
-        Ok(Self { paths })
+        let well_known = well_known_claims(all, &paths)?;
+        Ok(Self { paths, well_known })
     }
 
     /// The router serving every route, each handler with its module's context from
-    /// `ctx_of` (called once per module). Paths outside the table are `404 not-found`.
+    /// `ctx_of` (called once per module), behind the route lookup layer; plus the
+    /// well-known redirects. Paths outside the table are `404 not-found`.
     pub fn router(&self, ctx_of: &dyn Fn(&'static str) -> ModuleCtx) -> Router {
+        let lookup: Paths = Arc::new(
+            self.paths
+                .iter()
+                .map(|(path, routes)| (path.clone(), routes.meta.clone()))
+                .collect(),
+        );
+        with_lookup(self.routes(ctx_of), lookup)
+            .merge(well_known_routes(&self.well_known))
+            .fallback(|| async { Problem::core(CoreProblem::NotFound) })
+    }
+
+    /// Every handler, mounted at its path.
+    fn routes(&self, ctx_of: &dyn Fn(&'static str) -> ModuleCtx) -> Router {
         let mut contexts: BTreeMap<&str, ModuleCtx> = BTreeMap::new();
         let mut router = Router::new();
         for (path, routes) in &self.paths {
@@ -132,7 +149,41 @@ impl RouteTable {
                 router = router.route(path, handler);
             }
         }
-        router.fallback(|| async { Problem::core(CoreProblem::NotFound) })
+        router
+    }
+}
+
+/// The `(name, target)` of every well-known claim, each target served by a protocol
+/// route; a redirect to a path nothing serves would break discovery (RFC 6764).
+fn well_known_claims(
+    all: &AllContributions,
+    paths: &BTreeMap<String, PathRoutes>,
+) -> Result<Vec<(&'static str, &'static str)>, Vec<ContributionError>> {
+    let mut protocol = matchit::Router::new();
+    for (path, routes) in paths {
+        if routes.meta.protocol.is_some() {
+            // Validated templates, inserted once each.
+            let _ = protocol.insert(path.as_str(), ());
+        }
+    }
+    let mut claims = Vec::new();
+    let mut errors = Vec::new();
+    for (module, claim) in all.get::<WellKnownClaim>() {
+        if protocol.at(claim.target()).is_ok() {
+            claims.push((claim.name(), claim.target()));
+        } else {
+            errors.push(ContributionError {
+                modules: vec![module],
+                kind: <WellKnownClaim as Contribution>::KIND,
+                item: claim.name().to_owned(),
+                reason: format!("no protocol route serves the target `{}`", claim.target()),
+            });
+        }
+    }
+    if errors.is_empty() {
+        Ok(claims)
+    } else {
+        Err(errors)
     }
 }
 
