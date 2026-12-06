@@ -108,27 +108,35 @@ pub fn compile<'a>(
             type_name: type_name.to_owned(),
             message,
         };
+        let name = format!("{module}/{}", def.name);
+        let shown = if def.name.contains('/') {
+            &def.name
+        } else {
+            &name
+        };
+        for term in &def.errors {
+            errors.push(error(shown, term.to_string()));
+        }
         if def.name.contains('/') {
             errors.push(error(
-                &def.name,
-                format!("a module declares types only in its own namespace `{module}/…`"),
+                shown,
+                format!(
+                    "a local type name must not contain `/`; module `{module}` declares \
+                     `<name>`, registered as `{module}/<name>`"
+                ),
             ));
             continue;
         }
-        let name = format!("{module}/{}", def.name);
         if !is_valid_type_name(&def.name) {
             errors.push(error(
-                &name,
+                shown,
                 "a type name must match `[a-z][a-z0-9-]*` (at most 32 characters)".to_owned(),
             ));
             continue;
         }
         if types.contains_key(&name) {
-            errors.push(error(&name, "the type is declared twice".to_owned()));
+            errors.push(error(shown, "the type is declared twice".to_owned()));
             continue;
-        }
-        for term in &def.errors {
-            errors.push(error(&name, term.to_string()));
         }
         types.insert(
             name.clone(),
@@ -206,7 +214,7 @@ fn validate_type(schema: &CompiledSchema, ty: &CompiledType, report: &mut impl F
         }
     }
 
-    if let Some(cycle) = computed_cycle(def) {
+    if let Some(cycle) = computed_cycle(def, ty.name == HOUSEHOLD) {
         report(format!(
             "computed usersets form a cycle: {}",
             cycle
@@ -217,8 +225,10 @@ fn validate_type(schema: &CompiledSchema, ty: &CompiledType, report: &mut impl F
         ));
     }
 
-    // Subject-only types (`core/account`, `core/link`) declare no permissions.
-    if !def.permissions.is_empty() && def.find_permission(&def.visibility).is_none() {
+    // Only the core's subject-only types (`core/account`, `core/link`) may declare
+    // no visibility.
+    let subject_only = ty.module == stube_sdk::CORE_ID && def.permissions.is_empty();
+    if !subject_only && def.find_permission(&def.visibility).is_none() {
         report(format!(
             "visibility `{}` is not a permission of the type",
             def.visibility
@@ -283,10 +293,12 @@ fn validate_term(
     }
 }
 
-/// A cycle of permissions referring to each other through `Ref` terms, if any.
-fn computed_cycle(def: &AuthzTypeDef) -> Option<Vec<String>> {
+/// A cycle of permissions referring to each other through `Ref` terms (and, on the
+/// household itself, `household:` terms), if any.
+fn computed_cycle(def: &AuthzTypeDef, household: bool) -> Option<Vec<String>> {
     fn visit<'a>(
         def: &'a AuthzTypeDef,
+        household: bool,
         name: &'a str,
         path: &mut Vec<&'a str>,
         done: &mut BTreeSet<&'a str>,
@@ -302,9 +314,13 @@ fn computed_cycle(def: &AuthzTypeDef) -> Option<Vec<String>> {
         let permission = def.find_permission(name)?;
         path.push(name);
         for term in &permission.union {
-            if let Term::Ref(next) = term
-                && def.find_permission(next).is_some()
-                && let Some(cycle) = visit(def, next, path, done)
+            let next = match term {
+                Term::Ref(next) => next,
+                Term::Household(next) if household => next,
+                _ => continue,
+            };
+            if def.find_permission(next).is_some()
+                && let Some(cycle) = visit(def, household, next, path, done)
             {
                 return Some(cycle);
             }
@@ -315,7 +331,7 @@ fn computed_cycle(def: &AuthzTypeDef) -> Option<Vec<String>> {
     let mut done = BTreeSet::new();
     def.permissions
         .iter()
-        .find_map(|p| visit(def, &p.name, &mut Vec::new(), &mut done))
+        .find_map(|p| visit(def, household, &p.name, &mut Vec::new(), &mut done))
 }
 
 fn validate_share_roles(def: &AuthzTypeDef, report: &mut impl FnMut(String)) {
@@ -351,8 +367,41 @@ fn validate_share_roles(def: &AuthzTypeDef, report: &mut impl FnMut(String)) {
                 "share role `{}` implies `{}`, which is not a permission",
                 role.relation, role.implies
             ));
+            continue;
+        }
+        // No escalation: a sharer needs `implies`, so every permission the role's
+        // relation grants on this object must follow from `implies`.
+        for permission in &def.permissions {
+            let reached = ref_closure(def, &permission.name);
+            if reached.contains(role.relation.as_str())
+                && permission.name != role.implies
+                && !reached.contains(role.implies.as_str())
+            {
+                report(format!(
+                    "share role `{}` grants `{}`, which `{}` does not imply",
+                    role.relation, permission.name, role.implies
+                ));
+            }
         }
     }
+}
+
+/// Every relation and permission `name` reaches through `Ref` terms on the same type.
+fn ref_closure<'a>(def: &'a AuthzTypeDef, name: &'a str) -> BTreeSet<&'a str> {
+    let mut reached = BTreeSet::new();
+    let mut stack = vec![name];
+    while let Some(next) = stack.pop() {
+        if !reached.insert(next) {
+            continue;
+        }
+        if let Some(permission) = def.find_permission(next) {
+            stack.extend(permission.union.iter().filter_map(|term| match term {
+                Term::Ref(r) => Some(r.as_str()),
+                _ => None,
+            }));
+        }
+    }
+    reached
 }
 
 #[cfg(test)]
@@ -507,8 +556,9 @@ mod tests {
         let message = single_error(
             AuthzTypeDef::new("folder")
                 .relation("viewer", [S::ACCOUNT])
+                .relation("owner", [S::ACCOUNT])
                 .permission("view", ["viewer"])
-                .permission("share", ["viewer"])
+                .permission("share", ["owner"])
                 .visibility("view")
                 .share_role("viewer", "view"),
         );
@@ -525,6 +575,51 @@ mod tests {
                 .visibility("view"),
         );
         assert!(message.contains("`core/group` has no `share`"), "{message}");
+    }
+
+    #[test]
+    fn rejects_share_role_weaker_than_its_relation() {
+        let message = single_error(
+            AuthzTypeDef::new("folder")
+                .relation("owner", [S::ACCOUNT])
+                .relation("editor", S::SHAREES)
+                .relation("viewer", S::SHAREES)
+                .permission("edit", ["owner", "editor"])
+                .permission("view", ["viewer", "edit"])
+                .permission("share", ["owner"])
+                .visibility("view")
+                .share_role("viewer", "view")
+                .share_role("editor", "view"),
+        );
+        assert!(
+            message.contains("share role `editor` grants `edit`, which `view` does not imply"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn module_type_without_visibility_rejected() {
+        let message = single_error(AuthzTypeDef::new("thing").relation("owner", [S::ACCOUNT]));
+        assert!(message.contains("visibility ``"), "{message}");
+    }
+
+    #[test]
+    fn household_term_cycle_on_household_rejected() {
+        let core = core();
+        let mut household = AuthzTypeDef::new("household")
+            .relation("member", [])
+            .permission("view", ["member"])
+            .permission("edit", ["member", "household:manage"])
+            .permission("manage", ["household:edit"])
+            .visibility("view");
+        household.share_roles.clear();
+        let others = core.iter().filter(|d| d.name != "household");
+        let errors =
+            compile(others.chain([&household]).map(|d| (stube_sdk::CORE_ID, d))).unwrap_err();
+        assert!(
+            errors.iter().any(|e| e.message.contains("cycle")),
+            "{errors:#?}"
+        );
     }
 
     #[test]
@@ -569,6 +664,16 @@ mod tests {
             let message = single_error(def);
             assert!(message.contains("`[a-z][a-z0-9-]*`"), "{message}");
         }
+    }
+
+    #[test]
+    fn invalid_type_name_still_reports_malformed_terms() {
+        let def = AuthzTypeDef::new("photo_album")
+            .relation("owner", [S::ACCOUNT])
+            .permission("view", ["owner", "parent->"])
+            .visibility("view");
+        let errors = compile_with("photos", &[def]).unwrap_err();
+        assert_eq!(errors.len(), 2, "{errors:#?}");
     }
 
     #[test]
