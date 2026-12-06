@@ -41,6 +41,15 @@ impl Purpose {
             Some(_) => return None,
         })
     }
+
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Household => "household",
+            Self::StepUp => "step_up",
+            Self::Scope => "scope",
+            Self::Admin => "admin",
+        }
+    }
 }
 
 /// How the sign-in was opened.

@@ -15,22 +15,27 @@ kind = "core"
 stube-db.workspace = true
 stube-identity.workspace = true
 stube-sdk.workspace = true
-axum = { version = "0.8.9", default-features = false, features = ["query"] }
+axum = { version = "0.8.9", default-features = false, features = ["json", "query"] }
 base64.workspace = true
+hmac = "0.13.0"
 http = "1.6.0"
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+sqlx = { workspace = true, features = ["postgres", "time", "uuid"] }
+subtle = "2.6.1"
 thiserror = "2.0.21"
+time = { version = "0.3.55", features = ["formatting"] }
 tracing = "0.1.44"
 url = { version = "2.5.9", features = ["serde"] }
+uuid.workspace = true
 
 [dev-dependencies]
 http-body-util = "0.1.5"
 sqlx = { workspace = true, features = ["postgres", "runtime-tokio", "uuid"] }
 stube-db = { workspace = true, features = ["testing"] }
 stube-identity = { workspace = true, features = ["testing"] }
-time = "0.3.55"
+tempfile = "3.27.0"
 tokio = { version = "1.54.1", features = ["macros", "rt"] }
 uuid.workspace = true
 tower = { version = "0.5.3", features = ["util"] }

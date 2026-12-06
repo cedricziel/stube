@@ -12,18 +12,20 @@ use http::{HeaderMap, HeaderValue, StatusCode};
 use stube_db::Db;
 use stube_identity::clock::Clock;
 use stube_identity::web::WebTokenService;
-use stube_sdk::problem::{CoreProblem, Problem};
 use stube_sdk::sealer::Sealer;
 use url::Url;
 
 use crate::serve::base_headers;
 
+mod callback;
 mod flow;
 mod login;
 mod return_to;
+mod session;
+mod store;
 
 /// The paths the BFF serves.
-pub const PATHS: [&str; 2] = ["/bff/session", "/bff/login"];
+pub const PATHS: [&str; 3] = ["/bff/session", "/bff/login", "/bff/callback"];
 
 const NO_STORE: HeaderValue = HeaderValue::from_static("no-store");
 
@@ -83,19 +85,10 @@ impl BffServices {
 
 pub(crate) fn router(services: BffServices) -> Router {
     Router::new()
-        .route("/bff/session", get(session))
+        .route("/bff/session", get(session::session))
         .route("/bff/login", get(login::login))
+        .route("/bff/callback", get(callback::callback))
         .with_state(Arc::new(services))
-}
-
-/// `GET /bff/session`: `401 unauthenticated` until web sessions are stored.
-async fn session() -> Response {
-    let mut response = Problem::core(CoreProblem::Unauthenticated).into_response();
-    let headers = response.headers_mut();
-    base_headers(headers);
-    // A session answer is per browser and must never be reused.
-    headers.insert(CACHE_CONTROL, NO_STORE);
-    response
 }
 
 /// The cookies of a request, in order, as `(name, value)`.
@@ -140,6 +133,16 @@ fn html(status: StatusCode, mut headers: HeaderMap, body: String) -> Response {
     (status, headers, body).into_response()
 }
 
+/// `303 See Other` to `return_to`, a string [`return_to::validate_return_to`]
+/// returned, exactly as it is.
+fn see_other(mut headers: HeaderMap, return_to: &str) -> Response {
+    page_headers(&mut headers);
+    let location = HeaderValue::from_str(return_to)
+        .unwrap_or_else(|_| HeaderValue::from_static(return_to::DEFAULT));
+    headers.insert(http::header::LOCATION, location);
+    (StatusCode::SEE_OTHER, headers).into_response()
+}
+
 /// An HTML page that fails closed: no script, no style, no form.
 const STATIC_CSP: &str =
     "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
@@ -165,12 +168,9 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn session_is_401_problem_without_a_valid_cookie() {
-        for cookie in [
-            None,
-            Some("__Host-stube_web=forged"),
-            Some("__Host-stube_session=x"),
-        ] {
+    async fn session_is_401_problem_without_a_web_cookie() {
+        // A forged `__Host-stube_web` needs the store: `tests/bff_login.rs`.
+        for cookie in [None, Some("__Host-stube_session=x")] {
             let mut request = http::Request::get("/bff/session");
             if let Some(cookie) = cookie {
                 request = request.header("cookie", cookie);
@@ -190,6 +190,28 @@ mod tests {
             assert_eq!(problem["type"], "urn:stube:problem:unauthenticated");
             assert!(problem.get("csrf_token").is_none());
         }
+    }
+    #[test]
+    fn callback_location_equals_validated_string() {
+        for target in [
+            "/app/files/folder/stube:files:folder:01J?sort=name&dir=asc",
+            "/app/music?q=a%20b#now",
+            "/app",
+            "/",
+        ] {
+            let validated = return_to::validate_return_to(target);
+            let response = see_other(HeaderMap::new(), validated);
+            assert_eq!(response.status(), StatusCode::SEE_OTHER);
+            assert_eq!(
+                response.headers()[http::header::LOCATION].as_bytes(),
+                target.as_bytes()
+            );
+        }
+        let refused = see_other(
+            HeaderMap::new(),
+            return_to::validate_return_to("//evil.example"),
+        );
+        assert_eq!(refused.headers()[http::header::LOCATION], "/");
     }
 }
 

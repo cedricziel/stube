@@ -3808,6 +3808,7 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
+ "hmac",
  "http",
  "http-body-util",
  "serde",
@@ -3817,6 +3818,8 @@ dependencies = [
  "stube-db",
  "stube-identity",
  "stube-sdk",
+ "subtle",
+ "tempfile",
  "thiserror 2.0.21",
  "time",
  "tokio",
