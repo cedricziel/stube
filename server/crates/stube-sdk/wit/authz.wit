@@ -52,4 +52,6 @@ interface authz {                    // host import; needs the `authz` capabilit
   write: func(add: list<tuple-write>, remove: list<tuple-key>) -> result<_, authz-error>;
   remove-object: func(object: object-ref) -> result<_, authz-error>;
   acl-epoch: func() -> result<u64, authz-error>;
+  // Whether the caller could view each removed object when it was removed (D11).
+  check-removed: func(permission: string, objects: list<object-ref>) -> result<list<bool>, authz-error>;
 }

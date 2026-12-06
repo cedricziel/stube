@@ -769,6 +769,15 @@ mod tests {
         ) -> BoxFuture<'a, Result<u64, crate::AuthzError>> {
             Box::pin(async { Ok(0) })
         }
+        fn check_removed<'a>(
+            &'a self,
+            _: &'a mut HouseholdTx,
+            _: &'a crate::Principal,
+            _: &'a str,
+            objects: &'a [crate::ObjectRef],
+        ) -> BoxFuture<'a, Result<Vec<bool>, crate::AuthzError>> {
+            Box::pin(async { Ok(vec![false; objects.len()]) })
+        }
     }
 
     #[test]

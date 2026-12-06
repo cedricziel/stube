@@ -233,10 +233,53 @@ impl Engine {
         permission: &str,
         object: &ObjectRef,
     ) -> Result<bool, AuthzError> {
+        self.walk(tx, subjects, permission, object, Tuples::Live)
+            .await
+    }
+
+    /// For each removed object, whether `principal` held `permission` on it when it
+    /// was removed (design D11): the objects' own retained tuples, and those of
+    /// removed ancestors, count as of their removal; everything else, groups and
+    /// memberships included, comes from the live graph. Only the change filter
+    /// (`/changes` destroyed ids) uses this.
+    ///
+    /// # Errors
+    ///
+    /// [`AuthzError::BatchTooLarge`] above 1000 objects, and as [`Engine::check`].
+    pub async fn check_removed(
+        &self,
+        tx: &mut HouseholdTx,
+        principal: &Principal,
+        permission: &str,
+        objects: &[ObjectRef],
+    ) -> Result<Vec<bool>, AuthzError> {
+        if objects.len() > stube_sdk::authz::MAX_BATCH {
+            return Err(AuthzError::BatchTooLarge { got: objects.len() });
+        }
+        let subjects = expand(tx, principal).await?;
+        let mut granted = Vec::with_capacity(objects.len());
+        for object in objects {
+            granted.push(
+                self.walk(tx, &subjects, permission, object, Tuples::WithRemoved)
+                    .await?,
+            );
+        }
+        Ok(granted)
+    }
+
+    async fn walk(
+        &self,
+        tx: &mut HouseholdTx,
+        subjects: &SubjectSet,
+        permission: &str,
+        object: &ObjectRef,
+        tuples: Tuples,
+    ) -> Result<bool, AuthzError> {
         let mut walk = Walk {
             schema: &self.schema,
             household: tx.household(),
             subjects,
+            tuples,
             memo: HashMap::new(),
             depth_exceeded: false,
         };
@@ -255,6 +298,15 @@ impl Engine {
         }
         Ok(outcome.granted)
     }
+}
+
+/// Which tuples a walk reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tuples {
+    /// Live tuples only: every check, listing and explanation.
+    Live,
+    /// Live tuples plus removed objects' retained tuples, valid as of their removal.
+    WithRemoved,
 }
 
 /// The result of evaluating one node.
@@ -285,9 +337,48 @@ struct Walk<'s> {
     schema: &'s CompiledSchema,
     household: HouseholdId,
     subjects: &'s SubjectSet,
+    tuples: Tuples,
     memo: HashMap<(ObjectRef, String), bool>,
     depth_exceeded: bool,
 }
+
+/// One probe: an unexpired tuple on the object with one of the relations naming a
+/// subject in the set.
+const DIRECT_LIVE: &str = "SELECT EXISTS (SELECT 1 FROM core.authz_tuples \
+    WHERE household_id = $1 AND object_type = $2 AND object_id = $3 AND relation = ANY($4) \
+      AND (subject_type, subject_id, coalesce(subject_relation, '')) IN \
+          (SELECT * FROM unnest($5::text[], $6::uuid[], $7::text[])) \
+      AND (expires_at IS NULL OR expires_at > now()))";
+
+/// [`DIRECT_LIVE`], also over removed objects' tuples valid when they were removed.
+const DIRECT_WITH_REMOVED: &str = "SELECT EXISTS (SELECT 1 FROM core.authz_tuples \
+    WHERE household_id = $1 AND object_type = $2 AND object_id = $3 AND relation = ANY($4) \
+      AND (subject_type, subject_id, coalesce(subject_relation, '')) IN \
+          (SELECT * FROM unnest($5::text[], $6::uuid[], $7::text[])) \
+      AND (expires_at IS NULL OR expires_at > now())) \
+    OR EXISTS (SELECT 1 FROM core.authz_removed_tuples \
+    WHERE household_id = $1 AND object_type = $2 AND object_id = $3 AND relation = ANY($4) \
+      AND (subject_type, subject_id, coalesce(subject_relation, '')) IN \
+          (SELECT * FROM unnest($5::text[], $6::uuid[], $7::text[])) \
+      AND (expires_at IS NULL OR expires_at > removed_at))";
+
+/// The objects the unexpired direct tupleset tuples of the object point at.
+const TUPLESET_LIVE: &str = "SELECT subject_type, subject_id FROM core.authz_tuples \
+    WHERE household_id = $1 AND object_type = $2 AND object_id = $3 \
+      AND relation = $4 AND subject_relation IS NULL \
+      AND (expires_at IS NULL OR expires_at > now()) \
+    ORDER BY subject_type, subject_id";
+
+/// [`TUPLESET_LIVE`], also over removed objects' tuples valid when they were removed.
+const TUPLESET_WITH_REMOVED: &str = "SELECT subject_type, subject_id FROM core.authz_tuples \
+    WHERE household_id = $1 AND object_type = $2 AND object_id = $3 \
+      AND relation = $4 AND subject_relation IS NULL \
+      AND (expires_at IS NULL OR expires_at > now()) \
+    UNION SELECT subject_type, subject_id FROM core.authz_removed_tuples \
+    WHERE household_id = $1 AND object_type = $2 AND object_id = $3 \
+      AND relation = $4 AND subject_relation IS NULL \
+      AND (expires_at IS NULL OR expires_at > removed_at) \
+    ORDER BY subject_type, subject_id";
 
 impl Walk<'_> {
     fn eval<'a>(
@@ -434,24 +525,21 @@ impl Walk<'_> {
         if types.is_empty() {
             return Ok(false);
         }
-        sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM core.authz_tuples \
-              WHERE household_id = $1 AND object_type = $2 AND object_id = $3 \
-                AND relation = ANY($4) \
-                AND (subject_type, subject_id, coalesce(subject_relation, '')) IN \
-                    (SELECT * FROM unnest($5::text[], $6::uuid[], $7::text[])) \
-                AND (expires_at IS NULL OR expires_at > now()))",
-        )
-        .bind(self.household)
-        .bind(&object.type_name)
-        .bind(object.id)
-        .bind(relations)
-        .bind(types)
-        .bind(ids)
-        .bind(subject_relations)
-        .fetch_one(conn)
-        .await
-        .map_err(internal)
+        let sql = match self.tuples {
+            Tuples::Live => DIRECT_LIVE,
+            Tuples::WithRemoved => DIRECT_WITH_REMOVED,
+        };
+        sqlx::query_scalar(sql)
+            .bind(self.household)
+            .bind(&object.type_name)
+            .bind(object.id)
+            .bind(relations)
+            .bind(types)
+            .bind(ids)
+            .bind(subject_relations)
+            .fetch_one(conn)
+            .await
+            .map_err(internal)
     }
 
     /// The objects the unexpired direct `tupleset` tuples of `object` point at.
@@ -461,20 +549,18 @@ impl Walk<'_> {
         object: &ObjectRef,
         tupleset: &str,
     ) -> Result<Vec<ObjectRef>, AuthzError> {
-        let rows: Vec<(String, Uuid)> = sqlx::query_as(
-            "SELECT subject_type, subject_id FROM core.authz_tuples \
-              WHERE household_id = $1 AND object_type = $2 AND object_id = $3 \
-                AND relation = $4 AND subject_relation IS NULL \
-                AND (expires_at IS NULL OR expires_at > now()) \
-              ORDER BY subject_type, subject_id",
-        )
-        .bind(self.household)
-        .bind(&object.type_name)
-        .bind(object.id)
-        .bind(tupleset)
-        .fetch_all(conn)
-        .await
-        .map_err(internal)?;
+        let sql = match self.tuples {
+            Tuples::Live => TUPLESET_LIVE,
+            Tuples::WithRemoved => TUPLESET_WITH_REMOVED,
+        };
+        let rows: Vec<(String, Uuid)> = sqlx::query_as(sql)
+            .bind(self.household)
+            .bind(&object.type_name)
+            .bind(object.id)
+            .bind(tupleset)
+            .fetch_all(conn)
+            .await
+            .map_err(internal)?;
         Ok(rows
             .into_iter()
             .map(|(type_name, id)| ObjectRef::new(type_name, id))
@@ -877,6 +963,131 @@ mod tests {
                 "{permission}: {result:?}"
             );
         }
+    }
+
+    async fn remove(tx: &mut HouseholdTx, h: HouseholdId, object: &ObjectRef) {
+        crate::write::remove_object(tx, &test_schema(), &user(h, "admin"), object)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn removed_viewer_check_removed_true() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let (y, through_group) = (user(h, "member"), user(h, "member"));
+        let (root, f, kids) = (folder(), folder(), group());
+        let mut tx = fx.tx(h).await;
+        add(
+            &mut tx,
+            h,
+            vec![
+                TupleKey::new(f.clone(), "parent", as_subject(&root)),
+                TupleKey::new(root.clone(), "viewer", account_of(&y)),
+                TupleKey::new(kids.clone(), "member", account_of(&through_group)),
+                TupleKey::new(f.clone(), "viewer", members(&kids)),
+            ],
+        )
+        .await;
+        // The folder goes first, then its parent: removed ancestors count too.
+        remove(&mut tx, h, &f).await;
+        remove(&mut tx, h, &root).await;
+
+        let engine = engine();
+        let removed = engine
+            .check_removed(&mut tx, &y, "view", std::slice::from_ref(&f))
+            .await
+            .unwrap();
+        assert_eq!(removed, [true]);
+        let removed = engine
+            .check_removed(&mut tx, &through_group, "view", &[f, root])
+            .await
+            .unwrap();
+        assert_eq!(removed, [true, false]);
+    }
+
+    #[tokio::test]
+    async fn never_shared_member_check_removed_false() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let (y, z) = (user(h, "member"), user(h, "member"));
+        let f = folder();
+        let mut tx = fx.tx(h).await;
+        add(
+            &mut tx,
+            h,
+            vec![TupleKey::new(f.clone(), "viewer", account_of(&y))],
+        )
+        .await;
+        remove(&mut tx, h, &f).await;
+
+        let removed = engine()
+            .check_removed(&mut tx, &z, "view", std::slice::from_ref(&f))
+            .await
+            .unwrap();
+
+        assert_eq!(removed, [false]);
+        let too_many = vec![f; 1001];
+        assert_eq!(
+            engine()
+                .check_removed(&mut tx, &z, "view", &too_many)
+                .await
+                .unwrap_err(),
+            stube_sdk::AuthzError::BatchTooLarge { got: 1001 }
+        );
+    }
+
+    #[tokio::test]
+    async fn removed_tuples_ignored_by_check_list_and_explain() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let y = user(h, "member");
+        let f = folder();
+        let mut tx = fx.tx(h).await;
+        add(
+            &mut tx,
+            h,
+            vec![TupleKey::new(f.clone(), "viewer", account_of(&y))],
+        )
+        .await;
+        remove(&mut tx, h, &f).await;
+
+        // Listings (6.x) and explanations (8.2) run the same live walk as check.
+        assert!(!engine().check(&mut tx, &y, "view", &f).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn check_removed_of_other_household_not_readable() {
+        let fx = Fixture::new().await;
+        let a = fx.household("A").await;
+        let b = fx.household("B").await;
+        let f = folder();
+        let mut tx = fx.tx(a).await;
+        let y = user(a, "member");
+        add(
+            &mut tx,
+            a,
+            vec![TupleKey::new(f.clone(), "viewer", account_of(&y))],
+        )
+        .await;
+        remove(&mut tx, a, &f).await;
+        tx.commit().await.unwrap();
+
+        // The same account as a member of B, asking in B's transaction.
+        let in_b = Principal::mint(
+            stube_sdk::PrincipalKind::User,
+            stube_sdk::Jti::new("t"),
+            stube_sdk::Scopes::default(),
+        )
+        .with_account_id(y.account_id().unwrap())
+        .with_household_id(b)
+        .with_membership_role(stube_sdk::principal::Role::Member);
+        let mut tx = fx.tx(b).await;
+        let removed = engine()
+            .check_removed(&mut tx, &in_b, "view", std::slice::from_ref(&f))
+            .await
+            .unwrap();
+        assert_eq!(removed, [false]);
     }
 
     #[tokio::test]
