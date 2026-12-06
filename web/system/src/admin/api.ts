@@ -110,3 +110,13 @@ export interface RecoveryEntry {
   readonly issued_at: string;
   readonly used_at: string | null;
 }
+
+/**
+ * `POST /api/v1/exports` and `GET /api/v1/exports/{id}` (core-foundation portability).
+ * The spec names `pending` and `complete`; `running`, `failed` and `download_url` are assumed.
+ */
+export interface Export {
+  readonly id: string;
+  readonly status: "pending" | "running" | "complete" | "failed";
+  readonly download_url?: string;
+}

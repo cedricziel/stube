@@ -1,6 +1,7 @@
 import type { Sections } from "../sections.ts";
 import Apps from "./Apps.svelte";
 import Invitations from "./Invitations.svelte";
+import HouseholdData from "./HouseholdData.svelte";
 import Members from "./Members.svelte";
 import Overview from "./Overview.svelte";
 import Search from "./Search.svelte";
@@ -15,4 +16,5 @@ export const SECTIONS: Sections = [
   { path: "/storage", label: "Storage", view: Storage },
   { path: "/search", label: "Search", view: Search },
   { path: "/sign-in", label: "Sign-in", view: SignIn },
+  { path: "/data", label: "Household data", view: HouseholdData },
 ];

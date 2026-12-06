@@ -1,0 +1,154 @@
+import { screen, within } from "@testing-library/svelte";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { axeViolations } from "../axe.ts";
+import { json, openAdmin, problem } from "./fixtures.ts";
+
+const household = { id: "stube:core:household:h", name: "Lovelace" };
+const api = { "GET /api/v1/household": household };
+const owner = { session: { role: "owner" }, route: "/data" } as const;
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("Admin: household data", () => {
+  it("owner_exports_household_and_gets_link", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const bodies: unknown[] = [];
+    const states = [
+      { id: "e1", status: "running" },
+      {
+        id: "e1",
+        status: "complete",
+        download_url: "/api/v1/exports/e1/archive",
+      },
+    ];
+    openAdmin({
+      ...owner,
+      api: {
+        ...api,
+        "POST /api/v1/exports": async (r: Request) => {
+          bodies.push(await r.json());
+          return json({ id: "e1", status: "pending" }, 202);
+        },
+        "GET /api/v1/exports/e1": () => json(states.shift() ?? states[1]),
+      },
+    });
+    await user.click(
+      await screen.findByRole("button", { name: "Export household" }),
+    );
+    expect(await screen.findByText("Preparing the export…")).toBeTruthy();
+    await vi.advanceTimersByTimeAsync(5000);
+    const link = await screen.findByRole("link", {
+      name: "Download the export",
+    });
+    expect(link.getAttribute("href")).toBe("/api/v1/exports/e1/archive");
+    expect(bodies).toEqual([{ scope: "household" }]);
+  });
+
+  it("export_retry_reuses_idempotency_key", async () => {
+    const user = userEvent.setup();
+    const keys: (string | null)[] = [];
+    openAdmin({
+      ...owner,
+      api: {
+        ...api,
+        "POST /api/v1/exports": (r: Request) => {
+          keys.push(r.headers.get("Idempotency-Key"));
+          if (keys.length === 1) throw new TypeError("Failed to fetch");
+          return json({ id: "e1", status: "failed" }, 202);
+        },
+      },
+    });
+    const exportButton = await screen.findByRole("button", {
+      name: "Export household",
+    });
+    await user.click(exportButton);
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "Stube could not be reached",
+    );
+    await user.click(exportButton);
+    expect(
+      await screen.findByText("The export failed. Try again later."),
+    ).toBeTruthy();
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).toBeTruthy();
+    expect(keys[1]).toBe(keys[0]);
+  });
+
+  it("admin_sees_owner_only_note", async () => {
+    const { ctx } = openAdmin({ route: "/data", api });
+    expect(
+      await screen.findByText(
+        "Only the household's owners can export or delete it.",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(ctx.calls.api).toEqual([]);
+  });
+
+  it("delete_sent_only_after_typed_name", async () => {
+    const user = userEvent.setup();
+    const { ctx } = openAdmin({
+      ...owner,
+      api: { ...api, "DELETE /api/v1/household": json(undefined, 204) },
+    });
+    await user.click(
+      await screen.findByRole("button", { name: "Delete household" }),
+    );
+    const dialog = within(screen.getByRole("dialog"));
+    const confirm = dialog.getByRole("button", { name: "Delete household" });
+    const field = dialog.getByRole("textbox", {
+      name: "Type Lovelace to confirm",
+    });
+    await user.type(field, "lovelace");
+    expect(confirm.hasAttribute("disabled")).toBe(true);
+    await user.clear(field);
+    await user.type(field, "Lovelace");
+    expect(ctx.calls.api).not.toContain("DELETE /api/v1/household");
+    await user.click(confirm);
+    expect(
+      await screen.findByText("The household Lovelace was deleted."),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("link", { name: "Go to sign-in" }).getAttribute("href"),
+    ).toBe("/");
+    expect(ctx.calls.api).toContain("DELETE /api/v1/household");
+  });
+
+  it("refused_delete_keeps_dialog_with_problem", async () => {
+    const user = userEvent.setup();
+    openAdmin({
+      ...owner,
+      api: {
+        ...api,
+        "DELETE /api/v1/household": problem(
+          403,
+          "urn:stube:problem:forbidden",
+          "Forbidden",
+          { detail: "Sign in again to delete the household" },
+        ),
+      },
+    });
+    await user.click(
+      await screen.findByRole("button", { name: "Delete household" }),
+    );
+    const dialog = within(screen.getByRole("dialog"));
+    await user.type(
+      dialog.getByRole("textbox", { name: "Type Lovelace to confirm" }),
+      "Lovelace",
+    );
+    await user.click(dialog.getByRole("button", { name: "Delete household" }));
+    expect((await dialog.findByRole("alert")).textContent).toContain(
+      "Sign in again to delete the household",
+    );
+  });
+
+  it("axe_clean", async () => {
+    const { el } = openAdmin({ ...owner, api });
+    await screen.findByRole("button", { name: "Delete household" });
+    expect(await axeViolations(el)).toEqual([]);
+  });
+});
