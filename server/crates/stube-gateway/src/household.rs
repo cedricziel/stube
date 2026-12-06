@@ -208,21 +208,50 @@ async fn bind(binding: &HouseholdBinding, request: Request, next: Next) -> Respo
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    use axum::extract::{Path, State};
     use axum::routing::{any, get};
     use http::header::{CONTENT_TYPE, WWW_AUTHENTICATE};
     use http::{Method, StatusCode};
     use sqlx::Connection;
+    use stube_db::ModuleTxSource;
     use stube_db::household_modules::{HouseholdModulesStore, ModuleAvailability};
     use stube_db::households::Households;
+    use stube_db::migrate::{MigrationSource, migrate};
     use stube_db::testing::TestDb;
+    use stube_sdk::http::HouseholdPrincipal;
     use stube_sdk::openapi::openapi::path::Operation;
-    use stube_sdk::{Jti, ProtocolSpec, RouteSpec};
+    use stube_sdk::scope::TxScope;
+    use stube_sdk::{Capability, Jti, Manifest, ModuleCtx, ProtocolSpec, RouteSpec, TxSource};
 
     use super::*;
-    use crate::testing::{
-        FakeAppPasswordVerifier, FakeVerifier, TestModule, contributions, ctx, send,
-    };
+    use crate::testing::{FakeAppPasswordVerifier, FakeVerifier, TestModule, contributions, send};
     use crate::{RouteTable, Verifiers, with_error_rendering};
+
+    /// `m_files.notes`, isolated by household.
+    static NOTES: [stube_sdk::Migration; 1] = [stube_sdk::Migration {
+        version: 1,
+        name: "notes",
+        sql:
+            "CREATE TABLE notes (household_id uuid NOT NULL, id uuid NOT NULL, body text NOT NULL);
+              SELECT core.enable_tenant_isolation('notes');",
+    }];
+
+    /// Reads note `id` in the caller's household, as a module handler does.
+    async fn note(
+        State(ctx): State<ModuleCtx>,
+        principal: HouseholdPrincipal,
+        Path(id): Path<String>,
+    ) -> Result<String, Problem> {
+        let id = uuid::Uuid::parse_str(&id).map_err(|_| Problem::core(CoreProblem::NotFound))?;
+        let mut tx = ctx.begin(&TxScope::from_principal(&principal)?).await?;
+        let body: Option<String> = sqlx::query_scalar("SELECT body FROM notes WHERE id = $1")
+            .bind(id)
+            .fetch_optional(tx.conn())
+            .await
+            .map_err(|_| Problem::core(CoreProblem::Internal))?;
+        tx.commit().await?;
+        body.ok_or_else(|| Problem::core(CoreProblem::NotFound))
+    }
 
     /// A user of `household` with read access to `files`.
     fn member_of(household: HouseholdId) -> Principal {
@@ -245,6 +274,9 @@ mod tests {
     impl Fixture {
         async fn new() -> Self {
             let db = TestDb::migrated().await.unwrap();
+            migrate(db.db(), &[MigrationSource::module("files", &NOTES)])
+                .await
+                .unwrap();
             let households = Households::new(db.db().clone());
             let a = households.create("A").await.unwrap().id;
             let b = households.create("B").await.unwrap().id;
@@ -271,6 +303,38 @@ mod tests {
             .execute(&mut admin)
             .await
             .unwrap();
+        }
+
+        /// Stores a note in `household`'s part of `m_files.notes`.
+        async fn add_note(&self, household: HouseholdId, body: &str) -> uuid::Uuid {
+            let id = uuid::Uuid::now_v7();
+            let source = ModuleTxSource::new(self.db.db().clone(), "files").unwrap();
+            let mut tx = source
+                .begin(&TxScope::for_job(household, "test"))
+                .await
+                .unwrap();
+            sqlx::query("INSERT INTO notes (household_id, id, body) VALUES ($1, $2, $3)")
+                .bind(household)
+                .bind(id)
+                .bind(body)
+                .execute(tx.conn())
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+            id
+        }
+
+        /// A context for `module` whose transactions reach this database.
+        fn ctx(&self, module: &'static str) -> ModuleCtx {
+            let manifest = Manifest::new(module, "0.1.0")
+                .contract("^1")
+                .capabilities(&[Capability::Db]);
+            crate::testing::ctx_builder(&manifest)
+                .tx_source(Arc::new(
+                    ModuleTxSource::new(self.db.db().clone(), module).unwrap(),
+                ))
+                .build()
+                .unwrap()
         }
 
         /// The binding over this database, with `now` as its clock.
@@ -305,6 +369,13 @@ mod tests {
                             rest_calls.fetch_add(1, Ordering::SeqCst);
                             "items"
                         }),
+                        Operation::new(),
+                    ))
+                    .add(RouteSpec::new(
+                        1,
+                        Method::GET,
+                        "/notes/{id}",
+                        get(note),
                         Operation::new(),
                     ))
                     .add(ProtocolSpec::new(
@@ -342,7 +413,7 @@ mod tests {
             with_error_rendering(
                 RouteTable::build(&contributions(modules).unwrap())
                     .unwrap()
-                    .router(&ctx, &verifiers, binding),
+                    .router(&|owner| self.ctx(owner), &verifiers, binding),
             )
         }
 
@@ -482,5 +553,22 @@ mod tests {
         *now.lock().unwrap() = start + Duration::from_secs(30);
         let (status, headers, body) = request().await;
         assert_invalid_token(status, &headers, &body);
+    }
+
+    #[tokio::test]
+    async fn other_household_object_is_404() {
+        let fixture = Fixture::new().await;
+        let in_b = fixture.add_note(fixture.b, "B's note").await;
+        let app = fixture.app(&fixture.binding(Instant::now));
+        let path = format!("/api/files/v1/notes/{in_b}");
+
+        let (status, _, body) =
+            send(app.clone(), "GET", &path, &[("authorization", "Bearer a")]).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+        assert!(body.contains("urn:stube:problem:not-found"), "{body}");
+        assert!(!body.contains("B's note"), "{body}");
+
+        let (status, _, body) = send(app, "GET", &path, &[("authorization", "Bearer b")]).await;
+        assert_eq!((status, body.as_str()), (StatusCode::OK, "B's note"));
     }
 }

@@ -137,16 +137,20 @@ pub(crate) fn binding() -> crate::HouseholdBinding {
 
 /// A context for `module` without any declared service.
 pub(crate) fn ctx(module: &'static str) -> ModuleCtx {
-    let manifest = Manifest::new(module, "0.1.0").contract("^1");
+    ctx_builder(&Manifest::new(module, "0.1.0").contract("^1"))
+        .build()
+        .unwrap()
+}
+
+/// A context builder for `manifest`'s module with the services every context needs.
+pub(crate) fn ctx_builder(manifest: &Manifest) -> ModuleCtxBuilder {
     ModuleCtxBuilder::new(
-        &manifest,
+        manifest,
         serde_json::Value::Null,
-        ModuleMetrics::new(module, Arc::new(SharedMetrics::default())),
+        ModuleMetrics::new(manifest.id, Arc::new(SharedMetrics::default())),
     )
     .sealer(Arc::new(NoSealer))
     .household_modules(Arc::new(AllModulesOn))
-    .build()
-    .unwrap()
 }
 
 /// Sends `method path` with `headers` and returns status, headers and body text.
