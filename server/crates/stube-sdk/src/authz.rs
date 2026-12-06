@@ -745,6 +745,20 @@ pub trait Authz: Send + Sync {
     /// The ACL epoch of the transaction's household; it rises whenever visibility may
     /// have changed (design D16).
     fn acl_epoch<'a>(&'a self, tx: &'a mut HouseholdTx) -> BoxFuture<'a, Result<u64, AuthzError>>;
+
+    /// For up to [`MAX_BATCH`] removed objects, whether `p` held `permission` on each
+    /// when it was removed (design D11); the change filter asks with `view` for its
+    /// destroyed ids. The default denies every object.
+    fn check_removed<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        p: &'a Principal,
+        permission: &'a str,
+        objects: &'a [ObjectRef],
+    ) -> BoxFuture<'a, Result<Vec<bool>, AuthzError>> {
+        let _ = (tx, p, permission);
+        Box::pin(async move { Ok(vec![false; objects.len()]) })
+    }
 }
 
 /// A short-lived access token minted for a redeemed share link. Deliberately not

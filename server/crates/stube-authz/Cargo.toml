@@ -12,6 +12,7 @@ publish.workspace = true
 kind = "core"
 
 [dependencies]
+prometheus-client.workspace = true
 serde.workspace = true
 sqlx = { workspace = true, features = ["derive", "postgres", "time", "uuid"] }
 stube-db.workspace = true

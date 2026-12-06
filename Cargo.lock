@@ -3297,6 +3297,7 @@ dependencies = [
 name = "stube-authz"
 version = "0.1.0"
 dependencies = [
+ "prometheus-client",
  "serde",
  "serde_json",
  "sqlx",

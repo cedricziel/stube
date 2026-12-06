@@ -1,19 +1,27 @@
 //! Check evaluation (design D5): expand the principal into its subject set, then walk
 //! the object's permission graph. Every error denies.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
 
+use prometheus_client::metrics::counter::Counter;
 use sqlx::PgConnection;
-use stube_sdk::authz::{AuthzError, SubjectRef};
+use stube_sdk::BoxFuture;
+use stube_sdk::authz::{AuthzError, ObjectRef, SubjectRef, SubjectType, Term};
 use stube_sdk::principal::Role;
 use stube_sdk::{HouseholdId, HouseholdTx, Principal, PrincipalKind};
 use uuid::Uuid;
 
-use crate::schema::HOUSEHOLD;
+use crate::schema::{CompiledSchema, HOUSEHOLD};
 use crate::write::internal;
 
 /// The most nested steps (computed usersets, arrows, group nesting) a walk takes.
 pub const MAX_DEPTH: usize = 32;
+
+/// The most nodes one top-level walk evaluates. Cut branches are not memoised, so a
+/// wide graph near the depth limit could otherwise revisit shared ancestors along
+/// exponentially many paths; past the budget the walk denies (fail closed).
+pub const MAX_NODES: usize = 2_000;
 
 /// The relation name of a household role.
 #[must_use]
@@ -29,6 +37,8 @@ pub const fn role_relation(role: Role) -> &'static str {
 /// `S(principal)`: every subject a tuple may name to grant the principal something.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SubjectSet {
+    /// The household it was expanded in; it applies to no other.
+    household: Option<HouseholdId>,
     subjects: BTreeSet<SubjectRef>,
     /// The principal's household role, read by virtual household relations.
     role: Option<Role>,
@@ -97,11 +107,14 @@ pub async fn expand(tx: &mut HouseholdTx, principal: &Principal) -> Result<Subje
     };
     let role = principal.membership_role();
     let mut set = SubjectSet {
+        household: Some(household),
         role,
         ..SubjectSet::default()
     };
-    set.subjects
-        .insert(SubjectRef::new("core/account", account.uuid()));
+    set.subjects.insert(SubjectRef::new(
+        SubjectType::ACCOUNT.type_name.as_ref(),
+        account.uuid(),
+    ));
     for relation in role.map(household_usersets).unwrap_or_default() {
         set.subjects
             .insert(SubjectRef::new(HOUSEHOLD, household.uuid()).with_relation(*relation));
@@ -130,7 +143,7 @@ async fn expand_groups(
     let mut frontier: Vec<SubjectRef> = set
         .subjects
         .iter()
-        .filter(|s| s.type_name == "core/account")
+        .filter(|s| s.type_name == SubjectType::ACCOUNT.type_name)
         .cloned()
         .collect();
     let mut depth = 0;
@@ -172,6 +185,422 @@ async fn expand_groups(
     Ok(())
 }
 
+/// The check engine over one compiled schema.
+#[derive(Debug, Clone)]
+pub struct Engine {
+    schema: Arc<CompiledSchema>,
+    depth_exceeded: Counter,
+}
+
+impl Engine {
+    /// An engine evaluating `schema`.
+    #[must_use]
+    pub fn new(schema: Arc<CompiledSchema>) -> Self {
+        Self {
+            schema,
+            depth_exceeded: Counter::default(),
+        }
+    }
+
+    /// The schema it evaluates.
+    #[must_use]
+    pub fn schema(&self) -> &CompiledSchema {
+        &self.schema
+    }
+
+    /// `stube_authz_depth_exceeded_total`: denials decided by a cut at [`MAX_DEPTH`],
+    /// [`MAX_NODES`] or truncated group nesting.
+    #[must_use]
+    pub fn depth_exceeded(&self) -> &Counter {
+        &self.depth_exceeded
+    }
+
+    /// Registers the engine's metrics as owner `core`.
+    pub fn register_metrics(&self, metrics: &stube_sdk::SharedMetrics) {
+        metrics.register(
+            stube_sdk::CORE_ID,
+            "stube_authz_depth_exceeded",
+            "Authorization checks denied after a cut at the depth or node limit",
+            self.depth_exceeded.clone(),
+        );
+    }
+
+    /// Whether `principal` holds `permission` on `object`.
+    ///
+    /// # Errors
+    ///
+    /// [`AuthzError::Undeclared`] for an undeclared type or permission (never a
+    /// grant), the errors of [`expand`], and [`AuthzError::Internal`].
+    pub async fn check(
+        &self,
+        tx: &mut HouseholdTx,
+        principal: &Principal,
+        permission: &str,
+        object: &ObjectRef,
+    ) -> Result<bool, AuthzError> {
+        let subjects = expand(tx, principal).await?;
+        self.check_subjects(tx, &subjects, permission, object).await
+    }
+
+    /// [`Engine::check`] for an expanded subject set.
+    ///
+    /// # Errors
+    ///
+    /// As [`Engine::check`].
+    pub async fn check_subjects(
+        &self,
+        tx: &mut HouseholdTx,
+        subjects: &SubjectSet,
+        permission: &str,
+        object: &ObjectRef,
+    ) -> Result<bool, AuthzError> {
+        if subjects.household != Some(tx.household()) {
+            return Err(AuthzError::HouseholdRequired);
+        }
+        self.walk(tx, subjects, permission, object, Tuples::Live)
+            .await
+    }
+
+    /// For each removed object, whether `principal` held `permission` on it when it
+    /// was removed (design D11): the objects' own retained tuples, and those of
+    /// removed ancestors, count as of their removal; everything else, groups and
+    /// memberships included, comes from the live graph. Only the change filter
+    /// (`/changes` destroyed ids) uses this.
+    ///
+    /// # Errors
+    ///
+    /// [`AuthzError::BatchTooLarge`] above 1000 objects, and as [`Engine::check`].
+    pub async fn check_removed(
+        &self,
+        tx: &mut HouseholdTx,
+        principal: &Principal,
+        permission: &str,
+        objects: &[ObjectRef],
+    ) -> Result<Vec<bool>, AuthzError> {
+        if objects.len() > stube_sdk::authz::MAX_BATCH {
+            return Err(AuthzError::BatchTooLarge { got: objects.len() });
+        }
+        let subjects = expand(tx, principal).await?;
+        let mut granted = Vec::with_capacity(objects.len());
+        for object in objects {
+            granted.push(
+                self.walk(tx, &subjects, permission, object, Tuples::WithRemoved)
+                    .await?,
+            );
+        }
+        Ok(granted)
+    }
+
+    async fn walk(
+        &self,
+        tx: &mut HouseholdTx,
+        subjects: &SubjectSet,
+        permission: &str,
+        object: &ObjectRef,
+        tuples: Tuples,
+    ) -> Result<bool, AuthzError> {
+        let mut walk = Walk {
+            schema: &self.schema,
+            household: tx.household(),
+            subjects,
+            tuples,
+            columns: subjects.columns(),
+            path: Vec::new(),
+            memo: HashMap::new(),
+            nodes: 0,
+            depth_exceeded: false,
+        };
+        let outcome = walk
+            .eval(tx.conn(), object.clone(), permission.to_owned(), 0)
+            .await?;
+        // Counted only when a cut decided a denial, or the subject set was cut.
+        let cut = walk.depth_exceeded && !outcome.granted;
+        if cut || (subjects.truncated() && !outcome.granted) {
+            self.depth_exceeded.inc();
+            tracing::warn!(%object, permission, "authz check denied after a cut at the limits");
+        }
+        Ok(outcome.granted)
+    }
+}
+
+/// Which tuples a walk reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tuples {
+    /// Live tuples only: every check, listing and explanation.
+    Live,
+    /// Live tuples plus removed objects' retained tuples, valid as of their removal.
+    WithRemoved,
+}
+
+/// The result of evaluating one node.
+#[derive(Debug, Clone, Copy)]
+struct Outcome {
+    granted: bool,
+    /// A cycle cut or the depth limit decided a `false` below this node.
+    tainted: bool,
+}
+
+impl Outcome {
+    const GRANTED: Self = Self {
+        granted: true,
+        tainted: false,
+    };
+    const DENIED: Self = Self {
+        granted: false,
+        tainted: false,
+    };
+    const CUT: Self = Self {
+        granted: false,
+        tainted: true,
+    };
+}
+
+/// One top-level evaluation: the memo holds untainted results only.
+struct Walk<'s> {
+    schema: &'s CompiledSchema,
+    household: HouseholdId,
+    subjects: &'s SubjectSet,
+    tuples: Tuples,
+    /// The subject set as SQL arrays, built once per walk.
+    columns: (Vec<String>, Vec<Uuid>, Vec<String>),
+    /// The nodes on the current path, for cycle cuts.
+    path: Vec<(ObjectRef, String)>,
+    memo: HashMap<(ObjectRef, String), bool>,
+    /// Nodes evaluated so far, against [`MAX_NODES`].
+    nodes: usize,
+    depth_exceeded: bool,
+}
+
+/// One probe: an unexpired tuple on the object with one of the relations naming a
+/// subject in the set.
+const DIRECT_LIVE: &str = "SELECT EXISTS (SELECT 1 FROM core.authz_tuples \
+    WHERE household_id = $1 AND object_type = $2 AND object_id = $3 AND relation = ANY($4) \
+      AND (subject_type, subject_id, coalesce(subject_relation, '')) IN \
+          (SELECT * FROM unnest($5::text[], $6::uuid[], $7::text[])) \
+      AND (expires_at IS NULL OR expires_at > clock_timestamp()))";
+
+/// [`DIRECT_LIVE`], also over removed objects' tuples valid when they were removed.
+const DIRECT_WITH_REMOVED: &str = "SELECT EXISTS (SELECT 1 FROM core.authz_tuples \
+    WHERE household_id = $1 AND object_type = $2 AND object_id = $3 AND relation = ANY($4) \
+      AND (subject_type, subject_id, coalesce(subject_relation, '')) IN \
+          (SELECT * FROM unnest($5::text[], $6::uuid[], $7::text[])) \
+      AND (expires_at IS NULL OR expires_at > clock_timestamp())) \
+    OR EXISTS (SELECT 1 FROM core.authz_removed_tuples \
+    WHERE household_id = $1 AND object_type = $2 AND object_id = $3 AND relation = ANY($4) \
+      AND (subject_type, subject_id, coalesce(subject_relation, '')) IN \
+          (SELECT * FROM unnest($5::text[], $6::uuid[], $7::text[])) \
+      AND (expires_at IS NULL OR expires_at > removed_at))";
+
+/// The objects the unexpired direct tupleset tuples of the object point at.
+const TUPLESET_LIVE: &str = "SELECT subject_type, subject_id FROM core.authz_tuples \
+    WHERE household_id = $1 AND object_type = $2 AND object_id = $3 \
+      AND relation = $4 AND subject_relation IS NULL \
+      AND (expires_at IS NULL OR expires_at > clock_timestamp()) \
+    ORDER BY subject_type, subject_id";
+
+/// [`TUPLESET_LIVE`], also over removed objects' tuples valid when they were removed.
+const TUPLESET_WITH_REMOVED: &str = "SELECT subject_type, subject_id FROM core.authz_tuples \
+    WHERE household_id = $1 AND object_type = $2 AND object_id = $3 \
+      AND relation = $4 AND subject_relation IS NULL \
+      AND (expires_at IS NULL OR expires_at > clock_timestamp()) \
+    UNION SELECT subject_type, subject_id FROM core.authz_removed_tuples \
+    WHERE household_id = $1 AND object_type = $2 AND object_id = $3 \
+      AND relation = $4 AND subject_relation IS NULL \
+      AND (expires_at IS NULL OR expires_at > removed_at) \
+    ORDER BY subject_type, subject_id";
+
+impl Walk<'_> {
+    fn eval<'a>(
+        &'a mut self,
+        conn: &'a mut PgConnection,
+        object: ObjectRef,
+        permission: String,
+        depth: usize,
+    ) -> BoxFuture<'a, Result<Outcome, AuthzError>> {
+        Box::pin(async move {
+            self.nodes += 1;
+            if depth > MAX_DEPTH || self.nodes > MAX_NODES {
+                self.depth_exceeded = true;
+                return Ok(Outcome::CUT);
+            }
+            let key = (object, permission);
+            if self.path.contains(&key) {
+                return Ok(Outcome::CUT);
+            }
+            if let Some(&granted) = self.memo.get(&key) {
+                return Ok(Outcome {
+                    granted,
+                    tainted: false,
+                });
+            }
+            self.path.push(key.clone());
+            let outcome = self.node(conn, &key.0, &key.1, depth).await;
+            self.path.pop();
+            let outcome = match outcome {
+                // A type or name reached through a tuple but no longer declared (a
+                // removed module, an older schema) denies its branch only.
+                Err(AuthzError::Undeclared { type_name, name }) if depth > 0 => {
+                    tracing::warn!(type_name, ?name, "authz walk reached an undeclared name");
+                    Outcome::DENIED
+                }
+                other => other?,
+            };
+            if !outcome.tainted && !self.subjects.truncated() {
+                self.memo.insert(key, outcome.granted);
+            }
+            Ok(outcome)
+        })
+    }
+
+    /// Evaluates `permission` (or relation) on `object` without the memo.
+    async fn node(
+        &mut self,
+        conn: &mut PgConnection,
+        object: &ObjectRef,
+        name: &str,
+        depth: usize,
+    ) -> Result<Outcome, AuthzError> {
+        let schema = self.schema;
+        let undeclared = |name: Option<&str>| AuthzError::Undeclared {
+            type_name: object.type_name.clone(),
+            name: name.map(str::to_owned),
+        };
+        let ty = schema
+            .get(&object.type_name)
+            .ok_or_else(|| undeclared(None))?;
+        if ty.is_virtual(name) {
+            return Ok(self.role_grants(object, name));
+        }
+        if ty.relation(name).is_some() {
+            let granted = self.direct(conn, object, &[name]).await?;
+            return Ok(if granted {
+                Outcome::GRANTED
+            } else {
+                Outcome::DENIED
+            });
+        }
+        let permission = ty.permission(name).ok_or_else(|| undeclared(Some(name)))?;
+        let mut tainted = false;
+        let mut relations = Vec::new();
+        let mut computed = Vec::new();
+        let mut arrows = Vec::new();
+        // Cheapest first: household terms and virtual roles need no query.
+        for term in &permission.union {
+            match term {
+                Term::Household(p) => {
+                    let household = ObjectRef::new(HOUSEHOLD, self.household.uuid());
+                    let outcome = self.eval(conn, household, p.clone(), depth + 1).await?;
+                    if outcome.granted {
+                        return Ok(Outcome::GRANTED);
+                    }
+                    tainted |= outcome.tainted;
+                }
+                Term::Ref(r) if ty.is_virtual(r) => {
+                    if self.role_grants(object, r).granted {
+                        return Ok(Outcome::GRANTED);
+                    }
+                }
+                Term::Ref(r) if ty.relation(r).is_some() => relations.push(r.as_str()),
+                Term::Ref(p) => computed.push(p.as_str()),
+                Term::Arrow { tupleset, computed } => arrows.push((tupleset, computed)),
+                // Unknown term kinds grant nothing.
+                _ => {}
+            }
+        }
+        if !relations.is_empty() && self.direct(conn, object, &relations).await? {
+            return Ok(Outcome::GRANTED);
+        }
+        for p in computed {
+            let outcome = self
+                .eval(conn, object.clone(), p.to_owned(), depth + 1)
+                .await?;
+            if outcome.granted {
+                return Ok(Outcome::GRANTED);
+            }
+            tainted |= outcome.tainted;
+        }
+        for (tupleset, computed) in arrows {
+            for parent in self.tupleset(conn, object, tupleset).await? {
+                let outcome = self.eval(conn, parent, computed.clone(), depth + 1).await?;
+                if outcome.granted {
+                    return Ok(Outcome::GRANTED);
+                }
+                tainted |= outcome.tainted;
+            }
+        }
+        Ok(Outcome {
+            granted: false,
+            tainted,
+        })
+    }
+
+    /// A virtual household role holds for the transaction's own household when the
+    /// principal's role is that role (design D3).
+    fn role_grants(&self, object: &ObjectRef, role: &str) -> Outcome {
+        let own = object.type_name == HOUSEHOLD && object.id == self.household.uuid();
+        let holds = own && self.subjects.role().map(role_relation) == Some(role);
+        if holds {
+            Outcome::GRANTED
+        } else {
+            Outcome::DENIED
+        }
+    }
+
+    /// One probe: an unexpired tuple on `object` with one of `relations` naming a
+    /// subject in the set.
+    async fn direct(
+        &self,
+        conn: &mut PgConnection,
+        object: &ObjectRef,
+        relations: &[&str],
+    ) -> Result<bool, AuthzError> {
+        let (types, ids, subject_relations) = &self.columns;
+        if types.is_empty() {
+            return Ok(false);
+        }
+        let sql = match self.tuples {
+            Tuples::Live => DIRECT_LIVE,
+            Tuples::WithRemoved => DIRECT_WITH_REMOVED,
+        };
+        sqlx::query_scalar(sql)
+            .bind(self.household)
+            .bind(&object.type_name)
+            .bind(object.id)
+            .bind(relations)
+            .bind(types)
+            .bind(ids)
+            .bind(subject_relations)
+            .fetch_one(conn)
+            .await
+            .map_err(internal)
+    }
+
+    /// The objects the unexpired direct `tupleset` tuples of `object` point at.
+    async fn tupleset(
+        &self,
+        conn: &mut PgConnection,
+        object: &ObjectRef,
+        tupleset: &str,
+    ) -> Result<Vec<ObjectRef>, AuthzError> {
+        let sql = match self.tuples {
+            Tuples::Live => TUPLESET_LIVE,
+            Tuples::WithRemoved => TUPLESET_WITH_REMOVED,
+        };
+        let rows: Vec<(String, Uuid)> = sqlx::query_as(sql)
+            .bind(self.household)
+            .bind(&object.type_name)
+            .bind(object.id)
+            .bind(tupleset)
+            .fetch_all(conn)
+            .await
+            .map_err(internal)?;
+        Ok(rows
+            .into_iter()
+            .map(|(type_name, id)| ObjectRef::new(type_name, id))
+            .collect())
+    }
+}
+
 #[cfg(test)]
 #[expect(
     clippy::many_single_char_names,
@@ -201,6 +630,626 @@ mod tests {
         crate::write::write(tx, &test_schema(), &user(h, "admin"), &writes, &[])
             .await
             .unwrap();
+    }
+
+    fn engine() -> super::Engine {
+        super::Engine::new(std::sync::Arc::new(test_schema()))
+    }
+
+    fn folder() -> ObjectRef {
+        ObjectRef::new("files/folder", Uuid::now_v7())
+    }
+
+    fn as_subject(o: &ObjectRef) -> SubjectRef {
+        SubjectRef::new(o.type_name.clone(), o.id)
+    }
+
+    /// A parent chain of `n` folders, root first.
+    async fn chain(tx: &mut HouseholdTx, h: HouseholdId, n: usize) -> Vec<ObjectRef> {
+        let folders: Vec<ObjectRef> = (0..n).map(|_| folder()).collect();
+        let keys = folders
+            .windows(2)
+            .map(|w| TupleKey::new(w[1].clone(), "parent", as_subject(&w[0])))
+            .collect();
+        add(tx, h, keys).await;
+        folders
+    }
+
+    #[tokio::test]
+    async fn editors_can_view() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let x = user(h, "member");
+        let f = folder();
+        let mut tx = fx.tx(h).await;
+        add(
+            &mut tx,
+            h,
+            vec![TupleKey::new(f.clone(), "editor", account_of(&x))],
+        )
+        .await;
+
+        let engine = engine();
+        assert!(engine.check(&mut tx, &x, "edit", &f).await.unwrap());
+        assert!(engine.check(&mut tx, &x, "view", &f).await.unwrap());
+        assert!(!engine.check(&mut tx, &x, "delete", &f).await.unwrap());
+        assert!(
+            !engine
+                .check(&mut tx, &user(h, "member"), "view", &f)
+                .await
+                .unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn inherits_from_parent_chain() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let x = user(h, "member");
+        let mut tx = fx.tx(h).await;
+        let f = chain(&mut tx, h, 3).await;
+        add(
+            &mut tx,
+            h,
+            vec![TupleKey::new(f[0].clone(), "viewer", account_of(&x))],
+        )
+        .await;
+
+        assert!(engine().check(&mut tx, &x, "view", &f[2]).await.unwrap());
+        assert!(!engine().check(&mut tx, &x, "edit", &f[2]).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn sibling_grant_does_not_leak() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let x = user(h, "member");
+        let (f1, f2a, f2b, f3) = (folder(), folder(), folder(), folder());
+        let mut tx = fx.tx(h).await;
+        add(
+            &mut tx,
+            h,
+            vec![
+                TupleKey::new(f2a.clone(), "parent", as_subject(&f1)),
+                TupleKey::new(f2b.clone(), "parent", as_subject(&f1)),
+                TupleKey::new(f3.clone(), "parent", as_subject(&f2b)),
+                TupleKey::new(f2a.clone(), "viewer", account_of(&x)),
+            ],
+        )
+        .await;
+
+        assert!(engine().check(&mut tx, &x, "view", &f2a).await.unwrap());
+        assert!(!engine().check(&mut tx, &x, "view", &f3).await.unwrap());
+        assert!(!engine().check(&mut tx, &x, "view", &f1).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn household_edit_audience_excludes_guest() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let (f, g) = (folder(), folder());
+        let audience = |r: &str| SubjectRef::new("core/household", h.uuid()).with_relation(r);
+        let mut tx = fx.tx(h).await;
+        add(
+            &mut tx,
+            h,
+            vec![
+                TupleKey::new(f.clone(), "viewer", audience("edit")),
+                TupleKey::new(g.clone(), "viewer", audience("view")),
+            ],
+        )
+        .await;
+
+        let engine = engine();
+        assert!(
+            engine
+                .check(&mut tx, &user(h, "member"), "view", &f)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !engine
+                .check(&mut tx, &user(h, "guest"), "view", &f)
+                .await
+                .unwrap()
+        );
+        assert!(
+            engine
+                .check(&mut tx, &user(h, "guest"), "view", &g)
+                .await
+                .unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn household_term_grants_admin_without_query() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let f = folder();
+        let mut tx = fx.tx(h).await;
+        let engine = engine();
+
+        assert!(
+            engine
+                .check(&mut tx, &user(h, "admin"), "share", &f)
+                .await
+                .unwrap()
+        );
+        assert!(
+            engine
+                .check(&mut tx, &user(h, "owner"), "share", &f)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !engine
+                .check(&mut tx, &user(h, "member"), "share", &f)
+                .await
+                .unwrap()
+        );
+        // The household term is decided from the role alone: it grants even when
+        // the subject set is empty and the tuple table cannot be read.
+        let admin = super::SubjectSet {
+            household: Some(h),
+            role: Some(stube_sdk::principal::Role::Admin),
+            ..super::SubjectSet::default()
+        };
+        sqlx::query("SET LOCAL statement_timeout = 1")
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        assert!(
+            engine
+                .check_subjects(&mut tx, &admin, "share", &f)
+                .await
+                .unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn expired_tuple_grants_nothing() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let x = user(h, "member");
+        let (f, kids) = (folder(), group());
+        let mut tx = fx.tx(h).await;
+        add(
+            &mut tx,
+            h,
+            vec![
+                TupleKey::new(f.clone(), "viewer", account_of(&x)),
+                TupleKey::new(kids.clone(), "member", account_of(&x)),
+            ],
+        )
+        .await;
+        assert!(engine().check(&mut tx, &x, "view", &f).await.unwrap());
+
+        sqlx::query("UPDATE core.authz_tuples SET expires_at = now() - interval '1 second'")
+            .execute(tx.conn())
+            .await
+            .unwrap();
+
+        assert!(!engine().check(&mut tx, &x, "view", &f).await.unwrap());
+        let set = super::expand(&mut tx, &x).await.unwrap();
+        assert!(!set.contains(&members(&kids)));
+    }
+
+    #[tokio::test]
+    async fn role_change_takes_effect_without_tuples() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let household = ObjectRef::new("core/household", h.uuid());
+        let mut tx = fx.tx(h).await;
+        let engine = engine();
+        let member = user(h, "member");
+        let account = member.account_id().unwrap();
+        let as_guest = Principal::mint(
+            stube_sdk::PrincipalKind::User,
+            stube_sdk::Jti::new("t"),
+            stube_sdk::Scopes::default(),
+        )
+        .with_account_id(account)
+        .with_household_id(h)
+        .with_membership_role(stube_sdk::principal::Role::Guest);
+
+        assert!(
+            engine
+                .check(&mut tx, &member, "edit", &household)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !engine
+                .check(&mut tx, &as_guest, "edit", &household)
+                .await
+                .unwrap()
+        );
+        assert!(
+            engine
+                .check(&mut tx, &as_guest, "view", &household)
+                .await
+                .unwrap()
+        );
+        // Another household's roles grant nothing here.
+        let other = ObjectRef::new("core/household", Uuid::now_v7());
+        assert!(
+            !engine
+                .check(&mut tx, &member, "view", &other)
+                .await
+                .unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn chain_of_40_is_denied_and_counted() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let x = user(h, "member");
+        let mut tx = fx.tx(h).await;
+        let f = chain(&mut tx, h, 40).await;
+        add(
+            &mut tx,
+            h,
+            vec![TupleKey::new(f[0].clone(), "viewer", account_of(&x))],
+        )
+        .await;
+        let engine = engine();
+
+        assert!(!engine.check(&mut tx, &x, "view", &f[39]).await.unwrap());
+
+        assert_eq!(engine.depth_exceeded().get(), 1);
+    }
+
+    #[tokio::test]
+    async fn truncated_walk_does_not_poison_shallower_check() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let x = user(h, "member");
+        let mut tx = fx.tx(h).await;
+        let f = chain(&mut tx, h, 40).await;
+        add(
+            &mut tx,
+            h,
+            vec![TupleKey::new(f[0].clone(), "viewer", account_of(&x))],
+        )
+        .await;
+        let engine = engine();
+        assert!(!engine.check(&mut tx, &x, "view", &f[39]).await.unwrap());
+
+        assert!(engine.check(&mut tx, &x, "view", &f[7]).await.unwrap());
+        assert_eq!(engine.depth_exceeded().get(), 1);
+    }
+
+    #[tokio::test]
+    async fn cycle_cut_is_not_memoised() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let x = user(h, "member");
+        let (a, b, c) = (folder(), folder(), folder());
+        let mut tx = fx.tx(h).await;
+        add(
+            &mut tx,
+            h,
+            vec![
+                TupleKey::new(a.clone(), "parent", as_subject(&b)),
+                TupleKey::new(b.clone(), "parent", as_subject(&a)),
+                TupleKey::new(b.clone(), "parent", as_subject(&c)),
+                TupleKey::new(c.clone(), "viewer", account_of(&x)),
+            ],
+        )
+        .await;
+        let engine = engine();
+
+        assert!(engine.check(&mut tx, &x, "view", &b).await.unwrap());
+        assert!(engine.check(&mut tx, &x, "view", &a).await.unwrap());
+        // A cycle with no grant anywhere terminates and denies.
+        assert!(
+            !engine
+                .check(&mut tx, &user(h, "member"), "view", &a)
+                .await
+                .unwrap()
+        );
+        assert_eq!(engine.depth_exceeded().get(), 0);
+    }
+
+    #[tokio::test]
+    async fn undeclared_permission_is_error_not_grant() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let x = user(h, "owner");
+        let f = folder();
+        let mut tx = fx.tx(h).await;
+        add(
+            &mut tx,
+            h,
+            vec![TupleKey::new(f.clone(), "owner", account_of(&x))],
+        )
+        .await;
+
+        let error = engine().check(&mut tx, &x, "veiw", &f).await.unwrap_err();
+
+        assert_eq!(
+            error,
+            stube_sdk::AuthzError::Undeclared {
+                type_name: "files/folder".into(),
+                name: Some("veiw".into()),
+            }
+        );
+        let missing = ObjectRef::new("photos/album", Uuid::now_v7());
+        assert!(matches!(
+            engine().check(&mut tx, &x, "view", &missing).await,
+            Err(stube_sdk::AuthzError::Undeclared { name: None, .. })
+        ));
+    }
+
+    #[tokio::test]
+    async fn check_on_core_account_grants_nothing() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let x = user(h, "owner");
+        let mut tx = fx.tx(h).await;
+        let own_account = ObjectRef::new("core/account", x.account_id().unwrap().uuid());
+
+        for permission in ["view", "edit", "owner"] {
+            let result = engine().check(&mut tx, &x, permission, &own_account).await;
+            assert!(
+                matches!(result, Err(stube_sdk::AuthzError::Undeclared { .. })),
+                "{permission}: {result:?}"
+            );
+        }
+    }
+
+    async fn remove(tx: &mut HouseholdTx, h: HouseholdId, object: &ObjectRef) {
+        crate::write::remove_object(tx, &test_schema(), &user(h, "admin"), object)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn removed_viewer_check_removed_true() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let (y, through_group) = (user(h, "member"), user(h, "member"));
+        let (root, f, kids) = (folder(), folder(), group());
+        let mut tx = fx.tx(h).await;
+        add(
+            &mut tx,
+            h,
+            vec![
+                TupleKey::new(f.clone(), "parent", as_subject(&root)),
+                TupleKey::new(root.clone(), "viewer", account_of(&y)),
+                TupleKey::new(kids.clone(), "member", account_of(&through_group)),
+                TupleKey::new(f.clone(), "viewer", members(&kids)),
+            ],
+        )
+        .await;
+        // The folder goes first, then its parent: removed ancestors count too.
+        remove(&mut tx, h, &f).await;
+        remove(&mut tx, h, &root).await;
+
+        let engine = engine();
+        let removed = engine
+            .check_removed(&mut tx, &y, "view", std::slice::from_ref(&f))
+            .await
+            .unwrap();
+        assert_eq!(removed, [true]);
+        let removed = engine
+            .check_removed(&mut tx, &through_group, "view", &[f, root])
+            .await
+            .unwrap();
+        assert_eq!(removed, [true, false]);
+    }
+
+    #[tokio::test]
+    async fn never_shared_member_check_removed_false() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let (y, z) = (user(h, "member"), user(h, "member"));
+        let f = folder();
+        let mut tx = fx.tx(h).await;
+        add(
+            &mut tx,
+            h,
+            vec![TupleKey::new(f.clone(), "viewer", account_of(&y))],
+        )
+        .await;
+        remove(&mut tx, h, &f).await;
+
+        let removed = engine()
+            .check_removed(&mut tx, &z, "view", std::slice::from_ref(&f))
+            .await
+            .unwrap();
+
+        assert_eq!(removed, [false]);
+        let too_many = vec![f; 1001];
+        assert_eq!(
+            engine()
+                .check_removed(&mut tx, &z, "view", &too_many)
+                .await
+                .unwrap_err(),
+            stube_sdk::AuthzError::BatchTooLarge { got: 1001 }
+        );
+    }
+
+    #[tokio::test]
+    async fn removed_tuples_ignored_by_check_list_and_explain() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let y = user(h, "member");
+        let f = folder();
+        let mut tx = fx.tx(h).await;
+        add(
+            &mut tx,
+            h,
+            vec![TupleKey::new(f.clone(), "viewer", account_of(&y))],
+        )
+        .await;
+        remove(&mut tx, h, &f).await;
+
+        // Listings (6.x) and explanations (8.2) run the same live walk as check.
+        assert!(!engine().check(&mut tx, &y, "view", &f).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn check_removed_of_other_household_not_readable() {
+        let fx = Fixture::new().await;
+        let a = fx.household("A").await;
+        let b = fx.household("B").await;
+        let f = folder();
+        let mut tx = fx.tx(a).await;
+        let y = user(a, "member");
+        add(
+            &mut tx,
+            a,
+            vec![TupleKey::new(f.clone(), "viewer", account_of(&y))],
+        )
+        .await;
+        remove(&mut tx, a, &f).await;
+        tx.commit().await.unwrap();
+
+        // The same account as a member of B, asking in B's transaction.
+        let in_b = Principal::mint(
+            stube_sdk::PrincipalKind::User,
+            stube_sdk::Jti::new("t"),
+            stube_sdk::Scopes::default(),
+        )
+        .with_account_id(y.account_id().unwrap())
+        .with_household_id(b)
+        .with_membership_role(stube_sdk::principal::Role::Member);
+        let mut tx = fx.tx(b).await;
+        let removed = engine()
+            .check_removed(&mut tx, &in_b, "view", std::slice::from_ref(&f))
+            .await
+            .unwrap();
+        assert_eq!(removed, [false]);
+    }
+
+    #[tokio::test]
+    async fn wide_graph_past_the_depth_limit_stays_bounded() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let x = user(h, "member");
+        let mut tx = fx.tx(h).await;
+        // 40 levels of two folders, each with both folders of the level above as
+        // parents: 2^40 paths, no grant anywhere.
+        let levels: Vec<[ObjectRef; 2]> = (0..40).map(|_| [folder(), folder()]).collect();
+        let mut keys = Vec::new();
+        for pair in levels.windows(2) {
+            for child in &pair[1] {
+                for parent in &pair[0] {
+                    keys.push(TupleKey::new(child.clone(), "parent", as_subject(parent)));
+                }
+            }
+        }
+        add(&mut tx, h, keys).await;
+        let engine = engine();
+
+        let started = std::time::Instant::now();
+        assert!(
+            !engine
+                .check(&mut tx, &x, "view", &levels[39][0])
+                .await
+                .unwrap()
+        );
+
+        assert!(started.elapsed() < std::time::Duration::from_secs(60));
+        assert_eq!(engine.depth_exceeded().get(), 1);
+    }
+
+    #[tokio::test]
+    async fn undeclared_type_behind_a_tuple_denies_only_its_branch() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let x = user(h, "member");
+        let (f, live) = (folder(), folder());
+        let mut tx = fx.tx(h).await;
+        add(
+            &mut tx,
+            h,
+            vec![
+                TupleKey::new(f.clone(), "parent", as_subject(&live)),
+                TupleKey::new(live.clone(), "viewer", account_of(&x)),
+            ],
+        )
+        .await;
+        // A parent of a type the schema no longer declares (a purged module).
+        sqlx::query(
+            "INSERT INTO core.authz_tuples (id, household_id, object_type, object_id, relation, \
+               subject_type, subject_id) VALUES ($1, $2, 'files/folder', $3, 'parent', \
+               'gone/thing', $4)",
+        )
+        .bind(Uuid::now_v7())
+        .bind(h)
+        .bind(f.id)
+        .bind(Uuid::now_v7())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+
+        assert!(engine().check(&mut tx, &x, "view", &f).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn subject_set_of_another_household_is_refused() {
+        let fx = Fixture::new().await;
+        let a = fx.household("A").await;
+        let b = fx.household("B").await;
+        let admin = user(a, "admin");
+        let mut tx = fx.tx(a).await;
+        let set = super::expand(&mut tx, &admin).await.unwrap();
+        drop(tx);
+
+        let mut tx = fx.tx(b).await;
+        let result = engine()
+            .check_subjects(&mut tx, &set, "share", &folder())
+            .await;
+
+        assert_eq!(
+            result.unwrap_err(),
+            stube_sdk::AuthzError::HouseholdRequired
+        );
+    }
+
+    #[tokio::test]
+    async fn removing_a_parent_first_drops_inherited_change_reporting() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let y = user(h, "member");
+        let (root, f) = (folder(), folder());
+        let mut tx = fx.tx(h).await;
+        add(
+            &mut tx,
+            h,
+            vec![
+                TupleKey::new(f.clone(), "parent", as_subject(&root)),
+                TupleKey::new(root.clone(), "viewer", account_of(&y)),
+            ],
+        )
+        .await;
+        remove(&mut tx, h, &root).await;
+        remove(&mut tx, h, &f).await;
+
+        // Deliberate (design D11): when f was removed it had no parent any more.
+        // Every removal moves the ACL epoch, so Y's client resyncs fully anyway.
+        let removed = engine()
+            .check_removed(&mut tx, &y, "view", std::slice::from_ref(&f))
+            .await
+            .unwrap();
+        assert_eq!(removed, [false]);
+    }
+
+    #[test]
+    fn depth_exceeded_metric_is_registered() {
+        let metrics = stube_sdk::SharedMetrics::default();
+        let engine = engine();
+        engine.register_metrics(&metrics);
+        engine.depth_exceeded().inc();
+
+        let text = metrics.encode().unwrap();
+        assert!(
+            text.contains("stube_authz_depth_exceeded_total 1"),
+            "{text}"
+        );
     }
 
     #[tokio::test]
