@@ -69,7 +69,10 @@ async fn idempotency(State(service): State<Service>, request: Request, next: Nex
         .get::<Principal>()
         .is_some_and(|principal| principal.household_id().is_some());
     if !unsafe_method
-        || mode == IdempotencyMode::None
+        || !matches!(
+            mode,
+            IdempotencyMode::Replay | IdempotencyMode::ReplaySealed
+        )
         || !has_household
         || !request.headers().contains_key(IDEMPOTENCY_KEY)
     {

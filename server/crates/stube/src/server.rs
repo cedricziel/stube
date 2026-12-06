@@ -325,7 +325,6 @@ pub async fn serve(
 
     let services = shared_services(db, sealer, &registry, &modules_config, &metrics, authz);
     manifest.start(services.db.clone(), manifest_build);
-    let idempotency_sweeper = stube_gateway::IdempotencySweeper::spawn(services.db.clone());
     let mut started = Vec::new();
     let identity = (&core, &identity_config, (&identity_pages, &identity_api));
     let starting = start_identity_and_modules(
@@ -353,6 +352,7 @@ pub async fn serve(
             return Err(error.into());
         }
     };
+    let idempotency_sweeper = stube_gateway::IdempotencySweeper::spawn(services.db.clone());
     if !*signalled.borrow() {
         readiness.set_ready();
         tracing::info!("stube ready");

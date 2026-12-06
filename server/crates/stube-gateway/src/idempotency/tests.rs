@@ -415,17 +415,25 @@ mod store {
         fx.complete_sealed(key).await;
 
         let mut tx = household_tx(&fx.db, fx.household).await;
-        let (sealed, row, body): (bool, String, Vec<u8>) = sqlx::query_as(
-            "SELECT sealed, encode(convert_to(k::text, 'UTF8'), 'escape'), body \
-             FROM core.idempotency_keys k",
-        )
-        .fetch_one(tx.conn())
-        .await
-        .unwrap();
+        let (sealed, row): (bool, String) =
+            sqlx::query_as("SELECT sealed, k::text FROM core.idempotency_keys k")
+                .fetch_one(tx.conn())
+                .await
+                .unwrap();
         assert!(sealed);
-        assert!(!row.contains(TOKEN) && !row.contains(key), "{row}");
-        let needle = TOKEN.as_bytes();
-        assert!(!body.windows(needle.len()).any(|w| w == needle));
+        // The row as text shows `bytea` columns in hex.
+        let hex = |s: &str| {
+            s.bytes().fold(String::new(), |mut out, b| {
+                let _ = std::fmt::Write::write_fmt(&mut out, format_args!("{b:02x}"));
+                out
+            })
+        };
+        for secret in [TOKEN, key] {
+            assert!(
+                !row.contains(secret) && !row.contains(&hex(secret)),
+                "{row}"
+            );
+        }
     }
 
     #[tokio::test]
@@ -440,7 +448,7 @@ mod store {
     }
 
     #[tokio::test]
-    async fn sealed_body_cannot_be_opened_with_other_key() {
+    async fn sealed_record_under_other_key_hash_is_not_replayed() {
         let fx = Fixture::new().await;
         fx.complete_sealed("k1").await;
         // Give the record the hash of `k2`, as if `k2` had sealed it.

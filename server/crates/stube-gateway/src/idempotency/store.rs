@@ -54,14 +54,18 @@ impl PgIdempotency {
         })
     }
 
-    /// The key that seals the record's body: derived from the master key and the
-    /// client's key value, which is never stored, so a database dump plus the master
-    /// key still cannot open it.
     fn sealing_key(&self, record: &RecordKey, key: &str) -> DerivedKey {
-        let mut context = record.owner();
-        context.extend_from_slice(key.as_bytes());
-        self.sealer.derive(SEAL_PURPOSE, &context)
+        sealing_key(&*self.sealer, record, key)
     }
+}
+
+/// The key that seals the record's body: derived from the master key and the client's
+/// key value, which is never stored, so a database dump plus the master key still
+/// cannot open it.
+fn sealing_key(sealer: &dyn Sealer, record: &RecordKey, key: &str) -> DerivedKey {
+    let mut context = record.owner();
+    context.extend_from_slice(key.as_bytes());
+    sealer.derive(SEAL_PURPOSE, &context)
 }
 
 /// A record's primary key, bound as `$1` to `$4` by [`RecordKey::bind`].
@@ -355,6 +359,9 @@ fn stored(
         return Err(Problem::core(CoreProblem::Internal));
     };
     let mut body = existing.body.unwrap_or_default();
+    // A record that does not open (its master key version retired, or tampered with)
+    // answers 500 until it expires: running the request again could mint a second
+    // secret, which is worse than failing closed.
     if let Some(key) = unseal {
         body = key.open(&record.aad(), &body).map_err(|error| {
             tracing::error!(%error, "a sealed idempotency record does not open");
@@ -366,4 +373,29 @@ fn stored(
         headers: serde_json::from_str(&headers).map_err(|e| Problem::internal(&e))?,
         body: Bytes::from(body),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sealed_body_cannot_be_opened_with_other_key() {
+        let sealer = crate::testing::sealer();
+        let record = RecordKey {
+            household: HouseholdId::new(),
+            principal_id: Uuid::now_v7(),
+            client_id: "phone".to_owned(),
+            key_hash: [7; 32],
+        };
+        let derived = |value| sealing_key(&*sealer, &record, value);
+        let ciphertext = derived("k1").seal(&record.aad(), b"token").unwrap();
+
+        // Same record, same AAD: only the key value differs.
+        assert_eq!(
+            derived("k1").open(&record.aad(), &ciphertext).unwrap(),
+            b"token"
+        );
+        assert!(derived("k2").open(&record.aad(), &ciphertext).is_err());
+    }
 }
