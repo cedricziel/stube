@@ -128,7 +128,12 @@ The `photos/person` type SHALL grant `view` and `edit` to household owners, admi
 #### Scenario: List persons
 
 - **WHEN** Alice reads `GET /api/photos/v1/persons`
-- **THEN** she gets the persons she may see, ordered by face count descending then ID, each with `id`, `name` (or null), `hidden`, `cover {face, asset, box}` and `revision`, paginated with `next_cursor`
+- **THEN** she gets the persons she may see, ordered by the number of their faces on assets she may view (descending) then ID, each with `id`, `name` (or null), `hidden`, `cover {face, asset, box}` and `revision`, paginated with `next_cursor`
+
+#### Scenario: Order does not reveal hidden faces
+
+- **WHEN** Anna has 5 faces on assets Bob may view and 50 on Alice's private assets, and Ben has 10 faces, all on assets Bob may view
+- **THEN** Bob's list orders Ben before Anna
 
 #### Scenario: Person only in private photos
 
@@ -327,7 +332,7 @@ Named MWG face regions that Photos parses from a photo's XMP SHALL be stored thr
 
 ### Requirement: Splitting a person and reassigning faces
 
-`POST /api/photos/v1/persons/{id}/split` with `{"faces": [1 to 500 face IDs], "name"?}` and MCP `photos_split_person` SHALL move those faces into a new person as `manual` and answer 201. `PUT /api/photos/v1/faces/{id}/person` with `{"person": ID | null}` and MCP `photos_assign_face` SHALL assign a face manually, or with `null` detach it, reject it from its former person and return it to pending. Both SHALL require `edit` on the persons and `view` on the assets, and support `Idempotency-Key`.
+`POST /api/photos/v1/persons/{id}/split` with `{"faces": [1 to 500 face IDs], "name"?}` and MCP `photos_split_person` SHALL move those faces into a new person as `manual` and answer 201. `PUT /api/photos/v1/faces/{id}/person` with `{"person": ID | null}` and MCP `photos_assign_face` SHALL assign a face manually, or with `null` detach and reject it. Both SHALL require `edit` on, and the visible-face rule for, every person involved (else 404), `view` on the assets, and `Idempotency-Key`.
 
 #### Scenario: Split
 
@@ -343,6 +348,11 @@ Named MWG face regions that Photos parses from a photo's XMP SHALL be stored thr
 
 - **WHEN** Bob splits a face that is on an asset he may not view
 - **THEN** the response is 404 with problem type `urn:stube:problem:not-found` and nothing changes
+
+#### Scenario: Assigning to a person the caller cannot see
+
+- **WHEN** Bob puts `{"person": <Dr. X>}` for a face on an asset he may view, and every face of "Dr. X" is on assets Bob cannot view
+- **THEN** the response is 404 with problem type `urn:stube:problem:not-found`, the face is unchanged, and no response or event reveals the name of "Dr. X"
 
 #### Scenario: Not this person
 
@@ -428,9 +438,19 @@ When the instance changes `face_model`, the photos module SHALL detect faces aga
 
 ### Requirement: Person events
 
-Photo-intelligence SHALL publish `dev.stube.photos.person.created`, `.updated`, `.merged` and `.deleted` with the person's global ID as subject, client visible with read permission `view`. `created` and `updated` carry `hidden` and `revision`; `merged` (published for a merge source instead of `deleted`) carries `into`, the target's global ID. No event carries a name, because `view` on a person does not imply seeing its photos; clients read names through the person endpoints.
+Photo-intelligence SHALL publish `dev.stube.photos.person.created`, `.updated`, `.merged` and `.deleted` with the person's global ID as subject for server-side subscribers only (`client_visible: false`): person `view` does not imply the visible-face rule, so the client event stream SHALL carry no person ID, flag, revision or merge target. No event carries a name. `merged` (for a merge source instead of `deleted`) carries `into`.
 
-#### Scenario: Client sees events only for visible persons
+#### Scenario: Person changes stay off the client stream
 
-- **WHEN** a person is renamed and Bob, who can see the person, and a guest are subscribed to client events
-- **THEN** Bob receives `dev.stube.photos.person.updated` and the guest does not
+- **WHEN** every face of person "Dr. X" is on assets Bob cannot view, and "Dr. X" is created, renamed, hidden, merged into another person and deleted while Bob is subscribed to the household client event stream
+- **THEN** Bob's stream contains no `dev.stube.photos.person.*` event and no ID of "Dr. X" or of its merge target
+
+#### Scenario: Visible person changes also stay off the stream
+
+- **WHEN** a person Bob can see is renamed
+- **THEN** Bob's stream contains no person event, and `GET /api/photos/v1/persons/{id}` returns the new name
+
+#### Scenario: Server-side subscribers receive events
+
+- **WHEN** a person is merged into another
+- **THEN** a module subscriber matching `dev.stube.photos.person.merged` receives it with `data.into`
