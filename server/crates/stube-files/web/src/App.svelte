@@ -6,18 +6,37 @@
     type ProblemError,
     type Route,
   } from "@stube/sdk";
-  import { Button, ProblemView, Spinner } from "@stube/ui";
+  import {
+    type BreadcrumbItem,
+    Breadcrumbs,
+    Button,
+    IconButton,
+    ProblemView,
+    Spinner,
+  } from "@stube/ui";
   import { untrack } from "svelte";
   import {
+    DEFAULT_SETTINGS,
     type FileNode,
+    type FilesSettings,
+    type Space,
+    clientProblem,
     getNode,
+    getPath,
+    getSettings,
     listChildren,
     listSpaces,
-    clientProblem,
     toProblem,
   } from "./api.ts";
+  import Details from "./Details.svelte";
+  import { type SortKey, sortNodes } from "./format.ts";
+  import Items from "./Items.svelte";
+  import Sidebar from "./Sidebar.svelte";
 
   let { ctx }: { ctx: ModuleContext } = $props();
+
+  // A window's context never changes while it is mounted.
+  const { locale, timeZone } = untrack(() => ctx.session);
 
   /** The folder a module-relative route names; null for the home folder. */
   const FOLDER = "/folder/{id}";
@@ -31,38 +50,71 @@
     }),
   );
 
+  let fullscreen = $state(
+    untrack(() => ctx.window.presentation === "fullscreen"),
+  );
+  $effect(() =>
+    ctx.window.onStateChange((window) => {
+      fullscreen = window.presentation === "fullscreen";
+    }),
+  );
+
+  // Spaces and settings are read once per window; every folder waits for them.
+  let spaces = $state<readonly Space[]>([]);
+  let settings = $state<FilesSettings>(DEFAULT_SETTINGS);
+  let mode = $state<"list" | "grid">("list");
+  let sort = $state<SortKey>("name");
+  let descending = $state(false);
+  const basics = untrack(() =>
+    Promise.all([
+      listSpaces(ctx.api, ctx.signal),
+      getSettings(ctx.api, ctx.signal),
+    ]).then(([all, prefs]) => {
+      spaces = all;
+      settings = prefs;
+      mode = prefs.default_view;
+      sort = prefs.sort;
+      return all;
+    }),
+  );
+
   type View =
     | { readonly kind: "loading" }
     | { readonly kind: "failed"; readonly problem: ProblemError }
     | {
         readonly kind: "folder";
-        readonly title: string;
+        readonly folder: FileNode;
+        /** From the highest visible ancestor down to the parent. */
+        readonly ancestors: readonly FileNode[];
         readonly items: readonly FileNode[];
       };
-  let view: View = $state({ kind: "loading" });
+  let view = $state<View>({ kind: "loading" });
+  let selected = $state<readonly string[]>([]);
+  let details = $state(false);
 
   async function load(
     folder: string | null,
     signal: AbortSignal,
   ): Promise<View> {
-    if (folder === null) {
-      const home = (await listSpaces(ctx.api, signal)).find(
-        (s) => s.kind === "home",
+    const all = await basics;
+    const id = folder ?? all.find((s) => s.kind === "home")?.root;
+    if (id === undefined)
+      throw clientProblem(
+        "No home folder",
+        "This account has no home folder in this household.",
       );
-      if (!home)
-        throw clientProblem(
-          "No home folder",
-          "This account has no home folder in this household.",
-        );
-      const items = await listChildren(ctx.api, home.root, signal);
-      return { kind: "folder", title: "Home", items };
-    }
-    const [self, items] = await Promise.all([
-      getNode(ctx.api, folder, signal),
-      listChildren(ctx.api, folder, signal),
+    const [self, ancestors, items] = await Promise.all([
+      getNode(ctx.api, id, signal),
+      getPath(ctx.api, id, signal),
+      listChildren(ctx.api, id, signal),
     ]);
-    // A space's root folder has no name of its own.
-    return { kind: "folder", title: self.name || "Home", items };
+    return { kind: "folder", folder: self, ancestors, items };
+  }
+
+  /** A space's root folder has no name of its own; it takes the space's. */
+  function labelOf(node: FileNode): string {
+    if (node.name) return node.name;
+    return spaces.find((s) => s.root === node.id)?.name ?? "Home";
   }
 
   /** Bumped to load the same route again. */
@@ -80,14 +132,16 @@
     };
     ctx.signal.addEventListener("abort", stop, { once: true });
     view = { kind: "loading" };
+    selected = [];
     load(folder, signal).then(
       (next) => {
         if (signal.aborted) return;
         view = next;
-        if (next.kind === "folder") ctx.window.setTitle(next.title);
+        if (next.kind === "folder") ctx.window.setTitle(labelOf(next.folder));
       },
       (error: unknown) => {
-        if (!signal.aborted) view = { kind: "failed", problem: toProblem(error) };
+        if (!signal.aborted)
+          view = { kind: "failed", problem: toProblem(error) };
       },
     );
     return () => {
@@ -100,9 +154,13 @@
     attempt += 1;
   }
 
+  const go = (id: string): void => {
+    ctx.navigate(fillRoute(FOLDER, { id }));
+  };
+
   function open(item: FileNode): void {
     if (item.kind === "folder") {
-      ctx.navigate(fillRoute(FOLDER, { id: item.id }));
+      go(item.id);
       return;
     }
     ctx.objects
@@ -112,43 +170,154 @@
         ctx.toast(`${item.name} could not be opened.`, { kind: "error" });
       });
   }
+
+  const shown = $derived(
+    view.kind === "folder"
+      ? sortNodes(
+          settings.show_hidden
+            ? view.items
+            : view.items.filter((item) => !item.name.startsWith(".")),
+          sort,
+          descending,
+          locale,
+        )
+      : [],
+  );
+  const trail = $derived(
+    view.kind === "folder" ? [...view.ancestors, view.folder] : [],
+  );
+  const crumbs: BreadcrumbItem[] = $derived(
+    trail.map((node, i) =>
+      i === trail.length - 1
+        ? { label: labelOf(node) }
+        : {
+            label: labelOf(node),
+            href: ctx.basePath + fillRoute(FOLDER, { id: node.id }),
+          },
+    ),
+  );
+  const currentSpace = $derived(
+    trail[0] ? (spaces.find((s) => s.root === trail[0]?.id)?.id ?? null) : null,
+  );
+  const focus = $derived(
+    view.kind === "folder"
+      ? (shown.find((item) => item.id === selected[0]) ?? view.folder)
+      : null,
+  );
+
+  function onsort(key: SortKey): void {
+    if (key === sort) descending = !descending;
+    else {
+      sort = key;
+      descending = false;
+    }
+  }
 </script>
 
-<div class="files">
-  {#if view.kind === "loading"}
-    <div class="center"><Spinner label="Loading" /></div>
-  {:else if view.kind === "failed"}
-    <ProblemView problem={view.problem} onretry={retry} />
-    {#if view.problem.type === "about:blank"}
-      <!-- A problem the client raised has no type that offers a retry. -->
-      <div class="center"><Button onclick={retry}>Try again</Button></div>
-    {/if}
-  {:else}
-    <ul class="items" aria-label={view.title}>
-      {#each view.items as item (item.id)}
-        <li>
-          <button
-            type="button"
-            class="item"
-            data-node={item.id}
-            onclick={() => {
-              open(item);
+<div class="files" class:details>
+  <Sidebar
+    {spaces}
+    current={currentSpace}
+    onopen={(space: Space) => {
+      go(space.root);
+    }}
+  />
+  <section class="main">
+    <header class="bar">
+      <div class="trail">
+        {#if crumbs.length > 0}
+          <Breadcrumbs
+            items={crumbs}
+            onnavigate={(item: BreadcrumbItem) => {
+              const node = trail[crumbs.indexOf(item)];
+              if (node) go(node.id);
             }}
-          >
-            {item.name}
-          </button>
-        </li>
-      {/each}
-    </ul>
+          />
+        {/if}
+      </div>
+      <IconButton
+        label={mode === "list" ? "Show as grid" : "Show as list"}
+        icon={mode === "list" ? "grid" : "list"}
+        onclick={() => {
+          mode = mode === "list" ? "grid" : "list";
+        }}
+      />
+      <IconButton
+        label="Details"
+        icon="info"
+        aria-pressed={details}
+        onclick={() => {
+          details = !details;
+        }}
+      />
+    </header>
+    <div class="content">
+      {#if view.kind === "loading"}
+        <div class="center"><Spinner label="Loading" /></div>
+      {:else if view.kind === "failed"}
+        <ProblemView problem={view.problem} onretry={retry} />
+        {#if view.problem.type === "about:blank"}
+          <!-- A problem the client raised has no type that offers a retry. -->
+          <div class="center"><Button onclick={retry}>Try again</Button></div>
+        {/if}
+      {:else}
+        <Items
+          items={shown}
+          label={labelOf(view.folder)}
+          view={mode}
+          bind:selected
+          {sort}
+          {descending}
+          {onsort}
+          onopen={open}
+          tapToOpen={fullscreen}
+          {locale}
+          {timeZone}
+        />
+      {/if}
+    </div>
+  </section>
+  {#if details && focus}
+    <Details node={focus} {locale} {timeZone} />
   {/if}
 </div>
 
 <style>
   .files {
+    container: files / inline-size;
+    display: grid;
+    grid-template-columns: 13rem minmax(0, 1fr);
     block-size: 100%;
-    overflow: auto;
     background: var(--surface);
     color: var(--ink);
+  }
+
+  .files.details {
+    grid-template-columns: 13rem minmax(0, 1fr) 16rem;
+  }
+
+  .main {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+    min-inline-size: 0;
+  }
+
+  .bar {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+    padding: var(--space-2) var(--space-3);
+    border-block-end: 1px solid var(--line);
+  }
+
+  .trail {
+    flex: 1;
+    min-inline-size: 0;
+    overflow-x: auto;
+  }
+
+  .content {
+    min-block-size: 0;
   }
 
   .center {
@@ -157,24 +326,16 @@
     block-size: 100%;
   }
 
-  .items {
-    margin: 0;
-    padding: var(--space-2);
-    list-style: none;
-  }
+  /* A narrow window or a phone shows one pane: the folder, or its details. */
+  @container files (inline-size < 560px) {
+    .files,
+    .files.details {
+      grid-template-columns: minmax(0, 1fr);
+    }
 
-  .item {
-    inline-size: 100%;
-    padding: var(--space-2) var(--space-3);
-    border: 0;
-    border-radius: var(--radius-sm);
-    background: none;
-    color: inherit;
-    font: inherit;
-    text-align: start;
-  }
-
-  .item:hover {
-    background: var(--surface-hover);
+    .files > :global(.sidebar),
+    .files.details > .main {
+      display: none;
+    }
   }
 </style>

@@ -54,7 +54,7 @@ async function get<T>(
   path: string,
   signal: AbortSignal,
 ): Promise<T> {
-  const response = await api.fetch(`${BASE}${path}`, {
+  const response = await api.fetch(path, {
     headers: { accept: "application/json" },
     signal,
   });
@@ -78,7 +78,7 @@ export async function listSpaces(
 ): Promise<readonly Space[]> {
   const { items } = await get<{ items: readonly Space[] }>(
     api,
-    "/spaces",
+    `${BASE}/spaces`,
     signal,
   );
   return items;
@@ -89,7 +89,7 @@ export function getNode(
   id: string,
   signal: AbortSignal,
 ): Promise<FileNode> {
-  return get(api, `/nodes/${encodeURIComponent(id)}`, signal);
+  return get(api, `${BASE}/nodes/${encodeURIComponent(id)}`, signal);
 }
 
 /** Every child of a folder, folders first, by name, following the cursor to the last page. */
@@ -104,11 +104,56 @@ export async function listChildren(
     const after = cursor === null ? "" : `&cursor=${encodeURIComponent(cursor)}`;
     const page: Page<FileNode> = await get(
       api,
-      `/folders/${encodeURIComponent(folder)}/children?sort=name&order=asc&limit=200${after}`,
+      `${BASE}/folders/${encodeURIComponent(folder)}/children?sort=name&order=asc&limit=200${after}`,
       signal,
     );
     items.push(...page.items);
     cursor = page.next_cursor;
   } while (cursor !== null);
   return items;
+}
+
+/** The node's ancestors, from the highest one the caller can view down to its parent. */
+export async function getPath(
+  api: ApiAccess,
+  id: string,
+  signal: AbortSignal,
+): Promise<readonly FileNode[]> {
+  const { items } = await get<{ items: readonly FileNode[] }>(
+    api,
+    `${BASE}/nodes/${encodeURIComponent(id)}/path`,
+    signal,
+  );
+  return items;
+}
+
+/** The account's Files settings (files design D17). */
+export interface FilesSettings {
+  readonly default_view: "list" | "grid";
+  readonly show_hidden: boolean;
+  readonly sort: "name" | "modified" | "size";
+}
+
+export const DEFAULT_SETTINGS: FilesSettings = {
+  default_view: "list",
+  show_hidden: false,
+  sort: "name",
+};
+
+/** The account's settings, or the defaults when they cannot be read. */
+export async function getSettings(
+  api: ApiAccess,
+  signal: AbortSignal,
+): Promise<FilesSettings> {
+  try {
+    const { account } = await get<{ account: Partial<FilesSettings> }>(
+      api,
+      "/api/v1/settings/files",
+      signal,
+    );
+    return { ...DEFAULT_SETTINGS, ...account };
+  } catch (error) {
+    if (signal.aborted) throw error;
+    return DEFAULT_SETTINGS;
+  }
 }

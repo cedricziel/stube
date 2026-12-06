@@ -213,9 +213,10 @@ Requires: jobs-and-events group 16 ("SSE stream basics").
 Requires: client-architecture group 4 ("`@stube/sdk`: contract and helpers"), client-architecture group 17 ("Shell implementation of `ModuleContext`"), client-architecture group 7 ("`WebBundle` contribution and `stube-web-embed`"), client-architecture group 9 ("`stube-web`: bundle serving and validation"), client-architecture group 10 ("UI manifest endpoint").
 
 - [x] 28.1 Scaffold the Files bundle (Svelte 5, Vite, TypeScript) implementing `mount(el, ctx)` in `server/crates/stube-files/web/`; prove with `mount.test.ts::two_windows_keep_independent_state`
-- [ ] 28.2 Build the sidebar, breadcrumbs, virtualised list and grid, details panel and empty/loading/error states with design tokens; prove with component tests `list_renders_10000_rows_virtualised`, `error_state_shows_problem_title` and `dot_files_hidden_unless_show_hidden`
+- [x] 28.2 Build the sidebar of spaces, breadcrumbs, virtualised list and grid, details panel (metadata) and empty/loading/error states with design tokens; prove with component tests `list_renders_10000_rows_virtualised`, `error_state_shows_problem_title` and `dot_files_hidden_unless_show_hidden`
 - [ ] 28.3 Refresh from `StateChange` and `/changes`, and render unavailable mounts and held removals; prove with `remote_upload_appears_without_reload` and `unavailable_mount_shows_banner`
 - [ ] 28.4 Embed the Files bundle in the crate, served under `/ui/modules/files/<hash>.js` (Requires files task 3.1); prove with `bundle_route_404_when_module_disabled`
+- [ ] 28.5 Add "Shared with me" (`/api/v1/shares` received by the caller, with the sharer's name), Trash per space (`/spaces/{id}/trash`) and Mounts for household admins to the sidebar, and recent activity to the details panel; prove with `shared_with_me_lists_sharer` and `trash_lists_original_path`
 
 ## 29. Web UI: upload, drag and drop, keyboard
 
