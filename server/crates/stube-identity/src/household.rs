@@ -1,13 +1,14 @@
-//! The current household as its members see and manage it: name, version
-//! and soft deletion (the `accounts` spec). Membership changes live in
-//! [`crate::accounts::Accounts`], next to the invariants they keep.
+//! The current household as its members see and manage it: name, version,
+//! soft deletion and the member list (the `accounts` spec). Membership
+//! changes live in [`crate::accounts::Accounts`], next to the invariants
+//! they keep.
 
 use stube_db::households::{Households, normalize_name};
 use stube_db::{Db, InstanceTx};
-use stube_sdk::HouseholdId;
+use stube_sdk::{AccountId, HouseholdId, Role};
 use time::OffsetDateTime;
 
-use crate::accounts::AccountError;
+use crate::accounts::{AccountError, parse_role};
 use crate::oauth::token::REVOKED_SID_KEEP;
 
 /// A household that is not deleted.
@@ -22,6 +23,22 @@ pub struct HouseholdInfo {
     pub created_at: OffsetDateTime,
     /// Bumped on every change; the entity tag of `/household`.
     pub version: i64,
+}
+
+/// A member as the household lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Member {
+    /// The account.
+    pub id: AccountId,
+    /// Its username.
+    pub username: String,
+    /// Its display name.
+    pub display_name: String,
+    /// Its email address, if known.
+    pub email: Option<String>,
+    /// Its role in the household.
+    pub role: Role,
 }
 
 /// Reads, renames and soft-deletes households.
@@ -63,6 +80,32 @@ async fn read(
         created_at,
         version,
     }))
+}
+
+/// Revokes the refresh families bound to `household` (only `account`'s,
+/// when given) and records their `sid`s, so their access tokens stop at once
+/// and come back with no later membership.
+pub(crate) async fn revoke_families(
+    tx: &mut InstanceTx,
+    household: HouseholdId,
+    account: Option<AccountId>,
+) -> Result<(), AccountError> {
+    sqlx::query(
+        "WITH revoked AS ( \
+           UPDATE core.refresh_families SET revoked_at = now() \
+           WHERE household_id = $1 AND ($2::uuid IS NULL OR account_id = $2) \
+             AND revoked_at IS NULL \
+           RETURNING id) \
+         INSERT INTO core.revoked_sids (sid, revoked_at, expires_at) \
+         SELECT id, now(), now() + make_interval(secs => $3) FROM revoked \
+         ON CONFLICT (sid) DO NOTHING",
+    )
+    .bind(household)
+    .bind(account)
+    .bind(REVOKED_SID_KEEP.as_seconds_f64())
+    .execute(tx.conn())
+    .await?;
+    Ok(())
 }
 
 impl HouseholdStore {
@@ -138,20 +181,60 @@ impl HouseholdStore {
             .await?
             .ok_or(AccountError::NotFound)?;
         Households::soft_delete_in(&mut tx, household).await?;
-        sqlx::query(
-            "WITH revoked AS ( \
-               UPDATE core.refresh_families SET revoked_at = now() \
-               WHERE household_id = $1 AND revoked_at IS NULL \
-               RETURNING id, absolute_expires_at) \
-             INSERT INTO core.revoked_sids (sid, revoked_at, expires_at) \
-             SELECT id, now(), now() + make_interval(secs => $2) FROM revoked \
-             ON CONFLICT (sid) DO NOTHING",
-        )
-        .bind(household)
-        .bind(REVOKED_SID_KEEP.as_seconds_f64())
-        .execute(tx.conn())
-        .await?;
+        revoke_families(&mut tx, household, None).await?;
         tx.commit().await?;
         Ok(())
+    }
+
+    /// The members of `household`, by display name.
+    ///
+    /// # Errors
+    ///
+    /// [`AccountError::Db`] when the database fails.
+    pub async fn members(&self, household: HouseholdId) -> Result<Vec<Member>, AccountError> {
+        self.list(household, None).await
+    }
+
+    /// `account`'s membership of `household`, if any.
+    ///
+    /// # Errors
+    ///
+    /// [`AccountError::Db`] when the database fails.
+    pub async fn member(
+        &self,
+        household: HouseholdId,
+        account: AccountId,
+    ) -> Result<Option<Member>, AccountError> {
+        Ok(self.list(household, Some(account)).await?.pop())
+    }
+
+    async fn list(
+        &self,
+        household: HouseholdId,
+        account: Option<AccountId>,
+    ) -> Result<Vec<Member>, AccountError> {
+        let mut tx = self.db.instance_tx().await?;
+        let rows: Vec<(AccountId, String, String, Option<String>, String)> = sqlx::query_as(
+            "SELECT a.id, a.username, a.display_name, a.email, m.role \
+             FROM core.memberships m JOIN core.accounts a ON a.id = m.account_id \
+             WHERE m.household_id = $1 AND ($2::uuid IS NULL OR m.account_id = $2) \
+             ORDER BY lower(a.display_name), a.id",
+        )
+        .bind(household)
+        .bind(account)
+        .fetch_all(tx.conn())
+        .await?;
+        tx.commit().await?;
+        rows.into_iter()
+            .map(|(id, username, display_name, email, role)| {
+                Ok(Member {
+                    id,
+                    username,
+                    display_name,
+                    email,
+                    role: parse_role(&role)?,
+                })
+            })
+            .collect()
     }
 }

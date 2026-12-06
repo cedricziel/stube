@@ -141,7 +141,7 @@ Each numbered group is one PR (< ~500 changed lines). Write the named test first
 Requires: authorization group 7 ("Membership hooks, wiring and performance gate")
 
 - [x] 22.1 `POST /households`, `GET|PATCH|DELETE /household` checking `view`, `manage`, `delete` (soft delete via `deleted_at`, sids of the household's families revoked); prove with `tests/api_household.rs::non_admin_cannot_create_household_when_admins_only` and `tests/api_household.rs::deleted_household_tokens_rejected`
-- [ ] 22.2 Members list (`view_members`), role change and removal (`manage_members`, `manage_owners`), email visibility by role; `household-required` for `instance:admin` tokens; prove with `tests/api_household.rs::member_sees_no_emails`, `tests/api_household.rs::admin_cannot_grant_admin_is_403` and `tests/api_household.rs::instance_admin_token_is_household_required`
+- [x] 22.2 Members list (`view_members`), role change and removal (`manage_members`, `manage_owners`), email visibility by role; `household-required` for `instance:admin` tokens; prove with `tests/api_household.rs::member_sees_no_emails`, `tests/api_household.rs::admin_cannot_grant_admin_is_403` and `tests/api_household.rs::instance_admin_token_is_household_required`
 - [ ] 22.3 Invitations create (`ReplaySealed`)/list/revoke, `/invite/{token}` page and `POST /invitations/accept`; prove with `tests/api_invitations.rs::expired_and_unknown_tokens_are_indistinguishable` and `tests/api_invitations.rs::retried_accept_counts_once`
 
 ## 23. `/api/v1/household`: join rules, service accounts, recovery audit
