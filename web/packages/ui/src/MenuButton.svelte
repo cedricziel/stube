@@ -1,18 +1,22 @@
 <script lang="ts">
   import Button from "./Button.svelte";
+  import IconButton from "./IconButton.svelte";
   import Menu from "./Menu.svelte";
-  import type { ControlSize, MenuItem } from "./types.ts";
+  import type { ControlSize, IconName, MenuItem } from "./types.ts";
 
   let {
     label,
     items,
     variant = "secondary",
     size = "md",
+    icon,
   }: {
     label: string;
     items: readonly MenuItem[];
     variant?: "primary" | "secondary" | "quiet";
     size?: ControlSize;
+    /** Shows only this icon, with `label` as the accessible name. */
+    icon?: IconName | undefined;
   } = $props();
 
   const id = $props.id();
@@ -20,27 +24,32 @@
   let focus: "first" | "last" = $state("first");
 </script>
 
-<Button
-  id="{id}-button"
-  {variant}
-  {size}
-  popovertarget="{id}-menu"
-  aria-haspopup="menu"
-  aria-expanded={open}
-  aria-controls="{id}-menu"
-  style="anchor-name: --{id}"
-  onkeydown={(event: KeyboardEvent) => {
-    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-    event.preventDefault();
-    focus = event.key === "ArrowDown" ? "first" : "last";
-    document.getElementById(`${id}-menu`)?.showPopover();
+{#snippet trigger()}
+  {@const attributes = {
+    id: `${id}-button`,
+    size,
+    popovertarget: `${id}-menu`,
+    "aria-haspopup": "menu" as const,
+    "aria-expanded": open,
+    "aria-controls": `${id}-menu`,
+    style: `anchor-name: --${id}`,
+    onkeydown: (event: KeyboardEvent) => {
+      if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+      event.preventDefault();
+      focus = event.key === "ArrowDown" ? "first" : "last";
+      document.getElementById(`${id}-menu`)?.showPopover();
+    },
+    onclick: () => {
+      focus = "first";
+    },
   }}
-  onclick={() => {
-    focus = "first";
-  }}
->
-  {label}
-</Button>
+  {#if icon}
+    <IconButton {...attributes} {label} {icon} />
+  {:else}
+    <Button {...attributes} {variant}>{label}</Button>
+  {/if}
+{/snippet}
+{@render trigger()}
 <Menu
   id="{id}-menu"
   {items}

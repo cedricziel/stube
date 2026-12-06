@@ -206,6 +206,11 @@ export function toggleMaximise(desktop: Desktop, id: string): Desktop {
   );
 }
 
+/** Snaps a window to `zone` from the keyboard or the window menu. */
+export function snap(desktop: Desktop, id: string, zone: SnapZone): Desktop {
+  return update(focus(desktop, id), id, (w) => snapTo(w, zone, desktop.area));
+}
+
 /** Where `pointer` holds the window, for the `move` calls of one drag. */
 export function grabAt(desktop: Desktop, id: string, pointer: Point): Grab {
   const rect = desktop.windows.find((w) => w.id === id)?.rect;
@@ -254,6 +259,12 @@ export function snapZone(area: Size, pointer: Point): SnapZone | undefined {
         : undefined;
   if (!horizontal) return vertical === "top" ? "maximised" : undefined;
   return vertical ? `${vertical}-${horizontal}` : horizontal;
+}
+
+/** The rectangle a window would fill if a drag were released at `pointer`, for the preview. */
+export function snapPreview(area: Size, pointer: Point): Rect | undefined {
+  const zone = snapZone(area, pointer);
+  return zone && zoneRect(zone, area);
 }
 
 /** Ends a move: snaps the window if the pointer is in a snap zone. */

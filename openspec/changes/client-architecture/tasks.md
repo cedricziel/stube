@@ -146,7 +146,8 @@ Requires: client-architecture group 16 ("Shell skeleton, boot and module loader"
 ## 19. Window manager
 
 - [x] 19.1 Pure state machine in `web/shell/src/wm/`: cascade placement, MRU focus, move clamping, minimum size, snap zones and restore, maximise, minimise, multi-window rules, 24-window limit, viewport re-clamp; prove with failing tests `wm.test.ts::cascades_by_32px`, `focus_raises_and_records_mru`, `title_bar_stays_reachable`, `resize_stops_at_min_size`, `snap_left_fills_half`, `moving_snapped_restores_size`, `maximise_excludes_dock_and_mini_player`, `single_window_app_focuses_existing`, `twenty_fifth_window_refused`, `viewport_shrink_reclamps`.
-- [ ] 19.2 Window frame components (title bar with the window-menu icon button and monochrome controls, `size.resize-edge` edges and corner grip, snap preview, error panel) bound to the state machine; prove with failing browser tests `window.test.ts::title_bar_double_click_toggles_maximise`, `corner_drag_resizes`, and e2e `e2e/windows.spec.ts::snap_left_by_drag`.
+- [x] 19.2 Window frame components (title bar with the window-menu icon button and monochrome controls, `size.resize-edge` edges and corner grip, snap preview, error panel) bound to the state machine; prove with failing browser tests `window.test.ts::title_bar_double_click_toggles_maximise`, `corner_drag_resizes`.
+- [ ] 19.3 Prove window snapping in real browsers with e2e `e2e/windows.spec.ts::snap_left_by_drag`. Blocked on group 18 (the Playwright harness).
 
 ## 20. Dock, launcher apps and account menu
 

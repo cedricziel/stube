@@ -1,0 +1,232 @@
+import { createRawSnippet, flushSync, mount, unmount } from "svelte";
+import { afterEach, describe, expect, it } from "vitest";
+import type { ManifestModule } from "../../src/boot/types.ts";
+import { Toasts } from "../../src/context/toasts.ts";
+import { Windows } from "../../src/context/windows.ts";
+import Desktop from "../../src/desktop/Desktop.svelte";
+import * as wm from "../../src/wm/index.ts";
+
+const AREA = { width: 1200, height: 800 };
+
+const notes: ManifestModule = {
+  id: "notes",
+  version: "0.1.0",
+  authorized: true,
+  surface: {
+    nav: { name: "Notes", icon: "files" },
+    routes: [],
+    open_with: [],
+    share_targets: [],
+  },
+  bundle: {
+    entry: "",
+    css: [],
+    contract: "^1",
+    runtime: "bundled",
+    windows: { multi: false, default_size: [600, 400], min_size: [360, 280] },
+    backgrounds: [],
+    accepts: [],
+  },
+  content_reads: [],
+};
+
+const views: ReturnType<typeof mount>[] = [];
+afterEach(async () => {
+  for (const view of views.splice(0)) await unmount(view);
+  document.body.replaceChildren();
+});
+
+function showDesktop(): { windows: Windows; id: string } {
+  let n = 0;
+  const windows = new Windows({
+    area: AREA,
+    newId: () => `w_${String(++n)}`,
+    toasts: new Toasts(),
+  });
+  const id = windows.open(notes) ?? "";
+  const target = document.createElement("div");
+  target.style.cssText = `position: fixed; inset: 0; width: ${String(AREA.width)}px; height: ${String(AREA.height)}px`;
+  document.body.append(target);
+  views.push(
+    mount(Desktop, {
+      target,
+      props: {
+        windows,
+        content: createRawSnippet(() => ({
+          render: () => "<p>Content</p>",
+        })),
+      },
+    }),
+  );
+  flushSync();
+  return { windows, id };
+}
+
+const frame = (): HTMLElement => {
+  const el = document.querySelector<HTMLElement>("section[aria-labelledby]");
+  if (!el) throw new Error("no window frame");
+  return el;
+};
+
+const box = (el: HTMLElement) => {
+  const { x, y, width, height } = el.getBoundingClientRect();
+  return { x, y, width, height };
+};
+
+function pointer(
+  el: Element,
+  type: "pointerdown" | "pointermove" | "pointerup" | "lostpointercapture",
+  x: number,
+  y: number,
+): void {
+  el.dispatchEvent(
+    new PointerEvent(type, {
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+      pointerId: 1,
+      pointerType: "mouse",
+      isPrimary: true,
+      button: 0,
+      buttons: type === "pointerup" ? 0 : 1,
+      clientX: x,
+      clientY: y,
+    }),
+  );
+  flushSync();
+}
+
+describe("window frame", () => {
+  it("title_bar_double_click_toggles_maximise", () => {
+    showDesktop();
+    const before = box(frame());
+    expect(before).toEqual({ x: 32, y: 32, width: 600, height: 400 });
+
+    const title = frame().querySelector("header");
+    title?.dispatchEvent(
+      new MouseEvent("dblclick", { bubbles: true, detail: 2 }),
+    );
+    flushSync();
+    expect(box(frame())).toEqual({ x: 0, y: 0, ...AREA });
+    expect(
+      frame().querySelector("[aria-label='Restore']"),
+      "maximise control turns into restore",
+    ).not.toBeNull();
+
+    title?.dispatchEvent(
+      new MouseEvent("dblclick", { bubbles: true, detail: 2 }),
+    );
+    flushSync();
+    expect(box(frame())).toEqual(before);
+  });
+
+  it("corner_drag_resizes", () => {
+    const { windows, id } = showDesktop();
+    const grip = frame().querySelector('[data-edge="se"]');
+    if (!grip) throw new Error("no corner grip");
+    pointer(grip, "pointerdown", 632, 432);
+    pointer(grip, "pointermove", 732, 482);
+    pointer(grip, "pointermove", 100, 100);
+    // Stops at the app's minimum size.
+    expect(box(frame())).toEqual({ x: 32, y: 32, width: 360, height: 280 });
+    pointer(grip, "pointermove", 732, 482);
+    pointer(grip, "pointerup", 732, 482);
+    expect(box(frame())).toEqual({ x: 32, y: 32, width: 700, height: 450 });
+    // Moving after release changes nothing.
+    pointer(grip, "pointermove", 900, 700);
+    expect(windows.desktop.windows.find((w) => w.id === id)?.rect).toEqual({
+      x: 32,
+      y: 32,
+      width: 700,
+      height: 450,
+    });
+  });
+
+  it("click_without_moving_leaves_a_snapped_window", () => {
+    const { windows, id } = showDesktop();
+    windows.update((d) => wm.snap(d, id, "left"));
+    flushSync();
+    const title = frame().querySelector("header");
+    if (!title) throw new Error("no title bar");
+    // Inside the top snap zone, with a jitter below the drag threshold.
+    pointer(title, "pointerdown", 300, 4);
+    pointer(title, "pointermove", 301, 5);
+    pointer(title, "pointerup", 301, 5);
+    expect(box(frame())).toEqual({ x: 0, y: 0, width: 600, height: 800 });
+  });
+
+  it("keyboard_focus_raises_a_background_window", () => {
+    const { windows, id } = showDesktop();
+    windows.open({ ...notes, id: "other" }, {});
+    flushSync();
+    expect(windows.focusedEntry()?.id).not.toBe(id);
+    frame().querySelector<HTMLElement>("[aria-label='Minimise']")?.focus();
+    flushSync();
+    expect(windows.focusedEntry()?.id).toBe(id);
+  });
+
+  it("lost_capture_ends_the_drag", () => {
+    showDesktop();
+    const title = frame().querySelector("header");
+    if (!title) throw new Error("no title bar");
+    pointer(title, "pointerdown", 300, 50);
+    pointer(title, "pointermove", 4, 300);
+    pointer(title, "lostpointercapture", 4, 300);
+    expect(document.querySelector(".snap-preview")).toBeNull();
+    const after = box(frame());
+    pointer(title, "pointermove", 600, 600);
+    expect(box(frame())).toEqual(after);
+  });
+
+  it("pressing_inside_the_open_window_menu_does_not_drag", () => {
+    showDesktop();
+    const title = frame().querySelector("header");
+    const menu = frame().querySelector("[role=menu]");
+    if (!title || !menu) throw new Error("no window menu");
+    pointer(menu, "pointerdown", 300, 50);
+    pointer(title, "pointermove", 700, 300);
+    expect(box(frame())).toMatchObject({ x: 32, y: 32 });
+  });
+
+  it("edge_drag_keeps_the_grab_offset", () => {
+    showDesktop();
+    const edge = frame().querySelector('[data-edge="e"]');
+    if (!edge) throw new Error("no edge");
+    // The right edge is at x = 632; press 3 px outside it.
+    pointer(edge, "pointerdown", 635, 200);
+    pointer(edge, "pointermove", 645, 200);
+    expect(box(frame()).width).toBe(610);
+  });
+
+  it("dragging_the_title_bar_previews_and_snaps", () => {
+    showDesktop();
+    const title = frame().querySelector("header");
+    if (!title) throw new Error("no title bar");
+    pointer(title, "pointerdown", 300, 50);
+    pointer(title, "pointermove", 4, 300);
+    const preview = document.querySelector<HTMLElement>(".snap-preview");
+    expect(preview && box(preview)).toEqual({
+      x: 0,
+      y: 0,
+      width: 600,
+      height: 800,
+    });
+    pointer(title, "pointerup", 4, 300);
+    expect(document.querySelector(".snap-preview")).toBeNull();
+    expect(box(frame())).toEqual({ x: 0, y: 0, width: 600, height: 800 });
+  });
+
+  it("controls_minimise_and_close", async () => {
+    const { windows, id } = showDesktop();
+    frame().querySelector<HTMLElement>("[aria-label='Minimise']")?.click();
+    flushSync();
+    expect(frame().hidden).toBe(true);
+    expect(frame().inert).toBe(true);
+    windows.focus(id);
+    flushSync();
+    frame().querySelector<HTMLElement>("[aria-label='Close']")?.click();
+    await expect
+      .poll(() => document.querySelector("section[aria-labelledby]"))
+      .toBeNull();
+  });
+});

@@ -1,12 +1,14 @@
 <script lang="ts">
-  import { MenuButton } from "../../src/index.ts";
+  import { MenuButton, type IconName } from "../../src/index.ts";
 
-  let { onselect }: { onselect: (id: string) => void } = $props();
+  let { onselect, icon }: { onselect: (id: string) => void; icon?: IconName } =
+    $props();
   let field: HTMLInputElement | undefined = $state();
 </script>
 
 <MenuButton
   label="Actions"
+  {icon}
   items={[
     {
       id: "rename",

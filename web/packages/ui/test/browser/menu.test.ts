@@ -79,6 +79,16 @@ describe("MenuButton", () => {
     expect(document.activeElement).toBe(screen.getByLabelText("Share with"));
   });
 
+  it("icon_trigger_is_named_by_label_and_opens_on_arrow", async () => {
+    render(MenuHarness, { onselect: vi.fn(), icon: "menu" });
+    const button = screen.getByRole("button", { name: "Actions" });
+    expect(button.textContent.trim()).toBe("");
+    button.focus();
+    await userEvent.keyboard("{ArrowUp}");
+    expect(button.getAttribute("aria-expanded")).toBe("true");
+    expect(focused()).toBe("Delete");
+  });
+
   it("axe_clean", async () => {
     const { container } = render(MenuHarness, { onselect: () => undefined });
     await userEvent.click(screen.getByRole("button", { name: "Actions" }));
