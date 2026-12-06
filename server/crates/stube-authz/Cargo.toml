@@ -1,0 +1,19 @@
+[package]
+name = "stube-authz"
+description = "Relationship-based authorization for the Stube core: schema, tuple store, check engine, sharing and share links."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[package.metadata.stube]
+kind = "core"
+
+[dependencies]
+stube-sdk.workspace = true
+thiserror = "2.0.21"
+
+[lints]
+workspace = true
