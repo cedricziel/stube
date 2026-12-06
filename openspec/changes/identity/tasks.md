@@ -24,8 +24,8 @@ Each numbered group is one PR (< ~500 changed lines). Write the named test first
 
 ## 4. Throttling and client IP
 
-- [ ] 4.1 Migration `0003_rate_limits` and fixed-window limiter keyed by submitted username and IP; prove with `tests/throttle.rs::sixth_username_failure_is_rate_limited`, `tests/throttle.rs::unknown_username_limited_identically` and `tests/throttle.rs::window_expiry_resets`
-- [ ] 4.2 Passkey failures count only per IP; prove with `tests/throttle.rs::password_throttle_does_not_block_passkey`
+- [x] 4.1 Migration `0003_rate_limits` and fixed-window limiter keyed by submitted username and IP; prove with `tests/throttle.rs::sixth_username_failure_is_rate_limited`, `tests/throttle.rs::unknown_username_limited_identically` and `tests/throttle.rs::window_expiry_resets`
+- [x] 4.2 Passkey failures count only per IP; prove with `tests/throttle.rs::password_throttle_does_not_block_passkey`
 - [ ] 4.3 Client IP from peer, forwarded headers only from `server.trusted_proxies`; 429 as `urn:stube:problem:rate-limited` with `Retry-After`; prove with `authn::ip::tests::forwarded_header_ignored_from_untrusted_peer` and `tests/throttle.rs::rate_limited_problem_has_retry_after`
 - [ ] 4.4 `authn::ip::client_ip` takes the right-most `Forwarded`/`X-Forwarded-For` hop not in `trusted_proxies` (RFC 7239), left-most when all are trusted, TCP peer on an unparseable hop, using the gateway's test vectors; prove with failing tests `authn::ip::tests::rightmost_untrusted_xff_hop_wins`, `authn::ip::tests::forwarded_header_skips_trusted_hops`, `authn::ip::tests::obfuscated_hop_falls_back_to_peer` and `tests/throttle.rs::forged_xff_prefix_does_not_reset_login_ip_bucket`
 
@@ -52,7 +52,7 @@ Each numbered group is one PR (< ~500 changed lines). Write the named test first
 - [ ] 8.1 Setup token while no instance admin exists, logged URL, `<server.data_dir>/setup-token` 0600; prove with `tests/bootstrap.rs::empty_database_writes_setup_token`
 - [ ] 8.2 `/setup` creates admin account, first household and a restricted session that continues on `/account/security`, deletes the token file, then 404s; prove with `tests/bootstrap.rs::setup_creates_admin_and_household_once` and `tests/bootstrap.rs::concurrent_setup_creates_one_account`
 - [ ] 8.3 Wrong token is 404 and counts toward `setup:ip`; prove with `tests/bootstrap.rs::wrong_token_is_rate_limited`
-- [ ] 8.4 Wire `Identity::start`, `protocol_router` and `routes()` into the `stube` binary (the token verifier is wired in 14.4); prove with `stube` test `setup_page_reachable_on_fresh_start`
+- [ ] 8.4 Wire `Identity::start`, `protocol_router` and `routes()` into the `stube` binary (the token verifier is wired in 14.4); `Identity::start` also runs `Throttle::sweep` every 15 minutes; prove with `stube` test `setup_page_reachable_on_fresh_start`
 
 ## 9. Signing keys, JWKS, discovery and resource metadata
 

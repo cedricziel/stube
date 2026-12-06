@@ -2231,8 +2231,10 @@ name = "stube-identity"
 version = "0.1.0"
 dependencies = [
  "argon2",
+ "axum",
  "base64 0.23.1",
  "getrandom 0.4.3",
+ "http",
  "serde",
  "serde_json",
  "sha2",

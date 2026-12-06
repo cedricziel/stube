@@ -305,6 +305,25 @@ impl Accounts {
         Ok(account)
     }
 
+    /// The id of the account named `username` (normalized as at creation),
+    /// if any.
+    ///
+    /// # Errors
+    ///
+    /// [`AccountError::Db`] when the database fails.
+    pub async fn id_by_username(&self, username: &str) -> Result<Option<AccountId>, AccountError> {
+        let Ok(username) = normalize_username(username) else {
+            return Ok(None);
+        };
+        let mut tx = self.db.instance_tx().await?;
+        let id = sqlx::query_scalar("SELECT id FROM core.accounts WHERE username = $1")
+            .bind(username)
+            .fetch_optional(tx.conn())
+            .await?;
+        tx.commit().await?;
+        Ok(id)
+    }
+
     /// Creates a household with `creator` as its first owner, in one
     /// transaction.
     ///

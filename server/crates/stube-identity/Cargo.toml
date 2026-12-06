@@ -19,6 +19,7 @@ testing = []
 argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "password-hash"] }
 base64.workspace = true
 getrandom = "0.4.3"
+http = "1.6.0"
 serde.workspace = true
 sha2.workspace = true
 sqlx = { workspace = true, features = ["postgres", "time", "uuid"] }
@@ -33,6 +34,7 @@ totp-rs = { version = "6.0.0", default-features = false, features = ["otpauth", 
 zeroize.workspace = true
 
 [dev-dependencies]
+axum = { version = "0.8.9", default-features = false }
 serde_json.workspace = true
 # The integration tests use the `testing` helpers; enable them always.
 stube-identity = { path = ".", features = ["testing"] }
