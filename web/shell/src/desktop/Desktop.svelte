@@ -1,8 +1,10 @@
 <script lang="ts">
-  import type { Snippet } from "svelte";
+  import { untrack, type Snippet } from "svelte";
   import type { WindowEntry, Windows } from "../context/windows.ts";
   import * as wm from "../wm/index.ts";
   import WindowFrame from "./WindowFrame.svelte";
+  import { announcement } from "./announce.ts";
+  import { focusDock, focusWindow } from "../keys/regions.ts";
 
   let {
     windows,
@@ -43,6 +45,38 @@
     ),
   );
   const states = $derived(new Map(desktop.windows.map((w) => [w.id, w])));
+  // Announces window changes and moves keyboard focus to the window on top, or to the dock when
+  // none is left (design D14). Titles outlive a closed window for its announcement.
+  let message = $state("");
+  let before = untrack(() => windows.desktop);
+  let titles = new Map<string, string>();
+  $effect(() => {
+    const after = desktop;
+    const current = windows.entries().map((e) => [e.id, e.title] as const);
+    const known = new Map([...titles, ...current]);
+    message =
+      announcement(before, after, (id) => known.get(id) ?? "App") ?? message;
+    const moved = wm.focused(before)?.id !== top;
+    before = after;
+    titles = new Map(current);
+    if (moved)
+      queueMicrotask(() => {
+        followTop(top);
+      });
+  });
+
+  /** Brings keyboard focus along when another window comes to the top. */
+  function followTop(id: string | undefined): void {
+    // A dialog, such as the launcher, decides where focus goes.
+    if (document.querySelector("dialog[open]")) return;
+    const active = document.activeElement;
+    if (id) {
+      const frame = area.querySelector(`[data-window="${CSS.escape(id)}"]`);
+      if (!frame?.contains(active)) focusWindow(id);
+    } else if (!active || active === document.body || area.contains(active)) {
+      focusDock();
+    }
+  }
   const areaBox = (): DOMRect => area.getBoundingClientRect();
   const showPreview = (rect: wm.Rect | null): void => {
     preview = rect;
@@ -67,6 +101,7 @@
       </WindowFrame>
     {/if}
   {/each}
+  <div class="visually-hidden" role="status">{message}</div>
   {#if preview}
     <div
       class="snap-preview"
@@ -87,6 +122,15 @@
     inset: 0;
     overflow: hidden;
     background: var(--desktop);
+  }
+
+  .visually-hidden {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 
   .snap-preview {
