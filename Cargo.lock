@@ -2104,6 +2104,7 @@ dependencies = [
  "time",
  "tokio",
  "totp-rs",
+ "tracing",
  "uuid",
  "zeroize",
 ]

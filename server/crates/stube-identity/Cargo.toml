@@ -28,6 +28,7 @@ subtle = "2.6.1"
 thiserror = "2.0.21"
 time = "0.3.55"
 tokio = { version = "1.54.1", features = ["rt", "sync"] }
+tracing = "0.1.44"
 totp-rs = { version = "6.0.0", default-features = false, features = ["otpauth", "zeroize"] }
 zeroize.workspace = true
 

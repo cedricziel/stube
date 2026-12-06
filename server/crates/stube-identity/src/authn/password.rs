@@ -5,21 +5,45 @@
 //! dummy hash when the username has no password, so every attempt costs one
 //! Argon2 verification.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock};
 
 use argon2::{Algorithm, Argon2, Params, PasswordHasher, PasswordVerifier, Version};
-use base64::Engine;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use stube_db::{Db, DbError};
 use stube_sdk::AccountId;
 use stube_sdk::sealer::{SealError, Sealer};
-use tokio::sync::OnceCell;
+use tokio::sync::Semaphore;
 use zeroize::Zeroizing;
 
 use super::totp::TotpSecret;
 use crate::clock::Clock;
 use crate::crypto::{RandomError, fill_random};
+
+/// The hash verified when a username has no password: Argon2id with the
+/// same parameters over a random password nobody knows, so a missing user
+/// costs exactly what a present one does, from the first attempt on.
+const DUMMY_PHC: &str = "$argon2id$v=19$m=19456,t=2,p=1$VcDEGNEk1QkslCH6M9pSAw$20V8ROceYqHm2gu+H8uGG78F/BTGIhHyQ86uf2HXNS0";
+
+/// Argon2 runs at most this many at once (one per CPU); further attempts
+/// wait. Each run holds 19 MiB, so unbounded concurrency could exhaust
+/// memory.
+static ARGON2_PERMITS: LazyLock<Semaphore> = LazyLock::new(|| {
+    Semaphore::new(std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get))
+});
+
+/// Runs `work` (an Argon2 hash or verification) on the blocking pool under
+/// [`ARGON2_PERMITS`].
+async fn run_argon2<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, PasswordError> + Send + 'static,
+) -> Result<T, PasswordError> {
+    let _permit = ARGON2_PERMITS
+        .acquire()
+        .await
+        .map_err(|e| PasswordError::Internal(e.to_string()))?;
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|e| PasswordError::Internal(e.to_string()))?
+}
 
 /// `Sealer` purpose of the TOTP secret; the context is the account ID.
 pub const TOTP_SEAL_PURPOSE: &str = "identity/totp-secret/v1";
@@ -86,14 +110,13 @@ fn argon2() -> Result<Argon2<'static>, PasswordError> {
 async fn hash(password: Zeroizing<String>) -> Result<String, PasswordError> {
     let mut salt = [0u8; SALT_LEN];
     fill_random(&mut salt)?;
-    tokio::task::spawn_blocking(move || {
+    run_argon2(move || {
         argon2()?
             .hash_password_with_salt(password.as_bytes(), &salt)
             .map(|phc| phc.to_string())
             .map_err(|e| PasswordError::Internal(e.to_string()))
     })
     .await
-    .map_err(|e| PasswordError::Internal(e.to_string()))?
 }
 
 /// Password credentials of accounts.
@@ -102,8 +125,6 @@ pub struct Passwords {
     db: Db,
     sealer: Arc<dyn Sealer>,
     clock: Arc<dyn Clock>,
-    /// Hash of a random password, verified when no real hash exists.
-    dummy: Arc<OnceCell<String>>,
     verifications: Arc<AtomicU64>,
 }
 
@@ -123,7 +144,6 @@ impl Passwords {
             db,
             sealer,
             clock,
-            dummy: Arc::new(OnceCell::new()),
             verifications: Arc::new(AtomicU64::new(0)),
         }
     }
@@ -137,7 +157,8 @@ impl Passwords {
 
     /// Sets `account`'s password together with the TOTP authenticator
     /// `secret`, confirmed by `code`; replaces any previous password and
-    /// authenticator.
+    /// authenticator. The code must belong to a step later than the last one
+    /// accepted for the account, so re-enrolling cannot replay a spent code.
     ///
     /// # Errors
     ///
@@ -157,9 +178,6 @@ impl Passwords {
         if chars > MAX_PASSWORD_CHARS {
             return Err(PasswordError::TooLong);
         }
-        let step = secret
-            .verify(code, self.clock.now_unix(), 0)
-            .ok_or(PasswordError::InvalidTotpCode)?;
         let phc = hash(Zeroizing::new(password.to_owned())).await?;
         let sealed = self.sealer.seal(
             TOTP_SEAL_PURPOSE,
@@ -167,10 +185,29 @@ impl Passwords {
             secret.as_bytes(),
         )?;
         let mut tx = self.db.instance_tx().await?;
-        let inserted = sqlx::query(
+        let person: Option<AccountId> = sqlx::query_scalar(
+            "SELECT id FROM core.accounts WHERE id = $1 AND kind = 'person' FOR SHARE",
+        )
+        .bind(account)
+        .fetch_optional(tx.conn())
+        .await?;
+        if person.is_none() {
+            return Err(PasswordError::NotFound);
+        }
+        let last_step: i64 = sqlx::query_scalar(
+            "SELECT totp_last_step FROM core.password_credentials WHERE account_id = $1 FOR UPDATE",
+        )
+        .bind(account)
+        .fetch_optional(tx.conn())
+        .await?
+        .unwrap_or(0);
+        let step = secret
+            .verify(code, self.clock.now_unix(), last_step)
+            .ok_or(PasswordError::InvalidTotpCode)?;
+        sqlx::query(
             "INSERT INTO core.password_credentials \
                (account_id, phc, totp_secret_sealed, totp_last_step, updated_at) \
-             SELECT id, $2, $3, $4, $5 FROM core.accounts WHERE id = $1 AND kind = 'person' \
+             VALUES ($1, $2, $3, $4, $5) \
              ON CONFLICT (account_id) DO UPDATE SET phc = EXCLUDED.phc, \
                totp_secret_sealed = EXCLUDED.totp_secret_sealed, \
                totp_last_step = EXCLUDED.totp_last_step, updated_at = EXCLUDED.updated_at",
@@ -182,9 +219,6 @@ impl Passwords {
         .bind(self.clock.now())
         .execute(tx.conn())
         .await?;
-        if inserted.rows_affected() == 0 {
-            return Err(PasswordError::NotFound);
-        }
         tx.commit().await?;
         Ok(())
     }
@@ -195,7 +229,9 @@ impl Passwords {
     /// # Errors
     ///
     /// [`PasswordError::LoginFailed`] for any wrong, unknown or disabled
-    /// input, after one Argon2 verification either way.
+    /// input, after one Argon2 verification either way; also when the stored
+    /// secret cannot be opened (logged), so a broken key never confirms a
+    /// password. [`PasswordError::Db`] when the database fails.
     pub async fn verify(
         &self,
         username: &str,
@@ -221,31 +257,39 @@ impl Passwords {
                 Err(_) => None,
             };
         let Some((account, phc, sealed, last_step)) = stored else {
-            let dummy = self.dummy_hash().await?.clone();
-            self.check(password, dummy).await?;
+            self.check(password, DUMMY_PHC.to_owned()).await?;
             return Err(PasswordError::LoginFailed);
         };
-        if !self.check(password, phc).await? {
+        if !self.check(password, phc.clone()).await? {
             return Err(PasswordError::LoginFailed);
         }
-        let secret = TotpSecret::from_bytes(&Zeroizing::new(self.sealer.open(
-            TOTP_SEAL_PURPOSE,
-            account.uuid().as_bytes(),
-            &sealed,
-        )?))
-        .ok_or_else(|| PasswordError::Internal("stored TOTP secret has the wrong length".into()))?;
+        let opened = self
+            .sealer
+            .open(TOTP_SEAL_PURPOSE, account.uuid().as_bytes(), &sealed)
+            .map(Zeroizing::new);
+        let Some(secret) = opened.ok().and_then(|bytes| TotpSecret::from_bytes(&bytes)) else {
+            tracing::error!(%account, "stored TOTP secret does not open; refusing password sign-in");
+            return Err(PasswordError::LoginFailed);
+        };
         let Some(step) = secret.verify(code, self.clock.now_unix(), last_step) else {
             return Err(PasswordError::LoginFailed);
         };
-        // Spends the step atomically: a concurrent sign-in with the same code
-        // finds the step already taken.
+        // Spends the step atomically, and only if the credential read above
+        // is still the stored one and the account is still active: a
+        // concurrent sign-in with the same code, a password change or a
+        // disable during hashing makes this sign-in fail.
         let mut tx = self.db.instance_tx().await?;
         let spent = sqlx::query(
-            "UPDATE core.password_credentials SET totp_last_step = $2 \
-             WHERE account_id = $1 AND totp_last_step < $2",
+            "UPDATE core.password_credentials p SET totp_last_step = $2 \
+             FROM core.accounts a \
+             WHERE p.account_id = $1 AND a.id = p.account_id AND p.totp_last_step < $2 \
+               AND p.phc = $3 AND p.totp_secret_sealed = $4 \
+               AND a.status = 'active' AND a.kind = 'person'",
         )
         .bind(account)
         .bind(step)
+        .bind(phc)
+        .bind(sealed)
         .execute(tx.conn())
         .await?;
         tx.commit().await?;
@@ -260,22 +304,30 @@ impl Passwords {
     async fn check(&self, password: &str, phc: String) -> Result<bool, PasswordError> {
         let password = Zeroizing::new(password.to_owned());
         self.verifications.fetch_add(1, Ordering::Relaxed);
-        tokio::task::spawn_blocking(move || {
+        run_argon2(move || {
             Ok(argon2()?
                 .verify_password(password.as_bytes(), phc.as_str())
                 .is_ok())
         })
         .await
-        .map_err(|e| PasswordError::Internal(e.to_string()))?
     }
+}
 
-    async fn dummy_hash(&self) -> Result<&String, PasswordError> {
-        self.dummy
-            .get_or_try_init(|| async {
-                let mut random = [0u8; 32];
-                fill_random(&mut random)?;
-                hash(Zeroizing::new(URL_SAFE_NO_PAD.encode(random))).await
-            })
-            .await
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dummy_hash_costs_what_a_real_hash_costs() {
+        let params = DUMMY_PHC.split('$').nth(3).unwrap();
+        assert_eq!(params, "m=19456,t=2,p=1");
+        assert!(DUMMY_PHC.starts_with("$argon2id$v=19$"));
+        let argon2 = argon2().unwrap();
+        assert_eq!(
+            argon2.params().m_cost(),
+            19_456,
+            "dummy and real hashes must use one parameter set"
+        );
+        assert!(argon2.verify_password(b"", DUMMY_PHC).is_err());
     }
 }

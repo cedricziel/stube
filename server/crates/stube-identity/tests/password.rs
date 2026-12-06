@@ -133,13 +133,16 @@ async fn password_without_totp_rejected() {
     tx.commit().await.unwrap();
     assert_eq!(stored, 0);
 
-    // 12 and 128 characters (not bytes) are both accepted.
+    // 12 and 128 characters (not bytes) are both accepted; each enrolment
+    // spends its code.
     passwords
         .set(alice, "twelve chars", &secret, &good)
         .await
         .unwrap();
+    fx.clock.advance_secs(30);
     let long = "ü".repeat(128);
-    passwords.set(alice, &long, &secret, &good).await.unwrap();
+    let next = secret.code_at(fx.clock.now_unix());
+    passwords.set(alice, &long, &secret, &next).await.unwrap();
     fx.clock.advance_secs(30);
     let code = secret.code_at(fx.clock.now_unix());
     assert_eq!(
@@ -163,6 +166,13 @@ async fn replayed_totp_code_fails_sign_in() {
         .unwrap_err();
     assert!(matches!(err, PasswordError::LoginFailed), "{err:?}");
 
+    // Re-enrolling the same authenticator cannot replay the spent code.
+    let err = passwords
+        .set(alice, PASSWORD, &secret, &code)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, PasswordError::InvalidTotpCode), "{err:?}");
+
     // A disabled account fails like an unknown one.
     fx.clock.advance_secs(30);
     let code = secret.code_at(fx.clock.now_unix());
@@ -175,4 +185,32 @@ async fn replayed_totp_code_fails_sign_in() {
         .await
         .unwrap_err();
     assert!(matches!(err, PasswordError::LoginFailed), "{err:?}");
+}
+
+#[tokio::test]
+async fn changed_password_invalidates_old_one() {
+    let fx = Fixture::new().await;
+    let passwords = fx.passwords();
+    let alice = person(&fx, "alice").await;
+    let secret = enrol(&fx, &passwords, alice).await;
+    let code = secret.code_at(fx.clock.now_unix());
+    passwords
+        .set(alice, "a brand new password", &secret, &code)
+        .await
+        .unwrap();
+    fx.clock.advance_secs(30);
+    let code = secret.code_at(fx.clock.now_unix());
+
+    let err = passwords
+        .verify("alice", PASSWORD, &code)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, PasswordError::LoginFailed), "{err:?}");
+    assert_eq!(
+        passwords
+            .verify("alice", "a brand new password", &code)
+            .await
+            .unwrap(),
+        alice
+    );
 }
