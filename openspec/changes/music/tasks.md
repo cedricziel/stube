@@ -35,7 +35,7 @@ Requires: files group 6 ("Authorization types and spaces").
 
 Requires: jobs-and-events group 21 ("Snapshot backfill"); jobs-and-events group 13 ("Router and delivery lanes").
 Requires: files group 11 ("Trash, restore and purge"); files group 12 ("Events and snapshot source").
-TODO-REQUIRES: files ("Core: writes from job and event scopes").
+Requires: files group 34 ("Core: writes from job and event scopes")
 
 - [ ] 5.1 Implement subscriber `music.files` (`backfill: true`): MIME and folder-image filter, version check, upsert of `tracks`/`folder_images` storing only `file_id` plus event metadata (`space`, `parent`, `path`, `name`, `media_type`, `size`, `live`), the `source` tuple through the job/event-scope write path, `music.index` enqueue; prove with `ingest::tests::snapshot_creates_pending_track`, `ingest::tests::non_audio_file_is_ignored`, `ingest::tests::stale_version_is_noop`, `ingest::tests::stores_no_hash_mount_or_host_path`, `ingest::tests::snapshot_with_live_false_is_stored_trashed`.
 - [ ] 5.2 Handle `moved`, `trashed`, `restored` and `deleted` (reconciliation F8): trash sets `trashed_at`, removes the search document and emits `track.deleted`; restore clears it, resubmits and emits `track.created`; delete removes rows and tuples; prove with `ingest::tests::move_keeps_track_id`, `ingest::tests::trash_hides_track_keeps_annotations_and_entries`, `ingest::tests::restore_brings_back_same_id_and_stars`, `ingest::tests::trash_then_restore_out_of_order_converges`, `ingest::tests::delete_removes_track_entries_annotations_and_tuples`, `ingest::tests::delete_keeps_play_meta_without_track`, `ingest::tests::disabled_module_household_receives_nothing`.
@@ -62,7 +62,7 @@ Requires: jobs-and-events group 1 ("Contracts in stube-sdk").
 
 ## 9. Artwork
 
-TODO-REQUIRES: files ("Core: writes from job and event scopes").
+Requires: files group 34 ("Core: writes from job and event scopes")
 
 - [ ] 9.1 Implement candidate selection (embedded front cover, other embedded, folder image priority, artist images) and the `artwork` rows with dedup by content hash; prove with `artwork::tests::front_cover_of_lowest_track_wins`, `artwork::tests::folder_png_case_insensitive_fallback`, `artwork::tests::same_embedded_picture_stored_once`, `artwork::tests::artist_image_from_parent_folder`.
 - [ ] 9.2 Implement job `music.artwork`: decode with a 64-megapixel cap, EXIF orientation, derive 128/300/600/1200 JPEGs with `Blobs::put` and `Grant::Receipt` from the job scope, with path hints; prove with `artwork::tests::derives_four_sizes_without_upscaling`, `artwork::tests::decompression_bomb_is_skipped`, `artwork::tests::metadata_is_stripped`.
@@ -181,7 +181,7 @@ Requires: client-architecture group 4 ("`@stube/sdk`: contract and helpers"); cl
 
 ## 27. Web UI: player, queue and mini-player background surface
 
-Requires: client-architecture group 24 ("Drag and drop and Send to"); client-architecture group 25 ("Background surfaces and mini-player host"); client-architecture group 26 ("Compact mode"); mobile-apps group 21 ("stube_module: webview host and bridge (scope `sdk`)").
+Requires: client-architecture group 24 ("Drag and drop and Send to"); client-architecture group 25 ("Background surfaces and mini-player host"); client-architecture group 26 ("Compact mode"); mobile-apps group 24 ("stube_module: webview host, handoff and bridge (scope `sdk`)").
 
 - [ ] 27.1 Implement the player engine (single audio element, format choice, `offset` seeking for transcodes, error handling with retry and skip, play submission rule, Media Session, `BroadcastChannel` tab exclusivity); prove with `web/src/player/format.test.ts` (`flac unsupported picks first supported transcode`), `web/src/player/errors.test.ts` (`busy retries after Retry-After`, `not-found skips with toast`), `web/src/player/plays.test.ts` (`one-minute skip of five-minute track submits no play`), `web/src/player/tabs.test.ts` (`second tab start pauses first`).
 - [ ] 27.2 Implement the queue (operations, debounced save, restore without autoplay) and the `player` background surface, declared with `autostart` in its `BackgroundDecl` so a restored queue shows the mini-player without opening a window (reconciliation F22), with the mini-player (desktop host and phone dock), drag-and-drop targets and keyboard/ARIA behaviour; prove with `web/src/queue.test.ts` (`restore after reload is paused at saved position`), `web/src/miniplayer.test.ts` (`keeps playing when all windows unmount`, `household switch stops playback`, `space toggles playback`), `web/src/dnd.test.ts` (`album drop appends tracks`, `photo drop is refused with hint`).
