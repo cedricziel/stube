@@ -1,0 +1,197 @@
+# Tasks
+
+Each group is one PR (< ~500 changed lines). Test names are the failing tests to write first; Dart tests live next to the package they test (`test/` for unit and widget tests, `integration_test/` for device tests). `Requires:` lines cite core changes and the MVP changes' task groups. This change alters no OpenAPI operation (A1 and A2 touch only seeded client data and `/.well-known` files), so no group regenerates the Dart client; groups that need newer server endpoints require the owning change's client regeneration group.
+
+## 1. Workspace and CI for Flutter packages (scopes `ci`, `ui`)
+
+Requires: api-gateway group 17 ("Client generation, stube_core switch, CI (scopes `sdk`, `ci`)")
+
+- [ ] 1.1 Add empty Flutter packages `clients/packages/stube_ui`, `stube_module`, `stube_photos` and apps `clients/apps/photos`, `clients/apps/general` (bundle and application ids `dev.stube.photos`, `dev.stube.general`; iOS 17.4, Android API 29) to the pub workspace with the repository's strict `analysis_options.yaml`; failing tests `app_boots_to_placeholder_screen` in each app.
+- [ ] 1.2 Extend `make dart-check` with `flutter analyze --fatal-infos` and `flutter test` for Flutter members, keeping `dart test` for pure-Dart packages; prove by pushing a branch with an analyzer info in `stube_ui` and seeing `make check` fail.
+- [ ] 1.3 Add a `check-dart-visuals` script to `make check` that fails on `Color(`, `Colors.`, `TextStyle(` with literal sizes, and `EdgeInsets` literals outside `stube_ui/lib/src/theme`; failing tests in `scripts/tests/test_check_dart_visuals.py` `test_flags_literal_color_in_app`, `test_allows_theme_mapping`.
+
+## 2. stube_ui: theme from stube_tokens (scope `ui`)
+
+Requires: client-architecture group 2 ("Design tokens: source and generator"); client-architecture group 3 ("Icon registry")
+
+- [ ] 2.1 `stube_ui` depends on `stube_tokens`; `StubeTheme.light()`/`dark()` build `ThemeData` from its colour and type roles, plus the `StubeTokens` `ThemeExtension` (spacing, radius, elevation, motion); failing tests `theme_uses_token_primary_for_color_scheme`, `dark_theme_uses_dark_roles`, `tokens_extension_lerps`.
+- [ ] 2.2 `StubeIcon(name)` rendering `stube_tokens`' `icons.g.dart` SVG sources with `flutter_svg`, with fallback; failing tests `known_icon_name_renders_svg`, `unknown_icon_name_falls_back_to_module_icon`.
+
+## 3. stube_ui: state components (scope `ui`)
+
+- [ ] 3.1 `StubeEmptyState`, `StubeLoading`, `StubeOfflineBanner`, `StubeProblemView` (by problem `type`, `title`, `detail`, `trace_id`, `Retry-After`); failing widget tests `problem_view_forbidden_has_no_retry`, `problem_view_rate_limited_enables_retry_after_delay`, `problem_view_shows_trace_id_for_internal`, `offline_banner_announces_to_screen_reader`.
+- [ ] 3.2 Golden tests for the four components in light and dark at text scale 1.0 and 2.0 (Linux CI only); failing goldens `state_components_light_1x`, `state_components_dark_2x`.
+
+## 4. stube_ui: layout and list components (scope `ui`)
+
+- [ ] 4.1 `StubeScaffold` (bottom bar up to 4 plus "More", rail on wide screens), `StubeSettingsTile` set, `StubeProgressRow`, `StubeSheet`; failing widget tests `scaffold_shows_more_after_four_destinations`, `scaffold_uses_rail_above_600dp`, `settings_switch_tile_toggles_and_has_semantics`, `progress_row_reports_value_to_semantics`.
+- [ ] 4.2 `StubeMediaGrid` (sections with sticky headers, fixed extents, 3/5/7 columns by pinch, selection mode, video badge, ThumbHash placeholder); failing widget tests `grid_builds_only_visible_tiles`, `pinch_changes_column_count`, `selection_announces_selected_state`, `tiles_meet_tap_target_guideline`, `thumbhash_placeholder_shown_until_thumb_loads`.
+
+## 5. stube_core: server registry and discovery (scope `sdk`)
+
+Requires: core-foundation group 13 ("Discovery (`stube`, `clients/packages/stube_core`)")
+
+- [ ] 5.1 `ServerRegistry` (add by URL with `https` default, release/debug origin rules, `public_url` switch prompt, persisted servers); failing tests `adds_https_server_from_bare_host`, `release_build_rejects_plain_http`, `debug_build_accepts_emulator_loopback`, `not_a_stube_server_stores_nothing`, `public_url_mismatch_requires_confirmation`.
+- [ ] 5.2 OIDC metadata fetch and cache from `links.openid-configuration`, refetched from `public_url` after a confirmed switch, accepted only when `issuer` equals `public_url` and the endpoints are same-origin with it; failing tests `metadata_cached_for_cache_control_lifetime`, `missing_openid_link_is_error`, `confirmed_switch_refetches_metadata_and_sends_no_token_request_to_entered_origin`, `cross_origin_token_endpoint_is_refused`, `issuer_differing_from_public_url_is_refused`.
+
+## 6. Identity: per-app redirects and app links (amendment A1, scope `server`)
+
+Requires: identity group 10 ("Client registry and dynamic registration")
+
+- [ ] 6.1 Seed `stube-app` with the claimed redirects `https://<app-link domain>/oauth/app-callback/photos` and `…/general`, adding no private-use redirect; failing tests `tests/clients.rs::stube_app_registers_per_app_claimed_redirects`, `tests/clients.rs::stube_app_has_no_per_app_private_use_redirect`, `tests/clients.rs::stube_app_admin_scope_refused_on_per_app_redirect` (`invalid_scope`).
+- [ ] 6.2 `[identity.app_links]` accepts several apps (one entry per app: Android package and fingerprints, iOS team and bundle id); the Apple association file lists each app only for its own callback path and `assetlinks.json` lists both packages; failing tests `pages::tests::assetlinks_lists_both_apps`, `pages::tests::aasa_maps_each_callback_path_to_one_app`, `config::tests::single_app_section_still_parses`.
+
+## 7. stube_core: browser sign-in with PKCE (scope `sdk`)
+
+Requires: identity group 12 ("Authorization endpoint, prompt and consent"); identity group 13 ("Token endpoint: code, refresh, ID token")
+
+- [ ] 7.1 `OAuthClient.authorize` building the request (S256, `state`, `nonce`, `resource`, the app's own claimed `https` redirect path, scopes per app, never `instance:admin`) behind a `BrowserAuthenticator` interface; failing tests `authorize_url_has_s256_challenge_and_resource`, `scopes_include_enabled_module_scopes`, `redirect_is_app_specific_claimed_path`.
+- [ ] 7.2 Callback handling and code exchange with ID token validation (`jose_plus`); failing tests `mismatched_state_makes_no_token_request`, `wrong_iss_makes_no_token_request`, `id_token_with_wrong_nonce_is_rejected`, `access_denied_stores_nothing`, `cancel_returns_without_error`.
+- [ ] 7.3 Flutter `BrowserAuthenticator` on `flutter_web_auth_2` (`ASWebAuthenticationSession` with `https` callback, Android Auth Tab with Custom Tabs fallback), Associated Domains entitlement and Android intent filter (`autoVerify`) for the app's own `/oauth/app-callback/<app>` path from the build-time app-link domain (default `stube.58lab.org`), no OAuth scheme registration; failing tests `photos_app_declares_only_its_callback_path_and_no_oauth_scheme` (manifest and entitlements check) and the manual checklist item "passkey and federation sign-in on a device" in `clients/TESTING.md`.
+
+## 8. stube_core: token storage and refresh (scope `sdk`)
+
+Requires: identity group 14 ("Token verifier, revocation, introspection")
+
+- [ ] 8.1 `SecretStore` interface with the Flutter keystore implementation (after-first-unlock, device-only, excluded from backups); failing tests `refresh_token_is_never_written_to_shared_preferences`, `access_token_is_not_persisted`.
+- [ ] 8.2 `TokenManager.refresh` with the per-account file lock, re-read after lock, fsync before use; failing tests `concurrent_isolates_send_one_refresh_request` (two `Isolate.spawn` workers against a fake token endpoint), `lost_refresh_response_keeps_stored_token`, `invalid_grant_marks_account_signed_out`.
+- [ ] 8.3 `stube_api` auth interceptor: refresh once on 401 `unauthenticated` and repeat with the same `Idempotency-Key`; failing tests `expired_token_mutation_retries_with_same_idempotency_key`, `second_401_signs_out`, `step_up_required_starts_max_age_zero_flow`.
+
+## 9. stube_core: household switching and sign-out (scope `sdk`)
+
+Requires: identity group 17 ("Token exchange and service accounts"); identity group 21 ("`/api/v1/me` endpoints")
+
+- [ ] 9.1 `switchHousehold` by token exchange under the refresh lock; caches keyed by (server, account, household); failing tests `switch_exchanges_refresh_token_with_household`, `switch_to_left_household_keeps_current`, `caches_are_isolated_per_household`.
+- [ ] 9.2 `signOut` (revoke best effort, delete secret, clear webview cookies and cancel scheduled work via registered hooks, keep ledger, confirm before deleting caches); failing tests `sign_out_offline_deletes_secret`, `sign_out_invokes_backup_cancel_and_webview_clear_hooks`, `sign_out_keeps_backup_ledger`.
+
+## 10. stube_core: local store and changes sync (scope `sdk`)
+
+Requires: api-gateway group 12 ("Changes (scope `server`)"); jobs-and-events group 19 ("Dart client"); files group 13 ("Changes sync")
+
+- [ ] 10.1 drift database per (server, account) with `sync_state`, `etag_state`, `event_position`, `object_cache`, `media_cache` (D5) and newer-schema reset; failing tests `schema_v1_creates_tables`, `newer_user_version_resets_cache_db`.
+- [ ] 10.2 `ChangesTarget` full and incremental sync against a fake server implementing RFC 8620 `/changes` semantics; failing tests `state_stored_with_applied_changes_in_one_transaction`, `killed_after_first_page_resumes_from_its_state`, `destroyed_ids_deleted_locally`, `full_sync_resumes_at_interrupted_page`.
+- [ ] 10.3 Error paths and triggers: 410 full resync with deletion of unseen rows, 404 removal, 403 "No access", `EventStream` `state` coalescing (1 s) and `reset`, one stream shared with hosted modules; failing tests `cannot_calculate_changes_runs_full_resync`, `not_found_removes_collection`, `forbidden_marks_no_access_without_delete`, `state_events_coalesce_within_one_second`, `reset_resyncs_all_registered`.
+
+## 11. stube_core: bucket-ETag sync, media cache and connectivity (scope `sdk`)
+
+Requires: photos group 12 ("Timeline buckets"); photos group 13 ("Albums")
+
+- [ ] 11.1 `BucketEtagTarget` (list `If-None-Match`, per-bucket etag diff, month replacement in one transaction, removed months, album list and contents revalidation, refetch without `ETag`); failing tests `bucket_list_304_fetches_nothing`, `changed_bucket_etag_fetches_only_that_bucket`, `missing_month_removed_locally`, `album_without_etag_refetched`, `photos_state_event_revalidates_bucket_list`, `bucket_list_forbidden_keeps_cache`.
+- [ ] 11.2 `MediaCache` (LRU, pinned recent thumbnails, configurable limit, `?v=` immutable entries) and `Connectivity` (network errors only); failing tests `evicts_lru_unpinned_until_below_limit`, `server_error_is_not_offline`.
+
+## 12. Photos app: backup ledger, scan and hashing (scope `app-photos`)
+
+Requires: blob-storage group 16 ("OpenAPI and Dart client")
+
+- [ ] 12.1 `BackupLedger` (D6 schema) and `LibrarySource` on `photo_manager` with resources (original, Live Photo video, RAW+JPEG, edited rendition naming); failing tests `live_photo_yields_heic_and_mov`, `edited_after_backup_yields_dated_edited_name`, `unchanged_done_asset_is_not_read`.
+- [ ] 12.2 BLAKE3 hashing into a temp file with free-space guard (no SHA-256 anywhere); benchmark integration test `hash_100mb_under_3s` on the reference emulator profile (if it misses the goal, an FFI BLAKE3 replaces the hasher behind the same interface in this group); failing tests `low_free_space_marks_item_waiting`, `temp_file_deleted_after_done`, `upload_sends_no_repr_digest`.
+
+## 13. Photos app: dedupe, upload and link (scope `app-photos`)
+
+Requires: blob-storage group 7 ("Check before upload"); blob-storage group 10 ("Resumable uploads: completion and quotas"); files group 7 ("Listing, stat and folder creation REST", with `blake3` on file items per reconciliation F32); files group 8 ("Create and replace files from uploads"); files group 10 ("Rename, move and copy")
+
+- [ ] 13.1 Spike: `background_downloader` upload task with `PATCH`, custom headers and a file body from an offset on iOS 17.4 and 26 simulators; failing integration test `background_patch_upload_sends_upload_offset`. If it fails, add a Swift `URLSession` plugin in this group instead.
+- [ ] 13.2 Planner pipeline check → create → append → link with ledger-stored upload URL and `Idempotency-Key`; failing tests against a fake server `present_hash_links_without_upload`, `creation_retry_reuses_key_and_location`, `mismatching_offset_heads_and_resumes`, `killed_mid_append_resumes_same_upload`, `digest_mismatch_retries_once_then_fails`, `expired_upload_starts_new_one`.
+- [ ] 13.3 `FilesTarget`: `POST /folders {space: "home", path: "Photos/<device name>", ensure: true}`, `POST /files` with `on_conflict: "fail"`, same-`blake3` `existing` recorded, different content retried with `rename`, 404 folder pause, 403 access pause, device rename by id; failing tests `link_lost_response_replays_stored_response`, `name_conflict_same_blake3_records_existing`, `name_conflict_other_content_renames`, `deleted_device_folder_pauses_backup`, `forbidden_link_pauses_with_access_reason`, `rename_device_renames_folder`.
+
+## 14. Photos app: policies, limits and run lock (scope `app-photos`)
+
+- [ ] 14.1 `BackupPolicy` evaluation (network classes incl. metered and Low Data Mode, roaming, battery saver, charging, videos) and explicit-run override; failing tests `wifi_only_waits_on_cellular`, `cellular_photos_only_defers_videos`, `metered_wifi_counts_as_cellular`, `battery_saver_stops_after_current_request`, `explicit_run_ignores_battery_saver_not_network`.
+- [ ] 14.2 Problem handling per D17 (507 pause with scope and 6 h recheck, 413 skip, 429/503 `Retry-After`, backoff with jitter) and the cross-isolate run lock with transfer limits; failing tests `insufficient_storage_pauses_with_scope`, `payload_too_large_skips_item`, `rate_limited_waits_retry_after`, `second_run_exits_when_locked`, `cellular_limits_to_one_transfer`.
+
+## 15. Photos app: Android scheduling (scope `app-photos`)
+
+- [ ] 15.1 WorkManager periodic work with policy constraints, MediaStore content-URI trigger, stop handling; failing instrumented tests (`WorkManagerTestInitHelper`) `periodic_work_has_unmetered_constraint_for_wifi_only`, `content_trigger_enqueues_run`, `stopped_run_abandons_current_request`.
+- [ ] 15.2 User-initiated data transfer job (API 34+) and expedited job with `dataSync` foreground service (API 29 to 33), progress notification; permissions flow (`READ_MEDIA_*`, partial access, `ACCESS_MEDIA_LOCATION`, `setRequireOriginal`); failing tests `back_up_now_uses_user_initiated_job_on_34`, `partial_access_backs_up_selected_only`, `gps_exif_preserved_with_media_location`.
+
+## 16. Photos app: iOS scheduling (scope `app-photos`)
+
+- [ ] 16.1 Register `BGAppRefreshTask` `dev.stube.photos.refresh` and `BGProcessingTask` `dev.stube.photos.backup` (`Info.plist` `BGTaskSchedulerPermittedIdentifiers`, `UIBackgroundModes` `fetch`, `processing` only), background session event handling; failing tests `info_plist_declares_only_fetch_and_processing`, `background_session_completion_records_result_and_enqueues_next` (engine entry invoked directly), plus manual checklist item `_simulateLaunchForTaskWithIdentifier` for both identifiers.
+- [ ] 16.2 `BGContinuedProcessingTask` for "Back up now" on iOS 26 with foreground fallback; session configuration from policy (`allowsExpensiveNetworkAccess`, `allowsConstrainedNetworkAccess`); iCloud originals only when the network policy allows; failing tests `session_config_mirrors_wifi_only_policy`, `icloud_original_waits_on_cellular_with_wifi_only`, `limited_library_backs_up_selected_only`.
+
+## 17. Photos app: onboarding (scope `app-photos`)
+
+Requires: files group 7 ("Listing, stat and folder creation REST", with `blake3` on file items per reconciliation F32)
+
+- [ ] 17.1 Onboarding flow (server, sign-in, permission, device name, policy and start date with counts, skip); failing widget tests `onboarding_completes_to_timeline`, `denied_permission_shows_settings_link`, `skip_backup_still_shows_timeline`.
+- [ ] 17.2 "Continue backup of <device>" listing the subfolders of `Photos` in the home space and rebuilding the ledger from the chosen folder's `blake3` values; failing tests `existing_device_folder_offered`, `continue_marks_matching_hashes_done_without_upload`.
+
+## 18. Photos app: backup status, errors and notifications (scope `app-photos`)
+
+Requires: photos group 16 ("Search source, facade and status")
+
+- [ ] 18.1 Backup screen (state, item and byte progress, last run, waiting count, "Processing on the server" from `GET /api/photos/v1/status`, failed list, "Retry failed", "Not backed up" view); failing widget tests `uploading_shows_12_of_40`, `failed_items_list_reason_and_retry_requeues`, `waiting_for_wifi_shows_reason`, `not_backed_up_lists_waiting_items`.
+- [ ] 18.2 One local notification after 24 h paused for `auth`, `access`, quota or deleted folder; failing tests `auth_pause_notifies_once_after_24h`, `no_notification_for_wifi_wait`.
+
+## 19. stube_photos: timeline and search (scope `app-photos`)
+
+Requires: photos group 10 ("Asset reads, originals and lookup"); photos group 12 ("Timeline buckets"); photos group 20 ("OpenAPI and Dart client (scopes `photos`, `sdk`)"); search-and-activity group 10 ("Search REST, MCP and discovery")
+
+- [ ] 19.1 Timeline on the `BucketEtagTarget` with month layout from bucket `count`, buckets loaded within one viewport (at most 3 in flight), module-disabled state; failing tests `timeline_lays_out_months_from_counts`, `module_disabled_shows_turned_off_state`, `timeline_shows_only_bucket_items`.
+- [ ] 19.2 Timeline screen on `StubeMediaGrid` with `?v=` thumbnail caching and offline banner; failing widget tests `timeline_offline_shows_cached_thumbnails`, `empty_timeline_offers_backup_setup`; integration benchmark `timeline_scroll_60k_no_jank` (frame build p90 under 8 ms on the reference emulator).
+- [ ] 19.3 Search screen through core search restricted to `photos/asset`; failing widget tests `search_results_render_in_grid`, `search_forbidden_shows_problem`.
+
+## 20. stube_photos: viewer and share (scope `app-photos`)
+
+Requires: photos group 10 ("Asset reads, originals and lookup"); authorization group 11 ("Share links: create, list, revoke")
+Requires: photos group 13 ("Albums")
+
+- [ ] 20.1 Viewer (pager, zoom with original past 2x, video and Live Photo motion with Range seeking, info sheet with the Files link from `source.file` through object resolution); failing tests `zoom_past_2x_loads_original`, `video_seek_requests_range`, `deleted_while_open_moves_to_next`.
+- [ ] 20.2 Share links with `POST /api/v1/share-links` on an album or a single asset, and "Send copy" through the system share sheet with temp file cleanup; failing tests `share_album_link_opens_share_sheet_with_url`, `share_single_asset_creates_viewer_link`, `share_forbidden_shows_problem_and_no_sheet`, `share_retry_reuses_idempotency_key`, `send_copy_deletes_temp_file`.
+
+## 21. stube_photos: albums and NativeModule (scope `app-photos`)
+
+Requires: photos group 13 ("Albums"); photos group 17 ("Object resolution, client surface, settings and membership cleanup")
+
+- [ ] 21.1 Albums list, create from selection, rename with `ifMatch`, add/remove, delete; failing tests `create_album_from_selection`, `album_create_retry_creates_one`, `readonly_album_add_shows_forbidden`, `rename_precondition_failed_reloads`.
+- [ ] 21.2 `PhotosNativeModule` implementing `NativeModule` (group 22) for id `photos`, handling module-relative routes `/asset/{id}` and `/album/{id}` of the module-qualified surface routes; failing tests `photos_module_routes_asset_to_viewer`, `photos_module_contract_range_matches_bridge`.
+
+## 22. stube_module: NativeModule contract (scope `sdk`)
+
+Requires: core-foundation group 17 ("Household modules: REST and MCP (`stube`)"); core-foundation group 19 ("Object resolution (`stube-sdk`, `stube`)"); client-architecture group 4 ("`@stube/sdk`: contract and helpers"); client-architecture group 10 ("UI manifest endpoint")
+
+- [ ] 22.1 `NativeModule`, `NativeModuleContext` with every web contract member (string `contractVersion`, `session`, `events`, `objects`, `dnd`, `background`, `progress`, `toast`, `openModule`, `window`, `route`, `intent`, `disposed`), `ModuleHostRegistry` selecting native, web or browser per D9; failing tests `native_context_covers_module_context_members`, `compatible_native_module_preferred`, `incompatible_native_falls_back_to_web`, `bundle_null_offers_browser`.
+- [ ] 22.2 `objects.open` through object resolution and `open_with` matching, `/app` prefix mapping between module-qualified routes and module-relative paths; failing tests `open_resolves_and_routes_to_owner`, `open_not_found_rejects_and_shows_nothing`, `navigate_maps_module_relative_to_app_route`.
+
+## 23. Identity: deep-link paths in the Apple association file (amendment A2, scope `server`)
+
+Requires: identity group 10 ("Client registry and dynamic registration")
+
+- [ ] 23.1 `[identity.app_links] deep_links = true` adds `/app/*` to the General app's entry in `/.well-known/apple-app-site-association`; absent or `false` leaves the files unchanged; failing tests `pages::tests::aasa_lists_app_paths_for_general_when_deep_links_on`, `pages::tests::aasa_unchanged_without_deep_links`, `pages::tests::assetlinks_unchanged_by_deep_links`.
+
+## 24. stube_module: webview host, handoff and bridge (scope `sdk`)
+
+Requires: client-architecture group 10 ("UI manifest endpoint"); client-architecture group 14 ("Gateway: web-session authentication and CSRF"); client-architecture group 17 ("Shell implementation of `ModuleContext`"); client-architecture group 24 ("Drag and drop and Send to"); client-architecture group 25 ("Background surfaces and mini-player host")
+Requires: client-architecture group 39 ("Webview session handoff")
+
+- [ ] 24.1 Host page asset (ES modules, no build) installing the manifest's import map, carrying the CSP meta derived from the shell's policy, and mounting a bundle or a `backgrounds` entry with the bridged `ctx`; browser tests (`dart test -p chrome`, fake channel) `host_page_csp_matches_shell_policy`, `host_mounts_bundle_with_ctx`, `navigate_posts_module_relative_route`, `theme_change_calls_callbacks`, `only_draggable_and_drop_target_unsupported`, and `bridge_covers_module_context_members` against `@stube/sdk`'s declaration file.
+- [ ] 24.2 `ModuleWebView` handoff: `POST /bff/handoff`, load `GET /bff/handoff?code&return_to`, retry with a new code on failure, 401 → "Sign in again"; failing tests `handoff_sets_cookie_without_exposing_tokens`, `reused_code_requests_new_code`, `revoked_app_family_ends_webview_session`.
+- [ ] 24.3 Confinement and bridge services: same-origin only, external and sign-in URLs (incl. `/bff/login`) to the platform browser, per-module permission prompts, contract range check, `events.subscribe` from the app's stream, native "Send to…" for `dnd.offer`, `progress` rendered as native progress rows (one per module and task id, kept after leaving the module, removed on `null`), one background surface webview; failing tests `bridge_progress_shows_and_clears_task`, `external_origin_opens_platform_browser`, `oauth_navigation_cancelled_and_sign_in_started`, `camera_request_prompts_per_module`, `newer_contract_shows_needs_newer_app`, `events_subscribe_uses_app_stream`, `offer_lists_accepting_modules`, `second_background_surface_stops_first`.
+
+## 25. General app: shell, module index and household switcher (scope `ui`)
+
+- [ ] 25.1 Navigation from `ClientSurface` sorted by name, with refresh on module state events, disabled-module handling, forbidden module list; failing widget tests `three_modules_render_three_destinations_by_name`, `disabled_open_module_moves_to_first_with_message`, `module_list_forbidden_restarts_sign_in`.
+- [ ] 25.2 Settings with "Modules" index (native or web, version, `/app/<module>` link base) and household switcher; failing tests `index_lists_web_and_native_modules`, `switch_household_rebuilds_destinations_without_old_cache`.
+
+## 26. General app: links and share intents (scope `ui`)
+
+Requires: client-architecture group 21 ("Desktop persistence, deep links and update detection"); client-architecture group 29 ("Core amendments for settings schemas and deep links")
+
+- [ ] 26.1 Link intake (private-use scheme, universal links behind the build-time app-link domain with `/app/*`, paste and share of URLs) and resolution (origin → account, `/app` prefix, most specific module-qualified route, else platform browser); failing tests `scheme_link_to_app_url_opens_photo_viewer`, `unknown_origin_offers_add_server`, `system_and_unknown_paths_open_browser`, `other_household_object_offers_switch`, `invisible_object_shows_not_found`.
+- [ ] 26.2 Android `ACTION_SEND`/`ACTION_SEND_MULTIPLE` for `share_targets` MIME types with upload, module choice and `intent = {kind: "share", files}`; failing tests `pdf_share_uploads_and_opens_files_with_share_intent`, `no_matching_module_uploads_nothing`, `quota_exceeded_shows_scope_and_stays`.
+
+## 27. Store readiness without release (scopes `app-photos`, `ui`)
+
+- [ ] 27.1 `PrivacyInfo.xcprivacy` (required-reason APIs), purpose strings, Android permission declarations, `allowBackup` exclusions, account deletion link; failing tests `privacy_manifest_declares_file_timestamp_and_user_defaults_reasons`, `android_backup_rules_exclude_auth_and_db`, `general_app_requests_no_media_permissions`.
+- [ ] 27.2 `clients/apps/photos/STORE.md` and `clients/apps/general/STORE.md`: guideline 4.7 checklist mapped to code (D13), Play photo and video permission declaration text, foreground service justification, Data safety answers, review demo account steps, for whoever submits a release later (signing and store release are a non-goal of the MVP); verified by review in the PR.
+
+## 28. Device integration suites, CI and build artifacts (scope `ci`)
+
+- [ ] 28.1 `integration_test` suites against a throwaway server (isolated ports, data dir, database, test accounts via CLI; test `BrowserAuthenticator` drives the password + TOTP form): Photos `backup_seeded_library_lands_in_device_folder`, `reinstall_continues_without_reupload`, `airplane_mode_shows_cached_timeline`; General `files_web_bundle_mounts_and_lists_folder`, `host_page_requests_pass_csrf_rule`, `scheme_link_opens_native_photo`.
+- [ ] 28.2 CI jobs (SHA-pinned actions) on `clients/**` changes and nightly: iOS Simulator on macOS (seeded with `xcrun simctl addmedia`), Android Emulator on Linux with KVM (seeded with `adb push` and a media scan); verify by a pushed branch that breaks `backup_seeded_library_lands_in_device_folder` and sees both jobs fail.
+- [ ] 28.3 Nightly and tag builds upload unsigned Android APKs and iOS simulator builds of both apps as CI artifacts (reconciliation F36); verify by downloading the artifacts from a run and installing them on an emulator and a simulator.
+
+## 29. Skills and final verification (scopes `ui`, `openspec`)
+
+- [ ] 29.1 Update `.claude/skills/stube-ui/SKILL.md` (packages `stube_module`, `stube_photos`, apps under `clients/apps/`, native module packages, `stube_tokens`, the visuals check) and `.claude/skills/verify` (how the device suites start the throwaway server); update `CLAUDE.md` Layout and Commands.
+- [ ] 29.2 Run `make check` and the project `verify` skill; both pass.

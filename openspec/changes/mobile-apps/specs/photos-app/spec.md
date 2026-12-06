@@ -1,0 +1,135 @@
+# Spec Delta: photos-app
+
+## Purpose
+
+Defines the Photos app's onboarding and the photo library experience in the `stube_photos` package (timeline, albums, viewer, search, share), which the Photos app and the General app both use, on the photos module API.
+
+## ADDED Requirements
+
+### Requirement: Onboarding sets up sign-in and backup
+
+On first launch the Photos app SHALL guide the person through adding a server, signing in, granting photo library access, confirming the device name, and choosing the backup policy and start date, and SHALL let them skip backup setup and still browse the library.
+
+#### Scenario: Complete onboarding
+
+- **WHEN** a person adds their server, signs in, grants full library access, keeps the name "Anna's iPhone", and chooses Wi-Fi only from the setup date
+- **THEN** the app shows the timeline and the backup status "Up to date" or "Backing up"
+
+#### Scenario: Library access denied
+
+- **WHEN** the person denies photo library access
+- **THEN** the app shows the timeline from the server, and the backup screen explains that access is needed with a button to the system settings
+
+#### Scenario: Existing device folder
+
+- **WHEN** the account's home space already contains the folder `Photos/Anna's iPhone`
+- **THEN** onboarding offers "Continue backup of Anna's iPhone" or a new name
+
+### Requirement: Timeline
+
+The timeline SHALL list the household's visible photos and videos newest first, grouped by month of capture, from the photos module's timeline buckets revalidated by ETag, in a virtualised grid with 3, 5 or 7 columns chosen by pinching, and SHALL load thumbnails lazily with caching.
+
+#### Scenario: Scroll a large library
+
+- **WHEN** the timeline holds 60,000 items and the person scrolls quickly to 2019
+- **THEN** month headers stay visible, only visible thumbnails are requested, and frames render without jank on the reference device in the integration benchmark
+
+#### Scenario: Other member's private photos
+
+- **WHEN** another member backs up photos into their private home space
+- **THEN** they do not appear in this person's timeline
+
+#### Scenario: Photos module disabled
+
+- **WHEN** the household disabled the photos module and the bucket list answers 404 `urn:stube:problem:not-found`
+- **THEN** the app shows "Photos is turned off for this household", and backup into Files keeps working
+
+### Requirement: Viewer
+
+The viewer SHALL page horizontally through the current list, zoom by pinch and double tap, show the preview rendition first and the original when zoomed past 2x, play videos with seeking through ranged requests, and show an info sheet with capture date, camera, location text, albums and a link to the backing file in Files.
+
+#### Scenario: Zoom into a photo
+
+- **WHEN** the person zooms a photo to 3x
+- **THEN** the original is downloaded and replaces the preview without changing the visible region
+
+#### Scenario: Seek in a video
+
+- **WHEN** the person drags the video position to minute 5 of 10
+- **THEN** playback continues from minute 5 without downloading the first half
+
+#### Scenario: Photo deleted while open
+
+- **WHEN** the viewed photo is deleted elsewhere and its preview request answers 404 `urn:stube:problem:not-found`
+- **THEN** the viewer shows "This photo was deleted" and moves to the next item
+
+### Requirement: Albums
+
+The app SHALL list albums, create, rename and delete albums, and add and remove assets through the photos module API, sending an `Idempotency-Key` with every mutation.
+
+#### Scenario: Create album from selection
+
+- **WHEN** the person selects 12 photos in the timeline and creates album "Summer"
+- **THEN** the album exists with those 12 photos and appears in the album list
+
+#### Scenario: Retried creation
+
+- **WHEN** the album creation response is lost and the client retries with the same `Idempotency-Key`
+- **THEN** exactly one album "Summer" exists
+
+#### Scenario: Album shared read-only
+
+- **WHEN** the person tries to add a photo to an album shared with them for viewing only, and the server answers 403 `urn:stube:problem:forbidden`
+- **THEN** the app shows the problem title and the album is unchanged
+
+#### Scenario: Album changed elsewhere
+
+- **WHEN** renaming an album answers 412 `urn:stube:problem:precondition-failed`
+- **THEN** the app reloads the album and shows "Changed elsewhere, try again"
+
+### Requirement: Search
+
+The app SHALL search the household's photos through the core search endpoint restricted to the `photos/asset` type and show results in the media grid.
+
+#### Scenario: Search by name
+
+- **WHEN** the person searches "beach"
+- **THEN** the results contain visible photos whose indexed text or embeddings match, and none the person cannot view
+
+### Requirement: Share
+
+The app SHALL share an album, or a single photo or video through Photos' asset link sharing, as a link created with `POST /api/v1/share-links` and passed to the system share sheet, and SHALL send a copy of the preview or original file through the system share sheet.
+
+#### Scenario: Share a link
+
+- **WHEN** the person shares an album as a link
+- **THEN** the system share sheet opens with the link's URL
+
+#### Scenario: Share a single photo
+
+- **WHEN** the person shares one photo as a link
+- **THEN** the app creates a `viewer` link on that `photos/asset`, and the system share sheet opens with the link's URL, whose page shows the photo without location data
+
+#### Scenario: Sharing not allowed
+
+- **WHEN** creating the link answers 403 `urn:stube:problem:forbidden`
+- **THEN** no share sheet opens and the app shows the problem title
+
+#### Scenario: Retried link creation
+
+- **WHEN** the link creation response is lost and the client retries with the same `Idempotency-Key`
+- **THEN** one link exists and its URL is shared
+
+#### Scenario: Send a copy
+
+- **WHEN** the person chooses "Send copy, original" for a HEIC photo
+- **THEN** the original file is downloaded to a temporary file and offered to the system share sheet, and the temporary file is deleted afterwards
+
+### Requirement: Backup state in the library
+
+Items whose backing file came from this phone SHALL show a "from this phone" marker, and the Photos app SHALL offer a "Not backed up" view listing local assets that are not yet backed up.
+
+#### Scenario: Not backed up
+
+- **WHEN** 5 local photos are waiting for Wi-Fi
+- **THEN** the "Not backed up" view lists those 5 with the reason "Waiting for Wi-Fi"
