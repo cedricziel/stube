@@ -184,7 +184,7 @@ async fn household_with_owner(
     (accounts, household, owner)
 }
 
-/// Adds a fresh account to `household` with `role`, granted by `by`.
+/// Adds a fresh account to `household` with `role`.
 async fn join(
     accounts: &Accounts,
     household: stube_sdk::HouseholdId,
@@ -440,4 +440,94 @@ async fn leaving_creates_join_block() {
         join_block(&fx, household, member).await.as_deref(),
         Some("removed")
     );
+}
+
+#[tokio::test]
+async fn add_member_refuses_disabled_and_misused_service_accounts() {
+    let fx = Fixture::new().await;
+    let (accounts, home, owner) = household_with_owner(&fx).await;
+    let other = accounts.create_household(owner, "Other").await.unwrap().id;
+    let mut service = NewAccount::person("robot", "Robot");
+    service.kind = AccountKind::Service;
+    let robot = accounts.create(service).await.unwrap().id;
+
+    for role in [Role::Owner, Role::Admin] {
+        let err = accounts.add_member(home, robot, role).await.unwrap_err();
+        assert!(matches!(err, AccountError::Forbidden), "{role:?}: {err}");
+    }
+    accounts
+        .add_member(home, robot, Role::Member)
+        .await
+        .unwrap();
+    let err = accounts
+        .add_member(other, robot, Role::Guest)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, AccountError::Forbidden), "{err}");
+
+    let carol = accounts
+        .create(NewAccount::person("carol", "Carol"))
+        .await
+        .unwrap()
+        .id;
+    accounts
+        .set_status(carol, AccountStatus::Disabled)
+        .await
+        .unwrap();
+    let err = accounts
+        .add_member(home, carol, Role::Member)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, AccountError::Forbidden), "{err}");
+}
+
+#[tokio::test]
+async fn disabled_owner_cannot_change_roles() {
+    let fx = Fixture::new().await;
+    let (accounts, household, owner) = household_with_owner(&fx).await;
+    let member = join(&accounts, household, "member", Role::Member).await;
+    accounts
+        .set_status(owner, AccountStatus::Disabled)
+        .await
+        .unwrap();
+
+    let err = accounts
+        .change_role(household, owner, member, Role::Admin)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, AccountError::Forbidden), "{err}");
+    let err = accounts
+        .remove_member(household, owner, member)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, AccountError::Forbidden), "{err}");
+}
+
+#[tokio::test]
+async fn deletion_racing_household_creation_leaves_no_ownerless_household() {
+    let fx = Fixture::new().await;
+    let accounts = accounts(&fx);
+    for round in 0..10 {
+        let x = accounts
+            .create(NewAccount::person(&format!("x{round}"), "X"))
+            .await
+            .unwrap()
+            .id;
+        let (deleted, created) =
+            tokio::join!(accounts.delete(x), accounts.create_household(x, "Raced"));
+        // Either order is fine; a committed household must keep its owner.
+        if let Ok(household) = created {
+            assert!(
+                deleted.is_err(),
+                "deleted the only owner of {}",
+                household.id
+            );
+            assert_eq!(
+                accounts.role(household.id, x).await.unwrap(),
+                Some(Role::Owner)
+            );
+        } else {
+            deleted.unwrap();
+        }
+    }
 }
