@@ -13,6 +13,7 @@ kind = "core"
 
 [dependencies]
 axum = { version = "0.8.9", default-features = false, features = ["matched-path"] }
+base64.workspace = true
 http = "1.6.0"
 http-body-util = "0.1.5"
 # The router axum uses, at the same version: validation inserts every template, so a
@@ -20,6 +21,7 @@ http-body-util = "0.1.5"
 matchit = "0.8.4"
 serde.workspace = true
 stube-sdk.workspace = true
+thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["time"] }
 tower = { version = "0.5.3", features = ["util"] }
 tower-http = { version = "0.7.1", features = ["catch-panic", "compression-br", "compression-gzip", "compression-zstd", "cors"] }

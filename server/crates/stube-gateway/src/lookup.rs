@@ -162,7 +162,7 @@ mod tests {
 
     use super::*;
     use crate::RouteTable;
-    use crate::testing::{TestModule, contributions, ctx, send};
+    use crate::testing::{AUTH, TestModule, contributions, ctx, send};
 
     fn files() -> TestModule {
         TestModule::new("files", |c| {
@@ -179,7 +179,7 @@ mod tests {
     fn app(modules: Vec<TestModule>) -> Router {
         RouteTable::build(&contributions(modules).unwrap())
             .unwrap()
-            .router(&ctx)
+            .router(&ctx, &crate::testing::verifiers())
     }
 
     #[tokio::test]
@@ -241,9 +241,9 @@ mod tests {
             );
         })]);
 
-        let (status, _, body) = send(app.clone(), "PROPFIND", "/dav/calendar/a", &[]).await;
+        let (status, _, body) = send(app.clone(), "PROPFIND", "/dav/calendar/a", &[AUTH]).await;
         assert_eq!((status, body.as_str()), (StatusCode::OK, "dav"));
-        let (status, headers, _) = send(app, "DELETE", "/dav/calendar/a", &[]).await;
+        let (status, headers, _) = send(app, "DELETE", "/dav/calendar/a", &[AUTH]).await;
         assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
         assert_eq!(headers[ALLOW], "PROPFIND, GET, HEAD");
     }
@@ -307,7 +307,7 @@ mod tests {
         }
         let (status, _, _) = send(app.clone(), "DELETE", "/.well-known/caldav", &[]).await;
         assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
-        let (status, _, body) = send(app, "PROPFIND", "/dav/calendar/", &[]).await;
+        let (status, _, body) = send(app, "PROPFIND", "/dav/calendar/", &[AUTH]).await;
         assert_eq!((status, body.as_str()), (StatusCode::OK, "root"));
     }
 

@@ -14,7 +14,8 @@ use stube_sdk::{
     ProtocolMethods, ProtocolSpec, RouteMeta, RouteSpec, Validators, WellKnownClaim,
 };
 
-use crate::limits::with_limits;
+use crate::auth::{Verifiers, with_authentication};
+use crate::limits::{with_body_limit, with_timeout};
 use crate::lookup::{PathMeta, Paths, well_known_routes, with_lookup};
 
 /// One route's owner and metadata, as the pipeline's layers see it.
@@ -109,16 +110,22 @@ impl RouteTable {
     }
 
     /// The router serving every route, each handler with its module's context from
-    /// `ctx_of` (called once per module), behind the route lookup layer; plus the
-    /// well-known redirects. Paths outside the table are `404 not-found`.
-    pub fn router(&self, ctx_of: &dyn Fn(&'static str) -> ModuleCtx) -> Router {
+    /// `ctx_of` (called once per module), behind the route lookup, body limit,
+    /// authentication (with `verifiers`) and timeout layers; plus the well-known
+    /// redirects. Paths outside the table are `404 not-found`.
+    pub fn router(
+        &self,
+        ctx_of: &dyn Fn(&'static str) -> ModuleCtx,
+        verifiers: &Verifiers,
+    ) -> Router {
         let lookup: Paths = Arc::new(
             self.paths
                 .iter()
                 .map(|(path, routes)| (path.clone(), routes.meta.clone()))
                 .collect(),
         );
-        with_lookup(with_limits(self.routes(ctx_of)), lookup)
+        let inner = with_authentication(with_timeout(self.routes(ctx_of)), verifiers.clone());
+        with_lookup(with_body_limit(inner), lookup)
             .merge(well_known_routes(&self.well_known))
             .fallback(|| async { Problem::core(CoreProblem::NotFound) })
     }
@@ -404,7 +411,7 @@ mod tests {
     use super::*;
     use stube_sdk::Registry;
 
-    use crate::testing::{TestModule, contributions, ctx, send};
+    use crate::testing::{AUTH, TestModule, contributions, ctx, send};
 
     fn rest(major: u16, method: Method, path: &'static str, body: &'static str) -> RouteSpec {
         let handler = match method {
@@ -417,7 +424,7 @@ mod tests {
     fn app(modules: Vec<TestModule>) -> Router {
         RouteTable::build(&contributions(modules).unwrap())
             .unwrap()
-            .router(&ctx)
+            .router(&ctx, &crate::testing::verifiers())
     }
 
     #[tokio::test]
@@ -482,7 +489,7 @@ mod tests {
             ));
         })]);
 
-        let (status, _, body) = send(app, "PROPFIND", "/dav/calendar/alice/home", &[]).await;
+        let (status, _, body) = send(app, "PROPFIND", "/dav/calendar/alice/home", &[AUTH]).await;
         assert_eq!((status, body.as_str()), (StatusCode::OK, "PROPFIND"));
     }
 

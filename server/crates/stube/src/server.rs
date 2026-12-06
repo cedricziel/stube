@@ -358,7 +358,8 @@ async fn start_identity_and_modules<'a>(
     let contexts = start_modules(order, sections, services, started).await?;
     metric_names_unique(&services.metrics)?;
     // Every route's owner was started: the table holds only enabled modules' routes.
-    gateway.set(table.router(&|owner| contexts[owner].clone()));
+    let verifiers = crate::verifiers::verifiers()?;
+    gateway.set(table.router(&|owner| contexts[owner].clone(), &verifiers));
     Ok(Some(identity))
 }
 

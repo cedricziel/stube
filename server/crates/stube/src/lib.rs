@@ -7,6 +7,7 @@ pub mod metrics;
 pub mod server;
 pub mod startup;
 pub mod telemetry;
+mod verifiers;
 
 use std::any::Any;
 

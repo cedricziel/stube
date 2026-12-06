@@ -294,9 +294,15 @@ async fn disabled_module_contributes_nothing() {
         let addr = addr.clone();
         tokio::task::spawn_blocking(move || get(&addr, path).unwrap())
     };
+    // Anonymous protocol requests are challenged, and no credential passes yet.
     let files_dav = fetch("/dav/files/").await.unwrap();
-    assert!(files_dav.starts_with("HTTP/1.1 200"), "{files_dav}");
-    assert!(files_dav.ends_with("dav"), "{files_dav}");
+    assert!(files_dav.starts_with("HTTP/1.1 401"), "{files_dav}");
+    assert!(
+        files_dav
+            .to_ascii_lowercase()
+            .contains("www-authenticate: basic realm="),
+        "{files_dav}"
+    );
     let item = fetch("/api/files/v1/items/abc").await.unwrap();
     assert!(
         item.ends_with("item abc"),
