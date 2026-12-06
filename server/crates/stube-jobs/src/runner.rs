@@ -80,7 +80,9 @@ pub async fn finish(
         _ => ("dead", Some(&ErrorCode::PANICKED), None),
     };
     // A retry whose dedup key was enqueued again while it ran is superseded by that
-    // job: it would collide with it on `jobs_dedup`, and the new job does the work.
+    // job: it would collide with it on `jobs_dedup`, and the new job does the work. A
+    // job whose cancellation was requested ends `cancelled` unless it succeeded: a
+    // `Done` that raced the cancel stays `succeeded` (D5).
     let done = sqlx::query(
         "WITH s AS (SELECT $3 = 'scheduled' AND EXISTS ( \
                        SELECT 1 FROM core.jobs j, core.jobs d \
@@ -90,13 +92,18 @@ pub async fn finish(
                          AND d.state IN ('scheduled', 'pending') AND d.id <> j.id) \
                      AS superseded) \
          UPDATE core.jobs SET \
-                state = CASE WHEN s.superseded THEN 'cancelled' ELSE $3::core.job_state END, \
-                error_code = CASE WHEN s.superseded THEN 'superseded' ELSE $4 END, \
+                state = CASE WHEN s.superseded OR (cancel_requested AND $3 <> 'succeeded') \
+                             THEN 'cancelled' ELSE $3::core.job_state END, \
+                error_code = CASE WHEN cancel_requested AND $3 <> 'succeeded' THEN 'cancelled' \
+                                  WHEN s.superseded THEN 'superseded' \
+                                  ELSE $4 END, \
                 updated_at = now(), lease_expires_at = NULL, \
                 claim_token = CASE WHEN $3 = 'scheduled' THEN NULL ELSE claim_token END, \
                 run_at = CASE WHEN $3 = 'scheduled' AND NOT s.superseded \
+                              AND NOT cancel_requested \
                               THEN now() + make_interval(secs => $5) ELSE run_at END, \
                 finished_at = CASE WHEN $3 = 'scheduled' AND NOT s.superseded \
+                                   AND NOT cancel_requested \
                                    THEN NULL ELSE now() END \
          FROM s \
          WHERE id = $1 AND claim_token = $2 AND state = 'running'",
@@ -175,7 +182,12 @@ pub fn retry_delay(after: Option<Duration>, attempt: i32, unit: f64) -> Duration
         },
         |after| after.min(MAX_RETRY_DELAY),
     );
-    base.mul_f64(0.5 + unit.clamp(0.0, 1.0) / 2.0)
+    let unit = if unit.is_finite() {
+        unit.clamp(0.0, 1.0)
+    } else {
+        0.5
+    };
+    base.mul_f64(0.5 + unit / 2.0)
 }
 
 /// A uniform draw from `[0, 1)`; 0.5 if the OS has no randomness to give.

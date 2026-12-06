@@ -45,10 +45,10 @@ impl Jobs for ModuleJobs {
 
     fn cancel<'a>(
         &'a self,
-        _tx: &'a mut HouseholdTx,
-        _id: JobId,
+        tx: &'a mut HouseholdTx,
+        id: JobId,
     ) -> BoxFuture<'a, Result<(), JobError>> {
-        Box::pin(async { Err(unsupported("cancel")) })
+        Box::pin(cancel(tx.conn(), self.module, id))
     }
 
     fn upsert_schedule<'a>(
@@ -68,7 +68,37 @@ impl Jobs for ModuleJobs {
     }
 }
 
-/// Operations of later task groups (cancellation, schedules).
+/// Cancels job `id` of `module` (any module's for the core), seen through the caller's
+/// transaction: a scheduled or pending job ends `cancelled` at once and never runs; a
+/// running one gets `cancel_requested`, which its next heartbeat turns into `cancelled()`
+/// (D5). Cancelling a finished job changes nothing.
+pub(crate) async fn cancel(
+    conn: &mut PgConnection,
+    module: &str,
+    id: JobId,
+) -> Result<(), JobError> {
+    let found: Option<String> = sqlx::query_scalar(
+        "UPDATE core.jobs SET \
+           state = CASE WHEN state IN ('scheduled', 'pending') THEN 'cancelled' ELSE state END, \
+           error_code = CASE WHEN state IN ('scheduled', 'pending') THEN 'cancelled' \
+                             ELSE error_code END, \
+           finished_at = CASE WHEN state IN ('scheduled', 'pending') THEN now() \
+                              ELSE finished_at END, \
+           cancel_requested = cancel_requested OR state = 'running', \
+           updated_at = now() \
+         WHERE id = $1 AND ($2 = $3 OR module = $2) \
+         RETURNING state::text",
+    )
+    .bind(id)
+    .bind(module)
+    .bind(CORE_ID)
+    .fetch_optional(conn)
+    .await
+    .map_err(internal)?;
+    found.map(|_| ()).ok_or(JobError::NotFound)
+}
+
+/// Operations of later task groups (schedules).
 fn unsupported(operation: &'static str) -> JobError {
     tracing::error!(operation, "job operation not implemented yet");
     JobError::Internal

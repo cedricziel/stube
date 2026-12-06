@@ -59,7 +59,7 @@ Each group is one PR of under ~500 changed lines. Database tests use the testcon
 
 - [x] 5.1 Add backoff with jitter and error codes. Prove with property test `backoff_delay_within_half_to_full_of_capped_exponential` and DB tests `third_failure_scheduled_20_to_40s_later` and `handler_message_never_stored_only_code`.
 - [x] 5.2 Add the `dead` state and permanent failures; the `dead-lettered` event is added in 11.3. Prove with failing tests `tenth_failure_moves_job_to_dead`, `permanent_failure_skips_retries` and `invalid_payload_dead_after_one_attempt`.
-- [ ] 5.3 Add cancellation and the outcome rules (D5). Prove with failing tests `cancel_pending_job_never_runs`, `cancel_running_job_ends_cancelled_within_one_heartbeat` and `done_racing_cancel_stays_succeeded`.
+- [x] 5.3 Add cancellation and the outcome rules (D5). Prove with failing tests `cancel_pending_job_never_runs`, `cancel_running_job_ends_cancelled_within_one_heartbeat` and `done_racing_cancel_stays_succeeded`.
 - [ ] 5.4 Add the prune job `core.prune`, deleting in batches of 1,000. Prove with failing tests `prune_deletes_succeeded_after_7d_and_dead_after_30d` and `prune_never_deletes_more_than_1000_rows_per_tx`.
 - [ ] 5.5 Add metrics `stube_jobs`, `stube_job_runs_total` and `stube_job_claim_latency_seconds`. Prove with failing test `job_run_increments_runs_total_with_outcome_label`.
 
