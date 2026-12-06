@@ -473,11 +473,15 @@ impl Clients {
         cap: u32,
     ) -> Result<Client, ClientError> {
         let now = self.clock.now();
+        // An expired, unused code grants nothing and must not keep its
+        // client from eviction. Deleted in a transaction of its own, so no
+        // code-row lock is held while the store below waits for client rows
+        // (`delete` locks the client first, then its codes).
+        let mut cleanup = self.db.instance_tx().await?;
+        delete_expired_codes(&mut cleanup, now).await?;
+        cleanup.commit().await?;
         let mut tx = self.db.instance_tx().await?;
         // One writer at a time, so concurrent stores cannot both skip eviction.
-        // An expired, unused code grants nothing and must not keep its
-        // client from eviction.
-        delete_expired_codes(&mut tx, now).await?;
         sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('stube/identity/cimd', 0))")
             .execute(tx.conn())
             .await?;

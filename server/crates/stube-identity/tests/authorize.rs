@@ -320,11 +320,21 @@ async fn member_core_admin_is_omitted() {
 async fn dcr_client_cannot_get_instance_admin() {
     let fx = Fixture::new().await;
     dynamic_client(&fx).await;
+    // Even on the instance's own origin, a dynamic client is not first-party.
+    let own = "https://home.example/tool/cb";
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    sqlx::query("UPDATE core.oauth_clients SET redirect_uris = ARRAY[$2] WHERE id = $1")
+        .bind(TOOL)
+        .bind(own)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
     let (browser, _, account) = member(&fx, "owner").await;
     make_instance_admin(&fx, account).await;
 
     let answer = browser
-        .authorize(&params(TOOL, TOOL_REDIRECT, "openid instance:admin"))
+        .authorize(&params(TOOL, own, "openid instance:admin"))
         .await;
     assert_eq!(answer.param("error").as_deref(), Some("invalid_scope"));
     assert_eq!(codes(&fx).await.len(), 0);
@@ -336,8 +346,16 @@ async fn stube_app_instance_admin_is_invalid_scope_on_every_redirect() {
     app_client(&fx).await;
     let (browser, _, account) = member(&fx, "owner").await;
     make_instance_admin(&fx, account).await;
+    // On the app-link host itself the claimed redirect is same-origin; the
+    // `stube-app` exclusion alone must refuse it.
+    let mut app_link_host = Browser::at(&fx, "https://stube.58lab.org");
+    app_link_host.cookie.clone_from(&browser.cookie);
 
-    for redirect in [APP_PRIVATE_USE_REDIRECT, APP_CLAIMED_REDIRECT] {
+    for (browser, redirect) in [
+        (&browser, APP_PRIVATE_USE_REDIRECT),
+        (&browser, APP_CLAIMED_REDIRECT),
+        (&app_link_host, APP_CLAIMED_REDIRECT),
+    ] {
         let answer = browser
             .authorize(&params(APP_CLIENT_ID, redirect, "openid instance:admin"))
             .await;
@@ -554,4 +572,67 @@ async fn sign_in_earlier_in_the_same_second_does_not_resume() {
     fx.clock.advance(time::Duration::milliseconds(100));
     browser.sign_in(&fx, account).await;
     assert_eq!(browser.get(&next).await.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn earlier_session_gets_no_interaction_floor() {
+    let fx = Fixture::new().await;
+    app_client(&fx).await;
+    let (browser, _, _) = member(&fx, "member").await;
+    fx.clock.advance_secs(25);
+
+    // A 25-second-old session meets max_age=30 and sees the page …
+    let mut request = params(APP_CLIENT_ID, APP_CLAIMED_REDIRECT, "openid");
+    request.push(("max_age", "30"));
+    let page = browser.authorize(&request).await;
+    assert_eq!(page.status, StatusCode::OK);
+    // … but answering at 45 seconds is too late: sign in again.
+    fx.clock.advance_secs(20);
+    let answer = browser.decide(&page, "allow", None).await;
+    assert!(
+        answer
+            .location
+            .as_deref()
+            .unwrap()
+            .starts_with("/oauth/authorize?")
+    );
+    assert_eq!(codes(&fx).await.len(), 0);
+}
+
+#[tokio::test]
+async fn role_gained_in_the_chosen_household_shows_the_page_again() {
+    let fx = Fixture::new().await;
+    app_client(&fx).await;
+    let (browser, _, account) = member(&fx, "owner").await;
+    let cabin = fx.household("Cabin").await;
+    fx.member(cabin, account, "member").await;
+
+    // `core:admin` is named for Home; Cabin would not get it.
+    let page = browser
+        .authorize(&params(
+            APP_CLIENT_ID,
+            APP_CLAIMED_REDIRECT,
+            "openid core:admin",
+        ))
+        .await;
+    assert!(page.body.contains("core:admin"));
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    sqlx::query("UPDATE core.memberships SET role = 'admin' WHERE household_id = $1")
+        .bind(cabin)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let answer = browser
+        .decide(&page, "allow", Some(&cabin.to_string()))
+        .await;
+    assert!(
+        answer
+            .location
+            .as_deref()
+            .unwrap()
+            .starts_with("/oauth/authorize?")
+    );
+    assert_eq!(codes(&fx).await.len(), 0);
 }

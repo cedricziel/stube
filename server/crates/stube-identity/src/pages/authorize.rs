@@ -91,11 +91,11 @@ pub(super) async fn authorize(State(pages): State<Pages>, request: Request) -> R
             // young enough.
             let resumed = signed_in_after.is_some_and(|at| session.auth_time >= at)
                 && now - session.auth_time <= req.resume_limit();
-            (!stale || resumed).then_some(session)
+            (!stale || resumed).then_some((session, resumed))
         }
         None => None,
     };
-    let Some(session) = session else {
+    let Some((session, resumed)) = session else {
         if req.prompt.none {
             return oauth_error(&req.error(
                 authorizer.issuer(),
@@ -109,7 +109,7 @@ pub(super) async fn authorize(State(pages): State<Pages>, request: Request) -> R
             .finish();
         return Redirect::to(&format!("/login?{next}")).into_response();
     };
-    proceed(&pages, &authorizer, &req, &session, &query).await
+    proceed(&pages, &authorizer, &req, &session, (&query, resumed)).await
 }
 
 /// The account of `session` and the households a grant may be bound to,
@@ -162,7 +162,7 @@ async fn proceed(
     authorizer: &Authorizer,
     req: &AuthorizeRequest,
     session: &Session,
-    query: &str,
+    (query, resumed): (&str, bool),
 ) -> Response {
     let (account, memberships) = match subject(pages, authorizer, req, session).await {
         Ok(subject) => subject,
@@ -219,13 +219,9 @@ async fn proceed(
     let clean = authorizer.without_marker(query);
     // The scopes the page names; an answer that would issue more shows
     // the page again.
-    let shown = shown_scopes(req, &memberships);
-    if let Err(error) = pages
-        .0
-        .sessions
-        .put_pending(session.id, &id, json!({ "query": clean, "shown": shown }))
-        .await
-    {
+    let shown = issuable_scopes(req, &memberships);
+    let pending = json!({ "query": clean, "shown": shown, "resumed": resumed });
+    if let Err(error) = pages.0.sessions.put_pending(session.id, &id, pending).await {
         tracing::error!(%error, "could not keep the authorization request");
         return unavailable();
     }
@@ -284,6 +280,21 @@ fn shown_scopes(req: &AuthorizeRequest, memberships: &[Membership]) -> Vec<Strin
     } else {
         req.scopes_for(None)
     }
+}
+
+/// The scopes each offered household would get as the page is shown,
+/// keyed by household ID (`""` for an `instance:admin` request).
+fn issuable_scopes(
+    req: &AuthorizeRequest,
+    memberships: &[Membership],
+) -> std::collections::BTreeMap<String, Vec<String>> {
+    if req.instance_admin() {
+        return [(String::new(), req.scopes.clone())].into();
+    }
+    memberships
+        .iter()
+        .map(|m| (m.household.to_string(), req.scopes_for(Some(m.role))))
+        .collect()
 }
 
 fn authorization_page(
@@ -442,7 +453,7 @@ pub(super) async fn decide(State(pages): State<Pages>, request: Request) -> Resp
             "the person declined the request",
         ));
     }
-    let shown: Vec<String> = pending
+    let shown: std::collections::BTreeMap<String, Vec<String>> = pending
         .value
         .get("shown")
         .and_then(|s| serde_json::from_value(s.clone()).ok())
@@ -451,6 +462,11 @@ pub(super) async fn decide(State(pages): State<Pages>, request: Request) -> Resp
         query: &query,
         household: form.household.as_deref(),
         shown: &shown,
+        resumed: pending
+            .value
+            .get("resumed")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false),
     };
     let (response, retry) = approve(&pages, &authorizer, &req, &session, &answer).await;
     if retry {
@@ -465,8 +481,10 @@ struct Answer<'a> {
     query: &'a str,
     /// The posted household, if any.
     household: Option<&'a str>,
-    /// The scopes the page named.
-    shown: &'a [String],
+    /// The scopes each offered household would get when the page was shown.
+    shown: &'a std::collections::BTreeMap<String, Vec<String>>,
+    /// Whether the session signed in for this request.
+    resumed: bool,
 }
 
 /// Issues the code the person approved; `true` beside the answer when the
@@ -487,7 +505,7 @@ async fn approve(
         )
     };
     if req
-        .answer_limit()
+        .answer_limit(answer.resumed)
         .is_some_and(|limit| pages.0.clock.now() - session.auth_time > limit)
     {
         return restart();
@@ -528,7 +546,12 @@ async fn approve(
     let scopes = req.scopes_for(Some(membership.role));
     // A role gained since the page was shown would issue a scope the page
     // did not name: show it again.
-    if !scopes.iter().all(|s| answer.shown.contains(s)) {
+    let shown = answer
+        .shown
+        .get(&membership.household.to_string())
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    if !scopes.iter().all(|s| shown.contains(s)) {
         return restart();
     }
     if req.client.kind != ClientKind::FirstParty

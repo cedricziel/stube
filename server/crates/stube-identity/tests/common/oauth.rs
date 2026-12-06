@@ -94,8 +94,14 @@ impl Browser {
     /// A browser without a session.
     #[must_use]
     pub fn new(fx: &Fixture) -> Self {
+        Self::at(fx, ISSUER)
+    }
+
+    /// A browser without a session on an instance at `public_url`.
+    #[must_use]
+    pub fn at(fx: &Fixture, public_url: &str) -> Self {
         Self {
-            pages: fx.authorize_pages(Arc::new(NoDocuments)),
+            pages: fx.authorize_pages(Arc::new(NoDocuments), public_url),
             cookie: None,
         }
     }

@@ -127,12 +127,12 @@ impl Fixture {
         .router()
     }
 
-    /// The sign-in pages for `https://home.example` serving
-    /// `/oauth/authorize`, with the `files` module enabled and client
+    /// The sign-in pages for `public_url` serving `/oauth/authorize`, with the `files` module enabled and client
     /// metadata documents served by `documents`.
     pub fn authorize_pages(
         &self,
         documents: Arc<dyn stube_identity::oauth::cimd::DocumentSource>,
+        public_url: &str,
     ) -> axum::Router {
         use stube_identity::oauth::authorize::{Authorizer, AuthorizerParts};
         use stube_identity::oauth::clients::Clients;
@@ -148,13 +148,13 @@ impl Fixture {
             clients,
             cimd,
             Arc::new(self.tx_source()),
-            authenticator::ORIGIN.parse().unwrap(),
+            public_url.parse().unwrap(),
             self.sealer.clone(),
             self.clock.clone(),
         );
         parts.modules.insert("files".into());
         Pages::new(
-            PagesConfig::new(authenticator::ORIGIN.parse().unwrap()),
+            PagesConfig::new(public_url.parse().unwrap()),
             PageServices::new(
                 self.sessions(),
                 self.login(),

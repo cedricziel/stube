@@ -25,7 +25,8 @@
 <legend>Household</legend>
 {% for household in households %}<label><input type="radio" name="household" value="{{ household.id }}" required{% if loop.first %} checked{% endif %}> {{ household.name }}</label>
 {% endfor %}</fieldset>
-{% else %}{% for household in households %}<p>Household: <strong>{{ household.name }}</strong></p>{% endfor %}
+{% else %}{% for household in households %}<p>Household: <strong>{{ household.name }}</strong></p>
+<input type="hidden" name="household" value="{{ household.id }}">{% endfor %}
 {% endif %}
 <button type="submit" name="decision" value="allow" class="primary">{% if first_party %}Continue{% else %}Allow{% endif %}</button>
 <button type="submit" name="decision" value="deny">{% if first_party %}Cancel{% else %}Deny{% endif %}</button>

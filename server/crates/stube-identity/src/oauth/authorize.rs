@@ -98,21 +98,29 @@ pub struct AuthorizeRequest {
 }
 
 impl AuthorizeRequest {
-    /// How old a sign-in may be when the person answers the page: `max_age`
-    /// (at least [`INTERACTION_FLOOR`]); `None` without `max_age`.
+    /// How old a sign-in may be when the person answers the page; `None`
+    /// without `max_age`. A sign-in made for this request (`resumed`) gets
+    /// at least [`INTERACTION_FLOOR`]; an earlier session only `max_age`.
     #[must_use]
-    pub fn answer_limit(&self) -> Option<Duration> {
-        self.max_age
-            .map(|max| Duration::seconds(max).max(INTERACTION_FLOOR))
+    pub fn answer_limit(&self, resumed: bool) -> Option<Duration> {
+        self.max_age.map(|max| {
+            let max = Duration::seconds(max);
+            if resumed {
+                max.max(INTERACTION_FLOOR)
+            } else {
+                max
+            }
+        })
     }
 
     /// How old the sign-in made for this request (after the sign-in
     /// marker) may be when the request resumes.
     #[must_use]
     pub fn resume_limit(&self) -> Duration {
-        self.answer_limit().map_or(RESUME_SIGN_IN_GRACE, |limit| {
-            limit.min(RESUME_SIGN_IN_GRACE)
-        })
+        self.answer_limit(true)
+            .map_or(RESUME_SIGN_IN_GRACE, |limit| {
+                limit.min(RESUME_SIGN_IN_GRACE)
+            })
     }
 
     /// Whether the request asks for instance administration (and binds no
