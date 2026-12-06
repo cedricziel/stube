@@ -19,6 +19,7 @@ http = "1.6.0"
 matchit = "0.8.4"
 stube-sdk.workspace = true
 tracing = "0.1.44"
+uuid.workspace = true
 
 [dev-dependencies]
 http-body-util = "0.1.5"

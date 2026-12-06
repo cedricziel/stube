@@ -22,7 +22,7 @@ Each group is one PR (under ~500 changed lines). Within a task, write the named 
 
 ## 4. stube-gateway: outer layers (scope `server`)
 
-- [ ] 4.1 Request id and trace layers; failing tests `response_carries_generated_uuidv7_request_id`, `inbound_request_id_is_echoed_on_errors`.
+- [x] 4.1 Request id and trace layers; failing tests `response_carries_generated_uuidv7_request_id`, `inbound_request_id_is_echoed_on_errors`.
 - [ ] 4.2 CORS from `[server.cors]` (section registered by the gateway); failing tests `preflight_from_allowed_origin_needs_no_token`, `preflight_allows_if_match_and_idempotency_key`, `expose_headers_include_etag_and_request_id`, `unlisted_origin_gets_no_cors_headers`, `unknown_server_cors_key_fails_startup`.
 - [ ] 4.3 Compression with ETag coding suffix; failing tests `gzip_applied_to_large_json_with_suffixed_etag`, `event_stream_not_compressed`.
 

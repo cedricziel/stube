@@ -3,9 +3,11 @@
 //! design §2, §3).
 
 mod lookup;
+mod request_id;
 mod table;
 
 #[cfg(test)]
 mod testing;
 
+pub use request_id::{X_REQUEST_ID, with_request_id};
 pub use table::{RouteEntry, RouteTable, register_validators};
