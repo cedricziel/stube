@@ -60,4 +60,23 @@ describe("@stube/vite-plugin", () => {
       ),
     ).rejects.toThrow(/index-[\w-]+\.js\.map: the server serves only/);
   });
+
+  it("resolves_emitted_assets_next_to_the_module", async () => {
+    // The shell serves a module under `/ui/modules/<id>/`, so a worker or asset URL must be
+    // relative to the importing chunk, never to the origin's root.
+    const built = await buildSource(
+      {
+        "src/index.ts":
+          'export const start = () => new Worker(new URL("./work.ts", import.meta.url), { type: "module" });',
+        "src/work.ts": "postMessage(1);",
+      },
+      { id: "files" },
+    );
+    const worker = (built.bundle["files"] as string[]).find((f) =>
+      /work-[\w-]+\.js$/.test(f),
+    );
+    expect(worker).toBeDefined();
+    const entry = built.read(built.bundle["entry"] as string);
+    expect(entry).toContain(`new URL("${worker ?? ""}", import.meta.url)`);
+  });
 });
