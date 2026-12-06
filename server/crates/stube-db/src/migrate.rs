@@ -1,5 +1,5 @@
 //! The migration runner: one tracking row per applied migration, applied
-//! in source order under a cluster-wide advisory lock.
+//! in source order under a database-wide advisory lock.
 
 use std::collections::HashMap;
 
@@ -133,10 +133,10 @@ pub enum MigrateError {
         version: i64,
     },
     /// A migration's SQL failed; its changes were rolled back.
-    #[error("migration {schema} version {version} ({name}) failed: {reason}")]
+    #[error("migration {source_key} version {version} ({name}) failed: {reason}")]
     Failed {
-        /// The schema.
-        schema: String,
+        /// The source's tracking key (`core/<component>` or `m_<module>`).
+        source_key: String,
         /// The migration version.
         version: u32,
         /// The migration name.
@@ -153,7 +153,7 @@ pub enum MigrateError {
 #[derive(Debug, Default)]
 #[non_exhaustive]
 pub struct MigrateReport {
-    /// `(schema, version)` of every migration applied, in order.
+    /// `(tracking key, version)` of every migration applied, in order.
     pub applied: Vec<(String, u32)>,
 }
 
@@ -172,7 +172,16 @@ pub async fn migrate(db: &Db, sources: &[MigrationSource]) -> Result<MigrateRepo
     }
     // A dedicated connection: closing it releases the session-level lock,
     // even when the run fails half-way.
-    let mut conn = PgConnection::connect_with(&db.pool().connect_options()).await?;
+    let options = db.pool().connect_options();
+    let connect = PgConnection::connect_with(&options);
+    let mut conn = tokio::time::timeout(db.pool().options().get_acquire_timeout(), connect)
+        .await
+        .map_err(|_| sqlx::Error::PoolTimedOut)??;
+    // Waiting for another runner's lock and long DDL (index builds) must not
+    // hit the pool's statement timeout.
+    sqlx::query("SELECT set_config('statement_timeout', '0', false)")
+        .execute(&mut conn)
+        .await?;
     sqlx::query("SELECT pg_advisory_lock($1)")
         .bind(LOCK_KEY)
         .execute(&mut conn)
@@ -187,45 +196,57 @@ async fn migrate_locked(
     sources: &[MigrationSource],
 ) -> Result<MigrateReport, MigrateError> {
     conn.execute(BOOTSTRAP).await?;
-    let mut report = MigrateReport::default();
+    // Check every source before applying anything, so a refused start
+    // leaves the database as it was.
+    let mut recorded = Vec::with_capacity(sources.len());
     for source in sources {
+        recorded.push(check_recorded(conn, source).await?);
+    }
+    let mut report = MigrateReport::default();
+    for (source, recorded) in sources.iter().zip(&recorded) {
         conn.execute(AssertSqlSafe(format!(
             "CREATE SCHEMA IF NOT EXISTS {}",
             source.schema
         )))
         .await?;
-        let recorded: HashMap<i32, Vec<u8>> = sqlx::query_as(
-            "SELECT version, checksum FROM core.schema_migrations WHERE source = $1",
-        )
-        .bind(&source.key)
-        .fetch_all(&mut *conn)
-        .await?
-        .into_iter()
-        .collect();
-        for (&version, checksum) in &recorded {
-            let Some(migration) = source.embedded(version) else {
-                return Err(MigrateError::UnknownVersion {
-                    source_key: source.key.clone(),
-                    version: i64::from(version),
-                });
-            };
-            if checksum.as_slice() != checksum_of(migration).as_slice() {
-                return Err(MigrateError::ChecksumMismatch {
-                    source_key: source.key.clone(),
-                    version: migration.version,
-                });
-            }
-        }
         for migration in source.migrations {
             if !recorded.contains_key(&db_version(migration)) {
                 apply(conn, source, migration).await?;
-                report
-                    .applied
-                    .push((source.schema.clone(), migration.version));
+                report.applied.push((source.key.clone(), migration.version));
             }
         }
     }
     Ok(report)
+}
+
+/// The recorded versions of `source`, after checking that each is embedded
+/// unchanged.
+async fn check_recorded(
+    conn: &mut PgConnection,
+    source: &MigrationSource,
+) -> Result<HashMap<i32, Vec<u8>>, MigrateError> {
+    let recorded: HashMap<i32, Vec<u8>> =
+        sqlx::query_as("SELECT version, checksum FROM core.schema_migrations WHERE source = $1")
+            .bind(&source.key)
+            .fetch_all(&mut *conn)
+            .await?
+            .into_iter()
+            .collect();
+    for (&version, checksum) in &recorded {
+        let Some(migration) = source.embedded(version) else {
+            return Err(MigrateError::UnknownVersion {
+                source_key: source.key.clone(),
+                version: i64::from(version),
+            });
+        };
+        if checksum.as_slice() != checksum_of(migration).as_slice() {
+            return Err(MigrateError::ChecksumMismatch {
+                source_key: source.key.clone(),
+                version: migration.version,
+            });
+        }
+    }
+    Ok(recorded)
 }
 
 async fn apply(
@@ -234,7 +255,7 @@ async fn apply(
     migration: &Migration,
 ) -> Result<(), MigrateError> {
     let failed = |e: sqlx::Error| MigrateError::Failed {
-        schema: source.schema.clone(),
+        source_key: source.key.clone(),
         version: migration.version,
         name: migration.name,
         reason: e.to_string(),

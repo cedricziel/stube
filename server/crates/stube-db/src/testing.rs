@@ -23,10 +23,16 @@ pub const TEST_DATABASE_URL: &str = "STUBE_TEST_DATABASE_URL";
 pub struct TestDb {
     db: Db,
     url: String,
-    /// The server's admin URL, for cleanup.
-    server_admin_url: String,
     /// An admin URL for the test database.
     admin_url: String,
+    _cleanup: Cleanup,
+}
+
+/// Drops the database, role and container; armed before any of them is
+/// created, so a failed setup cleans up too.
+#[derive(Debug)]
+struct Cleanup {
+    server_admin_url: String,
     name: String,
     container: Option<String>,
 }
@@ -55,6 +61,11 @@ impl TestDb {
         };
         let name = format!("stube_test_{}", uuid::Uuid::now_v7().simple());
         let password = uuid::Uuid::now_v7().simple().to_string();
+        let cleanup = Cleanup {
+            server_admin_url: admin_url.clone(),
+            name: name.clone(),
+            container,
+        };
 
         let mut admin = PgConnection::connect(&admin_url).await?;
         for statement in [
@@ -88,10 +99,8 @@ impl TestDb {
         Ok(Self {
             db,
             url,
-            server_admin_url: admin_url,
             admin_url: admin_db.to_url_lossy().to_string(),
-            name,
-            container,
+            _cleanup: cleanup,
         })
     }
 
@@ -115,7 +124,7 @@ impl TestDb {
     }
 }
 
-impl Drop for TestDb {
+impl Drop for Cleanup {
     fn drop(&mut self) {
         let admin_url = std::mem::take(&mut self.server_admin_url);
         let name = std::mem::take(&mut self.name);
@@ -173,7 +182,13 @@ async fn start_container() -> Result<(String, String), DbError> {
         "127.0.0.1::5432",
         "pgvector/pgvector:pg16",
     ])?;
-    let address = docker(&["port", &id, "5432/tcp"])?;
+    let address = match docker(&["port", &id, "5432/tcp"]) {
+        Ok(address) => address,
+        Err(e) => {
+            let _ = docker(&["rm", "--force", &id]);
+            return Err(e);
+        }
+    };
     let url = format!("postgres://postgres:postgres@{address}/postgres");
     // The image restarts the server once after initialization; wait until
     // it accepts connections twice in a row.

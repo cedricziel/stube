@@ -1,5 +1,6 @@
 //! The pool and the test database harness.
 
+use sqlx::Connection;
 use stube_db::testing::TestDb;
 
 #[tokio::test]
@@ -50,4 +51,26 @@ async fn released_connection_forgets_session_settings() {
         .await
         .unwrap();
     assert_ne!(name, "leaked");
+}
+
+#[tokio::test]
+async fn released_connection_releases_advisory_locks() {
+    let test_db = TestDb::with_max_connections(1).await.unwrap();
+    let pool = test_db.db().pool();
+
+    let mut conn = pool.acquire().await.unwrap();
+    sqlx::query("SELECT pg_advisory_lock(42)")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    drop(conn);
+    // Let the pool run the release hook on the returned connection.
+    pool.acquire().await.unwrap();
+
+    let mut other = sqlx::PgConnection::connect(test_db.url()).await.unwrap();
+    let free: bool = sqlx::query_scalar("SELECT pg_try_advisory_lock(42)")
+        .fetch_one(&mut other)
+        .await
+        .unwrap();
+    assert!(free);
 }

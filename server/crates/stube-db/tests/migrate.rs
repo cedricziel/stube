@@ -140,3 +140,64 @@ async fn two_runners_apply_each_migration_once() {
     assert_eq!(a.applied.len() + b.applied.len(), 2);
     assert_eq!(recorded(&test_db).await.unwrap().len(), 2);
 }
+
+#[tokio::test]
+async fn migrations_run_without_the_pool_statement_timeout() {
+    const SNAPSHOT: Migration = Migration {
+        version: 1,
+        name: "timeout",
+        sql: "CREATE TABLE seen AS SELECT current_setting('statement_timeout') AS value;",
+    };
+    let test_db = TestDb::new().await.unwrap();
+
+    migrate(test_db.db(), &[files(&[SNAPSHOT])]).await.unwrap();
+
+    let value: String = sqlx::query_scalar("SELECT value FROM m_files.seen")
+        .fetch_one(test_db.db().pool())
+        .await
+        .unwrap();
+    assert_eq!(value, "0");
+}
+
+#[tokio::test]
+async fn refused_start_applies_nothing() {
+    const EDITED: Migration = Migration {
+        version: 1,
+        name: "items",
+        sql: "CREATE TABLE items (household_id uuid NOT NULL);",
+    };
+    let test_db = TestDb::new().await.unwrap();
+    migrate(
+        test_db.db(),
+        &[MigrationSource::module("photos", &[V1]), files(&[V1])],
+    )
+    .await
+    .unwrap();
+
+    let err = migrate(
+        test_db.db(),
+        &[
+            MigrationSource::module("photos", &[V1, V2]),
+            files(&[EDITED]),
+        ],
+    )
+    .await
+    .unwrap_err();
+
+    assert!(
+        matches!(&err, MigrateError::ChecksumMismatch { .. }),
+        "{err}"
+    );
+    assert!(!table_exists(&test_db, "m_photos.tags").await.unwrap());
+}
+
+#[tokio::test]
+async fn report_names_the_tracking_key() {
+    let test_db = TestDb::new().await.unwrap();
+
+    let report = migrate(test_db.db(), &[MigrationSource::core("db", &[V1])])
+        .await
+        .unwrap();
+
+    assert_eq!(report.applied, [("core/db".to_owned(), 1)]);
+}

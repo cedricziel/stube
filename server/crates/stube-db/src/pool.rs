@@ -7,6 +7,12 @@ use std::time::Duration;
 use sqlx::Executor;
 use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions};
 
+/// Run on every connection returned to the pool. `RESET ALL` leaves the role
+/// alone, and neither it nor `DISCARD TEMP` releases advisory locks or
+/// `LISTEN`s. (`DISCARD ALL` would also drop sqlx's prepared statements.)
+const RELEASE_HYGIENE: &str = "DISCARD TEMP; RESET ALL; RESET SESSION AUTHORIZATION; \
+     RESET ROLE; SELECT pg_advisory_unlock_all(); UNLISTEN *";
+
 /// Pool settings, from `[database]`.
 #[derive(Clone)]
 pub struct DbSettings {
@@ -50,8 +56,9 @@ impl Db {
     /// Creates the pool without connecting.
     ///
     /// Every connection runs with `statement_timeout = 30s` and
-    /// `idle_in_transaction_session_timeout = 60s`; on release it runs
-    /// `DISCARD TEMP; RESET ALL`, so no session state reaches the next user.
+    /// `idle_in_transaction_session_timeout = 60s`; on release it drops temp
+    /// objects, settings, role changes, advisory locks and `LISTEN`s, so no
+    /// session state reaches the next user.
     ///
     /// # Errors
     ///
@@ -68,7 +75,7 @@ impl Db {
             .acquire_timeout(settings.acquire_timeout)
             .after_release(|conn, _| {
                 Box::pin(async move {
-                    conn.execute("DISCARD TEMP; RESET ALL").await?;
+                    conn.execute(RELEASE_HYGIENE).await?;
                     Ok(true)
                 })
             })
