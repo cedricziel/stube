@@ -7,7 +7,7 @@ This document settles the conflicts that an independent review found between the
 Findings that are not listed take the review's proposed resolution and owner unchanged.
 
 - **F1, public share page.** Client-architecture owns it, as the review proposes. The link token stays in memory only.
-- **F2, persons and faces.** Photo-intelligence owns the data, the API, the authorization type, the resolver, the events, the MCP tools and the search source for `photos/person`, faces and embeddings. Photos owns the people UI, the route `/photos/person/{id}`, the `person=` filter, the MWG export and the in-crate `PhotoIntelligence` hook, which is the only coupling between the two (photo-intelligence implements `preview_ready()` and drops `preview_ready` from event data). The REST prefix is `/persons`. The event set is `created|updated|merged|deleted`. Guests do not see persons (`view = household:edit`). The opt-out is `DELETE /faces` (REST only) in photo-intelligence. There is one status endpoint, `GET /api/v1/photos/status`, owned by Photos, with an `intelligence` section that photo-intelligence fills through the hook.
+- **F2, persons and faces.** Photo-intelligence owns the data, the API, the authorization type, the resolver, the events, the MCP tools and the search source for `photos/person`, faces and embeddings. Photos owns the people UI, the route `/photos/person/{id}`, the `person=` filter, the MWG export and the in-crate `PhotoIntelligence` hook, which is the only coupling between the two (photo-intelligence implements `preview_ready()` and drops `preview_ready` from event data). The REST prefix is `/persons`. The event set is `created|updated|merged|deleted`. Guests do not see persons (`view = household:edit`). The opt-out is `DELETE /faces` (REST only) in photo-intelligence. There is one status endpoint, `GET /api/photos/v1/status` (the gateway's module prefix), owned by Photos, with an `intelligence` section that photo-intelligence fills through the hook.
 - **F3, writes from jobs and events.** Files owns a new core-amendment group: `Authz::write` and `Authz::remove_object` accept a job or event `TxScope`, but only for object types of the calling module, and the audit records `actor_type = 'system'`. `Blobs::reference` accepts `Grant::Receipt` in job and event scopes. `Grant::Source` is not added. Photos and Music cite this group with `Requires:` lines.
 - **F4, ML worker.** Photo-intelligence owns the image and adopts the command names `serve`, `fetch-models` and `healthcheck`, and the endpoints `/healthz`, `/readyz` and `/v1/info` (keeping `/v1/models`). The bearer token stays. Distribution generates `ml_token`, mounts it, wires the URL, and adds the TrueNAS question "Photo intelligence: off / default / quality". CUDA is out of the MVP.
 - **F5, webview handoff.** Client-architecture adds the handoff that the review proposes: the code lives at most 60 s, is single use and is stored hashed, and is exchanged for a new, linked `stube-web` token family, so refresh tokens are never shared between app and web session. The manifest gains the import map. Mobile implements every `ModuleContext` member, with `contractVersion` as a string. A host may answer "unsupported" only for `dnd.draggable` and `dnd.dropTarget`. Mobile adds a CSP meta tag equal to that of `index.html`.
@@ -407,3 +407,181 @@ Status: MET / PARTIAL / UNMET; "→ n" points to the finding above.
 - **Implicit full-household content read (21).**
 - **Biometric visibility (2).** Photos lets guests see persons; PI does not. Pick PI's rule; face data stays out of activities (`photos/design.md:337`) and event data (`photo-intelligence/design.md:393`).
 - **Push previews.** N&O defaults `push_preview: true` (`notifications-and-outbound/design.md:318`); payloads are RFC 8291-encrypted, so push services see only metadata. Acceptable; Settings should show the toggle (CA "Notifications" section).
+
+## Part C. Verification pass decisions
+
+A second review checked the edits. Its decisions below are binding, and its findings (V-numbered) follow.
+
+- **Intelligence hook.** Photos defines the `PhotoIntelligence` trait. Photo-intelligence implements Photos' definition exactly: signatures, `migrations`, `asset_deleted`, `imported_regions`, `named_regions` and `person_assets`. It deletes face data through `asset_deleted`, not through its own event subscriber.
+- **Faces stay hidden from guests and link visitors.** Photo-intelligence's asset-faces and face-thumbnail endpoints require `view` on `photos/person` (`household:edit`), in addition to `view` on the asset. Asset search documents built by Photos carry no person names or ids. People are found only through photo-intelligence's person search source.
+- **Renames.** Photos and Music handle folder renames (`dev.stube.files.folder.updated` with a changed name or path) and file renames, not only moves.
+- **Geo data.** Distribution's one-shot fetch (group 12) is the only download step. Photos adopts its folder layout and file names, adds the config mapping, and drops any download step of its own.
+- **Share notifications.** The core already notifies on every share, so Files drops "shared with you" and Photos drops "album shared with you". Files keeps "mount unavailable". This also removes the conflict over email settings between categories.
+- **Routes.** Client-architecture's route validator accepts `/<module id>` itself as well as `/<module id>/…`.
+- **Upload progress in the General app.** The mobile bridge implements `ctx.progress` and shows the progress in the app.
+- **Naming.** The ML token path is `/keys/ml/token` (distribution's). The Photos status path is the one Photos' design defines, and other changes cite that path exactly.
+- Every other V-finding takes the fix it proposes.
+
+## Part D. Verification findings
+
+## MVP reconciliation verification
+
+Checked against `origin/docs/mvp-brief:docs/mvp-reconciliation.md` (Part A decisions, Part B F1–F36).
+Branch heads: client-architecture 57ac65b, mobile-apps cab5b01, notifications-and-outbound 8f589fe, files bcba37d, photos d9c5985, photo-intelligence fdd754a, music 8d3b895, distribution 9b49aa6.
+Paths are relative to `openspec/changes/` on the owning change's branch.
+
+`scripts/check-requires.py`, run on a tree with all eight changes merged over origin/main, passes: no unresolved `Requires:` and no `TODO-REQUIRES:` lines are left.
+
+### Confirmed consistent
+
+- F1 share page (CA group 38; Files and Photos cite it). F3 writes from job and event scopes (files group 34; Photos and Music cite it; `Grant::Source` dropped). F5 handoff (CA D28 and group 39 match mobile D9 and group 24). F6 module-qualified routes, `deep_link` and `web_url` (CA, Files, Photos, Music, mobile). F7 `ctx.progress` (CA side). F8 Music handles `trashed` and `restored`. F10, F13, F21 `read_for`, BLAKE3 and `content_reads` (Files, Photos, Music, mobile, CA Apps admin). F11 invitation email (CA 33.1 and I6 removed). F12 notification URLs (`/?open=`, `/?notifications=`, service worker, `types=dev.stube.core.notification.*`). F14 mount id regex and `households` (Files, distribution, CA). F15 Music group 21. F16 runtime packages (Photos 7.4). F18 PI group 25. F19 bucket ETags and single-asset links. F20 CA group 40. F22 `autostart`. F24 `make web` and `STUBE_WEB_REQUIRED=1`. F25 "next minor". F26 `ml-worker` reserved. F29, F36 mobile non-goals.
+- F4: PI and distribution agree on the commands `serve`, `fetch-models` and `healthcheck`, the endpoints `/healthz`, `/readyz`, `/v1/info` and `/v1/models`, the bearer token, the `off`/`default`/`quality` question, CPU-only operation and image ownership (PI group 24, D19).
+- F2, high level: Photos no longer defines persons, faces, a person type, events, endpoints or tools. Both changes use `/persons`, `created|updated|merged|deleted`, `view = household:edit`, `DELETE /faces` as REST only in PI, and one status endpoint in Photos. The details of the hook do not match (finding 1).
+
+---
+
+### Blockers
+
+#### 1. [blocker] The `PhotoIntelligence` hook differs between Photos and photo-intelligence (owner: photo-intelligence)
+
+Photos defines the trait in `photos/design.md:217-236`. Photos' spec requires the hook to cover `asset_deleted`, named face regions and the person filter (`photos/specs/photo-search/spec.md:69`). PI implements a different, smaller set: `photo-intelligence/design.md:441-447` and `:502-503`.
+
+| member             | photos                                                                                  | photo-intelligence                                                                                                             |
+| ------------------ | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `migrations()`     | required (`photos/design.md:219`)                                                       | not listed; PI says it "appends migrations" (`:501`)                                                                           |
+| `preview_ready`    | `(tx, asset, wants)` (`photos/design.md:222`)                                           | `(tx, jobs, asset, wants)` (`photo-intelligence/design.md:443`)                                                                |
+| `asset_deleted`    | called in the deleting transaction (`photos/design.md:224`, `:70`)                      | not implemented; PI uses a subscriber on `dev.stube.photos.asset.deleted` (`photo-intelligence/design.md:386`, `:393`, `:504`) |
+| `imported_regions` | MWG regions from XMP (`photos/design.md:226`, `:102`)                                   | not implemented; PI calls this import "a later change" (`photo-intelligence/proposal.md:47`)                                   |
+| `document_extras`  | batch `&[Id<Asset>]` → `BTreeMap` (`photos/design.md:228`)                              | one asset (`photo-intelligence/design.md:445`)                                                                                 |
+| `named_regions`    | required for sidecars and export (`photos/design.md:230`)                               | not implemented                                                                                                                |
+| `person_assets`    | backs `person=` (`photos/design.md:232`, `:207`)                                        | not implemented; PI says `person=` is "backed by `ml_faces`" (`photo-intelligence/design.md:505`)                              |
+| `status`           | `(tx, p)` (`photos/design.md:234`)                                                      | `(scope, principal)` (`photo-intelligence/design.md:444`)                                                                      |
+| `PhotosStore`      | `resubmit_documents`, `sidecars_changed`, `visible_assets` (`photos/design.md:241-249`) | `resubmit_document` only (`photo-intelligence/design.md:447`, `:503`; `tasks.md:94`)                                           |
+
+No PI task implements `migrations`, `asset_deleted`, `imported_regions`, `named_regions` or `person_assets`. As written, the `person=` filter, the person page and the MWG export have no implementation.
+
+**Fix (photo-intelligence):**
+
+- Rewrite the D18 table and "Needs from photos" item 2 so that they list every member of `photos/design.md:217-236` with the same signatures. If PI needs a `jobs` handle in `preview_ready`, Photos adds it to the trait in the same PR.
+- Drop the `photos.ml-asset-deleted` subscriber in favour of `asset_deleted()`.
+- Replace "backed by `ml_faces`" (`:505`) with "through `PhotoIntelligence::person_assets`".
+- Rename `resubmit_document` to `resubmit_documents` in `design.md:319`, `:447`, `:503` and `tasks.md:94`.
+- Add tasks with failing tests for `migrations`, `asset_deleted`, `imported_regions`, `named_regions` and `person_assets`. Either implement `imported_regions` or have Photos state that the method may be a no-op in the MVP. Then reword `proposal.md:47` to match.
+
+### Majors
+
+#### photo-intelligence / photos
+
+##### 2. [major] Guests and link visitors can see person names and faces, which breaks the F2 guest rule (owner: photo-intelligence, with photos)
+
+- `GET /api/photos/v1/assets/{id}/faces` needs only `view` on the asset, and "persons [are] shown only when face recognition is on" (`photo-intelligence/design.md:357`). `GET /faces/{id}/thumbnail` also needs only asset `view` (`:359`). Guests have asset `view` through `source->view`. Album and single-asset link principals have asset `view` through `in_album->view` or `viewer` (`photos/design.md:136-137`), and they hold the `photos:read` scope.
+- Asset search documents carry person names in `body` and person ids in the `person` facet (`photos/design.md:260`; `photo-intelligence/design.md:319`; `photos/specs/photo-search/spec.md:11,18-21`). Search authorizes on asset `view`, so a guest can find photos by a person's name and read the person ids.
+- This contradicts F2 ("Guests do not see persons") and `photos/design.md:163` ("Faces and persons are never shown to links").
+
+**Fix:**
+
+- PI: answer `/assets/{id}/faces` and `/faces/{id}/thumbnail` with 404 to every principal without person `view`, including guests and link principals. Add denied tests for both endpoints and both principal types.
+- Photos and PI: remove person names from the asset `body` and drop the `person` facet. The `person=` filter goes through `person_assets`, which already enforces visibility, and person hits come from PI's person search source.
+
+##### 3. [major] Photos ignores folder renames and file renames (owner: photos)
+
+- Files publishes a folder rename as `folder.updated` with `changed: ["name"]` and `old_path` (`files/design.md:259`, `files/specs/files-sync/spec.md:129,139`). A file rename is `file.updated` with `changed: ["name"]`.
+- Photos rewrites `folder_path` only on `folder.moved` (`photos/design.md:71`). Its `file.updated` row covers only a new version (`:68`). Its only test is `folder_move_uses_old_path_and_path` (`photos/tasks.md:36`). After a rename, asset paths, "Show in Files" and search bodies go stale. Music handles both cases (`music/design.md:251`).
+
+**Fix (photos):**
+
+- In `design.md:71`, change the row to "`folder.moved`, and `folder.updated` with `changed` containing `name` or `path`".
+- Add a `file.updated` row for `changed: ["name"]`: update `file_path`, re-pair sidecars and Live Photos, and resubmit the search document, with no re-extraction.
+- Add the tests `folder_rename_rewrites_path` and `file_rename_updates_path_without_extract` to task 5.2.
+- Add a scenario to `specs/photo-library/spec.md` near line 69.
+
+##### 4. [major] Nobody writes the geo dataset entries, and the two changes describe different layouts (owner: photos)
+
+- Distribution's `geo-data` one-shot reads `deploy/image/datasets.lock`, where "photos owns the entries", and fetches into `/data/photos/geonames/` and `/data/photos/basemap/` (`distribution/design.md:583`; `tasks.md:85`). No Photos task adds those entries (grep `photos/tasks.md`), so the fetch has nothing to download and geocoding stays off.
+- Photos describes a different design: "`photos-data` fetch … into `/data/photos-geo`" (`photos/design.md:462`, N7). It also says the basemap is "bundled" (`:191`), while distribution fetches it.
+
+**Fix (photos):**
+
+- Add task 7.5: "Add the GeoNames (`cities1000`, `admin1CodesASCII`, `countryInfo`) and Natural Earth entries (URL with immutable revision, SHA-256, licence) to `deploy/image/datasets.lock`". It cites `distribution group 12`.
+- Reword N7 to "`geo-data` one-shot (`stube data fetch`) into `/data/photos/geonames/` and `/data/photos/basemap/`".
+- Make `:191` read the basemap from `/data/photos/basemap/` rather than describing it as bundled, or remove the basemap from `datasets.lock` in distribution. Pick one.
+
+#### notifications-and-outbound / files / photos
+
+##### 5. [major] Photos' share notification kind breaks the category rule, and every share now notifies twice (owners: photos, notifications-and-outbound)
+
+- `photos.album-shared` joins category `sharing` with `email: false` (`photos/design.md:319`). The core `sharing` category defaults to on/on/on (`notifications-and-outbound/design.md:327`). N&O requires all kinds in a category to agree on defaults (`notifications-and-outbound/design.md:177-179`), so Photos fails startup validation.
+- Core already sends `core.share-received` on every `dev.stube.core.share.created` (`notifications-and-outbound/specs/notifications/spec.md:242`). Files' `files.shared-with-you` (`files/design.md:515`) and Photos' `photos.album-shared` send on the same event, so each file or album share produces two notifications.
+- Photos notifies every member for a household-wide share. Core and Files notify nobody in that case (`files/design.md:515`; N&O spec `:242`).
+
+**Fix:**
+
+- Per Part C: Files removes its "shared with you" kind and keeps "mount unavailable"; Photos removes its "album shared with you" kind, its `default_channels` setting and the test `household_audience_notifies_members`. `core.share-received` stays unchanged, with no suppression.
+
+#### client-architecture
+
+##### 6. [major] The C3 route validator rejects the module root routes that Files, Photos and Music declare (owner: client-architecture)
+
+- CA says routes "SHALL start with `/<module id>/`", and the validator "refuses a route that does not start with `/<module id>/`" (`client-architecture/specs/web-module-contract/spec.md:62`; `design.md:572`; test `route_without_module_prefix_is_refused`, `tasks.md:211`).
+- Files declares `/files` (`files/design.md:389`), Photos declares `/photos` (`photos/design.md:395`) and Music declares `/music` (`music/design.md:497`). None of these starts with `/<id>/`, so all three modules would fail at startup.
+
+**Fix (client-architecture):** change the rule to "equal `/<module id>` or start with `/<module id>/`", which maps to the module-relative route `/`, in spec `:62`, design `:92` and `:572`. Add `surface::tests::module_root_route_is_accepted` to task 29.2.
+
+#### mobile-apps
+
+##### 7. [major] The General app's bridge has no `ctx.progress` (owner: mobile-apps)
+
+- `progress(taskId, state)` is a `BaseContext` member of contract 1.0.0 (`client-architecture/design.md:116-119`, `:163`; `tasks.md:27`). F5 requires mobile to implement every member.
+- `NativeModuleContext` (`mobile-apps/design.md:180-197`) and the list of bridged methods (`:213`) leave it out. The Files bundle calls `ctx.progress` for every upload (`files/design.md:431`), so uploads from Files inside the General app would throw.
+
+**Fix (mobile-apps):**
+
+- Add `void progress(String taskId, TaskProgress? state)` to `NativeModuleContext` and `progress` to the bridged methods at `:213`. Render it as a native progress row or notification and remove the entry on `null`.
+- Add the test `bridge_progress_shows_and_clears_task` to task 24.x.
+
+### Minors
+
+##### 8. [minor] The status route is spelled two ways (owners: mobile-apps, distribution)
+
+Photos uses `GET /api/photos/v1/status` and records that the reconciliation's spelling `/api/v1/photos/status` breaks the gateway's module prefix rule (`photos/design.md:498`; `photo-intelligence/design.md:342`). Mobile (`mobile-apps/design.md:311`, `tasks.md:123`) and distribution (`distribution/design.md:583`) still use `/api/v1/photos/status`, so the mobile backup screen's request would 404.
+
+**Fix:** replace it with `/api/photos/v1/status` in those three places. Optionally add an erratum to `docs/mvp-reconciliation.md` F2.
+
+##### 9. [minor] ML token path and file mode do not match distribution (owner: photo-intelligence)
+
+PI writes `/keys/ml.token` (`photo-intelligence/design.md:511`). Distribution uses `/keys/ml/token` in `stube` and `/run/ml/token` in `ml` (`distribution/design.md:581`; `specs/first-run-setup/spec.md:68`). PI also says "mode `0600`" (`design.md:84`, `:89`), but distribution writes `0400`. PI's spec only refuses files that group or others can read (`specs/ml-worker/spec.md:25`), so `0400` passes.
+
+**Fix:** in `design.md:511`, write `/keys/ml/token` (worker: `/run/ml/token`). At `:84` and `:89`, write "no group or other permissions (e.g. `0400` or `0600`)".
+
+##### 10. [minor] Photos still mentions the replaced `reads_content` flag (owner: photos)
+
+`photos/design.md:52` says "subscriber … `reads_content: true`". F21 replaced this flag with the manifest field `content_reads` (`:45`, `tasks.md:9`).
+
+**Fix:** delete `reads_content: true` from `:52`.
+
+##### 11. [minor] Files task 29.1 still builds the upload queue as a background surface (owner: files)
+
+Task 29.1 says "the resumable upload queue as a background surface" (`files/tasks.md:223`). Task 38.5 later moves it to `ctx.progress` (`:300`), and the design and spec forbid a background surface (`design.md:431`; `specs/files-web-ui/spec.md:82`). Group 38 also lacks a `Requires:` on CA group 25, which implements `ctx.progress` (`client-architecture/tasks.md:187`).
+
+**Fix:**
+
+- In 29.1, write "the resumable upload queue in module scope reporting through `ctx.progress`" and drop task 38.5.
+- Add `client-architecture group 25 ("Background surfaces and mini-player host")` to group 29's `Requires:`.
+
+##### 12. [minor] Files still describes the old backup folder layout (owner: files)
+
+`files/design.md:538` says mobile backs up to `Photos/<device name>/<yyyy>/<mm>`. Mobile now uses a flat `Photos/<device name>` (F31; `mobile-apps/design.md:138`).
+
+**Fix:** write `path: "Photos/<device name>"`.
+
+##### 13. [minor] Music's list of consumed events is out of date (owner: music)
+
+`music/design.md:476` lists `file.created|updated|moved|deleted` and `folder.moved|deleted`. The subscriber also handles `file.trashed|restored` (`:237`, `:245-247`) and the renaming `folder.updated` (`:75`, `:251`).
+
+**Fix:** write `dev.stube.files.file.created|updated|moved|trashed|restored|deleted`, `.snapshot`, and `dev.stube.files.folder.moved|updated|deleted`.
+
+##### 14. [minor] Mobile's proposal still mentions TODO-REQUIRES lines (owner: mobile-apps)
+
+`mobile-apps/proposal.md:65` refers to "`TODO-REQUIRES:` lines for the two groups other writers are adding now". `tasks.md` cites CA group 39 with a checked `Requires:` line (`:165`), and no TODO lines are left.
+
+**Fix:** replace the sentence with "checked `Requires:` lines for core and MVP changes".
