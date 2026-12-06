@@ -139,7 +139,7 @@ impl Fixture {
     /// Identity's REST routes, mounted as the gateway mounts core routes.
     pub async fn api(&self) -> Api {
         stube_identity::oauth::clients::Clients::new(self.db().clone(), self.clock.clone())
-            .seed_first_party()
+            .seed_first_party(&super::authenticator::ORIGIN.parse().unwrap())
             .await
             .unwrap();
         let handle = ApiHandle::default();
