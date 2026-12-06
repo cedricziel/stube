@@ -167,10 +167,16 @@ pub enum ServerSideEncryption {
     Kms,
 }
 
-/// A secret value; `Debug` prints `[redacted]`.
-#[derive(Clone, PartialEq, Eq, Deserialize)]
-#[serde(transparent)]
+/// A secret value; `Debug` prints `[redacted]`. Like the server's own secrets it reads
+/// any scalar, so a numeric-looking key from the environment stays a string.
+#[derive(Clone, PartialEq, Eq)]
 pub struct Secret(String);
+
+impl<'de> Deserialize<'de> for Secret {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        TextOrInt::deserialize(deserializer).map(|text| Self(text.0))
+    }
+}
 
 impl Secret {
     /// The value; keep it out of logs and errors.
@@ -382,6 +388,10 @@ mod tests {
             "AKIA0123456789"
         );
         assert!(!format!("{config:?}").contains("AKIA"));
+        // A numeric-looking secret, as the environment may give it, stays a string.
+        let numeric: S3Config =
+            serde_json::from_value(serde_json::json!({ "secret_access_key": 123_456 })).unwrap();
+        assert_eq!(numeric.secret_access_key.unwrap().expose(), "123456");
         config.validate().unwrap();
 
         for (key, bad) in [

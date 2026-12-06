@@ -31,13 +31,13 @@ Check an object with `b3sum <file>`: the printed hash equals its file name.
 #[must_use]
 pub fn object_key(household: HouseholdId, hash: &BlobHash) -> ObjectPath {
     let hex = hash.to_string();
-    ObjectPath::from_iter([
-        VERSION,
-        &household.uuid().to_string(),
+    // Every segment is hex or a hyphenated UUID, so no part needs escaping.
+    ObjectPath::from(format!(
+        "{VERSION}/{}/{}/{}/{hex}",
+        household.uuid(),
         &hex[0..2],
-        &hex[2..4],
-        &hex,
-    ])
+        &hex[2..4]
+    ))
 }
 
 #[cfg(test)]

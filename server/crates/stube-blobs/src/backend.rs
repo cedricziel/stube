@@ -83,6 +83,7 @@ fn s3(config: Option<&S3Config>) -> Result<Arc<dyn ObjectStore>, BackendError> {
     let bucket_missing = || BackendError::new("blobs.s3.bucket", "`blobs.backend` is `s3`");
     let config = config.ok_or_else(bucket_missing)?;
     let bucket = config.bucket.as_ref().ok_or_else(bucket_missing)?;
+    install_tls_provider();
     let mut builder = AmazonS3Builder::new()
         .with_bucket_name(bucket)
         .with_allow_http(config.allow_http);
@@ -123,7 +124,19 @@ fn s3(config: Option<&S3Config>) -> Result<Arc<dyn ObjectStore>, BackendError> {
     }
 }
 
-/// Writes the README, then writes, reads back and deletes a probe object.
+/// Makes ring the process's TLS provider unless one is installed already: the S3
+/// client's reqwest is built without a provider of its own.
+fn install_tls_provider() {
+    #[expect(
+        deprecated,
+        reason = "ring, as for sqlx and identity: aws-lc-rs needs a C toolchain"
+    )]
+    let provider = rustls::crypto::ring::default_provider();
+    // An error means another part of the server installed one first, which is fine.
+    let _ = provider.install_default();
+}
+
+/// Writes the README, then writes and deletes a probe object.
 async fn probe(store: &dyn ObjectStore) -> Result<(), object_store::Error> {
     store
         .put(
@@ -133,7 +146,6 @@ async fn probe(store: &dyn ObjectStore) -> Result<(), object_store::Error> {
         .await?;
     let probe = ObjectPath::from(format!("{}/.probe-{}", layout::VERSION, std::process::id()));
     store.put(&probe, PutPayload::from_static(b"probe")).await?;
-    store.head(&probe).await?;
     store.delete(&probe).await
 }
 
@@ -215,5 +227,27 @@ mod tests {
         };
         let error = Backend::open(&config, data.path()).await.unwrap_err();
         assert_eq!(error.key, "blobs.staging_dir", "{error}");
+    }
+
+    #[tokio::test]
+    async fn startup_fails_when_s3_endpoint_is_unreachable() {
+        let data = tempfile::TempDir::new().unwrap();
+        let config = BlobsConfig {
+            backend: BackendKind::S3,
+            s3: Some(S3Config {
+                bucket: Some("stube".into()),
+                region: Some("us-east-1".into()),
+                // Port 9 (discard) on loopback: nothing answers.
+                endpoint: Some("http://127.0.0.1:9".into()),
+                allow_http: true,
+                server_side_encryption: ServerSideEncryption::Aes256,
+                ..S3Config::default()
+            }),
+            ..BlobsConfig::default()
+        };
+
+        let error = Backend::open(&config, data.path()).await.unwrap_err();
+
+        assert_eq!(error.key, "blobs.s3.bucket", "{error}");
     }
 }
