@@ -191,6 +191,11 @@ export class ShellKeys {
     const { windows } = this.#options;
     if (!windows.adjusting || event.altKey || event.ctrlKey || event.metaKey)
       return false;
+    // Keys typed into a text field belong to it; typing there ends the move where it is.
+    if (isTextField(event.composedPath()[0])) {
+      windows.endAdjust(true);
+      return false;
+    }
     const arrow = ARROWS[event.key];
     if (arrow) {
       const step = event.shiftKey ? 1 : ADJUST_STEP;
@@ -254,12 +259,20 @@ export class ShellKeys {
       index: 0,
     };
     const { order } = this.#cycle;
-    if (order.length < 2) return order.length > 0;
-    const index = (this.#cycle.index + step + order.length) % order.length;
-    this.#cycle.index = index;
-    const id = order[index];
-    if (id) windows.focus(id);
-    return true;
+    // A window closed or minimised during the cycle is skipped.
+    const usable = (id: string | undefined): boolean =>
+      windows.desktop.windows.some((w) => w.id === id && !w.minimised);
+    for (let n = 1; n < order.length; n++) {
+      const index =
+        (this.#cycle.index + n * step + n * order.length) % order.length;
+      const id = order[index];
+      if (id && usable(id)) {
+        this.#cycle.index = index;
+        windows.focus(id);
+        return true;
+      }
+    }
+    return order.some(usable);
   }
 }
 

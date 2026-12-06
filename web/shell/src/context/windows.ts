@@ -260,15 +260,18 @@ export class Windows {
     if (!adjust) return;
     this.#adjust = null;
     if (keep) this.#emit();
-    else
-      this.#setDesktop({
+    else {
+      const desktop = {
         ...this.#desktop,
         windows: this.#desktop.windows.map((w) =>
           w.id === adjust.id
             ? { ...w, rect: adjust.before.rect, snapped: adjust.before.snapped }
             : w,
         ),
-      });
+      };
+      // The area may have shrunk since the move started.
+      this.#setDesktop(wm.setArea(desktop, desktop.area));
+    }
   }
 
   /** Applies a window-manager change made by the desktop components (move, resize, snap). */

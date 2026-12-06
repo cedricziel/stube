@@ -86,6 +86,14 @@ describe("ShellKeys", () => {
     );
     press(backtick);
     expect(focusedId(windows)).toBe(second);
+    // A window minimised during the same Alt hold is skipped, not restored.
+    windows.minimise(first ?? "");
+    windows.focus(second ?? "");
+    press({ ...backtick, shiftKey: true });
+    expect(focusedId(windows)).toBe(second);
+    expect(windows.desktop.windows.find((w) => w.id === first)?.minimised).toBe(
+      true,
+    );
   });
 
   it("focusing_another_window_ends_the_keyboard_move", () => {
@@ -119,8 +127,9 @@ describe("ShellKeys", () => {
     expect(press({ key: "k", code: "KeyK", ctrlKey: true }, inner)).toBe(true);
     expect(calls.launcher).toHaveBeenCalledOnce();
 
+    // During a keyboard move, a text field still gets its keys; typing ends the move.
     windows.startAdjust(opened[2] ?? "", "move");
-    expect(press({ key: "Escape" }, input)).toBe(true);
+    expect(press({ key: "ArrowLeft" }, input)).toBe(false);
     expect(windows.adjusting).toBeNull();
   });
 
@@ -172,6 +181,18 @@ describe("ShellKeys", () => {
     expect(rect()?.width).toBe((moved?.width ?? 0) - 10);
     press({ key: "Escape" });
     expect(rect()).toEqual(moved);
+  });
+
+  it("cancel_after_the_area_shrank_keeps_the_window_inside", async () => {
+    const { windows, opened } = setup();
+    const id = opened[2] ?? "";
+    windows.startAdjust(id, "move");
+    const { setArea } = await import("../../src/wm/index.ts");
+    windows.update((d) => setArea(d, { width: 500, height: 400 }));
+    press({ key: "Escape" });
+    const rect = windows.desktop.windows.find((w) => w.id === id)?.rect;
+    expect(rect?.x).toBeLessThanOrEqual(500 - 64);
+    expect(rect?.width).toBeLessThanOrEqual(500);
   });
 
   it("routes_window_and_shell_shortcuts", () => {
