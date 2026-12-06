@@ -4,6 +4,7 @@
 
 mod compression;
 mod cors;
+mod errors;
 mod lookup;
 mod request_id;
 mod table;
@@ -13,5 +14,6 @@ mod testing;
 
 pub use compression::with_compression;
 pub use cors::{CorsConfig, with_cors};
+pub use errors::with_error_rendering;
 pub use request_id::{X_REQUEST_ID, acceptable_request_id, with_request_id};
 pub use table::{RouteEntry, RouteTable, register_validators};

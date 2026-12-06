@@ -138,12 +138,23 @@ pub(crate) async fn send(
     path: &str,
     headers: &[(&str, &str)],
 ) -> (StatusCode, HeaderMap, String) {
+    send_body(app, method, path, headers, Body::empty()).await
+}
+
+/// Like [`send`], with a request body.
+pub(crate) async fn send_body(
+    app: Router,
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: impl Into<Body>,
+) -> (StatusCode, HeaderMap, String) {
     let mut request = Request::builder().method(method).uri(path);
     for (name, value) in headers {
         request = request.header(*name, *value);
     }
     let response = app
-        .oneshot(request.body(Body::empty()).unwrap())
+        .oneshot(request.body(body.into()).unwrap())
         .await
         .unwrap();
     let status = response.status();
