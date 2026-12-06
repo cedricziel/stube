@@ -33,7 +33,7 @@ Each group is one PR (under ~500 changed lines). Within a task, write the named 
 - [x] 4.3 Add `Registry::resolve(&ModulesConfig)` with deterministic topological order (core first); prove with failing tests `registry::tests::required_module_starts_first`, `registry::tests::independent_modules_order_by_id`, `registry::tests::missing_or_disabled_requirement_is_an_error`, `registry::tests::cycle_is_reported_with_path`
 - [x] 4.4 Add `Capability` (incl. reserved `Notify`, `Mail`, `HttpOutbound`, `Scratch`), `Hosts` and provider checks; prove with failing tests `registry::tests::declared_capability_without_provider_fails`, `registry::tests::unknown_capability_name_fails`
 - [x] 4.5 Update `CLAUDE.md` rules: modules depend only on `stube-sdk` plus pure helper crates without service access (R58), first-party modules included; verify by reading the rendered rule
-- [ ] 4.6 Deny `missing_docs` in `stube-sdk` and add a CI job running `cargo semver-checks` for `stube-sdk` against the latest release tag (skipped until the first release exists); verify by removing a public item in a scratch commit and watching the job fail
+- [x] 4.6 Deny `missing_docs` in `stube-sdk` and add a CI job running `cargo semver-checks` for `stube-sdk` against the latest release tag (skipped until the first release exists); verify by removing a public item in a scratch commit and watching the job fail
 
 ## 5. Contributions registry and core pseudo-module (`stube-sdk`, `stube`)
 
