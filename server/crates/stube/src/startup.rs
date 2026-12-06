@@ -370,6 +370,35 @@ mod tests {
     }
 
     #[test]
+    fn web_section_is_checked_at_startup() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let with = |pairs: &[(&str, &str)]| {
+            let mut sources = sources(&dir);
+            for (key, value) in pairs {
+                sources.env.insert((*key).to_owned(), (*value).to_owned());
+            }
+            server::load(&sources, Vec::new())
+        };
+        let dev = ("STUBE_WEB__DEV_ORIGINS", r#"["http://localhost:5173"]"#);
+
+        let error = with(&[
+            dev,
+            ("STUBE_SERVER__PUBLIC_URL", "https://home.example.net"),
+        ])
+        .unwrap_err()
+        .to_string();
+        assert!(
+            error.contains("web.dev_origins") && error.contains("loopback"),
+            "{error}"
+        );
+        assert!(with(&[dev]).is_ok());
+        let error = with(&[("STUBE_WEB__DEV_ORIGIN", "x")])
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("web.dev_origin"), "{error}");
+    }
+
+    #[test]
     fn builtin_authz_types_pass_startup() {
         let dir = tempfile::TempDir::new().unwrap();
 

@@ -129,6 +129,13 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
         config.section(stube_identity::IdentityConfig::SECTION)?;
     let cors_policy: stube_gateway::CorsConfig =
         config.section(stube_gateway::CorsConfig::SECTION)?;
+    let web: stube_web::WebConfig = config.section(stube_web::WebConfig::SECTION)?;
+    web.check(&core.public_url)
+        .map_err(|error| ConfigError::Invalid {
+            key: "web.dev_origins".into(),
+            origin: config.origin("web.dev_origins", None),
+            reason: error.to_string(),
+        })?;
     // Read by the audit prune (authorization group 14); validated now.
     config.section::<stube_authz::AuthzConfig>(stube_authz::AuthzConfig::SECTION)?;
 

@@ -17,6 +17,7 @@ stube-gateway = { path = "server/crates/stube-gateway" }
 stube-identity = { path = "server/crates/stube-identity" }
 stube-jobs = { path = "server/crates/stube-jobs" }
 stube-sdk = { path = "server/crates/stube-sdk" }
+stube-web = { path = "server/crates/stube-web" }
 base64 = "0.23.1"
 prometheus-client = "0.26.0"
 serde = { version = "1.0.229", features = ["derive"] }

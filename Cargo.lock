@@ -3501,6 +3501,7 @@ dependencies = [
  "stube-identity",
  "stube-jobs",
  "stube-sdk",
+ "stube-web",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -3661,6 +3662,23 @@ dependencies = [
  "trybuild",
  "utoipa",
  "uuid",
+]
+
+[[package]]
+name = "stube-web"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64 0.23.1",
+ "http",
+ "http-body-util",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.21",
+ "tokio",
+ "tower",
+ "url",
 ]
 
 [[package]]
