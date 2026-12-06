@@ -73,6 +73,7 @@ pub(crate) fn test_schema() -> crate::CompiledSchema {
             .relation("commenter", [S::ACCOUNT])
             .permission("view", ["folder->view"])
             .permission("comment", ["commenter", "folder->edit"])
+            .permission("manage", ["folder->share"])
             .visibility("view"),
     ];
     let core = crate::builtins::builtins();
@@ -111,4 +112,53 @@ pub(crate) fn link_principal(household: HouseholdId) -> stube_sdk::Principal {
         stube_sdk::principal::Jti::new("link"),
         stube_sdk::principal::Scopes::default(),
     )
+}
+
+/// A stand-in for the gateway's sealed cursors (R30): a readable cursor bound to the
+/// principal, operation and query, refused for any other.
+#[derive(Debug, Default)]
+pub(crate) struct TestCursors;
+
+impl TestCursors {
+    fn binding(principal: &stube_sdk::Principal, op: &str, query_fp: [u8; 32]) -> String {
+        format!(
+            "{:?}|{:?}|{:?}|{op}|{query_fp:?}",
+            principal.account_id(),
+            principal.link_id(),
+            principal.household_id(),
+        )
+    }
+}
+
+impl stube_sdk::Cursors for TestCursors {
+    fn seal(
+        &self,
+        principal: &stube_sdk::Principal,
+        op: &str,
+        query_fp: [u8; 32],
+        keyset: &serde_json::Value,
+    ) -> Result<String, stube_sdk::Problem> {
+        Ok(serde_json::json!({ "bound": Self::binding(principal, op, query_fp), "keyset": keyset })
+            .to_string())
+    }
+
+    fn open(
+        &self,
+        principal: &stube_sdk::Principal,
+        op: &str,
+        query_fp: [u8; 32],
+        cursor: &str,
+    ) -> Result<serde_json::Value, stube_sdk::Problem> {
+        let refused = || {
+            stube_sdk::Problem::validation([stube_sdk::FieldError::new(
+                "/cursor",
+                "the cursor is not valid for this request",
+            )])
+        };
+        let mut sealed: serde_json::Value = serde_json::from_str(cursor).map_err(|_| refused())?;
+        if sealed["bound"] != Self::binding(principal, op, query_fp).as_str() {
+            return Err(refused());
+        }
+        Ok(sealed["keyset"].take())
+    }
 }

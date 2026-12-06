@@ -11,13 +11,14 @@ use stube_sdk::authz::{
     AuthzError, ObjectRef, SubjectRef, SubjectType, Term, TupleKey, TupleWrite,
 };
 use stube_sdk::principal::Role;
-use stube_sdk::{HouseholdId, HouseholdTx, Principal, PrincipalKind};
+use stube_sdk::{Cursors, HouseholdId, HouseholdTx, Principal, PrincipalKind};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::consistency::{
     CacheKey, CheckCache, Memo, PrincipalKey, Snapshot, TxAuthz, read_snapshot,
 };
+use crate::list::{CursorService, SetCache};
 use crate::schema::{CompiledSchema, HOUSEHOLD};
 use crate::write::internal;
 
@@ -217,8 +218,13 @@ async fn expand_groups(
 pub struct Engine {
     schema: Arc<CompiledSchema>,
     depth_exceeded: Counter,
-    /// `None` disables the shared cache (the perf test's cold runs).
+    /// `None` disables the shared caches (the perf test's cold runs).
     cache: Option<CheckCache>,
+    /// Listed object sets per type revision (D7); `None` with `cache`.
+    pub(crate) sets: Option<SetCache>,
+    /// Seals listing cursors (R30); without it a listing that needs a second page
+    /// fails (`Internal`) rather than silently returning a partial list.
+    pub(crate) cursors: Option<CursorService>,
 }
 
 impl Engine {
@@ -229,6 +235,8 @@ impl Engine {
             schema,
             depth_exceeded: Counter::default(),
             cache: Some(CheckCache::new()),
+            sets: Some(SetCache::new()),
+            cursors: None,
         }
     }
 
@@ -243,8 +251,16 @@ impl Engine {
     pub fn without_cache(schema: Arc<CompiledSchema>) -> Self {
         Self {
             cache: None,
+            sets: None,
             ..Self::new(schema)
         }
+    }
+
+    /// The engine sealing listing cursors with `cursors` (the gateway's helper, R30).
+    #[must_use]
+    pub fn with_cursors(mut self, cursors: Arc<dyn Cursors>) -> Self {
+        self.cursors = Some(CursorService(cursors));
+        self
     }
 
     /// The schema it evaluates.
@@ -297,7 +313,7 @@ impl Engine {
 
     /// `S(principal)`, expanded once per transaction and revision, and again once a
     /// membership it rests on expired.
-    async fn subjects(
+    pub(crate) async fn subjects(
         &self,
         tx: &mut HouseholdTx,
         principal: &Principal,
@@ -322,7 +338,7 @@ impl Engine {
 
     /// Reads the household revision and the database clock, once per top-level
     /// call (D6).
-    async fn sync(&self, tx: &mut HouseholdTx) -> Result<Snapshot, AuthzError> {
+    pub(crate) async fn sync(&self, tx: &mut HouseholdTx) -> Result<Snapshot, AuthzError> {
         let household = tx.household();
         let (conn, state) = tx.conn_and_state::<TxAuthz>();
         let snapshot = read_snapshot(conn, household).await?;
@@ -414,7 +430,7 @@ impl Engine {
     }
 
     /// One check at the snapshot its top-level call read.
-    async fn check_at(
+    pub(crate) async fn check_at(
         &self,
         tx: &mut HouseholdTx,
         subjects: &SubjectSet,

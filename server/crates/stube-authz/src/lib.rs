@@ -7,6 +7,7 @@ pub mod builtins;
 pub mod config;
 mod consistency;
 pub mod engine;
+mod list;
 pub mod schema;
 pub mod store;
 #[cfg(test)]
@@ -15,6 +16,7 @@ pub mod validator;
 pub mod write;
 
 pub use config::AuthzConfig;
+pub use list::MAX_LIST_LIMIT;
 pub use schema::CompiledSchema;
 pub use validator::AuthzTypeValidator;
 

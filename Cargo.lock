@@ -3522,6 +3522,7 @@ dependencies = [
  "prometheus-client",
  "serde",
  "serde_json",
+ "sha2",
  "sqlx",
  "stube-db",
  "stube-identity",
