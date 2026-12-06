@@ -99,7 +99,7 @@ For owners and admins the Admin app SHALL manage the household's name, members a
 #### Scenario: Member opens Admin by deep link
 
 - **WHEN** a `member` opens `/app/system/admin/members`
-- **THEN** the window shows the problem title of the server's 403 `urn:stube:problem:forbidden` answer and no member data
+- **THEN** the window shows a `urn:stube:problem:forbidden` problem saying that only household owners and admins can use Admin, and sends no request for household data (members may list members, so the server would not refuse that first request; it refuses every change)
 
 #### Scenario: Retried invitation
 
