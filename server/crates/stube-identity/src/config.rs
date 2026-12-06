@@ -34,6 +34,11 @@ pub struct IdentityConfig {
     /// the `stube-app` redirect from this host. Unset on every instance but
     /// the app-link domain.
     pub app_links: Option<AppLinksConfig>,
+    /// Networks outbound fetches (Client ID Metadata Documents, upstream
+    /// discovery) must never reach, besides the non-global ranges and the
+    /// instance's own interface networks: on a home network, the delegated
+    /// IPv6 prefix and the router's public IPv4 address.
+    pub egress_deny: Vec<ipnet::IpNet>,
 }
 
 /// `[identity.app_links]` (design.md §6): the signed apps named in
@@ -205,6 +210,7 @@ impl Default for IdentityConfig {
             household_purge_after_days: NonZeroU16::MIN.saturating_add(29),
             forwarded_header: ForwardedHeader::XForwardedFor,
             app_links: None,
+            egress_deny: Vec::new(),
         }
     }
 }
@@ -252,6 +258,9 @@ mod tests {
         assert_eq!(empty.household_purge_after_days.get(), 30);
         assert_eq!(empty, IdentityConfig::default());
         assert_eq!(empty.forwarded_header, ForwardedHeader::XForwardedFor);
+        let deny: IdentityConfig =
+            serde_json::from_str(r#"{"egress_deny":["2a02:810d::/48","203.0.113.7/32"]}"#).unwrap();
+        assert_eq!(deny.egress_deny.len(), 2);
         let forwarded: IdentityConfig =
             serde_json::from_str(r#"{"forwarded_header":"forwarded"}"#).unwrap();
         assert_eq!(forwarded.forwarded_header, ForwardedHeader::Forwarded);

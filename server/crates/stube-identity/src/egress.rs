@@ -2,14 +2,21 @@
 //! upstream `OpenID` discovery), guarded against SSRF (design.md, "CIMD fetch
 //! as SSRF vector"):
 //! - `https` on port 443 only, no proxy, no redirects, 5 s, 5 KB;
-//! - every address a host resolves to must be globally routable, checked
-//!   after DNS by the client's own resolver, so a name cannot point at the
-//!   instance's network; an IP literal is checked before any connection.
+//! - every address a host resolves to must be globally routable and outside
+//!   the instance's own networks (each interface address and, for IPv6, its
+//!   /64, re-read at every lookup) and `identity.egress_deny`, checked after
+//!   DNS by the client's own resolver; an IP literal is checked before any
+//!   connection. A home LAN with global IPv6 needs the interface rule, and
+//!   other household prefixes (a delegated /56, the router's public IPv4)
+//!   belong in `identity.egress_deny`.
 
 use std::error::Error as StdError;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+
+use ipnet::{IpNet, Ipv4Net, Ipv6Net};
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::sync::Semaphore;
 
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use reqwest::redirect::Policy;
@@ -19,6 +26,9 @@ use url::Url;
 pub const TIMEOUT: Duration = Duration::from_secs(5);
 /// Largest accepted response body, in bytes.
 pub const MAX_BODY: usize = 5 * 1024;
+/// Most DNS lookups in flight; the system resolver cannot be cancelled, so a
+/// slow name server must not tie up the blocking pool.
+const MAX_LOOKUPS: usize = 8;
 
 /// A fetch was refused or failed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -52,16 +62,48 @@ pub enum EgressError {
 #[derive(Debug, Clone)]
 pub struct Egress {
     client: reqwest::Client,
+    policy: Arc<AddressPolicy>,
+}
+
+/// Which addresses may be connected to.
+#[derive(Debug)]
+struct AddressPolicy {
+    /// `identity.egress_deny`.
+    deny: Vec<IpNet>,
+}
+
+impl AddressPolicy {
+    /// Whether `ip` may be connected to; fails closed when the interfaces
+    /// cannot be listed.
+    fn allows(&self, ip: IpAddr) -> Result<bool, EgressError> {
+        if !is_global(ip) || self.deny.iter().any(|net| net.contains(&ip)) {
+            return Ok(false);
+        }
+        let local = if_addrs::get_if_addrs()
+            .map_err(|e| EgressError::Failed(format!("cannot list network interfaces: {e}")))?;
+        Ok(!own_networks(local.iter().map(if_addrs::Interface::ip)).any(|net| net.contains(&ip)))
+    }
+}
+
+/// The networks of the instance's own addresses: each address itself and,
+/// for IPv6, its /64 (the LAN a global IPv6 address sits on).
+fn own_networks(addresses: impl Iterator<Item = IpAddr>) -> impl Iterator<Item = IpNet> {
+    addresses.map(|ip| match ip {
+        IpAddr::V4(v4) => IpNet::V4(Ipv4Net::from(v4)),
+        IpAddr::V6(v6) => IpNet::V6(Ipv6Net::new_assert(v6, 64).trunc()),
+    })
 }
 
 impl Egress {
-    /// A client that trusts the system's root certificates.
+    /// A client that trusts the system's root certificates and refuses the
+    /// networks in `deny` (`identity.egress_deny`) besides the built-in
+    /// rules.
     ///
     /// # Errors
     ///
     /// [`EgressError::Failed`] when no root certificate loads or the client
     /// cannot be built.
-    pub fn new() -> Result<Self, EgressError> {
+    pub fn new(deny: Vec<IpNet>) -> Result<Self, EgressError> {
         let mut roots = rustls::RootCertStore::empty();
         let loaded = rustls_native_certs::load_native_certs();
         for cert in loaded.certs {
@@ -69,8 +111,17 @@ impl Egress {
             let _ = roots.add(cert);
         }
         if roots.is_empty() {
-            return Err(EgressError::Failed("no system root certificates".into()));
+            let causes: Vec<String> = loaded.errors.iter().map(ToString::to_string).collect();
+            return Err(EgressError::Failed(format!(
+                "no system root certificates: {}",
+                causes.join("; ")
+            )));
         }
+        Self::with_roots(roots, deny)
+    }
+
+    fn with_roots(roots: rustls::RootCertStore, deny: Vec<IpNet>) -> Result<Self, EgressError> {
+        let policy = Arc::new(AddressPolicy { deny });
         #[expect(
             deprecated,
             reason = "ring, as for sqlx: aws-lc-rs needs a C toolchain; these fetches carry public documents only"
@@ -86,11 +137,14 @@ impl Egress {
             .no_proxy()
             .redirect(Policy::none())
             .timeout(TIMEOUT)
-            .dns_resolver(Arc::new(GlobalOnly))
+            .dns_resolver(Arc::new(GlobalOnly {
+                policy: policy.clone(),
+                lookups: Arc::new(Semaphore::new(MAX_LOOKUPS)),
+            }))
             .user_agent(concat!("Stube/", env!("CARGO_PKG_VERSION")))
             .build()
             .map_err(|e| EgressError::Failed(e.to_string()))?;
-        Ok(Self { client })
+        Ok(Self { client, policy })
     }
 
     /// Fetches `url` (expecting JSON) under the rules in the module docs;
@@ -107,37 +161,48 @@ impl Egress {
             return Err(EgressError::Port);
         }
         // The client skips its resolver for IP literals.
-        match url.host() {
-            Some(url::Host::Domain(_)) => {}
-            Some(url::Host::Ipv4(ip)) if is_global(IpAddr::V4(ip)) => {}
-            Some(url::Host::Ipv6(ip)) if is_global(IpAddr::V6(ip)) => {}
-            _ => return Err(EgressError::NotGlobal),
+        let literal = match url.host() {
+            Some(url::Host::Domain(_)) => None,
+            Some(url::Host::Ipv4(ip)) => Some(IpAddr::V4(ip)),
+            Some(url::Host::Ipv6(ip)) => Some(IpAddr::V6(ip)),
+            None => return Err(EgressError::NotGlobal),
+        };
+        if let Some(ip) = literal
+            && !self.policy.allows(ip)?
+        {
+            return Err(EgressError::NotGlobal);
         }
-        let mut response = self
+        let response = self
             .client
             .get(url.clone())
             .header(http::header::ACCEPT, "application/json")
             .send()
             .await
             .map_err(|e| classify(&e))?;
-        if response.status() != http::StatusCode::OK {
-            return Err(EgressError::Status(response.status().as_u16()));
-        }
-        if response
-            .content_length()
-            .is_some_and(|len| len > MAX_BODY as u64)
-        {
+        read_body(response).await
+    }
+}
+
+/// The body of a 200 answer of at most [`MAX_BODY`] bytes. A redirect is an
+/// error like any other status, since the client follows none.
+async fn read_body(mut response: reqwest::Response) -> Result<Vec<u8>, EgressError> {
+    if response.status() != http::StatusCode::OK {
+        return Err(EgressError::Status(response.status().as_u16()));
+    }
+    if response
+        .content_length()
+        .is_some_and(|len| len > MAX_BODY as u64)
+    {
+        return Err(EgressError::TooLarge);
+    }
+    let mut body = Vec::with_capacity(MAX_BODY);
+    while let Some(chunk) = response.chunk().await.map_err(|e| classify(&e))? {
+        if body.len() + chunk.len() > MAX_BODY {
             return Err(EgressError::TooLarge);
         }
-        let mut body = Vec::with_capacity(MAX_BODY);
-        while let Some(chunk) = response.chunk().await.map_err(|e| classify(&e))? {
-            if body.len() + chunk.len() > MAX_BODY {
-                return Err(EgressError::TooLarge);
-            }
-            body.extend_from_slice(&chunk);
-        }
-        Ok(body)
+        body.extend_from_slice(&chunk);
     }
+    Ok(body)
 }
 
 fn classify(error: &reqwest::Error) -> EgressError {
@@ -149,6 +214,9 @@ fn classify(error: &reqwest::Error) -> EgressError {
         if cause.is::<NonGlobal>() {
             return EgressError::NotGlobal;
         }
+        if let Some(refusal) = cause.downcast_ref::<EgressError>() {
+            return refusal.clone();
+        }
         source = cause.source();
     }
     EgressError::Failed(error.to_string())
@@ -159,16 +227,31 @@ fn classify(error: &reqwest::Error) -> EgressError {
 #[error("the name resolves to no public address")]
 struct NonGlobal;
 
-/// Resolves with the system resolver and keeps only global addresses; a
-/// name with none fails, so the client never connects inward.
+/// Resolves with the system resolver and keeps only the addresses the
+/// policy allows; a name with none fails, so the client never connects
+/// inward.
 #[derive(Debug)]
-struct GlobalOnly;
+struct GlobalOnly {
+    policy: Arc<AddressPolicy>,
+    lookups: Arc<Semaphore>,
+}
 
 impl Resolve for GlobalOnly {
     fn resolve(&self, name: Name) -> Resolving {
+        let policy = self.policy.clone();
+        let lookups = self.lookups.clone();
         Box::pin(async move {
+            let _permit = tokio::time::timeout(TIMEOUT, lookups.acquire_owned())
+                .await
+                .map_err(|_| EgressError::Timeout)?
+                .map_err(|e| EgressError::Failed(e.to_string()))?;
             let found = tokio::net::lookup_host((name.as_str(), 443)).await?;
-            let global: Vec<SocketAddr> = found.filter(|addr| is_global(addr.ip())).collect();
+            let mut global: Vec<SocketAddr> = Vec::new();
+            for addr in found {
+                if policy.allows(addr.ip())? {
+                    global.push(addr);
+                }
+            }
             if global.is_empty() {
                 let error: Box<dyn StdError + Send + Sync> = Box::new(NonGlobal);
                 return Err(error);
@@ -179,10 +262,13 @@ impl Resolve for GlobalOnly {
     }
 }
 
-/// Whether `ip` is a globally routable unicast address. Every special-use
-/// range of the IANA registries is refused, including forms that embed an
-/// IPv4 address (IPv4-mapped and -compatible, NAT64, 6to4, Teredo), since
-/// those could reach a private IPv4 network through a translator.
+/// Whether `ip` is a globally routable unicast address. IPv6 must be in
+/// `2000::/3` outside `2001::/23`, the documentation prefixes and 6to4, which
+/// rules out every form that embeds an IPv4 address (mapped, compatible,
+/// NAT64, 6to4, Teredo). IPv4 excludes the private, shared, loopback,
+/// link-local, documentation, benchmarking, multicast and reserved ranges
+/// and 192.0.0.0/24; a few small special-purpose blocks that are routed
+/// globally (AS112, AMT) are allowed.
 #[must_use]
 pub(crate) fn is_global(ip: IpAddr) -> bool {
     match ip {
@@ -230,7 +316,7 @@ mod tests {
 
     #[tokio::test]
     async fn private_address_is_refused_before_connect() {
-        let egress = Egress::new().unwrap();
+        let egress = Egress::with_roots(rustls::RootCertStore::empty(), Vec::new()).unwrap();
         for url in [
             "https://127.0.0.1/doc",
             "https://10.1.2.3/doc",
@@ -254,6 +340,67 @@ mod tests {
                 "{url}"
             );
         }
+    }
+
+    #[test]
+    fn own_networks_cover_the_lan() {
+        let nets: Vec<IpNet> = own_networks(
+            [
+                IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7)),
+                IpAddr::V6("2a02:810d:1:2:aaaa:bbbb:cccc:dddd".parse().unwrap()),
+            ]
+            .into_iter(),
+        )
+        .collect();
+        assert_eq!(nets[0], "203.0.113.7/32".parse::<IpNet>().unwrap());
+        assert_eq!(nets[1], "2a02:810d:1:2::/64".parse::<IpNet>().unwrap());
+        // The NAS next to the server on the same /64.
+        assert!(nets[1].contains(&"2a02:810d:1:2::5".parse::<IpAddr>().unwrap()));
+    }
+
+    #[test]
+    fn configured_networks_are_refused() {
+        let policy = AddressPolicy {
+            deny: vec![
+                "8.8.8.0/24".parse().unwrap(),
+                "2a02:810d::/32".parse().unwrap(),
+            ],
+        };
+        assert!(!policy.allows("8.8.8.8".parse().unwrap()).unwrap());
+        assert!(!policy.allows("2a02:810d:9::1".parse().unwrap()).unwrap());
+        assert!(!policy.allows("10.0.0.1".parse().unwrap()).unwrap());
+        assert!(policy.allows("9.9.9.9".parse().unwrap()).unwrap());
+    }
+
+    #[tokio::test]
+    async fn redirects_and_large_bodies_are_refused() {
+        let answer = |status: u16, body: Vec<u8>| {
+            reqwest::Response::from(
+                http::Response::builder()
+                    .status(status)
+                    .header(http::header::LOCATION, "https://10.0.0.1/")
+                    .body(body)
+                    .unwrap(),
+            )
+        };
+        assert_eq!(
+            read_body(answer(302, Vec::new())).await,
+            Err(EgressError::Status(302))
+        );
+        assert_eq!(
+            read_body(answer(200, vec![b'x'; MAX_BODY + 1])).await,
+            Err(EgressError::TooLarge)
+        );
+        assert_eq!(
+            read_body(answer(200, b"{}".to_vec())).await,
+            Ok(b"{}".to_vec())
+        );
+        assert_eq!(
+            read_body(answer(200, vec![b'x'; MAX_BODY]))
+                .await
+                .map(|b| b.len()),
+            Ok(MAX_BODY)
+        );
     }
 
     #[test]

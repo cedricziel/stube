@@ -24,7 +24,8 @@ ed25519-dalek = { version = "3.0.0", features = ["alloc", "pkcs8"] }
 getrandom = { version = "0.4.3", features = ["sys_rng"] }
 hmac = "0.13.0"
 http = "1.6.0"
-ipnet = "2.12.3"
+if-addrs = "0.15.0"
+ipnet = { version = "2.12.3", features = ["serde"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }
 rsa = "0.10.0"
 rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
