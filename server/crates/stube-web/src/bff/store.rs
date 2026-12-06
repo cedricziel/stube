@@ -60,6 +60,11 @@ fn hash(cookie: &str) -> [u8; 32] {
     Sha256::digest(cookie.as_bytes()).into()
 }
 
+/// The SHA-256 of `cookie`, base64url, as a sign-in flow names its session.
+pub(crate) fn cookie_hash(cookie: &str) -> String {
+    URL_SAFE_NO_PAD.encode(hash(cookie))
+}
+
 /// Stores a web session for the household grant `grant`; returns its id and
 /// the cookie value, which is never stored.
 pub(crate) async fn create(
@@ -113,6 +118,7 @@ pub(crate) async fn create(
 /// A live web session, as `GET /bff/session` reports it.
 #[derive(Debug)]
 pub(crate) struct Session {
+    pub id: Uuid,
     pub account: AccountId,
     pub household: Option<HouseholdId>,
     pub display_name: String,
@@ -147,6 +153,14 @@ type Row = (
 /// than [`TOUCH_EVERY`] after the last recorded one slides the idle deadline,
 /// never past the absolute one.
 pub(crate) async fn find(bff: &BffServices, cookie: &str) -> Result<Option<Session>, StoreError> {
+    find_hashed(bff, &hash(cookie)).await
+}
+
+/// [`find`] for the cookie whose SHA-256 is `token_hash`.
+pub(crate) async fn find_hashed(
+    bff: &BffServices,
+    token_hash: &[u8],
+) -> Result<Option<Session>, StoreError> {
     let now = stube_identity::clock::Clock::now(&*bff.clock);
     let mut tx = bff.db.instance_tx().await?;
     let row: Option<Row> = sqlx::query_as(
@@ -161,7 +175,7 @@ pub(crate) async fn find(bff: &BffServices, cookie: &str) -> Result<Option<Sessi
            AND NOT EXISTS (SELECT 1 FROM core.refresh_families f \
                             WHERE f.id = s.sid AND f.revoked_at IS NOT NULL)",
     )
-    .bind(hash(cookie).as_slice())
+    .bind(token_hash)
     .bind(now)
     .fetch_optional(tx.conn())
     .await?;
@@ -196,6 +210,7 @@ pub(crate) async fn find(bff: &BffServices, cookie: &str) -> Result<Option<Sessi
     .await?;
     tx.commit().await?;
     Ok(Some(Session {
+        id,
         account,
         household,
         display_name,
@@ -258,9 +273,22 @@ impl Family {
 #[derive(Debug)]
 pub(crate) struct ApiSession {
     pub id: Uuid,
-    pub has_admin: bool,
+    /// The household family.
+    pub sid: Option<Uuid>,
+    /// The admin family, if the session has one.
+    pub admin_sid: Option<Uuid>,
     pub csrf_token: String,
 }
+
+type ApiRow = (
+    Uuid,
+    OffsetDateTime,
+    OffsetDateTime,
+    OffsetDateTime,
+    Vec<u8>,
+    Option<Uuid>,
+    Option<Uuid>,
+);
 
 /// The session behind `cookie` for an API request, recording its use as
 /// [`find`] does. A session past its idle or absolute expiry is deleted.
@@ -272,22 +300,15 @@ pub(crate) async fn for_api(
 ) -> Result<Option<ApiSession>, StoreError> {
     let now = stube_identity::clock::Clock::now(&*bff.clock);
     let mut tx = bff.db.instance_tx().await?;
-    let row: Option<(
-        Uuid,
-        OffsetDateTime,
-        OffsetDateTime,
-        OffsetDateTime,
-        Vec<u8>,
-        bool,
-    )> = sqlx::query_as(
+    let row: Option<ApiRow> = sqlx::query_as(
         "SELECT id, last_seen_at, idle_expires_at, absolute_expires_at, csrf_secret, \
-               admin_sid IS NOT NULL \
+               sid, admin_sid \
              FROM core.web_sessions WHERE token_hash = $1",
     )
     .bind(hash(cookie).as_slice())
     .fetch_optional(tx.conn())
     .await?;
-    let Some((id, last_seen_at, idle_expires_at, absolute_expires_at, csrf_secret, has_admin)) =
+    let Some((id, last_seen_at, idle_expires_at, absolute_expires_at, csrf_secret, sid, admin_sid)) =
         row
     else {
         tx.commit().await?;
@@ -308,7 +329,8 @@ pub(crate) async fn for_api(
     tx.commit().await?;
     Ok(Some(ApiSession {
         id,
-        has_admin,
+        sid,
+        admin_sid,
         csrf_token: csrf_token(&csrf_secret),
     }))
 }
@@ -367,6 +389,50 @@ pub(crate) async fn store_refresh(
         .execute(tx.conn())
         .await?;
     Ok(())
+}
+
+/// Puts `grant`'s family, whose refresh token is `refresh`, in place of
+/// `family` of session `id`, under a lock on its row; returns the refresh token of the family it replaces, if
+/// that opens, or `None` (outer) when the session is gone. Replacing the
+/// household family also replaces the session's scopes.
+pub(crate) async fn replace_family(
+    bff: &BffServices,
+    id: Uuid,
+    family: Family,
+    grant: &WebGrant,
+    refresh: &str,
+) -> Result<Option<Option<zeroize::Zeroizing<String>>>, StoreError> {
+    let sealed = bff
+        .sealer
+        .seal(family.purpose(), id.as_bytes(), refresh.as_bytes())
+        .map_err(|_| StoreError::Seal)?;
+    let mut tx = bff.db.instance_tx().await?;
+    let old = match lock_refresh(bff, &mut tx, id, family).await {
+        Ok(old) => old,
+        Err(StoreError::Open) => None,
+        Err(error) => return Err(error),
+    };
+    let query = match family {
+        Family::Household => {
+            "UPDATE core.web_sessions SET refresh_sealed = $2, sid = $3, auth_time = $4, \
+               scopes = $5 WHERE id = $1"
+        }
+        Family::Admin => {
+            "UPDATE core.web_sessions SET admin_refresh_sealed = $2, admin_sid = $3, \
+               admin_auth_time = $4 WHERE id = $1"
+        }
+    };
+    let mut update = sqlx::query(query)
+        .bind(id)
+        .bind(sealed)
+        .bind(grant.sid)
+        .bind(grant.auth_time);
+    if family == Family::Household {
+        update = update.bind(&grant.scopes);
+    }
+    let replaced = update.execute(tx.conn()).await?.rows_affected() == 1;
+    tx.commit().await?;
+    Ok(replaced.then_some(old))
 }
 
 /// Ends `family` of session `id`, whose refresh identity refused: the
