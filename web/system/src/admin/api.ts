@@ -59,3 +59,18 @@ export interface AccountQuota {
   readonly used_bytes: number;
   readonly reserved_bytes: number;
 }
+
+/** A reindex run (search-and-activity, `POST /api/v1/search/reindex`). */
+export interface ReindexRun {
+  readonly id: string;
+  readonly state: "queued" | "running" | "completed" | "failed";
+}
+
+/**
+ * `GET`/`PUT /api/v1/search/settings`. `language` is `simple` or one of discovery's
+ * `search.languages`; a `PUT` may answer with the reindex it started (assumed).
+ */
+export interface SearchSettings {
+  readonly language: string;
+  readonly reindex?: ReindexRun;
+}
