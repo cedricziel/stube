@@ -42,8 +42,17 @@ impl Readiness {
     }
 
     /// Startup completed: serve every route.
+    /// Has no effect once shutdown began: a stopping server never becomes ready.
     pub fn set_ready(&self) {
-        self.0.store(READY, Ordering::Release);
+        let _ = self
+            .0
+            .compare_exchange(STARTING, READY, Ordering::AcqRel, Ordering::Acquire);
+    }
+
+    /// A server that is ready from the start, for routers without a startup phase.
+    #[must_use]
+    pub fn ready() -> Self {
+        Self(Arc::new(AtomicU8::new(READY)))
     }
 
     /// Shutdown began.
@@ -221,24 +230,40 @@ async fn wait_for_database(db: &Db, timeout: Duration) -> Result<(), StartupErro
     let deadline = Instant::now() + timeout;
     let mut delay = Duration::from_millis(100);
     loop {
-        // Each attempt gets only the time left, so the wait never exceeds `timeout`.
+        // A fresh connection per attempt, bounded by the time left, so the real cause
+        // (refused, unknown host, starting up) is kept and the wait never overruns.
         let left = deadline.saturating_duration_since(Instant::now());
-        let attempt = match tokio::time::timeout(left, sqlx_ping(db)).await {
+        let attempt = match tokio::time::timeout(left.min(PROBE_CONNECT), connect_once(db)).await {
             Ok(result) => result,
             Err(_) => Err(DbError::from(stube_sdk::db::sqlx::Error::PoolTimedOut)),
         };
-        match attempt {
-            Ok(()) => return Ok(()),
-            Err(error) if Instant::now() + delay >= deadline => {
-                return Err(StartupError::Unreachable(timeout, error));
-            }
-            Err(error) => {
-                tracing::info!(%error, "waiting for the database");
-                tokio::time::sleep(delay).await;
-                delay = (delay * 2).min(Duration::from_secs(2));
-            }
+        let Err(error) = attempt else {
+            return Ok(());
+        };
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(StartupError::Unreachable(timeout, error));
         }
+        tracing::info!(%error, "waiting for the database");
+        tokio::time::sleep(delay.min(left)).await;
+        delay = (delay * 2).min(Duration::from_secs(2));
     }
+}
+
+/// How long one connection attempt may take while waiting for the database.
+const PROBE_CONNECT: Duration = Duration::from_secs(5);
+
+/// Opens one connection outside the pool and runs `SELECT 1` on it.
+async fn connect_once(db: &Db) -> Result<(), DbError> {
+    use stube_sdk::db::sqlx::{ConnectOptions as _, Connection as _};
+
+    let options = db.pool().connect_options();
+    let mut connection = options.connect().await?;
+    stube_sdk::db::sqlx::query("SELECT 1")
+        .execute(&mut connection)
+        .await?;
+    connection.close().await?;
+    Ok(())
 }
 
 async fn sqlx_ping(db: &Db) -> Result<(), DbError> {

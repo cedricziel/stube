@@ -6,7 +6,7 @@ use std::process::ExitCode;
 use stube::config::{ConfigError, ConfigSections, CoreConfig, Sources};
 use stube::core_module::CoreModule;
 use stube::discovery::Discovery;
-use stube::startup::{self, Health, Readiness, with_readiness_gate};
+use stube::startup::{self, Health, Readiness};
 use stube::telemetry::{Redactor, Telemetry};
 use stube_sdk::{ModulesConfig, Registry};
 
@@ -80,22 +80,39 @@ async fn serve(core: &CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
 
     let readiness = Readiness::new();
     let health = Health::new(readiness.clone());
-    let app = with_readiness_gate(stube::app(discovery, health.routes()), readiness.clone());
+    let app = stube::app_with_readiness(discovery, health.routes(), readiness.clone());
+
+    // One shutdown signal for both the server and a startup still in progress.
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    tokio::spawn(async move {
+        shutdown_signal().await;
+        let _ = stop.send(true);
+    });
+    let mut server_stopped = stopped.clone();
     let stopping = readiness.clone();
-    let server = tokio::spawn(
+    let mut server = tokio::spawn(
         axum::serve(listener, app)
             .with_graceful_shutdown(async move {
-                shutdown_signal().await;
+                let _ = server_stopped.wait_for(|stop| *stop).await;
                 stopping.set_stopping();
             })
             .into_future(),
     );
 
-    let db = match startup::start(core, &health).await {
-        Ok(db) => db,
-        Err(error) => {
-            server.abort();
-            return Err(error.into());
+    let mut startup_stopped = stopped;
+    let db = tokio::select! {
+        result = startup::start(core, &health) => match result {
+            Ok(db) => db,
+            Err(error) => {
+                server.abort();
+                return Err(error.into());
+            }
+        },
+        _ = startup_stopped.wait_for(|stop| *stop) => {
+            readiness.set_stopping();
+            tracing::info!("shutdown requested during startup");
+            (&mut server).await??;
+            return Ok(());
         }
     };
     let outcome = server.await;

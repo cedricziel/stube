@@ -11,13 +11,13 @@ use std::net::TcpListener;
 use std::process::Output;
 use std::time::Duration;
 
-use common::{Killed, closed_port, get, server, wait_for};
+use common::{closed_port, get, server, spawn, wait_for};
 
 #[test]
 fn routes_return_not_ready_with_retry_after_during_startup() {
     let addr = format!("127.0.0.1:{}", closed_port());
     let url = format!("postgres://stube:secret@127.0.0.1:{}/stube", closed_port());
-    let _child = Killed(server(&addr, Some(&url), "60s").spawn().unwrap());
+    let mut child = spawn(&addr, Some(&url), "60s");
 
     let health = wait_for(&addr, "/healthz", Duration::from_secs(30), |_| true);
     assert!(health.starts_with("HTTP/1.1 200"), "{health}");
@@ -32,13 +32,18 @@ fn routes_return_not_ready_with_retry_after_during_startup() {
         discovery.contains("urn:stube:problem:not-ready"),
         "{discovery}"
     );
+
+    // Shutdown does not wait for a startup that cannot finish.
+    let status = child.terminate(Duration::from_secs(10));
+    assert!(status.is_some_and(|s| s.success()), "{status:?}");
 }
 
 #[test]
 fn missing_database_url_names_the_env_var() {
     let addr = format!("127.0.0.1:{}", closed_port());
 
-    let output = server(&addr, None, "1s").output().unwrap();
+    let (mut command, _dir) = server(&addr, None, "1s");
+    let output = command.output().unwrap();
 
     assert_eq!(output.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -58,7 +63,7 @@ fn refused_connection_error_hides_password() {
         status,
         stdout,
         stderr,
-    } = server(&addr, Some(&url), "1s").output().unwrap();
+    } = server(&addr, Some(&url), "1s").0.output().unwrap();
 
     assert_eq!(status.code(), Some(1));
     let logs = format!(
@@ -67,5 +72,6 @@ fn refused_connection_error_hides_password() {
         String::from_utf8_lossy(&stderr)
     );
     assert!(logs.contains("database"), "{logs}");
+    assert!(logs.to_lowercase().contains("refused"), "{logs}");
     assert!(!logs.contains("hunter2"), "{logs}");
 }

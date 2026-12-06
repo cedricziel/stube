@@ -9,7 +9,7 @@ mod common;
 
 use std::time::Duration;
 
-use common::{Killed, closed_port, get, server, wait_for};
+use common::{closed_port, get, spawn, wait_for};
 use stube_db::testing::TestDb;
 use stube_sdk::db::sqlx::{self, Connection as _};
 
@@ -21,7 +21,7 @@ fn status(response: &str) -> &str {
 async fn ready_after_startup() {
     let db = TestDb::new().await.unwrap();
     let addr = format!("127.0.0.1:{}", closed_port());
-    let _server = Killed(server(&addr, Some(db.url()), "30s").spawn().unwrap());
+    let mut server = spawn(&addr, Some(db.url()), "30s");
 
     let ready = wait_for(&addr, "/readyz", Duration::from_secs(60), |r| {
         status(r) == "200"
@@ -30,6 +30,8 @@ async fn ready_after_startup() {
     assert!(ready.contains(r#"{"status":"ready"}"#), "{ready}");
     let discovery = get(&addr, "/.well-known/stube").unwrap();
     assert_eq!(status(&discovery), "200", "{discovery}");
+    let exit = server.terminate(Duration::from_secs(10));
+    assert!(exit.is_some_and(|s| s.success()), "{exit:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -43,7 +45,7 @@ async fn not_ready_while_migrating() {
         .await
         .unwrap();
     let addr = format!("127.0.0.1:{}", closed_port());
-    let _server = Killed(server(&addr, Some(db.url()), "30s").spawn().unwrap());
+    let _server = spawn(&addr, Some(db.url()), "30s");
 
     let pending = wait_for(&addr, "/readyz", Duration::from_secs(60), |r| {
         r.contains(r#""database":"ok""#)
@@ -62,7 +64,7 @@ async fn not_ready_while_migrating() {
 async fn not_ready_when_database_stops() {
     let db = TestDb::new().await.unwrap();
     let addr = format!("127.0.0.1:{}", closed_port());
-    let _server = Killed(server(&addr, Some(db.url()), "30s").spawn().unwrap());
+    let _server = spawn(&addr, Some(db.url()), "30s");
     wait_for(&addr, "/readyz", Duration::from_secs(60), |r| {
         status(r) == "200"
     });

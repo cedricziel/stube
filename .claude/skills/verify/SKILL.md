@@ -33,20 +33,27 @@ trap cleanup EXIT
 
 if [ -n "${STUBE_TEST_DATABASE_URL:-}" ]; then
   admin_psql() { psql "$STUBE_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -q "$@"; }
-  db_host_port=$(python3 -c 'import sys, urllib.parse as u; p=u.urlsplit(sys.argv[1]); print(f"{p.hostname}:{p.port or 5432}")' "$STUBE_TEST_DATABASE_URL")
+  admin_url="$STUBE_TEST_DATABASE_URL"
 else
   db_port=$(free_port)
   container=$(docker run -d --rm -e POSTGRES_PASSWORD=postgres -p "127.0.0.1:$db_port:5432" pgvector/pgvector:pg16)
   admin_psql() { docker exec -i "$container" psql -U postgres -v ON_ERROR_STOP=1 -q "$@"; }
-  for _ in $(seq 100); do admin_psql -c 'SELECT 1' >/dev/null 2>&1 && break; sleep 0.2; done
-  db_host_port="127.0.0.1:$db_port"
+  # Over TCP: the image's init-time server listens on the socket only, then restarts.
+  for _ in $(seq 150); do docker exec "$container" pg_isready -q -h 127.0.0.1 && break; sleep 0.2; done
+  admin_url="postgres://postgres:postgres@127.0.0.1:$db_port/postgres"
 fi
 admin_psql -c "CREATE ROLE $name LOGIN PASSWORD '$password'" -c "CREATE DATABASE $name"
 admin_psql -c "GRANT CONNECT, CREATE ON DATABASE $name TO $name" -c "REVOKE TEMPORARY ON DATABASE $name FROM PUBLIC"
 
 STUBE_SERVER__LISTEN=127.0.0.1:$port \
 STUBE_SERVER__DATA_DIR="$work/data" \
-STUBE_DATABASE__URL="postgres://$name:$password@$db_host_port/$name" \
+STUBE_DATABASE__URL="$(python3 -c '
+import sys, urllib.parse as u
+url, name, password = sys.argv[1:]
+p = u.urlsplit(url)
+host = p.netloc.rsplit("@", 1)[-1]  # keeps [ipv6] brackets and the port
+print(u.urlunsplit(p._replace(netloc=f"{name}:{password}@{host}", path="/" + name)))
+' "$admin_url" "$name" "$password")" \
 RUST_LOG=warn "$bin" >"$work/server.log" 2>&1 &
 pid=$!
 
@@ -72,8 +79,6 @@ grep -qi '^content-type: application/problem+json' "$work/h"
 if grep -qF "$password" "$work/server.log"; then echo "database password leaked into the log"; exit 1; fi
 echo "verify: ok"
 ```
-
-The trap deletes the server log on exit. To investigate a failure, run `./target/debug/stube` by hand with `RUST_LOG=debug`.
 
 ## Keep this current
 
