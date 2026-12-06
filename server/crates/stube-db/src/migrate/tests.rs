@@ -258,3 +258,51 @@ fn unterminated_comment_or_identifier_is_rejected() {
     rejected("/* never closed", "unterminated");
     rejected("CREATE TABLE \"items (x int)", "unterminated");
 }
+
+#[test]
+fn review_bypasses_are_rejected() {
+    let body = |code: &str| {
+        format!("CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN {code}; END $$")
+    };
+    rejected(
+        &body("UPDATE pg_settings SET setting = 'x' WHERE name = 'stube.household_id'"),
+        "pg_settings",
+    );
+    rejected(
+        "CREATE FUNCTION f() RETURNS text LANGUAGE sql AS $$ SELECT \"set_config\"('a', 'b', false) $$",
+        "set_config",
+    );
+    rejected(
+        "CREATE VIEW v AS SELECT \"query_to_xml\"('SELECT 1', true, true, '')",
+        "query_to_xml",
+    );
+    rejected(
+        &body("ALTER ROLE CURRENT_USER SET stube.household_id = 'x'"),
+        "ALTER ROLE",
+    );
+    rejected(
+        &body("CREATE FUNCTION g() RETURNS text LANGUAGE sql AS 'SELECT 1'"),
+        "function definition inside a function body",
+    );
+    rejected("COMMIT; CREATE TABLE escaped (x int)", "COMMIT");
+    rejected("SAVEPOINT a", "SAVEPOINT");
+    rejected("ALTER ROUTINE f() SET stube.household_id = 'x'", "SET");
+    rejected("EXPLAIN ANALYZE DELETE FROM items", "EXPLAIN");
+    rejected(
+        "CREATE VIEW v AS SELECT * FROM U&\"\\0063ore\".households",
+        "Unicode",
+    );
+    rejected(&body("RESET stube.scope"), "RESET");
+    rejected("RESET ALL", "RESET");
+    rejected("ALTER ROLE stube RESET ALL", "ALTER ROLE");
+}
+
+#[test]
+fn storage_parameter_reset_and_string_defaults_are_allowed() {
+    check(
+        "ALTER TABLE items RESET (fillfactor);
+         ALTER TABLE items ALTER COLUMN name RESET (n_distinct);
+         CREATE FUNCTION f(a text DEFAULT 'don''t') RETURNS int LANGUAGE sql AS $$ SELECT 1 $$;",
+    )
+    .unwrap();
+}

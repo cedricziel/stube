@@ -9,10 +9,43 @@
 //! everything that could change a setting and so move a transaction into
 //! another household.
 
-/// Statement kinds refused at the top level of a migration: data changes,
-/// and statements that change a setting or run a prepared statement.
+/// Statement kinds refused at the top level of a migration: data changes
+/// (`EXPLAIN ANALYZE` runs its statement), statements that change a setting
+/// or run a prepared statement, and transaction control, which would end the
+/// migration's transaction.
 const REFUSED_STATEMENTS: &[&str] = &[
-    "insert", "update", "delete", "merge", "copy", "do", "truncate", "set", "execute",
+    "insert",
+    "update",
+    "delete",
+    "merge",
+    "copy",
+    "do",
+    "truncate",
+    "explain",
+    "set",
+    "reset",
+    "execute",
+    "prepare",
+    "begin",
+    "start",
+    "commit",
+    "end",
+    "rollback",
+    "abort",
+    "savepoint",
+    "release",
+];
+
+/// Built-in names refused everywhere: they change settings or run a query
+/// given as text.
+const REFUSED_NAMES: &[&str] = &[
+    "set_config",
+    "pg_settings",
+    "query_to_xml",
+    "query_to_xmlschema",
+    "query_to_xml_and_xmlschema",
+    "cursor_to_xml",
+    "cursor_to_xmlschema",
 ];
 
 /// Data-modifying statements refused inside a top-level `WITH`.
@@ -24,15 +57,6 @@ const CORE_HELPERS: &[&str] = &[
     "enable_instance_scope",
     "current_household",
     "in_instance_scope",
-];
-
-/// Built-ins that run a query given as text.
-const QUERY_RUNNERS: &[&str] = &[
-    "query_to_xml",
-    "query_to_xmlschema",
-    "query_to_xml_and_xmlschema",
-    "cursor_to_xml",
-    "cursor_to_xmlschema",
 ];
 
 /// Keywords after which a PL/pgSQL statement starts. Any other identifier
@@ -106,23 +130,30 @@ fn check_statement(schema: &str, tokens: &[Token]) -> Result<(), String> {
         ["create", "function" | "procedure", ..]
             | ["create", "or", "replace", "function" | "procedure", ..]
     );
-    if words.contains(&"set") {
-        if routine || matches!(words.as_slice(), ["alter", "function" | "procedure", ..]) {
-            return Err("SET clause on a function or procedure".into());
-        }
-        if matches!(
-            words.as_slice(),
-            ["alter", "role" | "user" | "database", ..]
-        ) {
-            return Err("ALTER ROLE or DATABASE … SET".into());
-        }
+    let routine_alter = matches!(
+        words.as_slice(),
+        ["alter", "function" | "procedure" | "routine", ..]
+    );
+    if (routine || routine_alter) && words.contains(&"set") {
+        return Err("SET clause on a function or procedure".into());
     }
-    for token in tokens {
+    if matches!(
+        words.as_slice(),
+        ["alter", "role" | "user" | "database", ..]
+    ) && words.iter().any(|w| *w == "set" || *w == "reset")
+    {
+        return Err("ALTER ROLE or DATABASE … SET or RESET".into());
+    }
+    for (i, token) in tokens.iter().enumerate() {
+        let after_as = i.checked_sub(1).is_some_and(|p| tokens[p].is_word("as"));
         match token {
             Token::Dollar(_) if !routine => {
                 return Err("dollar-quoted code outside a function or procedure definition".into());
             }
-            Token::Dollar(body) | Token::Str(body) if routine => check_body(schema, body)?,
+            // The body follows `AS`; other literals (defaults) are data.
+            Token::Dollar(body) | Token::Str(body) if routine && after_as => {
+                check_body(schema, body)?;
+            }
             _ => {}
         }
     }
@@ -134,21 +165,35 @@ fn check_statement(schema: &str, tokens: &[Token]) -> Result<(), String> {
 fn check_body(schema: &str, body: &str) -> Result<(), String> {
     let tokens = tokenize(body)?;
     for (i, token) in tokens.iter().enumerate() {
-        if token.is_word("execute") {
+        let previous = i.checked_sub(1).map(|p| &tokens[p]);
+        let Some(word) = token.word() else {
+            continue;
+        };
+        if word == "execute" {
             return Err("EXECUTE in a function body".into());
         }
-        if token.is_word("set") {
-            let starts_statement = match i.checked_sub(1).map(|p| &tokens[p]) {
+        if word == "set" || word == "reset" {
+            let starts_statement = match previous {
                 Some(Token::Word(w)) => BODY_STATEMENT_STARTS.contains(&w.as_str()),
                 Some(Token::Quoted(_)) => false,
                 _ => true,
             };
             if starts_statement {
-                return Err("SET statement in a function body".into());
+                return Err(format!(
+                    "{} statement in a function body",
+                    word.to_uppercase()
+                ));
             }
         }
-        if let Token::Dollar(inner) = token {
-            check_body(schema, inner)?;
+        let after_ddl =
+            previous.is_some_and(|p| ["create", "alter", "replace"].iter().any(|k| p.is_word(k)));
+        if after_ddl && ["function", "procedure", "routine"].contains(&word) {
+            return Err("function definition inside a function body".into());
+        }
+        if previous.is_some_and(|p| p.is_word("alter"))
+            && ["role", "user", "database"].contains(&word)
+        {
+            return Err("ALTER ROLE or DATABASE inside a function body".into());
         }
     }
     check_constructs(schema, &tokens)
@@ -158,10 +203,16 @@ fn check_body(schema: &str, body: &str) -> Result<(), String> {
 fn check_constructs(schema: &str, tokens: &[Token]) -> Result<(), String> {
     for (i, token) in tokens.iter().enumerate() {
         let next = tokens.get(i + 1);
+        // Quoted names count too: `"set_config"(…)` calls the built-in.
+        if let Some(name) = token.ident()
+            && (REFUSED_NAMES.contains(&name) || name.starts_with("dblink"))
+        {
+            return Err(format!(
+                "{name}, which changes settings or runs a query given as text"
+            ));
+        }
         if let Some(word) = token.word() {
             match word {
-                "set_config" => return Err("set_config".into()),
-                "reset" => return Err("RESET".into()),
                 "security" if next.is_some_and(|n| n.is_word("definer")) => {
                     return Err("SECURITY DEFINER".into());
                 }
@@ -188,9 +239,6 @@ fn check_constructs(schema: &str, tokens: &[Token]) -> Result<(), String> {
                     if let Some(language) = language.filter(|l| l != "sql" && l != "plpgsql") {
                         return Err(format!("LANGUAGE {language}"));
                     }
-                }
-                _ if QUERY_RUNNERS.contains(&word) || word.starts_with("dblink") => {
-                    return Err(format!("{word}, which runs a query given as text"));
                 }
                 _ => {}
             }
@@ -264,6 +312,10 @@ fn tokenize(sql: &str) -> Result<Vec<Token>, String> {
                 i += 1;
             }
             let word: String = chars[start..i].iter().collect::<String>().to_lowercase();
+            // U&"…" and U&'…' hide names behind escapes; refuse them.
+            if word == "u" && chars.get(i) == Some(&'&') {
+                return Err("Unicode escape identifier or string (U&)".into());
+            }
             // E'…' is a string with backslash escapes.
             if word == "e" && chars.get(i) == Some(&'\'') {
                 let (text, end) = quoted(&chars, i + 1, '\'', true)?;
