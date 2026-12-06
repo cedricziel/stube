@@ -10,7 +10,7 @@
   let current = $state(access?.current());
 
   function choose(change: Partial<Appearance>): void {
-    if (!access || !current) return;
+    if (!access) return;
     access.set(change);
     current = access.current();
   }
