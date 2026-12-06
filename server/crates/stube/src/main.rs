@@ -2,9 +2,12 @@
 
 use std::process::ExitCode;
 
+use std::future::IntoFuture as _;
 use stube::config::{ConfigError, ConfigSections, CoreConfig, Sources};
 use stube::core_module::CoreModule;
+
 use stube::discovery::Discovery;
+use stube::startup::{self, Readiness, with_readiness_gate};
 use stube::telemetry::{Redactor, Telemetry};
 use stube_sdk::{ModulesConfig, Registry};
 
@@ -64,25 +67,58 @@ fn report_startup_error(error: &dyn std::fmt::Display) {
     eprintln!("stube: {error}");
 }
 
-async fn serve(core: &CoreConfig) -> std::io::Result<()> {
+/// Binds, then runs the startup sequence while the listener already answers
+/// (`not-ready` until startup completes), then serves until SIGINT/SIGTERM.
+async fn serve(core: &CoreConfig) -> Result<(), Box<dyn std::error::Error>> {
     let listener = tokio::net::TcpListener::bind(core.server.listen).await?;
     tracing::info!(addr = %listener.local_addr()?, "stube listening");
 
     let mut registry = Registry::default();
-    registry
-        .register_core(Box::new(CoreModule::new()))
-        .map_err(std::io::Error::other)?;
+    registry.register_core(Box::new(CoreModule::new()))?;
     // Group 12 registers the compiled-in modules and reads their `enabled` keys.
-    let order = registry
-        .resolve(&ModulesConfig::default())
-        .map_err(std::io::Error::other)?;
-    let discovery = Discovery::builder(core.public_url.clone(), &order)
-        .build()
-        .map_err(std::io::Error::other)?;
+    let order = registry.resolve(&ModulesConfig::default())?;
+    let discovery = Discovery::builder(core.public_url.clone(), &order).build()?;
 
-    axum::serve(listener, stube::app(discovery, axum::Router::new()))
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
-        .await
+    let readiness = Readiness::new();
+    let app = with_readiness_gate(
+        stube::app(discovery, axum::Router::new()),
+        readiness.clone(),
+    );
+    let stopping = readiness.clone();
+    let server = tokio::spawn(
+        axum::serve(listener, app)
+            .with_graceful_shutdown(async move {
+                shutdown_signal().await;
+                stopping.set_stopping();
+            })
+            .into_future(),
+    );
+
+    if let Err(error) = startup::start(core, &readiness).await {
+        server.abort();
+        return Err(error.into());
+    }
+    server.await??;
+    Ok(())
+}
+
+async fn shutdown_signal() {
+    let ctrl_c = tokio::signal::ctrl_c();
+    #[cfg(unix)]
+    {
+        let Ok(mut term) =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        else {
+            let _ = ctrl_c.await;
+            return;
+        };
+        tokio::select! {
+            _ = ctrl_c => {}
+            _ = term.recv() => {}
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = ctrl_c.await;
+    }
 }

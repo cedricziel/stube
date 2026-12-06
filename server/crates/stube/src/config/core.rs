@@ -122,6 +122,8 @@ pub struct CoreConfig {
     pub observability: ObservabilityConfig,
     /// The validated `server.public_url`, defaulted on a loopback listener.
     pub public_url: Url,
+    /// The required `database.url`.
+    pub database_url: Secret,
 }
 
 impl CoreConfig {
@@ -161,11 +163,20 @@ impl CoreConfig {
                 reason: e.to_string(),
             });
         }
+        let database: DatabaseConfig = config.section("database")?;
+        let Some(database_url) = database.url.clone() else {
+            return Err(ConfigError::Missing {
+                key: "database.url".into(),
+                var: "STUBE_DATABASE__URL".into(),
+                reason: "the server stores everything in PostgreSQL".into(),
+            });
+        };
         Ok(Self {
             server,
-            database: config.section("database")?,
+            database,
             observability,
             public_url,
+            database_url,
         })
     }
 }

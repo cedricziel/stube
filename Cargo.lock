@@ -1986,6 +1986,7 @@ dependencies = [
  "serde",
  "serde_ignored",
  "serde_json",
+ "stube-db",
  "stube-sdk",
  "tempfile",
  "thiserror",

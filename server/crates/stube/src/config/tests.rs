@@ -12,7 +12,12 @@ struct Fixture {
     env: BTreeMap<String, String>,
 }
 
+/// A fixture with `database.url` set, as the server requires.
 fn fixture() -> Fixture {
+    bare_fixture().env("STUBE_DATABASE__URL", "postgres://stube@localhost/stube")
+}
+
+fn bare_fixture() -> Fixture {
     Fixture {
         dir: TempDir::new().unwrap(),
         env: BTreeMap::new(),
@@ -191,7 +196,7 @@ fn parses_config_argument() {
 
 #[test]
 fn secret_from_file_strips_one_newline() {
-    let fx = fixture();
+    let fx = bare_fixture();
     let file = fx.path("db");
     std::fs::write(&file, "postgres://db/stube\n\n").unwrap();
     let fx = fx.env("STUBE_DATABASE__URL_FILE", file.to_str().unwrap());
@@ -213,7 +218,7 @@ fn secret_and_file_variant_together_is_an_error() {
 
 #[test]
 fn unreadable_secret_file_names_path() {
-    let fx = fixture();
+    let fx = bare_fixture();
     let missing = fx.path("missing");
     let fx = fx.env("STUBE_DATABASE__URL_FILE", missing.to_str().unwrap());
 
@@ -378,7 +383,7 @@ fn env_secret_is_taken_verbatim() {
 
 #[test]
 fn section_given_as_scalar_is_an_error() {
-    let fx = fixture().file("database = \"postgres://db/stube\"\n");
+    let fx = bare_fixture().file("database = \"postgres://db/stube\"\n");
 
     let err = fx.core().unwrap_err().to_string();
     assert!(err.contains("`database`"), "{err}");
@@ -406,7 +411,7 @@ fn invalid_log_filter_is_an_error() {
 
 #[test]
 fn relative_secret_file_resolves_against_working_directory() {
-    let fx = fixture();
+    let fx = bare_fixture();
     std::fs::write(fx.path("db"), "postgres://db/stube\n").unwrap();
     let fx = fx.env("STUBE_DATABASE__URL_FILE", "db");
 
@@ -429,4 +434,13 @@ fn secret_values_lists_configured_secrets_only() {
     secrets.sort();
 
     assert_eq!(secrets, ["postgres://u:p@db", "tok-12345"]);
+}
+
+#[test]
+fn missing_database_url_is_an_error() {
+    let err = bare_fixture().core().unwrap_err().to_string();
+    assert!(
+        err.contains("database.url") && err.contains("STUBE_DATABASE__URL"),
+        "{err}"
+    );
 }

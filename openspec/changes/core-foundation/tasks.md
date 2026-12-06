@@ -78,7 +78,7 @@ Each group is one PR (under ~500 changed lines). Within a task, write the named 
 
 ## 11. Server startup and readiness (`stube`)
 
-- [ ] 11.1 Make `database.url` required; implement the startup sequence (bind, wait for DB, role and `TEMP` checks, migrate, invariants, master key, start, Ready) and the readiness gate; prove with failing tests `tests/startup.rs::routes_return_not_ready_with_retry_after_during_startup`, `tests/startup.rs::missing_database_url_names_the_env_var`, `tests/startup.rs::refused_connection_error_hides_password`
+- [x] 11.1 Make `database.url` required; implement the startup sequence (bind, wait for DB, role and `TEMP` checks, migrate, invariants, master key, start, Ready) and the readiness gate; prove with failing tests `tests/startup.rs::routes_return_not_ready_with_retry_after_during_startup`, `tests/startup.rs::missing_database_url_names_the_env_var`, `tests/startup.rs::refused_connection_error_hides_password`
 - [ ] 11.2 Add `/readyz` with cached DB probe and `checks`; prove with failing tests `tests/readyz.rs::ready_after_startup`, `tests/readyz.rs::not_ready_while_migrating`, `tests/readyz.rs::not_ready_when_database_stops` (after the 1 s probe cache expires), `tests::healthz_ok_while_database_down`
 - [ ] 11.3 Update `.claude/skills/verify/SKILL.md` to start a throwaway Postgres container with a non-superuser role and `TEMP` revoked, a temporary data dir, and check `/readyz`; update `CLAUDE.md` run instructions; verify by running the skill script end to end
 
