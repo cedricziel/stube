@@ -14,6 +14,7 @@ export { default as Popover } from "./Popover.svelte";
 export { default as ProblemView } from "./ProblemView.svelte";
 export { default as ProgressBar } from "./ProgressBar.svelte";
 export { default as RadioGroup } from "./RadioGroup.svelte";
+export { default as SchemaForm } from "./SchemaForm.svelte";
 export { default as Select } from "./Select.svelte";
 export { default as Spinner } from "./Spinner.svelte";
 export { default as Switch } from "./Switch.svelte";
@@ -21,6 +22,11 @@ export { default as Tabs } from "./Tabs.svelte";
 export { default as TextField } from "./TextField.svelte";
 export { default as Toolbar } from "./Toolbar.svelte";
 export { default as Tooltip } from "./Tooltip.svelte";
+export {
+  mergePatch,
+  type Field as SchemaField,
+  type JsonSchema,
+} from "./schema-form.ts";
 export { presentProblem, type ProblemPresentation } from "./problem.ts";
 export type {
   BreadcrumbItem,
