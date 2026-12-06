@@ -8,6 +8,7 @@ use http::HeaderValue;
 
 mod bff;
 mod bundles;
+pub mod desktop;
 pub mod config;
 pub mod manifest;
 mod migrations;
