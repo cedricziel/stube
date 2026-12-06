@@ -85,9 +85,10 @@ async function post(
   path: string,
   body: unknown,
   signal: AbortSignal,
+  method: "POST" | "PATCH" = "POST",
 ): Promise<Response> {
   return send(api, path, {
-    method: "POST",
+    method,
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
     signal,
@@ -440,4 +441,35 @@ export async function deleteUpload(
   location: string,
 ): Promise<void> {
   await send(api, location, { method: "DELETE" });
+}
+
+/** Moves a node into `parent` (spec `files-tree`, "Rename and move"); a taken name fails. */
+export async function moveNode(
+  api: ApiAccess,
+  id: string,
+  parent: string,
+  signal: AbortSignal,
+): Promise<void> {
+  await post(
+    api,
+    `${BASE}/nodes/${encodeURIComponent(id)}`,
+    { parent },
+    signal,
+    "PATCH",
+  );
+}
+
+/** Copies a node into `parent`; a taken name gets a free ` (n)` suffix. */
+export async function copyNode(
+  api: ApiAccess,
+  id: string,
+  parent: string,
+  signal: AbortSignal,
+): Promise<void> {
+  await post(
+    api,
+    `${BASE}/nodes/${encodeURIComponent(id)}/copy`,
+    { parent, on_conflict: "rename" },
+    signal,
+  );
 }

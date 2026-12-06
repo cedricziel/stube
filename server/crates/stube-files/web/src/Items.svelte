@@ -19,6 +19,7 @@
     onopen,
     tapToOpen = false,
     formats,
+    attach,
   }: {
     /** Already filtered and sorted. */
     items: readonly FileNode[];
@@ -32,6 +33,8 @@
     /** On a touch screen a tap opens; a double tap zooms instead of activating. */
     tapToOpen?: boolean;
     formats: Formats;
+    /** Runs for each row's element, e.g. to make it draggable; a returned function cleans up. */
+    attach?: ((el: HTMLElement, item: FileNode) => unknown) | undefined;
   } = $props();
 
   const COLUMNS: readonly [SortKey, string][] = [
@@ -55,6 +58,8 @@
     key: (item: FileNode) => item.id,
     textOf: (item: FileNode) => item.name,
     onactivate: onopen,
+    selection: "multiple" as const,
+    dragSource: attach,
   });
 </script>
 

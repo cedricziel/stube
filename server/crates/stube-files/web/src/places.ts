@@ -72,6 +72,8 @@ export interface Place {
   readonly icon: IconName;
   /** The module-relative route it opens. */
   readonly path: string;
+  /** The folder a drop on it lands in: a space's root. */
+  readonly folder?: string;
 }
 
 export interface Entry {
