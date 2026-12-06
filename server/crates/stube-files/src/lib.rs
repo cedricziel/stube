@@ -2,6 +2,8 @@
 //! and the web desktop. The web UI lives in `web/`.
 
 pub mod config;
+pub mod names;
+pub mod tree;
 
 use stube_sdk::{BoxFuture, Capability, Manifest, Migration, Module, ModuleCtx, ModuleError};
 

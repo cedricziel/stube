@@ -1,0 +1,485 @@
+//! Tree primitives (files design D4, D5 and D27): the ancestor chain, liveness, depth, the
+//! visible path and sibling name conflicts.
+
+use std::collections::HashSet;
+
+use http::StatusCode;
+use stube_sdk::authz::{Authz, ObjectRef};
+use stube_sdk::db::sqlx;
+use stube_sdk::scope::HouseholdTx;
+use stube_sdk::{BoxFuture, Principal, Problem};
+use uuid::Uuid;
+
+use crate::names::{MAX_NAME_BYTES, Name, name_key};
+
+/// The deepest a node may sit below its space root (the root is at depth 0).
+pub const MAX_DEPTH: usize = 64;
+
+/// The most ` (n)` suffixes `rename` tries.
+const MAX_RENAMES: u32 = 1000;
+
+/// Whether a node is a folder or a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// A folder.
+    Folder,
+    /// A file.
+    File,
+}
+
+impl Kind {
+    fn parse(kind: &str) -> Result<Self, Problem> {
+        match kind {
+            "folder" => Ok(Self::Folder),
+            "file" => Ok(Self::File),
+            _ => Err(Problem::internal(&UnknownKind(kind.to_owned()))),
+        }
+    }
+
+    /// The authorization type, e.g. `files/folder`.
+    #[must_use]
+    pub const fn type_name(self) -> &'static str {
+        match self {
+            Self::Folder => "files/folder",
+            Self::File => "files/file",
+        }
+    }
+
+    /// The `<type>` segment of the node's global ID.
+    #[must_use]
+    pub const fn segment(self) -> &'static str {
+        match self {
+            Self::Folder => "folder",
+            Self::File => "file",
+        }
+    }
+}
+
+/// A `kind` column value this code does not know.
+#[derive(Debug, thiserror::Error)]
+#[error("unknown node kind `{0}`")]
+struct UnknownKind(String);
+
+/// One node of an ancestor chain.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ancestor {
+    /// The node id.
+    pub id: Uuid,
+    /// Folder or file.
+    pub kind: Kind,
+    /// The node's name.
+    pub name: String,
+    /// Its parent; `None` for a space root.
+    pub parent: Option<Uuid>,
+    /// Whether the node itself is in the trash.
+    pub trashed: bool,
+}
+
+impl Ancestor {
+    /// The node's authorization object.
+    #[must_use]
+    pub fn object(&self) -> ObjectRef {
+        ObjectRef::new(self.kind.type_name(), self.id)
+    }
+
+    /// The node's global ID, `stube:files:<folder|file>:<uuid>`.
+    #[must_use]
+    pub fn global_id(&self) -> String {
+        global_id(self.kind, self.id)
+    }
+}
+
+/// `stube:files:<folder|file>:<id>`.
+#[must_use]
+pub fn global_id(kind: Kind, id: Uuid) -> String {
+    format!("stube:files:{}:{id}", kind.segment())
+}
+
+/// A node and its ancestors up to the space root, node first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Chain(Vec<Ancestor>);
+
+impl Chain {
+    /// Reads the chain of `node` with one recursive query; `None` when the node does not
+    /// exist in the transaction's household.
+    ///
+    /// # Errors
+    ///
+    /// `internal` on a database error, `files:too-deep` when the chain is deeper than
+    /// [`MAX_DEPTH`] (which no write allows).
+    pub async fn load(tx: &mut HouseholdTx, node: Uuid) -> Result<Option<Self>, Problem> {
+        // One row beyond the limit tells a too-deep chain from a full one, and the limit
+        // stops the walk even if a cycle were ever written.
+        let rows: Vec<(Uuid, String, String, Option<Uuid>, bool)> = sqlx::query_as(
+            "WITH RECURSIVE chain AS ( \
+               SELECT id, kind, name, parent_id, trashed_at IS NOT NULL AS trashed, 0 AS depth \
+               FROM m_files.nodes WHERE household_id = core.current_household() AND id = $1 \
+               UNION ALL \
+               SELECT n.id, n.kind, n.name, n.parent_id, n.trashed_at IS NOT NULL, c.depth + 1 \
+               FROM chain c JOIN m_files.nodes n \
+                 ON n.household_id = core.current_household() AND n.id = c.parent_id \
+               WHERE c.depth <= $2) \
+             SELECT id, kind, name, parent_id, trashed FROM chain ORDER BY depth",
+        )
+        .bind(node)
+        .bind(i32::try_from(MAX_DEPTH).unwrap_or(i32::MAX))
+        .fetch_all(tx.conn())
+        .await
+        .map_err(|e| Problem::internal(&e))?;
+        if rows.len() > MAX_DEPTH + 1 {
+            return Err(too_deep());
+        }
+        let chain = rows
+            .into_iter()
+            .map(|(id, kind, name, parent, trashed)| {
+                Ok(Ancestor {
+                    id,
+                    kind: Kind::parse(&kind)?,
+                    name,
+                    parent,
+                    trashed,
+                })
+            })
+            .collect::<Result<Vec<_>, Problem>>()?;
+        Ok((!chain.is_empty()).then_some(Self(chain)))
+    }
+
+    /// The node itself.
+    #[must_use]
+    pub fn node(&self) -> &Ancestor {
+        &self.0[0]
+    }
+
+    /// The node first, the space root last.
+    #[must_use]
+    pub fn nodes(&self) -> &[Ancestor] {
+        &self.0
+    }
+
+    /// How far below its space root the node sits.
+    #[must_use]
+    pub fn depth(&self) -> usize {
+        self.0.len() - 1
+    }
+
+    /// Whether neither the node nor an ancestor is in the trash.
+    #[must_use]
+    pub fn is_live(&self) -> bool {
+        !self.0.iter().any(|a| a.trashed)
+    }
+
+    /// Checks that a node of `height` levels (1 for a file or an empty folder) fits below
+    /// this node.
+    ///
+    /// # Errors
+    ///
+    /// `409 files:too-deep`.
+    pub fn check_room_below(&self, height: usize) -> Result<(), Problem> {
+        if self.depth() + height > MAX_DEPTH {
+            return Err(too_deep());
+        }
+        Ok(())
+    }
+
+    /// The suffix of the chain that `principal` may see (D27): the node and its consecutive
+    /// visible ancestors, up to the highest one. `None` when the node itself is invisible.
+    ///
+    /// # Errors
+    ///
+    /// The authorization check failed.
+    pub async fn visible(
+        &self,
+        tx: &mut HouseholdTx,
+        view: &dyn ViewCheck,
+    ) -> Result<Option<VisiblePath>, Problem> {
+        let objects: Vec<ObjectRef> = self.0.iter().map(Ancestor::object).collect();
+        let visible = view.can_view(tx, &objects).await?;
+        let shown = visible.iter().take_while(|v| **v).count();
+        if shown == 0 {
+            return Ok(None);
+        }
+        let mut nodes = self.0[..shown].to_vec();
+        nodes.reverse();
+        Ok(Some(VisiblePath {
+            nodes,
+            cut: shown < self.0.len(),
+        }))
+    }
+}
+
+/// The part of a node's path a principal may see, highest visible ancestor first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VisiblePath {
+    /// Visible ancestors and the node, outermost first; the node is last (never empty).
+    nodes: Vec<Ancestor>,
+    /// Whether invisible ancestors were cut off above the first node.
+    cut: bool,
+}
+
+impl VisiblePath {
+    /// Visible ancestors and the node, outermost first; the node is last.
+    #[must_use]
+    pub fn nodes(&self) -> &[Ancestor] {
+        &self.nodes
+    }
+
+    /// Whether invisible ancestors were cut off above the first node.
+    #[must_use]
+    pub fn is_cut(&self) -> bool {
+        self.cut
+    }
+
+    /// The node's parent if the principal may see it; `None` for invisible parents and
+    /// space roots alike.
+    #[must_use]
+    pub fn parent(&self) -> Option<&Ancestor> {
+        self.nodes.len().checked_sub(2).map(|i| &self.nodes[i])
+    }
+
+    /// The visible location of the node, e.g. `Trips / 2026`, with `… / ` in front when
+    /// ancestors were cut, for resolver subtitles and trash listings.
+    #[must_use]
+    pub fn location(&self) -> String {
+        let above = self.nodes.split_last().map_or(&[][..], |(_, above)| above);
+        let names: Vec<&str> = above
+            .iter()
+            .filter(|a| a.parent.is_some())
+            .map(|a| a.name.as_str())
+            .collect();
+        let path = names.join(" / ");
+        match (self.cut, path.is_empty()) {
+            (true, true) => "…".to_owned(),
+            (true, false) => format!("… / {path}"),
+            (false, _) => path,
+        }
+    }
+}
+
+/// Which of a list of nodes the caller may view, in order. [`AuthzView`] answers it with
+/// `Authz::check_batch(view)`.
+pub trait ViewCheck: Send + Sync {
+    /// One flag per object.
+    fn can_view<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        objects: &'a [ObjectRef],
+    ) -> BoxFuture<'a, Result<Vec<bool>, Problem>>;
+}
+
+/// [`ViewCheck`] for one principal through the core's authorization.
+#[derive(Clone, Copy)]
+pub struct AuthzView<'a> {
+    /// The authorization service.
+    pub authz: &'a dyn Authz,
+    /// The caller.
+    pub principal: &'a Principal,
+}
+
+impl std::fmt::Debug for AuthzView<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AuthzView").finish_non_exhaustive()
+    }
+}
+
+impl ViewCheck for AuthzView<'_> {
+    fn can_view<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        objects: &'a [ObjectRef],
+    ) -> BoxFuture<'a, Result<Vec<bool>, Problem>> {
+        Box::pin(async move {
+            Ok(self
+                .authz
+                .check_batch(tx, self.principal, "view", objects)
+                .await?)
+        })
+    }
+}
+
+/// What to do when a live sibling has the requested name (D4).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OnConflict {
+    /// Refuse with `409 files:name-conflict`.
+    #[default]
+    Fail,
+    /// Append ` (n)` before the extension, smallest free n.
+    Rename,
+    /// Give the existing file new content (file creation only).
+    Replace,
+}
+
+/// The outcome of [`resolve_name`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Resolved {
+    /// The name (as requested or renamed) is free.
+    Free(Name),
+    /// `replace`: write into this existing file.
+    Replace(Uuid),
+}
+
+/// Applies `on_conflict` to `name` below `parent`, after locking the parent row so that
+/// concurrent writers into the same folder take turns. `replace` applies only to files
+/// (`for_file`) and an existing file; otherwise a conflict fails. `rename` appends ` (n)`
+/// before a file's extension, or at the end of a folder's name, shortening the stem so
+/// the result stays within 255 bytes.
+///
+/// # Errors
+///
+/// `409 files:name-conflict` with extension `existing`, or `internal`.
+pub async fn resolve_name(
+    tx: &mut HouseholdTx,
+    parent: Uuid,
+    name: Name,
+    on_conflict: OnConflict,
+    for_file: bool,
+) -> Result<Resolved, Problem> {
+    sqlx::query(
+        "SELECT 1 FROM m_files.nodes \
+         WHERE household_id = core.current_household() AND id = $1 FOR UPDATE",
+    )
+    .bind(parent)
+    .execute(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    let Some((existing, kind)) = sibling(tx, parent, name.key()).await? else {
+        return Ok(Resolved::Free(name));
+    };
+    let conflict = || name_conflict(kind, existing);
+    match on_conflict {
+        OnConflict::Replace if for_file && kind == Kind::File => Ok(Resolved::Replace(existing)),
+        OnConflict::Fail | OnConflict::Replace => Err(conflict()),
+        OnConflict::Rename => {
+            let (stem, extension) = if for_file {
+                split_extension(name.as_str())
+            } else {
+                (name.as_str(), "")
+            };
+            let candidate = |n: u32| {
+                let suffix = format!(" ({n}){extension}");
+                let stem = truncate(stem, MAX_NAME_BYTES.saturating_sub(suffix.len()));
+                Name::parse(&format!("{stem}{suffix}"), "/name").ok()
+            };
+            // Every candidate's stem starts with the shortest one's.
+            let shortest = truncate(stem, MAX_NAME_BYTES.saturating_sub(extension.len() + 7));
+            let taken: HashSet<String> = sqlx::query_scalar(
+                "SELECT name_key FROM m_files.nodes \
+                 WHERE household_id = core.current_household() AND parent_id = $1 \
+                   AND trashed_at IS NULL AND (origin = 'managed' OR ext_path = '') \
+                   AND starts_with(name_key, $2) AND strpos(name_key, ' (') > 0",
+            )
+            .bind(parent)
+            .bind(name_key(shortest))
+            .fetch_all(tx.conn())
+            .await
+            .map_err(|e| Problem::internal(&e))?
+            .into_iter()
+            .collect();
+            (1..=MAX_RENAMES)
+                .filter_map(candidate)
+                .find(|candidate| !taken.contains(candidate.key()))
+                .map(Resolved::Free)
+                .ok_or_else(conflict)
+        }
+    }
+}
+
+/// The longest prefix of `text` of at most `max` bytes that ends on a character boundary.
+fn truncate(text: &str, max: usize) -> &str {
+    let end = (0..=max.min(text.len()))
+        .rev()
+        .find(|i| text.is_char_boundary(*i))
+        .unwrap_or(0);
+    &text[..end]
+}
+
+/// The live sibling below `parent` with `key`, if any.
+async fn sibling(
+    tx: &mut HouseholdTx,
+    parent: Uuid,
+    key: &str,
+) -> Result<Option<(Uuid, Kind)>, Problem> {
+    let row: Option<(Uuid, String)> = sqlx::query_as(
+        "SELECT id, kind FROM m_files.nodes \
+         WHERE household_id = core.current_household() AND parent_id = $1 AND name_key = $2 \
+           AND trashed_at IS NULL AND (origin = 'managed' OR ext_path = '')",
+    )
+    .bind(parent)
+    .bind(key)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    row.map(|(id, kind)| Ok((id, Kind::parse(&kind)?)))
+        .transpose()
+}
+
+/// `name` split before its extension: `a.tar.gz` → (`a.tar`, `.gz`); `.bashrc` and `a`
+/// have none.
+fn split_extension(name: &str) -> (&str, &str) {
+    match name.rfind('.') {
+        Some(dot) if dot > 0 => name.split_at(dot),
+        _ => (name, ""),
+    }
+}
+
+/// `409 files:name-conflict` naming the existing sibling.
+#[must_use]
+pub fn name_conflict(kind: Kind, existing: Uuid) -> Problem {
+    Problem::module(
+        "files",
+        "name-conflict",
+        StatusCode::CONFLICT,
+        "An item with this name already exists here",
+    )
+    .with_extension("existing", global_id(kind, existing))
+}
+
+fn too_deep() -> Problem {
+    Problem::module(
+        "files",
+        "too-deep",
+        StatusCode::CONFLICT,
+        "Folders may be nested at most 64 levels deep",
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extension_split_keeps_dotfiles_whole() {
+        assert_eq!(split_extension("IMG_1.jpg"), ("IMG_1", ".jpg"));
+        assert_eq!(split_extension("a.tar.gz"), ("a.tar", ".gz"));
+        assert_eq!(split_extension(".bashrc"), (".bashrc", ""));
+        assert_eq!(split_extension("README"), ("README", ""));
+    }
+
+    fn ancestor(name: &str, parent: bool) -> Ancestor {
+        Ancestor {
+            id: Uuid::now_v7(),
+            kind: Kind::Folder,
+            name: name.to_owned(),
+            parent: parent.then(Uuid::now_v7),
+            trashed: false,
+        }
+    }
+
+    #[test]
+    fn location_marks_cut_ancestors() {
+        let path = |names: &[(&str, bool)], cut| VisiblePath {
+            nodes: names.iter().map(|(n, p)| ancestor(n, *p)).collect(),
+            cut,
+        };
+        assert_eq!(
+            path(&[("", false), ("A", true), ("x", true)], false).location(),
+            "A"
+        );
+        assert_eq!(
+            path(&[("2026", true), ("x", true)], true).location(),
+            "… / 2026"
+        );
+        assert_eq!(path(&[("x", true)], true).location(), "…");
+        assert!(path(&[("x", true)], true).parent().is_none());
+    }
+}

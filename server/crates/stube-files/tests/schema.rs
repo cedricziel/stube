@@ -4,12 +4,13 @@
 
 #![expect(clippy::unwrap_used, reason = "tests fail by panicking")]
 
-use stube_db::households::Households;
-use stube_db::migrate::{MigrationSource, migrate};
+pub mod common;
+
+use common::{begin, household, migrated, space};
 use stube_db::testing::TestDb;
-use stube_db::{Db, ModuleTxSource, invariants};
+use stube_db::{Db, invariants};
 use stube_sdk::HouseholdId;
-use stube_sdk::scope::{HouseholdTx, TxScope, TxSource};
+use stube_sdk::scope::HouseholdTx;
 use uuid::Uuid;
 
 const TABLES: [&str; 5] = [
@@ -22,57 +23,6 @@ const TABLES: [&str; 5] = [
 
 /// The mount of every external row in these tests.
 const MOUNT: Uuid = Uuid::from_u128(1);
-
-async fn migrated() -> TestDb {
-    let test_db = TestDb::new().await.unwrap();
-    migrate(
-        test_db.db(),
-        &[
-            stube_db::core_migrations(),
-            MigrationSource::module(stube_files::MODULE_ID, stube_files::MIGRATIONS),
-        ],
-    )
-    .await
-    .unwrap();
-    test_db
-}
-
-async fn household(db: &Db, name: &str) -> HouseholdId {
-    Households::new(db.clone()).create(name).await.unwrap().id
-}
-
-async fn begin(db: &Db, household: HouseholdId) -> HouseholdTx {
-    ModuleTxSource::new(db.clone(), stube_files::MODULE_ID)
-        .unwrap()
-        .begin(&TxScope::for_job(household, "files.test"))
-        .await
-        .unwrap()
-}
-
-/// A space with its root folder; returns `(space, root)`.
-async fn space(tx: &mut HouseholdTx) -> (Uuid, Uuid) {
-    let (space, root) = (Uuid::now_v7(), Uuid::now_v7());
-    sqlx::query(
-        "INSERT INTO m_files.spaces (household_id, id, kind, account_id, name, name_key, root_id) \
-         VALUES (core.current_household(), $1, 'home', $2, '', '', $3)",
-    )
-    .bind(space)
-    .bind(Uuid::now_v7())
-    .bind(root)
-    .execute(tx.conn())
-    .await
-    .unwrap();
-    sqlx::query(
-        "INSERT INTO m_files.nodes (household_id, id, kind, space_id, name, name_key, origin) \
-         VALUES (core.current_household(), $1, 'folder', $2, 'root', 'root', 'managed')",
-    )
-    .bind(root)
-    .bind(space)
-    .execute(tx.conn())
-    .await
-    .unwrap();
-    (space, root)
-}
 
 /// The columns of one node row that the tests vary.
 struct Node<'a> {

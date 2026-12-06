@@ -37,9 +37,9 @@ Requires: core-foundation group 8 ("`stube-db`: tenancy and transactions"), core
 
 ## 5. Names and tree primitives
 
-- [ ] 5.1 Implement name validation and `name_key` (NFC, case fold); prove with `name_rejects_slash_nul_control_dot_dotdot_and_edge_whitespace`, `nfd_input_is_stored_nfc` and `name_key_folds_case_and_normalization`
-- [ ] 5.2 Implement the ancestors query (depth ≤ 64), liveness and the `visible_path` helper (D27) used by breadcrumbs, stat, trash and the resolver; prove with `node_below_trashed_folder_is_not_live`, `depth_65_is_too_deep`, `breadcrumbs_stop_at_highest_visible_ancestor`, `stat_parent_is_null_when_parent_invisible` and `resolver_subtitle_omits_invisible_ancestors`
-- [ ] 5.3 Implement `on_conflict` resolution (`fail`, `rename`, `replace`); prove with `rename_picks_smallest_free_suffix_before_extension` and `fail_reports_existing_global_id`
+- [x] 5.1 Implement name validation and `name_key` (NFC, case fold); prove with `name_rejects_slash_nul_control_dot_dotdot_and_edge_whitespace`, `nfd_input_is_stored_nfc` and `name_key_folds_case_and_normalization`
+- [x] 5.2 Implement the ancestors query (depth ≤ 64), liveness and the `visible_path` helper (D27) used by breadcrumbs, stat, trash and the resolver; prove with `node_below_trashed_folder_is_not_live`, `depth_65_is_too_deep`, `breadcrumbs_stop_at_highest_visible_ancestor`, `stat_parent_is_null_when_parent_invisible` and `resolver_subtitle_omits_invisible_ancestors`
+- [x] 5.3 Implement `on_conflict` resolution (`fail`, `rename`, `replace`); prove with `rename_picks_smallest_free_suffix_before_extension` and `fail_reports_existing_global_id`
 
 ## 6. Authorization types and spaces
 
