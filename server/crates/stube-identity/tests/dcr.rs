@@ -166,6 +166,18 @@ async fn client_credentials_registration_rejected() {
         (json!({"redirect_uris": ["http://app.example/cb"]}), "invalid_redirect_uri"),
         (json!({"redirect_uris": ["https://app.example/cb#x"]}), "invalid_redirect_uri"),
         (json!({"redirect_uris": "https://app.example/cb"}), "invalid_client_metadata"),
+        (
+            json!({"redirect_uris": redirect, "response_types": []}),
+            "invalid_client_metadata",
+        ),
+        (
+            json!({"redirect_uris": redirect, "client_name": "Stube\u{202E}ppa"}),
+            "invalid_client_metadata",
+        ),
+        (
+            json!({"redirect_uris": redirect, "client_name": "a\u{200B}b"}),
+            "invalid_client_metadata",
+        ),
     ]
     .into_iter()
     .zip(1u8..)
@@ -234,14 +246,29 @@ async fn unused_dynamic_clients_are_swept() {
     let router = router(&fx);
     let (_, _, unused) = post(&router, [192, 0, 2, 1], &mcp_client()).await;
     let (_, _, used) = post(&router, [192, 0, 2, 1], &mcp_client()).await;
+    let (_, _, granted) = post(&router, [192, 0, 2, 1], &mcp_client()).await;
     let used = used["client_id"].as_str().unwrap();
     let unused = unused["client_id"].as_str().unwrap();
+    let granted = granted["client_id"].as_str().unwrap();
+    let account = fx.account("alice").await;
     let mut tx = fx.db().instance_tx().await.unwrap();
     sqlx::query("UPDATE core.oauth_clients SET last_used_at = created_at WHERE id = $1")
         .bind(used)
         .execute(tx.conn())
         .await
         .unwrap();
+    // A token family keeps a client even while `last_used_at` is unset.
+    sqlx::query(
+        "INSERT INTO core.refresh_families (id, client_id, account_id, resource, scopes, \
+         auth_time, created_at, absolute_expires_at) \
+         VALUES (gen_random_uuid(), $1, $2, 'https://home.example/api', '{}', now(), now(), \
+         now() + interval '90 days')",
+    )
+    .bind(granted)
+    .bind(account)
+    .execute(tx.conn())
+    .await
+    .unwrap();
     tx.commit().await.unwrap();
 
     fx.clock.advance_secs(29 * 86_400);
@@ -250,5 +277,28 @@ async fn unused_dynamic_clients_are_swept() {
     assert_eq!(clients.sweep_unused().await.unwrap(), 1);
     assert!(clients.get(unused).await.unwrap().is_none());
     assert!(clients.get(used).await.unwrap().is_some());
+    assert!(clients.get(granted).await.unwrap().is_some());
     assert!(clients.get("stube-app").await.unwrap().is_some());
+}
+
+#[tokio::test]
+async fn transport_errors_keep_their_status() {
+    let fx = Fixture::new().await;
+    let router = router(&fx);
+    let big =
+        json!({"redirect_uris": ["https://app.example/cb"], "client_name": "x".repeat(20_000)});
+    let (status, _, _) = post(&router, [192, 0, 2, 1], &big).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri("/oauth/register")
+        .extension(axum::extract::ConnectInfo(SocketAddr::from((
+            Ipv4Addr::new(192, 0, 2, 1),
+            40000,
+        ))))
+        .body(Body::from(mcp_client().to_string()))
+        .unwrap();
+    let response = router.oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
 }

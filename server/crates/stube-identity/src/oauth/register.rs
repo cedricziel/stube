@@ -174,10 +174,15 @@ async fn register(
             return Problem::core(CoreProblem::Internal).into_response();
         }
     }
-    let new = match body
-        .map_err(|rejection| metadata(rejection.body_text()))
-        .and_then(|Json(request)| validate(request))
-    {
+    let request = match body {
+        Ok(Json(request)) => request,
+        Err(rejection @ (JsonRejection::JsonDataError(_) | JsonRejection::JsonSyntaxError(_))) => {
+            return metadata(rejection.body_text()).into_response();
+        }
+        // Too large or not JSON at all: the transport status (413, 415).
+        Err(rejection) => return rejection.into_response(),
+    };
+    let new = match validate(request) {
         Ok(new) => new,
         Err(refusal) => return refusal.into_response(),
     };
@@ -204,6 +209,25 @@ async fn register(
             Problem::core(CoreProblem::Internal).into_response()
         }
     }
+}
+
+/// Characters that render invisibly or reorder text (Unicode Cc, the Cf
+/// format and bidi controls, and the Zl/Zp separators), refused in names
+/// so a name shows as it is stored.
+fn hides_text(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{00AD}'
+                | '\u{061C}'
+                | '\u{180E}'
+                | '\u{200B}'..='\u{200F}'
+                | '\u{2028}'..='\u{202E}'
+                | '\u{2060}'..='\u{2064}'
+                | '\u{2066}'..='\u{206F}'
+                | '\u{FEFF}'
+                | '\u{FFF9}'..='\u{FFFB}'
+        )
 }
 
 fn response_types(grant_types: &[String]) -> Vec<&'static str> {
@@ -259,7 +283,10 @@ fn validate(request: Request) -> Result<NewDynamicClient, Refusal> {
     }
     if let Some(requested) = request.response_types {
         let allowed = response_types(&grant_types);
-        if requested.iter().any(|r| !allowed.contains(&r.as_str())) {
+        // The registered value must be the one the grants imply (RFC 7591 §2).
+        if requested.len() != allowed.len()
+            || requested.iter().any(|r| !allowed.contains(&r.as_str()))
+        {
             return Err(metadata(
                 "response_types must be [\"code\"] with the authorization_code grant",
             ));
@@ -296,7 +323,7 @@ fn validate(request: Request) -> Result<NewDynamicClient, Refusal> {
             let name = name.trim();
             if name.is_empty()
                 || name.chars().count() > MAX_NAME_CHARS
-                || name.chars().any(char::is_control)
+                || name.chars().any(hides_text)
             {
                 return Err(metadata(format!(
                     "client_name must be 1 to {MAX_NAME_CHARS} printable characters"

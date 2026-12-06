@@ -321,7 +321,9 @@ impl Clients {
     }
 
     /// Deletes dynamic clients that never obtained a token within
-    /// [`UNUSED_CLIENT_TTL`] of registering; returns how many.
+    /// [`UNUSED_CLIENT_TTL`] of registering; returns how many. A client with
+    /// any grant (a consent, a code, a refresh family or a device
+    /// authorization) counts as used even before `last_used_at` is set.
     ///
     /// # Errors
     ///
@@ -329,8 +331,12 @@ impl Clients {
     pub async fn sweep_unused(&self) -> Result<u64, ClientError> {
         let mut tx = self.db.instance_tx().await?;
         let deleted = sqlx::query(
-            "DELETE FROM core.oauth_clients \
-             WHERE kind = $1 AND last_used_at IS NULL AND created_at < $2",
+            "DELETE FROM core.oauth_clients c \
+             WHERE kind = $1 AND last_used_at IS NULL AND created_at < $2 \
+             AND NOT EXISTS (SELECT 1 FROM core.consent_grants g WHERE g.client_id = c.id) \
+             AND NOT EXISTS (SELECT 1 FROM core.authorization_codes a WHERE a.client_id = c.id) \
+             AND NOT EXISTS (SELECT 1 FROM core.refresh_families f WHERE f.client_id = c.id) \
+             AND NOT EXISTS (SELECT 1 FROM core.device_authorizations d WHERE d.client_id = c.id)",
         )
         .bind(ClientKind::Dynamic.as_str())
         .bind(self.clock.now() - UNUSED_CLIENT_TTL)
