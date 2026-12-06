@@ -5,7 +5,10 @@
 use std::borrow::Cow;
 use std::fmt;
 
+use uuid::Uuid;
+
 use crate::contributions::Contribution;
+use crate::ids::{GlobalId, IdError};
 use crate::module::Capability;
 
 /// Whether `name` is a valid relation, permission or local type name:
@@ -320,9 +323,217 @@ impl Contribution for AuthzTypeDef {
     }
 }
 
+/// An object the engine evaluates: type `<module>/<type>` and its UUID. The global ID
+/// `stube:files:folder:<uuid>` is `files/folder` with that UUID (design D4).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ObjectRef {
+    /// The full type name, e.g. `files/folder`.
+    pub type_name: String,
+    /// The object's UUID.
+    pub id: Uuid,
+}
+
+impl ObjectRef {
+    /// The object `id` of type `type_name` (`<module>/<type>`).
+    #[must_use]
+    pub fn new(type_name: impl Into<String>, id: Uuid) -> Self {
+        Self {
+            type_name: type_name.into(),
+            id,
+        }
+    }
+
+    /// The object's global ID.
+    ///
+    /// # Errors
+    ///
+    /// [`IdError`] when the type is not `<module>/<type>` with valid segments, or the
+    /// UUID is not version 7.
+    pub fn to_global_id(&self) -> Result<GlobalId, IdError> {
+        global_id(&self.type_name, self.id)
+    }
+}
+
+fn global_id(type_name: &str, id: Uuid) -> Result<GlobalId, IdError> {
+    let (module, ty) = type_name.split_once('/').ok_or(IdError::Segments)?;
+    if ty.contains(['/', ':']) || module.contains(':') {
+        return Err(IdError::Segments);
+    }
+    format!("stube:{module}:{ty}:{}", id.hyphenated()).parse()
+}
+
+impl From<&GlobalId> for ObjectRef {
+    fn from(id: &GlobalId) -> Self {
+        Self::new(format!("{}/{}", id.module(), id.type_name()), id.uuid())
+    }
+}
+
+impl From<GlobalId> for ObjectRef {
+    fn from(id: GlobalId) -> Self {
+        Self::from(&id)
+    }
+}
+
+impl TryFrom<&ObjectRef> for GlobalId {
+    type Error = IdError;
+
+    fn try_from(object: &ObjectRef) -> Result<Self, IdError> {
+        object.to_global_id()
+    }
+}
+
+impl std::str::FromStr for ObjectRef {
+    type Err = IdError;
+
+    /// Parses a global ID.
+    fn from_str(s: &str) -> Result<Self, IdError> {
+        s.parse::<GlobalId>().map(Self::from)
+    }
+}
+
+impl fmt::Display for ObjectRef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}:{}", self.type_name, self.id.hyphenated())
+    }
+}
+
+/// A tuple's subject: an object (`core/account:X`) or a userset of one
+/// (`core/group:G#member`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct SubjectRef {
+    /// The full type name, e.g. `core/account`.
+    pub type_name: String,
+    /// The subject's UUID.
+    pub id: Uuid,
+    /// The relation of a userset subject; `None` for a direct subject.
+    pub relation: Option<String>,
+}
+
+impl SubjectRef {
+    /// The direct subject `id` of type `type_name`.
+    #[must_use]
+    pub fn new(type_name: impl Into<String>, id: Uuid) -> Self {
+        Self {
+            type_name: type_name.into(),
+            id,
+            relation: None,
+        }
+    }
+
+    /// This subject's userset `relation`, e.g. `core/group:G#member`.
+    #[must_use]
+    pub fn with_relation(mut self, relation: impl Into<String>) -> Self {
+        self.relation = Some(relation.into());
+        self
+    }
+
+    /// The subject as an object (without its relation).
+    #[must_use]
+    pub fn object(&self) -> ObjectRef {
+        ObjectRef::new(self.type_name.clone(), self.id)
+    }
+
+    /// The subject's global ID (without its relation).
+    ///
+    /// # Errors
+    ///
+    /// As [`ObjectRef::to_global_id`].
+    pub fn to_global_id(&self) -> Result<GlobalId, IdError> {
+        global_id(&self.type_name, self.id)
+    }
+}
+
+impl From<&GlobalId> for SubjectRef {
+    fn from(id: &GlobalId) -> Self {
+        Self::new(format!("{}/{}", id.module(), id.type_name()), id.uuid())
+    }
+}
+
+impl From<GlobalId> for SubjectRef {
+    fn from(id: GlobalId) -> Self {
+        Self::from(&id)
+    }
+}
+
+impl std::str::FromStr for SubjectRef {
+    type Err = IdError;
+
+    /// Parses a global ID, optionally followed by `#<relation>`.
+    fn from_str(s: &str) -> Result<Self, IdError> {
+        match s.split_once('#') {
+            Some((id, relation)) if is_valid_name(relation) => {
+                Ok(Self::from(id.parse::<GlobalId>()?).with_relation(relation))
+            }
+            Some(_) => Err(IdError::Segments),
+            None => Ok(Self::from(s.parse::<GlobalId>()?)),
+        }
+    }
+}
+
+impl fmt::Display for SubjectRef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}:{}", self.type_name, self.id.hyphenated())?;
+        if let Some(relation) = &self.relation {
+            write!(f, "#{relation}")?;
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const FOLDER: &str = "stube:files:folder:01890a5d-ac96-774b-bcce-b302099a8057";
+
+    #[test]
+    fn object_ref_round_trips_global_id() {
+        let id: GlobalId = FOLDER.parse().unwrap();
+
+        let object = ObjectRef::from(&id);
+
+        assert_eq!(object.type_name, "files/folder");
+        assert_eq!(object.id, id.uuid());
+        assert_eq!(object.to_global_id().unwrap(), id);
+        assert_eq!(FOLDER.parse::<ObjectRef>().unwrap(), object);
+
+        let group = format!("stube:core:group:{}#member", id.uuid());
+        let subject: SubjectRef = group.parse().unwrap();
+        assert_eq!(subject.type_name, "core/group");
+        assert_eq!(subject.relation.as_deref(), Some("member"));
+        assert_eq!(
+            subject.to_global_id().unwrap().to_string(),
+            group.trim_end_matches("#member")
+        );
+        assert_eq!(SubjectRef::from(&id).relation, None);
+    }
+
+    #[test]
+    fn rejects_non_global_id() {
+        for bad in [
+            "files-folder-123",
+            "stube:files:folder:not-a-uuid",
+            // Version 4, not 7.
+            "stube:files:folder:9b2e7c4e-3f0a-4d6b-8a1e-2c5f6d7e8f90",
+            "stube:Files:folder:01890a5d-ac96-774b-bcce-b302099a8057",
+        ] {
+            assert!(bad.parse::<ObjectRef>().is_err(), "{bad}");
+            assert!(bad.parse::<SubjectRef>().is_err(), "{bad}");
+        }
+        assert!(format!("{FOLDER}#").parse::<SubjectRef>().is_err());
+        assert!(format!("{FOLDER}#Member").parse::<SubjectRef>().is_err());
+
+        let id: GlobalId = FOLDER.parse().unwrap();
+        for bad_type in ["files", "files/folder/x", "files:x/folder", "/folder"] {
+            let object = ObjectRef::new(bad_type, id.uuid());
+            assert!(object.to_global_id().is_err(), "{bad_type}");
+        }
+        assert!(
+            ObjectRef::new("files/folder", Uuid::nil())
+                .to_global_id()
+                .is_err()
+        );
+    }
 
     #[test]
     fn builder_parses_union_with_arrow_and_household() {
