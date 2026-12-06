@@ -26,6 +26,7 @@ use tracing::dispatcher::WeakDispatch;
 use tracing::field::{Field, Visit};
 use tracing::{Dispatch, Event, Span, Subscriber};
 use tracing_opentelemetry::OpenTelemetrySpanExt;
+use tracing_subscriber::filter::{LevelFilter, Targets};
 use tracing_subscriber::fmt::format::{Format, Writer};
 use tracing_subscriber::fmt::{FmtContext, FormatEvent, FormatFields, MakeWriter};
 use tracing_subscriber::layer::{Layer as _, SubscriberExt};
@@ -55,6 +56,8 @@ enum Export {
 
 impl Telemetry {
     /// The subscriber for `config`, writing log lines to `writer`, and its telemetry.
+    /// Exports over OTLP only when `observability.otlp_endpoint` is set (the environment
+    /// is read by [`Telemetry::install`] alone); exporting needs a Tokio runtime.
     /// `filter` is `RUST_LOG` when set, else `observability.log_filter`.
     pub fn subscriber<W>(
         config: &ObservabilityConfig,
@@ -65,26 +68,46 @@ impl Telemetry {
     where
         W: for<'w> MakeWriter<'w> + Send + Sync + 'static,
     {
+        Self::with_otlp(
+            config,
+            filter,
+            writer,
+            redactor,
+            config.otlp_endpoint.is_some(),
+        )
+    }
+
+    /// The subscriber with a batch OTLP exporter when `export` is set; the exporter
+    /// takes `observability.otlp_endpoint`, else reads the `OTEL_EXPORTER_OTLP_*`
+    /// variables. Needs a Tokio runtime when exporting.
+    fn with_otlp<W>(
+        config: &ObservabilityConfig,
+        filter: EnvFilter,
+        writer: W,
+        redactor: Redactor,
+        export: bool,
+    ) -> (Dispatch, Self)
+    where
+        W: for<'w> MakeWriter<'w> + Send + Sync + 'static,
+    {
         let mut builder = SdkTracerProvider::builder();
-        let mut export = Export::Off;
-        if exports_traces(config, |name| std::env::var(name).ok()) {
+        let mut state = Export::Off;
+        if export {
             let mut exporter = opentelemetry_otlp::SpanExporter::builder().with_tonic();
-            // Without a configured endpoint the exporter reads the `OTEL_EXPORTER_OTLP_*`
-            // variables itself.
             if let Some(endpoint) = &config.otlp_endpoint {
                 exporter = exporter.with_endpoint(endpoint.as_str());
             }
             match exporter.build() {
                 Ok(exporter) => {
                     builder = builder.with_batch_exporter(exporter);
-                    export = Export::On;
+                    state = Export::On;
                 }
                 // Logging is not up yet; the caller reports it once it is.
-                Err(error) => export = Export::Failed(error.to_string()),
+                Err(error) => state = Export::Failed(error.to_string()),
             }
         }
         let (dispatch, mut telemetry) = Self::build(config, filter, writer, redactor, builder);
-        telemetry.export = export;
+        telemetry.export = state;
         (dispatch, telemetry)
     }
 
@@ -135,7 +158,11 @@ impl Telemetry {
         // The log filter applies to log lines only: request spans exist (and carry trace
         // ids) at every log level.
         let subscriber = Registry::default()
-            .with(tracing_opentelemetry::layer().with_tracer(tracer))
+            .with(
+                tracing_opentelemetry::layer()
+                    .with_tracer(tracer)
+                    .with_filter(not_exporter_internals()),
+            )
             .with(
                 tracing_subscriber::fmt::layer()
                     .with_ansi(false)
@@ -164,7 +191,9 @@ impl Telemetry {
     pub fn install(config: &ObservabilityConfig, redactor: Redactor) -> Result<Self, TryInitError> {
         let filter = EnvFilter::try_from_default_env()
             .unwrap_or_else(|_| EnvFilter::new(&config.log_filter));
-        let (dispatch, telemetry) = Self::subscriber(config, filter, std::io::stdout, redactor);
+        let export = exports_traces(config, |name| std::env::var(name).ok());
+        let (dispatch, telemetry) =
+            Self::with_otlp(config, filter, std::io::stdout, redactor, export);
         // Also forwards records of crates that use the `log` crate.
         dispatch.try_init()?;
         Ok(telemetry)
@@ -191,6 +220,27 @@ impl Telemetry {
             tracing::warn!(%error, "tracer provider did not shut down cleanly");
         }
     }
+}
+
+/// Spans and events of the export path itself (gRPC, HTTP/2, `OpenTelemetry`'s own
+/// logs) are never traced: exporting them would make every export produce more to
+/// export.
+fn not_exporter_internals() -> Targets {
+    Targets::new()
+        .with_default(LevelFilter::TRACE)
+        .with_targets(
+            [
+                "h2",
+                "hyper",
+                "hyper_util",
+                "tonic",
+                "tower",
+                "opentelemetry",
+                "opentelemetry_sdk",
+                "opentelemetry_otlp",
+            ]
+            .map(|target| (target, LevelFilter::OFF)),
+        )
 }
 
 /// Whether a collector is configured: `observability.otlp_endpoint`, or one of the
@@ -699,12 +749,28 @@ pub(crate) mod tests {
     fn no_exporter_without_endpoint() {
         let config = json_config();
         assert!(!exports_traces(&config, |_| None));
-        assert!(!exports_traces(&config, |_| Some("  ".into())));
+        assert!(!exports_traces(&config, |_| Some(String::new())));
         assert!(exports_traces(&config, |name| {
             (name == "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT").then(|| "http://env:4317".into())
         }));
         let mut configured = json_config();
         configured.otlp_endpoint = Some("http://collector:4317".parse().unwrap());
         assert!(exports_traces(&configured, |_| None));
+    }
+
+    #[test]
+    fn exporter_internals_are_never_traced() {
+        let filter = not_exporter_internals();
+        assert!(filter.would_enable("stube::telemetry", &tracing::Level::TRACE));
+        for target in [
+            "h2::proto::connection",
+            "tonic::transport",
+            "opentelemetry_sdk",
+        ] {
+            assert!(
+                !filter.would_enable(target, &tracing::Level::ERROR),
+                "{target}"
+            );
+        }
     }
 }

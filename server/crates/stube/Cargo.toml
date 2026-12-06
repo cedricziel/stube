@@ -15,7 +15,7 @@ axum = "0.8.9"
 figment = { version = "0.10.19", features = ["parse-value", "toml"] }
 ipnet = { version = "2.12.3", features = ["serde"] }
 opentelemetry = { version = "0.33.1", default-features = false, features = ["trace"] }
-opentelemetry-otlp = { version = "0.33.1", default-features = false, features = ["trace", "grpc-tonic"] }
+opentelemetry-otlp = { version = "0.33.1", default-features = false, features = ["trace", "grpc-tonic", "tls-ring", "tls-roots", "internal-logs"] }
 opentelemetry_sdk = { version = "0.33.1", default-features = false, features = ["trace"] }
 serde.workspace = true
 serde_ignored = "0.1.14"
