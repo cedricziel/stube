@@ -175,16 +175,18 @@ export function createShell(booted: Booted, env: ShellEnv): Shell {
     },
   };
 
+  const account = createAccount({
+    api,
+    reload: env.reload,
+    assign: env.assign,
+    mayLeave: () => windows.mayLeave(),
+  });
+
   return {
     windows,
     toasts,
     appearance,
-    account: createAccount({
-      api,
-      reload: env.reload,
-      assign: env.assign,
-      mayLeave: () => windows.mayLeave(),
-    }),
+    account,
     reauthRequest: () => questions[0] ?? null,
     onReauthRequest: (cb) => {
       listeners.add(cb);
@@ -198,7 +200,7 @@ export function createShell(booted: Booted, env: ShellEnv): Shell {
         signal,
       });
       return windows.get(windowId)?.module.id === "system:settings"
-        ? Object.assign(ctx, { appearance })
+        ? Object.assign(ctx, { appearance, account })
         : ctx;
     },
     async loadDesktop() {

@@ -1,5 +1,9 @@
 import { createTestContext, type TestContextOptions } from "@stube/sdk/testing";
-import { type AppearanceAccess, mount } from "../../src/settings/index.ts";
+import {
+  type AccountAccess,
+  type AppearanceAccess,
+  mount,
+} from "../../src/settings/index.ts";
 import { json } from "../http.ts";
 
 export { json, problem } from "../http.ts";
@@ -18,7 +22,10 @@ export const me = {
 
 /** Mounts Settings into a fresh element attached to the document. */
 export function openSettings(
-  options: TestContextOptions & { appearance?: AppearanceAccess } = {},
+  options: TestContextOptions & {
+    appearance?: AppearanceAccess;
+    account?: AccountAccess;
+  } = {},
 ) {
   const ctx = createTestContext({
     module: { id: "system:settings", version: "0.0.0" },
@@ -27,6 +34,7 @@ export function openSettings(
   });
   if (options.appearance)
     Object.assign(ctx, { appearance: options.appearance });
+  if (options.account) Object.assign(ctx, { account: options.account });
   const el = document.createElement("div");
   document.body.replaceChildren(el);
   const handle = mount(el, ctx);

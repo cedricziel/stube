@@ -16,7 +16,15 @@ export interface AppearanceAccess {
   readonly saved: boolean;
 }
 
-/** The shell adds `appearance` only to its own Settings windows. */
+/** The shell's account actions; both leave the page once the open windows agree. */
+export interface AccountAccess {
+  /** Binds the session to household `id` and reloads; throws the problem when it fails. */
+  switchTo(id: string): Promise<void>;
+  signOut(): Promise<void>;
+}
+
+/** The shell adds `appearance` and `account` only to its own Settings windows. */
 export interface SettingsContext extends ModuleContext {
   readonly appearance?: AppearanceAccess;
+  readonly account?: AccountAccess;
 }
