@@ -284,3 +284,99 @@ async fn deleted_households_own_schedule_stops() {
     assert_eq!((due.schedules, due.jobs), (0, 0));
     assert_eq!(job_households(&fx).await, []);
 }
+
+#[tokio::test]
+async fn upsert_schedule_for_disabled_module_fails_module_disabled() {
+    let fx = Fixture::new().await;
+    let a = fx.household("A").await;
+    fx.set_module(a, "files", false).await;
+
+    let mut tx = fx.tx("files", a).await;
+    let result = fx
+        .jobs("files")
+        .upsert_schedule(
+            &mut tx,
+            ScheduleRequest::new("files.rescan", "files.thumbnail", "{}", "*/5 * * * *"),
+        )
+        .await;
+    tx.commit().await.unwrap();
+
+    assert_eq!(result, Err(JobError::ModuleDisabled));
+    assert_eq!(schedules(&fx).await, []);
+}
+
+#[tokio::test]
+async fn schedule_payload_jsonb_refuses_is_invalid() {
+    let fx = Fixture::new().await;
+    let a = fx.household("A").await;
+
+    let mut tx = fx.tx("files", a).await;
+    let result = fx
+        .jobs("files")
+        .upsert_schedule(
+            &mut tx,
+            ScheduleRequest::new(
+                "files.rescan",
+                "files.thumbnail",
+                r#"{"a":"\u0000"}"#,
+                "*/5 * * * *",
+            ),
+        )
+        .await;
+
+    assert!(
+        matches!(
+            result,
+            Err(JobError::Invalid {
+                field: "payload",
+                ..
+            })
+        ),
+        "{result:?}"
+    );
+}
+
+#[tokio::test]
+async fn household_schedule_of_unregistered_kind_is_disabled() {
+    let fx = Fixture::new().await;
+    let a = fx.household("A").await;
+    let b = fx.household("B").await;
+    for household in [a, b] {
+        let mut tx = fx.tx("files", household).await;
+        fx.jobs("files")
+            .upsert_schedule(
+                &mut tx,
+                ScheduleRequest::new("files.rescan", "files.thumbnail", "{}", "*/5 * * * *"),
+            )
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+    make_due(&fx, "1 minute").await;
+    // The files module is gone from the build.
+    let without_files = stube_jobs::KindRegistry::default();
+
+    let due = stube_jobs::schedule::run_due(fx.db(), &without_files)
+        .await
+        .unwrap();
+
+    assert_eq!((due.schedules, due.jobs), (2, 0));
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    let enabled: Vec<bool> = sqlx::query_scalar("SELECT enabled FROM core.job_schedules")
+        .fetch_all(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(enabled, [false, false]);
+}
+
+#[tokio::test]
+async fn instance_schedule_of_module_kind_must_be_per_household() {
+    let fx = Fixture::new().await;
+    let once = RecurringJob::new("files.nightly", "files.thumbnail", "0 3 * * *");
+
+    let result = upsert_declared(fx.db(), &fx.registry, [("files", &once)]).await;
+
+    assert!(result.is_err());
+    assert_eq!(schedules(&fx).await, []);
+}

@@ -2,9 +2,6 @@
 //! (`RecurringJob`, upserted at startup as instance rows) or created at runtime by a
 //! household (`Jobs::upsert_schedule`).
 
-use std::str::FromStr;
-
-use chrono::{DateTime, TimeZone, Utc};
 use croner::Cron;
 use croner::parser::{CronParser, Seconds, Year};
 use sqlx::PgConnection;
@@ -13,14 +10,14 @@ use stube_sdk::jobs::{EnqueueRequest, JobError, RecurringJob, ScheduleId, Schedu
 use stube_sdk::{CORE_ID, HouseholdId};
 use time::OffsetDateTime;
 
-use crate::enqueue::internal;
+use crate::enqueue::{internal, payload_or_internal};
 use crate::registry::KindRegistry;
 
 /// A parsed 5-field cron line in an IANA time zone.
 #[derive(Debug, Clone)]
 pub struct Spec {
     cron: Cron,
-    tz: chrono_tz::Tz,
+    tz: jiff::tz::TimeZone,
 }
 
 impl Spec {
@@ -39,7 +36,7 @@ impl Spec {
                 field: "cron",
                 reason: error.to_string(),
             })?;
-        let tz = chrono_tz::Tz::from_str(tz).map_err(|_| JobError::Invalid {
+        let tz = jiff::tz::TimeZone::get(tz).map_err(|_| JobError::Invalid {
             field: "timezone",
             reason: format!("`{tz}` is not an IANA time zone"),
         })?;
@@ -50,11 +47,11 @@ impl Spec {
     /// `0 3 * * *` in `Europe/Berlin` is 03:00 Berlin time in summer and in winter.
     #[must_use]
     pub fn next_after(&self, after: OffsetDateTime) -> Option<OffsetDateTime> {
-        let utc = DateTime::<Utc>::from_timestamp(after.unix_timestamp(), after.nanosecond())?;
-        let local = self.tz.from_utc_datetime(&utc.naive_utc());
+        let nanos = i32::try_from(after.nanosecond()).ok()?;
+        let start = jiff::Timestamp::new(after.unix_timestamp(), nanos).ok()?;
+        let local = start.to_zoned_datetime(self.tz.clone());
         let next = self.cron.find_next_occurrence(&local, false).ok()?;
-        let nanos = i128::from(next.timestamp()) * 1_000_000_000
-            + i128::from(next.timestamp_subsec_nanos());
+        let nanos = next.timestamp().as_nanosecond();
         OffsetDateTime::from_unix_timestamp_nanos(nanos).ok()
     }
 }
@@ -91,11 +88,21 @@ pub(crate) async fn upsert(
     if info.module != module {
         return Err(JobError::ForeignKind(kind.to_owned()));
     }
+    // Only the core runs instance jobs; a module's instance schedule fans out.
+    if household.is_none() && !per_household && module != CORE_ID {
+        return Err(JobError::Invalid {
+            field: "per_household",
+            reason: "a module's recurring job must run per household".to_owned(),
+        });
+    }
     if serde_json::from_str::<serde_json::Value>(payload).is_err() {
         return Err(JobError::Invalid {
             field: "payload",
             reason: "not JSON".to_owned(),
         });
+    }
+    if let Some(household) = household {
+        crate::enqueue::module_enabled(conn, registry, household, module).await?;
     }
     let next = Spec::parse(cron, timezone)?
         .next_after(OffsetDateTime::now_utc())
@@ -130,7 +137,7 @@ pub(crate) async fn upsert(
     .bind(next)
     .fetch_one(conn)
     .await
-    .map_err(internal)
+    .map_err(payload_or_internal)
 }
 
 /// `<module>.<segment>[.<segment>…]` with segments matching `[a-z][a-z0-9_-]*`, the rule
@@ -312,44 +319,39 @@ pub async fn run_due(db: &Db, registry: &KindRegistry) -> Result<Due, DbError> {
         } else {
             vec![household]
         };
+        // No savepoints: they would pile up subtransactions in one batch. Every refusal
+        // of `insert` comes before its first write; only a failed query aborts the
+        // transaction, and then the round is retried at the next tick.
+        let mut orphaned = false;
         for target in targets {
             let req = EnqueueRequest::new(kind.clone(), payload.clone()).dedup_key(key.clone());
-            // A savepoint per job: one failed insert must not abort the batch.
-            sqlx::query("SAVEPOINT schedule_job")
-                .execute(tx.conn())
-                .await?;
-            let inserted =
-                crate::enqueue::insert(tx.conn(), registry, CORE_ID, target, Some(id), req).await;
-            match inserted {
-                Ok(inserted) => {
-                    handled.jobs += usize::from(inserted.new);
-                    sqlx::query("RELEASE SAVEPOINT schedule_job")
-                        .execute(tx.conn())
-                        .await?;
-                }
+            match crate::enqueue::insert(tx.conn(), registry, CORE_ID, target, Some(id), req).await
+            {
+                Ok(inserted) => handled.jobs += usize::from(inserted.new),
                 // Households with the module off get no job (R51).
-                Err(JobError::ModuleDisabled) => {
-                    sqlx::query("RELEASE SAVEPOINT schedule_job")
-                        .execute(tx.conn())
-                        .await?;
+                Err(JobError::ModuleDisabled) => {}
+                Err(JobError::Internal) => {
+                    return Err(DbError::Sqlx(sqlx::Error::Protocol(
+                        "enqueuing a scheduled job failed; the cause is logged".to_owned(),
+                    )));
                 }
                 Err(error) => {
-                    tracing::warn!(schedule = %id, module, %error, "scheduled job not enqueued");
-                    sqlx::query("ROLLBACK TO SAVEPOINT schedule_job")
-                        .execute(tx.conn())
-                        .await?;
+                    tracing::warn!(schedule = %id, module, %error, "scheduled job not enqueued; disabling the schedule");
+                    orphaned = true;
+                    break;
                 }
             }
         }
         // Planned from the database clock, never before the occurrence that just fired.
         let next = match Spec::parse(&cron, &timezone) {
+            Ok(_) if orphaned => None,
             Ok(spec) => spec.next_after(occurrence.max(now)),
             Err(error) => {
                 tracing::warn!(schedule = %id, %error, "schedule no longer parses; disabling it");
                 None
             }
         };
-        if next.is_none() {
+        if next.is_none() && !orphaned {
             tracing::warn!(schedule = %id, "schedule has no next occurrence; disabling it");
         }
         sqlx::query("UPDATE core.job_schedules SET next_run_at = $2, enabled = $3 WHERE id = $1")

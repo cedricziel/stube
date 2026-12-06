@@ -172,28 +172,7 @@ pub(crate) async fn insert(
             reason: "must be between 1 and 2^31 - 1".to_owned(),
         })?;
     if let Some(household) = household {
-        // Shared with other enqueues, exclusive with a toggle or purge of the module
-        // (`HouseholdModulesStore::lock`), so no job slips in behind a purge.
-        sqlx::query("SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0))")
-            .bind(format!(
-                "stube/household-module/{household}/{}",
-                info.module
-            ))
-            .execute(&mut *conn)
-            .await
-            .map_err(internal)?;
-        let choice: Option<bool> = sqlx::query_scalar(
-            "SELECT enabled FROM core.household_modules \
-             WHERE household_id = $1 AND module_id = $2",
-        )
-        .bind(household)
-        .bind(info.module)
-        .fetch_optional(&mut *conn)
-        .await
-        .map_err(internal)?;
-        if !choice.unwrap_or_else(|| registry.default_enabled(info.module)) {
-            return Err(JobError::ModuleDisabled);
-        }
+        module_enabled(conn, registry, household, info.module).await?;
     }
 
     // A duplicate of a scheduled or pending job is a no-op that returns that job: it
@@ -251,9 +230,40 @@ pub(crate) async fn insert(
     Ok(Inserted { id, new: true })
 }
 
+/// Fails with [`JobError::ModuleDisabled`] unless `module` is enabled in `household`.
+/// Takes the advisory lock shared with other enqueues and exclusive with a toggle or
+/// purge of the module (`HouseholdModulesStore::lock`), so no job or schedule slips in
+/// behind a purge.
+pub(crate) async fn module_enabled(
+    conn: &mut PgConnection,
+    registry: &KindRegistry,
+    household: HouseholdId,
+    module: &str,
+) -> Result<(), JobError> {
+    sqlx::query("SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0))")
+        .bind(format!("stube/household-module/{household}/{module}"))
+        .execute(&mut *conn)
+        .await
+        .map_err(internal)?;
+    let choice: Option<bool> = sqlx::query_scalar(
+        "SELECT enabled FROM core.household_modules \
+         WHERE household_id = $1 AND module_id = $2",
+    )
+    .bind(household)
+    .bind(module)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(internal)?;
+    if choice.unwrap_or_else(|| registry.default_enabled(module)) {
+        Ok(())
+    } else {
+        Err(JobError::ModuleDisabled)
+    }
+}
+
 /// JSON that `jsonb` refuses (a `\u0000` escape, SQLSTATE 22P05) is an invalid payload,
 /// not a database failure.
-fn payload_or_internal(error: sqlx::Error) -> JobError {
+pub(crate) fn payload_or_internal(error: sqlx::Error) -> JobError {
     let code = error
         .as_database_error()
         .and_then(sqlx::error::DatabaseError::code);
