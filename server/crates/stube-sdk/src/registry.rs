@@ -41,7 +41,10 @@ pub const RESERVED_IDS: [&str; 10] = [
 fn check_id(id: &'static str) -> Result<(), RegistryError> {
     let reason = if !crate::ids::is_valid_segment(id) {
         "it must match `[a-z][a-z0-9-]*` and be at most 32 characters"
-    } else if id.len() > 1 && id.starts_with('v') && id[1..].bytes().all(|b| b.is_ascii_digit()) {
+    } else if id
+        .strip_prefix('v')
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    {
         "ids of the form `v<number>` are reserved for API versions"
     } else if RESERVED_IDS.contains(&id) {
         "it is reserved for the core"
@@ -68,7 +71,8 @@ fn check_contract(manifest: &Manifest, core: &semver::Version) -> Result<(), Reg
 /// The modules enabled in this server.
 #[derive(Default)]
 pub struct Registry {
-    modules: Vec<Box<dyn Module>>,
+    /// Each module with the manifest it returned at registration.
+    modules: Vec<(Manifest, Box<dyn Module>)>,
 }
 
 impl fmt::Debug for Registry {
@@ -88,8 +92,9 @@ impl Registry {
     /// does not include [`MODULE_CONTRACT_VERSION`], and [`RegistryError::Duplicate`] if a
     /// module with the same id is registered.
     pub fn register(&mut self, module: Box<dyn Module>) -> Result<(), RegistryError> {
-        check_id(module.manifest().id)?;
-        self.insert(module)
+        let manifest = module.manifest();
+        check_id(manifest.id)?;
+        self.insert(manifest, module)
     }
 
     /// Registers the core pseudo-module, the only holder of the id `core`.
@@ -100,31 +105,29 @@ impl Registry {
     /// errors of [`Registry::register`] otherwise.
     #[cfg(any(test, feature = "core-mint"))]
     pub fn register_core(&mut self, module: Box<dyn Module>) -> Result<(), RegistryError> {
-        let id = module.manifest().id;
-        if id != "core" {
+        let manifest = module.manifest();
+        if manifest.id != "core" {
             return Err(RegistryError::InvalidId {
-                id,
+                id: manifest.id,
                 reason: "only the core pseudo-module registers through `register_core`",
             });
         }
-        self.insert(module)
+        self.insert(manifest, module)
     }
 
-    fn insert(&mut self, module: Box<dyn Module>) -> Result<(), RegistryError> {
-        let manifest = module.manifest();
+    fn insert(&mut self, manifest: Manifest, module: Box<dyn Module>) -> Result<(), RegistryError> {
         check_contract(&manifest, &MODULE_CONTRACT_VERSION)?;
-        let id = manifest.id;
-        if self.modules.iter().any(|m| m.manifest().id == id) {
-            return Err(RegistryError::Duplicate(id));
+        if self.modules.iter().any(|(m, _)| m.id == manifest.id) {
+            return Err(RegistryError::Duplicate(manifest.id));
         }
-        self.modules.push(module);
+        self.modules.push((manifest, module));
         Ok(())
     }
 
     /// Manifests of all registered modules, in registration order.
     #[must_use]
     pub fn manifests(&self) -> Vec<Manifest> {
-        self.modules.iter().map(|m| m.manifest()).collect()
+        self.modules.iter().map(|(m, _)| m.clone()).collect()
     }
 }
 
