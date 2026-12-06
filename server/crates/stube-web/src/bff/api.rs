@@ -18,9 +18,9 @@ use super::store::{self, Family};
 
 /// Paths under this prefix use the session's admin family, if it has one.
 const ADMIN_PREFIX: &str = "/api/v1/admin/";
-/// How many refreshes run at once, process-wide; the pool has 10 connections
-/// by default, and a refresh holds two.
-const MAX_REFRESHES: usize = 2;
+/// How many refreshes and sign-outs run at once, process-wide; the pool has
+/// 10 connections by default, and each holds two.
+const MAX_SECOND_CONNECTIONS: usize = 2;
 /// How long before it expires an access token is replaced.
 const EARLY: Duration = Duration::seconds(60);
 
@@ -32,10 +32,11 @@ type Key = (Uuid, Family);
 pub(crate) struct TokenCache {
     tokens: Mutex<HashMap<Key, Cached>>,
     flights: Mutex<HashMap<Key, Arc<tokio::sync::Mutex<()>>>>,
-    /// Bounds the refreshes running at once: each holds a pooled connection
-    /// with the session row locked while identity takes another, so a burst
-    /// of them (after a restart, say) must not take the whole pool.
-    refreshes: Arc<tokio::sync::Semaphore>,
+    /// Bounds the work running at once that holds a pooled connection with
+    /// a session row locked while identity takes another (refreshes and
+    /// sign-outs), so a burst of it (after a restart, say) must not take the
+    /// whole pool.
+    second_connections: Arc<tokio::sync::Semaphore>,
 }
 
 impl Default for TokenCache {
@@ -43,7 +44,7 @@ impl Default for TokenCache {
         Self {
             tokens: Mutex::default(),
             flights: Mutex::default(),
-            refreshes: Arc::new(tokio::sync::Semaphore::new(MAX_REFRESHES)),
+            second_connections: Arc::new(tokio::sync::Semaphore::new(MAX_SECOND_CONNECTIONS)),
         }
     }
 }
@@ -121,6 +122,25 @@ impl BffServices {
     ) -> Arc<AccessToken> {
         self.cache.put(key, token, expires_in, self.clock.now())
     }
+
+    /// A permit of [`TokenCache::second_connections`]: work that holds a
+    /// session row lock while identity takes another connection runs only
+    /// with one.
+    pub(crate) async fn second_connection_permit(
+        &self,
+    ) -> Option<tokio::sync::OwnedSemaphorePermit> {
+        Arc::clone(&self.cache.second_connections)
+            .acquire_owned()
+            .await
+            .ok()
+    }
+
+    /// Forgets the cached access tokens of session `id`.
+    pub(crate) fn forget_access_tokens(&self, id: Uuid) {
+        for family in [Family::Household, Family::Admin] {
+            self.cache.remove((id, family));
+        }
+    }
 }
 
 impl WebSessions {
@@ -151,12 +171,11 @@ impl WebSessions {
             return Ok(Some(token));
         }
         let bff = self.bff.clone();
-        let permits = Arc::clone(&self.bff.cache.refreshes);
         // The task keeps this session's flight until it ends, so a request
         // that gives up waiting cannot let a second refresh start.
         tokio::spawn(async move {
             let _refreshing = refreshing;
-            let Ok(_permit) = permits.acquire_owned().await else {
+            let Some(_permit) = bff.second_connection_permit().await else {
                 return Err(Problem::core(CoreProblem::Internal));
             };
             refresh(&bff, key).await
