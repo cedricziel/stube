@@ -57,4 +57,31 @@ describe(RULE, () => {
     );
     expect(messages).toEqual([]);
   });
+
+  it("ignores_colours_in_comments", () => {
+    const messages = lint(
+      "web/shell/src/A.svelte",
+      "<style>\n  a { color: var(--ink) /* was #fff, then red */; }\n</style>\n",
+      RULE,
+    );
+    expect(messages).toEqual([]);
+  });
+
+  it("ignores_names_that_are_not_colours", () => {
+    const messages = lint(
+      "web/shell/src/A.svelte",
+      '<style>\n  a { animation: blue-pulse 1s; grid-area: navy; font-family: "Inter", Tan, sans-serif; }\n</style>\n',
+      RULE,
+    );
+    expect(messages).toEqual([]);
+  });
+
+  it("flags_literal_in_style_directive", () => {
+    const messages = lint(
+      "web/shell/src/A.svelte",
+      '<div style:color="#fff"></div>\n',
+      RULE,
+    );
+    expect(messages).toMatchObject([{ line: 1, column: 19 }]);
+  });
 });

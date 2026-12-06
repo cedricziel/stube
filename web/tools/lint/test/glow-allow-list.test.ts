@@ -18,4 +18,19 @@ describe(RULE, () => {
       lint("web/shell/src/mini-player/MiniPlayer.svelte", STYLE, RULE),
     ).toEqual([]);
   });
+
+  it("flags_glow_in_module_ui", () => {
+    expect(
+      lint("server/crates/stube-files/web/src/App.svelte", STYLE, RULE),
+    ).toHaveLength(1);
+    expect(
+      lint("web/packages/sdk/src/a.css", "a {\n  --glow-x: 1;\n}\n", RULE),
+    ).toHaveLength(1);
+  });
+
+  it("flags_glow_style_directive", () => {
+    expect(
+      lint("web/shell/src/A.svelte", '<div style:--glow-x="1"></div>\n', RULE),
+    ).toHaveLength(1);
+  });
 });

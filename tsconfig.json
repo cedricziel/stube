@@ -2,6 +2,7 @@
   "extends": "./tsconfig.base.json",
   "compilerOptions": {
     "noEmit": true,
+    "allowImportingTsExtensions": true,
     "allowJs": true,
     "checkJs": true,
     "types": ["node"]
@@ -13,6 +14,7 @@
     "web/**/*.js",
     "web/**/*.svelte",
     "server/crates/*/web/**/*.ts",
+    "server/crates/*/web/**/*.js",
     "server/crates/*/web/**/*.svelte"
   ],
   "exclude": ["**/node_modules", "**/dist"]

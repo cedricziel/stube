@@ -19,7 +19,6 @@
     "resolveJsonModule": true,
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true,
-    "erasableSyntaxOnly": true,
-    "allowImportingTsExtensions": true
+    "erasableSyntaxOnly": true
   }
 }

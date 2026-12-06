@@ -3,8 +3,12 @@ import type { ESLint, Linter } from "eslint";
 import { GLOW_ALLOW_LIST, glowAllowList } from "./glow-allow-list.ts";
 import { noLiteralColour } from "./no-literal-colour.ts";
 
+/** Every web UI tree: the shell, packages and module UIs. */
+const WEB = ["web/**", "server/crates/*/web/**"];
 /** Directories whose styles must use tokens (design D19, D20). */
 const STYLED = ["web/shell/**", "web/packages/ui/**"];
+const styleFiles = (dirs: string[]) =>
+  dirs.flatMap((dir) => [`${dir}/*.svelte`, `${dir}/*.css`]);
 
 const plugin: ESLint.Plugin = {
   meta: { name: "@stube/eslint-plugin" },
@@ -14,20 +18,24 @@ const plugin: ESLint.Plugin = {
   },
 };
 
-/** Token rules for shell and `@stube/ui` styles, in Svelte components and `.css` files. */
+/**
+ * Token rules: no literal colours in shell and `@stube/ui` styles, and `--glow*` only in the
+ * allow-listed directories of any web UI, in Svelte components and `.css` files.
+ */
 const styles: Linter.Config[] = [
   {
-    files: STYLED.map((dir) => `${dir}/*.css`),
+    files: WEB.map((dir) => `${dir}/*.css`),
     plugins: { css },
     language: "css/css",
   },
   {
-    files: STYLED.flatMap((dir) => [`${dir}/*.svelte`, `${dir}/*.css`]),
+    files: styleFiles(WEB),
     plugins: { stube: plugin },
-    rules: {
-      "stube/no-literal-colour": "error",
-      "stube/glow-allow-list": "error",
-    },
+    rules: { "stube/glow-allow-list": "error" },
+  },
+  {
+    files: styleFiles(STYLED),
+    rules: { "stube/no-literal-colour": "error" },
   },
   { files: GLOW_ALLOW_LIST, rules: { "stube/glow-allow-list": "off" } },
 ];

@@ -6,6 +6,13 @@ import svelte from "eslint-plugin-svelte";
 import globals from "globals";
 import tseslint from "typescript-eslint";
 
+/** Web sources the TypeScript project (tsconfig.json) covers; other trees are not linted. */
+const SOURCES = [
+  "*.config.{js,ts}",
+  "web/**/*.{js,ts,svelte}",
+  "server/crates/*/web/**/*.{js,ts,svelte}",
+];
+
 export default defineConfig(
   { linterOptions: { reportUnusedDisableDirectives: "error" } },
   {
@@ -19,7 +26,7 @@ export default defineConfig(
     ],
   },
   {
-    files: ["**/*.{js,ts,svelte}"],
+    files: SOURCES,
     extends: [
       js.configs.recommended,
       ...tseslint.configs.strictTypeChecked,
@@ -39,7 +46,7 @@ export default defineConfig(
     },
   },
   ...svelte.configs["flat/recommended"].map((config) => ({
-    files: ["**/*.{js,ts,svelte}"],
+    files: SOURCES,
     ...config,
   })),
   {

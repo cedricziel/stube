@@ -28,19 +28,29 @@ const NAMED_COLOURS = new Set(
 );
 
 const LITERAL =
-  /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(|\b[a-z]+\b/gi;
+  /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(|-?[a-z_][\w-]*/gi;
 
-// Masks custom-property names, strings and url() so their contents are not read as colours.
-const MASKED = /--[\w-]+|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\burl\([^)]*\)/gi;
+// Properties whose identifiers are names (fonts, animations, grid areas), never colours.
+const NAME_PROPERTIES =
+  /^(?:font(?:-family)?|animation(?:-name)?|grid(?:-area|-template-areas|-template|-row|-column|-row-start|-row-end|-column-start|-column-end)?|container(?:-name)?|view-transition-name|counter-(?:reset|increment|set)|list-style(?:-type)?|transition(?:-property)?|will-change)$/i;
+
+// Masks comments, custom-property names, strings and url() so their contents are not read as colours.
+const MASKED =
+  /\/\*[\s\S]*?\*\/|--[\w-]+|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\burl\([^)]*\)/gi;
 
 /** Finds literal colours in one declaration value. */
-function literalColoursInValue(value: string): Finding[] {
+function literalColoursInValue(prop: string, value: string): Finding[] {
   const masked = value.replace(MASKED, (m) => " ".repeat(m.length));
   const findings: Finding[] = [];
   for (const match of masked.matchAll(LITERAL)) {
     const text = match[0];
-    if (/^[a-z]+$/i.test(text) && !NAMED_COLOURS.has(text.toLowerCase()))
+    const isName = !text.startsWith("#") && !text.endsWith("(");
+    if (
+      isName &&
+      (NAME_PROPERTIES.test(prop) || !NAMED_COLOURS.has(text.toLowerCase()))
+    ) {
       continue;
+    }
     findings.push({ offset: match.index, text });
   }
   return findings;
@@ -83,7 +93,7 @@ function declarations(css: string, inline: boolean): Declaration[] {
 /** Finds literal colours in a stylesheet (or `style` attribute text when `inline` is set). */
 export function literalColours(css: string, inline = false): Finding[] {
   return declarations(css, inline).flatMap((decl) =>
-    literalColoursInValue(decl.value).map((f) => ({
+    literalColoursInValue(decl.prop, decl.value).map((f) => ({
       offset: decl.valueOffset + f.offset,
       text: f.text,
     })),
@@ -98,7 +108,10 @@ export function glowReferences(css: string, inline = false): Finding[] {
     const found: Finding[] = [];
     if (decl.prop.startsWith("--glow"))
       found.push({ offset: decl.propOffset, text: decl.prop });
-    for (const m of decl.value.matchAll(GLOW)) {
+    const value = decl.value.replace(/\/\*[\s\S]*?\*\//g, (c) =>
+      " ".repeat(c.length),
+    );
+    for (const m of value.matchAll(GLOW)) {
       found.push({ offset: decl.valueOffset + m.index, text: m[0] });
     }
     return found;
