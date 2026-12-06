@@ -150,8 +150,10 @@ test_runs_as_arbitrary_non_root_user_on_owned_volumes() {
   local data keys server
   data=$(volume data-568)
   keys=$(volume keys-568)
-  docker run --rm --user 0 --entrypoint chown -v "$data:/data" -v "$keys:/keys" "$IMAGE" 568:568 /data /keys
-  server=$(start_server user_568 --user 568:568 --read-only --tmpfs /tmp -v "$data:/data" -v "$keys:/keys")
+  # `nocopy`: an empty volume is otherwise re-seeded from the image on every mount,
+  # which resets its root to the image's 10001 owner.
+  docker run --rm --user 0 --entrypoint chown -v "$data:/data:nocopy" -v "$keys:/keys:nocopy" "$IMAGE" 568:568 /data /keys
+  server=$(start_server user_568 --user 568:568 --read-only --tmpfs /tmp -v "$data:/data:nocopy" -v "$keys:/keys:nocopy")
   wait_ready "$server"
   local mode
   mode=$(docker exec "$server" stat -c '%a %u' /keys/master.key)
