@@ -208,6 +208,9 @@ pub async fn serve(
         aborted,
     );
 
+    // Bound before anything runs, so a busy admin port fails cleanly.
+    let admin = Admin::bind(&core, &metrics, &health).await?;
+
     // One shutdown signal for the server, a startup and module starts in progress.
     let (stop, stopped) = tokio::sync::watch::channel(false);
     tokio::spawn(async move {
@@ -224,7 +227,6 @@ pub async fn serve(
             })
             .into_future(),
     );
-    spawn_admin(&core, &metrics, &health, stopped.clone()).await?;
     let signalled = stopped;
     let until_stopped = || {
         let mut signalled = signalled.clone();
@@ -238,6 +240,7 @@ pub async fn serve(
             Ok(started) => started,
             Err(error) => {
                 server.abort();
+                Admin::abort(admin);
                 health.close_database().await;
                 return Err(error.into());
             }
@@ -246,6 +249,7 @@ pub async fn serve(
             tracing::info!("shutdown requested during startup");
             let outcome = finish(server, &abort, core.server.shutdown_timeout).await;
             health.close_database().await;
+            Admin::shutdown(admin).await;
             return outcome;
         }
     };
@@ -264,6 +268,7 @@ pub async fn serve(
     if let Err(error) = start_result {
         stop_modules(&started).await;
         server.abort();
+        Admin::abort(admin);
         services.db.pool().close().await;
         return Err(error.into());
     }
@@ -276,31 +281,56 @@ pub async fn serve(
     let outcome = finish(server, &abort, core.server.shutdown_timeout).await;
     stop_modules(&started).await;
     services.db.pool().close().await;
+    // Last: probes and scrapes keep working while the public listener drains.
+    Admin::shutdown(admin).await;
     outcome
 }
 
-/// Binds the admin listener (unless disabled) and serves `/metrics`, `/healthz` and
-/// `/readyz` on it from the start, without the readiness gate, until `stopped`.
-async fn spawn_admin(
-    core: &CoreConfig,
-    metrics: &Arc<Metrics>,
-    health: &Arc<Health>,
-    mut stopped: tokio::sync::watch::Receiver<bool>,
-) -> std::io::Result<()> {
-    if !core.observability.admin_enabled {
-        return Ok(());
+/// The admin listener: `/metrics`, `/healthz` and `/readyz` from the start, without the
+/// readiness gate.
+struct Admin {
+    stop: tokio::sync::watch::Sender<bool>,
+    task: tokio::task::JoinHandle<std::io::Result<()>>,
+}
+
+impl Admin {
+    /// Binds and serves it, unless `observability.admin_enabled` is off.
+    async fn bind(
+        core: &CoreConfig,
+        metrics: &Arc<Metrics>,
+        health: &Arc<Health>,
+    ) -> std::io::Result<Option<Self>> {
+        if !core.observability.admin_enabled {
+            return Ok(None);
+        }
+        let listener = tokio::net::TcpListener::bind(core.observability.admin_listen).await?;
+        tracing::info!(addr = %listener.local_addr()?, "admin listening");
+        let router = crate::with_problem_handling(metrics.admin_routes(health));
+        let (stop, mut stopped) = tokio::sync::watch::channel(false);
+        let task = tokio::spawn(
+            axum::serve(listener, router)
+                .with_graceful_shutdown(async move {
+                    let _ = stopped.wait_for(|stop| *stop).await;
+                })
+                .into_future(),
+        );
+        Ok(Some(Self { stop, task }))
     }
-    let admin = tokio::net::TcpListener::bind(core.observability.admin_listen).await?;
-    tracing::info!(addr = %admin.local_addr()?, "admin listening");
-    let router = crate::with_problem_handling(metrics.admin_routes(health));
-    tokio::spawn(
-        axum::serve(admin, router)
-            .with_graceful_shutdown(async move {
-                let _ = stopped.wait_for(|stop| *stop).await;
-            })
-            .into_future(),
-    );
-    Ok(())
+
+    /// Stops it gracefully and waits for it.
+    async fn shutdown(admin: Option<Self>) {
+        if let Some(admin) = admin {
+            let _ = admin.stop.send(true);
+            let _ = admin.task.await;
+        }
+    }
+
+    /// Stops it at once.
+    fn abort(admin: Option<Self>) {
+        if let Some(admin) = admin {
+            admin.task.abort();
+        }
+    }
 }
 
 /// The migrations of every enabled module, in startup order.

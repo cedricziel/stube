@@ -70,6 +70,12 @@ async fn metrics_served_on_admin_listener() {
     let healthz = fetch(&admin, "/healthz").await;
 
     assert!(metrics.starts_with("HTTP/1.1 200"), "{metrics}");
+    assert!(
+        metrics
+            .to_ascii_lowercase()
+            .contains("content-type: application/openmetrics-text; version=1.0.0"),
+        "{metrics}"
+    );
     assert!(metrics.contains("stube_build_info{version=\""), "{metrics}");
     assert!(
         metrics.contains("stube_db_pool_connections{state=\"idle\"}"),
@@ -204,11 +210,32 @@ async fn unmatched_route_label() {
     wait_ready(&addr).await;
 
     let missing = fetch(&addr, "/no/such/path-0193a4f2").await;
+    // A made-up method: counted, but not as a new label value.
+    let odd = {
+        let addr = addr.clone();
+        tokio::task::spawn_blocking(move || {
+            use std::io::{Read as _, Write as _};
+            let mut stream = std::net::TcpStream::connect(&addr).unwrap();
+            write!(
+                stream,
+                "BREW / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"
+            )
+            .unwrap();
+            let mut response = String::new();
+            stream.read_to_string(&mut response).unwrap();
+            response
+        })
+        .await
+        .unwrap()
+    };
     let metrics = fetch(&admin, "/metrics").await;
 
     assert!(missing.starts_with("HTTP/1.1 404"), "{missing}");
     assert!(metrics.contains(r#"route="unmatched""#), "{metrics}");
     assert!(!metrics.contains("no/such"), "{metrics}");
+    assert!(odd.starts_with("HTTP/1.1 4"), "{odd}");
+    assert!(metrics.contains(r#"method="OTHER""#), "{metrics}");
+    assert!(!metrics.contains("BREW"), "{metrics}");
     running.shutdown().await.unwrap();
 }
 

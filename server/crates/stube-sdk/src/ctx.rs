@@ -89,23 +89,32 @@ impl SharedMetrics {
     /// Registers `metric` as `name` for `owner` (`core` or a module id), unless the
     /// exposed name is taken.
     pub fn register(&self, owner: &str, name: &str, help: &str, metric: impl Metric) {
-        // The name as exposed: counters and info metrics get the suffix the text format
-        // adds.
-        let exposed = match metric.metric_type() {
-            MetricType::Counter => format!("{name}_total"),
-            MetricType::Info => format!("{name}_info"),
-            _ => name.to_owned(),
+        // Every name the exposition uses for this metric: the family name on `# TYPE`
+        // and each sample name.
+        let suffixes: &[&str] = match metric.metric_type() {
+            MetricType::Counter => &["_total", "_created", ""],
+            MetricType::Info => &["_info", ""],
+            MetricType::Histogram => &["_bucket", "_sum", "_count", "_created", ""],
+            _ => &[""],
         };
+        let names: Vec<String> = suffixes.iter().map(|s| format!("{name}{s}")).collect();
         let mut inner = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(first) = inner.owners.get(&exposed).cloned() {
-            inner.collisions.push(MetricCollision {
-                name: exposed,
+        if let Some((taken, first)) = names
+            .iter()
+            .find_map(|n| inner.owners.get(n).map(|first| (n.clone(), first.clone())))
+        {
+            let collision = MetricCollision {
+                name: taken,
                 first,
                 second: owner.to_owned(),
-            });
+            };
+            tracing::warn!(%collision, "metric not registered");
+            inner.collisions.push(collision);
             return;
         }
-        inner.owners.insert(exposed, owner.to_owned());
+        for exposed in names {
+            inner.owners.insert(exposed, owner.to_owned());
+        }
         inner.registry.register(name, help, metric);
     }
 
@@ -172,7 +181,8 @@ impl ModuleMetrics {
     }
 
     /// Registers `metric` as `<prefix>_<name>`. A name another registration already
-    /// exposes is not registered, and the server refuses to finish startup.
+    /// exposes is not registered (and logged); registered during `start`, it also makes
+    /// the server refuse to finish startup.
     pub fn register(&self, name: &str, help: &str, metric: impl Metric) {
         self.shared.register(
             &self.module,
@@ -679,5 +689,16 @@ mod tests {
                 second: "a-b".into(),
             }]
         );
+
+        // Family names and the samples of other types clash too.
+        let shared = Arc::new(SharedMetrics::default());
+        let gauge = prometheus_client::metrics::gauge::Gauge::<i64>::default;
+        ModuleMetrics::new("a", Arc::clone(&shared)).register("b_x", "", gauge());
+        ModuleMetrics::new("a-b", Arc::clone(&shared)).register("x", "", counter());
+        let histogram = || prometheus_client::metrics::histogram::Histogram::new([1.0]);
+        ModuleMetrics::new("files", Arc::clone(&shared)).register("latency", "", histogram());
+        ModuleMetrics::new("files", Arc::clone(&shared)).register("latency_count", "", gauge());
+        let names: Vec<String> = shared.collisions().into_iter().map(|c| c.name).collect();
+        assert_eq!(names, ["stube_a_b_x", "stube_files_latency_count"]);
     }
 }

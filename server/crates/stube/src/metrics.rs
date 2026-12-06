@@ -44,7 +44,8 @@ struct BuildLabels {
 
 type DurationFamily = Family<HttpLabels, Histogram, fn() -> Histogram>;
 
-/// The method as a label without allocating for the standard ones.
+/// The method as a label. Methods outside the standard set share `OTHER`, so clients
+/// cannot create label series at will.
 fn static_method(method: &Method) -> Cow<'static, str> {
     match *method {
         Method::GET => Cow::Borrowed("GET"),
@@ -54,7 +55,7 @@ fn static_method(method: &Method) -> Cow<'static, str> {
         Method::DELETE => Cow::Borrowed("DELETE"),
         Method::HEAD => Cow::Borrowed("HEAD"),
         Method::OPTIONS => Cow::Borrowed("OPTIONS"),
-        _ => Cow::Owned(method.as_str().to_owned()),
+        _ => Cow::Borrowed("OTHER"),
     }
 }
 
@@ -136,10 +137,7 @@ impl Metrics {
         let probe = Arc::clone(health);
         health
             .routes()
-            .route(
-                "/healthz",
-                get(|| async { axum::Json(serde_json::json!({"status": "ok"})) }),
-            )
+            .route("/healthz", get(crate::healthz))
             .route(
                 "/metrics",
                 get(move || {
@@ -166,7 +164,9 @@ impl Metrics {
             Ok(text) => (
                 [(
                     CONTENT_TYPE,
-                    HeaderValue::from_static("text/plain; version=0.0.4; charset=utf-8"),
+                    HeaderValue::from_static(
+                        "application/openmetrics-text; version=1.0.0; charset=utf-8",
+                    ),
                 )],
                 text,
             )
