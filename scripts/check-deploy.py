@@ -198,8 +198,9 @@ def check_compose(config: dict) -> list[str]:
         for key in ("network_mode", "pid", "ipc"):
             if service.get(key) == "host":
                 errors.append(f"{where} sets {key}: host")
-        if str(service.get("image", "")).split("@")[0].endswith(":latest"):
-            errors.append(f"{where} uses image `latest`")
+        reference = str(service.get("image", "")).split("@")[0]
+        if reference.endswith(":latest") or ":" not in reference.rsplit("/", 1)[-1]:
+            errors.append(f"{where} uses image `{reference}` without a tag other than `latest`")
         for mount in service.get("volumes") or []:
             if "docker.sock" in str(mount.get("source", "")):
                 errors.append(f"{where} mounts the Docker socket ({mount['source']})")
@@ -231,10 +232,13 @@ def main() -> int:
         versions,
     )
     errors += check_node_version(dockerfile, (ROOT / dockerfile).read_text(), (ROOT / ".nvmrc").read_text())
-    try:
-        errors += check_compose(render_compose({"STUBE_SERVER__PUBLIC_URL": "https://stube.example.test"}))
-    except (ComposeError, OSError) as error:
-        errors.append(f"deploy/compose/compose.yaml: docker compose config failed: {error}")
+    if shutil.which("docker") is None:
+        print("deploy-check: skipped the Compose rules, the docker CLI is not installed", file=sys.stderr)
+    else:
+        try:
+            errors += check_compose(render_compose({"STUBE_SERVER__PUBLIC_URL": "https://stube.example.test"}))
+        except ComposeError as error:
+            errors.append(f"deploy/compose/compose.yaml: docker compose config failed: {error}")
     for error in errors:
         print(error, file=sys.stderr)
     return 1 if errors else 0

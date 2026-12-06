@@ -182,6 +182,7 @@ class ComposeTest(unittest.TestCase):
             ("network_mode", "host"),
             ("pid", "host"),
             ("image", "ghcr.io/cedricziel/stube:latest"),
+            ("image", "ghcr.io/cedricziel/stube@sha256:" + "a" * 64),
         ):
             with self.subTest(key=key):
                 errors = self.errors(lambda config: config["services"]["stube"].__setitem__(key, value))
@@ -218,6 +219,7 @@ class InitScriptTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             shutil.copy(check_deploy.ROOT / "deploy/compose/init.sh", directory)
             shutil.copy(check_deploy.ROOT / "deploy/compose/.env.example", directory)
+            shutil.copy(check_deploy.ROOT / "deploy/compose/provision.sh", directory)
             script = os.path.join(directory, "init.sh")
             subprocess.run(["sh", script], check=True, capture_output=True)
             secret = os.path.join(directory, "secrets", "db_admin_password")

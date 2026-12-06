@@ -3,13 +3,16 @@
 # .env.example and the database administrator password, each only once.
 set -eu
 cd "$(dirname "$0")"
+umask 077
 
 if [ ! -e .env ]; then
   cp .env.example .env
   echo "created .env: set STUBE_SERVER__PUBLIC_URL before starting"
 fi
 
-umask 077
+# Containers read the provisioning script as uid 10001 through a bind mount.
+chmod 0644 provision.sh
+
 mkdir -p secrets
 if [ ! -s secrets/db_admin_password ]; then
   od -An -vtx1 -N32 /dev/urandom | tr -d ' \n' >secrets/db_admin_password
