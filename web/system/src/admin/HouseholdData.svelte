@@ -1,8 +1,15 @@
 <script lang="ts">
   import type { ModuleContext } from "@stube/sdk";
   import { Button, Dialog, TextField } from "@stube/ui";
-  import { onDestroy, untrack } from "svelte";
-  import { asProblem, call, explain, type Reply } from "../api.ts";
+  import { untrack } from "svelte";
+  import {
+    asProblem,
+    call,
+    explain,
+    pause,
+    type Reply,
+    sectionSignal,
+  } from "../api.ts";
   import Loaded from "../Loaded.svelte";
   import type { Export, Household } from "./api.ts";
 
@@ -25,12 +32,7 @@
   let busy = $state(false);
   let deleted = $state(false);
 
-  /** Aborted when the section closes, as the window may stay open with another section. */
-  const closed = new AbortController();
-  const signal = AbortSignal.any([untrack(() => ctx.signal), closed.signal]);
-  onDestroy(() => {
-    closed.abort();
-  });
+  const signal = untrack(() => sectionSignal(ctx.signal));
 
   const running = (e: Export | null) =>
     e?.status === "pending" || e?.status === "running";
@@ -41,16 +43,6 @@
     });
     name = data.name;
   }
-
-  /** Resolves after `ms`, or rejects once the section closes. */
-  const pause = (ms: number) =>
-    new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(resolve, ms);
-      signal.addEventListener("abort", () => {
-        clearTimeout(timer);
-        reject(signal.reason as Error);
-      });
-    });
 
   async function startExport(): Promise<void> {
     exporting = true;
@@ -65,7 +57,7 @@
       let latest: Export = reply.data;
       current = latest;
       while (running(latest)) {
-        await pause(POLL_MS);
+        await pause(POLL_MS, signal);
         const next: Reply<Export> = await call<Export>(
           ctx.api,
           "GET",

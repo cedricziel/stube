@@ -2,7 +2,7 @@
   import type { ModuleContext } from "@stube/sdk";
   import { Button, Select } from "@stube/ui";
   import { onDestroy, untrack } from "svelte";
-  import { call, explain } from "../api.ts";
+  import { call, explain, sectionSignal } from "../api.ts";
   import Loaded from "../Loaded.svelte";
   import type { ReindexRun, SearchSettings } from "./api.ts";
 
@@ -23,9 +23,7 @@
   /** A language change started a rebuild this view cannot follow. */
   let relanguaged = $state(false);
   let timer: ReturnType<typeof setTimeout> | undefined;
-  /** Aborted when the section closes, as the window may stay open with another section. */
-  const closed = new AbortController();
-  const signal = AbortSignal.any([untrack(() => ctx.signal), closed.signal]);
+  const signal = untrack(() => sectionSignal(ctx.signal));
 
   /** Whether `r` has yet to end. */
   const active = (r: ReindexRun | null) =>
@@ -137,7 +135,6 @@
 
   onDestroy(() => {
     clearTimeout(timer);
-    closed.abort();
   });
 </script>
 
