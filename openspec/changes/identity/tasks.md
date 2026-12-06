@@ -4,8 +4,8 @@ Each numbered group is one PR (< ~500 changed lines). Write the named test first
 
 ## 1. Crate scaffold, configuration and opaque tokens
 
-- [ ] 1.1 Add `stube-identity` to the workspace with the `Identity` skeleton and the `[identity]` config section (`household_creation`, `household_purge_after_days`) registered with the config registry; prove with `config::tests::household_creation_defaults_to_admins` and `config::tests::unknown_identity_key_fails_startup`
-- [ ] 1.2 Opaque token generation and hashing for `stube_rt_`, `stube_pat_`, `stube_app_`, `stube_cs_` with constant-time verify; prove with `crypto::tests::token_has_prefix_and_256_bits` and `crypto::tests::hash_lookup_rejects_one_bit_change`
+- [x] 1.1 Add `stube-identity` to the workspace with the `Identity` skeleton and the `[identity]` config section (`household_creation`, `household_purge_after_days`) registered with the config registry; prove with `config::tests::household_creation_defaults_to_admins` and `stube` test `config::tests::unknown_identity_key_fails_startup` (the registry lives in the `stube` binary crate)
+- [x] 1.2 Opaque token generation and hashing for `stube_rt_`, `stube_pat_`, `stube_app_`, `stube_cs_` with constant-time verify; prove with `crypto::tests::token_has_prefix_and_256_bits` and `crypto::tests::hash_lookup_rejects_one_bit_change`
 
 ## 2. Accounts, household settings and memberships storage
 

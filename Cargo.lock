@@ -1990,6 +1990,7 @@ dependencies = [
  "serde_ignored",
  "serde_json",
  "stube-db",
+ "stube-identity",
  "stube-sdk",
  "tempfile",
  "thiserror",
@@ -2023,6 +2024,20 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+ "zeroize",
+]
+
+[[package]]
+name = "stube-identity"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "getrandom 0.4.3",
+ "serde",
+ "serde_json",
+ "sha2",
+ "subtle",
+ "thiserror",
  "zeroize",
 ]
 

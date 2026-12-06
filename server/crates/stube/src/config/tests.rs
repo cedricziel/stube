@@ -444,3 +444,32 @@ fn missing_database_url_is_an_error() {
         "{err}"
     );
 }
+
+#[test]
+fn unknown_identity_key_fails_startup() {
+    let load = |toml: &str| {
+        let fx = fixture().file(toml);
+        let mut sections = ConfigSections::default();
+        register_sections(&mut sections);
+        sections.load(&fx.sources()).unwrap()
+    };
+
+    let known = load("[identity]\nhousehold_creation = \"anyone\"\n");
+    known.check_unknown().unwrap();
+    let identity: stube_identity::IdentityConfig = known
+        .section(stube_identity::IdentityConfig::SECTION)
+        .unwrap();
+    assert_eq!(
+        identity.household_creation,
+        stube_identity::HouseholdCreation::Anyone
+    );
+
+    let err = load("[identity]\nhousehold_creaton = \"anyone\"\n")
+        .check_unknown()
+        .unwrap_err();
+    assert!(matches!(err, ConfigError::UnknownKey { .. }), "{err}");
+    assert!(
+        err.to_string().contains("identity.household_creaton"),
+        "{err}"
+    );
+}
