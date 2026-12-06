@@ -54,7 +54,8 @@ export async function call<T = undefined>(
 
 interface Page<T> {
   readonly items: readonly T[];
-  readonly next_cursor: string | null;
+  /** Absent from lists that are never paged. */
+  readonly next_cursor?: string | null;
 }
 
 /** Every item of a cursor-paged list (`{items, next_cursor}`). */
@@ -83,7 +84,7 @@ export async function listAll<T>(
       signal ? { signal } : {},
     );
     items.push(...data.items);
-    cursor = data.next_cursor;
+    cursor = data.next_cursor ?? null;
   } while (cursor !== null);
   return items;
 }
@@ -97,4 +98,10 @@ export function asProblem(error: unknown): ProblemError {
       : "Something went wrong",
     Response.error(),
   );
+}
+
+/** What to tell the person about a failure: the problem's detail, else its title. */
+export function explain(error: unknown): string {
+  const problem = asProblem(error);
+  return problem.detail ?? problem.title;
 }
