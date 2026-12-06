@@ -3,7 +3,8 @@
 //! Writes `$OUT_DIR/shell.rs` with `FILES`: every file of the build as `include_bytes!`, or
 //! `None` when the shell was not built, so Rust-only builds need no Node. With
 //! `STUBE_WEB_REQUIRED=1` (the release pipeline) a missing build fails the build instead.
-//! Also writes `$OUT_DIR/shell_svelte.rs`, the Svelte version of the shared runtime.
+//! Also writes `$OUT_DIR/shell_svelte.rs`, the Svelte version of the shared runtime
+//! (`stube-shell.json` of the build, or the workspace's shared specifiers without one).
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -15,6 +16,7 @@ fn instruction(line: &str) {
 
 #[expect(
     clippy::expect_used,
+    clippy::panic,
     reason = "a build script reports failure by panicking"
 )]
 fn main() {
@@ -47,16 +49,28 @@ fn main() {
     let out_dir = PathBuf::from(std::env::var_os("OUT_DIR").expect("set by Cargo"));
     std::fs::write(out_dir.join("shell.rs"), out).expect("OUT_DIR is writable");
 
-    // The Svelte version the shell is built with, for the bundle validator.
-    let specifiers = manifest.join("../../../web/packages/sdk/shared-specifiers.json");
-    instruction(&format!("rerun-if-changed={}", specifiers.display()));
-    let list = std::fs::read_to_string(&specifiers).expect("shared-specifiers.json is readable");
-    let svelte = svelte_version(&list).expect("shared-specifiers.json names a Svelte version");
+    // The Svelte version of the embedded runtime, for the bundle validator: from the shell
+    // build when there is one, so a stale build cannot pass for a newer Svelte; else the
+    // version the workspace would build.
+    let source = if dist.join("index.html").is_file() {
+        dist.join("stube-shell.json")
+    } else {
+        manifest.join("../../../web/packages/sdk/shared-specifiers.json")
+    };
+    instruction(&format!("rerun-if-changed={}", source.display()));
+    let list = std::fs::read_to_string(&source).unwrap_or_else(|e| {
+        panic!(
+            "{} is unreadable ({e}); rebuild the shell",
+            source.display()
+        )
+    });
+    let svelte = svelte_version(&list)
+        .unwrap_or_else(|| panic!("{} names no Svelte version", source.display()));
     std::fs::write(out_dir.join("shell_svelte.rs"), format!("{svelte:?}"))
         .expect("OUT_DIR is writable");
 }
 
-/// The value of the top-level `"svelte": "<version>"` member of the shared specifiers.
+/// The value of the top-level `"svelte": "<version>"` member.
 fn svelte_version(list: &str) -> Option<&str> {
     let rest = list.split_once("\"svelte\":")?.1.trim_start();
     let version = rest.strip_prefix('"')?.split_once('"')?.0;

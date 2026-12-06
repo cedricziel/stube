@@ -17,8 +17,8 @@ pub const MAX_BUNDLE_BYTES: usize = 8 * 1024 * 1024;
 /// The only background slot the shell has.
 const MINI_PLAYER: &str = "mini-player";
 
-/// The Svelte version the shell is built with, from the workspace's
-/// `web/packages/sdk/shared-specifiers.json`.
+/// The Svelte version of the embedded shell's runtime (its `stube-shell.json`), or the
+/// workspace's (`web/packages/sdk/shared-specifiers.json`) when the shell is not built.
 pub const SHELL_SVELTE: &str = include!(concat!(env!("OUT_DIR"), "/shell_svelte.rs"));
 
 /// Checks every `WebBundle` against the shell built with Svelte `svelte`.
@@ -59,17 +59,19 @@ impl ContributionValidator for WebBundleValidator {
                     "a module contributes at most one web bundle",
                 ));
             }
-            for reason in self.problems(module, bundle) {
+            if bundle.meta.built && bundle.module != module {
                 errors.push(ContributionError {
-                    modules: if bundle.meta.built && bundle.module != module {
-                        vec![module, bundle.module]
-                    } else {
-                        vec![module]
-                    },
+                    modules: vec![module, bundle.module],
                     kind: WebBundle::KIND,
                     item: bundle.module.to_owned(),
-                    reason,
+                    reason: format!(
+                        "module `{module}` contributes the web bundle of module `{}`",
+                        bundle.module
+                    ),
                 });
+            }
+            for reason in self.problems(bundle) {
+                errors.push(error(module, bundle, &reason));
             }
         }
         if errors.is_empty() {
@@ -81,20 +83,14 @@ impl ContributionValidator for WebBundleValidator {
 }
 
 impl WebBundleValidator {
-    /// Everything that makes `bundle`, contributed by `module`, unusable.
-    fn problems(&self, module: &str, bundle: &WebBundle) -> Vec<String> {
+    /// Everything else that makes `bundle` unusable.
+    fn problems(&self, bundle: &WebBundle) -> Vec<String> {
         // An unbuilt bundle has no metadata to check; it only warns.
         if !bundle.meta.built {
             return Vec::new();
         }
         let meta = &bundle.meta;
         let mut problems = Vec::new();
-        if bundle.module != module {
-            problems.push(format!(
-                "module `{module}` contributes the web bundle of module `{}`",
-                bundle.module
-            ));
-        }
         if !contract_matches(meta.contract) {
             problems.push(format!(
                 "contract range `{}` does not match web contract {WEB_CONTRACT_VERSION}",
@@ -111,10 +107,14 @@ impl WebBundleValidator {
             ));
         }
         let mut size = 0_usize;
+        let mut paths = BTreeSet::new();
         for file in bundle.files {
             size = size.saturating_add(file.bytes.len());
             if let Some(reason) = path_problem(file.path) {
                 problems.push(format!("file `{}`: {reason}", file.path));
+            }
+            if !paths.insert(file.path) {
+                problems.push(format!("file `{}` is listed twice", file.path));
             }
         }
         if size > MAX_BUNDLE_BYTES {
@@ -127,12 +127,16 @@ impl WebBundleValidator {
                 "entry `{}` is not among the bundle's files",
                 meta.entry
             ));
+        } else if content_type(meta.entry) != Some("text/javascript") {
+            problems.push(format!("entry `{}` is not a `.js` file", meta.entry));
         }
         for css in meta.css {
             if bundle.file(css).is_none() {
                 problems.push(format!(
                     "stylesheet `{css}` is not among the bundle's files"
                 ));
+            } else if content_type(css) != Some("text/css") {
+                problems.push(format!("stylesheet `{css}` is not a `.css` file"));
             }
         }
         let mut ids = BTreeSet::new();
@@ -177,8 +181,13 @@ fn path_problem(path: &str) -> Option<&'static str> {
     if path.is_empty() || path.starts_with('/') {
         return Some("the path must be relative");
     }
-    if path.contains('\\') || path.chars().any(char::is_control) {
-        return Some("the path contains a backslash or a control character");
+    // A URL path reaches only these characters unchanged: no `?`, `#`, `%`, spaces,
+    // backslashes or control characters.
+    if !path
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '-' | '_' | '~' | '@' | '+'))
+    {
+        return Some("the path may hold only ASCII letters, digits and `/ . - _ ~ @ +`");
     }
     if path
         .split('/')
@@ -376,7 +385,11 @@ mod tests {
             ("/etc/passwd.js", "relative"),
             ("a//b.js", "empty"),
             ("./a.js", "`.`"),
-            ("a\\..\\b.js", "backslash"),
+            ("a\\..\\b.js", "ASCII letters"),
+            ("view?x.js", "ASCII letters"),
+            ("a#b.js", "ASCII letters"),
+            ("a%41.js", "ASCII letters"),
+            ("a b.js", "ASCII letters"),
             ("notes.txt", "extension"),
             ("index.html", "extension"),
         ] {
@@ -408,6 +421,21 @@ mod tests {
         let meta = self::meta().css(&["missing.css"]);
         let errors = one("notes", bundle("notes", meta, FILES));
         assert!(errors[0].contains("missing.css"), "{errors:?}");
+        // The entry must be a script and the stylesheets CSS.
+        let mut meta = self::meta();
+        meta.entry = "index-AbC12345.css";
+        let errors = one("notes", bundle("notes", meta, FILES));
+        assert!(errors[0].contains("not a `.js` file"), "{errors:?}");
+        let meta = self::meta().css(&["index-AbC12345.js"]);
+        let errors = one("notes", bundle("notes", meta, FILES));
+        assert!(errors[0].contains("not a `.css` file"), "{errors:?}");
+    }
+
+    #[test]
+    fn refuses_duplicate_file() {
+        const TWICE: &[WebFile] = &[FILES[0], FILES[1], FILES[0]];
+        let errors = one("notes", bundle("notes", meta(), TWICE));
+        assert!(errors[0].contains("listed twice"), "{errors:?}");
     }
 
     #[test]
@@ -418,6 +446,12 @@ mod tests {
             errors[0].contains("`photos`") && errors[0].contains("`files`"),
             "{errors:?}"
         );
+        // Its other problems name only the contributing module.
+        let mut meta = meta();
+        meta.contract = "^2";
+        let errors = one("photos", bundle("files", meta, FILES));
+        assert_eq!(errors.len(), 2, "{errors:?}");
+        assert!(errors[1].starts_with("module `photos`:"), "{errors:?}");
     }
 
     #[test]
@@ -501,13 +535,18 @@ mod tests {
     }
 
     #[test]
-    fn shell_svelte_is_the_workspace_version() {
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../../web/packages/sdk/shared-specifiers.json"
-        );
-        let list: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    fn shell_svelte_is_the_embedded_runtime_version() {
+        let shell = crate::Shell::embedded().unwrap();
+        let text = if shell.built() {
+            String::from_utf8(shell.file("stube-shell.json").unwrap().to_vec()).unwrap()
+        } else {
+            let path = concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../../web/packages/sdk/shared-specifiers.json"
+            );
+            std::fs::read_to_string(path).unwrap()
+        };
+        let list: serde_json::Value = serde_json::from_str(&text).unwrap();
         assert_eq!(list["svelte"], SHELL_SVELTE);
     }
 }

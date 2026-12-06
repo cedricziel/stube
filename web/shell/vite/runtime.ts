@@ -1,7 +1,8 @@
 /**
  * The shared runtime (design D4): every shared specifier becomes an entry chunk under
  * `assets/rt/`, and the import map that resolves the bare specifiers to those chunks goes inline
- * into `index.html` and into `importmap.json` for the UI manifest.
+ * into `index.html` and into `importmap.json` for the UI manifest. `stube-shell.json` records the
+ * Svelte version the runtime was built from, which the server checks shared bundles against.
  */
 import {
   budgetError,
@@ -111,6 +112,11 @@ export function shellRuntime(
           type: "asset",
           fileName: "importmap.json",
           source: `${JSON.stringify(mapFor(bundle), null, 2)}\n`,
+        });
+        this.emitFile({
+          type: "asset",
+          fileName: "stube-shell.json",
+          source: `${JSON.stringify({ svelte: list.svelte }, null, 2)}\n`,
         });
       },
     },
