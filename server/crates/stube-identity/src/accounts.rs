@@ -44,6 +44,15 @@ pub enum AccountStatus {
     Disabled,
 }
 
+impl AccountStatus {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Active => "active",
+            Self::Disabled => "disabled",
+        }
+    }
+}
+
 /// An account record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -161,6 +170,18 @@ pub enum AccountError {
     /// its role does not allow the change.
     #[error("the account may not make this change")]
     Forbidden,
+    /// The account is already a member of the household.
+    #[error("already a member")]
+    AlreadyMember,
+    /// The change would leave the household without an owner.
+    #[error("household {household} would have no owner left")]
+    LastOwner {
+        /// The household that would lose its last owner.
+        household: HouseholdId,
+    },
+    /// The change would leave the instance without an active instance admin.
+    #[error("the instance would have no active instance admin left")]
+    LastInstanceAdmin,
     /// The household name is invalid.
     #[error(transparent)]
     Household(HouseholdError),
@@ -331,6 +352,218 @@ impl Accounts {
         Ok(household)
     }
 
+    /// Adds `account` to `household` with `role`. The caller has already
+    /// decided the account may join (an accepted invitation or join offer).
+    ///
+    /// # Errors
+    ///
+    /// [`AccountError::NotFound`] for an unknown account or household, or
+    /// [`AccountError::AlreadyMember`].
+    pub async fn add_member(
+        &self,
+        household: HouseholdId,
+        account: AccountId,
+        role: Role,
+    ) -> Result<(), AccountError> {
+        let mut tx = self.db.instance_tx().await?;
+        lock_households(&mut tx, &[household]).await?;
+        lock_account(&mut tx, account).await?;
+        let inserted = sqlx::query(
+            "INSERT INTO core.memberships (household_id, account_id, role, created_at) \
+             VALUES ($1, $2, $3, now()) ON CONFLICT DO NOTHING",
+        )
+        .bind(household)
+        .bind(account)
+        .bind(role_str(role))
+        .execute(tx.conn())
+        .await?;
+        if inserted.rows_affected() == 0 {
+            return Err(AccountError::AlreadyMember);
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Changes `target`'s role in `household` on behalf of `actor`, a member
+    /// of it: owners change any role; admins move members and guests between
+    /// `member` and `guest` only; members and guests change nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`AccountError::Forbidden`] when `actor` may not make the change,
+    /// [`AccountError::NotFound`] when `target` is no member, or
+    /// [`AccountError::LastOwner`] when the last owner would be demoted.
+    pub async fn change_role(
+        &self,
+        household: HouseholdId,
+        actor: AccountId,
+        target: AccountId,
+        role: Role,
+    ) -> Result<(), AccountError> {
+        let mut tx = self.db.instance_tx().await?;
+        lock_households(&mut tx, &[household]).await?;
+        let (actor_role, current) = managed_roles(&mut tx, household, actor, target).await?;
+        if !may_manage(actor_role, role) {
+            return Err(AccountError::Forbidden);
+        }
+        if current == Role::Owner && role != Role::Owner {
+            ensure_other_owner(&mut tx, household).await?;
+        }
+        sqlx::query(
+            "UPDATE core.memberships SET role = $3 WHERE household_id = $1 AND account_id = $2",
+        )
+        .bind(household)
+        .bind(target)
+        .bind(role_str(role))
+        .execute(tx.conn())
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Removes `target` from `household` on behalf of `actor` and records a
+    /// join block: `left` when `actor` is `target`, `removed` otherwise.
+    /// Anyone may leave; removing someone else follows the rules of
+    /// [`Self::change_role`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::change_role`].
+    pub async fn remove_member(
+        &self,
+        household: HouseholdId,
+        actor: AccountId,
+        target: AccountId,
+    ) -> Result<(), AccountError> {
+        let mut tx = self.db.instance_tx().await?;
+        lock_households(&mut tx, &[household]).await?;
+        let current = if actor == target {
+            member_role(&mut tx, household, target)
+                .await?
+                .ok_or(AccountError::NotFound)?
+        } else {
+            managed_roles(&mut tx, household, actor, target).await?.1
+        };
+        if current == Role::Owner {
+            ensure_other_owner(&mut tx, household).await?;
+        }
+        sqlx::query("DELETE FROM core.memberships WHERE household_id = $1 AND account_id = $2")
+            .bind(household)
+            .bind(target)
+            .execute(tx.conn())
+            .await?;
+        sqlx::query(
+            "INSERT INTO core.join_blocks (household_id, account_id, reason) VALUES ($1, $2, $3) \
+             ON CONFLICT (household_id, account_id) DO UPDATE SET reason = EXCLUDED.reason",
+        )
+        .bind(household)
+        .bind(target)
+        .bind(if actor == target { "left" } else { "removed" })
+        .execute(tx.conn())
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Sets `account`'s status.
+    ///
+    /// # Errors
+    ///
+    /// [`AccountError::NotFound`], or [`AccountError::LastInstanceAdmin`]
+    /// when the last active instance admin would be disabled.
+    pub async fn set_status(
+        &self,
+        account: AccountId,
+        status: AccountStatus,
+    ) -> Result<(), AccountError> {
+        let mut tx = self.db.instance_tx().await?;
+        if status != AccountStatus::Active {
+            ensure_other_instance_admin(&mut tx, account).await?;
+        }
+        let updated = sqlx::query(
+            "UPDATE core.accounts SET status = $2, version = version + 1 \
+             WHERE id = $1 AND status <> $2",
+        )
+        .bind(account)
+        .bind(status.as_str())
+        .execute(tx.conn())
+        .await?;
+        if updated.rows_affected() == 0 {
+            lock_account(&mut tx, account).await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Grants or clears `account`'s instance-admin flag.
+    ///
+    /// # Errors
+    ///
+    /// [`AccountError::NotFound`], or [`AccountError::LastInstanceAdmin`]
+    /// when the last active instance admin would lose the flag.
+    pub async fn set_instance_admin(
+        &self,
+        account: AccountId,
+        instance_admin: bool,
+    ) -> Result<(), AccountError> {
+        let mut tx = self.db.instance_tx().await?;
+        if !instance_admin {
+            ensure_other_instance_admin(&mut tx, account).await?;
+        }
+        let updated = sqlx::query(
+            "UPDATE core.accounts SET instance_admin = $2, version = version + 1 \
+             WHERE id = $1 AND instance_admin <> $2",
+        )
+        .bind(account)
+        .bind(instance_admin)
+        .execute(tx.conn())
+        .await?;
+        if updated.rows_affected() == 0 {
+            lock_account(&mut tx, account).await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Deletes `account` and, by cascade, its memberships.
+    ///
+    /// # Errors
+    ///
+    /// [`AccountError::NotFound`], [`AccountError::LastInstanceAdmin`], or
+    /// [`AccountError::LastOwner`] naming a household it owns alone.
+    pub async fn delete(&self, account: AccountId) -> Result<(), AccountError> {
+        let mut tx = self.db.instance_tx().await?;
+        ensure_other_instance_admin(&mut tx, account).await?;
+        let households: Vec<HouseholdId> =
+            sqlx::query_scalar("SELECT household_id FROM core.memberships WHERE account_id = $1")
+                .bind(account)
+                .fetch_all(tx.conn())
+                .await?;
+        lock_households(&mut tx, &households).await?;
+        let sole_owner: Option<HouseholdId> = sqlx::query_scalar(
+            "SELECT m.household_id FROM core.memberships m \
+             WHERE m.account_id = $1 AND m.role = 'owner' AND NOT EXISTS ( \
+               SELECT 1 FROM core.memberships o WHERE o.household_id = m.household_id \
+               AND o.role = 'owner' AND o.account_id <> $1) \
+             ORDER BY m.household_id LIMIT 1",
+        )
+        .bind(account)
+        .fetch_optional(tx.conn())
+        .await?;
+        if let Some(household) = sole_owner {
+            return Err(AccountError::LastOwner { household });
+        }
+        let deleted = sqlx::query("DELETE FROM core.accounts WHERE id = $1")
+            .bind(account)
+            .execute(tx.conn())
+            .await?;
+        if deleted.rows_affected() == 0 {
+            return Err(AccountError::NotFound);
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
     /// The role of `account` in `household`, if it is a member.
     ///
     /// # Errors
@@ -342,15 +575,9 @@ impl Accounts {
         account: AccountId,
     ) -> Result<Option<Role>, AccountError> {
         let mut tx = self.db.instance_tx().await?;
-        let role: Option<String> = sqlx::query_scalar(
-            "SELECT role FROM core.memberships WHERE household_id = $1 AND account_id = $2",
-        )
-        .bind(household)
-        .bind(account)
-        .fetch_optional(tx.conn())
-        .await?;
+        let role = member_role(&mut tx, household, account).await?;
         tx.commit().await?;
-        role.map(|r| parse_role(&r)).transpose()
+        Ok(role)
     }
 }
 
@@ -365,4 +592,142 @@ fn parse_role(role: &str) -> Result<Role, AccountError> {
             source: format!("unknown role `{other}`").into(),
         }))),
     }
+}
+
+/// The stored spelling of `role`.
+const fn role_str(role: Role) -> &'static str {
+    match role {
+        Role::Owner => "owner",
+        Role::Admin => "admin",
+        Role::Member => "member",
+        Role::Guest => "guest",
+    }
+}
+
+/// Whether a member with role `actor` may manage a membership that has, or
+/// is given, role `role`.
+const fn may_manage(actor: Role, role: Role) -> bool {
+    match actor {
+        Role::Owner => true,
+        Role::Admin => matches!(role, Role::Member | Role::Guest),
+        Role::Member | Role::Guest => false,
+    }
+}
+
+/// Serializes membership changes of `households` (distinct ids, locked in id
+/// order so concurrent callers cannot deadlock) for the rest of `tx`. Membership inserts
+/// only take a key-share lock on the household row, so they are not blocked.
+async fn lock_households(
+    tx: &mut InstanceTx,
+    households: &[HouseholdId],
+) -> Result<(), AccountError> {
+    let locked: Vec<HouseholdId> = sqlx::query_scalar(
+        "SELECT id FROM core.households WHERE id = ANY($1) ORDER BY id FOR NO KEY UPDATE",
+    )
+    .bind(households)
+    .fetch_all(tx.conn())
+    .await?;
+    if locked.len() == households.len() {
+        Ok(())
+    } else {
+        Err(AccountError::NotFound)
+    }
+}
+
+async fn member_role(
+    tx: &mut InstanceTx,
+    household: HouseholdId,
+    account: AccountId,
+) -> Result<Option<Role>, AccountError> {
+    let role: Option<String> = sqlx::query_scalar(
+        "SELECT role FROM core.memberships WHERE household_id = $1 AND account_id = $2",
+    )
+    .bind(household)
+    .bind(account)
+    .fetch_optional(tx.conn())
+    .await?;
+    role.map(|r| parse_role(&r)).transpose()
+}
+
+/// The roles of `actor` and `target` in `household`, when `actor` may
+/// manage `target`'s current role.
+async fn managed_roles(
+    tx: &mut InstanceTx,
+    household: HouseholdId,
+    actor: AccountId,
+    target: AccountId,
+) -> Result<(Role, Role), AccountError> {
+    let actor_role = member_role(tx, household, actor)
+        .await?
+        .ok_or(AccountError::Forbidden)?;
+    let current = member_role(tx, household, target)
+        .await?
+        .ok_or(AccountError::NotFound)?;
+    if may_manage(actor_role, current) {
+        Ok((actor_role, current))
+    } else {
+        Err(AccountError::Forbidden)
+    }
+}
+
+/// Fails unless `household` has at least two owners; call with the household
+/// locked.
+async fn ensure_other_owner(
+    tx: &mut InstanceTx,
+    household: HouseholdId,
+) -> Result<(), AccountError> {
+    let owners: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM core.memberships WHERE household_id = $1 AND role = 'owner'",
+    )
+    .bind(household)
+    .fetch_one(tx.conn())
+    .await?;
+    if owners > 1 {
+        Ok(())
+    } else {
+        Err(AccountError::LastOwner { household })
+    }
+}
+
+/// When `account` is an active instance admin, locks every active instance
+/// admin and fails if it is the only one, so concurrent changes cannot remove
+/// the last two at once. Other accounts take no lock.
+async fn ensure_other_instance_admin(
+    tx: &mut InstanceTx,
+    account: AccountId,
+) -> Result<(), AccountError> {
+    // Read without a lock: taking the target's row lock before the ordered
+    // admin locks below could deadlock with a concurrent change.
+    let active_admin: Option<bool> = sqlx::query_scalar(
+        "SELECT instance_admin AND status = 'active' FROM core.accounts WHERE id = $1",
+    )
+    .bind(account)
+    .fetch_optional(tx.conn())
+    .await?;
+    match active_admin {
+        None => return Err(AccountError::NotFound),
+        Some(false) => return Ok(()),
+        Some(true) => {}
+    }
+    let admins: Vec<AccountId> = sqlx::query_scalar(
+        "SELECT id FROM core.accounts WHERE instance_admin AND status = 'active' \
+         ORDER BY id FOR UPDATE",
+    )
+    .fetch_all(tx.conn())
+    .await?;
+    if admins == [account] {
+        Err(AccountError::LastInstanceAdmin)
+    } else {
+        Ok(())
+    }
+}
+
+/// Locks `account` against deletion for the rest of `tx`.
+async fn lock_account(tx: &mut InstanceTx, account: AccountId) -> Result<(), AccountError> {
+    let exists: Option<AccountId> =
+        sqlx::query_scalar("SELECT id FROM core.accounts WHERE id = $1 FOR SHARE")
+            .bind(account)
+            .fetch_optional(tx.conn())
+            .await?;
+    exists.map(|_| ()).ok_or(AccountError::NotFound)
 }
