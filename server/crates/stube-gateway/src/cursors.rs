@@ -97,13 +97,18 @@ fn household(principal: &Principal) -> uuid::Uuid {
         .unwrap_or_default()
 }
 
+/// The caller a sealed token is bound to: the account, or the share link.
+pub(crate) fn caller(principal: &Principal) -> Option<uuid::Uuid> {
+    principal
+        .account_id()
+        .map(|account| account.uuid())
+        .or_else(|| principal.link_id().map(stube_sdk::GlobalId::uuid))
+}
+
 /// What a cursor is bound to: the caller (account or link), household, operation and
 /// query fingerprint; `None` for a caller with neither account nor link.
 fn binding(principal: &Principal, op: &str, query_fp: [u8; 32]) -> Option<Vec<u8>> {
-    let caller = principal
-        .account_id()
-        .map(|account| account.uuid())
-        .or_else(|| principal.link_id().map(stube_sdk::GlobalId::uuid))?;
+    let caller = caller(principal)?;
     let mut aad = Vec::with_capacity(16 + 16 + 4 + op.len() + 32);
     aad.extend_from_slice(caller.as_bytes());
     aad.extend_from_slice(household(principal).as_bytes());

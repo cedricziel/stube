@@ -16,10 +16,14 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use stube_sdk::problem::{CoreProblem, FieldError, Problem};
 use stube_sdk::scope::HouseholdTx;
+use stube_sdk::sealer::{DerivedKey, Sealer};
 use stube_sdk::{
-    BoxFuture, ChangeFilter, ChangeKind, ChangeSet, Changes, GlobalId, Principal, SyncPosition,
-    SyncState,
+    BoxFuture, ChangeFilter, ChangeKind, ChangeSet, Changes, GlobalId, HouseholdId, Principal,
+    SyncPosition, SyncState,
 };
+
+/// The purpose state keys are derived for, per household (design §11).
+const PURPOSE: &str = "stube/sync-state/v1";
 
 /// Where `since` reads the household's permission epoch, which every state carries:
 /// a state from another epoch answers 410, so the client resyncs after any change of
@@ -42,6 +46,7 @@ impl AclEpoch for ZeroEpoch {
 /// The change log of every household, in Postgres.
 #[derive(Clone)]
 pub struct PgChanges {
+    sealer: Arc<dyn Sealer>,
     epoch: Arc<dyn AclEpoch>,
 }
 
@@ -52,22 +57,55 @@ impl fmt::Debug for PgChanges {
 }
 
 impl PgChanges {
-    /// The service, reading permission epochs from `epoch`.
+    /// The service, sealing states with `sealer` and reading permission epochs from
+    /// `epoch`.
     #[must_use]
-    pub fn new(epoch: Arc<dyn AclEpoch>) -> Self {
-        Self { epoch }
+    pub fn new(sealer: Arc<dyn Sealer>, epoch: Arc<dyn AclEpoch>) -> Self {
+        Self { sealer, epoch }
     }
 
-    fn issue(position: SyncPosition) -> SyncState {
-        SyncState::new(URL_SAFE_NO_PAD.encode(position.encode()))
+    /// The household's state key.
+    fn key(&self, household: HouseholdId) -> DerivedKey {
+        self.sealer.derive(PURPOSE, household.uuid().as_bytes())
     }
 
-    fn open(state: &SyncState) -> Result<SyncPosition, Problem> {
-        URL_SAFE_NO_PAD
+    /// Seals `position` for the caller, household and collection.
+    fn issue(
+        &self,
+        household: HouseholdId,
+        principal: &Principal,
+        collection: &str,
+        position: SyncPosition,
+    ) -> Result<SyncState, Problem> {
+        let Some(aad) = binding(household, principal, collection) else {
+            tracing::error!("a sync state was issued to a caller without an account or link");
+            return Err(Problem::core(CoreProblem::Internal));
+        };
+        let sealed = self
+            .key(household)
+            .seal(&aad, &position.encode())
+            .map_err(|e| Problem::internal(&e))?;
+        Ok(SyncState::new(URL_SAFE_NO_PAD.encode(sealed)))
+    }
+
+    /// The position of a state issued to this caller for this collection; any other
+    /// state is unknown, which RFC 8620 answers like a stale one.
+    fn open(
+        &self,
+        household: HouseholdId,
+        principal: &Principal,
+        collection: &str,
+        state: &SyncState,
+    ) -> Result<SyncPosition, Problem> {
+        let aad = binding(household, principal, collection).ok_or_else(cannot_calculate)?;
+        let sealed = URL_SAFE_NO_PAD
             .decode(state.as_str())
-            .ok()
-            .and_then(|plaintext| SyncPosition::decode(&plaintext))
-            .ok_or_else(cannot_calculate)
+            .map_err(|_| cannot_calculate())?;
+        let plaintext = self
+            .key(household)
+            .open(&aad, &sealed)
+            .map_err(|_| cannot_calculate())?;
+        SyncPosition::decode(&plaintext).ok_or_else(cannot_calculate)
     }
 }
 
@@ -114,7 +152,7 @@ impl Changes for PgChanges {
     fn state<'a>(
         &'a self,
         tx: &'a mut HouseholdTx,
-        _principal: &'a Principal,
+        principal: &'a Principal,
         collection: &'a str,
     ) -> BoxFuture<'a, Result<SyncState, Problem>> {
         Box::pin(async move {
@@ -129,17 +167,22 @@ impl Changes for PgChanges {
             .fetch_optional(tx.conn())
             .await
             .map_err(|e| Problem::internal(&e))?;
-            Ok(Self::issue(SyncPosition {
-                epoch,
-                seq: seq.map_or(0, i64::unsigned_abs),
-            }))
+            self.issue(
+                household,
+                principal,
+                collection,
+                SyncPosition {
+                    epoch,
+                    seq: seq.map_or(0, i64::unsigned_abs),
+                },
+            )
         })
     }
 
     fn since<'a>(
         &'a self,
         tx: &'a mut HouseholdTx,
-        _principal: &'a Principal,
+        principal: &'a Principal,
         collection: &'a str,
         state: &'a SyncState,
         max_changes: u32,
@@ -152,13 +195,13 @@ impl Changes for PgChanges {
                     "must be at least 1",
                 )]));
             }
-            let position = Self::open(state)?;
+            let household = tx.household();
+            let position = self.open(household, principal, collection, state)?;
             let epoch = self.epoch.acl_epoch(tx).await?;
             if position.epoch != epoch {
                 return Err(cannot_calculate());
             }
             let since = i64::try_from(position.seq).map_err(|_| cannot_calculate())?;
-            let household = tx.household();
             let head: Option<i64> = sqlx::query_scalar(
                 "SELECT seq FROM core.change_counters \
                  WHERE household_id = $1 AND collection = $2",
@@ -199,10 +242,15 @@ impl Changes for PgChanges {
                 created: Vec::new(),
                 updated: Vec::new(),
                 destroyed: Vec::new(),
-                new_state: Self::issue(SyncPosition {
-                    epoch,
-                    seq: new_seq.unsigned_abs(),
-                }),
+                new_state: self.issue(
+                    household,
+                    principal,
+                    collection,
+                    SyncPosition {
+                        epoch,
+                        seq: new_seq.unsigned_abs(),
+                    },
+                )?,
                 has_more,
             };
             for (id, folded) in fold(entries) {
@@ -215,6 +263,18 @@ impl Changes for PgChanges {
             Ok(set)
         })
     }
+}
+
+/// What a state is bound to: the caller (account or link), household and
+/// length-prefixed collection; `None` for a caller with neither account nor link.
+fn binding(household: HouseholdId, principal: &Principal, collection: &str) -> Option<Vec<u8>> {
+    let caller = crate::cursors::caller(principal)?;
+    let mut aad = Vec::with_capacity(16 + 16 + 4 + collection.len());
+    aad.extend_from_slice(caller.as_bytes());
+    aad.extend_from_slice(household.uuid().as_bytes());
+    aad.extend_from_slice(&u32::try_from(collection.len()).ok()?.to_be_bytes());
+    aad.extend_from_slice(collection.as_bytes());
+    Some(aad)
 }
 
 /// A change log entry: sequence number, object id and kind code.

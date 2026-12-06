@@ -98,6 +98,9 @@ mod service {
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::Duration;
 
+    use base64::Engine as _;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+
     use stube_db::testing::TestDb;
     use stube_sdk::scope::HouseholdTx;
     use stube_sdk::{
@@ -106,7 +109,7 @@ mod service {
     };
 
     use super::super::{AclEpoch, PgChanges};
-    use crate::testing::{household, household_tx, migrated, user};
+    use crate::testing::{household, household_tx, migrated, sealer, user};
 
     const FOLDERS: &str = "files/folder:0190a3d8-0000-7000-8000-000000000001";
 
@@ -161,7 +164,7 @@ mod service {
             let home = household(&db, "home").await;
             let epoch = Arc::new(SetEpoch::default());
             Self {
-                changes: PgChanges::new(epoch.clone()),
+                changes: PgChanges::new(sealer(), epoch.clone()),
                 epoch,
                 alice: user("alice", &[]).with_household_id(home),
                 db,
@@ -209,6 +212,19 @@ mod service {
         ) -> Result<ChangeSet, Problem> {
             self.since_with(state, max, &Everything).await
         }
+
+        /// `since` as `principal` on `collection`.
+        pub(super) async fn since_as(
+            &self,
+            principal: &Principal,
+            collection: &str,
+            state: &SyncState,
+        ) -> Result<ChangeSet, Problem> {
+            let mut tx = self.tx().await;
+            self.changes
+                .since(&mut tx, principal, collection, state, 500, &Everything)
+                .await
+        }
     }
 
     pub(super) fn assert_gone(result: Result<ChangeSet, Problem>) {
@@ -252,7 +268,6 @@ mod service {
         assert!(!set.has_more);
         let after = log.since(&set.new_state, 500).await.unwrap();
         assert_eq!(ids(&after), (vec![], vec![], vec![]));
-        assert_eq!(after.new_state, set.new_state);
     }
 
     #[tokio::test]
@@ -426,6 +441,64 @@ mod service {
         let log = Log::new().await;
 
         assert_gone(log.since(&SyncState::new("not a state"), 500).await);
+    }
+
+    #[tokio::test]
+    async fn edited_state_with_current_epoch_and_older_seq_is_410() {
+        let log = Log::new().await;
+        for _ in 0..2 {
+            log.record(&[(id(), ChangeKind::Created)]).await;
+        }
+        let state = log.state().await;
+        assert_eq!(log.since(&state, 500).await.unwrap().created, []);
+
+        // What an edit would produce if the state were readable: the current epoch, seq 0.
+        let forged = SyncState::new(URL_SAFE_NO_PAD.encode(br#"{"v":1,"e":0,"s":0}"#));
+        assert_gone(log.since(&forged, 500).await);
+        // Any changed byte of the sealed state.
+        let mut bytes = URL_SAFE_NO_PAD.decode(state.as_str()).unwrap();
+        for i in [0, bytes.len() / 2, bytes.len() - 1] {
+            bytes[i] ^= 1;
+            let edited = SyncState::new(URL_SAFE_NO_PAD.encode(&bytes));
+            assert_gone(log.since(&edited, 500).await);
+            bytes[i] ^= 1;
+        }
+    }
+
+    #[tokio::test]
+    async fn state_from_other_account_is_410() {
+        let log = Log::new().await;
+        let state = log.state().await;
+        let bob = user("bob", &[]).with_household_id(log.alice.household_id().unwrap());
+
+        assert_gone(log.since_as(&bob, FOLDERS, &state).await);
+        log.since_as(&log.alice, FOLDERS, &state).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn state_from_other_collection_is_410() {
+        let log = Log::new().await;
+        let state = log.state().await;
+
+        assert_gone(log.since_as(&log.alice, "files/folder:other", &state).await);
+    }
+
+    #[tokio::test]
+    async fn state_does_not_expose_epoch_or_seq_in_plaintext() {
+        let log = Log::new().await;
+        log.epoch.0.store(7, Ordering::SeqCst);
+        for _ in 0..3 {
+            log.record(&[(id(), ChangeKind::Created)]).await;
+        }
+        let state = log.state().await;
+
+        let bytes = URL_SAFE_NO_PAD.decode(state.as_str()).unwrap();
+        let text = String::from_utf8_lossy(&bytes);
+        for needle in [r#""e""#, r#""s""#, r#""v""#, ":7", ":3"] {
+            assert!(!text.contains(needle), "{needle} in {text:?}");
+        }
+        // Two states for the same position differ: the nonce is random.
+        assert_ne!(log.state().await, state);
     }
 }
 
