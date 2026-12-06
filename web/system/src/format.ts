@@ -9,6 +9,9 @@ export function dateTime(session: SessionInfo, iso: string): string {
   }).format(new Date(iso));
 }
 
+/** Bytes in a gigabyte, in the decimal units `bytes` shows. */
+export const GB = 1e9;
+
 const BYTE_UNITS = [
   "byte",
   "kilobyte",

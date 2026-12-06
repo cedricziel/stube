@@ -36,6 +36,7 @@ const api = {
   "GET /api/v1/household/members": members,
 };
 const adaPath = `PUT /api/v1/storage/quotas/accounts/${encodeURIComponent(ada)}`;
+const adaDelete = adaPath.replace(/^PUT/, "DELETE");
 
 const row = async (name: string) => {
   const li = (await screen.findByText(name)).closest("li");
@@ -107,7 +108,7 @@ describe("Admin: storage", () => {
   it("removing_the_limit_deletes_the_quota", async () => {
     const { ctx } = openAdmin({
       route: "/storage",
-      api: { ...api, [adaPath.replace("PUT", "DELETE")]: json(undefined, 204) },
+      api: { ...api, [adaDelete]: json(undefined, 204) },
     });
     const { user, dialog } = await editAda();
     await user.click(dialog.getByRole("button", { name: "Remove limit" }));

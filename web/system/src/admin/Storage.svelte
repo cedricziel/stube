@@ -2,13 +2,11 @@
   import type { ModuleContext } from "@stube/sdk";
   import { Button, Dialog, ProgressBar, TextField } from "@stube/ui";
   import { call, explain, listAll } from "../api.ts";
-  import { bytes } from "../format.ts";
+  import { bytes, GB } from "../format.ts";
   import Loaded from "../Loaded.svelte";
   import type { AccountQuota, Member } from "./api.ts";
 
   let { ctx }: { ctx: ModuleContext } = $props();
-
-  const GB = 1e9;
 
   interface Account extends AccountQuota {
     readonly name: string;
@@ -75,8 +73,9 @@
 
   function submit(event: SubmitEvent): void {
     event.preventDefault();
-    const value = Number(gigabytes.trim().replace(",", "."));
-    if (!gigabytes.trim() || !Number.isFinite(value) || value <= 0) {
+    const text = gigabytes.trim();
+    const value = Number(text.replace(",", "."));
+    if (!text || !Number.isFinite(value) || value <= 0) {
       invalid = "Enter a number of gigabytes above 0.";
       return;
     }
