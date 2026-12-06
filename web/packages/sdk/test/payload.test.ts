@@ -71,6 +71,13 @@ describe("object payload", () => {
     expect(() => parseObjectPayload(text)).toThrow(/version 2/);
   });
 
+  it("absent_optional_fields_may_be_undefined", () => {
+    const sent = payload([{ ...file, title: undefined } as never]);
+    expect(JSON.parse(serializeObjectPayload(sent))).not.toHaveProperty(
+      "items.0.title",
+    );
+  });
+
   it("rejects_malformed_items", () => {
     expect(() => parseObjectPayload("not json")).toThrow(/not JSON/);
     expect(() =>

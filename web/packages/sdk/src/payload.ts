@@ -44,7 +44,7 @@ function checkItem(item: unknown, index: number): void {
       `item ${String(index)}: id ${String(id)} does not match type ${String(type)}`,
     );
   for (const field of ["title", "mime", "deep_link"]) {
-    if (field in item && typeof item[field] !== "string")
+    if (item[field] !== undefined && typeof item[field] !== "string")
       fail(`item ${String(index)}: ${field} is not a string`);
   }
 }
