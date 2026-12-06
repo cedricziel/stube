@@ -164,6 +164,9 @@ settings:
 
 catalogs:
   default:
+    '@sveltejs/vite-plugin-svelte':
+      specifier: 7.3.3
+      version: 7.3.3
     lucide-static:
       specifier: 1.82.0
       version: 1.82.0
@@ -234,6 +237,22 @@ importers:
         version: 8.4.1(@types/node@26.6.11)
 
   web/packages/tokens: {}
+
+  web/packages/vite-plugin:
+    dependencies:
+      '@sveltejs/vite-plugin-svelte':
+        specifier: 'catalog:'
+        version: 7.3.3(svelte@5.60.2(@typescript-eslint/types@8.74.0))(vite@8.4.1(@types/node@26.6.11))
+      svelte:
+        specifier: 'catalog:'
+        version: 5.60.2(@typescript-eslint/types@8.74.0)
+    devDependencies:
+      '@stube/sdk':
+        specifier: workspace:*
+        version: link:../sdk
+      vite:
+        specifier: 'catalog:'
+        version: 8.4.1(@types/node@26.6.11)
 
   web/tools/lint:
     dependencies:
@@ -477,6 +496,13 @@ packages:
   '@sveltejs/load-config@0.2.3':
     resolution: {integrity: sha512-VT3qmUb8pRV2QrZjd8iAmtg8lf4W0TIjZbvXtz5MKei/q96teWZgGJyyidJzOjzZzvdq616eSRVeMYIQChUTAQ==}
     engines: {node: '>= 18.0.0'}
+
+  '@sveltejs/vite-plugin-svelte@7.3.3':
+    resolution: {integrity: sha512-DRlbdAR4JPByiz+9MIUCS101Mx5xLHRAdj85qc0QJurwjsaS+0wt+pyDPqi7iN957mo+LqVqgKeN/F9iv7vqeQ==}
+    engines: {node: ^20.19 || ^22.12 || >=24}
+    peerDependencies:
+      svelte: ^5.46.4
+      vite: ^8.0.0-beta.7 || ^8.0.0
 
   '@types/chai@5.2.3':
     resolution: {integrity: sha512-Mw558oeA9fFbv65/y4mHtXDs9bPnFMZAL/jxdPFUpOHHIXX91mcgEHbS5Lahr+pwZFR8A7GQleRWeI6cGFC2UA==}
@@ -1183,6 +1209,14 @@ packages:
       yaml:
         optional: true
 
+  vitefu@1.1.4:
+    resolution: {integrity: sha512-qbEIDswfXH3x3IYRMScl/bf1AVW0dn7Z8qkr7g7nohkusfuC7tcFa7t5EoTOz60AunosLM9sDrDjHxsX+Up+CQ==}
+    peerDependencies:
+      vite: ^3.0.0 || ^4.0.0 || ^5.0.0 || ^6.0.0 || ^7.0.0 || ^8.0.0
+    peerDependenciesMeta:
+      vite:
+        optional: true
+
   vitest@5.1.2:
     resolution: {integrity: sha512-VIa2wXV208WraXUbzH+dQUrGcFpPuaiRA8HlhXS8R6/sy9cynw6OMqGj8fmAlH1hot7huTCtWUE14+FdXU3eLw==}
     engines: {node: ^22.12.0 || ^24.0.0 || >=26.0.0}
@@ -1418,6 +1452,13 @@ snapshots:
       acorn: 8.19.0
 
   '@sveltejs/load-config@0.2.3': {}
+
+  '@sveltejs/vite-plugin-svelte@7.3.3(svelte@5.60.2(@typescript-eslint/types@8.74.0))(vite@8.4.1(@types/node@26.6.11))':
+    dependencies:
+      obug: 3.0.0
+      svelte: 5.60.2(@typescript-eslint/types@8.74.0)
+      vite: 8.4.1(@types/node@26.6.11)
+      vitefu: 1.1.4(vite@8.4.1(@types/node@26.6.11))
 
   '@types/chai@5.2.3':
     dependencies:
@@ -2078,6 +2119,10 @@ snapshots:
       '@types/node': 26.6.11
       fsevents: 2.3.3
       napi-windows-process-start-time: 0.1.0
+
+  vitefu@1.1.4(vite@8.4.1(@types/node@26.6.11)):
+    optionalDependencies:
+      vite: 8.4.1(@types/node@26.6.11)
 
   vitest@5.1.2(@types/node@26.6.11)(vite@8.4.1(@types/node@26.6.11)):
     dependencies:

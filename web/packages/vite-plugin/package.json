@@ -1,0 +1,21 @@
+{
+  "name": "@stube/vite-plugin",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Builds a Stube module's web UI into a bundle the server embeds (design D18).",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@sveltejs/vite-plugin-svelte": "catalog:",
+    "svelte": "catalog:"
+  },
+  "peerDependencies": {
+    "vite": "catalog:"
+  },
+  "devDependencies": {
+    "@stube/sdk": "workspace:*",
+    "vite": "catalog:"
+  }
+}
