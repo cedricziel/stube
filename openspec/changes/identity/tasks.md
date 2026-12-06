@@ -90,11 +90,11 @@ Each numbered group is one PR (< ~500 changed lines). Write the named test first
 
 ## 14. Token verifier, revocation, introspection
 
-- [ ] 14.1 `impl TokenVerifier` per resource (audience, kid, skew, `revoked_jti`, `revoked_sids` cache ≤ 30 s, live role, `token_id`, `session_id`, `auth_time`); prove with `tests/verifier.rs::role_read_from_membership_not_token`, `tests/verifier.rs::revoked_sid_rejected_within_30s` and `tests/verifier.rs::api_verifier_rejects_mcp_audience`
+- [x] 14.1 `impl TokenVerifier` per resource (audience, kid, skew, `revoked_jti`, `revoked_sids` read per request (≤ 30 s), live role, `token_id`, `session_id`, `auth_time`); prove with `tests/verifier.rs::role_read_from_membership_not_token`, `tests/verifier.rs::revoked_sid_rejected_within_30s` and `tests/verifier.rs::api_verifier_rejects_mcp_audience`
 - [ ] 14.2 `POST /oauth/revoke` (refresh → family + sid, access → jti; PATs and foreign tokens no-op 200); prove with `tests/revoke.rs::logout_reaches_access_tokens` and `tests/revoke.rs::foreign_client_revocation_is_noop`
 - [ ] 14.3 `POST /oauth/introspect` limited to the caller's own tokens; prove with `tests/introspect.rs::foreign_token_is_inactive`
-- [ ] 14.4 Wire `token_verifier(Api)` into the gateway's authentication layer in the `stube` binary; prove with `stube` test `api_accepts_identity_issued_token`
-- [ ] 14.5 Session cookie never authenticates `/api` or `/mcp` (moved from 6.4: it needs the bearer verifier); prove with `tests/sessions.rs::cookie_is_not_a_bearer`
+- [x] 14.4 Wire `token_verifier(Api)` into the gateway's authentication layer in the `stube` binary; prove with `stube` test `api_accepts_identity_issued_token`
+- [x] 14.5 Session cookie never authenticates `/api` or `/mcp` (moved from 6.4: it needs the bearer verifier); prove with `tests/sessions.rs::cookie_is_not_a_bearer`
 
 ## 15. Personal access tokens and app passwords
 

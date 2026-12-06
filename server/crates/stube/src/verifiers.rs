@@ -1,14 +1,14 @@
 //! The credential verifiers the gateway authenticates with (api-gateway design §5).
-//! Until identity supplies its token and app password verifiers (api-gateway group 18),
-//! both are [`DenyAll`]: every credential is rejected, so no module route is reachable
-//! with one, and anonymous requests reach only what handlers serve anonymously.
+//! Bearer tokens go to identity's verifier for the `/api` resource. Until identity
+//! supplies its app password verifier, app passwords meet [`DenyAll`]: every one is
+//! rejected.
 
 use std::sync::Arc;
 
 use stube_gateway::{MissingVerifier, Verifiers};
 use stube_sdk::{AppPasswordVerifier, BoxFuture, CoreProblem, Principal, Problem, TokenVerifier};
 
-/// Rejects every bearer token and app password.
+/// Rejects every credential.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct DenyAll;
 
@@ -28,14 +28,14 @@ impl AppPasswordVerifier for DenyAll {
     }
 }
 
-/// The verifiers the server registers.
+/// The verifiers the server registers, with `token` for bearer tokens.
 ///
 /// # Errors
 ///
 /// A verifier that is not registered; startup stops.
-pub(crate) fn verifiers() -> Result<Verifiers, MissingVerifier> {
+pub(crate) fn verifiers(token: Arc<dyn TokenVerifier>) -> Result<Verifiers, MissingVerifier> {
     Verifiers::builder()
-        .token(Arc::new(DenyAll))
+        .token(token)
         .app_password(Arc::new(DenyAll))
         .build()
 }
@@ -57,6 +57,6 @@ mod tests {
 
         assert_eq!(token.status(), StatusCode::UNAUTHORIZED);
         assert_eq!(password.status(), StatusCode::UNAUTHORIZED);
-        assert!(verifiers().is_ok());
+        assert!(verifiers(Arc::new(DenyAll)).is_ok());
     }
 }
