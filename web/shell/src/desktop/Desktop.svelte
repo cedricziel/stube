@@ -9,12 +9,15 @@
   let {
     windows,
     content,
+    empty,
     label = "Desktop",
     compact = false,
   }: {
     windows: Windows;
     /** A window's body, usually its module's view. */
     content: Snippet<[WindowEntry]>;
+    /** What the desktop shows behind its windows, such as a hint while none is open. */
+    empty?: Snippet | undefined;
     label?: string;
     /** One app at a time, full screen (design D15). */
     compact?: boolean;
@@ -90,6 +93,7 @@
 </script>
 
 <main class="desktop" aria-label={label} bind:this={area}>
+  {@render empty?.()}
   <!-- Windows render in the order they opened, so focusing one never moves a module's DOM. -->
   {#each windows.entries() as entry (entry.id)}
     {@const state = states.get(entry.id)}

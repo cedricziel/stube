@@ -132,6 +132,20 @@ The launcher SHALL list the household's apps with navigation entries and the sys
 - **WHEN** a `member` without the instance-admin flag opens the launcher
 - **THEN** Admin is not listed
 
+### Requirement: An empty desktop points to the apps
+
+While no window is open, the desktop SHALL say so and offer the launcher; when the household has no app with a navigation entry, it SHALL say that no apps are turned on and offer Admin to a person who may use it, or tell anyone else to ask a household admin.
+
+#### Scenario: No window open
+
+- **WHEN** a member with Files enabled signs in on a fresh desktop
+- **THEN** the desktop says that no apps are open and a button opens the launcher
+
+#### Scenario: No apps turned on
+
+- **WHEN** an owner signs in to a household without enabled apps
+- **THEN** the desktop says that no apps are turned on and a button opens Admin, while a member sees the advice to ask a household admin instead
+
 ### Requirement: The account menu switches households
 
 The account menu SHALL list the households the account belongs to and SHALL switch the session to the chosen household, after which the shell reloads with that household's apps and desktop.

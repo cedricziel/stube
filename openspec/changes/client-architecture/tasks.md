@@ -157,6 +157,7 @@ Requires: identity group 21 ("`/api/v1/me` endpoints")
 
 - [x] 20.1 Dock (pinned, running, badges, multi-window popover, `Mod`/middle click for a new window, a `position` prop; the stored position preference arrives with 21.1); prove with failing tests `dock.test.ts::running_unpinned_app_appears_until_closed`, `badge_sums_per_app`, `mod_click_opens_second_window`, `several_windows_list_on_click`.
 - [x] 20.2 Launcher apps section (filter, Enter opens or focuses, Admin only when listed) and the account menu (households from `/api/v1/me/households`, switch through `POST /bff/household` then reload, sign out; system apps are listed now and open once groups 30, 31 and 34 add them, until then choosing one shows a notice); prove with failing tests `launcher.test.ts::filters_apps_by_substring`, `admin_hidden_for_member_manifest`, `account-menu.test.ts::switch_posts_household_then_reloads`.
+- [x] 20.3 Empty-desktop hint: "No apps open" with a launcher button while no window is open; "No apps yet" with Admin for those who may use it, or advice to ask an admin; prove with failing tests `empty-desktop.test.ts::launcher_button_without_windows`, `hidden_while_a_window_is_open`, `no_apps_offers_admin_to_admins`, `no_apps_asks_members_to_ask_an_admin`.
 
 ## 21. Desktop persistence, deep links and update detection
 
