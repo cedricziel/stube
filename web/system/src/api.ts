@@ -23,6 +23,10 @@ export interface Reply<T> {
 const problem = (title: string, response: Response): ProblemError =>
   new ProblemError({ type: "about:blank", title }, response);
 
+/** `value` as a Structured Field string (RFC 9651 §3.3.3), the form `Idempotency-Key` takes. */
+const sfString = (value: string): string =>
+  `"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
+
 /** Sends `method` to `/api/v1<path>`; throws a `ProblemError` for every failure answer. */
 export async function call<T = undefined>(
   api: ApiAccess,
@@ -32,7 +36,7 @@ export async function call<T = undefined>(
 ): Promise<Reply<T>> {
   const headers = new Headers(options.headers);
   if (options.idempotencyKey !== undefined)
-    headers.set("Idempotency-Key", options.idempotencyKey);
+    headers.set("Idempotency-Key", sfString(options.idempotencyKey));
   const init: RequestInit = { method, headers };
   if (options.signal) init.signal = options.signal;
   if (options.body !== undefined) {

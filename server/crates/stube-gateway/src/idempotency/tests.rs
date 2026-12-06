@@ -362,3 +362,458 @@ mod store {
         assert_problem(result, CoreProblem::Internal);
     }
 }
+
+mod layer {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    use axum::Router;
+    use axum::routing::{any, get, patch, post};
+    use http::{HeaderMap, Method, StatusCode};
+    use stube_sdk::openapi::openapi::path::Operation;
+    use stube_sdk::problem::{CoreProblem, Problem};
+    use stube_sdk::{ClientId, Idempotency, ProtocolSpec, RouteMeta, RouteSpec};
+
+    use super::*;
+    use crate::idempotency::PgIdempotency;
+    use crate::testing::{
+        FakeAppPasswordVerifier, FakeVerifier, TestModule, contributions, send_body,
+    };
+    use crate::{RouteTable, Verifiers, with_error_rendering};
+
+    const SCOPES: [&str; 2] = ["files:read", "files:write"];
+
+    struct Fixture {
+        db: TestDb,
+        calls: Arc<AtomicUsize>,
+        app: Router,
+    }
+
+    impl Fixture {
+        async fn new() -> Self {
+            let db = migrated().await;
+            let household = household(&db, "A").await;
+            let calls = Arc::new(AtomicUsize::new(0));
+            let store: Arc<dyn Idempotency> =
+                Arc::new(PgIdempotency::new(db.db().clone()).unwrap());
+            let app = app(household, &calls, &store);
+            Self { db, calls, app }
+        }
+
+        async fn send(
+            &self,
+            method: &str,
+            path: &str,
+            headers: &[(&str, &str)],
+            body: &'static str,
+        ) -> (StatusCode, HeaderMap, String) {
+            send_body(self.app.clone(), method, path, headers, body).await
+        }
+
+        /// Sends the request twice and asserts both ran, neither was a replay and no
+        /// record was stored.
+        async fn assert_runs_unstored(
+            &self,
+            method: &str,
+            path: &str,
+            headers: &[(&str, &str)],
+            status: StatusCode,
+        ) {
+            for _ in 0..2 {
+                let (got, response_headers, body) = self.send(method, path, headers, "x").await;
+                assert_eq!(got, status, "{body}");
+                assert!(!response_headers.contains_key("idempotency-replayed"));
+            }
+            assert_eq!(self.calls(), 2, "the retry runs again");
+            assert_eq!(self.records().await, 0);
+        }
+
+        fn calls(&self) -> usize {
+            self.calls.load(Ordering::SeqCst)
+        }
+
+        async fn records(&self) -> i64 {
+            let mut tx = self.db.db().instance_tx().await.unwrap();
+            count(tx.conn()).await
+        }
+    }
+
+    /// The `files` routes: a create answering 201 with a `Location`, an update that
+    /// answers 404, a failing and a slow mutation, a read and a protocol route, each
+    /// counting its calls. Tokens: `alice` and `bob` (two accounts of one household,
+    /// client `phone`), `alice-mcp` (alice from another client) and `admin` (an
+    /// instance admin without a household).
+    fn app(
+        household: HouseholdId,
+        calls: &Arc<AtomicUsize>,
+        store: &Arc<dyn Idempotency>,
+    ) -> Router {
+        let module = files(calls);
+        let user = |jti: &str, client: &str| {
+            crate::testing::user(jti, &SCOPES)
+                .with_household_id(household)
+                .with_client_id(ClientId::new(client))
+        };
+        let alice = user("alice", "phone");
+        let alice_mcp = alice.clone().with_client_id(ClientId::new("mcp"));
+        // An instance admin's token is bound to no household.
+        let admin = stube_sdk::Principal::mint(
+            stube_sdk::PrincipalKind::User,
+            stube_sdk::Jti::new("admin"),
+            ["files:read", "files:write", "instance:admin"]
+                .into_iter()
+                .collect(),
+        )
+        .with_account_id(stube_sdk::AccountId::new());
+        let verifiers = Verifiers::builder()
+            .token(Arc::new(
+                FakeVerifier::default()
+                    .accept("alice", alice)
+                    .accept("alice-mcp", alice_mcp)
+                    .accept("bob", user("bob", "phone"))
+                    .accept("admin", admin),
+            ))
+            .app_password(Arc::new(FakeAppPasswordVerifier::default()))
+            .build()
+            .unwrap();
+        with_error_rendering(
+            RouteTable::build(&contributions(vec![module]).unwrap())
+                .unwrap()
+                .router(
+                    &crate::testing::ctx,
+                    &verifiers,
+                    &crate::testing::binding(),
+                    &crate::testing::rate_limits(),
+                    store,
+                ),
+        )
+    }
+
+    /// The `files` module of [`app`].
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one short route per behaviour under test"
+    )]
+    fn files(calls: &Arc<AtomicUsize>) -> TestModule {
+        let calls = Arc::clone(calls);
+        TestModule::new("files", move |c| {
+            let counted = |calls: &Arc<AtomicUsize>| {
+                let calls = Arc::clone(calls);
+                move || calls.fetch_add(1, Ordering::SeqCst) + 1
+            };
+            let create = counted(&calls);
+            let update = counted(&calls);
+            let fail = counted(&calls);
+            let slow = counted(&calls);
+            let crash = counted(&calls);
+            let secret = counted(&calls);
+            let export = counted(&calls);
+            let read = counted(&calls);
+            let dav = counted(&calls);
+            c.add(RouteSpec::new(
+                1,
+                Method::POST,
+                "/folders",
+                post(move |body: String| async move {
+                    let n = create();
+                    (
+                        StatusCode::CREATED,
+                        [
+                            ("location", format!("/api/files/v1/folders/{n}")),
+                            ("content-type", "application/json".to_owned()),
+                        ],
+                        format!(r#"{{"n":{n},"name":{body:?}}}"#),
+                    )
+                }),
+                Operation::new(),
+            ))
+            .add(RouteSpec::new(
+                1,
+                Method::PATCH,
+                "/hidden",
+                patch(move || async move {
+                    update();
+                    Problem::core(CoreProblem::NotFound)
+                }),
+                Operation::new(),
+            ))
+            .add(RouteSpec::new(
+                1,
+                Method::POST,
+                "/fail",
+                post(move || async move {
+                    fail();
+                    Problem::core(CoreProblem::Internal)
+                }),
+                Operation::new(),
+            ))
+            .add(
+                RouteSpec::new(
+                    1,
+                    Method::POST,
+                    "/slow",
+                    post(move || async move {
+                        slow();
+                        tokio::time::sleep(Duration::from_secs(5)).await;
+                        "late"
+                    }),
+                    Operation::new(),
+                )
+                .with_meta(RouteMeta::rest(&Method::POST).with_timeout(Duration::from_millis(100))),
+            )
+            .add(
+                RouteSpec::new(
+                    1,
+                    Method::POST,
+                    "/tokens",
+                    post(move || async move { format!("token-{}", secret()) }),
+                    Operation::new(),
+                )
+                .with_meta(
+                    RouteMeta::rest(&Method::POST)
+                        .with_idempotency(stube_sdk::IdempotencyMode::ReplaySealed),
+                ),
+            )
+            .add(RouteSpec::new(
+                1,
+                Method::POST,
+                "/exports",
+                post(move || async move {
+                    export();
+                    "x".repeat(2 * 1024 * 1024)
+                }),
+                Operation::new(),
+            ))
+            .add(RouteSpec::new(
+                1,
+                Method::POST,
+                "/crash",
+                post(move || async move {
+                    crash();
+                    panic!("handler panic");
+                }),
+                Operation::new(),
+            ))
+            .add(RouteSpec::new(
+                1,
+                Method::GET,
+                "/items",
+                get(move || async move { read().to_string() }),
+                Operation::new(),
+            ))
+            .add(ProtocolSpec::new(
+                "/dav/files/{*path}",
+                any(move || async move { dav().to_string() }),
+            ));
+        })
+    }
+
+    const ALICE: (&str, &str) = ("authorization", "Bearer alice");
+    const ALICE_MCP: (&str, &str) = ("authorization", "Bearer alice-mcp");
+    const BOB: (&str, &str) = ("authorization", "Bearer bob");
+    const ADMIN: (&str, &str) = ("authorization", "Bearer admin");
+    const KEY: (&str, &str) = ("idempotency-key", "\"k1\"");
+
+    #[tokio::test]
+    async fn identical_retry_replays_201_with_location_and_replayed_header() {
+        let fx = Fixture::new().await;
+        let (status, headers, body) = fx
+            .send("POST", "/api/files/v1/folders", &[ALICE, KEY], "a")
+            .await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        assert!(!headers.contains_key("idempotency-replayed"));
+
+        let (status, replayed, again) = fx
+            .send("POST", "/api/files/v1/folders", &[ALICE, KEY], "a")
+            .await;
+        assert_eq!(status, StatusCode::CREATED);
+        assert_eq!(again, body);
+        assert_eq!(replayed["location"], headers["location"]);
+        assert_eq!(replayed["content-type"], "application/json");
+        assert_eq!(replayed["idempotency-replayed"], "true");
+        assert_eq!(fx.calls(), 1, "no second folder");
+    }
+
+    #[tokio::test]
+    async fn different_body_with_the_same_key_is_422() {
+        let fx = Fixture::new().await;
+        fx.send("POST", "/api/files/v1/folders", &[ALICE, KEY], "a")
+            .await;
+
+        let (status, _, body) = fx
+            .send("POST", "/api/files/v1/folders", &[ALICE, KEY], "b")
+            .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(
+            body.contains("urn:stube:problem:idempotency-key-reused"),
+            "{body}"
+        );
+        assert_eq!(fx.calls(), 1);
+    }
+
+    #[tokio::test]
+    async fn retry_of_denied_404_replays_404() {
+        let fx = Fixture::new().await;
+        let (status, _, body) = fx
+            .send("PATCH", "/api/files/v1/hidden", &[ALICE, KEY], "{}")
+            .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+
+        let (status, headers, again) = fx
+            .send("PATCH", "/api/files/v1/hidden", &[ALICE, KEY], "{}")
+            .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(again, body);
+        assert!(again.contains("urn:stube:problem:not-found"), "{again}");
+        assert_eq!(headers["idempotency-replayed"], "true");
+        assert_eq!(fx.calls(), 1);
+    }
+
+    #[tokio::test]
+    async fn unquoted_key_is_validation_400() {
+        let fx = Fixture::new().await;
+        let (status, _, body) = fx
+            .send(
+                "POST",
+                "/api/files/v1/folders",
+                &[ALICE, ("idempotency-key", "not-quoted")],
+                "a",
+            )
+            .await;
+
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(body.contains("urn:stube:problem:validation"), "{body}");
+        assert_eq!(fx.calls(), 0, "handler not invoked");
+    }
+
+    #[tokio::test]
+    async fn key_on_get_creates_no_record() {
+        Fixture::new()
+            .await
+            .assert_runs_unstored("GET", "/api/files/v1/items", &[ALICE, KEY], StatusCode::OK)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn anonymous_post_with_key_creates_no_record() {
+        Fixture::new()
+            .await
+            .assert_runs_unstored("POST", "/api/files/v1/folders", &[KEY], StatusCode::CREATED)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn instance_admin_without_household_creates_no_record() {
+        Fixture::new()
+            .await
+            .assert_runs_unstored(
+                "POST",
+                "/api/files/v1/folders",
+                &[ADMIN, KEY],
+                StatusCode::CREATED,
+            )
+            .await;
+    }
+
+    #[tokio::test]
+    async fn response_500_is_not_stored() {
+        Fixture::new()
+            .await
+            .assert_runs_unstored(
+                "POST",
+                "/api/files/v1/fail",
+                &[ALICE, KEY],
+                StatusCode::INTERNAL_SERVER_ERROR,
+            )
+            .await;
+    }
+
+    #[tokio::test]
+    async fn timed_out_request_is_not_stored() {
+        Fixture::new()
+            .await
+            .assert_runs_unstored(
+                "POST",
+                "/api/files/v1/slow",
+                &[ALICE, KEY],
+                StatusCode::INTERNAL_SERVER_ERROR,
+            )
+            .await;
+    }
+
+    #[tokio::test]
+    async fn sealed_route_runs_without_a_record_until_sealing_exists() {
+        Fixture::new()
+            .await
+            .assert_runs_unstored(
+                "POST",
+                "/api/files/v1/tokens",
+                &[ALICE, KEY],
+                StatusCode::OK,
+            )
+            .await;
+    }
+
+    #[tokio::test]
+    async fn response_over_1_mib_is_sent_whole_and_not_stored() {
+        let fx = Fixture::new().await;
+        for _ in 0..2 {
+            let (status, _, body) = fx
+                .send("POST", "/api/files/v1/exports", &[ALICE, KEY], "")
+                .await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(body.len(), 2 * 1024 * 1024);
+        }
+
+        assert_eq!(fx.calls(), 2);
+        assert_eq!(fx.records().await, 0);
+    }
+
+    #[tokio::test]
+    async fn panicking_request_is_not_stored() {
+        Fixture::new()
+            .await
+            .assert_runs_unstored(
+                "POST",
+                "/api/files/v1/crash",
+                &[ALICE, KEY],
+                StatusCode::INTERNAL_SERVER_ERROR,
+            )
+            .await;
+    }
+
+    #[tokio::test]
+    async fn same_key_other_account_executes_independently() {
+        let fx = Fixture::new().await;
+        let (_, _, first) = fx
+            .send("POST", "/api/files/v1/folders", &[ALICE, KEY], "a")
+            .await;
+        let (status, headers, second) = fx
+            .send("POST", "/api/files/v1/folders", &[BOB, KEY], "a")
+            .await;
+        let (_, _, third) = fx
+            .send("POST", "/api/files/v1/folders", &[ALICE_MCP, KEY], "a")
+            .await;
+
+        assert_eq!(status, StatusCode::CREATED);
+        assert!(!headers.contains_key("idempotency-replayed"));
+        assert_ne!(first, second);
+        assert_ne!(second, third);
+        assert_eq!(fx.calls(), 3);
+        assert_eq!(fx.records().await, 3);
+    }
+
+    #[tokio::test]
+    async fn protocol_route_ignores_key() {
+        Fixture::new()
+            .await
+            .assert_runs_unstored(
+                "PUT",
+                "/dav/files/a.txt",
+                &[ALICE, ("idempotency-key", "not-quoted")],
+                StatusCode::OK,
+            )
+            .await;
+    }
+}

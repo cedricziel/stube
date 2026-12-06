@@ -484,7 +484,13 @@ mod tests {
         crate::with_error_rendering(
             RouteTable::build(&contributions(vec![files()]).unwrap())
                 .unwrap()
-                .router(&ctx, &verifiers, &crate::testing::binding(), limits),
+                .router(
+                    &ctx,
+                    &verifiers,
+                    &crate::testing::binding(),
+                    limits,
+                    &crate::testing::idempotency(),
+                ),
         )
     }
 

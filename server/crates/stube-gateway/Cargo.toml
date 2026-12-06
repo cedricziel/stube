@@ -14,6 +14,9 @@ kind = "core"
 [dependencies]
 axum = { version = "0.8.9", default-features = false, features = ["matched-path"] }
 base64.workspace = true
+# `catch_unwind`: a panicking request discards its idempotency record; `stream`: a
+# response too large to store is sent on from what was read.
+futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
 http = "1.6.0"
 http-body-util = "0.1.5"
 # The router axum uses, at the same version: validation inserts every template, so a
@@ -30,7 +33,7 @@ stube-sdk = { workspace = true, features = ["core-mint"] }
 subtle = "2.6.1"
 thiserror = "2.0.21"
 time = { version = "0.3.55", features = ["formatting", "macros"] }
-tokio = { version = "1.54.1", features = ["time"] }
+tokio = { version = "1.54.1", features = ["rt", "time"] }
 tower = { version = "0.5.3", features = ["util"] }
 tower-http = { version = "0.7.1", features = ["catch-panic", "compression-br", "compression-gzip", "compression-zstd", "cors"] }
 tracing = "0.1.44"

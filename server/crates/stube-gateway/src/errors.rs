@@ -261,6 +261,7 @@ mod tests {
             &crate::testing::verifiers(),
             &crate::testing::binding(),
             &crate::testing::rate_limits(),
+            &crate::testing::idempotency(),
         ))
     }
 

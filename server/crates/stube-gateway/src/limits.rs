@@ -39,7 +39,7 @@ pub(crate) fn with_body_limit(routes: Router) -> Router {
 
 /// The route's entry, which the lookup layer stored; without one the request fails
 /// closed.
-fn entry(request: &Request) -> Result<Arc<RouteEntry>, Response> {
+pub(crate) fn entry(request: &Request) -> Result<Arc<RouteEntry>, Response> {
     request
         .extensions()
         .get::<Arc<RouteEntry>>()
@@ -202,6 +202,7 @@ mod tests {
                 verifiers,
                 &crate::testing::binding(),
                 &crate::testing::rate_limits(),
+                &crate::testing::idempotency(),
             )
     }
 
@@ -324,6 +325,7 @@ mod tests {
                     &crate::testing::verifiers(),
                     &crate::testing::binding(),
                     &crate::testing::rate_limits(),
+                    &crate::testing::idempotency(),
                 ),
         );
         let length = (2 * MIB).to_string();

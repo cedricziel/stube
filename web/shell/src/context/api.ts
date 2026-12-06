@@ -10,7 +10,7 @@ import type { Reauth, ReauthPurpose } from "./reauth.ts";
 export interface ApiEnv {
   fetch(input: string, init?: RequestInit): Promise<Response>;
   csrfToken(): string;
-  /** A fresh `Idempotency-Key`, `crypto.randomUUID()` in the browser. */
+  /** A fresh `Idempotency-Key` header value: a quoted `crypto.randomUUID()` in the browser. */
   newKey(): string;
   reauth: Reauth;
   /** Modules of the manifest, whose missing scopes the shell may ask for. */

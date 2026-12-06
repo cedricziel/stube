@@ -1,10 +1,13 @@
 //! The idempotency store (design §8): `core.idempotency_keys`, its migration, the REST
-//! request fingerprint and `PgIdempotency`.
+//! request fingerprint, `PgIdempotency` and the layer that uses it.
 
 mod fingerprint;
+mod layer;
 mod store;
 
 pub use fingerprint::rest_fingerprint;
+pub(crate) use layer::with_idempotency;
+pub use layer::{IDEMPOTENCY_KEY, IDEMPOTENCY_REPLAYED};
 pub use store::PgIdempotency;
 
 use stube_db::migrate::MigrationSource;

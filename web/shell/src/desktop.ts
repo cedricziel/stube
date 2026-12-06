@@ -29,7 +29,8 @@ export async function startDesktop(
       location.reload();
     },
     newId: () => `w_${uuidv7()}`,
-    newKey: () => crypto.randomUUID(),
+    // A Structured Field string, as the server requires (RFC 9651 §3.3.3).
+    newKey: () => `"${crypto.randomUUID()}"`,
     area: { width: innerWidth, height: innerHeight },
     locale: navigator.language,
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,

@@ -100,7 +100,13 @@ mod tests {
         let app = crate::with_error_rendering(
             RouteTable::build(&contributions(vec![files]).unwrap())
                 .unwrap()
-                .router(&ctx, &verifiers, &binding(), &rate_limits()),
+                .router(
+                    &ctx,
+                    &verifiers,
+                    &binding(),
+                    &rate_limits(),
+                    &crate::testing::idempotency(),
+                ),
         );
         (app, runs, sessions)
     }

@@ -10,13 +10,15 @@ use stube_sdk::contributions::{
     AllContributions, Contribution, ContributionError, ContributionValidator,
 };
 use stube_sdk::{
-    AuthMethods, CORE_ID, CoreProblem, ErrorFormat, IdempotencyMode, ModuleCtx, Problem,
-    ProtocolMethods, ProtocolSpec, RouteMeta, RouteSpec, ScopeLevel, Validators, WellKnownClaim,
+    AuthMethods, CORE_ID, CoreProblem, ErrorFormat, Idempotency, IdempotencyMode, ModuleCtx,
+    Problem, ProtocolMethods, ProtocolSpec, RouteMeta, RouteSpec, ScopeLevel, Validators,
+    WellKnownClaim,
 };
 
 use crate::auth::{Verifiers, with_authentication};
 use crate::deprecation::with_deprecation;
 use crate::household::{HouseholdBinding, with_household_binding};
+use crate::idempotency::with_idempotency;
 use crate::limits::{with_body_limit, with_timeout};
 use crate::lookup::{PathMeta, Paths, well_known_routes, with_lookup};
 use crate::ratelimit::{RateLimits, with_ip_limit, with_principal_limit};
@@ -116,8 +118,8 @@ impl RouteTable {
     /// The router serving every route, each handler with its module's context from
     /// `ctx_of` (called once per module), behind the route lookup,
     /// deprecation headers, IP rate limit (with `limits`), body limit, authentication (with `verifiers`),
-    /// scope, household binding (with `binding`), principal rate limit and timeout
-    /// layers; plus the well-known redirects. Paths outside the table are
+    /// scope, household binding (with `binding`), principal rate limit, idempotency
+    /// (with `idempotency`) and timeout layers; plus the well-known redirects. Paths outside the table are
     /// `404 not-found`.
     pub fn router(
         &self,
@@ -125,6 +127,7 @@ impl RouteTable {
         verifiers: &Verifiers,
         binding: &HouseholdBinding,
         limits: &RateLimits,
+        idempotency: &Arc<dyn Idempotency>,
     ) -> Router {
         let lookup: Paths = Arc::new(
             self.paths
@@ -134,7 +137,10 @@ impl RouteTable {
         );
         let inner = with_authentication(
             with_scope_check(with_household_binding(
-                with_principal_limit(with_timeout(self.routes(ctx_of)), limits.clone()),
+                with_principal_limit(
+                    with_idempotency(with_timeout(self.routes(ctx_of)), Arc::clone(idempotency)),
+                    limits.clone(),
+                ),
                 binding.clone(),
             )),
             verifiers.clone(),
@@ -491,6 +497,7 @@ mod tests {
                 &crate::testing::verifiers(),
                 &crate::testing::binding(),
                 &crate::testing::rate_limits(),
+                &crate::testing::idempotency(),
             )
     }
 
