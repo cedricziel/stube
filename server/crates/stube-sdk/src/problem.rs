@@ -74,10 +74,16 @@ impl CoreProblem {
         Self::InsufficientStorage,
     ];
 
+    /// The full type URI, `urn:stube:problem:<slug>`.
+    #[must_use]
+    pub const fn type_uri(self) -> &'static str {
+        self.entry().0
+    }
+
     /// The slug after `urn:stube:problem:`.
     #[must_use]
-    pub const fn slug(self) -> &'static str {
-        self.entry().0
+    pub fn slug(self) -> &'static str {
+        &self.type_uri()[CORE_NAMESPACE.len()..]
     }
 
     /// The fixed HTTP status.
@@ -92,65 +98,86 @@ impl CoreProblem {
         self.entry().2
     }
 
+    /// (type URI, status, title).
     const fn entry(self) -> (&'static str, StatusCode, &'static str) {
         match self {
-            Self::Validation => ("validation", StatusCode::BAD_REQUEST, "Validation failed"),
+            Self::Validation => (
+                "urn:stube:problem:validation",
+                StatusCode::BAD_REQUEST,
+                "Validation failed",
+            ),
             Self::Unauthenticated => (
-                "unauthenticated",
+                "urn:stube:problem:unauthenticated",
                 StatusCode::UNAUTHORIZED,
                 "Authentication required",
             ),
             Self::StepUpRequired => (
-                "step-up-required",
+                "urn:stube:problem:step-up-required",
                 StatusCode::UNAUTHORIZED,
                 "Recent authentication required",
             ),
             Self::HouseholdRequired => (
-                "household-required",
+                "urn:stube:problem:household-required",
                 StatusCode::FORBIDDEN,
                 "Household required",
             ),
-            Self::Forbidden => ("forbidden", StatusCode::FORBIDDEN, "Forbidden"),
-            Self::NotFound => ("not-found", StatusCode::NOT_FOUND, "Not found"),
+            Self::Forbidden => (
+                "urn:stube:problem:forbidden",
+                StatusCode::FORBIDDEN,
+                "Forbidden",
+            ),
+            Self::NotFound => (
+                "urn:stube:problem:not-found",
+                StatusCode::NOT_FOUND,
+                "Not found",
+            ),
             Self::MethodNotAllowed => (
-                "method-not-allowed",
+                "urn:stube:problem:method-not-allowed",
                 StatusCode::METHOD_NOT_ALLOWED,
                 "Method not allowed",
             ),
-            Self::Conflict => ("conflict", StatusCode::CONFLICT, "Conflict"),
+            Self::Conflict => (
+                "urn:stube:problem:conflict",
+                StatusCode::CONFLICT,
+                "Conflict",
+            ),
             Self::CannotCalculateChanges => (
-                "cannot-calculate-changes",
+                "urn:stube:problem:cannot-calculate-changes",
                 StatusCode::GONE,
                 "Cannot calculate changes",
             ),
             Self::PreconditionFailed => (
-                "precondition-failed",
+                "urn:stube:problem:precondition-failed",
                 StatusCode::PRECONDITION_FAILED,
                 "Precondition failed",
             ),
             Self::PayloadTooLarge => (
-                "payload-too-large",
+                "urn:stube:problem:payload-too-large",
                 StatusCode::PAYLOAD_TOO_LARGE,
                 "Payload too large",
             ),
             Self::IdempotencyKeyReused => (
-                "idempotency-key-reused",
+                "urn:stube:problem:idempotency-key-reused",
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "Idempotency key reused",
             ),
             Self::RateLimited => (
-                "rate-limited",
+                "urn:stube:problem:rate-limited",
                 StatusCode::TOO_MANY_REQUESTS,
                 "Too many requests",
             ),
             Self::Internal => (
-                "internal",
+                "urn:stube:problem:internal",
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Internal server error",
             ),
-            Self::NotReady => ("not-ready", StatusCode::SERVICE_UNAVAILABLE, "Not ready"),
+            Self::NotReady => (
+                "urn:stube:problem:not-ready",
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Not ready",
+            ),
             Self::InsufficientStorage => (
-                "insufficient-storage",
+                "urn:stube:problem:insufficient-storage",
                 StatusCode::INSUFFICIENT_STORAGE,
                 "Insufficient storage",
             ),
@@ -194,7 +221,7 @@ impl Problem {
     #[must_use]
     pub fn core(problem: CoreProblem) -> Self {
         Self::new(
-            Cow::Owned(format!("{CORE_NAMESPACE}{}", problem.slug())),
+            Cow::Borrowed(problem.type_uri()),
             problem.status(),
             problem.title(),
         )
