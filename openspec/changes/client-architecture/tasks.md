@@ -287,7 +287,7 @@ Requires: identity group 17 ("Token exchange and service accounts"); client-arch
 ## 40. Admin app: system, mail and external storage
 
 Requires: distribution group 10 ("Admin system endpoints"); notifications-and-outbound group 13 ("`stube-mail`: admin REST"); client-architecture group 32 ("Instance storage overview and Admin app: instance")
-TODO-REQUIRES: files ("External mounts: instance administration")
+Requires: files group 36 ("Instance-admin mount API")
 
 - [ ] 40.1 System section and the key-backup banner on every instance section (status, `rollback_window_ends_at`, acknowledgement with step-up and one retry with the same `Idempotency-Key`, 409 reload); prove with failing tests `admin/system.test.ts::banner_until_acknowledged`, `admin/system.test.ts::step_up_then_retry_with_same_key`, `admin/system.test.ts::conflict_reloads_status`, `admin/system.test.ts::household_owner_sees_forbidden_title`.
 - [ ] 40.2 Mail section (status without credentials, test email with step-up, 502 `mail:delivery-failed` reason and 503 `mail:not-configured` titles); prove with failing tests `admin/mail.test.ts::shows_counts_and_no_password`, `admin/mail.test.ts::delivery_failed_shows_reason`, `admin/mail.test.ts::not_configured_shows_problem_title`.
@@ -296,7 +296,7 @@ TODO-REQUIRES: files ("External mounts: instance administration")
 ## 41. Household Apps admin: content access
 
 Requires: client-architecture group 10 ("UI manifest endpoint"); client-architecture group 31 ("Admin app: household")
-TODO-REQUIRES: files ("Manifest declaration `content_reads`")
+Requires: files group 33 ("Core: content reads declaration and `read_for`")
 
 - [ ] 41.1 `content_reads` on each module entry of the UI manifest; prove with failing tests `tests/ui_manifest.rs::lists_content_reads_from_module_manifest` and `tests/ui_manifest.rs::content_reads_empty_when_undeclared`.
 - [ ] 41.2 The household Apps admin shows each app's `content_reads` as the apps whose content it may read; prove with failing tests `admin/apps.test.ts::shows_content_reads_of_photos` and `admin/apps.test.ts::no_content_line_when_empty`.
