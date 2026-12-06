@@ -153,7 +153,7 @@ Requires: client-architecture group 16 ("Shell skeleton, boot and module loader"
 
 Requires: identity group 21 ("`/api/v1/me` endpoints")
 
-- [ ] 20.1 Dock (pinned, running, badges, multi-window popover, `Mod`/middle click for a new window, position preference); prove with failing tests `dock.test.ts::running_unpinned_app_appears_until_closed`, `badge_sums_per_app`, `mod_click_opens_second_window`, `several_windows_list_on_click`.
+- [x] 20.1 Dock (pinned, running, badges, multi-window popover, `Mod`/middle click for a new window, a `position` prop; the stored position preference arrives with 21.1); prove with failing tests `dock.test.ts::running_unpinned_app_appears_until_closed`, `badge_sums_per_app`, `mod_click_opens_second_window`, `several_windows_list_on_click`.
 - [ ] 20.2 Launcher apps section (filter, Enter opens or focuses, Admin only when listed) and the account menu (households from `/api/v1/me/households`, switch through `POST /bff/household` then reload, sign out); prove with failing tests `launcher.test.ts::filters_apps_by_substring`, `admin_hidden_for_member_manifest`, `account-menu.test.ts::switch_posts_household_then_reloads`.
 
 ## 21. Desktop persistence, deep links and update detection

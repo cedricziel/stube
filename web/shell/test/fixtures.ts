@@ -1,4 +1,6 @@
-import type { Manifest, Session } from "../src/boot/types.ts";
+import type { Manifest, ManifestModule, Session } from "../src/boot/types.ts";
+import { Toasts } from "../src/context/toasts.ts";
+import { Windows } from "../src/context/windows.ts";
 
 export const sessionFixture: Session = {
   account_id: "stube:core:account:0190aa00-0000-7000-8000-000000000001",
@@ -47,3 +49,20 @@ export const manifestFixture: Manifest = {
   system_apps: ["search", "settings"],
   features: { notifications: true, web_push: true, semantic_search: false },
 };
+
+/** The fixture's Files module. */
+export function filesFixture(): ManifestModule {
+  const [files] = manifestFixture.modules;
+  if (!files) throw new Error("fixture has no module");
+  return files;
+}
+
+/** Windows on a 1280×800 desktop with ids `w_1`, `w_2`, … */
+export function windowsFixture(): Windows {
+  let n = 0;
+  return new Windows({
+    area: { width: 1280, height: 800 },
+    newId: () => `w_${String(++n)}`,
+    toasts: new Toasts(),
+  });
+}
