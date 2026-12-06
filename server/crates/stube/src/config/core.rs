@@ -8,7 +8,7 @@ use ipnet::IpNet;
 use serde::Deserialize;
 use url::Url;
 
-use super::{Config, ConfigError, ConfigSections};
+use super::{Config, ConfigError, ConfigSections, Sources};
 
 /// `[server]`.
 #[derive(Debug, Clone, Deserialize)]
@@ -142,6 +142,19 @@ impl CoreConfig {
         sections.register::<ServerConfig>("server", &[])?;
         sections.register::<DatabaseConfig>("database", &["url"])?;
         sections.register::<ObservabilityConfig>("observability", &[])
+    }
+
+    /// Loads the configuration with only the server's sections registered.
+    ///
+    /// # Errors
+    ///
+    /// Any [`ConfigError`] from loading or extracting.
+    pub fn load(sources: &Sources) -> Result<(Config, Self), ConfigError> {
+        let mut sections = ConfigSections::default();
+        Self::register(&mut sections)?;
+        let config = sections.load(sources)?;
+        let core = Self::from_config(&config)?;
+        Ok((config, core))
     }
 
     /// Extracts the server's sections.

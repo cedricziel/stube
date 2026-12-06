@@ -30,12 +30,86 @@ pub struct Sources {
     pub cwd: PathBuf,
 }
 
+impl Sources {
+    /// Reads the process arguments, environment and working directory.
+    ///
+    /// # Errors
+    ///
+    /// [`ConfigError::Argument`] for an unknown or incomplete argument.
+    pub fn from_process() -> Result<Self, ConfigError> {
+        Ok(Self {
+            config_arg: parse_args(std::env::args().skip(1))?,
+            env: std::env::vars_os()
+                .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
+                .collect(),
+            cwd: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+        })
+    }
+
+    /// The configuration file: `--config`, else `STUBE_CONFIG`, else
+    /// `./stube.toml` if it exists.
+    fn file(&self) -> Result<Option<PathBuf>, ConfigError> {
+        let named = self
+            .config_arg
+            .clone()
+            .or_else(|| self.env.get("STUBE_CONFIG").map(PathBuf::from));
+        let Some(named) = named else {
+            let conventional = self.cwd.join("stube.toml");
+            return Ok(conventional.is_file().then_some(conventional));
+        };
+        let path = self.cwd.join(named);
+        if path.is_file() {
+            Ok(Some(path))
+        } else {
+            Err(ConfigError::MissingFile { path })
+        }
+    }
+}
+
+/// Parses the server's arguments: `--config <path>` or `--config=<path>`.
+///
+/// # Errors
+///
+/// [`ConfigError::Argument`] for an unknown argument or a missing path.
+pub fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Option<PathBuf>, ConfigError> {
+    let mut args = args.into_iter();
+    let mut config = None;
+    while let Some(arg) = args.next() {
+        if let Some(path) = arg.strip_prefix("--config=") {
+            config = Some(PathBuf::from(path));
+        } else if arg == "--config" {
+            let path = args.next().ok_or(ConfigError::Argument {
+                reason: "`--config` needs a path".into(),
+            })?;
+            config = Some(PathBuf::from(path));
+        } else {
+            return Err(ConfigError::Argument {
+                reason: format!("unknown argument `{arg}`; usage: stube [--config <path>]"),
+            });
+        }
+    }
+    Ok(config)
+}
+
 /// A configuration error, naming the key and where its value came from.
 ///
 /// Messages never contain the value of a secret key.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum ConfigError {
+    /// A command-line argument is unknown or incomplete.
+    #[error("{reason}")]
+    Argument {
+        /// What is wrong.
+        reason: String,
+    },
+    /// The configuration file named by `--config` or `STUBE_CONFIG` does not
+    /// exist.
+    #[error("configuration file {} does not exist", path.display())]
+    MissingFile {
+        /// The file path.
+        path: PathBuf,
+    },
     /// A value has the wrong type or fails validation.
     #[error("invalid configuration value `{key}` (from {origin}): {reason}")]
     Invalid {
@@ -128,9 +202,8 @@ impl ConfigSections {
     ///
     /// Any [`ConfigError`] found while reading the sources.
     pub fn load(self, sources: &Sources) -> Result<Config, ConfigError> {
-        let file = sources.cwd.join("stube.toml");
         let mut figment = Figment::new();
-        if file.is_file() {
+        if let Some(file) = sources.file()? {
             figment = figment.merge(Toml::file_exact(file));
         }
         let figment = figment

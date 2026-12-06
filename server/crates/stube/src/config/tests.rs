@@ -130,3 +130,57 @@ fn subsection_registered_by_other_crate_is_accepted() {
     assert_eq!(cors.allowed_origins, ["https://a.example"]);
     assert!(CoreConfig::from_config(&config).is_ok());
 }
+
+#[test]
+fn explicit_missing_file_is_an_error() {
+    let mut sources = fixture().file("[server]\n").sources();
+    sources.config_arg = Some(PathBuf::from("/etc/stube/missing.toml"));
+    let err = CoreConfig::load(&sources).unwrap_err();
+    assert!(err.to_string().contains("/etc/stube/missing.toml"), "{err}");
+
+    let sources = fixture()
+        .env("STUBE_CONFIG", "/etc/stube/missing.toml")
+        .sources();
+    let err = CoreConfig::load(&sources).unwrap_err();
+    assert!(err.to_string().contains("/etc/stube/missing.toml"), "{err}");
+}
+
+#[test]
+fn no_file_uses_defaults_and_env() {
+    let fx = fixture().env("STUBE_DATABASE__URL", "postgres://db/stube");
+
+    let (_, core) = CoreConfig::load(&fx.sources()).unwrap();
+
+    assert_eq!(core.server.listen.to_string(), "127.0.0.1:8080");
+    assert_eq!(core.database.url.as_deref(), Some("postgres://db/stube"));
+}
+
+#[test]
+fn config_argument_and_variable_name_the_file() {
+    let fx = fixture().file("[server]\nlisten = \"127.0.0.1:1\"\n");
+    std::fs::write(fx.path("arg.toml"), "[server]\nlisten = \"127.0.0.1:2\"\n").unwrap();
+    std::fs::write(fx.path("var.toml"), "[server]\nlisten = \"127.0.0.1:3\"\n").unwrap();
+    let fx = fx.env("STUBE_CONFIG", "var.toml");
+
+    let listen = |sources: &Sources| CoreConfig::load(sources).unwrap().1.server.listen.port();
+    let mut sources = fx.sources();
+    assert_eq!(listen(&sources), 3);
+    sources.config_arg = Some(PathBuf::from("arg.toml"));
+    assert_eq!(listen(&sources), 2);
+}
+
+#[test]
+fn parses_config_argument() {
+    let args = |a: &[&str]| parse_args(a.iter().map(ToString::to_string));
+    assert_eq!(args(&[]).unwrap(), None);
+    assert_eq!(
+        args(&["--config", "a.toml"]).unwrap(),
+        Some(PathBuf::from("a.toml"))
+    );
+    assert_eq!(
+        args(&["--config=b.toml"]).unwrap(),
+        Some(PathBuf::from("b.toml"))
+    );
+    assert!(args(&["--config"]).is_err());
+    assert!(args(&["--bogus"]).is_err());
+}
