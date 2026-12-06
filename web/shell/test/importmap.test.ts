@@ -13,6 +13,7 @@ const specifiersFile = join(
   mkdtempSync(join(tmpdir(), "stube-specifiers-")),
   "shared-specifiers.json",
 );
+const expected = generateSharedSpecifiers();
 let shell: BuiltShell;
 
 beforeAll(async () => {
@@ -22,9 +23,7 @@ beforeAll(async () => {
 describe("import map", () => {
   it("maps_every_svelte_export", () => {
     const map = JSON.parse(shell.read("importmap.json")) as ImportMap;
-    expect(Object.keys(map.imports).sort()).toEqual(
-      generateSharedSpecifiers().specifiers,
-    );
+    expect(Object.keys(map.imports).sort()).toEqual(expected.specifiers);
     for (const url of Object.values(map.imports)) {
       expect(url).toMatch(/^\/assets\/rt\/[\w-]+-[\w-]{8}\.js$/);
       expect(shell.runtimeFiles).toContain(url.slice("/assets/rt/".length));
@@ -42,7 +41,7 @@ describe("import map", () => {
       svelte: string;
       specifiers: string[];
     };
-    expect(written).toEqual(generateSharedSpecifiers());
+    expect(written).toEqual(expected);
     expect(written.svelte).toMatch(/^5\.\d+\.\d+$/);
   });
 });

@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { generateSharedSpecifiers } from "../src/shared.ts";
-import { ROOT, sharedSpecifiers } from "../src/shared.ts";
+import {
+  generateSharedSpecifiers,
+  ROOT,
+  sharedSpecifiers,
+} from "../src/shared.ts";
 import { buildFixture, buildSource } from "./build.ts";
 
 const imports = (code: string): string[] =>

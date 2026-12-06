@@ -149,13 +149,13 @@ function stubeBundle(options: StubeOptions): Plugin {
   };
 }
 
-/** In `vite dev`, sends the server's paths to a running Stube server. */
-function stubeDev(options: StubeOptions): Plugin {
+/** In `vite dev`, sends the server's paths (`/api`, `/bff`, `/ui`) to a running Stube server. */
+export function stubeDev(devServer?: string): Plugin {
   return {
     name: "stube:dev",
     apply: "serve",
     config: () => {
-      const target = options.devServer ?? process.env["STUBE_DEV_SERVER"];
+      const target = devServer ?? process.env["STUBE_DEV_SERVER"];
       if (!target) return {};
       // A regex key: plain keys match by prefix, which would catch `/uikit/…` or `/api-docs.json`.
       return {
@@ -177,6 +177,6 @@ export function stube(options: StubeOptions): Plugin[] {
       compilerOptions: { css: "external" },
     }),
     stubeBundle(options),
-    stubeDev(options),
+    stubeDev(options.devServer),
   ];
 }
