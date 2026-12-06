@@ -445,6 +445,7 @@ pub(crate) fn web_verifiers() -> (crate::Verifiers, FakeWebSessions) {
         .build()
         .unwrap();
     (verifiers, sessions)
+}
 
 /// An idempotency service that runs every request and stores nothing.
 struct PassThrough;
