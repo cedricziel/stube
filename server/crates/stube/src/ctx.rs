@@ -1,0 +1,234 @@
+//! The context each module starts with: the core services every module gets, and
+//! those its manifest's capabilities unlock (`db`, `authz`).
+
+use std::sync::Arc;
+
+use serde_json::Value;
+use stube_authz::engine::Engine;
+use stube_db::ModuleTxSource;
+use stube_db::household_modules::{HouseholdModulesStore, ModuleAvailability};
+use stube_sdk::authz::Authz;
+use stube_sdk::contributions::{AllContributions, ContributionError};
+use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics};
+use stube_sdk::household_modules::HouseholdModules;
+use stube_sdk::sealer::Sealer;
+use stube_sdk::{
+    Capability, Manifest, ModuleCtx, ModulesConfig, Registry, SharedMetrics, TxSource,
+};
+
+use crate::startup::StartupError;
+
+/// The core services every module context gets.
+pub(crate) struct SharedServices {
+    pub(crate) db: stube_db::Db,
+    pub(crate) sealer: Arc<dyn Sealer>,
+    pub(crate) household_modules: Arc<dyn HouseholdModules>,
+    pub(crate) metrics: Arc<SharedMetrics>,
+    /// The authorization engine, for modules declaring `authz`.
+    pub(crate) authz: Arc<dyn Authz>,
+}
+
+/// Builds the services for the modules in `registry`: the household-module store needs
+/// every compiled-in module and whether the instance enables it.
+pub(crate) fn shared_services(
+    db: stube_db::Db,
+    sealer: stube_db::sealer::PgSealer,
+    registry: &Registry,
+    modules_config: &ModulesConfig,
+    metrics: &crate::metrics::Metrics,
+    authz: Arc<Engine>,
+) -> SharedServices {
+    let metrics = metrics.shared();
+    authz.register_metrics(&metrics);
+    let availability = registry
+        .manifests()
+        .into_iter()
+        .filter(|manifest| manifest.id != stube_sdk::CORE_ID)
+        .map(|manifest| ModuleAvailability {
+            id: manifest.id.to_owned(),
+            default_enabled: manifest.default_enabled,
+            instance_enabled: modules_config.is_enabled(manifest.id),
+        });
+    SharedServices {
+        household_modules: Arc::new(HouseholdModulesStore::new(db.clone(), availability)),
+        db,
+        sealer: Arc::new(sealer),
+        metrics,
+        authz,
+    }
+}
+
+/// The authorization engine over every enabled module's `authz-type` declarations and
+/// the core's built-ins. Listing cursors are wired once the gateway provides its
+/// sealed-cursor service (api-gateway group 11); until then a listing needing a second
+/// page fails closed.
+///
+/// # Errors
+///
+/// The schema errors, one per invalid declaration (startup validation reports them
+/// first).
+pub(crate) fn authz_engine(
+    contributions: &AllContributions,
+) -> Result<Arc<Engine>, Vec<ContributionError>> {
+    let schema = stube_authz::validator::compile(contributions)?;
+    Ok(Arc::new(Engine::new(Arc::new(schema))))
+}
+
+/// The context of the module `manifest` describes, with `section` as its configuration.
+///
+/// # Errors
+///
+/// The module's transaction source cannot be built, or a declared capability has no
+/// service.
+pub(crate) fn module_ctx(
+    manifest: &Manifest,
+    section: Value,
+    services: &SharedServices,
+) -> Result<ModuleCtx, StartupError> {
+    let mut builder = ModuleCtxBuilder::new(
+        manifest,
+        section,
+        ModuleMetrics::new(manifest.id, Arc::clone(&services.metrics)),
+    )
+    .sealer(Arc::clone(&services.sealer))
+    .household_modules(Arc::clone(&services.household_modules))
+    // Registered only when the manifest declares `authz`.
+    .service::<dyn Authz>(Capability::Authz, Arc::clone(&services.authz));
+    if manifest
+        .capabilities
+        .iter()
+        .any(|c| c.name() == Capability::Db.name())
+    {
+        let source: Arc<dyn TxSource> =
+            Arc::new(ModuleTxSource::new(services.db.clone(), manifest.id)?);
+        builder = builder.tx_source(source);
+    }
+    Ok(builder.build()?)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use stube_db::household_modules::HouseholdModulesStore;
+    use stube_db::households::Households;
+    use stube_db::migrate::migrate;
+    use stube_db::testing::TestDb;
+    use stube_sdk::authz::ObjectRef;
+    use stube_sdk::contributions::{self, Validators};
+    use stube_sdk::principal::{Jti, PrincipalKind, Role, Scopes};
+    use stube_sdk::sealer::{DerivedKey, KeyOps, SealError, Sealer};
+    use stube_sdk::{
+        AccountId, Capability, Manifest, Module, ModulesConfig, Principal, Registry, SharedMetrics,
+        TxScope,
+    };
+
+    struct NoSealer;
+
+    impl KeyOps for NoSealer {
+        fn seal(&self, _: &[u8], _: &[u8]) -> Result<Vec<u8>, SealError> {
+            Err(SealError::Failed)
+        }
+        fn open(&self, _: &[u8], _: &[u8]) -> Result<Vec<u8>, SealError> {
+            Err(SealError::Invalid)
+        }
+        fn mac(&self, _: &[u8]) -> Vec<u8> {
+            Vec::new()
+        }
+        fn verify_mac(&self, _: &[u8], _: &[u8]) -> bool {
+            false
+        }
+    }
+
+    impl Sealer for NoSealer {
+        fn seal(&self, _: &str, _: &[u8], _: &[u8]) -> Result<Vec<u8>, SealError> {
+            Err(SealError::Failed)
+        }
+        fn open(&self, _: &str, _: &[u8], _: &[u8]) -> Result<Vec<u8>, SealError> {
+            Err(SealError::Invalid)
+        }
+        fn derive(&self, _: &str, _: &[u8]) -> DerivedKey {
+            DerivedKey::new(Arc::new(Self))
+        }
+    }
+
+    struct Notes;
+
+    impl Module for Notes {
+        fn manifest(&self) -> Manifest {
+            Manifest::new("notes", "0.1.0")
+                .contract("^1")
+                .capabilities(&[Capability::Db, Capability::Authz])
+        }
+    }
+
+    fn user(household: stube_sdk::HouseholdId, role: Role) -> Principal {
+        Principal::mint(PrincipalKind::User, Jti::new("test"), Scopes::default())
+            .with_account_id(AccountId::new())
+            .with_household_id(household)
+            .with_membership_role(role)
+    }
+
+    #[tokio::test]
+    async fn module_ctx_exposes_authz_that_checks_builtin_types() {
+        let test_db = TestDb::new().await.unwrap();
+        let db = test_db.db().clone();
+        migrate(
+            &db,
+            &[
+                stube_db::core_migrations(),
+                stube_identity::migrations(),
+                stube_authz::migrations(),
+            ],
+        )
+        .await
+        .unwrap();
+        let h = Households::new(db.clone()).create("H").await.unwrap().id;
+        let mut registry = Registry::default();
+        registry.provide(Capability::Db);
+        registry.provide(Capability::Authz);
+        registry
+            .register_core(Box::new(crate::server::core_module()))
+            .unwrap();
+        registry.register(Box::new(Notes)).unwrap();
+        let config = ModulesConfig::default();
+        let order = registry.resolve(&config).unwrap();
+        let mut validators = Validators::new();
+        stube_authz::AuthzTypeValidator::register(&mut validators).unwrap();
+        let collected = contributions::collect(&order, &validators).unwrap();
+        let authz = super::authz_engine(&collected.contributions).unwrap();
+        let services = super::SharedServices {
+            household_modules: Arc::new(HouseholdModulesStore::new(db.clone(), [])),
+            db: db.clone(),
+            sealer: Arc::new(NoSealer),
+            metrics: Arc::new(SharedMetrics::default()),
+            authz,
+        };
+
+        let ctx = super::module_ctx(&Notes.manifest(), serde_json::Value::Null, &services).unwrap();
+        let engine = ctx.authz().unwrap();
+        let scope = TxScope::for_job(h, "test");
+        let mut tx = ctx.begin(&scope).await.unwrap();
+        let household = ObjectRef::new("core/household", h.uuid());
+
+        assert!(
+            engine
+                .check(&mut tx, &user(h, Role::Admin), "manage", &household)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !engine
+                .check(&mut tx, &user(h, Role::Member), "manage", &household)
+                .await
+                .unwrap()
+        );
+        assert!(
+            engine
+                .check(&mut tx, &user(h, Role::Guest), "teleport", &household)
+                .await
+                .is_err(),
+            "undeclared permissions fail closed"
+        );
+    }
+}

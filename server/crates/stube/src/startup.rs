@@ -242,6 +242,8 @@ pub async fn start(
     let mut sources = vec![
         stube_db::core_migrations(),
         stube_identity::migrations(),
+        // After identity: its hooks attach to `core.memberships`.
+        stube_authz::migrations(),
         stube_jobs::migrations(),
     ];
     sources.extend(module_sources);

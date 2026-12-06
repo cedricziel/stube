@@ -8,19 +8,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::Value;
-use stube_db::ModuleTxSource;
-use stube_db::household_modules::{HouseholdModulesStore, ModuleAvailability};
 use stube_db::migrate::MigrationSource;
 use stube_sdk::contributions::{self, Validators};
-use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics};
-use stube_sdk::household_modules::HouseholdModules;
-use stube_sdk::sealer::Sealer;
-use stube_sdk::{
-    Capability, Manifest, Module, ModuleCtx, ModulesConfig, Registry, SharedMetrics, TxSource,
-};
+use stube_sdk::{Capability, Manifest, Module, ModuleCtx, ModulesConfig, Registry, SharedMetrics};
 
 use crate::config::{ConfigError, ConfigSections, CoreConfig, Sources, register_sections};
 use crate::core_module::CoreModule;
+use crate::ctx::{SharedServices, shared_services};
 use crate::discovery::Discovery;
 use crate::metrics::Metrics;
 use crate::startup::{self, Health, Readiness, StartupError};
@@ -134,6 +128,7 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
 
     let mut registry = Registry::default();
     registry.provide(Capability::Db);
+    registry.provide(Capability::Authz);
     registry.register_core(Box::new(core_module()))?;
     for module in modules {
         registry.register(module)?;
@@ -155,7 +150,7 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
 }
 
 /// The core pseudo-module with every core crate's contributions.
-fn core_module() -> CoreModule {
+pub(crate) fn core_module() -> CoreModule {
     CoreModule::new().with_part("authz", stube_authz::builtins::contribute)
 }
 
@@ -218,7 +213,7 @@ pub async fn serve(
         ..
     } = loaded;
     let order = registry.resolve(&modules_config)?;
-    let table = route_table(&order);
+    let (table, authz) = route_table_and_authz(&order);
     let discovery = discovery(&core, &order)?;
     let listener = tokio::net::TcpListener::bind(core.server.listen).await?;
     tracing::info!(addr = %listener.local_addr()?, "stube listening");
@@ -273,7 +268,7 @@ pub async fn serve(
         }
     };
 
-    let services = shared_services(db, sealer, &registry, &modules_config, metrics.shared());
+    let services = shared_services(db, sealer, &registry, &modules_config, &metrics, authz);
     let mut started = Vec::new();
     let identity = (&core, &identity_config, &identity_pages);
     let gateway = (&table, &gateway);
@@ -362,15 +357,21 @@ async fn start_identity_and_modules<'a>(
     Ok(Some(identity))
 }
 
-/// The route table of `order`'s contributions; logs undeclared capabilities.
-fn route_table(order: &stube_sdk::StartupOrder<'_>) -> stube_gateway::RouteTable {
+/// The route table and the authorization engine of `order`'s contributions; logs
+/// undeclared capabilities.
+fn route_table_and_authz(
+    order: &stube_sdk::StartupOrder<'_>,
+) -> (stube_gateway::RouteTable, Arc<stube_authz::engine::Engine>) {
     let collected = contributions::collect(order, &validators())
         .unwrap_or_else(|_| unreachable!("`load` validated the same modules and configuration"));
     for warning in &collected.warnings {
         tracing::warn!(%warning, "undeclared capability");
     }
-    stube_gateway::RouteTable::build(&collected.contributions)
-        .unwrap_or_else(|_| unreachable!("`load` built the same route table"))
+    let table = stube_gateway::RouteTable::build(&collected.contributions)
+        .unwrap_or_else(|_| unreachable!("`load` built the same route table"));
+    let authz = crate::ctx::authz_engine(&collected.contributions)
+        .unwrap_or_else(|_| unreachable!("`load` compiled the same authorization schema"));
+    (table, authz)
 }
 
 /// `routes` with the gateway behind them, mounted before startup (handlers need their
@@ -600,40 +601,6 @@ async fn finish(
     Ok(())
 }
 
-/// The core services every module context gets.
-struct SharedServices {
-    db: stube_db::Db,
-    sealer: Arc<dyn Sealer>,
-    household_modules: Arc<dyn HouseholdModules>,
-    metrics: Arc<SharedMetrics>,
-}
-
-/// Builds the services for the modules in `registry`: the household-module store needs
-/// every compiled-in module and whether the instance enables it.
-fn shared_services(
-    db: stube_db::Db,
-    sealer: stube_db::sealer::PgSealer,
-    registry: &Registry,
-    modules_config: &ModulesConfig,
-    metrics: Arc<SharedMetrics>,
-) -> SharedServices {
-    let availability = registry
-        .manifests()
-        .into_iter()
-        .filter(|manifest| manifest.id != stube_sdk::CORE_ID)
-        .map(|manifest| ModuleAvailability {
-            id: manifest.id.to_owned(),
-            default_enabled: manifest.default_enabled,
-            instance_enabled: modules_config.is_enabled(manifest.id),
-        });
-    SharedServices {
-        household_modules: Arc::new(HouseholdModulesStore::new(db.clone(), availability)),
-        db,
-        sealer: Arc::new(sealer),
-        metrics,
-    }
-}
-
 /// Starts the modules of `order` one after another, recording each started one in
 /// `started` (so a caller that gives up can still stop them).
 async fn start_modules<'a>(
@@ -658,23 +625,7 @@ async fn start_module(
     services: &SharedServices,
 ) -> Result<ModuleCtx, StartupError> {
     let section = sections.get(manifest.id).cloned().unwrap_or(Value::Null);
-    let mut builder = ModuleCtxBuilder::new(
-        manifest,
-        section,
-        ModuleMetrics::new(manifest.id, Arc::clone(&services.metrics)),
-    )
-    .sealer(Arc::clone(&services.sealer))
-    .household_modules(Arc::clone(&services.household_modules));
-    if manifest
-        .capabilities
-        .iter()
-        .any(|c| c.name() == Capability::Db.name())
-    {
-        let source: Arc<dyn TxSource> =
-            Arc::new(ModuleTxSource::new(services.db.clone(), manifest.id)?);
-        builder = builder.tx_source(source);
-    }
-    let ctx = builder.build()?;
+    let ctx = crate::ctx::module_ctx(manifest, section, services)?;
     module
         .start(ctx.clone())
         .await
