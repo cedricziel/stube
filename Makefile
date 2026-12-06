@@ -1,4 +1,4 @@
-.PHONY: check fmt lint test rust-check dart-check deny architecture spec-check semver web web-browsers web-check tokens tokens-check tokens-import deploy-check
+.PHONY: check fmt lint test perf-authz rust-check dart-check deny architecture spec-check semver web web-browsers web-check tokens tokens-check tokens-import deploy-check
 
 check: rust-check deny architecture dart-check spec-check semver web-check tokens-check deploy-check
 
@@ -7,6 +7,11 @@ rust-check:
 	cargo clippy --workspace --all-targets --locked -- -D warnings
 	RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace --locked
 	cargo test --workspace --locked
+
+# Authorization performance gate (authorization design D18): seeds about 1.1 M tuples
+# and fails above p99 10 ms cold / 0.5 ms warm at folder depth 20. Not part of `check`.
+perf-authz:
+	cargo test --release --locked -p stube-authz --test perf -- --ignored --nocapture
 
 architecture:
 	python3 -m unittest discover -s scripts/tests
