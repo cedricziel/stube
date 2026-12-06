@@ -10,6 +10,7 @@ use prometheus_client::registry::{Metric, Registry};
 use serde::de::DeserializeOwned;
 
 use crate::BoxFuture;
+use crate::household_modules::HouseholdModules;
 use crate::module::Capability;
 use crate::problem::{CoreProblem, Problem};
 use crate::scope::{HouseholdTx, TxScope, TxSource};
@@ -111,6 +112,8 @@ struct Inner {
     services: BTreeMap<&'static str, Service>,
     /// Always set once built; see [`ModuleCtxBuilder::build`].
     sealer: Option<Arc<dyn Sealer>>,
+    /// Always set once built; see [`ModuleCtxBuilder::build`].
+    household_modules: Option<Arc<dyn HouseholdModules>>,
 }
 
 /// A module's handle on the core, given to `Module::start`. Cheap to clone.
@@ -140,6 +143,16 @@ impl ModuleCtx {
     #[must_use]
     pub fn metrics(&self) -> &ModuleMetrics {
         &self.0.metrics
+    }
+
+    /// Which modules each household has on; a module's jobs and event
+    /// handlers check it to skip households that turned the module off.
+    #[must_use]
+    pub fn household_modules(&self) -> &dyn HouseholdModules {
+        match &self.0.household_modules {
+            Some(modules) => modules.as_ref(),
+            None => unreachable!("ModuleCtxBuilder::build requires household modules"),
+        }
     }
 
     /// The instance sealer, for values that must not be readable from a
@@ -234,6 +247,7 @@ impl ModuleCtxBuilder {
                 metrics,
                 services: BTreeMap::new(),
                 sealer: None,
+                household_modules: None,
             },
         }
     }
@@ -263,6 +277,14 @@ impl ModuleCtxBuilder {
         self
     }
 
+    /// Registers the household module choices; every module gets them.
+    #[cfg(any(test, feature = "core-mint"))]
+    #[must_use]
+    pub fn household_modules(mut self, modules: Arc<dyn HouseholdModules>) -> Self {
+        self.inner.household_modules = Some(modules);
+        self
+    }
+
     /// Registers the database for the `db` capability.
     #[cfg(any(test, feature = "core-mint"))]
     #[must_use]
@@ -275,7 +297,8 @@ impl ModuleCtxBuilder {
     /// # Errors
     ///
     /// [`MissingService`] for the first declared capability without a service,
-    /// or for `sealer` when no sealer was registered.
+    /// or for `sealer` or `household_modules` when that service was not
+    /// registered.
     pub fn build(self) -> Result<ModuleCtx, MissingService> {
         if let Some(missing) = self
             .inner
@@ -292,6 +315,12 @@ impl ModuleCtxBuilder {
             return Err(MissingService {
                 module: self.inner.module,
                 capability: "sealer",
+            });
+        }
+        if self.inner.household_modules.is_none() {
+            return Err(MissingService {
+                module: self.inner.module,
+                capability: "household_modules",
             });
         }
         Ok(ModuleCtx(Arc::new(self.inner)))
@@ -344,6 +373,39 @@ mod tests {
         Arc::new(NoSealer)
     }
 
+    struct NoModules;
+
+    impl HouseholdModules for NoModules {
+        fn is_enabled<'a>(
+            &'a self,
+            _: crate::HouseholdId,
+            _: &'a str,
+        ) -> BoxFuture<'a, Result<bool, Problem>> {
+            Box::pin(async { Ok(false) })
+        }
+
+        fn enabled_set(
+            &self,
+            _: crate::HouseholdId,
+        ) -> BoxFuture<'_, Result<std::collections::BTreeSet<String>, Problem>> {
+            Box::pin(async { Ok(std::collections::BTreeSet::new()) })
+        }
+    }
+
+    fn test_household_modules() -> Arc<dyn HouseholdModules> {
+        Arc::new(NoModules)
+    }
+
+    #[test]
+    fn builder_fails_without_household_modules() {
+        let manifest = Manifest::new("files", "0.1.0");
+        let error = ModuleCtxBuilder::new(&manifest, serde_json::Value::Null, metrics("files"))
+            .sealer(test_sealer())
+            .build()
+            .unwrap_err();
+        assert_eq!(error.capability, "household_modules");
+    }
+
     #[test]
     fn builder_fails_without_a_sealer() {
         let manifest = Manifest::new("files", "0.1.0");
@@ -388,7 +450,9 @@ mod tests {
 
         let ctx = ModuleCtxBuilder::new(&manifest, section, metrics("files"))
             .sealer(test_sealer())
+            .household_modules(test_household_modules())
             .sealer(test_sealer())
+            .household_modules(test_household_modules())
             .build()
             .unwrap();
 
@@ -405,6 +469,7 @@ mod tests {
             metrics("files"),
         )
         .sealer(test_sealer())
+        .household_modules(test_household_modules())
         .build()
         .unwrap()
         .config::<FilesConfig>()
@@ -414,7 +479,9 @@ mod tests {
         // Without a section the module's defaults apply.
         let ctx = ModuleCtxBuilder::new(&manifest, serde_json::Value::Null, metrics("files"))
             .sealer(test_sealer())
+            .household_modules(test_household_modules())
             .sealer(test_sealer())
+            .household_modules(test_household_modules())
             .build()
             .unwrap();
         assert_eq!(ctx.config::<Optional>().unwrap(), Optional::default());
@@ -428,7 +495,9 @@ mod tests {
         let ctx = ModuleCtxBuilder::new(&manifest, serde_json::Value::Null, metrics("notes"))
             .service::<dyn Blobs>(Capability::Blobs, Arc::new(MemoryBlobs))
             .sealer(test_sealer())
+            .household_modules(test_household_modules())
             .sealer(test_sealer())
+            .household_modules(test_household_modules())
             .build()
             .unwrap();
 
@@ -455,7 +524,9 @@ mod tests {
         let manifest = Manifest::new("notes", "0.1.0").contract("^1");
         let ctx = ModuleCtxBuilder::new(&manifest, serde_json::Value::Null, metrics("notes"))
             .sealer(test_sealer())
+            .household_modules(test_household_modules())
             .sealer(test_sealer())
+            .household_modules(test_household_modules())
             .build()
             .unwrap();
         let scope = TxScope::for_job(crate::HouseholdId::new(), "x");
@@ -474,7 +545,9 @@ mod tests {
         let error = ModuleCtxBuilder::new(&manifest, serde_json::Value::Null, metrics("calendar"))
             .service::<dyn Blobs>(Capability::Blobs, Arc::new(MemoryBlobs))
             .sealer(test_sealer())
+            .household_modules(test_household_modules())
             .sealer(test_sealer())
+            .household_modules(test_household_modules())
             .build()
             .unwrap_err();
 

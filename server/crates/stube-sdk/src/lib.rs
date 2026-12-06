@@ -6,6 +6,7 @@
 
 pub mod contributions;
 pub mod ctx;
+pub mod household_modules;
 pub mod http;
 pub mod ids;
 mod migration;
@@ -16,6 +17,7 @@ mod registry;
 pub mod scope;
 pub mod sealer;
 pub mod snapshot;
+pub mod surface;
 pub mod well_known;
 
 /// A boxed, sendable future; the contract uses it instead of `async fn` in traits (R24).

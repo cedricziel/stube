@@ -8,6 +8,7 @@ use std::fmt;
 use crate::module::{Capability, Manifest};
 use crate::registry::StartupOrder;
 use crate::snapshot::{BackfillDecl, BackfillValidator, SnapshotSource, SnapshotSourceValidator};
+use crate::surface::{ClientSurface, ClientSurfaceValidator};
 use crate::well_known::{WellKnownClaim, WellKnownClaimValidator};
 
 /// Something a module adds to the core: a route, a tool, a well-known claim, …
@@ -152,7 +153,7 @@ pub struct Validators {
 
 impl Validators {
     /// The validators for the kinds the SDK itself defines: [`WellKnownClaim`],
-    /// snapshot sources and [`BackfillDecl`].
+    /// snapshot sources, [`BackfillDecl`] and [`ClientSurface`].
     #[must_use]
     pub fn new() -> Self {
         let mut validators = Self {
@@ -161,6 +162,7 @@ impl Validators {
         validators.insert::<WellKnownClaim>(Box::new(WellKnownClaimValidator));
         validators.insert::<Box<dyn SnapshotSource>>(Box::new(SnapshotSourceValidator));
         validators.insert::<BackfillDecl>(Box::new(BackfillValidator));
+        validators.insert::<ClientSurface>(Box::new(ClientSurfaceValidator));
         validators
     }
 
@@ -851,5 +853,79 @@ mod tests {
         );
         assert_eq!(record.subject, subject);
         assert_eq!(record.data["birthday"], "1990-04-01");
+    }
+
+    #[test]
+    fn invalid_route_pattern_or_mime_is_refused() {
+        let valid = claims(vec![("music", |c| {
+            c.add(
+                ClientSurface::new()
+                    .nav("Music", "music-note")
+                    .route("/music/album/{id}")
+                    .open_with("audio/flac", "/music/play/{id}")
+                    .share_target("audio/*", "/music/import")
+                    .open_with("*/*", "/music/open/{id}"),
+            );
+        })]);
+        assert!(valid.is_ok(), "{valid:?}");
+
+        let cases: [(&str, Contribute); 10] = [
+            ("uppercase mime", |c| {
+                c.add(ClientSurface::new().open_with("Audio/FLAC", "/music/play/{id}"));
+            }),
+            ("wildcard type only", |c| {
+                c.add(ClientSurface::new().open_with("*/flac", "/music/play/{id}"));
+            }),
+            ("no slash", |c| {
+                c.add(ClientSurface::new().route("music/{id}"));
+            }),
+            ("bad parameter", |c| {
+                c.add(ClientSurface::new().route("/music/{Id}"));
+            }),
+            ("repeated parameter", |c| {
+                c.add(ClientSurface::new().route("/music/{id}/{id}"));
+            }),
+            ("empty segment", |c| {
+                c.add(ClientSurface::new().route("/music//x"));
+            }),
+            ("bad mime", |c| {
+                c.add(ClientSurface::new().open_with("audio", "/music/play/{id}"));
+            }),
+            ("bad handler route", |c| {
+                c.add(ClientSurface::new().share_target("audio/flac", "/music?x=1"));
+            }),
+            ("bad icon", |c| {
+                c.add(ClientSurface::new().nav("Music", "Music Note"));
+            }),
+            ("two surfaces", |c| {
+                c.add(ClientSurface::new());
+                c.add(ClientSurface::new());
+            }),
+        ];
+        for (name, contribute) in cases {
+            let errors = claims(vec![("music", contribute)]).unwrap_err();
+            assert!(
+                errors
+                    .iter()
+                    .all(|e| e.kind == "client-surface" && e.modules == ["music"]),
+                "{name}: {errors:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn route_declared_by_two_modules_is_refused() {
+        let errors = claims(vec![
+            ("files", |c| {
+                c.add(ClientSurface::new().route("/files/folder/{id}"));
+            }),
+            ("music", |c| {
+                c.add(ClientSurface::new().route("/files/folder/{id}"));
+            }),
+        ])
+        .unwrap_err();
+
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].modules, ["files", "music"]);
     }
 }

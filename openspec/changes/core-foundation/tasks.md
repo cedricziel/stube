@@ -111,8 +111,8 @@ Each group is one PR (under ~500 changed lines). Within a task, write the named 
 
 ## 16. Household modules: storage and service (`stube-sdk`, `stube-db`)
 
-- [ ] 16.1 Migration `core/db` 3 (`core.household_modules`; 2 is `core.sealing_keys`, 10.2), `HouseholdModules` trait and `HouseholdModulesStore` with 5 s cache and in-process invalidation; prove with failing tests `tests/household_modules.rs::default_enabled_applies_without_choice`, `tests/household_modules.rs::household_choice_overrides_default`, `tests/household_modules.rs::instance_disabled_is_off_everywhere`, `tests/household_modules.rs::instance_scope_can_read_choices`
-- [ ] 16.2 Add `ClientSurface` with its validator; prove with failing test `contributions::tests::invalid_route_pattern_or_mime_is_refused`
+- [x] 16.1 Migration `core/db` 3 (`core.household_modules`; 2 is `core.sealing_keys`, 10.2), `HouseholdModules` trait and `HouseholdModulesStore` with 5 s cache and in-process invalidation; prove with failing tests `tests/household_modules.rs::default_enabled_applies_without_choice`, `tests/household_modules.rs::household_choice_overrides_default`, `tests/household_modules.rs::instance_disabled_is_off_everywhere`, `tests/household_modules.rs::instance_scope_can_read_choices`
+- [x] 16.2 Add `ClientSurface` with its validator; prove with failing test `contributions::tests::invalid_route_pattern_or_mime_is_refused`
 
 ## 17. Household modules: REST and MCP (`stube`)
 
