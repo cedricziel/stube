@@ -9,6 +9,7 @@ import App from "./App.svelte";
 import type { Booted } from "./boot/boot.ts";
 import { createShell } from "./context/shell.ts";
 import { syncLocation } from "./desktop/deeplink.ts";
+import { ManifestWatch } from "./desktop/updates.ts";
 import { uuidv7 } from "./context/uuid.ts";
 
 export async function startDesktop(
@@ -49,6 +50,19 @@ export async function startDesktop(
     target,
     props: { booted, shell, desktop, loaderOptions, apple },
   });
+  new ManifestWatch({
+    fetch: (input, init) => fetch(input, init),
+    manifest: booted.manifest,
+    windows: shell.windows,
+    toasts: shell.toasts,
+    // Like a household switch, reloading asks the windows' close guards first.
+    reload: () => {
+      void shell.windows.mayLeave().then((ok) => {
+        if (ok) location.reload();
+      });
+    },
+    document,
+  }).start();
   const href = location.href;
   syncLocation(shell.windows, { location, history, document });
   // After mounting: opening an object may ask to sign in again, which needs the dialog.

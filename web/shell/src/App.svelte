@@ -8,7 +8,7 @@
   import type { WindowEntry } from "./context/windows.ts";
   import ToastRegion from "./context/ToastRegion.svelte";
   import Desktop from "./desktop/Desktop.svelte";
-  import { IconButton } from "@stube/ui";
+  import { Button, EmptyState, IconButton } from "@stube/ui";
   import AccountMenu from "./dock/AccountMenu.svelte";
   import Dock from "./dock/Dock.svelte";
   import { type LauncherApp, launcherApps } from "./launcher/apps.ts";
@@ -63,12 +63,28 @@
       label="Desktop of {booted.manifest.household.name}"
     >
       {#snippet content(entry: WindowEntry)}
-        <ModuleView
-          module={entry.module}
-          {loader}
-          context={(signal: AbortSignal) => shell.context(entry.id, signal)}
-          onclose={() => void shell.windows.close(entry.id)}
-        />
+        {#if entry.turnedOff}
+          <div class="turned-off">
+            <EmptyState
+              icon="info"
+              title="This app was turned off"
+              description="It is no longer enabled for this household. The window closes when you use it."
+            >
+              {#snippet actions()}
+                <Button onclick={() => void shell.windows.close(entry.id)}>
+                  Close window
+                </Button>
+              {/snippet}
+            </EmptyState>
+          </div>
+        {:else}
+          <ModuleView
+            module={entry.module}
+            {loader}
+            context={(signal: AbortSignal) => shell.context(entry.id, signal)}
+            onclose={() => void shell.windows.close(entry.id)}
+          />
+        {/if}
       {/snippet}
     </Desktop>
   </div>
@@ -122,6 +138,12 @@
 
   .dock-right {
     grid-template: "area dock" 1fr / 1fr auto;
+  }
+
+  .turned-off {
+    display: grid;
+    place-items: center;
+    block-size: 100%;
   }
 
   .area {
