@@ -520,12 +520,15 @@ fn identity_app_links_load() {
     assert_eq!(links.ios[0].app_id(), "ABCDE12345.dev.stube.app");
     assert_eq!(links.android[0].sha256_fingerprints, [print]);
 
-    let typo = load("[[identity.app_links.ios]]\nteam = \"ABCDE12345\"\n");
+    let typo = load(
+        "[[identity.app_links.ios]]\nteam_id = \"ABCDE12345\"\nbundle_id = \"dev.stube.app\"\n\
+         bundle = \"dev.stube.app\"\n",
+    );
     // The nested table refuses unknown keys itself.
     let err = typo
         .section::<stube_identity::IdentityConfig>(stube_identity::IdentityConfig::SECTION)
         .unwrap_err();
-    assert!(err.to_string().contains("team"), "{err}");
+    assert!(err.to_string().contains("unknown field: found `bundle`"), "{err}");
 }
 
 #[test]

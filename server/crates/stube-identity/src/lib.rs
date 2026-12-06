@@ -209,7 +209,10 @@ impl Identity {
         keys.rotate().await?;
         let protocol = oauth::metadata::router(&server_url, keys.clone())
             .merge(registration)
-            .merge(pages::app_links::router(config.app_links.as_ref()));
+            .merge(pages::app_links::router(config.app_links.as_ref()))
+            .method_not_allowed_fallback(|| async {
+                stube_sdk::problem::Problem::core(stube_sdk::problem::CoreProblem::MethodNotAllowed)
+            });
         let rotation = tokio::spawn(async move {
             let mut every = tokio::time::interval(ROTATION_INTERVAL);
             every.tick().await;

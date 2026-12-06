@@ -65,8 +65,10 @@ async fn aasa_names_app_callback_path() {
     assert_eq!(headers[header::CONTENT_TYPE], "application/json");
     assert_eq!(
         doc,
-        json!({"applinks": {"details": [{
+        json!({"applinks": {"apps": [], "details": [{
+            "appID": "ABCDE12345.dev.stube.app",
             "appIDs": ["ABCDE12345.dev.stube.app"],
+            "paths": ["/oauth/app-callback"],
             "components": [{"/": "/oauth/app-callback"}],
         }]}})
     );

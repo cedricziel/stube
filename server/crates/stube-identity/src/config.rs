@@ -39,16 +39,39 @@ pub struct IdentityConfig {
 /// `[identity.app_links]` (design.md §6): the signed apps named in
 /// `/.well-known/assetlinks.json` (`[[identity.app_links.android]]`) and
 /// `/.well-known/apple-app-site-association` (`[[identity.app_links.ios]]`).
+/// A section that names no app is refused, so a misspelt table header does
+/// not silently publish nothing.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "RawAppLinks")]
 #[non_exhaustive]
 pub struct AppLinksConfig {
     /// Android apps.
-    #[serde(default)]
     pub android: Vec<AndroidApp>,
     /// iOS apps.
-    #[serde(default)]
     pub ios: Vec<IosApp>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawAppLinks {
+    #[serde(default)]
+    android: Vec<AndroidApp>,
+    #[serde(default)]
+    ios: Vec<IosApp>,
+}
+
+impl TryFrom<RawAppLinks> for AppLinksConfig {
+    type Error = &'static str;
+
+    fn try_from(raw: RawAppLinks) -> Result<Self, Self::Error> {
+        if raw.android.is_empty() && raw.ios.is_empty() {
+            return Err("[identity.app_links] names no [[android]] or [[ios]] app");
+        }
+        Ok(Self {
+            android: raw.android,
+            ios: raw.ios,
+        })
+    }
 }
 
 /// An Android app and the SHA-256 fingerprints of its signing certificates.
@@ -92,7 +115,13 @@ impl TryFrom<RawAndroidApp> for AndroidApp {
     type Error = String;
 
     fn try_from(raw: RawAndroidApp) -> Result<Self, Self::Error> {
-        if !is_dotted_name(&raw.package, |b| b == b'_') {
+        // Android: every segment starts with a letter.
+        if !is_dotted_name(&raw.package, |b| b == b'_')
+            || raw
+                .package
+                .split('.')
+                .any(|label| !label.starts_with(|c: char| c.is_ascii_alphabetic()))
+        {
             return Err(format!("{:?} is not an Android package name", raw.package));
         }
         if raw.sha256_fingerprints.is_empty() {
@@ -205,6 +234,9 @@ mod tests {
             serde_json::json!({"ios": [{"team_id": "short", "bundle_id": "dev.stube.app"}]}),
             serde_json::json!({"ios": [{"team_id": "ABCDE12345", "bundle_id": "dev stube"}]}),
             serde_json::json!({"windows": []}),
+            serde_json::json!({}),
+            serde_json::json!({"android": [{"package": "org.58lab.app", "sha256_fingerprints": [print]}]}),
+            serde_json::json!({"android": [{"package": "_dev.app", "sha256_fingerprints": [print]}]}),
         ] {
             assert!(
                 serde_json::from_value::<AppLinksConfig>(bad.clone()).is_err(),

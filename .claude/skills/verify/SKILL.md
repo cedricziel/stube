@@ -113,6 +113,8 @@ curl -s -o /dev/null -w '%{http_code}' -H 'content-type: application/json' \
 # App-link association files are absent without [identity.app_links].
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/.well-known/assetlinks.json" | grep -q '^404$'
 grep -qi '^content-type: application/problem+json' "$work/h"
+curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:$port/.well-known/assetlinks.json" | grep -q '^405$'
+grep -qi '^content-type: application/problem+json' "$work/h"
 if grep -qF "$password" "$work/server.log"; then echo "database password leaked into the log"; exit 1; fi
 echo "verify: ok"
 ```
