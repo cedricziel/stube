@@ -13,5 +13,5 @@ mod testing;
 
 pub use compression::with_compression;
 pub use cors::{CorsConfig, with_cors};
-pub use request_id::{X_REQUEST_ID, with_request_id};
+pub use request_id::{X_REQUEST_ID, acceptable_request_id, with_request_id};
 pub use table::{RouteEntry, RouteTable, register_validators};

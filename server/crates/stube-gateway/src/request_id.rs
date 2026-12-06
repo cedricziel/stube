@@ -19,15 +19,15 @@ pub fn with_request_id(router: Router) -> Router {
     router.layer(middleware::from_fn(request_id))
 }
 
-/// Whether `value` may be echoed: 1 to 128 visible ASCII characters.
-fn acceptable(value: &HeaderValue) -> bool {
+/// Whether `value` may be echoed and logged: 1 to 128 visible ASCII characters.
+pub fn acceptable_request_id(value: &HeaderValue) -> bool {
     let bytes = value.as_bytes();
     (1..=128).contains(&bytes.len()) && bytes.iter().all(|b| (0x21..=0x7e).contains(b))
 }
 
 async fn request_id(mut request: Request, next: Next) -> Response {
     let id = match request.headers().get(&X_REQUEST_ID) {
-        Some(value) if acceptable(value) => value.clone(),
+        Some(value) if acceptable_request_id(value) => value.clone(),
         _ => {
             let generated = uuid::Uuid::now_v7().to_string();
             // A hyphenated UUID is always a valid header value.

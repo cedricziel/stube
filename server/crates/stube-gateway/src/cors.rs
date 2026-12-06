@@ -5,13 +5,13 @@
 use axum::Router;
 use axum::extract::Request;
 use axum::middleware::{self, Next};
-use axum::response::Response;
 use http::header::{
     ACCESS_CONTROL_ALLOW_ORIGIN, ACCESS_CONTROL_REQUEST_METHOD, AUTHORIZATION, CONTENT_TYPE, ETAG,
-    IF_MATCH, IF_NONE_MATCH, LINK, LOCATION, RETRY_AFTER,
+    IF_MATCH, IF_NONE_MATCH, LINK, LOCATION, ORIGIN, RETRY_AFTER,
 };
-use http::{HeaderName, HeaderValue, Method, StatusCode};
+use http::{HeaderName, Method, StatusCode};
 use serde::Deserialize;
+use tower::{Layer, ServiceExt};
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
 use crate::request_id::X_REQUEST_ID;
@@ -21,6 +21,7 @@ use crate::request_id::X_REQUEST_ID;
 #[serde(default)]
 pub struct CorsConfig {
     /// Origins (`scheme://host[:port]`) allowed to call `/api/`; none by default.
+    #[serde(deserialize_with = "origins")]
     pub allowed_origins: Vec<String>,
 }
 
@@ -53,19 +54,17 @@ const EXPOSED_HEADERS: [HeaderName; 10] = [
     LINK,
 ];
 
-/// Wraps `router` with the CORS policy of `config`; only `/api/` paths and only the
-/// listed origins get CORS headers.
+/// Wraps `router` with the CORS policy of `config`. Only requests to `/api/` that carry
+/// an `Origin` reach the CORS layer, so every other `OPTIONS` (a `WebDAV` client asking
+/// for `DAV:` capabilities) reaches its handler.
 pub fn with_cors(router: Router, config: &CorsConfig) -> Router {
-    let origins: Vec<HeaderValue> = config
-        .allowed_origins
-        .iter()
-        .filter_map(|origin| HeaderValue::from_str(origin).ok())
-        .collect();
-    let allow_origin = AllowOrigin::predicate(move |origin, parts| {
-        parts.uri.path().starts_with("/api/") && origins.contains(origin)
-    });
+    let origins = config.allowed_origins.clone();
     let cors = CorsLayer::new()
-        .allow_origin(allow_origin)
+        .allow_origin(AllowOrigin::predicate(move |origin, _| {
+            origins
+                .iter()
+                .any(|allowed| allowed.as_bytes() == origin.as_bytes())
+        }))
         .allow_methods([
             Method::GET,
             Method::HEAD,
@@ -76,26 +75,53 @@ pub fn with_cors(router: Router, config: &CorsConfig) -> Router {
         ])
         .allow_headers(ALLOWED_HEADERS)
         .expose_headers(EXPOSED_HEADERS);
-    router
-        .layer(cors)
-        .layer(middleware::from_fn(preflight_no_content))
+    router.layer(middleware::from_fn(move |request: Request, next: Next| {
+        let cors = cors.clone();
+        async move {
+            if !(request.uri().path().starts_with("/api/")
+                && request.headers().contains_key(ORIGIN))
+            {
+                return next.run(request).await;
+            }
+            let preflight = request.method() == Method::OPTIONS
+                && request
+                    .headers()
+                    .contains_key(ACCESS_CONTROL_REQUEST_METHOD);
+            let Ok(mut response) = cors.layer(next).oneshot(request).await;
+            // tower-http answers a preflight `200` with an empty body; the spec's
+            // preflight scenario asks for `204 No Content`.
+            if preflight
+                && response.status() == StatusCode::OK
+                && response.headers().contains_key(ACCESS_CONTROL_ALLOW_ORIGIN)
+            {
+                *response.status_mut() = StatusCode::NO_CONTENT;
+            }
+            response
+        }
+    }))
 }
 
-/// A preflight the CORS layer answered is `204 No Content`, as the spec's preflight
-/// scenario requires; tower-http answers `200` with an empty body.
-async fn preflight_no_content(request: Request, next: Next) -> Response {
-    let preflight = request.method() == Method::OPTIONS
-        && request
-            .headers()
-            .contains_key(ACCESS_CONTROL_REQUEST_METHOD);
-    let mut response = next.run(request).await;
-    if preflight
-        && response.status() == StatusCode::OK
-        && response.headers().contains_key(ACCESS_CONTROL_ALLOW_ORIGIN)
-    {
-        *response.status_mut() = StatusCode::NO_CONTENT;
+/// Reads `allowed_origins`, refusing anything but a lowercase `http(s)://host[:port]`
+/// (no path, no trailing slash, no wildcard), which would otherwise never match.
+fn origins<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    let origins = Vec::<String>::deserialize(d)?;
+    for origin in &origins {
+        let host = origin
+            .strip_prefix("https://")
+            .or_else(|| origin.strip_prefix("http://"));
+        let valid = host.is_some_and(|host| {
+            !host.is_empty()
+                && host
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-.:[]".contains(&b))
+        });
+        if !valid {
+            return Err(serde::de::Error::custom(format!(
+                "`{origin}` is not an origin like `https://app.example` (lowercase, no path)"
+            )));
+        }
     }
-    response
+    Ok(origins)
 }
 
 #[cfg(test)]
@@ -169,6 +195,41 @@ mod tests {
         for header in ["etag", "x-request-id"] {
             assert!(exposed.contains(header), "{header} in {exposed}");
         }
+    }
+
+    #[tokio::test]
+    async fn options_outside_api_reaches_the_handler() {
+        let app = with_cors(
+            Router::new().route(
+                "/dav/files/x",
+                axum::routing::any(|method: Method| async move { method.to_string() }),
+            ),
+            &CorsConfig {
+                allowed_origins: vec![APP.to_owned()],
+            },
+        );
+        let (status, _, body) = send(app, "OPTIONS", "/dav/files/x", &[("origin", APP)]).await;
+        assert_eq!((status, body.as_str()), (StatusCode::OK, "OPTIONS"));
+    }
+
+    #[test]
+    fn malformed_origins_are_refused() {
+        for bad in [
+            "*",
+            "https://app.example/",
+            "https://App.example",
+            "app.example",
+            "https://",
+        ] {
+            let parsed: Result<CorsConfig, _> =
+                serde_json::from_value(serde_json::json!({"allowed_origins": [bad]}));
+            assert!(parsed.is_err(), "{bad}");
+        }
+        let ok: CorsConfig = serde_json::from_value(
+            serde_json::json!({"allowed_origins": ["http://localhost:5173", "https://[::1]:8443"]}),
+        )
+        .unwrap();
+        assert_eq!(ok.allowed_origins.len(), 2);
     }
 
     #[tokio::test]

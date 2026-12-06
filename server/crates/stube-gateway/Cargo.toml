@@ -20,6 +20,7 @@ matchit = "0.8.4"
 serde.workspace = true
 stube-sdk.workspace = true
 tower-http = { version = "0.7.1", features = ["compression-br", "compression-gzip", "compression-zstd", "cors"] }
+tower = { version = "0.5.3", features = ["util"] }
 tracing = "0.1.44"
 uuid.workspace = true
 

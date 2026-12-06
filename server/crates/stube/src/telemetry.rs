@@ -258,7 +258,8 @@ fn exports_traces(config: &ObservabilityConfig, env: impl Fn(&str) -> Option<Str
 
 /// Wraps `router` so every request runs in a span that continues an incoming W3C
 /// `traceparent`. The span records only the method, the matched route template (or
-/// `unmatched`) and the status: never headers, the query string or bodies.
+/// `unmatched`), the validated request id and the status: never other headers, the
+/// query string or bodies.
 pub fn with_request_spans(router: Router) -> Router {
     router.layer(
         TraceLayer::new_for_http()
@@ -283,10 +284,12 @@ fn request_span(request: &Request<Body>) -> Span {
         .extensions()
         .get::<MatchedPath>()
         .map_or("unmatched", MatchedPath::as_str);
-    // Set by the gateway's request id layer, which runs outside this one.
+    // Set by the gateway's request id layer, which runs outside this one; checked again
+    // so a raw client value never reaches the logs.
     let request_id = request
         .headers()
         .get(&stube_gateway::X_REQUEST_ID)
+        .filter(|value| stube_gateway::acceptable_request_id(value))
         .and_then(|value| value.to_str().ok())
         .unwrap_or_default();
     let span = tracing::info_span!(
