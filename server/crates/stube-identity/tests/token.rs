@@ -1,17 +1,21 @@
 //! `POST /oauth/token`: the authorization code grant, client
-//! authentication and access tokens.
+//! authentication, access and ID tokens, and `/oauth/userinfo`.
 
 #![expect(clippy::unwrap_used, reason = "tests fail by panicking")]
 
 pub mod common;
 
+use axum::body::Body;
 use common::Fixture;
 use common::oauth::{
-    Browser, TOOL, TOOL_REDIRECT, VERIFIER, app_client, claims, code_for, dynamic_client, exchange,
-    token_request,
+    Browser, TOOL, TOOL_REDIRECT, VERIFIER, claims, code_for, confidential_client, dynamic_client,
+    exchange, refresh, token_request, web_client,
 };
-use http::{StatusCode, header};
-use stube_identity::oauth::clients::APP_CLIENT_ID;
+use http::{Request, StatusCode, header};
+use stube_identity::oauth::clients::{
+    APP_CLIENT_ID as APP, APP_PRIVATE_USE_REDIRECT as APP_REDIRECT,
+};
+use tower::ServiceExt;
 
 /// A signed-in member of a household, a client and the token endpoint.
 struct Setup {
@@ -25,6 +29,7 @@ struct Setup {
 async fn setup() -> Setup {
     let fx = Fixture::new().await;
     dynamic_client(&fx).await;
+    web_client(&fx).await;
     let household = fx.household("Home").await;
     let account = fx.account("alice").await;
     fx.member(household, account, "member").await;
@@ -164,7 +169,6 @@ async fn wrong_verifier_is_invalid_grant() {
 #[tokio::test]
 async fn code_replay_revokes_family_sid() {
     let s = setup().await;
-    app_client(&s.fx).await;
     let code = code_for(
         &s.browser,
         TOOL,
@@ -180,7 +184,7 @@ async fn code_replay_revokes_family_sid() {
     let sid: uuid::Uuid = claims["sid"].as_str().unwrap().parse().unwrap();
 
     // Presented again, even by another client, it revokes the family.
-    let replay = exchange(&s.router, APP_CLIENT_ID, TOOL_REDIRECT, &code).await;
+    let replay = exchange(&s.router, APP, TOOL_REDIRECT, &code).await;
     assert_eq!(replay.status, StatusCode::BAD_REQUEST);
     assert_eq!(replay.error(), Some("invalid_grant"));
 
@@ -198,6 +202,8 @@ async fn code_replay_revokes_family_sid() {
     tx.commit().await.unwrap();
     assert!(family_revoked);
     assert!(sid_listed);
+    let answer = refresh(&s.router, TOOL, &first.str("refresh_token")).await;
+    assert_eq!(answer.error(), Some("invalid_grant"));
 }
 
 #[tokio::test]
@@ -236,4 +242,147 @@ async fn core_admin_follows_the_role_at_exchange() {
     let answer = exchange(&s.router, TOOL, TOOL_REDIRECT, &code).await;
     assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.body);
     assert_eq!(answer.body["scope"], "core:read");
+}
+
+#[tokio::test]
+async fn id_token_is_rs256_by_default() {
+    let s = setup().await;
+    let code = code_for(
+        &s.browser,
+        APP,
+        APP_REDIRECT,
+        "openid profile",
+        s.household,
+        &[],
+    )
+    .await;
+    let answer = exchange(&s.router, APP, APP_REDIRECT, &code).await;
+    assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.body);
+    let jwks = s.fx.jwks().await;
+    let (id, alg) = claims(&answer.str("id_token"), &jwks);
+    let (access, _) = claims(&answer.str("access_token"), &jwks);
+    assert_eq!(alg, "RS256");
+    assert_eq!(id["iss"], "https://home.example");
+    assert_eq!(id["aud"], APP);
+    assert_eq!(id["sub"], s.account.to_string());
+    assert_eq!(id["sid"], access["sid"]);
+    assert_eq!(id["amr"], serde_json::json!(["hwk"]));
+    assert_eq!(id["preferred_username"], "alice");
+    assert!(id["auth_time"].is_i64());
+    assert_eq!(
+        id["exp"].as_i64().unwrap() - id["iat"].as_i64().unwrap(),
+        600
+    );
+    assert!(id.get("email").is_none(), "email only with the email scope");
+}
+
+#[tokio::test]
+async fn id_token_echoes_nonce() {
+    let s = setup().await;
+    let code = code_for(
+        &s.browser,
+        APP,
+        APP_REDIRECT,
+        "openid",
+        s.household,
+        &[("nonce", "abc")],
+    )
+    .await;
+    let answer = exchange(&s.router, APP, APP_REDIRECT, &code).await;
+    let (id, _) = claims(&answer.str("id_token"), &s.fx.jwks().await);
+    assert_eq!(id["nonce"], "abc");
+}
+
+#[tokio::test]
+async fn confidential_client_without_secret_is_invalid_client() {
+    const ID: &str = "server-app";
+    let secret = stube_identity::crypto::OpaqueToken::generate(
+        stube_identity::crypto::OpaqueKind::ClientSecret,
+    )
+    .unwrap();
+    let s = setup().await;
+    confidential_client(&s.fx, ID, secret.expose()).await;
+    let code = code_for(&s.browser, ID, TOOL_REDIRECT, "core:read", s.household, &[]).await;
+    let form = [
+        ("grant_type", "authorization_code"),
+        ("redirect_uri", TOOL_REDIRECT),
+        ("code", code.as_str()),
+        ("code_verifier", VERIFIER),
+    ];
+    let mut with_id = form.to_vec();
+    with_id.push(("client_id", ID));
+
+    let answer = token_request(&s.router, &with_id, None).await;
+    assert_eq!(answer.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(answer.error(), Some("invalid_client"));
+
+    // Ten wrong secrets within a minute block the client for that minute;
+    // requests without a secret do not count.
+    let wrong = stube_identity::crypto::OpaqueToken::generate(
+        stube_identity::crypto::OpaqueKind::ClientSecret,
+    )
+    .unwrap();
+    for _ in 0..10 {
+        let answer = token_request(&s.router, &form, Some((ID, wrong.expose()))).await;
+        assert_eq!(answer.error(), Some("invalid_client"));
+        assert!(answer.headers.contains_key(header::WWW_AUTHENTICATE));
+    }
+    let answer = token_request(&s.router, &form, Some((ID, secret.expose()))).await;
+    assert_eq!(answer.status, StatusCode::TOO_MANY_REQUESTS);
+    assert!(answer.headers.contains_key(header::RETRY_AFTER));
+
+    s.fx.clock.advance(time::Duration::seconds(61));
+    let code = code_for(&s.browser, ID, TOOL_REDIRECT, "core:read", s.household, &[]).await;
+    let mut form = form.to_vec();
+    form[2] = ("code", &code);
+    let answer = token_request(&s.router, &form, Some((ID, secret.expose()))).await;
+    assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.body);
+}
+
+#[tokio::test]
+async fn userinfo_requires_a_valid_token() {
+    let s = setup().await;
+    let code = code_for(
+        &s.browser,
+        APP,
+        APP_REDIRECT,
+        "openid profile",
+        s.household,
+        &[],
+    )
+    .await;
+    let answer = exchange(&s.router, APP, APP_REDIRECT, &code).await;
+    let access = answer.str("access_token");
+
+    let call = |authorization: Option<String>| {
+        let router = s.router.clone();
+        async move {
+            let mut request = Request::builder().uri("/oauth/userinfo");
+            if let Some(value) = authorization {
+                request = request.header(header::AUTHORIZATION, value);
+            }
+            router
+                .oneshot(request.body(Body::empty()).unwrap())
+                .await
+                .unwrap()
+        }
+    };
+    let response = call(None).await;
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        response.headers().get(header::WWW_AUTHENTICATE).unwrap(),
+        "Bearer error=\"invalid_token\""
+    );
+    let response = call(Some("Bearer not-a-token".into())).await;
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+    let response = call(Some(format!("Bearer {access}"))).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = http_body_util::BodyExt::collect(response.into_body())
+        .await
+        .unwrap()
+        .to_bytes();
+    let info: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(info["sub"], s.account.to_string());
+    assert_eq!(info["preferred_username"], "alice");
 }

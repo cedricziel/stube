@@ -85,7 +85,9 @@ impl From<Failure> for WebTokenError {
                 tracing::error!(error, "stube-web token request refused");
                 Self::Unavailable
             }
-            Failure::Internal => Self::Unavailable,
+            Failure::BasicChallenge(_) | Failure::Limited(_) | Failure::Internal => {
+                Self::Unavailable
+            }
         }
     }
 }
@@ -150,7 +152,7 @@ impl WebTokenService {
             scopes: issued.scopes,
             sid: issued.family,
             auth_time: issued.auth_time,
-            nonce: granted.nonce,
+            nonce: issued.nonce,
             access_token: AccessToken(Zeroizing::new(granted.access_token)),
             expires_in: TOKEN_LIFETIME.whole_seconds(),
             refresh_token: issued.refresh,

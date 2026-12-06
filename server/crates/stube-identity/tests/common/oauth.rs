@@ -409,10 +409,49 @@ pub async fn exchange(
     .await
 }
 
+/// Refreshes `refresh_token` as the public client `client`.
+pub async fn refresh(router: &axum::Router, client: &str, refresh_token: &str) -> TokenAnswer {
+    token_request(
+        router,
+        &[
+            ("grant_type", "refresh_token"),
+            ("client_id", client),
+            ("refresh_token", refresh_token),
+        ],
+        None,
+    )
+    .await
+}
+
 /// The verified claims of the JWT `token` against `jwks`, and its header
 /// `alg`.
 #[must_use]
 pub fn claims(token: &str, jwks: &[serde_json::Value]) -> (serde_json::Value, String) {
     let verified = stube_identity::tokens::jwt::verify_signature(token, jwks).unwrap();
     (verified.claims, verified.alg.as_str().to_owned())
+}
+
+/// Registers the confidential dynamic client `id` with `secret` (a
+/// `stube_cs_` value) for [`TOOL_REDIRECT`].
+pub async fn confidential_client(fx: &Fixture, id: &str, secret: &str) {
+    let hash = stube_identity::crypto::OpaqueToken::parse(
+        stube_identity::crypto::OpaqueKind::ClientSecret,
+        secret,
+    )
+    .unwrap()
+    .hash();
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    sqlx::query(
+        "INSERT INTO core.oauth_clients (id, kind, name, redirect_uris, grant_types, auth_method, \
+           secret_hash, created_at) \
+         VALUES ($1, 'dynamic', 'Server app', ARRAY[$2], ARRAY['authorization_code', 'refresh_token'], \
+           'client_secret_basic', $3, now())",
+    )
+    .bind(id)
+    .bind(TOOL_REDIRECT)
+    .bind(hash.as_bytes().as_slice())
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
 }

@@ -85,8 +85,8 @@ Each numbered group is one PR (< ~500 changed lines). Write the named test first
 
 - [x] 13.1 Access token minting per design.md §4 (`at+jwt`, `hh`, `kind`, `sid`, never `link`); prove with `tokens::jwt::tests::access_token_claims_match_spec` and `tests/token.rs::link_kind_request_is_invalid_request`
 - [x] 13.2 `authorization_code` grant with verifier check; code replay revokes the family and its `sid`; prove with `tests/token.rs::wrong_verifier_is_invalid_grant` and `tests/token.rs::code_replay_revokes_family_sid`
-- [ ] 13.3 `refresh_token` grant: atomic rotation (`UPDATE … WHERE rotated_at IS NULL`), reuse revokes family and `sid`, client binding, membership check, expiry, `offline_access`; prove with `tests/refresh.rs::concurrent_refresh_one_wins`, `tests/refresh.rs::reuse_of_rotated_token_revokes_family` and `tests/refresh.rs::removed_member_cannot_refresh`
-- [ ] 13.4 RS256/EdDSA ID token and `/oauth/userinfo`; client authentication with per-client failure block; prove with `tests/token.rs::id_token_is_rs256_by_default`, `tests/token.rs::id_token_echoes_nonce` and `tests/token.rs::confidential_client_without_secret_is_invalid_client`
+- [x] 13.3 `refresh_token` grant: atomic rotation (`UPDATE … WHERE rotated_at IS NULL`), reuse revokes family and `sid`, client binding, membership check, expiry, `offline_access`; prove with `tests/refresh.rs::concurrent_refresh_one_wins`, `tests/refresh.rs::reuse_of_rotated_token_revokes_family` and `tests/refresh.rs::removed_member_cannot_refresh`
+- [x] 13.4 RS256/EdDSA ID token and `/oauth/userinfo`; client authentication with per-client failure block; prove with `tests/token.rs::id_token_is_rs256_by_default`, `tests/token.rs::id_token_echoes_nonce` and `tests/token.rs::confidential_client_without_secret_is_invalid_client`
 
 ## 14. Token verifier, revocation, introspection
 

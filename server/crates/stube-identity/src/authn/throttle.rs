@@ -27,17 +27,20 @@ pub enum Bucket {
     DcrIp,
     /// Client ID Metadata Document fetches per client IP: 20 per hour.
     CimdIp,
+    /// Failed client authentications per client ID: 10 per minute.
+    ClientAuth,
 }
 
 impl Bucket {
     /// Every bucket.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::LoginUsername,
         Self::LoginIp,
         Self::PasskeyStartIp,
         Self::SetupIp,
         Self::DcrIp,
         Self::CimdIp,
+        Self::ClientAuth,
     ];
 
     /// The `scope` column value.
@@ -50,6 +53,7 @@ impl Bucket {
             Self::SetupIp => "setup:ip",
             Self::DcrIp => "dcr:ip",
             Self::CimdIp => "cimd:ip",
+            Self::ClientAuth => "client_auth:client",
         }
     }
 
@@ -58,7 +62,7 @@ impl Bucket {
     pub const fn limit(self) -> i32 {
         match self {
             Self::LoginUsername | Self::SetupIp => 5,
-            Self::DcrIp => 10,
+            Self::DcrIp | Self::ClientAuth => 10,
             Self::CimdIp => 20,
             Self::LoginIp => 30,
             Self::PasskeyStartIp => 60,
@@ -73,6 +77,7 @@ impl Bucket {
                 Duration::minutes(15)
             }
             Self::DcrIp | Self::CimdIp => Duration::hours(1),
+            Self::ClientAuth => Duration::minutes(1),
         }
     }
 }

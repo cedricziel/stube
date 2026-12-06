@@ -610,6 +610,7 @@ async fn issue(
         scopes,
         session.id,
         session.auth_time,
+        &session.amr,
     );
     match authorizer.issue_code(&grant).await {
         Ok(location) => to_client(&location),

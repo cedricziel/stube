@@ -20,7 +20,7 @@ use stube_db::migrate::MigrationSource;
 use stube_sdk::Migration;
 
 /// The migrations of `core/identity`, applied after `core/db`.
-const MIGRATIONS: [Migration; 7] = [
+const MIGRATIONS: [Migration; 8] = [
     Migration {
         version: 1,
         name: "accounts",
@@ -55,6 +55,11 @@ const MIGRATIONS: [Migration; 7] = [
         version: 7,
         name: "cimd_recency",
         sql: include_str!("../migrations/0007_cimd_recency.sql"),
+    },
+    Migration {
+        version: 8,
+        name: "token_amr",
+        sql: include_str!("../migrations/0008_token_amr.sql"),
     },
 ];
 
@@ -137,6 +142,7 @@ pub const PAGE_PATHS: &[&str] = &[
     "/oauth/jwks.json",
     "/oauth/register",
     "/oauth/token",
+    "/oauth/userinfo",
     "/.well-known/oauth-authorization-server",
     "/.well-known/openid-configuration",
     "/.well-known/oauth-protected-resource/api",

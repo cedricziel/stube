@@ -136,11 +136,13 @@ CREATE TABLE core.consent_grants (account_id uuid, client_id text REFERENCES cor
 CREATE TABLE core.authorization_codes (code_hash bytea PRIMARY KEY, client_id text NOT NULL, account_id uuid NOT NULL,
   household_id uuid, redirect_uri text NOT NULL, code_challenge text NOT NULL, resource text NOT NULL,
   scopes text[] NOT NULL, nonce text, session_id uuid NOT NULL, auth_time timestamptz NOT NULL,
-  expires_at timestamptz NOT NULL, used_at timestamptz, family_id uuid);
+  expires_at timestamptz NOT NULL, used_at timestamptz, family_id uuid,
+  amr text[] NOT NULL DEFAULT '{}');   -- the session's amr, for the ID token
 CREATE TABLE core.refresh_families (id uuid PRIMARY KEY,   -- = sid
   client_id text NOT NULL, account_id uuid NOT NULL, household_id uuid,   -- NULL only for instance:admin
   resource text NOT NULL, scopes text[] NOT NULL, auth_time timestamptz NOT NULL,
-  created_at timestamptz NOT NULL, absolute_expires_at timestamptz NOT NULL, revoked_at timestamptz);
+  created_at timestamptz NOT NULL, absolute_expires_at timestamptz NOT NULL, revoked_at timestamptz,
+  amr text[] NOT NULL DEFAULT '{}');   -- copied from the code, for ID tokens issued at refresh
 CREATE TABLE core.refresh_tokens (token_hash bytea PRIMARY KEY, family_id uuid NOT NULL REFERENCES core.refresh_families
   ON DELETE CASCADE, issued_at timestamptz NOT NULL, idle_expires_at timestamptz NOT NULL, rotated_at timestamptz);
 CREATE TABLE core.revoked_sids (sid uuid PRIMARY KEY, revoked_at timestamptz NOT NULL, expires_at timestamptz NOT NULL);

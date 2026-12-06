@@ -179,7 +179,7 @@ impl Fixture {
         )
     }
 
-    /// `/oauth/token` for `https://home.example`, with
+    /// `/oauth/token` and `/oauth/userinfo` for `https://home.example`, with
     /// signing keys created.
     pub async fn token_endpoint(&self) -> axum::Router {
         let keys = self.signing_keys();
