@@ -70,6 +70,12 @@ async fn state_without_flow_cookie_creates_no_session() {
     let answer = h.get(&mut browser, callback.location().unwrap()).await;
     assert_eq!(answer.status, StatusCode::BAD_REQUEST);
     assert!(answer.body.contains("Try again"), "{}", answer.body);
+    // A popup whose flow is gone still reports the failure to the shell.
+    assert!(
+        answer.body.contains("data-purpose=\"\" data-ok=\"false\""),
+        "{}",
+        answer.body
+    );
     assert!(
         !answer
             .set_cookies()
@@ -122,6 +128,13 @@ async fn account_without_household_sees_reason() {
     assert_eq!(denied.status, StatusCode::SEE_OTHER, "{}", denied.body);
     let callback = denied.location().unwrap();
     assert!(callback.contains("error=access_denied"), "{callback}");
+    // Declining is not the missing household.
+    let mut declined = callback.replace("error_description=", "x=");
+    declined.push_str("&error_description=declined");
+    let mut copy = browser.clone();
+    let answer = h.get(&mut copy, &declined).await;
+    assert_eq!(answer.status, StatusCode::BAD_REQUEST);
+    assert!(!answer.body.contains("not a member"), "{}", answer.body);
 
     let answer = h.get(&mut browser, callback).await;
     assert_eq!(answer.status, StatusCode::BAD_REQUEST);
@@ -204,6 +217,10 @@ async fn session_returns_csrf_token() {
     assert_eq!(session["admin"], serde_json::Value::Null);
     assert_eq!(session["idle_expires_at"], "2027-01-29T08:00:00Z");
 
+    // Signing in again replaces the browser's session.
+    sign_in(&h, &mut browser, "").await;
+    assert_eq!(h.web_sessions().await, 1);
+
     // Another session gets another token.
     let mut second = h.signed_in(account).await;
     sign_in(&h, &mut second, "").await;
@@ -269,12 +286,15 @@ async fn session_without_cookie_is_401_problem() {
         assert_eq!(answer.json()["type"], "urn:stube:problem:unauthenticated");
     }
 
-    // A session past its idle lifetime is gone too.
+    // Use slides the idle deadline; 14 days without use end the session.
     sign_in(&h, &mut browser, "").await;
-    assert_eq!(
-        h.get(&mut browser, "/bff/session").await.status,
-        StatusCode::OK
-    );
+    for _ in 0..2 {
+        h.clock.advance(time::Duration::days(13));
+        assert_eq!(
+            h.get(&mut browser, "/bff/session").await.status,
+            StatusCode::OK
+        );
+    }
     h.clock.advance(time::Duration::days(14));
     assert_eq!(
         h.get(&mut browser, "/bff/session").await.status,

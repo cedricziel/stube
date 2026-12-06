@@ -19,6 +19,8 @@ use super::BffServices;
 pub(crate) const COOKIE: &str = "__Host-stube_web";
 /// A session unused this long ends.
 pub(crate) const IDLE: Duration = Duration::days(14);
+/// How often use of a session is recorded, sliding its idle deadline.
+const TOUCH_EVERY: Duration = Duration::minutes(5);
 /// A session ends this long after sign-in, with identity's refresh family.
 pub(crate) const ABSOLUTE: Duration = Duration::days(90);
 /// The sealing purpose of stored refresh tokens.
@@ -116,6 +118,9 @@ pub(crate) struct Session {
 }
 
 type Row = (
+    Uuid,
+    OffsetDateTime,
+    OffsetDateTime,
     AccountId,
     Option<HouseholdId>,
     String,
@@ -129,25 +134,32 @@ type Row = (
 
 /// The live session behind `cookie`: neither idle nor past its absolute
 /// lifetime, of an active account that is still a member of the bound
-/// household.
+/// household, with a household family identity has not revoked. Use more
+/// than [`TOUCH_EVERY`] after the last recorded one slides the idle deadline,
+/// never past the absolute one.
 pub(crate) async fn find(bff: &BffServices, cookie: &str) -> Result<Option<Session>, StoreError> {
     let now = stube_identity::clock::Clock::now(&*bff.clock);
     let mut tx = bff.db.instance_tx().await?;
     let row: Option<Row> = sqlx::query_as(
-        "SELECT s.account_id, s.household_id, a.display_name, \
+        "SELECT s.id, s.last_seen_at, s.absolute_expires_at, \
+           s.account_id, s.household_id, a.display_name, \
            (SELECT m.role FROM core.memberships m \
               WHERE m.account_id = s.account_id AND m.household_id = s.household_id), \
            s.scopes, s.csrf_secret, s.admin_sid IS NOT NULL, s.admin_auth_time, s.idle_expires_at \
          FROM core.web_sessions s JOIN core.accounts a ON a.id = s.account_id \
          WHERE s.token_hash = $1 AND s.idle_expires_at > $2 AND s.absolute_expires_at > $2 \
-           AND a.status = 'active'",
+           AND a.status = 'active' \
+           AND NOT EXISTS (SELECT 1 FROM core.refresh_families f \
+                            WHERE f.id = s.sid AND f.revoked_at IS NOT NULL)",
     )
     .bind(hash(cookie).as_slice())
     .bind(now)
     .fetch_optional(tx.conn())
     .await?;
-    tx.commit().await?;
     let Some((
+        id,
+        last_seen_at,
+        absolute_expires_at,
         account,
         household,
         display_name,
@@ -159,11 +171,26 @@ pub(crate) async fn find(bff: &BffServices, cookie: &str) -> Result<Option<Sessi
         idle_expires_at,
     )) = row
     else {
+        tx.commit().await?;
         return Ok(None);
     };
     let Some(role) = role else {
+        tx.commit().await?;
         return Ok(None);
     };
+    let mut idle_expires_at = idle_expires_at;
+    if now - last_seen_at >= TOUCH_EVERY {
+        idle_expires_at = (now + IDLE).min(absolute_expires_at);
+        sqlx::query(
+            "UPDATE core.web_sessions SET last_seen_at = $2, idle_expires_at = $3 WHERE id = $1",
+        )
+        .bind(id)
+        .bind(now)
+        .bind(idle_expires_at)
+        .execute(tx.conn())
+        .await?;
+    }
+    tx.commit().await?;
     Ok(Some(Session {
         account,
         household,
@@ -183,4 +210,15 @@ pub(crate) fn csrf_token(secret: &[u8]) -> String {
         .unwrap_or_else(|_| unreachable!("HMAC takes keys of any length"));
     mac.update(CSRF_MESSAGE);
     URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes())
+}
+
+/// Deletes the session behind `cookie`, if any.
+pub(crate) async fn delete(bff: &BffServices, cookie: &str) -> Result<(), StoreError> {
+    let mut tx = bff.db.instance_tx().await?;
+    sqlx::query("DELETE FROM core.web_sessions WHERE token_hash = $1")
+        .bind(hash(cookie).as_slice())
+        .execute(tx.conn())
+        .await?;
+    tx.commit().await?;
+    Ok(())
 }

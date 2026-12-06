@@ -15,7 +15,7 @@ use subtle::ConstantTimeEq as _;
 
 use super::flow::{self, Flow, Mode, Purpose};
 use super::return_to::validate_return_to;
-use super::{BffServices, STATIC_CSP, cookies, failure_page, html, see_other, set_cookie, store};
+use super::{BffServices, STATIC_CSP, cookies, html, see_other, set_cookie, store};
 
 /// Why a sign-in failed, as the page says it.
 const NO_HOUSEHOLD: &str = "Your account is not a member of a household on this Stube. Ask a household owner to invite you.";
@@ -55,7 +55,7 @@ pub(super) async fn callback(
             .collect();
     let mut answer = HeaderMap::new();
     let Some(state) = param(&pairs, "state") else {
-        return failure_page(StatusCode::BAD_REQUEST, answer, None);
+        return failed(answer, None, StatusCode::BAD_REQUEST, None);
     };
     // The flow ends here whatever happens.
     let name = flow::cookie_name(state);
@@ -68,12 +68,19 @@ pub(super) async fn callback(
         .find_map(|(n, v)| Flow::open(&*bff.sealer, n, v))
         .filter(|f| bool::from(f.state.as_bytes().ct_eq(state.as_bytes())) && f.exp > now);
     let Some(flow) = flow else {
-        return failure_page(StatusCode::BAD_REQUEST, answer, None);
+        return failed(answer, None, StatusCode::BAD_REQUEST, None);
     };
-    let fail = |status, reason| finish_failed(&flow, status, answer.clone(), reason);
+    let fail = |status, reason| failed(answer.clone(), Some(flow.purpose), status, reason);
     if let Some(error) = param(&pairs, "error") {
-        let reason = (error == "access_denied").then_some(NO_HOUSEHOLD);
-        return fail(StatusCode::BAD_REQUEST, reason);
+        // Only identity's no-membership refusal of a household sign-in says
+        // why; a declined consent or an admin refusal is generic.
+        let no_household = flow.purpose == Purpose::Household
+            && error == "access_denied"
+            && param(&pairs, "error_description").is_some_and(|d| d.contains("not a member"));
+        return fail(
+            StatusCode::BAD_REQUEST,
+            no_household.then_some(NO_HOUSEHOLD),
+        );
     }
     let Some(code) = param(&pairs, "code") else {
         return fail(StatusCode::BAD_REQUEST, None);
@@ -99,7 +106,8 @@ pub(super) async fn callback(
         .nonce
         .as_deref()
         .is_some_and(|n| bool::from(n.as_bytes().ct_eq(flow.nonce.as_bytes())));
-    if !nonce_matches || grant.household.is_none() {
+    // The session needs its refresh token to call the API later.
+    if !nonce_matches || grant.household.is_none() || grant.refresh_token.is_none() {
         tracing::warn!("web sign-in grant does not match its flow");
         return fail(StatusCode::BAD_REQUEST, None);
     }
@@ -111,6 +119,12 @@ pub(super) async fn callback(
             return fail(StatusCode::SERVICE_UNAVAILABLE, None);
         }
     };
+    // A sign-in replaces the browser's previous session.
+    if let Some((_, previous)) = cookies(&headers).find(|(n, _)| *n == store::COOKIE)
+        && let Err(error) = store::delete(&bff, previous).await
+    {
+        tracing::warn!(%error, "could not delete the replaced web session");
+    }
     if let Some(cookie) = set_cookie(
         store::COOKIE,
         &cookie,
@@ -121,50 +135,48 @@ pub(super) async fn callback(
     }
     match flow.mode {
         Mode::Redirect => see_other(answer, validate_return_to(&flow.return_to)),
-        Mode::Popup => popup_page(answer, flow.purpose, true, None),
+        Mode::Popup => popup_page(answer, Some(flow.purpose), StatusCode::OK, Ok(())),
     }
 }
 
-fn finish_failed(
-    flow: &Flow,
-    status: StatusCode,
+/// A failed callback: whether opened as a popup or not (unknown when the
+/// flow did not open), the page reports `ok: false` to the shell, which a
+/// tab ignores, says why and offers "Try again".
+fn failed(
     headers: HeaderMap,
+    purpose: Option<Purpose>,
+    status: StatusCode,
     reason: Option<&'static str>,
 ) -> Response {
-    match flow.mode {
-        Mode::Redirect => failure_page(status, headers, reason),
-        Mode::Popup => popup_page(headers, flow.purpose, false, reason),
-    }
+    popup_page(headers, purpose, status, Err(reason))
 }
 
-/// The popup's page: reports the outcome to the shell; on failure it stays
-/// open and says why.
+/// The callback's page: reports the outcome on `BroadcastChannel`; on
+/// success it closes the popup, on failure it stays open and says why.
 fn popup_page(
     mut headers: HeaderMap,
-    purpose: Purpose,
-    ok: bool,
-    reason: Option<&'static str>,
+    purpose: Option<Purpose>,
+    status: StatusCode,
+    outcome: Result<(), Option<&'static str>>,
 ) -> Response {
-    let message = if ok {
-        "<p>Signed in. You can close this window.</p>".to_owned()
-    } else {
-        let reason = reason.map_or(String::new(), |r| format!("<p>{r}</p>"));
-        format!("<h1>Sign-in failed</h1>\n<p>Stube could not sign you in.</p>{reason}")
+    let ok = outcome.is_ok();
+    let message = match outcome {
+        Ok(()) => "<p>Signed in. You can close this window.</p>".to_owned(),
+        Err(reason) => {
+            let reason = reason.map_or(String::new(), |r| format!("<p>{r}</p>\n"));
+            format!(
+                "<h1>Sign-in failed</h1>\n<p>Stube could not sign you in.</p>\n{reason}\
+                 <p><a href=\"/bff/login\">Try again</a></p>"
+            )
+        }
     };
     let body = format!(
         "<!doctype html>\n<html lang=\"en\" data-purpose=\"{}\" data-ok=\"{ok}\">\n\
-         <meta charset=\"utf-8\">\n<title>Sign-in</title>\n{message}\n\
-         <script>{POPUP_SCRIPT}</script>\n</html>\n",
-        purpose.as_str()
+         <meta charset=\"utf-8\">\n\
+         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
+         <title>Sign-in</title>\n{message}\n<script>{POPUP_SCRIPT}</script>\n</html>\n",
+        purpose.map_or("", Purpose::as_str)
     );
     headers.insert(CONTENT_SECURITY_POLICY, POPUP_CSP.clone());
-    html(
-        if ok {
-            StatusCode::OK
-        } else {
-            StatusCode::BAD_REQUEST
-        },
-        headers,
-        body,
-    )
+    html(status, headers, body)
 }
