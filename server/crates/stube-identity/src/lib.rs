@@ -79,7 +79,7 @@ pub fn migrations() -> MigrationSource {
 }
 
 /// Where identity runs, from the `[server]` section.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 #[non_exhaustive]
 pub struct ServerSettings {
     /// `server.public_url`, validated.
@@ -91,6 +91,22 @@ pub struct ServerSettings {
     /// The enabled modules (not `core`), whose `<id>:read` and
     /// `<id>:write` scopes clients may request.
     pub modules: std::collections::BTreeSet<String>,
+    /// The modules each household has on, so the web desktop's grants
+    /// leave out the others' scopes; `None` treats every module in
+    /// `modules` as on.
+    pub household_modules:
+        Option<std::sync::Arc<dyn stube_sdk::household_modules::HouseholdModules>>,
+}
+
+impl std::fmt::Debug for ServerSettings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ServerSettings")
+            .field("public_url", &self.public_url.as_str())
+            .field("data_dir", &self.data_dir)
+            .field("trusted_proxies", &self.trusted_proxies)
+            .field("modules", &self.modules)
+            .finish_non_exhaustive()
+    }
 }
 
 impl ServerSettings {
@@ -103,6 +119,7 @@ impl ServerSettings {
             data_dir,
             trusted_proxies: Vec::new(),
             modules: std::collections::BTreeSet::new(),
+            household_modules: None,
         }
     }
 }
@@ -228,6 +245,39 @@ impl Drop for Background {
     }
 }
 
+/// The authorization endpoint's services. Client metadata documents are
+/// fetched only through the guarded client, which also refuses
+/// `identity.egress_deny`.
+fn authorizer_parts(
+    db: &stube_db::Db,
+    clients: &oauth::clients::Clients,
+    config: &IdentityConfig,
+    server: &ServerSettings,
+    sealer: &std::sync::Arc<dyn stube_sdk::sealer::Sealer>,
+    clock: &std::sync::Arc<dyn clock::Clock>,
+) -> Result<oauth::authorize::AuthorizerParts, StartError> {
+    let cimd = oauth::cimd::Cimd::new(
+        clients.clone(),
+        std::sync::Arc::new(egress::Egress::new(config.egress_deny.clone())?),
+        authn::throttle::Throttle::new(db.clone()),
+        clock.clone(),
+    );
+    let mut parts = oauth::authorize::AuthorizerParts::new(
+        db.clone(),
+        clients.clone(),
+        cimd,
+        std::sync::Arc::new(stube_db::ModuleTxSource::new(db.clone(), "core")?),
+        server.public_url.clone(),
+        sealer.clone(),
+        clock.clone(),
+    );
+    parts.modules.clone_from(&server.modules);
+    parts
+        .household_modules
+        .clone_from(&server.household_modules);
+    Ok(parts)
+}
+
 impl Identity {
     /// Starts identity on a migrated database: builds the services, runs
     /// the first-run bootstrap (logging the `/setup` URL while setup is not
@@ -272,31 +322,14 @@ impl Identity {
         let clients = oauth::clients::Clients::new(db.clone(), clock.clone());
         clients.seed_first_party(&server.public_url).await?;
         let client_ip =
-            authn::ip::ClientIpConfig::new(server.trusted_proxies, config.forwarded_header);
+            authn::ip::ClientIpConfig::new(server.trusted_proxies.clone(), config.forwarded_header);
         let registration = oauth::register::router(
             clients.clone(),
             authn::throttle::Throttle::new(db.clone()),
             clock.clone(),
             client_ip.clone(),
         );
-        // Client metadata documents are fetched only through the guarded
-        // client, which also refuses `identity.egress_deny`.
-        let cimd = oauth::cimd::Cimd::new(
-            clients.clone(),
-            std::sync::Arc::new(egress::Egress::new(config.egress_deny.clone())?),
-            authn::throttle::Throttle::new(db.clone()),
-            clock.clone(),
-        );
-        let mut authorizer = oauth::authorize::AuthorizerParts::new(
-            db.clone(),
-            clients.clone(),
-            cimd,
-            std::sync::Arc::new(stube_db::ModuleTxSource::new(db.clone(), "core")?),
-            server.public_url.clone(),
-            sealer.clone(),
-            clock.clone(),
-        );
-        authorizer.modules = server.modules;
+        let authorizer = authorizer_parts(&db, &clients, config, &server, &sealer, &clock)?;
         let server_url = server.public_url.clone();
         let mut page_config = pages::PagesConfig::new(server.public_url);
         page_config.client_ip = client_ip;

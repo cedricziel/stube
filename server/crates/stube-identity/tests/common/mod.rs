@@ -137,8 +137,9 @@ impl Fixture {
         .router()
     }
 
-    /// The sign-in pages for `public_url` serving `/oauth/authorize`, with the `files` module enabled and client
-    /// metadata documents served by `documents`.
+    /// The sign-in pages for `public_url` serving `/oauth/authorize`, with the `files` module enabled,
+    /// `notes` enabled on the instance but off in every household by default, and client metadata
+    /// documents served by `documents`.
     pub fn authorize_pages(
         &self,
         documents: Arc<dyn stube_identity::oauth::cimd::DocumentSource>,
@@ -163,6 +164,19 @@ impl Fixture {
             self.clock.clone(),
         );
         parts.modules.insert("files".into());
+        parts.modules.insert("notes".into());
+        parts.household_modules = Some(Arc::new(
+            stube_db::household_modules::HouseholdModulesStore::new(
+                self.db().clone(),
+                [("files", true), ("notes", false)].map(|(id, default_enabled)| {
+                    stube_db::household_modules::ModuleAvailability {
+                        id: id.into(),
+                        default_enabled,
+                        instance_enabled: true,
+                    }
+                }),
+            ),
+        ));
         Pages::new(
             PagesConfig::new(public_url.parse().unwrap()),
             PageServices::new(

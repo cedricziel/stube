@@ -38,13 +38,14 @@ use uuid::Uuid;
 use crate::authn::throttle::{Bucket, RateLimited, Throttle, ThrottleError};
 use crate::clock::Clock;
 use crate::crypto::{OpaqueKind, OpaqueToken};
-use crate::oauth::authorize::{CORE_ADMIN, parse_role};
+use crate::oauth::authorize::parse_role;
 use crate::oauth::clients::{
     AUTH_NONE, Client, ClientError, ClientKind, Clients, GRANT_AUTHORIZATION_CODE,
     GRANT_REFRESH_TOKEN,
 };
 use crate::oauth::metadata::issuer;
 use crate::oauth::no_store;
+use crate::oauth::scopes;
 use crate::tokens::jwt::{ACCESS_TYP, AccessGrant, ID_TYP, TOKEN_LIFETIME, TokenKind, sign};
 use crate::tokens::keys::{KeyAlg, KeyError, SigningKeys};
 use crate::tokens::verify::{Checked, Resource, SKEW, TokenVerifiers};
@@ -252,10 +253,8 @@ pub(crate) struct Standing {
 
 impl Standing {
     /// `scopes` without `core:admin` unless the live role allows it.
-    pub(crate) fn allowed(&self, mut scopes: Vec<String>) -> Vec<String> {
-        let admin = matches!(self.role, Some(Role::Owner | Role::Admin));
-        scopes.retain(|s| admin || s != CORE_ADMIN);
-        scopes
+    pub(crate) fn allowed(&self, scopes: Vec<String>) -> Vec<String> {
+        scopes::for_role(scopes, self.role)
     }
 }
 

@@ -6,6 +6,7 @@ pub mod clients;
 pub mod metadata;
 pub mod redirect;
 pub mod register;
+pub mod scopes;
 pub mod token;
 
 use axum::response::{IntoResponse, Response};

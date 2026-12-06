@@ -575,6 +575,7 @@ async fn start_identity(
         .trusted_proxies
         .clone_from(&core.server.trusted_proxies);
     server.modules = modules.clone();
+    server.household_modules = Some(Arc::clone(&services.household_modules));
     let clock = Arc::new(stube_identity::clock::SystemClock);
     let identity = stube_identity::Identity::start(
         services.db.clone(),

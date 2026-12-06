@@ -13,6 +13,7 @@ use std::net::IpAddr;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use stube_db::{Db, DbError};
+use stube_sdk::household_modules::HouseholdModules;
 use stube_sdk::principal::{Jti, PrincipalKind, Role, Scopes};
 use stube_sdk::scope::{TxScope, TxSource};
 use stube_sdk::sealer::Sealer;
@@ -25,25 +26,17 @@ use crate::authn::throttle::RateLimited;
 use crate::clock::Clock;
 use crate::crypto::{OpaqueKind, OpaqueToken};
 use crate::oauth::cimd::{Cimd, CimdError};
-use crate::oauth::clients::{APP_CLIENT_ID, Client, ClientKind, Clients, GRANT_AUTHORIZATION_CODE};
+use crate::oauth::clients::{
+    APP_CLIENT_ID, Client, ClientKind, Clients, GRANT_AUTHORIZATION_CODE, WEB_CLIENT_ID,
+};
 use crate::oauth::metadata::issuer;
+use crate::oauth::scopes;
 
 /// How long an authorization code is valid.
 pub const CODE_LIFETIME: Duration = Duration::seconds(60);
 /// Longest accepted `nonce` and `state`, in bytes.
 const MAX_ECHOED: usize = 1024;
 
-/// The scopes every client may request, whatever modules are enabled.
-const BASE_SCOPES: &[&str] = &[
-    "openid",
-    "profile",
-    "email",
-    "offline_access",
-    "core:read",
-    "core:write",
-    "core:admin",
-    INSTANCE_ADMIN,
-];
 /// The scopes an `instance:admin` request may carry besides it.
 const OPENID_SCOPES: &[&str] = &["openid", "profile", "email", "offline_access"];
 /// The parameters an authorization response adds to the redirect.
@@ -55,10 +48,7 @@ const RESPONSE_PARAMS: &[&str] = &[
     "error_description",
     "error_uri",
 ];
-/// Instance administration.
-pub const INSTANCE_ADMIN: &str = "instance:admin";
-/// Household administration.
-pub const CORE_ADMIN: &str = "core:admin";
+pub use crate::oauth::scopes::{CORE_ADMIN, INSTANCE_ADMIN};
 
 /// The `prompt` values of a request.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -147,12 +137,7 @@ impl AuthorizeRequest {
     /// owners and admins.
     #[must_use]
     pub fn scopes_for(&self, role: Option<Role>) -> Vec<String> {
-        let admin = matches!(role, Some(Role::Owner | Role::Admin));
-        self.scopes
-            .iter()
-            .filter(|s| admin || *s != CORE_ADMIN)
-            .cloned()
-            .collect()
+        scopes::for_role(self.scopes.clone(), role)
     }
 }
 
@@ -292,6 +277,9 @@ pub enum AuthorizeError {
     /// No random code could be drawn.
     #[error(transparent)]
     Random(#[from] crate::crypto::RandomError),
+    /// The household's enabled modules could not be read.
+    #[error("household modules could not be read: {0:?}")]
+    Modules(stube_sdk::Problem),
 }
 
 impl From<sqlx::Error> for AuthorizeError {
@@ -324,6 +312,7 @@ pub struct Authorizer {
     public_url: Url,
     issuer: String,
     modules: BTreeSet<String>,
+    household_modules: Option<std::sync::Arc<dyn HouseholdModules>>,
     sealer: std::sync::Arc<dyn Sealer>,
     clock: std::sync::Arc<dyn Clock>,
 }
@@ -353,6 +342,9 @@ pub struct AuthorizerParts {
     /// The enabled modules, whose `<id>:read` and `<id>:write` scopes are
     /// known.
     pub modules: BTreeSet<String>,
+    /// The modules each household has on; `stube-web` codes leave out the
+    /// scopes of the others. `None` treats every module in `modules` as on.
+    pub household_modules: Option<std::sync::Arc<dyn HouseholdModules>>,
     /// Signs the sign-in marker of resumed requests.
     pub sealer: std::sync::Arc<dyn Sealer>,
     /// The time source.
@@ -386,6 +378,7 @@ impl AuthorizerParts {
             tx,
             public_url,
             modules: BTreeSet::new(),
+            household_modules: None,
             sealer,
             clock,
         }
@@ -444,6 +437,7 @@ impl Authorizer {
             tx: parts.tx,
             public_url: parts.public_url,
             modules: parts.modules,
+            household_modules: parts.household_modules,
             sealer: parts.sealer,
             clock: parts.clock,
         }
@@ -644,16 +638,9 @@ impl Authorizer {
                 return Err(($error, $description))
             };
         }
-        let mut scopes = Vec::new();
-        for scope in scope.unwrap_or_default().split(' ') {
-            if scope.is_empty() || scopes.iter().any(|s| s == scope) {
-                continue;
-            }
-            if !self.known_scope(scope) {
-                fail!("invalid_scope", "unknown scope");
-            }
-            scopes.push(scope.to_owned());
-        }
+        let Some(scopes) = scopes::requested(&request.client.id, scope, &self.modules) else {
+            fail!("invalid_scope", "unknown scope");
+        };
         request.scopes = scopes;
         if let Some(household) = household {
             match household.parse::<HouseholdId>() {
@@ -673,13 +660,6 @@ impl Authorizer {
             }
         }
         Ok(())
-    }
-
-    fn known_scope(&self, scope: &str) -> bool {
-        BASE_SCOPES.contains(&scope)
-            || scope.rsplit_once(':').is_some_and(|(module, access)| {
-                matches!(access, "read" | "write") && self.modules.contains(module)
-            })
     }
 
     /// `instance:admin` only for a first-party client other than `stube-app`,
@@ -812,6 +792,16 @@ impl Authorizer {
         let code = OpaqueToken::generate(OpaqueKind::Bare)?;
         let now = self.clock.now();
         let request = grant.request;
+        let scopes = match (grant.household, &self.household_modules) {
+            (Some(household), Some(modules)) if request.client.id == WEB_CLIENT_ID => {
+                let enabled = modules
+                    .enabled_set(household)
+                    .await
+                    .map_err(AuthorizeError::Modules)?;
+                scopes::for_household(grant.scopes, &enabled)
+            }
+            _ => grant.scopes.to_vec(),
+        };
         let mut tx = self.db.instance_tx().await?;
         sqlx::query(
             "INSERT INTO core.authorization_codes (code_hash, client_id, account_id, household_id, \
@@ -825,7 +815,7 @@ impl Authorizer {
         .bind(&request.redirect_uri)
         .bind(&request.code_challenge)
         .bind(&request.resource)
-        .bind(grant.scopes)
+        .bind(&scopes)
         .bind(&request.nonce)
         .bind(grant.session)
         .bind(grant.auth_time)
