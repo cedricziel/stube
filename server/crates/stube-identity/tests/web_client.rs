@@ -7,10 +7,11 @@ pub mod common;
 use common::Fixture;
 use common::oauth::{
     ISSUER, TOOL, TOOL_REDIRECT, VERIFIER, WEB, WEB_REDIRECT, assert_invalid_grant, claims,
-    code_for, dynamic_client, exchange, refresh, web_client, web_member,
+    code_for, dynamic_client, exchange, oauth_post, refresh, web_client, web_member,
 };
 use http::StatusCode;
 use stube_identity::oauth::clients::{ClientError, ClientKind, Clients, WEB_CLIENT_ID};
+use stube_identity::tokens::verify::Resource;
 
 #[tokio::test]
 async fn stube_web_shows_continue_as_page() {
@@ -267,4 +268,77 @@ async fn refresh_refuses_other_clients_tokens() {
     // The refusal left the other client's token alone: it still rotates.
     let rotated = refresh(&router, TOOL, &foreign).await;
     assert_eq!(rotated.status, StatusCode::OK, "{:?}", rotated.body);
+}
+
+/// `stube-web` has no secret, so it can never authenticate over HTTP: its
+/// tokens are revoked only in process, through [`WebTokenService::revoke`].
+#[tokio::test]
+async fn stube_web_rejected_on_revoke_and_introspect() {
+    let fx = Fixture::new().await;
+    let (browser, household, _) = web_member(&fx).await;
+    let router = fx.token_endpoint().await;
+    let service = fx.web_token_service().await;
+    let scope = "openid offline_access core:read";
+    let code = code_for(&browser, WEB, WEB_REDIRECT, scope, household, &[]).await;
+    let grant = service.exchange_code(&code, VERIFIER).await.unwrap();
+    let refresh_token = grant.refresh_token.unwrap();
+
+    for path in ["/oauth/revoke", "/oauth/introspect"] {
+        for token in [refresh_token.expose(), grant.access_token.expose()] {
+            // As `client_id` in the form, and as Basic with an empty secret.
+            for (form, basic) in [
+                (&[("client_id", WEB), ("token", token)][..], None),
+                (&[("token", token)][..], Some((WEB, ""))),
+            ] {
+                let answer = oauth_post(&router, path, form, basic).await;
+                assert_eq!(
+                    answer.status,
+                    StatusCode::UNAUTHORIZED,
+                    "{path} {:?}",
+                    answer.body
+                );
+                assert_eq!(answer.error(), Some("invalid_client"), "{path}");
+            }
+        }
+    }
+    // Nothing was revoked: the family still refreshes.
+    let refreshed = service.refresh(refresh_token.expose()).await.unwrap();
+    assert_eq!(refreshed.sid, grant.sid);
+}
+
+/// Sign-out revokes the family in process, as `/oauth/revoke` does: its
+/// refresh token stops, and so do its access tokens, at once. Revoking
+/// again, or revoking another client's token, changes nothing.
+#[tokio::test]
+async fn revoke_ends_the_family() {
+    let fx = Fixture::new().await;
+    let (browser, household, _) = web_member(&fx).await;
+    dynamic_client(&fx).await;
+    let router = fx.token_endpoint().await;
+    let service = fx.web_token_service().await;
+    let verifier = fx.token_verifier(Resource::Api);
+    let scope = "openid offline_access core:read";
+    let code = code_for(&browser, WEB, WEB_REDIRECT, scope, household, &[]).await;
+    let grant = service.exchange_code(&code, VERIFIER).await.unwrap();
+    let refresh_token = grant.refresh_token.unwrap();
+    let tool_code = code_for(&browser, TOOL, TOOL_REDIRECT, scope, household, &[]).await;
+    let tool = exchange(&router, TOOL, TOOL_REDIRECT, &tool_code)
+        .await
+        .str("refresh_token");
+
+    service.revoke(refresh_token.expose()).await.unwrap();
+    assert_invalid_grant(&service.refresh(refresh_token.expose()).await);
+    assert!(verifier.verify(grant.access_token.expose()).await.is_err());
+    // Again, and with values that name nothing of `stube-web`: no effect,
+    // no error.
+    for token in [refresh_token.expose(), "stube_rt_unknown", "", &tool] {
+        service.revoke(token).await.unwrap();
+    }
+    let tool_refresh = refresh(&router, TOOL, &tool).await;
+    assert_eq!(
+        tool_refresh.status,
+        StatusCode::OK,
+        "{:?}",
+        tool_refresh.body
+    );
 }

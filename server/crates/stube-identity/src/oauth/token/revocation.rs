@@ -40,7 +40,7 @@ struct Introspected {
 
 impl TokenEndpoint {
     /// Revokes `token` if it is a refresh or access token of `client`.
-    async fn revoke_token(&self, client: &Client, token: &str) -> Result<Value, Failure> {
+    pub(crate) async fn revoke_token(&self, client: &Client, token: &str) -> Result<(), Failure> {
         if let Some(refresh) = OpaqueToken::parse(OpaqueKind::Refresh, token) {
             let mut tx = self.0.db.instance_tx().await?;
             if let Some(family) = FamilyRow::of(&mut tx, &refresh, client).await? {
@@ -52,7 +52,7 @@ impl TokenEndpoint {
         {
             self.0.verifiers.revoke_jti(&claims).await?;
         }
-        Ok(json!({}))
+        Ok(())
     }
 
     /// The RFC 7662 answer for `token` as `client` asks: active only for a
@@ -144,7 +144,8 @@ pub(super) async fn revoke(
     respond(
         async {
             let (client, token) = endpoint.client_and_token(&headers, body).await?;
-            endpoint.revoke_token(&client, &token).await
+            endpoint.revoke_token(&client, &token).await?;
+            Ok(json!({}))
         }
         .await,
     )
