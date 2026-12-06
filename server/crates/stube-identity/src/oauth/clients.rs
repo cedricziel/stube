@@ -123,6 +123,9 @@ pub enum ClientError {
     /// First-party clients cannot be deleted.
     #[error("first-party clients cannot be deleted")]
     FirstParty,
+    /// A client of another kind holds a first-party client ID.
+    #[error("the first-party client ID {0} belongs to another client")]
+    IdTaken(&'static str),
     /// A stored row does not decode.
     #[error("client {0} has an invalid row")]
     Corrupt(String),
@@ -202,19 +205,22 @@ impl Clients {
     ///
     /// # Errors
     ///
-    /// [`ClientError::Db`] when the database fails.
+    /// [`ClientError::IdTaken`] when another kind of client holds a
+    /// first-party ID, or [`ClientError::Db`].
     pub async fn seed_first_party(&self) -> Result<(), ClientError> {
         let now = self.clock.now();
         let mut tx = self.db.instance_tx().await?;
         for seed in &FIRST_PARTY {
-            sqlx::query(
+            let written = sqlx::query(
                 "INSERT INTO core.oauth_clients \
                  (id, kind, name, redirect_uris, grant_types, auth_method, metadata, created_at) \
                  VALUES ($1, $2, $3, $4, $5, 'none', '{}', $6) \
                  ON CONFLICT (id) DO UPDATE SET kind = EXCLUDED.kind, name = EXCLUDED.name, \
                  redirect_uris = EXCLUDED.redirect_uris, grant_types = EXCLUDED.grant_types, \
                  auth_method = 'none', secret_hash = NULL, service_account_id = NULL, \
-                 allowed_scopes = NULL, metadata = EXCLUDED.metadata, metadata_expires_at = NULL",
+                 allowed_scopes = NULL, metadata = EXCLUDED.metadata, metadata_expires_at = NULL, \
+                 id_token_alg = DEFAULT \
+                 WHERE oauth_clients.kind = EXCLUDED.kind",
             )
             .bind(seed.id)
             .bind(ClientKind::FirstParty.as_str())
@@ -224,6 +230,10 @@ impl Clients {
             .bind(now)
             .execute(tx.conn())
             .await?;
+            // Another kind of client holding a first-party ID is never taken over.
+            if written.rows_affected() != 1 {
+                return Err(ClientError::IdTaken(seed.id));
+            }
         }
         tx.commit().await?;
         Ok(())

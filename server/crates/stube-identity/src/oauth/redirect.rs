@@ -50,7 +50,7 @@ pub fn validate(uri: &str) -> Result<(), InvalidRedirect> {
         "https" => Ok(()),
         "http" if is_loopback_host(&url) => {
             // The port exemption compares canonical forms only.
-            if url.as_str() == uri {
+            if is_canonical(&url, uri) {
                 Ok(())
             } else {
                 Err(InvalidRedirect::NotCanonical)
@@ -72,6 +72,13 @@ fn is_reverse_domain(scheme: &str) -> bool {
                     .bytes()
                     .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
         })
+}
+
+/// Whether `uri` is the form the parser prints for `url`, allowing an
+/// omitted root path (`http://127.0.0.1:8000`).
+fn is_canonical(url: &Url, uri: &str) -> bool {
+    let printed = url.as_str();
+    printed == uri || (url.path() == "/" && printed.strip_suffix('/') == Some(uri))
 }
 
 fn is_loopback_host(url: &Url) -> bool {
@@ -97,16 +104,23 @@ pub fn matches(registered: &str, requested: &str) -> bool {
 
 /// A canonical loopback URI with its port removed; `None` for any other
 /// URI, including one not in the form the parser would print.
-fn loopback_without_port(uri: &str) -> Option<Url> {
+/// The result keeps an omitted root path omitted, so `http://127.0.0.1:1`
+/// and `http://127.0.0.1:2/` stay different strings.
+fn loopback_without_port(uri: &str) -> Option<String> {
     if !uri.starts_with("http://") {
         return None;
     }
     let mut url = Url::parse(uri).ok()?;
-    if !is_loopback_host(&url) || url.as_str() != uri {
+    if !is_loopback_host(&url) || !is_canonical(&url, uri) {
         return None;
     }
+    let root_omitted = !uri.ends_with('/') && url.path() == "/";
     url.set_port(None).ok()?;
-    Some(url)
+    let mut bare = String::from(url);
+    if root_omitted {
+        bare.pop();
+    }
+    Some(bare)
 }
 
 #[cfg(test)]
@@ -136,6 +150,8 @@ mod tests {
             "http://127.0.0.1:51234/cb"
         ));
         assert!(matches("http://[::1]/cb", "http://[::1]:4000/cb"));
+        assert!(matches("http://127.0.0.1:33418", "http://127.0.0.1:5000"));
+        assert!(!matches("http://127.0.0.1:33418", "http://127.0.0.1:5000/"));
         for requested in [
             "http://127.0.0.1:51234/other",
             "http://127.0.0.1:51234/cb?x=1",
@@ -161,6 +177,7 @@ mod tests {
             "http://127.0.0.1/cb",
             "http://127.0.0.1:33418/cb",
             "http://[::1]:8000/cb",
+            "http://127.0.0.1:33418",
             "com.example.app:/oauth/callback",
             "dev.stube.app:/oauth/callback",
         ] {

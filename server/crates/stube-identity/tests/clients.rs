@@ -82,3 +82,26 @@ async fn stube_app_registers_claimed_https_redirect() {
     assert!(!app.is_claimed_redirect(APP_PRIVATE_USE_REDIRECT));
     assert!(!app.redirect_matches("https://stube.58lab.org/oauth/app-callback/"));
 }
+
+#[tokio::test]
+async fn seeding_never_takes_over_another_client() {
+    let fx = Fixture::new().await;
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    sqlx::query(
+        "INSERT INTO core.oauth_clients \
+         (id, kind, name, redirect_uris, grant_types, auth_method, created_at) \
+         VALUES ('stube-app', 'dynamic', 'Impostor', '{https://evil.example/cb}', \
+         '{authorization_code}', 'none', now())",
+    )
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    let clients = Clients::new(fx.db().clone(), fx.clock.clone());
+    let err = clients.seed_first_party().await.unwrap_err();
+    assert!(matches!(err, ClientError::IdTaken(APP_CLIENT_ID)), "{err}");
+    let row = clients.get(APP_CLIENT_ID).await.unwrap().unwrap();
+    assert_eq!(row.kind, ClientKind::Dynamic);
+    assert_eq!(row.redirect_uris, ["https://evil.example/cb"]);
+}
