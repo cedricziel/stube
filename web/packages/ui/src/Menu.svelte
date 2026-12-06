@@ -30,6 +30,7 @@
   } = $props();
 
   let menu: HTMLElement | undefined = $state();
+  const iconed = $derived(items.some((item) => item.icon));
   let restore = false;
   const typeAhead = new TypeAhead();
 
@@ -113,13 +114,20 @@
         item.onselect();
       }}
     >
-      {#if item.icon}<Icon name={item.icon} size="sm" />{/if}
+      {#if item.icon}<Icon name={item.icon} size="sm" />
+      {:else if iconed}<span class="no-icon"></span>{/if}
       {item.label}
     </button>
   {/each}
 </div>
 
 <style>
+  /* Keeps labels aligned when only some items have icons. */
+  .no-icon {
+    flex: none;
+    inline-size: var(--icon-sm);
+  }
+
   .menu {
     inset: auto;
     top: anchor(bottom);

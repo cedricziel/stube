@@ -188,6 +188,24 @@ describe("window frame", () => {
     expect(box(frame())).toMatchObject({ x: 32, y: 32 });
   });
 
+  it("window_menu_move_shows_the_keyboard_hint", () => {
+    const { windows } = showDesktop();
+    const item = [
+      ...frame().querySelectorAll<HTMLElement>("[role=menuitem]"),
+    ].find((el) => el.textContent.trim() === "Move");
+    item?.click();
+    flushSync();
+    expect(frame().querySelector("[role=status]")?.textContent).toContain(
+      "Move with the arrow keys",
+    );
+
+    windows.adjustBy({ x: 10, y: 0 });
+    windows.endAdjust(true);
+    flushSync();
+    expect(box(frame()).x).toBe(42);
+    expect(frame().querySelector("[role=status]")).toBeNull();
+  });
+
   it("edge_drag_keeps_the_grab_offset", () => {
     showDesktop();
     const edge = frame().querySelector('[data-edge="e"]');

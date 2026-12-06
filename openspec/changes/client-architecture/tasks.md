@@ -173,8 +173,9 @@ Requires: jobs-and-events group 16 ("SSE stream basics"); jobs-and-events group 
 
 ## 23. Keyboard model and accessibility
 
-- [ ] 23.1 Shell shortcuts with text-field exemptions, window menu with keyboard move and resize, the shortcut overview; prove with failing tests `keys.test.ts::alt_backtick_cycles_mru`, `shortcuts_ignored_in_text_field_except_mod_k_and_escape`, `window_menu_moves_10px_per_arrow`, and e2e `e2e/keyboard.spec.ts::every_listed_shortcut_works`.
-- [ ] 23.2 F6 regions without focus traps, focus restore, live-region announcements, `inert` minimised windows, reduced-motion and contrast attributes from preferences and media queries; prove with failing tests `a11y.test.ts::f6_cycles_regions`, `tab_leaves_window_at_last_control`, `closing_last_window_focuses_dock`, `announces_window_open`, `minimised_window_is_inert`, `reduced_motion_disables_animation`, and e2e `e2e/axe.spec.ts::desktop_launcher_and_tray_have_no_violations`.
+- [x] 23.1 Shell shortcuts with text-field exemptions, window menu with keyboard move and resize, the shortcut overview; prove with failing tests `keys.test.ts::alt_backtick_cycles_mru`, `shortcuts_ignored_in_text_field_except_mod_k_and_escape`, `window_menu_moves_10px_per_arrow`.
+- [ ] 23.2 F6 regions without focus traps, focus restore, live-region announcements, `inert` minimised windows, reduced-motion and contrast attributes from preferences and media queries; prove with failing tests `a11y.test.ts::f6_cycles_regions`, `tab_leaves_window_at_last_control`, `closing_last_window_focuses_dock`, `announces_window_open`, `minimised_window_is_inert`, `reduced_motion_disables_animation`.
+- [ ] 23.3 Prove the keyboard model and accessibility in real browsers with e2e `e2e/keyboard.spec.ts::every_listed_shortcut_works` and `e2e/axe.spec.ts::desktop_launcher_and_tray_have_no_violations`. Blocked on group 18 (the Playwright harness).
 
 ## 24. Drag and drop and Send to
 

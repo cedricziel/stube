@@ -11,6 +11,7 @@
     household,
     toasts,
     onsettings,
+    onshortcuts,
   }: {
     account: Account;
     /** The person's display name. */
@@ -20,6 +21,8 @@
     toasts: Toasts;
     /** Opens Settings; absent when the manifest does not list it. */
     onsettings?: (() => void) | undefined;
+    /** Shows the keyboard shortcuts overview. */
+    onshortcuts?: (() => void) | undefined;
   } = $props();
 
   let households: readonly Household[] | null = $state(null);
@@ -69,6 +72,15 @@
             label: "Settings",
             icon: "settings" as const,
             onselect: onsettings,
+          },
+        ]
+      : []),
+    ...(onshortcuts
+      ? [
+          {
+            id: "shortcuts",
+            label: "Keyboard shortcuts",
+            onselect: onshortcuts,
           },
         ]
       : []),
