@@ -1,0 +1,10 @@
+{
+  "name": "@stube/shell",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "The web desktop shell (design D7). For now only the window manager's state machine.",
+  "dependencies": {
+    "@stube/tokens": "workspace:*"
+  }
+}

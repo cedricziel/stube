@@ -310,6 +310,12 @@ importers:
         specifier: 'catalog:'
         version: 8.4.1(@types/node@26.6.11)
 
+  web/shell:
+    dependencies:
+      '@stube/tokens':
+        specifier: workspace:*
+        version: link:../packages/tokens
+
   web/tools/lint:
     dependencies:
       '@eslint/css':
