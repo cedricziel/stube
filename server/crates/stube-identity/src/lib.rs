@@ -3,6 +3,8 @@
 //! verification (the `identity` change).
 
 pub mod accounts;
+pub mod authn;
+pub mod clock;
 pub mod config;
 pub mod crypto;
 
@@ -12,11 +14,18 @@ use stube_db::migrate::MigrationSource;
 use stube_sdk::Migration;
 
 /// The migrations of `core/identity`, applied after `core/db`.
-const MIGRATIONS: [Migration; 1] = [Migration {
-    version: 1,
-    name: "accounts",
-    sql: include_str!("../migrations/0001_accounts.sql"),
-}];
+const MIGRATIONS: [Migration; 2] = [
+    Migration {
+        version: 1,
+        name: "accounts",
+        sql: include_str!("../migrations/0001_accounts.sql"),
+    },
+    Migration {
+        version: 2,
+        name: "credentials",
+        sql: include_str!("../migrations/0002_credentials.sql"),
+    },
+];
 
 /// The identity tables' migrations, tracked as `core/identity` in schema
 /// `core`.

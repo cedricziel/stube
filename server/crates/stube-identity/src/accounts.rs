@@ -206,7 +206,7 @@ impl From<HouseholdError> for AccountError {
 }
 
 /// Trims and lowercases `username` and checks its alphabet.
-fn normalize_username(username: &str) -> Result<String, AccountError> {
+pub(crate) fn normalize_username(username: &str) -> Result<String, AccountError> {
     // ASCII lowercasing only: Unicode case mapping would turn look-alikes
     // such as the Kelvin sign into ASCII letters.
     let username = username.trim().to_ascii_lowercase();

@@ -8,17 +8,34 @@
     reason = "fixtures fail the test by panicking"
 )]
 
+use std::sync::Arc;
+
 use stube_db::ModuleTxSource;
 use stube_db::households::Households;
 use stube_db::migrate::migrate;
+use stube_db::sealer::{KeyRing, PgSealer};
 use stube_db::testing::TestDb;
+use stube_identity::authn::password::Passwords;
+use stube_identity::clock::ManualClock;
+use stube_sdk::sealer::Sealer;
 use stube_sdk::{AccountId, HouseholdId};
 
 /// A test database with the `core/db` and `core/identity` migrations.
-#[derive(Debug)]
 pub struct Fixture {
     /// The database.
     pub test_db: TestDb,
+    /// The master key ring the sealer uses.
+    pub keys: KeyRing,
+    /// A sealer under [`Self::keys`].
+    pub sealer: Arc<dyn Sealer>,
+    /// A clock the test moves by hand.
+    pub clock: Arc<ManualClock>,
+}
+
+impl std::fmt::Debug for Fixture {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Fixture").finish_non_exhaustive()
+    }
 }
 
 impl Fixture {
@@ -31,7 +48,21 @@ impl Fixture {
         )
         .await
         .unwrap();
-        Self { test_db }
+        let (keys, _) = KeyRing::generate(1).unwrap();
+        Self {
+            test_db,
+            sealer: Arc::new(PgSealer::new(keys.clone())),
+            keys,
+            clock: Arc::new(ManualClock::new(
+                time::OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap(),
+            )),
+        }
+    }
+
+    /// The password service on this database, sealer and clock.
+    #[must_use]
+    pub fn passwords(&self) -> Passwords {
+        Passwords::new(self.db().clone(), self.sealer.clone(), self.clock.clone())
     }
 
     /// The pool, as the test role.

@@ -11,21 +11,31 @@ publish.workspace = true
 [package.metadata.stube]
 kind = "core"
 
+[features]
+# Test helpers such as `clock::ManualClock`.
+testing = []
+
 [dependencies]
-stube-db.workspace = true
-stube-sdk.workspace = true
+argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "password-hash"] }
 base64.workspace = true
 getrandom = "0.4.3"
 serde.workspace = true
 sha2.workspace = true
 sqlx = { workspace = true, features = ["postgres", "time", "uuid"] }
+stube-db.workspace = true
+stube-sdk.workspace = true
 subtle = "2.6.1"
 thiserror = "2.0.21"
 time = "0.3.55"
+tokio = { version = "1.54.1", features = ["rt", "sync"] }
+tracing = "0.1.44"
+totp-rs = { version = "6.0.0", default-features = false, features = ["otpauth", "zeroize"] }
 zeroize.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
+# The integration tests use the `testing` helpers; enable them always.
+stube-identity = { path = ".", features = ["testing"] }
 sqlx = { workspace = true, features = ["postgres", "runtime-tokio", "uuid"] }
 stube-db = { workspace = true, features = ["testing"] }
 stube-sdk = { workspace = true, features = ["core-mint"] }
