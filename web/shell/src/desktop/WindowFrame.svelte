@@ -51,6 +51,8 @@
 
   const uid = $props.id();
   const maximised = $derived(state.snapped?.zone === "maximised");
+  /** Minimised, or behind the one app compact mode shows. */
+  const away = $derived(state.minimised || (compact && !focused));
   const adjusting = $derived(
     windows.adjusting?.id === state.id ? windows.adjusting.mode : null,
   );
@@ -169,12 +171,12 @@
   tabindex="-1"
   aria-labelledby="{uid}-title"
   class:compact
-  hidden={state.minimised || (compact && !focused)}
-  inert={state.minimised || (compact && !focused)}
-  style:--window-x="{state.rect.x}px"
-  style:--window-y="{state.rect.y}px"
-  style:--window-width="{state.rect.width}px"
-  style:--window-height="{state.rect.height}px"
+  hidden={away}
+  inert={away}
+  style:left="{state.rect.x}px"
+  style:top="{state.rect.y}px"
+  style:width="{state.rect.width}px"
+  style:height="{state.rect.height}px"
   style:z-index="calc(var(--layer-window) + {layer})"
   {@attach (el: HTMLElement) => {
     // A press or keyboard focus inside a background window raises it (design D7); in a
@@ -210,7 +212,7 @@
     <h2 id="{uid}-title" class="title">{entry.title}</h2>
     <div class="controls">
       <!-- In compact mode only Close is left, at touch size. -->
-      {#each compact ? controls.slice(2) : controls as control (control.id)}
+      {#each compact ? controls.filter((c) => c.id === "close") : controls as control (control.id)}
         <IconButton
           label={control.label}
           icon={control.icon}
@@ -241,11 +243,6 @@
 <style>
   .window {
     position: absolute;
-    /* The geometry comes in as properties, so compact mode can set its own. */
-    top: var(--window-y);
-    left: var(--window-x);
-    width: var(--window-width);
-    height: var(--window-height);
     display: flex;
     flex-direction: column;
     box-sizing: border-box;
@@ -301,10 +298,11 @@
     border-radius: 0;
   }
 
+  /* Over the inline geometry, which stays as it is for the return to desktop width. */
   .window.compact {
-    inset: 0;
-    width: auto;
-    height: auto;
+    inset: 0 !important;
+    width: auto !important;
+    height: auto !important;
     border: 0;
     border-radius: 0;
     box-shadow: none;

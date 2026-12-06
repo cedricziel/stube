@@ -18,26 +18,30 @@
   // Most recently used first, one entry per window (design D15). Windows of one app are
   // numbered in the order they opened, so their entries can be told apart.
   const open = $derived.by(() => {
-    const entries = windows.entries();
-    const numbered = (id: string, title: string): string => {
-      const same = entries.filter((e) => e.title === title);
-      return same.length > 1
-        ? `${title} ${String(same.findIndex((e) => e.id === id) + 1)}`
-        : title;
-    };
+    // Windows of one app, in the order they opened.
+    const seen: Record<string, number> = {};
+    const numbers: Record<string, number> = {};
+    for (const entry of windows.entries()) {
+      const n = (seen[entry.title] ?? 0) + 1;
+      seen[entry.title] = n;
+      numbers[entry.id] = n;
+    }
     return windows.desktop.windows.flatMap((w) => {
       const entry = windows.get(w.id);
-      return entry
-        ? [
-            {
-              id: w.id,
-              label: numbered(w.id, entry.title),
-              onselect: () => {
-                windows.focus(w.id);
-              },
-            },
-          ]
-        : [];
+      if (!entry) return [];
+      const label =
+        (seen[entry.title] ?? 0) > 1
+          ? `${entry.title} ${String(numbers[w.id])}`
+          : entry.title;
+      return [
+        {
+          id: w.id,
+          label,
+          onselect: () => {
+            windows.focus(w.id);
+          },
+        },
+      ];
     });
   });
 </script>

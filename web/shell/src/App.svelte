@@ -186,6 +186,7 @@
       {pinned}
       {position}
       {apple}
+      end={account}
     >
       {#snippet start()}
         <IconButton
@@ -198,7 +199,6 @@
           }}
         />
       {/snippet}
-      {#snippet end()}{@render account()}{/snippet}
     </Dock>
   {/if}
 </div>
