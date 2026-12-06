@@ -171,10 +171,10 @@
   class:compact
   hidden={state.minimised || (compact && !focused)}
   inert={state.minimised || (compact && !focused)}
-  style:left={compact ? null : `${String(state.rect.x)}px`}
-  style:top={compact ? null : `${String(state.rect.y)}px`}
-  style:width={compact ? null : `${String(state.rect.width)}px`}
-  style:height={compact ? null : `${String(state.rect.height)}px`}
+  style:--window-x="{state.rect.x}px"
+  style:--window-y="{state.rect.y}px"
+  style:--window-width="{state.rect.width}px"
+  style:--window-height="{state.rect.height}px"
   style:z-index="calc(var(--layer-window) + {layer})"
   {@attach (el: HTMLElement) => {
     // A press or keyboard focus inside a background window raises it (design D7); in a
@@ -241,6 +241,11 @@
 <style>
   .window {
     position: absolute;
+    /* The geometry comes in as properties, so compact mode can set its own. */
+    top: var(--window-y);
+    left: var(--window-x);
+    width: var(--window-width);
+    height: var(--window-height);
     display: flex;
     flex-direction: column;
     box-sizing: border-box;
@@ -298,6 +303,8 @@
 
   .window.compact {
     inset: 0;
+    width: auto;
+    height: auto;
     border: 0;
     border-radius: 0;
     box-shadow: none;

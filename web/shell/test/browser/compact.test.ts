@@ -67,9 +67,7 @@ describe("compact mode", () => {
       contents.every((p) => p.isConnected),
       "same content",
     ).toBe(true);
-    expect(
-      frames().map((f) => f.style.left),
-      "placed as windows",
-    ).not.toContain("");
+    const widths = frames().map((f) => f.getBoundingClientRect().width);
+    expect(Math.max(...widths), "placed as windows").toBeLessThan(900);
   });
 });
