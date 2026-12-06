@@ -12,7 +12,9 @@ use serde::de::DeserializeOwned;
 
 use crate::BoxFuture;
 use crate::authz::Authz;
+use crate::events::Events;
 use crate::household_modules::HouseholdModules;
+use crate::jobs::Jobs;
 use crate::module::Capability;
 use crate::problem::{CoreProblem, Problem};
 use crate::scope::{HouseholdTx, TxScope, TxSource};
@@ -308,6 +310,24 @@ impl ModuleCtx {
                 tracing::error!(%error, "authorization engine unavailable");
                 Problem::core(CoreProblem::Internal)
             })
+    }
+
+    /// The jobs service, bound to this module.
+    ///
+    /// # Errors
+    ///
+    /// [`CapabilityError::NotDeclared`] unless the manifest declares `jobs`.
+    pub fn jobs(&self) -> Result<&dyn Jobs, CapabilityError> {
+        self.service::<dyn Jobs>(Capability::Jobs)
+    }
+
+    /// The events service, bound to this module.
+    ///
+    /// # Errors
+    ///
+    /// [`CapabilityError::NotDeclared`] unless the manifest declares `events`.
+    pub fn events(&self) -> Result<&dyn Events, CapabilityError> {
+        self.service::<dyn Events>(Capability::Events)
     }
 
     /// A transaction in `scope`'s household; needs the `db` capability.
@@ -631,6 +651,33 @@ mod tests {
             }
         );
         assert!(error.to_string().contains("`notes`") && error.to_string().contains("`search`"));
+    }
+
+    #[test]
+    fn events_without_capability_errors() {
+        let manifest = Manifest::new("notes", "0.1.0").contract("^1");
+        let ctx = ModuleCtxBuilder::new(&manifest, serde_json::Value::Null, metrics("notes"))
+            .sealer(test_sealer())
+            .household_modules(test_household_modules())
+            .build()
+            .unwrap();
+
+        let error = ctx.events().map(|_| ()).unwrap_err();
+        assert_eq!(
+            error,
+            CapabilityError::NotDeclared {
+                module: "notes",
+                capability: "events",
+            }
+        );
+        let error = ctx.jobs().map(|_| ()).unwrap_err();
+        assert_eq!(
+            error,
+            CapabilityError::NotDeclared {
+                module: "notes",
+                capability: "jobs",
+            }
+        );
     }
 
     #[tokio::test]

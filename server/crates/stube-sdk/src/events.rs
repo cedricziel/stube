@@ -11,11 +11,15 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 use crate::BoxFuture;
-use crate::contributions::Contribution;
+use crate::contributions::{
+    AllContributions, Contribution, ContributionError, ContributionValidator, into_result,
+};
 use crate::ctx::CapabilityError;
 use crate::ids::{GlobalId, HouseholdId};
-use crate::jobs::ErrorCode;
+use crate::jobs::{ErrorCode, has_module_prefix};
 use crate::module::Capability;
+use crate::pattern::TypePattern;
+use crate::registry::CORE_ID;
 use crate::scope::{HouseholdTx, TxScope};
 
 crate::id_kind!(Event, "core", "event");
@@ -400,6 +404,88 @@ impl EventEnvelope {
         }
         out.insert("data".into(), self.data.clone());
         Value::Object(out)
+    }
+}
+
+fn refuse(
+    module: &'static str,
+    kind: &'static str,
+    item: &str,
+    reason: String,
+) -> ContributionError {
+    ContributionError {
+        modules: vec![module],
+        kind,
+        item: item.to_owned(),
+        reason,
+    }
+}
+
+/// Checks event types: `dev.stube.<module>.<type>.<verb>` for the contributing module,
+/// and a read permission exactly when the type is client-visible.
+pub(crate) struct EventTypeValidator;
+
+impl ContributionValidator for EventTypeValidator {
+    fn validate(&self, all: &AllContributions) -> Result<(), Vec<ContributionError>> {
+        let mut errors = Vec::new();
+        for (module, ty) in all.get::<EventType>() {
+            let mut fail = |reason: String| {
+                errors.push(refuse(module, EventType::KIND, &ty.type_, reason));
+            };
+            let own = ty
+                .type_
+                .strip_prefix("dev.stube.")
+                .filter(|rest| has_module_prefix(module, rest));
+            if own.is_none_or(|rest| rest.split('.').count() < 3) {
+                fail(format!(
+                    "the type must be `dev.stube.{module}.<type>.<verb-past-tense>`"
+                ));
+            }
+            let permission_ok = ty
+                .read_permission
+                .as_deref()
+                .is_some_and(crate::pattern::is_segment);
+            if ty.client_visible != permission_ok
+                || (ty.read_permission.is_some() && !permission_ok)
+            {
+                fail(
+                    "a client-visible type needs a read permission matching `[a-z][a-z0-9_-]*`, \
+                     and only a client-visible type has one"
+                        .to_owned(),
+                );
+            }
+        }
+        into_result(errors)
+    }
+}
+
+/// Checks subscribers: the module's prefix, at least one pattern, patterns that parse,
+/// and instance scope only for the core.
+pub(crate) struct EventSubscriberValidator;
+
+impl ContributionValidator for EventSubscriberValidator {
+    fn validate(&self, all: &AllContributions) -> Result<(), Vec<ContributionError>> {
+        let mut errors = Vec::new();
+        for (module, sub) in all.get::<EventSubscriber>() {
+            let mut fail = |reason: String| {
+                errors.push(refuse(module, EventSubscriber::KIND, &sub.name, reason));
+            };
+            if !has_module_prefix(module, &sub.name) {
+                fail(format!("the name must be `{module}.<name>`"));
+            }
+            if sub.patterns.is_empty() {
+                fail("at least one type pattern is required".to_owned());
+            }
+            for pattern in &sub.patterns {
+                if let Err(error) = TypePattern::parse(pattern) {
+                    fail(error.to_string());
+                }
+            }
+            if sub.scope == SubscriberScope::Instance && module != CORE_ID {
+                fail("only the core may subscribe in instance scope".to_owned());
+            }
+        }
+        into_result(errors)
     }
 }
 

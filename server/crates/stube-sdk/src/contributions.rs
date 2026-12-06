@@ -5,6 +5,8 @@ use std::any::{Any, TypeId};
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 
+use crate::events::{EventSubscriber, EventSubscriberValidator, EventType, EventTypeValidator};
+use crate::jobs::{JobKind, JobKindValidator, RecurringJob, RecurringJobValidator};
 use crate::module::{Capability, Manifest};
 use crate::registry::StartupOrder;
 use crate::snapshot::{BackfillDecl, BackfillValidator, SnapshotSource, SnapshotSourceValidator};
@@ -153,7 +155,8 @@ pub struct Validators {
 
 impl Validators {
     /// The validators for the kinds the SDK itself defines: [`WellKnownClaim`],
-    /// snapshot sources, [`BackfillDecl`] and [`ClientSurface`].
+    /// snapshot sources, [`BackfillDecl`], [`ClientSurface`], [`JobKind`],
+    /// [`RecurringJob`], [`EventType`] and [`EventSubscriber`].
     #[must_use]
     pub fn new() -> Self {
         let mut validators = Self {
@@ -163,6 +166,10 @@ impl Validators {
         validators.insert::<Box<dyn SnapshotSource>>(Box::new(SnapshotSourceValidator));
         validators.insert::<BackfillDecl>(Box::new(BackfillValidator));
         validators.insert::<ClientSurface>(Box::new(ClientSurfaceValidator));
+        validators.insert::<JobKind>(Box::new(JobKindValidator));
+        validators.insert::<RecurringJob>(Box::new(RecurringJobValidator));
+        validators.insert::<EventType>(Box::new(EventTypeValidator));
+        validators.insert::<EventSubscriber>(Box::new(EventSubscriberValidator));
         validators
     }
 
@@ -944,5 +951,170 @@ mod tests {
 
         assert_eq!(errors.len(), 1, "{errors:?}");
         assert_eq!(errors[0].modules, ["files", "music"]);
+    }
+
+    fn handler() -> std::sync::Arc<dyn crate::jobs::JobHandler> {
+        crate::jobs::typed_handler(|_ctx, _p: serde_json::Value| async {
+            crate::jobs::JobOutcome::Done
+        })
+    }
+
+    impl crate::jobs::JobPayload for serde_json::Value {
+        const KIND: &'static str = "test.any";
+    }
+
+    struct Ignore;
+
+    impl crate::events::EventHandler for Ignore {
+        fn handle<'a>(
+            &'a self,
+            _tx: &'a mut crate::events::DeliveryTx,
+            _ev: &'a crate::events::EventEnvelope,
+        ) -> crate::BoxFuture<'a, Result<(), crate::jobs::ErrorCode>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    fn subscriber(name: &str, pattern: &str) -> EventSubscriber {
+        EventSubscriber::new(name, [pattern], std::sync::Arc::new(Ignore))
+    }
+
+    #[test]
+    fn job_kind_outside_module_prefix_rejected() {
+        for kind in [
+            "photos.thumbnail",
+            "files",
+            "files.",
+            "files.Thumb",
+            "filesx.a",
+        ] {
+            let mut contributions = Contributions::new("files");
+            contributions.add(JobKind::new(kind, handler()));
+            let all = AllContributions {
+                modules: vec![contributions],
+            };
+            let errors = JobKindValidator.validate(&all).unwrap_err();
+            assert_eq!(errors.len(), 1, "{kind}: {errors:?}");
+            assert!(errors[0].reason.contains("`files.<name>`"), "{errors:?}");
+        }
+
+        let collected = claims(vec![("files", |c| {
+            c.add(JobKind::new("files.thumbnail", handler()).queue("media"))
+                .add(
+                    RecurringJob::new("files.nightly", "files.thumbnail", "0 3 * * *")
+                        .per_household(),
+                );
+        })])
+        .unwrap();
+        assert_eq!(collected.contributions.get::<JobKind>().count(), 1);
+
+        let errors = claims(vec![("files", |c| {
+            c.add(JobKind::new("files.thumbnail", handler()))
+                .add(RecurringJob::new("files.nightly", "photos.x", "0 3 * * *").payload("{"));
+        })])
+        .unwrap_err();
+        // Foreign kind, bad payload, and an instance schedule from a module.
+        assert_eq!(errors.len(), 3, "{errors:?}");
+        assert!(errors.iter().all(|e| e.kind == "recurring-job"));
+    }
+
+    #[test]
+    fn priority_outside_minus1_to_1_rejected() {
+        for priority in [-1, 0, 1] {
+            let mut contributions = Contributions::new("files");
+            contributions.add(JobKind::new("files.thumbnail", handler()).priority(priority));
+            let all = AllContributions {
+                modules: vec![contributions],
+            };
+            assert!(JobKindValidator.validate(&all).is_ok(), "{priority}");
+        }
+        for priority in [-2, 2, i8::MAX] {
+            let mut contributions = Contributions::new("files");
+            contributions.add(JobKind::new("files.thumbnail", handler()).priority(priority));
+            let all = AllContributions {
+                modules: vec![contributions],
+            };
+            let errors = JobKindValidator.validate(&all).unwrap_err();
+            assert_eq!(errors.len(), 1);
+            assert!(errors[0].reason.contains("is not -1, 0 or 1"), "{errors:?}");
+        }
+    }
+
+    struct CoreSubscribing;
+
+    impl Module for CoreSubscribing {
+        fn manifest(&self) -> Manifest {
+            Manifest::new(crate::CORE_ID, "0.1.0").contract("^1")
+        }
+
+        fn contribute(&self, c: &mut Contributions) -> Result<(), ModuleError> {
+            c.add(
+                subscriber(
+                    "core.jobs-household-purge",
+                    "dev.stube.core.household.deleted",
+                )
+                .scope(crate::events::SubscriberScope::Instance),
+            );
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn instance_subscriber_only_for_core_module() {
+        let mut registry = Registry::default();
+        registry.register_core(Box::new(CoreSubscribing)).unwrap();
+        registry
+            .register(Box::new(Contributing("contacts", |c| {
+                c.add(subscriber("contacts.index", "dev.stube.**"))
+                    .add(EventType::new("dev.stube.contacts.index.rebuilt"))
+                    .add(
+                        EventType::new("dev.stube.contacts.contact.created").client_visible("view"),
+                    );
+            })))
+            .unwrap();
+        let order = registry.resolve(&ModulesConfig::default()).unwrap();
+        assert!(collect(&order, &Validators::new()).is_ok());
+
+        let errors = claims(vec![("contacts", |c| {
+            c.add(
+                subscriber("contacts.purge", "dev.stube.core.household.deleted")
+                    .scope(crate::events::SubscriberScope::Instance),
+            );
+        })])
+        .unwrap_err();
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].kind, "event-subscriber");
+        assert!(errors[0].reason.contains("only the core"), "{errors:?}");
+
+        let errors = claims(vec![("contacts", |c| {
+            c.add(subscriber("files.index", "dev.stube.Files.*"))
+                .add(EventSubscriber::new(
+                    "contacts.none",
+                    Vec::<String>::new(),
+                    std::sync::Arc::new(Ignore),
+                ))
+                .add(EventType::new("dev.stube.files.file.created"))
+                .add(EventType::new("dev.stube.contacts.index"))
+                .add(EventType::new("dev.stube.contacts.contact.created").client_visible(""))
+                .add({
+                    let mut ty = EventType::new("dev.stube.contacts.contact.deleted");
+                    ty.client_visible = true;
+                    ty
+                });
+        })])
+        .unwrap_err();
+        let kinds: Vec<_> = errors.iter().map(|e| (e.kind, e.item.as_str())).collect();
+        assert_eq!(
+            kinds,
+            [
+                ("event-subscriber", "files.index"),
+                ("event-subscriber", "files.index"),
+                ("event-subscriber", "contacts.none"),
+                ("event-type", "dev.stube.files.file.created"),
+                ("event-type", "dev.stube.contacts.index"),
+                ("event-type", "dev.stube.contacts.contact.created"),
+                ("event-type", "dev.stube.contacts.contact.deleted"),
+            ]
+        );
     }
 }

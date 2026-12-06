@@ -138,19 +138,7 @@ impl ContributionValidator for SnapshotSourceValidator {
 fn is_own_prefix(module: &str, prefix: &str) -> bool {
     prefix
         .strip_prefix("dev.stube.")
-        .and_then(|rest| rest.strip_prefix(module))
-        .and_then(|rest| rest.strip_prefix('.'))
-        .is_some_and(|types| {
-            types.split('.').all(|segment| {
-                segment
-                    .as_bytes()
-                    .first()
-                    .is_some_and(u8::is_ascii_lowercase)
-                    && segment.bytes().all(|b| {
-                        b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-')
-                    })
-            })
-        })
+        .is_some_and(|rest| crate::jobs::has_module_prefix(module, rest))
 }
 
 /// Refuses a backfill for a prefix no enabled module serves.

@@ -14,7 +14,9 @@ use serde::de::DeserializeOwned;
 use time::OffsetDateTime;
 
 use crate::BoxFuture;
-use crate::contributions::Contribution;
+use crate::contributions::{
+    AllContributions, Contribution, ContributionError, ContributionValidator, into_result,
+};
 use crate::ctx::CapabilityError;
 use crate::ids::HouseholdId;
 use crate::module::Capability;
@@ -574,7 +576,8 @@ impl RecurringJob {
         self
     }
 
-    /// Fans out to every household with the module enabled.
+    /// Fans out to every household with the module enabled. Required for every module
+    /// but the core: instance jobs are core-only.
     #[must_use]
     pub const fn per_household(mut self) -> Self {
         self.per_household = true;
@@ -591,6 +594,97 @@ impl Contribution for RecurringJob {
 
     fn required_capability(&self) -> Option<Capability> {
         Some(Capability::Jobs)
+    }
+}
+
+/// Whether `name` is `<module>.<segment>[.<segment>…]` with segments matching
+/// `[a-z][a-z0-9_-]*`.
+pub(crate) fn has_module_prefix(module: &str, name: &str) -> bool {
+    name.strip_prefix(module)
+        .and_then(|rest| rest.strip_prefix('.'))
+        .is_some_and(|rest| rest.split('.').all(crate::pattern::is_segment))
+}
+
+fn refuse(
+    module: &'static str,
+    kind: &'static str,
+    item: &str,
+    reason: String,
+) -> ContributionError {
+    ContributionError {
+        modules: vec![module],
+        kind,
+        item: item.to_owned(),
+        reason,
+    }
+}
+
+/// Checks job kinds: the module's prefix, priority -1 to 1, a queue name, at least one
+/// attempt and a lease of at least one second.
+pub(crate) struct JobKindValidator;
+
+impl ContributionValidator for JobKindValidator {
+    fn validate(&self, all: &AllContributions) -> Result<(), Vec<ContributionError>> {
+        let mut errors = Vec::new();
+        for (module, job) in all.get::<JobKind>() {
+            let mut fail = |reason: String| {
+                errors.push(refuse(module, JobKind::KIND, &job.kind, reason));
+            };
+            if !has_module_prefix(module, &job.kind) {
+                fail(format!("the kind must be `{module}.<name>`"));
+            }
+            if !(-1..=1).contains(&job.priority) {
+                fail(format!("priority {} is not -1, 0 or 1", job.priority));
+            }
+            if !crate::pattern::is_segment(&job.queue) {
+                fail(format!(
+                    "queue `{}` must match `[a-z][a-z0-9_-]*`",
+                    job.queue
+                ));
+            }
+            if job.max_attempts == 0 {
+                fail("max_attempts must be at least 1".to_owned());
+            }
+            if job.lease < Duration::from_secs(1) {
+                fail("the lease must be at least 1 s".to_owned());
+            }
+        }
+        into_result(errors)
+    }
+}
+
+/// Checks recurring jobs: the module's prefix, a job kind of the same module, a JSON
+/// payload, and per-household fan-out for every module but the core, which alone runs
+/// instance jobs. Cron lines and time zones are checked by the jobs service at startup.
+pub(crate) struct RecurringJobValidator;
+
+impl ContributionValidator for RecurringJobValidator {
+    fn validate(&self, all: &AllContributions) -> Result<(), Vec<ContributionError>> {
+        let mut errors = Vec::new();
+        for (module, job) in all.get::<RecurringJob>() {
+            let mut fail = |reason: String| {
+                errors.push(refuse(module, RecurringJob::KIND, &job.name, reason));
+            };
+            if !has_module_prefix(module, &job.name) {
+                fail(format!("the name must be `{module}.<name>`"));
+            }
+            let own_kind = all
+                .get::<JobKind>()
+                .any(|(owner, kind)| owner == module && kind.kind == job.kind);
+            if !own_kind {
+                fail(format!(
+                    "job kind `{}` is not one of the module's job kinds",
+                    job.kind
+                ));
+            }
+            if serde_json::from_str::<serde_json::Value>(&job.payload).is_err() {
+                fail("the payload is not JSON".to_owned());
+            }
+            if !job.per_household && module != crate::CORE_ID {
+                fail("only the core declares instance schedules; use `per_household()`".to_owned());
+            }
+        }
+        into_result(errors)
     }
 }
 
