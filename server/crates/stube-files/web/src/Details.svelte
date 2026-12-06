@@ -1,17 +1,15 @@
 <script lang="ts">
   import { Icon } from "@stube/ui";
   import type { FileNode } from "./api.ts";
-  import { formatDate, formatSize, iconOf, kindOf } from "./format.ts";
+  import { type Formats, iconOf, kindOf } from "./format.ts";
 
   let {
     node,
-    locale,
-    timeZone,
+    formats,
   }: {
     /** The selected item, or the folder itself. */
     node: FileNode;
-    locale: string;
-    timeZone: string;
+    formats: Formats;
   } = $props();
 </script>
 
@@ -25,10 +23,10 @@
     <dd>{kindOf(node)}</dd>
     {#if node.size !== null}
       <dt>Size</dt>
-      <dd>{formatSize(node.size, locale)}</dd>
+      <dd>{formats.size(node.size)}</dd>
     {/if}
     <dt>Modified</dt>
-    <dd>{formatDate(node.modified_at, locale, timeZone)}</dd>
+    <dd>{formats.date(node.modified_at)}</dd>
     {#if node.media_type}
       <dt>Type</dt>
       <dd>{node.media_type}</dd>

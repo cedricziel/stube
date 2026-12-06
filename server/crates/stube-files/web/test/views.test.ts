@@ -168,26 +168,24 @@ describe("Files views", () => {
     });
   });
 
-  it("tap_opens_on_a_phone", async () => {
-    const el = document.createElement("div");
-    document.body.append(el);
-    const base = filesContext({
-      route: `/folder/${DOCS.id}`,
-      api: { ...SPACES, ...folder(DOCS, [YEAR], [HOME_ROOT]) },
+  it("tap_opens_on_a_touch_screen", async () => {
+    window.matchMedia = (query: string) =>
+      ({ matches: query === "(pointer: coarse)", media: query }) as MediaQueryList;
+    cleanup.push(() => {
+      window.matchMedia = (query: string) =>
+        ({ matches: false, media: query }) as MediaQueryList;
     });
-    const ctx = {
-      ...base,
-      window: { ...base.window, presentation: "fullscreen" as const },
-    };
-    const handle = mount(el, ctx);
-    cleanup.push(() => handle.unmount());
+    const { el, ctx } = open(
+      `/folder/${DOCS.id}`,
+      folder(DOCS, [YEAR], [HOME_ROOT]),
+    );
     const row = await waitFor(() => {
       const found = el.querySelector<HTMLElement>("[data-node]");
       if (!found) throw new Error("no row");
       return found;
     });
     fireEvent.click(row);
-    expect(base.calls.navigate).toEqual([
+    expect(ctx.calls.navigate).toEqual([
       { path: `/folder/${YEAR.id}`, replace: false },
     ]);
   });

@@ -3,8 +3,7 @@
   import type { FileNode } from "./api.ts";
   import {
     type SortKey,
-    formatDate,
-    formatSize,
+    type Formats,
     iconOf,
     kindOf,
   } from "./format.ts";
@@ -19,8 +18,7 @@
     onsort,
     onopen,
     tapToOpen = false,
-    locale,
-    timeZone,
+    formats,
   }: {
     /** Already filtered and sorted. */
     items: readonly FileNode[];
@@ -31,10 +29,9 @@
     descending: boolean;
     onsort: (key: SortKey) => void;
     onopen: (item: FileNode) => void;
-    /** On a phone a tap opens; a double tap zooms instead of activating. */
+    /** On a touch screen a tap opens; a double tap zooms instead of activating. */
     tapToOpen?: boolean;
-    locale: string;
-    timeZone: string;
+    formats: Formats;
   } = $props();
 
   const COLUMNS: readonly [SortKey, string][] = [
@@ -44,13 +41,11 @@
     ["kind", "Kind"],
   ];
 
-  const byId = $derived(new Map(items.map((item) => [item.id, item])));
-
   function ontap(event: MouseEvent): void {
     if (!tapToOpen || !(event.target instanceof Element)) return;
     const id =
       event.target.closest<HTMLElement>("[data-node]")?.dataset["node"];
-    const item = id === undefined ? undefined : byId.get(id);
+    const item = items.find((candidate) => candidate.id === id);
     if (item) onopen(item);
   }
 
@@ -106,9 +101,9 @@
               <span class="name">{item.name}</span>
             </span>
             <span class="meta modified">
-              {formatDate(item.modified_at, locale, timeZone)}
+              {formats.date(item.modified_at)}
             </span>
-            <span class="meta size">{formatSize(item.size, locale)}</span>
+            <span class="meta size">{formats.size(item.size)}</span>
             <span class="meta kind">{kindOf(item)}</span>
           </div>
         {/snippet}

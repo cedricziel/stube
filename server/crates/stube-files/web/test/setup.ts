@@ -6,3 +6,7 @@ class NoResize {
 }
 globalThis.ResizeObserver = NoResize;
 Element.prototype.scrollIntoView = () => undefined;
+
+// No touch screen unless a test says so.
+window.matchMedia = (query: string) =>
+  ({ matches: false, media: query }) as MediaQueryList;

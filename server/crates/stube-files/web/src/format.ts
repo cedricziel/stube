@@ -4,33 +4,49 @@ import type { FileNode } from "./api.ts";
 
 const UNITS = ["byte", "kilobyte", "megabyte", "gigabyte", "terabyte"] as const;
 
-/** Decimal units, as file managers on the desktop show them: 2 500 000 bytes is 2.5 MB. */
-export function formatSize(bytes: number | null, locale: string): string {
-  if (bytes === null) return "";
-  let value = bytes;
-  let unit = 0;
-  while (value >= 1000 && unit < UNITS.length - 1) {
-    value /= 1000;
-    unit += 1;
-  }
-  return new Intl.NumberFormat(locale, {
-    style: "unit",
-    unit: UNITS[unit],
-    unitDisplay: "short",
-    maximumFractionDigits: unit === 0 ? 0 : 1,
-  }).format(value);
-}
+/** A window's formatters, built once for its locale and time zone. */
+export class Formats {
+  readonly #units: Intl.NumberFormat[];
+  readonly #date: Intl.DateTimeFormat;
+  readonly collator: Intl.Collator;
 
-export function formatDate(
-  iso: string,
-  locale: string,
-  timeZone: string,
-): string {
-  return new Intl.DateTimeFormat(locale, {
-    dateStyle: "medium",
-    timeStyle: "short",
-    timeZone,
-  }).format(new Date(iso));
+  constructor(locale: string, timeZone: string) {
+    this.#units = UNITS.map(
+      (unit, i) =>
+        new Intl.NumberFormat(locale, {
+          style: "unit",
+          unit,
+          unitDisplay: "short",
+          maximumFractionDigits: i === 0 ? 0 : 1,
+        }),
+    );
+    this.#date = new Intl.DateTimeFormat(locale, {
+      dateStyle: "medium",
+      timeStyle: "short",
+      timeZone,
+    });
+    this.collator = new Intl.Collator(locale, {
+      numeric: true,
+      sensitivity: "base",
+    });
+  }
+
+  /** Decimal units, as desktop file managers show them: 2 500 000 bytes is 2.5 MB. */
+  size(bytes: number | null): string {
+    if (bytes === null) return "";
+    let value = bytes;
+    let unit = 0;
+    // Compare the shown value, so 999.96 kB moves up to "1 MB" instead of showing "1,000 kB".
+    while (Math.round(value * 10) / 10 >= 1000 && unit < UNITS.length - 1) {
+      value /= 1000;
+      unit += 1;
+    }
+    return (this.#units[unit] ?? this.#units[0])?.format(value) ?? "";
+  }
+
+  date(iso: string): string {
+    return this.#date.format(new Date(iso));
+  }
 }
 
 /** A short kind for the list's Kind column. */
@@ -62,20 +78,16 @@ export function sortNodes(
   nodes: readonly FileNode[],
   key: SortKey,
   descending: boolean,
-  locale: string,
+  collator: Intl.Collator,
 ): FileNode[] {
-  const collator = new Intl.Collator(locale, { numeric: true, sensitivity: "base" });
+  // Each item's kind is worked out once, not in every comparison.
+  const kinds = key === "kind" ? new Map(nodes.map((n) => [n, kindOf(n)])) : null;
   const by = (a: FileNode, b: FileNode): number => {
-    switch (key) {
-      case "modified":
-        return a.modified_at.localeCompare(b.modified_at);
-      case "size":
-        return (a.size ?? 0) - (b.size ?? 0);
-      case "kind":
-        return collator.compare(kindOf(a), kindOf(b));
-      case "name":
-        return 0;
-    }
+    if (key === "modified")
+      return a.modified_at < b.modified_at ? -1 : a.modified_at > b.modified_at ? 1 : 0;
+    if (key === "size") return (a.size ?? 0) - (b.size ?? 0);
+    if (kinds) return collator.compare(kinds.get(a) ?? "", kinds.get(b) ?? "");
+    return 0;
   };
   return [...nodes].sort((a, b) => {
     if (a.kind !== b.kind) return a.kind === "folder" ? -1 : 1;

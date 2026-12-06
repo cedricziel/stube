@@ -13,6 +13,7 @@
     IconButton,
     ProblemView,
     Spinner,
+    Toolbar,
   } from "@stube/ui";
   import { untrack } from "svelte";
   import {
@@ -29,14 +30,18 @@
     toProblem,
   } from "./api.ts";
   import Details from "./Details.svelte";
-  import { type SortKey, sortNodes } from "./format.ts";
+  import { Formats, type SortKey, sortNodes } from "./format.ts";
   import Items from "./Items.svelte";
   import Sidebar from "./Sidebar.svelte";
 
   let { ctx }: { ctx: ModuleContext } = $props();
 
   // A window's context never changes while it is mounted.
-  const { locale, timeZone } = untrack(() => ctx.session);
+  const formats = untrack(
+    () => new Formats(ctx.session.locale, ctx.session.timeZone),
+  );
+  /** A touch screen opens an entry on tap; it has no reliable double click. */
+  const touch = window.matchMedia("(pointer: coarse)").matches;
 
   /** The folder a module-relative route names; null for the home folder. */
   const FOLDER = "/folder/{id}";
@@ -47,15 +52,6 @@
   $effect(() =>
     ctx.onRouteChange((next) => {
       route = next;
-    }),
-  );
-
-  let fullscreen = $state(
-    untrack(() => ctx.window.presentation === "fullscreen"),
-  );
-  $effect(() =>
-    ctx.window.onStateChange((window) => {
-      fullscreen = window.presentation === "fullscreen";
     }),
   );
 
@@ -179,7 +175,7 @@
             : view.items.filter((item) => !item.name.startsWith(".")),
           sort,
           descending,
-          locale,
+          formats.collator,
         )
       : [],
   );
@@ -236,21 +232,23 @@
           />
         {/if}
       </div>
-      <IconButton
-        label={mode === "list" ? "Show as grid" : "Show as list"}
-        icon={mode === "list" ? "grid" : "list"}
-        onclick={() => {
-          mode = mode === "list" ? "grid" : "list";
-        }}
-      />
-      <IconButton
-        label="Details"
-        icon="info"
-        aria-pressed={details}
-        onclick={() => {
-          details = !details;
-        }}
-      />
+      <Toolbar label="View">
+        <IconButton
+          label={mode === "list" ? "Show as grid" : "Show as list"}
+          icon={mode === "list" ? "grid" : "list"}
+          onclick={() => {
+            mode = mode === "list" ? "grid" : "list";
+          }}
+        />
+        <IconButton
+          label="Details"
+          icon="info"
+          aria-pressed={details}
+          onclick={() => {
+            details = !details;
+          }}
+        />
+      </Toolbar>
     </header>
     <div class="content">
       {#if view.kind === "loading"}
@@ -271,15 +269,14 @@
           {descending}
           {onsort}
           onopen={open}
-          tapToOpen={fullscreen}
-          {locale}
-          {timeZone}
+          tapToOpen={touch}
+          {formats}
         />
       {/if}
     </div>
   </section>
   {#if details && focus}
-    <Details node={focus} {locale} {timeZone} />
+    <Details node={focus} {formats} />
   {/if}
 </div>
 </div>
