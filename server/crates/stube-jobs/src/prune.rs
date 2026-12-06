@@ -23,9 +23,9 @@ pub async fn prune_batch(tx: &mut InstanceTx) -> Result<u64, sqlx::Error> {
     let deleted = sqlx::query(
         "DELETE FROM core.jobs WHERE id IN ( \
            SELECT id FROM core.jobs \
-           WHERE (state IN ('succeeded', 'cancelled') \
-                  AND finished_at < now() - interval '7 days') \
-              OR (state = 'dead' AND finished_at < now() - interval '30 days') \
+           WHERE state IN ('succeeded', 'cancelled', 'dead') \
+             AND finished_at < now() - interval '7 days' \
+             AND (state <> 'dead' OR finished_at < now() - interval '30 days') \
            LIMIT $1)",
     )
     .bind(BATCH)
@@ -35,20 +35,34 @@ pub async fn prune_batch(tx: &mut InstanceTx) -> Result<u64, sqlx::Error> {
 }
 
 /// Prunes batch after batch, each in its own transaction, until a batch comes back
-/// short; returns the number of batches.
+/// short or `cancelled` resolves; returns the number of batches committed, or `None`
+/// when it was cancelled first.
 ///
 /// # Errors
 ///
 /// The database failed.
-pub async fn prune(db: &Db) -> Result<u32, stube_db::DbError> {
+pub async fn prune(
+    db: &Db,
+    cancelled: impl Future<Output = ()>,
+) -> Result<Option<u32>, stube_db::DbError> {
+    let mut cancelled = std::pin::pin!(cancelled);
     let mut batches = 0;
     loop {
-        let mut tx = db.instance_tx().await?;
-        let deleted = prune_batch(&mut tx).await?;
-        tx.commit().await?;
+        let batch = async {
+            let mut tx = db.instance_tx().await?;
+            let deleted = prune_batch(&mut tx).await?;
+            tx.commit().await?;
+            Ok::<_, stube_db::DbError>(deleted)
+        };
+        // Dropping an unfinished batch rolls its transaction back.
+        let deleted = tokio::select! {
+            biased;
+            () = &mut cancelled => return Ok(None),
+            deleted = batch => deleted?,
+        };
         batches += 1;
         if deleted < BATCH.unsigned_abs() {
-            return Ok(batches);
+            return Ok(Some(batches));
         }
     }
 }
@@ -65,8 +79,12 @@ impl JobHandler for Prune {
     fn run(&self, ctx: JobCtx, _payload: String) -> BoxFuture<'static, JobOutcome> {
         let db = self.0.clone();
         Box::pin(async move {
-            match prune(&db).await {
-                Ok(_) => JobOutcome::Done,
+            match prune(&db, ctx.cancelled()).await {
+                Ok(Some(_)) => JobOutcome::Done,
+                Ok(None) => JobOutcome::Retry {
+                    after: None,
+                    code: ErrorCode::CANCELLED,
+                },
                 Err(error) => {
                     tracing::warn!(job.id = %ctx.job_id(), %error, "pruning jobs failed");
                     JobOutcome::Retry {

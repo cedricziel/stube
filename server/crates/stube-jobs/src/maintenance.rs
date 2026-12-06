@@ -22,6 +22,7 @@ pub async fn run_maintenance(
     mut stop: watch::Receiver<bool>,
 ) {
     let mut ticker = tokio::time::interval(every);
+    let mut ticks: u32 = 0;
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         if *stop.borrow() {
@@ -33,6 +34,13 @@ pub async fn run_maintenance(
                 if let Err(error) = reap(&db, &metrics).await {
                     tracing::warn!(%error, "reaping expired jobs failed");
                 }
+                // `stube_jobs` counts every row; refresh it every 15 ticks only.
+                if ticks.is_multiple_of(15)
+                    && let Err(error) = metrics.refresh_states(&db).await
+                {
+                    tracing::warn!(%error, "refreshing job counts failed");
+                }
+                ticks = ticks.wrapping_add(1);
             }
             changed = stop.changed() => {
                 if changed.is_err() || *stop.borrow() {

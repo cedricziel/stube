@@ -103,7 +103,13 @@ async fn handler_message_never_stored_only_code() {
     let id = fx.pending("files", a, "files.exif").await;
     let job = fx.claim("default", 1).await.remove(0);
 
-    run_claimed(fx.db().clone(), Arc::clone(&fx.registry), job).await;
+    run_claimed(
+        fx.db().clone(),
+        Arc::clone(&fx.registry),
+        stube_jobs::metrics::JobMetrics::default(),
+        job,
+    )
+    .await;
 
     let mut tx = fx.db().instance_tx().await.unwrap();
     let (code, row): (Option<String>, String) =

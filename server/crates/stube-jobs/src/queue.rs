@@ -101,9 +101,20 @@ pub struct Claimed {
     pub max_attempts: i32,
     /// Fences every later write of this attempt.
     pub claim_token: Uuid,
+    /// How long the job waited between being due and this claim.
+    pub waited: Duration,
 }
 
-type ClaimedRow = (JobId, Option<HouseholdId>, String, String, i32, i32, Uuid);
+type ClaimedRow = (
+    JobId,
+    Option<HouseholdId>,
+    String,
+    String,
+    i32,
+    i32,
+    Uuid,
+    f64,
+);
 
 /// Claims up to `limit` pending jobs of `queue` in fair order, each with its kind's
 /// lease. Only kinds this process has a handler for (`registry`) are claimed. Jobs of a
@@ -148,7 +159,8 @@ pub async fn claim(
                   WHERE l.kind = j.kind)) \
          FROM c WHERE j.id = c.id \
          RETURNING j.id, j.household_id, j.kind, j.payload::text, j.attempt, \
-                   j.max_attempts, j.claim_token",
+                   j.max_attempts, j.claim_token, \
+                   greatest(extract(epoch FROM now() - j.run_at), 0)::float8",
     )
     .bind(queue)
     .bind(&names)
@@ -160,7 +172,7 @@ pub async fn claim(
     Ok(rows
         .into_iter()
         .map(
-            |(id, household, kind, payload, attempt, max_attempts, claim_token)| Claimed {
+            |(id, household, kind, payload, attempt, max_attempts, claim_token, waited)| Claimed {
                 id,
                 household,
                 kind,
@@ -168,6 +180,7 @@ pub async fn claim(
                 attempt,
                 max_attempts,
                 claim_token,
+                waited: Duration::from_secs_f64(waited),
             },
         )
         .collect())

@@ -61,7 +61,7 @@ Each group is one PR of under ~500 changed lines. Database tests use the testcon
 - [x] 5.2 Add the `dead` state and permanent failures; the `dead-lettered` event is added in 11.3. Prove with failing tests `tenth_failure_moves_job_to_dead`, `permanent_failure_skips_retries` and `invalid_payload_dead_after_one_attempt`.
 - [x] 5.3 Add cancellation and the outcome rules (D5). Prove with failing tests `cancel_pending_job_never_runs`, `cancel_running_job_ends_cancelled_within_one_heartbeat` and `done_racing_cancel_stays_succeeded`.
 - [x] 5.4 Add the prune job `core.prune`, deleting in batches of 1,000. Prove with failing tests `prune_deletes_succeeded_after_7d_and_dead_after_30d` and `prune_never_deletes_more_than_1000_rows_per_tx`.
-- [ ] 5.5 Add metrics `stube_jobs`, `stube_job_runs_total` and `stube_job_claim_latency_seconds`. Prove with failing test `job_run_increments_runs_total_with_outcome_label`.
+- [x] 5.5 Add metrics `stube_jobs`, `stube_job_runs_total` and `stube_job_claim_latency_seconds`. Prove with failing test `job_run_increments_runs_total_with_outcome_label`.
 
 ## 6. Recurring jobs
 
@@ -114,7 +114,7 @@ Requires: mcp-host group 5 ("Tool pipeline"); mcp-host group 6 ("Core tools and 
 
 ## 11. Event outbox
 
-- [ ] 11.1 Add migration `0002_events.sql` with the events, subscriptions and lanes tables and the RLS helpers. Prove with failing tests `household_tx_sees_only_its_events`, `household_tx_sees_only_its_lanes` and `household_tx_cannot_read_event_subscriptions`.
+- [ ] 11.1 Add migration `0003_events.sql` with the events, subscriptions and lanes tables and the RLS helpers. Prove with failing tests `household_tx_sees_only_its_events`, `household_tx_sees_only_its_lanes` and `household_tx_cannot_read_event_subscriptions`.
 - [ ] 11.2 Add `Events::publish` with validation, `subjectversion` and transactional `pg_notify`. Prove with failing tests:
   - `rolled_back_publish_leaves_no_event`
   - `publish_rejects_foreign_module_type`
@@ -242,7 +242,7 @@ Requires: mcp-host group 5 ("Tool pipeline"); mcp-host group 6 ("Core tools and 
 
 ## 21. Snapshot backfill
 
-- [ ] 21.1 Add the backfill columns on `core.event_lanes` in a new forward-only migration `0003_event_backfill.sql`, plus the startup validation that every `backfill: true` subscriber has a `SnapshotSource` for each matched type (D12). Prove with failing tests `backfill_subscriber_without_snapshot_source_rejected` and `lane_loop_skips_lanes_in_backfill`.
+- [ ] 21.1 Add the backfill columns on `core.event_lanes` in a new forward-only migration `0004_event_backfill.sql`, plus the startup validation that every `backfill: true` subscriber has a `SnapshotSource` for each matched type (D12). Prove with failing tests `backfill_subscriber_without_snapshot_source_rejected` and `lane_loop_skips_lanes_in_backfill`.
 - [ ] 21.2 Add triggers: eager lane creation at registration, `module.enabled` and own-module `module.purged`, each starting a backfill fenced on the lane. Prove with failing tests `new_backfill_subscriber_creates_lanes_for_enabled_households`, `module_reenabled_starts_backfill` and `own_module_purged_starts_backfill`.
 - [ ] 21.3 Add the `core.event-backfill` job: paging in a `HouseholdTx`, the stored cursor, and resuming live delivery from `backfill_from`. Prove with failing tests:
   - `snapshot_records_delivered_before_live_events`

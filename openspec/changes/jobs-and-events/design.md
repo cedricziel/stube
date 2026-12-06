@@ -30,7 +30,7 @@ The MCP job tools are specified here but land after mcp-host (tasks group 10).
 
 ### D1. Tables and ownership (schema `core`)
 
-`stube-jobs` owns `core.jobs`, `core.job_schedules`, `core.events`, `core.event_subscriptions`, `core.event_lanes`, `core.event_household_heads`, and the sequence `core.event_position`. It ships forward-only migrations `0001_jobs.sql` and `0002_events.sql` (R23).
+`stube-jobs` owns `core.jobs`, `core.job_schedules`, `core.events`, `core.event_subscriptions`, `core.event_lanes`, `core.event_household_heads`, and the sequence `core.event_position`. It ships forward-only migrations `0001_jobs.sql`, `0002_jobs_finished.sql` (the partial index `core.prune` deletes through) and `0003_events.sql` (R23).
 
 ```sql
 CREATE TYPE core.job_state AS ENUM
@@ -592,7 +592,7 @@ Nothing lands on disk. Jobs and the event log are operational state in Postgres,
 
 ## Migration Plan
 
-1. `0001_jobs.sql` creates the job enum, tables and indexes, and calls the RLS helpers. `0002_events.sql` creates the event tables (including `household_position` and `core.event_household_heads`), the sequence and the lanes, and calls the RLS helpers. Both are additive, forward-only and schema-only (R23).
+1. `0001_jobs.sql` creates the job enum, tables and indexes, and calls the RLS helpers. `0002_jobs_finished.sql` adds the prune index. `0003_events.sql` creates the event tables (including `household_position` and `core.event_household_heads`), the sequence and the lanes, and calls the RLS helpers. All are additive, forward-only and schema-only (R23).
 2. Deploy: migrations run at startup through the core-foundation runner. `stube worker` refuses to start while `core` migrations are behind.
 3. Rollback: restore the pre-upgrade database backup and run the previous binary (R23). Jobs queued since the backup are lost, but modules re-derive them; clients receive `reset` and resync through `/changes`. Later schema changes to these tables use expand/contract across two releases.
 

@@ -48,7 +48,7 @@ async fn prune_deletes_succeeded_after_7d_and_dead_after_30d() {
     old_jobs(&fx, 1, "dead", 29).await;
     old_jobs(&fx, 1, "dead", 31).await;
 
-    prune(fx.db()).await.unwrap();
+    prune(fx.db(), std::future::pending()).await.unwrap();
 
     assert_eq!(
         counts(&fx).await,
@@ -66,6 +66,29 @@ async fn prune_never_deletes_more_than_1000_rows_per_tx() {
     tx.commit().await.unwrap();
     assert_eq!(counts(&fx).await, [("succeeded 10".to_owned(), 1500)]);
 
-    assert_eq!(prune(fx.db()).await.unwrap(), 2);
+    assert_eq!(
+        prune(fx.db(), std::future::pending()).await.unwrap(),
+        Some(2)
+    );
     assert_eq!(counts(&fx).await, []);
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    let plan: Vec<String> = sqlx::query_scalar(
+        "EXPLAIN SELECT id FROM core.jobs \
+         WHERE state IN ('succeeded', 'cancelled', 'dead') \
+           AND finished_at < now() - interval '7 days' LIMIT 1000",
+    )
+    .fetch_all(tx.conn())
+    .await
+    .unwrap();
+    tx.rollback().await.unwrap();
+    assert!(plan.join("\n").contains("jobs_finished"), "{plan:?}");
+}
+
+#[tokio::test]
+async fn cancelled_prune_stops_before_the_next_batch() {
+    let fx = Fixture::new().await;
+    old_jobs(&fx, 1500, "succeeded", 10).await;
+
+    assert_eq!(prune(fx.db(), std::future::ready(())).await.unwrap(), None);
+    assert_eq!(counts(&fx).await, [("succeeded 10".to_owned(), 1500)]);
 }

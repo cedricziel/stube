@@ -20,6 +20,7 @@ use tokio::sync::{Semaphore, watch};
 use uuid::Uuid;
 
 use crate::enqueue::internal;
+use crate::metrics::JobMetrics;
 use crate::queue::{Claimed, claim, promote_due};
 use crate::registry::KindRegistry;
 
@@ -65,6 +66,19 @@ pub async fn finish(
     job: &Claimed,
     outcome: &JobOutcome,
 ) -> Result<bool, sqlx::Error> {
+    Ok(finish_to(conn, job, outcome).await?.is_some())
+}
+
+/// [`finish`], returning the state the job moved to (`None`: the claim was stale).
+///
+/// # Errors
+///
+/// The database failed.
+pub async fn finish_to(
+    conn: &mut PgConnection,
+    job: &Claimed,
+    outcome: &JobOutcome,
+) -> Result<Option<String>, sqlx::Error> {
     let (state, code, delay) = match outcome {
         JobOutcome::Done => ("succeeded", None, None),
         JobOutcome::Retry { code, .. } if job.attempt >= job.max_attempts => {
@@ -83,7 +97,7 @@ pub async fn finish(
     // job: it would collide with it on `jobs_dedup`, and the new job does the work. A
     // job whose cancellation was requested ends `cancelled` unless it succeeded: a
     // `Done` that raced the cancel stays `succeeded` (D5).
-    let done = sqlx::query(
+    sqlx::query_scalar(
         "WITH s AS (SELECT $3 = 'scheduled' AND EXISTS ( \
                        SELECT 1 FROM core.jobs j, core.jobs d \
                        WHERE j.id = $1 AND j.dedup_key IS NOT NULL \
@@ -106,37 +120,42 @@ pub async fn finish(
                                    AND NOT cancel_requested \
                                    THEN NULL ELSE now() END \
          FROM s \
-         WHERE id = $1 AND claim_token = $2 AND state = 'running'",
+         WHERE id = $1 AND claim_token = $2 AND state = 'running' \
+         RETURNING state::text",
     )
     .bind(job.id)
     .bind(job.claim_token)
     .bind(state)
     .bind(code.map(ErrorCode::as_str))
     .bind(delay.map_or(0.0, |d| d.as_secs_f64()))
-    .execute(conn)
-    .await?;
-    Ok(done.rows_affected() == 1)
+    .fetch_optional(conn)
+    .await
 }
 
 /// Records `outcome` for `job` in a transaction of its own: a host-minted `HouseholdTx`
 /// for a household job, so the failure path can publish in the household (D5), and an
-/// `InstanceTx` for an instance job. Returns whether the claim was still current.
+/// `InstanceTx` for an instance job. Returns the state the job moved to, or `None` when
+/// the claim was no longer current.
 ///
 /// # Errors
 ///
 /// The database failed.
-pub async fn record(db: &Db, job: &Claimed, outcome: &JobOutcome) -> Result<bool, RecordError> {
+pub async fn record(
+    db: &Db,
+    job: &Claimed,
+    outcome: &JobOutcome,
+) -> Result<Option<String>, RecordError> {
     if let Some(household) = job.household {
         let source = ModuleTxSource::new(db.clone(), CORE_ID)?;
         let mut tx = source
             .begin(&TxScope::for_job(household, job.kind.clone()))
             .await?;
-        let mine = finish(tx.conn(), job, outcome).await?;
+        let mine = finish_to(tx.conn(), job, outcome).await?;
         tx.commit().await?;
         Ok(mine)
     } else {
         let mut tx = db.instance_tx().await?;
-        let mine = finish(tx.conn(), job, outcome).await?;
+        let mine = finish_to(tx.conn(), job, outcome).await?;
         tx.commit().await?;
         Ok(mine)
     }
@@ -188,6 +207,17 @@ pub fn retry_delay(after: Option<Duration>, attempt: i32, unit: f64) -> Duration
         0.5
     };
     base.mul_f64(0.5 + unit / 2.0)
+}
+
+/// The `stube_job_runs_total` outcome of a job that moved to `state`.
+fn run_outcome(state: &str) -> &'static str {
+    match state {
+        "succeeded" => "done",
+        "scheduled" => "retry",
+        "dead" => "dead",
+        "cancelled" => "cancelled",
+        _ => "other",
+    }
 }
 
 /// A uniform draw from `[0, 1)`; 0.5 if the OS has no randomness to give.
@@ -244,7 +274,7 @@ impl JobControl for Control {
 /// Runs one claimed attempt to its end: calls the handler, heartbeats every
 /// `lease / 3`, and records the outcome fenced on the claim token. When a heartbeat
 /// finds the claim lost, `cancelled()` fires and the outcome is dropped.
-pub async fn run_claimed(db: Db, registry: Arc<KindRegistry>, job: Claimed) {
+pub async fn run_claimed(db: Db, registry: Arc<KindRegistry>, metrics: JobMetrics, job: Claimed) {
     let Some(info) = registry.get(&job.kind) else {
         // The claim only takes known kinds.
         tracing::error!(job.id = %job.id, kind = %job.kind, "claimed a job without a handler");
@@ -302,6 +332,7 @@ pub async fn run_claimed(db: Db, registry: Arc<KindRegistry>, job: Claimed) {
                     }
                 };
                 if lost {
+                    metrics.record_run(&job.kind, "lost");
                     tracing::warn!(job.id = %job.id, "job lease lost; dropping its outcome");
                     cancel.send_replace(true);
                     handler.abort();
@@ -311,11 +342,13 @@ pub async fn run_claimed(db: Db, registry: Arc<KindRegistry>, job: Claimed) {
         }
     };
     if completed.load(Ordering::Acquire) {
+        metrics.record_run(&job.kind, "done");
         return;
     }
     match record(&db, &job, &outcome).await {
-        Ok(true) => {}
-        Ok(false) => {
+        Ok(Some(state)) => metrics.record_run(&job.kind, run_outcome(&state)),
+        Ok(None) => {
+            metrics.record_run(&job.kind, "lost");
             tracing::warn!(job.id = %job.id, "job outcome dropped: claim no longer current");
         }
         Err(error) => tracing::error!(job.id = %job.id, %error, "recording the job outcome failed"),
@@ -328,6 +361,7 @@ pub async fn run_claimed(db: Db, registry: Arc<KindRegistry>, job: Claimed) {
 pub async fn run_queue(
     db: Db,
     registry: Arc<KindRegistry>,
+    metrics: JobMetrics,
     queue: String,
     concurrency: usize,
     mut stop: watch::Receiver<bool>,
@@ -352,13 +386,15 @@ pub async fn run_queue(
         }
         let full = claimed.len() == free;
         for job in claimed {
+            metrics.observe_claim(&queue, job.waited);
             let Ok(permit) = Arc::clone(&permits).acquire_owned().await else {
                 return;
             };
             let db = db.clone();
             let registry = Arc::clone(&registry);
+            let metrics = metrics.clone();
             tokio::spawn(async move {
-                run_claimed(db, registry, job).await;
+                run_claimed(db, registry, metrics, job).await;
                 drop(permit);
             });
         }

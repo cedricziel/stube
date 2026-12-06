@@ -99,6 +99,7 @@ async fn cancel_running_job_ends_cancelled_within_one_heartbeat() {
     let worker = tokio::spawn(run_queue(
         fx.db().clone(),
         Arc::clone(&fx.registry),
+        stube_jobs::metrics::JobMetrics::default(),
         "default".into(),
         1,
         stopped,
