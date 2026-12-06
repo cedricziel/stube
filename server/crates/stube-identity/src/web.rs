@@ -40,7 +40,7 @@ impl fmt::Debug for AccessToken {
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct WebGrant {
-    /// The signed-in account (the ID token's `sub`).
+    /// The signed-in account (the access token's `sub`).
     pub account: AccountId,
     /// The household the grant is bound to; `None` for `instance:admin`.
     pub household: Option<HouseholdId>,
@@ -138,7 +138,7 @@ impl WebTokenService {
     /// # Errors
     ///
     /// [`WebTokenError::InvalidGrant`] for a token that is unknown, used,
-    /// revoked, expired or another client's, or whose account may no longer
+    /// revoked, expired, another client's or not for the API, or whose account may no longer
     /// use the grant; [`WebTokenError::Unavailable`] when the client may not
     /// use the grant, or the database or signing fails.
     pub async fn refresh(&self, refresh_token: &str) -> Result<WebGrant, WebTokenError> {

@@ -262,7 +262,7 @@ pub(crate) struct Issued {
 pub(crate) struct Granted {
     pub issued: Issued,
     pub access_token: String,
-    /// When `openid` was granted.
+    /// When `openid` was granted over HTTP; the in-process path signs none.
     pub id_token: Option<String>,
 }
 
