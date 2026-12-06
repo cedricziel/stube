@@ -5,6 +5,7 @@
   let {
     items,
     onnavigate,
+    attach,
   }: {
     items: readonly BreadcrumbItem[];
     /**
@@ -12,6 +13,13 @@
      * the browser's behaviour (new tab, new window).
      */
     onnavigate?: ((item: BreadcrumbItem) => void) | undefined;
+    /**
+     * Runs for each linked crumb's element, for example to make it a drop target; a returned
+     * function runs when the crumb leaves the DOM.
+     */
+    attach?:
+      | ((el: HTMLElement, item: BreadcrumbItem) => (() => void) | undefined)
+      | undefined;
   } = $props();
 </script>
 
@@ -23,6 +31,7 @@
         {#if item.href !== undefined && i < items.length - 1}
           <a
             href={item.href}
+            {@attach (el: HTMLElement) => attach?.(el, item)}
             onclick={(event) => {
               if (
                 !onnavigate ||
