@@ -28,6 +28,26 @@ The web shell, the general app and how modules ship UI to them are defined by th
 
 A module never ships navigation code. It declares a `ClientSurface` (nav entry, deep-link routes, "open with" handlers by MIME type, share targets) and a `SettingsSchema` (JSON Schema). The clients render navigation and settings from these. See core-foundation design D14 and D16.
 
+## Web UI for a module
+
+A module's web UI lives in `server/crates/stube-<module>/web/`, a pnpm workspace package with `src/index.ts` as its entry. The entry exports `mount(el, ctx)` and optionally `backgrounds`, typed by `@stube/sdk` (client-architecture design D3). Build it with `@stube/vite-plugin` in `vite.config.ts`:
+
+```ts
+import { defineConfig } from "vite";
+import { stube } from "@stube/vite-plugin";
+
+export default defineConfig({
+  plugins: [stube({ id: "files", windows: { multi: true, default_size: [880, 600] }, accepts: ["files/file"] })],
+});
+```
+
+- `pnpm --filter <package> build` writes `dist/`: content-hashed JS and CSS, plus `stube-bundle.json` with the bundle metadata and file list that the Rust embed macro reads.
+- `runtime: "shared"` (the default) leaves `svelte`, its mapped subpaths, `@stube/sdk` and `@stube/ui` to the shell's import map, from `@stube/sdk/shared-specifiers.json`. The build fails if the module resolves a different Svelte version than that list or imports an unmapped `svelte/*` subpath. `runtime: "bundled"` ships its own framework and shares only `@stube/sdk`.
+- Imports of shell sources (`web/shell/`, `@stube/shell`) and of `/assets/` or `/ui/` URLs fail the build.
+- `budget` is the gzip limit in bytes for the entry and its static imports; the default is 60 KB. Load rarely used views with `import()` instead of raising it.
+- `vite dev` proxies `/api`, `/bff` and `/ui` to `STUBE_DEV_SERVER` (or the `devServer` option).
+- Unit-test `mount` with `createTestContext` from `@stube/sdk/testing`.
+
 ## Building a component
 
 1. Check `stube_ui` for an existing widget before creating one.

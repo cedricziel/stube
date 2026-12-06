@@ -44,7 +44,7 @@ Requires: api-gateway group 13 ("OpenAPI document (scope `server`)"); api-gatewa
 - [x] 6.1 Library build of `src/index.ts` with content-hashed names, ES2022, Svelte `css: "external"`, and `dist/stube-bundle.json` (design D5 metadata and file list); prove with failing tests against fixture `web/packages/vite-plugin/test/fixtures/shared-module`: `plugin.test.ts::writes_bundle_metadata`, `plugin.test.ts::emits_component_css_as_file`.
 - [x] 6.2 Runtime modes and import allow-list: `shared` externalises the specifiers from `@stube/sdk/shared-specifiers.json` and records the resolved Svelte version; `bundled` externalises only `@stube/sdk`; refuse shell sources, `/assets/` and `/ui/` URLs and unmapped `svelte/*` subpaths; prove with failing tests `shared_mode_keeps_bare_svelte_imports`, `bundled_mode_externalises_only_sdk`, `rejects_shell_import`, `rejects_unmapped_svelte_subpath`, `fails_on_svelte_version_drift`.
 - [x] 6.3 Gzip budgets (default 60 KB) and the dev-server proxy to `STUBE_DEV_SERVER`; prove with failing tests `budget.test.ts::fails_over_budget_with_sizes`, `dev.test.ts::proxies_api_bff_and_ui`.
-- [ ] 6.4 Add a "Web UI for a module" section to `.claude/skills/stube-ui/SKILL.md` (project layout `server/crates/stube-<module>/web/`, plugin options, runtime modes, budgets); verify the documented `pnpm --filter <module> build` command produces `stube-bundle.json` in the fixture.
+- [x] 6.4 Add a "Web UI for a module" section to `.claude/skills/stube-ui/SKILL.md` (project layout `server/crates/stube-<module>/web/`, plugin options, runtime modes, budgets); verify the documented `pnpm --filter <module> build` command produces `stube-bundle.json` in the fixture.
 
 ## 7. `WebBundle` contribution and `stube-web-embed`
 

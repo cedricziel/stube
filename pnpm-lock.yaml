@@ -254,6 +254,22 @@ importers:
         specifier: 'catalog:'
         version: 8.4.1(@types/node@26.6.11)
 
+  web/packages/vite-plugin/test/fixtures/shared-module:
+    dependencies:
+      '@stube/sdk':
+        specifier: workspace:*
+        version: link:../../../../sdk
+      svelte:
+        specifier: 'catalog:'
+        version: 5.60.2(@typescript-eslint/types@8.74.0)
+    devDependencies:
+      '@stube/vite-plugin':
+        specifier: workspace:*
+        version: link:../../..
+      vite:
+        specifier: 'catalog:'
+        version: 8.4.1(@types/node@26.6.11)
+
   web/tools/lint:
     dependencies:
       '@eslint/css':

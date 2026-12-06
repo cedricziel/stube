@@ -1,0 +1,17 @@
+{
+  "name": "@stube/fixture-shared-module",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@stube/sdk": "workspace:*",
+    "svelte": "catalog:"
+  },
+  "devDependencies": {
+    "@stube/vite-plugin": "workspace:*",
+    "vite": "catalog:"
+  }
+}

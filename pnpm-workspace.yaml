@@ -3,6 +3,8 @@ packages:
   - web/packages/*
   - web/tools/*
   - server/crates/*/web
+  # Module fixtures, built with the documented `pnpm --filter <module> build`.
+  - web/packages/vite-plugin/test/fixtures/*
 
 # One version for the shell and every first-party module (design D1, D4).
 catalog:
