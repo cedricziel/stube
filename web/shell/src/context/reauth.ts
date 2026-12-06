@@ -6,6 +6,17 @@
 
 export type ReauthPurpose = "step_up" | "admin" | "scope";
 
+/**
+ * A question the re-authentication dialog shows. `answer` runs inside the click, so the popup may
+ * open, and only its first call counts.
+ */
+export interface ReauthRequest {
+  readonly purpose: ReauthPurpose;
+  /** The app's display name, for `scope`. */
+  readonly app?: string | undefined;
+  answer(ok: boolean): void;
+}
+
 /** Asks again for a sign-in; true once it succeeded, so the caller can retry. */
 export type Reauth = (
   purpose: ReauthPurpose,

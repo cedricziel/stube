@@ -1,0 +1,162 @@
+import { describe, expect, it, vi } from "vitest";
+import { mediaTheme } from "../src/context/services.ts";
+import { createShell, type ShellEnv } from "../src/context/shell.ts";
+import { manifestFixture, sessionFixture } from "./fixtures.ts";
+
+function media(matching: string[]) {
+  return (query: string) => ({
+    matches: matching.includes(query),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  });
+}
+
+function shellWith(fetch: ShellEnv["fetch"]) {
+  const channels: { name: string; listeners: ((e: MessageEvent) => void)[] }[] =
+    [];
+  const env: ShellEnv = {
+    fetch,
+    matchMedia: media([]),
+    openPopup: () => ({ closed: false }),
+    channel: (name) => {
+      const channel = { name, listeners: [] as ((e: MessageEvent) => void)[] };
+      channels.push(channel);
+      return {
+        addEventListener: (_: string, cb: (e: MessageEvent) => void) =>
+          channel.listeners.push(cb),
+        close: vi.fn(),
+      } as unknown as BroadcastChannel;
+    },
+    assign: vi.fn(),
+    newId: () => "w_1",
+    newKey: () => "key",
+    area: { width: 1280, height: 800 },
+    locale: "de-DE",
+    timeZone: "Europe/Berlin",
+  };
+  const shell = createShell(
+    { session: sessionFixture, manifest: manifestFixture },
+    env,
+  );
+  return { shell, channels };
+}
+
+function filesContext(shell: ReturnType<typeof shellWith>["shell"]) {
+  const [files] = manifestFixture.modules;
+  if (!files) throw new Error("fixture has no module");
+  return shell.context(
+    shell.windows.open(files) ?? "",
+    new AbortController().signal,
+  );
+}
+
+describe("shell services", () => {
+  it("windows_get_session_info_from_the_session", () => {
+    const { shell } = shellWith(() => Promise.resolve(new Response()));
+    const [files] = manifestFixture.modules;
+    if (!files) throw new Error("fixture has no module");
+    const id = shell.windows.open(files) ?? "";
+    const ctx = shell.context(id, new AbortController().signal);
+    expect(ctx.session).toEqual({
+      kind: "user",
+      accountId: sessionFixture.account_id,
+      householdId: sessionFixture.household_id,
+      role: "owner",
+      displayName: "Ada",
+      locale: "de-DE",
+      timeZone: "Europe/Berlin",
+      scopes: sessionFixture.scopes,
+    });
+    expect(ctx.contractVersion).toBe("1.0.0");
+    expect(ctx.module).toEqual({ id: "files", version: "0.1.0" });
+  });
+
+  it("step_up_asks_through_the_dialog_retries_and_rereads_the_session", async () => {
+    let attempts = 0;
+    const { shell, channels } = shellWith((path) => {
+      if (path === "/bff/session")
+        return Promise.resolve(
+          Response.json({
+            ...sessionFixture,
+            scopes: [...sessionFixture.scopes, "music:read"],
+          }),
+        );
+      return Promise.resolve(
+        ++attempts === 1
+          ? new Response(
+              JSON.stringify({ type: "urn:stube:problem:step-up-required" }),
+              {
+                status: 401,
+                headers: { "content-type": "application/problem+json" },
+              },
+            )
+          : new Response(null, { status: 201 }),
+      );
+    });
+    const ctx = filesContext(shell);
+    const changed = vi.fn();
+    shell.onReauthRequest(changed);
+    const response = ctx.api.fetch("/api/v1/me/app-passwords", {
+      method: "POST",
+    });
+    await vi.waitFor(() => {
+      expect(shell.reauthRequest()?.purpose).toBe("step_up");
+    });
+    shell.reauthRequest()?.answer(true);
+    expect(shell.reauthRequest()).toBeNull();
+    await vi.waitFor(() => {
+      expect(channels[0]?.listeners).toHaveLength(1);
+    });
+    channels[0]?.listeners[0]?.({
+      data: { type: "stube-bff", purpose: "step_up", ok: true },
+    } as MessageEvent);
+    expect((await response).status).toBe(201);
+    expect(changed).toHaveBeenCalledTimes(2);
+    expect(ctx.session.scopes).toContain("music:read");
+  });
+
+  it("questions_for_different_purposes_wait_in_line", async () => {
+    const { shell } = shellWith((path) =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({
+            type: path.startsWith("/api/v1/admin/")
+              ? "urn:stube:problem:unauthenticated"
+              : "urn:stube:problem:step-up-required",
+          }),
+          {
+            status: 401,
+            headers: { "content-type": "application/problem+json" },
+          },
+        ),
+      ),
+    );
+    const ctx = filesContext(shell);
+    const stepUp = ctx.api.fetch("/api/v1/me/password", { method: "POST" });
+    const admin = ctx.api.fetch("/api/v1/admin/accounts");
+    await vi.waitFor(() => {
+      expect(shell.reauthRequest()?.purpose).toBe("step_up");
+    });
+    shell.reauthRequest()?.answer(false);
+    await vi.waitFor(() => {
+      expect(shell.reauthRequest()?.purpose).toBe("admin");
+    });
+    shell.reauthRequest()?.answer(false);
+    expect((await stepUp).status).toBe(401);
+    expect((await admin).status).toBe(401);
+  });
+
+  it("theme_follows_media_queries", () => {
+    const theme = mediaTheme(
+      media([
+        "(prefers-color-scheme: dark)",
+        "(prefers-reduced-motion: reduce)",
+      ]),
+    );
+    expect([theme.scheme, theme.contrast, theme.reducedMotion]).toEqual([
+      "dark",
+      "normal",
+      true,
+    ]);
+  });
+});

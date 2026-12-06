@@ -4,6 +4,8 @@ export const sessionFixture: Session = {
   account_id: "stube:core:account:0190aa00-0000-7000-8000-000000000001",
   household_id: "stube:core:household:0190aa00-0000-7000-8000-000000000002",
   display_name: "Ada",
+  role: "owner",
+  scopes: ["core:read", "core:write", "files:read", "files:write"],
   csrf_token: "csrf-token",
   admin: null,
   idle_expires_at: "2027-01-01T00:00:00Z",

@@ -86,6 +86,10 @@ export function createModuleContext({
 
   return {
     ...services,
+    // Spreading copied the session once; it changes after a re-authentication.
+    get session() {
+      return services.session;
+    },
     contractVersion: CONTRACT_VERSION,
     module: { id: module.id, version: module.version },
     basePath: `/app/${module.id}`,
