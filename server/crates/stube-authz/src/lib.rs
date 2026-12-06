@@ -7,6 +7,7 @@ pub mod builtins;
 pub mod config;
 mod consistency;
 pub mod engine;
+mod list;
 pub mod schema;
 pub mod store;
 #[cfg(test)]
