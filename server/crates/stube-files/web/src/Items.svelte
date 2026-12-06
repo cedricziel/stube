@@ -134,7 +134,9 @@
 </div>
 
 <style>
+  /* The list's own width decides its columns: a sidebar and details narrow it too. */
   .items {
+    container: items / inline-size;
     display: grid;
     grid-template-rows: 1fr;
     min-block-size: 0;
@@ -245,8 +247,8 @@
     color: var(--accent-ink);
   }
 
-  /* Narrow windows and phones keep the name and the size. */
-  @container files (inline-size < 560px) {
+  /* Narrow lists keep the name and the size. */
+  @container items (inline-size < 480px) {
     .header,
     .row {
       grid-template-columns: minmax(0, 1fr) 5rem;
