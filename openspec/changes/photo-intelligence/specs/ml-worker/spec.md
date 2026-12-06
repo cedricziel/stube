@@ -8,7 +8,7 @@ Runs photo ML models in a separate, resource-bounded process on the household's 
 
 ### Requirement: The worker is a separate process reached over a local HTTP API
 
-The ML worker SHALL run as its own process (`stube-ml serve`), separate from the `stube` server and from `stube worker`, and SHALL expose a versioned HTTP API under `/v1` on a configured listen address (default `127.0.0.1:8091`). The Stube server SHALL reach it only through the configured base URL (`[modules.photos] ml_url`). The worker SHALL NOT connect to the Stube database, blob storage or any other service.
+The ML worker SHALL run as its own process (`stube-ml serve`), separate from the `stube` server and from `stube worker`, and SHALL expose its API on a configured listen address (default `127.0.0.1:8091`; `0.0.0.0:8091` inside its container). The Stube server SHALL reach it only through `[modules.photos] ml_url`. The worker SHALL NOT connect to the Stube database, blob storage or any other service.
 
 #### Scenario: Server and worker run separately
 
@@ -18,11 +18,11 @@ The ML worker SHALL run as its own process (`stube-ml serve`), separate from the
 #### Scenario: Worker down does not fail server readiness
 
 - **WHEN** the worker is not running and the server starts
-- **THEN** `/readyz` of the server reports ready, and `GET /api/photos/v1/intelligence` reports `worker.state` `unreachable`
+- **THEN** the server's `/readyz` reports ready, and the `intelligence` section of `GET /api/photos/v1/status` reports `worker.state` `unreachable`
 
 ### Requirement: Every inference request is authenticated
 
-Requests to `/v1/models`, `/v1/image-embeddings`, `/v1/text-embeddings` and `/v1/faces` SHALL carry `Authorization: Bearer <token>`, compared in constant time with the content of the token file (`STUBE_ML_TOKEN_FILE`); the server reads the same secret from `[modules.photos] ml_token`. The worker SHALL refuse to start when the file is missing, shorter than 32 bytes, or readable by group or others. Health and metrics endpoints SHALL NOT require the token and expose no content.
+Requests to `/v1/info`, `/v1/models`, `/v1/image-embeddings`, `/v1/text-embeddings` and `/v1/faces` SHALL carry `Authorization: Bearer <token>`, compared in constant time with the content of the token file (`STUBE_ML_TOKEN_FILE`); the server reads the same secret from `[modules.photos] ml_token`. The worker SHALL refuse to start when the file is missing, shorter than 32 bytes, or readable by group or others. `/healthz` and `/readyz` SHALL NOT require the token and expose no content.
 
 #### Scenario: Missing token
 
@@ -103,17 +103,22 @@ Requests to `/v1/models`, `/v1/image-embeddings`, `/v1/text-embeddings` and `/v1
 
 ### Requirement: Model catalog with pinned checksums
 
-The worker SHALL ship a catalog (`models.lock`) giving each model key (`<id>@<version>`) its task, dimension, thresholds, SPDX licence, and each file's URL, size and SHA-256. Only MIT, Apache-2.0, BSD-2-Clause and BSD-3-Clause licences SHALL be accepted. `stube-ml fetch` SHALL download to temporary files and verify size and SHA-256 before renaming them into place, with licence files next to the weights. `stube-ml serve` SHALL verify each configured file and refuse any that is missing or differs.
+The worker SHALL ship a catalog (`models.lock`) giving each model key (`<id>@<version>`) its task, dimension, thresholds, SPDX licence, and each file's URL, size and SHA-256. Only MIT, Apache-2.0, BSD-2-Clause and BSD-3-Clause licences SHALL be accepted. `stube-ml fetch-models` SHALL download to temporary files and verify size and SHA-256 before renaming them into place, with licence files next to the weights. `stube-ml serve` SHALL verify each configured file and refuse any that differs.
 
 #### Scenario: Fetch verifies downloads
 
-- **WHEN** `stube-ml fetch --models default` runs and the download of `visual.onnx` is truncated
-- **THEN** the command exits non-zero naming the file and the expected and actual size, and the model directory contains no file under the final name
+- **WHEN** `stube-ml fetch-models --models default` runs and the download of `visual.onnx` is truncated
+- **THEN** the command exits non-zero naming the model, the file and the expected and actual size, deletes the partial file, and leaves previously verified models in place
+
+#### Scenario: Already fetched
+
+- **WHEN** `/models` already holds every selected model with the expected digests
+- **THEN** `fetch-models` makes no network request and exits 0
 
 #### Scenario: Tampered model file
 
 - **WHEN** a byte of an installed `textual.onnx` is changed and the worker starts
-- **THEN** `/v1/health/ready` returns 503 with problem type `urn:stube:problem:ml-worker:checksum-mismatch` naming the model key, and requests for that model return 404 `urn:stube:problem:ml-worker:model-unavailable`
+- **THEN** `GET /readyz` returns 503 with problem type `urn:stube:problem:ml-worker:checksum-mismatch` naming the model key, and requests for that model return 404 `urn:stube:problem:ml-worker:model-unavailable`
 
 #### Scenario: Offline install
 
@@ -125,23 +130,43 @@ The worker SHALL ship a catalog (`models.lock`) giving each model key (`<id>@<ve
 - **WHEN** a catalog entry with licence `LicenseRef-insightface-noncommercial` is added
 - **THEN** the catalog test fails naming the entry
 
-### Requirement: Model listing
+### Requirement: Info and model listing
 
-`GET /v1/models` SHALL list every configured model with key, task, dimension, licence, device (`cpu`, `cuda` or `openvino`), state (`ready`, `unloaded`, `missing`, `checksum-mismatch`) and the SHA-256 of each file, so the server can verify it talks to the model version it expects.
+`GET /v1/info` SHALL return the worker API version, the worker version and, for each loaded model, its key and the SHA-256 of each file. `GET /v1/models` SHALL list every configured model with key, task, dimension, licence, device, state (`ready`, `unloaded`, `missing`, `checksum-mismatch`) and file digests, so the server can verify it talks to the model versions it expects.
+
+#### Scenario: Info
+
+- **WHEN** `GET /v1/info` is requested with the token on a worker running the default profile
+- **THEN** the response names API version `1`, and lists `clip-xlmr-b32@1` and `faces-yunet-sface@1` with the SHA-256 of each of their files
 
 #### Scenario: Listing
 
-- **WHEN** the worker runs the default profile on CPU
+- **WHEN** the worker runs the default profile
 - **THEN** `GET /v1/models` lists `clip-xlmr-b32@1` (task `image-text`, dimension 512) and `faces-yunet-sface@1` (task `face`, dimension 128), both with device `cpu`
 
-### Requirement: Health
+#### Scenario: Info without token
 
-`GET /v1/health/live` SHALL return 200 while the process serves requests. `GET /v1/health/ready` SHALL return 200 only when every configured model is installed and verified; otherwise 503 with the failing models. A model unloaded for idleness SHALL count as ready.
+- **WHEN** `GET /v1/info` is requested without the token
+- **THEN** the response is 401 with problem type `urn:stube:problem:ml-worker:unauthenticated`
+
+### Requirement: Health and healthcheck command
+
+`GET /healthz` SHALL return 200 while the process serves requests. `GET /readyz` SHALL return 200 only after every configured model has been verified and loaded once; otherwise 503 with the failing models. A model later unloaded for idleness SHALL still count as ready. `stube-ml healthcheck` SHALL probe `/readyz` on the configured listen address without a shell and exit 0 on 200, 1 otherwise, within 3 seconds.
 
 #### Scenario: Missing model
 
 - **WHEN** the worker is configured for the quality profile but only default models are installed
-- **THEN** `/v1/health/ready` returns 503 with problem type `urn:stube:problem:ml-worker:models-missing` and extension `models` listing `siglip2-b16@1` and `faces-yunet-auraface@1`, while `/v1/health/live` returns 200
+- **THEN** `GET /readyz` returns 503 with problem type `urn:stube:problem:ml-worker:models-missing` and extension `models` listing `siglip2-b16@1` and `faces-yunet-auraface@1`, while `GET /healthz` returns 200
+
+#### Scenario: Not ready while loading
+
+- **WHEN** the worker has started and one model is still loading
+- **THEN** `GET /readyz` returns 503 and `stube-ml healthcheck` exits 1
+
+#### Scenario: Ready
+
+- **WHEN** every configured model is loaded
+- **THEN** `stube-ml healthcheck` exits 0
 
 ### Requirement: Batching, backpressure and resource limits
 
@@ -167,18 +192,32 @@ The worker SHALL bound its resources with `threads` (default `min(4, max(1, core
 - **WHEN** no image or face request arrives for 15 minutes
 - **THEN** the image tower and face models are unloaded, the text tower stays loaded, and a text query is answered without a load delay
 
-### Requirement: CPU first with optional GPU
+### Requirement: CPU inference
 
-The worker SHALL run every catalog model on CPU. When `device` is `cuda` or `openvino` and the execution provider initialises, it SHALL run models there; when the provider is unavailable it SHALL log a warning once, fall back to CPU and report the actual device in `/v1/models`. Embeddings produced on any device SHALL stay within cosine distance 0.01 of the CPU result for the golden fixtures, so switching devices needs no re-embedding.
+In the MVP the worker SHALL run every catalog model on CPU and report device `cpu`. GPU execution providers (CUDA, OpenVINO, others) are out of scope; a configured `device` other than `cpu` SHALL be refused at startup.
 
-#### Scenario: GPU not present
+#### Scenario: GPU device refused
 
-- **WHEN** `device = "cuda"` is configured on a machine without a CUDA device
-- **THEN** the worker starts, serves on CPU and `/v1/models` reports device `cpu` for every model
+- **WHEN** `STUBE_ML_DEVICE=cuda` is set
+- **THEN** `stube-ml serve` exits with status 2 naming the setting and stating that only `cpu` is supported
+
+### Requirement: Container image without weights
+
+The `stube-ml` container image SHALL run as a non-root user, contain no model weights, work with a read-only root filesystem, read models only from `/models`, and default to `serve`. It SHALL carry the same version tag as the server image.
+
+#### Scenario: No weights in the image
+
+- **WHEN** the image's filesystem is listed
+- **THEN** it contains no `.onnx` file and `/models` is empty
+
+#### Scenario: Non-root with read-only root
+
+- **WHEN** the image runs with a read-only root filesystem, `/models` mounted read-only and the token file mounted
+- **THEN** `serve` reaches readiness as user ID 10001
 
 ### Requirement: Nothing leaves the process or the server
 
-While serving, the worker SHALL NOT open outbound network connections, write images, texts or embeddings to disk, or log request content (image bytes, texts, embeddings, file names); logs carry only sizes, counts, durations and error codes. Only `stube-ml fetch` SHALL access the network, and only the URLs in `models.lock`.
+While serving, the worker SHALL NOT open outbound network connections, write images, texts or embeddings to disk, or log request content (image bytes, texts, embeddings, file names); logs carry only sizes, counts, durations and error codes. Only `stube-ml fetch-models` SHALL access the network, and only the URLs in `models.lock`.
 
 #### Scenario: Request content not logged
 
@@ -187,14 +226,23 @@ While serving, the worker SHALL NOT open outbound network connections, write ima
 
 #### Scenario: No egress while serving
 
-- **WHEN** the worker serves requests inside a network namespace with no route except loopback
-- **THEN** every request succeeds, and the process makes no connection attempt other than accepting on its listen address
+- **WHEN** the worker serves requests on a network with no route except to the Stube server
+- **THEN** it reaches readiness, every request succeeds, and the process makes no outbound connection attempt
 
 ### Requirement: Worker metrics
 
-`GET /metrics` SHALL expose, in OpenMetrics text format: `stube_ml_requests_total{endpoint,model,outcome}`, `stube_ml_inference_seconds{model,device}` (histogram per batch), `stube_ml_batch_size{model}` (histogram), `stube_ml_queue_depth{model}` (gauge) and `stube_ml_model_loaded{model}` (gauge). Labels SHALL NOT carry content or household identifiers.
+`GET /metrics` on the worker SHALL expose, in OpenMetrics text format: `stube_ml_requests_total{endpoint,model,outcome}`, `stube_ml_inference_seconds{model}` (histogram per batch), `stube_ml_batch_size{model}` (histogram), `stube_ml_queue_depth{model}` (gauge) and `stube_ml_model_loaded{model}` (gauge). Labels SHALL NOT carry content or household identifiers. It SHALL NOT require the token.
 
 #### Scenario: Metrics after a batch
 
 - **WHEN** one batch of 8 images was embedded
 - **THEN** `/metrics` shows `stube_ml_batch_size` with one observation in the bucket containing 8 and `stube_ml_requests_total{endpoint="image-embeddings",outcome="ok"}` incremented
+
+### Requirement: Reserved problem namespace
+
+Problem types of the worker SHALL use the namespace `urn:stube:problem:ml-worker:`, and the module registry SHALL refuse a module with id `ml-worker`, so no module can emit problem types that look like the worker's.
+
+#### Scenario: Module id reserved
+
+- **WHEN** a module with id `ml-worker` is registered
+- **THEN** startup fails with a registry error naming the reserved id

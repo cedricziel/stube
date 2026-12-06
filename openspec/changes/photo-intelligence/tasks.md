@@ -1,6 +1,6 @@
 # Tasks
 
-Each group is one PR (under ~500 changed lines). Within a task, write the named test first and watch it fail. Groups 1 to 7 build the worker and need only the repository's tooling. Groups 8 onward live in the `stube-photos` crate and need the photos change; until its tasks.md exists, those dependencies are stated as `Needs (photos):` lines naming the planned capability, and become `Requires:` lines once its group titles are known (design, "Cross-change needs"). Commit scopes: `ml` for groups 1 to 7, `photos` for 8 to 21.
+Each group is one PR (under ~500 changed lines). Within a task, write the named test first and watch it fail. Groups 1 to 7 build the worker and need only the repository's tooling. Groups 8 to 21 live in the `stube-photos` crate behind its `intelligence` feature and cite the photos change with `Requires:` lines. Group 24 builds the worker's container image (distribution cites it), group 25 amends search-and-activity (reconciliation F18). Commit scopes: `ml` for groups 1 to 7 and 24, `photos` for 8 to 21, `core` for 25.
 
 ## 1. Model catalog and wire types (`stube-ml-proto`)
 
@@ -12,16 +12,19 @@ Each group is one PR (under ~500 changed lines). Within a task, write the named 
 
 ## 2. Worker skeleton: configuration, token, health and metrics (`stube-ml`)
 
-- [ ] 2.1 Create `server/crates/stube-ml` (`kind = "bin"`) with subcommands `serve`, `fetch`, `bench` and configuration from `stube-ml.toml` and `STUBE_ML_*` (D4 table); prove with failing tests `config::tests::env_overrides_file`, `config::tests::threads_default_is_half_the_cores_capped_at_four`
+Requires: core-foundation group 4 ("Manifest and registry (`stube-sdk`)").
+
+- [ ] 2.1 Create `server/crates/stube-ml` (`kind = "bin"`) with subcommands `serve`, `fetch-models`, `healthcheck`, `bench` and configuration from `stube-ml.toml` and `STUBE_ML_*` (D4 table); prove with failing tests `config::tests::env_overrides_file`, `config::tests::threads_default_is_half_the_cores_capped_at_four`, `config::tests::non_cpu_device_refused`
 - [ ] 2.2 Read and check the token file (≥ 32 bytes, mode `0600`, one trailing newline stripped), constant-time bearer check; prove with failing tests `auth::tests::short_token_file_refused`, `auth::tests::group_readable_token_file_refused`, `tests/http.rs::missing_token_is_401_problem`, `tests/http.rs::wrong_token_is_401_problem`
-- [ ] 2.3 Add `/v1/health/live`, `/v1/health/ready` (models-missing, checksum-mismatch), `/v1/models` with states; prove with failing tests `tests/http.rs::ready_is_503_when_configured_model_missing`, `tests/http.rs::health_needs_no_token`
+- [ ] 2.3 Add `/healthz`, `/readyz` (models-missing, models-loading, checksum-mismatch), `/v1/info` (API version, file digests) and `/v1/models` with states, and the `healthcheck` command probing `/readyz` without a shell; prove with failing tests `tests/http.rs::ready_is_503_when_configured_model_missing`, `tests/http.rs::ready_is_503_while_loading`, `tests/http.rs::health_needs_no_token`, `tests/http.rs::info_lists_file_digests`, `tests/http.rs::info_needs_token`, `tests/healthcheck.rs::exits_nonzero_when_not_ready_within_three_seconds`
 - [ ] 2.4 Add `/metrics` (OpenMetrics) with the metric families of the spec and a content-free logging filter; prove with failing tests `tests/http.rs::metrics_count_requests_by_outcome` and `logging::tests::request_text_never_logged`
 - [ ] 2.5 Bind to loopback by default and expose no outbound client in `serve`; prove with failing test `tests/no_egress.rs::serve_makes_no_outbound_connection` (runs the server in a test network namespace when available, else asserts the `serve` code path holds no `reqwest` client via a compile-time feature split)
+- [ ] 2.6 Reserve the module id `ml-worker` in the registry's reserved ids, so the problem namespace `urn:stube:problem:ml-worker:` cannot be claimed by a module (core-foundation amendment, reconciliation F26); prove with failing test `registry::tests::ml_worker_id_is_reserved`
 
 ## 3. Model fetch and verification (`stube-ml`)
 
 - [ ] 3.1 Export and publish the production models with `tools/ml-export/` (pinned versions, opset 17, INT8 text towers), upload them to the `models-2027.1` release, and record URLs, sizes and SHA-256 in `models.lock`; prove with `catalog::tests::rejects_unpinned_url` passing on the real lock (it fails while any hash is empty)
-- [ ] 3.2 Implement `stube-ml fetch` (streamed hashing into `.partial`, fsync, rename, resume by range, licence files, `installed.json`); prove with failing tests `fetch::tests::truncated_download_leaves_no_final_file`, `fetch::tests::hash_mismatch_names_file`, `fetch::tests::verified_files_are_skipped` (against a local test HTTP server)
+- [ ] 3.2 Implement `stube-ml fetch-models` (streamed hashing into `.partial`, fsync, rename, resume by range, licence files, `installed.json`); prove with failing tests `fetch::tests::truncated_download_leaves_no_final_file`, `fetch::tests::hash_mismatch_names_file`, `fetch::tests::verified_files_are_skipped_without_network`, `fetch::tests::earlier_verified_models_survive_a_failure` (against a local test HTTP server)
 - [ ] 3.3 Verify every configured file at `serve` startup per model; prove with failing tests `tests/models.rs::tampered_file_marks_model_checksum_mismatch`, `tests/models.rs::other_models_still_serve_when_one_is_bad`
 - [ ] 3.4 Refuse `test-tiny-*` models unless `--allow-test-models`; prove with failing test `tests/models.rs::test_models_refused_by_default`
 
@@ -38,12 +41,11 @@ Each group is one PR (under ~500 changed lines). Within a task, write the named 
 - [ ] 5.2 Align faces on five landmarks to 112 × 112 (similarity transform), compute the quality score, run the recogniser and normalise; prove with failing tests `faces::tests::alignment_matches_reference_crop`, `faces::tests::blurred_face_has_lower_quality`
 - [ ] 5.3 Serve `/v1/faces`; prove with failing tests `tests/http.rs::faces_response_has_box_landmarks_and_embedding`, `tests/http.rs::face_model_required_for_faces_route`
 
-## 6. Batching, backpressure, devices and memory limits (`stube-ml`)
+## 6. Batching, backpressure and memory limits (`stube-ml`)
 
 - [ ] 6.1 Add per-model `BatchQueue` (`max_batch`, `batch_wait`, separate text queue) and split results back to requests; prove with failing test `batch::tests::four_concurrent_requests_share_one_inference`
 - [ ] 6.2 Add `max_queue` backpressure with 503 `overloaded` and `Retry-After`; prove with failing test `tests/http.rs::full_queue_is_503_with_retry_after`
 - [ ] 6.3 Add memory accounting from catalog estimates, LRU unload, `idle_unload` and `keep_text_warm`; prove with failing tests `memory::tests::load_over_limit_is_refused_with_memory_limit`, `memory::tests::idle_unload_keeps_text_tower`
-- [ ] 6.4 Add `device` selection (CPU, CUDA, OpenVINO behind Cargo features) with warning and CPU fallback, reported in `/v1/models`; prove with failing test `device::tests::unavailable_provider_falls_back_to_cpu`
 
 ## 7. Golden vectors, thresholds and worker benchmark (`stube-ml`, `ci`)
 
@@ -54,29 +56,27 @@ Each group is one PR (under ~500 changed lines). Within a task, write the named 
 
 ## 8. Schema and configuration in photos (`photos`)
 
-Needs (photos): the `stube-photos` crate with its manifest, configuration section and migration list.
-Requires: core-foundation group 7 ("`stube-db`: pool and migration runner"); search-and-activity group 1 ("Search contracts in stube-sdk").
+Requires: photos group 1 ("Crate scaffold, manifest and configuration"); photos group 2 ("Asset schema and authorization types"); core-foundation group 7 ("`stube-db`: pool and migration runner"); search-and-activity group 1 ("Search contracts in stube-sdk").
 
-- [ ] 8.1 Add migrations +1 (`ml_tables.sql`) and +2 (`ml_recluster_memory.sql`) of D7 to the photos migration list; prove with failing tests `tests/ml_schema.rs::ml_tables_pass_startup_invariants` and `tests/ml_schema.rs::other_household_rows_invisible`
+- [ ] 8.1 Add migrations +1 and +2 after Photos' last migration (`ml_tables.sql`, `ml_recluster_memory.sql`, D7); prove with failing tests `tests/ml_schema.rs::ml_tables_pass_startup_invariants` and `tests/ml_schema.rs::other_household_rows_invisible`
 - [ ] 8.2 Add the `[modules.photos]` keys of the configuration table, `ml_token` in `secret_keys`, catalog resolution of `clip_model`/`face_model`; prove with failing tests `config::tests::unknown_clip_model_names_key`, `config::tests::token_required_when_a_model_is_set`, `config::tests::ml_token_file_variant_works`
 
 ## 9. ML client, fake worker and query embedder (`photos`)
 
-Needs (photos): the `photos/asset` search source.
-Requires: search-and-activity group 7 ("Semantic search and fusion").
+Requires: photos group 14 ("Intelligence hook and face storage"); search-and-activity group 7 ("Semantic search and fusion").
 
 - [ ] 9.1 Wire `MlClient` into the module from configuration and add the `FakeWorker` test harness (`stube-ml-proto` feature `testing`, fixture tags); prove with failing test `ml::tests::fake_worker_embeds_tagged_fixture_deterministically`
 - [ ] 9.2 Contribute the `QueryEmbedder` for the active space (2 s timeout, error code `ml-unavailable`, no logging of the text), none when `clip_model = "none"`; prove with failing tests `search::tests::embedder_registered_for_active_space`, `search::tests::embedder_times_out_after_two_seconds`, `search::tests::no_embedder_when_semantic_off`
-- [ ] 9.3 Add the model check against `/v1/models` (keys and SHA-256) with worker state `ready|degraded|unreachable` cached for 30 s; prove with failing test `ml::tests::other_model_version_is_degraded`
+- [ ] 9.3 Add the model check against `/v1/info` (keys and SHA-256) with worker state `ready|degraded|unreachable` cached for 30 s; prove with failing test `ml::tests::other_model_version_is_degraded`
+- [ ] 9.4 Implement `PhotoIntelligence::info` and `contribute` and register the implementation behind the `intelligence` feature; prove with failing tests `intelligence::tests::info_reports_active_space_and_face_model`, `intelligence::tests::info_is_none_for_models_set_to_none`
 
 ## 10. Asset state, reconcile and the processing job (`photos`)
 
-Needs (photos): asset table with revision and preview fields; `dev.stube.photos.asset.created|updated` events with `revision` and `preview_ready`.
-Requires: jobs-and-events group 1 ("Contracts in stube-sdk"); jobs-and-events group 6 ("Recurring jobs"); jobs-and-events group 13 ("Router and delivery lanes"); blob-storage group 6 ("Blob read endpoint and trait read").
+Requires: photos group 7 ("Sandboxed decoding and derivatives"); photos group 14 ("Intelligence hook and face storage"); jobs-and-events group 1 ("Contracts in stube-sdk"); jobs-and-events group 6 ("Recurring jobs").
 
-- [ ] 10.1 Add subscriber `photos.ml-asset-changed` upserting `ml_asset_state` and enqueueing `photos.ml-process`; prove with failing tests `tests/ml_pipeline.rs::new_image_asset_gets_state_row`, `tests/ml_pipeline.rs::same_revision_does_not_requeue`
-- [ ] 10.2 Add recurring `photos.ml-reconcile` creating missing state rows by keyset (1,000 per transaction); prove with failing test `tests/ml_pipeline.rs::existing_library_is_backfilled`
-- [ ] 10.3 Add `photos.ml-process` claim, inference, write and yield loop (D9 steps 2 to 5) on queue `ml`; prove with failing tests `tests/ml_pipeline.rs::uploaded_photo_gets_embedding`, `tests/ml_pipeline.rs::revision_change_during_inference_is_not_overwritten`, `tests/ml_pipeline.rs::job_yields_after_time_budget`
+- [ ] 10.1 Implement `PhotoIntelligence::preview_ready` upserting `ml_asset_state` per `Wants` and enqueueing `photos.ml-process` in Photos' derive transaction; prove with failing tests `tests/ml_pipeline.rs::preview_ready_creates_state_row`, `tests/ml_pipeline.rs::same_revision_does_not_requeue`, `tests/ml_pipeline.rs::semantic_search_off_queues_no_embedding`
+- [ ] 10.2 Add recurring `photos.ml-reconcile` creating missing state rows through `PhotosStore::assets_page` (1,000 per transaction); prove with failing test `tests/ml_pipeline.rs::existing_library_is_backfilled`
+- [ ] 10.3 Add `photos.ml-process` claim, inference, write and yield loop (D9 steps 2 to 5, previews through `PhotosStore::preview`) on queue `ml`; prove with failing tests `tests/ml_pipeline.rs::uploaded_photo_gets_embedding`, `tests/ml_pipeline.rs::revision_change_during_inference_is_not_overwritten`, `tests/ml_pipeline.rs::job_yields_after_time_budget`
 - [ ] 10.4 Map worker failures to outcomes and per-asset failures with backoff and the 5-failure cut-off; prove with failing tests `tests/ml_pipeline.rs::worker_down_retries_without_failing_assets`, `tests/ml_pipeline.rs::fifth_invalid_image_marks_failed`, `tests/ml_pipeline.rs::disabled_module_runs_no_job`
 
 ## 11. Model changes and reprocessing (`photos`)
@@ -88,11 +88,10 @@ Requires: api-gateway group 1 ("stube-sdk: extractors and route contracts (scope
 
 ## 12. Search documents, person search source and refresh (`photos`)
 
-Needs (photos): document builder hook and the "resubmit asset document" function; search hook passing `mode` and facets.
-Requires: search-and-activity group 4 ("Index submission and drain").
+Requires: photos group 16 ("Search source, facade and status"); search-and-activity group 4 ("Index submission and drain").
 
-- [ ] 12.1 Add embeddings, person names and the `person` facet to asset documents from this change's tables; prove with failing tests `tests/ml_search.rs::description_finds_photo_without_matching_text` (FakeWorker), `tests/ml_search.rs::person_facet_filters_results`, `tests/ml_search.rs::hidden_person_not_in_documents`
-- [ ] 12.2 Add `ml_search_refresh` and job `photos.search-refresh` (200 per transaction); prove with failing test `tests/ml_search.rs::rename_refreshes_asset_documents`
+- [ ] 12.1 Implement `PhotoIntelligence::document_extras` (embedding for the active space while `semantic_search` is on, person names, `person` facet); prove with failing tests `tests/ml_search.rs::description_finds_photo_without_matching_text` (FakeWorker), `tests/ml_search.rs::person_facet_filters_results`, `tests/ml_search.rs::hidden_person_not_in_documents`
+- [ ] 12.2 Add `ml_search_refresh` and job `photos.search-refresh` (200 per transaction through `PhotosStore::resubmit_document`); prove with failing test `tests/ml_search.rs::rename_refreshes_asset_documents`
 - [ ] 12.3 Add the `photos/person` `SearchSource` and `DocumentSource` for named, visible persons; prove with failing tests `tests/ml_search.rs::named_person_is_searchable`, `tests/ml_search.rs::semantic_search_respects_authorization`, `tests/ml_search.rs::rest_and_mcp_search_return_same_photos`
 
 ## 13. Face detection writes, suppressions and model carry-over (`photos`)
@@ -108,9 +107,9 @@ Requires: search-and-activity group 4 ("Index submission and drain").
 
 ## 15. Person type, resolver, visibility and events (`photos`)
 
-Requires: authorization group 1 ("Contracts in stube-sdk"); authorization group 6 ("Listing"); core-foundation group 19 ("Object resolution (`stube-sdk`, `stube`)").
+Requires: photos group 17 ("Object resolution, client surface, settings and membership cleanup"); authorization group 1 ("Contracts in stube-sdk"); authorization group 6 ("Listing"); core-foundation group 19 ("Object resolution (`stube-sdk`, `stube`)"); jobs-and-events group 13 ("Router and delivery lanes").
 
-- [ ] 15.1 Contribute `AuthzTypeDef` `person`, `id_kind!` for `photos/person` and the `EventType`s (`client_visible`, `view`, data without names); prove with failing tests `authz::tests::guest_cannot_view_person`, `events::tests::person_event_data_has_no_name`
+- [ ] 15.1 Contribute `AuthzTypeDef` `person`, `id_kind!` for `photos/person` and the `EventType`s `created|updated|merged|deleted` (`client_visible`, `view`, data without names); prove with failing tests `authz::tests::guest_cannot_view_person`, `events::tests::person_event_data_has_no_name`, `events::tests::merged_event_carries_into`
 - [ ] 15.2 Implement the visible-face rule (pre-filter up to 20,000 visible assets, post-filter with `check_batch` above); prove with failing tests `tests/persons.rs::person_only_in_private_photos_is_hidden`, `tests/persons.rs::post_filter_mode_finds_visible_face`
 - [ ] 15.3 Add the `ObjectResolver` for `photos/person`; prove with failing test `tests/persons.rs::resolver_drops_invisible_person`
 
@@ -127,7 +126,7 @@ Requires: api-gateway group 11 ("Sealed cursors (scope `server`)").
 Requires: api-gateway group 2 ("stube-sdk: conditional requests and pagination types (scope `core`)"); api-gateway group 10 ("Idempotency layer, sealing and sweeper (scope `server`)").
 
 - [ ] 17.1 Add `PATCH /persons/{id}` (merge patch, `If-Match`, events, search refresh); prove with failing tests `tests/persons_api.rs::rename_publishes_updated`, `tests/persons_api.rs::stale_if_match_is_412`, `tests/persons_api.rs::long_name_is_400_with_pointer`, `tests/persons_api.rs::guest_patch_is_403`, `tests/persons_api.rs::patch_retry_replays`
-- [ ] 17.2 Add `POST /persons/{id}/merge`; prove with failing tests `tests/persons_api.rs::merge_moves_faces_and_deletes_sources`, `tests/persons_api.rs::merge_into_itself_is_400`, `tests/persons_api.rs::merge_unknown_source_is_404`, `tests/persons_api.rs::guest_merge_is_403`, `tests/persons_api.rs::merge_retry_moves_once`
+- [ ] 17.2 Add `POST /persons/{id}/merge`; prove with failing tests `tests/persons_api.rs::merge_moves_faces_and_publishes_merged`, `tests/persons_api.rs::merge_into_itself_is_400`, `tests/persons_api.rs::merge_unknown_source_is_404`, `tests/persons_api.rs::guest_merge_is_403`, `tests/persons_api.rs::merge_retry_moves_once`
 - [ ] 17.3 Add `POST /persons/{id}/split` and `PUT /faces/{id}/person`; prove with failing tests `tests/persons_api.rs::split_creates_manual_person`, `tests/persons_api.rs::split_foreign_face_is_400`, `tests/persons_api.rs::split_invisible_face_is_404`, `tests/persons_api.rs::assign_null_rejects_and_requeues`, `tests/persons_api.rs::guest_assign_is_403`, `tests/persons_api.rs::split_retry_creates_one_person`
 - [ ] 17.4 Add `DELETE /persons/{id}` with suppressions; prove with failing tests `tests/persons_api.rs::delete_person_writes_suppressions`, `tests/persons_api.rs::member_delete_is_403`, `tests/persons_api.rs::delete_retry_replays_204`
 - [ ] 17.5 Return 409 `faces-disabled` for mutations while off; prove with failing test `tests/persons_api.rs::mutation_while_off_is_409`
@@ -139,20 +138,19 @@ Requires: api-gateway group 2 ("stube-sdk: conditional requests and pagination t
 
 ## 19. Opt-in, opt-out purge, asset deletion and orphans (`photos`)
 
-Needs (photos): `SettingsSchema` key `face_recognition`; `dev.stube.photos.asset.deleted`.
-Requires: core-foundation group 20 ("Settings (`stube-sdk`, `stube-db`, `stube`)"); core-foundation group 18 ("Module data purge (`stube`)").
+Requires: photos group 5 ("Ingestion subscriber and asset lifecycle"); photos group 17 ("Object resolution, client surface, settings and membership cleanup"); photos group 19 ("Exporter"); jobs-and-events group 13 ("Router and delivery lanes"); core-foundation group 20 ("Settings (`stube-sdk`, `stube-db`, `stube`)"); core-foundation group 18 ("Module data purge (`stube`)").
 
-- [ ] 19.1 Reconcile reacts to `face_recognition` turning on (flag all rows, enqueue processing); prove with failing tests `tests/ml_privacy.rs::faces_off_by_default`, `tests/ml_privacy.rs::opt_in_queues_existing_photos_within_one_reconcile`
-- [ ] 19.2 Add `photos.faces-purge` on opt-out (batches of 1,000, events, search refresh, suppressions kept); prove with failing tests `tests/ml_privacy.rs::opt_out_deletes_all_faces_and_persons`, `tests/ml_privacy.rs::opt_out_keeps_suppressions`
+- [ ] 19.1 Reconcile reacts to `face_recognition` turning on (flag all rows, enqueue processing) and off (stop processing, keep data); prove with failing tests `tests/ml_privacy.rs::faces_off_by_default`, `tests/ml_privacy.rs::opt_in_queues_existing_photos_within_one_reconcile`, `tests/ml_privacy.rs::opt_off_stops_detection_and_keeps_data`
+- [ ] 19.2 Add `DELETE /api/photos/v1/faces` (REST only, household `manage`, `core:admin`, `Replay`, 409 `faces-enabled` while on) and `photos.faces-purge` (batches of 1,000, events, search refresh, suppressions kept); prove with failing tests `tests/ml_privacy.rs::delete_faces_purges_all_faces_and_persons`, `tests/ml_privacy.rs::delete_faces_while_enabled_is_409`, `tests/ml_privacy.rs::delete_faces_denied_for_member`, `tests/ml_privacy.rs::delete_faces_retry_replays_job`, `tests/ml_privacy.rs::purge_keeps_suppressions`, `tests/ml_mcp.rs::no_tool_deletes_all_faces`
 - [ ] 19.3 Add subscriber `photos.ml-asset-deleted` and recurring `photos.ml-orphans`; prove with failing tests `tests/ml_privacy.rs::deleted_asset_removes_faces_and_embeddings`, `tests/ml_privacy.rs::unnamed_empty_person_deleted_named_kept`, `tests/ml_privacy.rs::orphan_rows_swept`
 - [ ] 19.4 Verify module purge and export behaviour; prove with failing tests `tests/ml_privacy.rs::module_purge_removes_all_ml_rows` and `tests/ml_privacy.rs::export_contains_no_embeddings`
 
 ## 20. Intelligence status and MCP tools (`photos`, `mcp`)
 
-Requires: mcp-host group 1 ("Contribution contract in stube-sdk"); mcp-host group 6 ("Core tools and parity harness"); mcp-host group 9 ("Confirmation of destructive tools"); mcp-host group 10 ("Idempotency over MCP").
+Requires: photos group 16 ("Search source, facade and status"); photos group 18 ("MCP tools, resources and parity"); mcp-host group 1 ("Contribution contract in stube-sdk"); mcp-host group 6 ("Core tools and parity harness"); mcp-host group 9 ("Confirmation of destructive tools"); mcp-host group 10 ("Idempotency over MCP").
 
-- [ ] 20.1 Add `GET /api/photos/v1/intelligence` (counts only for `manage`); prove with failing tests `tests/ml_api.rs::member_status_has_no_counts`, `tests/ml_api.rs::admin_status_has_counts`, `tests/ml_api.rs::status_without_scope_is_403`, `tests/ml_api.rs::worker_down_status_unreachable`
-- [ ] 20.2 Add the read-only tools `photos_intelligence_status`, `photos_list_persons`, `photos_get_person`, `photos_list_person_faces`, `photos_list_asset_faces` with parity cases; prove with failing test `tests/ml_mcp.rs::read_tools_match_rest`
+- [ ] 20.1 Implement `PhotoIntelligence::status` filling the `intelligence` section of Photos' `GET /status` and `photos_status` (counts only for `manage`, 2 s probe); prove with failing tests `tests/ml_api.rs::member_status_has_no_counts`, `tests/ml_api.rs::admin_status_has_counts`, `tests/ml_api.rs::status_rest_and_mcp_match`, `tests/ml_api.rs::worker_down_status_unreachable`
+- [ ] 20.2 Add the read-only tools `photos_list_persons`, `photos_get_person`, `photos_list_person_faces`, `photos_list_asset_faces` with parity cases; prove with failing test `tests/ml_mcp.rs::read_tools_match_rest`
 - [ ] 20.3 Add `photos_update_person`, `photos_split_person`, `photos_assign_face`, and the destructive `photos_merge_persons` and `photos_delete_person` (`DeletesData`); prove with failing tests `tests/ml_mcp.rs::write_tools_match_rest`, `tests/ml_mcp.rs::delete_person_needs_confirmation`, `tests/ml_mcp.rs::merge_needs_confirmation`, `tests/ml_mcp.rs::retried_tool_call_runs_once`
 
 ## 21. Performance gate (`photos`, `ml`)
@@ -168,9 +166,23 @@ Requires: api-gateway group 13 ("OpenAPI document (scope `server`)"); api-gatewa
 
 - [ ] 22.1 Regenerate the Dart client for the new photos endpoints and update affected apps; prove with failing test `clients/packages/stube_api/test/photos_persons_test.dart::decodes_person_list_fixture`
 - [ ] 22.2 Update `.claude/skills/stube-module/SKILL.md` with "ML work goes through the `stube-ml` worker via `stube-ml-proto`, on the `ml` queue; never load models in a module"; verify by reading the rendered skill
-- [ ] 22.3 Write `docs/photo-intelligence.md` (operator: profiles, hardware, fetch, offline install, GPU, privacy and opt-in for household admins, model licences and sources); verify by following it on a fresh install in task 23.2
+- [ ] 22.3 Write `docs/photo-intelligence.md` (operator: profiles, hardware, `fetch-models`, offline install, CPU-only limits, privacy, opt-in and `DELETE /faces` for household admins, model licences and sources); verify by following it on a fresh install in task 25.4
 
 ## 23. Integration and verification
 
-- [ ] 23.1 Add an end-to-end test with the tiny models and the real `stube-ml` binary: upload, embedding, semantic search, opt-in, clustering, rename, search by name, opt-out purge; prove with failing test `tests/e2e_photo_intelligence.rs::photo_to_person_search_round_trip`
-- [ ] 23.2 Run `make check` and the project `verify` skill
+- [ ] 23.1 Add an end-to-end test with the tiny models and the real `stube-ml` binary: upload, embedding, semantic search, opt-in, clustering, rename, search by name, `DELETE /faces`; prove with failing test `tests/e2e_photo_intelligence.rs::photo_to_person_search_round_trip`
+
+## 24. Container image
+
+- [ ] 24.1 Add `server/crates/stube-ml/Dockerfile` (D19: digest-pinned bases, `--locked` build, pinned and hash-verified ONNX Runtime CPU library, user 10001, empty `/models`, `ENTRYPOINT ["stube-ml"]`, `CMD ["serve"]`, `HEALTHCHECK` with `stube-ml healthcheck`, `/licenses`); prove with failing tests `deploy/tests/ml_image_test.sh::runs_non_root_with_read_only_root` and `deploy/tests/ml_image_test.sh::has_no_model_files`
+- [ ] 24.2 Make `serve` reach readiness from a pre-seeded `/models` on a network without egress, and `fetch-models` write only under `/models`; prove with failing tests `deploy/tests/ml_image_test.sh::serve_reaches_ready_without_egress` and `deploy/tests/ml_image_test.sh::fetch_models_writes_only_models_dir`
+- [ ] 24.3 Add the CI job building the image on changes under `server/crates/stube-ml*` and running `deploy/tests/ml_image_test.sh` (actions pinned to full SHAs); prove by a scratch commit adding a `.onnx` file to the image, which fails the job
+
+## 25. Search degradation amendment
+
+Requires: search-and-activity group 7 ("Semantic search and fusion"); search-and-activity group 10 ("Search REST, MCP and discovery"); search-and-activity group 11 ("Reindex").
+
+- [ ] 25.1 Give the semantic list a 2-second budget; on an embedder error or timeout, `hybrid` returns lexical-only results with `semantic: false`, `semantic` mode answers 503 `urn:stube:problem:search:semantic-unavailable` with `Retry-After`, and successful hybrid responses carry `semantic: true`; prove with failing tests `query::tests::hybrid_degrades_to_lexical_when_embedder_fails`, `query::tests::semantic_mode_is_503_when_embedder_fails`, `query::tests::slow_embedder_times_out_after_two_seconds`, `query::tests::degraded_results_still_authorization_filtered`
+- [ ] 25.2 Return the `semantic` member identically over REST and `core_search` and update the OpenAPI schema and parity case; prove with failing test `tests/search_api.rs::degraded_search_rest_and_mcp_match`
+- [ ] 25.3 Add the instance job `core.search-space-purge` enqueued at startup for spaces present but not declared (1,000 rows per transaction, then drop the space's HNSW index); prove with failing tests `tests/search_spaces.rs::retired_space_vectors_are_deleted`, `tests/search_spaces.rs::retired_space_index_is_dropped`, `tests/search_spaces.rs::declared_space_untouched`
+- [ ] 25.4 Run `make check` and the project `verify` skill

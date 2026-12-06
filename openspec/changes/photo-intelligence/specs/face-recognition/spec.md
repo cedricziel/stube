@@ -30,23 +30,52 @@ Face detection SHALL run for a household only while its photos household setting
 - **WHEN** face recognition is off and Alice posts to `/api/photos/v1/intelligence/recluster`
 - **THEN** the response is 409 with problem type `urn:stube:problem:photos:faces-disabled`
 
-### Requirement: Turning face recognition off deletes all face data
+### Requirement: Turning face recognition off stops face processing
 
-When `face_recognition` becomes `false`, the photos module SHALL, within 10 minutes, delete every face, face embedding, person, person name and face rejection of the household, publish `dev.stube.photos.person.deleted` for each deleted person, and resubmit the affected search documents. Face suppressions (boxes without embeddings) SHALL be kept so a deleted person is not recreated after a later opt-in. Detection results arriving after the switch SHALL be discarded.
-
-#### Scenario: Opt out
-
-- **WHEN** a household with 40 persons and 5,000 faces turns face recognition off
-- **THEN** within 10 minutes the household has no face or person rows, 40 `dev.stube.photos.person.deleted` events were published, and searching a former person's name returns none of their photos
+When `face_recognition` becomes `false`, photo-intelligence SHALL stop sending the household's images to face models within 10 minutes, discard detection results that arrive after the switch, and answer person and face reads as for a household that never opted in. Existing face data SHALL stay until it is deleted with `DELETE /api/photos/v1/faces`.
 
 #### Scenario: Detection in flight
 
 - **WHEN** a detection batch for the household is running at the moment the setting turns off
-- **THEN** its results are discarded and no face row from it remains after the purge
+- **THEN** its results are discarded and no face row from it is stored
+
+#### Scenario: Reads while off
+
+- **WHEN** face recognition is off and data from before still exists
+- **THEN** `GET /api/photos/v1/persons` returns an empty list and the rows remain until deleted
+
+### Requirement: Deleting all face data
+
+`DELETE /api/photos/v1/faces` SHALL require `manage` on `core/household`, `photos:write` and `core:admin`, support `Idempotency-Key`, refuse while `face_recognition` is `true`, and answer 202 with a job that deletes every face, face embedding, person, name and rejection of the household, publishes `dev.stube.photos.person.deleted` per person, and resubmits the affected search documents. Suppressions SHALL be kept. It is REST only.
+
+#### Scenario: Opt out
+
+- **WHEN** Alice, a household admin, has turned face recognition off and deletes all face data for a household with 40 persons and 5,000 faces
+- **THEN** the response is 202 with `job`; after it completes the household has no face or person rows, 40 `dev.stube.photos.person.deleted` events were published, and searching a former person's name returns none of their photos
+
+#### Scenario: Still enabled
+
+- **WHEN** Alice deletes all face data while face recognition is on
+- **THEN** the response is 409 with problem type `urn:stube:problem:photos:faces-enabled` and nothing is deleted
+
+#### Scenario: Member denied
+
+- **WHEN** Bob, a member without `manage`, deletes all face data
+- **THEN** the response is 403 with problem type `urn:stube:problem:forbidden`
+
+#### Scenario: Retried request
+
+- **WHEN** Alice repeats the delete with the same `Idempotency-Key`
+- **THEN** the first 202 with the same job is replayed and only one purge runs
+
+#### Scenario: Not an MCP tool
+
+- **WHEN** an agent lists the photos MCP tools
+- **THEN** no tool deletes all face data
 
 ### Requirement: Faces are detected, embedded and stored
 
-For each image asset of an opted-in household with a ready preview, the photos module SHALL detect faces with the active face model (`[modules.photos] face_model`, default `faces-yunet-sface`) and store each face with its asset, box, landmarks, scores, embedding and model key. Detections overlapping a suppression of the same asset with IoU ≥ 0.5 SHALL be discarded. A new asset revision SHALL trigger detection again, keeping the person of each new face that overlaps an old face with IoU ≥ 0.5.
+When Photos calls `preview_ready()` with `wants.faces` set, photo-intelligence SHALL detect faces with the active face model (`[modules.photos] face_model`, default `faces-yunet-sface`) and store each face with its asset, box, landmarks, scores, embedding and model key. Detections overlapping a suppression of the same asset with IoU ≥ 0.5 SHALL be discarded. A new asset revision SHALL trigger detection again, keeping the person of each new face that overlaps an old face with IoU ≥ 0.5.
 
 #### Scenario: Faces stored
 
@@ -181,12 +210,12 @@ The `photos/person` type SHALL grant `view` and `edit` to household owners, admi
 
 ### Requirement: Merging persons
 
-`POST /api/photos/v1/persons/{id}/merge` with `{"sources": [1 to 50 person IDs]}` and MCP `photos_merge_persons` SHALL move every face of the sources into the target, keep the target's name (or take the first named source's name), delete the sources, and publish the matching person events. It SHALL require `edit` on the target and every source and support `Idempotency-Key`. Over MCP it is destructive and needs confirmation.
+`POST /api/photos/v1/persons/{id}/merge` with `{"sources": [1 to 50 person IDs]}` and MCP `photos_merge_persons` SHALL move every face of the sources into the target, keep the target's name (or take the first named source's name), remove the sources, publish `dev.stube.photos.person.merged` per source and `updated` for the target. It SHALL require `edit` on the target and every source and support `Idempotency-Key`. Over MCP it is destructive and needs confirmation.
 
 #### Scenario: Merge duplicates
 
 - **WHEN** Alice merges unnamed person B (12 faces) into "Anna" (30 faces)
-- **THEN** "Anna" has 42 faces, B returns 404, and the moved faces keep their assignment kind
+- **THEN** "Anna" has 42 faces, B returns 404, the moved faces keep their assignment kind, and `dev.stube.photos.person.merged` with `data.into` = Anna's ID was published for B
 
 #### Scenario: Merge into itself
 
@@ -316,7 +345,7 @@ When the instance changes `face_model`, the photos module SHALL detect faces aga
 
 ### Requirement: Person events
 
-The photos module SHALL publish `dev.stube.photos.person.created`, `.updated` and `.deleted` with the person's global ID as subject, client visible with read permission `view`. `created` and `updated` carry `hidden` and `revision` but never the name, because a member may hold `view` on a person whose photos they cannot see; clients read the name through the person endpoints, which apply the visible-face rule. `deleted` carries `merged_into` when the person was merged.
+Photo-intelligence SHALL publish `dev.stube.photos.person.created`, `.updated`, `.merged` and `.deleted` with the person's global ID as subject, client visible with read permission `view`. `created` and `updated` carry `hidden` and `revision`; `merged` (published for a merge source instead of `deleted`) carries `into`, the target's global ID. No event carries a name, because `view` on a person does not imply seeing its photos; clients read names through the person endpoints.
 
 #### Scenario: Client sees events only for visible persons
 

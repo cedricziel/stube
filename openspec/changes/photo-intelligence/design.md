@@ -2,7 +2,7 @@
 
 ## Context
 
-Requirements are in `specs/ml-worker`, `specs/photo-embeddings` and `specs/face-recognition`; motivation in proposal.md. The MVP brief is binding, in particular decision 1 (`photos/person`, global IDs, event names), decision 2 (photos indexes Files, derived data belongs to the deriving module) and decision 9 (separate `stube-ml` process over local HTTP, models downloaded at install with pinned checksums, nothing leaves the server, faces opt-in and deletable, embeddings derived, not exported, purged with the module).
+Requirements are in `specs/ml-worker`, `specs/photo-embeddings` and `specs/face-recognition`; motivation in proposal.md. The MVP brief is binding, in particular decision 1 (`photos/person`, global IDs, event names), decision 2 (photos indexes Files, derived data belongs to the deriving module) and decision 9 (separate `stube-ml` process over local HTTP, models downloaded at install with pinned checksums, nothing leaves the server, faces opt-in and deletable, embeddings derived, not exported, purged with the module). The MVP reconciliation (`docs/mvp-reconciliation.md` on `docs/mvp-brief`) is binding too: F2 (this change owns persons, faces and embeddings; Photos' `PhotoIntelligence` hook is the only coupling), F4 (worker image, command and endpoint names, CPU only), F18 (this change amends search degradation) and F26 (the `ml-worker` namespace).
 
 This change uses and does not redefine:
 
@@ -11,10 +11,9 @@ This change uses and does not redefine:
 - authorization: `AuthzTypeDef`, `Authz::check`/`check_batch`/`list_objects`.
 - jobs-and-events: `JobKind`, `RecurringJob`, `EventType`, `EventSubscriber`, `JobCtx`, queues and `stube worker --queues ml`.
 - mcp-host: `ToolSpec`, `ToolAnnotations`, `Exposure`, confirmation of destructive tools, idempotency over MCP, parity cases.
-- blob-storage: `Blobs::read` for previews.
 - search-and-activity: `SearchSource`, `IndexDocument.embeddings`, `EmbeddingSpace`, `QueryEmbedder`, `core.search_embeddings` with one HNSW index per space, hybrid fusion.
 
-The photos module itself (crate, asset table, previews, asset events, search source and document builder, settings schema, exporter, person UI surfaces) is specified in parallel by the `photos` change. Where this design needs something from it, it says so under "Cross-change needs" instead of assuming its shape.
+The photos module itself (crate, assets, previews, the `PhotoIntelligence` hook and `PhotosStore`, search source and document builder, settings schema, `GET /status`, exporter, people UI, the `person=` filter) is specified by the `photos` change. This change reaches Photos data only through that hook (D18).
 
 ## Goals / Non-Goals
 
@@ -38,8 +37,8 @@ The photos module itself (crate, asset table, previews, asset events, search sou
 | crate | kind | owns |
 | --- | --- | --- |
 | `stube-ml-proto` (new) | `helper` | model catalog types and the embedded `models.lock`, wire types of the worker API (serde), the async client used by photos (`MlClient`, `reqwest` + rustls, loopback or configured URL only), and `FakeWorker` (feature `testing`): a deterministic in-process worker for module tests |
-| `stube-ml` (new) | `bin` | `stube-ml serve`, `stube-ml fetch`, `stube-ml bench`; ONNX Runtime sessions, preprocessing, tokenizers, batching; depends on `stube-ml-proto` and no other workspace crate |
-| `stube-photos` (from the photos change) | `module` | everything server-side in this change: tables, jobs, subscribers, routes, tools, the `photos/person` type, the query embedder; depends on `stube-sdk` and `stube-ml-proto` only |
+| `stube-ml` (new) | `bin` | `stube-ml serve`, `stube-ml fetch-models`, `stube-ml healthcheck`, `stube-ml bench`; ONNX Runtime sessions, preprocessing, tokenizers, batching; depends on `stube-ml-proto` and no other workspace crate |
+| `stube-photos` (from the photos change), Cargo feature `intelligence` | `module` | everything server-side in this change, in `stube_photos::intelligence`: the `PhotoIntelligence` implementation, tables, jobs, routes, tools, the `photos/person` type, the query embedder; depends on `stube-sdk` and `stube-ml-proto` only |
 
 Why not a separate `ml` module: decision 1 fixes the module ids and object types, `photos/person` belongs to `photos`, and modules never call each other. Face rows reference assets and person documents feed photos' search documents in the same transaction, which works only inside one module. Why not a core service: only photos needs ML in the MVP; the config rule says a core addition must name two modules that need it.
 
@@ -49,7 +48,7 @@ SDK surface: none changed. No `Module`, `ModuleCtx`, contribution type, web modu
 
 ### D2. Worker runtime: Rust and ONNX Runtime
 
-Chosen: Rust with ONNX Runtime through the `ort` crate (MIT/Apache-2.0; prebuilt runtime binaries, CUDA and TensorRT providers prebuilt, OpenVINO via a custom build; falls back to CPU when a provider cannot initialise) [S12], tokenisation with Hugging Face `tokenizers` (Apache-2.0) from each model's `tokenizer.json` [S13], decoding with `image` and resizing with `fast_image_resize`.
+Chosen: Rust with ONNX Runtime through the `ort` crate (MIT/Apache-2.0; prebuilt runtime binaries; only the CPU execution provider is used in the MVP, GPU providers are out of scope per reconciliation F4) [S12], tokenisation with Hugging Face `tokenizers` (Apache-2.0) from each model's `tokenizer.json` [S13], decoding with `image` and resizing with `fast_image_resize`.
 
 | criterion | Rust + ONNX Runtime | Python (PyTorch or onnxruntime) |
 | --- | --- | --- |
@@ -63,12 +62,13 @@ The deciding factors are one toolchain and the NAS footprint. The risk, preproce
 
 ### D3. Worker API
 
-Base URL `ml_url` (default `http://127.0.0.1:8091`). JSON bodies, `multipart/form-data` for images, errors as RFC 9457 problems with types `urn:stube:problem:ml-worker:<slug>` (a namespace reserved for the worker; see cross-change needs). Bearer token on every route except health and metrics.
+Base URL `ml_url` (default `http://127.0.0.1:8091`). JSON bodies, `multipart/form-data` for images, errors as RFC 9457 problems with types `urn:stube:problem:ml-worker:<slug>` (a namespace reserved for the worker; see cross-change needs). Bearer token on every route except `/healthz`, `/readyz` and `/metrics`. The route and command names follow distribution's container contract (reconciliation F4).
 
 | route | request | response |
 | --- | --- | --- |
-| `GET /v1/health/live` | – | 200 `{"status":"live"}` |
-| `GET /v1/health/ready` | – | 200 or 503 `models-missing` / `checksum-mismatch` with `models` |
+| `GET /healthz` | – | 200 `{"status":"live"}` |
+| `GET /readyz` | – | 200 once every configured model is verified and loaded once; else 503 `models-missing` / `models-loading` / `checksum-mismatch` with `models` |
+| `GET /v1/info` | – | `{"api_version":1,"version","models":[{"key","files":[{"name","sha256"}]}]}` |
 | `GET /v1/models` | – | `{"models":[{"key","task","dimension","licence","device","state","files":[{"name","sha256"}]}]}` |
 | `POST /v1/image-embeddings` | `model`, `image`×1..`max_batch` | `{"model","results":[{"embedding":[…]} \| {"error":"image-invalid" \| "image-too-large" \| "image-unsupported"}]}` |
 | `POST /v1/text-embeddings` | `{"model","texts":[…≤32]}` | `{"model","embeddings":[[…]]}` |
@@ -77,21 +77,21 @@ Base URL `ml_url` (default `http://127.0.0.1:8091`). JSON bodies, `multipart/for
 
 Limits: 32 MiB per image part, 50 megapixels declared size (checked from the header before decoding), 600 MiB per request; texts ≤ 1,000 characters. Images are decoded with EXIF orientation applied (previews from photos are already upright; originals never reach the worker). Embeddings are `f32`, L2-normalised; the server stores image embeddings as `halfvec`. `quality` is a blur-and-pose score: variance of the Laplacian of the aligned 112 × 112 crop, scaled to [0, 1] with the catalog's `blur_reference`, multiplied by a frontal-pose factor from the landmark symmetry.
 
-Worker problem types: `unauthenticated` 401, `validation` 400, `model-unavailable` 404, `batch-too-large` 413, `payload-too-large` 413, `overloaded` 503 (+`Retry-After`), `memory-limit` 503, `models-missing` 503, `checksum-mismatch` 503, `internal` 500. The photos client maps them to job outcomes (D9) and never forwards worker problems to Stube clients.
+Worker problem types: `unauthenticated` 401, `validation` 400, `model-unavailable` 404, `batch-too-large` 413, `payload-too-large` 413, `overloaded` 503 (+`Retry-After`), `memory-limit` 503, `models-missing` 503, `models-loading` 503, `checksum-mismatch` 503, `internal` 500. The photos client maps them to job outcomes (D9) and never forwards worker problems to Stube clients.
 
 Security: the token is ≥ 32 bytes from a `0600` file, compared with `subtle::ConstantTimeEq`. The worker binds to loopback by default; in containers it binds the private network of the app (distribution). TLS is not used on loopback or a private container network; a remote worker over an untrusted network is unsupported (documented). Request bodies live only in memory and are dropped after the batch; logging is restricted by a `tracing` filter test that asserts no field of the request types is recorded.
 
-### D4. Batching, devices and NAS resource limits
+### D4. Batching and NAS resource limits
 
 Per model, one `BatchQueue`: requests enqueue their images and await a oneshot. The runner takes up to `max_batch` images, waiting at most `batch_wait` after the first, preprocesses on a rayon pool of `threads`, runs one ONNX session call and splits the results. Text and image towers have separate queues so queries never wait behind a 16-image batch; the text queue has `max_batch` 32 and `batch_wait` 5 ms.
 
 | setting (env `STUBE_ML_*` or `stube-ml.toml`) | default | note |
 | --- | --- | --- |
-| `listen` | `127.0.0.1:8091` | |
+| `listen` | `127.0.0.1:8091` | `0.0.0.0:8091` in the container image |
 | `token_file` | required | ≥ 32 bytes, mode `0600` |
-| `model_dir` | `/var/lib/stube-ml/models` | read-only at serve time |
+| `model_dir` | `/models` | read-only at serve time |
 | `models` | `default` | profile (`default`, `quality`) or explicit keys |
-| `device` | `cpu` | `cpu`, `cuda`, `openvino`; falls back to CPU |
+| `device` | `cpu` | only `cpu` in the MVP; any other value refuses startup (F4) |
 | `threads` | `min(4, max(1, cores/2))` | intra-op threads per session and preprocessing pool; leaves half a NAS CPU for Postgres and file serving |
 | `max_batch` | 16 | images per inference call |
 | `batch_wait` | 20 ms | |
@@ -102,7 +102,7 @@ Per model, one `BatchQueue`: requests enqueue their images and await a oneshot. 
 
 ONNX Runtime sessions use `GraphOptimizationLevel::Level3`, the CPU memory arena with `arena_extend_strategy = kSameAsRequested` (so idle memory is not held at the batch peak), and inter-op threads 1. The process runs with `nice 10` in the distributed container (distribution) so interactive serving wins on contention. Distribution sets container limits `cpus: 2`, `memory: 3 GiB` by default (cross-change needs).
 
-Server side, the `ml` queue runs with `concurrency = 1` by default (`[jobs.queues.ml]`), so one household's batch is in flight at a time per Stube process and the worker's queue absorbs query traffic; operators with a GPU raise it. Jobs on the `ml` queue may run in `stube worker --queues ml`.
+Server side, the `ml` queue runs with `concurrency = 1` by default (`[jobs.queues.ml]`), so one household's batch is in flight at a time per Stube process and the worker's queue absorbs query traffic. Jobs on the `ml` queue may run in `stube worker --queues ml`.
 
 ### D5. Models and licences
 
@@ -113,7 +113,7 @@ Researched 2026-12-05; sources in "Sources". Every model is an open-weight model
 | `clip-xlmr-b32@1` | image-text | OpenCLIP `xlm-roberta-base-ViT-B-32`, `laion5b_s13b_b90k` [S1] | MIT | 512 | 224 | default: multilingual text tower (XLM-RoBERTa), fast ViT-B/32 image tower |
 | `siglip2-b16@1` | image-text | Google `siglip2-base-patch16-224` [S2][S3] | Apache-2.0 | 768 | 224 | quality profile: better retrieval, multilingual, ~5× the image FLOPs of B/32 |
 | `faces-yunet-sface@1` | face | YuNet `face_detection_yunet_2023mar` [S5] + SFace `face_recognition_sface_2021dec` [S6] | MIT + Apache-2.0 | 128 | 640 longest edge | default: detector < 1 MB, recogniser ~37 MB |
-| `faces-yunet-auraface@1` | face | YuNet + AuraFace v1 (`glintr100.onnx`, ResNet-100 ArcFace-style, trained on commercially usable data) [S7][S8] | MIT + Apache-2.0 | 512 | 640 | quality profile, GPU recommended |
+| `faces-yunet-auraface@1` | face | YuNet + AuraFace v1 (`glintr100.onnx`, ResNet-100 ArcFace-style, trained on commercially usable data) [S7][S8] | MIT + Apache-2.0 | 512 | 640 | quality profile; ~4× the CPU cost of SFace |
 | `test-tiny-clip@1`, `test-tiny-face@1` | both | generated in-repo (seeded random weights, D17) | MIT (ours) | 16 | 32 | tests only; refused by `serve` unless `--allow-test-models` |
 
 Rejected:
@@ -149,7 +149,7 @@ files = [
 ]
 ```
 
-`stube-ml fetch [--models <profile|keys>] [--model-dir]` downloads with rustls, verifies size and SHA-256 while streaming into `<name>.partial`, `fsync`s, renames, and writes `installed.json` with the keys. It is idempotent (verified files are skipped) and resumable (HTTP range). A catalog unit test refuses entries with an empty hash, a URL without an immutable revision, or a licence outside the allow list. `serve` hashes every file at startup (BLAKE3 would be faster, but SHA-256 matches what upstream publishes; ~1 GB hashes in ~3 s on the reference CPU) and refuses mismatches per model, so one bad model does not take down the others.
+`stube-ml fetch-models [--models <profile|keys>] [--model-dir]` (distribution runs it as the one-shot `ml-models` service) downloads with rustls, verifies size and SHA-256 while streaming into `<name>.partial`, `fsync`s, renames, and writes `installed.json` with the keys. It is idempotent (verified files are skipped) and resumable (HTTP range). A catalog unit test refuses entries with an empty hash, a URL without an immutable revision, or a licence outside the allow list. `serve` hashes every file at startup (BLAKE3 would be faster, but SHA-256 matches what upstream publishes; ~1 GB hashes in ~3 s on the reference CPU) and refuses mismatches per model, so one bad model does not take down the others.
 
 ### D7. Schema (`m_photos`, owned by this change)
 
@@ -297,14 +297,14 @@ Default profile total for such a household: ~1.5 GB on disk. Search latency need
 ### D9. Embedding pipeline and model versions
 
 ```
-asset event ──► photos.ml-asset-changed (subscriber) ──► upsert ml_asset_state ──► enqueue photos.ml-process (dedup "process")
-reconcile (every 5 min) ──► create missing state rows (keyset, 1,000 per tx), mark model changes ──┘
-photos.ml-process loop:  claim ≤16 rows (tx 1) → read previews (Blobs::read) → worker calls → write results (tx 2) → repeat
+photos.derive ──► PhotoIntelligence::preview_ready(tx, jobs, asset, wants) ──► upsert ml_asset_state ──► enqueue photos.ml-process (dedup "process")
+reconcile (every 5 min) ──► create missing state rows (PhotosStore paging, 1,000 per tx), mark model and setting changes ──┘
+photos.ml-process loop:  claim ≤16 rows (tx 1) → PhotosStore::preview → worker calls → write results (tx 2) → repeat
 ```
 
-1. **State rows.** The subscriber on `dev.stube.photos.asset.created|updated` (only image assets with `preview_ready`) upserts `ml_asset_state` with the asset's revision; when the revision differs from the stored one it sets `clip_needed` (and `faces_needed` when faces are on), resets failures, and enqueues `photos.ml-process` with `dedup_key = "process"`. Existing assets are covered by the reconcile job (D14), which pages photos' assets by ID and inserts missing rows, so no snapshot backfill of photos' own type is needed.
+1. **State rows.** `preview_ready()` runs inside Photos' derive transaction after the preview is stored. It upserts `ml_asset_state` with the asset's revision; when the revision differs from the stored one it sets `clip_needed` (if `wants.embedding`) and `faces_needed` (if `wants.faces`), resets failures, and enqueues `photos.ml-process` with `dedup_key = "process"` through the `Jobs` handle it is given. No asset event data is read. Existing assets are covered by the reconcile job (D14), which pages Photos' assets through `PhotosStore` and inserts missing rows.
 2. **Claim (tx 1).** `SELECT … FROM ml_asset_state WHERE (clip_needed OR faces_needed) AND next_attempt_at <= now() AND (claimed_until IS NULL OR claimed_until < now()) ORDER BY next_attempt_at, asset_id LIMIT 16 FOR UPDATE SKIP LOCKED`, set `claimed_until = now() + 5 min`, `claim_token = <new>`. Commit.
-3. **Inference (no transaction).** Read each preview through `Blobs::read(scope, asset global ID, preview hash)` (blob-storage's trait read; the job scope comes from `JobCtx::scope()`). Before the first batch of a job, `GET /v1/models` checks that the worker serves the configured keys with the catalog's SHA-256 values; a mismatch returns `Retry { code: "ml-model-mismatch", after: 10 min }` and sets the status to `degraded`. Then one `image-embeddings` call (if any row needs CLIP) and one `faces` call (if any needs faces) for the batch.
+3. **Inference (no transaction).** Read each preview through `PhotosStore::preview(scope, asset)` (the job scope comes from `JobCtx::scope()`); a missing preview marks the row `preview-missing` until the next `preview_ready()`. Before the first batch of a job, `GET /v1/info` checks that the worker serves the configured keys with the catalog's SHA-256 values; a mismatch returns `Retry { code: "ml-model-mismatch", after: 10 min }` and sets the status to `degraded`. Then one `image-embeddings` call (if any row needs CLIP) and one `faces` call (if any needs faces) for the batch.
 4. **Write (tx 2).** For each row whose `claim_token` still matches and whose asset revision is unchanged (else: leave it needed, the newer event already re-flagged it): upsert the embedding for the active key and delete other keys' rows for the asset; write faces (D11); clear the flags; insert the asset into `ml_search_refresh`. Rows with per-image errors increment the failure counter and set `next_attempt_at` with exponential backoff (1 min · 4ⁿ); at 5 failures the flag stays set but `next_attempt_at` is `infinity` and the asset counts as failed.
 5. **Loop and yield.** The handler repeats steps 2 to 4 until no row is due, `cancelled()` fires, or 4 minutes have passed; then it re-enqueues itself if rows remain (dedup), and completes. Fair queuing between households comes from the job system.
 
@@ -316,16 +316,16 @@ Outcomes: worker unreachable or 5xx → `Retry { code: "ml-unavailable" }` with 
 
 - **Space.** `photos-<model id>-v<version>`, for example `photos-clip-xlmr-b32-v1` (512) or `photos-siglip2-b16-v1` (768); matches search's space name pattern. `max_distance` from the catalog (initially 0.9 for CLIP-style cosine distance, calibrated in task 7.3 so unrelated photos are cut off).
 - **Query embedder.** A `QueryEmbedder` contribution for the active space; `embed_query` calls `POST /v1/text-embeddings` with a 2-second timeout and returns `SearchError::Storage("ml-unavailable")` on failure. It is not registered when `clip_model = "none"`. Query text is never logged or stored; the embedder keeps no cache (a per-process LRU of query vectors was rejected: it would hold household query texts in memory longer than needed for little gain).
-- **Asset documents.** The photos search source declares the space, and photos' document builder adds `embeddings: [{space, vector}]` from `ml_asset_embeddings` for the active key, the names of named, visible (not hidden) persons on the asset to the body, and facet `person` with their person IDs. `photos.search-refresh` (dedup `"refresh"`) drains `ml_search_refresh` 200 assets per transaction through photos' "resubmit asset document" function, which bumps the asset's search revision.
+- **Asset documents.** Photos' search source declares the space from `PhotoIntelligence::info().semantic`, and Photos' document builder asks the hook for the asset's extras (`document_extras`, D18): `embeddings: [{space, vector}]` from `ml_asset_embeddings` for the active key (only while `semantic_search` is on), the names of named, visible (not hidden) persons on the asset for the body, and facet `person` with their person IDs. `photos.search-refresh` (dedup `"refresh"`) drains `ml_search_refresh` 200 assets per transaction through `PhotosStore::resubmit_document`, which bumps the asset's search revision.
 - **Person documents.** A `SearchSource` for `photos/person` (permission `view`) indexes named, not hidden persons (title = name, empty body, no embeddings). Its `DocumentSource` pages `ml_persons`. The search hit renders through the person `ObjectResolver`, which applies the visible-face rule (D12), so a person whose photos a member cannot see does not appear as a hit.
 - **Which changes refresh.** Assigning, moving or removing faces, merge, split, rename, hide, delete, opt-out purge: every affected asset goes into `ml_search_refresh` in the same transaction; person documents are submitted or removed in that transaction too.
 
 ### D11. Face pipeline
 
 - **Detection write.** In D9 step 4, for an asset with `faces_needed`: discard detections overlapping a suppression of the asset (IoU ≥ 0.5) and detections below `min_score` or `min_size_px`; then match new detections against the asset's existing faces (any model) by IoU ≥ 0.5 (Hungarian matching on IoU); matched new faces inherit `person_id`, `assignment` and rejections; unmatched new faces are `pending`; old faces are deleted (their persons' `face_count` adjusted). If any face is pending afterwards, enqueue `photos.faces-cluster` (dedup `"cluster"`).
-- **Opt-out race.** Step 4 re-reads `ml_household_state.faces_enabled` with `FOR SHARE` in the write transaction; the opt-out purge updates that row first, so a batch either commits before the purge starts (and is then purged) or sees `false` and discards faces.
+- **Opt-out race.** Step 4 re-reads `ml_household_state.faces_enabled` with `FOR SHARE` in the write transaction; the reconcile job sets it to `false` when the setting turns off, and `DELETE /faces` refuses while the setting is on, so a batch either commits before the switch or discards its faces.
 - **Model change.** Same carry-over by IoU, which is why persons survive a face model switch. Clustering compares only faces of the same `model_key`; a person may temporarily hold faces of both models, and assignment to such a person uses its faces of the new model only.
-- **Thumbnails.** `GET /faces/{id}/thumbnail` reads the asset preview through `Blobs::read`, crops the box expanded by 30 % to a square, resizes to 160 or 320 px and encodes WebP (quality 80). Nothing is stored; an in-process LRU (64 MiB) keyed by `(household, face, revision, size)` avoids re-decoding during scrolling.
+- **Thumbnails.** `GET /faces/{id}/thumbnail` reads the asset preview through `PhotosStore::preview`, crops the box expanded by 30 % to a square, resizes to 160 or 320 px and encodes WebP (quality 80). Nothing is stored; an in-process LRU (64 MiB) keyed by `(household, face, revision, size)` avoids re-decoding during scrolling.
 
 ### D12. Persons: authorization, endpoints and tools
 
@@ -339,11 +339,10 @@ c.add(AuthzTypeDef::new("person")
 
 Persons are household objects with no tuples. On top of `view`, every read applies the **visible-face rule**: a person is shown only if one of its faces is on an asset the caller may `view` on `photos/asset`. Implementation follows search's two modes: if `list_objects(p, "view", "photos/asset")` yields ≤ 20,000 assets, the visible set is joined in SQL (`asset_id = ANY($visible)`); above that (callers who see nearly everything), each listed person's faces are checked with `check_batch` in quality order, 32 at a time, up to 256 per person, and a person with no visible face among them is skipped. Persons are ordered by `face_count` (all faces) descending, then ID; the count itself is never returned, and it orders only persons the caller can see.
 
-`ObjectResolver` for `photos/person`: title = name or "Unnamed person", icon `person`, deep link `/photos/person/{id}`, applying the visible-face rule. `ClientSurface` route `/photos/person/{id}` is photos' (cross-change needs).
+`ObjectResolver` for `photos/person`: title = name or "Unnamed person", icon `person`, deep link `/photos/person/{id}`, applying the visible-face rule. `ClientSurface` route `/photos/person/{id}` and the people UI are Photos'. Status: there is no intelligence endpoint; the `intelligence` section of Photos' `GET /api/photos/v1/status` (and `photos_status`) is filled by `PhotoIntelligence::status` (D18), with counts only for principals holding household `manage`.
 
 | route | `RouteMeta` | authorization | MCP tool |
 | --- | --- | --- | --- |
-| `GET /api/photos/v1/intelligence` | read | household `view`; counts only with `manage` | `photos_intelligence_status` (read-only) |
 | `POST /api/photos/v1/intelligence/reprocess` | write, `extra_scopes: [core:admin]`, `Replay` | household `manage` | none (REST only) |
 | `POST /api/photos/v1/intelligence/recluster` | write, `extra_scopes: [core:admin]`, `Replay` | household `manage` | none (REST only) |
 | `GET /api/photos/v1/intelligence/recluster/{id}` | read, `extra_scopes: [core:admin]` | household `manage`; other household → 404 | none |
@@ -352,6 +351,7 @@ Persons are household objects with no tuples. On top of `view`, every read appli
 | `PATCH /api/photos/v1/persons/{id}` | write, `Replay`, `If-Match` | person `edit` + visible | `photos_update_person` (idempotent) |
 | `DELETE /api/photos/v1/persons/{id}` | write, `Replay` | person `delete` + visible | `photos_delete_person` (destructive, `DeletesData`) |
 | `POST /api/photos/v1/persons/{id}/merge` | write, `Replay` | `edit` on target and sources, all visible | `photos_merge_persons` (destructive, `DeletesData`) |
+| `DELETE /api/photos/v1/faces` | write, `extra_scopes: [core:admin]`, `Replay` | household `manage`; 409 `faces-enabled` while the setting is on | none (REST only) |
 | `POST /api/photos/v1/persons/{id}/split` | write, `Replay` | person `edit`, `view` on each face's asset | `photos_split_person` |
 | `GET /api/photos/v1/persons/{id}/faces` (`cursor`, `limit` ≤ 200) | read | person visible; faces on viewable assets only | `photos_list_person_faces` (read-only) |
 | `GET /api/photos/v1/assets/{id}/faces` | read | `view` on the asset; persons shown only when face recognition is on | `photos_list_asset_faces` (read-only) |
@@ -360,7 +360,7 @@ Persons are household objects with no tuples. On top of `view`, every read appli
 
 Scopes: reads need `photos:read`, writes `photos:write` (gateway `RequireScope`). Every tool sets `rest_counterpart` and has a `ParityCase`. Tool outputs carrying names are `OutputTrust::UserControlled`. Cursors are the gateway's sealed cursors (keyset `(face_count, id)` for persons, `(quality, id)` for faces).
 
-REST only, with reasons: `reprocess` and `recluster` start hours of CPU work for the whole household, are household administration done in Settings, and an agent loop calling them would make the NAS unusable; `thumbnail` returns image bytes, which MCP clients get through the photos asset resources instead.
+REST only, with reasons: `DELETE /faces` deletes a household's biometric data in one call and, like core module purge, is not offered to agents (reconciliation F2); `reprocess` and `recluster` start hours of CPU work for the whole household, are household administration done in Settings, and an agent loop calling them would make the NAS unusable; `thumbnail` returns image bytes, which MCP clients get through the photos asset resources instead.
 
 Behaviour while face recognition is off: reads return empty lists and 404 for single persons; `GET /assets/{id}/faces` returns `[]`; mutations and `reprocess {target: faces}` / `recluster` answer 409 `faces-disabled`.
 
@@ -380,8 +380,8 @@ Re-cluster run (`photos.faces-recluster`, queue `ml`): sets the run `running`; i
 
 ### D14. Privacy, opt-in and opt-out, deletion and portability
 
-- **Opt-in setting.** Household setting `face_recognition` (boolean, default `false`) in photos' `SettingsSchema` (cross-change needs). Core settings emit no event, so the recurring job `photos.ml-reconcile` (`*/5 * * * *`, per household, queue `default`) compares the setting and the configured models with `ml_household_state` and acts: newly on → set `faces_needed` for all state rows (batches of 5,000) and enqueue processing; newly off → set `faces_enabled = false` first, then enqueue `photos.faces-purge`. This bounds both directions to ≤ 10 minutes (5-minute cadence plus processing) as the spec requires. The same job creates missing `ml_asset_state` rows from photos' assets (keyset in `backfill_after`).
-- **Opt-out purge** (`photos.faces-purge`, dedup `"faces-purge"`): deletes in batches of 1,000 rows per transaction: faces (cascading rejections), persons (with `dev.stube.photos.person.deleted` each and search removal), and queues search refreshes for affected assets. Suppressions are kept: they hold four numbers per face and an asset ID, no biometric data, and they keep a deleted person from returning after a later opt-in.
+- **Opt-in setting.** Household setting `face_recognition` (boolean, default `false`) in photos' `SettingsSchema` (cross-change needs). Core settings emit no event, so the recurring job `photos.ml-reconcile` (`*/5 * * * *`, per household, queue `default`) compares the setting (read through `PhotosStore::settings`) and the configured models with `ml_household_state` and acts: newly on → set `faces_needed` for all state rows (batches of 5,000) and enqueue processing; newly off → set `faces_enabled = false` and clear `faces_needed`, so no image reaches a face model any more. This bounds both directions to ≤ 10 minutes (5-minute cadence plus processing). Turning off keeps the data; deleting it is the explicit opt-out below. The same job creates missing `ml_asset_state` rows from photos' assets (keyset in `backfill_after`).
+- **Opt-out: `DELETE /api/photos/v1/faces`** (REST only, household `manage`, 409 `faces-enabled` while the setting is on) enqueues `photos.faces-purge` (dedup `"faces-purge"`), which deletes in batches of 1,000 rows per transaction: faces (cascading rejections), persons (with `dev.stube.photos.person.deleted` each and search removal), and queues search refreshes for affected assets. Suppressions are kept: they hold four numbers per face and an asset ID, no biometric data, and they keep a deleted person from returning after a later opt-in.
 - **Per-person delete** deletes faces and the person in one transaction (persons have ≤ a few thousand faces; larger ones are deleted in the request transaction anyway because the statement timeout is raised to 60 s for this route) and writes one suppression per face.
 - **Asset deletion.** Subscriber `photos.ml-asset-deleted` on `dev.stube.photos.asset.deleted` deletes the asset's embeddings, faces and state in the delivery transaction, decrements counts, deletes unnamed persons left with no faces (with events) and keeps named ones (a name is user data; an empty named person can be deleted by an admin). Suppressions of the asset are deleted too.
 - **Module purge and household deletion.** All `ml_*` tables are `m_photos` tables; photos' purge (default purge or its `PurgeHook`) deletes them, and household deletion removes them with the rest of `m_photos`. Search removes its own rows on `module.purged`.
@@ -390,18 +390,17 @@ Re-cluster run (`photos.faces-recluster`, queue `ml`): sets the run `running`; i
 
 ### D15. Events, jobs and subscribers
 
-Emits (all `client_visible: true`, `read_permission: "view"`): `dev.stube.photos.person.created`, `.updated`, `.deleted`; subject `stube:photos:person:<id>`; data `{revision, hidden}` for created and updated, `{merged_into?}` for deleted; never the name (spec: events). Consumes: `dev.stube.photos.asset.created`, `.updated`, `.deleted` (photos' own events).
+Emits (all `client_visible: true`, `read_permission: "view"`): `dev.stube.photos.person.created`, `.updated`, `.merged`, `.deleted`; subject `stube:photos:person:<id>`; data `{revision, hidden}` for created and updated, `{into}` for merged (published for each merge source instead of `deleted`), `{}` for deleted; never the name. Consumes: `dev.stube.photos.asset.deleted` (Photos' own event; new and changed assets arrive through `preview_ready()`).
 
 | job kind / subscriber | queue | lease / attempts | dedup | trigger |
 | --- | --- | --- | --- | --- |
-| `photos.ml-process` | `ml` | 5 min / 20 | `process` | asset subscriber, reconcile, reprocess |
+| `photos.ml-process` | `ml` | 5 min / 20 | `process` | `preview_ready()`, reconcile, reprocess |
 | `photos.faces-cluster` | `ml` | 5 min / 10 | `cluster` | after detection, after `assign null` |
 | `photos.faces-recluster` | `ml` | 10 min / 5 | `recluster` | `POST …/recluster` |
-| `photos.faces-purge` | `default` | 5 min / 20 | `faces-purge` | reconcile on opt-out |
+| `photos.faces-purge` | `default` | 5 min / 20 | `faces-purge` | `DELETE /faces` |
 | `photos.search-refresh` | `default` | 2 min / 20 | `refresh` | any transaction inserting into `ml_search_refresh` |
 | `photos.ml-reconcile` (recurring `*/5 * * * *`, per household) | `default` | 2 min / 3 | – | schedule |
 | `photos.ml-orphans` (recurring `17 3 * * 0`, per household) | `default` | 10 min / 3 | – | schedule: deletes `ml_*` rows whose asset no longer exists |
-| subscriber `photos.ml-asset-changed` | – | – | – | `dev.stube.photos.asset.created`, `.updated` |
 | subscriber `photos.ml-asset-deleted` | – | – | – | `dev.stube.photos.asset.deleted` |
 
 Error codes used in job outcomes and `last_error`: `ml-unavailable`, `ml-overloaded`, `ml-model-mismatch`, `ml-model-unavailable`, `image-invalid`, `image-too-large`, `image-unsupported`, `preview-missing`.
@@ -423,7 +422,7 @@ Reference hardware: 4-core x86-64 low-power CPU (Intel N100 class, AVX2), 16 GB 
 | person list page (50) at 200k photos | p95 ≤ 150 ms (pre-filter mode) |
 | worker resident memory, default profile, all loaded | ≤ 1.5 GiB |
 
-The quality profile is expected at roughly 2 to 3 photos/s for SigLIP 2 on the same CPU (about a day for 200k) and is recommended with a GPU. Targets are checked by `stube-ml bench` and the photos perf test (task group 21) on reference hardware before release; CI runs the same tests scaled down (20k assets, tiny models) as regression gates with budgets derived from its own baseline.
+The quality profile is expected at roughly 2 to 3 photos/s for SigLIP 2 on the same CPU (about a day for 200k); it suits instances that accept a slower first backfill. Targets are checked by `stube-ml bench` and the photos perf test (task group 21) on reference hardware before release; CI runs the same tests scaled down (20k assets, tiny models) as regression gates with budgets derived from its own baseline.
 
 ### D17. Testing
 
@@ -432,6 +431,37 @@ The quality profile is expected at roughly 2 to 3 photos/s for SigLIP 2 on the s
 - **FakeWorker.** `stube-ml-proto` feature `testing` provides an axum server implementing the worker API deterministically: image embeddings are derived from a tag embedded in the fixture image's XMP (`stube-test:concept`) mapped to fixed unit vectors; faces from tags `stube-test:faces="id@x,y,w,h;…"` mapped to per-identity unit vectors plus seeded noise. Photos tests (clustering, merge/split, model change carry-over, opt-out) use it, so they are fast and exact.
 - **Clustering fixtures.** Seeded synthetic embedding sets (3, 10 and 200 identities with intra-identity noise, plus outliers) test assign and seed rules, rejection, determinism and re-cluster ID reuse without images.
 - **Authorization, parity, idempotency.** Every route has a denied test, each tool a parity case through mcp-host's harness, each mutation an `Idempotency-Key` retry test.
+
+### D18. Integration through the `PhotoIntelligence` hook
+
+Photos defines the hook in `stube_photos::intelligence` and registers this change's implementation with `PhotosModule::builder().intelligence(..)` when the `intelligence` feature is on (photos D13). The hook is crate-internal, so it is not module contract surface and needs no WIT mapping. This change implements:
+
+| member | called by | does |
+| --- | --- | --- |
+| `info()` | Photos at startup and per status read | active semantic space (name, dimension) and face model key, or `None` when a model is `none` |
+| `contribute(c)` | Photos' `contribute` | job kinds, recurring jobs, the asset-deleted subscriber, the `photos/person` `AuthzTypeDef`, `ObjectResolver`, `EventType`s, `SearchSource`, `QueryEmbedder`, routes and tools of this change |
+| `preview_ready(tx, jobs, asset, wants)` | Photos' derive job, in its final transaction | upsert `ml_asset_state`, enqueue `photos.ml-process` (D9) |
+| `status(scope, principal)` | Photos' `GET /status` and `photos_status` | the `intelligence` section; counts only for household `manage`; worker state from a 30 s cache with a 2 s probe timeout |
+| `document_extras(tx, asset)` | Photos' document builder | embedding for the active space, person names, `person` facet (D10) |
+
+Everything else it needs from Photos goes through `PhotosStore`: `preview`, `assets_page`, `settings`, `resubmit_document`. It reads no asset event data for previews (reconciliation F2).
+
+### D19. Container image
+
+`server/crates/stube-ml/Dockerfile`, built by distribution's release pipeline from this context with the same version tag as the server image:
+
+- Stages: `build` (Rust image at the `rust-toolchain.toml` version, by digest; `cargo build --release --locked -p stube-ml`; the ONNX Runtime CPU library at a pinned version, verified by hash) and `runtime` (`debian:trixie-slim` by digest, `ca-certificates` for `fetch-models`, the binary and `libonnxruntime.so`, `/licenses/*` with ONNX Runtime's licence and the catalog's model licence texts).
+- `useradd -u 10001`, `USER 10001:10001`; `/models` exists, is owned by that user and is empty; no `.onnx` file anywhere in the image; works with a read-only root filesystem (`fetch-models` writes only under `/models`, `serve` writes nothing).
+- `ENTRYPOINT ["stube-ml"]`, `CMD ["serve"]`; listen `0.0.0.0:8091`; `HEALTHCHECK` runs `stube-ml healthcheck` (no shell, probes `/readyz`, exit 0 or 1 within 3 s).
+- CPU only (F4); no CUDA variant in the MVP.
+- Tests in `deploy/tests/ml_image_test.sh`, run in CI on changes under `server/crates/stube-ml*`: non-root with read-only root, no model files, `serve` reaches readiness without egress with `/models` pre-seeded with the tiny test models (`--allow-test-models`).
+
+### D20. Search degradation amendment
+
+This change amends search-and-activity's query path in `stube-search` (reconciliation F18), as its own task group:
+
+- **Embedder failure.** The semantic list gets a 2-second budget. If `embed_query` errors or times out, `hybrid` mode returns the lexical list alone with `semantic: false` (REST and `core_search`); `semantic` mode returns 503 `urn:stube:problem:search:semantic-unavailable` with `Retry-After: 30`. The existing 400 for a space without an embedder stays. Responses carry `semantic: true` when the semantic list was used. Metric `stube_search_semantic_degraded_total`.
+- **Retired spaces.** At startup, the server enqueues the instance job `core.search-space-purge` for each space present in `core.search_embeddings` but not declared; it deletes the space's rows in batches of 1,000 per transaction and then drops `search_embeddings_hnsw_<name>`. Discovery lists only declared spaces.
 
 ### Configuration
 
@@ -453,6 +483,7 @@ The quality profile is expected at roughly 2 to 3 photos/s for SigLIP 2 on the s
 | --- | --- | --- |
 | `urn:stube:problem:photos:faces-disabled` | 409 | face mutation, `reprocess {faces}` or `recluster` while the household has not opted in |
 | `urn:stube:problem:photos:recluster-in-progress` | 409 | a run is queued or running |
+| `urn:stube:problem:photos:faces-enabled` | 409 | `DELETE /faces` while `face_recognition` is on |
 | `urn:stube:problem:ml-worker:*` | see D3 | worker API only; never returned by Stube |
 
 Core types used: `validation` 400, `unauthenticated` 401, `forbidden` 403, `household-required` 403, `not-found` 404, `conflict` 409 (idempotency in flight), `precondition-failed` 412, `idempotency-key-reused` 422.
@@ -460,40 +491,26 @@ Core types used: `validation` 400, `unauthenticated` 401, `forbidden` 403, `hous
 ### Owned schema, events and portability (config rules)
 
 - Schema `m_photos` (shared with photos), tables `ml_household_state`, `ml_asset_state`, `ml_asset_embeddings`, `ml_persons`, `ml_faces`, `ml_face_rejections`, `ml_face_suppressions`, `ml_recluster_runs`, `ml_recluster_memory`, `ml_search_refresh`.
-- CloudEvents emitted: `dev.stube.photos.person.created|updated|deleted`. Consumed: `dev.stube.photos.asset.created|updated|deleted`.
+- CloudEvents emitted: `dev.stube.photos.person.created|updated|merged|deleted`. Consumed: `dev.stube.photos.asset.deleted`.
 - Portability: names and named face regions leave through photos' XMP sidecars (MWG Regions); embeddings and faces are derived and not exported. On disk outside PostgreSQL: the worker's model directory (ONNX files, `tokenizer.json`, licence and notice files, `installed.json`), owned by distribution's model volume.
 
 ## Cross-change needs
 
-From **photos** (written in parallel; to become `Requires:` lines once its tasks.md exists):
+From **photos** (cited by `Requires:` lines in tasks.md; ownership per reconciliation F2):
 
-1. Crate `stube-photos` with capabilities `db, blobs, search, jobs, events, mcp, authz`; this change appends migrations, contributions and config keys to it and adds `ml_token` to `Manifest.secret_keys`.
-2. An asset table readable within the module with: asset ID, kind (image/video), revision (bigint, bumped on content or orientation change), preview blob hash with `preview_ready`, deleted state; keyset paging by ID for backfill. Previews upright (EXIF orientation applied), long edge ≥ 1440 px, JPEG or WebP; videos get a poster preview (then they are embedded like images).
-3. Events `dev.stube.photos.asset.created|updated|deleted` with `data.revision` and `data.preview_ready`, and an `updated` event when the preview becomes ready.
-4. `photos/person` is owned here: photos must not define its own `AuthzTypeDef`, `ObjectResolver`, `id_kind!` or events for `person`; photos provides the `ClientSurface` route `/photos/person/{id}` and the people UI.
-5. `SettingsSchema` household key `face_recognition` (boolean, default `false`, writable with household `manage`).
-6. The `photos/asset` `SearchSource` declares the active photos space (D10) and the document builder includes the embedding, person names and `person` facet from this change's tables; a module-internal "resubmit asset document" function that bumps the asset's search revision; the photos search hook passes `mode` and facet filters through to `Search::query`.
-7. Timeline and asset list filter `person=<id>` backed by `ml_faces` (photos' endpoint, applying its own visibility).
-8. Exporter writes MWG face regions with names into XMP sidecars for named, visible persons.
-9. Purge covers the `ml_*` tables (default purge does, if photos adds no `PurgeHook`; otherwise its hook must include them).
+1. Crate `stube-photos` with the Cargo feature `intelligence` and capabilities `db, blobs, search, jobs, events, mcp, authz`; this change appends migrations after Photos' last one, contributions through `PhotoIntelligence::contribute`, config keys, and `ml_token` in `Manifest.secret_keys`.
+2. The `PhotoIntelligence` hook (D18) with the members this change implements: `info`, `contribute`, `preview_ready`, `status` (fills the `intelligence` section of `GET /status`) and `document_extras` (embedding, person names and `person` facet for the asset document). Photos calls `preview_ready` after each new preview, including on a new revision.
+3. `PhotosStore` with `preview`, `assets_page` (keyset over image assets with revision), `settings` (`Wants`) and `resubmit_document`. Previews upright, long edge ≥ 1440 px, JPEG or WebP; videos get a poster preview.
+4. `dev.stube.photos.asset.deleted` (only the subject is read).
+5. Photos defines no `photos/person` type, resolver, events, tables, people or face endpoints, `DELETE /faces` or person MCP tools; it keeps the people UI, the route `/photos/person/{id}`, the `person=` filter on `GET /assets` backed by `ml_faces`, and the MWG export of named face regions.
+6. `SettingsSchema` household keys `face_recognition` (default `false`) and `semantic_search` (default `true`).
+7. Purge covers the `ml_*` tables (Photos' default purge, no `PurgeHook`).
 
-From **search-and-activity** (amendments):
+From **search-and-activity**: nothing left open. The embedder-failure degradation and the retired-space cleanup are implemented by this change's group "Search degradation amendment" (D20, reconciliation F18). Optional, not required: storing vectors as `halfvec` (D8).
 
-1. Embedder failure: in `hybrid` mode, an error from `QueryEmbedder::embed_query` (or a timeout of 2 s) degrades to lexical-only results with 200 and a response flag `semantic: false`; in `semantic` mode it returns 503 `urn:stube:problem:search:semantic-unavailable` (today that type is 400 and only covers a missing embedder).
-2. Vectors of spaces no longer declared at startup are deleted by a background job (after a model switch, `core.search_embeddings` would otherwise keep the old space's rows and its HNSW index); the stale per-space index is dropped.
-3. Optional: store vectors as `halfvec` to halve memory (D8 sizing).
+From **distribution** (reconciliation F4): generating `ml_token` into `/keys/ml.token` and mounting it into `stube` (`STUBE_MODULES__PHOTOS__ML_TOKEN_FILE`) and `ml`; `STUBE_MODULES__PHOTOS__ML_URL=http://ml:8091`; the one-shot `ml-models` service running `stube-ml fetch-models --models <profile>`; the TrueNAS question "Photo intelligence: off / default / quality" mapped to `clip_model`/`face_model` and the profile; no egress for `ml` at serve; default limits `cpus: 2`, `memory: 3 GiB`; PostgreSQL `shared_buffers` ≥ 1 GB and `maintenance_work_mem` ≥ 512 MB (D8). The image itself is built from this change's group "Container image" (D19).
 
-From **distribution**:
-
-1. A `stube-ml` container image (CPU) and an optional CUDA variant; the TrueNAS app question "Photo intelligence: off / default / quality".
-2. A model volume; an install/upgrade step running `stube-ml fetch --models <profile>` before the worker starts; offline installs supported by pre-seeding the volume.
-3. Token file generated at install, mounted `0600` into both containers; `ml_url` pointing at the worker on the app's private network; no egress route for the worker container at runtime.
-4. Default limits `cpus: 2`, `memory: 3 GiB`, `nice 10` for the worker; PostgreSQL with pgvector ≥ 0.8, `shared_buffers` ≥ 1 GB and `maintenance_work_mem` ≥ 512 MB (D8).
-5. Queue configuration `[jobs.queues.ml] concurrency = 1` (raise with GPU); optional `stube worker --queues ml` process.
-
-From **core-foundation**: reserve the problem namespace `urn:stube:problem:ml-worker:` (and so the module id `ml-worker`) so no module can claim it.
-
-Not needed, considered: a core settings-changed event would let opt-out start immediately instead of within 5 minutes; the reconcile job meets the spec without it.
+From **core-foundation**: the reservation of module id `ml-worker` (and so the namespace `urn:stube:problem:ml-worker:`) is implemented by this change in task 2.6 (reconciliation F26).
 
 ## Risks / Trade-offs
 
@@ -513,7 +530,7 @@ Not needed, considered: a core settings-changed event would let opt-out start im
 1. Land the worker (groups 1 to 7) at any time; it is unused until photos is configured with `ml_url`.
 2. With the photos change in place, migrations +1 and +2 create the `ml_*` tables (forward-only, schema-only).
 3. On first start with a worker, the reconcile job creates state rows and the backfill runs; no manual step. Face recognition stays off until a household opts in.
-4. Model switch: change `clip_model`/`face_model`, run `stube-ml fetch` for the new profile, restart both; re-processing runs in the background.
+4. Model switch: change `clip_model`/`face_model`, run `stube-ml fetch-models` for the new profile, restart both; re-processing runs in the background.
 5. Rollback: restore the pre-upgrade backup and start the previous binaries (core-foundation D6). The previous binary refuses a database whose `m_photos` migrations it does not know, so a rollback always goes through the backup, as for every change. Stopping the worker or setting both models to `none` disables the feature without a rollback.
 
 ## Open Questions

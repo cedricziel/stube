@@ -8,7 +8,7 @@ Makes every photo findable by describing it in words, in the household's own lan
 
 ### Requirement: New and changed photos are embedded
 
-When photos reports an image asset with a ready preview (new, or with a new revision), the photos module SHALL compute its image embedding with the active image-text model (`[modules.photos] clip_model`, default `clip-xlmr-b32`) in a background job on the `ml` queue, and store it with the model key and the asset revision it came from. Assets from managed storage and external mounts SHALL be treated alike.
+When Photos calls the intelligence hook's `preview_ready()` for an asset (new, or with a new revision) with `wants.embedding` set, photo-intelligence SHALL compute its image embedding with the active image-text model (`[modules.photos] clip_model`, default `clip-xlmr-b32`) in a background job on the `ml` queue, and store it with the model key and asset revision. Managed and external-mount assets SHALL be treated alike.
 
 #### Scenario: Uploaded photo becomes searchable
 
@@ -23,7 +23,7 @@ When photos reports an image asset with a ready preview (new, or with a new revi
 #### Scenario: Existing library backfilled
 
 - **WHEN** the worker is first connected to an instance whose household already has 10,000 photos
-- **THEN** every asset with a ready preview is embedded without any user action, and `GET /api/photos/v1/intelligence` reports `semantic.pending` decreasing to 0
+- **THEN** every asset with a ready preview is embedded without any user action, and the `intelligence` section of `GET /api/photos/v1/status` reports `semantic.pending` decreasing to 0
 
 #### Scenario: Worker unavailable
 
@@ -34,6 +34,11 @@ When photos reports an image asset with a ready preview (new, or with a new revi
 
 - **WHEN** the worker answers `image-invalid` for an asset five times
 - **THEN** the asset is marked failed for the active model, it is counted in `semantic.failed`, and it is not retried until an administrator requests a reprocess or the asset changes
+
+#### Scenario: Household turned semantic search off
+
+- **WHEN** the household setting `semantic_search` is `false` and a photo's preview becomes ready
+- **THEN** `preview_ready()` queues no embedding for it
 
 #### Scenario: Module disabled
 
@@ -57,7 +62,7 @@ Every stored image embedding SHALL record its model key. When the instance switc
 #### Scenario: Worker serves another model version
 
 - **WHEN** the server expects `clip-xlmr-b32@1` but `/v1/models` reports `clip-xlmr-b32@2`
-- **THEN** no embedding is stored, jobs retry with error code `ml-model-mismatch`, and `GET /api/photos/v1/intelligence` reports `worker.state` `degraded` with the expected and actual keys
+- **THEN** no embedding is stored, jobs retry with error code `ml-model-mismatch`, and the status `intelligence` section reports `worker.state` `degraded` with the expected and actual keys
 
 #### Scenario: Semantic search off
 
@@ -86,7 +91,7 @@ The photos module SHALL register a query embedder for the active model's space (
 #### Scenario: Query embedding fails
 
 - **WHEN** the worker is unreachable during a `hybrid` search
-- **THEN** the query embedder returns an error within 2 seconds, and the search behaves as search-and-activity specifies for an embedder failure (see design "Cross-change needs"), without a 5xx from the photos module
+- **THEN** the query embedder returns an error within 2 seconds, and the search answers 200 with lexical results and `semantic: false` (requirement "Unified search degrades when the query embedder fails")
 
 #### Scenario: Query text not retained
 
@@ -114,8 +119,8 @@ When face recognition is on for the household, each asset search document SHALL 
 
 #### Scenario: Faces off removes names
 
-- **WHEN** the household turns face recognition off
-- **THEN** after the opt-out purge completes, no photos search document contains a person name or `person` facet, and no `photos/person` document remains
+- **WHEN** a household admin deletes all face data with `DELETE /api/photos/v1/faces`
+- **THEN** after the purge completes, no photos search document contains a person name or `person` facet, and no `photos/person` document remains
 
 #### Scenario: Hidden person
 
@@ -141,34 +146,34 @@ Image embeddings SHALL be rebuildable from the photos and the models alone. They
 - **WHEN** the household owner purges the photos module's data
 - **THEN** every embedding, face, person and processing-state row of the household in `m_photos` is deleted
 
-### Requirement: Intelligence status
+### Requirement: Intelligence section of the Photos status
 
-`GET /api/photos/v1/intelligence` and MCP `photos_intelligence_status` SHALL report for the caller's household: semantic search availability and model key, face recognition state and model key, and the worker state (`ready`, `degraded`, `unreachable`) with its models. Only principals with `manage` on `core/household` SHALL also see processed, pending and failed counts and the active re-cluster run.
+Photo-intelligence SHALL fill the `intelligence` section of Photos' `GET /api/photos/v1/status` (and its MCP counterpart `photos_status`) through the intelligence hook: semantic availability and model key, face recognition state and model key, and the worker state (`ready`, `degraded`, `unreachable`). Only principals with `manage` on `core/household` SHALL also see processed, pending and failed counts and the active re-cluster run. Photo-intelligence SHALL add no status endpoint of its own.
 
 #### Scenario: Member view
 
-- **WHEN** Bob, a member, reads the status
-- **THEN** the response has `semantic.enabled`, `semantic.model`, `faces.enabled`, `worker.state` and no `processed`, `pending` or `failed` members
+- **WHEN** Bob, a member, reads `GET /api/photos/v1/status`
+- **THEN** its `intelligence` section has `semantic.enabled`, `semantic.model`, `faces.enabled`, `worker.state` and no `processed`, `pending` or `failed` members
 
 #### Scenario: Admin view
 
 - **WHEN** Alice, a household admin, reads the status during a backfill
-- **THEN** the response includes `semantic.processed`, `semantic.pending` and `semantic.failed`, and for faces the same plus `persons`
+- **THEN** the `intelligence` section includes `semantic.processed`, `semantic.pending` and `semantic.failed`, and for faces the same plus `persons`
 
 #### Scenario: Same result over REST and MCP
 
-- **WHEN** Alice reads the status through REST and through `photos_intelligence_status`
-- **THEN** both return the same object
-
-#### Scenario: Not a member
-
-- **WHEN** a token bound to another household reads the status
-- **THEN** it sees only its own household's status, and an unauthenticated request gets 401 `urn:stube:problem:unauthenticated`
+- **WHEN** Alice reads the status through REST and through `photos_status`
+- **THEN** both carry the same `intelligence` section
 
 #### Scenario: Missing scope
 
 - **WHEN** a token without `photos:read` reads the status
-- **THEN** the response is 403 with problem type `urn:stube:problem:forbidden`
+- **THEN** the response is 403 with problem type `urn:stube:problem:forbidden` and no intelligence data is computed
+
+#### Scenario: Worker down
+
+- **WHEN** the worker does not answer within 2 seconds while the status is read
+- **THEN** the status is 200 with `worker.state` `unreachable`
 
 ### Requirement: Reprocessing on request
 
@@ -198,3 +203,36 @@ Image embeddings SHALL be rebuildable from the photos and the models alone. They
 
 - **WHEN** the body is `{"target":"ocr"}`
 - **THEN** the response is 400 with problem type `urn:stube:problem:validation` and pointer `/target`
+
+### Requirement: Unified search degrades when the query embedder fails
+
+When a query embedder returns an error or takes longer than 2 seconds, search in `hybrid` mode (the default) SHALL answer 200 with lexical-only ranking and the response member `semantic: false`; in `semantic` mode it SHALL answer 503 with problem type `urn:stube:problem:search:semantic-unavailable` and `Retry-After`. A successful hybrid response SHALL carry `semantic: true`. This amends search-and-activity's search API.
+
+#### Scenario: Worker down during hybrid search
+
+- **WHEN** the ML worker is stopped and Alice searches `Strand` through `GET /api/v1/search`
+- **THEN** the response is 200 with lexical results from Files, Photos and Music and `semantic: false`
+
+#### Scenario: Semantic mode while down
+
+- **WHEN** the worker is stopped and a client requests `mode=semantic`
+- **THEN** the response is 503 with problem type `urn:stube:problem:search:semantic-unavailable` and `Retry-After`
+
+#### Scenario: Same result over REST and MCP
+
+- **WHEN** the worker is stopped and Alice runs the same query through `GET /api/v1/search` and `core_search`
+- **THEN** both return the same lexical items and `semantic: false`
+
+#### Scenario: Authorization unchanged
+
+- **WHEN** the worker is stopped and Bob searches for a term that matches Alice's private photo
+- **THEN** Bob's lexical results do not contain it
+
+### Requirement: Vectors of retired spaces are removed
+
+When an embedding space is no longer declared by any search source or query embedder at startup, search SHALL delete that space's vectors from every household in background batches and drop the space's index once empty. This amends search-and-activity's storage.
+
+#### Scenario: Model switch cleans up
+
+- **WHEN** the instance switches from `clip-xlmr-b32` to `siglip2-b16` and restarts
+- **THEN** the vectors of space `photos-clip-xlmr-b32-v1` are deleted in batches and its HNSW index is dropped, while `photos-siglip2-b16-v1` is served
