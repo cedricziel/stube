@@ -117,18 +117,40 @@ impl HouseholdModules for AllModulesOn {
     }
 }
 
+/// Every household active and every module on.
+struct AllActive;
+
+impl crate::household::HouseholdStatus for AllActive {
+    fn active(
+        &self,
+        _: HouseholdId,
+        _: Option<stube_sdk::AccountId>,
+    ) -> BoxFuture<'_, Result<bool, Problem>> {
+        Box::pin(async { Ok(true) })
+    }
+}
+
+/// A household binding that lets every household through with every module on.
+pub(crate) fn binding() -> crate::HouseholdBinding {
+    crate::HouseholdBinding::with_status(Arc::new(AllActive), Arc::new(AllModulesOn))
+}
+
 /// A context for `module` without any declared service.
 pub(crate) fn ctx(module: &'static str) -> ModuleCtx {
-    let manifest = Manifest::new(module, "0.1.0").contract("^1");
+    ctx_builder(&Manifest::new(module, "0.1.0").contract("^1"))
+        .build()
+        .unwrap()
+}
+
+/// A context builder for `manifest`'s module with the services every context needs.
+pub(crate) fn ctx_builder(manifest: &Manifest) -> ModuleCtxBuilder {
     ModuleCtxBuilder::new(
-        &manifest,
+        manifest,
         serde_json::Value::Null,
-        ModuleMetrics::new(module, Arc::new(SharedMetrics::default())),
+        ModuleMetrics::new(manifest.id, Arc::new(SharedMetrics::default())),
     )
     .sealer(Arc::new(NoSealer))
     .household_modules(Arc::new(AllModulesOn))
-    .build()
-    .unwrap()
 }
 
 /// Sends `method path` with `headers` and returns status, headers and body text.

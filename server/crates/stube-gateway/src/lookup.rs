@@ -179,7 +179,11 @@ mod tests {
     fn app(modules: Vec<TestModule>) -> Router {
         RouteTable::build(&contributions(modules).unwrap())
             .unwrap()
-            .router(&ctx, &crate::testing::verifiers())
+            .router(
+                &ctx,
+                &crate::testing::verifiers(),
+                &crate::testing::binding(),
+            )
     }
 
     #[tokio::test]

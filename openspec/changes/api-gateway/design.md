@@ -114,18 +114,16 @@ Dispatch: `Bearer` → `TokenVerifier`; `Basic` → `AppPasswordVerifier` only w
 
 ### 6. Household binding and module enablement
 
-For a principal with `household_id`, one `InstanceTx` query (cached per (household, account, module) for 30 s):
+For a principal with `household_id`, one `InstanceTx` query (cached per (household, account) for 30 s):
 
 ```sql
 SELECT h.deleted_at IS NULL                                               AS active,
        ($2::uuid IS NULL OR EXISTS (SELECT 1 FROM core.memberships m
-                                    WHERE m.household_id = h.id AND m.account_id = $2)) AS member,
-       ($3::text IS NULL OR COALESCE((SELECT enabled FROM core.household_modules hm
-                                      WHERE hm.household_id = h.id AND hm.module_id = $3), $4)) AS module_on
+                                    WHERE m.household_id = h.id AND m.account_id = $2)) AS member
 FROM core.households h WHERE h.id = $1;
 ```
 
-`$2` = account id for `User` and `Agent`, NULL otherwise; `$3` = route owner (NULL for core); `$4` = the module's `default_enabled`. No row, `!active` or `!member` → 401 `unauthenticated` (`invalid_token`); `!module_on` → 404 `not-found`. The membership clause lands in group 18 (after identity creates `core.memberships`) and is unconditional from then on; before that, group 7 ships the query without it (review finding 13: no runtime `to_regclass` switch). The layer inserts `Principal` into extensions and sets no session state; handlers build a `TxScope` from the principal (R21).
+`$2` = account id for `User` and `Agent`, NULL otherwise. No row, `!active` or `!member` → 401 `unauthenticated` (`invalid_token`). For a module route (owner other than `core`), the layer then asks core-foundation's `HouseholdModules::is_enabled(household, owner)`; `false` → 404 `not-found` (bare on protocol routes). That service owns the rule (instance switch, household choice, `default_enabled`) and its 5 s cache, so a toggle is seen within the 5 s that core-foundation promises; caching it here for 30 s would break that bound. The membership clause lands in group 18 (after identity creates `core.memberships`) and is unconditional from then on; before that, group 7 ships the query without it (review finding 13: no runtime `to_regclass` switch). The layer inserts `Principal` into extensions and sets no session state; handlers build a `TxScope` from the principal (R21).
 
 ### 7. Rate limiting
 

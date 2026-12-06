@@ -256,7 +256,11 @@ mod tests {
             );
         });
         let table = RouteTable::build(&contributions(vec![files, calendar]).unwrap()).unwrap();
-        with_error_rendering(table.router(&ctx, &crate::testing::verifiers()))
+        with_error_rendering(table.router(
+            &ctx,
+            &crate::testing::verifiers(),
+            &crate::testing::binding(),
+        ))
     }
 
     fn problem_type(headers: &HeaderMap, body: &str) -> String {

@@ -20,6 +20,8 @@ http-body-util = "0.1.5"
 # route axum would refuse fails startup with an error instead of a panic.
 matchit = "0.8.4"
 serde.workspace = true
+sqlx = { workspace = true, features = ["postgres", "uuid"] }
+stube-db.workspace = true
 stube-sdk.workspace = true
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["time"] }
@@ -33,6 +35,7 @@ uuid.workspace = true
 axum = { version = "0.8.9", default-features = false, features = ["json", "matched-path"] }
 http-body-util = { version = "0.1.5", features = ["channel"] }
 serde_json.workspace = true
+stube-db = { workspace = true, features = ["testing"] }
 stube-sdk = { workspace = true, features = ["core-mint"] }
 tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "test-util"] }
 tower = { version = "0.5.3", features = ["util"] }

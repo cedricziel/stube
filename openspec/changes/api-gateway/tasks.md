@@ -39,8 +39,8 @@ Each group is one PR (under ~500 changed lines). Within a task, write the named 
 
 ## 7. stube-gateway: household binding and module enablement (scope `server`)
 
-- [ ] 7.1 `HouseholdBinding` (household active, module enabled via `core.household_modules`, 30 s cache, `Principal` into extensions); Postgres integration tests `deleted_household_token_is_401`, `unknown_household_token_is_401`, `module_disabled_for_household_is_404_before_handler`, `module_enabled_in_other_household_is_served`, `module_disabled_protocol_route_is_bare_404`, `cached_result_expires_after_30s`.
-- [ ] 7.2 Cross-household isolation through the pipeline with a test module using `ctx.begin(&TxScope::from(&principal))`; integration test `other_household_object_is_404`.
+- [x] 7.1 `HouseholdBinding` (household active with a 30 s cache, module enabled via the `HouseholdModules` service and its 5 s cache, `Principal` into extensions); Postgres integration tests `deleted_household_token_is_401`, `unknown_household_token_is_401`, `module_disabled_for_household_is_404_before_handler`, `module_enabled_in_other_household_is_served`, `module_disabled_protocol_route_is_bare_404`, `cached_result_expires_after_30s`.
+- [x] 7.2 Cross-household isolation through the pipeline with a test module using `ctx.begin(&TxScope::from_principal(&principal)?)`; integration test `other_household_object_is_404`.
 
 ## 8. stube-gateway: rate limiting and deprecation headers (scope `server`)
 
