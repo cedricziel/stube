@@ -272,6 +272,9 @@ export class Persistence {
   /** Compact mode never saves (design D15). */
   paused = false;
   readonly #options: PersistenceOptions;
+  #state: DesktopState;
+  /** The last save failed, so the server lacks a change that the next save must carry. */
+  #failed = false;
   /** The layout the server has, or the one it is about to get. */
   #saved: string;
   #area: wm.Size;
@@ -281,6 +284,7 @@ export class Persistence {
 
   constructor(options: PersistenceOptions) {
     this.#options = options;
+    this.#state = options.state;
     this.#saved = this.#body();
     this.#area = options.windows.desktop.area;
   }
@@ -290,18 +294,14 @@ export class Persistence {
     const { windows, document } = this.#options;
     const unsubscribe = windows.subscribe(() => {
       const { area } = windows.desktop;
-      if (area !== this.#area && this.#timer === undefined) {
+      if (area !== this.#area && this.#timer === undefined && !this.#failed) {
         // A smaller browser window re-clamps the layout; that alone is no reason to store it.
         this.#area = area;
         this.#saved = this.#body();
         return;
       }
       this.#area = area;
-      clearTimeout(this.#timer);
-      this.#timer = setTimeout(() => {
-        this.#timer = undefined;
-        this.#running = this.#running.then(() => this.save());
-      }, SAVE_DELAY_MS);
+      this.#schedule();
     });
     const hidden = (): void => {
       if (document.visibilityState === "hidden") void this.save();
@@ -312,6 +312,20 @@ export class Persistence {
       unsubscribe();
       document.removeEventListener("visibilitychange", hidden);
     };
+  }
+
+  /** Replaces the dock and preferences saved with the layout and saves them 2 s later. */
+  update(state: DesktopState): void {
+    this.#state = state;
+    this.#schedule();
+  }
+
+  #schedule(): void {
+    clearTimeout(this.#timer);
+    this.#timer = setTimeout(() => {
+      this.#timer = undefined;
+      this.#running = this.#running.then(() => this.save());
+    }, SAVE_DELAY_MS);
   }
 
   /** Saves now when the layout changed since the last save. */
@@ -332,14 +346,18 @@ export class Persistence {
       });
       if (!response.ok)
         throw new Error(`${PATH} answered ${String(response.status)}`);
+      if (this.#saved === body) this.#failed = false;
     } catch (error) {
       // Unless a newer save started, the next change tries again.
-      if (this.#saved === body) this.#saved = before;
+      if (this.#saved === body) {
+        this.#saved = before;
+        this.#failed = true;
+      }
       console.error(error);
     }
   }
 
   #body(): string {
-    return JSON.stringify(snapshot(this.#options.windows, this.#options.state));
+    return JSON.stringify(snapshot(this.#options.windows, this.#state));
   }
 }

@@ -38,7 +38,12 @@
   } = $props();
 
   const pinned = $derived(desktop.dock.pinned);
-  const position = $derived(desktop.dock.position);
+  let position = $state(untrack(() => desktop.dock.position));
+  $effect(() =>
+    shell.appearance.onChange((appearance) => {
+      position = appearance.dock;
+    }),
+  );
 
   const apps = $derived(launcherApps(booted.manifest));
   let launcher = $state(false);

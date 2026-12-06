@@ -112,6 +112,38 @@ describe("desktop persistence", () => {
     expect(new Headers(init.headers).get("X-Stube-CSRF")).toBe("csrf");
   });
 
+  it("update_saves_the_new_preferences_after_2s", async () => {
+    const windows = windowsFixture();
+    const { fetch, api: client } = api(
+      () => new Response(null, { status: 204 }),
+    );
+    const persistence = new Persistence({
+      api: client,
+      windows,
+      state: base,
+      document: page(),
+    });
+    persistence.start();
+    persistence.update({
+      ...base,
+      preferences: { ...base.preferences, theme: "light" },
+    });
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(puts(fetch)).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(1);
+    const [[, init]] = puts(fetch) as [[string, RequestInit]];
+    const body = JSON.parse(init.body as string) as DesktopState;
+    expect(body.preferences.theme).toBe("light");
+
+    // Later layout changes keep the new preferences.
+    windows.open(filesFixture());
+    await vi.advanceTimersByTimeAsync(2000);
+    const [, [, later]] = puts(fetch) as [unknown, [string, RequestInit]];
+    expect(
+      (JSON.parse(later.body as string) as DesktopState).preferences.theme,
+    ).toBe("light");
+  });
+
   it("does_not_save_an_unchanged_layout", async () => {
     const windows = windowsFixture();
     const { fetch, api: client } = api(
@@ -279,6 +311,34 @@ describe("desktop persistence", () => {
     windows.update((d) => wm.setArea(d, { width: 900, height: 700 }));
     await vi.advanceTimersByTimeAsync(2000);
     expect(puts(fetch)).toHaveLength(0);
+  });
+
+  it("a_resize_after_a_failed_save_does_not_drop_the_change", async () => {
+    const windows = windowsFixture();
+    let status = 503;
+    const { fetch, api: client } = api(() => new Response(null, { status }));
+    const document = page();
+    const persistence = new Persistence({
+      api: client,
+      windows,
+      state: base,
+      document,
+    });
+    persistence.start();
+    persistence.update({
+      ...base,
+      preferences: { ...base.preferences, theme: "light" },
+    });
+    await vi.advanceTimersByTimeAsync(2000);
+    status = 204;
+    windows.update((d) => wm.setArea(d, { width: 900, height: 700 }));
+    document.hide();
+    await vi.advanceTimersByTimeAsync(0);
+    const last = puts(fetch).at(-1) as [string, RequestInit];
+    expect(puts(fetch)).toHaveLength(2);
+    expect(
+      (JSON.parse(last[1].body as string) as DesktopState).preferences.theme,
+    ).toBe("light");
   });
 
   it("a_save_running_when_the_page_hides_is_not_repeated", async () => {
