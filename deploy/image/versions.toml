@@ -1,0 +1,9 @@
+# Image pins every deployment artifact reads (distribution design D2).
+# `scripts/check-deploy.py` checks that the tag names `major` and that the
+# server image's PostgreSQL client tools have the same major.
+
+[database]
+image = "pgvector/pgvector"
+tag = "0.8.7-pg17-trixie"
+digest = "sha256:89947206f52eac3a9df9b663df7e76987cbdc623be6576b3a524953d568700d7"
+major = 17
