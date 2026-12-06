@@ -163,10 +163,6 @@ impl RecoveryCodes {
         .bind(account)
         .fetch_optional(tx.conn())
         .await?;
-        if active.is_none() {
-            tx.commit().await?;
-            return Ok(false);
-        }
         // At most ten rows; locking them serializes concurrent attempts, and
         // a waiting attempt re-reads `used_at` after the first commits.
         let unused: Vec<Vec<u8>> = sqlx::query_scalar(
@@ -176,6 +172,12 @@ impl RecoveryCodes {
         .bind(account)
         .fetch_all(tx.conn())
         .await?;
+        // Read for an inactive or unknown account too, so every attempt runs
+        // the same queries.
+        if active.is_none() {
+            tx.commit().await?;
+            return Ok(false);
+        }
         let Some(tag) = unused
             .iter()
             .find(|tag| key.verify_mac(code.as_bytes(), tag))

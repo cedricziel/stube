@@ -22,6 +22,9 @@ pub enum Bucket {
 }
 
 impl Bucket {
+    /// Every bucket.
+    pub const ALL: [Self; 2] = [Self::LoginUsername, Self::LoginIp];
+
     /// The `scope` column value.
     #[must_use]
     pub const fn scope(self) -> &'static str {
@@ -96,8 +99,9 @@ impl RateLimited {
     /// whole seconds (at least 1).
     #[must_use]
     pub fn problem(&self) -> Problem {
-        let secs = self.retry_after.whole_seconds().max(1)
-            + i64::from(self.retry_after.subsec_nanoseconds() > 0);
+        let secs = (self.retry_after.whole_seconds()
+            + i64::from(self.retry_after.subsec_nanoseconds() > 0))
+        .max(1);
         Problem::core(CoreProblem::RateLimited)
             .with_header(http::header::RETRY_AFTER, http::HeaderValue::from(secs))
     }
@@ -165,9 +169,9 @@ impl Throttle {
 
     /// Counts one attempt in `bucket` for `key` at `now` before it is
     /// evaluated, atomically, so concurrent attempts cannot together exceed
-    /// the limit. A new window starts when the last one has passed. Release
-    /// the reservation with [`Self::release`] when the attempt succeeds, so
-    /// only failures stay counted.
+    /// the limit. A new window starts when the last one has passed. A full
+    /// bucket counts nothing. Release the reservation with [`Self::release`]
+    /// when the attempt succeeds, so only failures stay counted.
     ///
     /// # Errors
     ///
@@ -180,37 +184,47 @@ impl Throttle {
         now: OffsetDateTime,
     ) -> Result<Reservation, ThrottleError> {
         let mut tx = self.db.instance_tx().await?;
-        // The counter stops at limit + 1, which marks a refused attempt.
-        let (start, count): (OffsetDateTime, i32) = sqlx::query_as(
+        // The conflict update runs only for an expired window or a counter
+        // below the limit; otherwise no row comes back and nothing changes.
+        let reserved: Option<OffsetDateTime> = sqlx::query_scalar(
             "INSERT INTO core.rate_limits AS r (scope, key, window_start, count) \
              VALUES ($1, $2, $3, 1) \
              ON CONFLICT (scope, key) DO UPDATE SET \
-               count = CASE WHEN r.window_start + $4 <= $3 THEN 1 \
-                            ELSE least(r.count + 1, $5 + 1) END, \
+               count = CASE WHEN r.window_start + $4 <= $3 THEN 1 ELSE r.count + 1 END, \
                window_start = CASE WHEN r.window_start + $4 <= $3 THEN $3 \
                                    ELSE r.window_start END \
-             RETURNING window_start, count",
+             WHERE r.window_start + $4 <= $3 OR r.count < $5 \
+             RETURNING window_start",
         )
         .bind(bucket.scope())
         .bind(key)
         .bind(now)
         .bind(bucket.window())
         .bind(bucket.limit())
-        .fetch_one(tx.conn())
+        .fetch_optional(tx.conn())
         .await?;
+        let result = if let Some(window_start) = reserved {
+            Ok(Reservation {
+                bucket,
+                key: key.to_owned(),
+                window_start,
+            })
+        } else {
+            let start: OffsetDateTime = sqlx::query_scalar(
+                "SELECT window_start FROM core.rate_limits WHERE scope = $1 AND key = $2",
+            )
+            .bind(bucket.scope())
+            .bind(key)
+            .fetch_one(tx.conn())
+            .await?;
+            Err(limited(bucket, start, now))
+        };
         tx.commit().await?;
-        if count > bucket.limit() {
-            return Err(limited(bucket, start, now));
-        }
-        Ok(Reservation {
-            bucket,
-            key: key.to_owned(),
-            window_start: start,
-        })
+        result
     }
 
     /// Takes back a reserved attempt that succeeded; a no-op once its window
-    /// has been replaced.
+    /// has been replaced. A counter back at zero is deleted.
     ///
     /// # Errors
     ///
@@ -226,8 +240,38 @@ impl Throttle {
         .bind(reservation.window_start)
         .execute(tx.conn())
         .await?;
+        sqlx::query("DELETE FROM core.rate_limits WHERE scope = $1 AND key = $2 AND count = 0")
+            .bind(reservation.bucket.scope())
+            .bind(&reservation.key)
+            .execute(tx.conn())
+            .await?;
         tx.commit().await?;
         Ok(())
+    }
+
+    /// Deletes every counter whose window ended before `now`; returns how
+    /// many. Run periodically so failures with distinct keys cannot grow the
+    /// table without bound.
+    ///
+    /// # Errors
+    ///
+    /// [`ThrottleError::Db`].
+    pub async fn sweep(&self, now: OffsetDateTime) -> Result<u64, ThrottleError> {
+        let mut deleted = 0;
+        let mut tx = self.db.instance_tx().await?;
+        for bucket in Bucket::ALL {
+            deleted += sqlx::query(
+                "DELETE FROM core.rate_limits WHERE scope = $1 AND window_start + $2 <= $3",
+            )
+            .bind(bucket.scope())
+            .bind(bucket.window())
+            .bind(now)
+            .execute(tx.conn())
+            .await?
+            .rows_affected();
+        }
+        tx.commit().await?;
+        Ok(deleted)
     }
 }
 
@@ -244,4 +288,37 @@ fn limited(bucket: Bucket, start: OffsetDateTime, now: OffsetDateTime) -> Thrott
     ThrottleError::Limited(RateLimited {
         retry_after: start + bucket.window() - now,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retry_after_rounds_up_to_whole_seconds() {
+        let header = |retry_after: Duration| {
+            let response =
+                axum::response::IntoResponse::into_response(RateLimited { retry_after }.problem());
+            assert_eq!(response.status(), http::StatusCode::TOO_MANY_REQUESTS);
+            response.headers()[http::header::RETRY_AFTER]
+                .to_str()
+                .unwrap()
+                .to_owned()
+        };
+        assert_eq!(header(Duration::milliseconds(400)), "1");
+        assert_eq!(header(Duration::ZERO), "1");
+        assert_eq!(header(Duration::seconds(10)), "10");
+        assert_eq!(header(Duration::milliseconds(10_001)), "11");
+    }
+
+    #[test]
+    fn ipv6_clients_share_their_64() {
+        let a: IpAddr = "2001:db8:1:2:aaaa::1".parse().unwrap();
+        let b: IpAddr = "2001:db8:1:2:bbbb::2".parse().unwrap();
+        let c: IpAddr = "2001:db8:1:3::1".parse().unwrap();
+        assert_eq!(ip_key(a), ip_key(b));
+        assert_ne!(ip_key(a), ip_key(c));
+        let mapped: IpAddr = "::ffff:192.0.2.1".parse().unwrap();
+        assert_eq!(ip_key(mapped), "192.0.2.1");
+    }
 }

@@ -164,19 +164,63 @@ async fn password_throttle_does_not_block_passkey() {
     }
     // The username is throttled for passwords, but a passkey from another
     // IP only answers to that IP's bucket.
-    login.passkey_allowed(ip("198.51.100.7")).await.unwrap();
+    let attempt = login.passkey_attempt(ip("198.51.100.7")).await.unwrap();
+    login.passkey_succeeded(attempt).await;
 
     // Passkey failures count per IP only: 30 of them throttle that IP, and
     // never the username.
     let phone = ip("198.51.100.8");
     for _ in 0..30 {
-        login.passkey_allowed(phone).await.unwrap();
-        login.passkey_failed(phone).await.unwrap();
+        let _failed = login.passkey_attempt(phone).await.unwrap();
     }
     assert!(matches!(
-        login.passkey_allowed(phone).await,
+        login.passkey_attempt(phone).await,
         Err(LoginError::RateLimited(_))
     ));
+}
+
+#[tokio::test]
+async fn throttled_ip_does_not_touch_username_buckets() {
+    let fx = Fixture::new().await;
+    let (alice, secret) = alice(&fx).await;
+    let login = fx.login();
+    let attacker = ip("203.0.113.9");
+    for n in 0..30 {
+        let _ = login
+            .password(&format!("user{n}"), "wrong password!", "000000", attacker)
+            .await;
+    }
+    // Refused attempts from the throttled IP against alice count nothing.
+    for _ in 0..10 {
+        let result = login
+            .password("alice", "wrong password!", "000000", attacker)
+            .await;
+        assert!(is_limited(&result), "{result:?}");
+    }
+    let code = secret.code_at(fx.clock.now_unix());
+    assert_eq!(
+        login
+            .password("alice", PASSWORD, &code, ip("192.0.2.1"))
+            .await
+            .unwrap(),
+        alice
+    );
+}
+
+#[tokio::test]
+async fn expired_counters_are_swept() {
+    let fx = Fixture::new().await;
+    let login = fx.login();
+    let throttle = stube_identity::authn::throttle::Throttle::new(fx.db().clone());
+    for n in 0..3 {
+        let _ = login
+            .password(&format!("user{n}"), "x", "000000", ip("192.0.2.1"))
+            .await;
+    }
+    assert_eq!(throttle.sweep(fx.clock.now()).await.unwrap(), 0);
+    fx.clock.advance_secs(15 * 60);
+    // Three username counters and one IP counter.
+    assert_eq!(throttle.sweep(fx.clock.now()).await.unwrap(), 4);
 }
 
 #[tokio::test]

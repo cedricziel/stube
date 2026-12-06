@@ -77,37 +77,45 @@ impl Login {
         &self.passwords
     }
 
-    /// Reserves an attempt in the username's and the IP's buckets, or
-    /// fails while either is full (releasing the other).
+    /// Reserves an attempt in the IP's bucket, then the username's: a
+    /// throttled IP never touches a username's counter. Fails while either
+    /// is full, releasing what it reserved.
     async fn reserve_both(
         &self,
         username: &str,
         ip: IpAddr,
     ) -> Result<[Reservation; 2], LoginError> {
         let now = self.clock.now();
-        let by_name = self
+        let by_ip = self
             .throttle
-            .reserve(Bucket::LoginUsername, &username_key(username), now)
+            .reserve(Bucket::LoginIp, &ip_key(ip), now)
             .await?;
         match self
             .throttle
-            .reserve(Bucket::LoginIp, &ip_key(ip), now)
+            .reserve(Bucket::LoginUsername, &username_key(username), now)
             .await
         {
-            Ok(by_ip) => Ok([by_name, by_ip]),
+            Ok(by_name) => Ok([by_ip, by_name]),
             Err(e) => {
-                self.throttle.release(by_name).await?;
+                self.release_quietly(by_ip).await;
                 Err(e.into())
             }
         }
     }
 
-    /// Takes back both reservations of a successful attempt.
-    async fn release_all(&self, reservations: [Reservation; 2]) -> Result<(), LoginError> {
-        for reservation in reservations {
-            self.throttle.release(reservation).await?;
+    /// Takes back a reservation; a failure only leaves one extra attempt
+    /// counted, so it is logged and never turns a result into an error.
+    async fn release_quietly(&self, reservation: Reservation) {
+        if let Err(error) = self.throttle.release(reservation).await {
+            tracing::warn!(%error, "could not release a sign-in throttle reservation");
         }
-        Ok(())
+    }
+
+    /// Takes back the reservations of a successful attempt.
+    async fn release_all(&self, reservations: [Reservation; 2]) {
+        for reservation in reservations {
+            self.release_quietly(reservation).await;
+        }
     }
 
     /// Signs in with username, password and TOTP code from client `ip`.
@@ -127,7 +135,7 @@ impl Login {
         let reserved = self.reserve_both(username, ip).await?;
         match self.passwords.verify(username, password, code).await {
             Ok(account) => {
-                self.release_all(reserved).await?;
+                self.release_all(reserved).await;
                 Ok(account)
             }
             // Internal failures stay counted too: they never confirm a guess.
@@ -153,49 +161,40 @@ impl Login {
             .id_by_username(username)
             .await
             .map_err(|e| LoginError::Internal(e.to_string()))?;
-        let Some(account) = account else {
-            return Err(LoginError::Failed);
-        };
+        // An unknown name runs the same queries against an ID that matches
+        // nothing, so timing does not tell whether the name exists.
+        let known = account.is_some();
+        let account = account.unwrap_or_else(AccountId::new);
         if !self
             .recovery
             .consume(account, code)
             .await
             .map_err(|e: RecoveryError| LoginError::Internal(e.to_string()))?
+            || !known
         {
             return Err(LoginError::Failed);
         }
-        self.release_all(reserved).await?;
+        self.release_all(reserved).await;
         Ok(account)
     }
 
-    /// Whether a passkey assertion from client `ip` may be checked: only
-    /// the IP's bucket applies.
+    /// Reserves a passkey attempt from client `ip` in the IP's bucket only,
+    /// before the assertion is checked. Pass the reservation to
+    /// [`Self::passkey_succeeded`] when the assertion verifies; a failed one
+    /// stays counted.
     ///
     /// # Errors
     ///
     /// [`LoginError::RateLimited`] while the IP's bucket is full.
-    pub async fn passkey_allowed(&self, ip: IpAddr) -> Result<(), LoginError> {
-        self.throttle
-            .check(Bucket::LoginIp, &ip_key(ip), self.clock.now())
-            .await?;
-        Ok(())
-    }
-
-    /// Counts a failed passkey assertion from client `ip`, against the IP
-    /// only.
-    ///
-    /// # Errors
-    ///
-    /// [`LoginError::Internal`] when the database fails.
-    pub async fn passkey_failed(&self, ip: IpAddr) -> Result<(), LoginError> {
-        // Counted and kept; a full bucket just stays full.
-        match self
+    pub async fn passkey_attempt(&self, ip: IpAddr) -> Result<Reservation, LoginError> {
+        Ok(self
             .throttle
             .reserve(Bucket::LoginIp, &ip_key(ip), self.clock.now())
-            .await
-        {
-            Ok(_) | Err(ThrottleError::Limited(_)) => Ok(()),
-            Err(e) => Err(e.into()),
-        }
+            .await?)
+    }
+
+    /// Takes back the reservation of a passkey assertion that verified.
+    pub async fn passkey_succeeded(&self, reservation: Reservation) {
+        self.release_quietly(reservation).await;
     }
 }
