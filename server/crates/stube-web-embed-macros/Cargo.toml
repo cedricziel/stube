@@ -19,7 +19,7 @@ proc-macro2 = "1.0.107"
 quote = "1.0.47"
 serde.workspace = true
 serde_json.workspace = true
-syn = { version = "2.0.119", default-features = false, features = ["parsing", "printing", "proc-macro"] }
+syn = { version = "3.0.10", default-features = false, features = ["parsing", "printing", "proc-macro"] }
 
 [lints]
 workspace = true
