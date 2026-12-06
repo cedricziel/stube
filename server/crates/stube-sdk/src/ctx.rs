@@ -13,6 +13,7 @@ use serde::de::DeserializeOwned;
 use crate::BoxFuture;
 use crate::authz::Authz;
 use crate::blobs::Blobs;
+use crate::content::Content;
 use crate::events::Events;
 use crate::household_modules::HouseholdModules;
 use crate::jobs::Jobs;
@@ -221,6 +222,8 @@ struct Inner {
     household_modules: Option<Arc<dyn HouseholdModules>>,
     /// Always set once built; see [`ModuleCtxBuilder::build`].
     cursors: Option<Arc<dyn Cursors>>,
+    /// Set by the host for modules that declare `blobs`.
+    content: Option<Arc<dyn Content>>,
 }
 
 /// A module's handle on the core, given to `Module::start`. Cheap to clone.
@@ -291,15 +294,7 @@ impl ModuleCtx {
         &self,
         capability: Capability,
     ) -> Result<&T, CapabilityError> {
-        let name = capability.name();
-        if !self.0.declared.contains(&name) {
-            let error = CapabilityError::NotDeclared {
-                module: self.0.module,
-                capability: name,
-            };
-            tracing::warn!(%error, "undeclared capability");
-            return Err(error);
-        }
+        let name = self.require(capability)?;
         // The builder refuses to build without a service for each declared capability.
         self.0
             .services
@@ -310,6 +305,21 @@ impl ModuleCtx {
                 module: self.0.module,
                 capability: name,
             })
+    }
+
+    /// `capability`'s name, or [`CapabilityError::NotDeclared`] (logged as a warning)
+    /// when the manifest does not declare it.
+    fn require(&self, capability: Capability) -> Result<&'static str, CapabilityError> {
+        let name = capability.name();
+        if self.0.declared.contains(&name) {
+            return Ok(name);
+        }
+        let error = CapabilityError::NotDeclared {
+            module: self.0.module,
+            capability: name,
+        };
+        tracing::warn!(%error, "undeclared capability");
+        Err(error)
     }
 
     /// The authorization engine; needs the `authz` capability.
@@ -341,6 +351,21 @@ impl ModuleCtx {
     /// [`CapabilityError::NotDeclared`] unless the manifest declares `blobs`.
     pub fn blobs(&self) -> Result<&dyn Blobs, CapabilityError> {
         self.service::<dyn Blobs>(Capability::Blobs)
+    }
+
+    /// Reads other modules' objects by global ID (files design D15), bound to this
+    /// module; needs the `blobs` capability.
+    ///
+    /// # Errors
+    ///
+    /// [`CapabilityError::NotDeclared`] unless the manifest declares `blobs`;
+    /// [`CapabilityError::WrongType`] when the host provided no content service.
+    pub fn content(&self) -> Result<&dyn Content, CapabilityError> {
+        let capability = self.require(Capability::Blobs)?;
+        self.0.content.as_deref().ok_or(CapabilityError::WrongType {
+            module: self.0.module,
+            capability,
+        })
     }
 
     /// The events service, bound to this module.
@@ -436,6 +461,7 @@ impl ModuleCtxBuilder {
                 sealer: None,
                 household_modules: None,
                 cursors: None,
+                content: None,
             },
         }
     }
@@ -482,6 +508,18 @@ impl ModuleCtxBuilder {
             module: self.inner.module,
             cursors,
         }));
+        self
+    }
+
+    /// Registers the content service, kept only when the module declares `blobs`. The
+    /// host passes a handle bound to this module, as for `blobs`: the service checks the
+    /// calling module's subscribers and declarations.
+    #[cfg(any(test, feature = "core-mint"))]
+    #[must_use]
+    pub fn content(mut self, content: Arc<dyn Content>) -> Self {
+        if self.inner.declared.contains(&Capability::Blobs.name()) {
+            self.inner.content = Some(content);
+        }
         self
     }
 
@@ -1098,6 +1136,7 @@ mod tests {
     fn blobs_ctx(manifest: &Manifest) -> ModuleCtx {
         ModuleCtxBuilder::new(manifest, serde_json::Value::Null, metrics(manifest.id))
             .service::<dyn Blobs>(Capability::Blobs, Arc::new(BoundBlobs(manifest.id)))
+            .content(Arc::new(NoContent))
             .sealer(test_sealer())
             .household_modules(test_household_modules())
             .cursors(test_cursors())
@@ -1118,6 +1157,50 @@ mod tests {
                 capability: "blobs",
             }
         );
+    }
+
+    /// Answers every read with `not-found`.
+    struct NoContent;
+
+    impl Content for NoContent {
+        fn read<'a>(
+            &'a self,
+            _: &'a TxScope,
+            _: &'a crate::GlobalId,
+            _: ByteRange,
+        ) -> BoxFuture<'a, Result<crate::ContentRead, Problem>> {
+            Box::pin(async { Err(Problem::core(CoreProblem::NotFound)) })
+        }
+        fn read_for<'a>(
+            &'a self,
+            _: &'a TxScope,
+            _: &'a crate::GlobalId,
+            _: &'a crate::GlobalId,
+            _: ByteRange,
+        ) -> BoxFuture<'a, Result<crate::ContentRead, Problem>> {
+            Box::pin(async { Err(Problem::core(CoreProblem::NotFound)) })
+        }
+    }
+
+    #[test]
+    fn content_accessor_errors_without_blobs_capability() {
+        let ctx = blobs_ctx(&Manifest::new("notes", "0.1.0").contract("^1"));
+
+        let error = ctx.content().map(|_| ()).unwrap_err();
+
+        assert_eq!(
+            error,
+            CapabilityError::NotDeclared {
+                module: "notes",
+                capability: "blobs",
+            }
+        );
+        let ctx = blobs_ctx(
+            &Manifest::new("photos", "0.1.0")
+                .contract("^1")
+                .capabilities(&[Capability::Blobs]),
+        );
+        assert!(ctx.content().is_ok());
     }
 
     #[tokio::test]

@@ -1,0 +1,303 @@
+//! Object content (files design D15): a module reads the bytes of another module's object
+//! by global ID through the core, without calling that module. The owning module
+//! contributes a [`ContentSource`] for its object type; readers use
+//! [`ModuleCtx::content`](crate::ModuleCtx::content), which needs the `blobs` capability.
+//!
+//! The core authorizes every read before it calls the source, so a source never checks
+//! permissions itself.
+//!
+//! # WIT
+//!
+//! `wit/content.wit` maps the [`Content`] service to the host interface `content` and
+//! [`ContentSource::open`] to the guest export `open-content`.
+
+use std::fmt;
+use std::ops::Range;
+
+use time::OffsetDateTime;
+
+use crate::BoxFuture;
+use crate::authz::is_valid_type_name;
+use crate::blobs::{ByteRange, ByteStream};
+use crate::contributions::{
+    AllContributions, Contribution, ContributionError, ContributionValidator, into_result,
+};
+use crate::ctx::ModuleCtx;
+use crate::ids::GlobalId;
+use crate::problem::Problem;
+use crate::scope::TxScope;
+
+/// What a reader learns about an object's content.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ContentMeta {
+    /// The size in bytes.
+    pub size: u64,
+    /// The media type, if known.
+    pub media_type: Option<String>,
+    /// A strong validator that changes exactly when the content changes; readers key
+    /// derived data on it.
+    pub etag: String,
+    /// When the content last changed.
+    pub modified_at: OffsetDateTime,
+}
+
+impl ContentMeta {
+    /// Metadata for content of `size` bytes with the strong validator `etag`.
+    #[must_use]
+    pub const fn new(
+        size: u64,
+        media_type: Option<String>,
+        etag: String,
+        modified_at: OffsetDateTime,
+    ) -> Self {
+        Self {
+            size,
+            media_type,
+            etag,
+            modified_at,
+        }
+    }
+}
+
+/// The bytes of a content read: `range` within the content, streamed as `body`.
+#[non_exhaustive]
+pub struct ContentRead {
+    /// The whole content's metadata.
+    pub meta: ContentMeta,
+    /// The bytes `body` yields, as offsets into the content.
+    pub range: Range<u64>,
+    /// The bytes.
+    pub body: ByteStream,
+}
+
+impl ContentRead {
+    /// A read result; `range` lies within the content.
+    #[must_use]
+    pub fn new(meta: ContentMeta, range: Range<u64>, body: ByteStream) -> Self {
+        debug_assert!(range.start <= range.end && range.end <= meta.size);
+        Self { meta, range, body }
+    }
+}
+
+impl fmt::Debug for ContentRead {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ContentRead")
+            .field("meta", &self.meta)
+            .field("range", &self.range)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Opens the content of one object type of the contributing module, e.g. `files/file`.
+/// Contributed as `Box<dyn ContentSource>`; one source per type across all modules.
+pub trait ContentSource: Send + Sync {
+    /// The object type, `<module>/<type>`, whose `<module>` is the contributing module.
+    fn object_type(&self) -> &'static str;
+
+    /// The bytes of `id` in `range`. Runs in the owning module's context with a scope of
+    /// the reader's household; the core has already authorized the read, so this must
+    /// not check permissions. A missing object is `not-found`, a range starting beyond
+    /// the content `blobs:range-not-satisfiable`.
+    fn open<'a>(
+        &'a self,
+        ctx: &'a ModuleCtx,
+        scope: &'a TxScope,
+        id: &'a GlobalId,
+        range: ByteRange,
+    ) -> BoxFuture<'a, Result<ContentRead, Problem>>;
+}
+
+impl Contribution for Box<dyn ContentSource> {
+    const KIND: &'static str = "content-source";
+
+    fn key(&self) -> Option<String> {
+        Some(self.object_type().to_owned())
+    }
+}
+
+/// Reads other modules' objects; reached through
+/// [`ModuleCtx::content`](crate::ModuleCtx::content) and bound to the calling module.
+pub trait Content: Send + Sync {
+    /// The bytes of `object` in `range`. A principal scope needs `view` on the object; a
+    /// job or event scope needs a subscriber of the calling module for the object type's
+    /// events (`forbidden` otherwise). Unknown types, invisible objects and objects of
+    /// modules the household turned off are `not-found`.
+    fn read<'a>(
+        &'a self,
+        scope: &'a TxScope,
+        object: &'a GlobalId,
+        range: ByteRange,
+    ) -> BoxFuture<'a, Result<ContentRead, Problem>>;
+
+    /// The bytes of `object` for a principal who can `view` `via`, an object of the
+    /// calling module that holds a direct relation to `object` (e.g.
+    /// `photos/asset#source@files/file`), without `view` on `object` itself. Job and
+    /// event scopes get `forbidden`; a missing relation or `view` is `not-found`.
+    fn read_for<'a>(
+        &'a self,
+        scope: &'a TxScope,
+        object: &'a GlobalId,
+        via: &'a GlobalId,
+        range: ByteRange,
+    ) -> BoxFuture<'a, Result<ContentRead, Problem>>;
+}
+
+/// Refuses a type outside the contributing module: a module serves only its own objects'
+/// content.
+pub(crate) struct ContentSourceValidator;
+
+impl ContributionValidator for ContentSourceValidator {
+    fn validate(&self, all: &AllContributions) -> Result<(), Vec<ContributionError>> {
+        let errors = all
+            .get::<Box<dyn ContentSource>>()
+            .filter(|(module, source)| !is_own_type(module, source.object_type()))
+            .map(|(module, source)| ContributionError {
+                modules: vec![module],
+                kind: <Box<dyn ContentSource>>::KIND,
+                item: source.object_type().to_owned(),
+                reason: format!(
+                    "the object type must be `{module}/<type>` with `<type>` matching `[a-z][a-z0-9-]*`, at most 32 characters"
+                ),
+            })
+            .collect();
+        into_result(errors)
+    }
+}
+
+fn is_own_type(module: &str, object_type: &str) -> bool {
+    object_type
+        .split_once('/')
+        .is_some_and(|(owner, ty)| owner == module && is_valid_type_name(ty))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::contributions::{self, Contributions, Validators};
+    use crate::{Manifest, Module, ModuleError, ModulesConfig, Registry};
+
+    struct Source(&'static str);
+
+    impl ContentSource for Source {
+        fn object_type(&self) -> &'static str {
+            self.0
+        }
+
+        fn open<'a>(
+            &'a self,
+            _: &'a ModuleCtx,
+            _: &'a TxScope,
+            _: &'a GlobalId,
+            _: ByteRange,
+        ) -> BoxFuture<'a, Result<ContentRead, Problem>> {
+            Box::pin(async { Err(Problem::core(crate::CoreProblem::NotFound)) })
+        }
+    }
+
+    /// A module contributing one content source per listed type.
+    struct Serving(&'static str, &'static [&'static str]);
+
+    impl Module for Serving {
+        fn manifest(&self) -> Manifest {
+            Manifest::new(self.0, "0.1.0").contract("^1")
+        }
+
+        fn contribute(&self, c: &mut Contributions) -> Result<(), ModuleError> {
+            for ty in self.1 {
+                c.add::<Box<dyn ContentSource>>(Box::new(Source(ty)));
+            }
+            Ok(())
+        }
+    }
+
+    fn collect(modules: Vec<Serving>) -> Result<(), Vec<ContributionError>> {
+        let mut registry = Registry::default();
+        for module in modules {
+            registry.register(Box::new(module)).unwrap();
+        }
+        let order = registry.resolve(&ModulesConfig::default()).unwrap();
+        contributions::collect(&order, &Validators::new()).map(|_| ())
+    }
+
+    const AUTHZ_WIT: &str = include_str!("../wit/authz.wit");
+    const CONTENT_WIT: &str = include_str!("../wit/content.wit");
+
+    #[test]
+    fn wit_documents_contain_content_interface_at_contract_version() {
+        let package = format!("package stube:core@{};", crate::MODULE_CONTRACT_VERSION);
+        // One package: every document carries the same version.
+        for document in [AUTHZ_WIT, CONTENT_WIT] {
+            assert!(
+                document.lines().any(|line| line == package),
+                "not `{package}`"
+            );
+        }
+        for item in [
+            "interface content {",
+            "read: func(object: string, range: byte-range)",
+            "read-for: func(object: string, via: string, range: byte-range)",
+            "interface content-source {",
+            "open-content: func(object: string, range: byte-range)",
+            "record content-source { object-type: string }",
+            "body: input-stream",
+        ] {
+            assert!(CONTENT_WIT.contains(item), "content.wit lacks `{item}`");
+        }
+    }
+
+    #[test]
+    fn source_key_is_object_type() {
+        let source: Box<dyn ContentSource> = Box::new(Source("files/file"));
+
+        assert_eq!(source.key().as_deref(), Some("files/file"));
+        assert_eq!(<Box<dyn ContentSource>>::KIND, "content-source");
+        assert!(collect(vec![Serving("files", &["files/file"])]).is_ok());
+    }
+
+    #[test]
+    fn content_source_for_foreign_prefix_is_rejected() {
+        let errors = collect(vec![
+            Serving("files", &[]),
+            Serving("photos", &["files/file", "photos", "photos/Asset"]),
+        ])
+        .unwrap_err();
+
+        let items: Vec<_> = errors
+            .iter()
+            .map(|e| (e.modules.clone(), e.kind, e.item.as_str()))
+            .collect();
+        assert_eq!(
+            items,
+            [
+                (vec!["photos"], "content-source", "files/file"),
+                (vec!["photos"], "content-source", "photos"),
+                (vec!["photos"], "content-source", "photos/Asset"),
+            ]
+        );
+        assert!(errors[0].to_string().contains("`photos/<type>`"));
+    }
+
+    #[test]
+    fn duplicate_content_source_fails_startup_naming_both_modules() {
+        // Each module may serve only its own types, so a duplicate across modules also
+        // fails the prefix rule; the duplicate error still names both.
+        let errors = collect(vec![
+            Serving("files", &["files/file"]),
+            Serving("photos", &["files/file"]),
+        ])
+        .unwrap_err();
+
+        let duplicate = errors
+            .iter()
+            .find(|e| e.reason == "contributed more than once")
+            .unwrap();
+        assert_eq!(duplicate.modules, ["files", "photos"]);
+        assert_eq!(duplicate.item, "files/file");
+        assert!(
+            duplicate
+                .to_string()
+                .starts_with("module `files` and `photos`: content-source `files/file`")
+        );
+    }
+}

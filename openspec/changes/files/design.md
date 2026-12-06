@@ -361,20 +361,27 @@ The core service (in `stube-blobs`, next to `Blobs`) does, in order: find the so
 
 `ContentMeta.etag` is a strong validator that changes exactly when the content changes (Files: `"c<content_version>-<blake3 prefix>"` for managed files, the hashed `(dev, ino, size, mtime_ns)` for external ones); Photos and Music key derived data on it.
 
-Contract: additive (new contribution kind, new service accessor, new `Manifest` field, new types) → the next minor of `MODULE_CONTRACT_VERSION` (whichever MVP change lands first takes 1.1.0; this change does not assume a number, F25). WIT (`manifest` gains `content-reads: list<string>`):
+Contract: additive (new contribution kind, new service accessor, new `Manifest` field, new types) → the next minor of `MODULE_CONTRACT_VERSION` (whichever MVP change lands first takes 1.1.0; this change does not assume a number, F25). No release exists yet, and `stube-sdk` keeps the contract at 1.0.0 until the first one, so group 1 adds the types without a bump; the WIT documents carry `stube:core@1.0.0`. The guest export is the interface `content-source` (`open-content`), and the calling module and scope are implicit in the host call, as in `authz.wit`. WIT (`manifest` gains `content-reads: list<string>`):
 
 ```wit
-interface content {                                   // host import
-  use types.{tx-scope, problem};
-  record content-meta { size: u64, media-type: option<string>, etag: string, modified-at: string }
-  variant byte-range { full, from(u64), bounded(tuple<u64, u64>), suffix(u64) }
-  record content-read { meta: content-meta, first: u64, last-exclusive: u64, body: wasi:io/streams.input-stream }
-  read: func(scope: borrow<tx-scope>, object: string, range: byte-range) -> result<content-read, problem>;
-  read-for: func(scope: borrow<tx-scope>, object: string, via: string, range: byte-range) -> result<content-read, problem>;
+interface content-types {                             // the package also holds authz-types
+  use wasi:io/streams@0.2.0.{input-stream};
+  use authz-types.{timestamp};
+  variant byte-range { full, starting-at(u64), bounded(tuple<u64, u64>), suffix(u64) }
+  record content-meta { size: u64, media-type: option<string>, etag: string, modified-at: timestamp }
+  record content-read { meta: content-meta, first: u64, last-exclusive: u64, body: input-stream }
+  record problem { type-uri: string, status: u16, detail: option<string> }
+  record content-source { object-type: string }       // contribution record
 }
-// guest export added to `module`:
-//   open-content: func(scope: borrow<tx-scope>, object: string, range: byte-range) -> result<content-read, problem>;
-// contribution record: content-source { object-type: string }
+interface content {                                   // host import; scope and caller implicit
+  use content-types.{byte-range, content-read, problem};
+  read: func(object: string, range: byte-range) -> result<content-read, problem>;
+  read-for: func(object: string, via: string, range: byte-range) -> result<content-read, problem>;
+}
+interface content-source {                            // guest export
+  use content-types.{byte-range, content-read, problem};
+  open-content: func(object: string, range: byte-range) -> result<content-read, problem>;
+}
 ```
 
 ### D16. Search and activity

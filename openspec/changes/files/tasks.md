@@ -6,9 +6,9 @@ Each numbered group is one PR of under ~500 changed lines. Test names are the fa
 
 Requires: core-foundation group 5 ("Contributions registry and core pseudo-module (`stube-sdk`, `stube`)"), core-foundation group 6 ("Principal, TxScope and ModuleCtx (`stube-sdk`)"), blob-storage group 1 ("Contract types in stube-sdk").
 
-- [ ] 1.1 Add `stube_sdk::content` (`ContentMeta`, `ContentRead`, `ContentSource` contribution keyed by object type, `Content` trait), all `#[non_exhaustive]` with constructors; prove with `content::tests::source_key_is_object_type` and `content_source_for_foreign_prefix_is_rejected`
-- [ ] 1.2 Add `ModuleCtx::content()` gated by the `blobs` capability and the contribution validator (duplicates, prefix); prove with `content_accessor_errors_without_blobs_capability` and `duplicate_content_source_fails_startup_naming_both_modules`
-- [ ] 1.3 Raise `MODULE_CONTRACT_VERSION` by the next minor (whichever MVP change lands first takes 1.1.0) and add the WIT `content` interface and `open-content` export to the SDK's WIT documents; prove with `wit_documents_contain_content_interface_at_contract_version` and `cargo semver-checks` reporting a minor change
+- [x] 1.1 Add `stube_sdk::content` (`ContentMeta`, `ContentRead`, `ContentSource` contribution keyed by object type, `Content` trait), all `#[non_exhaustive]` with constructors; prove with `content::tests::source_key_is_object_type` and `content_source_for_foreign_prefix_is_rejected`
+- [x] 1.2 Add `ModuleCtx::content()` gated by the `blobs` capability and the contribution validator (duplicates, prefix); prove with `content_accessor_errors_without_blobs_capability` and `duplicate_content_source_fails_startup_naming_both_modules`
+- [x] 1.3 Add the WIT `content` interface and `open-content` export to the SDK's WIT documents at `MODULE_CONTRACT_VERSION`, which stays 1.0.0 until the first release (`stube-sdk` `module.rs`: changes before that release do not bump it; `make semver` skips until a release tag exists); prove with `wit_documents_contain_content_interface_at_contract_version`
 
 ## 2. Core: object content service
 

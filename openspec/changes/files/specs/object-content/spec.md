@@ -8,7 +8,7 @@ Lets a module read the bytes of another module's object by global ID, through th
 
 ### Requirement: Content sources are contributed per object type
 
-The SDK SHALL define a `ContentSource` contribution keyed by object type and a `Content` service reached through `ctx.content()`. Startup SHALL fail when two enabled modules contribute a source for the same type, or when a module contributes a source for a type whose prefix is not its own module id. `ctx.content()` SHALL return a capability error unless the calling module declares the `blobs` capability. The addition SHALL be additive and raise `MODULE_CONTRACT_VERSION` by one minor version.
+The SDK SHALL define a `ContentSource` contribution keyed by object type and a `Content` service reached through `ctx.content()`. Startup SHALL fail when two enabled modules contribute a source for the same type, or when a module contributes a source for a type whose prefix is not its own module id. `ctx.content()` SHALL return a capability error unless the calling module declares the `blobs` capability. The addition SHALL be additive (a minor contract version once released).
 
 #### Scenario: Duplicate source
 
@@ -70,7 +70,7 @@ The `ContentSource` contribution and the `Content` service SHALL map to a WIT `c
 #### Scenario: WIT document matches the contract version
 
 - **WHEN** the SDK's WIT documents are generated for the contract minor that adds content sources
-- **THEN** they contain the `content` interface with `read` and `read-for`, the guest `open-content` function and the manifest's `content-reads` list under that package version
+- **THEN** they contain the `content` interface with `read` and `read-for` and the guest `open-content` function under that package version, and, from group 33 on, the manifest's `content-reads` list
 
 ### Requirement: Content reads are declared in the manifest
 
