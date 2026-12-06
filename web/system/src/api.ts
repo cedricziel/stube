@@ -58,10 +58,11 @@ export async function call<T = undefined>(
 
 interface Page<T> {
   readonly items: readonly T[];
-  readonly next_cursor: string | null;
+  /** Absent on lists the server does not page. */
+  readonly next_cursor?: string | null;
 }
 
-/** Every item of a cursor-paged list (`{items, next_cursor}`). */
+/** Every item of a list (`{items, next_cursor}`), following cursors when it is paged. */
 export async function listAll<T>(
   api: ApiAccess,
   path: string,
@@ -87,7 +88,7 @@ export async function listAll<T>(
       signal ? { signal } : {},
     );
     items.push(...data.items);
-    cursor = data.next_cursor;
+    cursor = data.next_cursor ?? null;
   } while (cursor !== null);
   return items;
 }
