@@ -16,6 +16,9 @@ pub mod scope;
 pub mod snapshot;
 pub mod well_known;
 
+/// A boxed, sendable future; the contract uses it instead of `async fn` in traits (R24).
+pub type BoxFuture<'a, T> = std::pin::Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
 /// The database types modules use, at the core's versions.
 pub mod db {
     pub use sqlx;
@@ -34,11 +37,11 @@ pub use ids::{AccountId, GlobalId, HouseholdId, Id, IdError, IdKind, SessionId};
 pub use migration::Migration;
 pub use module::{Capability, Hosts, MODULE_CONTRACT_VERSION, Manifest, Module, ModuleError};
 pub use principal::{
-    AppPasswordVerifier, BoxFuture, ClientId, Jti, LinkLookup, LinkState, Principal, PrincipalKind,
-    Role, Scopes, TokenVerifier,
+    AppPasswordVerifier, ClientId, Jti, LinkLookup, LinkState, Principal, PrincipalKind, Role,
+    Scopes, TokenVerifier,
 };
 pub use problem::{CoreProblem, FieldError, Problem};
 pub use registry::{ModulesConfig, RESERVED_IDS, Registry, RegistryError, StartupOrder};
-pub use scope::{Actor, HouseholdTx, TxScope, TxSource};
+pub use scope::{Actor, EventRef, HouseholdTx, JobRef, TxScope, TxSource};
 pub use snapshot::{BackfillDecl, SnapshotRecord, SnapshotSource};
 pub use well_known::WellKnownClaim;

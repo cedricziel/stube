@@ -4,8 +4,9 @@
 
 use sqlx::{PgConnection, Postgres, Transaction};
 
+use crate::BoxFuture;
 use crate::ids::HouseholdId;
-use crate::principal::{BoxFuture, Principal};
+use crate::principal::Principal;
 use crate::problem::{CoreProblem, Problem};
 
 /// On whose behalf a transaction runs.
@@ -14,10 +15,34 @@ use crate::problem::{CoreProblem, Problem};
 pub enum Actor {
     /// An authenticated caller.
     Principal(Box<Principal>),
-    /// A background job, by job kind.
-    Job(String),
-    /// An event delivery, by event id.
-    Event(String),
+    /// A background job.
+    Job(JobRef),
+    /// An event delivery.
+    Event(EventRef),
+}
+
+/// The job a transaction runs for, by job kind (e.g. `files.thumbnail`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JobRef(String);
+
+impl JobRef {
+    /// The job kind.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// The event delivery a transaction runs for, by event id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EventRef(String);
+
+impl EventRef {
+    /// The event id.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 
 /// The household and actor of a database transaction. Modules get one from a principal;
@@ -51,7 +76,7 @@ impl TxScope {
     pub fn for_job(household: HouseholdId, job: impl Into<String>) -> Self {
         Self {
             household,
-            actor: Actor::Job(job.into()),
+            actor: Actor::Job(JobRef(job.into())),
         }
     }
 
@@ -62,7 +87,7 @@ impl TxScope {
     pub fn for_event(household: HouseholdId, event: impl Into<String>) -> Self {
         Self {
             household,
-            actor: Actor::Event(event.into()),
+            actor: Actor::Event(EventRef(event.into())),
         }
     }
 
@@ -139,8 +164,7 @@ mod tests {
 
     #[test]
     fn principal_without_household_is_household_required() {
-        let mut principal =
-            Principal::mint(PrincipalKind::User, Jti("t".into()), Scopes::default());
+        let mut principal = Principal::mint(PrincipalKind::User, Jti::new("t"), Scopes::default());
 
         let problem = TxScope::from_principal(&principal).unwrap_err();
         assert_eq!(problem.type_uri(), "urn:stube:problem:household-required");
@@ -152,10 +176,8 @@ mod tests {
         assert_eq!(scope.household(), household);
         assert_eq!(scope.actor(), &Actor::Principal(Box::new(principal)));
 
-        assert_eq!(
-            TxScope::for_job(household, "files.thumbnail").actor(),
-            &Actor::Job("files.thumbnail".into())
-        );
+        let job = TxScope::for_job(household, "files.thumbnail");
+        assert!(matches!(job.actor(), Actor::Job(j) if j.as_str() == "files.thumbnail"));
     }
 
     #[test]

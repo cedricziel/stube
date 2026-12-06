@@ -3,17 +3,13 @@
 
 use std::collections::BTreeSet;
 use std::fmt;
-use std::future::Future;
-use std::pin::Pin;
 
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
+use crate::BoxFuture;
 use crate::ids::{AccountId, GlobalId, HouseholdId, SessionId};
 use crate::problem::Problem;
-
-/// A boxed, sendable future; the contract uses it instead of `async fn` in traits (R24).
-pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// A member's role in a household.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -46,12 +42,40 @@ pub enum PrincipalKind {
 /// The OAuth client a token was issued to, e.g. `stube-files-app`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
-pub struct ClientId(pub String);
+pub struct ClientId(String);
+
+impl ClientId {
+    /// A client id.
+    #[must_use]
+    pub fn new(id: impl Into<String>) -> Self {
+        Self(id.into())
+    }
+
+    /// The id.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
 
 /// A token's unique id (`jti`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
-pub struct Jti(pub String);
+pub struct Jti(String);
+
+impl Jti {
+    /// A token id.
+    #[must_use]
+    pub fn new(id: impl Into<String>) -> Self {
+        Self(id.into())
+    }
+
+    /// The id.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
 
 /// The scope that marks an instance administrator (R34).
 pub const INSTANCE_ADMIN_SCOPE: &str = "instance:admin";
@@ -190,7 +214,9 @@ pub struct LinkState {
 }
 
 impl LinkState {
-    /// A link state.
+    /// A link state, built by the link store.
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "core-mint"))]
     #[must_use]
     pub const fn new(
         household_id: HouseholdId,
@@ -217,14 +243,22 @@ pub trait LinkLookup: Send + Sync {
     ) -> BoxFuture<'a, Result<Option<LinkState>, Problem>>;
 }
 
-impl fmt::Display for PrincipalKind {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
+impl PrincipalKind {
+    /// The kind's name, as serialized: `user`, `service`, `agent` or `link`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
             Self::User => "user",
             Self::Service => "service",
             Self::Agent => "agent",
             Self::Link => "link",
-        })
+        }
+    }
+}
+
+impl fmt::Display for PrincipalKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
     }
 }
 
@@ -245,7 +279,7 @@ mod tests {
         let principal = Principal::mint_link(
             link_id(),
             household,
-            Jti("t1".into()),
+            Jti::new("t1"),
             ["files:read"].into_iter().collect(),
         );
 
@@ -261,7 +295,7 @@ mod tests {
     fn instance_admin_is_scope_based() {
         let mut principal = Principal::mint(
             PrincipalKind::User,
-            Jti("t2".into()),
+            Jti::new("t2"),
             ["instance:admin", "files:read"].into_iter().collect(),
         );
         principal.account_id = Some(Id::new());
@@ -278,8 +312,7 @@ mod tests {
 
     #[test]
     fn auth_time_round_trips() {
-        let mut principal =
-            Principal::mint(PrincipalKind::User, Jti("t3".into()), Scopes::default());
+        let mut principal = Principal::mint(PrincipalKind::User, Jti::new("t3"), Scopes::default());
         principal.auth_time = Some(OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap());
 
         let json = serde_json::to_value(&principal).unwrap();
