@@ -2,6 +2,7 @@ import type { Sections } from "../sections.ts";
 import Appearance from "./Appearance.svelte";
 import Access from "./Access.svelte";
 import Households from "./Households.svelte";
+import MyData from "./MyData.svelte";
 import Profile from "./Profile.svelte";
 import Security from "./security/Security.svelte";
 import Sessions from "./Sessions.svelte";
@@ -17,4 +18,5 @@ export const SECTIONS: Sections = [
   },
   { path: "/households", label: "Households", view: Households },
   { path: "/appearance", label: "Appearance", view: Appearance },
+  { path: "/data", label: "My data", view: MyData },
 ];
