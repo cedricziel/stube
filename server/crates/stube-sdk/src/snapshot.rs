@@ -5,7 +5,7 @@ use time::OffsetDateTime;
 
 use crate::GlobalId;
 use crate::contributions::{
-    AllContributions, Contribution, ContributionError, ContributionValidator,
+    AllContributions, Contribution, ContributionError, ContributionValidator, into_result,
 };
 
 /// Serves snapshot records for one event type prefix, e.g. `dev.stube.contacts.contact`.
@@ -81,15 +81,6 @@ impl Contribution for BackfillDecl {
     const KIND: &'static str = "backfill";
 }
 
-/// Duplicates per prefix are refused by key; nothing else to check.
-pub(crate) struct SnapshotSourceValidator;
-
-impl ContributionValidator for SnapshotSourceValidator {
-    fn validate(&self, _all: &AllContributions) -> Result<(), Vec<ContributionError>> {
-        Ok(())
-    }
-}
-
 /// Refuses a backfill for a prefix no enabled module serves.
 pub(crate) struct BackfillValidator;
 
@@ -112,10 +103,6 @@ impl ContributionValidator for BackfillValidator {
                 ),
             })
             .collect();
-        if errors.is_empty() {
-            Ok(())
-        } else {
-            Err(errors)
-        }
+        into_result(errors)
     }
 }

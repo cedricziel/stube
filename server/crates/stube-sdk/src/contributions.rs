@@ -7,7 +7,8 @@ use std::fmt;
 
 use crate::module::{Capability, Manifest};
 use crate::registry::StartupOrder;
-use crate::snapshot::{BackfillDecl, BackfillValidator, SnapshotSource, SnapshotSourceValidator};
+use crate::snapshot::{BackfillDecl, BackfillValidator, SnapshotSource};
+use crate::well_known::{WellKnownClaim, WellKnownClaimValidator};
 
 /// Something a module adds to the core: a route, a tool, a well-known claim, …
 ///
@@ -124,96 +125,6 @@ impl AllContributions {
     }
 }
 
-/// A claim on `/.well-known/<name>`, redirecting to the module's protocol mount (R54).
-/// Serving it belongs to the gateway.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WellKnownClaim {
-    name: &'static str,
-    target: &'static str,
-}
-
-impl WellKnownClaim {
-    /// Claims `/.well-known/<name>` with a target under `/dav/<module>/`.
-    #[must_use]
-    pub const fn new(name: &'static str, target: &'static str) -> Self {
-        Self { name, target }
-    }
-
-    /// The claimed name.
-    #[must_use]
-    pub const fn name(&self) -> &'static str {
-        self.name
-    }
-
-    /// The redirect target.
-    #[must_use]
-    pub const fn target(&self) -> &'static str {
-        self.target
-    }
-}
-
-impl Contribution for WellKnownClaim {
-    const KIND: &'static str = "well-known-claim";
-
-    fn key(&self) -> Option<String> {
-        Some(self.name.to_owned())
-    }
-}
-
-/// Well-known names the core serves itself.
-const CORE_WELL_KNOWN: [&str; 3] = ["stube", "openid-configuration", "security.txt"];
-
-struct WellKnownClaimValidator;
-
-impl ContributionValidator for WellKnownClaimValidator {
-    fn validate(&self, all: &AllContributions) -> Result<(), Vec<ContributionError>> {
-        let errors: Vec<ContributionError> = all
-            .get::<WellKnownClaim>()
-            .filter_map(|(module, claim)| {
-                let reason = well_known_problem(module, claim)?;
-                Some(ContributionError {
-                    modules: vec![module],
-                    kind: WellKnownClaim::KIND,
-                    item: claim.name.to_owned(),
-                    reason,
-                })
-            })
-            .collect();
-        if errors.is_empty() {
-            Ok(())
-        } else {
-            Err(errors)
-        }
-    }
-}
-
-fn well_known_problem(module: &str, claim: &WellKnownClaim) -> Option<String> {
-    let name = claim.name;
-    let valid_name = name
-        .as_bytes()
-        .first()
-        .is_some_and(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
-        && name.bytes().all(|b| {
-            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'.' | b'_')
-        })
-        && !name.contains("..");
-    if !valid_name {
-        return Some("the name must match `[a-z0-9][a-z0-9._-]*`".to_owned());
-    }
-    if CORE_WELL_KNOWN.contains(&name) || name.starts_with("oauth-") {
-        return Some("the core serves this well-known name".to_owned());
-    }
-    let mount = format!("/dav/{module}/");
-    let dot_segment = claim.target.split('/').any(|s| s == "." || s == "..");
-    if !claim.target.starts_with(&mount) || dot_segment {
-        return Some(format!(
-            "the target `{}` must be under `{mount}`",
-            claim.target
-        ));
-    }
-    None
-}
-
 /// Checks every contribution of one kind; registered by the crate that owns the kind
 /// with [`Validators::register`].
 pub trait ContributionValidator: Send + Sync {
@@ -223,6 +134,24 @@ pub trait ContributionValidator: Send + Sync {
     ///
     /// Every invalid item.
     fn validate(&self, all: &AllContributions) -> Result<(), Vec<ContributionError>>;
+}
+
+/// A validator for kinds whose only rule is the unique key `collect` already enforces.
+pub(crate) struct KeyedOnly;
+
+impl ContributionValidator for KeyedOnly {
+    fn validate(&self, _all: &AllContributions) -> Result<(), Vec<ContributionError>> {
+        Ok(())
+    }
+}
+
+/// `Ok` when no error was found.
+pub(crate) fn into_result(errors: Vec<ContributionError>) -> Result<(), Vec<ContributionError>> {
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors)
+    }
 }
 
 /// The validators of every compiled-in kind, one per contribution type.
@@ -238,7 +167,7 @@ impl Validators {
     pub fn new() -> Self {
         let mut validators = Self::default();
         validators.insert::<WellKnownClaim>(Box::new(WellKnownClaimValidator));
-        validators.insert::<Box<dyn SnapshotSource>>(Box::new(SnapshotSourceValidator));
+        validators.insert::<Box<dyn SnapshotSource>>(Box::new(KeyedOnly));
         validators.insert::<BackfillDecl>(Box::new(BackfillValidator));
         validators
     }
@@ -390,14 +319,10 @@ pub fn collect(
         }
     }
 
-    if errors.is_empty() {
-        Ok(Collected {
-            contributions: all,
-            warnings,
-        })
-    } else {
-        Err(errors)
-    }
+    into_result(errors).map(|()| Collected {
+        contributions: all,
+        warnings,
+    })
 }
 
 fn undeclared_capabilities(
@@ -431,6 +356,7 @@ fn undeclared_capabilities(
 mod tests {
     use super::*;
     use crate::snapshot::SnapshotRecord;
+    use crate::well_known::WellKnownClaim;
     use crate::{Capability, Manifest, Module, ModuleError, ModulesConfig, Registry};
 
     /// A keyed test contribution.
@@ -452,14 +378,6 @@ mod tests {
 
         fn required_capability(&self) -> Option<Capability> {
             Some(Capability::Search)
-        }
-    }
-
-    struct AcceptAll;
-
-    impl ContributionValidator for AcceptAll {
-        fn validate(&self, _all: &AllContributions) -> Result<(), Vec<ContributionError>> {
-            Ok(())
         }
     }
 
@@ -494,8 +412,8 @@ mod tests {
 
     fn validators() -> Validators {
         let mut validators = Validators::new();
-        validators.register::<Thing>(Box::new(AcceptAll)).unwrap();
-        validators.register::<Indexed>(Box::new(AcceptAll)).unwrap();
+        validators.register::<Thing>(Box::new(KeyedOnly)).unwrap();
+        validators.register::<Indexed>(Box::new(KeyedOnly)).unwrap();
         validators
     }
 
@@ -620,11 +538,11 @@ mod tests {
 
         let mut validators = validators();
         assert_eq!(
-            validators.register::<Impostor>(Box::new(AcceptAll)),
+            validators.register::<Impostor>(Box::new(KeyedOnly)),
             Err(DuplicateValidator("thing"))
         );
         assert_eq!(
-            validators.register::<Thing>(Box::new(AcceptAll)),
+            validators.register::<Thing>(Box::new(KeyedOnly)),
             Err(DuplicateValidator("thing"))
         );
     }
@@ -702,8 +620,7 @@ mod tests {
             "oauth-authorization-server",
             "oauth-protected-resource",
         ] {
-            let mut validators = Validators::new();
-            validators.register::<Thing>(Box::new(AcceptAll)).unwrap();
+            let validators = Validators::new();
             let mut registry = Registry::default();
             registry
                 .register(Box::new(Claiming("calendar", name, "/dav/calendar/")))
