@@ -8,11 +8,11 @@ Gives both Flutter apps and native module packages one look and one set of acces
 
 ### Requirement: The theme comes from generated tokens
 
-`stube_ui` SHALL build `ThemeData` for light and dark mode and a `StubeTokens` theme extension only from the generated token file, and apps and module packages SHALL read colours, type, spacing, radius, elevation and motion only through them. The generated file SHALL NOT be edited by hand.
+`stube_ui` SHALL build `ThemeData` for light and dark mode and a `StubeTokens` theme extension only from client-architecture's generated `stube_tokens` package, and apps and module packages SHALL read colours, type, spacing, radius, elevation and motion only through them. The generated file SHALL NOT be edited by hand.
 
 #### Scenario: Token change
 
-- **WHEN** the token source changes the primary colour role and the pipeline regenerates the Dart file
+- **WHEN** the token source changes the primary colour role and the pipeline regenerates `stube_tokens`
 - **THEN** both apps pick up the new colour without code changes
 
 #### Scenario: Hard-coded colour
@@ -64,7 +64,7 @@ Every interactive `stube_ui` component SHALL have a semantics label, a touch tar
 
 ### Requirement: Navigation icons come from the shared icon set
 
-`StubeIcons` SHALL map every name in the shared icon set to a Flutter icon, and a module's `NavEntry.icon` SHALL be rendered through it, falling back to a generic module icon for unknown names.
+`StubeIcon` SHALL render every name in `stube_tokens`' generated icon set from its SVG source, and a module's `NavEntry.icon` SHALL be rendered through it, falling back to a generic module icon for unknown names.
 
 #### Scenario: Unknown icon name
 

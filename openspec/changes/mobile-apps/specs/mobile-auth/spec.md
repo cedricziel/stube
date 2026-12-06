@@ -32,11 +32,11 @@ Lets the Flutter apps find a Stube server and sign a person in through the serve
 
 ### Requirement: Sign-in uses the platform browser with PKCE
 
-Sign-in SHALL use the authorization code flow with PKCE S256, `state`, `nonce` and `resource=<public_url>/api`, run in the platform's authentication browser (never an embedded webview), and redirect to the app's private-use scheme. The app SHALL reject a callback whose `state` differs, whose `iss` differs from the discovered issuer, or whose ID token fails validation of signature, `iss`, `aud`, `exp` or `nonce`.
+Sign-in SHALL use the authorization code flow with PKCE S256, `state`, `nonce` and `resource`, run in the platform's authentication browser (never an embedded webview), and redirect as the next requirement states. The app SHALL reject a callback with a different `state` or `iss`, or an ID token that fails validation.
 
 #### Scenario: Passkey sign-in
 
-- **WHEN** the person taps "Sign in", picks a passkey on the server's login page in the platform browser, and the browser returns to `dev.stube.photos:/oauth/callback` with a code
+- **WHEN** the person taps "Sign in", picks a passkey on the server's login page in the platform browser, and the browser returns to `https://stube.58lab.org/oauth/app-callback` with a code
 - **THEN** the app exchanges the code with its `code_verifier`, stores the refresh token in the platform keystore, and shows the signed-in household
 
 #### Scenario: Upstream federation
@@ -63,6 +63,25 @@ Sign-in SHALL use the authorization code flow with PKCE S256, `state`, `nonce` a
 
 - **WHEN** the callback carries `error=access_denied`
 - **THEN** the app shows "Sign-in was not allowed" and stores nothing
+
+### Requirement: Sign-in redirects are claimed or per app
+
+The apps SHALL use identity's claimed redirect `https://<app-link domain>/oauth/app-callback`. Where the Android browser cannot return an `https` redirect to the app, each app SHALL use its own private-use redirect (`dev.stube.photos:/oauth/callback`, `dev.stube.general:/oauth/callback`). The apps SHALL NOT request `instance:admin`.
+
+#### Scenario: Both apps installed
+
+- **WHEN** the Photos and General apps are both installed and the person signs in to the Photos app
+- **THEN** the code returns to the Photos app only
+
+#### Scenario: Android browser without Auth Tab
+
+- **WHEN** the default Android browser cannot hand an `https` redirect back to the app
+- **THEN** the Photos app uses `redirect_uri=dev.stube.photos:/oauth/callback`, and only the Photos app receives the code
+
+#### Scenario: Admin scope refused
+
+- **WHEN** a modified build requests `instance:admin` for `stube-app`
+- **THEN** the redirect carries `error=invalid_scope` and no code is issued
 
 ### Requirement: Tokens are stored securely and readable in the background
 
@@ -127,7 +146,7 @@ An account that is a member of several households SHALL switch households by tok
 
 ### Requirement: Sign-out revokes and clears
 
-Signing out SHALL revoke the refresh token at the server (best effort), delete it from the keystore, clear the module webview cookie store, and cancel scheduled backup work for that account. It SHALL keep the backup ledger, and SHALL delete cached media and metadata only after the person confirms.
+Signing out SHALL revoke the refresh token at the server (best effort, which also ends the linked webview session family), delete it from the keystore, clear the module webview cookie store, and cancel scheduled backup work for that account. It SHALL keep the backup ledger, and SHALL delete cached media and metadata only after the person confirms.
 
 #### Scenario: Sign out offline
 

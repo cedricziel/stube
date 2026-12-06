@@ -2,32 +2,32 @@
 
 ## Purpose
 
-Keeps the apps' local view of server collections current with the least traffic, by persisting JMAP-style collection states, applying `/changes` when the event stream signals them, recovering from stale states with a full resync, and showing saved items when offline.
+Keeps the apps' local view of server data current with the least traffic: JMAP-style `/changes` states for collections that offer them (Files), per-resource ETag revalidation where a module offers that instead (Photos' timeline buckets and albums), event-stream triggers, a full resync when a state is stale, and saved items when offline.
 
 ## ADDED Requirements
 
-### Requirement: Collection states are persisted per household
+### Requirement: Sync state is persisted per household
 
-`SyncEngine` SHALL persist each registered collection's `state` per server, account and household, and SHALL store a new state in the same local transaction as the changes it covers.
+`SyncEngine` SHALL persist each registered collection's `state` and each revalidated resource's ETag per server, account and household, and SHALL store a new state or ETag in the same local transaction as the data it covers.
 
 #### Scenario: App killed during sync
 
-- **WHEN** the app is killed after applying the first of three `/changes` pages
+- **WHEN** the app is killed after applying the first of three `/changes` pages of a Files folder
 - **THEN** on restart the stored state is the first page's `new_state`, and syncing continues from it without re-fetching the first page's objects
 
 #### Scenario: Two households
 
-- **WHEN** an account syncs `photos/asset` in households A and B
-- **THEN** each household has its own stored state and its own cached objects
+- **WHEN** an account syncs the Photos timeline in households A and B
+- **THEN** each household has its own stored bucket ETags and its own cached items
 
 ### Requirement: Incremental sync applies changes
 
-With a stored state, the engine SHALL call the collection's `/changes` with `max_changes=500` until `has_more` is false, fetch `created` and `updated` objects in batches, and delete `destroyed` objects locally.
+For a collection with a stored state, the engine SHALL call the collection's `/changes` with `max_changes=500` until `has_more` is false, fetch `created` and `updated` objects in batches, and delete `destroyed` objects locally.
 
-#### Scenario: New photo on the server
+#### Scenario: New file on the server
 
-- **WHEN** a photo is added from the web desktop and the phone syncs
-- **THEN** `/changes` lists its id in `created`, the app fetches it, and it appears at the top of the timeline
+- **WHEN** a file is added to a folder from the web desktop and the phone syncs that folder
+- **THEN** `/changes` lists its id in `created`, the app fetches it, and it appears in the folder
 
 #### Scenario: Object deleted elsewhere
 
@@ -40,36 +40,60 @@ On 410 with problem type `urn:stube:problem:cannot-calculate-changes`, the engin
 
 #### Scenario: Permissions changed
 
-- **WHEN** an album was shared with the person, so the household's ACL epoch changed, and the app calls `/changes` with its old state
-- **THEN** the server answers 410 `urn:stube:problem:cannot-calculate-changes`, the app runs a full sync, and the shared album's photos appear
+- **WHEN** a folder was shared with the person, so the household's ACL epoch changed, and the app calls `/changes` with its old state
+- **THEN** the server answers 410 `urn:stube:problem:cannot-calculate-changes`, the app runs a full sync, and the shared folder's files appear
 
 #### Scenario: Interrupted full sync
 
 - **WHEN** a full sync is interrupted after 4 of 10 pages
 - **THEN** the next sync continues at page 5 and no stale state is stored in between
 
-### Requirement: Access loss removes local copies
+### Requirement: Bucket ETags revalidate the Photos timeline and albums
 
-A 404 `urn:stube:problem:not-found` on a collection's list or `/changes` SHALL remove that collection's local objects and state; a 403 `urn:stube:problem:forbidden` SHALL stop syncing it and mark it "No access" without deleting.
+For Photos, which offers no `/changes` collections, the engine SHALL revalidate the timeline bucket list with `If-None-Match`, fetch only buckets whose `etag` changed or is new, replace that month's local items in one transaction, and delete local months the list no longer contains. Albums and album contents SHALL be revalidated with `If-None-Match` where the response carries an `ETag` and refetched otherwise.
 
-#### Scenario: Album no longer shared
+#### Scenario: Nothing changed
 
-- **WHEN** the owner unshares an album and the app syncs that album's collection
-- **THEN** the server answers 404 `urn:stube:problem:not-found`, and the album and its cached photos disappear from the phone
+- **WHEN** the app resumes and the bucket list answers 304
+- **THEN** no bucket is fetched
+
+#### Scenario: One month changed
+
+- **WHEN** another member adds a photo taken in November 2026 to a shared album, and the bucket list shows a new `etag` only for `2026-11`
+- **THEN** the app fetches only bucket `2026-11` and the photo appears in that month
+
+#### Scenario: Photo no longer visible
+
+- **WHEN** an album is unshared and a bucket the app holds no longer lists an asset
+- **THEN** the asset and its cached renditions disappear from the phone
 
 #### Scenario: Scope missing
 
-- **WHEN** a token without `photos:read` syncs `photos/asset`
-- **THEN** the server answers 403 `urn:stube:problem:forbidden`, and the timeline shows "No access" with the problem title
+- **WHEN** a token without `photos:read` requests the bucket list and the server answers 403 `urn:stube:problem:forbidden`
+- **THEN** the timeline shows "No access" with the problem title and the cached items are kept
+
+### Requirement: Access loss removes local copies
+
+A 404 `urn:stube:problem:not-found` on a collection's list or `/changes`, or on a revalidated resource, SHALL remove its local objects and state; a 403 `urn:stube:problem:forbidden` SHALL stop syncing it and mark it "No access" without deleting.
+
+#### Scenario: Folder no longer shared
+
+- **WHEN** the owner unshares a folder and the app syncs it
+- **THEN** the server answers 404 `urn:stube:problem:not-found`, and the folder and its cached files disappear from the phone
+
+#### Scenario: Album deleted
+
+- **WHEN** an album the app holds answers 404 `urn:stube:problem:not-found` on revalidation
+- **THEN** the album disappears from the album list
 
 ### Requirement: The event stream triggers sync
 
-While the app is in the foreground, `stube_core` SHALL keep the household event stream open and SHALL sync a registered collection within 2 seconds of a `state` event naming it, coalescing events that arrive within 1 second. On `reset` it SHALL run a full resync of every registered collection.
+While the app is in the foreground, `stube_core` SHALL keep one household event stream open and SHALL sync a registered collection, or revalidate the Photos bucket list on any `photos/…` state, within 2 seconds of a `state` event, coalescing events that arrive within 1 second. On `reset` it SHALL resync every registered target. Hosted web modules SHALL receive state changes from this stream through the bridge instead of opening their own.
 
 #### Scenario: Change pushed while open
 
 - **WHEN** the Photos app is open and another member adds a photo to a shared album
-- **THEN** a `state` event for `photos/asset` arrives and the photo appears without pull to refresh
+- **THEN** a `state` event for a `photos/…` collection arrives and the photo appears without pull to refresh
 
 #### Scenario: Background
 

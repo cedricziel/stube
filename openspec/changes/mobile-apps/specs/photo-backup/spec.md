@@ -8,12 +8,12 @@ Backs up the phone's camera roll into the person's Files home space without supe
 
 ### Requirement: Backup target folder
 
-The Photos app SHALL back up into `Photos/<device name>/<yyyy>/<mm>/` in the signed-in account's home space in Files, where the year and month are the local capture date, creating folders on demand and keeping each original file name. The device folder SHALL be tracked by its global id, so renaming the device renames the folder.
+The Photos app SHALL back up into the folder `Photos/<device name>` in the signed-in account's home space in Files, created with `ensure` semantics, with every file directly in it under its original file name. The device folder SHALL be tracked by its global id, so renaming the device renames the folder.
 
 #### Scenario: First photo
 
 - **WHEN** backup uploads `IMG_0042.HEIC` taken on 2026-11-03 from device "Anna's iPhone"
-- **THEN** Files contains `Photos/Anna's iPhone/2026/11/IMG_0042.HEIC`, byte-identical to the original
+- **THEN** Files contains `Photos/Anna's iPhone/IMG_0042.HEIC`, byte-identical to the original
 
 #### Scenario: Rename the device
 
@@ -46,7 +46,7 @@ Backup SHALL upload the original of each photo and video, the paired video of a 
 
 ### Requirement: Content is never uploaded twice
 
-Backup SHALL skip assets whose ledger entry is done and unchanged without reading them, SHALL check content hashes with `POST /api/v1/blobs/check` before uploading, SHALL link a present hash without sending its bytes, and SHALL rely on the files module returning the existing file when a file with the same name and content already exists.
+Backup SHALL skip done, unchanged ledger entries without reading them, SHALL check BLAKE3 hashes with `POST /api/v1/blobs/check` before uploading, and SHALL link a present hash without sending its bytes. Files SHALL be created with `on_conflict: "fail"`; on 409 `urn:stube:problem:files:name-conflict` the app SHALL record the `existing` file if its `blake3` matches, else retry with `rename`. BLAKE3 SHALL be the only content hash.
 
 #### Scenario: Already uploaded content
 
@@ -61,12 +61,17 @@ Backup SHALL skip assets whose ledger entry is done and unchanged without readin
 #### Scenario: Lost link response
 
 - **WHEN** the link request succeeded on the server but its response was lost, and the app retries with the same `Idempotency-Key`
-- **THEN** the server returns the same file and the folder contains the file once
+- **THEN** the server returns the stored response and the folder contains the file once
+
+#### Scenario: Same name and content after a lost ledger
+
+- **WHEN** creating `IMG_0001.JPG` answers 409 `urn:stube:problem:files:name-conflict` and the `existing` file's `blake3` equals the asset's
+- **THEN** the app records the existing file as the backup of the asset and creates nothing
 
 #### Scenario: Name collision with different content
 
 - **WHEN** a different photo also named `IMG_0001.JPG` is backed up into a folder that already contains `IMG_0001.JPG`
-- **THEN** it is stored as `IMG_0001 (2).JPG`
+- **THEN** creating it with `on_conflict: "fail"` answers 409 `urn:stube:problem:files:name-conflict`, the `existing` file's `blake3` differs, and the retry with `on_conflict: "rename"` stores it as `IMG_0001 (1).JPG`
 
 #### Scenario: Check without the write scope
 
@@ -75,7 +80,7 @@ Backup SHALL skip assets whose ledger entry is done and unchanged without readin
 
 ### Requirement: Uploads resume after interruption
 
-Each upload SHALL be created with an empty body, `Upload-Length`, `Stube-Blake3`, `Repr-Digest` and an `Idempotency-Key` stored in the ledger before the request, and SHALL be completed by appending from the server's offset. After a network error, a process kill or a 409 with problem type `https://iana.org/assignments/http-problem-types#mismatching-upload-offset`, the app SHALL read the offset with HEAD and continue from it.
+Each upload SHALL be created with an empty body, `Upload-Length`, `Stube-Blake3` and an `Idempotency-Key` stored in the ledger before the request, and SHALL be completed by appending from the server's offset. After a network error, a process kill or a 409 with problem type `https://iana.org/assignments/http-problem-types#mismatching-upload-offset`, the app SHALL read the offset with HEAD and continue from it.
 
 #### Scenario: Connection lost mid-video
 

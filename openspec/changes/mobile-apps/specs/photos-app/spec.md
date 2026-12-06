@@ -22,12 +22,12 @@ On first launch the Photos app SHALL guide the person through adding a server, s
 
 #### Scenario: Existing device folder
 
-- **WHEN** the account's home space already contains a device folder "Anna's iPhone" marked as a backup root
+- **WHEN** the account's home space already contains the folder `Photos/Anna's iPhone`
 - **THEN** onboarding offers "Continue backup of Anna's iPhone" or a new name
 
 ### Requirement: Timeline
 
-The timeline SHALL list the household's visible photos and videos newest first, grouped by month of capture, from the photos module's timeline API, in a virtualised grid with 3, 5 or 7 columns chosen by pinching, and SHALL load thumbnails lazily with caching.
+The timeline SHALL list the household's visible photos and videos newest first, grouped by month of capture, from the photos module's timeline buckets revalidated by ETag, in a virtualised grid with 3, 5 or 7 columns chosen by pinching, and SHALL load thumbnails lazily with caching.
 
 #### Scenario: Scroll a large library
 
@@ -41,7 +41,7 @@ The timeline SHALL list the household's visible photos and videos newest first, 
 
 #### Scenario: Photos module disabled
 
-- **WHEN** the household disabled the photos module and the timeline API answers 404 `urn:stube:problem:not-found`
+- **WHEN** the household disabled the photos module and the bucket list answers 404 `urn:stube:problem:not-found`
 - **THEN** the app shows "Photos is turned off for this household", and backup into Files keeps working
 
 ### Requirement: Viewer
@@ -98,12 +98,17 @@ The app SHALL search the household's photos through the core search endpoint res
 
 ### Requirement: Share
 
-The app SHALL share a photo, video or album as a link created through the photos module's sharing operation and passed to the system share sheet, and SHALL send a copy of the preview or original file through the system share sheet.
+The app SHALL share an album, or a single photo or video through Photos' asset link sharing, as a link created with `POST /api/v1/share-links` and passed to the system share sheet, and SHALL send a copy of the preview or original file through the system share sheet.
 
 #### Scenario: Share a link
 
 - **WHEN** the person shares an album as a link
 - **THEN** the system share sheet opens with the link's URL
+
+#### Scenario: Share a single photo
+
+- **WHEN** the person shares one photo as a link
+- **THEN** the app creates a `viewer` link on that `photos/asset`, and the system share sheet opens with the link's URL, whose page shows the photo without location data
 
 #### Scenario: Sharing not allowed
 

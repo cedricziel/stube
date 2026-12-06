@@ -7,24 +7,27 @@ The MVP promises families two phone apps: a Photos app that backs up the camera 
 ## What Changes
 
 - **Shared Dart packages** in the `clients/` workspace:
-  - `stube_ui` (new, Flutter): theme built from the generated design tokens (light and dark), the shared icon set, and the components both apps use (adaptive navigation scaffold, media grid, empty, loading, offline and problem states, progress rows, sheets). Apps never hard-code colours, type, spacing or icons.
-  - `stube_core` (extended, pure Dart plus a thin Flutter plugin layer): server registry and discovery; sign-in with OAuth 2.1 authorization code + PKCE through the platform browser (`ASWebAuthenticationSession` on iOS, Custom Tabs on Android), so passkeys, password + TOTP and upstream OIDC federation all work through the server's own login pages; secure token storage; refresh serialised across isolates and background tasks; household switching by token exchange; sign-out with revocation; a `SyncEngine` that persists JMAP-style collection states per account, household and collection and is driven by the event stream; an offline-aware local store and media cache.
-  - `stube_module` (new, Flutter): the mobile half of the module UI contract. A `NativeModule` interface for modules that ship a Flutter package, and `ModuleWebView`, which hosts a module's web bundle in a platform webview through a bridge that implements the web `ModuleContext`.
+  - `stube_ui` (new, Flutter): theme built from client-architecture's generated `stube_tokens` package (light and dark), the shared icon set, and the components both apps use (adaptive navigation scaffold, media grid, empty, loading, offline and problem states, progress rows, sheets). Apps never hard-code colours, type, spacing or icons.
+  - `stube_core` (extended, pure Dart plus a thin Flutter plugin layer): server registry and discovery; sign-in with OAuth 2.1 authorization code + PKCE through the platform browser (`ASWebAuthenticationSession` on iOS, Auth Tab or Custom Tabs on Android) and identity's claimed `https` app callback, so passkeys, password + TOTP and upstream OIDC federation all work through the server's own login pages; secure token storage; refresh serialised across isolates and background tasks; household switching by token exchange; sign-out with revocation; a `SyncEngine` that keeps JMAP-style `/changes` states and per-resource ETags (Photos' timeline buckets and albums) per account and household and is driven by the event stream; an offline-aware local store and media cache.
+  - `stube_module` (new, Flutter): the mobile half of the module UI contract. A `NativeModule` interface for modules that ship a Flutter package, and `ModuleWebView`, which hosts a module's web bundle in a platform webview through a bridge that implements every member of the web `ModuleContext` (contract `1.0.0`), with a webview session from client-architecture's handoff and a CSP equal to the shell's.
   - `stube_photos` (new, Flutter): the photo library UI (timeline, albums, viewer, search, share) on the photos module API. It implements `NativeModule` for module id `photos`, so the Photos app and the General app share one implementation.
-- **Photos app** (`clients/apps/photos`): onboarding (server, sign-in, library permission, device name, backup policy), camera-roll backup on iOS and Android into Files (`Photos/<device name>/` in the uploader's home space) through the resumable upload API, with local and server-side dedupe, battery and network policies, progress and errors; the `stube_photos` library screens.
-- **General app** (`clients/apps/general`): signs in like the Photos app, builds its navigation from the household's `ClientSurface`s, opens each module natively when its package is compiled in and otherwise in the webview bridge, handles deep links in the web URL scheme, receives Android share intents for declared share targets, and lists every hosted module with its metadata (App Store guideline 4.7).
+- **Photos app** (`clients/apps/photos`): onboarding (server, sign-in, library permission, device name, backup policy), camera-roll backup on iOS and Android into Files (`Photos/<device name>/` in the uploader's home space) through the resumable upload API, with local and server-side dedupe by BLAKE3, battery and network policies, progress and errors; the `stube_photos` library screens.
+- **General app** (`clients/apps/general`): signs in like the Photos app, builds its navigation from the household's `ClientSurface`s, opens each module natively when its package is compiled in and otherwise in the webview bridge, handles deep links in the web URL scheme (`<public_url>/app/<module>/<route>`), receives Android share intents for declared share targets, and lists every hosted module with its metadata (App Store guideline 4.7).
 - **Store constraints** made explicit: guideline 4.7 rules for HTML5 module bundles, Play's photo and video permission policy and foreground-service declarations, iOS background execution (background `URLSession`, `BGTaskScheduler`, `BGContinuedProcessingTask`) and Android background limits (WorkManager, user-initiated data transfer jobs).
 - **Testing**: widget tests for every screen state, golden tests for `stube_ui`, and `integration_test` suites on the iOS Simulator and Android Emulator in CI against a throwaway server.
 
-REST endpoints and MCP tools: this change adds none. It consumes the core endpoints and the photos and files module APIs. The design lists three amendments to other changes (two identity redirect URIs, optional app-link association files, and the webview session handoff) and the cross-change needs on `files`, `photos`, `client-architecture` and `distribution`.
+- **Identity amendments implemented here** (two small groups in `stube-identity`): per-app private-use fallback redirects for `stube-app` and several apps in `[identity.app_links]` (A1), and optional `/app/*` deep-link paths in the Apple association file (A2).
+
+REST endpoints and MCP tools: this change adds none. It consumes the core endpoints, client-architecture's UI manifest and webview handoff, and the photos and files module APIs. A1 and A2 change only seeded client data and `/.well-known` files outside `/api`.
 
 ## Standards
 
 - RFC 8252 (OAuth 2.0 for Native Apps: external user agent, private-use URI scheme redirects), RFC 7636 (PKCE S256), RFC 8707 (resource indicators), RFC 9207 (`iss` in authorization responses), RFC 8693 (token exchange for household switching), RFC 7009 (revocation), OpenID Connect Core 1.0 and Discovery 1.0, RFC 9700 (OAuth security BCP).
 - W3C WebAuthn Level 3, used only through the platform browser; the app itself never handles credentials.
-- draft-ietf-httpbis-resumable-upload (interop version 11, as implemented by blob-storage), RFC 9530 digests.
-- RFC 8620 §5.2 (JMAP `/changes` semantics) and the W3C Server-Sent Events specification for sync.
-- W3C Design Tokens Community Group format as the token source (pipeline owned by client-architecture).
+- draft-ietf-httpbis-resumable-upload (interop version 11, as implemented by blob-storage); BLAKE3 (`Stube-Blake3`) is the only content digest.
+- RFC 8620 §5.2 (JMAP `/changes` semantics), RFC 9110 entity tags with `If-None-Match` for ETag revalidation, and the W3C Server-Sent Events specification for sync.
+- W3C Design Tokens Community Group format as the token source (pipeline and `stube_tokens` owned by client-architecture).
+- Apple Universal Links and Android App Links association files for the claimed redirect.
 - Apple App Store Review Guidelines 2.5.4, 4.7 and 5.1.1; Google Play Developer Program policies (Photo and Video Permissions, foreground service types, Device and Network Abuse).
 
 ## Non-Goals
@@ -35,7 +38,10 @@ REST endpoints and MCP tools: this change adds none. It consumes the core endpoi
 - Native Flutter packages for Files and Music in the MVP; both are hosted through the webview bridge. Background music playback in the General app is best-effort (see design Risks); OpenSubsonic apps cover mobile music listening.
 - An iOS share extension; Android share intents only.
 - Offline edits: mutations need a connection, except the backup queue, which is inherently deferred.
-- Desktop Flutter targets, tablet-specific layouts beyond the adaptive scaffold, and a store release pipeline (signing, upload); release builds are made by a maintainer from CI artifacts.
+- Desktop Flutter targets and tablet-specific layouts beyond the adaptive scaffold.
+- App signing and store release (reconciliation F36): builds come from CI artifacts. The store-compliance work (privacy manifest, permission declarations, guideline 4.7 checklist) is in scope so that a later release needs no code change.
+- "Open in app" from the web desktop, a server URL QR code, and household ordering of navigation entries (reconciliation F29).
+- `instance:admin` in the apps: identity refuses it for `stube-app`; instance administration stays in the web desktop.
 - Self-signed or plain-HTTP servers in release builds: passkeys and the OAuth BCP need HTTPS with a trusted certificate.
 
 ## Capabilities
@@ -43,7 +49,7 @@ REST endpoints and MCP tools: this change adds none. It consumes the core endpoi
 ### New Capabilities
 
 - `mobile-auth`: server discovery and registry, sign-in through the platform browser with PKCE, token storage and refresh, household switching, sign-out.
-- `mobile-sync`: persisted sync cursors, event-stream-driven `/changes`, full resync on 410, offline state and media cache.
+- `mobile-sync`: persisted `/changes` states and bucket ETags, event-stream-driven sync, full resync on 410, offline state and media cache.
 - `mobile-design-system`: `stube_ui` theme from generated tokens, shared components, accessibility and problem display.
 - `photo-backup`: camera-roll backup into Files with dedupe, policies, background scheduling on both platforms, progress and errors.
 - `photos-app`: onboarding, timeline, albums, viewer, search and share in the Photos app and the `stube_photos` package.
@@ -56,11 +62,11 @@ None (no main specs exist yet). Amendments to identity, core-foundation and clie
 
 ## Dependencies
 
-Uses core-foundation (discovery, household modules, object resolution), api-gateway (Dart client, `/changes`), identity (OIDC provider, token exchange, revocation), jobs-and-events (event stream and its Dart client), blob-storage (resumable uploads, check, the Dart upload client) and search-and-activity (search). Among the MVP changes it relies on `files` (create a file from an upload claim), `photos` (library API), `client-architecture` (tokens pipeline, web `ModuleContext`, webview session handoff) and `distribution` (HTTPS guidance). tasks.md carries `Requires:` lines for core changes; dependencies on parallel MVP changes are listed per group as "Depends on (cross-change)" notes until their task groups exist.
+Uses core-foundation (discovery, household modules, object resolution), api-gateway (Dart client, `/changes`), identity (OIDC provider, token exchange, revocation), jobs-and-events (event stream and its Dart client), blob-storage (resumable uploads, check, the Dart upload client) and search-and-activity (search). Among the MVP changes it relies on `files` (create a file from an upload claim), `photos` (library API), `client-architecture` (tokens pipeline, web `ModuleContext`, webview session handoff) and `distribution` (HTTPS guidance). tasks.md carries checked `Requires:` lines for core changes and for the MVP changes' task groups, and `TODO-REQUIRES:` lines for the two groups other writers are adding now (client-architecture's webview session handoff, Photos' asset link sharing).
 
 ## Impact
 
-- Clients only, no core addition and no module crate. The amendments are small: two redirect URIs on the existing `stube-app` client, optional static association files, and the webview session handoff that client-architecture's browser-session auth already needs to define.
+- Clients, plus two small core amendments in identity (A1, A2). The core addition serves a cross-cutting concern: native sign-in and deep links for both first-party apps. No module crate changes.
 - New packages `clients/packages/stube_ui`, `stube_module`, `stube_photos`; new apps `clients/apps/photos`, `clients/apps/general`; `stube_core` grows. The Dart SDK packages change additively.
 - `make check` gains `flutter analyze` and `flutter test` for the Flutter packages and apps; CI gains iOS Simulator and Android Emulator integration jobs.
 - The `stube-ui` skill and the `verify` skill are updated.

@@ -27,7 +27,7 @@ The General app SHALL build its destinations from the `surface.nav` entries of t
 
 ### Requirement: Module index
 
-Settings SHALL contain a "Modules" screen listing every enabled module with its name, icon, version, whether it runs natively or as web content, and its link base.
+Settings SHALL contain a "Modules" screen listing every enabled module with its name, icon, version, whether it runs natively or as web content, and its link base (`<public_url>/app/<module>`).
 
 #### Scenario: Index lists web modules
 
@@ -36,12 +36,12 @@ Settings SHALL contain a "Modules" screen listing every enabled module with its 
 
 ### Requirement: Links in the web URL scheme open in the app
 
-The app SHALL accept a web URL `<public_url><route>` delivered as the private-use scheme link `dev.stube.general:/open?url=<encoded web URL>`, as a universal link or App Link in builds configured with associated domains, or pasted or scanned by the person; it SHALL pick the signed-in account for the URL's origin and the module whose `ClientSurface` route pattern matches the path, and SHALL open unmatched paths in the platform browser.
+The app SHALL accept a web URL `<public_url>/app<deep_link>`, where `deep_link` is a module-qualified `ClientSurface` route, as the link `dev.stube.general:/open?url=<encoded web URL>`, as a universal link in builds whose app-link domain is the instance's own, or pasted or shared by the person. It SHALL pick the account for the origin and the module whose route matches the path after `/app`, pass the module-relative route, and SHALL open other paths in the platform browser.
 
 #### Scenario: Link to a photo
 
-- **WHEN** the person opens `dev.stube.general:/open?url=https%3A%2F%2Fhome.example.org%2Fphotos%2Fasset%2Fstube%3Aphotos%3Aasset%3A0190…`
-- **THEN** the app opens the photos viewer for that asset in the household of the account signed in to `home.example.org`
+- **WHEN** the person opens `dev.stube.general:/open?url=https%3A%2F%2Fhome.example.org%2Fapp%2Fphotos%2Fasset%2Fstube%3Aphotos%3Aasset%3A0190…`
+- **THEN** the app opens the photos viewer for that asset, with module-relative route `/asset/stube:photos:asset:0190…`, in the household of the account signed in to `home.example.org`
 
 #### Scenario: Link to an object the person cannot see
 
@@ -55,7 +55,7 @@ The app SHALL accept a web URL `<public_url><route>` delivered as the private-us
 
 #### Scenario: Unknown path
 
-- **WHEN** a link's path matches no module route
+- **WHEN** a link's path is `/app/system/settings` or matches no module route
 - **THEN** the app opens the URL in the platform browser
 
 #### Scenario: Link to another household

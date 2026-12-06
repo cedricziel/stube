@@ -2,13 +2,13 @@
 
 ## Purpose
 
-Lets a module's UI run in the General app either as a compiled-in native Flutter package or as its web bundle in a platform webview, through a bridge that implements the same `ModuleContext` the web desktop gives it, within the App Store and Play rules for downloaded HTML5 software.
+Lets a module's UI run in the General app either as a compiled-in native Flutter package or as its web bundle in a platform webview, through a bridge that implements every member of the web `ModuleContext` the web desktop gives it, within the App Store and Play rules for downloaded HTML5 software.
 
 ## ADDED Requirements
 
 ### Requirement: Native packages are preferred when compatible
 
-For each module enabled for the household, the General app SHALL use a compiled-in `NativeModule` whose contract range admits the server's `ModuleContext` contract major, otherwise the module's web bundle through `ModuleWebView`, otherwise list the module with "Open in browser".
+For each module enabled for the household, the General app SHALL use a compiled-in `NativeModule` whose contract range admits the server's web contract version, otherwise the module's web bundle from `GET /api/v1/ui/manifest` through `ModuleWebView`, otherwise list the module with "Open in browser".
 
 #### Scenario: Photos compiled in
 
@@ -22,12 +22,17 @@ For each module enabled for the household, the General app SHALL use a compiled-
 
 #### Scenario: Module without any UI
 
-- **WHEN** an enabled module declares a nav entry but ships neither a native package nor a web bundle
-- **THEN** the destination shows "Open in browser", which opens the module's web route in the platform browser
+- **WHEN** an enabled module declares a nav entry but its manifest entry has `bundle: null` and no native package is compiled in
+- **THEN** the destination shows "Open in browser", which opens `<public_url>/app/<module>` in the platform browser
 
-### Requirement: Webview sessions come from a handoff, not from tokens
+#### Scenario: Manifest not readable
 
-`ModuleWebView` SHALL obtain a browser session for the webview by redeeming a single-use handoff code from the server, so the session cookie is set in the webview's own cookie store and no access or refresh token is ever available to JavaScript. Signing out SHALL clear the webview cookie store.
+- **WHEN** `GET /api/v1/ui/manifest` answers 403 `urn:stube:problem:forbidden`
+- **THEN** web modules show the problem view and native modules keep working
+
+### Requirement: Webview sessions come from the handoff, not from tokens
+
+`ModuleWebView` SHALL obtain a webview session by redeeming a single-use code from `POST /bff/handoff` through `GET /bff/handoff` in the webview, which sets the session cookie in the webview's own cookie store. The web session SHALL be a separate token family linked to the app's, so the app's refresh token is never shared. No token or session cookie value SHALL be available to JavaScript. Signing out SHALL clear the webview cookie store.
 
 #### Scenario: Open a web module
 
@@ -39,52 +44,91 @@ For each module enabled for the household, the General app SHALL use a compiled-
 - **WHEN** a module bundle inspects `document.cookie`, `localStorage` and the bridge for tokens
 - **THEN** it finds no access token, refresh token or session cookie value
 
-#### Scenario: Session revoked
+#### Scenario: Reused handoff code
+
+- **WHEN** the same handoff code is loaded a second time
+- **THEN** no session is set and the app requests a new code
+
+#### Scenario: App family revoked
 
 - **WHEN** the app's refresh family is revoked from the web Settings app and the webview's next API call answers 401 `urn:stube:problem:unauthenticated`
-- **THEN** the webview content is replaced by the app's "Sign in again" screen
+- **THEN** the linked web session has ended too, and the webview content is replaced by the app's "Sign in again" screen
 
-### Requirement: The bridge implements ModuleContext
+#### Scenario: Retried handoff request
 
-The host page SHALL mount a module bundle with a `ctx` implementing every member of the web `ModuleContext` for its contract version: `contractVersion`, `basePath`, `navigate`, `onRouteChange`, `api.fetch`, `theme`, title and badge setters, `open` for other objects, and background surfaces. Members without a mobile meaning (window id, drag and drop between windows) SHALL be present and report "unsupported" as the contract defines for optional members.
+- **WHEN** the `POST /bff/handoff` response is lost and the app repeats it
+- **THEN** the app uses only the code from the response it received, and an unredeemed code expires within 60 seconds
+
+### Requirement: The host page carries the shell's CSP
+
+The host page SHALL carry a `Content-Security-Policy` meta element equal to the shell's `index.html` policy, except that `script-src` lists the hashes of the host page's own inline scripts instead of the shell's import-map hash and directives a meta policy ignores are left out. Same-origin API requests from the host page SHALL pass the gateway's CSRF rule on iOS and Android.
+
+#### Scenario: Shell policy changes
+
+- **WHEN** client-architecture changes the shell's `Content-Security-Policy` header
+- **THEN** the test `host_page_csp_matches_shell_policy` fails until the host page's meta policy follows
+
+#### Scenario: Inline script injected by a bundle
+
+- **WHEN** a module bundle inserts an inline `<script>` element
+- **THEN** the webview refuses to run it
+
+#### Scenario: CSRF rule accepts the host page
+
+- **WHEN** a files bundle in the webview sends a mutating same-origin request
+- **THEN** the gateway accepts it on both platforms, and a request without the CSRF header answers 403 `urn:stube:problem:forbidden`
+
+### Requirement: The bridge implements every ModuleContext member
+
+The host page SHALL mount a module bundle with a `ctx` implementing every member of the web `ModuleContext` and `BackgroundContext` for the bundle's contract version, with `contractVersion` as a string (`"1.0.0"`), `window.presentation` `"fullscreen"`, and module-relative `route` and `navigate`. Only `dnd.draggable` and `dnd.dropTarget` MAY answer "unsupported"; `dnd.offer` SHALL open a native "Send to…" sheet.
 
 #### Scenario: Module navigates
 
-- **WHEN** the files bundle calls `ctx.navigate('/files/folder/stube:files:folder:0190…')`
-- **THEN** the app records the route, updates its back stack, and the system back gesture returns to the previous route
+- **WHEN** the files bundle calls `ctx.navigate('/folder/stube:files:folder:0190…')`
+- **THEN** the app records `/app/files/folder/stube:files:folder:0190…` as the current route, updates its back stack, and the system back gesture returns to the previous route
 
 #### Scenario: Open another module's object
 
-- **WHEN** the files bundle calls `ctx.open('stube:photos:asset:0190…')`
+- **WHEN** the files bundle calls `ctx.objects.open('stube:photos:asset:0190…')`
 - **THEN** the app resolves the object and opens the native photos viewer for it
 
 #### Scenario: Open an object the person cannot see
 
-- **WHEN** a bundle calls `ctx.open` with a global id that object resolution reports in `not_found`
+- **WHEN** a bundle calls `ctx.objects.open` with a global id that object resolution reports in `not_found`
 - **THEN** the call rejects with a not-found error and the app shows nothing
+
+#### Scenario: Event subscription
+
+- **WHEN** the files bundle calls `ctx.events.subscribe(['files/file'], cb)` and a file changes
+- **THEN** `cb` receives the state change from the app's event stream and the webview opens no event stream of its own
+
+#### Scenario: Send to
+
+- **WHEN** the files bundle calls `ctx.dnd.offer` with one `photos/asset` item
+- **THEN** the app shows "Send to…" listing the modules whose bundles accept `photos/asset`, and the chosen module's drop target receives the payload
 
 #### Scenario: Theme changes
 
 - **WHEN** the phone switches to dark mode while a web module is open
-- **THEN** the bridge pushes the dark theme to `ctx` and the module re-renders with it
+- **THEN** the bridge updates `ctx.theme` and calls its change callbacks
 
 #### Scenario: New contract member missing
 
-- **WHEN** client-architecture adds a `ModuleContext` member and the bridge does not implement it or mark it unsupported
+- **WHEN** client-architecture adds a `ModuleContext` member and the bridge does not implement it
 - **THEN** the test `bridge_covers_module_context_members` fails
 
 ### Requirement: Contract versions are checked before mounting
 
-The app SHALL compare the module bundle's contract version from the module manifest with the bridge's supported range before loading the bundle, and SHALL NOT mount a bundle whose major version it does not support.
+The app SHALL compare the bundle's `contract` range from the UI manifest with the bridge's contract version before loading the bundle, and SHALL NOT mount a bundle whose range the bridge does not satisfy.
 
 #### Scenario: Newer contract
 
-- **WHEN** the server's files bundle requires `ModuleContext` 2.x and the app supports 1.x
+- **WHEN** the server's files bundle declares `^2` and the bridge implements `1.0.0`
 - **THEN** the app shows "This module needs a newer app" with "Open in browser"
 
 ### Requirement: The webview is confined to the server
 
-The webview SHALL load only same-origin content from the server's `public_url`, SHALL open other origins in the platform browser, SHALL open the server's `/login`, `/oauth/` and `/account/` pages in the platform browser, SHALL expose no native API beyond the bridge's `ModuleContext` members, and SHALL ask the person per module before granting camera, microphone or location access to web content.
+The webview SHALL load only same-origin content from the server's `public_url`, SHALL open other origins in the platform browser, SHALL open the server's `/login`, `/oauth/`, `/account/` and `/bff/login` pages in the platform browser, SHALL expose no native API beyond the bridge's `ModuleContext` members, and SHALL ask the person per module before granting camera, microphone or location access to web content.
 
 #### Scenario: External link
 
@@ -103,9 +147,9 @@ The webview SHALL load only same-origin content from the server's `public_url`, 
 
 ### Requirement: Background surfaces stay alive
 
-A module that registers a background surface through `ModuleContext` SHALL keep its webview alive while the person switches to other destinations, with at most one such webview at a time; registering a second one SHALL replace the first.
+A module that starts a background surface through `ctx.background.start` SHALL get its own webview mounting the bundle's `backgrounds` entry with a `BackgroundContext`, kept alive while the person switches destinations, with at most one such surface at a time; starting a second one SHALL stop the first.
 
 #### Scenario: Music keeps playing while browsing files
 
-- **WHEN** the music bundle registers its mini-player surface and the person switches to Files with the app in the foreground
+- **WHEN** the music bundle starts its mini-player surface and the person switches to Files with the app in the foreground
 - **THEN** playback continues and the mini-player bar stays visible above the navigation
