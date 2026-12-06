@@ -8,6 +8,8 @@
     reason = "fixtures fail the test by panicking"
 )]
 
+pub mod api;
+
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -362,70 +364,33 @@ impl Harness {
         tx.commit().await.unwrap();
     }
 
-    /// Stores an instance-admin family beside the household family of the
-    /// only web session, as the admin callback will, for the instance
-    /// admin signed in by `browser`; returns its `sid`.
+    /// Signs the instance admin signed in by `browser` in as administrator
+    /// (`purpose=admin`), which stores an instance-admin family beside the
+    /// household family of the only web session; returns its `sid`.
     pub async fn add_admin_family(&self, browser: &mut Browser) -> uuid::Uuid {
-        use base64::Engine as _;
-        use sha2::Digest as _;
-        let verifier = "admin-verifier-0123456789-0123456789-0123456789";
-        let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD
-            .encode(sha2::Sha256::digest(verifier.as_bytes()));
-        let authorize = url::form_urlencoded::Serializer::new(String::new())
-            .append_pair("response_type", "code")
-            .append_pair("client_id", "stube-web")
-            .append_pair("redirect_uri", &format!("{ORIGIN}/bff/callback"))
-            .append_pair("scope", "openid instance:admin")
-            .append_pair("state", "admin-state")
-            .append_pair("nonce", "admin-nonce")
-            .append_pair("code_challenge", &challenge)
-            .append_pair("code_challenge_method", "S256")
-            .append_pair("resource", &format!("{ORIGIN}/api"))
-            .finish();
-        let callback = self
-            .authorize_until_callback(browser, &format!("/oauth/authorize?{authorize}"))
-            .await;
-        let location = url::Url::parse(callback.location().unwrap()).unwrap();
-        let code = location
-            .query_pairs()
-            .find(|(k, _)| k == "code")
-            .unwrap()
-            .1
-            .into_owned();
-        let grant = self
-            .bff
-            .tokens
-            .exchange_code(&code, verifier)
-            .await
-            .unwrap();
-        assert_eq!(grant.household, None);
+        let done = self.purpose_sign_in(browser, "admin").await;
+        assert!(done.body.contains("data-ok=\"true\""), "{}", done.body);
         let mut tx = self.db().instance_tx().await.unwrap();
-        let id: uuid::Uuid = sqlx::query_scalar("SELECT id FROM core.web_sessions")
+        let sid: uuid::Uuid = sqlx::query_scalar("SELECT admin_sid FROM core.web_sessions")
             .fetch_one(tx.conn())
             .await
             .unwrap();
-        let sealed = self
-            .bff
-            .sealer
-            .seal(
-                "stube/web-session/admin/v1",
-                id.as_bytes(),
-                grant.refresh_token.unwrap().expose().as_bytes(),
-            )
-            .unwrap();
-        sqlx::query(
-            "UPDATE core.web_sessions SET admin_refresh_sealed = $2, admin_sid = $3, \
-               admin_auth_time = $4 WHERE id = $1",
-        )
-        .bind(id)
-        .bind(sealed)
-        .bind(grant.sid)
-        .bind(grant.auth_time)
-        .execute(tx.conn())
-        .await
-        .unwrap();
         tx.commit().await.unwrap();
-        grant.sid
+        sid
+    }
+
+    /// Runs `/bff/login?purpose={purpose}&mode=popup` from `browser` to the
+    /// end; returns the callback's page.
+    pub async fn purpose_sign_in(&self, browser: &mut Browser, purpose: &str) -> Answer {
+        let login = self
+            .get(browser, &format!("/bff/login?purpose={purpose}&mode=popup"))
+            .await;
+        assert_eq!(login.status, StatusCode::SEE_OTHER, "{}", login.body);
+        let callback = self
+            .authorize_until_callback(browser, login.location().unwrap())
+            .await;
+        let location = callback.location().unwrap().to_owned();
+        self.get(browser, &location).await
     }
 
     /// How many web sessions are stored.
