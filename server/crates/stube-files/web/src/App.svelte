@@ -1,17 +1,27 @@
 <script lang="ts">
-  import { type ModuleContext, ProblemError, type Route } from "@stube/sdk";
+  import {
+    fillRoute,
+    matchRoute,
+    type ModuleContext,
+    type ProblemError,
+    type Route,
+  } from "@stube/sdk";
   import { ProblemView, Spinner } from "@stube/ui";
   import { untrack } from "svelte";
-  import { FilesApi, type FileNode } from "./api.ts";
+  import {
+    type FileNode,
+    getNode,
+    listChildren,
+    listSpaces,
+    toProblem,
+  } from "./api.ts";
 
   let { ctx }: { ctx: ModuleContext } = $props();
 
-  // A window's context never changes while it is mounted.
-  const api = untrack(() => new FilesApi(ctx.api, ctx.signal));
-
   /** The folder a module-relative route names; null for the home folder. */
+  const FOLDER = "/folder/{id}";
   const folderOf = (route: Route): string | null =>
-    /^\/folder\/([^/]+)$/.exec(route.path)?.[1] ?? null;
+    matchRoute([FOLDER], route.path)?.params["id"] ?? null;
 
   let route = $state(untrack(() => ctx.route));
   $effect(() =>
@@ -30,55 +40,48 @@
       };
   let view: View = $state({ kind: "loading" });
 
-  async function load(folder: string | null): Promise<View> {
+  async function load(
+    folder: string | null,
+    signal: AbortSignal,
+  ): Promise<View> {
     if (folder === null) {
-      const home = (await api.spaces()).find((s) => s.kind === "home");
+      const home = (await listSpaces(ctx.api, signal)).find(
+        (s) => s.kind === "home",
+      );
       if (!home) throw new Error("no home space");
-      const page = await api.children(home.root);
+      const page = await listChildren(ctx.api, home.root, signal);
       return { kind: "folder", title: "Home", items: page.items };
     }
     const [self, page] = await Promise.all([
-      api.node(folder),
-      api.children(folder),
+      getNode(ctx.api, folder, signal),
+      listChildren(ctx.api, folder, signal),
     ]);
     return { kind: "folder", title: self.name, items: page.items };
   }
 
+  // Each route loads afresh; leaving it cancels its requests.
   $effect(() => {
     const folder = folderOf(route);
-    let current = true;
+    const leave = new AbortController();
+    const signal = AbortSignal.any([ctx.signal, leave.signal]);
     view = { kind: "loading" };
-    load(folder).then(
+    load(folder, signal).then(
       (next) => {
-        if (!current) return;
+        if (signal.aborted) return;
         view = next;
         if (next.kind === "folder") ctx.window.setTitle(next.title);
       },
       (error: unknown) => {
-        if (!current || ctx.signal.aborted) return;
-        view = {
-          kind: "failed",
-          problem:
-            error instanceof ProblemError
-              ? error
-              : new ProblemError(
-                  {
-                    type: "about:blank",
-                    title: "Files could not be loaded",
-                    detail: "Check your connection and try again.",
-                  },
-                  new Response(null, { status: 503 }),
-                ),
-        };
+        if (!signal.aborted) view = { kind: "failed", problem: toProblem(error) };
       },
     );
     return () => {
-      current = false;
+      leave.abort();
     };
   });
 
   function open(item: FileNode): void {
-    if (item.kind === "folder") ctx.navigate(`/folder/${item.id}`);
+    if (item.kind === "folder") ctx.navigate(fillRoute(FOLDER, { id: item.id }));
     else
       void ctx.objects.open(
         item.id,

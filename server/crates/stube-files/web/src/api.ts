@@ -39,14 +39,29 @@ export interface Page<T> {
 
 const BASE = "/api/files/v1";
 
+/** A problem for a failure that has no problem body, such as a lost connection. */
+export function toProblem(error: unknown): ProblemError {
+  return error instanceof ProblemError
+    ? error
+    : new ProblemError(
+        {
+          type: "about:blank",
+          title: "Files could not be loaded",
+          detail: "Check your connection and try again.",
+        },
+        new Response(null, { status: 503 }),
+      );
+}
+
 async function get<T>(
   api: ApiAccess,
   path: string,
-  signal?: AbortSignal,
+  signal: AbortSignal,
 ): Promise<T> {
-  const init: RequestInit = { headers: { accept: "application/json" } };
-  if (signal) init.signal = signal;
-  const response = await api.fetch(`${BASE}${path}`, init);
+  const response = await api.fetch(`${BASE}${path}`, {
+    headers: { accept: "application/json" },
+    signal,
+  });
   if (!response.ok)
     throw (
       (await ProblemError.fromResponse(response)) ??
@@ -61,37 +76,37 @@ async function get<T>(
   return (await response.json()) as T;
 }
 
-const id = encodeURIComponent;
+export async function listSpaces(
+  api: ApiAccess,
+  signal: AbortSignal,
+): Promise<readonly Space[]> {
+  const { items } = await get<{ items: readonly Space[] }>(
+    api,
+    "/spaces",
+    signal,
+  );
+  return items;
+}
 
-export class FilesApi {
-  readonly #api: ApiAccess;
-  readonly #signal: AbortSignal | undefined;
+export function getNode(
+  api: ApiAccess,
+  id: string,
+  signal: AbortSignal,
+): Promise<FileNode> {
+  return get(api, `/nodes/${encodeURIComponent(id)}`, signal);
+}
 
-  constructor(api: ApiAccess, signal?: AbortSignal) {
-    this.#api = api;
-    this.#signal = signal;
-  }
-
-  async spaces(): Promise<readonly Space[]> {
-    const { items } = await get<{ items: readonly Space[] }>(
-      this.#api,
-      "/spaces",
-      this.#signal,
-    );
-    return items;
-  }
-
-  node(nodeId: string): Promise<FileNode> {
-    return get(this.#api, `/nodes/${id(nodeId)}`, this.#signal);
-  }
-
-  /** One page of a folder's children, folders first, by name. */
-  children(folder: string, cursor: string | null = null): Promise<Page<FileNode>> {
-    const query = `?sort=name&order=asc&limit=200${cursor === null ? "" : `&cursor=${id(cursor)}`}`;
-    return get(
-      this.#api,
-      `/folders/${id(folder)}/children${query}`,
-      this.#signal,
-    );
-  }
+/** One page of a folder's children, folders first, by name. */
+export function listChildren(
+  api: ApiAccess,
+  folder: string,
+  signal: AbortSignal,
+  cursor: string | null = null,
+): Promise<Page<FileNode>> {
+  const after = cursor === null ? "" : `&cursor=${encodeURIComponent(cursor)}`;
+  return get(
+    api,
+    `/folders/${encodeURIComponent(folder)}/children?sort=name&order=asc&limit=200${after}`,
+    signal,
+  );
 }
