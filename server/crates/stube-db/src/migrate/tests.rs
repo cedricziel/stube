@@ -236,3 +236,25 @@ fn runner_rejects_before_touching_the_database() {
         "{message}"
     );
 }
+
+#[test]
+fn set_after_a_plpgsql_label_is_rejected() {
+    rejected(
+        "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN <<inner>> SET stube.scope = 'instance'; END $$",
+        "SET",
+    );
+    // UPDATE … SET, ALTER COLUMN … SET and ON CONFLICT DO UPDATE SET stay allowed.
+    check(
+        "CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $$ BEGIN
+           UPDATE items i SET size_bytes = 0;
+           INSERT INTO tags VALUES (1) ON CONFLICT (id) DO UPDATE SET n = 2;
+         END $$",
+    )
+    .unwrap();
+}
+
+#[test]
+fn unterminated_comment_or_identifier_is_rejected() {
+    rejected("/* never closed", "unterminated");
+    rejected("CREATE TABLE \"items (x int)", "unterminated");
+}

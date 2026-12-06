@@ -94,7 +94,8 @@ impl MigrationSource {
                     found: migration.version,
                 });
             }
-            let trusted = TRUSTED_CHECKSUMS.contains(&checksum_of(migration).as_slice());
+            let trusted = !TRUSTED_CHECKSUMS.is_empty()
+                && TRUSTED_CHECKSUMS.contains(&checksum_of(migration).as_slice());
             if !trusted {
                 schema_only::check(&self.schema, migration.sql).map_err(|reason| {
                     MigrateError::NotSchemaOnly {

@@ -9,9 +9,10 @@
 //! everything that could change a setting and so move a transaction into
 //! another household.
 
-/// Statement kinds refused at the top level of a migration.
-const DATA_STATEMENTS: &[&str] = &[
-    "insert", "update", "delete", "merge", "copy", "do", "truncate",
+/// Statement kinds refused at the top level of a migration: data changes,
+/// and statements that change a setting or run a prepared statement.
+const REFUSED_STATEMENTS: &[&str] = &[
+    "insert", "update", "delete", "merge", "copy", "do", "truncate", "set", "execute",
 ];
 
 /// Data-modifying statements refused inside a top-level `WITH`.
@@ -34,7 +35,10 @@ const QUERY_RUNNERS: &[&str] = &[
     "cursor_to_xmlschema",
 ];
 
-/// Keywords after which a PL/pgSQL statement starts.
+/// Keywords after which a PL/pgSQL statement starts. Any other identifier
+/// before `SET` makes it part of a statement (`UPDATE t SET`, `ALTER COLUMN
+/// c SET`, `DO UPDATE SET`); anything else before it (`;`, a `<<label>>`)
+/// makes it a `SET` statement.
 const BODY_STATEMENT_STARTS: &[&str] = &["begin", "then", "else", "loop"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,10 +90,7 @@ fn check_statement(schema: &str, tokens: &[Token]) -> Result<(), String> {
     let Some(&first) = words.first() else {
         return Ok(());
     };
-    if DATA_STATEMENTS.contains(&first) {
-        return Err(format!("{} statement", first.to_uppercase()));
-    }
-    if first == "set" || first == "reset" || first == "execute" {
+    if REFUSED_STATEMENTS.contains(&first) {
         return Err(format!("{} statement", first.to_uppercase()));
     }
     if first == "with"
@@ -105,16 +106,16 @@ fn check_statement(schema: &str, tokens: &[Token]) -> Result<(), String> {
         ["create", "function" | "procedure", ..]
             | ["create", "or", "replace", "function" | "procedure", ..]
     );
-    let routine_alter = matches!(words.as_slice(), ["alter", "function" | "procedure", ..]);
-    if (routine || routine_alter) && words.contains(&"set") {
-        return Err("SET clause on a function or procedure".into());
-    }
-    if matches!(
-        words.as_slice(),
-        ["alter", "role" | "user" | "database", ..]
-    ) && words.iter().any(|w| *w == "set" || *w == "reset")
-    {
-        return Err("ALTER ROLE or DATABASE … SET or RESET".into());
+    if words.contains(&"set") {
+        if routine || matches!(words.as_slice(), ["alter", "function" | "procedure", ..]) {
+            return Err("SET clause on a function or procedure".into());
+        }
+        if matches!(
+            words.as_slice(),
+            ["alter", "role" | "user" | "database", ..]
+        ) {
+            return Err("ALTER ROLE or DATABASE … SET".into());
+        }
     }
     for token in tokens {
         match token {
@@ -138,9 +139,9 @@ fn check_body(schema: &str, body: &str) -> Result<(), String> {
         }
         if token.is_word("set") {
             let starts_statement = match i.checked_sub(1).map(|p| &tokens[p]) {
-                None | Some(Token::Punct(';')) => true,
                 Some(Token::Word(w)) => BODY_STATEMENT_STARTS.contains(&w.as_str()),
-                _ => false,
+                Some(Token::Quoted(_)) => false,
+                _ => true,
             };
             if starts_statement {
                 return Err("SET statement in a function body".into());
@@ -157,37 +158,41 @@ fn check_body(schema: &str, body: &str) -> Result<(), String> {
 fn check_constructs(schema: &str, tokens: &[Token]) -> Result<(), String> {
     for (i, token) in tokens.iter().enumerate() {
         let next = tokens.get(i + 1);
-        let previous = i.checked_sub(1).map(|p| &tokens[p]);
         if let Some(word) = token.word() {
-            if word == "set_config" || word == "reset" {
-                return Err(word.to_owned());
-            }
-            if QUERY_RUNNERS.contains(&word) || word.starts_with("dblink") {
-                return Err(format!("{word}, which runs a query given as text"));
-            }
-            if word == "security" && next.is_some_and(|n| n.is_word("definer")) {
-                return Err("SECURITY DEFINER".into());
-            }
-            if word == "language" {
-                let language = next.and_then(|n| match n {
-                    Token::Word(w) | Token::Quoted(w) | Token::Str(w) => Some(w.to_lowercase()),
-                    _ => None,
-                });
-                if let Some(language) = language.filter(|l| l != "sql" && l != "plpgsql") {
-                    return Err(format!("LANGUAGE {language}"));
+            match word {
+                "set_config" => return Err("set_config".into()),
+                "reset" => return Err("RESET".into()),
+                "security" if next.is_some_and(|n| n.is_word("definer")) => {
+                    return Err("SECURITY DEFINER".into());
                 }
-            }
-            if word == "row"
-                && next.is_some_and(|n| n.is_word("level"))
-                && tokens.get(i + 2).is_some_and(|n| n.is_word("security"))
-            {
-                return Err("ROW LEVEL SECURITY statement".into());
-            }
-            if word == "policy"
-                && previous
-                    .is_some_and(|p| ["create", "alter", "drop"].iter().any(|k| p.is_word(k)))
-            {
-                return Err("POLICY statement".into());
+                "row"
+                    if next.is_some_and(|n| n.is_word("level"))
+                        && tokens.get(i + 2).is_some_and(|n| n.is_word("security")) =>
+                {
+                    return Err("ROW LEVEL SECURITY statement".into());
+                }
+                "policy"
+                    if i.checked_sub(1).is_some_and(|p| {
+                        ["create", "alter", "drop"]
+                            .iter()
+                            .any(|k| tokens[p].is_word(k))
+                    }) =>
+                {
+                    return Err("POLICY statement".into());
+                }
+                "language" => {
+                    let language = next.and_then(|n| match n {
+                        Token::Word(w) | Token::Quoted(w) | Token::Str(w) => Some(w.to_lowercase()),
+                        _ => None,
+                    });
+                    if let Some(language) = language.filter(|l| l != "sql" && l != "plpgsql") {
+                        return Err(format!("LANGUAGE {language}"));
+                    }
+                }
+                _ if QUERY_RUNNERS.contains(&word) || word.starts_with("dblink") => {
+                    return Err(format!("{word}, which runs a query given as text"));
+                }
+                _ => {}
             }
         }
         if let (Some(qualifier), Some(Token::Punct('.'))) = (token.ident(), next) {
@@ -199,19 +204,21 @@ fn check_constructs(schema: &str, tokens: &[Token]) -> Result<(), String> {
 }
 
 /// Refuses a name qualified with a schema other than the migration's own,
-/// except the core helpers and `pg_catalog`. Other qualifiers (table
-/// aliases, `NEW.column`) are not schemas: the startup invariants allow
-/// relations only in `core` and `m_*`.
+/// except the core helpers and `pg_catalog`. A lexer cannot tell a schema
+/// from a table alias or `NEW.column`, so only qualifiers that can name a
+/// schema are refused: `core`, `public`, `information_schema`, `m_*` and
+/// `pg_*`. That is complete because the startup invariants allow relations
+/// only in `core` and `m_*`.
 fn check_qualifier(schema: &str, qualifier: &str, name: &str) -> Result<(), String> {
     let allowed = qualifier == schema
         || qualifier == "pg_catalog"
         || (qualifier == "core" && CORE_HELPERS.contains(&name));
-    let foreign = qualifier == "core"
+    let schema_like = qualifier == "core"
         || qualifier == "public"
         || qualifier == "information_schema"
         || qualifier.starts_with("m_")
         || qualifier.starts_with("pg_");
-    if foreign && !allowed {
+    if schema_like && !allowed {
         return Err(format!("reference to schema `{qualifier}`"));
     }
     Ok(())
@@ -232,13 +239,13 @@ fn tokenize(sql: &str) -> Result<Vec<Token>, String> {
             }
         } else if c == '/' && next == Some('*') {
             i = skip_block_comment(&chars, i)?;
-        } else if c == '\'' {
-            let (text, end) = string_literal(&chars, i + 1, false)?;
-            tokens.push(Token::Str(text));
-            i = end;
-        } else if c == '"' {
-            let (text, end) = quoted(&chars, i + 1, '"')?;
-            tokens.push(Token::Quoted(text));
+        } else if c == '\'' || c == '"' {
+            let (text, end) = quoted(&chars, i + 1, c, false)?;
+            tokens.push(if c == '"' {
+                Token::Quoted(text)
+            } else {
+                Token::Str(text)
+            });
             i = end;
         } else if c == '$' {
             if let Some((body, end)) = dollar_quoted(&chars, i)? {
@@ -259,7 +266,7 @@ fn tokenize(sql: &str) -> Result<Vec<Token>, String> {
             let word: String = chars[start..i].iter().collect::<String>().to_lowercase();
             // E'…' is a string with backslash escapes.
             if word == "e" && chars.get(i) == Some(&'\'') {
-                let (text, end) = string_literal(&chars, i + 1, true)?;
+                let (text, end) = quoted(&chars, i + 1, '\'', true)?;
                 tokens.push(Token::Str(text));
                 i = end;
             } else {
@@ -297,52 +304,45 @@ fn skip_block_comment(chars: &[char], start: usize) -> Result<usize, String> {
     Err("unterminated block comment".into())
 }
 
-/// Reads a `'…'` literal whose opening quote precedes `start`; `''` is a
-/// quote, and with `escapes` a backslash escapes the next character.
-fn string_literal(chars: &[char], start: usize, escapes: bool) -> Result<(String, usize), String> {
+/// Reads up to the closing `quote`, whose opening one precedes `start`. A
+/// doubled quote is a quote; with `escapes` (`E'…'`), a backslash escapes
+/// the next character.
+fn quoted(
+    chars: &[char],
+    start: usize,
+    quote: char,
+    escapes: bool,
+) -> Result<(String, usize), String> {
     let mut text = String::new();
     let mut i = start;
     while let Some(&c) = chars.get(i) {
         if escapes && c == '\\' {
             text.extend(chars.get(i + 1));
             i += 2;
-        } else if c == '\'' {
-            if chars.get(i + 1) == Some(&'\'') {
-                text.push('\'');
-                i += 2;
-            } else {
+        } else if c == quote {
+            if chars.get(i + 1) != Some(&quote) {
                 return Ok((text, i + 1));
             }
+            text.push(quote);
+            i += 2;
         } else {
             text.push(c);
             i += 1;
         }
     }
-    Err("unterminated string literal".into())
-}
-
-/// Reads up to the closing `quote` (doubled to escape it).
-fn quoted(chars: &[char], start: usize, quote: char) -> Result<(String, usize), String> {
-    let mut text = String::new();
-    let mut i = start;
-    while let Some(&c) = chars.get(i) {
-        if c == quote {
-            if chars.get(i + 1) == Some(&quote) {
-                text.push(quote);
-                i += 2;
-                continue;
-            }
-            return Ok((text, i + 1));
-        }
-        text.push(c);
-        i += 1;
-    }
-    Err("unterminated quoted identifier".into())
+    Err(if quote == '"' {
+        "unterminated quoted identifier".into()
+    } else {
+        "unterminated string literal".into()
+    })
 }
 
 /// Reads a `$tag$…$tag$` string starting at `start`, or `None` when the `$`
 /// does not open one (such as a `$1` parameter).
 fn dollar_quoted(chars: &[char], start: usize) -> Result<Option<(String, usize)>, String> {
+    if chars.get(start + 1).is_some_and(char::is_ascii_digit) {
+        return Ok(None);
+    }
     let mut i = start + 1;
     while chars
         .get(i)
@@ -350,8 +350,7 @@ fn dollar_quoted(chars: &[char], start: usize) -> Result<Option<(String, usize)>
     {
         i += 1;
     }
-    let tag_is_valid = chars.get(start + 1).is_none_or(|c| !c.is_ascii_digit());
-    if chars.get(i) != Some(&'$') || !tag_is_valid {
+    if chars.get(i) != Some(&'$') {
         return Ok(None);
     }
     let delimiter = &chars[start..=i];
