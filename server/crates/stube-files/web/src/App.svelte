@@ -162,6 +162,9 @@
   let view = $state.raw<View>({ kind: "loading" });
   let selected = $state<readonly string[]>([]);
   let details = $state(false);
+  /** Each folder's list scroll, so going back shows it where it was left. */
+  const scrolled: Record<string, number> = {};
+  let content: HTMLElement | undefined = $state();
 
   async function load(
     folder: string | null,
@@ -254,6 +257,20 @@
   }
 
 
+  // A folder's list opens where it was left; a folder not seen before starts at the top.
+  $effect(() => {
+    if (view.kind !== "folder") return;
+    const id = view.folder.id;
+    const list = content?.querySelector<HTMLElement>("[role=listbox]");
+    if (list) list.scrollTop = scrolled[id] ?? 0;
+  });
+
+  /** Back on one pane: closes the details, else goes up a folder. */
+  function back(): void {
+    if (details) details = false;
+    else if (parent) go(parent.id);
+  }
+
   const shown = $derived(
     view.kind === "folder"
       ? sortNodes(
@@ -269,6 +286,7 @@
   const trail = $derived(
     view.kind === "folder" ? [...view.ancestors, view.folder] : [],
   );
+  const parent = $derived(trail.at(-2));
   const crumbs: BreadcrumbItem[] = $derived(
     crumbsOf(
       trail,
@@ -669,7 +687,6 @@
       return;
     }
     const up = event.key === "Backspace" || (event.altKey && event.key === "ArrowUp");
-    const parent = trail.at(-2);
     if (!up || !parent) return;
     event.preventDefault();
     go(parent.id);
@@ -726,6 +743,11 @@
   />
   <section class="main">
     <header class="bar">
+      {#if parent ?? details}
+        <span class="back">
+          <IconButton label="Back" icon="chevron-left" onclick={back} />
+        </span>
+      {/if}
       <div class="trail">
         {#if crumbs.length > 0}
           <Breadcrumbs
@@ -833,8 +855,13 @@
       {/if}
     </div>
     <div
+      bind:this={content}
       class="content"
       class:dropping
+      onscrollcapture={(event: Event) => {
+        if (view.kind === "folder" && event.target instanceof HTMLElement)
+          scrolled[view.folder.id] = event.target.scrollTop;
+      }}
       {@attach (el: HTMLElement) => folderTarget(el, dropFolder, dropLabel)}
     >
       {#if view.kind === "loading"}
@@ -940,8 +967,9 @@
     overflow-x: auto;
   }
 
-  /* The sidebar lists the spaces on wide windows. */
-  .spaces {
+  /* The sidebar lists the spaces and breadcrumbs lead up on wide windows. */
+  .spaces,
+  .back {
     display: none;
   }
 
@@ -972,7 +1000,8 @@
       display: none;
     }
 
-    .spaces {
+    .spaces,
+    .back {
       display: block;
     }
   }
