@@ -136,7 +136,6 @@
     >
       {#snippet empty()}
         <EmptyDesktop
-          windows={shell.windows}
           {apps}
           onlauncher={() => {
             launcher = true;

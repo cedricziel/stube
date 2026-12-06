@@ -1,6 +1,7 @@
-import { flushSync, mount, unmount } from "svelte";
+import { createRawSnippet, flushSync, mount, unmount } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { userEvent } from "vitest/browser";
+import Desktop from "../../src/desktop/Desktop.svelte";
 import EmptyDesktop from "../../src/desktop/EmptyDesktop.svelte";
 import { type LauncherApp, launcherApps } from "../../src/launcher/apps.ts";
 import { filesFixture, manifestFixture, windowsFixture } from "../fixtures.ts";
@@ -11,17 +12,17 @@ afterEach(async () => {
   document.body.replaceChildren();
 });
 
-function show(apps: LauncherApp[], windows = windowsFixture()) {
+function show(apps: LauncherApp[]) {
   const onlauncher = vi.fn();
   const onopen = vi.fn();
   views.push(
     mount(EmptyDesktop, {
       target: document.body,
-      props: { windows, apps, onlauncher, onopen },
+      props: { apps, onlauncher, onopen },
     }),
   );
   flushSync();
-  return { windows, onlauncher, onopen };
+  return { onlauncher, onopen };
 }
 
 const heading = () => document.querySelector("h2")?.textContent;
@@ -46,10 +47,24 @@ describe("empty desktop", () => {
   });
 
   it("hidden_while_a_window_is_open", () => {
-    const { windows } = show(withModules());
+    const windows = windowsFixture();
+    views.push(
+      mount(Desktop, {
+        target: document.body,
+        props: {
+          windows,
+          content: createRawSnippet(() => ({ render: () => "<p>App</p>" })),
+          empty: createRawSnippet(() => ({
+            render: () => '<p id="hint">Empty</p>',
+          })),
+        },
+      }),
+    );
+    flushSync();
+    expect(document.getElementById("hint")).not.toBeNull();
     windows.open(filesFixture());
     flushSync();
-    expect(heading()).toBeUndefined();
+    expect(document.getElementById("hint")).toBeNull();
   });
 
   it("no_apps_offers_admin_to_admins", async () => {
