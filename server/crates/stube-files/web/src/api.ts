@@ -459,6 +459,34 @@ export async function moveNode(
   );
 }
 
+/** Renames a node in place. */
+export async function renameNode(
+  api: ApiAccess,
+  id: string,
+  name: string,
+  signal: AbortSignal,
+): Promise<void> {
+  await post(
+    api,
+    `${BASE}/nodes/${encodeURIComponent(id)}`,
+    { name },
+    signal,
+    "PATCH",
+  );
+}
+
+/** Moves a node to its space's trash. */
+export async function trashNode(
+  api: ApiAccess,
+  id: string,
+  signal: AbortSignal,
+): Promise<void> {
+  await send(api, `${BASE}/nodes/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+    signal,
+  });
+}
+
 /** Copies a node into `parent`; a taken name gets a free ` (n)` suffix. */
 export async function copyNode(
   api: ApiAccess,

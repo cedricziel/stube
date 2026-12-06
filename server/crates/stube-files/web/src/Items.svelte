@@ -1,12 +1,7 @@
 <script lang="ts">
   import { EmptyState, GridView, Icon, ListView } from "@stube/ui";
   import type { FileNode } from "./api.ts";
-  import {
-    type SortKey,
-    type Formats,
-    iconOf,
-    kindOf,
-  } from "./format.ts";
+  import { type SortKey, type Formats, iconOf, kindOf } from "./format.ts";
 
   let {
     items,
@@ -17,6 +12,7 @@
     descending,
     onsort,
     onopen,
+    onkey,
     tapToOpen = false,
     formats,
     attach,
@@ -30,6 +26,9 @@
     descending: boolean;
     onsort: (key: SortKey) => void;
     onopen: (item: FileNode) => void;
+    /** A key the list leaves alone, with the item focus is on. */
+    onkey?:
+      ((event: KeyboardEvent, item: FileNode | undefined) => void) | undefined;
     /** On a touch screen a tap opens; a double tap zooms instead of activating. */
     tapToOpen?: boolean;
     formats: Formats;
@@ -58,6 +57,7 @@
     key: (item: FileNode) => item.id,
     textOf: (item: FileNode) => item.name,
     onactivate: onopen,
+    onkey,
     selection: "multiple" as const,
     dragSource: attach,
   });
