@@ -683,6 +683,29 @@ mod tests {
         );
     }
 
+    #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+    async fn concurrent_requests_are_admitted_only_within_the_burst() {
+        let account = Id::new();
+        let app = app(
+            FakeVerifier::default().accept("a", member(account, HouseholdId::new(), "app")),
+            &limits_with(config(1000, 3, 1000)),
+        );
+        let requests: Vec<_> = (0..64)
+            .map(|n| {
+                let app = app.clone();
+                // From many addresses, so only the principal limits can refuse.
+                tokio::spawn(async move { get_items(&app, &format!("192.0.2.{n}:1"), "a").await.0 })
+            })
+            .collect();
+        let mut admitted = 0;
+        for request in requests {
+            if request.await.unwrap() == StatusCode::OK {
+                admitted += 1;
+            }
+        }
+        assert_eq!(admitted, 3);
+    }
+
     #[tokio::test]
     async fn link_principals_are_keyed_by_link() {
         let link = |uuid: &str| {
