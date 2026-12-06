@@ -34,7 +34,7 @@ const LITERAL =
 const MASKED = /--[\w-]+|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\burl\([^)]*\)/gi;
 
 /** Finds literal colours in one declaration value. */
-export function literalColoursInValue(value: string): Finding[] {
+function literalColoursInValue(value: string): Finding[] {
   const masked = value.replace(MASKED, (m) => " ".repeat(m.length));
   const findings: Finding[] = [];
   for (const match of masked.matchAll(LITERAL)) {

@@ -12,18 +12,27 @@ interface Node {
 }
 
 /**
- * Builds rule visitors that run `scan` over every stylesheet in a file: Svelte `<style>`
- * elements and `style` attributes, and whole `.css` files (with `@eslint/css`).
+ * Builds rule visitors that run `scan` over every stylesheet in a file (Svelte `<style>`
+ * elements and `style` attributes, and whole `.css` files with `@eslint/css`) and report each
+ * finding with the rule's `found` message.
  */
 export function styleVisitors(
   context: Rule.RuleContext,
   scan: Scan,
-  report: (finding: Finding, loc: { line: number; column: number }) => void,
 ): Rule.RuleListener {
-  const text = context.sourceCode.text;
-  const locAt = (offset: number) => context.sourceCode.getLocFromIndex(offset);
+  const { sourceCode } = context;
+  const text = sourceCode.text;
   const run = (css: string, base: number, inline: boolean) => {
-    for (const f of scan(css, inline)) report(f, locAt(base + f.offset));
+    for (const f of scan(css, inline)) {
+      context.report({
+        loc: {
+          start: sourceCode.getLocFromIndex(base + f.offset),
+          end: sourceCode.getLocFromIndex(base + f.offset + f.text.length),
+        },
+        messageId: "found",
+        data: { text: f.text },
+      });
+    }
   };
 
   return {

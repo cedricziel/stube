@@ -42,7 +42,7 @@ web-check: web
 	pnpm run typecheck
 	pnpm run test
 
-fmt:
+fmt: web
 	cargo fmt --all
 	cd clients && dart format .
 	pnpm run format

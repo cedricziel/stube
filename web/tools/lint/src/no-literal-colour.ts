@@ -12,20 +12,9 @@ export const noLiteralColour: Rule.RuleModule = {
     },
     schema: [],
     messages: {
-      literal:
+      found:
         "Literal colour `{{text}}`: use a design token custom property such as var(--ink).",
     },
   },
-  create(context) {
-    return styleVisitors(context, literalColours, (finding, loc) => {
-      context.report({
-        loc: {
-          start: loc,
-          end: { line: loc.line, column: loc.column + finding.text.length },
-        },
-        messageId: "literal",
-        data: { text: finding.text },
-      });
-    });
-  },
+  create: (context) => styleVisitors(context, literalColours),
 };

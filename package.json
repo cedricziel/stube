@@ -16,7 +16,6 @@
   },
   "devDependencies": {
     "@eslint-community/eslint-plugin-eslint-comments": "4.8.1",
-    "@eslint/css": "2.0.1",
     "@eslint/js": "10.0.1",
     "@stube/eslint-plugin": "workspace:*",
     "@types/node": "26.6.11",
