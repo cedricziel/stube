@@ -1112,6 +1112,92 @@ mod tests {
     }
 
     /// Writes `key` expiring in 300 ms, reads the epoch before and after expiry in
+    /// separate transactions (`now()` is fixed per transaction).
+    async fn epochs_around_expiry(
+        fx: &Fixture,
+        h: stube_sdk::HouseholdId,
+        key: TupleKey,
+    ) -> [u64; 3] {
+        let schema = test_schema();
+        let mut tx = fx.tx(h).await;
+        let soon = OffsetDateTime::now_utc() + Duration::milliseconds(300);
+        super::write(
+            &mut tx,
+            &schema,
+            &actor(h),
+            &[TupleWrite::expiring(key, soon)],
+            &[],
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let read = async || {
+            let mut tx = fx.tx(h).await;
+            let epoch = super::acl_epoch(&mut tx, &schema).await.unwrap();
+            tx.commit().await.unwrap();
+            epoch
+        };
+        let before = read().await;
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        [before, read().await, read().await]
+    }
+
+    #[tokio::test]
+    async fn expired_visibility_tuple_bumps_epoch_before_prune() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let schema = test_schema();
+        let key = TupleKey::new(folder(), "viewer", account());
+
+        let [before, after, _] = epochs_around_expiry(&fx, h, key).await;
+
+        assert_eq!(after, before + 1);
+        // The expired tuple is still stored.
+        let mut tx = fx.tx(h).await;
+        assert_eq!(count(&mut tx, "authz_tuples").await, 1);
+        // Deleting a visibility tuple moves the epoch by the same amount.
+        let other = TupleKey::new(folder(), "viewer", account());
+        super::write(
+            &mut tx,
+            &schema,
+            &actor(h),
+            &[TupleWrite::permanent(other.clone())],
+            &[],
+        )
+        .await
+        .unwrap();
+        let shared = super::acl_epoch(&mut tx, &schema).await.unwrap();
+        super::write(&mut tx, &schema, &actor(h), &[], &[other])
+            .await
+            .unwrap();
+        assert_eq!(
+            super::acl_epoch(&mut tx, &schema).await.unwrap(),
+            shared + 1
+        );
+    }
+
+    #[tokio::test]
+    async fn expired_non_visibility_tuple_keeps_epoch() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let note = ObjectRef::new("files/note", Uuid::now_v7());
+        let key = TupleKey::new(note, "commenter", account());
+
+        let [before, after, _] = epochs_around_expiry(&fx, h, key).await;
+
+        assert_eq!(after, before);
+    }
+
+    #[tokio::test]
+    async fn second_read_after_expiry_does_not_bump_again() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let key = TupleKey::new(folder(), "viewer", account());
+
+        let [before, after, again] = epochs_around_expiry(&fx, h, key).await;
+
+        assert_eq!((after, again), (before + 1, before + 1));
+    }
 
     #[tokio::test]
     async fn share_bumps_acl_epoch() {
