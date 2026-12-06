@@ -52,6 +52,9 @@ pub enum IdError {
     /// The UUID is not an RFC 9562 version 7 UUID.
     #[error("the uuid is not a version 7 uuid")]
     NotV7,
+    /// A subject's `#relation` suffix does not match `[a-z][a-z0-9_]*`.
+    #[error("the relation after `#` must match `[a-z][a-z0-9_]*`")]
+    Relation,
     /// The ID is well formed but names another module or type.
     #[error("expected `{expected}`, found `{found}`")]
     Mismatch {

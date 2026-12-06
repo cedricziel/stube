@@ -4,6 +4,7 @@
 
 #![deny(missing_docs)]
 
+pub mod authz;
 pub mod changes;
 pub mod conditional;
 pub mod contributions;
