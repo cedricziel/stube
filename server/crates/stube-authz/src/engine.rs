@@ -78,7 +78,8 @@ impl SubjectSet {
 /// # Errors
 ///
 /// [`AuthzError::HouseholdRequired`] for a principal bound to no household or to
-/// another household than the transaction; [`AuthzError::Internal`] when the
+/// another household than the transaction; [`AuthzError::Forbidden`] for a
+/// non-link principal without an account; [`AuthzError::Internal`] when the
 /// database fails.
 pub async fn expand(tx: &mut HouseholdTx, principal: &Principal) -> Result<SubjectSet, AuthzError> {
     let household = tx.household();
@@ -133,7 +134,8 @@ async fn expand_groups(
         .cloned()
         .collect();
     let mut depth = 0;
-    while !frontier.is_empty() && depth < MAX_DEPTH {
+    // One probe past the limit tells a chain exactly MAX_DEPTH deep from a deeper one.
+    while !frontier.is_empty() && depth <= MAX_DEPTH {
         let frontier_set = SubjectSet {
             subjects: frontier.iter().cloned().collect(),
             ..SubjectSet::default()
@@ -144,7 +146,7 @@ async fn expand_groups(
               WHERE household_id = $1 AND object_type = 'core/group' AND relation = 'member' \
                 AND (subject_type, subject_id, coalesce(subject_relation, '')) IN \
                     (SELECT * FROM unnest($2::text[], $3::uuid[], $4::text[])) \
-                AND (expires_at IS NULL OR expires_at > now())",
+                AND (expires_at IS NULL OR expires_at > clock_timestamp())",
         )
         .bind(household)
         .bind(types)
@@ -153,16 +155,19 @@ async fn expand_groups(
         .fetch_all(&mut *conn)
         .await
         .map_err(internal)?;
-        frontier = groups
+        let found = groups
             .into_iter()
-            .map(|g| SubjectRef::new("core/group", g).with_relation("member"))
-            .filter(|g| set.subjects.insert(g.clone()))
-            .collect();
+            .map(|g| SubjectRef::new("core/group", g).with_relation("member"));
+        if depth == MAX_DEPTH {
+            // Groups beyond the limit stay out of the set; their existence marks it.
+            if found.into_iter().any(|g| !set.subjects.contains(&g)) {
+                set.truncated = true;
+                tracing::warn!(%household, "group nesting deeper than {MAX_DEPTH}");
+            }
+            break;
+        }
+        frontier = found.filter(|g| set.subjects.insert(g.clone())).collect();
         depth += 1;
-    }
-    if !frontier.is_empty() {
-        set.truncated = true;
-        tracing::warn!(%household, "group nesting deeper than {MAX_DEPTH}");
     }
     Ok(())
 }
@@ -237,6 +242,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn group_chain_of_exactly_32_is_not_truncated() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let x = user(h, "member");
+        let groups: Vec<ObjectRef> = (0..33).map(|_| group()).collect();
+        let mut keys = vec![TupleKey::new(groups[0].clone(), "member", account_of(&x))];
+        keys.extend(
+            groups
+                .windows(2)
+                .map(|w| TupleKey::new(w[1].clone(), "member", members(&w[0]))),
+        );
+        let mut tx = fx.tx(h).await;
+        // 32 levels: the account's group and 31 above it.
+        add(&mut tx, h, keys[..32].to_vec()).await;
+
+        let set = super::expand(&mut tx, &x).await.unwrap();
+        assert!(!set.truncated());
+        assert!(set.contains(&members(&groups[31])));
+
+        // One more level is cut and marks the set.
+        add(&mut tx, h, keys[32..].to_vec()).await;
+        let set = super::expand(&mut tx, &x).await.unwrap();
+        assert!(set.truncated());
+        assert!(!set.contains(&members(&groups[32])));
+    }
+
+    #[tokio::test]
     async fn group_cycle_terminates() {
         let fx = Fixture::new().await;
         let h = fx.household("H").await;
@@ -282,7 +314,16 @@ mod tests {
         let with_flag = super::expand(&mut tx, &admin).await.unwrap();
         let without = super::expand(&mut tx, &plain).await.unwrap();
 
-        assert_eq!(with_flag.iter().count(), without.iter().count());
+        let view = SubjectRef::new("core/household", h.uuid()).with_relation("view");
+        let expected = |p: &Principal| vec![account_of(p), view.clone()];
+        assert_eq!(
+            with_flag.iter().cloned().collect::<Vec<_>>(),
+            expected(&admin)
+        );
+        assert_eq!(
+            without.iter().cloned().collect::<Vec<_>>(),
+            expected(&plain)
+        );
         assert_eq!(with_flag.role(), without.role());
     }
 
