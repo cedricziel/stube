@@ -3231,6 +3231,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "stube-authz"
+version = "0.1.0"
+dependencies = [
+ "stube-sdk",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "stube-db"
 version = "0.1.0"
 dependencies = [
