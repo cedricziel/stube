@@ -14,54 +14,39 @@ use stube_sdk::{
     ProtocolMethods, ProtocolSpec, RouteMeta, RouteSpec, Validators,
 };
 
-/// Whether a route is a REST operation or a protocol endpoint.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RouteKind {
-    /// Under `/api/`, documented, problem errors.
-    Rest,
-    /// Under `/dav/<module>/`, any method, raw errors.
-    Protocol,
-}
-
 /// One route's owner and metadata, as the pipeline's layers see it.
 #[derive(Debug)]
 pub struct RouteEntry {
     /// The module id, or `core`.
     pub owner: &'static str,
-    /// REST or protocol.
-    pub kind: RouteKind,
     /// What the pipeline enforces.
     pub meta: RouteMeta,
 }
 
-/// The methods registered on one path template.
-#[derive(Debug, Default)]
+/// Everything registered on one path template.
+#[derive(Default)]
 struct PathRoutes {
     /// REST routes by method.
     methods: BTreeMap<String, Arc<RouteEntry>>,
     /// The protocol route on this path, with its accepted methods.
     protocol: Option<(ProtocolMethods, Arc<RouteEntry>)>,
+    /// The handlers, each with the module whose context it runs in.
+    handlers: Vec<(&'static str, MethodRouter<ModuleCtx>)>,
 }
 
-/// A handler to mount, with the module whose context it runs in.
-struct Mount {
-    path: String,
-    owner: &'static str,
-    handler: MethodRouter<ModuleCtx>,
+impl std::fmt::Debug for PathRoutes {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PathRoutes")
+            .field("methods", &self.methods)
+            .field("protocol", &self.protocol)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Every route of every enabled module, built once at startup.
+#[derive(Debug)]
 pub struct RouteTable {
     paths: BTreeMap<String, PathRoutes>,
-    mounts: Vec<Mount>,
-}
-
-impl std::fmt::Debug for RouteTable {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("RouteTable")
-            .field("paths", &self.paths)
-            .finish_non_exhaustive()
-    }
 }
 
 /// The full path of a REST route: `/api/v<major><path>` for the core,
@@ -75,65 +60,70 @@ fn rest_path(owner: &str, spec: &RouteSpec) -> String {
 }
 
 impl RouteTable {
-    /// The table of `all`'s REST and protocol routes. `all` has passed the validators
-    /// from [`register_validators`], so paths are well-formed and unique.
-    #[must_use]
-    pub fn build(all: &AllContributions) -> Self {
+    /// The table of `all`'s REST and protocol routes.
+    ///
+    /// # Errors
+    ///
+    /// The route validators' errors, which [`register_validators`] also reports during
+    /// collection; checked again here so a table never holds clashing routes.
+    pub fn build(all: &AllContributions) -> Result<Self, Vec<ContributionError>> {
+        let mut errors = RestRouteValidator.validate(all).err().unwrap_or_default();
+        errors.extend(
+            ProtocolRouteValidator
+                .validate(all)
+                .err()
+                .unwrap_or_default(),
+        );
+        if !errors.is_empty() {
+            return Err(errors);
+        }
         let mut paths: BTreeMap<String, PathRoutes> = BTreeMap::new();
-        let mut mounts = Vec::new();
         for (owner, spec) in all.get::<RouteSpec>() {
-            let path = rest_path(owner, spec);
-            let entry = Arc::new(RouteEntry {
+            let routes = paths.entry(rest_path(owner, spec)).or_default();
+            let entry = RouteEntry {
                 owner,
-                kind: RouteKind::Rest,
                 meta: spec.meta.clone(),
-            });
-            paths
-                .entry(path.clone())
-                .or_default()
+            };
+            routes
                 .methods
-                .insert(spec.method.as_str().to_owned(), entry);
-            mounts.push(Mount {
-                path,
-                owner,
-                handler: spec.handler.clone(),
-            });
+                .insert(spec.method.as_str().to_owned(), Arc::new(entry));
+            routes.handlers.push((owner, spec.handler.clone()));
         }
         for (owner, spec) in all.get::<ProtocolSpec>() {
-            let entry = Arc::new(RouteEntry {
+            let routes = paths.entry(spec.path.to_owned()).or_default();
+            let entry = RouteEntry {
                 owner,
-                kind: RouteKind::Protocol,
                 meta: spec.meta.clone(),
-            });
-            paths.entry(spec.path.to_owned()).or_default().protocol =
-                Some((spec.methods.clone(), entry));
-            mounts.push(Mount {
-                path: spec.path.to_owned(),
-                owner,
-                handler: spec.handler.clone(),
-            });
+            };
+            routes.protocol = Some((spec.methods.clone(), Arc::new(entry)));
+            routes.handlers.push((owner, spec.handler.clone()));
         }
-        Self { paths, mounts }
+        Ok(Self { paths })
     }
 
     /// The router serving every route, each handler with its module's context from
-    /// `ctx_of`. Paths outside the table are `404 not-found`.
+    /// `ctx_of` (called once per module). Paths outside the table are `404 not-found`.
     pub fn router(&self, ctx_of: &dyn Fn(&'static str) -> ModuleCtx) -> Router {
-        let mut by_path: BTreeMap<&str, MethodRouter> = BTreeMap::new();
-        for mount in &self.mounts {
-            let handler = mount.handler.clone().with_state(ctx_of(mount.owner));
-            let merged = match by_path.remove(mount.path.as_str()) {
-                Some(existing) => existing.merge(handler),
-                None => handler,
-            };
-            by_path.insert(&mount.path, merged);
+        let mut contexts: BTreeMap<&str, ModuleCtx> = BTreeMap::new();
+        let mut router = Router::new();
+        for (path, routes) in &self.paths {
+            let mut merged: Option<MethodRouter> = None;
+            for (owner, handler) in &routes.handlers {
+                let ctx = contexts
+                    .entry(owner)
+                    .or_insert_with(|| ctx_of(owner))
+                    .clone();
+                let handler = handler.clone().with_state(ctx);
+                merged = Some(match merged {
+                    Some(existing) => existing.merge(handler),
+                    None => handler,
+                });
+            }
+            if let Some(handler) = merged {
+                router = router.route(path, handler);
+            }
         }
-        by_path
-            .into_iter()
-            .fold(Router::new(), |router, (path, handler)| {
-                router.route(path, handler)
-            })
-            .fallback(|| async { Problem::core(CoreProblem::NotFound) })
+        router.fallback(|| async { Problem::core(CoreProblem::NotFound) })
     }
 }
 
@@ -166,42 +156,11 @@ fn shape(path: &str) -> String {
         .join("/")
 }
 
-fn error(
-    module: &'static str,
-    kind: &'static str,
-    item: String,
-    reason: &str,
-) -> ContributionError {
-    ContributionError {
-        modules: vec![module],
-        kind,
-        item,
-        reason: reason.to_owned(),
-    }
-}
-
-/// Records `item` under `key`, or an error naming both modules when it is taken.
-fn check_unique(
-    seen: &mut BTreeMap<String, &'static str>,
-    errors: &mut Vec<ContributionError>,
-    kind: &'static str,
-    key: String,
-    module: &'static str,
-) {
-    if let Some(first) = seen.insert(key.clone(), module) {
-        errors.push(ContributionError {
-            modules: vec![first, module],
-            kind,
-            item: key,
-            reason: "the route is registered twice".to_owned(),
-        });
-    }
-}
-
-/// `v<number>` names an API version, so it cannot be a module's path segment.
-fn is_version(id: &str) -> bool {
-    id.strip_prefix('v')
-        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+/// Whether a route is a REST operation or a protocol endpoint.
+#[derive(Clone, Copy)]
+enum RouteKind {
+    Rest,
+    Protocol,
 }
 
 /// Why a route's metadata cannot work, if it cannot.
@@ -225,42 +184,70 @@ fn meta_problem(meta: &RouteMeta, kind: RouteKind) -> Option<&'static str> {
     }
 }
 
+/// Collects one kind's errors: per-route problems, and routes whose `shape` key is taken.
+struct Checker {
+    kind: &'static str,
+    errors: Vec<ContributionError>,
+    seen: BTreeMap<String, &'static str>,
+}
+
+impl Checker {
+    fn new(kind: &'static str) -> Self {
+        Self {
+            kind,
+            errors: Vec::new(),
+            seen: BTreeMap::new(),
+        }
+    }
+
+    fn reject(&mut self, module: &'static str, item: &str, reason: &str) {
+        self.errors.push(ContributionError {
+            modules: vec![module],
+            kind: self.kind,
+            item: item.to_owned(),
+            reason: reason.to_owned(),
+        });
+    }
+
+    fn unique(&mut self, module: &'static str, key: String) {
+        if let Some(first) = self.seen.insert(key.clone(), module) {
+            self.errors.push(ContributionError {
+                modules: vec![first, module],
+                kind: self.kind,
+                item: key,
+                reason: "the route is registered twice".to_owned(),
+            });
+        }
+    }
+
+    fn finish(self) -> Result<(), Vec<ContributionError>> {
+        if self.errors.is_empty() {
+            Ok(())
+        } else {
+            Err(self.errors)
+        }
+    }
+}
+
+/// Module ids of the form `v<number>` are refused by the registry (`check_id`), so a
+/// REST path segment never looks like a version.
 struct RestRouteValidator;
 
 impl ContributionValidator for RestRouteValidator {
     fn validate(&self, all: &AllContributions) -> Result<(), Vec<ContributionError>> {
-        let kind = <RouteSpec as Contribution>::KIND;
-        let mut errors = Vec::new();
-        let mut seen = BTreeMap::new();
+        let mut check = Checker::new(<RouteSpec as Contribution>::KIND);
         for (owner, spec) in all.get::<RouteSpec>() {
-            let item = format!("{} {}", spec.method, rest_path(owner, spec));
-            if is_version(owner) {
-                errors.push(error(
-                    owner,
-                    kind,
-                    item.clone(),
-                    "a module id cannot be `v<number>`",
-                ));
-            }
+            let path = rest_path(owner, spec);
+            let item = || format!("{} {path}", spec.method);
             if !spec.path.starts_with('/') {
-                errors.push(error(
-                    owner,
-                    kind,
-                    item.clone(),
-                    "the path must start with `/`",
-                ));
+                check.reject(owner, &item(), "the path must start with `/`");
             }
             if let Some(reason) = meta_problem(&spec.meta, RouteKind::Rest) {
-                errors.push(error(owner, kind, item.clone(), reason));
+                check.reject(owner, &item(), reason);
             }
-            let key = format!("{} {}", spec.method, shape(&rest_path(owner, spec)));
-            check_unique(&mut seen, &mut errors, kind, key, owner);
+            check.unique(owner, format!("{} {}", spec.method, shape(&path)));
         }
-        if errors.is_empty() {
-            Ok(())
-        } else {
-            Err(errors)
-        }
+        check.finish()
     }
 }
 
@@ -268,32 +255,29 @@ struct ProtocolRouteValidator;
 
 impl ContributionValidator for ProtocolRouteValidator {
     fn validate(&self, all: &AllContributions) -> Result<(), Vec<ContributionError>> {
-        let kind = <ProtocolSpec as Contribution>::KIND;
-        let mut errors = Vec::new();
-        let mut seen = BTreeMap::new();
+        let mut check = Checker::new(<ProtocolSpec as Contribution>::KIND);
         for (owner, spec) in all.get::<ProtocolSpec>() {
-            let item = spec.path.to_owned();
-            if !spec.path.starts_with(&format!("/dav/{owner}/")) {
-                errors.push(error(
+            let under_own_mount = spec
+                .path
+                .strip_prefix("/dav/")
+                .and_then(|rest| rest.strip_prefix(owner))
+                .is_some_and(|rest| rest.starts_with('/'));
+            if !under_own_mount {
+                check.reject(
                     owner,
-                    kind,
-                    item.clone(),
+                    spec.path,
                     "protocol routes must be under `/dav/<module>/`",
-                ));
+                );
             }
             if matches!(&spec.methods, ProtocolMethods::Only(methods) if methods.is_empty()) {
-                errors.push(error(owner, kind, item.clone(), "the method list is empty"));
+                check.reject(owner, spec.path, "the method list is empty");
             }
             if let Some(reason) = meta_problem(&spec.meta, RouteKind::Protocol) {
-                errors.push(error(owner, kind, item.clone(), reason));
+                check.reject(owner, spec.path, reason);
             }
-            check_unique(&mut seen, &mut errors, kind, shape(spec.path), owner);
+            check.unique(owner, shape(spec.path));
         }
-        if errors.is_empty() {
-            Ok(())
-        } else {
-            Err(errors)
-        }
+        check.finish()
     }
 }
 
@@ -318,7 +302,9 @@ mod tests {
     }
 
     fn app(modules: Vec<TestModule>) -> Router {
-        RouteTable::build(&contributions(modules).unwrap()).router(&ctx)
+        RouteTable::build(&contributions(modules).unwrap())
+            .unwrap()
+            .router(&ctx)
     }
 
     #[tokio::test]
@@ -397,15 +383,14 @@ mod tests {
 
     #[test]
     fn module_id_v2_fails_startup() {
-        // The registry already refuses the id (core-foundation); the route validator
-        // refuses it again for any owner that reaches it.
+        // The registry refuses the id (core-foundation), so no `v<number>` module ever
+        // contributes a route.
         let mut registry = Registry::default();
         assert!(
             registry
                 .register(Box::new(TestModule::new("v2", |_| {})))
                 .is_err()
         );
-        assert!(is_version("v2") && !is_version("v") && !is_version("video"));
     }
 
     #[test]

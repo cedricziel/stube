@@ -7,4 +7,4 @@ mod table;
 #[cfg(test)]
 mod testing;
 
-pub use table::{RouteEntry, RouteKind, RouteTable, register_validators};
+pub use table::{RouteEntry, RouteTable, register_validators};
