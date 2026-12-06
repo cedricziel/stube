@@ -99,6 +99,24 @@ async fn setup_page_reachable_on_fresh_start() {
         "/account/security/passkeys/0190b4a2-6c4e-7b55-8000-000000000001/delete",
     );
     assert_eq!(status(&delete), "303", "{delete}");
+    // Discovery points at the OAuth metadata, and the JWK Set is served.
+    let stube = get(&addr, "/.well-known/stube").unwrap();
+    assert!(
+        stube.contains("/.well-known/openid-configuration"),
+        "{stube}"
+    );
+    assert!(
+        stube.contains("/.well-known/oauth-authorization-server"),
+        "{stube}"
+    );
+    let openid = get(&addr, "/.well-known/openid-configuration").unwrap();
+    assert_eq!(status(&openid), "200", "{openid}");
+    let jwks = get(&addr, "/oauth/jwks.json").unwrap();
+    assert_eq!(status(&jwks), "200", "{jwks}");
+    assert!(
+        jwks.contains(r#""alg":"RS256""#) && jwks.contains(r#""alg":"EdDSA""#),
+        "{jwks}"
+    );
     // Other paths keep the core's problem answers.
     let missing = get(&addr, "/does-not-exist").unwrap();
     assert!(missing.contains("application/problem+json"), "{missing}");
