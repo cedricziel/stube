@@ -7,7 +7,7 @@ use std::sync::Arc;
 use prometheus_client::metrics::counter::Counter;
 use sqlx::PgConnection;
 use stube_sdk::BoxFuture;
-use stube_sdk::authz::{AuthzError, ObjectRef, SubjectRef, Term};
+use stube_sdk::authz::{AuthzError, ObjectRef, SubjectRef, SubjectType, Term};
 use stube_sdk::principal::Role;
 use stube_sdk::{HouseholdId, HouseholdTx, Principal, PrincipalKind};
 use uuid::Uuid;
@@ -103,8 +103,10 @@ pub async fn expand(tx: &mut HouseholdTx, principal: &Principal) -> Result<Subje
         role,
         ..SubjectSet::default()
     };
-    set.subjects
-        .insert(SubjectRef::new("core/account", account.uuid()));
+    set.subjects.insert(SubjectRef::new(
+        SubjectType::ACCOUNT.type_name.as_ref(),
+        account.uuid(),
+    ));
     for relation in role.map(household_usersets).unwrap_or_default() {
         set.subjects
             .insert(SubjectRef::new(HOUSEHOLD, household.uuid()).with_relation(*relation));
@@ -133,7 +135,7 @@ async fn expand_groups(
     let mut frontier: Vec<SubjectRef> = set
         .subjects
         .iter()
-        .filter(|s| s.type_name == "core/account")
+        .filter(|s| s.type_name == SubjectType::ACCOUNT.type_name)
         .cloned()
         .collect();
     let mut depth = 0;
@@ -280,17 +282,13 @@ impl Engine {
             household: tx.household(),
             subjects,
             tuples,
+            columns: subjects.columns(),
+            path: Vec::new(),
             memo: HashMap::new(),
             depth_exceeded: false,
         };
         let outcome = walk
-            .eval(
-                tx.conn(),
-                object.clone(),
-                permission.to_owned(),
-                0,
-                Vec::new(),
-            )
+            .eval(tx.conn(), object.clone(), permission.to_owned(), 0)
             .await?;
         if walk.depth_exceeded {
             self.depth_exceeded.inc();
@@ -338,6 +336,10 @@ struct Walk<'s> {
     household: HouseholdId,
     subjects: &'s SubjectSet,
     tuples: Tuples,
+    /// The subject set as SQL arrays, built once per walk.
+    columns: (Vec<String>, Vec<Uuid>, Vec<String>),
+    /// The nodes on the current path, for cycle cuts.
+    path: Vec<(ObjectRef, String)>,
     memo: HashMap<(ObjectRef, String), bool>,
     depth_exceeded: bool,
 }
@@ -387,7 +389,6 @@ impl Walk<'_> {
         object: ObjectRef,
         permission: String,
         depth: usize,
-        path: Vec<(ObjectRef, String)>,
     ) -> BoxFuture<'a, Result<Outcome, AuthzError>> {
         Box::pin(async move {
             if depth > MAX_DEPTH {
@@ -395,7 +396,7 @@ impl Walk<'_> {
                 return Ok(Outcome::CUT);
             }
             let key = (object, permission);
-            if path.contains(&key) {
+            if self.path.contains(&key) {
                 return Ok(Outcome::CUT);
             }
             if let Some(&granted) = self.memo.get(&key) {
@@ -404,7 +405,10 @@ impl Walk<'_> {
                     tainted: false,
                 });
             }
-            let outcome = self.node(conn, &key.0, &key.1, depth, &path).await?;
+            self.path.push(key.clone());
+            let outcome = self.node(conn, &key.0, &key.1, depth).await;
+            self.path.pop();
+            let outcome = outcome?;
             if !outcome.tainted && !self.subjects.truncated() {
                 self.memo.insert(key, outcome.granted);
             }
@@ -419,7 +423,6 @@ impl Walk<'_> {
         object: &ObjectRef,
         name: &str,
         depth: usize,
-        path: &[(ObjectRef, String)],
     ) -> Result<Outcome, AuthzError> {
         let schema = self.schema;
         let undeclared = |name: Option<&str>| AuthzError::Undeclared {
@@ -441,8 +444,6 @@ impl Walk<'_> {
             });
         }
         let permission = ty.permission(name).ok_or_else(|| undeclared(Some(name)))?;
-        let mut path = path.to_vec();
-        path.push((object.clone(), name.to_owned()));
         let mut tainted = false;
         let mut relations = Vec::new();
         let mut computed = Vec::new();
@@ -452,9 +453,7 @@ impl Walk<'_> {
             match term {
                 Term::Household(p) => {
                     let household = ObjectRef::new(HOUSEHOLD, self.household.uuid());
-                    let outcome = self
-                        .eval(conn, household, p.clone(), depth + 1, path.clone())
-                        .await?;
+                    let outcome = self.eval(conn, household, p.clone(), depth + 1).await?;
                     if outcome.granted {
                         return Ok(Outcome::GRANTED);
                     }
@@ -477,7 +476,7 @@ impl Walk<'_> {
         }
         for p in computed {
             let outcome = self
-                .eval(conn, object.clone(), p.to_owned(), depth + 1, path.clone())
+                .eval(conn, object.clone(), p.to_owned(), depth + 1)
                 .await?;
             if outcome.granted {
                 return Ok(Outcome::GRANTED);
@@ -486,9 +485,7 @@ impl Walk<'_> {
         }
         for (tupleset, computed) in arrows {
             for parent in self.tupleset(conn, object, tupleset).await? {
-                let outcome = self
-                    .eval(conn, parent, computed.clone(), depth + 1, path.clone())
-                    .await?;
+                let outcome = self.eval(conn, parent, computed.clone(), depth + 1).await?;
                 if outcome.granted {
                     return Ok(Outcome::GRANTED);
                 }
@@ -521,7 +518,7 @@ impl Walk<'_> {
         object: &ObjectRef,
         relations: &[&str],
     ) -> Result<bool, AuthzError> {
-        let (types, ids, subject_relations) = self.subjects.columns();
+        let (types, ids, subject_relations) = &self.columns;
         if types.is_empty() {
             return Ok(false);
         }
