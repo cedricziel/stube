@@ -13,6 +13,7 @@ import {
   ensureFolder,
   uploadOffset,
 } from "./api.ts";
+import { hashInWorker } from "./hash.ts";
 
 export interface UploadRequest {
   readonly file: File;
@@ -314,13 +315,13 @@ export class UploadQueue {
     const { signal } = controller;
     try {
       const api = this.#api();
-      const parent = await this.#folder(
-        api,
-        item.request.parent,
-        item.request.path ?? [],
-      );
       const { file } = item.request;
-      item.blake3 ??= await this.#hash(file, signal);
+      // Hashing reads the whole file; it needs no folder, so the two overlap.
+      const [parent, blake3] = await Promise.all([
+        this.#folder(api, item.request.parent, item.request.path ?? []),
+        item.blake3 ?? this.#hash(file, signal),
+      ]);
+      item.blake3 = blake3;
       item.location ??= await createUpload(api, file.size, item.blake3, signal);
       const blob = await this.#append(api, item, item.location, signal);
       signal.throwIfAborted();
@@ -350,6 +351,8 @@ export class UploadQueue {
       if (item.full) this.#pause(`Uploads paused: ${item.error}`);
     } finally {
       item.controller = null;
+      // Nothing of this run outlives it, such as a hash still reading after a folder failed.
+      controller.abort();
     }
   }
 
@@ -473,4 +476,4 @@ export class UploadQueue {
 }
 
 /** The page's one queue: the shell imports a bundle once per page, so it outlives every window. */
-export const uploads = new UploadQueue();
+export const uploads = new UploadQueue({ hash: hashInWorker });
