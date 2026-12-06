@@ -21,7 +21,7 @@ pub enum RegistryError {
     },
     /// The module configuration names a module that is not compiled in, or tries to
     /// disable the core.
-    #[error("the module configuration disables `{0}`, which is not a module that can be disabled")]
+    #[error("the module configuration names `{0}`, which is not a module it can configure")]
     UnknownConfiguredModule(String),
     /// An enabled module requires a module that is not compiled in or is disabled.
     #[error(
@@ -73,11 +73,12 @@ pub enum RegistryError {
 }
 
 /// Which compiled-in modules the instance enables (`[modules.<id>] enabled`). Every
-/// module is enabled unless disabled here; resolving refuses to disable the core or a
-/// module that is not compiled in.
+/// module is enabled unless disabled here; resolving refuses to disable the core or to
+/// configure a module that is not compiled in.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ModulesConfig {
-    disabled: BTreeSet<String>,
+    /// Every module id the configuration names, with its `enabled` value.
+    configured: BTreeMap<String, bool>,
 }
 
 impl ModulesConfig {
@@ -90,18 +91,13 @@ impl ModulesConfig {
 
     /// Enables or disables module `id` for the whole instance.
     pub fn set_enabled(&mut self, id: impl Into<String>, enabled: bool) {
-        let id = id.into();
-        if enabled {
-            self.disabled.remove(&id);
-        } else {
-            self.disabled.insert(id);
-        }
+        self.configured.insert(id.into(), enabled);
     }
 
     /// Whether module `id` is enabled.
     #[must_use]
     pub fn is_enabled(&self, id: &str) -> bool {
-        !self.disabled.contains(id)
+        self.configured.get(id).copied().unwrap_or(true)
     }
 }
 
@@ -244,15 +240,16 @@ impl Registry {
     /// # Errors
     ///
     /// Returns [`RegistryError::UnknownConfiguredModule`] when `config` disables the core
-    /// or a module that is not registered,
+    /// or names a module that is not registered,
     /// [`RegistryError::MissingRequirement`] when an enabled module requires a
     /// module that is not compiled in or is disabled, and [`RegistryError::Cycle`] when
     /// requirements form a cycle, [`RegistryError::UnknownCapability`] and
     /// [`RegistryError::CapabilityNotProvided`] when an enabled module declares a
     /// capability the server does not know or provide.
     pub fn resolve(&self, config: &ModulesConfig) -> Result<StartupOrder<'_>, RegistryError> {
-        if let Some(unknown) = config.disabled.iter().find(|id| {
-            id.as_str() == CORE_ID || !self.modules.iter().any(|(m, _)| m.id == id.as_str())
+        if let Some((unknown, _)) = config.configured.iter().find(|(id, enabled)| {
+            (id.as_str() == CORE_ID && !**enabled)
+                || !self.modules.iter().any(|(m, _)| m.id == id.as_str())
         }) {
             return Err(RegistryError::UnknownConfiguredModule(unknown.clone()));
         }
@@ -630,6 +627,17 @@ mod tests {
                 RegistryError::UnknownConfiguredModule(id.to_owned())
             );
         }
+        let mut enabling_unknown = ModulesConfig::default();
+        enabling_unknown.set_enabled("fiels", true);
+        assert_eq!(
+            build(&[("files", &[])])
+                .resolve(&enabling_unknown)
+                .unwrap_err(),
+            RegistryError::UnknownConfiguredModule("fiels".to_owned())
+        );
+        let mut enabling_core = ModulesConfig::default();
+        enabling_core.set_enabled("core", true);
+        assert!(build(&[("core", &[])]).resolve(&enabling_core).is_ok());
 
         // A disabled module's own requirements do not matter.
         let registry = build(&[("photos", &["files"])]);
