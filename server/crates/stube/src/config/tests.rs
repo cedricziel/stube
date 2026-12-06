@@ -573,3 +573,46 @@ fn authz_retention_zero_fails_startup() {
     let authz: stube_authz::AuthzConfig = defaults.section("authz").unwrap();
     assert_eq!(authz.audit_retention_days.get(), 365);
 }
+
+#[test]
+fn unknown_key_in_blobs_section_fails_startup() {
+    let load = |fx: Fixture| {
+        let mut sections = ConfigSections::default();
+        register_sections(&mut sections);
+        sections.load(&fx.sources()).unwrap()
+    };
+    let secret = TempDir::new().unwrap();
+    let key_file = secret.path().join("secret-key");
+    std::fs::write(&key_file, "s3-secret-from-file\n").unwrap();
+
+    let known = load(
+        fixture()
+            .file("[blobs]\nbackend = \"s3\"\ngc_grace = \"3d\"\n[blobs.s3]\nbucket = \"stube\"\n")
+            .env(
+                "STUBE_BLOBS__S3__SECRET_ACCESS_KEY_FILE",
+                key_file.to_str().unwrap(),
+            ),
+    );
+    known.check_unknown().unwrap();
+    let blobs: stube_blobs::BlobsConfig = known.section(stube_blobs::BlobsConfig::SECTION).unwrap();
+    let s3 = blobs.s3.unwrap();
+    assert_eq!(s3.bucket.as_deref(), Some("stube"));
+    assert_eq!(
+        s3.secret_access_key.unwrap().expose(),
+        "s3-secret-from-file"
+    );
+    assert!(
+        known
+            .secret_values()
+            .contains(&"s3-secret-from-file".to_owned())
+    );
+
+    for (toml, key) in [
+        ("[blobs]\ngc_grase = \"3d\"\n", "blobs.gc_grase"),
+        ("[blobs.s3]\nbuckit = \"stube\"\n", "blobs.s3.buckit"),
+    ] {
+        let err = load(fixture().file(toml)).check_unknown().unwrap_err();
+        assert!(matches!(err, ConfigError::UnknownKey { .. }), "{err}");
+        assert!(err.to_string().contains(key), "{err}");
+    }
+}

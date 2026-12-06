@@ -11,8 +11,9 @@ use http::{HeaderMap, StatusCode};
 
 use crate::shell::Shell;
 
-const NO_CACHE: HeaderValue = HeaderValue::from_static("no-cache");
-const IMMUTABLE: HeaderValue = HeaderValue::from_static("public, max-age=31536000, immutable");
+pub(crate) const NO_CACHE: HeaderValue = HeaderValue::from_static("no-cache");
+pub(crate) const IMMUTABLE: HeaderValue =
+    HeaderValue::from_static("public, max-age=31536000, immutable");
 const NOSNIFF: HeaderValue = HeaderValue::from_static("nosniff");
 const SAME_ORIGIN: HeaderValue = HeaderValue::from_static("same-origin");
 const PERMISSIONS: HeaderValue =
@@ -124,7 +125,7 @@ pub(crate) fn content_type(path: &str) -> Option<&'static str> {
 /// Whether the file name ends in Vite's `-<8 character hash>` before the extension. A
 /// hash must hold a digit or an upper-case letter, so a word such as `-polyfill` is not
 /// taken for one; a real hash without either only loses long-term caching.
-fn content_hashed(path: &str) -> bool {
+pub(crate) fn content_hashed(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
     let stem = name.split_once('.').map_or(name, |(stem, _)| stem);
     let bytes = stem.as_bytes();

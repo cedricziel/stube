@@ -39,6 +39,8 @@ pub struct Loaded {
     limits: stube_gateway::RateLimits,
     /// The web shell, with the `[web]` section checked against `server.public_url`.
     web: stube_web::Web,
+    /// The `[blobs]` section.
+    blobs: stube_blobs::BlobsConfig,
 }
 
 impl fmt::Debug for Loaded {
@@ -143,6 +145,16 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
             reason: error.to_string(),
         })?;
     let web = stube_web::Web::new(&web)?;
+    let blobs: stube_blobs::BlobsConfig = config.section(stube_blobs::BlobsConfig::SECTION)?;
+    blobs
+        .validate()
+        .map_err(
+            |stube_blobs::BlobsConfigError { key, var, reason }| ConfigError::Missing {
+                key: key.into(),
+                var: var.into(),
+                reason: reason.into(),
+            },
+        )?;
     // Read by the audit prune (authorization group 14); validated now.
     config.section::<stube_authz::AuthzConfig>(stube_authz::AuthzConfig::SECTION)?;
 
@@ -168,12 +180,15 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
         cors: cors_policy,
         limits,
         web,
+        blobs,
     })
 }
 
 /// The core pseudo-module with every core crate's contributions.
 pub(crate) fn core_module() -> CoreModule {
-    CoreModule::new().with_part("authz", stube_authz::builtins::contribute)
+    CoreModule::new()
+        .with_part("authz", stube_authz::builtins::contribute)
+        .with_part("blobs", stube_blobs::contribute)
 }
 
 /// The SDK's validators plus those of the kinds core crates own.
@@ -181,6 +196,9 @@ fn validators() -> Validators {
     let mut validators = Validators::new();
     stube_gateway::register_validators(&mut validators);
     if let Err(error) = stube_authz::AuthzTypeValidator::register(&mut validators) {
+        unreachable!("one validator per kind: {error}");
+    }
+    if let Err(error) = stube_web::WebBundleValidator::register(&mut validators) {
         unreachable!("one validator per kind: {error}");
     }
     validators
@@ -234,10 +252,11 @@ pub async fn serve(
         cors: cors_policy,
         limits,
         web,
+        blobs: blobs_config,
         ..
     } = loaded;
     let order = registry.resolve(&modules_config)?;
-    let (table, authz) = route_table_and_authz(&order);
+    let (table, authz, bundles) = route_table_and_authz(&order);
     let discovery = discovery(&core, &order)?;
     let listener = tokio::net::TcpListener::bind(core.server.listen).await?;
     tracing::info!(addr = %listener.local_addr()?, "stube listening");
@@ -247,7 +266,7 @@ pub async fn serve(
     let metrics = Metrics::new();
     // Requests still running when the shutdown timeout ends are dropped through this.
     let (abort, aborted) = tokio::sync::watch::channel(false);
-    let (identity_pages, identity_routes) = page_routes(&web);
+    let (identity_pages, identity_routes) = page_routes(&web, bundles);
     let routes = health.routes().merge(identity_routes).merge(extra_routes);
     let (gateway, routes) = with_gateway_routes(routes);
     let app = abortable(
@@ -259,11 +278,7 @@ pub async fn serve(
     let admin = Admin::bind(&core, &metrics, &health).await?;
 
     // One shutdown signal for the server, a startup and module starts in progress.
-    let (stop, stopped) = tokio::sync::watch::channel(false);
-    tokio::spawn(async move {
-        shutdown.await;
-        let _ = stop.send(true);
-    });
+    let stopped = stop_signal(shutdown);
     let server = spawn_server(listener, app, stopped.clone(), readiness.clone());
     let signalled = stopped;
     let until_stopped = || {
@@ -273,8 +288,8 @@ pub async fn serve(
         }
     };
 
-    let (db, sealer) = tokio::select! {
-        result = startup::start(&core, &health, module_migrations(&order)) => match result {
+    let startup::Started { db, sealer, .. } = tokio::select! {
+        result = startup::start(&core, &health, module_migrations(&order), &blobs_config) => match result {
             Ok(started) => started,
             Err(error) => {
                 server.abort();
@@ -333,6 +348,18 @@ pub async fn serve(
     // Last: probes and scrapes keep working while the public listener drains.
     Admin::shutdown(admin).await;
     outcome
+}
+
+/// A receiver that turns true once `shutdown` completes.
+fn stop_signal(
+    shutdown: impl Future<Output = ()> + Send + 'static,
+) -> tokio::sync::watch::Receiver<bool> {
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    tokio::spawn(async move {
+        shutdown.await;
+        let _ = stop.send(true);
+    });
+    stopped
 }
 
 /// Serves `app` on `listener` until `stopped` turns true, recording each
@@ -417,21 +444,29 @@ fn rate_limits(
     )
 }
 
-/// The route table and the authorization engine of `order`'s contributions; logs
-/// undeclared capabilities.
+/// The route table, the authorization engine and the web bundles of `order`'s
+/// contributions; logs undeclared capabilities and bundle warnings.
 fn route_table_and_authz(
     order: &stube_sdk::StartupOrder<'_>,
-) -> (stube_gateway::RouteTable, Arc<stube_authz::engine::Engine>) {
+) -> (
+    stube_gateway::RouteTable,
+    Arc<stube_authz::engine::Engine>,
+    stube_web::Bundles,
+) {
     let collected = contributions::collect(order, &validators())
         .unwrap_or_else(|_| unreachable!("`load` validated the same modules and configuration"));
     for warning in &collected.warnings {
         tracing::warn!(%warning, "undeclared capability");
     }
+    for warning in stube_web::bundle_warnings(&collected.contributions) {
+        tracing::warn!(%warning, "web bundle");
+    }
+    let bundles = stube_web::Bundles::from_contributions(&collected.contributions);
     let table = stube_gateway::RouteTable::build(&collected.contributions)
         .unwrap_or_else(|_| unreachable!("`load` built the same route table"));
     let authz = crate::ctx::authz_engine(&collected.contributions)
         .unwrap_or_else(|_| unreachable!("`load` compiled the same authorization schema"));
-    (table, authz)
+    (table, authz, bundles)
 }
 
 /// `routes` with the gateway behind them, mounted before startup (handlers need their
@@ -460,10 +495,10 @@ fn discovery(
 
 /// The page routes outside the `/api` route table: identity's pages, mounted before
 /// startup (they need the database) and filled in by [`start_identity`], and the web
-/// shell, which serves code, not data, and needs nothing.
-fn page_routes(web: &stube_web::Web) -> (LateRouter, axum::Router) {
+/// shell and the modules' web bundles, which serve code, not data, and need nothing.
+fn page_routes(web: &stube_web::Web, bundles: stube_web::Bundles) -> (LateRouter, axum::Router) {
     let pages = LateRouter::default();
-    let mut routes = web.router();
+    let mut routes = web.router(bundles);
     for path in stube_identity::PAGE_PATHS {
         routes = routes.route_service(path, pages.clone());
     }

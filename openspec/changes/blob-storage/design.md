@@ -154,8 +154,8 @@ To publish, the staged file is moved with `rename` (local backend on the same fi
 ```toml
 [blobs]
 backend = "local"                 # "local" | "s3"
-path = "/var/lib/stube/blobs"
-staging_dir = "/var/lib/stube/staging"
+path = "/var/lib/stube/blobs"     # default <server.data_dir>/blobs
+staging_dir = "/var/lib/stube/staging" # default <server.data_dir>/staging
 max_upload_size = "64GiB"
 upload_expiry = "24h"
 claim_ttl = "24h"
@@ -166,9 +166,11 @@ default_household_quota = "unlimited"
 default_account_quota = "unlimited"
 [blobs.s3]
 bucket = "stube"; region = "us-east-1"; endpoint = "https://minio.lan:9000"; prefix = ""
-access_key_id_FILE = "…"; secret_access_key_FILE = "…"; allow_http = false
+access_key_id = "…"; secret_access_key = "…"; allow_http = false  # secrets, also STUBE_BLOBS__S3__<KEY>_FILE
 server_side_encryption = ""       # "", "AES256", "aws:kms"
 ```
+
+Sizes are integers or `<n><unit>` with `B`, `KiB`…`TiB` or `KB`…`TB`; durations are `0` or `<n>` with `s`, `m`, `h` or `d`. Secrets follow the core's `_FILE` convention for environment variables (R45). With `backend = "s3"` and no `blobs.s3.bucket`, startup fails naming that key.
 
 ### 4. Schema `core` (migration `stube-blobs/0001_blobs.sql`, forward-only)
 

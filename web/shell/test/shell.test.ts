@@ -12,13 +12,13 @@ function media(matching: string[]) {
   });
 }
 
-function shellWith(fetch: ShellEnv["fetch"]) {
+function shellWith(fetch: ShellEnv["fetch"], { popup = true } = {}) {
   const channels: { name: string; listeners: ((e: MessageEvent) => void)[] }[] =
     [];
   const env: ShellEnv = {
     fetch,
     matchMedia: media([]),
-    openPopup: () => ({ closed: false }),
+    openPopup: () => (popup ? { closed: false } : null),
     channel: (name) => {
       const channel = { name, listeners: [] as ((e: MessageEvent) => void)[] };
       channels.push(channel);
@@ -41,7 +41,7 @@ function shellWith(fetch: ShellEnv["fetch"]) {
     { session: sessionFixture, manifest: manifestFixture },
     env,
   );
-  return { shell, channels };
+  return { shell, channels, assign: env.assign };
 }
 
 function filesContext(shell: ReturnType<typeof shellWith>["shell"]) {
@@ -219,5 +219,32 @@ describe("shell services", () => {
     filesContext(shell);
     await vi.advanceTimersByTimeAsync(2000);
     expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("a_sign_in_redirect_while_opening_returns_to_the_deep_link", async () => {
+    const { shell, assign } = shellWith(
+      () =>
+        Promise.resolve(
+          new Response(
+            JSON.stringify({ type: "urn:stube:problem:step-up-required" }),
+            {
+              status: 401,
+              headers: { "content-type": "application/problem+json" },
+            },
+          ),
+        ),
+      { popup: false },
+    );
+    const link = "/?open=stube:files:file:0190aa00-0000-7000-8000-00000000000f";
+    void shell.openLocation(`https://stube.example${link}`);
+    await vi.waitFor(() => {
+      expect(shell.reauthRequest()?.purpose).toBe("step_up");
+    });
+    shell.reauthRequest()?.answer(true);
+    await vi.waitFor(() => {
+      expect(assign).toHaveBeenCalledWith(
+        expect.stringContaining(`&return_to=${encodeURIComponent(link)}`),
+      );
+    });
   });
 });

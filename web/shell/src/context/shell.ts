@@ -3,7 +3,7 @@
  * re-authentication, `ctx.objects`, and the context factory the window components use.
  */
 import type { ModuleContext, Unsubscribe } from "@stube/sdk";
-import type { Booted } from "../boot/boot.ts";
+import { type Booted, returnTarget } from "../boot/boot.ts";
 import type { Session } from "../boot/types.ts";
 import { type Account, createAccount } from "./account.ts";
 import { createApi } from "./api.ts";
@@ -13,6 +13,7 @@ import { createReauth, type ReauthRequest } from "./reauth.ts";
 import { createServices, mediaTheme } from "./services.ts";
 import { Toasts } from "./toasts.ts";
 import { Windows } from "./windows.ts";
+import { openDeepLink } from "../desktop/deeplink.ts";
 import {
   type DesktopState,
   defaultState,
@@ -52,6 +53,8 @@ export interface Shell {
    * starts empty and never saves, so it never overwrites a layout it could not read.
    */
   loadDesktop(): Promise<DesktopState>;
+  /** Opens what a deep link (`/app/…` or `/?open=…`) points at. */
+  openLocation(href: string): Promise<void>;
 }
 
 export function createShell(booted: Booted, env: ShellEnv): Shell {
@@ -61,6 +64,8 @@ export function createShell(booted: Booted, env: ShellEnv): Shell {
 
   let session = booted.session;
   let persistence: Persistence | null = null;
+  /** A deep link being opened, so a sign-in redirect on the way returns to it. */
+  let pendingLink: string | null = null;
   // Questions for different purposes wait in line; the dialog shows the first.
   const questions: ReauthRequest[] = [];
   const listeners = new Set<() => void>();
@@ -90,7 +95,7 @@ export function createShell(booted: Booted, env: ShellEnv): Shell {
     channel: env.channel,
     saveDesktop: () => persistence?.save() ?? Promise.resolve(),
     assign: env.assign,
-    deepLink: () => windows.deepLink(),
+    deepLink: () => pendingLink ?? windows.deepLink(),
   });
   /** A new sign-in can change the scopes modules see, so the session is read again. */
   const reauth: typeof askAgain = async (purpose, module) => {
@@ -158,6 +163,19 @@ export function createShell(booted: Booted, env: ShellEnv): Shell {
       });
       persistence.start();
       return stored;
+    },
+    async openLocation(href) {
+      pendingLink = returnTarget(href);
+      try {
+        await openDeepLink(href, {
+          modules: modules(),
+          windows,
+          objects,
+          toasts,
+        });
+      } finally {
+        pendingLink = null;
+      }
     },
   };
 }
