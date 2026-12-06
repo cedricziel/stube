@@ -9,6 +9,7 @@ pub mod changes;
 pub mod conditional;
 pub mod contributions;
 pub mod ctx;
+pub mod events;
 pub mod household_modules;
 pub mod http;
 pub mod icons;
@@ -18,6 +19,7 @@ pub mod jobs;
 mod migration;
 mod module;
 pub mod page;
+pub mod pattern;
 pub mod principal;
 pub mod problem;
 mod registry;
@@ -59,6 +61,10 @@ pub use contributions::{
 pub use ctx::{
     CapabilityError, MetricCollision, ModuleConfigError, ModuleCtx, ModuleMetrics, SharedMetrics,
 };
+pub use events::{
+    DeliveryTx, EventEnvelope, EventError, EventHandler, EventId, EventSubscriber, EventType,
+    Events, NewEvent, SubscriberScope,
+};
 pub use http::HouseholdPrincipal;
 pub use idempotency::{IdemBegin, IdemKey, IdemTicket, Idempotency, StoredResponse};
 pub use ids::{AccountId, GlobalId, HouseholdId, Id, IdError, IdKind, SessionId};
@@ -69,6 +75,7 @@ pub use jobs::{
 pub use migration::Migration;
 pub use module::{Capability, Hosts, MODULE_CONTRACT_VERSION, Manifest, Module, ModuleError};
 pub use page::{Cursors, Page, PageRequest};
+pub use pattern::{InvalidPattern, TypePattern};
 pub use principal::{
     AppPasswordVerifier, ClientId, Jti, LinkLookup, LinkState, Principal, PrincipalKind, Role,
     Scopes, TokenVerifier,
