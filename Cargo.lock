@@ -3706,6 +3706,7 @@ dependencies = [
  "stube-db",
  "stube-identity",
  "stube-sdk",
+ "subtle",
  "thiserror 2.0.21",
  "time",
  "tokio",

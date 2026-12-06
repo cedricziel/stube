@@ -5,6 +5,7 @@
 mod auth;
 mod compression;
 mod cors;
+mod csrf;
 mod deprecation;
 mod errors;
 mod household;
@@ -15,6 +16,7 @@ mod ratelimit;
 mod request_id;
 mod scope;
 mod table;
+mod web_session;
 
 #[cfg(test)]
 mod testing;
@@ -22,9 +24,11 @@ mod testing;
 pub use auth::{MissingVerifier, Verifiers, VerifiersBuilder};
 pub use compression::with_compression;
 pub use cors::{CorsConfig, with_cors};
+pub use csrf::CSRF_HEADER;
 pub use errors::with_error_rendering;
 pub use household::HouseholdBinding;
 pub use idempotency::{PgIdempotency, migrations, rest_fingerprint};
 pub use ratelimit::{ClientIp, Quota, RateLimitConfig, RateLimits};
 pub use request_id::{X_REQUEST_ID, acceptable_request_id, with_request_id};
 pub use table::{RouteEntry, RouteTable, register_validators};
+pub use web_session::{WEB_SESSION_COOKIE, WebCredential, WebSessionAuthenticator};

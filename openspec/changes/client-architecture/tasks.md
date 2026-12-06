@@ -108,10 +108,10 @@ Requires: core-foundation group 10 ("Sealing (`stube-sdk`, `stube-db`)"); identi
 
 ## 14. Gateway: web-session authentication and CSRF
 
-Requires: api-gateway group 6 ("stube-gateway: authentication and scopes (scope `server`)"); client-architecture group 13 ("BFF sign-in")
+Requires: api-gateway group 6 ("stube-gateway: authentication and scopes (scope `server`)"); client-architecture group 13 ("BFF sign-in", for task 14.3 only)
 
-- [ ] 14.1 Amendment A1: `AuthMethods::WebSession` (REST default, refused on protocol routes), `WebSessionAuthenticator` with `DenyAll`, cookie resolution in `Authenticate` with the `Sec-Fetch-Site` rule; prove with failing tests `authn::tests::cookie_used_without_authorization_header`, `bearer_wins_over_cookie`, `protocol_routes_ignore_cookie`, `cross_site_fetch_ignores_cookie`, `fetch_site_none_only_for_safe_methods`, `startup_refuses_web_session_on_protocol_spec`.
-- [ ] 14.2 Amendment A2: CSRF layer answering `urn:stube:problem:web:csrf-failed`; prove with failing tests `csrf::tests::missing_header_is_403_csrf_failed`, `wrong_origin_without_fetch_metadata_is_403`, `valid_token_passes`, `bearer_requests_skip_csrf`.
+- [x] 14.1 Amendment A1: `AuthMethods::BearerOrWebSession` (REST default, refused on protocol routes), `WebSessionAuthenticator` (every session rejected until one is registered), cookie resolution in `Authenticate` with the `Sec-Fetch-Site` rule; prove with failing tests `auth::tests::cookie_used_without_authorization_header`, `bearer_wins_over_cookie`, `protocol_routes_ignore_cookie`, `cross_site_fetch_ignores_cookie`, `fetch_site_none_only_for_safe_methods`, `without_an_authenticator_every_session_is_rejected`, `startup_refuses_a_web_origin_no_browser_sends`, `table::tests::startup_refuses_web_session_on_protocol_spec`.
+- [x] 14.2 Amendment A2: CSRF layer answering `urn:stube:problem:web:csrf-failed`; prove with failing tests `csrf::tests::missing_header_is_403_csrf_failed`, `wrong_origin_without_fetch_metadata_is_403`, `valid_token_passes`, `bearer_requests_skip_csrf`, `only_get_and_head_skip_the_check`.
 - [ ] 14.3 `stube-web` implements the authenticator (cached access token, admin family for `/api/v1/admin/`, idle expiry, throttled `last_seen_at`) and registers it; prove with failing tests `tests/bff_api.rs::cookie_request_has_stube_web_principal`, `admin_path_uses_admin_family`, `expired_session_is_401_and_row_deleted`, `mcp_ignores_cookie`.
 
 ## 15. BFF refresh, switching, step-up and sign-out

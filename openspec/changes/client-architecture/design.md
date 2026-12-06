@@ -578,8 +578,8 @@ Implemented by task groups of this change; the owning changes' folders are not e
   - C3: `ClientSurface.routes` and `open_with[].route` are module-qualified (`/files/folder/{id}`), and the `ClientSurface` validator accepts a route that is exactly `/<module id>` (the module's root) or starts with `/<module id>/`, and refuses any other (`/filesx`, `/folder/{id}`). The root route maps to the module-relative path `/`. `ObjectSummary.deep_link` is one of those routes with its parameters filled in (`/files/folder/stube:files:folder:…`); `web_url` is `<public_url>/app<deep_link>`. `stube-sdk` gains a test helper that checks a resolver's summaries against the module's surface.
   - C4: `NavEntry.icon` and `ObjectSummary.icon` must name an icon in `stube_sdk::icons::NAMES`; the `ClientSurface` validator checks the nav icon at startup.
 - **api-gateway**
-  - A1: `AuthMethods::WebSession`, included in the default for REST routes, never allowed on protocol routes; the `Authenticate` layer resolves the `__Host-stube_web` cookie through a `WebSessionAuthenticator` (trait in `stube-gateway`, `DenyAll` until `stube-web` registers) into a bearer token before `TokenVerifier`.
-  - A2: a CSRF layer after `Authenticate` for cookie-authenticated requests (D16), answering `urn:stube:problem:web:csrf-failed`.
+  - A1: `AuthMethods::BearerOrWebSession` (bearer tokens, or the cookie on a request without `Authorization`), the default for REST routes, never allowed on protocol routes; the `Authenticate` layer resolves the `__Host-stube_web` cookie through a `WebSessionAuthenticator` (trait in `stube-gateway`; until `stube-web` registers one, every session is rejected) into a bearer token before `TokenVerifier`.
+  - A2: a CSRF check inside `Authenticate`, after the cookie resolves and before `TokenVerifier`, for cookie-authenticated requests (D16), answering `urn:stube:problem:web:csrf-failed`.
   - CORS stays credentials-off and unchanged.
 - **identity**
   - I1: preregistered client `stube-web` (D16), first-party ("Continue as <name>", no scope list), not deletable.
@@ -663,7 +663,7 @@ The hourly web-session sweeper also deletes expired codes. Requests from the web
 ## Migration Plan
 
 1. Land the toolchain, tokens, SDK packages and Vite plugin (no server change).
-2. Land `stube-web` with migrations `core/web` 1, 2 and 3 (forward-only) and the amendments in the order of tasks.md; until `stube-web` registers its `WebSessionAuthenticator`, the gateway's `DenyAll` keeps cookie authentication off.
+2. Land `stube-web` with migrations `core/web` 1, 2 and 3 (forward-only) and the amendments in the order of tasks.md; until `stube-web` registers its `WebSessionAuthenticator`, the gateway rejects every web session (401).
 3. Modules add their `WebBundle`s in their own changes; a server without any bundle still serves the shell with the system apps.
 4. Rollback: restore the pre-upgrade database backup and start the previous binary. The new tables hold sessions and layouts only; losing them signs browsers out and resets layouts.
 

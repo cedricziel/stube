@@ -82,8 +82,13 @@ pub enum IdempotencyMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum AuthMethods {
-    /// `Authorization: Bearer` only; the only choice for REST routes.
+    /// `Authorization: Bearer` only: a REST route browsers must not reach with their
+    /// web session.
     Bearer,
+    /// `Bearer`, or, on a request without an `Authorization` header, the web session
+    /// cookie `__Host-stube_web` (client-architecture amendment A1); the default for
+    /// REST routes, never allowed on protocol routes.
+    BearerOrWebSession,
     /// `Bearer`, or `Basic` with an app password; protocol routes.
     BearerOrAppPassword,
 }
@@ -208,7 +213,8 @@ pub struct RouteMeta {
 impl RouteMeta {
     /// The defaults for a REST route with `method`: read scope for `GET` and `HEAD`,
     /// write otherwise; replayed idempotency for `POST`, `PUT`, `PATCH` and `DELETE`;
-    /// 1 MiB body limit; 30 s timeout; bearer tokens; problem errors.
+    /// 1 MiB body limit; 30 s timeout; bearer tokens or the web session; problem
+    /// errors.
     #[must_use]
     pub fn rest(method: &Method) -> Self {
         // The spec's rule for REST routes: read for GET and HEAD only. `for_method` also
@@ -232,7 +238,7 @@ impl RouteMeta {
             streaming: false,
             timeout: DEFAULT_TIMEOUT,
             idempotency,
-            auth: AuthMethods::Bearer,
+            auth: AuthMethods::BearerOrWebSession,
             error_format: ErrorFormat::Problem,
             deprecation: None,
         }
@@ -462,7 +468,7 @@ mod tests {
         assert_eq!(post.body_limit, 1024 * 1024);
         assert_eq!(post.timeout, Duration::from_secs(30));
         assert!(!post.streaming);
-        assert_eq!(post.auth, AuthMethods::Bearer);
+        assert_eq!(post.auth, AuthMethods::BearerOrWebSession);
         assert_eq!(post.error_format, ErrorFormat::Problem);
         assert_eq!(post.deprecation, None);
         assert_eq!(post.extra_scopes, Vec::<String>::new());
