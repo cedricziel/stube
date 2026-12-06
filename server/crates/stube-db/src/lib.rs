@@ -1,0 +1,8 @@
+//! PostgreSQL for the Stube core: the connection pool, migrations and
+//! household isolation.
+
+mod pool;
+#[cfg(feature = "testing")]
+pub mod testing;
+
+pub use pool::{Db, DbError, DbSettings};

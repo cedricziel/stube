@@ -1,0 +1,33 @@
+[package]
+name = "stube-db"
+description = "PostgreSQL pool, migrations and tenancy for the Stube core."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[package.metadata.stube]
+kind = "core"
+
+[features]
+# Test harness: `testing::TestDb`, a fresh database per test.
+testing = ["dep:url", "dep:uuid"]
+
+[dependencies]
+sqlx = { workspace = true, features = ["postgres", "runtime-tokio", "tls-rustls-ring-native-roots"] }
+thiserror = "2.0.21"
+tokio = { version = "1.54.1", features = ["process", "rt", "sync", "time"] }
+url = { version = "2.5.9", optional = true }
+uuid = { workspace = true, optional = true }
+
+[dev-dependencies]
+tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread"] }
+
+[[test]]
+name = "pool"
+required-features = ["testing"]
+
+[lints]
+workspace = true

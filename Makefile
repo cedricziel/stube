@@ -4,9 +4,9 @@ check: rust-check deny architecture dart-check spec-check semver
 
 rust-check:
 	cargo fmt --all --check
-	cargo clippy --workspace --all-targets --locked -- -D warnings
-	RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace --locked
-	cargo test --workspace --locked
+	cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+	RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace --all-features --locked
+	cargo test --workspace --all-features --locked
 
 architecture:
 	python3 -m unittest discover -s scripts/tests
