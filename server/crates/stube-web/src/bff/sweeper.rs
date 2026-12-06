@@ -41,7 +41,9 @@ pub(super) async fn sweep_expired(db: &Db, now: OffsetDateTime) -> Result<u64, D
         .rows_affected();
         tx.commit().await?;
         deleted += batch;
-        if batch < u64::from(BATCH) {
+        // A short batch is not the end: the recheck may have skipped rows a
+        // request extended, with more expired rows behind them.
+        if batch == 0 {
             return Ok(deleted);
         }
     }
