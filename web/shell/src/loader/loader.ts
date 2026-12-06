@@ -146,7 +146,9 @@ export class ModuleLoader {
     ];
     const container = document.createElement("div");
     container.className = "module";
-    // Inside the shadow root, so module and component styles can select on it.
+    // Selectors cannot see the page's attributes from inside a shadow root, so motion is
+    // repeated here. Theme and contrast reach it as inherited token values instead; a
+    // `data-theme` here would let the copied token sheet override the contrast set.
     const unreflect = reflectTheme(ctx.theme, container, ["motion"]);
     ctx.signal.addEventListener("abort", unreflect, { once: true });
     // Styles first, so the module's first layout and measurements see them.
