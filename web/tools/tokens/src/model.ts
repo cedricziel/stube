@@ -92,3 +92,20 @@ export function themeTokens(
 ): Map<string, Token> {
   return new Map([...flatten(sources.base), ...flatten(sources[theme])]);
 }
+
+/** A token's value with every whole-value alias followed; fails on a missing target or a cycle. */
+export function resolveValue(
+  tokens: Map<string, Token>,
+  path: string,
+  seen: readonly string[] = [],
+): unknown {
+  if (seen.includes(path)) {
+    throw new Error(`alias cycle ${[...seen, path].join(" → ")}`);
+  }
+  const token = tokens.get(path);
+  if (!token) throw new Error(`{${path}} names no token`);
+  const target = aliasTarget(token.value);
+  return target === undefined
+    ? token.value
+    : resolveValue(tokens, target, [...seen, path]);
+}

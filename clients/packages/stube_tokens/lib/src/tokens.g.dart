@@ -189,7 +189,7 @@ final class StubeColors {
     accentSoft: 0xFFD8EAE5,
     accentInk: 0xFF155B53,
     glow: 0xFFC27313,
-    onGlow: 0xFFFFFFFF,
+    onGlow: 0xFF24190A,
     glowSoft: 0xFFF7E7CC,
     glowInk: 0xFF87500A,
     focus: 0xFF155B53,

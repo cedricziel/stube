@@ -223,11 +223,11 @@
       "$value": {
         "colorSpace": "srgb",
         "components": [
-          1,
-          1,
-          1
+          0.1412,
+          0.098,
+          0.0392
         ],
-        "hex": "#ffffff"
+        "hex": "#24190a"
       },
       "$description": "Text and icons on a glow fill."
     },

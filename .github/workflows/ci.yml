@@ -67,7 +67,7 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: pnpm
-      - run: make web-check
+      - run: make web-check tokens-check
 
   specs:
     runs-on: ubuntu-latest

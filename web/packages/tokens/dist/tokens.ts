@@ -67,7 +67,7 @@ export const tokens = {
     "accent-soft": "#d8eae5",
     "accent-ink": "#155b53",
     "glow": "#c27313",
-    "on-glow": "#ffffff",
+    "on-glow": "#24190a",
     "glow-soft": "#f7e7cc",
     "glow-ink": "#87500a",
     "focus": "#155b53",
