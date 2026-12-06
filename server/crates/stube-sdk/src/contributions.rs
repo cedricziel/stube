@@ -123,11 +123,9 @@ impl AllContributions {
     }
 }
 
-/// Checks every contribution of one kind; registered by the crate that owns the kind.
+/// Checks every contribution of one kind; registered by the crate that owns the kind
+/// with [`Validators::register`].
 pub trait ContributionValidator: Send + Sync {
-    /// The kind this validator checks ([`Contribution::KIND`]).
-    fn kind(&self) -> &'static str;
-
     /// Checks all contributions of the kind across every enabled module.
     ///
     /// # Errors
@@ -136,30 +134,49 @@ pub trait ContributionValidator: Send + Sync {
     fn validate(&self, all: &AllContributions) -> Result<(), Vec<ContributionError>>;
 }
 
-/// The validators of every compiled-in kind.
+/// The validators of every compiled-in kind, one per contribution type.
 #[derive(Default)]
 pub struct Validators {
-    by_kind: BTreeMap<&'static str, Box<dyn ContributionValidator>>,
+    by_type: HashMap<TypeId, (&'static str, Box<dyn ContributionValidator>)>,
 }
 
 impl Validators {
-    /// The validators for the kinds the SDK itself defines.
+    /// An empty set; the SDK's own kinds get their validators as they are added.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Registers the validator for its kind, replacing any earlier one.
-    pub fn register(&mut self, validator: Box<dyn ContributionValidator>) {
-        self.by_kind.insert(validator.kind(), validator);
+    /// Registers the validator for contribution type `T`.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a second validator for `T`, or for another type with the same kind name,
+    /// so no check is silently replaced.
+    pub fn register<T: Contribution>(
+        &mut self,
+        validator: Box<dyn ContributionValidator>,
+    ) -> Result<(), DuplicateValidator> {
+        if self.by_type.values().any(|(kind, _)| *kind == T::KIND) {
+            return Err(DuplicateValidator(T::KIND));
+        }
+        self.by_type.insert(TypeId::of::<T>(), (T::KIND, validator));
+        Ok(())
     }
 }
 
 impl fmt::Debug for Validators {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_list().entries(self.by_kind.keys()).finish()
+        let mut kinds: Vec<_> = self.by_type.values().map(|(kind, _)| *kind).collect();
+        kinds.sort_unstable();
+        f.debug_list().entries(kinds).finish()
     }
 }
+
+/// A second validator for a contribution kind.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("a validator for contribution kind `{0}` is already registered")]
+pub struct DuplicateValidator(pub &'static str);
 
 /// A contribution that aborts startup.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -176,7 +193,8 @@ pub struct ContributionError {
 }
 
 fn list_modules(modules: &[&'static str]) -> String {
-    let names: Vec<String> = modules.iter().map(|m| format!("`{m}`")).collect();
+    let mut names: Vec<String> = modules.iter().map(|m| format!("`{m}`")).collect();
+    names.dedup();
     format!("module {}", names.join(" and "))
 }
 
@@ -219,53 +237,38 @@ pub fn collect(
     for (manifest, module) in order.iter() {
         let mut contributions = Contributions::new(manifest.id);
         if let Err(error) = module.contribute(&mut contributions) {
+            // A half-built set would only add misleading errors.
             errors.push(ContributionError {
                 modules: vec![manifest.id],
                 kind: "contribute",
                 item: manifest.id.to_owned(),
                 reason: error.to_string(),
             });
+            continue;
         }
         warnings.extend(undeclared_capabilities(manifest, &contributions));
         modules.push(contributions);
     }
     let all = AllContributions { modules };
 
-    // Two Rust types claiming one kind name would share keys and a validator.
-    let mut kind_types: BTreeMap<&'static str, TypeId> = BTreeMap::new();
+    // Every contributed type needs its own validator; keys are unique per type.
+    let mut keys: HashMap<TypeId, BTreeMap<&str, &'static str>> = HashMap::new();
     for contributions in &all.modules {
-        for (type_id, slot) in &contributions.slots {
-            if kind_types
-                .insert(slot.kind, *type_id)
-                .is_some_and(|t| t != *type_id)
-            {
-                errors.push(ContributionError {
-                    modules: vec![contributions.module],
-                    kind: slot.kind,
-                    item: slot.kind.to_owned(),
-                    reason: "two contribution types use this kind name".to_owned(),
-                });
-            }
-        }
-    }
-
-    // kind -> key -> first module; unhandled kinds once per module.
-    let mut kinds: BTreeMap<&'static str, BTreeMap<&str, &'static str>> = BTreeMap::new();
-    for contributions in &all.modules {
-        let mut slots: Vec<&Slot> = contributions.slots.values().collect();
-        slots.sort_unstable_by_key(|slot| slot.kind);
-        for slot in slots {
-            if !validators.by_kind.contains_key(slot.kind) {
+        let mut slots: Vec<(&TypeId, &Slot)> = contributions.slots.iter().collect();
+        slots.sort_unstable_by_key(|(_, slot)| slot.kind);
+        for (type_id, slot) in slots {
+            if !validators.by_type.contains_key(type_id) {
                 errors.push(ContributionError {
                     modules: vec![contributions.module],
                     kind: slot.kind,
                     item: slot.kind.to_owned(),
                     reason: "no compiled-in component handles this kind".to_owned(),
                 });
+                continue;
             }
-            let keys = kinds.entry(slot.kind).or_default();
+            let seen = keys.entry(*type_id).or_default();
             for key in slot.items.iter().filter_map(|item| item.key.as_deref()) {
-                if let Some(first) = keys.insert(key, contributions.module) {
+                if let Some(first) = seen.insert(key, contributions.module) {
                     errors.push(ContributionError {
                         modules: vec![first, contributions.module],
                         kind: slot.kind,
@@ -276,10 +279,13 @@ pub fn collect(
             }
         }
     }
-    for kind in kinds.keys() {
-        if let Some(validator) = validators.by_kind.get(kind)
-            && let Err(found) = validator.validate(&all)
-        {
+    let mut contributed: Vec<&(&'static str, Box<dyn ContributionValidator>)> = keys
+        .keys()
+        .filter_map(|type_id| validators.by_type.get(type_id))
+        .collect();
+    contributed.sort_unstable_by_key(|(kind, _)| *kind);
+    for (_, validator) in contributed {
+        if let Err(found) = validator.validate(&all) {
             errors.extend(found);
         }
     }
@@ -348,13 +354,9 @@ mod tests {
         }
     }
 
-    struct AcceptAll(&'static str);
+    struct AcceptAll;
 
     impl ContributionValidator for AcceptAll {
-        fn kind(&self) -> &'static str {
-            self.0
-        }
-
         fn validate(&self, _all: &AllContributions) -> Result<(), Vec<ContributionError>> {
             Ok(())
         }
@@ -389,11 +391,10 @@ mod tests {
         collect(&order, validators)
     }
 
-    fn validators(kinds: &[&'static str]) -> Validators {
+    fn validators() -> Validators {
         let mut validators = Validators::new();
-        for kind in kinds {
-            validators.register(Box::new(AcceptAll(kind)));
-        }
+        validators.register::<Thing>(Box::new(AcceptAll)).unwrap();
+        validators.register::<Indexed>(Box::new(AcceptAll)).unwrap();
         validators
     }
 
@@ -403,7 +404,7 @@ mod tests {
             vec![("notes", |c| {
                 c.add(Thing("note")).add(Thing("note")).add(Thing("folder"));
             })],
-            &validators(&["thing"]),
+            &validators(),
         )
         .unwrap_err();
 
@@ -412,6 +413,7 @@ mod tests {
         assert_eq!(errors[0].kind, "thing");
         assert_eq!(errors[0].item, "note");
         let message = errors[0].to_string();
+        assert!(message.starts_with("module `notes`: "), "{message}");
         assert!(
             message.contains("`notes`") && message.contains("`note`"),
             "{message}"
@@ -426,7 +428,7 @@ mod tests {
                     c.add(Thing("shared"));
                 }),
             ],
-            &validators(&["thing"]),
+            &validators(),
         )
         .unwrap_err();
         assert_eq!(errors[0].modules, ["files", "notes"]);
@@ -435,7 +437,7 @@ mod tests {
             vec![("notes", |c| {
                 c.add(Thing("note")).add(Thing("folder"));
             })],
-            &validators(&["thing"]),
+            &validators(),
         )
         .unwrap();
         let things: Vec<_> = collected
@@ -474,7 +476,7 @@ mod tests {
             vec![("notes", |c| {
                 c.add(Indexed);
             })],
-            &validators(&["indexed"]),
+            &validators(),
         )
         .unwrap();
 
@@ -501,16 +503,54 @@ mod tests {
     }
 
     #[test]
-    fn two_types_with_one_kind_name_are_refused() {
+    fn type_reusing_a_validated_kind_name_is_refused() {
+        // `Impostor` shares the name of a validated kind but has no validator itself,
+        // so it cannot slip past `Thing`'s checks.
         let errors = collect_from(
             vec![("notes", |c| {
-                c.add(Thing("note")).add(Impostor);
+                c.add(Impostor);
             })],
-            &validators(&["thing"]),
+            &validators(),
         )
         .unwrap_err();
-
         assert_eq!(errors.len(), 1, "{errors:?}");
         assert_eq!(errors[0].kind, "thing");
+        assert!(errors[0].reason.contains("no compiled-in component"));
+
+        let mut validators = validators();
+        assert_eq!(
+            validators.register::<Impostor>(Box::new(AcceptAll)),
+            Err(DuplicateValidator("thing"))
+        );
+        assert_eq!(
+            validators.register::<Thing>(Box::new(AcceptAll)),
+            Err(DuplicateValidator("thing"))
+        );
+    }
+
+    struct Failing;
+
+    impl Module for Failing {
+        fn manifest(&self) -> Manifest {
+            Manifest::new("broken", "0.1.0").contract("^1")
+        }
+
+        fn contribute(&self, c: &mut Contributions) -> Result<(), ModuleError> {
+            c.add(Thing("x")).add(Thing("x"));
+            Err(ModuleError("config missing".to_owned()))
+        }
+    }
+
+    #[test]
+    fn failed_contribute_reports_only_that_failure() {
+        let mut registry = Registry::default();
+        registry.register(Box::new(Failing)).unwrap();
+        let order = registry.resolve(&ModulesConfig::default()).unwrap();
+
+        let errors = collect(&order, &validators()).unwrap_err();
+
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].modules, ["broken"]);
+        assert!(errors[0].to_string().contains("config missing"));
     }
 }

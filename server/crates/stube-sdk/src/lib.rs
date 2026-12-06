@@ -16,7 +16,7 @@ pub use semver;
 
 pub use contributions::{
     AllContributions, Contribution, ContributionError, ContributionValidator, Contributions,
-    Validators,
+    DuplicateValidator, Validators,
 };
 pub use ids::{AccountId, GlobalId, HouseholdId, Id, IdError, IdKind, SessionId};
 pub use module::{Capability, Hosts, MODULE_CONTRACT_VERSION, Manifest, Module, ModuleError};
