@@ -61,6 +61,43 @@ impl fmt::Debug for BlobHash {
     }
 }
 
+/// The bytes of a blob a read asks for, as in an HTTP `Range` header (RFC 9110).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ByteRange {
+    /// The whole blob.
+    Full,
+    /// From this offset to the end (`bytes=500-`).
+    From(u64),
+    /// From `first` to `last`, both inclusive (`bytes=0-499`); `last` may lie beyond the end.
+    Bounded {
+        /// The first byte.
+        first: u64,
+        /// The last byte, inclusive.
+        last: u64,
+    },
+    /// The last this many bytes (`bytes=-500`).
+    Suffix(u64),
+}
+
+impl ByteRange {
+    /// The half-open byte range this selects in a blob of `size` bytes, or `None` when it
+    /// is unsatisfiable (RFC 9110 §14.1.1). [`ByteRange::Full`] is always satisfiable.
+    #[must_use]
+    pub fn resolve(self, size: u64) -> Option<std::ops::Range<u64>> {
+        let (first, end) = match self {
+            Self::Full => return Some(0..size),
+            Self::From(first) => (first, size),
+            Self::Bounded { first, last } if first <= last => {
+                (first, last.saturating_add(1).min(size))
+            }
+            Self::Bounded { .. } | Self::Suffix(0) => return None,
+            Self::Suffix(length) => (size.saturating_sub(length), size),
+        };
+        (first < size).then_some(first..end)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -87,5 +124,39 @@ mod tests {
         for bad in [upper.as_str(), short, &long, &non_hex, &multibyte, ""] {
             assert_eq!(bad.parse::<BlobHash>(), Err(InvalidBlobHash), "{bad}");
         }
+    }
+
+    #[test]
+    fn byte_range_resolves_suffix_open_and_bounded() {
+        assert_eq!(ByteRange::Full.resolve(5000), Some(0..5000));
+        assert_eq!(ByteRange::Full.resolve(0), Some(0..0));
+        assert_eq!(ByteRange::From(4000).resolve(5000), Some(4000..5000));
+        assert_eq!(ByteRange::Suffix(500).resolve(5000), Some(4500..5000));
+        // A suffix longer than the blob selects all of it.
+        assert_eq!(ByteRange::Suffix(9000).resolve(5000), Some(0..5000));
+        let bounded = |first, last| ByteRange::Bounded { first, last };
+        assert_eq!(bounded(1000, 1999).resolve(5000), Some(1000..2000));
+        assert_eq!(bounded(4999, 4999).resolve(5000), Some(4999..5000));
+        // A last byte beyond the end is clamped to it.
+        assert_eq!(bounded(4000, 99_999).resolve(5000), Some(4000..5000));
+        assert_eq!(bounded(0, u64::MAX).resolve(5000), Some(0..5000));
+    }
+
+    #[test]
+    fn byte_range_beyond_size_is_unsatisfiable() {
+        let bounded = |first, last| ByteRange::Bounded { first, last };
+        for range in [
+            ByteRange::From(5000),
+            ByteRange::From(u64::MAX),
+            bounded(5000, 6000),
+            bounded(2000, 1999),
+            ByteRange::Suffix(0),
+        ] {
+            assert_eq!(range.resolve(5000), None, "{range:?}");
+        }
+        // An empty blob has no byte to select.
+        assert_eq!(ByteRange::From(0).resolve(0), None);
+        assert_eq!(ByteRange::Suffix(10).resolve(0), None);
+        assert_eq!(bounded(0, 0).resolve(0), None);
     }
 }
