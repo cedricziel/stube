@@ -234,7 +234,6 @@ mod tests {
     #[tokio::test]
     async fn binding_changed_in_transaction_rolls_back_at_commit() {
         let Ok(url) = std::env::var("STUBE_TEST_DATABASE_URL") else {
-            eprintln!("STUBE_TEST_DATABASE_URL not set; skipping");
             return;
         };
         let pool = sqlx::PgPool::connect(&url).await.unwrap();
