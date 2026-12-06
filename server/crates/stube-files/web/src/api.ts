@@ -501,3 +501,55 @@ export async function copyNode(
     signal,
   );
 }
+
+/** A file's bytes; `inline` asks for a type the browser may show in place (files design D7). */
+export async function fileContent(
+  api: ApiAccess,
+  id: string,
+  inline: boolean,
+  signal: AbortSignal,
+): Promise<Response> {
+  const query = inline ? "?disposition=inline" : "";
+  return send(api, `${BASE}/files/${encodeURIComponent(id)}/content${query}`, {
+    headers: { accept: "*/*" },
+    signal,
+  });
+}
+
+/** A module that opens files of `mime` at `route` (core `ClientSurface.open_with`). */
+export interface Opener {
+  readonly module: string;
+  readonly name: string;
+  readonly mime: string;
+  readonly route: string;
+}
+
+interface HouseholdModule {
+  readonly id: string;
+  readonly enabled: boolean;
+  readonly surface?: {
+    readonly nav?: { readonly name: string } | null;
+    readonly open_with: readonly { mime: string; route: string }[];
+  };
+}
+
+/** What the household's enabled modules open, in dock order. */
+export async function listOpeners(
+  api: ApiAccess,
+  signal: AbortSignal,
+): Promise<Opener[]> {
+  const { items } = await get<{ items: readonly HouseholdModule[] }>(
+    api,
+    "/api/v1/household/modules",
+    signal,
+  );
+  return items.flatMap(({ id, enabled, surface }) =>
+    enabled && surface
+      ? surface.open_with.map((entry) => ({
+          module: id,
+          name: surface.nav?.name ?? id,
+          ...entry,
+        }))
+      : [],
+  );
+}
