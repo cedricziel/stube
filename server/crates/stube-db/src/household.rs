@@ -4,7 +4,7 @@ use stube_sdk::BoxFuture;
 use stube_sdk::problem::{CoreProblem, Problem};
 use stube_sdk::scope::{HouseholdTx, TxScope, TxSource};
 
-use crate::Db;
+use crate::{Db, DbError};
 
 /// Opens household transactions for one module: bound to the scope's
 /// household, outside instance scope, with the module's schema first on the
@@ -17,12 +17,18 @@ pub struct ModuleTxSource {
 
 impl ModuleTxSource {
     /// Household transactions for module `id`, in schema `m_<id>`.
-    #[must_use]
-    pub fn new(db: Db, id: &str) -> Self {
-        Self {
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::InvalidModuleId`] unless `m_<id>` is a plain lowercase
+    /// schema name, the same rule the migration runner applies.
+    pub fn new(db: Db, id: &str) -> Result<Self, DbError> {
+        let schema = crate::migrate::module_schema(id)
+            .ok_or_else(|| DbError::InvalidModuleId { id: id.into() })?;
+        Ok(Self {
             db,
-            search_path: format!("m_{}, public, pg_temp", id.replace('-', "_")),
-        }
+            search_path: format!("{schema}, public, pg_temp"),
+        })
     }
 }
 
@@ -30,7 +36,13 @@ impl TxSource for ModuleTxSource {
     fn begin<'a>(&'a self, scope: &'a TxScope) -> BoxFuture<'a, Result<HouseholdTx, Problem>> {
         Box::pin(async move {
             let household = scope.household();
-            let mut tx = self.db.pool().begin().await.map_err(internal)?;
+            let mut tx = self.db.pool().begin().await.map_err(|e| match e {
+                // Overload, not a fault: callers may retry.
+                sqlx::Error::PoolTimedOut | sqlx::Error::PoolClosed => {
+                    Problem::core(CoreProblem::NotReady)
+                }
+                e => internal(e),
+            })?;
             sqlx::query(
                 "SELECT set_config('stube.household_id', $1, true), \
                         set_config('stube.scope', '', true), \

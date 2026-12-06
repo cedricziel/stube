@@ -68,6 +68,7 @@ async fn helpers_refuse_tables_outside_the_migration_schema() {
 
 // --- household transactions (task 8.2) ---
 
+use sqlx::Connection;
 use stube_db::ModuleTxSource;
 use stube_db::migrate::{MigrateError, MigrationSource, migrate};
 use stube_sdk::scope::{TxScope, TxSource};
@@ -96,7 +97,7 @@ async fn fixture() -> Result<Fixture, Box<dyn std::error::Error + Send + Sync>> 
     let households = Households::new(test_db.db().clone());
     let a = households.create("A").await?.id;
     let b = households.create("B").await?.id;
-    let files = ModuleTxSource::new(test_db.db().clone(), "files");
+    let files = ModuleTxSource::new(test_db.db().clone(), "files")?;
     for (household, name) in [(a, "a-item"), (b, "b-item")] {
         let mut tx = files
             .begin(&scope(household))
@@ -137,21 +138,28 @@ async fn reads_only_own_household() {
 #[tokio::test]
 async fn setting_changed_in_transaction_rolls_back_at_commit() {
     let fx = fixture().await.unwrap();
-    let mut tx = fx.files.begin(&scope(fx.a)).await.unwrap();
-    sqlx::query("INSERT INTO items VALUES ($1, gen_random_uuid(), 'sneaky')")
-        .bind(fx.a)
-        .execute(tx.conn())
-        .await
-        .unwrap();
-    sqlx::query("SELECT set_config('stube.household_id', $1, true)")
-        .bind(fx.b.uuid().to_string())
-        .execute(tx.conn())
-        .await
-        .unwrap();
+    let other = fx.b.uuid().to_string();
 
-    let result = tx.commit().await;
+    for (setting, value) in [
+        ("stube.household_id", other.as_str()),
+        ("stube.scope", "instance"),
+        ("search_path", "core, public"),
+    ] {
+        let mut tx = fx.files.begin(&scope(fx.a)).await.unwrap();
+        sqlx::query("INSERT INTO m_files.items VALUES ($1, gen_random_uuid(), 'sneaky')")
+            .bind(fx.a)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        sqlx::query("SELECT set_config($1, $2, true)")
+            .bind(setting)
+            .bind(value)
+            .execute(tx.conn())
+            .await
+            .unwrap();
 
-    assert!(result.is_err());
+        assert!(tx.commit().await.is_err(), "{setting}");
+    }
     let mut tx = fx.files.begin(&scope(fx.a)).await.unwrap();
     let count: i64 = sqlx::query_scalar("SELECT count(*) FROM items WHERE name = 'sneaky'")
         .fetch_one(tx.conn())
@@ -291,6 +299,32 @@ async fn migration_function_cannot_switch_household() {
             .unwrap();
     assert_eq!(function, None);
     assert_eq!(household, Some(fx.a));
+    tx.rollback().await.unwrap();
+
+    // Had such a function got in another way, a transaction that runs it
+    // still never commits.
+    let mut admin = sqlx::PgConnection::connect(fx.test_db.admin_url())
+        .await
+        .unwrap();
+    sqlx::query(
+        "CREATE FUNCTION m_files.switch(h text) RETURNS void LANGUAGE sql AS $$
+           SELECT set_config('stube.household_id', h, true) $$",
+    )
+    .execute(&mut admin)
+    .await
+    .unwrap();
+    let mut tx = fx.files.begin(&scope(fx.a)).await.unwrap();
+    sqlx::query("SELECT switch($1)")
+        .bind(fx.b.uuid().to_string())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO items VALUES ($1, gen_random_uuid(), 'switched')")
+        .bind(fx.b)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    assert!(tx.commit().await.is_err());
 }
 
 // --- connection hygiene (task 8.3) ---
@@ -306,8 +340,15 @@ async fn setting_does_not_survive_connection_reuse() {
         .await
         .unwrap()
         .id;
-    let files = ModuleTxSource::new(test_db.db().clone(), "files");
-    let tx = files.begin(&scope(household)).await.unwrap();
+    let files = ModuleTxSource::new(test_db.db().clone(), "files").unwrap();
+    let mut tx = files.begin(&scope(household)).await.unwrap();
+    // Session-level, with the bound value, so the commit read-back passes and
+    // the value outlives the transaction on this pooled connection.
+    sqlx::query("SELECT set_config('stube.household_id', $1, false)")
+        .bind(household.uuid().to_string())
+        .execute(tx.conn())
+        .await
+        .unwrap();
     tx.commit().await.unwrap();
 
     let (current, visible): (Option<HouseholdId>, i64) =
@@ -338,7 +379,7 @@ async fn session_level_scope_does_not_leak_to_next_household() {
         .unwrap();
     drop(conn);
 
-    let files = ModuleTxSource::new(test_db.db().clone(), "files");
+    let files = ModuleTxSource::new(test_db.db().clone(), "files").unwrap();
     let mut tx = files.begin(&scope(b)).await.unwrap();
     let ids: Vec<HouseholdId> = sqlx::query_scalar("SELECT id FROM core.households")
         .fetch_all(tx.conn())
@@ -382,4 +423,19 @@ async fn household_id_round_trips_through_uuid_column() {
 
     assert_eq!(stored, fx.a);
     assert_eq!(as_uuid, fx.a.uuid());
+}
+
+#[tokio::test]
+async fn module_tx_source_refuses_invalid_module_ids() {
+    // Building the source needs no connection: the pool is lazy.
+    let db = stube_db::Db::connect_lazy(&stube_db::DbSettings {
+        url: "postgres://localhost/stube".into(),
+        max_connections: 1,
+        acquire_timeout: std::time::Duration::from_secs(1),
+    })
+    .unwrap();
+    for id in ["files, core", "Files", &"x".repeat(62)] {
+        assert!(ModuleTxSource::new(db.clone(), id).is_err(), "{id}");
+    }
+    assert!(ModuleTxSource::new(db, "photo-tags").is_ok());
 }

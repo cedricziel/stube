@@ -69,8 +69,7 @@ impl MigrationSource {
     /// Checks that versions run 1, 2, … without gaps and that the schema is
     /// a plain lowercase identifier.
     fn validate(&self) -> Result<(), MigrateError> {
-        let plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_';
-        if self.schema.is_empty() || self.schema.len() > 63 || !self.schema.chars().all(plain) {
+        if !is_plain_schema(&self.schema) {
             return Err(MigrateError::InvalidSchema {
                 schema: self.schema.clone(),
             });
@@ -180,6 +179,18 @@ pub enum MigrateError {
 pub struct MigrateReport {
     /// `(tracking key, version)` of every migration applied, in order.
     pub applied: Vec<(String, u32)>,
+}
+
+/// The schema of module `id`: `m_<id>` with hyphens as underscores, or
+/// `None` unless that is a plain lowercase identifier PostgreSQL keeps whole.
+pub(crate) fn module_schema(id: &str) -> Option<String> {
+    let schema = format!("m_{}", id.replace('-', "_"));
+    is_plain_schema(&schema).then_some(schema)
+}
+
+fn is_plain_schema(schema: &str) -> bool {
+    let plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_';
+    !schema.is_empty() && schema.len() <= 63 && schema.chars().all(plain)
 }
 
 /// Applies every pending migration of `sources`, in order.
