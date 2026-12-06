@@ -158,9 +158,11 @@
   style:height="{state.rect.height}px"
   style:z-index="calc(var(--layer-window) + {layer})"
   {@attach (el: HTMLElement) => {
-    // A press or keyboard focus inside a background window raises it (design D7).
+    // A press or keyboard focus inside a background window raises it (design D7); in a
+    // turned-off window it closes the window (design D10).
     const raise = (): void => {
-      if (!focused) windows.focus(state.id);
+      if (entry.turnedOff) void windows.close(state.id);
+      else if (!focused) windows.focus(state.id);
     };
     const offs = [
       on(el, "pointerdown", raise, { capture: true }),

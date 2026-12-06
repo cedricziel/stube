@@ -229,4 +229,12 @@ describe("window frame", () => {
       .poll(() => document.querySelector("section[aria-labelledby]"))
       .toBeNull();
   });
+
+  it("turned_off_window_closes_on_press", async () => {
+    const { windows, id } = showDesktop();
+    windows.turnOff("notes");
+    flushSync();
+    frame().dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    await expect.poll(() => windows.get(id)).toBeUndefined();
+  });
 });

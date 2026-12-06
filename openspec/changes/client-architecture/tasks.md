@@ -162,7 +162,7 @@ Requires: client-architecture group 11 ("Desktop state")
 
 - [x] 21.1 Save 2 s after changes and on hide with `keepalive`; restore, dropping apps missing from the manifest and re-clamping; never save a desktop that could not be read; prove with failing tests `persist.test.ts::debounces_saves_by_2s`, `saves_on_visibility_hidden_with_keepalive`, `restore_drops_unknown_apps`, `shell.test.ts::never_saves_a_desktop_it_could_not_read`.
 - [x] 21.2 URL sync with `replaceState`, deep-link opening, notice for apps not in the household, and `/?open=<global id>` (resolve, open, replace the URL); prove with failing tests `deeplink.test.ts::opens_module_route_from_app_path`, `unavailable_app_shows_notice`, `open_query_resolves_and_opens_window`, `open_query_for_invisible_object_toasts_not_found`, `open_query_is_removed_from_url`.
-- [ ] 21.3 Manifest refresh rules and the "Stube was updated" notice; "turned off" state for removed modules; prove with failing tests `updates.test.ts::changed_build_shows_reload_notice_without_reloading`, `removed_module_marks_windows_turned_off`.
+- [x] 21.3 Manifest refresh rules and the "Stube was updated" notice; "turned off" state for removed modules; prove with failing tests `updates.test.ts::changed_build_shows_reload_notice_without_reloading`, `removed_module_marks_windows_turned_off`.
 - [ ] 21.4 Prove desktop persistence in real browsers with e2e `e2e/desktop.spec.ts::layout_survives_reload`. Blocked on group 18 (the Playwright harness).
 
 ## 22. Shared event stream

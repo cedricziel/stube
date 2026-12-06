@@ -21,6 +21,8 @@ export interface WindowEntry {
   /** Module-qualified route with its query, such as `/files/folder/x?view=grid`. */
   readonly route: string;
   readonly intent: Intent | null;
+  /** The module left the manifest (design D10); the window closes on the next interaction. */
+  readonly turnedOff: boolean;
 }
 
 export interface OpenOptions {
@@ -78,6 +80,8 @@ export function ownRoute(moduleId: string, route: string | undefined): string {
 export class Windows {
   #desktop: wm.Desktop;
   readonly #entries = new Map<string, WindowEntry>();
+  /** Modules that left the manifest; their new windows open turned off. */
+  readonly #turnedOff = new Set<string>();
   readonly #listeners = new Map<string, Listeners>();
   readonly #changes = new Set<() => void>();
   /** Last reported `[focused, state]` per window, to fire `onStateChange` only on change. */
@@ -160,6 +164,7 @@ export class Windows {
         badge: null,
         route,
         intent: opts.intent ?? null,
+        turnedOff: this.#turnedOff.has(module.id),
       });
       this.#listeners.set(result.id, {
         route: new Set(),
@@ -192,6 +197,7 @@ export class Windows {
         badge: null,
         route: ownRoute(module.id, route),
         intent: null,
+        turnedOff: false,
       });
       this.#listeners.set(id, {
         route: new Set(),
@@ -220,9 +226,13 @@ export class Windows {
     this.#setDesktop(change(this.#desktop));
   }
 
-  /** Asks the close guards, then closes; false when a guard kept the window open. */
+  /**
+   * Asks the close guards, then closes; false when a guard kept the window open. A turned-off
+   * window closes without asking: its module's server side is gone.
+   */
   async close(id: string): Promise<boolean> {
-    if (!(await this.#guardsAllow(id))) return false;
+    if (!this.#entries.get(id)?.turnedOff && !(await this.#guardsAllow(id)))
+      return false;
     if (!this.#entries.delete(id)) return true;
     this.#listeners.delete(id);
     this.#states.delete(id);
@@ -249,6 +259,14 @@ export class Windows {
       if (!ok) return false;
     }
     return true;
+  }
+
+  /** Marks every window of `moduleId` turned off, also those opened later. */
+  turnOff(moduleId: string): void {
+    this.#turnedOff.add(moduleId);
+    for (const entry of this.#entries.values())
+      if (entry.module.id === moduleId && !entry.turnedOff)
+        this.#patch(entry.id, { turnedOff: true });
   }
 
   setTitle(id: string, title: string): void {
