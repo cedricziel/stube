@@ -51,7 +51,7 @@ Each group is one PR (under ~500 changed lines). Within a task, write the named 
 
 - [x] 9.1 Migration `0001_idempotency_keys.sql` (forward-only); failing tests `idempotency_table_is_household_isolated`, `instance_scope_can_select_and_delete_but_not_insert`, and core-foundation's startup policy check passes.
 - [x] 9.2 REST fingerprint; failing tests `fingerprint_ignores_user_agent`, `fingerprint_changes_with_one_body_byte`, `fingerprint_fields_are_length_prefixed`.
-- [ ] 9.3 `PgIdempotency::begin/complete/abandon`; integration tests `first_begin_executes`, `completed_same_fingerprint_replays`, `different_fingerprint_is_422_before_takeover`, `live_lock_is_409_conflict`, `lapsed_lock_same_fingerprint_is_taken_over`, `superseded_ticket_complete_is_ignored`, `superseded_ticket_abandon_keeps_new_record`, `expired_record_is_ignored`, `key_value_is_stored_only_as_hash`.
+- [x] 9.3 `PgIdempotency::begin/complete/abandon`; integration tests `first_begin_executes`, `completed_same_fingerprint_replays`, `different_fingerprint_is_422_before_takeover`, `live_lock_is_409_conflict`, `lapsed_lock_same_fingerprint_is_taken_over`, `superseded_ticket_complete_is_ignored`, `superseded_ticket_abandon_keeps_new_record`, `expired_record_is_ignored`, `key_value_is_stored_only_as_hash`.
 
 ## 10. Idempotency layer, sealing and sweeper (scope `server`)
 

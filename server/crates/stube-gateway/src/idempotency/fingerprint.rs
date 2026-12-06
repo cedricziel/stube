@@ -54,7 +54,10 @@ mod tests {
     fn fingerprint_ignores_user_agent() {
         let original = parts(
             "/api/files/v1/folders",
-            &[("content-type", "application/json"), ("user-agent", "app/1.0")],
+            &[
+                ("content-type", "application/json"),
+                ("user-agent", "app/1.0"),
+            ],
         );
         let retry = parts(
             "/api/files/v1/folders",

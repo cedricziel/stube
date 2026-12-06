@@ -1,9 +1,11 @@
-//! The idempotency store (design §8): `core.idempotency_keys`, its migration and the
-//! REST request fingerprint.
+//! The idempotency store (design §8): `core.idempotency_keys`, its migration, the REST
+//! request fingerprint and `PgIdempotency`.
 
 mod fingerprint;
+mod store;
 
 pub use fingerprint::rest_fingerprint;
+pub use store::PgIdempotency;
 
 use stube_db::migrate::MigrationSource;
 use stube_sdk::Migration;
