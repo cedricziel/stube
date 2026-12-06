@@ -14,13 +14,13 @@ use std::sync::Arc;
 
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{DefaultBodyLimit, State};
-use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
-use serde_json::{Value, json};
+use serde_json::json;
 use stube_sdk::problem::{CoreProblem, Problem};
 
 use crate::authn::ip::ClientIpConfig;
@@ -30,6 +30,7 @@ use crate::oauth::clients::{
     AUTH_CLIENT_SECRET_BASIC, AUTH_NONE, Clients, GRANT_AUTHORIZATION_CODE, GRANT_DEVICE_CODE,
     GRANT_REFRESH_TOKEN, NewDynamicClient,
 };
+use crate::oauth::no_store;
 use crate::oauth::redirect;
 use crate::tokens::keys::KeyAlg;
 
@@ -138,25 +139,6 @@ impl IntoResponse for Refusal {
             }),
         )
     }
-}
-
-fn no_store(status: StatusCode, body: &Value) -> Response {
-    (
-        status,
-        [
-            (
-                header::CONTENT_TYPE,
-                HeaderValue::from_static("application/json"),
-            ),
-            (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
-            (
-                header::X_CONTENT_TYPE_OPTIONS,
-                HeaderValue::from_static("nosniff"),
-            ),
-        ],
-        body.to_string(),
-    )
-        .into_response()
 }
 
 async fn register(

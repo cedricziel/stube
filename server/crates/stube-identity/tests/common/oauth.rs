@@ -281,3 +281,137 @@ pub async fn make_instance_admin(fx: &Fixture, account: AccountId) {
         .unwrap();
     tx.commit().await.unwrap();
 }
+
+/// The PKCE verifier the token tests present.
+pub const VERIFIER: &str = "dBjftJeZ4CVP-mJ92ZrkzKC8TRQZbm6jM0jrlZdaGT8";
+/// Its S256 challenge, which [`code_for`] sends.
+pub const VERIFIER_CHALLENGE: &str = "DzmZcb-I32eGqv06eqerygHF82lRjY3K_gBxYjLiEBs";
+
+/// Runs the authorization flow for the account signed in by `browser` with
+/// `extra` parameters, allowing it in `household` when asked, and returns
+/// the code delivered to `redirect`.
+pub async fn code_for(
+    browser: &Browser,
+    client: &str,
+    redirect: &str,
+    scope: &str,
+    household: stube_sdk::HouseholdId,
+    extra: &[(&str, &str)],
+) -> String {
+    let mut request: Vec<(&str, &str)> = params(client, redirect, scope)
+        .into_iter()
+        .map(|(k, v)| {
+            (
+                k,
+                if k == "code_challenge" {
+                    VERIFIER_CHALLENGE
+                } else {
+                    v
+                },
+            )
+        })
+        .collect();
+    request.extend_from_slice(extra);
+    let page = browser.authorize(&request).await;
+    // A grant that already covers the request answers at once.
+    if let Some(code) = page.param("code") {
+        return code;
+    }
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    let household = household.to_string();
+    let answer = browser.decide(&page, "allow", Some(&household)).await;
+    answer.param("code").unwrap()
+}
+
+/// A token endpoint response, read.
+#[derive(Debug)]
+pub struct TokenAnswer {
+    /// The status.
+    pub status: StatusCode,
+    /// The headers.
+    pub headers: http::HeaderMap,
+    /// The JSON body.
+    pub body: serde_json::Value,
+}
+
+impl TokenAnswer {
+    /// The OAuth `error`, if any.
+    #[must_use]
+    pub fn error(&self) -> Option<&str> {
+        self.body["error"].as_str()
+    }
+
+    /// The string member `name`.
+    #[must_use]
+    pub fn str(&self, name: &str) -> String {
+        self.body[name].as_str().unwrap().to_owned()
+    }
+}
+
+/// `POST /oauth/token` with `form`, authenticated with HTTP Basic `basic`.
+pub async fn token_request(
+    router: &axum::Router,
+    form: &[(&str, &str)],
+    basic: Option<(&str, &str)>,
+) -> TokenAnswer {
+    use base64::Engine;
+    let body = url::form_urlencoded::Serializer::new(String::new())
+        .extend_pairs(form)
+        .finish();
+    let mut request = Request::builder()
+        .method(Method::POST)
+        .uri("/oauth/token")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+    if let Some((id, secret)) = basic {
+        let encode =
+            |v: &str| url::form_urlencoded::byte_serialize(v.as_bytes()).collect::<String>();
+        let credentials = base64::engine::general_purpose::STANDARD.encode(format!(
+            "{}:{}",
+            encode(id),
+            encode(secret)
+        ));
+        request = request.header(header::AUTHORIZATION, format!("Basic {credentials}"));
+    }
+    let response = router
+        .clone()
+        .oneshot(request.body(Body::from(body)).unwrap())
+        .await
+        .unwrap();
+    let status = response.status();
+    let headers = response.headers().clone();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    TokenAnswer {
+        status,
+        headers,
+        body: serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null),
+    }
+}
+
+/// Exchanges `code` for tokens as the public client `client`.
+pub async fn exchange(
+    router: &axum::Router,
+    client: &str,
+    redirect: &str,
+    code: &str,
+) -> TokenAnswer {
+    token_request(
+        router,
+        &[
+            ("grant_type", "authorization_code"),
+            ("client_id", client),
+            ("redirect_uri", redirect),
+            ("code", code),
+            ("code_verifier", VERIFIER),
+        ],
+        None,
+    )
+    .await
+}
+
+/// The verified claims of the JWT `token` against `jwks`, and its header
+/// `alg`.
+#[must_use]
+pub fn claims(token: &str, jwks: &[serde_json::Value]) -> (serde_json::Value, String) {
+    let verified = stube_identity::tokens::jwt::verify_signature(token, jwks).unwrap();
+    (verified.claims, verified.alg.as_str().to_owned())
+}

@@ -900,7 +900,7 @@ fn resume_data(at: i64, query: &str) -> Vec<u8> {
     data
 }
 
-fn parse_role(role: &str) -> Option<Role> {
+pub(crate) fn parse_role(role: &str) -> Option<Role> {
     Some(match role {
         "owner" => Role::Owner,
         "admin" => Role::Admin,

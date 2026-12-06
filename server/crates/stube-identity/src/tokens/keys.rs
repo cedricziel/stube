@@ -115,13 +115,13 @@ impl std::fmt::Debug for ActiveKey {
 }
 
 /// A freshly generated key.
-struct NewKey {
-    kid: String,
-    private_der: Zeroizing<Vec<u8>>,
-    public_jwk: Value,
+pub(crate) struct NewKey {
+    pub(crate) kid: String,
+    pub(crate) private_der: Zeroizing<Vec<u8>>,
+    pub(crate) public_jwk: Value,
 }
 
-fn b64(bytes: &[u8]) -> String {
+pub(super) fn b64(bytes: &[u8]) -> String {
     URL_SAFE_NO_PAD.encode(bytes)
 }
 
@@ -137,7 +137,7 @@ fn thumbprint(required: &[(&str, &str)]) -> String {
     ))
 }
 
-fn generate(alg: KeyAlg) -> Result<NewKey, KeyError> {
+pub(crate) fn generate(alg: KeyAlg) -> Result<NewKey, KeyError> {
     match alg {
         KeyAlg::EdDSA => {
             let mut seed = Zeroizing::new([0u8; 32]);

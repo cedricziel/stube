@@ -135,6 +135,7 @@ pub const PAGE_PATHS: &[&str] = &[
     "/static/{*rest}",
     "/oauth/jwks.json",
     "/oauth/register",
+    "/oauth/token",
     "/.well-known/oauth-authorization-server",
     "/.well-known/openid-configuration",
     "/.well-known/oauth-protected-resource/api",
@@ -153,6 +154,43 @@ pub struct Identity {
 /// Stops identity's background tasks when the last [`Identity`] is dropped.
 #[derive(Debug)]
 struct Background(Vec<tokio::task::AbortHandle>);
+
+impl Background {
+    /// Starts the hourly signing key rotation and the 15-minute sweep of
+    /// expired throttle counters and unused dynamic clients.
+    fn spawn(
+        keys: tokens::keys::SigningKeys,
+        throttle: authn::throttle::Throttle,
+        clients: oauth::clients::Clients,
+        clock: std::sync::Arc<dyn clock::Clock>,
+    ) -> Self {
+        let rotation = tokio::spawn(async move {
+            let mut every = tokio::time::interval(ROTATION_INTERVAL);
+            every.tick().await;
+            loop {
+                every.tick().await;
+                if let Err(error) = keys.rotate().await {
+                    tracing::error!(%error, "signing key rotation failed");
+                }
+            }
+        });
+        let sweep = tokio::spawn(async move {
+            let mut every = tokio::time::interval(SWEEP_INTERVAL);
+            loop {
+                every.tick().await;
+                match throttle.sweep(clock.now()).await {
+                    Ok(deleted) => tracing::debug!(deleted, "swept expired throttle counters"),
+                    Err(error) => tracing::warn!(%error, "could not sweep throttle counters"),
+                }
+                match clients.sweep_unused().await {
+                    Ok(deleted) => tracing::debug!(deleted, "swept unused dynamic clients"),
+                    Err(error) => tracing::warn!(%error, "could not sweep unused clients"),
+                }
+            }
+        });
+        Self(vec![sweep.abort_handle(), rotation.abort_handle()])
+    }
+}
 
 impl Drop for Background {
     fn drop(&mut self) {
@@ -243,44 +281,26 @@ impl Identity {
         let keys = tokens::keys::SigningKeys::new(db.clone(), sealer_for_keys, clock.clone());
         // Keys exist before anything is served; afterwards hourly checks.
         keys.rotate().await?;
+        let token_endpoint = oauth::token::TokenEndpoint::new(
+            db.clone(),
+            clients.clone(),
+            keys.clone(),
+            &server_url,
+            clock.clone(),
+        );
         let protocol = oauth::metadata::router(&server_url, keys.clone())
             .merge(registration)
+            .merge(token_endpoint.router())
             .merge(pages::app_links::router(config.app_links.as_ref()))
             .method_not_allowed_fallback(|| async {
                 stube_sdk::problem::Problem::core(stube_sdk::problem::CoreProblem::MethodNotAllowed)
             });
-        let rotation = tokio::spawn(async move {
-            let mut every = tokio::time::interval(ROTATION_INTERVAL);
-            every.tick().await;
-            loop {
-                every.tick().await;
-                if let Err(error) = keys.rotate().await {
-                    tracing::error!(%error, "signing key rotation failed");
-                }
-            }
-        });
-        let throttle = authn::throttle::Throttle::new(db);
-        let sweep = tokio::spawn(async move {
-            let mut every = tokio::time::interval(SWEEP_INTERVAL);
-            loop {
-                every.tick().await;
-                match throttle.sweep(clock.now()).await {
-                    Ok(deleted) => tracing::debug!(deleted, "swept expired throttle counters"),
-                    Err(error) => tracing::warn!(%error, "could not sweep throttle counters"),
-                }
-                match clients.sweep_unused().await {
-                    Ok(deleted) => tracing::debug!(deleted, "swept unused dynamic clients"),
-                    Err(error) => tracing::warn!(%error, "could not sweep unused clients"),
-                }
-            }
-        });
+        let background =
+            Background::spawn(keys, authn::throttle::Throttle::new(db), clients, clock);
         Ok(Self {
             pages,
             protocol,
-            _background: std::sync::Arc::new(Background(vec![
-                sweep.abort_handle(),
-                rotation.abort_handle(),
-            ])),
+            _background: std::sync::Arc::new(background),
         })
     }
 

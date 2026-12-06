@@ -27,13 +27,13 @@ http = "1.6.0"
 if-addrs = "0.15.0"
 ipnet = { version = "2.12.3", features = ["serde"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }
-rsa = "0.10.0"
+rsa = { version = "0.10.0", features = ["pkcs1v15"] }
 rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "0.8.5"
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-sqlx = { workspace = true, features = ["ipnet", "json", "postgres", "time", "uuid"] }
+sqlx = { workspace = true, features = ["derive", "ipnet", "json", "postgres", "time", "uuid"] }
 stube-db.workspace = true
 stube-sdk = { workspace = true, features = ["core-mint"] }
 subtle = "2.6.1"

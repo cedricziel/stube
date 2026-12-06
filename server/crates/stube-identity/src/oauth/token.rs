@@ -1,0 +1,614 @@
+//! The token endpoint (`POST /oauth/token`, the `oidc-provider` spec) with
+//! the `authorization_code` grant and client authentication.
+//!
+//! Every grant runs in one instance transaction that consumes what it is
+//! given before anything is issued, so a replayed code is noticed even under
+//! concurrency and revokes the whole refresh family it began, whose ID is
+//! the `sid` of every access token it issued. Tokens are signed after the
+//! transaction commits, with keys loaded before it starts.
+//!
+//! Errors use the RFC 6749 §5.2 JSON form.
+
+use std::sync::Arc;
+
+use axum::Router;
+use axum::body::Bytes;
+use axum::extract::rejection::BytesRejection;
+use axum::extract::{DefaultBodyLimit, State};
+use axum::response::{IntoResponse, Response};
+use axum::routing::post;
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use http::{HeaderMap, StatusCode, header};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use stube_db::{Db, DbError, InstanceTx};
+use stube_sdk::principal::Role;
+use stube_sdk::{AccountId, HouseholdId};
+use subtle::ConstantTimeEq;
+use time::{Duration, OffsetDateTime};
+use url::Url;
+use uuid::Uuid;
+
+use crate::clock::Clock;
+use crate::crypto::{OpaqueKind, OpaqueToken};
+use crate::oauth::authorize::{CORE_ADMIN, parse_role};
+use crate::oauth::clients::{
+    AUTH_NONE, Client, ClientError, ClientKind, Clients, GRANT_AUTHORIZATION_CODE,
+    GRANT_REFRESH_TOKEN,
+};
+use crate::oauth::metadata::issuer;
+use crate::oauth::no_store;
+use crate::tokens::jwt::{ACCESS_TYP, AccessGrant, TOKEN_LIFETIME, TokenKind, sign};
+use crate::tokens::keys::{ActiveKey, KeyAlg, KeyError, SigningKeys};
+
+/// A refresh token unused this long expires.
+pub const REFRESH_IDLE: Duration = Duration::days(30);
+/// A refresh family ends this long after the authorization that began it.
+pub const REFRESH_ABSOLUTE: Duration = Duration::days(90);
+/// A revoked `sid` is kept until every access token it could name has
+/// expired, with room for the verifiers' clock skew.
+const REVOKED_SID_KEEP: Duration = Duration::seconds(TOKEN_LIFETIME.whole_seconds() + 60);
+/// The largest token request body.
+const MAX_BODY: usize = 16 * 1024;
+
+/// The token endpoint.
+#[derive(Clone)]
+pub struct TokenEndpoint(Arc<Inner>);
+
+struct Inner {
+    db: Db,
+    clients: Clients,
+    keys: SigningKeys,
+    clock: Arc<dyn Clock>,
+    issuer: String,
+    mcp_resource: String,
+}
+
+impl std::fmt::Debug for TokenEndpoint {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TokenEndpoint")
+            .field("issuer", &self.0.issuer)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Why a request failed.
+#[derive(Debug)]
+enum Failure {
+    /// An RFC 6749 §5.2 error.
+    OAuth {
+        status: StatusCode,
+        error: &'static str,
+        description: &'static str,
+    },
+    /// Something on the server failed; logged where it happened.
+    Internal,
+}
+
+fn oauth(error: &'static str, description: &'static str) -> Failure {
+    Failure::OAuth {
+        status: if error == "invalid_client" {
+            StatusCode::UNAUTHORIZED
+        } else {
+            StatusCode::BAD_REQUEST
+        },
+        error,
+        description,
+    }
+}
+
+fn invalid_request(description: &'static str) -> Failure {
+    oauth("invalid_request", description)
+}
+
+fn invalid_grant(description: &'static str) -> Failure {
+    oauth("invalid_grant", description)
+}
+
+fn invalid_client(description: &'static str) -> Failure {
+    oauth("invalid_client", description)
+}
+
+fn internal(error: &dyn std::fmt::Display) -> Failure {
+    tracing::error!(%error, "token endpoint failed");
+    Failure::Internal
+}
+
+impl From<sqlx::Error> for Failure {
+    fn from(error: sqlx::Error) -> Self {
+        internal(&error)
+    }
+}
+
+impl From<DbError> for Failure {
+    fn from(error: DbError) -> Self {
+        internal(&error)
+    }
+}
+
+impl From<KeyError> for Failure {
+    fn from(error: KeyError) -> Self {
+        internal(&error)
+    }
+}
+
+impl From<ClientError> for Failure {
+    fn from(error: ClientError) -> Self {
+        internal(&error)
+    }
+}
+
+impl IntoResponse for Failure {
+    fn into_response(self) -> Response {
+        match self {
+            Self::OAuth {
+                status,
+                error,
+                description,
+            } => no_store(
+                status,
+                &json!({ "error": error, "error_description": description }),
+            ),
+            Self::Internal => no_store(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &json!({ "error": "server_error" }),
+            ),
+        }
+    }
+}
+
+/// A form body's parameters.
+struct Form(Vec<(String, String)>);
+
+impl Form {
+    fn parse(body: &[u8]) -> Self {
+        Self(
+            url::form_urlencoded::parse(body)
+                .map(|(k, v)| (k.into_owned(), v.into_owned()))
+                .collect(),
+        )
+    }
+
+    /// The value of `name`; a repeated parameter is `invalid_request`
+    /// (RFC 6749 §3.2), an empty one absent.
+    fn get(&self, name: &str) -> Result<Option<&str>, Failure> {
+        let mut values = self.0.iter().filter(|(k, _)| k == name);
+        let first = values.next().map(|(_, v)| v.as_str());
+        if values.next().is_some() {
+            return Err(invalid_request("a parameter is repeated"));
+        }
+        Ok(first.filter(|v| !v.is_empty()))
+    }
+
+    fn require(&self, name: &str, missing: &'static str) -> Result<&str, Failure> {
+        self.get(name)?.ok_or_else(|| invalid_request(missing))
+    }
+}
+
+/// What a grant issues, decided inside its transaction.
+struct Issued {
+    account: AccountId,
+    household: Option<HouseholdId>,
+    resource: String,
+    scopes: Vec<String>,
+    family: Uuid,
+    auth_time: OffsetDateTime,
+    /// When the grant was decided; the tokens' `iat`.
+    at: OffsetDateTime,
+    refresh: Option<OpaqueToken>,
+}
+
+#[derive(sqlx::FromRow)]
+struct CodeRow {
+    client_id: String,
+    account_id: AccountId,
+    household_id: Option<HouseholdId>,
+    redirect_uri: String,
+    code_challenge: String,
+    resource: String,
+    scopes: Vec<String>,
+    auth_time: OffsetDateTime,
+    expires_at: OffsetDateTime,
+    used_at: Option<OffsetDateTime>,
+    family_id: Option<Uuid>,
+}
+
+impl TokenEndpoint {
+    /// The endpoints of the provider at `public_url`.
+    #[must_use]
+    pub fn new(
+        db: Db,
+        clients: Clients,
+        keys: SigningKeys,
+        public_url: &Url,
+        clock: Arc<dyn Clock>,
+    ) -> Self {
+        let issuer = issuer(public_url);
+        Self(Arc::new(Inner {
+            db,
+            clients,
+            keys,
+            clock,
+            mcp_resource: format!("{issuer}/mcp"),
+            issuer,
+        }))
+    }
+
+    /// `POST /oauth/token`, callable from any origin (it takes no cookies).
+    pub fn router(self) -> Router {
+        Router::new()
+            .route("/oauth/token", post(token))
+            .layer(DefaultBodyLimit::max(MAX_BODY))
+            .layer(
+                tower_http::cors::CorsLayer::new()
+                    .allow_origin(tower_http::cors::Any)
+                    .allow_methods([http::Method::POST])
+                    .allow_headers([header::CONTENT_TYPE, header::AUTHORIZATION]),
+            )
+            .with_state(self)
+    }
+
+    async fn handle(&self, headers: &HeaderMap, body: &[u8]) -> Result<Value, Failure> {
+        let form_encoded = headers
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.split(';').next())
+            .is_some_and(|v| {
+                v.trim()
+                    .eq_ignore_ascii_case("application/x-www-form-urlencoded")
+            });
+        if !form_encoded {
+            return Err(invalid_request(
+                "the body must be application/x-www-form-urlencoded",
+            ));
+        }
+        let form = Form::parse(body);
+        // Share-link tokens come only from `LinkTokenIssuer`.
+        if form.get("kind")? == Some("link")
+            || form
+                .get("requested_token_type")?
+                .is_some_and(|t| t.contains("link"))
+        {
+            return Err(invalid_request("link tokens are not issued here"));
+        }
+        let grant_type = form.require("grant_type", "grant_type is missing")?;
+        let client = self.authenticate(&form).await?;
+        if grant_type != GRANT_AUTHORIZATION_CODE {
+            return Err(oauth(
+                "unsupported_grant_type",
+                "the grant type is not supported",
+            ));
+        }
+        if !client.grant_types.iter().any(|g| g == grant_type) {
+            return Err(oauth(
+                "unauthorized_client",
+                "the client may not use this grant type",
+            ));
+        }
+        // Keys are loaded first, so nothing is consumed when none can sign.
+        let access_key = self.0.keys.active(KeyAlg::EdDSA).await?;
+        self.code_grant(&client, &form, &access_key).await
+    }
+
+    /// Identifies the client by `client_id`. Only public clients are
+    /// served; confidential clients are refused until their authentication
+    /// is in place.
+    async fn authenticate(&self, form: &Form) -> Result<Client, Failure> {
+        let Some(id) = form.get("client_id")? else {
+            return Err(invalid_client("client authentication is missing"));
+        };
+        match self.0.clients.get(id).await? {
+            Some(client) if client.auth_method == AUTH_NONE => Ok(client),
+            Some(_) => Err(invalid_client("client authentication failed")),
+            None => Err(invalid_client("unknown client")),
+        }
+    }
+
+    /// Exchanges the code. The tokens are signed before the transaction
+    /// commits, so a signing failure leaves the code unused.
+    async fn code_grant(
+        &self,
+        client: &Client,
+        form: &Form,
+        access_key: &ActiveKey,
+    ) -> Result<Value, Failure> {
+        let code = form.require("code", "code is missing")?;
+        let verifier = form.require("code_verifier", "code_verifier is missing")?;
+        let redirect_uri = form.require("redirect_uri", "redirect_uri is missing")?;
+        let Some(code) = OpaqueToken::parse(OpaqueKind::Bare, code) else {
+            return Err(invalid_grant("the code is not valid"));
+        };
+        let hash = code.hash();
+        let now = self.0.clock.now();
+        let mut tx = self.0.db.instance_tx().await?;
+        let row: Option<CodeRow> = sqlx::query_as(
+            "SELECT client_id, account_id, household_id, redirect_uri, code_challenge, resource, \
+               scopes, auth_time, expires_at, used_at, family_id \
+             FROM core.authorization_codes WHERE code_hash = $1 FOR UPDATE",
+        )
+        .bind(hash.as_bytes().as_slice())
+        .fetch_optional(tx.conn())
+        .await?;
+        let Some(row) = row else {
+            return Err(invalid_grant("the code is not valid"));
+        };
+        if row.used_at.is_some() {
+            // A replayed code, by any client: whoever holds it, the grant it
+            // began is no longer trustworthy.
+            if let Some(family) = row.family_id {
+                revoke_family(&mut tx, family, now).await?;
+                tracing::warn!(client = %client.id, sid = %family, "authorization code replayed; family revoked");
+            }
+            tx.commit().await?;
+            return Err(invalid_grant("the code was already used"));
+        }
+        if row.client_id != client.id {
+            return Err(invalid_grant("the code is not valid"));
+        }
+        let role = may_use(&mut tx, row.account_id, row.household_id).await?;
+        let refused = if row.expires_at <= now {
+            Some(invalid_grant("the code has expired"))
+        } else if row.redirect_uri != redirect_uri {
+            Some(invalid_grant("redirect_uri does not match"))
+        } else if !pkce_matches(verifier, &row.code_challenge) {
+            Some(invalid_grant("code_verifier does not match"))
+        } else if role.is_none() {
+            Some(invalid_grant("the account may no longer use this grant"))
+        } else {
+            None
+        };
+        // Consumed whatever follows, so a failed attempt cannot be retried;
+        // a successful one records the family it began.
+        let family = Uuid::now_v7();
+        sqlx::query(
+            "UPDATE core.authorization_codes SET used_at = $2, family_id = $3 WHERE code_hash = $1",
+        )
+        .bind(hash.as_bytes().as_slice())
+        .bind(now)
+        .bind(refused.is_none().then_some(family))
+        .execute(tx.conn())
+        .await?;
+        if let Some(failure) = refused {
+            tx.commit().await?;
+            return Err(failure);
+        }
+        // `core:admin` follows the live role, which may have changed since
+        // consent.
+        let admin = matches!(role, Some(Some(Role::Owner | Role::Admin)));
+        let mut scopes = row.scopes;
+        scopes.retain(|s| admin || s != CORE_ADMIN);
+        let family_ends = now + REFRESH_ABSOLUTE;
+        sqlx::query(
+            "INSERT INTO core.refresh_families (id, client_id, account_id, household_id, resource, \
+               scopes, auth_time, created_at, absolute_expires_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+        )
+        .bind(family)
+        .bind(&client.id)
+        .bind(row.account_id)
+        .bind(row.household_id)
+        .bind(&row.resource)
+        .bind(&scopes)
+        .bind(row.auth_time)
+        .bind(now)
+        .bind(family_ends)
+        .execute(tx.conn())
+        .await?;
+        let refresh = if offers_refresh(client, &scopes) {
+            Some(insert_refresh(&mut tx, family, now, family_ends).await?)
+        } else {
+            None
+        };
+        mark_used(&mut tx, &client.id, now).await?;
+        let body = self.respond(
+            client,
+            &Issued {
+                account: row.account_id,
+                household: row.household_id,
+                resource: row.resource,
+                scopes,
+                family,
+                auth_time: row.auth_time,
+                at: now,
+                refresh,
+            },
+            access_key,
+        )?;
+        tx.commit().await?;
+        Ok(body)
+    }
+
+    fn respond(
+        &self,
+        client: &Client,
+        issued: &Issued,
+        access_key: &ActiveKey,
+    ) -> Result<Value, Failure> {
+        let now = issued.at;
+        let kind = if issued.resource == self.0.mcp_resource {
+            TokenKind::Agent
+        } else {
+            TokenKind::User
+        };
+        let access = AccessGrant {
+            issuer: &self.0.issuer,
+            account: issued.account,
+            household: issued.household,
+            resource: &issued.resource,
+            client_id: &client.id,
+            scopes: &issued.scopes,
+            kind,
+            sid: issued.family,
+            auth_time: Some(issued.auth_time),
+        };
+        let mut body = json!({
+            "access_token": sign(access_key, ACCESS_TYP, &access.claims(now))?,
+            "token_type": "Bearer",
+            "expires_in": TOKEN_LIFETIME.whole_seconds(),
+            "scope": issued.scopes.join(" "),
+        });
+        if let Some(refresh) = &issued.refresh {
+            body["refresh_token"] = refresh.expose().into();
+        }
+        Ok(body)
+    }
+}
+
+async fn token(
+    State(endpoint): State<TokenEndpoint>,
+    headers: HeaderMap,
+    body: Result<Bytes, BytesRejection>,
+) -> Response {
+    let body = match body {
+        Ok(body) => body,
+        // Too large or unreadable: still the RFC 6749 form.
+        Err(rejection) => {
+            return Failure::OAuth {
+                status: rejection.status(),
+                error: "invalid_request",
+                description: "the request body could not be read",
+            }
+            .into_response();
+        }
+    };
+    match endpoint.handle(&headers, &body).await {
+        Ok(body) => no_store(StatusCode::OK, &body),
+        Err(failure) => failure.into_response(),
+    }
+}
+
+/// Whether `verifier` (RFC 7636 §4.1: 43–128 unreserved characters) hashes
+/// to the S256 `challenge`.
+fn pkce_matches(verifier: &str, challenge: &str) -> bool {
+    let well_formed = (43..=128).contains(&verifier.len())
+        && verifier
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-._~".contains(&b));
+    well_formed
+        && URL_SAFE_NO_PAD
+            .encode(Sha256::digest(verifier.as_bytes()))
+            .as_bytes()
+            .ct_eq(challenge.as_bytes())
+            .into()
+}
+
+/// Whether `client` gets a refresh token for `scopes`: first-party clients
+/// always, others only with `offline_access`, and only clients registered
+/// for the grant.
+fn offers_refresh(client: &Client, scopes: &[String]) -> bool {
+    client.grant_types.iter().any(|g| g == GRANT_REFRESH_TOKEN)
+        && (client.kind == ClientKind::FirstParty || scopes.iter().any(|s| s == "offline_access"))
+}
+
+/// The account's role, if it may still use a grant bound to `household`:
+/// `Some(Some(role))` for an active member of that live household,
+/// `Some(None)` for a grant without a household held by an active instance
+/// admin, and `None` otherwise.
+async fn may_use(
+    tx: &mut InstanceTx,
+    account: AccountId,
+    household: Option<HouseholdId>,
+) -> Result<Option<Option<Role>>, sqlx::Error> {
+    let row: Option<(bool, Option<String>)> = sqlx::query_as(
+        "SELECT a.instance_admin, \
+           (SELECT m.role FROM core.memberships m \
+              JOIN core.households h ON h.id = m.household_id \
+              LEFT JOIN core.household_settings s ON s.household_id = h.id \
+             WHERE m.account_id = a.id AND m.household_id = $2 \
+               AND h.deleted_at IS NULL AND s.suspended_at IS NULL) \
+         FROM core.accounts a WHERE a.id = $1 AND a.status = 'active'",
+    )
+    .bind(account)
+    .bind(household)
+    .fetch_optional(tx.conn())
+    .await?;
+    Ok(row.and_then(|(instance_admin, role)| match household {
+        Some(_) => role.as_deref().and_then(parse_role).map(Some),
+        None => instance_admin.then_some(None),
+    }))
+}
+
+/// Revokes the refresh family `family` and lists its ID as a revoked `sid`,
+/// so the access tokens it issued stop working too.
+async fn revoke_family(
+    tx: &mut InstanceTx,
+    family: Uuid,
+    now: OffsetDateTime,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE core.refresh_families SET revoked_at = $2 WHERE id = $1 AND revoked_at IS NULL",
+    )
+    .bind(family)
+    .bind(now)
+    .execute(tx.conn())
+    .await?;
+    sqlx::query(
+        "INSERT INTO core.revoked_sids (sid, revoked_at, expires_at) VALUES ($1, $2, $3) \
+         ON CONFLICT (sid) DO NOTHING",
+    )
+    .bind(family)
+    .bind(now)
+    .bind(now + REVOKED_SID_KEEP)
+    .execute(tx.conn())
+    .await?;
+    Ok(())
+}
+
+/// Stores a new refresh token of `family`, valid until it idles out or the
+/// family ends.
+async fn insert_refresh(
+    tx: &mut InstanceTx,
+    family: Uuid,
+    now: OffsetDateTime,
+    family_ends: OffsetDateTime,
+) -> Result<OpaqueToken, Failure> {
+    let token = OpaqueToken::generate(OpaqueKind::Refresh).map_err(|e| internal(&e))?;
+    sqlx::query(
+        "INSERT INTO core.refresh_tokens (token_hash, family_id, issued_at, idle_expires_at) \
+         VALUES ($1, $2, $3, $4)",
+    )
+    .bind(token.hash().as_bytes().as_slice())
+    .bind(family)
+    .bind(now)
+    .bind((now + REFRESH_IDLE).min(family_ends))
+    .execute(tx.conn())
+    .await?;
+    Ok(token)
+}
+
+/// Records that `client` obtained a token at `now`.
+async fn mark_used(
+    tx: &mut InstanceTx,
+    client: &str,
+    now: OffsetDateTime,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE core.oauth_clients SET last_used_at = $2 WHERE id = $1")
+        .bind(client)
+        .bind(now)
+        .execute(tx.conn())
+        .await?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pkce_s256() {
+        assert!(pkce_matches(
+            "dBjftJeZ4CVP-mJ92ZrkzKC8TRQZbm6jM0jrlZdaGT8",
+            "DzmZcb-I32eGqv06eqerygHF82lRjY3K_gBxYjLiEBs"
+        ));
+        assert!(!pkce_matches(
+            "dBjftJeZ4CVP-mJ92ZrkzKC8TRQZbm6jM0jrlZdaGT9",
+            "DzmZcb-I32eGqv06eqerygHF82lRjY3K_gBxYjLiEBs"
+        ));
+        // Too short, however it hashes.
+        assert!(!pkce_matches(
+            "abc",
+            &URL_SAFE_NO_PAD.encode(Sha256::digest(b"abc"))
+        ));
+    }
+}
