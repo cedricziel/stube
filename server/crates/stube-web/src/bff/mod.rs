@@ -18,6 +18,7 @@ use url::Url;
 use crate::serve::base_headers;
 
 pub use api::WebSessions;
+pub use sweeper::WebSessionSweeper;
 
 mod api;
 mod callback;
@@ -26,6 +27,7 @@ mod login;
 mod return_to;
 mod session;
 mod store;
+mod sweeper;
 
 /// The paths the BFF serves.
 pub const PATHS: [&str; 3] = ["/bff/session", "/bff/login", "/bff/callback"];

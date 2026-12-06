@@ -403,8 +403,8 @@ fn spawn_server(
 
 /// Starts identity, then the modules of `order` (recording each in
 /// `started`), and checks that module metric names are unique; `Some`
-/// identity, which the caller keeps until shutdown (dropping it stops
-/// identity's background work).
+/// identity and the web session sweeper, which the caller keeps until
+/// shutdown (dropping them stops their background work).
 async fn start_identity_and_modules<'a>(
     order: &stube_sdk::StartupOrder<'a>,
     sections: &BTreeMap<&'static str, Value>,
@@ -420,7 +420,7 @@ async fn start_identity_and_modules<'a>(
         &stube_gateway::RateLimits,
     ),
     started: &mut Vec<(&'static str, &'a dyn Module)>,
-) -> Result<Option<stube_identity::Identity>, StartupError> {
+) -> Result<Option<(stube_identity::Identity, stube_web::WebSessionSweeper)>, StartupError> {
     let modules = order
         .ids()
         .filter(|id| *id != "core")
@@ -429,6 +429,7 @@ async fn start_identity_and_modules<'a>(
     let (identity, bff) =
         start_identity(services, core, identity_config, identity_pages, modules).await?;
     identity_api.set(identity.api_services());
+    let sweeper = stube_web::WebSessionSweeper::spawn(&bff);
     let contexts = start_modules(order, sections, services, started).await?;
     metric_names_unique(&services.metrics)?;
     // Every route's owner was started: the table holds only enabled modules' routes.
@@ -454,7 +455,7 @@ async fn start_identity_and_modules<'a>(
         limits,
         &idempotency,
     ));
-    Ok(Some(identity))
+    Ok(Some((identity, sweeper)))
 }
 
 /// The gateway's rate limits of `config`, telling client IPs by identity's rule over
