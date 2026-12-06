@@ -61,6 +61,8 @@ export interface CollectionProps<T> {
   onselectionchange?: ((keys: readonly string[]) => void) | undefined;
   /** Enter or double-click. */
   onactivate?: ((item: T) => void) | undefined;
+  /** A key the collection leaves alone, such as F2 or Alt+Up, with the item focus is on. */
+  onkey?: ((event: KeyboardEvent, item: T | undefined) => void) | undefined;
   /**
    * Called for each rendered row with its element, for example
    * `(el, item) => ctx.dnd.draggable(el, () => payload(item), { label })`; a returned function
