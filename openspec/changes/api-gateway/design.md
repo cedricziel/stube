@@ -59,7 +59,7 @@ pub struct RouteMeta {
     pub idempotency: IdempotencyMode,      // Replay | ReplaySealed | None (protocol routes: None, enforced)
     pub auth: AuthMethods,                 // REST: Bearer; protocol: Bearer | AppPassword
     pub error_format: ErrorFormat,         // Problem (REST, enforced) | Raw (protocol, enforced)
-    pub deprecation: Option<Deprecation>,  // Deprecation::new(since, sunset: Option<_>)?.with_link(url)
+    pub deprecation: Option<Deprecation>,  // Deprecation::new(since, sunset: Option<_>)?.with_link(url).with_sunset_link(url)
 }
 ```
 

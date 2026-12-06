@@ -110,6 +110,7 @@ pub struct Deprecation {
     since: OffsetDateTime,
     sunset: Option<OffsetDateTime>,
     link: Option<String>,
+    sunset_link: Option<String>,
 }
 
 impl Deprecation {
@@ -130,6 +131,7 @@ impl Deprecation {
             since,
             sunset,
             link: None,
+            sunset_link: None,
         })
     }
 
@@ -137,6 +139,13 @@ impl Deprecation {
     #[must_use]
     pub fn with_link(mut self, url: impl Into<String>) -> Self {
         self.link = Some(url.into());
+        self
+    }
+
+    /// Adds the URL announcing the removal, sent as `Link: <url>; rel="sunset"`.
+    #[must_use]
+    pub fn with_sunset_link(mut self, url: impl Into<String>) -> Self {
+        self.sunset_link = Some(url.into());
         self
     }
 
@@ -152,10 +161,16 @@ impl Deprecation {
         self.sunset
     }
 
-    /// The documentation URL, if set.
+    /// The deprecation documentation URL, if set.
     #[must_use]
     pub fn link(&self) -> Option<&str> {
         self.link.as_deref()
+    }
+
+    /// The sunset documentation URL, if set.
+    #[must_use]
+    pub fn sunset_link(&self) -> Option<&str> {
+        self.sunset_link.as_deref()
     }
 }
 
@@ -252,10 +267,12 @@ impl RouteMeta {
         self
     }
 
-    /// Marks the route as streaming.
+    /// Marks the route as streaming and turns idempotency off: a streamed body can be
+    /// neither fingerprinted nor stored.
     #[must_use]
     pub fn streaming(mut self) -> Self {
         self.streaming = true;
+        self.idempotency = IdempotencyMode::None;
         self
     }
 
@@ -458,6 +475,13 @@ mod tests {
     }
 
     #[test]
+    fn streaming_turns_idempotency_off() {
+        let upload = RouteMeta::rest(&Method::PUT).streaming();
+        assert!(upload.streaming);
+        assert_eq!(upload.idempotency, IdempotencyMode::None);
+    }
+
+    #[test]
     fn protocol_meta_resolves_scope_by_method() {
         let meta = RouteMeta::protocol();
         assert_eq!(meta.idempotency, IdempotencyMode::None);
@@ -487,6 +511,8 @@ mod tests {
             .unwrap()
             .with_link("https://x/d");
         assert_eq!(open_ended.link(), Some("https://x/d"));
+        let with_sunset = exactly.with_sunset_link("https://x/s");
+        assert_eq!(with_sunset.sunset_link(), Some("https://x/s"));
         assert_eq!(open_ended.since().unix_timestamp(), 1_798_761_600);
     }
 

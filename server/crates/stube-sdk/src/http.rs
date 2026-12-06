@@ -123,7 +123,9 @@ fn unauthenticated() -> Problem {
 /// The authenticated caller, as the gateway's authentication layer stored it in the
 /// request extensions. An anonymous request is `401 unauthenticated` with
 /// `WWW-Authenticate: Bearer`; use `Option<Principal>` for routes that also serve
-/// anonymous callers.
+/// anonymous callers. This 401 is the REST form: protocol routes never reach it, because
+/// the gateway refuses anonymous protocol requests with its own `Basic` and `Bearer`
+/// challenges before the handler runs.
 impl<S: Send + Sync> FromRequestParts<S> for Principal {
     type Rejection = Problem;
 
