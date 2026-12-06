@@ -7,6 +7,7 @@ export function mount(el: HTMLElement, ctx: ModuleContext): MountHandle {
   return mountApp(Settings, el, ctx);
 }
 export type {
+  AccountAccess,
   Appearance,
   AppearanceAccess,
   SettingsContext,

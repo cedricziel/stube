@@ -265,9 +265,23 @@ describe("shell services", () => {
     expect(body.dock.position).toBe("right");
   });
 
-  it("only_settings_windows_get_appearance", () => {
+  it("only_settings_windows_get_appearance_and_account", () => {
     const { shell } = shellWith(() => Promise.resolve(new Response()));
-    expect("appearance" in filesContext(shell)).toBe(false);
+    const ctx = filesContext(shell);
+    expect("appearance" in ctx).toBe(false);
+    expect("account" in ctx).toBe(false);
+  });
+
+  it("settings_switches_households_through_the_shell_account", () => {
+    const { shell } = shellWith(() => Promise.resolve(new Response()));
+    const settings = SYSTEM_MODULES.find((m) => m.id === "system:settings");
+    if (!settings) throw new Error("no Settings app");
+    const ctx = shell.context(
+      shell.windows.open(settings) ?? "",
+      new AbortController().signal,
+    ) as SettingsContext;
+    // The shell's own account asks the windows' close guards before leaving the page.
+    expect(ctx.account).toBe(shell.account);
   });
 
   it("never_saves_a_desktop_it_could_not_read", async () => {
