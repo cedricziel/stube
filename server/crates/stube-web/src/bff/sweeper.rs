@@ -14,7 +14,7 @@ use super::BffServices;
 const SWEEP_INTERVAL: Duration = Duration::from_secs(60 * 60);
 
 /// Sessions deleted per transaction.
-const BATCH: i64 = 1000;
+const BATCH: u16 = 1000;
 
 /// Deletes every session past its idle or absolute expiry at `now`, batch
 /// after batch; returns how many.
@@ -32,13 +32,13 @@ pub(super) async fn sweep_expired(db: &Db, now: OffsetDateTime) -> Result<u64, D
                WHERE idle_expires_at <= $1 OR absolute_expires_at <= $1 LIMIT $2)",
         )
         .bind(now)
-        .bind(BATCH)
+        .bind(i32::from(BATCH))
         .execute(tx.conn())
         .await?
         .rows_affected();
         tx.commit().await?;
         deleted += batch;
-        if batch < BATCH.unsigned_abs() {
+        if batch < u64::from(BATCH) {
             return Ok(deleted);
         }
     }
