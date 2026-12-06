@@ -3,12 +3,19 @@
 
 pub mod config;
 
-use stube_sdk::{BoxFuture, Capability, Manifest, Module, ModuleCtx, ModuleError};
+use stube_sdk::{BoxFuture, Capability, Manifest, Migration, Module, ModuleCtx, ModuleError};
 
 pub use config::FilesConfig;
 
 /// The module id, also the `<module>` segment of the global IDs Files mints.
 pub const MODULE_ID: &str = "files";
+
+/// The migrations of schema `m_files` (files design D2).
+pub const MIGRATIONS: &[Migration] = &[Migration {
+    version: 1,
+    name: "files",
+    sql: include_str!("../migrations/0001_files.sql"),
+}];
 
 /// The Files module.
 #[derive(Debug, Default, Clone, Copy)]
@@ -22,6 +29,10 @@ impl Module for Files {
         Manifest::new(MODULE_ID, env!("CARGO_PKG_VERSION"))
             .contract("^1")
             .capabilities(&[Capability::Db, Capability::Authz])
+    }
+
+    fn migrations(&self) -> &'static [Migration] {
+        MIGRATIONS
     }
 
     fn validate_config(&self, section: &serde_json::Value) -> Result<(), ModuleError> {

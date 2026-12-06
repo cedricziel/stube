@@ -3739,8 +3739,11 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_path_to_error",
+ "sqlx",
+ "stube-db",
  "stube-sdk",
  "tempfile",
+ "tokio",
  "tracing",
  "uuid",
 ]

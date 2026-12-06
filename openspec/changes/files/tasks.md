@@ -31,9 +31,9 @@ Requires: core-foundation group 12 ("Module lifecycle in the server (`stube`)"),
 
 Requires: core-foundation group 8 ("`stube-db`: tenancy and transactions"), core-foundation group 9 ("`stube-db`: startup invariants").
 
-- [ ] 4.1 Add migration `0001_files.sql` (D2) using only `core.enable_tenant_isolation`; prove with the startup invariant check passing and `files_rows_of_other_household_are_invisible` (all five tables)
-- [ ] 4.2 Prove constraints with `managed_file_without_blob_is_rejected`, `external_row_without_path_is_rejected`, `trashed_external_row_is_rejected` and `parent_in_other_household_is_rejected_by_fk`
-- [ ] 4.3 Prove the name index with `live_siblings_with_same_name_key_conflict` and `trashed_sibling_does_not_block_name`
+- [x] 4.1 Add migration `0001_files.sql` (D2) using only `core.enable_tenant_isolation`; prove with the startup invariant check passing and `files_rows_of_other_household_are_invisible` (all five tables)
+- [x] 4.2 Prove constraints with `managed_file_without_blob_is_rejected`, `external_row_without_path_is_rejected`, `trashed_external_row_is_rejected` and `parent_in_other_household_is_rejected_by_fk`
+- [x] 4.3 Prove the name index with `live_siblings_with_same_name_key_conflict` and `trashed_sibling_does_not_block_name`
 
 ## 5. Names and tree primitives
 

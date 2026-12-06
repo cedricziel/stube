@@ -20,7 +20,10 @@ tracing = "0.1.44"
 uuid.workspace = true
 
 [dev-dependencies]
+sqlx = { workspace = true, features = ["postgres", "runtime-tokio", "uuid"] }
+stube-db = { workspace = true, features = ["testing"] }
 tempfile = "3.27.0"
+tokio = { version = "1.54.1", features = ["macros", "rt", "rt-multi-thread"] }
 
 [lints]
 workspace = true

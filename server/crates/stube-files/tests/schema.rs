@@ -1,0 +1,340 @@
+//! Schema `m_files` (files tasks 4.1 to 4.3): the startup policy check accepts it, a
+//! household sees only its own rows in all five tables, the row constraints hold and
+//! managed siblings are unique by name key while live.
+
+#![expect(clippy::unwrap_used, reason = "tests fail by panicking")]
+
+use stube_db::households::Households;
+use stube_db::migrate::{MigrationSource, migrate};
+use stube_db::testing::TestDb;
+use stube_db::{Db, ModuleTxSource, invariants};
+use stube_sdk::HouseholdId;
+use stube_sdk::scope::{HouseholdTx, TxScope, TxSource};
+use uuid::Uuid;
+
+const TABLES: [&str; 5] = [
+    "m_files.spaces",
+    "m_files.nodes",
+    "m_files.mounts",
+    "m_files.dav_props",
+    "m_files.dav_locks",
+];
+
+/// The mount of every external row in these tests.
+const MOUNT: Uuid = Uuid::from_u128(1);
+
+async fn migrated() -> TestDb {
+    let test_db = TestDb::new().await.unwrap();
+    migrate(
+        test_db.db(),
+        &[
+            stube_db::core_migrations(),
+            MigrationSource::module("files", stube_files::MIGRATIONS),
+        ],
+    )
+    .await
+    .unwrap();
+    test_db
+}
+
+async fn household(db: &Db, name: &str) -> HouseholdId {
+    Households::new(db.clone()).create(name).await.unwrap().id
+}
+
+async fn begin(db: &Db, household: HouseholdId) -> HouseholdTx {
+    ModuleTxSource::new(db.clone(), "files")
+        .unwrap()
+        .begin(&TxScope::for_job(household, "files.test"))
+        .await
+        .unwrap()
+}
+
+/// A space with its root folder; returns `(space, root)`.
+async fn space(tx: &mut HouseholdTx) -> (Uuid, Uuid) {
+    let (space, root) = (Uuid::now_v7(), Uuid::now_v7());
+    sqlx::query(
+        "INSERT INTO m_files.spaces (household_id, id, kind, account_id, name, name_key, root_id) \
+         VALUES (core.current_household(), $1, 'home', $2, '', '', $3)",
+    )
+    .bind(space)
+    .bind(Uuid::now_v7())
+    .bind(root)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO m_files.nodes (household_id, id, kind, space_id, name, name_key, origin) \
+         VALUES (core.current_household(), $1, 'folder', $2, 'root', 'root', 'managed')",
+    )
+    .bind(root)
+    .bind(space)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    (space, root)
+}
+
+/// The columns of one node row that the tests vary.
+struct Node<'a> {
+    kind: &'a str,
+    name: &'a str,
+    origin: &'a str,
+    blob: Option<Vec<u8>>,
+    ext_path: Option<&'a str>,
+    trashed: bool,
+}
+
+impl Node<'_> {
+    fn file(name: &str) -> Node<'_> {
+        Node {
+            kind: "file",
+            name,
+            origin: "managed",
+            blob: Some(vec![7; 32]),
+            ext_path: None,
+            trashed: false,
+        }
+    }
+
+    fn external(path: &str) -> Node<'_> {
+        Node {
+            origin: "external",
+            blob: None,
+            ext_path: Some(path),
+            ..Node::file("a.txt")
+        }
+    }
+}
+
+/// Inserts `node` below `parent` in `space`; returns its id or the database error.
+async fn insert(
+    tx: &mut HouseholdTx,
+    space: Uuid,
+    parent: Uuid,
+    node: Node<'_>,
+) -> Result<Uuid, sqlx::Error> {
+    let id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO m_files.nodes (household_id, id, kind, space_id, parent_id, name, name_key, \
+         origin, blob_hash, ext_path, trashed_at, mount_id) VALUES (core.current_household(), $1, \
+         $2, $3, $4, $5, lower($5), $6, $7, $8, CASE WHEN $9 THEN now() END, \
+         CASE WHEN $6 = 'external' THEN $10::uuid END)",
+    )
+    .bind(id)
+    .bind(node.kind)
+    .bind(space)
+    .bind(parent)
+    .bind(node.name)
+    .bind(node.origin)
+    .bind(node.blob)
+    .bind(node.ext_path)
+    .bind(node.trashed)
+    .bind(MOUNT)
+    .execute(tx.conn())
+    .await
+    .map(|_| id)
+}
+
+/// One row in each of the five tables, in `household`'s own transaction.
+async fn fill(db: &Db, household: HouseholdId) {
+    let mut tx = begin(db, household).await;
+    let (space, root) = space(&mut tx).await;
+    let file = insert(&mut tx, space, root, Node::file("a.txt"))
+        .await
+        .unwrap();
+    for statement in [
+        "INSERT INTO m_files.mounts (household_id, id, config_id, folder_id, state, created_by) \
+         VALUES (core.current_household(), $1, 'media', $1, 'scanning', $1)",
+        "INSERT INTO m_files.dav_props (household_id, node_id, namespace, name, value) \
+         VALUES (core.current_household(), $1, 'urn:x', 'color', 'red')",
+        "INSERT INTO m_files.dav_locks (household_id, token, node_id, depth_infinity, \
+         account_id, expires_at) \
+         VALUES (core.current_household(), gen_random_uuid(), $1, false, $1, now())",
+    ] {
+        sqlx::query(statement)
+            .bind(file)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+    }
+    tx.commit().await.unwrap();
+}
+
+/// A migrated database, a transaction of a new household and a space in it.
+async fn fixture() -> (TestDb, HouseholdTx, Uuid, Uuid) {
+    let test_db = migrated().await;
+    let h = household(test_db.db(), "A").await;
+    let mut tx = begin(test_db.db(), h).await;
+    let (space, root) = space(&mut tx).await;
+    (test_db, tx, space, root)
+}
+
+fn constraint(error: &sqlx::Error) -> Option<String> {
+    error.as_database_error().and_then(|e| {
+        e.constraint()
+            .map(str::to_owned)
+            .or_else(|| e.code().map(String::from))
+    })
+}
+
+#[tokio::test]
+async fn files_rows_of_other_household_are_invisible() {
+    let test_db = migrated().await;
+    let db = test_db.db();
+    invariants::check_schema(db).await.unwrap();
+    let a = household(db, "A").await;
+    let b = household(db, "B").await;
+    fill(db, a).await;
+    fill(db, b).await;
+
+    for me in [a, b] {
+        let mut tx = begin(db, me).await;
+        for table in TABLES {
+            // `table` comes from the constant list above.
+            let seen: Vec<Uuid> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+                "SELECT DISTINCT household_id FROM {table}"
+            )))
+            .fetch_all(tx.conn())
+            .await
+            .unwrap();
+            assert_eq!(seen, [me.uuid()], "{table}");
+        }
+        tx.commit().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn managed_file_without_blob_is_rejected() {
+    let (_db, mut tx, space, root) = fixture().await;
+
+    let node = Node {
+        blob: None,
+        ..Node::file("a.txt")
+    };
+    let error = insert(&mut tx, space, root, node).await.unwrap_err();
+
+    assert_eq!(
+        constraint(&error).as_deref(),
+        Some("nodes_managed_file_blob")
+    );
+}
+
+#[tokio::test]
+async fn external_row_without_path_is_rejected() {
+    let (_db, mut tx, space, root) = fixture().await;
+
+    let node = Node {
+        ext_path: None,
+        ..Node::external("a.txt")
+    };
+    let error = insert(&mut tx, space, root, node).await.unwrap_err();
+
+    assert_eq!(constraint(&error).as_deref(), Some("nodes_external_path"));
+}
+
+#[tokio::test]
+async fn trashed_external_row_is_rejected() {
+    let (_db, mut tx, space, root) = fixture().await;
+
+    let node = Node {
+        trashed: true,
+        ..Node::external("a.txt")
+    };
+    let error = insert(&mut tx, space, root, node).await.unwrap_err();
+
+    assert_eq!(
+        constraint(&error).as_deref(),
+        Some("nodes_external_not_trashed")
+    );
+}
+
+#[tokio::test]
+async fn parent_in_other_household_is_rejected_by_fk() {
+    let test_db = migrated().await;
+    let db = test_db.db();
+    let a = household(db, "A").await;
+    let b = household(db, "B").await;
+    let mut tx = begin(db, a).await;
+    let (_, a_root) = space(&mut tx).await;
+    tx.commit().await.unwrap();
+
+    let mut tx = begin(db, b).await;
+    let (b_space, _) = space(&mut tx).await;
+    let error = insert(&mut tx, b_space, a_root, Node::file("a.txt"))
+        .await
+        .unwrap_err();
+
+    assert_eq!(
+        constraint(&error).as_deref(),
+        Some("nodes_household_id_parent_id_fkey")
+    );
+}
+
+#[tokio::test]
+async fn live_siblings_with_same_name_key_conflict() {
+    let (_db, mut tx, space, root) = fixture().await;
+    insert(&mut tx, space, root, Node::file("Report.pdf"))
+        .await
+        .unwrap();
+
+    let error = insert(&mut tx, space, root, Node::file("REPORT.PDF"))
+        .await
+        .unwrap_err();
+
+    assert_eq!(constraint(&error).as_deref(), Some("nodes_name"));
+}
+
+#[tokio::test]
+async fn trashed_sibling_does_not_block_name() {
+    let (_db, mut tx, space, root) = fixture().await;
+    let trashed = Node {
+        trashed: true,
+        ..Node::file("a.txt")
+    };
+    insert(&mut tx, space, root, trashed).await.unwrap();
+
+    insert(&mut tx, space, root, Node::file("a.txt"))
+        .await
+        .unwrap();
+    // External rows are unique by path, not by name.
+    insert(&mut tx, space, root, Node::external("x/a.txt"))
+        .await
+        .unwrap();
+    insert(&mut tx, space, root, Node::external("y/a.txt"))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn mount_folder_name_conflicts_with_managed_sibling() {
+    let (_db, mut tx, space, root) = fixture().await;
+    let mount_folder = Node {
+        kind: "folder",
+        ..Node::external("")
+    };
+    insert(&mut tx, space, root, mount_folder).await.unwrap();
+
+    let error = insert(&mut tx, space, root, Node::file("A.TXT"))
+        .await
+        .unwrap_err();
+
+    assert_eq!(constraint(&error).as_deref(), Some("nodes_name"));
+}
+
+#[tokio::test]
+async fn external_row_without_mount_is_rejected() {
+    let (_db, mut tx, space, root) = fixture().await;
+
+    let error = sqlx::query(
+        "INSERT INTO m_files.nodes (household_id, id, kind, space_id, parent_id, name, name_key, \
+         origin, ext_path) VALUES (core.current_household(), gen_random_uuid(), 'file', $1, $2, \
+         'a', 'a', 'external', 'a')",
+    )
+    .bind(space)
+    .bind(root)
+    .execute(tx.conn())
+    .await
+    .unwrap_err();
+
+    assert_eq!(constraint(&error).as_deref(), Some("nodes_external_mount"));
+}
