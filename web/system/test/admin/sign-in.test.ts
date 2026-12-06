@@ -40,6 +40,13 @@ const api = {
   "GET /api/v1/household/audit/recoveries": recoveries,
 };
 
+/** Answers a rule creation as the server would, keeping each body sent. */
+const create = (bodies: unknown[]) => async (r: Request) => {
+  const body = (await r.json()) as Record<string, unknown>;
+  bodies.push(body);
+  return json({ ...body, id: "rule-3", status: "pending" }, 201);
+};
+
 const rulesList = async () =>
   within(await screen.findByRole("list", { name: "Join rules" }));
 
@@ -62,11 +69,7 @@ describe("Admin: sign-in", () => {
       route: "/sign-in",
       api: {
         ...api,
-        "POST /api/v1/household/join-rules": async (r: Request) => {
-          const body = (await r.json()) as Record<string, unknown>;
-          bodies.push(body);
-          return json({ ...body, id: "rule-3", status: "pending" }, 201);
-        },
+        "POST /api/v1/household/join-rules": create(bodies),
       },
     });
     await rulesList();
@@ -98,11 +101,7 @@ describe("Admin: sign-in", () => {
       route: "/sign-in",
       api: {
         ...api,
-        "POST /api/v1/household/join-rules": async (r: Request) => {
-          const body = (await r.json()) as Record<string, unknown>;
-          bodies.push(body);
-          return json({ ...body, id: "rule-3", status: "pending" }, 201);
-        },
+        "POST /api/v1/household/join-rules": create(bodies),
       },
     });
     await rulesList();
@@ -146,6 +145,31 @@ describe("Admin: sign-in", () => {
     expect(await screen.findByText("Not a domain name")).toBeTruthy();
     expect(field.getAttribute("aria-invalid")).toBe("true");
     expect((await rulesList()).getAllByRole("listitem")).toHaveLength(2);
+  });
+
+  it("error_without_field_shows_title", async () => {
+    const user = userEvent.setup();
+    openAdmin({
+      route: "/sign-in",
+      api: {
+        ...api,
+        "POST /api/v1/household/join-rules": problem(
+          400,
+          "urn:stube:problem:validation",
+          "This provider is not trusted for joining",
+          { errors: [{ pointer: "/provider_id", detail: "Not trusted" }] },
+        ),
+      },
+    });
+    await rulesList();
+    await user.type(
+      screen.getByRole("textbox", { name: "Email domain" }),
+      "kids.example",
+    );
+    await user.click(screen.getByRole("button", { name: "Add rule" }));
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "This provider is not trusted for joining",
+    );
   });
 
   it("no_trusted_provider_hides_form", async () => {

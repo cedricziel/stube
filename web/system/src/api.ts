@@ -108,6 +108,16 @@ export function asProblem(error: unknown): ProblemError {
 export const describe = (problem: ProblemError): string =>
   problem.detail ?? problem.title;
 
+/**
+ * `problem` unless one of `shown`, the JSON pointers of the fields on screen, shows its
+ * error: then the field says it and the form needs no general message.
+ */
+export const unshown = (
+  problem: ProblemError | null,
+  shown: readonly string[],
+): ProblemError | null =>
+  problem?.errors.some((e) => shown.includes(e.pointer)) ? null : problem;
+
 /** `describe` for any thrown value. */
 export const explain = (error: unknown): string => describe(asProblem(error));
 

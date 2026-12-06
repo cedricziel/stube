@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { ModuleContext, ProblemError } from "@stube/sdk";
   import { Button, TextField } from "@stube/ui";
-  import { asProblem, call } from "../api.ts";
+  import { asProblem, call, unshown } from "../api.ts";
   import Loaded from "../Loaded.svelte";
   import type { Household } from "./api.ts";
   import { ROLE_LABELS, type Role } from "./roles.ts";
@@ -15,9 +15,7 @@
   let saving = $state(false);
 
   /** The problem's title, unless the field shows one of its errors. */
-  const general = $derived.by(() =>
-    problem?.errors.some((e) => e.pointer === "/name") ? null : problem?.title,
-  );
+  const general = $derived(unshown(problem, ["/name"])?.title);
 
   async function load(): Promise<void> {
     const reply = await call<Household>(ctx.api, "GET", "/household", {

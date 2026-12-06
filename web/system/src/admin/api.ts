@@ -83,11 +83,14 @@ export interface JoinRule {
   readonly status: "pending" | "active";
 }
 
-/** A provider a join rule may name: one marked `trusted_for_auto_join`. */
-export interface TrustedProvider {
+/** Something the server names for display: an account or a provider. */
+export interface Named {
   readonly id: string;
   readonly display_name: string;
 }
+
+/** A provider a join rule may name: one marked `trusted_for_auto_join`. */
+export type TrustedProvider = Named;
 
 /**
  * `GET /api/v1/household/join-rules`. The spec names no way for owners to list trusted
@@ -101,8 +104,8 @@ export interface JoinRules {
 /** An entry of `GET /api/v1/household/audit/recoveries` (identity `core.recovery_audit`). */
 export interface RecoveryEntry {
   readonly id: string;
-  readonly account: { readonly id: string; readonly display_name: string };
-  readonly issued_by: { readonly id: string; readonly display_name: string };
+  readonly account: Named;
+  readonly issued_by: Named;
   readonly issued_at: string;
   readonly used_at: string | null;
 }

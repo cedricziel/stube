@@ -2,7 +2,7 @@
   import type { ModuleContext, ProblemError } from "@stube/sdk";
   import { Button, Select, TextField } from "@stube/ui";
   import { SvelteSet } from "svelte/reactivity";
-  import { asProblem, call, explain } from "../api.ts";
+  import { asProblem, call, explain, unshown } from "../api.ts";
   import Loaded from "../Loaded.svelte";
   import type { JoinRule, JoinRules, TrustedProvider } from "./api.ts";
   import { ROLE_LABELS } from "./roles.ts";
@@ -13,11 +13,12 @@
     { value: "email_domain", label: "Email domain" },
     { value: "claim", label: "Claim" },
   ] as const;
-  const ROLES = [
-    { value: "member", label: ROLE_LABELS.member },
-    { value: "guest", label: ROLE_LABELS.guest },
-  ] as const;
-  const FIELDS = ["/provider_id", "/match_kind", "/claim", "/value", "/role"];
+  const ROLES = (["member", "guest"] as const).map((value) => ({
+    value,
+    label: ROLE_LABELS[value],
+  }));
+  /** The pointers whose errors a field shows; others go to the form's message. */
+  const FIELDS = ["/claim", "/value"];
 
   let rules: JoinRule[] = $state([]);
   let providers: readonly TrustedProvider[] = $state([]);
@@ -35,11 +36,7 @@
     providers.map((p) => ({ value: p.id, label: p.display_name })),
   );
   /** The problem's title, unless a field shows one of its errors. */
-  const general = $derived(
-    problem?.errors.some((e) => FIELDS.includes(e.pointer))
-      ? null
-      : (problem?.title ?? null),
-  );
+  const general = $derived(unshown(problem, FIELDS)?.title);
 
   const providerName = (id: string) =>
     providers.find((p) => p.id === id)?.display_name ?? id;
