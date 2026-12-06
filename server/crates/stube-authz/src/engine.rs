@@ -251,6 +251,12 @@ impl Engine {
         &self.schema
     }
 
+    /// The schema it evaluates, shared.
+    #[must_use]
+    pub fn schema_arc(&self) -> Arc<CompiledSchema> {
+        Arc::clone(&self.schema)
+    }
+
     /// `stube_authz_depth_exceeded_total`: denials decided by a cut at [`MAX_DEPTH`],
     /// [`MAX_NODES`] or truncated group nesting.
     #[must_use]
@@ -344,6 +350,33 @@ impl Engine {
         let result = crate::write::remove_object(tx, &self.schema, actor, object).await;
         tx.state::<TxAuthz>().mark_dirty();
         result.map(|_| ())
+    }
+
+    /// [`Engine::check`] for up to 1000 objects, in order, sharing one subject set and
+    /// memo.
+    ///
+    /// # Errors
+    ///
+    /// [`AuthzError::BatchTooLarge`] above 1000 objects, and as [`Engine::check`].
+    pub async fn check_batch(
+        &self,
+        tx: &mut HouseholdTx,
+        principal: &Principal,
+        permission: &str,
+        objects: &[ObjectRef],
+    ) -> Result<Vec<bool>, AuthzError> {
+        if objects.len() > stube_sdk::authz::MAX_BATCH {
+            return Err(AuthzError::BatchTooLarge { got: objects.len() });
+        }
+        let subjects = self.subjects(tx, principal).await?;
+        let mut granted = Vec::with_capacity(objects.len());
+        for object in objects {
+            granted.push(
+                self.check_subjects(tx, &subjects, permission, object)
+                    .await?,
+            );
+        }
+        Ok(granted)
     }
 
     /// [`Engine::check`] for an expanded subject set.
@@ -1409,6 +1442,64 @@ mod tests {
         assert!(
             text.contains("stube_authz_depth_exceeded_total 1"),
             "{text}"
+        );
+    }
+
+    #[tokio::test]
+    async fn batch_equals_individual_checks() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let x = user(h, "member");
+        let mut tx = fx.tx(h).await;
+        let root = folder();
+        let photos: Vec<ObjectRef> = (0..50).map(|_| folder()).collect();
+        let mut keys = vec![TupleKey::new(root.clone(), "viewer", account_of(&x))];
+        keys.extend(
+            photos[..30]
+                .iter()
+                .map(|p| TupleKey::new(p.clone(), "parent", as_subject(&root))),
+        );
+        add(&mut tx, h, keys).await;
+        tx.commit().await.unwrap();
+        let mut tx = fx.tx(h).await;
+        let engine = engine();
+
+        let batch = engine
+            .check_batch(&mut tx, &x, "view", &photos)
+            .await
+            .unwrap();
+
+        assert_eq!(batch.iter().filter(|g| **g).count(), 30);
+        for (photo, granted) in photos.iter().zip(&batch) {
+            let fresh = super::Engine::without_cache(engine.schema_arc());
+            let mut own = fx.tx(h).await;
+            assert_eq!(
+                fresh.check(&mut own, &x, "view", photo).await.unwrap(),
+                *granted
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn batch_over_1000_rejected() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let mut tx = fx.tx(h).await;
+        let objects = vec![folder(); 1001];
+
+        let error = engine()
+            .check_batch(&mut tx, &user(h, "member"), "view", &objects)
+            .await
+            .unwrap_err();
+
+        assert_eq!(error, stube_sdk::AuthzError::BatchTooLarge { got: 1001 });
+        let problem = stube_sdk::Problem::from(error);
+        assert_eq!(problem.status().as_u16(), 400);
+        assert!(
+            engine()
+                .check_batch(&mut tx, &user(h, "member"), "view", &objects[..1000])
+                .await
+                .is_ok()
         );
     }
 
