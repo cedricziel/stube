@@ -1,6 +1,6 @@
-.PHONY: check fmt lint test rust-check dart-check deny architecture spec-check
+.PHONY: check fmt lint test rust-check dart-check deny architecture spec-check semver
 
-check: rust-check deny architecture dart-check spec-check
+check: rust-check deny architecture dart-check spec-check semver
 
 rust-check:
 	cargo fmt --all --check
@@ -11,6 +11,9 @@ rust-check:
 architecture:
 	python3 -m unittest discover -s scripts/tests
 	python3 scripts/check-architecture.py
+
+semver:
+	scripts/sdk-semver.sh
 
 deny:
 	cargo deny --locked check

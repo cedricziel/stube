@@ -1,4 +1,8 @@
 //! The public Stube SDK: the module contract and the registry that holds modules.
+//!
+//! Every public item is part of the module contract, so every one is documented.
+
+#![deny(missing_docs)]
 
 pub mod http;
 pub mod ids;

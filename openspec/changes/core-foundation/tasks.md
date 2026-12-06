@@ -32,8 +32,8 @@ Each group is one PR (under ~500 changed lines). Within a task, write the named 
 - [x] 4.2 Validate ids (pattern, length, `v[0-9]+`, reserved core ids, duplicates); prove with failing test `registry::tests::rejects_reserved_and_malformed_ids`, `registry::tests::external_module_named_core_is_rejected` (keep `rejects_a_second_module_with_the_same_id`)
 - [x] 4.3 Add `Registry::resolve(&ModulesConfig)` with deterministic topological order (core first); prove with failing tests `registry::tests::required_module_starts_first`, `registry::tests::independent_modules_order_by_id`, `registry::tests::missing_or_disabled_requirement_is_an_error`, `registry::tests::cycle_is_reported_with_path`
 - [x] 4.4 Add `Capability` (incl. reserved `Notify`, `Mail`, `HttpOutbound`, `Scratch`), `Hosts` and provider checks; prove with failing tests `registry::tests::declared_capability_without_provider_fails`, `registry::tests::unknown_capability_name_fails`
-- [ ] 4.5 Update `CLAUDE.md` rules: modules depend only on `stube-sdk` plus pure helper crates without service access (R58), first-party modules included; verify by reading the rendered rule
-- [ ] 4.6 Deny `missing_docs` in `stube-sdk` and add a CI job running `cargo semver-checks` for `stube-sdk` against the latest release tag (skipped until the first release exists); verify by removing a public item in a scratch commit and watching the job fail
+- [x] 4.5 Update `CLAUDE.md` rules: modules depend only on `stube-sdk` plus pure helper crates without service access (R58), first-party modules included; verify by reading the rendered rule
+- [x] 4.6 Deny `missing_docs` in `stube-sdk` and add `make semver` (run by `make check` and a CI job) running `cargo semver-checks` for `stube-sdk` against the latest stable release tag, with the allowed change type following `MODULE_CONTRACT_VERSION` (skipped until the first release exists); verify by running the same command against a scratch change that removes a public item and watching it fail
 
 ## 5. Contributions registry and core pseudo-module (`stube-sdk`, `stube`)
 

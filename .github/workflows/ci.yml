@@ -57,10 +57,26 @@ jobs:
       - run: npm install -g @fission-ai/openspec@2.3.0
       - run: make spec-check
 
+  # The SDK's public API is the module contract: the allowed change follows
+  # MODULE_CONTRACT_VERSION (design D1/D2). Skips until the first release tag.
+  semver:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f # v2.90.6
+        with:
+          tool: cargo-semver-checks@0.51.0
+      - run: make semver
+
   # Single required check for the main-branch ruleset.
   ci:
     if: always()
-    needs: [rust, architecture, deny, dart, specs]
+    needs: [rust, architecture, deny, dart, specs, semver]
     runs-on: ubuntu-latest
     steps:
       - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
