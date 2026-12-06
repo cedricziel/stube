@@ -99,9 +99,14 @@ fn import_map(document: &str) -> Result<&str, ShellError> {
             document.matches(IMPORT_MAP_OPEN).count(),
         ));
     };
-    rest.split_once("</script>")
-        .map(|(map, _)| map)
-        .ok_or(ShellError::ImportMaps(0))
+    let (map, _) = rest
+        .split_once("</script>")
+        .ok_or(ShellError::ImportMaps(0))?;
+    // A browser turns CR and CRLF into LF before hashing; the CSP hash would not match.
+    if map.contains('\r') {
+        return Err(ShellError::CarriageReturn);
+    }
+    Ok(map)
 }
 
 /// A shell build the server refuses.
@@ -114,6 +119,10 @@ pub enum ShellError {
     /// `index.html` is not UTF-8.
     #[error("the shell's index.html is not UTF-8")]
     NotUtf8,
+    /// The import map contains a carriage return, so its CSP hash would not match the
+    /// browser's.
+    #[error("the shell's import map contains a carriage return; build with LF line endings")]
+    CarriageReturn,
     /// `index.html` must carry exactly one complete import map.
     #[error("the shell's index.html must contain exactly one complete import map, found {0}")]
     ImportMaps(usize),
@@ -133,6 +142,10 @@ mod tests {
         assert_eq!(
             import_map(r#"<script type="importmap">{}"#),
             Err(ShellError::ImportMaps(0))
+        );
+        assert_eq!(
+            import_map("<script type=\"importmap\">{\r\n}</script>"),
+            Err(ShellError::CarriageReturn)
         );
     }
 

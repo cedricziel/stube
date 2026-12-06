@@ -1,5 +1,7 @@
 //! The `[web]` configuration section (client-architecture design D2).
 
+use std::net::SocketAddr;
+
 use serde::Deserialize;
 use url::Url;
 
@@ -10,7 +12,7 @@ use url::Url;
 pub struct WebConfig {
     /// Vite dev-server origins (`http://localhost:5173`) the shell document's CSP admits in
     /// `script-src` and `connect-src`, for module development against a running server.
-    /// Refused unless `server.public_url` is a loopback address.
+    /// Refused unless both `server.public_url` and `server.listen` are loopback addresses.
     pub dev_origins: Vec<Url>,
 }
 
@@ -20,13 +22,14 @@ impl WebConfig {
     /// The keys of the section that hold secrets; none.
     pub const SECRET_KEYS: &'static [&'static str] = &[];
 
-    /// Checks the section against the instance's public URL.
+    /// Checks the section against the instance's public URL and listen address.
     ///
     /// # Errors
     ///
     /// A dev origin that is not a bare `http`/`https` origin, or any dev origin while
-    /// `public_url` is not a loopback address.
-    pub fn check(&self, public_url: &Url) -> Result<(), WebConfigError> {
+    /// `public_url` or `listen` is not a loopback address: the widened policy must reach
+    /// no other machine.
+    pub fn check(&self, public_url: &Url, listen: SocketAddr) -> Result<(), WebConfigError> {
         for origin in &self.dev_origins {
             let bare = matches!(origin.scheme(), "http" | "https")
                 && origin.host().is_some()
@@ -39,10 +42,15 @@ impl WebConfig {
                 return Err(WebConfigError::NotAnOrigin(origin.to_string()));
             }
         }
-        if !self.dev_origins.is_empty() && !is_loopback(public_url) {
-            return Err(WebConfigError::DevOriginsNeedLoopback(
-                public_url.to_string(),
-            ));
+        if !self.dev_origins.is_empty() {
+            if !is_loopback(public_url) {
+                return Err(WebConfigError::DevOriginsNeedLoopback(
+                    public_url.to_string(),
+                ));
+            }
+            if !listen.ip().is_loopback() {
+                return Err(WebConfigError::DevOriginsNeedLoopback(listen.to_string()));
+            }
         }
         Ok(())
     }
@@ -74,7 +82,7 @@ pub enum WebConfigError {
     NotAnOrigin(String),
     /// Dev origins on an instance reachable beyond this machine.
     #[error(
-        "dev_origins widen the shell's Content-Security-Policy and are allowed only while server.public_url is a loopback address, not `{0}`"
+        "dev_origins widen the shell's Content-Security-Policy and are allowed only while server.public_url and server.listen are loopback addresses, not `{0}`"
     )]
     DevOriginsNeedLoopback(String),
 }
@@ -82,6 +90,11 @@ pub enum WebConfigError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const LOOPBACK: SocketAddr =
+        SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), 8080);
+    const ANY: SocketAddr =
+        SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED), 8080);
 
     fn config(origins: &[&str]) -> WebConfig {
         WebConfig {
@@ -94,24 +107,38 @@ mod tests {
         let dev = config(&["http://localhost:5173"]);
         let public: Url = "https://home.example.net".parse().unwrap();
         assert!(matches!(
-            dev.check(&public),
+            dev.check(&public, LOOPBACK),
             Err(WebConfigError::DevOriginsNeedLoopback(_))
         ));
         // A name that merely starts with a loopback-looking label is not loopback.
         let tricky: Url = "http://localhost.example.net:8080".parse().unwrap();
-        assert!(dev.check(&tricky).is_err());
+        assert!(dev.check(&tricky, LOOPBACK).is_err());
 
         for public in [
             "http://localhost:8080",
             "http://127.0.0.1:8080",
             "http://[::1]:8080",
         ] {
-            assert_eq!(dev.check(&public.parse().unwrap()), Ok(()), "{public}");
+            assert_eq!(
+                dev.check(&public.parse().unwrap(), LOOPBACK),
+                Ok(()),
+                "{public}"
+            );
         }
         assert_eq!(
-            config(&[]).check(&"https://home.example.net".parse().unwrap()),
+            config(&[]).check(&"https://home.example.net".parse().unwrap(), ANY),
             Ok(())
         );
+    }
+
+    #[test]
+    fn dev_origins_refused_for_non_loopback_listener() {
+        // A loopback URL does not help while other machines can connect.
+        let dev = config(&["http://localhost:5173"]);
+        assert!(matches!(
+            dev.check(&"http://localhost:8080".parse().unwrap(), ANY),
+            Err(WebConfigError::DevOriginsNeedLoopback(_))
+        ));
     }
 
     #[test]
@@ -125,7 +152,7 @@ mod tests {
         ] {
             assert!(
                 matches!(
-                    config(&[origin]).check(&public),
+                    config(&[origin]).check(&public, LOOPBACK),
                     Err(WebConfigError::NotAnOrigin(_))
                 ),
                 "{origin}"

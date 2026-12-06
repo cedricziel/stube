@@ -135,7 +135,7 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
     let cors_policy: stube_gateway::CorsConfig =
         config.section(stube_gateway::CorsConfig::SECTION)?;
     let web: stube_web::WebConfig = config.section(stube_web::WebConfig::SECTION)?;
-    web.check(&core.public_url)
+    web.check(&core.public_url, core.server.listen)
         .map_err(|error| ConfigError::Invalid {
             key: "web.dev_origins".into(),
             origin: config.origin("web.dev_origins", None),

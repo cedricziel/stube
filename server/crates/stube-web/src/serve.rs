@@ -58,6 +58,8 @@ pub(crate) fn content_security_policy(import_map: Option<&str>, dev: &[String]) 
 pub(crate) fn router(state: Arc<ShellState>) -> Router {
     Router::new()
         .route("/", get(index))
+        .route("/app", get(index))
+        .route("/app/", get(index))
         .route("/app/{*path}", get(index))
         .route("/assets/{*file}", get(asset))
         .with_state(state)
@@ -119,16 +121,22 @@ pub(crate) fn content_type(path: &str) -> Option<&'static str> {
     })
 }
 
-/// Whether the file name ends in Vite's `-<8 character hash>` before the extension.
+/// Whether the file name ends in Vite's `-<8 character hash>` before the extension. A
+/// hash must hold a digit or an upper-case letter, so a word such as `-polyfill` is not
+/// taken for one; a real hash without either only loses long-term caching.
 fn content_hashed(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
     let stem = name.split_once('.').map_or(name, |(stem, _)| stem);
     let bytes = stem.as_bytes();
-    bytes.len() > 9
-        && bytes[bytes.len() - 9] == b'-'
-        && bytes[bytes.len() - 8..]
+    if bytes.len() <= 9 || bytes[bytes.len() - 9] != b'-' {
+        return false;
+    }
+    let hash = &bytes[bytes.len() - 8..];
+    hash.iter()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        && hash
             .iter()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+            .any(|b| b.is_ascii_digit() || b.is_ascii_uppercase())
 }
 
 #[cfg(test)]
@@ -221,6 +229,8 @@ mod tests {
     async fn app_paths_serve_index_with_no_cache() {
         for path in [
             "/",
+            "/app",
+            "/app/",
             "/app/files/folder/stube:files:folder:0190aa00-0000-7000-8000-000000000001",
             "/app/system/settings",
         ] {
@@ -296,5 +306,6 @@ mod tests {
         assert!(content_hashed("rt/src-BC7PLb-r.css"));
         assert!(!content_hashed("unsupported.js"));
         assert!(!content_hashed("a-b.js"));
+        assert!(!content_hashed("legacy-polyfill.js"));
     }
 }
