@@ -79,7 +79,7 @@ The Files window SHALL accept files and whole folders dropped from the operating
 
 ### Requirement: Upload queue outlives the window
 
-The upload queue SHALL keep running when the window is closed, report progress in the shell's notification tray, and offer pause, resume, retry and cancel.
+The upload queue SHALL live in module scope, keep running when every Files window is closed, report progress through `ctx.progress` so the shell shows it in the notification tray, offer pause, resume, retry and cancel, and SHALL NOT use a background surface, so it never displaces the music mini-player.
 
 #### Scenario: Window closed during upload
 
@@ -164,3 +164,12 @@ When the shell collapses to one full-screen app on phones, the Files window SHAL
 
 - **WHEN** a user on a phone opens a space, then a folder, then presses back
 - **THEN** the folder's parent is shown with the previous scroll position
+
+### Requirement: Uploads do not stop music
+
+Uploading SHALL NOT start, stop or replace any background surface.
+
+#### Scenario: Music keeps playing
+
+- **WHEN** music plays in the mini-player and the user starts uploading 100 files
+- **THEN** the music keeps playing and the tray shows the upload progress

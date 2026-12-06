@@ -28,8 +28,8 @@ The eight core changes are specified; Files is the first module built on them an
 
 ```rust
 Manifest::new("files", env!("CARGO_PKG_VERSION"))
-    .contract("^1.1")                      // needs ContentSource (D15)
-    .capabilities(&[Db, Blobs, Search, Activity, Jobs, Events, Mcp, Authz])
+    .contract("^1.N")                      // N = the minor that ships D15, D24 and D25 (next minor, F25)
+    .capabilities(&[Db, Blobs, Search, Activity, Jobs, Events, Mcp, Authz, Notify])
     .protocols(&["webdav"])
     .default_enabled(true)
     .secret_keys(&[])
@@ -126,7 +126,7 @@ The `FOREIGN KEY (household_id, parent_id)` self-reference and the RLS policy ke
 
 Input names are normalized to NFC and validated: 1–255 bytes of UTF-8; no `/`, `\`, NUL or C0/C1 control characters; not `.` or `..`; no leading or trailing whitespace. `name_key` = NFC(default case fold(NFC(name))). Managed siblings are unique by `name_key` (index `nodes_name`), which keeps case-insensitive WebDAV clients (Finder, Explorer) consistent. External rows keep the host's exact names and are unique by `ext_path`; two host entries that differ only in case are both shown. Names that are not valid UTF-8 on the host are skipped by the scanner and counted in `last_scan.skipped_names`.
 
-Conflict policy on create, copy, move and restore: `on_conflict` = `fail` (default; 409 `files:name-conflict` with extension `existing` = the sibling's global ID), `rename` (append ` (n)` before the extension, smallest free n ≥ 1, at most 1000 tries then 409), or `replace` (files only, only for create/upload; the existing file gets new content and keeps its ID).
+Conflict policy on create, copy, move and restore: `on_conflict` = `fail` (default; 409 `files:name-conflict` with extension `existing` = the sibling's global ID), `rename` (append ` (n)` before the extension, smallest free n ≥ 1, at most 1000 tries then 409), `replace` (files only, only for create/upload; the existing file gets new content and keeps its ID), or `skip_if_same` (files only, only for create/upload; when the sibling is a managed file with the same BLAKE3 hash, the request returns that file with 200 and changes nothing; otherwise it behaves like `fail`). `skip_if_same` lets the Photos app's backup retry a file without creating `IMG_1 (1).jpg`; clients that use `fail` get the same information from the `existing` extension and can stat it. File items in listings and stat carry `blake3` (null for external files), so a client can compare without downloading.
 
 ### D5. Tree operations and concurrency
 
@@ -208,7 +208,7 @@ c.add(AuthzTypeDef::new("mount")
 
 - **Managed file** → new node, same blob, `Blobs::reference(…, Grant::Via(source_gid))` (no bytes move; the acting account is charged as blob-storage decides). 201.
 - **External file** → bytes through the opener into `Blobs::put`, then `Grant::Receipt`. 201 when the file is ≤ 64 MiB, otherwise 202 with a job.
-- **Folder** with ≤ 500 live descendants (counted with a bounded recursive query) → copied in the request transaction, 201. Larger → the top folder is created in the request transaction and a `files.copy-tree` job (dedup key `copy:<new folder id>`) copies the rest in batches of 500 nodes per transaction; response 202 `{folder, job}`. The copy is visible while it fills; each batch records changes and publishes `created` events. Entries the caller can no longer view when the job reaches them are skipped (the job runs with the requesting principal's identity snapshot: account ID, re-checked through `Authz::check` with a principal minted for the job's `TxScope`, see Cross-change needs).
+- **Folder** with ≤ 500 live descendants (counted with a bounded recursive query) → copied in the request transaction, 201. Larger → the top folder is created in the request transaction and a `files.copy-tree` job (dedup key `copy:<new folder id>`) copies the rest in batches of 500 nodes per transaction; response 202 `{folder, job}`. The copy is visible while it fills; each batch records changes and publishes `created` events. The job needs no per-node permission check: `view` on the source folder, checked in the request, implies `view` on every descendant, because Files' permissions are unions inherited through `parent` and nothing below a folder can deny them. A revocation while the job runs does not stop it (bounded by the job's run time). The job writes `parent` tuples through `Authz::write_scoped` and attaches managed content by reading the source blob and storing it again with `Blobs::put` (server-side dedup keeps one copy) plus `Grant::Receipt` through `Blobs::reference_scoped` (D24); such job copies are charged to the household, not the requesting account.
 
 Copies never carry shares: the new nodes inherit from their new parent only.
 
@@ -245,12 +245,22 @@ Declared `EventType`s, all `client_visible: true` with `read_permission: "view"`
   "content_version": 3, "live": true, "changed": ["content"] }
 ```
 
-- `origin: "external"` rows have `blake3: null` and `mount` set; their bytes are read through `ctx.content()` (D15). Managed rows are read through `Blobs::read` after `reference(…, Grant::Via(file))`, as the Photos walkthrough describes, or through `ctx.content()`.
-- `path` is informative at event time; an ancestor's rename or move emits no per-file event. Subscribers key on `id`.
+- `origin: "external"` rows have `blake3: null` and `mount` set. Other modules read the bytes of every file, managed or external, through `ctx.content()` (D15) and key derived data on `content_version` or `ContentRead.meta.etag`; they never reference Files' blobs themselves.
+- `path` is informative at event time; an ancestor's rename or move emits no per-file event. Subscribers key on `id`, and keep folder-derived data (such as a stored folder path) current from folder events.
+
+Folder event `data`, for every folder verb:
+
+```json
+{ "id": "stube:files:folder:0190…", "space": "0190…", "parent": "stube:files:folder:0190…",
+  "name": "2026", "path": "Photos/Pixel 9/2026", "origin": "managed", "mount": null, "live": true,
+  "old_path": "Photos/2026", "old_parent": "stube:files:folder:0190…", "changed": ["parent"] }
+```
+
+`old_path` and `old_parent` are present on `moved` (and `old_path` on a rename, which is `updated` with `changed: ["name"]`); a subscriber rewrites every stored path that starts with `old_path + "/"`. Folder events carry no descendants; that rewrite rule is what keeps Photos' and Music's folder paths current after a rename or move of an ancestor.
 - `subject_version` = the row's `version`; `collection` = `files/folder:<space root uuid>` and `collection_state` = the new `/changes` state (D11), so SSE `StateChange` works.
 - **Subtree sync job** `files.subtree-sync {folder}` (dedup `subtree:<folder>`) walks the subtree in batches of 500 files per transaction, bumps each file's `version`, and publishes `trashed` or `restored` according to the file's current liveness (`live` in data), plus search removal or reindex. Because it reads current state, a trash quickly followed by a restore converges. Ancestor moves enqueue it only for search reindex (no events), and a debounced `files.blob-hints` job refreshes blob reference hints.
 - **Snapshot source** for prefix `dev.stube.files.file`: pages live files (managed and external) in `(id)` order with an opaque `after` = last UUID, 500 per page; record data equals the `created` data above. Folder events have no snapshot source (no subscriber needs one).
-- **Consumed:** `dev.stube.core.membership.removed` (D20), `dev.stube.core.module.enabled` for `files` (re-arm watchers, D14), `dev.stube.core.share.created|deleted` is not consumed.
+- **Consumed:** `dev.stube.core.membership.removed` (D20), `dev.stube.core.module.enabled` for `files` (re-arm watchers, D14), `dev.stube.core.share.created` (notification, D26).
 
 ### D11. Changes (sync)
 
@@ -287,15 +297,15 @@ Layout: `/dav/files/` (collection of spaces) → `home/`, `spaces/<shared space 
 [modules.files.external_mounts.media]
 path = "/mnt/tank/media"          # absolute host path, as seen by the stube process
 read_only = true                  # required; false fails startup ("writable mounts are not supported")
-households = ["0190…", "0191…"]   # household UUIDs, or ["*"] for every household
+households = ["0190…", "0191…"]   # optional; household UUIDs, or ["*"]; default [] (deny); unioned with the instance-admin list (D25)
 scan_interval = "6h"              # 15m … 7d, default 6h
 watch = true                      # inotify where available
 one_filesystem = true             # do not descend into other filesystems
 ```
 
-Validation: `id` matches `[a-z0-9][a-z0-9-]{0,31}`; `path` is absolute and canonical (no `..`, no symlink components at startup, checked with `realpath` equality); it must not equal, contain or be inside `server.data_dir`, `blobs.path`, `blobs.staging_dir` or the directory of `server.master_key_file` (which Files reads from the configuration it can see; see Cross-change needs) or `/proc`, `/sys`, `/dev`; a path missing at startup only warns (the mount starts `unavailable`).
+Validation: `id` matches `^[a-z0-9][a-z0-9-]{0,23}$` (the same rule as distribution); `path` is absolute and canonical (no `..`, no symlink components at startup, checked with `realpath` equality); it must not equal, contain or be inside `server.data_dir`, `blobs.path`, `blobs.staging_dir` or the directory of `server.master_key_file` (which Files reads from the configuration it can see; see Cross-change needs) or `/proc`, `/sys`, `/dev`; a path missing at startup only warns (the mount starts `unavailable`).
 
-**Attach** (`POST /mounts {config_id, parent, name}`, `core/household#manage` and `edit` on `parent`, `Idempotency-Key`): the household must be in the mount's `households` (else 404 `not-found`, so other households cannot learn its id); one attachment per (household, config id) (409 `files:already-attached`). Creates the mount row (`scanning`), a managed-tree folder node with `origin = 'external'`, `ext_path = ''`, `mount_id`, its `parent` tuple, the `files/mount` tuple `(mount, folder, folder)`, records `root_dev`/`root_ino`, publishes `folder.created` and `mount.created`, and enqueues `files.mount-scan`. `GET /mounts/available` lists configured ids the household may attach (with `attached` and a sanitized label, never the host path). Mount objects and the host path are visible only to household admins; members just see a folder.
+**Attach** (`POST /mounts {config_id, parent, name}`, `core/household#manage` and `edit` on `parent`, `Idempotency-Key`): the household must be among the mount's allowed households, i.e. the configured `households` unioned with the list an instance admin set through D25 (else 404 `not-found`, so other households cannot learn its id); one attachment per (household, config id) (409 `files:already-attached`). Creates the mount row (`scanning`), a managed-tree folder node with `origin = 'external'`, `ext_path = ''`, `mount_id`, its `parent` tuple, the `files/mount` tuple `(mount, folder, folder)`, records `root_dev`/`root_ino`, publishes `folder.created` and `mount.created`, and enqueues `files.mount-scan`. `GET /mounts/available` lists configured ids the household may attach (with `attached` and a sanitized label, never the host path). Mount objects and the host path are visible only to household admins; members just see a folder.
 
 **Opener** (`ExternalFs`, one per configured mount, holding an `O_PATH | O_DIRECTORY` fd of the root opened at startup or on recovery):
 
@@ -323,7 +333,7 @@ Validation: `id` matches `[a-z0-9][a-z0-9-]{0,31}`; `path` is absolute and canon
 
 ### D15. Object content (SDK addition, amends core-foundation and blob-storage)
 
-Photos and Music build their libraries from `files.file.*` events and must read bytes of external files, which have no blob, without calling Files. The SDK grows one contribution kind and one service:
+Photos and Music build their libraries from `files.file.*` events and must read the bytes of every file, including external files, which have no blob, without calling Files. The SDK grows one contribution kind, one service and one manifest field:
 
 ```rust
 // stube-sdk::content
@@ -338,12 +348,20 @@ pub trait ContentSource: Send + Sync {                       // Contribution, ke
 pub trait Content: Send + Sync {                             // ctx.content(); capability `blobs`
     fn read<'a>(&'a self, scope: &'a TxScope, object: &'a GlobalId, range: ByteRange)
         -> BoxFuture<'a, Result<ContentRead, Problem>>;
+    /// Principal scope only: the principal needs `view` on `via`, an object of the calling module
+    /// that holds a relation to `object` (e.g. `photos/asset#source@files/file`), not on `object`.
+    fn read_for<'a>(&'a self, scope: &'a TxScope, object: &'a GlobalId, via: &'a GlobalId, range: ByteRange)
+        -> BoxFuture<'a, Result<ContentRead, Problem>>;
 }
+// Manifest gains (additive, default empty):
+//   pub content_reads: &'static [&'static str]   // e.g. ["files/file"]; shown in the household Apps admin
 ```
 
-The core service (in `stube-blobs`, next to `Blobs`) does, in order: find the source for the object's type (unknown → 404); refuse when the owning module is disabled for the scope's household (404); authorize — a `Principal` actor needs `Authz::check(view)`; a `Job` or `Event` actor is allowed only when the calling module declares an `EventSubscriber` whose patterns match the type's event prefix (`dev.stube.<module>.<type>.*`), i.e. a declared consumer of that object type, else 403 `forbidden`; then call `open` with a fresh scope of the same household. The source runs in its own module's `ModuleCtx`, so Files' opener and RLS apply. Errors other than `not-found`, `range-not-satisfiable` and `files:mount-unavailable` map to `internal`.
+The core service (in `stube-blobs`, next to `Blobs`) does, in order: find the source for the object's type (unknown → 404); refuse when the owning module is disabled for the scope's household (404); refuse with 403 `forbidden` unless the calling module lists the type in `Manifest.content_reads` (a module reading its own type needs no declaration); authorize — for `read`, a `Principal` actor needs `Authz::check(view)` on the object, and a `Job` or `Event` actor additionally needs a declared `EventSubscriber` whose patterns match the type's events (`dev.stube.<module>.<type>.*`), else 403; for `read_for`, the actor must be a principal, `via` must be an object type of the calling module, the principal needs `view` on `via` (404 otherwise), and `via` must hold a direct tuple whose subject is `object` (checked with one tuple probe through `Authz`, 404 otherwise); then call `open` with a fresh scope of the same household. `read_for` serves Photos' originals and motion video to album viewers and link visitors who cannot view the source file; every `read_for` is logged with module, `via` and object at `info` and counted in `stube_content_read_for_total{module}`. The `content_reads` list is part of the household modules listing (`GET /api/v1/household/modules`), so the Apps admin can show which modules read other modules' content. The source runs in its own module's `ModuleCtx`, so Files' opener and RLS apply. Errors other than `not-found`, `range-not-satisfiable` and `files:mount-unavailable` map to `internal`.
 
-Contract: additive (new contribution kind, new service accessor, new types) → `MODULE_CONTRACT_VERSION` 1.1.0. WIT:
+`ContentMeta.etag` is a strong validator that changes exactly when the content changes (Files: `"c<content_version>-<blake3 prefix>"` for managed files, the hashed `(dev, ino, size, mtime_ns)` for external ones); Photos and Music key derived data on it.
+
+Contract: additive (new contribution kind, new service accessor, new `Manifest` field, new types) → the next minor of `MODULE_CONTRACT_VERSION` (whichever MVP change lands first takes 1.1.0; this change does not assume a number, F25). WIT (`manifest` gains `content-reads: list<string>`):
 
 ```wit
 interface content {                                   // host import
@@ -352,6 +370,7 @@ interface content {                                   // host import
   variant byte-range { full, from(u64), bounded(tuple<u64, u64>), suffix(u64) }
   record content-read { meta: content-meta, first: u64, last-exclusive: u64, body: wasi:io/streams.input-stream }
   read: func(scope: borrow<tx-scope>, object: string, range: byte-range) -> result<content-read, problem>;
+  read-for: func(scope: borrow<tx-scope>, object: string, via: string, range: byte-range) -> result<content-read, problem>;
 }
 // guest export added to `module`:
 //   open-content: func(scope: borrow<tx-scope>, object: string, range: byte-range) -> result<content-read, problem>;
@@ -366,7 +385,7 @@ interface content {                                   // host import
 
 ### D17. Resolver, client surface, settings
 
-- `ObjectResolver`s for `files/file`, `files/folder`, `files/mount`: `title` = name (home roots: "Home"), `subtitle` = space name and parent path, `icon` from the `stube_ui` file-type icon set by media type, `mime`, `deep_link` `/files/file/{id}` or `/files/folder/{id}`, `web_url` `<public_url>/#/files/…` per client-architecture. Trashed nodes resolve as not found.
+- `ObjectResolver`s for `files/file`, `files/folder`, `files/mount`: `title` = name (home roots: "Home"), `subtitle` = space name and parent path, `icon` from the `stube_ui` file-type icon set by media type, `mime`, `deep_link` = the module-qualified route itself, `/files/file/{id}` or `/files/folder/{id}`; `web_url` = `<public_url>/app<deep_link>` (F6). Trashed nodes resolve as not found.
 - `ClientSurface`: nav `{name: "Files", icon: "folder"}`; routes `/files`, `/files/space/{id}`, `/files/folder/{id}`, `/files/file/{id}`, `/files/trash/{space}`, `/files/shared`, `/files/mounts`, `/files/save`; `open_with: [{mime: "*/*", route: "/files/file/{id}"}]` (fallback viewer); `share_targets: [{mime: "*/*", route: "/files/save"}]`.
 - `SettingsSchema`: household `{trash_retention_days: integer 1–365 = 30}`; account `{default_view: "list"|"grid" = "list", show_hidden: boolean = false, sort: "name"|"modified"|"size" = "name"}`.
 
@@ -400,8 +419,8 @@ Format `{name: "files", standard: "plain files", ext: "*"}`. Household export wr
 ### D20. Purge, membership hand-over, household deletion
 
 - **Module purge** (R51): Files uses the default purge (all `m_files` tables in reverse FK order). Blob references, tuples, search documents and activities are purged by their owners' `module.purged` subscribers. Host directories of mounts are never touched.
-- **Member leaves** (`dev.stube.core.membership.removed`, household subscriber `files.member-removed`): the departed account's home space is handed to the household owner (the `owner` membership with the earliest `created_at`, read through the event data or `list_subjects` of `core/household#own`, see Cross-change needs): `account_id = NULL`, `orphaned_from = <account>`, root `owner` tuple replaced by the household owner. The space appears to household owners as "Home of <former member>"; they can move content out or delete it. The departed account's WebDAV locks are deleted. Blob charges move to the owner by blob-storage's own subscriber.
-- **Household deletion:** `m_files` rows of a deleted household must be removed by the core (Cross-change needs).
+- **Member leaves** (`dev.stube.core.membership.removed`, household subscriber `files.member-removed`): the departed account's home space is handed to the household owners (`Authz::list_subjects(core/household:H, "own")` in the delivery transaction): `account_id = NULL`, `orphaned_from = <account>`, the root's `owner` tuple replaced by one `owner` tuple per current owner, written with `Authz::write_scoped` (D24). The space appears to household owners as "Home of <former member>"; they can move content out or delete it. The departed account's WebDAV locks are deleted. Blob charges move to the owner by blob-storage's own subscriber.
+- **Household deletion** (amends identity's hard delete, F34; implemented in group 17): before identity's recurring job hard-deletes a `core.households` row, it runs, for every compiled-in module, the module's `PurgeHook` or the default purge in a host-minted `HouseholdTx` for that household (module tables have no instance scope, so `InstanceTx` cannot see them), batch by batch; the row is deleted only when every module schema is empty for the household.
 
 ### D21. Web UI bundle
 
@@ -409,7 +428,7 @@ Behaviour is specified in `files-web-ui`; implementation follows client-architec
 
 - **Views:** sidebar (Home, shared spaces, Shared with me, Trash per space, Mounts for admins), main pane (list or grid, sortable columns name/modified/size/kind, virtualised for 10 000+ rows, paging with the sealed cursor), breadcrumb bar, details panel (metadata, sharing, activity for the node), upload queue.
 - **Live updates:** subscribes to `StateChange` through the shell and calls `/changes` for the displayed space.
-- **Upload:** drag-and-drop of files and folders from the OS (DataTransfer items, `webkitGetAsEntry` directory traversal, created as `POST /folders` ensure-path then uploads), the picker, and paste; resumable through the shell SDK's upload client (or a Files-local client implementing blob-storage's protocol if the SDK has none); 3 parallel uploads, BLAKE3 computed in a worker for `Stube-Blake3`; the queue is a background surface that keeps running when the window closes and shows progress in the shell's notification tray.
+- **Upload:** drag-and-drop of files and folders from the OS (DataTransfer items, `webkitGetAsEntry` directory traversal, created as `POST /folders` ensure-path then uploads), the picker, and paste; resumable through the shell SDK's upload client (or a Files-local client implementing blob-storage's protocol if the SDK has none); 3 parallel uploads, BLAKE3 computed in a worker for `Stube-Blake3`. The queue lives in module scope, which the shell keeps because it imports each bundle once per page, so it keeps running when every Files window is closed; it reports through `ctx.progress(taskId, {label, done, total})`, which the shell renders in the tray (F7). It does not use a background surface, so it never displaces the music mini-player.
 - **Drag between windows:** dragging nodes sets `application/x-stube-object` with global IDs; dropping onto a folder moves (copy with Ctrl/Option); dropping `stube:files:file:*` IDs from other windows works the same; other object types are refused with a visible hint.
 - **Keyboard:** WAI-ARIA grid for the list, tree for the sidebar; the full key map is in the spec.
 - **Open with:** Enter or double click opens a folder in place and a file through the shell's open-object, which chooses the module whose `open_with` matches the media type (Photos for images, Music for audio); Files' own viewer handles text, PDF, images, audio and video natively with the download endpoint, otherwise offers download.
@@ -444,12 +463,59 @@ Behaviour is specified in `files-web-ui`; implementation follows client-architec
 ### D23. Owned data, events, configuration, spec rules
 
 - **Owned:** schema `m_files` with tables `spaces`, `nodes`, `mounts`, `dav_props`, `dav_locks`.
-- **Emitted:** D10 table. **Consumed:** `dev.stube.core.membership.removed`, `dev.stube.core.module.enabled` (files only).
+- **Emitted:** D10 table. **Consumed:** `dev.stube.core.membership.removed`, `dev.stube.core.module.enabled` (files only), `dev.stube.core.share.created` (D26).
 - **Jobs:** `files.index`, `files.copy-tree`, `files.purge`, `files.subtree-sync`, `files.blob-hints`, `files.mount-scan`, `files.mount-detach`, `files.mount-recover` (recurring 5 min, per household with unavailable mounts), `files.mount-periodic` (recurring 15 min, enqueues scans whose `scan_interval` has elapsed), `files.trash-retention` (daily, per household), `files.dav-lock-sweep` (hourly, per household).
 - **Configuration:** `[modules.files]` `enabled`, `external_mounts.<id>.*` (D14), `max_text_index_bytes` (default 1 MiB), `copy_sync_limit` (default 500).
 - **Metrics:** `stube_files_mount_state{mount,state}`, `stube_files_mount_scan_duration_seconds`, `stube_files_mount_entries{mount}`, `stube_files_mount_watch_degraded{mount}`, `stube_files_dav_requests_total{method,status}`.
 - **Spec rules:** every read and write requirement has an authorization-denied scenario; each MCP tool has a parity scenario; each mutation has an `Idempotency-Key` retry scenario (REST through the gateway's `Replay` mode, MCP through `idempotency_key`); WebDAV routes carry no idempotency (protocol routes, api-gateway) and rely on `If-Match`/locks.
 - **OpenAPI:** every REST route is documented; the Dart client is regenerated (tasks group 31).
+
+### D24. Writes from job and event scopes (core amendment, F3)
+
+Jobs and event deliveries run with a host-minted `TxScope` whose actor is `Job` or `Event`, but `Authz::write`, `Authz::remove_object` and `Blobs::reference` take a `&Principal`. Files (scan, copy-tree, purge, detach, member hand-over), Photos (ingestion) and Music (library) all write tuples or attach blobs from such scopes, so this change amends authorization and blob-storage with additive methods (next minor of the contract):
+
+```rust
+// stube_sdk::authz::Authz (additive)
+fn write_scoped<'a>(&'a self, tx: &'a mut HouseholdTx, scope: &'a TxScope,
+    add: &'a [TupleWrite], remove: &'a [TupleKey]) -> BoxFuture<'a, Result<(), AuthzError>>;
+fn remove_object_scoped<'a>(&'a self, tx: &'a mut HouseholdTx, scope: &'a TxScope,
+    object: &'a ObjectRef) -> BoxFuture<'a, Result<(), AuthzError>>;
+// stube_sdk::blobs::Blobs (additive)
+fn reference_scoped<'a>(&'a self, tx: &'a mut HouseholdTx, scope: &'a TxScope, hash: &'a BlobHash,
+    owner: &'a GlobalId, receipt: &'a PutReceipt, hint: Option<&'a str>) -> BoxFuture<'a, Result<(), BlobError>>;
+```
+
+- The scope's actor must be `Job` or `Event` (a request scope keeps using the principal methods; otherwise `AuthzError::Forbidden` / `BlobError::NotFound`), and the scope's household must equal the transaction's.
+- `ctx.authz()` becomes bound to the calling module like `ctx.blobs()`. A scoped write is refused unless every written or removed tuple's **object** type belongs to the calling module (`files/*` for Files); subjects may be any valid subject, validated as for `write` (share-role subjects must still be members).
+- Audit rows get `actor_type = 'system'`, `actor_id` NULL and `client_id = "module:<id>"`; `acl_epoch` and revisions move exactly as for principal writes.
+- `reference_scoped` accepts only a `PutReceipt` (its provenance already binds module and household); the reference gets `account_id` NULL, so it is charged to the household. `Grant::Source` is not added.
+- WIT: `authz.write` and `authz.remove-object` already take the actor from the host call context, so a guest job's call maps to the scoped variant; `blobs.reference-scoped` is a new function taking the receipt resource.
+
+### D25. Instance-admin routes and instance settings for modules (core amendment, F14)
+
+Brief decision 3 says an instance admin decides which households may use a mount, and on TrueNAS the configuration file is not edited by hand. Instance-admin tokens have no household, and modules can neither mount routes outside `/api/<id>/v<major>/` nor touch instance-scoped rows, so the core grows two additive pieces (serving the cross-cutting concern "instance administration", brief decision 10):
+
+- **Instance-admin module routes** (api-gateway): `RouteSpec` gains `instance_admin: bool` (default false). Such routes mount under `/api/v1/admin/<module>/…`, require scope `instance:admin` (and step-up for unsafe methods, as identity's admin routes), skip household binding and the household module check (the instance-level enablement still applies), and appear in OpenAPI with the `admin` tag. The gateway ignores `Idempotency-Key` there (no household, R29), so such routes must be full-state sets.
+- **Instance settings** (core-foundation): table `core.module_instance_settings (module_id text PRIMARY KEY, value jsonb NOT NULL, updated_at timestamptz NOT NULL DEFAULT now(), updated_by uuid NOT NULL)` with `core.enable_instance_scope(…, '{SELECT,INSERT,UPDATE}')`; SDK service `ctx.instance_settings()` with `get() -> Value` (the calling module's own document only, from any scope, cached 5 s) and `put(principal, value)` (only for a principal holding `instance:admin`, validated against the module's `InstanceSettingsSchema` contribution).
+
+Files uses them for two routes (REST only; mount administration is not an agent task, R43):
+
+- `GET /api/v1/admin/files/mounts`: every configured mount with `id`, `path` (instance admins may see host paths), `read_only`, `configured_households`, `admin_households`, `effective_households`, `state_at_startup` (`present` or `missing`).
+- `PUT /api/v1/admin/files/mounts/{id}/households {households: [uuid…] | ["*"]}`: replaces the admin list for one configured mount (404 for an unknown id). Effective households = configured ∪ admin list. Removing a household makes its attachment `unavailable` within five minutes (`files.mount-recover` re-reads the effective list), never deletes rows.
+
+Client-architecture's instance Admin app renders an "External storage" section from these routes; distribution may set `households` in the configuration as well.
+
+### D26. Notifications (Part C)
+
+Files declares the `notify` capability and contributes two `NotificationKind`s:
+
+| kind                        | category (title)          | defaults (in-app / push / email) | urgency | sent when                                                                                       | recipients                                                                     |
+| --------------------------- | ------------------------- | -------------------------------- | ------- | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| `files.mount-unavailable`   | `storage` ("Storage")     | on / on / off                    | High    | an attachment becomes `unavailable` or `removal_held` (D14)                                      | household owners and admins (`list_subjects(core/household:H, "manage")`)      |
+| `files.shared-with-you`     | `sharing` (core's title)  | on / on / on (core's)            | Normal  | `dev.stube.core.share.created` for a `files/file` or `files/folder`                              | the account subject, or the group's members; minus the sharer; intersected with `list_subjects(object, "view")`; household-wide shares notify nobody |
+
+- `files.mount-unavailable` is sent by the job that changes the state, in its transaction, with `subject` = the mount folder, `dedup_key` = `mount:<id>:<state>:<since>`, and a fixed text naming the folder and the state (no host path).
+- `files.shared-with-you` is sent by the household subscriber `files.notify-share` with `dedup_key` = the share id, `actor` = the sharer, `subject` = the shared node, and the node's name and kind in the title ("Ana shared the folder “Trips” with you"). It joins core's `sharing` category, so it uses that category's title and defaults, as notifications-and-outbound requires of every kind in a category.
 
 ## Amends
 
@@ -459,17 +525,20 @@ Behaviour is specified in `files-web-ui`; implementation follows client-architec
   - "WebDAV sync tokens embed `acl_epoch`" is not needed: the MVP implements no RFC 6578 sync; `/changes` states carry the epoch through the gateway.
   - Tools are the D18 set; `files_search` and `files_read` keep their names.
   - `Exporter` writes the tree under `files/<space>/` (not the bare original tree) because spaces can share names with paths.
-  - Contract range `^1.1` because of D15.
-- **core-foundation D3 and blob-storage D1:** new contribution kind `ContentSource` and service `Content` (D15), contract 1.1.0, implemented in this change's groups 1–2.
+  - The contract range is the next minor that contains D15, D24 and D25 (F25).
+  - `deep_link` is the module-qualified route and `web_url` is `<public_url>/app<deep_link>` (F6).
+- **core-foundation D3, D2 and blob-storage D1:** new contribution kind `ContentSource`, service `Content` with `read` and `read_for`, and the `Manifest.content_reads` declaration (D15), next minor; implemented in groups 1–2 and 33.
+- **authorization D1 and blob-storage D1:** `Authz::write_scoped`, `Authz::remove_object_scoped`, module-bound `ctx.authz()`, and `Blobs::reference_scoped` with `Grant::Receipt` (D24); group 34. Photos and Music cite that group.
+- **api-gateway D2 and core-foundation:** instance-admin module routes under `/api/v1/admin/<module>/` and `core.module_instance_settings` (D25); group 35.
+- **identity, household hard delete:** module schemas are purged before the household row is deleted (D20, F34); group 17.
 
 ## Cross-change needs
 
-- **photos, music:** subscribe to `dev.stube.files.file.*` with `backfill: true`, treat `trashed` and `deleted` as removal and `restored` as (re)appearance, honour `subjectversion`, and read external files (`origin: "external"`, `blake3: null`) through `ctx.content().read` (D15); decide per module whether managed files are read through `Grant::Via` references or also through `ctx.content()`. Drags of photos or tracks should also carry the underlying `stube:files:file:*` ID so dropping on Files works.
-- **mobile-apps:** the Photos app's backup uses `POST /api/files/v1/folders {space: "home", path: "Photos/<device name>", ensure: true}`, then uploads and `POST /files` with `on_conflict: "rename"`; it needs `files:write` and `core:write` scopes.
-- **client-architecture:** the module UI contract members Files relies on (window title and badge setters, open other objects by global ID with open-with dispatch by MIME type, `application/x-stube-object` drag and drop, background surfaces for the upload queue, notifications tray progress, `StateChange` subscription, link mode on the public share page `/s/#<token>` that redeems the token and mounts the Files bundle with a link principal) and a resumable upload client in the TypeScript SDK; where the bundle source lives in the repository and how the crate embeds it.
-- **distribution:** the TrueNAS app maps each external mount's host dataset read-only into the container at the configured `path`, and documents raising `fs.inotify.max_user_watches`.
-- **notifications-and-outbound:** none required; optional later "share notice" mail.
-- **core (identity or core-foundation):** delete `m_<module>` rows of a hard-deleted household (no module can run instance-scope work); jobs-and-events: a way for a job enqueued by a request to re-check permissions as the requesting account (`files.copy-tree`), or Files records the requesting account in the payload and the job checks `view` with a principal the host mints for that account in the job's household. Files needs the household owner for D20: `dev.stube.core.membership.removed` data or an SDK read of the owner membership.
+- **photos, music:** subscribe to `dev.stube.files.file.*` (and `folder.*` for folder paths) with `backfill: true`, treat `trashed` and `deleted` as removal and `restored` as (re)appearance, honour `subjectversion`, declare `content_reads: ["files/file"]`, and read every file's bytes through `ctx.content()` (Photos' originals for album viewers and link visitors through `read_for` with the asset as `via`); they cite group 34 for tuple writes and receipts from job and event scopes. Drags of photos or tracks should also carry the underlying `stube:files:file:*` ID so dropping on Files works.
+- **mobile-apps:** the Photos app's backup uses `POST /api/files/v1/folders {space: "home", path: "Photos/<device name>/<yyyy>/<mm>", ensure: true}`, then uploads and `POST /files` with `on_conflict: "skip_if_same"` (or `fail` plus the `existing` extension); listings carry `blake3`; it needs `files:write` and `core:write` scopes.
+- **client-architecture:** the module UI contract members Files relies on (window title and badge setters, open other objects by global ID with open-with dispatch by MIME type, `application/x-stube-object` drag and drop, `ctx.progress` for the upload queue, `StateChange` subscription), the public share page `/s/#<token>` that mounts the Files bundle in link mode, the household Apps admin showing `content_reads`, and an "External storage" section in the instance Admin app on the D25 routes.
+- **distribution:** the TrueNAS app maps each external mount's host dataset read-only into the container at the configured `path`, may map an optional `households` list, uses the id rule `^[a-z0-9][a-z0-9-]{0,23}$`, and documents raising `fs.inotify.max_user_watches`.
+- **notifications-and-outbound:** the `files.*` kinds above; its derived `core.notify-share-created` should skip `files/*` objects, which Files notifies itself with `files.shared-with-you`, so a share produces one notification, not two.
 - **core-foundation:** a module needs read access to `server.data_dir`, `blobs.path`, `blobs.staging_dir` and `server.master_key_file` to refuse overlapping mount paths (D14); either `validate_config` receives them or the core performs this check for any module-declared host path.
 
 ## Risks / Trade-offs

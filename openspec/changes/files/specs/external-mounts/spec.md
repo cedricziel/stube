@@ -8,7 +8,7 @@ Shows existing directories on the server's disks (a media library, a scanned arc
 
 ### Requirement: Mount configuration
 
-The instance admin SHALL configure mounts as `[modules.files.external_mounts.<id>]` with `path`, `read_only`, `households` (household UUIDs or `"*"`), `scan_interval`, `watch` and `one_filesystem`. A configured path that does not exist at startup SHALL only log a warning and make its attachments `unavailable`.
+The instance admin SHALL configure mounts as `[modules.files.external_mounts.<id>]` with an id matching `^[a-z0-9][a-z0-9-]{0,23}$`, `path`, `read_only`, an optional `households` list (household UUIDs or `"*"`, default none), `scan_interval`, `watch` and `one_filesystem`. A configured path that does not exist at startup SHALL only log a warning and make its attachments `unavailable`.
 
 #### Scenario: Missing disk at startup
 
@@ -197,3 +197,32 @@ Detaching SHALL answer 202 with a job that deletes the attachment's rows in batc
 
 - **WHEN** the instance admin removes a household from `households` and restarts
 - **THEN** that household's attachment is `unavailable` and its rows remain until an admin detaches it
+
+### Requirement: Instance admins choose households
+
+With scope `instance:admin`, `GET /api/v1/admin/files/mounts` SHALL list every configured mount (id, host path, read-only flag, configured, admin-set and effective households) and `PUT /api/v1/admin/files/mounts/{id}/households` (with step-up) SHALL replace its admin-set list. A household SHALL be allowed when it is in either list; removing it SHALL make its attachment `unavailable` within five minutes without deleting rows.
+
+#### Scenario: Allow a household from the Admin app
+
+- **WHEN** an instance admin puts `{"households": ["<H>"]}` for mount `media` that the configuration allows for no household
+- **THEN** an admin of household H sees `media` in `GET /api/files/v1/mounts/available`
+
+#### Scenario: Household admin on the instance route
+
+- **WHEN** a household admin without `instance:admin` calls `GET /api/v1/admin/files/mounts`
+- **THEN** the response is 403 with problem type `urn:stube:problem:forbidden`
+
+#### Scenario: Unknown mount id
+
+- **WHEN** an instance admin puts households for `nosuch`
+- **THEN** the response is 404 with problem type `urn:stube:problem:not-found`
+
+#### Scenario: Repeated PUT
+
+- **WHEN** the instance admin repeats the same PUT
+- **THEN** the stored list is the same as after the first call (the route is a full-state set; `Idempotency-Key` is ignored for tokens without a household)
+
+#### Scenario: Household removed by the admin
+
+- **WHEN** the instance admin removes household H from the list and H has `media` attached
+- **THEN** within five minutes H's attachment is `unavailable` and its rows remain

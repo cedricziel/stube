@@ -55,7 +55,7 @@ Files SHALL record, in the transaction of each user action, an ActivityStreams a
 
 ### Requirement: Object resolution
 
-Files SHALL resolve `files/file`, `files/folder` and `files/mount` global IDs to summaries with the name as title, the space and parent path as subtitle, an icon by media type, the media type, the update time and deep links `/files/file/{id}` or `/files/folder/{id}`; trashed nodes SHALL resolve as not found.
+Files SHALL resolve `files/file`, `files/folder` and `files/mount` global IDs to summaries with the name as title, the space and parent path as subtitle, an icon by media type, the media type, the update time, `deep_link` equal to the route `/files/file/{id}` or `/files/folder/{id}`, and `web_url` equal to `<public_url>/app` followed by the deep link; trashed nodes SHALL resolve as not found.
 
 #### Scenario: Resolve a file
 
@@ -123,3 +123,36 @@ Turning Files' data purge on for a household SHALL delete every `m_files` row of
 
 - **WHEN** member A is removed and member B, who never had access to A's home, lists spaces
 - **THEN** B's listing does not contain A's former home
+
+### Requirement: Web URLs open the desktop
+
+Object summaries of Files SHALL carry a `web_url` under the web desktop's `/app` path, never a hash route.
+
+#### Scenario: Web URL of a file
+
+- **WHEN** a member resolves a file they can view on an instance whose public URL is `https://home.example.org`
+- **THEN** `web_url` is `https://home.example.org/app/files/file/<id>`
+
+### Requirement: Notifications
+
+Files SHALL contribute the kinds `files.mount-unavailable` (category `storage`) and `files.shared-with-you` (core's `sharing` category), notify household owners and admins when an attachment becomes `unavailable` or holds removals, and notify the account or group members a file or folder is shared with, except the sharer and accounts that cannot view it; household-wide shares SHALL notify nobody, and each event SHALL notify a recipient at most once.
+
+#### Scenario: Mount goes away
+
+- **WHEN** an attached mount becomes unavailable
+- **THEN** each owner and admin of the household gets one `files.mount-unavailable` notification naming the mount folder, and members get none
+
+#### Scenario: Folder shared with a person
+
+- **WHEN** member A shares folder `Trips` with member B
+- **THEN** B gets one `files.shared-with-you` notification with A as actor, and A gets none
+
+#### Scenario: Share with the whole household
+
+- **WHEN** an admin shares a folder with `audience: members`
+- **THEN** nobody is notified
+
+#### Scenario: Redelivered share event
+
+- **WHEN** the `dev.stube.core.share.created` event is delivered twice
+- **THEN** B still has exactly one notification for that share

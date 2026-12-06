@@ -123,3 +123,22 @@ Files SHALL contribute a `SnapshotSource` for `dev.stube.files.file` that pages 
 
 - **WHEN** backfill runs for household H1
 - **THEN** no record of household H2 is delivered
+
+### Requirement: Folder event data
+
+Folder event data SHALL contain `id`, `space`, `parent`, `name`, `path`, `origin`, `mount` and `live`, and `moved` events (and renames, which are `updated` with `changed: ["name"]`) SHALL also contain `old_path` and, for moves, `old_parent`. Descendants SHALL get no event of their own for an ancestor's rename or move; subscribers rewrite stored paths that start with `old_path` followed by `/`.
+
+#### Scenario: Folder moved
+
+- **WHEN** folder `Photos/2026` is moved into `Photos/Pixel 9`
+- **THEN** one `dev.stube.files.folder.moved` is published with `old_path: "Photos/2026"`, `path: "Photos/Pixel 9/2026"` and `old_parent` = the former parent's global ID, and no file event is published for the files inside
+
+#### Scenario: Folder renamed
+
+- **WHEN** folder `Trips` is renamed to `Travel`
+- **THEN** `dev.stube.files.folder.updated` carries `changed: ["name"]`, `old_path` ending in `Trips` and `path` ending in `Travel`
+
+#### Scenario: Private folder event stays private
+
+- **WHEN** member A moves a folder inside A's private home and member B listens for `dev.stube.files.folder.*`
+- **THEN** B receives no event for it

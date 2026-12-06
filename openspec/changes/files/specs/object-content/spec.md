@@ -8,7 +8,7 @@ Lets a module read the bytes of another module's object by global ID, through th
 
 ### Requirement: Content sources are contributed per object type
 
-The SDK SHALL define a `ContentSource` contribution keyed by object type and a `Content` service reached through `ctx.content()`. Startup SHALL fail when two enabled modules contribute a source for the same type, or when a module contributes a source for a type whose prefix is not its own module id. `ctx.content()` SHALL return a capability error unless the calling module declares the `blobs` capability. The addition SHALL be additive and raise `MODULE_CONTRACT_VERSION` to 1.1.0.
+The SDK SHALL define a `ContentSource` contribution keyed by object type and a `Content` service reached through `ctx.content()`. Startup SHALL fail when two enabled modules contribute a source for the same type, or when a module contributes a source for a type whose prefix is not its own module id. `ctx.content()` SHALL return a capability error unless the calling module declares the `blobs` capability. The addition SHALL be additive and raise `MODULE_CONTRACT_VERSION` by one minor version.
 
 #### Scenario: Duplicate source
 
@@ -69,5 +69,57 @@ The `ContentSource` contribution and the `Content` service SHALL map to a WIT `c
 
 #### Scenario: WIT document matches the contract version
 
-- **WHEN** the SDK's WIT documents are generated for contract 1.1.0
-- **THEN** they contain the `content` interface with `read` and the guest `open-content` function under package version 1.1.0
+- **WHEN** the SDK's WIT documents are generated for the contract minor that adds content sources
+- **THEN** they contain the `content` interface with `read` and `read-for`, the guest `open-content` function and the manifest's `content-reads` list under that package version
+
+### Requirement: Content reads are declared in the manifest
+
+A module SHALL be able to read another module's content only for object types listed in its `Manifest.content_reads` (for example `["files/file"]`); any other read SHALL fail with problem type `urn:stube:problem:forbidden`. The household modules listing SHALL include each module's `content_reads`, so household admins can see which modules read other modules' content.
+
+#### Scenario: Undeclared read
+
+- **WHEN** a module that subscribes to `dev.stube.files.file.*` but does not list `files/file` in `content_reads` reads a file in a job
+- **THEN** the read fails with problem type `urn:stube:problem:forbidden` (HTTP status 403)
+
+#### Scenario: Declaration is visible to admins
+
+- **WHEN** a household admin calls `GET /api/v1/household/modules`
+- **THEN** the `photos` item lists `content_reads: ["files/file"]`
+
+### Requirement: Reads on behalf of a related object
+
+`Content::read_for(scope, object, via, range)` SHALL return the object's bytes to a principal scope when `via` is an object of the calling module, the principal holds `view` on `via`, and `via` holds a direct relation to `object`, without `view` on `object`. Missing `view` on `via` or a missing relation SHALL yield `urn:stube:problem:not-found`; a job or event scope SHALL yield `urn:stube:problem:forbidden`. Each read SHALL be logged.
+
+#### Scenario: Album viewer downloads an original
+
+- **WHEN** a member who can view album asset A (with `source` = file F) but not F requests A's original, and Photos calls `read_for(F, via = A)`
+- **THEN** the member receives F's bytes
+
+#### Scenario: Via without a relation to the object
+
+- **WHEN** Photos calls `read_for(G, via = A)` for a file G that A does not reference
+- **THEN** the read fails with problem type `urn:stube:problem:not-found` (HTTP status 404)
+
+#### Scenario: Principal cannot view the via object
+
+- **WHEN** a member who cannot view asset A triggers `read_for(F, via = A)`
+- **THEN** the read fails with problem type `urn:stube:problem:not-found`
+
+#### Scenario: Link visitor of an album
+
+- **WHEN** a link principal whose link grants `view` on an album containing A requests A's motion video
+- **THEN** Photos' `read_for(F, via = A)` returns the bytes, and the visitor still cannot read F through Files' routes
+
+### Requirement: Content versions
+
+`ContentRead.meta.etag` SHALL be a strong validator that changes exactly when the object's content changes, so modules can key derived data on it.
+
+#### Scenario: Rename keeps the etag
+
+- **WHEN** a file is renamed without changing its content
+- **THEN** `meta.etag` of a later read equals the previous one
+
+#### Scenario: New content changes the etag
+
+- **WHEN** a file's content is replaced
+- **THEN** `meta.etag` of a later read differs from the previous one

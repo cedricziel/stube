@@ -1,6 +1,6 @@
 # Tasks
 
-Each numbered group is one PR of under ~500 changed lines. Test names are the failing tests written first. Integration tests run against the `stube-db` Postgres harness, a temporary-directory blob backend and temporary directories for external mounts. Parity tests use mcp-host's `ParityCase` harness. Groups 1–2 extend the SDK and the core (scopes `sdk`, `core`); all other groups are module work (scope `files`) except group 30 (`ui`) and group 31 (`sdk`, `ci`). Web UI groups also need the client-architecture change; those needs are stated on `Also requires:` lines, because that change's group numbers are not known yet.
+Each numbered group is one PR of under ~500 changed lines. Test names are the failing tests written first. Integration tests run against the `stube-db` Postgres harness, a temporary-directory blob backend and temporary directories for external mounts. Parity tests use mcp-host's `ParityCase` harness. Groups 1–2 and 33–35 extend the SDK and the core (scopes `sdk`, `core`, `server`); all other groups are module work (scope `files`) except groups 28–30 (`ui`) and group 31 (`sdk`, `ci`). Groups that cite a later group of this change (33–35) land after it. A `TODO-REQUIRES:` line names a group another change is adding and that is not on `origin` yet; it becomes a `Requires:` line once that group exists.
 
 ## 1. SDK: object content contract
 
@@ -8,7 +8,7 @@ Requires: core-foundation group 5 ("Contributions registry and core pseudo-modul
 
 - [ ] 1.1 Add `stube_sdk::content` (`ContentMeta`, `ContentRead`, `ContentSource` contribution keyed by object type, `Content` trait), all `#[non_exhaustive]` with constructors; prove with `content::tests::source_key_is_object_type` and `content_source_for_foreign_prefix_is_rejected`
 - [ ] 1.2 Add `ModuleCtx::content()` gated by the `blobs` capability and the contribution validator (duplicates, prefix); prove with `content_accessor_errors_without_blobs_capability` and `duplicate_content_source_fails_startup_naming_both_modules`
-- [ ] 1.3 Raise `MODULE_CONTRACT_VERSION` to 1.1.0 and add the WIT `content` interface and `open-content` export to the SDK's WIT documents; prove with `wit_documents_contain_content_interface_at_contract_version` and `cargo semver-checks` reporting a minor change
+- [ ] 1.3 Raise `MODULE_CONTRACT_VERSION` by the next minor (whichever MVP change lands first takes 1.1.0) and add the WIT `content` interface and `open-content` export to the SDK's WIT documents; prove with `wit_documents_contain_content_interface_at_contract_version` and `cargo semver-checks` reporting a minor change
 
 ## 2. Core: object content service
 
@@ -75,7 +75,7 @@ Requires: blob-storage group 6 ("Blob read endpoint and trait read").
 
 ## 10. Rename, move and copy
 
-Requires: jobs-and-events group 3 ("Enqueue, dedup and fairness").
+Requires: jobs-and-events group 3 ("Enqueue, dedup and fairness"), files group 34 ("Core: writes from job and event scopes").
 
 - [ ] 10.1 Implement `PATCH /nodes/{id}` (ordered row locks, cycle check, depth check, parent tuple swap); prove with `rename_bumps_version`, `move_into_descendant_is_cycle`, `concurrent_opposite_moves_one_wins` and `move_of_folder_does_not_touch_descendant_rows`
 - [ ] 10.2 Prove authorization on moves with `move_into_view_only_folder_is_forbidden`, `move_out_of_shared_folder_revokes_sharee_view` and `move_retry_with_same_key_moves_once`
@@ -84,7 +84,7 @@ Requires: jobs-and-events group 3 ("Enqueue, dedup and fairness").
 
 ## 11. Trash, restore and purge
 
-Requires: jobs-and-events group 6 ("Recurring jobs").
+Requires: jobs-and-events group 6 ("Recurring jobs"), files group 34 ("Core: writes from job and event scopes").
 
 - [ ] 11.1 Implement `DELETE /nodes/{id}` to trash and the trash listing; prove with `trashed_folder_hides_descendants`, `space_root_is_not_trashable`, `trash_without_delete_is_forbidden` and `trash_listing_filters_by_view`
 - [ ] 11.2 Implement restore (original parent, fallback to root, `rename` default); prove with `restore_returns_to_original_folder`, `restore_falls_back_to_space_root`, `restore_renames_on_conflict` and `restore_retry_with_same_key_restores_once`
@@ -132,10 +132,11 @@ Requires: core-foundation group 19 ("Object resolution (`stube-sdk`, `stube`)"),
 
 ## 17. Export and purge
 
-Requires: core-foundation group 21 ("Exports (`stube-sdk`, `stube-db`, `stube`)"), core-foundation group 18 ("Module data purge (`stube`)").
+Requires: core-foundation group 21 ("Exports (`stube-sdk`, `stube-db`, `stube`)"), core-foundation group 18 ("Module data purge (`stube`)"), identity group 28 ("Household purge and hard delete").
 
 - [ ] 17.1 Contribute the `Exporter` (household and account targets, `files/index.json`, no external content, no trash); prove with `household_export_contains_original_bytes_under_space_paths`, `account_export_contains_only_home` and `export_index_lists_mounts_without_host_paths`
 - [ ] 17.2 Prove the default purge with `module_purge_deletes_all_files_rows_of_household` and `module_purge_leaves_mount_directory_untouched`
+- [ ] 17.3 Amend identity's household hard-delete job (D20, F34): before deleting the `core.households` row, run every compiled-in module's `PurgeHook` or default purge in host-minted `HouseholdTx`s for that household, in batches, and delete the row only when every module schema is empty for it; prove with `hard_delete_removes_files_rows_before_household_row`, `hard_delete_resumes_module_purge_after_crash` and `hard_delete_leaves_other_households_rows`
 
 ## 18. MCP read tools and resource
 
@@ -193,6 +194,8 @@ Requires: core-foundation group 17 ("Household modules: REST and MCP (`stube`)")
 
 ## 26. External mounts: scanning
 
+Requires: files group 34 ("Core: writes from job and event scopes").
+
 - [ ] 26.1 Implement `files.mount-scan` (walk, skip symlinks, special files, other filesystems and non-UTF-8 names, batches of 500, resumable); prove with `scan_creates_rows_without_blobs_and_created_events`, `scan_skips_symlink_to_etc`, `scan_skips_fifo_and_device_nodes` and `scan_resumes_after_crash_without_duplicates`
 - [ ] 26.2 Detect changes and moves (`content_version`, inode-based moves); prove with `overwritten_file_emits_updated_content`, `renamed_on_host_emits_moved_with_same_id` and `removed_on_host_emits_deleted`
 - [ ] 26.3 Implement `POST /mounts/{id}/scan` and the periodic scheduler; prove with `member_cannot_rescan`, `rescan_retry_with_same_key_queues_one_job` and `scan_interval_elapsed_enqueues_scan`
@@ -207,7 +210,7 @@ Requires: core-foundation group 17 ("Household modules: REST and MCP (`stube`)")
 ## 28. Web UI: bundle, views and live updates
 
 Requires: jobs-and-events group 16 ("SSE stream basics").
-Also requires: client-architecture, planned groups "Module UI contract and TypeScript SDK" and "Module bundle serving and manifest endpoint".
+Requires: client-architecture group 4 ("`@stube/sdk`: contract and helpers"), client-architecture group 17 ("Shell implementation of `ModuleContext`"), client-architecture group 7 ("`WebBundle` contribution and `stube-web-embed`"), client-architecture group 9 ("`stube-web`: bundle serving and validation"), client-architecture group 10 ("UI manifest endpoint").
 
 - [ ] 28.1 Scaffold the Files bundle (Svelte 5, Vite, TypeScript) implementing `mount(el, ctx)`, embedded in the crate and served under `/ui/modules/files/<hash>.js`; prove with `two_windows_keep_independent_state` and `bundle_route_404_when_module_disabled`
 - [ ] 28.2 Build the sidebar, breadcrumbs, virtualised list and grid, details panel and empty/loading/error states with design tokens; prove with component tests `list_renders_10000_rows_virtualised`, `error_state_shows_problem_title` and `dot_files_hidden_unless_show_hidden`
@@ -215,7 +218,7 @@ Also requires: client-architecture, planned groups "Module UI contract and TypeS
 
 ## 29. Web UI: upload, drag and drop, keyboard
 
-Also requires: client-architecture, planned groups "Module UI contract and TypeScript SDK" and "Window manager, dock and notifications tray".
+Requires: client-architecture group 4 ("`@stube/sdk`: contract and helpers"), client-architecture group 17 ("Shell implementation of `ModuleContext`"), client-architecture group 19 ("Window manager"), client-architecture group 20 ("Dock, launcher apps and account menu"), client-architecture group 35 ("Notifications tray and Web Push").
 
 - [ ] 29.1 Implement drop, picker and paste of files and folders, folder creation and the resumable upload queue as a background surface (3 parallel, BLAKE3 in a worker, pause, resume, retry, cancel); prove with `dropped_folder_tree_is_recreated`, `interrupted_upload_resumes_from_server_offset`, `queue_survives_window_close` and `quota_error_pauses_queue`
 - [ ] 29.2 Implement drag between windows with `application/x-stube-object`; prove with `drag_between_windows_moves_files` and `ctrl_drop_of_files_id_from_other_module_copies`
@@ -223,7 +226,8 @@ Also requires: client-architecture, planned groups "Module UI contract and TypeS
 
 ## 30. Web UI: open-with, sharing, link mode, phone layout
 
-Also requires: client-architecture, planned groups "Module UI contract and TypeScript SDK" and "Public share page and mobile collapse".
+Requires: client-architecture group 4 ("`@stube/sdk`: contract and helpers"), client-architecture group 17 ("Shell implementation of `ModuleContext`"), client-architecture group 26 ("Compact mode").
+TODO-REQUIRES: client-architecture ("Public share page")
 
 - [ ] 30.1 Implement open-object dispatch, the "Open with" menu and the built-in viewer (text, PDF, image, audio, video, download otherwise); prove with `opening_audio_delegates_to_music`, `unknown_type_offers_download_only`
 - [ ] 30.2 Implement the sharing panel through `/api/v1/shares` and `/api/v1/share-links`; prove with `create_link_shows_url_once` and `share_actions_hidden_without_share_permission`
@@ -242,3 +246,56 @@ Requires: api-gateway group 17 ("Client generation, stube_core switch, CI (scope
 - [ ] 32.1 Add an end-to-end test: upload, share, link download, WebDAV read, trash, restore, export; prove with `files_end_to_end_family_flow`
 - [ ] 32.2 Run `make check` and fix every finding
 - [ ] 32.3 Run the project `verify` skill against a throwaway server with Files enabled and one external mount, and record the result in the PR
+
+## 33. Core: content reads declaration and `read_for`
+
+Requires: files group 2 ("Core: object content service"), authorization group 4 ("Check evaluation").
+
+- [ ] 33.1 Add `Manifest.content_reads` (const builder, default empty, WIT `content-reads`) and refuse reads of undeclared types in the `Content` service; prove with `read_of_undeclared_type_is_forbidden`, `subscriber_without_declaration_is_forbidden` and `own_type_needs_no_declaration`
+- [ ] 33.2 Add `content_reads` to the items of `GET /api/v1/household/modules` and `core_list_modules`; prove with `household_modules_item_lists_content_reads` and the existing parity case still passing
+- [ ] 33.3 Add `Content::read_for(scope, object, via, range)` (principal scopes only, `view` on `via`, direct tuple from `via` to `object`, logged and counted); prove with `album_viewer_reads_source_through_asset`, `read_for_without_relation_is_not_found`, `read_for_without_view_on_via_is_not_found`, `read_for_from_job_scope_is_forbidden` and `read_for_via_of_other_module_is_forbidden`
+- [ ] 33.4 Specify `meta.etag` for Files' source (content version plus hash prefix for managed files, hashed stat tuple for external ones); prove with `rename_keeps_content_etag` and `replace_changes_content_etag`
+
+## 34. Core: writes from job and event scopes
+
+Requires: authorization group 3 ("Tuple store, RLS and writes"), blob-storage group 5 ("Reference, release and charges"), jobs-and-events group 1 ("Contracts in stube-sdk").
+
+- [ ] 34.1 Bind `ctx.authz()` to the calling module and add `Authz::write_scoped` and `remove_object_scoped` (job or event actor of the transaction's household, object types of the calling module only, `actor_type = 'system'`, client `module:<id>`); prove with `scan_job_writes_parent_tuple_audited_as_system`, `scoped_write_on_foreign_type_is_forbidden`, `scoped_write_with_request_scope_is_forbidden`, `scoped_write_of_other_household_scope_is_refused` and `scoped_remove_object_revokes_links_and_bumps_epoch`
+- [ ] 34.2 Add `Blobs::reference_scoped` accepting only a `PutReceipt` from the same module and household, charged to the household; prove with `job_put_then_reference_scoped_charges_household`, `reference_scoped_with_foreign_receipt_is_not_found` and `retried_job_reference_is_idempotent`
+- [ ] 34.3 Add the WIT mapping (`blobs.reference-scoped`, host-side dispatch of guest `authz.write` from job scopes) and update `.claude/skills/stube-module/SKILL.md` (scoped writes from jobs and subscribers); prove with `wit_documents_contain_reference_scoped` and `make spec-check` passing
+
+## 35. Core: instance-admin routes and module instance settings
+
+Requires: api-gateway group 3 ("stube-gateway: route table and mounts (scope `server`)"), api-gateway group 6 ("stube-gateway: authentication and scopes (scope `server`)"), core-foundation group 20 ("Settings (`stube-sdk`, `stube-db`, `stube`)").
+
+- [ ] 35.1 Add `RouteSpec.instance_admin` and mount such routes under `/api/v1/admin/<module>/` (`instance:admin`, step-up for unsafe methods, no household binding, `GET`/`PUT`/`DELETE` only, `Idempotency-Key` ignored, OpenAPI tag `admin`); prove with `instance_admin_route_serves_token_without_household`, `household_owner_on_instance_admin_route_is_forbidden`, `stale_auth_put_is_step_up_required` and `post_instance_admin_route_fails_startup`
+- [ ] 35.2 Add `core.module_instance_settings` (instance scope only), the `InstanceSettingsSchema` contribution and `ctx.instance_settings()` (`get` own document cached 5 s, `put` only for `instance:admin`, schema-validated); prove with `module_reads_only_its_own_instance_settings`, `put_without_instance_admin_is_forbidden`, `invalid_instance_settings_is_validation_with_pointer` and `setting_change_visible_within_five_seconds`
+- [ ] 35.3 Update `.claude/skills/stube-core-extension/SKILL.md` and `.claude/skills/stube-module/SKILL.md` with instance-admin routes and instance settings; prove with `make spec-check` passing
+
+## 36. Instance-admin mount API
+
+Requires: files group 35 ("Core: instance-admin routes and module instance settings"), files group 25 ("External mounts: attach and administration").
+
+- [ ] 36.1 Narrow the mount id rule to `^[a-z0-9][a-z0-9-]{0,23}$` and make `households` optional (default none); prove with `mount_id_longer_than_24_fails_validation` and `mount_without_households_is_allowed_for_nobody`
+- [ ] 36.2 Implement `GET /api/v1/admin/files/mounts` and `PUT /api/v1/admin/files/mounts/{id}/households` with the `InstanceSettingsSchema`; prove with `instance_admin_lists_mounts_with_effective_households`, `put_households_lets_household_attach`, `household_admin_on_instance_mount_route_is_forbidden`, `put_households_for_unknown_mount_is_not_found` and `repeated_put_keeps_same_list`
+- [ ] 36.3 Make `files.mount-recover` re-read effective households and mark removed households' attachments `unavailable`; prove with `household_removed_by_admin_becomes_unavailable_within_five_minutes`
+
+## 37. Notifications
+
+Requires: files group 16 ("Resolver, client surface, settings and member departure"), files group 27 ("External mounts: watching, loss and detach").
+TODO-REQUIRES: notifications-and-outbound ("`stube-notify`: kinds, preferences resolution and `Notify::send`")
+
+- [ ] 37.1 Declare the `notify` capability and contribute `files.mount-unavailable` (category `storage`) and `files.shared-with-you` (category `sharing`, core's title and defaults); prove with `files_kinds_agree_with_core_sharing_category`
+- [ ] 37.2 Send `files.mount-unavailable` to owners and admins when an attachment becomes `unavailable` or `removal_held`; prove with `unavailable_mount_notifies_owners_and_admins_once` and `members_get_no_mount_notification`
+- [ ] 37.3 Implement subscriber `files.notify-share` on `dev.stube.core.share.created` for `files/*` objects (account or group members, minus sharer, intersected with `list_subjects(view)`, household-wide shares notify nobody, dedup by share id); prove with `folder_share_notifies_recipient_not_sharer`, `household_wide_share_notifies_nobody`, `recipient_who_cannot_view_gets_nothing` and `redelivered_share_event_yields_one_notification`
+
+## 38. Reconciliation: events, listings, conflicts and links
+
+Requires: files group 12 ("Events and snapshot source"), files group 7 ("Listing, stat and folder creation REST"), files group 8 ("Create and replace files from uploads").
+
+- [ ] 38.1 Publish folder event data with `old_path` and `old_parent` on moves and renames; prove with `folder_move_event_carries_old_path_and_old_parent`, `folder_rename_event_carries_old_path` and `ancestor_move_publishes_no_file_events`
+- [ ] 38.2 Add `blake3` to file items in listings, stat and batch stat; prove with `listing_items_carry_blake3_for_managed_files` and `external_items_have_null_blake3`
+- [ ] 38.3 Add `on_conflict: "skip_if_same"`; prove with `skip_if_same_returns_existing_identical_file`, `skip_if_same_with_other_hash_is_name_conflict`, `skip_if_same_by_viewer_is_forbidden` and `skip_if_same_retry_returns_stored_200`
+- [ ] 38.4 Set resolver `deep_link` to the module-qualified route and `web_url` to `<public_url>/app<deep_link>`; prove with `web_url_uses_app_path`
+- [ ] 38.5 Move the upload queue to module scope with `ctx.progress`; prove with `upload_queue_does_not_touch_background_surfaces` and `upload_progress_reported_through_ctx_progress`
+- [ ] 38.6 Regenerate `server/openapi.json` and the Dart client for the new fields and routes, then run `make check` and the `verify` skill; prove with `make api-check` passing

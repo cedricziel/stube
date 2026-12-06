@@ -18,7 +18,10 @@ Files is the first MVP must-have and the source of truth for bytes (MVP brief, d
 - **Search and activity.** `SearchSource`s for files and folders (name, path, and text content of small text files; facets for type, space and ancestors) and activity entries for user actions.
 - **Portability.** An `Exporter` writing the household's or account's managed files as plain files under `files/<space>/…` with a `files/index.json`; external mounts are listed, not copied.
 - **External storage mounts** exactly as decision 3 describes: the instance admin configures `[modules.files.external_mounts.<id>]` (host path, read-only, allowed households); a household admin attaches an allowed mount as a folder; a scan job (periodic plus inotify where available) creates rows that point at paths, not blobs, and emits the same `files.file.*` events. Read-only. Opens go through a beneath-only, no-symlink resolver; the scan never follows symlinks or crosses filesystems; a mount that disappears becomes `unavailable` instead of deleting its rows, and a scan that would remove most entries waits for an admin.
-- **SDK addition (core).** A new contribution kind `ContentSource` and a `ctx.content()` service so a module can read the bytes of another module's object by global ID without calling it. Files contributes the source for `files/file`; Photos and Music need it to read external files, which have no blob (amends core-foundation and blob-storage; additive, contract minor bump).
+- **SDK addition (core).** A new contribution kind `ContentSource` and a `ctx.content()` service so a module can read the bytes of another module's object by global ID without calling it. Files contributes the source for `files/file`; Photos and Music need it to read every file, including external files, which have no blob. Reads require an explicit `content_reads` manifest declaration shown to household admins, and `read_for` serves a principal through a related object of the reading module (Photos' album viewers). Amends core-foundation and blob-storage; additive, next contract minor.
+- **Writes from job and event scopes (core).** `Authz::write_scoped`, `Authz::remove_object_scoped` and `Blobs::reference_scoped` (receipt only) let module jobs and subscribers write tuples for their own types and attach blobs they stored; Files, Photos and Music need them (amends authorization and blob-storage).
+- **Instance-admin routes and instance settings (core).** Modules can serve `instance:admin` routes under `/api/v1/admin/<module>/` and keep one instance-wide settings document; Files uses them so an instance admin can allow households to use a mount from the Admin app (amends api-gateway and core-foundation).
+- **Notifications.** Kinds `files.mount-unavailable` (to household admins) and `files.shared-with-you`.
 - **Web UI bundle** (`/ui/modules/files/<hash>.js`) behind client-architecture's module UI contract: space sidebar, list and grid views, breadcrumbs, details panel, trash, shared with me, mount administration; drag-and-drop upload of files and folders with a resumable upload queue that outlives the window; drag between windows with `application/x-stube-object`; a complete keyboard model; open-with by MIME type.
 
 ## Capabilities
@@ -26,6 +29,8 @@ Files is the first MVP must-have and the source of truth for bytes (MVP brief, d
 ### New Capabilities
 
 - `object-content`: the SDK contract and core service for reading another module's object content by global ID (core addition).
+- `scoped-writes`: authorization tuple writes and blob references from job and event scopes (core addition).
+- `instance-admin-routes`: module routes for instance admins and module instance settings (core addition).
 - `files-tree`: spaces, folders, files, names, listing, stat, create folder, rename, move and copy, REST and MCP.
 - `files-content`: creating and replacing file content from resumable uploads or MCP, downloads with ranges, folder archives, the MCP resource.
 - `files-trash`: delete to trash, trash listing, restore, permanent deletion, emptying and retention.
@@ -42,7 +47,7 @@ None. Amendments to other changes are listed in design.md under "Amends" and "Cr
 
 ## Placement
 
-Files is a module (`stube-files`). Two parts are not: `stube-dav` is a pure helper crate with no service access (R58), and `object-content` is a core addition to `stube-sdk` plus a core service. The core addition is needed by Photos and Music, which must read the bytes of files that live on external mounts and have no blob (decision 3), and later by any module deriving data from another module's content.
+Files is a module (`stube-files`). Two parts are not: `stube-dav` is a pure helper crate with no service access (R58), and three core additions: `object-content`, needed by Photos and Music, which must read the bytes of files that live on external mounts and have no blob (decision 3); `scoped-writes`, needed by Files, Photos and Music, whose jobs and subscribers write tuples and attach blobs; and `instance-admin-routes`, which serves the cross-cutting concern of instance administration (brief decision 10) and is first used by Files' mount allow list.
 
 ## REST endpoints and MCP surface
 
@@ -71,6 +76,8 @@ All paths are relative to `/api/files/v1` unless absolute.
 | DELETE          | `/spaces/{space_id}/trash`             | Empty trash (202, job)                                            | `files_empty_trash`                        |
 | GET             | `/spaces/{space_id}/changes`           | JMAP-style changes                                                | REST only (client sync)                    |
 | GET             | `/search`                              | Search names and text within Files, optionally below a folder     | `files_search`                             |
+| GET             | `/api/v1/admin/files/mounts` (absolute) | Configured mounts with households (instance admin)             | REST only (administration)                 |
+| PUT             | `/api/v1/admin/files/mounts/{id}/households` (absolute) | Set the admin-allowed households (instance admin, step-up) | REST only (administration) |
 | GET             | `/mounts/available`                    | Configured mounts this household may attach (household admin)     | REST only (administration)                 |
 | GET, POST       | `/mounts`                              | List or attach mounts (household admin)                           | REST only (administration)                 |
 | GET, DELETE     | `/mounts/{id}`                         | Mount status, or detach (household admin)                         | REST only (administration)                 |
@@ -104,7 +111,7 @@ Sharing and share links use authorization's existing `/api/v1/shares` and `/api/
 ## Impact
 
 - New crates `stube-files` (module) and `stube-dav` (helper); `stube` gains the `files` Cargo feature (default on) and wires the `ContentSource` service.
-- `stube-sdk` gains `ContentSource`, `ContentRead`, `ContentMeta`, the `Content` service trait and `ModuleCtx::content()` (additive; `MODULE_CONTRACT_VERSION` minor bump).
+- `stube-sdk` gains `ContentSource`, `ContentRead`, `ContentMeta`, the `Content` service trait and `ModuleCtx::content()`, `Manifest.content_reads`, `Authz::write_scoped`/`remove_object_scoped`, `Blobs::reference_scoped`, `RouteSpec.instance_admin`, `InstanceSettingsSchema` and `ctx.instance_settings()` (all additive; next minor of `MODULE_CONTRACT_VERSION`). Schema `core` gains `module_instance_settings`.
 - New schema `m_files` (spaces, nodes, mounts, mount scan state, WebDAV locks and dead properties).
 - New configuration `[modules.files]` with `external_mounts`.
 - The OpenAPI document gains the endpoints above; the Dart client is regenerated.

@@ -103,7 +103,7 @@ Live managed siblings SHALL be unique by NFC case-folded name. A colliding creat
 
 ### Requirement: Folder listing
 
-`GET /api/files/v1/folders/{id}/children` SHALL return the live children the caller can view (folders first, then files), sorted by `sort` (`name`, `modified`, `size`; default `name`) and `order`, paginated with sealed cursors (default 50, at most 200), with the space's current `state`. Items SHALL carry `id`, `kind`, `name`, `size`, `media_type`, `modified_at`, `modified_by`, `version`, `origin` and, for external items, `available`. `files_list` SHALL return the same items.
+`GET /api/files/v1/folders/{id}/children` SHALL return the live children the caller can view (folders first, then files), sorted by `sort` (`name`, `modified`, `size`) and `order`, paginated with sealed cursors (default 50, at most 200), with the space's current `state`. Items SHALL carry `id`, `kind`, `name`, `size`, `media_type`, `modified_at`, `modified_by`, `version`, `origin`, `blake3` and `available`. `files_list` SHALL return the same items.
 
 #### Scenario: Paging through a large folder
 
@@ -289,3 +289,26 @@ A folder copy of at most 500 nodes SHALL complete in the request with 201; a lar
 - **WHEN** a member copies a folder holding 2 000 files
 - **THEN** the response is 202 with the new folder and a job ID, and when the job is done the new folder holds 2 000 files
 
+### Requirement: Skip identical uploads
+
+File creation SHALL accept `on_conflict: "skip_if_same"`: when the colliding sibling is a managed file with the same BLAKE3 hash as the new content, the server SHALL answer 200 with that file and change nothing; otherwise it SHALL answer as `fail` does.
+
+#### Scenario: Backup retry of the same photo
+
+- **WHEN** the Photos app posts `IMG_1.jpg` with `on_conflict: "skip_if_same"` and the folder already holds `IMG_1.jpg` with the same hash
+- **THEN** the response is 200 with the existing file, no event is published and no file is added
+
+#### Scenario: Same name, different content
+
+- **WHEN** the existing `IMG_1.jpg` has a different hash
+- **THEN** the response is 409 with problem type `urn:stube:problem:files:name-conflict` and `existing` set
+
+#### Scenario: Skip into a folder without edit
+
+- **WHEN** a viewer of the folder posts with `skip_if_same`
+- **THEN** the response is 403 with problem type `urn:stube:problem:forbidden`, whether or not an identical file exists
+
+#### Scenario: Retried skip
+
+- **WHEN** the client repeats the request with the same `Idempotency-Key`
+- **THEN** the stored 200 is returned
