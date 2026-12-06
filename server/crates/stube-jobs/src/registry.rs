@@ -2,6 +2,7 @@
 //! server and `stube worker` agree on them (D3).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
 
 use stube_sdk::contributions::AllContributions;
 use stube_sdk::jobs::JobKind;
@@ -66,13 +67,13 @@ impl KindRegistry {
         !self.default_off.contains(module)
     }
 
-    /// The kinds that run on `queue`.
+    /// The kinds that run on `queue`, with their leases.
     #[must_use]
-    pub fn kinds_on(&self, queue: &str) -> Vec<String> {
+    pub fn kinds_on(&self, queue: &str) -> BTreeMap<String, Duration> {
         self.kinds
             .values()
             .filter(|info| info.kind.queue == queue)
-            .map(|info| info.kind.kind.clone())
+            .map(|info| (info.kind.kind.clone(), info.kind.lease))
             .collect()
     }
 }

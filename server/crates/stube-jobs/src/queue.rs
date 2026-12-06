@@ -1,0 +1,161 @@
+//! Promotion and claiming, both in instance scope (D4, D5).
+//!
+//! Promotion turns due `scheduled` jobs into `pending` ones and gives each its fair
+//! `vstart`: start-time fair queuing per bucket `(queue, household, priority)`, without a
+//! clock table. A bucket's next job starts at `greatest(tail + 1, head)`, where `head` is
+//! the queue's lowest pending `vstart` and `tail` the bucket's highest; both are single
+//! index probes. The claim takes the lowest `vstart` first.
+
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use stube_db::InstanceTx;
+use stube_sdk::HouseholdId;
+use stube_sdk::jobs::JobId;
+use uuid::Uuid;
+
+/// Jobs promoted per transaction.
+pub const PROMOTE_BATCH: i64 = 500;
+
+/// The promotion statement; `$1` is the batch size. Public for plan tests.
+pub const PROMOTE_SQL: &str = "WITH due AS ( \
+           SELECT id, queue, household_id, priority, run_at FROM core.jobs \
+           WHERE state = 'scheduled' AND run_at <= now() \
+           ORDER BY run_at, id LIMIT $1 FOR UPDATE SKIP LOCKED \
+         ), buckets AS ( \
+           SELECT DISTINCT queue, household_id, priority FROM due \
+         ), starts AS ( \
+           SELECT b.queue, b.household_id, b.priority, coalesce(greatest( \
+             CASE WHEN b.household_id IS NULL THEN \
+               (SELECT j.vstart FROM core.jobs j \
+                WHERE j.state = 'pending' AND j.queue = b.queue AND j.household_id IS NULL \
+                  AND j.priority = b.priority ORDER BY j.vstart DESC NULLS LAST LIMIT 1) \
+             ELSE \
+               (SELECT j.vstart FROM core.jobs j \
+                WHERE j.state = 'pending' AND j.queue = b.queue \
+                  AND j.household_id = b.household_id AND j.priority = b.priority \
+                ORDER BY j.vstart DESC NULLS LAST LIMIT 1) \
+             END + 1, \
+             (SELECT j.vstart FROM core.jobs j \
+              WHERE j.state = 'pending' AND j.queue = b.queue ORDER BY j.vstart LIMIT 1) \
+           ), 0) AS start \
+           FROM buckets b \
+         ), numbered AS ( \
+           SELECT d.id, s.start + row_number() OVER ( \
+             PARTITION BY d.queue, d.household_id, d.priority ORDER BY d.run_at, d.id) - 1 \
+             AS vstart \
+           FROM due d JOIN starts s ON s.queue = d.queue AND s.priority = d.priority \
+             AND s.household_id IS NOT DISTINCT FROM d.household_id \
+         ) \
+         UPDATE core.jobs j SET state = 'pending', vstart = n.vstart, updated_at = now() \
+         FROM numbered n WHERE j.id = n.id \
+         RETURNING j.queue";
+
+/// Makes up to [`PROMOTE_BATCH`] due `scheduled` jobs `pending` with a fair `vstart`
+/// and wakes the claim loops of their queues. Only one promoter works at a time, so two
+/// processes never hand out the same `vstart` twice; the others return 0.
+///
+/// # Errors
+///
+/// The database failed.
+pub async fn promote_due(tx: &mut InstanceTx) -> Result<u64, sqlx::Error> {
+    let leader: bool =
+        sqlx::query_scalar("SELECT pg_try_advisory_xact_lock(hashtext('core.jobs.promote'))")
+            .fetch_one(tx.conn())
+            .await?;
+    if !leader {
+        return Ok(0);
+    }
+    let queues: Vec<String> = sqlx::query_scalar(PROMOTE_SQL)
+        .bind(PROMOTE_BATCH)
+        .fetch_all(tx.conn())
+        .await?;
+    let promoted = queues.len() as u64;
+    let mut woken = queues;
+    woken.sort_unstable();
+    woken.dedup();
+    sqlx::query("SELECT pg_notify('core_jobs', q) FROM unnest($1::text[]) AS q")
+        .bind(&woken)
+        .execute(tx.conn())
+        .await?;
+    Ok(promoted)
+}
+
+/// A job this process now runs, fenced by its claim token.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Claimed {
+    /// The job.
+    pub id: JobId,
+    /// Its household; `None` for instance jobs.
+    pub household: Option<HouseholdId>,
+    /// The kind.
+    pub kind: String,
+    /// The payload, as JSON.
+    pub payload: String,
+    /// This attempt's number, starting at 1.
+    pub attempt: i32,
+    /// The attempt limit.
+    pub max_attempts: i32,
+    /// Fences every later write of this attempt.
+    pub claim_token: Uuid,
+}
+
+type ClaimedRow = (JobId, Option<HouseholdId>, String, String, i32, i32, Uuid);
+
+/// Claims up to `limit` pending jobs of `queue` whose kind is one of `kinds`, each with
+/// its kind's lease, in fair order. Task 4.1 adds the disabled-module and deleted-household
+/// filters.
+///
+/// # Errors
+///
+/// The database failed.
+pub async fn claim(
+    tx: &mut InstanceTx,
+    queue: &str,
+    kinds: &BTreeMap<String, Duration>,
+    limit: i64,
+) -> Result<Vec<Claimed>, sqlx::Error> {
+    // A map: every kind once, each with exactly one lease.
+    let (names, lease_secs): (Vec<&str>, Vec<f64>) = kinds
+        .iter()
+        .map(|(kind, lease)| (kind.as_str(), lease.as_secs_f64()))
+        .unzip();
+    let rows: Vec<ClaimedRow> = sqlx::query_as(
+        // A MATERIALIZED CTE runs the locking subquery once; inside `WHERE id IN (…)` the
+        // planner may run it again per row and claim more than `limit` jobs.
+        "WITH c AS MATERIALIZED ( \
+           SELECT id FROM core.jobs \
+           WHERE state = 'pending' AND queue = $1 AND kind = ANY($2) \
+           ORDER BY vstart, priority DESC, id \
+           LIMIT $4 FOR UPDATE SKIP LOCKED) \
+         UPDATE core.jobs j SET state = 'running', attempt = attempt + 1, \
+                claim_token = gen_random_uuid(), updated_at = now(), \
+                lease_expires_at = now() + make_interval(secs => ( \
+                  SELECT l.secs FROM unnest($2::text[], $3::float8[]) AS l(kind, secs) \
+                  WHERE l.kind = j.kind)) \
+         FROM c WHERE j.id = c.id \
+         RETURNING j.id, j.household_id, j.kind, j.payload::text, j.attempt, \
+                   j.max_attempts, j.claim_token",
+    )
+    .bind(queue)
+    .bind(&names)
+    .bind(&lease_secs)
+    .bind(limit)
+    .fetch_all(tx.conn())
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(
+            |(id, household, kind, payload, attempt, max_attempts, claim_token)| Claimed {
+                id,
+                household,
+                kind,
+                payload,
+                attempt,
+                max_attempts,
+                claim_token,
+            },
+        )
+        .collect())
+}

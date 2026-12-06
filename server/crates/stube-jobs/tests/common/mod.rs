@@ -108,4 +108,49 @@ impl Fixture {
         tx.commit().await.unwrap();
         rows
     }
+
+    /// Enqueues `n` jobs of `kind` for `module` in `household`, in one transaction.
+    pub async fn enqueue_n(
+        &self,
+        module: &'static str,
+        household: HouseholdId,
+        kind: &str,
+        n: usize,
+    ) {
+        let jobs = self.jobs(module);
+        let mut tx = self.tx(module, household).await;
+        for _ in 0..n {
+            stube_sdk::jobs::Jobs::enqueue(
+                &jobs,
+                &mut tx,
+                stube_sdk::jobs::EnqueueRequest::new(kind, "{}"),
+            )
+            .await
+            .unwrap();
+        }
+        tx.commit().await.unwrap();
+    }
+
+    /// Promotes every due job.
+    pub async fn promote(&self) {
+        loop {
+            let mut tx = self.db().instance_tx().await.unwrap();
+            let promoted = stube_jobs::queue::promote_due(&mut tx).await.unwrap();
+            tx.commit().await.unwrap();
+            if promoted == 0 {
+                break;
+            }
+        }
+    }
+
+    /// Claims the next job of `queue` and returns its household.
+    pub async fn claim_one(&self, queue: &str) -> Option<HouseholdId> {
+        let kinds = self.registry.kinds_on(queue);
+        let mut tx = self.db().instance_tx().await.unwrap();
+        let claimed = stube_jobs::queue::claim(&mut tx, queue, &kinds, 1)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        claimed.first().map(|c| c.household.unwrap())
+    }
 }

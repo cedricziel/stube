@@ -60,7 +60,7 @@ CREATE TABLE core.jobs (
   finished_at      timestamptz
 ) WITH (fillfactor = 70, autovacuum_vacuum_scale_factor = 0.02);
 CREATE INDEX jobs_claim   ON core.jobs (queue, vstart, priority DESC, id) WHERE state = 'pending';
-CREATE INDEX jobs_bucket  ON core.jobs (queue, household_id, priority, vstart DESC) WHERE state = 'pending';
+CREATE INDEX jobs_bucket  ON core.jobs (queue, household_id, priority, vstart DESC NULLS LAST) WHERE state = 'pending'; -- NULLS LAST: see D4
 CREATE INDEX jobs_due     ON core.jobs (run_at) WHERE state = 'scheduled';
 CREATE INDEX jobs_running ON core.jobs (queue) WHERE state = 'running';
 CREATE INDEX jobs_admin   ON core.jobs (household_id, state, created_at DESC);
@@ -261,7 +261,7 @@ tail   = max(vstart) over pending jobs in bucket     -- index jobs_bucket
 vstart = tail IS NULL ? head : greatest(tail + 1, head)
 ```
 
-The claim orders by `vstart, priority DESC, id`. Both lookups are single index probes, so enqueue cost is O(log n) and a 100k import is not quadratic.
+The claim orders by `vstart, priority DESC, id`. Both lookups are single index probes, so promotion cost is O(log n) per bucket and a 100k import is not quadratic. The tail lookup orders by `vstart DESC NULLS LAST`, which only `jobs_bucket` provides: a backward scan of `jobs_claim` would otherwise match the order, and with one household's backlog in the statistics the planner picks it and walks the whole queue for an idle household. Promotion holds `pg_try_advisory_xact_lock` on one key, so concurrent promoters never hand out the same `vstart` twice; a process that does not get the lock skips that round.
 
 - **Backlog:** a household with a backlog has `tail` far ahead of `head`.
 - **Idle household:** a household with nothing pending lands at `head`, so its job is claimed after at most one job per other household tied there.
@@ -281,16 +281,18 @@ Alternatives rejected:
 Each process runs one claim loop per queue it serves, with `concurrency` permits, configured as `[jobs.queues.<q>] concurrency = 4, run_in = "serve" | "worker"`. A loop waits for a free permit and a wakeup: `LISTEN core_jobs`, or a 1 s poll. Then, in `InstanceTx`:
 
 ```sql
+WITH c AS MATERIALIZED (  -- runs once; inside `WHERE id IN (…)` it may run per row and overshoot LIMIT
+  SELECT c.id FROM core.jobs c
+  WHERE c.state='pending' AND c.queue=$q AND c.kind = ANY($known_kinds)
+    AND (c.household_id IS NULL OR NOT EXISTS (SELECT 1 FROM core.household_modules m
+         WHERE m.household_id=c.household_id AND m.module_id=c.module AND NOT m.enabled))
+    AND (c.household_id IS NULL OR NOT EXISTS (SELECT 1 FROM core.households h
+         WHERE h.id=c.household_id AND h.deleted_at IS NOT NULL))  -- D9
+  ORDER BY c.vstart, c.priority DESC, c.id
+  LIMIT $free_permits FOR UPDATE SKIP LOCKED)
 UPDATE core.jobs j SET state='running', attempt=attempt+1, claim_token=gen_random_uuid(),
-       lease_expires_at = now() + make_interval(secs => $lease), updated_at = now()
-WHERE id IN (SELECT c.id FROM core.jobs c
-             WHERE c.state='pending' AND c.queue=$q AND c.kind = ANY($known_kinds)
-               AND (c.household_id IS NULL OR NOT EXISTS (SELECT 1 FROM core.household_modules m
-                    WHERE m.household_id=c.household_id AND m.module=c.module AND NOT m.enabled))
-               AND (c.household_id IS NULL OR NOT EXISTS (SELECT 1 FROM core.households h
-                    WHERE h.id=c.household_id AND h.deleted_at IS NOT NULL))  -- D9
-             ORDER BY c.vstart, c.priority DESC, c.id
-             LIMIT $free_permits FOR UPDATE SKIP LOCKED)
+       lease_expires_at = now() + make_interval(secs => $lease_of_kind), updated_at = now()
+FROM c WHERE j.id = c.id
 RETURNING id, household_id, kind, payload, attempt, max_attempts, claim_token;
 ```
 
