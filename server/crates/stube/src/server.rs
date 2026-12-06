@@ -484,7 +484,7 @@ fn route_table_and_authz(
     shell: &stube_web::Shell,
 ) -> (
     stube_gateway::RouteTable,
-    Arc<stube_authz::engine::Engine>,
+    stube_authz::engine::Engine,
     stube_web::Bundles,
     stube_web::manifest::ManifestBuild,
 ) {

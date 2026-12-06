@@ -126,6 +126,9 @@ async fn fixture() -> Fixture {
     )
     .sealer(Arc::new(PgSealer::new(keys)))
     .household_modules(Arc::new(On))
+    .cursors(Arc::new(stube_gateway::SealedCursors::new(Arc::new(
+        PgSealer::new(KeyRing::generate(1).unwrap().0),
+    ))))
     .build()
     .unwrap();
     let spec = stube_web::manifest::routes(&handle).remove(0);

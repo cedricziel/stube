@@ -2,6 +2,7 @@
 //! caller, operation and query by the [`Cursors`] service.
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use crate::principal::Principal;
 use crate::problem::Problem;
@@ -13,7 +14,7 @@ pub const DEFAULT_LIMIT: u32 = 50;
 pub const MAX_LIMIT: u32 = 200;
 
 /// The `cursor` and `limit` query parameters of a list operation.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PageRequest {
     /// The `next_cursor` of the previous page; absent for the first page.
     pub cursor: Option<String>,
@@ -59,6 +60,26 @@ pub struct Page<T> {
     pub next_cursor: Option<String>,
 }
 
+/// The query fingerprint a cursor is bound to: SHA-256 of `query` as JSON, with object
+/// keys sorted and any top-level `cursor` and `limit` dropped. Pass the operation's
+/// filter parameters, with its `PageRequest` flattened in (`#[serde(flatten)]`) or left
+/// out, so a cursor issued for one filter does not open for another. Use ordered
+/// collections (`Vec`, `BTreeSet`) in it: a `HashSet` serializes in a different order
+/// per request, and its cursors would not open.
+///
+/// # Errors
+///
+/// `internal` (the cause is logged) when `query` does not serialize to JSON.
+pub fn query_fingerprint(query: &impl Serialize) -> Result<[u8; 32], Problem> {
+    let mut params = serde_json::to_value(query).map_err(|e| Problem::internal(&e))?;
+    if let Some(params) = params.as_object_mut() {
+        params.remove("cursor");
+        params.remove("limit");
+    }
+    // `serde_json::Map` keeps its keys sorted, so equal queries give equal bytes.
+    Ok(Sha256::digest(params.to_string()).into())
+}
+
 /// Seals and opens pagination cursors (design §10). A cursor is encrypted and bound to
 /// the caller (account or link), household, operation and query fingerprint, and holds
 /// the keyset of the last item already returned.
@@ -96,6 +117,45 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn query_fingerprint_ignores_paging_and_field_order() {
+        #[derive(Serialize)]
+        struct Query<'a> {
+            folder: &'a str,
+            sort: &'a str,
+            #[serde(flatten)]
+            page: PageRequest,
+        }
+        #[derive(Serialize)]
+        struct Reordered<'a> {
+            sort: &'a str,
+            folder: &'a str,
+        }
+        let query = |cursor: Option<&str>, limit, folder| Query {
+            folder,
+            sort: "name",
+            page: PageRequest {
+                cursor: cursor.map(str::to_owned),
+                limit,
+            },
+        };
+
+        let first = query_fingerprint(&query(None, None, "a")).unwrap();
+        assert_eq!(
+            first,
+            query_fingerprint(&query(Some("c"), Some(10), "a")).unwrap()
+        );
+        assert_eq!(
+            first,
+            query_fingerprint(&Reordered {
+                sort: "name",
+                folder: "a"
+            })
+            .unwrap()
+        );
+        assert_ne!(first, query_fingerprint(&query(None, None, "b")).unwrap());
+    }
 
     #[test]
     fn limit_defaults_to_50_and_clamps_to_200() {

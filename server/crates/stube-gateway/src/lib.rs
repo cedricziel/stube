@@ -6,6 +6,7 @@ mod auth;
 mod compression;
 mod cors;
 mod csrf;
+mod cursors;
 mod deprecation;
 mod errors;
 mod household;
@@ -25,6 +26,7 @@ pub use auth::{MissingVerifier, Verifiers, VerifiersBuilder};
 pub use compression::with_compression;
 pub use cors::{CorsConfig, with_cors};
 pub use csrf::CSRF_HEADER;
+pub use cursors::SealedCursors;
 pub use errors::with_error_rendering;
 pub use household::HouseholdBinding;
 pub use idempotency::{
