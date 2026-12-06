@@ -15,11 +15,22 @@ export function appearanceOf(state: DesktopState): Appearance {
 
 export function withAppearance(
   state: DesktopState,
-  { dock, ...preferences }: Partial<Appearance>,
+  change: Partial<Appearance>,
 ): DesktopState {
+  const { preferences: was, dock } = state;
   return {
     ...state,
-    dock: { ...state.dock, position: dock ?? state.dock.position },
-    preferences: { ...state.preferences, ...preferences },
+    dock: { ...dock, position: change.dock ?? dock.position },
+    preferences: {
+      theme: change.theme ?? was.theme,
+      contrast: change.contrast ?? was.contrast,
+      motion: change.motion ?? was.motion,
+    },
   };
 }
+
+/** Whether `change` touches the theme, not only the dock. */
+export const changesTheme = (change: Partial<Appearance>): boolean =>
+  change.theme !== undefined ||
+  change.contrast !== undefined ||
+  change.motion !== undefined;

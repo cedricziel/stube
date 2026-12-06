@@ -273,6 +273,8 @@ export class Persistence {
   paused = false;
   readonly #options: PersistenceOptions;
   #state: DesktopState;
+  /** The last save failed, so the server lacks a change that the next save must carry. */
+  #failed = false;
   /** The layout the server has, or the one it is about to get. */
   #saved: string;
   #area: wm.Size;
@@ -292,7 +294,7 @@ export class Persistence {
     const { windows, document } = this.#options;
     const unsubscribe = windows.subscribe(() => {
       const { area } = windows.desktop;
-      if (area !== this.#area && this.#timer === undefined) {
+      if (area !== this.#area && this.#timer === undefined && !this.#failed) {
         // A smaller browser window re-clamps the layout; that alone is no reason to store it.
         this.#area = area;
         this.#saved = this.#body();
@@ -344,9 +346,13 @@ export class Persistence {
       });
       if (!response.ok)
         throw new Error(`${PATH} answered ${String(response.status)}`);
+      if (this.#saved === body) this.#failed = false;
     } catch (error) {
       // Unless a newer save started, the next change tries again.
-      if (this.#saved === body) this.#saved = before;
+      if (this.#saved === body) {
+        this.#saved = before;
+        this.#failed = true;
+      }
       console.error(error);
     }
   }

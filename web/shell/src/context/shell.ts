@@ -14,7 +14,11 @@ import { createServices, type ShellTheme } from "./services.ts";
 import { Toasts } from "./toasts.ts";
 import { Windows } from "./windows.ts";
 import type { Appearance, AppearanceAccess } from "@stube/system/settings";
-import { appearanceOf, withAppearance } from "../desktop/appearance.ts";
+import {
+  appearanceOf,
+  changesTheme,
+  withAppearance,
+} from "../desktop/appearance.ts";
 import { openDeepLink } from "../desktop/deeplink.ts";
 import { SYSTEM_MODULES } from "../system.ts";
 import {
@@ -156,7 +160,7 @@ export function createShell(booted: Booted, env: ShellEnv): Shell {
     },
     set(change) {
       desktop = withAppearance(desktop ?? defaultState(modules()), change);
-      env.theme.prefer(desktop.preferences);
+      if (changesTheme(change)) env.theme.prefer(desktop.preferences);
       persistence?.update(desktop);
       const now = appearanceOf(desktop);
       for (const cb of appearanceListeners) cb(now);

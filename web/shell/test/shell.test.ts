@@ -283,13 +283,22 @@ describe("shell services", () => {
     appearance.set({ theme: "dark", dock: "left" });
     expect(theme.scheme).toBe("dark");
     expect(docks).toEqual(["left"]);
-    expect(appearance.current()).toMatchObject({ theme: "dark", dock: "left" });
+
+    // A dock-only change leaves the theme alone.
+    const themes = vi.fn();
+    theme.onChange(themes);
+    appearance.set({ dock: "right" });
+    expect(themes).not.toHaveBeenCalled();
+    expect(appearance.current()).toMatchObject({
+      theme: "dark",
+      dock: "right",
+    });
 
     await vi.advanceTimersByTimeAsync(2000);
     const put = fetch.mock.calls.find(([, init]) => init?.method === "PUT");
     const body = JSON.parse(put?.[1]?.body as string) as DesktopState;
     expect(body.preferences.theme).toBe("dark");
-    expect(body.dock.position).toBe("left");
+    expect(body.dock.position).toBe("right");
   });
 
   it("only_settings_windows_get_appearance", () => {
