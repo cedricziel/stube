@@ -3,6 +3,7 @@
 //! Writes `$OUT_DIR/shell.rs` with `FILES`: every file of the build as `include_bytes!`, or
 //! `None` when the shell was not built, so Rust-only builds need no Node. With
 //! `STUBE_WEB_REQUIRED=1` (the release pipeline) a missing build fails the build instead.
+//! Also writes `$OUT_DIR/shell_svelte.rs`, the Svelte version of the shared runtime.
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -45,6 +46,24 @@ fn main() {
     }
     let out_dir = PathBuf::from(std::env::var_os("OUT_DIR").expect("set by Cargo"));
     std::fs::write(out_dir.join("shell.rs"), out).expect("OUT_DIR is writable");
+
+    // The Svelte version the shell is built with, for the bundle validator.
+    let specifiers = manifest.join("../../../web/packages/sdk/shared-specifiers.json");
+    instruction(&format!("rerun-if-changed={}", specifiers.display()));
+    let list = std::fs::read_to_string(&specifiers).expect("shared-specifiers.json is readable");
+    let svelte = svelte_version(&list).expect("shared-specifiers.json names a Svelte version");
+    std::fs::write(out_dir.join("shell_svelte.rs"), format!("{svelte:?}"))
+        .expect("OUT_DIR is writable");
+}
+
+/// The value of the top-level `"svelte": "<version>"` member of the shared specifiers.
+fn svelte_version(list: &str) -> Option<&str> {
+    let rest = list.split_once("\"svelte\":")?.1.trim_start();
+    let version = rest.strip_prefix('"')?.split_once('"')?.0;
+    version
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+'))
+        .then_some(version)
 }
 
 /// Every regular file under `dir` as (path relative to `root` with `/`, absolute path).

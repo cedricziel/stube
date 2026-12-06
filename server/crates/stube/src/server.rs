@@ -175,6 +175,9 @@ fn validators() -> Validators {
     if let Err(error) = stube_authz::AuthzTypeValidator::register(&mut validators) {
         unreachable!("one validator per kind: {error}");
     }
+    if let Err(error) = stube_web::WebBundleValidator::register(&mut validators) {
+        unreachable!("one validator per kind: {error}");
+    }
     validators
 }
 
@@ -228,7 +231,7 @@ pub async fn serve(
         ..
     } = loaded;
     let order = registry.resolve(&modules_config)?;
-    let (table, authz) = route_table_and_authz(&order);
+    let (table, authz, bundles) = route_table_and_authz(&order);
     let discovery = discovery(&core, &order)?;
     let listener = tokio::net::TcpListener::bind(core.server.listen).await?;
     tracing::info!(addr = %listener.local_addr()?, "stube listening");
@@ -238,7 +241,7 @@ pub async fn serve(
     let metrics = Metrics::new();
     // Requests still running when the shutdown timeout ends are dropped through this.
     let (abort, aborted) = tokio::sync::watch::channel(false);
-    let (identity_pages, identity_routes) = page_routes(&web);
+    let (identity_pages, identity_routes) = page_routes(&web, bundles);
     let routes = health.routes().merge(identity_routes).merge(extra_routes);
     let (gateway, routes) = with_gateway_routes(routes);
     let app = abortable(
@@ -382,21 +385,29 @@ async fn start_identity_and_modules<'a>(
     Ok(Some(identity))
 }
 
-/// The route table and the authorization engine of `order`'s contributions; logs
-/// undeclared capabilities.
+/// The route table, the authorization engine and the web bundles of `order`'s
+/// contributions; logs undeclared capabilities and bundle warnings.
 fn route_table_and_authz(
     order: &stube_sdk::StartupOrder<'_>,
-) -> (stube_gateway::RouteTable, Arc<stube_authz::engine::Engine>) {
+) -> (
+    stube_gateway::RouteTable,
+    Arc<stube_authz::engine::Engine>,
+    stube_web::Bundles,
+) {
     let collected = contributions::collect(order, &validators())
         .unwrap_or_else(|_| unreachable!("`load` validated the same modules and configuration"));
     for warning in &collected.warnings {
         tracing::warn!(%warning, "undeclared capability");
     }
+    for warning in stube_web::bundle_warnings(&collected.contributions) {
+        tracing::warn!(%warning, "web bundle");
+    }
+    let bundles = stube_web::Bundles::from_contributions(&collected.contributions);
     let table = stube_gateway::RouteTable::build(&collected.contributions)
         .unwrap_or_else(|_| unreachable!("`load` built the same route table"));
     let authz = crate::ctx::authz_engine(&collected.contributions)
         .unwrap_or_else(|_| unreachable!("`load` compiled the same authorization schema"));
-    (table, authz)
+    (table, authz, bundles)
 }
 
 /// `routes` with the gateway behind them, mounted before startup (handlers need their
@@ -425,10 +436,10 @@ fn discovery(
 
 /// The page routes outside the `/api` route table: identity's pages, mounted before
 /// startup (they need the database) and filled in by [`start_identity`], and the web
-/// shell, which serves code, not data, and needs nothing.
-fn page_routes(web: &stube_web::Web) -> (LateRouter, axum::Router) {
+/// shell and the modules' web bundles, which serve code, not data, and need nothing.
+fn page_routes(web: &stube_web::Web, bundles: stube_web::Bundles) -> (LateRouter, axum::Router) {
     let pages = LateRouter::default();
-    let mut routes = web.router();
+    let mut routes = web.router(bundles);
     for path in stube_identity::PAGE_PATHS {
         routes = routes.route_service(path, pages.clone());
     }

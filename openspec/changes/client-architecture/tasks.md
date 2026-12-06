@@ -67,9 +67,9 @@ Requires: core-foundation group 3 ("Configuration (`stube`)"); core-foundation g
 
 Requires: core-foundation group 5 ("Contributions registry and core pseudo-module (`stube-sdk`, `stube`)")
 
-- [ ] 9.1 Register the `WebBundle` validator (design D5 rules); prove with failing tests `validator::tests::refuses_contract_mismatch`, `refuses_svelte_mismatch_naming_both_versions`, `refuses_path_escape`, `refuses_missing_entry`, `refuses_foreign_module_id`, `refuses_unknown_background_slot`, `unbuilt_bundle_only_warns`, `second_autostart_mini_player_only_warns`.
-- [ ] 9.2 Serve `/ui/modules/{id}/{file}` with the content-type allow-list and immutable caching, 404 for unknown files and instance-disabled modules; prove with failing tests `bundles::tests::entry_is_text_javascript_immutable`, `unknown_file_is_404`, `instance_disabled_module_is_404`.
-- [ ] 9.3 Serve `/manifest.webmanifest` and `/sw.js` from the shell build; prove with failing tests `pwa::tests::manifest_scope_and_start_url_are_root`, `pwa::tests::service_worker_is_no_cache`.
+- [x] 9.1 Register the `WebBundle` validator (design D5 rules); prove with failing tests `validator::tests::refuses_contract_mismatch`, `refuses_svelte_mismatch_naming_both_versions`, `refuses_path_escape`, `refuses_missing_entry`, `refuses_foreign_module_id`, `refuses_unknown_background_slot`, `unbuilt_bundle_only_warns`, `second_autostart_mini_player_only_warns`.
+- [x] 9.2 Serve `/ui/modules/{id}/{file}` with the content-type allow-list and immutable caching, 404 for unknown files and instance-disabled modules; prove with failing tests `bundles::tests::entry_is_text_javascript_immutable`, `unknown_file_is_404`, `instance_disabled_module_is_404`.
+- [x] 9.3 Serve `/manifest.webmanifest` and `/sw.js` from the shell build; prove with failing tests `pwa::tests::manifest_scope_and_start_url_are_root`, `pwa::tests::service_worker_is_no_cache`.
 
 ## 10. UI manifest endpoint
 

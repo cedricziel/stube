@@ -9,6 +9,7 @@ import {
   shellRuntime,
   type RuntimeOptions,
 } from "./runtime.ts";
+import { webAppManifestPlugin } from "./pwa.ts";
 
 export type ShellBuildOptions = RuntimeOptions;
 
@@ -21,6 +22,7 @@ export function shellConfig(options: ShellBuildOptions = {}): InlineConfig {
     plugins: [
       svelte({ configFile: false }),
       shellRuntime(list, options),
+      webAppManifestPlugin(),
       stubeDev(),
     ],
     build: {
