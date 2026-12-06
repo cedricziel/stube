@@ -3,6 +3,7 @@
  * per section until the generated client (group 5) covers these endpoints.
  */
 import { type ApiAccess, type ModuleContext, ProblemError } from "@stube/sdk";
+import { onDestroy } from "svelte";
 
 export interface CallOptions {
   /** Sent as JSON. */
@@ -142,3 +143,42 @@ export async function copyText(
     ctx.toast(what.failed, { kind: "error" });
   }
 }
+
+/**
+ * A signal that aborts when the window closes or the calling section is destroyed, as the
+ * window may stay open with another section. Call it while the component initialises.
+ */
+export function sectionSignal(windowSignal: AbortSignal): AbortSignal {
+  const closed = new AbortController();
+  onDestroy(() => {
+    closed.abort();
+  });
+  return AbortSignal.any([windowSignal, closed.signal]);
+}
+
+/** Resolves after `ms`, or rejects with the abort reason once `signal` aborts. */
+export function pause(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    if (signal.aborted) {
+      reject(signal.reason as Error);
+      return;
+    }
+    const abort = () => {
+      clearTimeout(timer);
+      reject(signal.reason as Error);
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", abort);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", abort, { once: true });
+  });
+}
+
+/**
+ * Whether the server answered `problem` and stored that answer under the request's
+ * Idempotency-Key, so a retry needs a new key. An unanswered request, a server failure or a
+ * request still running (409) keeps its key, so the retry is the same request.
+ */
+export const isStoredRefusal = (problem: ProblemError): boolean =>
+  problem.status > 0 && problem.status < 500 && problem.status !== 409;

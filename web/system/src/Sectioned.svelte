@@ -2,7 +2,7 @@
   import type { ModuleContext } from "@stube/sdk";
   import { untrack } from "svelte";
   import AppFrame from "./AppFrame.svelte";
-  import { type Sections, sectionAt } from "./sections.ts";
+  import { type Sections, sectionAt, visibleTo } from "./sections.ts";
 
   let {
     ctx,
@@ -21,10 +21,11 @@
       path = route.path;
     }),
   );
-  const section = $derived(sectionAt(sections, path));
+  const shown = $derived(visibleTo(sections, ctx.session.role));
+  const section = $derived(sectionAt(shown, path));
 </script>
 
-<AppFrame {ctx} {label} {sections} current={section}>
+<AppFrame {ctx} {label} sections={shown} current={section}>
   {#key section}
     <section.view {ctx} />
   {/key}

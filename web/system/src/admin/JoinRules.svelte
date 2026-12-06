@@ -2,7 +2,13 @@
   import type { ModuleContext, ProblemError } from "@stube/sdk";
   import { Button, Select, TextField } from "@stube/ui";
   import { SvelteSet } from "svelte/reactivity";
-  import { asProblem, call, explain, formMessage } from "../api.ts";
+  import {
+    asProblem,
+    call,
+    explain,
+    formMessage,
+    isStoredRefusal,
+  } from "../api.ts";
   import Loaded from "../Loaded.svelte";
   import type { JoinRule, JoinRules, TrustedProvider } from "./api.ts";
   import { ROLE_LABELS } from "./roles.ts";
@@ -98,10 +104,7 @@
       );
     } catch (error) {
       problem = asProblem(error);
-      // The server stores a refusal under its key; only an unanswered request, a server
-      // failure or one still running (409) keeps the key for the next try.
-      if (problem.status > 0 && problem.status < 500 && problem.status !== 409)
-        keyFor = "";
+      if (isStoredRefusal(problem)) keyFor = "";
     } finally {
       adding = false;
     }

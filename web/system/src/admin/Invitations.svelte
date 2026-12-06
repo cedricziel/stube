@@ -2,7 +2,13 @@
   import type { ModuleContext } from "@stube/sdk";
   import { SvelteSet } from "svelte/reactivity";
   import { Button, Select, TextField } from "@stube/ui";
-  import { asProblem, call, copyText, listAll } from "../api.ts";
+  import {
+    asProblem,
+    call,
+    copyText,
+    isStoredRefusal,
+    listAll,
+  } from "../api.ts";
   import { dateTime } from "../format.ts";
   import Loaded from "../Loaded.svelte";
   import type { CreatedInvitation, Invitation } from "./api.ts";
@@ -78,11 +84,7 @@
     } catch (error) {
       const problem = asProblem(error);
       failure = problem.title;
-      // The server stores refusals under their key: only an unanswered request or a server
-      // failure keeps it for the next try.
-      // A 409 means the request with this key is still running.
-      if (problem.status > 0 && problem.status < 500 && problem.status !== 409)
-        keyFor = "";
+      if (isStoredRefusal(problem)) keyFor = "";
     } finally {
       creating = false;
     }
