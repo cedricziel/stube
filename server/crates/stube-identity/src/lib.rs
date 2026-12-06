@@ -74,6 +74,9 @@ pub struct ServerSettings {
     pub data_dir: std::path::PathBuf,
     /// `server.trusted_proxies`.
     pub trusted_proxies: Vec<ipnet::IpNet>,
+    /// The enabled modules (not `core`), whose `<id>:read` and
+    /// `<id>:write` scopes clients may request.
+    pub modules: std::collections::BTreeSet<String>,
 }
 
 impl ServerSettings {
@@ -85,6 +88,7 @@ impl ServerSettings {
             public_url,
             data_dir,
             trusted_proxies: Vec::new(),
+            modules: std::collections::BTreeSet::new(),
         }
     }
 }
@@ -105,6 +109,12 @@ pub enum StartError {
     /// The first-party OAuth clients could not be written.
     #[error(transparent)]
     Clients(#[from] oauth::clients::ClientError),
+    /// The outbound client for client metadata documents could not be built.
+    #[error(transparent)]
+    Egress(#[from] egress::EgressError),
+    /// The household transactions of the core tables could not be set up.
+    #[error(transparent)]
+    Db(#[from] stube_db::DbError),
 }
 
 /// How often expired throttle counters are deleted.
@@ -118,6 +128,7 @@ pub const PAGE_PATHS: &[&str] = &[
     "/login",
     "/login/{*rest}",
     "/logout",
+    "/oauth/authorize",
     "/setup",
     "/account/security",
     "/account/security/{*rest}",
@@ -195,6 +206,24 @@ impl Identity {
             clock.clone(),
             client_ip.clone(),
         );
+        // Client metadata documents are fetched only through the guarded
+        // client, which also refuses `identity.egress_deny`.
+        let cimd = oauth::cimd::Cimd::new(
+            clients.clone(),
+            std::sync::Arc::new(egress::Egress::new(config.egress_deny.clone())?),
+            authn::throttle::Throttle::new(db.clone()),
+            clock.clone(),
+        );
+        let mut authorizer = oauth::authorize::AuthorizerParts::new(
+            db.clone(),
+            clients.clone(),
+            cimd,
+            std::sync::Arc::new(stube_db::ModuleTxSource::new(db.clone(), "core")?),
+            server.public_url.clone(),
+            sealer.clone(),
+            clock.clone(),
+        );
+        authorizer.modules = server.modules;
         let server_url = server.public_url.clone();
         let mut page_config = pages::PagesConfig::new(server.public_url);
         page_config.client_ip = client_ip;
@@ -208,7 +237,8 @@ impl Identity {
                 sealer,
                 bootstrap,
                 clock.clone(),
-            ),
+            )
+            .with_authorizer(oauth::authorize::Authorizer::new(authorizer)),
         );
         let keys = tokens::keys::SigningKeys::new(db.clone(), sealer_for_keys, clock.clone());
         // Keys exist before anything is served; afterwards hourly checks.

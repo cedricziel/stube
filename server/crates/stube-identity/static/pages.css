@@ -69,3 +69,13 @@ section + section { border-top: 1px solid var(--line); }
 code { font-family: var(--font-mono); overflow-wrap: anywhere; }
 .codes { font-size: 18px; }
 button:disabled { opacity: var(--opacity-disabled); cursor: not-allowed; }
+.warning {
+  padding: var(--space-3);
+  border-radius: var(--radius-sm);
+  border-left: 4px solid var(--warning);
+  background: var(--warning-soft);
+}
+.scopes { padding-left: var(--space-6); }
+fieldset { margin: var(--space-4) 0; padding: 0; border: 0; }
+fieldset label { display: flex; gap: var(--space-2); align-items: center; font-weight: 400; }
+form button + button { width: 100%; margin-top: var(--space-2); }

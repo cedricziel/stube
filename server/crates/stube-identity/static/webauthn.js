@@ -76,6 +76,11 @@
     const response = assertion.response;
     const finish = await postJson("/login/passkey/finish", {
       ceremony: start.body.ceremony,
+      // A re-rendered form has no query; its hidden field keeps `next`.
+      next:
+        new URLSearchParams(window.location.search).get("next") ||
+        document.querySelector('input[name="next"]')?.value ||
+        null,
       credential: {
         id: assertion.id,
         rawId: bytesToB64url(assertion.rawId),

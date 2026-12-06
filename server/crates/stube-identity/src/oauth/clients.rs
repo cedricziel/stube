@@ -231,6 +231,19 @@ macro_rules! holds_no_grant {
     };
 }
 
+/// Deletes the authorization codes that expired unused. Used codes stay:
+/// a replayed code must still find its row.
+async fn delete_expired_codes(
+    tx: &mut stube_db::InstanceTx,
+    now: OffsetDateTime,
+) -> Result<(), ClientError> {
+    sqlx::query("DELETE FROM core.authorization_codes WHERE used_at IS NULL AND expires_at <= $1")
+        .bind(now)
+        .execute(tx.conn())
+        .await?;
+    Ok(())
+}
+
 /// The columns a [`Row`] decodes.
 macro_rules! client_columns {
     () => {
@@ -358,6 +371,7 @@ impl Clients {
     /// [`ClientError::Db`].
     pub async fn sweep_unused(&self) -> Result<u64, ClientError> {
         let mut tx = self.db.instance_tx().await?;
+        delete_expired_codes(&mut tx, self.clock.now()).await?;
         let candidates: Vec<String> = sqlx::query_scalar(concat!(
             "SELECT id FROM core.oauth_clients c \
              WHERE kind = $1 AND last_used_at IS NULL AND created_at < $2 AND ",
@@ -459,6 +473,13 @@ impl Clients {
         cap: u32,
     ) -> Result<Client, ClientError> {
         let now = self.clock.now();
+        // An expired, unused code grants nothing and must not keep its
+        // client from eviction. Deleted in a transaction of its own, so no
+        // code-row lock is held while the store below waits for client rows
+        // (`delete` locks the client first, then its codes).
+        let mut cleanup = self.db.instance_tx().await?;
+        delete_expired_codes(&mut cleanup, now).await?;
+        cleanup.commit().await?;
         let mut tx = self.db.instance_tx().await?;
         // One writer at a time, so concurrent stores cannot both skip eviction.
         sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('stube/identity/cimd', 0))")

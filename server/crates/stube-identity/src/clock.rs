@@ -39,11 +39,16 @@ impl ManualClock {
 
     /// Moves the clock forward by `secs` seconds.
     pub fn advance_secs(&self, secs: i64) {
+        self.advance(time::Duration::seconds(secs));
+    }
+
+    /// Moves the clock forward by `by`.
+    pub fn advance(&self, by: time::Duration) {
         let mut now = self
             .0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        *now += time::Duration::seconds(secs);
+        *now += by;
     }
 }
 

@@ -114,11 +114,17 @@ fn loopback_without_port(uri: &str) -> Option<String> {
     if !is_loopback_host(&url) || !is_canonical(&url, uri) {
         return None;
     }
-    let root_omitted = !uri.ends_with('/') && url.path() == "/";
+    // Whether the URI has no `/` between its authority and its query or
+    // fragment (or end): the parser adds one, which must not be kept.
+    let after_scheme = &uri["http://".len()..];
+    let root_omitted = after_scheme
+        .find(['/', '?', '#'])
+        .is_none_or(|i| after_scheme.as_bytes()[i] != b'/');
     url.set_port(None).ok()?;
     let mut bare = String::from(url);
     if root_omitted {
-        bare.pop();
+        let root = "http://".len() + bare["http://".len()..].find('/')?;
+        bare.remove(root);
     }
     Some(bare)
 }
@@ -152,6 +158,19 @@ mod tests {
         assert!(matches("http://[::1]/cb", "http://[::1]:4000/cb"));
         assert!(matches("http://127.0.0.1:33418", "http://127.0.0.1:5000"));
         assert!(!matches("http://127.0.0.1:33418", "http://127.0.0.1:5000/"));
+        // The query of a root redirect is kept whole.
+        assert!(matches(
+            "http://127.0.0.1:1/?x=1",
+            "http://127.0.0.1:2/?x=1"
+        ));
+        assert!(!matches(
+            "http://127.0.0.1:1/?x=1",
+            "http://127.0.0.1:2/?x=2"
+        ));
+        assert!(!matches(
+            "http://127.0.0.1:1/?x=1",
+            "http://127.0.0.1:2/?x="
+        ));
         for requested in [
             "http://127.0.0.1:51234/other",
             "http://127.0.0.1:51234/cb?x=1",

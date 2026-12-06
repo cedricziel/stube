@@ -364,7 +364,12 @@ async fn start_identity_and_modules<'a>(
     (table, gateway): (&stube_gateway::RouteTable, &LateRouter),
     started: &mut Vec<(&'static str, &'a dyn Module)>,
 ) -> Result<Option<stube_identity::Identity>, StartupError> {
-    let identity = start_identity(services, core, identity_config, identity_pages).await?;
+    let modules = order
+        .ids()
+        .filter(|id| *id != "core")
+        .map(str::to_owned)
+        .collect();
+    let identity = start_identity(services, core, identity_config, identity_pages, modules).await?;
     let contexts = start_modules(order, sections, services, started).await?;
     metric_names_unique(&services.metrics)?;
     // Every route's owner was started: the table holds only enabled modules' routes.
@@ -436,12 +441,14 @@ async fn start_identity(
     core: &CoreConfig,
     config: &stube_identity::IdentityConfig,
     pages: &LateRouter,
+    modules: std::collections::BTreeSet<String>,
 ) -> Result<stube_identity::Identity, StartupError> {
     let mut server =
         stube_identity::ServerSettings::new(core.public_url.clone(), core.server.data_dir.clone());
     server
         .trusted_proxies
         .clone_from(&core.server.trusted_proxies);
+    server.modules = modules;
     let identity = stube_identity::Identity::start(
         services.db.clone(),
         Arc::clone(&services.sealer),
