@@ -1,0 +1,192 @@
+# Tasks
+
+Each group is one PR (< ~500 changed lines). Test names are the failing tests to write first; integration tests use the `stube-db` Postgres harness and the `stube-testkit` fakes. `Requires:` lines cite core and MVP changes and are checked by `make spec-check`; a `TODO-REQUIRES:` line names a group another writer is adding now that is not on origin yet, and becomes a `Requires:` line once it lands. Commit scopes: `core`/`sdk` for the scratch provider, a new `music` scope for the module (added to CLAUDE.md in task 3.1), `ui` for the web bundle.
+
+## 1. Scratch contract in stube-sdk
+
+Requires: core-foundation group 4 ("Manifest and registry (`stube-sdk`)"); core-foundation group 6 ("Principal, TxScope and ModuleCtx (`stube-sdk`)").
+
+- [ ] 1.1 Add `stube_sdk::scratch` (`Scratch` trait, `ScratchFile`, `ScratchUsage`, `ScratchError`, `#[non_exhaustive]`) and the capability-gated `ModuleCtx::scratch()`; prove with `ctx::tests::scratch_without_capability_is_capability_error` and `scratch::tests::rel_path_rejects_dot_dot_and_absolute`.
+- [ ] 1.2 Add the `scratch` WIT host interface and bump `MODULE_CONTRACT_VERSION` to the next minor in landing order (additive; 1.1.0 if nothing else bumped it first, reconciliation F25); prove with `wit::tests::scratch_wit_parses` and `wit::tests::package_version_matches_contract_version`.
+
+## 2. Scratch provider in stube
+
+Requires: core-foundation group 3 ("Configuration (`stube`)"); core-foundation group 12 ("Module lifecycle in the server (`stube`)").
+
+- [ ] 2.1 Register the `[scratch]` section (`dir`, `default_quota`, `quotas`) with unknown-module and symlink checks; prove with `scratch::config::tests::unknown_module_in_quotas_fails_startup` and `scratch::config::tests::symlinked_dir_fails_startup`.
+- [ ] 2.2 Implement the provider: wipe and recreate per-module directories (0700) at startup, `O_NOFOLLOW` component-wise opens, quota accounting on `ScratchFile` writes, `usage()`; register it as the `Scratch` capability provider; prove with `scratch::tests::traversal_is_invalid_path`, `scratch::tests::symlink_inside_dir_is_not_followed`, `scratch::tests::write_beyond_quota_fails_and_keeps_usage`, `scratch::tests::restart_empties_module_dir`, `registry::tests::scratch_capability_has_provider`.
+
+## 3. Music crate scaffold, manifest, config and schema
+
+Requires: core-foundation group 7 ("`stube-db`: pool and migration runner"); core-foundation group 12 ("Module lifecycle in the server (`stube`)").
+
+- [ ] 3.1 Create `server/crates/stube-music` (`kind = "module"`, feature `music` in `stube`), the manifest of D2, `validate_config` for `[modules.music]` (D17); add the `music` commit scope to CLAUDE.md and `openspec/config.yaml`; prove with `manifest::tests::declares_capabilities_and_protocol`, `config::tests::cache_larger_than_scratch_quota_is_rejected`, and the architecture check passing with only `stube-sdk` as an internal dependency.
+- [ ] 3.2 Add migration `0001_music.sql` (D4) using only `core.enable_tenant_isolation`; prove with `migrations::tests::every_table_has_tenant_isolation`, `migrations::tests::passes_schema_only_lexer`, and the core startup invariant check on a migrated database.
+
+## 4. Authorization types, resolvers, client surface and settings
+
+Requires: authorization group 1 ("Contracts in stube-sdk"); core-foundation group 19 ("Object resolution (`stube-sdk`, `stube`)"); core-foundation group 20 ("Settings (`stube-sdk`, `stube-db`, `stube`)").
+Requires: files group 6 ("Authorization types and spaces").
+
+- [ ] 4.1 Contribute `music/track`, `music/album`, `music/artist`, `music/playlist` (D7); prove with `authz::tests::track_visible_iff_source_file_visible`, `authz::tests::album_visible_iff_some_track_visible`, `authz::tests::playlist_editor_cannot_delete`, `authz::tests::types_pass_startup_validation`.
+- [ ] 4.2 Implement the four `ObjectResolver`s, the `ClientSurface` and the account `SettingsSchema`; prove with `resolve::tests::track_summary_has_artist_album_subtitle`, `resolve::tests::invisible_ids_are_not_found`, `surface::tests::open_with_audio_routes_to_play_file`, `settings::tests::max_bitrate_must_be_profile_bitrate`.
+
+## 5. Files subscriber and source rows
+
+Requires: jobs-and-events group 21 ("Snapshot backfill"); jobs-and-events group 13 ("Router and delivery lanes").
+Requires: files group 11 ("Trash, restore and purge"); files group 12 ("Events and snapshot source").
+Requires: files group 34 ("Core: writes from job and event scopes")
+
+- [ ] 5.1 Implement subscriber `music.files` (`backfill: true`): MIME and folder-image filter, version check, upsert of `tracks`/`folder_images` storing only `file_id` plus event metadata (`space`, `parent`, `path`, `name`, `media_type`, `size`, `live`), the `source` tuple through the job/event-scope write path, `music.index` enqueue; prove with `ingest::tests::snapshot_creates_pending_track`, `ingest::tests::non_audio_file_is_ignored`, `ingest::tests::stale_version_is_noop`, `ingest::tests::stores_no_hash_mount_or_host_path`, `ingest::tests::snapshot_with_live_false_is_stored_trashed`.
+- [ ] 5.2 Handle file renames (`updated` with `changed: ["name"]`: new name and path, search resubmit, no re-parse), `moved`, `trashed`, `restored` and `deleted` (reconciliation F8): trash sets `trashed_at`, removes the search document and emits `track.deleted`; restore clears it, resubmits and emits `track.created`; delete removes rows and tuples; prove with `ingest::tests::file_rename_updates_path_without_reparse`, `ingest::tests::move_keeps_track_id`, `ingest::tests::trash_hides_track_keeps_annotations_and_entries`, `ingest::tests::restore_brings_back_same_id_and_stars`, `ingest::tests::trash_then_restore_out_of_order_converges`, `ingest::tests::delete_removes_track_entries_annotations_and_tuples`, `ingest::tests::delete_keeps_play_meta_without_track`, `ingest::tests::disabled_module_household_receives_nothing`.
+- [ ] 5.3 Implement subscriber `music.folders` on `folder.moved`, `folder.updated` with `changed` containing `name` or `path`, and `folder.deleted` with data `{id, space, parent, name, path, old_path, old_parent}` (reconciliation F9); prove with `ingest::tests::folder_move_rewrites_prefix_in_space_only`, `ingest::tests::folder_rename_rewrites_prefix`, `ingest::tests::folder_delete_removes_subtree_rows`.
+
+## 6. Content reads and ranged adapter
+
+Requires: files group 1 ("SDK: object content contract"); files group 2 ("Core: object content service").
+
+- [ ] 6.1 Read all content through `ctx.content().read` with `content_reads: ["files/file"]` in the manifest, mapping `files:mount-unavailable` to `source-unavailable`; prove with `content::tests::managed_and_external_both_read_by_file_id`, `content::tests::offline_mount_is_source_unavailable`, `content::tests::foreign_household_file_is_not_found`, `content::tests::request_scope_checks_callers_view`.
+- [ ] 6.2 Implement `RangedSource` (`Read + Seek` over `Content::read`, 256 KiB block cache, 64-read cap); prove with `ranged::tests::tag_parse_of_large_flac_reads_under_5_mib` and `ranged::tests::read_cap_exceeded_is_error`.
+
+## 7. Tag reading and normalisation
+
+- [ ] 7.1 Implement `tags::read` with `lofty` under parse limits in `spawn_blocking`, producing `TrackTags` and `AudioProps`; prove with fixture tests `tags::tests::id3v24_nul_separated_artists`, `tags::tests::id3v23_txxx_musicbrainz_ids`, `tags::tests::vorbis_repeated_artist_and_genre`, `tags::tests::opus_r128_gain`, `tags::tests::mp4_trkn_disk_and_freeform_atoms`, `tags::tests::flac_prefers_vorbis_over_id3`, `tags::tests::corrupt_id3_is_unreadable`, `tags::tests::oversized_picture_is_skipped`.
+- [ ] 7.2 Implement normalisation (trim, NUL split, control-character strip, caps, keys, sort names with `ignored_articles`, `artist_separators`, MBID pairing, synced-lyrics detection, `moov`-after-`mdat` detection); prove with `normalise::tests::featuring_not_split_by_default`, `normalise::tests::configured_separator_splits`, `normalise::tests::mbid_count_mismatch_is_ignored`, `normalise::tests::the_beatles_sorts_as_beatles_the`, `normalise::tests::lrc_text_becomes_synced_lyrics`, `normalise::tests::m4a_moov_at_end_requires_seekable_input`.
+
+## 8. Index job and library assembly
+
+Requires: jobs-and-events group 1 ("Contracts in stube-sdk").
+
+- [ ] 8.1 Implement job `music.index` (version re-check under `FOR UPDATE`, outcomes of D5, file-name fallbacks, `Unknown Artist`); prove with `index::tests::newer_file_version_aborts_done`, `index::tests::untagged_wav_uses_file_and_folder_names`, `index::tests::unreadable_tags_index_as_failed_but_playable`, `index::tests::unavailable_source_retries`.
+- [ ] 8.2 Implement album keys, artist identity and compilation rules (D6) and job `music.album-refresh` with album/artist tuples and empty-object deletion; prove with `assemble::tests::same_title_different_album_artists_are_two_albums`, `assemble::tests::multi_disc_folders_join_by_album_artist`, `assemble::tests::untagged_folder_with_many_artists_is_various_compilation`, `assemble::tests::mbid_joins_spelling_variants`, `assemble::tests::name_only_artist_upgraded_by_mbid`, `assemble::tests::last_track_removed_deletes_album_and_artist`, `assemble::tests::import_of_500_tracks_refreshes_each_album_once`.
+
+## 9. Artwork
+
+Requires: files group 34 ("Core: writes from job and event scopes")
+
+- [ ] 9.1 Implement candidate selection (embedded front cover, other embedded, folder image priority, artist images) and the `artwork` rows with dedup by content hash; prove with `artwork::tests::front_cover_of_lowest_track_wins`, `artwork::tests::folder_png_case_insensitive_fallback`, `artwork::tests::same_embedded_picture_stored_once`, `artwork::tests::artist_image_from_parent_folder`.
+- [ ] 9.2 Implement job `music.artwork`: decode with a 64-megapixel cap, EXIF orientation, derive 128/300/600/1200 JPEGs with `Blobs::put` and `Grant::Receipt` from the job scope, with path hints; prove with `artwork::tests::derives_four_sizes_without_upscaling`, `artwork::tests::decompression_bomb_is_skipped`, `artwork::tests::metadata_is_stripped`.
+
+## 10. Events, search source, library status and rescan
+
+Requires: search-and-activity group 1 ("Search contracts in stube-sdk"); search-and-activity group 4 ("Index submission and drain").
+
+- [ ] 10.1 Declare and publish the `dev.stube.music.*` event types (D13) with revisions as `subject_version` and title-free data; prove with `events::tests::album_created_has_no_title_in_data`, `events::tests::events_commit_with_change_only`, `events::tests::playlist_event_has_no_entry_count`, `events::tests::album_event_has_no_track_count`.
+- [ ] 10.2 Contribute the four `SearchSource`s with `DocumentSource` paging and submit/remove documents in the changing transactions; prove with `search::tests::track_document_body_has_artists_album_genres`, `search::tests::deleted_track_is_removed`, `search::tests::document_source_pages_all_albums`, `search::tests::album_body_has_no_track_titles`, `search::tests::hidden_track_title_not_in_any_parent_snippet`.
+- [ ] 10.3 Implement the library-status service and job `music.rescan`; prove with `library::tests::status_counts_pending_and_failed_codes`, `library::tests::rescan_reenqueues_every_track_once`.
+
+## 11. Visible-track set and library REST
+
+Requires: api-gateway group 3 ("stube-gateway: route table and mounts (scope `server`)"); api-gateway group 11 ("Sealed cursors (scope `server`)"); authorization group 6 ("Listing").
+
+- [ ] 11.1 Implement the visible-track set (`list_objects` with `all_objects` fast path, 60 s cache keyed by ACL epoch); prove with `visibility::tests::all_objects_skips_id_filter`, `visibility::tests::acl_epoch_change_invalidates_cache`, `visibility::tests::private_folder_tracks_hidden_from_other_member`.
+- [ ] 11.2 Add `GET /tracks`, `/tracks/{id}`, `/tracks/{id}/lyrics`, `/albums`, `/albums/{id}`, `/artists`, `/artists/{id}`, `/genres`, `/library` and `POST /library/rescan` with filters, sorts, cursors and OpenAPI operations; prove with `http::tests::album_detail_lists_discs_and_tracks`, `http::tests::invisible_track_is_404`, `http::tests::missing_music_scope_is_403`, `http::tests::invalid_sort_is_validation_with_pointer`, `http::tests::tracks_filter_by_file_global_id`, `http::tests::rescan_by_member_is_forbidden`, `http::tests::rescan_retry_replays_same_job`, `http::tests::household_required_for_instance_admin_token`, `http::tests::album_counts_and_genres_are_per_caller`.
+
+## 12. Library MCP tools and parity
+
+Requires: mcp-host group 5 ("Tool pipeline"); mcp-host group 6 ("Core tools and parity harness"); mcp-host group 11 ("Resources and prompts").
+
+- [ ] 12.1 Contribute the library read tools, `music_library_status`, `music_rescan_library` and the `music/track|album|artist` resources; prove with parity cases `parity::music_get_album`, `parity::music_list_tracks`, `parity::music_get_track_denied`, `parity::music_rescan_library`, and `mcp::tests::resource_read_checks_view`.
+
+## 13. Original streaming and artwork delivery
+
+Requires: blob-storage group 6 ("Blob read endpoint and trait read"); api-gateway group 1 ("stube-sdk: extractors and route contracts (scope `core`)").
+
+- [ ] 13.1 Add `GET`/`HEAD /tracks/{id}/stream` for originals (single range, `If-Range`, `If-None-Match`, strong ETags, `download`, 416 problem, 503 `source-unavailable`); prove with `stream::tests::full_request_has_length_and_accept_ranges`, `stream::tests::open_range_is_206`, `stream::tests::unsatisfiable_range_is_416_with_content_range`, `stream::tests::if_none_match_is_304`, `stream::tests::multi_range_gets_full_200`, `stream::tests::download_sets_rfc6266_disposition`, `stream::tests::invisible_track_reads_no_bytes`, `stream::tests::streaming_records_no_play`.
+- [ ] 13.2 Add `GET /artwork/{id}` with size selection and visibility through any user of the artwork; prove with `artwork_http::tests::size_250_returns_300`, `artwork_http::tests::artwork_of_invisible_album_is_404`.
+
+## 14. Transcoder
+
+Requires: distribution group 11 ("Server image").
+
+- [ ] 14.1 Implement profiles (D8 table, clamping, decision rule) and `GET /formats` plus `music_list_formats` with parity; prove with `profiles::tests::bitrate_200_clamps_to_192`, `profiles::tests::suitable_mp3_is_served_raw`, `profiles::tests::unknown_format_is_validation`, `parity::music_list_formats`.
+- [ ] 14.2 Implement the ffmpeg runner (fixed template, `-protocol_whitelist pipe,fd`, input demuxer pinned from the indexed container, stdin feed or a scratch copy passed only as `fd:3`, Landlock jail on Linux, empty environment, timeout, kill on drop, startup probe and `stube_music_ffmpeg_info`); prove with `ffmpeg::tests::arguments_contain_only_template_and_integers`, `ffmpeg::tests::no_file_protocol_and_pinned_demuxer`, `ffmpeg::tests::unknown_container_is_not_transcoded`, `ffmpeg::it::hls_payload_opens_no_path` (`#[ignore]`, CI with ffmpeg), `ffmpeg::it::landlock_denies_data_dir_read`, `ffmpeg::tests::client_disconnect_kills_process`, `ffmpeg::tests::timeout_kills_process`, `ffmpeg::tests::missing_binary_lists_raw_only`, and the `#[ignore]` integration test `ffmpeg::it::flac_to_opus_128_plays` run in CI where ffmpeg is installed.
+- [ ] 14.3 Add Music's line to `deploy/image/runtime-packages.txt`: a pinned `ffmpeg` build with `libmp3lame`, `libopus` and the native `aac` encoder and no non-free components (reconciliation F16); prove with the image-build test `ffmpeg -encoders` listing `libmp3lame`, `libopus` and `aac` inside the built server image, failing before the line exists.
+
+## 15. Transcode cache, limits and live responses
+
+- [ ] 15.1 Implement the scratch cache (keyed per household, part file then rename, tail-follow for concurrent requests, LRU eviction, purge directory) and serve cached entries with ranges; prove with `cache::tests::second_request_is_206_from_cache`, `cache::tests::concurrent_requests_share_one_process`, `cache::tests::households_do_not_share_entries`, `cache::tests::eviction_keeps_under_budget`, `cache::tests::aborted_transcode_leaves_no_part_file`.
+- [ ] 15.2 Wire transcoding into the stream route (live 200 with `Accept-Ranges: none`, `offset`, instance and per-account limits with `transcoder-busy`, `transcoding-unavailable`); prove with `stream::tests::live_transcode_ignores_range`, `stream::tests::offset_seeks_transcode`, `stream::tests::third_transcode_is_busy_with_retry_after`, `stream::tests::per_account_limit_spares_other_accounts`, `stream::tests::no_ffmpeg_is_transcoding_unavailable`.
+
+## 16. Playlists over REST
+
+Requires: api-gateway group 10 ("Idempotency layer, sealing and sweeper (scope `server`)"); authorization group 10 ("REST: shares").
+
+- [ ] 16.1 Implement the playlist service and routes (create, get, patch, delete with `If-Match`; append/insert, remove, move, replace; hidden-entry filtering and 409; 10000-entry cap; events and search documents); prove with `playlists::tests::create_sets_owner_and_emits_created`, `playlists::tests::create_retry_replays`, `playlists::tests::reused_key_different_body_is_422`, `playlists::tests::append_invisible_track_is_404`, `playlists::tests::viewer_append_is_403`, `playlists::tests::editor_delete_is_403`, `playlists::tests::hidden_entries_are_filtered_and_renumbered`, `playlists::tests::replace_with_hidden_entries_is_409`, `playlists::tests::stale_if_match_is_412`, `playlists::tests::entry_cap_is_validation`, `playlists::tests::shared_with_household_audience_visible_to_members`.
+
+## 17. Playlist MCP tools and parity
+
+Requires: mcp-host group 9 ("Confirmation of destructive tools"); mcp-host group 10 ("Idempotency over MCP").
+
+- [ ] 17.1 Contribute the playlist tools and `music/playlist` resource (destructive ones with `DeletesData`); prove with parity cases `parity::music_get_playlist`, `parity::music_create_playlist`, `parity::music_set_playlist_entries`, and `mcp::tests::delete_playlist_without_elicitation_is_confirmation_required`.
+
+## 18. Favourites, ratings, plays, now playing and queue over REST
+
+Requires: identity group 27 ("Household, membership and token events").
+
+- [ ] 18.1 Implement annotations (`PUT`/`DELETE /favourites/{object}`, `PUT /ratings/{object}`, `GET /favourites`); prove with `annotations::tests::star_album_lists_with_starred_at`, `annotations::tests::star_retry_keeps_starred_at`, `annotations::tests::star_invisible_track_is_404`, `annotations::tests::favourites_are_private`, `annotations::tests::rating_7_is_validation`.
+- [ ] 18.2 Implement plays and now playing (`POST`/`GET`/`DELETE /plays`, `GET /now-playing`, `share_now_playing`); prove with `plays::tests::submission_records_play_with_meta`, `plays::tests::duplicate_played_at_recorded_once`, `plays::tests::future_beyond_5_minutes_is_validation`, `plays::tests::invisible_track_play_is_404`, `plays::tests::history_is_private`, `plays::tests::now_playing_hidden_unless_shared`, `plays::tests::now_playing_shared_requires_track_view`, `plays::tests::clear_retry_replays_204`.
+- [ ] 18.3 Implement the saved queue (`GET`/`PUT /queue`) and subscriber `music.membership`; prove with `queue::tests::put_then_get_roundtrip`, `queue::tests::invisible_track_in_queue_is_404`, `queue::tests::read_omits_tracks_that_became_invisible`, `membership::tests::removed_member_data_deleted_and_playlists_transferred`.
+
+## 19. Personal MCP tools and parity
+
+Requires: mcp-host group 6 ("Core tools and parity harness").
+
+- [ ] 19.1 Contribute favourites, ratings, plays, now-playing and queue tools and the parity exemption for play submission, streaming and artwork; prove with parity cases `parity::music_list_favourites`, `parity::music_list_plays`, `parity::music_set_queue`, `parity::music_get_now_playing`, `mcp::tests::clear_plays_declined_is_confirmation_declined`, and the coverage test listing no music tool without a case or exemption.
+
+## 20. Export and purge
+
+Requires: core-foundation group 21 ("Exports (`stube-sdk`, `stube-db`, `stube`)"); core-foundation group 18 ("Module data purge (`stube`)").
+Requires: files group 17 ("Export and purge").
+
+- [ ] 20.1 Implement the `Exporter` (M3U8, favourites JSON, ListenBrainz JSONL; account and household scopes); prove with `export::tests::playlist_m3u8_paths_include_space_dir`, `export::tests::household_export_contains_only_requester_listens`, `export::tests::m3u8_names_are_sanitised`, `export::tests::listens_match_listenbrainz_schema`.
+- [ ] 20.2 Implement the `PurgeHook` (default table purge plus the household's transcode cache directory); prove with `purge::tests::purge_deletes_rows_and_cache_dir`, `purge::tests::reenable_after_purge_rebuilds_from_backfill`.
+
+## 21. Delegated protocol authentication
+
+Requires: api-gateway group 6 ("stube-gateway: authentication and scopes (scope `server`)"); identity group 15 ("Personal access tokens and app passwords").
+
+- [ ] 21.1 Implement amendment A4 in `stube-identity`: `AppPasswordVerifier::verify_key(secret)` looking an app password up by hash alone, with the same state checks and the `app_password:ip` failure bucket; prove with `tokens::tests::verify_key_returns_same_principal_as_basic`, `tokens::tests::verify_key_unknown_counts_ip_failure`, `tokens::tests::verify_key_suspended_household_is_rejected`.
+- [ ] 21.2 Implement amendment A1 in `stube-sdk` and `stube-gateway`: `AuthMethods::Delegated` for protocol routes only, the `ProtocolAuth` service (`ctx.protocol_auth()`) with `authenticate(AppPasswordCredential, scopes)` running the verifier, household binding, module enablement, scope check and principal rate limits, returning the problem the layers would have produced; WIT host import; additive contract change; prove with `gateway::tests::delegated_route_skips_rejecting_layers`, `gateway::tests::delegated_on_rest_route_fails_startup`, `protocol_auth::tests::wrong_password_is_unauthenticated_and_throttled`, `protocol_auth::tests::disabled_module_is_not_found`, `protocol_auth::tests::missing_scope_is_forbidden`, `protocol_auth::tests::same_principal_as_basic_auth`.
+
+## 22. OpenSubsonic mount, envelope and authentication
+
+Requires: music group 21 ("Delegated protocol authentication").
+
+- [ ] 22.1 Implement the protocol routes, parameter merging (query and form body), the XML/JSON/JSONP envelope, error mapping and the not-implemented fallback; prove with `subsonic::tests::ping_json_envelope_fields`, `subsonic::tests::view_suffix_and_xml_namespace`, `subsonic::tests::form_post_equals_get`, `subsonic::tests::unknown_method_is_404_code_0`, `subsonic::tests::invalid_jsonp_callback_is_code_10`, `subsonic::tests::extensions_list_without_auth`.
+- [ ] 22.2 Implement authentication through `ProtocolAuth` (apiKey, `u`+`p`, `enc:`, token refusal 41 with `helpUrl`, 43, 44, 40, 10, scope → 50, module disabled → 40); prove with `subsonic_auth::tests::api_key_authenticates`, `subsonic_auth::tests::enc_hex_password_authenticates`, `subsonic_auth::tests::account_password_is_40`, `subsonic_auth::tests::token_auth_is_41_with_help_url`, `subsonic_auth::tests::u_with_api_key_is_43`, `subsonic_auth::tests::revoked_key_is_44`, `subsonic_auth::tests::read_only_key_star_is_50`, `subsonic_auth::tests::throttled_username_is_40`, `subsonic_auth::tests::token_info_returns_username`.
+
+## 23. OpenSubsonic browsing, lists and search
+
+- [ ] 23.1 Implement system and browsing methods (`getLicense`, `getMusicFolders`, `getIndexes`, `getMusicDirectory`, `getGenres`, `getArtists`, `getArtist`, `getAlbum`, `getSong`, info and similar methods, `getTopSongs`, `getUser`) with all supported OpenSubsonic fields; prove with `subsonic_browse::tests::directory_hierarchy_artist_album_song`, `subsonic_browse::tests::compilation_album_fields`, `subsonic_browse::tests::song_has_all_supported_fields_even_when_empty`, `subsonic_browse::tests::invisible_album_is_70`, `subsonic_browse::tests::indexes_ignore_articles`.
+- [ ] 23.2 Implement lists and search (`getAlbumList`, `getAlbumList2` for all ten types, `getRandomSongs`, `getSongsByGenre`, `getNowPlaying`, `getStarred`, `getStarred2`, `search2`, `search3`); prove with `subsonic_lists::tests::album_list_matches_rest_order`, `subsonic_lists::tests::by_year_requires_from_and_to`, `subsonic_lists::tests::frequent_uses_callers_plays`, `subsonic_lists::tests::empty_query_search3_pages_all_songs`.
+
+## 24. OpenSubsonic media, annotation, playlists, queue and scanning
+
+- [ ] 24.1 Implement `stream`, `download`, `getCoverArt`, `getLyrics`, `getLyricsBySongId` (format choice, `maxBitRate`, `timeOffset`, `estimateContentLength`, fallback to original when busy or unavailable, XML errors on binary methods); prove with `subsonic_media::tests::stream_range_is_206`, `subsonic_media::tests::transcode_with_time_offset`, `subsonic_media::tests::estimated_length_header`, `subsonic_media::tests::busy_falls_back_to_original`, `subsonic_media::tests::invisible_stream_is_xml_error_70`, `subsonic_media::tests::cover_art_rejects_album_id`, `subsonic_media::tests::synced_lyrics_structured`.
+- [ ] 24.2 Implement `star`, `unstar`, `setRating`, `scrobble`, playlist methods, play-queue methods, `getBookmarks`, `getScanStatus`, `startScan`; prove with `subsonic_write::tests::star_then_scrobble_visible_over_rest`, `subsonic_write::tests::scrobble_false_sets_now_playing_only`, `subsonic_write::tests::repeated_star_is_idempotent`, `subsonic_write::tests::song_index_to_remove_skips_hidden_entries`, `subsonic_write::tests::viewer_delete_playlist_is_50`, `subsonic_write::tests::save_play_queue_by_index_matches_rest_queue`, `subsonic_write::tests::start_scan_by_member_is_50`.
+
+## 25. OpenAPI and Dart client
+
+Requires: api-gateway group 13 ("OpenAPI document (scope `server`)"); api-gateway group 17 ("Client generation, stube_core switch, CI (scopes `sdk`, `ci`)").
+
+- [ ] 25.1 Regenerate the OpenAPI document and the Dart client (`stube_api`) for the music routes, and update affected apps (none consume music yet); prove with the generator's snapshot test failing before regeneration and `dart analyze --fatal-infos` passing after.
+
+## 26. Web UI: bundle and library views
+
+Requires: client-architecture group 4 ("`@stube/sdk`: contract and helpers"); client-architecture group 7 ("`WebBundle` contribution and `stube-web-embed`"); client-architecture group 17 ("Shell implementation of `ModuleContext`"); client-architecture group 22 ("Shared event stream").
+
+- [ ] 26.1 Scaffold `server/crates/stube-music/web/` (Svelte 5, Vite, TypeScript, the module SDK package), embed the build as the module bundle, and implement `mount`/`unmount` and routing; prove with `web/src/mount.test.ts` (`mounts and unmounts without leaking listeners`) and `bundle::tests::bundle_served_under_hashed_path`.
+- [ ] 26.2 Implement the albums, artists, tracks (virtualised), genres, playlists, favourites and history views and the album, artist, playlist and track pages, with empty, loading, error and not-found states and live updates from client events; prove with `web/src/views/albums.test.ts` (`renders first page without loading all`), `web/src/views/album.test.ts` (`not-found problem shows not-found state`), `web/src/views/empty.test.ts`, `web/src/live.test.ts` (`album.created refetches albums`).
+
+## 27. Web UI: player, queue and mini-player background surface
+
+Requires: client-architecture group 24 ("Drag and drop and Send to"); client-architecture group 25 ("Background surfaces and mini-player host"); client-architecture group 26 ("Compact mode"); mobile-apps group 24 ("stube_module: webview host, handoff and bridge (scope `sdk`)").
+
+- [ ] 27.1 Implement the player engine (single audio element, format choice, `offset` seeking for transcodes, error handling with retry and skip, play submission rule, Media Session, `BroadcastChannel` tab exclusivity); prove with `web/src/player/format.test.ts` (`flac unsupported picks first supported transcode`), `web/src/player/errors.test.ts` (`busy retries after Retry-After`, `not-found skips with toast`), `web/src/player/plays.test.ts` (`one-minute skip of five-minute track submits no play`), `web/src/player/tabs.test.ts` (`second tab start pauses first`).
+- [ ] 27.2 Implement the queue (operations, debounced save, restore without autoplay) and the `player` background surface, declared with `autostart` in its `BackgroundDecl` so a restored queue shows the mini-player without opening a window (reconciliation F22), with the mini-player (desktop host and phone dock), drag-and-drop targets and keyboard/ARIA behaviour; prove with `web/src/queue.test.ts` (`restore after reload is paused at saved position`), `web/src/miniplayer.test.ts` (`keeps playing when all windows unmount`, `household switch stops playback`, `space toggles playback`), `web/src/dnd.test.ts` (`album drop appends tracks`, `photo drop is refused with hint`).
+
+## 28. Skill update and verification
+
+- [ ] 28.1 Update `.claude/skills/stube-module/SKILL.md`: `scratch` as a provided capability (`ctx.scratch()`), the delegated protocol-authentication pattern for compatibility protocols, and Music as a worked example for event-derived libraries; verify by reading the skill against design D2, D9 and D16.
+- [ ] 28.2 Run `make check` and the project `verify` skill against a server with Music enabled: upload an audio file through Files, list it under `/api/music/v1/tracks`, stream it with a range request, and call `/dav/music/rest/ping` with an app password.
