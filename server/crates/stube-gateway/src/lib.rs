@@ -3,6 +3,7 @@
 //! design §2, §3).
 
 mod auth;
+mod changes;
 mod compression;
 mod cors;
 mod csrf;
@@ -13,6 +14,7 @@ mod household;
 mod idempotency;
 mod limits;
 mod lookup;
+mod migrations;
 mod ratelimit;
 mod request_id;
 mod scope;
@@ -30,9 +32,10 @@ pub use cursors::SealedCursors;
 pub use errors::with_error_rendering;
 pub use household::HouseholdBinding;
 pub use idempotency::{
-    IDEMPOTENCY_KEY, IDEMPOTENCY_REPLAYED, IdempotencySweeper, PgIdempotency, migrations,
-    rest_fingerprint, sweep_expired,
+    IDEMPOTENCY_KEY, IDEMPOTENCY_REPLAYED, IdempotencySweeper, PgIdempotency, rest_fingerprint,
+    sweep_expired,
 };
+pub use migrations::migrations;
 pub use ratelimit::{ClientIp, Quota, RateLimitConfig, RateLimits};
 pub use request_id::{X_REQUEST_ID, acceptable_request_id, with_request_id};
 pub use table::{RouteEntry, RouteTable, register_validators};
