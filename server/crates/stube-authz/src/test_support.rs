@@ -99,3 +99,16 @@ pub(crate) fn user(household: HouseholdId, role: &str) -> stube_sdk::Principal {
         .with_household_id(household)
         .with_membership_role(role)
 }
+
+/// A link principal of `household` for a fresh link.
+pub(crate) fn link_principal(household: HouseholdId) -> stube_sdk::Principal {
+    let link: stube_sdk::GlobalId = format!("stube:core:link:{}", uuid::Uuid::now_v7())
+        .parse()
+        .unwrap();
+    stube_sdk::Principal::mint_link(
+        link,
+        household,
+        stube_sdk::principal::Jti::new("link"),
+        stube_sdk::principal::Scopes::default(),
+    )
+}

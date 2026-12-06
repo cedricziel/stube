@@ -58,7 +58,7 @@ Each `##` group is one PR (< ~500 changed lines). This is change 4; groups 1–1
 
 ## 9. REST: groups
 
-- [ ] 9.1 Migration `0004_groups`; `POST`, `GET`, `PATCH`, `DELETE /api/v1/groups…` gated by `manage_groups`/`view`; group deletion removes every tuple naming it; test first: `groups::tests::admin_creates_group_201_as_manager`, `member_create_group_403`, `guest_outside_group_gets_404`, `delete_group_removes_all_tuples_naming_it`, `retried_create_rename_delete_with_same_key_replay`.
+- [ ] 9.1 Migration `0004_groups`; `POST`, `GET`, `PATCH`, `DELETE /api/v1/groups…` gated by `manage_groups`/`view`; group deletion removes every tuple naming it; `write` refuses `core/group` objects and subjects absent from the household's `core.groups` (validation); test first: `groups::tests::write_naming_foreign_group_rejected`, `groups::tests::admin_creates_group_201_as_manager`, `member_create_group_403`, `guest_outside_group_gets_404`, `delete_group_removes_all_tuples_naming_it`, `retried_create_rename_delete_with_same_key_replay`.
 - [ ] 9.2 `PUT`/`DELETE /api/v1/groups/{id}/members/{member_id}` for accounts and nested groups, household-membership validation; test first: `groups::tests::nest_group_grants_through_parent_group`, `non_member_account_400`, `plain_member_add_403`, `retried_member_add_and_remove_replay`.
 
 ## 10. REST: shares

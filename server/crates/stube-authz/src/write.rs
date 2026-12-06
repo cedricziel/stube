@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 
 use sqlx::PgConnection;
-use stube_sdk::authz::{AuthzError, ObjectRef, SubjectType, TupleKey, TupleWrite};
+use stube_sdk::authz::{AuthzError, SubjectType, TupleKey, TupleWrite};
 use stube_sdk::problem::FieldError;
 use stube_sdk::{HouseholdId, HouseholdTx, Principal, PrincipalKind};
 use time::OffsetDateTime;
@@ -22,6 +22,14 @@ pub(crate) struct AuditActor {
 }
 
 impl AuditActor {
+    /// The account behind the change, recorded as the tuple's `created_by`; links
+    /// and the system create tuples without one.
+    fn account_id(&self) -> Option<Uuid> {
+        (self.actor_type == "account")
+            .then_some(self.actor_id)
+            .flatten()
+    }
+
     pub(crate) fn of(principal: &Principal) -> Self {
         let (actor_type, actor_id) = match principal.kind() {
             PrincipalKind::Link => ("link", principal.link_id().map(stube_sdk::GlobalId::uuid)),
@@ -119,12 +127,88 @@ fn validate(
             key.relation
         )));
     }
-    let foreign =
-        |object: &ObjectRef| object.type_name == HOUSEHOLD && object.id != household.uuid();
-    if foreign(&key.object) || foreign(&key.subject.object()) {
+    if names_foreign_household(household, key) {
         return Err(invalid("the tuple names another household".to_owned()));
     }
     Ok(())
+}
+
+/// Checks the actor and every tuple before anything changes, and returns the
+/// removals that are not re-added in the same write.
+fn validate_write<'a>(
+    schema: &CompiledSchema,
+    household: HouseholdId,
+    actor: &Principal,
+    add: &[TupleWrite],
+    remove: &'a [TupleKey],
+) -> Result<Vec<&'a TupleKey>, AuthzError> {
+    check_actor(actor, household)?;
+    let now = OffsetDateTime::now_utc();
+    let mut errors = Vec::new();
+    for (i, w) in add.iter().enumerate() {
+        let pointer = format!("/add/{i}");
+        if let Err(error) = validate(schema, household, &w.key, &pointer) {
+            errors.push(error);
+        } else if w.expires_at.is_some_and(|at| at <= now) {
+            errors.push(FieldError::new(
+                format!("{pointer}/expires_at"),
+                "the expiry is in the past",
+            ));
+        } else if actor.kind() == PrincipalKind::Link && is_share_role(schema, &w.key) {
+            // Share links never share further (D9); modules still write structural
+            // tuples, such as `parent`, for objects a link editor creates.
+            return Err(AuthzError::Forbidden);
+        }
+    }
+    // Removals only need to stay in the household: a tuple stored under an older
+    // schema must remain removable.
+    for (i, key) in remove.iter().enumerate() {
+        if names_foreign_household(household, key) {
+            errors.push(FieldError::new(
+                format!("/remove/{i}"),
+                "the tuple names another household",
+            ));
+        }
+    }
+    if !errors.is_empty() {
+        return Err(AuthzError::Invalid(errors));
+    }
+    // A key both removed and added ends up added: only the upsert runs, so an
+    // unchanged tuple is neither audited nor moves any epoch.
+    let added: BTreeSet<&TupleKey> = add.iter().map(|w| &w.key).collect();
+    Ok(remove.iter().filter(|k| !added.contains(k)).collect())
+}
+
+/// Whether `key` names a `core/household` other than `household`.
+fn names_foreign_household(household: HouseholdId, key: &TupleKey) -> bool {
+    let foreign = |type_name: &str, id: Uuid| type_name == HOUSEHOLD && id != household.uuid();
+    foreign(&key.object.type_name, key.object.id) || foreign(&key.subject.type_name, key.subject.id)
+}
+
+/// Whether `key` is a share of its object (its relation is a declared share role).
+fn is_share_role(schema: &CompiledSchema, key: &TupleKey) -> bool {
+    schema.get(&key.object.type_name).is_some_and(|ty| {
+        ty.def()
+            .share_roles
+            .iter()
+            .any(|role| role.relation == key.relation)
+    })
+}
+
+/// Refuses principals that may not write in `household`: none bound to no household
+/// (D9), to another household, or claiming no account without being a link.
+pub(crate) fn check_actor(actor: &Principal, household: HouseholdId) -> Result<(), AuthzError> {
+    match actor.household_id() {
+        None => Err(AuthzError::HouseholdRequired),
+        Some(h) if h != household => Err(AuthzError::Invalid(vec![FieldError::new(
+            "",
+            "the principal belongs to another household",
+        )])),
+        Some(_) if actor.kind() != PrincipalKind::Link && actor.account_id().is_none() => {
+            Err(AuthzError::Forbidden)
+        }
+        Some(_) => Ok(()),
+    }
 }
 
 /// What a write changed, for the caches and epochs.
@@ -149,25 +233,7 @@ pub async fn write(
     remove: &[TupleKey],
 ) -> Result<Changed, AuthzError> {
     let household = tx.household();
-    if actor.household_id().is_some_and(|h| h != household) {
-        return Err(AuthzError::Invalid(vec![FieldError::new(
-            "",
-            "the principal belongs to another household",
-        )]));
-    }
-    let errors: Vec<FieldError> =
-        add.iter()
-            .enumerate()
-            .filter_map(|(i, w)| validate(schema, household, &w.key, &format!("/add/{i}")).err())
-            .chain(
-                remove.iter().enumerate().filter_map(|(i, k)| {
-                    validate(schema, household, k, &format!("/remove/{i}")).err()
-                }),
-            )
-            .collect();
-    if !errors.is_empty() {
-        return Err(AuthzError::Invalid(errors));
-    }
+    let remove = validate_write(schema, household, actor, add, remove)?;
 
     lock_household(tx.conn(), household).await?;
     let actor = AuditActor::of(actor);
@@ -220,7 +286,7 @@ pub async fn write(
         .bind(key.subject.id)
         .bind(key.subject.relation.as_deref())
         .bind(write.expires_at)
-        .bind(actor.actor_id)
+        .bind(actor.account_id())
         .fetch_optional(tx.conn())
         .await
         .map_err(internal)?;
@@ -328,7 +394,7 @@ mod tests {
     use time::{Duration, OffsetDateTime};
     use uuid::Uuid;
 
-    use crate::test_support::{Fixture, test_schema, user};
+    use crate::test_support::{Fixture, link_principal, test_schema, user};
 
     fn folder() -> ObjectRef {
         ObjectRef::new("files/folder", Uuid::now_v7())
@@ -614,8 +680,26 @@ mod tests {
                 second.commit().await.unwrap();
             }
         });
-        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-        assert!(!pending.is_finished(), "the second writer did not wait");
+        // Wait until the second backend is blocked on a lock, not just scheduled.
+        let mut waiting = false;
+        for _ in 0..100 {
+            let mut conn = fx.db().pool().acquire().await.unwrap();
+            waiting = sqlx::query_scalar(
+                "SELECT count(*) > 0 FROM pg_stat_activity \
+                  WHERE datname = current_database() AND wait_event_type = 'Lock'",
+            )
+            .fetch_one(&mut *conn)
+            .await
+            .unwrap();
+            if waiting {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert!(
+            waiting && !pending.is_finished(),
+            "the second writer did not wait"
+        );
         super::write(
             &mut first,
             &schema,
@@ -630,6 +714,152 @@ mod tests {
 
         let mut tx = fx.tx(h).await;
         assert_eq!(count(&mut tx, "authz_tuples").await, 2);
+    }
+
+    #[tokio::test]
+    async fn household_less_principal_cannot_write() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let schema = test_schema();
+        let mut tx = fx.tx(h).await;
+        let admin = Principal::mint(
+            stube_sdk::PrincipalKind::User,
+            stube_sdk::Jti::new("admin"),
+            ["instance:admin"].into_iter().collect(),
+        )
+        .with_account_id(stube_sdk::AccountId::new());
+        let add = [TupleWrite::permanent(TupleKey::new(
+            folder(),
+            "owner",
+            account(),
+        ))];
+
+        let result = super::write(&mut tx, &schema, &admin, &add, &[]).await;
+
+        assert_eq!(
+            result.unwrap_err(),
+            stube_sdk::AuthzError::HouseholdRequired
+        );
+        assert_eq!(count(&mut tx, "authz_tuples").await, 0);
+    }
+
+    #[tokio::test]
+    async fn link_principal_cannot_write_shares() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let schema = test_schema();
+        let mut tx = fx.tx(h).await;
+        let link = link_principal(h);
+        let f = folder();
+
+        for role in ["viewer", "editor"] {
+            let add = [TupleWrite::permanent(TupleKey::new(
+                f.clone(),
+                role,
+                account(),
+            ))];
+            let result = super::write(&mut tx, &schema, &link, &add, &[]).await;
+            assert_eq!(
+                result.unwrap_err(),
+                stube_sdk::AuthzError::Forbidden,
+                "{role}"
+            );
+        }
+        assert_eq!(count(&mut tx, "authz_tuples").await, 0);
+
+        // A structural tuple for an object the link editor created is written,
+        // without an account as its creator.
+        let parent = SubjectRef::new("files/folder", f.id);
+        let add = [TupleWrite::permanent(TupleKey::new(
+            folder(),
+            "parent",
+            parent,
+        ))];
+        super::write(&mut tx, &schema, &link, &add, &[])
+            .await
+            .unwrap();
+        let (created_by, actor_type): (Option<Uuid>, String) = sqlx::query_as(
+            "SELECT t.created_by, a.actor_type FROM core.authz_tuples t, core.authz_audit a",
+        )
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        assert_eq!((created_by, actor_type.as_str()), (None, "link"));
+    }
+
+    #[tokio::test]
+    async fn past_expiry_rejected() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let schema = test_schema();
+        let mut tx = fx.tx(h).await;
+        let past = OffsetDateTime::now_utc() - Duration::minutes(1);
+        let add = [TupleWrite::expiring(
+            TupleKey::new(folder(), "viewer", account()),
+            past,
+        )];
+
+        let error = super::write(&mut tx, &schema, &actor(h), &add, &[])
+            .await
+            .unwrap_err();
+
+        let stube_sdk::AuthzError::Invalid(errors) = error else {
+            panic!("{error:?}");
+        };
+        assert_eq!(errors[0].pointer, "/add/0/expires_at");
+        assert_eq!(count(&mut tx, "authz_tuples").await, 0);
+    }
+
+    #[tokio::test]
+    async fn remove_and_add_of_the_same_key_changes_nothing() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let schema = test_schema();
+        let mut tx = fx.tx(h).await;
+        let key = TupleKey::new(folder(), "viewer", account());
+        let add = [TupleWrite::permanent(key.clone())];
+        super::write(&mut tx, &schema, &actor(h), &add, &[])
+            .await
+            .unwrap();
+        let before = epoch(&mut tx).await;
+
+        super::write(&mut tx, &schema, &actor(h), &add, &[key])
+            .await
+            .unwrap();
+
+        assert_eq!(audit_actions(&mut tx).await, ["tuple.added"]);
+        assert_eq!(epoch(&mut tx).await, before);
+        assert_eq!(count(&mut tx, "authz_tuples").await, 1);
+    }
+
+    #[tokio::test]
+    async fn tuple_of_an_older_schema_stays_removable() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let schema = test_schema();
+        let mut tx = fx.tx(h).await;
+        let stale = TupleKey::new(folder(), "commenter", account());
+        sqlx::query(
+            "INSERT INTO core.authz_tuples (id, household_id, object_type, object_id, relation, \
+               subject_type, subject_id) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+        )
+        .bind(Uuid::now_v7())
+        .bind(h)
+        .bind(&stale.object.type_name)
+        .bind(stale.object.id)
+        .bind(&stale.relation)
+        .bind(&stale.subject.type_name)
+        .bind(stale.subject.id)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+
+        super::write(&mut tx, &schema, &actor(h), &[], &[stale])
+            .await
+            .unwrap();
+
+        assert_eq!(count(&mut tx, "authz_tuples").await, 0);
+        assert_eq!(audit_actions(&mut tx).await, ["tuple.removed"]);
     }
 
     #[tokio::test]
