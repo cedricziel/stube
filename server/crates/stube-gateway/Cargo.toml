@@ -1,0 +1,28 @@
+[package]
+name = "stube-gateway"
+description = "The Stube API gateway: route table, request pipeline, idempotency, cursors and changes."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[package.metadata.stube]
+kind = "core"
+
+[dependencies]
+axum = { version = "0.8.9", default-features = false, features = ["matched-path"] }
+http = "1.6.0"
+stube-sdk.workspace = true
+thiserror = "2.0.21"
+
+[dev-dependencies]
+http-body-util = "0.1.5"
+serde_json.workspace = true
+stube-sdk = { workspace = true, features = ["core-mint"] }
+tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread"] }
+tower = { version = "0.5.3", features = ["util"] }
+
+[lints]
+workspace = true

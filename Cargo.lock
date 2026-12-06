@@ -2028,6 +2028,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "stube-gateway"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "http",
+ "http-body-util",
+ "serde_json",
+ "stube-sdk",
+ "thiserror",
+ "tokio",
+ "tower",
+]
+
+[[package]]
 name = "stube-identity"
 version = "0.1.0"
 dependencies = [
