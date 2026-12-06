@@ -147,21 +147,26 @@ fn check_route(pattern: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// `type/subtype` with RFC 6838 restricted names; the subtype may be `*`.
+/// A lowercase `type/subtype` with RFC 6838 restricted names; the subtype
+/// may be `*`, and `*/*` matches everything. Lowercase because clients
+/// compare MIME types as published.
 fn is_mime(mime: &str) -> bool {
     let name = |s: &str| {
         s.len() <= 127
-            && s.starts_with(|c: char| c.is_ascii_alphanumeric())
+            && s.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
             && s.bytes().all(|b| {
-                b.is_ascii_alphanumeric()
+                b.is_ascii_lowercase()
+                    || b.is_ascii_digit()
                     || matches!(
                         b,
                         b'!' | b'#' | b'$' | b'&' | b'-' | b'^' | b'_' | b'.' | b'+'
                     )
             })
     };
-    mime.split_once('/')
-        .is_some_and(|(kind, subtype)| name(kind) && (subtype == "*" || name(subtype)))
+    mime == "*/*"
+        || mime
+            .split_once('/')
+            .is_some_and(|(kind, subtype)| name(kind) && (subtype == "*" || name(subtype)))
 }
 
 pub(crate) struct ClientSurfaceValidator;
@@ -170,8 +175,12 @@ impl ContributionValidator for ClientSurfaceValidator {
     fn validate(&self, all: &AllContributions) -> Result<(), Vec<ContributionError>> {
         let mut errors = Vec::new();
         let mut per_module: BTreeMap<&'static str, usize> = BTreeMap::new();
+        let mut route_owners: BTreeMap<&'static str, BTreeSet<&'static str>> = BTreeMap::new();
         for (module, surface) in all.get::<ClientSurface>() {
             *per_module.entry(module).or_default() += 1;
+            for route in &surface.routes {
+                route_owners.entry(route).or_default().insert(module);
+            }
             errors.extend(
                 surface
                     .problems()
@@ -193,6 +202,17 @@ impl ContributionValidator for ClientSurfaceValidator {
                     kind: ClientSurface::KIND,
                     item: module.to_owned(),
                     reason: "a module contributes at most one client surface".into(),
+                }),
+        );
+        errors.extend(
+            route_owners
+                .into_iter()
+                .filter(|(_, owners)| owners.len() > 1)
+                .map(|(route, owners)| ContributionError {
+                    modules: owners.into_iter().collect(),
+                    kind: ClientSurface::KIND,
+                    item: route.to_owned(),
+                    reason: "several modules declare this deep-link route".into(),
                 }),
         );
         into_result(errors)

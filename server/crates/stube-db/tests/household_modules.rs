@@ -143,3 +143,32 @@ async fn unknown_module_choice_is_refused() {
 
     assert_eq!(problem.type_uri(), "urn:stube:problem:not-found");
 }
+
+#[tokio::test]
+async fn read_during_an_open_write_does_not_keep_the_old_value() {
+    let fx = fixture().await.unwrap();
+    let source = ModuleTxSource::new(fx.test_db.db().clone(), "core").unwrap();
+    let mut tx = source.begin(&TxScope::for_job(fx.a, "test")).await.unwrap();
+    fx.store.set(&mut tx, "files", false, None).await.unwrap();
+
+    // Another request reads (and caches) before the write commits.
+    assert!(fx.store.is_enabled(fx.a, "files").await.unwrap());
+    fx.store.commit(tx).await.unwrap();
+
+    assert!(!fx.store.is_enabled(fx.a, "files").await.unwrap());
+}
+
+#[tokio::test]
+async fn concurrent_first_choices_report_one_change() {
+    let fx = fixture().await.unwrap();
+
+    let (one, two) = tokio::join!(
+        choose(&fx, fx.a, "photos", true),
+        choose(&fx, fx.a, "photos", true)
+    );
+
+    assert_eq!(
+        [one.unwrap(), two.unwrap()].iter().filter(|c| **c).count(),
+        1
+    );
+}

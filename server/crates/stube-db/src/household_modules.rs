@@ -27,13 +27,31 @@ pub struct ModuleAvailability {
     pub instance_enabled: bool,
 }
 
+impl ModuleAvailability {
+    /// The effective value given the household's choice, if any.
+    fn effective(&self, choice: Option<bool>) -> bool {
+        self.instance_enabled && choice.unwrap_or(self.default_enabled)
+    }
+}
+
+/// One household's cache entry. `generation` grows on every invalidation,
+/// so a read that started before a write cannot store its stale result.
+#[derive(Debug, Default)]
+struct Entry {
+    generation: u64,
+    loaded: Option<(Instant, BTreeSet<String>)>,
+}
+
 /// Household module choices in `core.household_modules`, with a per-household
 /// cache invalidated in-process on write.
+///
+/// A cache miss reads on its own pooled connection: callers holding a
+/// transaction need one more connection for it.
 #[derive(Debug)]
 pub struct HouseholdModulesStore {
     db: Db,
     modules: BTreeMap<String, ModuleAvailability>,
-    cache: Mutex<HashMap<HouseholdId, (Instant, BTreeSet<String>)>>,
+    cache: Mutex<HashMap<HouseholdId, Entry>>,
 }
 
 impl HouseholdModulesStore {
@@ -46,10 +64,36 @@ impl HouseholdModulesStore {
         }
     }
 
+    /// Locks the household's choice for `module` for the rest of `tx`, so
+    /// toggles and purges of one module in one household serialize, and
+    /// returns the stored choice, if any.
+    ///
+    /// # Errors
+    ///
+    /// `internal` when the database fails.
+    pub async fn lock(&self, tx: &mut HouseholdTx, module: &str) -> Result<Option<bool>, Problem> {
+        let household = tx.household();
+        // A transaction-scoped advisory lock works whether or not the row
+        // exists yet, without storing a choice the household did not make.
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+            .bind(format!("stube/household-module/{household}/{module}"))
+            .execute(tx.conn())
+            .await
+            .map_err(internal)?;
+        sqlx::query_scalar(
+            "SELECT enabled FROM core.household_modules WHERE household_id = $1 AND module_id = $2",
+        )
+        .bind(household)
+        .bind(module)
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(internal)
+    }
+
     /// Records the household's choice for `module` in `tx`, the household's
     /// transaction, and returns whether the effective value changed (a module
     /// the instance disabled stays off). Events about the change belong in
-    /// the same transaction.
+    /// the same transaction; finish it with [`Self::commit`].
     ///
     /// # Errors
     ///
@@ -66,50 +110,60 @@ impl HouseholdModulesStore {
             .modules
             .get(module)
             .ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
-        let household = tx.household();
-        let previous: Option<bool> = sqlx::query_scalar(
-            "SELECT enabled FROM core.household_modules \
-             WHERE household_id = $1 AND module_id = $2 FOR UPDATE",
-        )
-        .bind(household)
-        .bind(module)
-        .fetch_optional(tx.conn())
-        .await
-        .map_err(internal)?;
+        let previous = self.lock(tx, module).await?;
         sqlx::query(
             "INSERT INTO core.household_modules (household_id, module_id, enabled, updated_by) \
              VALUES ($1, $2, $3, $4) \
              ON CONFLICT (household_id, module_id) DO UPDATE \
              SET enabled = EXCLUDED.enabled, updated_at = now(), updated_by = EXCLUDED.updated_by",
         )
-        .bind(household)
+        .bind(tx.household())
         .bind(module)
         .bind(enabled)
         .bind(updated_by)
         .execute(tx.conn())
         .await
         .map_err(internal)?;
-        self.invalidate(household);
+        // Reads that start now must not cache what they see before commit.
+        self.invalidate(tx.household());
         Ok(availability.effective(previous) != availability.effective(Some(enabled)))
+    }
+
+    /// Commits a transaction that recorded choices and drops the household's
+    /// cached set, so this process sees the change at once.
+    ///
+    /// # Errors
+    ///
+    /// As [`HouseholdTx::commit`].
+    pub async fn commit(&self, tx: HouseholdTx) -> Result<(), Problem> {
+        let household = tx.household();
+        let result = tx.commit().await;
+        self.invalidate(household);
+        result
     }
 
     fn invalidate(&self, household: HouseholdId) {
         if let Ok(mut cache) = self.cache.lock() {
-            cache.remove(&household);
+            let entry = cache.entry(household).or_default();
+            entry.generation += 1;
+            entry.loaded = None;
         }
     }
 
     async fn load(&self, household: HouseholdId) -> Result<BTreeSet<String>, Problem> {
-        if let Ok(cache) = self.cache.lock()
-            && let Some((loaded, set)) = cache.get(&household)
-            && loaded.elapsed() < CACHE_TTL
-        {
-            return Ok(set.clone());
-        }
-        let choices = self.choices(household).await.map_err(|e| match e {
-            DbError::Sqlx(e) => internal(e),
-            _ => Problem::core(CoreProblem::Internal),
-        })?;
+        let generation = {
+            let Ok(cache) = self.cache.lock() else {
+                return Err(Problem::core(CoreProblem::Internal));
+            };
+            let entry = cache.get(&household);
+            if let Some((loaded, set)) = entry.and_then(|e| e.loaded.as_ref())
+                && loaded.elapsed() < CACHE_TTL
+            {
+                return Ok(set.clone());
+            }
+            entry.map_or(0, |e| e.generation)
+        };
+        let choices = self.choices(household).await.map_err(problem)?;
         let set: BTreeSet<String> = self
             .modules
             .values()
@@ -117,7 +171,16 @@ impl HouseholdModulesStore {
             .map(|m| m.id.clone())
             .collect();
         if let Ok(mut cache) = self.cache.lock() {
-            cache.insert(household, (Instant::now(), set.clone()));
+            cache.retain(|_, e| {
+                e.generation > 0
+                    || e.loaded
+                        .as_ref()
+                        .is_some_and(|(t, _)| t.elapsed() < CACHE_TTL)
+            });
+            let entry = cache.entry(household).or_default();
+            if entry.generation == generation {
+                entry.loaded = Some((Instant::now(), set.clone()));
+            }
         }
         Ok(set)
     }
@@ -135,13 +198,6 @@ impl HouseholdModulesStore {
     }
 }
 
-impl ModuleAvailability {
-    /// The effective value given the household's choice, if any.
-    fn effective(&self, choice: Option<bool>) -> bool {
-        self.instance_enabled && choice.unwrap_or(self.default_enabled)
-    }
-}
-
 impl HouseholdModules for HouseholdModulesStore {
     fn is_enabled<'a>(
         &'a self,
@@ -156,6 +212,21 @@ impl HouseholdModules for HouseholdModulesStore {
         household: HouseholdId,
     ) -> BoxFuture<'_, Result<BTreeSet<String>, Problem>> {
         Box::pin(self.load(household))
+    }
+}
+
+/// Pool exhaustion is overload (`not-ready`, retryable); anything else is
+/// logged and `internal`.
+fn problem(error: DbError) -> Problem {
+    match error {
+        DbError::Sqlx(sqlx::Error::PoolTimedOut | sqlx::Error::PoolClosed) => {
+            Problem::core(CoreProblem::NotReady)
+        }
+        DbError::Sqlx(error) => internal(error),
+        error => {
+            tracing::error!(%error, "household module choices failed");
+            Problem::core(CoreProblem::Internal)
+        }
     }
 }
 

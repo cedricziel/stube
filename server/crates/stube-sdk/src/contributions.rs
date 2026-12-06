@@ -863,12 +863,19 @@ mod tests {
                     .nav("Music", "music-note")
                     .route("/music/album/{id}")
                     .open_with("audio/flac", "/music/play/{id}")
-                    .share_target("audio/*", "/music/import"),
+                    .share_target("audio/*", "/music/import")
+                    .open_with("*/*", "/music/open/{id}"),
             );
         })]);
         assert!(valid.is_ok(), "{valid:?}");
 
-        let cases: [(&str, Contribute); 8] = [
+        let cases: [(&str, Contribute); 10] = [
+            ("uppercase mime", |c| {
+                c.add(ClientSurface::new().open_with("Audio/FLAC", "/music/play/{id}"));
+            }),
+            ("wildcard type only", |c| {
+                c.add(ClientSurface::new().open_with("*/flac", "/music/play/{id}"));
+            }),
             ("no slash", |c| {
                 c.add(ClientSurface::new().route("music/{id}"));
             }),
@@ -904,5 +911,21 @@ mod tests {
                 "{name}: {errors:?}"
             );
         }
+    }
+
+    #[test]
+    fn route_declared_by_two_modules_is_refused() {
+        let errors = claims(vec![
+            ("files", |c| {
+                c.add(ClientSurface::new().route("/files/folder/{id}"));
+            }),
+            ("music", |c| {
+                c.add(ClientSurface::new().route("/files/folder/{id}"));
+            }),
+        ])
+        .unwrap_err();
+
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].modules, ["files", "music"]);
     }
 }
