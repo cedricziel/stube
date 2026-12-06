@@ -1,0 +1,150 @@
+//! The [`Blobs`] service each module gets: the store, bound to the module's id.
+
+use stube_sdk::scope::{Actor, HouseholdTx, TxScope};
+use stube_sdk::{
+    BlobError, BlobHash, BlobMeta, BlobRead, Blobs, BoxFuture, ByteRange, ByteStream, GlobalId,
+    Grant, Principal, PutReceipt,
+};
+use uuid::Uuid;
+
+use futures_util::StreamExt;
+
+use crate::reservation::Reservation;
+use crate::staging::{StageError, Staged, StagedWriter, staging_path};
+use crate::store::BlobStore;
+
+/// The blob store as module `module` sees it.
+#[derive(Debug, Clone)]
+pub struct ModuleBlobs {
+    store: BlobStore,
+    module: &'static str,
+}
+
+impl BlobStore {
+    /// The [`Blobs`] handle of module `module`.
+    #[must_use]
+    pub fn for_module(&self, module: &'static str) -> ModuleBlobs {
+        ModuleBlobs {
+            store: self.clone(),
+            module,
+        }
+    }
+}
+
+impl ModuleBlobs {
+    /// The module this handle is bound to.
+    #[must_use]
+    pub const fn module(&self) -> &'static str {
+        self.module
+    }
+
+    async fn put_inner(
+        &self,
+        scope: &TxScope,
+        body: ByteStream,
+        expect: Option<BlobHash>,
+        media_type: Option<&str>,
+    ) -> Result<(BlobMeta, PutReceipt), BlobError> {
+        let household = scope.household();
+        let account = match scope.actor() {
+            Actor::Principal(p) => p.account_id(),
+            _ => None,
+        };
+        let settings = self.store.settings();
+        let path = staging_path(
+            self.store.backend().staging_dir(),
+            household,
+            Uuid::now_v7(),
+        );
+        let mut reservation =
+            Reservation::new(self.store.clone(), household, account, path.clone());
+        let staged = stage_body(&path, body, settings.max_size, expect, &mut reservation).await;
+        let meta = match staged {
+            Ok(staged) => reservation.commit(&staged, media_type).await?,
+            Err(e) => {
+                reservation.abort().await;
+                return Err(e);
+            }
+        };
+        let receipt = PutReceipt::mint(meta.hash, household, self.module);
+        Ok((meta, receipt))
+    }
+}
+
+/// Stages `body` at `path`, reserving quota as the bytes arrive, and checks it against
+/// `expect`.
+async fn stage_body(
+    path: &std::path::Path,
+    mut body: ByteStream,
+    max: u64,
+    expect: Option<BlobHash>,
+    reservation: &mut Reservation,
+) -> Result<Staged, BlobError> {
+    let mut writer = StagedWriter::create(path.to_owned()).await.map_err(stage)?;
+    while let Some(chunk) = body.next().await {
+        let chunk = chunk.map_err(|e| stage(StageError::Body(e)))?;
+        let total = writer.len().saturating_add(chunk.len() as u64);
+        if total > max {
+            return Err(BlobError::TooLarge { max });
+        }
+        reservation.grow_to(total).await?;
+        writer.write(&chunk).await.map_err(stage)?;
+    }
+    let staged = writer.finish().await.map_err(stage)?;
+    match expect {
+        Some(e) if e != staged.digests.blake3 => Err(BlobError::DigestMismatch),
+        _ => Ok(staged),
+    }
+}
+
+fn stage(error: StageError) -> BlobError {
+    match error {
+        StageError::TooLarge { max } => BlobError::TooLarge { max },
+        e => BlobError::Backend(e.to_string()),
+    }
+}
+
+impl Blobs for ModuleBlobs {
+    fn put<'a>(
+        &'a self,
+        scope: &'a TxScope,
+        body: ByteStream,
+        expect: Option<BlobHash>,
+        media_type: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<(BlobMeta, PutReceipt), BlobError>> {
+        Box::pin(self.put_inner(scope, body, expect, media_type))
+    }
+
+    // Reading arrives with blob-storage group 6.
+    fn read<'a>(
+        &'a self,
+        _: &'a TxScope,
+        _: &'a GlobalId,
+        _: &'a BlobHash,
+        _: ByteRange,
+    ) -> BoxFuture<'a, Result<BlobRead, BlobError>> {
+        Box::pin(async { Err(BlobError::NotFound) })
+    }
+
+    // References arrive with blob-storage group 5.
+    fn reference<'a>(
+        &'a self,
+        _: &'a mut HouseholdTx,
+        _: &'a Principal,
+        _: &'a BlobHash,
+        _: &'a GlobalId,
+        _: Grant<'a>,
+        _: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<(), BlobError>> {
+        Box::pin(async { Err(BlobError::NotFound) })
+    }
+
+    fn release<'a>(
+        &'a self,
+        _: &'a mut HouseholdTx,
+        _: &'a GlobalId,
+        _: Option<&'a BlobHash>,
+    ) -> BoxFuture<'a, Result<u64, BlobError>> {
+        Box::pin(async { Ok(0) })
+    }
+}

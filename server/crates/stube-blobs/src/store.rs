@@ -1,0 +1,477 @@
+//! The commit sequence every blob goes through, from an upload or from `put` (design
+//! decision 5, steps 3 to 5): decide under the per-blob advisory lock, publish without
+//! any lock or transaction, then finish.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use object_store::{ObjectStoreExt, PutPayload, WriteMultipart};
+use sqlx::PgConnection;
+use stube_db::{Db, ModuleTxSource};
+use stube_sdk::scope::{HouseholdTx, TxScope, TxSource};
+use stube_sdk::{AccountId, BlobError, BlobHash, BlobMeta, HouseholdId};
+use time::OffsetDateTime;
+use tokio::io::AsyncReadExt;
+
+use crate::backend::Backend;
+use crate::config::BlobsConfig;
+use crate::layout::object_key;
+use crate::staging::Staged;
+use crate::usage::{self, DefaultQuotas, backend};
+
+/// Content up to this size is published with one `put`, larger content in parts.
+const SINGLE_PUT: u64 = 8 * 1024 * 1024;
+/// The size of each part.
+const PART: usize = 8 * 1024 * 1024;
+/// The size of each read from the staging file while publishing in parts.
+const READ: usize = 1024 * 1024;
+
+/// The settings the store applies, from `[blobs]`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StoreSettings {
+    /// `blobs.max_upload_size`.
+    pub max_size: u64,
+    /// `blobs.claim_ttl`.
+    pub claim_ttl: Duration,
+    /// The default quotas.
+    pub quotas: DefaultQuotas,
+}
+
+impl From<&BlobsConfig> for StoreSettings {
+    fn from(config: &BlobsConfig) -> Self {
+        Self {
+            max_size: config.max_upload_size.0,
+            claim_ttl: config.claim_ttl,
+            quotas: DefaultQuotas {
+                household: config.default_household_quota,
+                account: config.default_account_quota,
+            },
+        }
+    }
+}
+
+/// The blob store: the database rows and the backend's objects, kept in step.
+#[derive(Debug, Clone)]
+pub struct BlobStore {
+    inner: Arc<Inner>,
+}
+
+#[derive(Debug)]
+struct Inner {
+    tx: ModuleTxSource,
+    backend: Backend,
+    settings: StoreSettings,
+}
+
+/// One commit: content staged for `household`, with `reserved` bytes reserved for it at
+/// both quota levels, claimed and charged to `account` when set.
+#[derive(Debug, Clone, Copy)]
+pub struct Commit<'a> {
+    /// The household.
+    pub household: HouseholdId,
+    /// The account that uploads it; `None` for jobs.
+    pub account: Option<AccountId>,
+    /// The staged content.
+    pub staged: &'a Staged,
+    /// The media type the writer gave.
+    pub media_type: Option<&'a str>,
+    /// The bytes reserved for this write, released when it finishes.
+    pub reserved: u64,
+}
+
+/// What the decide step found.
+enum Decision {
+    /// The object is stored and intact: finish in the same transaction.
+    Deduplicated,
+    /// The object must be (re)written first.
+    Publish,
+}
+
+/// The advisory-lock key of `hash` in `household`: the first 8 bytes of
+/// `blake3(household ‖ hash)`, read as a big-endian `i64`.
+#[must_use]
+pub fn lock_key(household: HouseholdId, hash: &BlobHash) -> i64 {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(household.uuid().as_bytes());
+    hasher.update(hash.as_bytes());
+    let digest = hasher.finalize();
+    let mut first = [0; 8];
+    first.copy_from_slice(&digest.as_bytes()[..8]);
+    i64::from_be_bytes(first)
+}
+
+impl BlobStore {
+    /// A store over `db` and `backend`.
+    #[must_use]
+    pub fn new(db: Db, backend: Backend, settings: StoreSettings) -> Self {
+        Self {
+            inner: Arc::new(Inner {
+                tx: ModuleTxSource::core(db),
+                backend,
+                settings,
+            }),
+        }
+    }
+
+    /// The settings.
+    #[must_use]
+    pub fn settings(&self) -> StoreSettings {
+        self.inner.settings
+    }
+
+    /// The backend.
+    #[must_use]
+    pub fn backend(&self) -> &Backend {
+        &self.inner.backend
+    }
+
+    /// A transaction bound to `scope`'s household, on the core tables.
+    ///
+    /// # Errors
+    ///
+    /// [`BlobError::Backend`] when the database fails.
+    pub async fn begin(&self, scope: &TxScope) -> Result<HouseholdTx, BlobError> {
+        self.inner.tx.begin(scope).await.map_err(problem)
+    }
+
+    /// Commits staged content: stores it once per household, marks it present, claims
+    /// and charges it to the account, and releases the reservation. The staging file is
+    /// removed once the commit is durable.
+    ///
+    /// # Errors
+    ///
+    /// [`BlobError::Backend`] when the database or the backend fails; the reservation
+    /// is then still held, and the caller releases it.
+    pub async fn commit(&self, commit: Commit<'_>) -> Result<BlobMeta, BlobError> {
+        let scope = TxScope::for_job(commit.household, "core.blobs.commit");
+        let hash = commit.staged.digests.blake3;
+
+        let mut tx = self.begin(&scope).await?;
+        if matches!(self.decide(&mut tx, &commit).await?, Decision::Publish) {
+            // Committing releases the advisory lock; the bytes go out without it.
+            tx.commit().await.map_err(problem)?;
+            if let Err(e) = self.publish(commit.household, commit.staged).await {
+                self.abandon(commit.household, &hash).await;
+                return Err(e);
+            }
+            tx = self.begin(&scope).await?;
+        }
+        self.finish(&mut tx, &commit).await?;
+        let meta = meta(tx.conn(), commit.household, &hash).await?;
+        tx.commit().await.map_err(problem)?;
+        // A leftover staging file is only disk space; the expiry job removes it.
+        commit.staged.remove().await.ok();
+        Ok(meta)
+    }
+
+    /// Step 3: under the per-blob advisory lock, inserts a `pending` row for new
+    /// content, or decides between dedup and healing for a known one.
+    async fn decide(
+        &self,
+        tx: &mut HouseholdTx,
+        commit: &Commit<'_>,
+    ) -> Result<Decision, BlobError> {
+        let household = commit.household;
+        let staged = commit.staged;
+        let hash = staged.digests.blake3;
+        let conn = tx.conn();
+        sqlx::query("SELECT pg_advisory_xact_lock($1)")
+            .bind(lock_key(household, &hash))
+            .execute(&mut *conn)
+            .await
+            .map_err(backend)?;
+        let state: Option<String> = sqlx::query_scalar(
+            "SELECT state FROM core.blobs WHERE household_id = $1 AND hash = $2 FOR UPDATE",
+        )
+        .bind(household.uuid())
+        .bind(hash.as_bytes().as_slice())
+        .fetch_optional(&mut *conn)
+        .await
+        .map_err(backend)?;
+
+        match state.as_deref() {
+            None => {
+                let size = i64::try_from(staged.len).map_err(|_| BlobError::TooLarge {
+                    max: self.inner.settings.max_size,
+                })?;
+                sqlx::query(
+                    "INSERT INTO core.blobs \
+                     (household_id, hash, size, sha256, media_type, state, pending_since) \
+                     VALUES ($1, $2, $3, $4, $5, 'pending', now())",
+                )
+                .bind(household.uuid())
+                .bind(hash.as_bytes().as_slice())
+                .bind(size)
+                .bind(staged.digests.sha256.as_slice())
+                .bind(commit.media_type)
+                .execute(&mut *conn)
+                .await
+                .map_err(backend)?;
+                add_used(conn, household, None, size).await?;
+                Ok(Decision::Publish)
+            }
+            Some("present") => {
+                let key = object_key(household, &hash);
+                match self.inner.backend.store().head(&key).await {
+                    Ok(object) if object.size == staged.len => Ok(Decision::Deduplicated),
+                    Ok(_) | Err(object_store::Error::NotFound { .. }) => {
+                        set_pending(conn, household, &hash).await?;
+                        Ok(Decision::Publish)
+                    }
+                    Err(e) => Err(BlobError::Backend(e.to_string())),
+                }
+            }
+            Some("pending") => Ok(Decision::Publish),
+            Some(_) => {
+                set_pending(conn, household, &hash).await?;
+                Ok(Decision::Publish)
+            }
+        }
+    }
+
+    /// Step 4: writes the staged file to its key and checks the stored size. Holds no
+    /// lock and no transaction; content-addressed writes are idempotent.
+    async fn publish(&self, household: HouseholdId, staged: &Staged) -> Result<(), BlobError> {
+        let store = self.inner.backend.store();
+        let key = object_key(household, &staged.digests.blake3);
+        let io = |e: std::io::Error| BlobError::Backend(format!("staging file: {e}"));
+        let os = |e: object_store::Error| BlobError::Backend(e.to_string());
+        let mut file = tokio::fs::File::open(&staged.path).await.map_err(io)?;
+        if staged.len <= SINGLE_PUT {
+            let mut bytes = Vec::with_capacity(usize::try_from(staged.len).unwrap_or(0));
+            file.read_to_end(&mut bytes).await.map_err(io)?;
+            store.put(&key, PutPayload::from(bytes)).await.map_err(os)?;
+        } else {
+            let upload = store.put_multipart(&key).await.map_err(os)?;
+            let mut writer = WriteMultipart::new_with_chunk_size(upload, PART);
+            let mut buffer = vec![0; READ];
+            let written = async {
+                loop {
+                    let n = file.read(&mut buffer).await.map_err(io)?;
+                    if n == 0 {
+                        return Ok(());
+                    }
+                    writer.wait_for_capacity(2).await.map_err(os)?;
+                    writer.write(&buffer[..n]);
+                }
+            }
+            .await;
+            if let Err(e) = written {
+                // Leaves no incomplete multipart upload behind on S3.
+                writer.abort().await.ok();
+                return Err(e);
+            }
+            writer.finish().await.map_err(os)?;
+        }
+        let stored = store.head(&key).await.map_err(os)?;
+        if stored.size == staged.len {
+            Ok(())
+        } else {
+            Err(BlobError::Backend(format!(
+                "published {key} has {} bytes, expected {}",
+                stored.size, staged.len
+            )))
+        }
+    }
+
+    /// Gives up a commit whose publish failed: under the blob's lock, deletes the
+    /// `pending` row it inserted (and its household bytes) unless something holds the
+    /// blob or another upload is committing it; a held blob goes back to `missing`, for
+    /// the next upload to heal. Failures are logged, scrub reconciles what is left.
+    pub(crate) async fn abandon(&self, household: HouseholdId, hash: &BlobHash) {
+        let scope = TxScope::for_job(household, "core.blobs.commit");
+        let result = async {
+            let mut tx = self.begin(&scope).await?;
+            let conn = tx.conn();
+            sqlx::query("SELECT pg_advisory_xact_lock($1)")
+                .bind(lock_key(household, hash))
+                .execute(&mut *conn)
+                .await
+                .map_err(backend)?;
+            sqlx::query(
+                "WITH gone AS ( \
+                   DELETE FROM core.blobs b \
+                    WHERE b.household_id = $1 AND b.hash = $2 AND b.state = 'pending' \
+                      AND NOT EXISTS (SELECT 1 FROM core.blob_refs r \
+                                       WHERE r.household_id = $1 AND r.hash = $2) \
+                      AND NOT EXISTS (SELECT 1 FROM core.blob_claims c \
+                                       WHERE c.household_id = $1 AND c.hash = $2) \
+                      AND NOT EXISTS (SELECT 1 FROM core.blob_charges c \
+                                       WHERE c.household_id = $1 AND c.hash = $2) \
+                      AND NOT EXISTS (SELECT 1 FROM core.uploads u \
+                                       WHERE u.household_id = $1 AND u.result_hash = $2 \
+                                         AND u.state = 'committing') \
+                   RETURNING b.size) \
+                 UPDATE core.storage_usage u \
+                    SET used_bytes = greatest(u.used_bytes - gone.size, 0) \
+                   FROM gone WHERE u.household_id = $1 AND u.account_id IS NULL",
+            )
+            .bind(household.uuid())
+            .bind(hash.as_bytes().as_slice())
+            .execute(&mut *conn)
+            .await
+            .map_err(backend)?;
+            sqlx::query(
+                "UPDATE core.blobs SET state = 'missing', pending_since = NULL \
+                 WHERE household_id = $1 AND hash = $2 AND state = 'pending' \
+                   AND NOT EXISTS (SELECT 1 FROM core.uploads u \
+                                    WHERE u.household_id = $1 AND u.result_hash = $2 \
+                                      AND u.state = 'committing')",
+            )
+            .bind(household.uuid())
+            .bind(hash.as_bytes().as_slice())
+            .execute(&mut *conn)
+            .await
+            .map_err(backend)?;
+            tx.commit().await.map_err(problem)
+        };
+        if let Err(error) = result.await {
+            tracing::warn!(%household, %hash, %error, "could not give up a failed blob commit");
+        }
+    }
+
+    /// Step 5: marks the blob present, claims and charges it to the account, and
+    /// releases the reservation.
+    async fn finish(&self, tx: &mut HouseholdTx, commit: &Commit<'_>) -> Result<(), BlobError> {
+        let household = commit.household;
+        let hash = commit.staged.digests.blake3;
+        let conn = tx.conn();
+        let marked = sqlx::query(
+            "UPDATE core.blobs SET state = 'present', last_verified_at = now(), \
+             pending_since = NULL \
+             WHERE household_id = $1 AND hash = $2 AND state IN ('pending', 'present')",
+        )
+        .bind(household.uuid())
+        .bind(hash.as_bytes().as_slice())
+        .execute(&mut *conn)
+        .await
+        .map_err(backend)?;
+        if marked.rows_affected() != 1 {
+            // Another commit gave the row up, or a read found it corrupt, meanwhile.
+            return Err(BlobError::Backend(format!(
+                "blob {hash} left the pending state during its commit"
+            )));
+        }
+        if let Some(account) = commit.account {
+            let ttl = time::Duration::try_from(self.inner.settings.claim_ttl)
+                .unwrap_or(time::Duration::MAX);
+            sqlx::query(
+                "INSERT INTO core.blob_claims (household_id, hash, account_id, expires_at) \
+                 VALUES ($1, $2, $3, now() + $4) \
+                 ON CONFLICT (household_id, hash, account_id) \
+                 DO UPDATE SET expires_at = greatest(core.blob_claims.expires_at, \
+                                                     excluded.expires_at)",
+            )
+            .bind(household.uuid())
+            .bind(hash.as_bytes().as_slice())
+            .bind(account.uuid())
+            .bind(ttl)
+            .execute(&mut *conn)
+            .await
+            .map_err(backend)?;
+            charge(conn, household, account, &hash).await?;
+        }
+        usage::unreserve(conn, household, commit.account, commit.reserved).await
+    }
+}
+
+/// Charges `hash` to `account` unless it already pays for it, adding its size to the
+/// account's usage only for a new charge.
+pub(crate) async fn charge(
+    conn: &mut PgConnection,
+    household: HouseholdId,
+    account: AccountId,
+    hash: &BlobHash,
+) -> Result<(), BlobError> {
+    let size: Option<i64> = sqlx::query_scalar(
+        "WITH new AS ( \
+           INSERT INTO core.blob_charges (household_id, hash, account_id) VALUES ($1, $2, $3) \
+           ON CONFLICT DO NOTHING RETURNING hash) \
+         SELECT b.size FROM core.blobs b JOIN new USING (hash) WHERE b.household_id = $1",
+    )
+    .bind(household.uuid())
+    .bind(hash.as_bytes().as_slice())
+    .bind(account.uuid())
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(backend)?;
+    match size {
+        Some(size) => add_used(conn, household, Some(account), size).await,
+        None => Ok(()),
+    }
+}
+
+/// Adds `bytes` to one level's used bytes, creating its usage row if needed.
+async fn add_used(
+    conn: &mut PgConnection,
+    household: HouseholdId,
+    account: Option<AccountId>,
+    bytes: i64,
+) -> Result<(), BlobError> {
+    sqlx::query(
+        "INSERT INTO core.storage_usage (household_id, account_id, used_bytes) \
+         VALUES ($1, $2, $3) \
+         ON CONFLICT (household_id, account_id) \
+         DO UPDATE SET used_bytes = core.storage_usage.used_bytes + excluded.used_bytes",
+    )
+    .bind(household.uuid())
+    .bind(account.map(|a| a.uuid()))
+    .bind(bytes)
+    .execute(conn)
+    .await
+    .map_err(backend)?;
+    Ok(())
+}
+
+async fn set_pending(
+    conn: &mut PgConnection,
+    household: HouseholdId,
+    hash: &BlobHash,
+) -> Result<(), BlobError> {
+    sqlx::query(
+        "UPDATE core.blobs SET state = 'pending', pending_since = now() \
+         WHERE household_id = $1 AND hash = $2",
+    )
+    .bind(household.uuid())
+    .bind(hash.as_bytes().as_slice())
+    .execute(conn)
+    .await
+    .map_err(backend)?;
+    Ok(())
+}
+
+/// The stored metadata of `hash`.
+pub(crate) async fn meta(
+    conn: &mut PgConnection,
+    household: HouseholdId,
+    hash: &BlobHash,
+) -> Result<BlobMeta, BlobError> {
+    let row: Option<(i64, Vec<u8>, Option<String>, OffsetDateTime)> = sqlx::query_as(
+        "SELECT size, sha256, media_type, created_at FROM core.blobs \
+         WHERE household_id = $1 AND hash = $2",
+    )
+    .bind(household.uuid())
+    .bind(hash.as_bytes().as_slice())
+    .fetch_optional(conn)
+    .await
+    .map_err(backend)?;
+    let (size, sha256, media_type, created_at) = row.ok_or(BlobError::NotFound)?;
+    let sha256 = <[u8; 32]>::try_from(sha256.as_slice())
+        .map_err(|_| BlobError::Backend("stored sha256 is not 32 bytes".into()))?;
+    Ok(BlobMeta::new(
+        *hash,
+        u64::try_from(size).unwrap_or(0),
+        sha256,
+        media_type,
+        created_at,
+    ))
+}
+
+/// A failed transaction as a blob error; the cause is already logged.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "used as `map_err(problem)`, which passes the error by value"
+)]
+pub(crate) fn problem(problem: stube_sdk::Problem) -> BlobError {
+    BlobError::Backend(format!("transaction: {}", problem.status()))
+}

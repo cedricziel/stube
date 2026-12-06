@@ -33,6 +33,16 @@ impl ModuleTxSource {
             search_path: format!("{schema}, public, pg_temp"),
         })
     }
+
+    /// Household transactions for a core crate, with schema `core` first on the
+    /// `search_path`. Core tables are still subject to row-level security.
+    #[must_use]
+    pub fn core(db: Db) -> Self {
+        Self {
+            db,
+            search_path: "core, public, pg_temp".to_owned(),
+        }
+    }
 }
 
 impl TxSource for ModuleTxSource {

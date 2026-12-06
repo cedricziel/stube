@@ -95,6 +95,21 @@ impl Backend {
         Ok(Self { store, staging_dir })
     }
 
+    /// A backend over `store` with staging in `staging_dir`, without the startup probe;
+    /// for tests that wrap a store.
+    #[cfg(feature = "testing")]
+    #[must_use]
+    pub fn from_parts(store: Arc<dyn ObjectStore>, staging_dir: PathBuf) -> Self {
+        Self { store, staging_dir }
+    }
+
+    /// A backend keeping objects in memory, for tests of code that uses the store.
+    #[cfg(feature = "testing")]
+    #[must_use]
+    pub fn in_memory(staging_dir: PathBuf) -> Self {
+        Self::from_parts(Arc::new(object_store::memory::InMemory::new()), staging_dir)
+    }
+
     /// The object store, rooted at the layout root (`blobs.path` or `blobs.s3.prefix`).
     #[must_use]
     pub fn store(&self) -> &Arc<dyn ObjectStore> {

@@ -147,7 +147,7 @@ Staging always happens on local disk, for two reasons:
 - The draft allows appends of any size, while S3 multipart requires parts of at least 5 MiB.
 - Re-hashing after a restart needs random access to the staged bytes.
 
-To publish, the staged file is moved with `rename` (local backend on the same filesystem) or streamed from disk with `put_multipart` (S3).
+To publish, the staged file is copied to the backend through `object_store`: one `put` up to 8 MiB, `put_multipart` in 8 MiB parts above that. The staging file stays until the finish step commits, so a crash during publish can resume from it. (A `rename` on the local backend would save the copy but lose that file; it is left for later.)
 
 `[blobs]` is registered by this crate (R45), and unknown keys fail startup:
 
@@ -311,7 +311,7 @@ The upload path and `put` share one commit sequence. The bytes go to the backend
 
    For every "→ publish" case, set the upload to `committing` with `result_hash`, commit, and release the advisory lock.
 
-4. **Publish.** Without any lock, move or stream the staged file to the final key, then `head` it to confirm the size. Content-addressed writes are idempotent, so two concurrent publishers write the same bytes.
+4. **Publish.** Without any lock, copy the staged file to the final key, then `head` it to confirm the size. Content-addressed writes are idempotent, so two concurrent publishers write the same bytes. If publishing fails, the commit gives up under the lock: it deletes the `pending` row it inserted, and the bytes it added to household usage, unless a reference, claim, charge or `committing` upload holds the blob. A held blob goes back to `missing` for the next upload to heal. A failed multipart publish is aborted.
 5. **Finish.** In one `HouseholdTx`:
    - `UPDATE blobs SET state='present', last_verified_at=now(), pending_since=NULL WHERE state IN ('pending','present')`.
    - Upsert the claim, and insert the `blob_charges` row (adding to account usage only if the row is new).
@@ -330,7 +330,7 @@ UPDATE core.storage_usage u SET reserved_bytes = reserved_bytes + $n
 RETURNING …   -- joined with core.storage_quotas q; zero rows => 507 with that scope; roll back
 ```
 
-An upload reserves its full known length at creation, or each chunk as it arrives when the length is unknown. The account level reserves the full length too, even when the content turns out to be a dedup.
+An upload reserves its full known length at creation, or each chunk as it arrives when the length is unknown. `Blobs::put` does not know its length, so it reserves in 8 MiB steps as the bytes arrive (exactly what is missing when a quota has no room for a full step) and fails before staging past the quota. The finish step releases the whole reservation. A write that fails, or whose future is dropped, gives its reservation back and removes its staging file, from a background task if need be. The account level reserves the full length too, even when the content turns out to be a dedup.
 
 **Charging** (review finding 3). An account pays the full size for every distinct blob it has a claim on or a reference to, whether or not another account also holds it. A deduplicated upload therefore raises the uploader's account usage exactly as a new blob would. The household total grows only for new bytes, and only principals with `core/household#manage` can see it (decision 10). Nothing visible to a member changes with another member's private content. References created by service principals (`account_id` NULL), such as Photos thumbnails or export ZIPs, are charged to the household only.
 

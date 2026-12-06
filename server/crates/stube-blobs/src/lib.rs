@@ -3,8 +3,11 @@
 
 pub mod backend;
 pub mod config;
+pub mod handle;
 pub mod layout;
+pub mod reservation;
 pub mod staging;
+pub mod store;
 pub mod usage;
 
 pub use backend::{Backend, BackendError};

@@ -100,15 +100,22 @@ impl StagedWriter {
             {
                 return Err(StageError::TooLarge { max });
             }
-            self.file
-                .write_all(&chunk)
-                .await
-                .map_err(StageError::Disk)?;
-            self.blake3.update(&chunk);
-            self.sha256.update(&chunk);
-            self.len += chunk.len() as u64;
+            self.write(&chunk).await?;
         }
         Ok(self.len - start)
+    }
+
+    /// Appends one chunk, hashing it.
+    ///
+    /// # Errors
+    ///
+    /// [`StageError::Disk`] when the disk fails.
+    pub async fn write(&mut self, chunk: &[u8]) -> Result<(), StageError> {
+        self.file.write_all(chunk).await.map_err(StageError::Disk)?;
+        self.blake3.update(chunk);
+        self.sha256.update(chunk);
+        self.len += chunk.len() as u64;
+        Ok(())
     }
 
     /// Flushes and `fsync`s the file, so the bytes staged so far survive a crash.

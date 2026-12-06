@@ -11,6 +11,10 @@ publish.workspace = true
 [package.metadata.stube]
 kind = "core"
 
+[features]
+# Test-only constructors (`Backend::from_parts`, `Backend::in_memory`).
+testing = []
+
 [dependencies]
 blake3 = "1.8.9"
 futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
@@ -21,17 +25,21 @@ reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no
 rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
 serde.workspace = true
 sha2.workspace = true
-sqlx = { workspace = true, features = ["postgres", "uuid"] }
+sqlx = { workspace = true, features = ["postgres", "time", "uuid"] }
 stube-db.workspace = true
 stube-sdk = { workspace = true, features = ["core-mint"] }
 thiserror = "2.0.21"
-tokio = { version = "1.54.1", features = ["fs", "io-util", "time"] }
+time = "0.3.55"
+tokio = { version = "1.54.1", features = ["fs", "io-util", "rt", "time"] }
+tracing = "0.1.44"
 uuid.workspace = true
 
 [dev-dependencies]
+stube-blobs = { path = ".", features = ["testing"] }
+async-trait = "0.1.92"
 bytes = "1.12.2"
 serde_json.workspace = true
-sqlx = { workspace = true, features = ["postgres", "runtime-tokio", "uuid"] }
+sqlx = { workspace = true, features = ["postgres", "runtime-tokio", "time", "uuid"] }
 stube-db = { workspace = true, features = ["testing"] }
 tempfile = "3.27.0"
 tokio = { version = "1.54.1", features = ["macros", "rt", "rt-multi-thread"] }
