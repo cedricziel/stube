@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Icon, IconButton } from "@stube/ui";
+  import type { Snippet } from "svelte";
   import type { Activity, FileNode } from "./api.ts";
   import { type Formats, iconOf, kindOf } from "./format.ts";
   import RecentActivity from "./RecentActivity.svelte";
@@ -9,6 +10,7 @@
     label,
     formats,
     loadActivity,
+    sharing,
     onclose,
   }: {
     /** The selected item, or the folder itself. */
@@ -20,6 +22,8 @@
       object: string,
       signal: AbortSignal,
     ) => Promise<readonly Activity[]>;
+    /** The node's sharing section, below its facts. */
+    sharing?: Snippet<[string]> | undefined;
     onclose: () => void;
   } = $props();
 </script>
@@ -50,6 +54,7 @@
       <dd>Unavailable</dd>
     {/if}
   </dl>
+  {@render sharing?.(node.id)}
   <RecentActivity load={loadActivity} object={node.id} {formats} />
 </aside>
 
