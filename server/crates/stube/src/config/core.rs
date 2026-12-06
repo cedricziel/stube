@@ -1,0 +1,159 @@
+//! The sections owned by the server: `[server]`, `[database]`, `[observability]`.
+
+use std::net::{Ipv4Addr, SocketAddr};
+use std::path::PathBuf;
+use std::time::Duration;
+
+use ipnet::IpNet;
+use serde::Deserialize;
+use url::Url;
+
+use super::{Config, ConfigError, ConfigSections};
+
+/// `[server]`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+#[non_exhaustive]
+pub struct ServerConfig {
+    /// Address of the public listener.
+    pub listen: SocketAddr,
+    /// The URL clients reach the server at.
+    pub public_url: Option<Url>,
+    /// Directory for server-owned files.
+    pub data_dir: PathBuf,
+    /// The master key file; defaults to `<data_dir>/master.key`.
+    pub master_key_file: Option<PathBuf>,
+    /// Reverse proxies whose forwarding headers are trusted.
+    pub trusted_proxies: Vec<IpNet>,
+    /// How long graceful shutdown waits for in-flight requests.
+    #[serde(with = "humantime_serde")]
+    pub shutdown_timeout: Duration,
+}
+
+impl Default for ServerConfig {
+    fn default() -> Self {
+        Self {
+            listen: SocketAddr::from((Ipv4Addr::LOCALHOST, 8080)),
+            public_url: None,
+            data_dir: PathBuf::from("./data"),
+            master_key_file: None,
+            trusted_proxies: Vec::new(),
+            shutdown_timeout: Duration::from_secs(30),
+        }
+    }
+}
+
+impl ServerConfig {
+    /// The master key file, `<data_dir>/master.key` unless set.
+    #[must_use]
+    pub fn master_key_path(&self) -> PathBuf {
+        self.master_key_file
+            .clone()
+            .unwrap_or_else(|| self.data_dir.join("master.key"))
+    }
+}
+
+/// `[database]`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+#[non_exhaustive]
+pub struct DatabaseConfig {
+    /// The PostgreSQL connection URL.
+    pub url: Option<String>,
+    /// Upper bound of the connection pool.
+    pub max_connections: u32,
+    /// How long startup waits for the database.
+    #[serde(with = "humantime_serde")]
+    pub connect_timeout: Duration,
+}
+
+impl Default for DatabaseConfig {
+    fn default() -> Self {
+        Self {
+            url: None,
+            max_connections: 10,
+            connect_timeout: Duration::from_secs(30),
+        }
+    }
+}
+
+/// Log line format.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LogFormat {
+    /// Human-readable text.
+    #[default]
+    Text,
+    /// One JSON object per line.
+    Json,
+}
+
+/// `[observability]`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+#[non_exhaustive]
+pub struct ObservabilityConfig {
+    /// Log filter directives; `RUST_LOG` overrides them.
+    pub log_filter: String,
+    /// Log line format.
+    pub log_format: LogFormat,
+    /// OTLP collector endpoint; unset exports nothing.
+    pub otlp_endpoint: Option<Url>,
+    /// `service.name` of exported telemetry.
+    pub service_name: String,
+    /// Whether the admin listener runs.
+    pub admin_enabled: bool,
+    /// Address of the admin listener.
+    pub admin_listen: SocketAddr,
+}
+
+impl Default for ObservabilityConfig {
+    fn default() -> Self {
+        Self {
+            log_filter: "info".into(),
+            log_format: LogFormat::Text,
+            otlp_endpoint: None,
+            service_name: "stube".into(),
+            admin_enabled: true,
+            admin_listen: SocketAddr::from((Ipv4Addr::LOCALHOST, 9464)),
+        }
+    }
+}
+
+/// The server's own sections.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct CoreConfig {
+    /// `[server]`.
+    pub server: ServerConfig,
+    /// `[database]`.
+    pub database: DatabaseConfig,
+    /// `[observability]`.
+    pub observability: ObservabilityConfig,
+}
+
+impl CoreConfig {
+    /// Registers `[server]`, `[database]` and `[observability]`.
+    ///
+    /// # Errors
+    ///
+    /// [`ConfigError::DuplicateSection`] when one is already registered.
+    pub fn register(sections: &mut ConfigSections) -> Result<(), ConfigError> {
+        sections.register::<ServerConfig>("server", &[])?;
+        sections.register::<DatabaseConfig>("database", &["url"])?;
+        sections.register::<ObservabilityConfig>("observability", &[])
+    }
+
+    /// Extracts the server's sections.
+    ///
+    /// # Errors
+    ///
+    /// [`ConfigError::Invalid`] naming the first invalid key.
+    pub fn from_config(config: &Config) -> Result<Self, ConfigError> {
+        Ok(Self {
+            server: config.section("server")?,
+            database: config.section("database")?,
+            observability: config.section("observability")?,
+        })
+    }
+}
