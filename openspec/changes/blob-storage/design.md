@@ -186,7 +186,8 @@ CREATE TABLE core.blobs (
   created_at         timestamptz NOT NULL DEFAULT now(),
   unreferenced_since timestamptz DEFAULT now(),           -- NULL while referenced
   last_verified_at   timestamptz,
-  PRIMARY KEY (household_id, hash)
+  PRIMARY KEY (household_id, hash),
+  CHECK ((state = 'pending') = (pending_since IS NOT NULL))
 );
 CREATE INDEX blobs_gc ON core.blobs (unreferenced_since) WHERE unreferenced_since IS NOT NULL;
 CREATE INDEX blobs_scrub ON core.blobs (last_verified_at NULLS FIRST);
@@ -215,6 +216,8 @@ CREATE TABLE core.blob_claims (
   PRIMARY KEY (household_id, hash, account_id),
   FOREIGN KEY (household_id, hash) REFERENCES core.blobs ON DELETE RESTRICT
 );
+CREATE INDEX blob_claims_expiry ON core.blob_claims (expires_at);
+CREATE INDEX blob_claims_account ON core.blob_claims (household_id, account_id);
 
 -- One row per (blob, account) that the account pays for: it holds a claim or created a reference.
 CREATE TABLE core.blob_charges (
@@ -224,6 +227,8 @@ CREATE TABLE core.blob_charges (
   PRIMARY KEY (household_id, account_id, hash),
   FOREIGN KEY (household_id, hash) REFERENCES core.blobs ON DELETE RESTRICT
 );
+-- Serves the foreign key and per-blob charge lookups (GC, release).
+CREATE INDEX blob_charges_blob ON core.blob_charges (household_id, hash);
 
 CREATE TABLE core.uploads (
   household_id     uuid   NOT NULL,
@@ -231,13 +236,13 @@ CREATE TABLE core.uploads (
   account_id       uuid   NOT NULL,
   client_id        text   NOT NULL,
   state            text   NOT NULL CHECK (state IN ('open','committing','complete','failed','cancelled','expired')),
-  length           bigint,
-  "offset"         bigint NOT NULL DEFAULT 0,
-  reserved         bigint NOT NULL DEFAULT 0,
+  length           bigint CHECK (length >= 0),
+  "offset"         bigint NOT NULL DEFAULT 0 CHECK ("offset" >= 0),
+  reserved         bigint NOT NULL DEFAULT 0 CHECK (reserved >= 0),
   media_type       text,
-  expect_blake3    bytea,
-  expect_sha256    bytea,
-  result_hash      bytea,
+  expect_blake3    bytea  CHECK (length(expect_blake3) = 32),
+  expect_sha256    bytea  CHECK (length(expect_sha256) = 32),
+  result_hash      bytea  CHECK (length(result_hash) = 32),
   create_idem_key  text,
   create_fp        bytea,
   last_idem_key    text,
@@ -246,7 +251,8 @@ CREATE TABLE core.uploads (
   created_at       timestamptz NOT NULL DEFAULT now(),
   last_activity_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (household_id, id),
-  UNIQUE (household_id, account_id, client_id, create_idem_key)
+  UNIQUE (household_id, account_id, client_id, create_idem_key),
+  CHECK (length IS NULL OR "offset" <= length)
 );
 CREATE INDEX uploads_expiry ON core.uploads (last_activity_at) WHERE state IN ('open','committing');
 
@@ -262,8 +268,8 @@ CREATE TABLE core.storage_quotas (
 CREATE TABLE core.storage_usage (
   household_id   uuid   NOT NULL,
   account_id     uuid,                                    -- NULL = household (physical) total
-  used_bytes     bigint NOT NULL DEFAULT 0,
-  reserved_bytes bigint NOT NULL DEFAULT 0,
+  used_bytes     bigint NOT NULL DEFAULT 0 CHECK (used_bytes >= 0),
+  reserved_bytes bigint NOT NULL DEFAULT 0 CHECK (reserved_bytes >= 0),
   UNIQUE NULLS NOT DISTINCT (household_id, account_id)
 );
 
@@ -282,7 +288,9 @@ Usage is kept at two levels:
 - **Household usage is physical.** It sums `size` over distinct blobs, including `pending` ones.
 - **Account usage is logical.** It sums `size` over the account's `blob_charges` rows.
 
-Counters change in the same transaction as the rows they summarize. Scrub reconciles both levels against `SUM` and logs any drift it corrects.
+Counters change in the same transaction as the rows they summarize. Every decrement is clamped (`greatest(x - n, 0)`), so a counter that drifted low never fails a release, GC or cancel on its non-negative check. Scrub reconciles both levels against `SUM` and logs any drift it corrects.
+
+Instance scope may select, update and delete these rows but not insert them. Instance jobs that create rows (`expire-uploads` resuming a `committing` upload, scrub recreating a missing usage row) do those writes in a `HouseholdTx` for the row's household, as the commit path does.
 
 Rollback follows R23: restore the pre-upgrade backup and run the previous binary. Blob objects are never rewritten in place, so a restored database finds its objects. Objects written after the backup become orphans, and scrub removes them (decision 6).
 

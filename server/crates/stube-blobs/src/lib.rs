@@ -7,7 +7,21 @@ pub mod layout;
 
 pub use backend::{Backend, BackendError};
 pub use config::{BlobsConfig, BlobsConfigError};
-use stube_sdk::{Contributions, ModuleError};
+use stube_db::migrate::MigrationSource;
+use stube_sdk::{Contributions, Migration, ModuleError};
+
+/// The migrations of `core/blobs`, applied after `core/db`.
+const MIGRATIONS: [Migration; 1] = [Migration {
+    version: 1,
+    name: "blobs",
+    sql: include_str!("../migrations/0001_blobs.sql"),
+}];
+
+/// The blob tables' migrations, tracked as `core/blobs` in schema `core`.
+#[must_use]
+pub fn migrations() -> MigrationSource {
+    MigrationSource::core("blobs", &MIGRATIONS)
+}
 
 /// The core crate's contributions to the `core` pseudo-module.
 ///
@@ -16,4 +30,23 @@ use stube_sdk::{Contributions, ModuleError};
 /// Never; the signature matches a `CoreModule` part.
 pub fn contribute(_: &mut Contributions) -> Result<(), ModuleError> {
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn blob_migration_contains_no_current_setting_call() {
+        // Policies read the household binding only through the core-foundation helpers
+        // (R22). The migration runner already refuses policy and row-level-security
+        // statements; `current_setting` is the one call it allows, for other settings.
+        for migration in MIGRATIONS {
+            assert!(
+                !migration.sql.to_lowercase().contains("current_setting"),
+                "{}",
+                migration.name
+            );
+        }
+    }
 }

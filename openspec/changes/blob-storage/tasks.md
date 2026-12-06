@@ -18,14 +18,14 @@ Each numbered group is one PR of under ~500 changed lines. This is change 7, and
 
 ## 3. Schema and RLS
 
-- [ ] 3.1 Add the forward-only migration `0001_blobs.sql` (seven tables and indexes, RLS through `core.enable_tenant_isolation` and `core.enable_instance_scope` only); prove with core-foundation's startup policy check passing, and with `blob_migration_contains_no_current_setting_call`
-- [ ] 3.2 Prove isolation with `blob_rows_of_other_household_are_invisible_under_rls` (all seven tables) and `instance_scope_sees_blob_rows_only_in_instance_tx`
-- [ ] 3.3 Prove the FK guard with `deleting_referenced_blob_row_is_rejected_by_fk`
+- [x] 3.1 Add the forward-only migration `0001_blobs.sql` (seven tables and indexes, RLS through `core.enable_tenant_isolation` and `core.enable_instance_scope` only); prove with core-foundation's startup policy check passing, and with `blob_migration_contains_no_current_setting_call`
+- [x] 3.2 Prove isolation with `blob_rows_of_other_household_are_invisible_under_rls` (all seven tables) and `instance_scope_sees_blob_rows_only_in_instance_tx`
+- [x] 3.3 Prove the FK guard with `deleting_referenced_blob_row_is_rejected_by_fk`
 
 ## 4. Staging, atomic reservation and commit
 
 - [ ] 4.1 Implement the staged streaming write with BLAKE3 and SHA-256 hashing and a bounded buffer; prove with `staged_write_hashes_match_reference_implementations` and `staged_write_never_buffers_more_than_1_mib`
-- [ ] 4.2 Implement the atomic household-then-account reservation; prove with `parallel_reservations_at_the_limit_admit_exactly_one` and `reservation_failure_rolls_back_household_part`
+- [ ] 4.2 Implement the atomic household-then-account reservation, upserting missing `core.storage_usage` rows in the `HouseholdTx` (instance scope may not insert); prove with `parallel_reservations_at_the_limit_admit_exactly_one` and `reservation_failure_rolls_back_household_part`
 - [ ] 4.3 Implement the decide, publish and finish commit (pending row, publish outside the lock, flip to present, claim, charge); prove with `same_bytes_twice_in_household_store_one_object`, `same_bytes_in_two_households_store_two_objects` and `commit_holds_no_lock_or_transaction_while_publishing`
 - [ ] 4.4 Implement healing and dedup with a `head` check; prove with `commit_rewrites_corrupt_blob_and_marks_present` and `dedup_with_missing_object_rewrites_it`
 - [ ] 4.5 Implement `Blobs::put` returning a `PutReceipt`; prove with `put_with_wrong_expected_hash_fails_digest_mismatch_and_stores_nothing`
@@ -77,12 +77,12 @@ Each numbered group is one PR of under ~500 changed lines. This is change 7, and
 
 - [ ] 11.1 Implement the `core.blobs.gc` instance job (`InstanceTx`), which skips `pending` rows and requires grace and no unexpired claim; prove with `gc_deletes_blob_unreferenced_beyond_grace_and_credits_all_charges` and `gc_keeps_blob_within_grace_or_with_unexpired_claim`
 - [ ] 11.2 Prove the race handling with `gc_and_concurrent_reference_never_leave_reference_without_object`, `upload_commit_during_gc_leaves_object_and_row` and `gc_never_selects_pending_blob`
-- [ ] 11.3 Implement the `core.blobs.expire-uploads` instance job (expiry, `committing` recovery, purge of terminal uploads, expiry of claims with charge adjustment); prove with `idle_upload_expires_releases_reservation_and_head_is_404`, `committing_upload_resumes_from_staging_after_crash` and `expired_claim_drops_charge_without_reference`
+- [ ] 11.3 Implement the `core.blobs.expire-uploads` instance job (expiry, `committing` recovery through the commit path in a `HouseholdTx` per household, purge of terminal uploads, expiry of claims with charge adjustment); prove with `idle_upload_expires_releases_reservation_and_head_is_404`, `committing_upload_resumes_from_staging_after_crash` and `expired_claim_drops_charge_without_reference`
 
 ## 12. Scrubbing and orphan cleanup
 
 - [ ] 12.1 Implement the `core.blobs.scrub` re-hash with a rate limit and the `last_verified_at` guard; prove with `scrub_marks_flipped_byte_corrupt_and_emits_blob_corrupted`, `scrub_marks_missing_object_missing` and `scrub_result_is_discarded_when_heal_finished_meanwhile`
-- [ ] 12.2 Add orphan deletion under the advisory lock with a row and age re-check, plus counter and hint reconciliation; prove with `scrub_deletes_orphan_object_older_than_grace`, `upload_between_orphan_listing_and_delete_keeps_object` and `scrub_repairs_missing_unreferenced_since_hint`
+- [ ] 12.2 Add orphan deletion under the advisory lock with a row and age re-check, plus counter and hint reconciliation (missing usage rows are inserted in a `HouseholdTx`); prove with `scrub_deletes_orphan_object_older_than_grace`, `upload_between_orphan_listing_and_delete_keeps_object` and `scrub_repairs_missing_unreferenced_since_hint`
 
 ## 13. Recovery manifest
 
@@ -92,7 +92,7 @@ Each numbered group is one PR of under ~500 changed lines. This is change 7, and
 ## 14. Quotas, usage API and MCP tool
 
 - [ ] 14.1 Implement `GET /api/v1/storage/usage` (household block only with `core/household#manage`), `GET /api/v1/storage/quotas` and `PUT`/`DELETE /api/v1/storage/quotas/accounts/{account_id}` (`extra_scopes: [core:admin]`, `Authz::check(manage)`); prove with `member_cannot_set_own_account_quota_403`, `quota_for_non_member_is_404`, `account_quota_put_and_delete_retried_with_same_idempotency_key_replay`, `usage_hides_household_totals_without_manage` and `usage_reports_household_totals_for_manager`
-- [ ] 14.2 Implement `PUT`/`DELETE /api/v1/admin/households/{household_id}/quota` (`extra_scopes: [instance:admin]`, step-up); prove with `instance_admin_sets_household_quota`, `admin_without_instance_admin_scope_is_403` and `household_quota_put_and_delete_retried_with_same_idempotency_key_replay`
+- [ ] 14.2 Implement `PUT`/`DELETE /api/v1/admin/households/{household_id}/quota` (`extra_scopes: [instance:admin]`, step-up), writing through a `HouseholdTx` for the target household because instance scope may not insert; prove with `instance_admin_sets_household_quota`, `admin_without_instance_admin_scope_is_403` and `household_quota_put_and_delete_retried_with_same_idempotency_key_replay`
 - [ ] 14.3 Add the MCP tool `core_storage_usage` (`ToolSpec` with `extra_scopes: [core:read]`) sharing the REST service function, with a `ParityCase`; prove with `storage_usage_rest_and_mcp_return_identical_json` and `storage_usage_without_core_read_fails_on_both_paths`
 
 ## 15. Household, membership and module lifecycle
