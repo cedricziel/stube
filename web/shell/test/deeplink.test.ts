@@ -43,12 +43,17 @@ function setup(
   const page = {
     location: { pathname: "/", search: "" },
     history: {
-      replaceState: vi.fn((_: unknown, __: string, url: string) => {
+      state: null as unknown,
+      replaceState: vi.fn((state: unknown, __: string, url: string) => {
         const parsed = new URL(url, ORIGIN);
         page.location = { pathname: parsed.pathname, search: parsed.search };
+        page.history.state = state;
       }),
+      pushState: vi.fn(),
     },
     document: { title: "" },
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
   };
   const env = { modules, windows, objects, toasts };
   const go = (path: string) => {
@@ -153,7 +158,7 @@ describe("deep links", () => {
     await go(`/?open=${FOLDER}`);
     syncLocation(windows, page);
     expect(page.history.replaceState).toHaveBeenCalledWith(
-      null,
+      expect.objectContaining({ route: `/files/folder/${FOLDER}` }),
       "",
       `/app/files/folder/${FOLDER}`,
     );

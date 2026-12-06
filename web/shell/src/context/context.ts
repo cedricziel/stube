@@ -58,7 +58,9 @@ export function createModuleContext({
 
   const handle: WindowHandle = {
     id: windowId,
-    presentation: "window",
+    get presentation() {
+      return windows.compact ? "fullscreen" : "window";
+    },
     get focused() {
       return windows.handleState(windowId).focused;
     },
@@ -105,9 +107,8 @@ export function createModuleContext({
           cb(route());
         }),
       ),
-    // `replace` matters for compact mode's history (group 26); windows keep no history.
-    navigate: (path) => {
-      windows.navigate(windowId, path);
+    navigate: (path, opts) => {
+      windows.navigate(windowId, path, opts?.replace);
     },
   };
 }

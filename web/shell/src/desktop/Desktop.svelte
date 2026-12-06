@@ -10,20 +10,24 @@
     windows,
     content,
     label = "Desktop",
+    compact = false,
   }: {
     windows: Windows;
     /** A window's body, usually its module's view. */
     content: Snippet<[WindowEntry]>;
     label?: string;
+    /** One app at a time, full screen (design D15). */
+    compact?: boolean;
   } = $props();
 
   let preview: wm.Rect | null = $state.raw(null);
   let area: HTMLElement;
 
-  // Viewport and dock changes re-clamp every window (design D7).
+  // Viewport and dock changes re-clamp every window (design D7). A phone's screen does not,
+  // so the layout comes back unchanged at desktop width.
   $effect(() => {
     const observer = new ResizeObserver(([entry]) => {
-      if (!entry) return;
+      if (!entry || compact) return;
       const { width, height } = entry.contentRect;
       windows.update((d) => wm.setArea(d, { width, height }));
     });
@@ -95,6 +99,7 @@
         {state}
         {entry}
         focused={entry.id === top}
+        {compact}
         layer={layers.get(entry.id) ?? 0}
         area={areaBox}
         onpreview={showPreview}

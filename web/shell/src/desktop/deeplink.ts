@@ -66,19 +66,95 @@ export async function openDeepLink(
 
 export interface Page {
   readonly location: { readonly pathname: string; readonly search: string };
-  readonly history: Pick<History, "replaceState">;
+  readonly history: Pick<History, "replaceState" | "pushState" | "state">;
   readonly document: { title: string };
+  addEventListener(
+    type: "popstate",
+    cb: (event: { state: unknown }) => void,
+  ): void;
+  removeEventListener(
+    type: "popstate",
+    cb: (event: { state: unknown }) => void,
+  ): void;
 }
 
-/** Keeps the URL and `document.title` on the focused window from now on (design D7). */
-export function syncLocation(windows: Windows, page: Page): Unsubscribe {
-  const sync = (): void => {
+export interface SyncOptions {
+  /** Whether the shell is in compact mode (design D15); then every change gets its own entry. */
+  readonly compact?: () => boolean;
+  /** Back went past the first app, to the page the shell started on. */
+  readonly onhome?: () => void;
+}
+
+/** What a history entry remembers: the window and its route. */
+interface Entry {
+  readonly window: string;
+  readonly route: string;
+}
+
+const isEntry = (state: unknown): state is Entry =>
+  typeof state === "object" &&
+  state !== null &&
+  typeof (state as Entry).window === "string" &&
+  typeof (state as Entry).route === "string";
+
+/**
+ * Keeps the URL and `document.title` on the focused window from now on (design D7). In compact
+ * mode each change pushes a history entry, and going back returns to the window and route of
+ * the entry before.
+ */
+export function syncLocation(
+  windows: Windows,
+  page: Page,
+  { compact = () => false, onhome }: SyncOptions = {},
+): Unsubscribe {
+  /** Set while going back, so the steps there add no entries of their own. */
+  let returning = false;
+  /** Adds an entry only in compact mode, for a change that is not a replacing navigation. */
+  const sync = (replace = false): void => {
+    if (returning) return;
     const link = windows.deepLink();
+    const focused = windows.focusedEntry();
+    const state: Entry | null = focused
+      ? { window: focused.id, route: focused.route }
+      : null;
     const { pathname, search } = page.location;
-    if (pathname + search !== link) page.history.replaceState(null, "", link);
+    const current: unknown = page.history.state;
+    const same =
+      pathname + search === link &&
+      (isEntry(current) ? current.window : null) === (state?.window ?? null);
+    if (!same) {
+      if (compact() && !replace && !windows.replacing)
+        page.history.pushState(state, "", link);
+      else page.history.replaceState(state, "", link);
+    }
     const title = windows.documentTitle();
     if (page.document.title !== title) page.document.title = title;
   };
-  sync();
-  return windows.subscribe(sync);
+  const popped = ({ state }: { state: unknown }): void => {
+    const entry = isEntry(state) ? windows.get(state.window) : undefined;
+    if (!entry || !isEntry(state)) {
+      if (compact()) onhome?.();
+      // The URL shows what is on screen, not an entry of a closed window.
+      sync(true);
+      return;
+    }
+    returning = true;
+    try {
+      windows.focus(entry.id);
+      windows.returnTo(entry.id, state.route);
+    } finally {
+      returning = false;
+    }
+    sync();
+  };
+  // The page the shell started on is already an entry.
+  sync(true);
+  page.addEventListener("popstate", popped);
+  const unsubscribe = windows.subscribe(() => {
+    sync();
+  });
+  return () => {
+    unsubscribe();
+    page.removeEventListener("popstate", popped);
+  };
 }

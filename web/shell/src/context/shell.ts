@@ -67,6 +67,10 @@ export interface Shell {
    * starts empty and never saves, so it never overwrites a layout it could not read.
    */
   loadDesktop(): Promise<DesktopState>;
+  /** Whether the shell shows one app at a time (design D15). */
+  readonly compact: boolean;
+  /** Switches compact mode, which neither saves nor changes the stored layout. */
+  setCompact(compact: boolean): void;
   /** Opens what a deep link (`/app/…` or `/?open=…`) points at. */
   openLocation(href: string): Promise<void>;
 }
@@ -187,7 +191,12 @@ export function createShell(booted: Booted, env: ShellEnv): Shell {
       return () => listeners.delete(cb);
     },
     context: (windowId, signal) => {
-      const ctx = createModuleContext({ windows, windowId, services, signal });
+      const ctx = createModuleContext({
+        windows,
+        windowId,
+        services,
+        signal,
+      });
       return windows.get(windowId)?.module.id === "system:settings"
         ? Object.assign(ctx, { appearance })
         : ctx;
@@ -204,8 +213,20 @@ export function createShell(booted: Booted, env: ShellEnv): Shell {
         state: stored,
         document: env.document,
       });
+      persistence.paused = windows.compact;
       persistence.start();
       return stored;
+    },
+    get compact() {
+      return windows.compact;
+    },
+    setCompact(value) {
+      if (value === windows.compact) return;
+      windows.setCompact(value);
+      if (!persistence) return;
+      persistence.paused = value;
+      // What changed on the phone, such as windows opened there, is saved now.
+      if (!value) void persistence.save();
     },
     async openLocation(href) {
       pendingLink = returnTarget(href);

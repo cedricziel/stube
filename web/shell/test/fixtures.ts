@@ -1,4 +1,7 @@
+import { vi } from "vitest";
 import type { Manifest, ManifestModule, Session } from "../src/boot/types.ts";
+import { shellTheme } from "../src/context/services.ts";
+import { createShell, type ShellEnv } from "../src/context/shell.ts";
 import { Toasts } from "../src/context/toasts.ts";
 import { Windows } from "../src/context/windows.ts";
 
@@ -65,4 +68,46 @@ export function windowsFixture(): Windows {
     newId: () => `w_${String(++n)}`,
     toasts: new Toasts(),
   });
+}
+
+/** A fake `matchMedia` where exactly the `matching` queries match. */
+export function media(matching: string[]) {
+  return (query: string) => ({
+    matches: matching.includes(query),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  });
+}
+
+/** A shell over `fetch` with the fixture session and manifest, on a 1280×800 desktop. */
+export function shellFixture(fetch: ShellEnv["fetch"], { popup = true } = {}) {
+  const channels: { name: string; listeners: ((e: MessageEvent) => void)[] }[] =
+    [];
+  const env: ShellEnv = {
+    fetch,
+    theme: shellTheme(media([])),
+    openPopup: () => (popup ? { closed: false } : null),
+    channel: (name) => {
+      const channel = { name, listeners: [] as ((e: MessageEvent) => void)[] };
+      channels.push(channel);
+      return {
+        addEventListener: (_: string, cb: (e: MessageEvent) => void) =>
+          channel.listeners.push(cb),
+        close: vi.fn(),
+      } as unknown as BroadcastChannel;
+    },
+    assign: vi.fn(),
+    reload: vi.fn(),
+    newId: () => "w_1",
+    newKey: () => "key",
+    area: { width: 1280, height: 800 },
+    locale: "de-DE",
+    timeZone: "Europe/Berlin",
+    document: new EventTarget() as unknown as ShellEnv["document"],
+  };
+  const shell = createShell(
+    { session: sessionFixture, manifest: manifestFixture },
+    env,
+  );
+  return { shell, channels, assign: env.assign, theme: env.theme.state };
 }

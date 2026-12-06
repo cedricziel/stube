@@ -269,7 +269,7 @@ export interface PersistenceOptions {
  * uses `keepalive`, so one that is running when the page goes away still arrives.
  */
 export class Persistence {
-  /** Compact mode never saves (design D15). */
+  /** Compact mode saves only the dock and preferences, never the layout (design D15). */
   paused = false;
   readonly #options: PersistenceOptions;
   #state: DesktopState;
@@ -332,7 +332,6 @@ export class Persistence {
   async save(): Promise<void> {
     clearTimeout(this.#timer);
     this.#timer = undefined;
-    if (this.paused) return;
     const body = this.#body();
     if (body === this.#saved) return;
     const before = this.#saved;
@@ -357,7 +356,12 @@ export class Persistence {
     }
   }
 
+  /** While paused, the saved layout with the current dock and preferences. */
   #body(): string {
-    return JSON.stringify(snapshot(this.#options.windows, this.#state));
+    if (!this.paused)
+      return JSON.stringify(snapshot(this.#options.windows, this.#state));
+    const { dock, preferences } = this.#state;
+    const saved = JSON.parse(this.#saved) as DesktopState;
+    return JSON.stringify({ ...saved, dock, preferences });
   }
 }
