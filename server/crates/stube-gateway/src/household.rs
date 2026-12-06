@@ -1,7 +1,7 @@
 //! Household binding and module enablement (design §6, layer 11): a principal with a
-//! household reaches a handler only while that household exists and is not deleted, its
-//! account (for users and agents) is still a member, and only for modules the household
-//! has on. A gone household or membership is `401 unauthenticated` with
+//! household reaches a handler only while that household exists and is neither deleted
+//! nor suspended, while its account (every principal but a share link) is still a
+//! member, and only for modules the household has on. A gone household or membership is `401 unauthenticated` with
 //! `invalid_token`, as if the token had been revoked; a module that is off is
 //! `404 not-found` (bare on protocol routes), as if it were not installed.
 //!
@@ -41,8 +41,8 @@ const LOOKUP_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Whether a principal's household still accepts it.
 pub(crate) trait HouseholdStatus: Send + Sync {
-    /// Whether `household` exists and is not deleted and, given an `account`, that
-    /// account is still a member of it.
+    /// Whether `household` exists and is neither deleted nor suspended and, given an
+    /// `account`, that account is still a member of it.
     fn active(
         &self,
         household: HouseholdId,
@@ -50,8 +50,8 @@ pub(crate) trait HouseholdStatus: Send + Sync {
     ) -> BoxFuture<'_, Result<bool, Problem>>;
 }
 
-/// [`HouseholdStatus`] read from `core.households` and identity's `core.memberships` in
-/// an instance-scope transaction.
+/// [`HouseholdStatus`] read from `core.households` and identity's
+/// `core.household_settings` and `core.memberships` in an instance-scope transaction.
 struct PgHouseholdStatus {
     db: Db,
 }
@@ -66,6 +66,8 @@ impl HouseholdStatus for PgHouseholdStatus {
             let mut tx = self.db.instance_tx().await.map_err(|e| problem(&e))?;
             let active: Option<bool> = sqlx::query_scalar(
                 "SELECT h.deleted_at IS NULL \
+                    AND NOT EXISTS (SELECT 1 FROM core.household_settings s \
+                         WHERE s.household_id = h.id AND s.suspended_at IS NOT NULL) \
                     AND ($2::uuid IS NULL OR EXISTS (SELECT 1 FROM core.memberships m \
                          WHERE m.household_id = h.id AND m.account_id = $2)) \
                  FROM core.households h WHERE h.id = $1",
@@ -116,7 +118,9 @@ impl std::fmt::Debug for HouseholdBinding {
 }
 
 impl HouseholdBinding {
-    /// A binding reading households from `db` and module switches from `modules`.
+    /// A binding reading households from `db` and module switches from `modules`. The
+    /// database needs identity's migrations (`core.memberships`,
+    /// `core.household_settings`); without them every household request is `500`.
     #[must_use]
     pub fn new(db: Db, modules: Arc<dyn HouseholdModules>) -> Self {
         Self::with_status(Arc::new(PgHouseholdStatus { db }), modules)
@@ -191,11 +195,17 @@ async fn bind(binding: &HouseholdBinding, request: Request, next: Next) -> Respo
         tracing::error!(route = ?crate::auth::template(&request), "no route entry to bind a household");
         return rejection(Problem::core(CoreProblem::Internal));
     };
-    // Membership is checked for principals acting as an account; links and service
-    // accounts belong to the household itself.
-    let account = match principal.kind() {
-        PrincipalKind::User | PrincipalKind::Agent => principal.account_id(),
-        _ => None,
+    // Membership is checked for every principal with an account: users, agents and
+    // service accounts. Only share links have none; any other principal without an
+    // account is malformed and refused like a revoked one.
+    let account = match (principal.kind(), principal.account_id()) {
+        (PrincipalKind::Link, _) => None,
+        (_, Some(account)) => Some(account),
+        (_, None) => {
+            tracing::warn!(kind = ?principal.kind(), "principal without an account");
+            let app_passwords = entry.meta.auth == AuthMethods::BearerOrAppPassword;
+            return challenge(app_passwords, Some("invalid_token"));
+        }
     };
     let checked = tokio::time::timeout(
         LOOKUP_TIMEOUT,
@@ -312,6 +322,8 @@ mod tests {
         alice: AccountId,
         /// A member of B.
         bob: AccountId,
+        /// A service account in A.
+        robot: AccountId,
         calls: Arc<AtomicUsize>,
     }
 
@@ -336,10 +348,14 @@ mod tests {
                 b,
                 alice: stube_sdk::Id::new(),
                 bob: stube_sdk::Id::new(),
+                robot: stube_sdk::Id::new(),
                 calls: Arc::default(),
             };
-            for (account, name, household) in [(fixture.alice, "alice", a), (fixture.bob, "bob", b)]
-            {
+            for (account, name, household) in [
+                (fixture.alice, "alice", a),
+                (fixture.bob, "bob", b),
+                (fixture.robot, "robot", a),
+            ] {
                 fixture.add_member(account, name, household).await;
             }
             fixture
@@ -357,7 +373,7 @@ mod tests {
             let mut admin = self.admin().await;
             sqlx::query(
                 "INSERT INTO core.accounts (id, kind, username, display_name, created_at) \
-                 VALUES ($1, 'person', $2, $2, now())",
+                 VALUES ($1, CASE WHEN $2 = 'robot' THEN 'service' ELSE 'person' END, $2, $2, now())",
             )
             .bind(account)
             .bind(name)
@@ -501,10 +517,30 @@ mod tests {
                         .accept("a", member_of(self.a, self.alice))
                         .accept("b", member_of(self.b, self.bob))
                         .accept("ghost", member_of(HouseholdId::new(), self.alice))
-                        // A service account: no membership row.
+                        .accept("agent", principal(PrincipalKind::Agent, self.alice, self.a))
                         .accept(
                             "service",
-                            principal(PrincipalKind::Service, stube_sdk::Id::new(), self.a),
+                            principal(PrincipalKind::Service, self.robot, self.a),
+                        )
+                        .accept(
+                            "link",
+                            Principal::mint_link(
+                                "stube:core:link:0193a4f2-7c1e-7b3a-9f00-4d2c1a7e5b10"
+                                    .parse()
+                                    .unwrap(),
+                                self.a,
+                                Jti::new("link"),
+                                ["files:read"].into_iter().collect(),
+                            ),
+                        )
+                        .accept(
+                            "accountless",
+                            Principal::mint(
+                                PrincipalKind::User,
+                                Jti::new("t"),
+                                ["files:read"].into_iter().collect(),
+                            )
+                            .with_household_id(self.a),
                         ),
                 ))
                 .app_password(Arc::new(FakeAppPasswordVerifier::default()))
@@ -632,11 +668,28 @@ mod tests {
         fixture.remove_member(fixture.alice, fixture.a).await;
         let app = fixture.app(&fixture.binding(Instant::now));
 
-        for path in ["/api/files/v1/items", "/api/v1/thing"] {
+        for (token, path) in [
+            ("Bearer a", "/api/files/v1/items"),
+            ("Bearer a", "/api/v1/thing"),
+            ("Bearer agent", "/api/files/v1/items"),
+        ] {
             let (status, headers, body) =
-                send(app.clone(), "GET", path, &[("authorization", "Bearer a")]).await;
+                send(app.clone(), "GET", path, &[("authorization", token)]).await;
             assert_invalid_token(status, &headers, &body);
         }
+        let (status, headers, _) = send(
+            app.clone(),
+            "PROPFIND",
+            "/dav/files/x",
+            &[("authorization", "Bearer a")],
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            headers.get_all(WWW_AUTHENTICATE).iter().count(),
+            2,
+            "Basic and Bearer"
+        );
         assert_eq!(fixture.calls(), 0, "no handler called");
 
         // A member of another household is unaffected.
@@ -651,7 +704,27 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn service_principal_skips_membership_check() {
+    async fn removed_service_account_token_is_401() {
+        let fixture = Fixture::new().await;
+        let request = |app: Router| {
+            send(
+                app,
+                "GET",
+                "/api/files/v1/items",
+                &[("authorization", "Bearer service")],
+            )
+        };
+        let app = fixture.app(&fixture.binding(Instant::now));
+        assert_eq!(request(app).await.0, StatusCode::OK);
+
+        fixture.remove_member(fixture.robot, fixture.a).await;
+        let app = fixture.app(&fixture.binding(Instant::now));
+        let (status, headers, body) = request(app).await;
+        assert_invalid_token(status, &headers, &body);
+    }
+
+    #[tokio::test]
+    async fn link_principal_skips_membership_check() {
         let fixture = Fixture::new().await;
         let app = fixture.app(&fixture.binding(Instant::now));
 
@@ -659,11 +732,50 @@ mod tests {
             app,
             "GET",
             "/api/files/v1/items",
-            &[("authorization", "Bearer service")],
+            &[("authorization", "Bearer link")],
         )
         .await;
 
         assert_eq!((status, body.as_str()), (StatusCode::OK, "items"));
+    }
+
+    #[tokio::test]
+    async fn principal_without_account_is_401() {
+        let fixture = Fixture::new().await;
+        let app = fixture.app(&fixture.binding(Instant::now));
+
+        let (status, headers, body) = send(
+            app,
+            "GET",
+            "/api/files/v1/items",
+            &[("authorization", "Bearer accountless")],
+        )
+        .await;
+
+        assert_invalid_token(status, &headers, &body);
+    }
+
+    #[tokio::test]
+    async fn suspended_household_token_is_401() {
+        let fixture = Fixture::new().await;
+        sqlx::query(
+            "INSERT INTO core.household_settings (household_id, suspended_at) VALUES ($1, now())",
+        )
+        .bind(fixture.a)
+        .execute(&mut fixture.admin().await)
+        .await
+        .unwrap();
+        let app = fixture.app(&fixture.binding(Instant::now));
+
+        let (status, headers, body) = send(
+            app,
+            "GET",
+            "/api/files/v1/items",
+            &[("authorization", "Bearer a")],
+        )
+        .await;
+
+        assert_invalid_token(status, &headers, &body);
     }
 
     #[tokio::test]

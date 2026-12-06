@@ -238,7 +238,7 @@ Each route SHALL require `<owner>:read` or `<owner>:write` as declared in its me
 
 ### Requirement: Requests act in the token's household
 
-Every authenticated request SHALL act in the household of its principal; no header, path or body value SHALL change it. Before the handler runs, the server SHALL check that the household exists and is not deleted and, for principals with an account, that the membership still exists. Household-scoped operations called by a principal without a household SHALL be rejected.
+Every authenticated request SHALL act in the household of its principal; no header, path or body value SHALL change it. Before the handler runs, the server SHALL check that the household exists and is neither deleted nor suspended and, for principals with an account, that the membership still exists; these checks MAY be cached for at most 30 seconds. Household-scoped operations called by a principal without a household SHALL be rejected.
 
 #### Scenario: Data from another household is invisible
 
@@ -252,12 +252,12 @@ Every authenticated request SHALL act in the household of its principal; no head
 
 #### Scenario: Membership removed after token issue
 
-- **WHEN** an account is removed from household A and then calls an operation with a still-unexpired token for A
+- **WHEN** an account is removed from household A and, more than 30 seconds later, calls an operation with a still-unexpired token for A
 - **THEN** the response is 401 with problem type `urn:stube:problem:unauthenticated` and `WWW-Authenticate: Bearer error="invalid_token"`, and the handler is not invoked
 
 #### Scenario: Household deleted after token issue
 
-- **WHEN** household A is soft-deleted and a principal calls an operation with a still-unexpired token for A
+- **WHEN** household A is soft-deleted or suspended and, more than 30 seconds later, a principal calls an operation with a still-unexpired token for A
 - **THEN** the response is 401 with problem type `urn:stube:problem:unauthenticated` and the handler is not invoked
 
 ### Requirement: Requests are rate-limited per IP before authentication
