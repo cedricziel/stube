@@ -246,7 +246,7 @@ check(obj, perm, S, role, depth, path) -> (bool, tainted):
   return (r, tainted)
 ```
 
-A `false` whose subtree hit a cycle cut or the depth limit is never memoised or cached, so a later check that starts closer to the grant computes it afresh. `true` results are always safe to cache. `role` is the principal's role, or for explain/another subject, that subject's membership role (D3). Folder depth 20 costs ≈ 21 index probes cold and none warm; siblings share ancestors' cached answers. `check_batch` shares one memo. Explain runs without short-circuit and without cache, recording every node.
+Expiry is compared with `clock_timestamp()`, not the transaction start (`now()`), so a long transaction does not keep a grant past its expiry. Group nesting is truncated only when a probe past depth 32 still finds new groups. A `false` whose subtree hit a cycle cut or the depth limit is never memoised or cached, so a later check that starts closer to the grant computes it afresh. `true` results are always safe to cache. `role` is the principal's role, or for explain/another subject, that subject's membership role (D3). Folder depth 20 costs ≈ 21 index probes cold and none warm; siblings share ancestors' cached answers. `check_batch` shares one memo. Explain runs without short-circuit and without cache, recording every node.
 
 ### D6. Consistency and cache
 

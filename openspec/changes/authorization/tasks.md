@@ -26,7 +26,7 @@ Each `##` group is one PR (< ~500 changed lines). This is change 4; groups 1–1
 
 ## 4. Check evaluation
 
-- [ ] 4.1 Subject expansion `S(principal)` with nested groups, household usersets, depth 32 and cycle safety; test first: `engine::tests::nested_group_member_is_expanded`, `group_cycle_terminates`, `instance_admin_flag_adds_nothing`, `agent_principal_expands_to_its_account`, `household_less_principal_is_error`.
+- [x] 4.1 Subject expansion `S(principal)` with nested groups, household usersets, depth 32 and cycle safety; test first: `engine::tests::nested_group_member_is_expanded`, `group_cycle_terminates`, `instance_admin_flag_adds_nothing`, `agent_principal_expands_to_its_account`, `household_less_principal_is_error`.
 - [ ] 4.2 Object walk: direct (one probe), computed userset, arrow, `Household` term, union, expiry filter, virtual household relations; test first: `engine::tests::editors_can_view`, `inherits_from_parent_chain`, `sibling_grant_does_not_leak`, `household_edit_audience_excludes_guest`, `household_term_grants_admin_without_query`, `expired_tuple_grants_nothing`, `role_change_takes_effect_without_tuples`.
 - [ ] 4.3 Depth limit and cycle markers with taint propagation, metric `stube_authz_depth_exceeded_total`; test first: `engine::tests::chain_of_40_is_denied_and_counted`, `truncated_walk_does_not_poison_shallower_check`, `cycle_cut_is_not_memoised`.
 - [ ] 4.4 Fail closed on undeclared type or permission; test first: `engine::tests::undeclared_permission_is_error_not_grant` and `check_on_core_account_grants_nothing`.

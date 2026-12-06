@@ -4,6 +4,7 @@
 
 pub mod builtins;
 pub mod config;
+pub mod engine;
 pub mod schema;
 pub mod store;
 #[cfg(test)]
