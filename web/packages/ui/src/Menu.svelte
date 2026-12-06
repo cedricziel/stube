@@ -1,5 +1,10 @@
 <script lang="ts">
-  import { isTypeAheadKey, navTarget, TypeAhead } from "./focus.ts";
+  import {
+    isTypeAheadKey,
+    navTarget,
+    TypeAhead,
+    typeAheadMatch,
+  } from "./focus.ts";
   import Icon from "./Icon.svelte";
   import type { MenuItem } from "./types.ts";
 
@@ -58,14 +63,13 @@
       // Space activates the item, as it does any button.
       return;
     } else if (isTypeAheadKey(event)) {
-      const typed = typeAhead.push(event.key);
-      // Repeating one letter cycles through the items it starts.
-      const search = /^(.)\1+$/.test(typed) ? typed.charAt(0) : typed;
-      // A run of keys matches from the current item; a new key moves past it.
-      const start = search.length > 1 ? at : at + 1;
-      [...list.slice(start), ...list.slice(0, start)]
-        .find((el) => el.textContent.trim().toLowerCase().startsWith(search))
-        ?.focus();
+      const match = typeAheadMatch(
+        typeAhead.push(event.key),
+        at,
+        list.length,
+        (i) => list[i]?.textContent.trim() ?? "",
+      );
+      if (match !== undefined) list[match]?.focus();
     } else return;
     event.preventDefault();
   }

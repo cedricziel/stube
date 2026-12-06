@@ -38,3 +38,30 @@ export interface MenuItem {
   readonly danger?: boolean;
   readonly onselect: () => void;
 }
+
+/** What `ListView` and `GridView` share; `T` is the item type. */
+export interface CollectionProps<T> {
+  /** Names the list for assistive technology. */
+  label: string;
+  items: readonly T[];
+  /** A stable, unique key per item; selection is kept by key. */
+  key: (item: T) => string;
+  /** The text type-ahead matches; without it, type-ahead is off. */
+  textOf?: ((item: T) => string) | undefined;
+  /** `multiple` adds Shift ranges, `Mod`-moves, Space toggling and `Mod`+A. */
+  selection?: "single" | "multiple";
+  /** Keys of the selected items. */
+  selected?: readonly string[];
+  onselectionchange?: ((keys: readonly string[]) => void) | undefined;
+  /** Enter or double-click. */
+  onactivate?: ((item: T) => void) | undefined;
+  /**
+   * Called for each rendered row with its element, for example
+   * `(el, item) => ctx.dnd.draggable(el, () => payload(item), { label })`; a returned function
+   * runs when the row leaves the DOM.
+   */
+  dragSource?: ((el: HTMLElement, item: T) => unknown) | undefined;
+  row: Snippet<[T, { selected: boolean; active: boolean }]>;
+  /** Shown instead of the list when `items` is empty; usually an `EmptyState`. */
+  empty?: Snippet | undefined;
+}
