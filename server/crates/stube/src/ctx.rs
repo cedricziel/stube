@@ -108,7 +108,11 @@ pub(crate) fn module_ctx(
     // which is what makes foreign owners and other modules' receipts fail.
     .service::<dyn Blobs>(
         Capability::Blobs,
-        Arc::new(services.blobs.for_module(manifest.id)),
+        Arc::new(
+            services
+                .blobs
+                .for_module(manifest.id, Arc::clone(&services.authz)),
+        ),
     );
     if manifest
         .capabilities

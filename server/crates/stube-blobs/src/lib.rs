@@ -5,6 +5,7 @@ pub mod backend;
 pub mod config;
 pub mod handle;
 pub mod layout;
+mod refs;
 pub mod reservation;
 pub mod staging;
 pub mod store;

@@ -68,7 +68,7 @@ impl Fixture {
 
     async fn put(&self, household: HouseholdId, data: &'static [u8]) -> BlobHash {
         let scope = TxScope::for_job(household, "files.test");
-        let blobs = self.store.for_module("files");
+        let blobs = self.store.for_module("files", common::Views::none());
         let (meta, receipt) = blobs
             .put(&scope, body(data), None, Some("text/plain"))
             .await
@@ -279,7 +279,7 @@ async fn commit_holds_no_lock_or_transaction_while_publishing() {
     let put = tokio::spawn(async move {
         let scope = TxScope::for_job(h, "files.test");
         store
-            .for_module("files")
+            .for_module("files", common::Views::none())
             .put(&scope, body(b"slow"), None, None)
             .await
     });
@@ -356,7 +356,7 @@ async fn put_with_wrong_expected_hash_fails_digest_mismatch_and_stores_nothing()
 
     let error = fx
         .store
-        .for_module("files")
+        .for_module("files", common::Views::none())
         .put(&scope, body(b"actual"), Some(hash_of(b"expected")), None)
         .await
         .unwrap_err();
@@ -367,7 +367,7 @@ async fn put_with_wrong_expected_hash_fails_digest_mismatch_and_stores_nothing()
     assert!(fx.staging_is_empty());
 
     // The right hash is accepted.
-    let blobs = fx.store.for_module("files");
+    let blobs = fx.store.for_module("files", common::Views::none());
     let expect = Some(hash_of(b"actual"));
     let (meta, _) = blobs
         .put(&scope, body(b"actual"), expect, None)
@@ -386,7 +386,7 @@ async fn failed_publish_gives_back_reservation_and_pending_row() {
 
     let error = fx
         .store
-        .for_module("files")
+        .for_module("files", common::Views::none())
         .put(&scope, body(b"never stored"), None, None)
         .await
         .unwrap_err();
@@ -421,7 +421,7 @@ async fn put_over_quota_fails_while_staging() {
 
     let error = fx
         .store
-        .for_module("files")
+        .for_module("files", common::Views::none())
         .put(&scope, body, None, None)
         .await
         .unwrap_err();
@@ -445,7 +445,7 @@ async fn dropped_put_gives_back_its_reservation() {
     let put = tokio::spawn(async move {
         let scope = TxScope::for_job(h, "files.test");
         store
-            .for_module("files")
+            .for_module("files", common::Views::none())
             .put(&scope, body(b"abandoned"), None, None)
             .await
     });
