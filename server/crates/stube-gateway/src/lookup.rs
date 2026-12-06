@@ -18,6 +18,7 @@ use http::header::{ALLOW, LOCATION};
 use http::{HeaderValue, Method, StatusCode};
 use stube_sdk::{CoreProblem, Problem, ProtocolMethods};
 
+use crate::errors::rejection;
 use crate::table::RouteEntry;
 
 /// The routes registered on one path template.
@@ -88,26 +89,25 @@ async fn lookup(State(paths): State<Paths>, mut request: Request, next: Next) ->
     let Some(routes) = matched else {
         // A route without metadata is a wiring mistake in the server, never a client's.
         tracing::error!(path = request.uri().path(), "matched route has no metadata");
-        return Problem::core(CoreProblem::Internal).into_response();
+        return rejection(Problem::core(CoreProblem::Internal));
     };
     match routes.entry(request.method()) {
         Ok(entry) => {
+            let format = entry.meta.error_format;
             request.extensions_mut().insert(entry);
-            next.run(request).await
+            crate::errors::stamp(next.run(request).await, format)
         }
         Err(Some(allow)) => {
             if let Ok(header) = HeaderValue::from_str(&allow.join(", ")) {
-                Problem::core(CoreProblem::MethodNotAllowed)
-                    .with_header(ALLOW, header)
-                    .into_response()
+                rejection(Problem::core(CoreProblem::MethodNotAllowed).with_header(ALLOW, header))
             } else {
                 tracing::error!(?allow, "route methods do not form an Allow header");
-                Problem::core(CoreProblem::Internal).into_response()
+                rejection(Problem::core(CoreProblem::Internal))
             }
         }
         Err(None) => {
             tracing::error!(path = request.uri().path(), "unknown protocol method list");
-            Problem::core(CoreProblem::Internal).into_response()
+            rejection(Problem::core(CoreProblem::Internal))
         }
     }
 }

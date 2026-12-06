@@ -28,7 +28,7 @@ Each group is one PR (under ~500 changed lines). Within a task, write the named 
 
 ## 5. stube-gateway: error rendering, limits, timeout, wiring (scope `server`)
 
-- [ ] 5.1 Error rendering by `ErrorFormat`; failing tests `handler_500_text_body_becomes_internal_without_detail`, `handler_400_text_body_becomes_validation_problem`, `panic_returns_500_internal_without_message`, `wrong_method_returns_405_method_not_allowed_with_allow`, `malformed_json_is_validation_400`, `raw_route_handler_error_passes_through`, `raw_route_pipeline_error_has_empty_body`.
+- [x] 5.1 Error rendering by `ErrorFormat`; failing tests `handler_500_text_body_becomes_internal_without_detail`, `handler_400_text_body_becomes_validation_problem`, `panic_returns_500_internal_without_message`, `wrong_method_returns_405_method_not_allowed_with_allow`, `malformed_json_is_validation_400`, `raw_route_handler_error_passes_through`, `raw_route_pipeline_error_has_empty_body`.
 - [ ] 5.2 Body limit and timeout; failing tests `oversized_content_length_is_413_before_verifier_call`, `oversized_chunked_body_is_413`, `streaming_route_is_not_buffered`, `slow_handler_times_out_with_500_internal`, `streaming_route_has_no_timeout`.
 - [ ] 5.3 Switch `stube::app()` to the gateway with `DenyAll` verifiers; existing discovery and health tests stay green; new test `discovery_links_openapi`.
 
