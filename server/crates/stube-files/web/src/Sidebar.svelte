@@ -1,32 +1,32 @@
 <script lang="ts">
   import { Icon } from "@stube/ui";
-  import type { Space } from "./api.ts";
+  import type { Place } from "./places.ts";
 
   let {
-    spaces,
+    places,
     current,
     onopen,
   }: {
-    spaces: readonly Space[];
-    /** The id of the space the window shows, if known. */
+    places: readonly Place[];
+    /** The key of the place the window shows, if known. */
     current: string | null;
-    onopen: (space: Space) => void;
+    onopen: (place: Place) => void;
   } = $props();
 </script>
 
-<nav class="sidebar" aria-label="Spaces">
+<nav class="sidebar" aria-label="Places">
   <ul>
-    {#each spaces as space (space.id)}
+    {#each places as place (place.key)}
       <li>
         <button
           type="button"
-          aria-current={space.id === current || undefined}
+          aria-current={place.key === current ? "page" : undefined}
           onclick={() => {
-            onopen(space);
+            onopen(place);
           }}
         >
-          <Icon name={space.kind === "home" ? "household" : "folder"} />
-          <span>{space.name ?? "Home"}</span>
+          <Icon name={place.icon} />
+          <span>{place.label}</span>
         </button>
       </li>
     {/each}

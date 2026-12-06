@@ -3,6 +3,7 @@
   import { Button, Icon } from "@stube/ui";
   import { untrack } from "svelte";
   import { type FileNode, type Mount, listMounts, scanMount } from "./api.ts";
+  import { isAdmin } from "./places.ts";
 
   let {
     ctx,
@@ -15,8 +16,7 @@
     labelOf: (node: FileNode) => string;
   } = $props();
 
-  /** Only household admins see mount objects (spec `external-mounts`). */
-  const admin = untrack(() => ["owner", "admin"].includes(ctx.session.role));
+  const admin = untrack(() => isAdmin(ctx.session));
   const unavailable = $derived(trail.some((node) => !node.available));
   let mount = $state<Mount | null>(null);
   let busy = $state(false);

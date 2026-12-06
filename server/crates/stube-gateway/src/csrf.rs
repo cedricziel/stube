@@ -14,7 +14,8 @@ use crate::web_session::{WebCredential, fetch_site};
 pub const CSRF_HEADER: &str = "x-stube-csrf";
 
 /// The problem a failed check answers.
-pub(crate) fn csrf_failed() -> Problem {
+#[must_use]
+pub fn csrf_failed() -> Problem {
     Problem::module(
         "web",
         "csrf-failed",
@@ -30,18 +31,23 @@ pub(crate) fn is_safe(method: &Method) -> bool {
 }
 
 /// Whether a web-session request with `method` and `headers` comes from this
-/// origin, as an unsafe one must: `Sec-Fetch-Site: same-origin` or, from a browser
-/// without fetch metadata, an `Origin` equal to `origin` (the origin of
-/// `server.public_url`). Checked before the session is looked up, so a forged
-/// request does not touch it.
+/// origin, as an unsafe one must. Checked before the session is looked up, so a
+/// forged request does not touch it.
 pub(crate) fn from_this_origin(method: &Method, headers: &HeaderMap, origin: &str) -> bool {
-    is_safe(method)
-        || match fetch_site(headers) {
-            Some(site) => site == "same-origin",
-            None => headers
-                .get(http::header::ORIGIN)
-                .is_some_and(|sent| sent.as_bytes() == origin.as_bytes()),
-        }
+    is_safe(method) || same_origin(headers, origin)
+}
+
+/// Whether a request with `headers` comes from this origin: `Sec-Fetch-Site:
+/// same-origin` or, from a browser without fetch metadata, an `Origin` equal to
+/// `origin` (the origin of `server.public_url`).
+#[must_use]
+pub fn same_origin(headers: &HeaderMap, origin: &str) -> bool {
+    match fetch_site(headers) {
+        Some(site) => site == "same-origin",
+        None => headers
+            .get(http::header::ORIGIN)
+            .is_some_and(|sent| sent.as_bytes() == origin.as_bytes()),
+    }
 }
 
 /// Whether an unsafe web-session request carries `credential`'s CSRF token.
@@ -50,12 +56,18 @@ pub(crate) fn carries_token(
     headers: &HeaderMap,
     credential: &WebCredential,
 ) -> bool {
-    let expected = credential.csrf_token().as_bytes();
-    is_safe(method)
-        || (!expected.is_empty()
-            && headers
-                .get(CSRF_HEADER)
-                .is_some_and(|sent| bool::from(sent.as_bytes().ct_eq(expected))))
+    is_safe(method) || carries_csrf_token(headers, credential.csrf_token())
+}
+
+/// Whether `headers` carry `expected`, a session's non-empty CSRF token, in
+/// `X-Stube-CSRF`; compared in constant time.
+#[must_use]
+pub fn carries_csrf_token(headers: &HeaderMap, expected: &str) -> bool {
+    let expected = expected.as_bytes();
+    !expected.is_empty()
+        && headers
+            .get(CSRF_HEADER)
+            .is_some_and(|sent| bool::from(sent.as_bytes().ct_eq(expected)))
 }
 
 #[cfg(test)]

@@ -10,12 +10,9 @@ use std::sync::Arc;
 
 use axum::body::Body;
 use axum::routing::get;
-use base64::Engine as _;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use common::{Browser, Harness, ORIGIN};
 use http::{Method, Request, StatusCode};
 use http_body_util::BodyExt as _;
-use sha2::{Digest as _, Sha256};
 use stube_identity::clock::Clock as _;
 use stube_identity::tokens::verify::Resource;
 use stube_sdk::contributions::{Collected, collect};
@@ -184,18 +181,6 @@ async fn call(api: &axum::Router, browser: &Browser, path: &str) -> (StatusCode,
     (status, String::from_utf8(body.to_vec()).unwrap())
 }
 
-/// A member of "Home" signed in to the web desktop.
-async fn signed_in(h: &Harness) -> (Browser, HouseholdId, stube_sdk::AccountId) {
-    let household = h.household("Home").await;
-    let account = h.account("alice").await;
-    h.member(household, account, "member").await;
-    let mut browser = h.signed_in(account).await;
-    let callback = h.sign_in_until_callback(&mut browser, "").await;
-    let done = h.get(&mut browser, callback.location().unwrap()).await;
-    assert_eq!(done.status, StatusCode::SEE_OTHER, "{}", done.body);
-    (browser, household, account)
-}
-
 /// The stored session's `(sid, admin_sid, refresh_sealed, last_seen_at)`.
 async fn row(h: &Harness) -> (Uuid, Option<Uuid>, Vec<u8>, time::OffsetDateTime) {
     let mut tx = h.db().instance_tx().await.unwrap();
@@ -213,7 +198,7 @@ async fn row(h: &Harness) -> (Uuid, Option<Uuid>, Vec<u8>, time::OffsetDateTime)
 async fn cookie_request_has_stube_web_principal() {
     let h = Harness::new().await;
     let api = api(&h);
-    let (browser, household, account) = signed_in(&h).await;
+    let (browser, household, account) = h.web_member().await;
     let (sid, _, sealed, seen) = row(&h).await;
 
     let (status, body) = call(&api, &browser, "/api/v1/household").await;
@@ -248,15 +233,9 @@ async fn cookie_request_has_stube_web_principal() {
 async fn admin_path_uses_admin_family() {
     let h = Harness::new().await;
     let api = api(&h);
-    let (mut browser, household, account) = signed_in(&h).await;
+    let (mut browser, household, account) = h.web_member().await;
     let (sid, _, _, _) = row(&h).await;
-    let mut tx = h.db().instance_tx().await.unwrap();
-    sqlx::query("UPDATE core.accounts SET instance_admin = true WHERE id = $1")
-        .bind(account)
-        .execute(tx.conn())
-        .await
-        .unwrap();
-    tx.commit().await.unwrap();
+    h.make_instance_admin(account).await;
 
     // Without an admin family, an admin path gets the household family,
     // which lacks `instance:admin`.
@@ -265,58 +244,7 @@ async fn admin_path_uses_admin_family() {
 
     // An admin sign-in, stored beside the household family as the admin
     // callback (group 15) will.
-    let verifier = "admin-verifier-0123456789-0123456789-0123456789";
-    let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
-    let authorize = url::form_urlencoded::Serializer::new(String::new())
-        .append_pair("response_type", "code")
-        .append_pair("client_id", "stube-web")
-        .append_pair("redirect_uri", &format!("{ORIGIN}/bff/callback"))
-        .append_pair("scope", "openid instance:admin")
-        .append_pair("state", "admin-state")
-        .append_pair("nonce", "admin-nonce")
-        .append_pair("code_challenge", &challenge)
-        .append_pair("code_challenge_method", "S256")
-        .append_pair("resource", &format!("{ORIGIN}/api"))
-        .finish();
-    let callback = h
-        .authorize_until_callback(&mut browser, &format!("/oauth/authorize?{authorize}"))
-        .await;
-    let location = url::Url::parse(callback.location().unwrap()).unwrap();
-    let code = location
-        .query_pairs()
-        .find(|(k, _)| k == "code")
-        .unwrap()
-        .1
-        .into_owned();
-    let grant = h.bff.tokens.exchange_code(&code, verifier).await.unwrap();
-    assert_eq!(grant.household, None);
-    let admin_sid = grant.sid;
-    let mut tx = h.db().instance_tx().await.unwrap();
-    let id: Uuid = sqlx::query_scalar("SELECT id FROM core.web_sessions")
-        .fetch_one(tx.conn())
-        .await
-        .unwrap();
-    let sealed = h
-        .bff
-        .sealer
-        .seal(
-            "stube/web-session/admin/v1",
-            id.as_bytes(),
-            grant.refresh_token.unwrap().expose().as_bytes(),
-        )
-        .unwrap();
-    sqlx::query(
-        "UPDATE core.web_sessions SET admin_refresh_sealed = $2, admin_sid = $3, \
-           admin_auth_time = $4 WHERE id = $1",
-    )
-    .bind(id)
-    .bind(sealed)
-    .bind(admin_sid)
-    .bind(grant.auth_time)
-    .execute(tx.conn())
-    .await
-    .unwrap();
-    tx.commit().await.unwrap();
+    let admin_sid = h.add_admin_family(&mut browser).await;
 
     let (status, body) = call(&api, &browser, "/api/v1/admin/accounts").await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -330,7 +258,7 @@ async fn admin_path_uses_admin_family() {
 async fn expired_session_is_401_and_row_deleted() {
     let h = Harness::new().await;
     let api = api(&h);
-    let (browser, _, _) = signed_in(&h).await;
+    let (browser, _, _) = h.web_member().await;
     assert_eq!(h.web_sessions().await, 1);
 
     h.clock.advance(Duration::days(14));
@@ -344,7 +272,7 @@ async fn expired_session_is_401_and_row_deleted() {
 async fn mcp_ignores_cookie() {
     let h = Harness::new().await;
     let api = api(&h);
-    let (browser, _, _) = signed_in(&h).await;
+    let (browser, _, _) = h.web_member().await;
     let (_, _, _, seen) = row(&h).await;
     h.clock.advance(Duration::minutes(10));
 
@@ -358,7 +286,7 @@ async fn mcp_ignores_cookie() {
 async fn refresh_token_that_does_not_open_signs_out() {
     let h = Harness::new().await;
     let api = api(&h);
-    let (browser, _, _) = signed_in(&h).await;
+    let (browser, _, _) = h.web_member().await;
     let mut tx = h.db().instance_tx().await.unwrap();
     sqlx::query("UPDATE core.web_sessions SET refresh_sealed = '\\x00'")
         .execute(tx.conn())
@@ -378,7 +306,7 @@ async fn refresh_token_that_does_not_open_signs_out() {
 async fn parallel_requests_after_expiry_share_one_refresh() {
     let h = Harness::new().await;
     let api = api(&h);
-    let (browser, _, _) = signed_in(&h).await;
+    let (browser, _, _) = h.web_member().await;
     let (sid, _, sealed, _) = row(&h).await;
 
     h.clock.advance(Duration::minutes(10));
@@ -418,7 +346,7 @@ async fn refresh_tokens(h: &Harness) -> i64 {
 async fn burst_of_20_refreshes_once() {
     let h = Harness::new().await;
     let api = api(&h);
-    let (browser, _, _) = signed_in(&h).await;
+    let (browser, _, _) = h.web_member().await;
     assert_eq!(refresh_tokens(&h).await, 1);
 
     h.clock.advance(Duration::minutes(10));
@@ -447,7 +375,7 @@ async fn burst_of_20_refreshes_once() {
 async fn invalid_grant_deletes_session() {
     let h = Harness::new().await;
     let api = api(&h);
-    let (browser, _, _) = signed_in(&h).await;
+    let (browser, _, _) = h.web_member().await;
     // Identity ends the family, as a sign-out elsewhere or a reuse would.
     let mut tx = h.db().instance_tx().await.unwrap();
     sqlx::query("UPDATE core.refresh_families SET revoked_at = now()")
@@ -464,4 +392,44 @@ async fn invalid_grant_deletes_session() {
     // The next request does not try again.
     let (status, _) = call(&api, &browser, "/api/v1/household").await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+/// Deleting the web session's grant in `/me/sessions` signs the browser out:
+/// identity's verifier refuses the cached access token of the revoked family
+/// at once, well within 30 s, and the next refresh deletes the session.
+#[tokio::test]
+async fn revoked_grant_signs_browser_out_within_30s() {
+    let h = Harness::new().await;
+    let api = api(&h);
+    let (browser, _, _) = h.web_member().await;
+    let (sid, _, _, _) = row(&h).await;
+    let (status, body) = call(&api, &browser, "/api/v1/household").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // What `DELETE /api/v1/me/sessions/{sid}` does to the grant.
+    let mut tx = h.db().instance_tx().await.unwrap();
+    sqlx::query("UPDATE core.refresh_families SET revoked_at = now() WHERE id = $1")
+        .bind(sid)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO core.revoked_sids (sid, revoked_at, expires_at) \
+         VALUES ($1, now(), now() + interval '1 day')",
+    )
+    .bind(sid)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    h.clock.advance(Duration::seconds(30));
+    let (status, body) = call(&api, &browser, "/api/v1/household").await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+    // Once the cached token is due for refresh, identity refuses the family
+    // and the session is deleted.
+    h.clock.advance(Duration::minutes(10));
+    let (status, _) = call(&api, &browser, "/api/v1/household").await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(h.web_sessions().await, 0);
 }

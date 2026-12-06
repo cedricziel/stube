@@ -30,9 +30,7 @@ export interface FileNode {
   readonly available: boolean;
 }
 
-export interface Page<T> {
-  readonly items: readonly T[];
-  readonly next_cursor: string | null;
+export interface Page<T> extends Paged<T> {
   /** The space's change state when the page was read. */
   readonly state: string;
 }
@@ -125,21 +123,12 @@ export async function listChildren(
   folder: string,
   signal: AbortSignal,
 ): Promise<{ items: FileNode[]; state: string }> {
-  const items: FileNode[] = [];
-  let state = "";
-  let cursor: string | null = null;
-  do {
-    const after = cursor === null ? "" : `&cursor=${encodeURIComponent(cursor)}`;
-    const page: Page<FileNode> = await get(
-      api,
-      `${BASE}/folders/${encodeURIComponent(folder)}/children?sort=name&order=asc&limit=200${after}`,
-      signal,
-    );
-    items.push(...page.items);
-    if (cursor === null) state = page.state;
-    cursor = page.next_cursor;
-  } while (cursor !== null);
-  return { items, state };
+  const { items, first } = await listAll<Page<FileNode>>(
+    api,
+    `${BASE}/folders/${encodeURIComponent(folder)}/children?sort=name&order=asc`,
+    signal,
+  );
+  return { items, state: first.state };
 }
 
 /** What changed in a space since a state (spec `files-sync`), as global ids. */
@@ -242,4 +231,73 @@ export async function getSettings(
     if (signal.aborted) throw error;
     return DEFAULT_SETTINGS;
   }
+}
+
+interface Paged<T> {
+  readonly items: readonly T[];
+  readonly next_cursor: string | null;
+}
+
+/** Every page of a listing that pages by `next_cursor`, 200 at a time, and its first page. */
+async function listAll<P extends Paged<unknown>>(
+  api: ApiAccess,
+  path: string,
+  signal: AbortSignal,
+): Promise<{ items: P["items"][number][]; first: P }> {
+  const join = path.includes("?") ? "&" : "?";
+  const read = (cursor: string | null): Promise<P> =>
+    get(
+      api,
+      `${path}${join}limit=200${cursor === null ? "" : `&cursor=${encodeURIComponent(cursor)}`}`,
+      signal,
+    );
+  const first = await read(null);
+  const items = [...first.items];
+  for (let cursor = first.next_cursor; cursor !== null; ) {
+    const page = await read(cursor);
+    items.push(...page.items);
+    cursor = page.next_cursor;
+  }
+  return { items, first };
+}
+
+/** A share naming the caller, a group of theirs or their household (spec `sharing`). */
+export interface Share {
+  readonly id: string;
+  /** The shared object's global id, of any module. */
+  readonly object: string;
+  readonly role: string;
+  readonly expires_at: string | null;
+  /** The sharer's account id; null for the system. */
+  readonly created_by: string | null;
+}
+
+export function listSharedWithMe(
+  api: ApiAccess,
+  signal: AbortSignal,
+): Promise<Share[]> {
+  return listAll<Paged<Share>>(api, "/api/v1/shares?subject=me", signal).then(
+    ({ items }) => items,
+  );
+}
+
+/** A trashed node of a space (spec `files-trash`). */
+export interface TrashedNode extends FileNode {
+  /** Space-relative, as far as the caller can view it. */
+  readonly original_path: string;
+  readonly trashed_at: string;
+  readonly trashed_by: string | null;
+  readonly purge_at: string;
+}
+
+export function listTrash(
+  api: ApiAccess,
+  space: string,
+  signal: AbortSignal,
+): Promise<TrashedNode[]> {
+  return listAll<Paged<TrashedNode>>(
+    api,
+    `${BASE}/spaces/${encodeURIComponent(space)}/trash`,
+    signal,
+  ).then(({ items }) => items);
 }
