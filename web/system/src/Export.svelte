@@ -1,0 +1,142 @@
+<script lang="ts" module>
+  import { SvelteMap } from "svelte/reactivity";
+
+  /**
+   * The Idempotency-Key of each export, kept until it ends, so trying again or reopening the
+   * section continues the same export instead of starting another.
+   */
+  const keys = new SvelteMap<string, string>();
+</script>
+
+<script lang="ts">
+  import type { ModuleContext } from "@stube/sdk";
+  import { Button } from "@stube/ui";
+  import { untrack } from "svelte";
+  import {
+    asProblem,
+    call,
+    explain,
+    type Export,
+    isStoredRefusal,
+    pause,
+    type Reply,
+    sectionSignal,
+  } from "./api.ts";
+
+  let {
+    ctx,
+    scope,
+    label,
+  }: {
+    ctx: ModuleContext;
+    /** `POST /exports` scope: the household's data, or the caller's own. */
+    scope: "household" | "account";
+    /** The button's text. */
+    label: string;
+  } = $props();
+
+  /** How often a running export is checked. */
+  const POLL_MS = 2000;
+
+  let current = $state<Export | null>(null);
+  let exporting = $state(false);
+  let failure: string | null = $state(null);
+
+  const signal = untrack(() => sectionSignal(ctx.signal));
+
+  const running = (e: Export | null) =>
+    e?.status === "pending" || e?.status === "running";
+
+  async function start(): Promise<void> {
+    const { householdId, accountId } = ctx.session;
+    const id =
+      scope === "household"
+        ? `household:${householdId}`
+        : `account:${accountId ?? ""}:${householdId}`;
+    const key = keys.get(id) ?? crypto.randomUUID();
+    keys.set(id, key);
+    exporting = true;
+    failure = null;
+    current = null;
+    try {
+      const reply = await call<Export>(ctx.api, "POST", "/exports", {
+        body: { scope },
+        idempotencyKey: key,
+        signal,
+      });
+      let latest: Export = reply.data;
+      current = latest;
+      while (running(latest)) {
+        await pause(POLL_MS, signal);
+        const next: Reply<Export> = await call<Export>(
+          ctx.api,
+          "GET",
+          `/exports/${encodeURIComponent(latest.id)}`,
+          { signal },
+        );
+        latest = next.data;
+        current = latest;
+      }
+      keys.delete(id);
+    } catch (error) {
+      if (signal.aborted) return;
+      const problem = asProblem(error);
+      failure = explain(problem);
+      // A failed status check keeps the key: trying again picks the same export up.
+      if (isStoredRefusal(problem) && !running(current)) keys.delete(id);
+      if (running(current)) current = null;
+    } finally {
+      exporting = false;
+    }
+  }
+</script>
+
+{#if failure}
+  <p class="error" role="alert">{failure}</p>
+{/if}
+<div class="row">
+  <Button
+    disabled={exporting}
+    loading={exporting && !running(current)}
+    onclick={() => void start()}
+  >
+    {label}
+  </Button>
+  <p class="type-meta" role="status">
+    {#if running(current)}
+      Preparing the export…
+    {:else if current?.status === "complete" && current.download_url}
+      <a href={current.download_url} download>Download the export</a>
+    {:else if current?.status === "failed"}
+      The export failed. Try again later.
+    {/if}
+  </p>
+</div>
+
+<style>
+  .row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-4);
+    align-items: center;
+  }
+
+  p {
+    margin: 0;
+  }
+
+  a {
+    border-radius: var(--radius-xs);
+    color: var(--accent-ink);
+    text-underline-offset: 0.2em;
+  }
+
+  a:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
+  }
+
+  .error {
+    color: var(--danger);
+  }
+</style>
