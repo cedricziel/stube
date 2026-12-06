@@ -1,10 +1,61 @@
 {% extends "base.html" %}
 {% block title %}Account security{% endblock %}
+{% block head %}<script src="/static/webauthn.js" defer></script>{% endblock %}
 {% block content %}
 <h1>Account security</h1>
-{% if restricted %}<p>You signed in with a recovery code. Add a passkey or a password with an authenticator to continue.</p>{% endif %}
+{% if restricted %}<p class="notice">You signed in with a recovery code. Add a passkey or a password with an authenticator to continue. Removing passkeys and creating recovery codes open up after that.</p>{% endif %}
+{% if let Some(message) = message %}<p class="error" role="alert">{{ message }}</p>{% endif %}
+
+<section aria-labelledby="passkeys-heading">
+<h2 id="passkeys-heading">Passkeys</h2>
+{% if passkeys.is_empty() %}<p>No passkeys yet.</p>{% endif %}
+<ul class="credentials">
+{% for passkey in passkeys %}
+<li>
+<p><strong>{{ passkey.name }}</strong>{% if passkey.possibly_cloned %} <span class="flag">Possibly copied: remove it</span>{% endif %}</p>
+<p class="muted">Added {{ passkey.created }} · last used {{ passkey.last_used }}</p>
+<form method="post" action="/account/security/passkeys/{{ passkey.id }}/delete">
+<input type="hidden" data-form="passkey-delete" name="csrf" value="{{ csrf_passkey_delete }}">
+<button type="submit"{% if restricted %} disabled{% endif %}>Remove {{ passkey.name }}</button>
+</form>
+</li>
+{% endfor %}
+</ul>
+<p id="passkey-error" class="error" role="alert" hidden></p>
+<label for="passkey-name">Name for a new passkey</label>
+<input id="passkey-name" value="Passkey" maxlength="100">
+<input type="hidden" id="passkey-register-csrf" data-form="passkey-register" name="csrf" value="{{ csrf_passkey_register }}">
+<button type="button" id="passkey-register" hidden>Add a passkey</button>
+<noscript><p>Adding a passkey needs JavaScript.</p></noscript>
+</section>
+
+<section aria-labelledby="password-heading">
+<h2 id="password-heading">{% if has_password %}Change password{% else %}Password and authenticator{% endif %}</h2>
+<p>A password always comes with an authenticator app. Add this key to your authenticator app, then enter the code it shows.</p>
+<p>Key: <code id="totp-secret">{{ totp_secret }}</code></p>
+<p><a href="{{ totp_uri }}">Open in authenticator app</a></p>
+<form method="post" action="/account/security/password">
+<input type="hidden" data-form="password" name="csrf" value="{{ csrf_password }}">
+<input type="hidden" name="enrolment" value="{{ enrolment }}">
+<label for="new-password">New password (12 to 128 characters)</label>
+<input id="new-password" name="password" type="password" autocomplete="new-password" minlength="12" maxlength="128" required>
+<label for="totp-code">Authenticator code</label>
+<input id="totp-code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
+<button type="submit" class="primary">Save password</button>
+</form>
+</section>
+
+<section aria-labelledby="recovery-heading">
+<h2 id="recovery-heading">Recovery codes</h2>
+<p>Recovery codes let you sign in when you lose your passkeys and authenticator. A new set replaces the old one.</p>
+<form method="post" action="/account/security/recovery-codes">
+<input type="hidden" data-form="recovery-codes" name="csrf" value="{{ csrf_recovery_codes }}">
+<button type="submit"{% if restricted %} disabled{% endif %}>Create new recovery codes</button>
+</form>
+</section>
+
 <form method="post" action="/logout">
-<input type="hidden" name="csrf" value="{{ logout_csrf }}">
+<input type="hidden" data-form="logout" name="csrf" value="{{ csrf_logout }}">
 <button type="submit">Sign out</button>
 </form>
 {% endblock %}

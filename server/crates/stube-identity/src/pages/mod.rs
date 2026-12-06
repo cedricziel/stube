@@ -23,13 +23,18 @@ use axum::{Form, Json, Router};
 use ipnet::IpNet;
 use serde::Deserialize;
 use serde_json::json;
-use webauthn_rs::prelude::{PublicKeyCredential, Url, Uuid};
+use webauthn_rs::prelude::{PublicKeyCredential, RegisterPublicKeyCredential, Url, Uuid};
 
+use crate::accounts::Accounts;
 use crate::authn::ip::{ForwardedHeader, client_ip};
 use crate::authn::login::{Login, LoginError};
 use crate::authn::passkey::{CeremonyId, Passkeys};
+use crate::authn::passkey::{PasskeyError, PasskeyId};
+use crate::authn::password::PasswordError;
 use crate::authn::session::{Amr, NewSession, SESSION_COOKIE, Session, Sessions};
+use crate::authn::totp::TotpSecret;
 use crate::clock::Clock;
+use stube_sdk::sealer::Sealer;
 
 /// The pages' Content-Security-Policy: same-origin resources only, no
 /// inline script or style, no framing.
@@ -71,12 +76,60 @@ impl PagesConfig {
     }
 }
 
+/// The services the pages call.
+#[derive(Clone)]
+#[non_exhaustive]
+pub struct PageServices {
+    /// Browser sessions.
+    pub sessions: Sessions,
+    /// Throttled sign-in, with the password and recovery-code services.
+    pub login: Login,
+    /// Passkeys.
+    pub passkeys: Passkeys,
+    /// Accounts.
+    pub accounts: Accounts,
+    /// Seals the TOTP secret of an enrolment form between page and submit.
+    pub sealer: Arc<dyn Sealer>,
+    /// The time source.
+    pub clock: Arc<dyn Clock>,
+}
+
+impl std::fmt::Debug for PageServices {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PageServices").finish_non_exhaustive()
+    }
+}
+
+impl PageServices {
+    /// The services the pages call.
+    #[must_use]
+    pub fn new(
+        sessions: Sessions,
+        login: Login,
+        passkeys: Passkeys,
+        accounts: Accounts,
+        sealer: Arc<dyn Sealer>,
+        clock: Arc<dyn Clock>,
+    ) -> Self {
+        Self {
+            sessions,
+            login,
+            passkeys,
+            accounts,
+            sealer,
+            clock,
+        }
+    }
+}
+
 struct Inner {
     config: PagesConfig,
     origin: String,
     sessions: Sessions,
     login: Login,
     passkeys: Passkeys,
+    accounts: Accounts,
+    sealer: Arc<dyn Sealer>,
     clock: Arc<dyn Clock>,
 }
 
@@ -95,20 +148,24 @@ impl std::fmt::Debug for Pages {
 impl Pages {
     /// The pages over these services.
     #[must_use]
-    pub fn new(
-        config: PagesConfig,
-        sessions: Sessions,
-        login: Login,
-        passkeys: Passkeys,
-        clock: Arc<dyn Clock>,
-    ) -> Self {
+    pub fn new(config: PagesConfig, services: PageServices) -> Self {
         let origin = config.public_url.origin().ascii_serialization();
+        let PageServices {
+            sessions,
+            login,
+            passkeys,
+            accounts,
+            sealer,
+            clock,
+        } = services;
         Self(Arc::new(Inner {
             config,
             origin,
             sessions,
             login,
             passkeys,
+            accounts,
+            sealer,
             clock,
         }))
     }
@@ -123,6 +180,20 @@ impl Pages {
             .route("/login/passkey/finish", post(passkey_finish))
             .route("/logout", post(logout))
             .route("/account/security", get(account_security))
+            .route(
+                "/account/security/passkeys/start",
+                post(passkey_register_start),
+            )
+            .route(
+                "/account/security/passkeys/finish",
+                post(passkey_register_finish),
+            )
+            .route(
+                "/account/security/passkeys/{id}/delete",
+                post(passkey_delete),
+            )
+            .route("/account/security/password", post(password_set))
+            .route("/account/security/recovery-codes", post(recovery_codes))
             .route("/static/stube.css", get(stylesheet))
             .route("/static/webauthn.js", get(script))
             .layer(middleware::from_fn_with_state(self.clone(), session_gate))
@@ -361,11 +432,35 @@ struct RecoveryPage {
     message: Option<String>,
 }
 
+struct PasskeyRow {
+    id: String,
+    name: String,
+    possibly_cloned: bool,
+    created: String,
+    last_used: String,
+}
+
 #[derive(Template)]
 #[template(path = "account_security.html")]
 struct AccountSecurityPage {
     restricted: bool,
-    logout_csrf: String,
+    message: Option<String>,
+    passkeys: Vec<PasskeyRow>,
+    has_password: bool,
+    totp_secret: String,
+    totp_uri: String,
+    enrolment: String,
+    csrf_logout: String,
+    csrf_passkey_register: String,
+    csrf_passkey_delete: String,
+    csrf_password: String,
+    csrf_recovery_codes: String,
+}
+
+#[derive(Template)]
+#[template(path = "recovery_codes.html")]
+struct RecoveryCodesPage {
+    codes: Vec<String>,
 }
 
 #[derive(Template)]
@@ -583,7 +678,7 @@ async fn passkey_finish(State(pages): State<Pages>, request: Request) -> Respons
         .await
     {
         Ok(account) => account,
-        Err(crate::authn::passkey::PasskeyError::LoginFailed) => {
+        Err(PasskeyError::LoginFailed) => {
             return json_error(
                 StatusCode::UNAUTHORIZED,
                 "That passkey did not sign you in.",
@@ -651,17 +746,426 @@ async fn logout(
         .into_response()
 }
 
+/// `Sealer` purpose of an enrolment form's TOTP secret; the context is the
+/// session ID, so a sealed secret works only in the session it was shown to.
+const ENROLMENT_SEAL_PURPOSE: &str = "identity/totp-enrolment/v1";
+/// The enrolment form field: `secret` sealed to `session`, in base64url.
+fn seal_enrolment(pages: &Pages, session: &Session, secret: &TotpSecret) -> Option<String> {
+    let sealed = pages
+        .0
+        .sealer
+        .seal(
+            ENROLMENT_SEAL_PURPOSE,
+            session.id.uuid().as_bytes(),
+            secret.as_bytes(),
+        )
+        .ok()?;
+    Some(base64::Engine::encode(
+        &base64::engine::general_purpose::URL_SAFE_NO_PAD,
+        sealed,
+    ))
+}
+
+/// The TOTP secret of an enrolment form field sealed to `session`.
+fn open_enrolment(pages: &Pages, session: &Session, field: &str) -> Option<TotpSecret> {
+    let sealed = base64::Engine::decode(
+        &base64::engine::general_purpose::URL_SAFE_NO_PAD,
+        field.as_bytes(),
+    )
+    .ok()?;
+    let bytes = zeroize::Zeroizing::new(
+        pages
+            .0
+            .sealer
+            .open(
+                ENROLMENT_SEAL_PURPOSE,
+                session.id.uuid().as_bytes(),
+                &sealed,
+            )
+            .ok()?,
+    );
+    TotpSecret::from_bytes(&bytes)
+}
+
+/// How recent a full session's sign-in must be for changes.
+const FRESH_AUTH: time::Duration = time::Duration::minutes(10);
+
+/// What a change on `/account/security` does, for the session rules.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Change {
+    /// Adds a credential; a restricted session may do this once.
+    Enrol,
+    /// Anything else; full sessions only.
+    Other,
+}
+
+/// The live session of a page request, or the answer for none (sign in)
+/// or an unreadable one (unavailable).
+async fn require_session(pages: &Pages, headers: &HeaderMap) -> Result<Session, Response> {
+    match pages.session(headers).await {
+        Ok(Some(session)) => Ok(session),
+        Ok(None) => Err(Redirect::to("/login").into_response()),
+        Err(()) => Err(unavailable()),
+    }
+}
+
+/// The session of a change request, or the answer refusing it: no
+/// session (sign in), a bad CSRF token (403), a restricted session doing
+/// more than enrolling (403), or a full session that signed in more than 10
+/// minutes ago (sign in again).
+async fn change_session(
+    pages: &Pages,
+    headers: &HeaderMap,
+    form: &str,
+    presented_csrf: &str,
+    change: Change,
+) -> Result<Session, Response> {
+    let session = require_session(pages, headers).await?;
+    if !csrf::verify(session.csrf_secret(), form, presented_csrf) {
+        return Err(message(
+            StatusCode::FORBIDDEN,
+            "Request refused",
+            "This form has expired. Reload the page and try again.",
+        ));
+    }
+    if session.restricted {
+        if change == Change::Enrol {
+            return Ok(session);
+        }
+        return Err(message(
+            StatusCode::FORBIDDEN,
+            "Add a sign-in method first",
+            "After signing in with a recovery code, add a passkey or a password first.",
+        ));
+    }
+    if pages.0.clock.now() - session.auth_time > FRESH_AUTH {
+        return Err(Redirect::to("/login").into_response());
+    }
+    Ok(session)
+}
+
+/// After a restricted session enrolled a credential, makes it full.
+async fn upgrade_if_restricted(pages: &Pages, session: &Session, amr: &[Amr]) {
+    if session.restricted
+        && let Err(error) = pages.0.sessions.upgrade(session.id, amr).await
+    {
+        tracing::error!(%error, "could not upgrade a restricted session");
+    }
+}
+
+fn format_time(time: time::OffsetDateTime) -> String {
+    let format = time::macros::format_description!("[year]-[month]-[day] [hour]:[minute] UTC");
+    time.format(format).unwrap_or_default()
+}
+
 async fn account_security(State(pages): State<Pages>, headers: HeaderMap) -> Response {
-    let session = match pages.session(&headers).await {
-        Ok(Some(session)) => session,
-        Ok(None) => return Redirect::to("/login").into_response(),
-        Err(()) => return unavailable(),
+    let session = match require_session(&pages, &headers).await {
+        Ok(session) => session,
+        Err(refused) => return refused,
     };
+    security_page(&pages, &session, None, StatusCode::OK).await
+}
+
+/// Renders `/account/security` for `session`, with a fresh TOTP secret
+/// sealed into the password form.
+async fn security_page(
+    pages: &Pages,
+    session: &Session,
+    note: Option<&str>,
+    status: StatusCode,
+) -> Response {
+    let account = match pages.0.accounts.get(session.account).await {
+        Ok(Some(account)) => account,
+        Ok(None) => return Redirect::to("/login").into_response(),
+        Err(error) => {
+            tracing::error!(%error, "could not read the account");
+            return unavailable();
+        }
+    };
+    let passkeys = match pages.0.passkeys.list(session.account).await {
+        Ok(passkeys) => passkeys,
+        Err(error) => {
+            tracing::error!(%error, "could not list passkeys");
+            return unavailable();
+        }
+    };
+    let has_password = match pages
+        .0
+        .login
+        .passwords()
+        .has_password(session.account)
+        .await
+    {
+        Ok(has) => has,
+        Err(error) => {
+            tracing::error!(%error, "could not read the password credential");
+            return unavailable();
+        }
+    };
+    let Ok(secret) = TotpSecret::generate() else {
+        return unavailable();
+    };
+    let Some(enrolment) = seal_enrolment(pages, session, &secret) else {
+        return unavailable();
+    };
+    let secret_csrf = |form| csrf::token(session.csrf_secret(), form);
     render(
         &AccountSecurityPage {
             restricted: session.restricted,
-            logout_csrf: csrf::token(session.csrf_secret(), "logout"),
+            message: note.map(str::to_owned),
+            passkeys: passkeys
+                .into_iter()
+                .map(|p| PasskeyRow {
+                    id: p.id.uuid().to_string(),
+                    name: p.name,
+                    possibly_cloned: p.possibly_cloned,
+                    created: format_time(p.created_at),
+                    last_used: p.last_used_at.map_or_else(|| "never".into(), format_time),
+                })
+                .collect(),
+            has_password,
+            totp_secret: secret.to_base32(),
+            totp_uri: secret.provisioning_uri(&account.username),
+            enrolment,
+            csrf_logout: secret_csrf("logout"),
+            csrf_passkey_register: secret_csrf("passkey-register"),
+            csrf_passkey_delete: secret_csrf("passkey-delete"),
+            csrf_password: secret_csrf("password"),
+            csrf_recovery_codes: secret_csrf("recovery-codes"),
         },
-        StatusCode::OK,
+        status,
     )
+}
+
+#[derive(Deserialize)]
+struct CsrfJson {
+    #[serde(default)]
+    csrf: String,
+}
+
+async fn passkey_register_start(
+    State(pages): State<Pages>,
+    headers: HeaderMap,
+    Json(body): Json<CsrfJson>,
+) -> Response {
+    let session = match change_session(
+        &pages,
+        &headers,
+        "passkey-register",
+        &body.csrf,
+        Change::Enrol,
+    )
+    .await
+    {
+        Ok(session) => session,
+        Err(refused) => return refused,
+    };
+    match pages.0.passkeys.start_registration(session.account).await {
+        Ok((ceremony, options)) => {
+            Json(json!({ "ceremony": ceremony.uuid(), "options": options })).into_response()
+        }
+        Err(error) => json_unavailable(&error),
+    }
+}
+
+#[derive(Deserialize)]
+struct PasskeyRegisterFinish {
+    #[serde(default)]
+    csrf: String,
+    ceremony: Uuid,
+    name: String,
+    credential: RegisterPublicKeyCredential,
+}
+
+async fn passkey_register_finish(
+    State(pages): State<Pages>,
+    headers: HeaderMap,
+    Json(body): Json<PasskeyRegisterFinish>,
+) -> Response {
+    let session = match change_session(
+        &pages,
+        &headers,
+        "passkey-register",
+        &body.csrf,
+        Change::Enrol,
+    )
+    .await
+    {
+        Ok(session) => session,
+        Err(refused) => return refused,
+    };
+    match pages
+        .0
+        .passkeys
+        .finish_registration(
+            session.account,
+            CeremonyId::from_uuid(body.ceremony),
+            &body.name,
+            &body.credential,
+        )
+        .await
+    {
+        Ok(_) => {
+            upgrade_if_restricted(&pages, &session, &[Amr::Hwk]).await;
+            Json(json!({ "redirect": "/account/security" })).into_response()
+        }
+        Err(PasskeyError::InvalidName) => json_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Give the passkey a name of up to 100 characters.",
+        ),
+        Err(
+            PasskeyError::CeremonyInvalid
+            | PasskeyError::RegistrationFailed(_)
+            | PasskeyError::AlreadyRegistered,
+        ) => json_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "That passkey could not be added. Try again.",
+        ),
+        Err(error) => json_unavailable(&error),
+    }
+}
+
+async fn passkey_delete(
+    State(pages): State<Pages>,
+    axum::extract::Path(id): axum::extract::Path<Uuid>,
+    headers: HeaderMap,
+    Form(form): Form<CsrfForm>,
+) -> Response {
+    let session = match change_session(
+        &pages,
+        &headers,
+        "passkey-delete",
+        &form.csrf,
+        Change::Other,
+    )
+    .await
+    {
+        Ok(session) => session,
+        Err(refused) => return refused,
+    };
+    match pages
+        .0
+        .passkeys
+        .delete(session.account, PasskeyId::from_uuid(id))
+        .await
+    {
+        Ok(()) => Redirect::to("/account/security").into_response(),
+        Err(PasskeyError::NotFound) => message(
+            StatusCode::NOT_FOUND,
+            "Passkey not found",
+            "That passkey does not exist or was already removed.",
+        ),
+        Err(PasskeyError::LastCredential) => {
+            security_page(
+                &pages,
+                &session,
+                Some("This is your only way to sign in. Add another passkey or a password first."),
+                StatusCode::CONFLICT,
+            )
+            .await
+        }
+        Err(error) => {
+            tracing::error!(%error, "could not delete a passkey");
+            unavailable()
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct PasswordSetForm {
+    #[serde(default)]
+    csrf: String,
+    enrolment: String,
+    password: String,
+    code: String,
+}
+
+async fn password_set(
+    State(pages): State<Pages>,
+    headers: HeaderMap,
+    Form(form): Form<PasswordSetForm>,
+) -> Response {
+    let session =
+        match change_session(&pages, &headers, "password", &form.csrf, Change::Enrol).await {
+            Ok(session) => session,
+            Err(refused) => return refused,
+        };
+    let secret = open_enrolment(&pages, &session, &form.enrolment);
+    let Some(secret) = secret else {
+        return security_page(
+            &pages,
+            &session,
+            Some("This form has expired. Scan the new code and try again."),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        )
+        .await;
+    };
+    let note = match pages
+        .0
+        .login
+        .passwords()
+        .set(session.account, &form.password, &secret, &form.code)
+        .await
+    {
+        Ok(()) => {
+            upgrade_if_restricted(&pages, &session, &[Amr::Pwd, Amr::Otp]).await;
+            return Redirect::to("/account/security").into_response();
+        }
+        Err(PasswordError::TooShort) => "Use at least 12 characters.",
+        Err(PasswordError::TooLong) => "Use at most 128 characters.",
+        Err(PasswordError::InvalidTotpCode) => {
+            "That code does not match. Scan the new code and enter the number it shows."
+        }
+        Err(error) => {
+            tracing::error!(%error, "could not set a password");
+            return unavailable();
+        }
+    };
+    security_page(
+        &pages,
+        &session,
+        Some(note),
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await
+}
+
+async fn recovery_codes(
+    State(pages): State<Pages>,
+    headers: HeaderMap,
+    Form(form): Form<CsrfForm>,
+) -> Response {
+    let session = match change_session(
+        &pages,
+        &headers,
+        "recovery-codes",
+        &form.csrf,
+        Change::Other,
+    )
+    .await
+    {
+        Ok(session) => session,
+        Err(refused) => return refused,
+    };
+    match pages
+        .0
+        .login
+        .recovery_codes()
+        .regenerate(session.account)
+        .await
+    {
+        Ok(codes) => render(
+            &RecoveryCodesPage {
+                codes: codes
+                    .iter()
+                    .map(|c| crate::authn::recovery::display(c))
+                    .collect(),
+            },
+            StatusCode::OK,
+        ),
+        Err(error) => {
+            tracing::error!(%error, "could not generate recovery codes");
+            unavailable()
+        }
+    }
 }

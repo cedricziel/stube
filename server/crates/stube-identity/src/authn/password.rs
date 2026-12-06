@@ -155,6 +155,23 @@ impl Passwords {
         self.verifications.load(Ordering::Relaxed)
     }
 
+    /// Whether `account` has a password credential.
+    ///
+    /// # Errors
+    ///
+    /// [`PasswordError::Db`].
+    pub async fn has_password(&self, account: AccountId) -> Result<bool, PasswordError> {
+        let mut tx = self.db.instance_tx().await?;
+        let has = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM core.password_credentials WHERE account_id = $1)",
+        )
+        .bind(account)
+        .fetch_one(tx.conn())
+        .await?;
+        tx.commit().await?;
+        Ok(has)
+    }
+
     /// Sets `account`'s password together with the TOTP authenticator
     /// `secret`, confirmed by `code`; replaces any previous password and
     /// authenticator. The code must belong to a step later than the last one

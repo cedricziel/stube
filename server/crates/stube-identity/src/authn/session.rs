@@ -282,6 +282,28 @@ impl Sessions {
         }))
     }
 
+    /// Makes a restricted session full after it enrolled a first credential
+    /// by `amr`, with a fresh authentication time.
+    ///
+    /// # Errors
+    ///
+    /// [`SessionError::Db`].
+    pub async fn upgrade(&self, id: SessionId, amr: &[Amr]) -> Result<(), SessionError> {
+        let amr: Vec<&str> = amr.iter().map(|a| a.as_str()).collect();
+        let mut tx = self.db.instance_tx().await?;
+        sqlx::query(
+            "UPDATE core.sessions SET restricted = false, amr = $2, auth_time = $3 \
+             WHERE id = $1 AND restricted",
+        )
+        .bind(id)
+        .bind(&amr)
+        .bind(self.clock.now())
+        .execute(tx.conn())
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
     /// Ends the session the cookie value `presented` names, if any.
     ///
     /// # Errors
