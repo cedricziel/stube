@@ -41,6 +41,12 @@ pub enum DbError {
     /// `database.url` is not a PostgreSQL connection URL.
     #[error("`database.url` is not a valid PostgreSQL connection URL")]
     InvalidUrl,
+    /// A module id does not give a plain lowercase schema name.
+    #[error("module id `{id}` does not give a valid schema name")]
+    InvalidModuleId {
+        /// The module id.
+        id: String,
+    },
     /// A statement changed the transaction's scope settings; it was rolled
     /// back.
     #[error("the transaction's scope settings changed inside it; rolled back")]

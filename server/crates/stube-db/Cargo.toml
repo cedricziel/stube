@@ -18,10 +18,11 @@ testing = ["dep:uuid", "tokio/rt"]
 [dependencies]
 sha2 = "0.11.3"
 sqlx = { workspace = true, features = ["postgres", "runtime-tokio", "time", "tls-rustls-ring-native-roots", "uuid"] }
-stube-sdk.workspace = true
+stube-sdk = { workspace = true, features = ["core-mint"] }
 thiserror = "2.0.21"
 time = "0.3.55"
 tokio = { version = "1.54.1", features = ["time"] }
+tracing = "0.1.44"
 uuid = { workspace = true, optional = true }
 
 [dev-dependencies]
