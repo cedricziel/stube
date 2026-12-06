@@ -132,9 +132,9 @@ Each numbered group is one PR (< ~500 changed lines). Write the named test first
 
 ## 21. `/api/v1/me` endpoints
 
-- [ ] 21.1 `GET|PATCH|DELETE /me` (deletion emits nothing yet, see group 27), `GET /me/export`, `GET /me/session`, `GET /me/households` with `current`; prove with `tests/api_me.rs::self_promotion_is_validation_error`, `tests/api_me.rs::export_contains_no_secrets`, `tests/api_me.rs::session_matches_principal` and `tests/api_me.rs::current_household_flagged`
-- [ ] 21.2 `/me/sessions`, `/me/passkeys`, `/me/password`, `/me/recovery-codes` with `step-up-required`; prove with `tests/api_me.rs::stale_auth_time_requires_step_up` and `tests/api_me.rs::third_party_client_cannot_change_password`
-- [ ] 21.3 `/me/tokens`, `/me/app-passwords`, `/me/federated-identities` registered with `ReplaySealed`; prove with `tests/api_me.rs::pat_replay_body_is_sealed`, `tests/api_me.rs::retried_app_password_create_returns_same_value` and `tests/api_me.rs::unlinking_only_sign_in_conflicts`
+- [x] 21.1 `GET|PATCH|DELETE /me` (deletion emits nothing yet, see group 27), `GET /me/export`, `GET /me/session`, `GET /me/households` with `current`; prove with `tests/api_me.rs::self_promotion_is_validation_error`, `tests/api_me.rs::export_contains_no_secrets`, `tests/api_me.rs::session_matches_principal` and `tests/api_me.rs::current_household_flagged`
+- [x] 21.2 `/me/sessions`, `/me/passkeys`, `/me/password`, `/me/recovery-codes` with `step-up-required`; prove with `tests/api_me.rs::stale_auth_time_requires_step_up` and `tests/api_me.rs::third_party_client_cannot_change_password`
+- [ ] 21.3 `/me/tokens`, `/me/app-passwords`, `/me/federated-identities` registered with `ReplaySealed`, and linked identities and app passwords added to `GET /me/export` (needs groups 15 and 18); prove with `tests/api_me.rs::pat_replay_body_is_sealed`, `tests/api_me.rs::retried_app_password_create_returns_same_value` and `tests/api_me.rs::unlinking_only_sign_in_conflicts`
 
 ## 22. `/api/v1/household`: household, members, invitations
 

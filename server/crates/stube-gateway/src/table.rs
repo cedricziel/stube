@@ -11,7 +11,7 @@ use stube_sdk::contributions::{
 };
 use stube_sdk::{
     AuthMethods, CORE_ID, CoreProblem, ErrorFormat, IdempotencyMode, ModuleCtx, Problem,
-    ProtocolMethods, ProtocolSpec, RouteMeta, RouteSpec, Validators, WellKnownClaim,
+    ProtocolMethods, ProtocolSpec, RouteMeta, RouteSpec, ScopeLevel, Validators, WellKnownClaim,
 };
 
 use crate::auth::{Verifiers, with_authentication};
@@ -407,6 +407,13 @@ impl ContributionValidator for RestRouteValidator {
             if let Some(reason) = meta_problem(&spec.meta, RouteKind::Rest) {
                 check.reject(owner, &item(), reason);
             }
+            if spec.meta.scope == ScopeLevel::ExtraOnly && owner != CORE_ID {
+                check.reject(
+                    owner,
+                    &item(),
+                    "only core routes may leave the scope check to their extra scopes",
+                );
+            }
             if MethodFilter::try_from(spec.method.clone()).is_err() {
                 check.reject(owner, &item(), "REST routes use standard HTTP methods");
             }
@@ -700,6 +707,21 @@ mod tests {
             })]);
             assert!(all.is_err(), "{scope:?}");
         }
+    }
+
+    #[test]
+    fn module_route_with_extra_only_scope_fails_startup() {
+        let found = errors(vec![TestModule::new("files", |c| {
+            let meta = RouteMeta::rest(&Method::GET)
+                .with_scope(ScopeLevel::ExtraOnly)
+                .with_extra_scope("files:read");
+            c.add(rest(1, Method::GET, "/x", "x").with_meta(meta));
+        })]);
+        assert_eq!(found.len(), 1);
+        assert_eq!(
+            found[0].2,
+            "only core routes may leave the scope check to their extra scopes"
+        );
     }
 
     #[test]

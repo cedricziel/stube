@@ -188,12 +188,15 @@ mod tests {
         registry.provide(Capability::Db);
         registry.provide(Capability::Authz);
         registry
-            .register_core(Box::new(crate::server::core_module()))
+            .register_core(Box::new(crate::server::core_module(
+                &stube_identity::api::ApiHandle::default(),
+            )))
             .unwrap();
         registry.register(Box::new(Notes)).unwrap();
         let config = ModulesConfig::default();
         let order = registry.resolve(&config).unwrap();
         let mut validators = Validators::new();
+        stube_gateway::register_validators(&mut validators);
         stube_authz::AuthzTypeValidator::register(&mut validators).unwrap();
         let collected = contributions::collect(&order, &validators).unwrap();
         let authz = super::authz_engine(&collected.contributions).unwrap();

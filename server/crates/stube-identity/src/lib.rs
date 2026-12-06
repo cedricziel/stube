@@ -3,6 +3,7 @@
 //! verification (the `identity` change).
 
 pub mod accounts;
+pub mod api;
 pub mod authn;
 pub mod bootstrap;
 pub mod clock;
@@ -150,6 +151,7 @@ pub struct Identity {
     pages: pages::Pages,
     protocol: axum::Router,
     web_tokens: web::WebTokenService,
+    api: api::ApiServices,
     _background: std::sync::Arc<Background>,
 }
 
@@ -227,6 +229,12 @@ impl Identity {
         let login = authn::login::Login::new(db.clone(), passwords, recovery, clock.clone());
         let passkeys =
             authn::passkey::Passkeys::new(db.clone(), &server.public_url, clock.clone())?;
+        let api = api::ApiServices::with_passkeys(
+            db.clone(),
+            sealer.clone(),
+            passkeys.clone(),
+            clock.clone(),
+        );
         let sessions = authn::session::Sessions::new(db.clone(), clock.clone());
         let bootstrap = bootstrap::Bootstrap::new(
             db.clone(),
@@ -304,6 +312,7 @@ impl Identity {
             pages,
             protocol,
             web_tokens,
+            api,
             _background: std::sync::Arc::new(background),
         })
     }
@@ -320,5 +329,12 @@ impl Identity {
     #[must_use]
     pub fn web_token_service(&self) -> web::WebTokenService {
         self.web_tokens.clone()
+    }
+
+    /// The services behind the `/api/v1` routes; fill the
+    /// [`api::ApiHandle`] the routes were contributed with.
+    #[must_use]
+    pub fn api_services(&self) -> api::ApiServices {
+        self.api.clone()
     }
 }

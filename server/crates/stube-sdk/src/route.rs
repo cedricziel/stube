@@ -36,6 +36,11 @@ pub enum ScopeLevel {
     /// Decided per request by [`ScopeLevel::for_method`]; the default for protocol
     /// routes, which accept many methods on one path.
     ByMethod,
+    /// None of the owner's scopes: the gateway requires only the route's extra
+    /// scopes and the handler checks the rest. Only core routes may use it, for
+    /// tokens that carry no household scopes (an `instance:admin` token reading
+    /// its own account, or administering the instance).
+    ExtraOnly,
 }
 
 impl ScopeLevel {

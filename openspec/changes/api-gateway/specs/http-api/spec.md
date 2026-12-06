@@ -236,6 +236,20 @@ Each route SHALL require `<owner>:read` or `<owner>:write` as declared in its me
 - **WHEN** a principal with `core:read` and `core:write` calls an operation whose extra scopes include `core:admin`
 - **THEN** the response is 403 with problem type `urn:stube:problem:forbidden` and `scope="core:admin"` in `WWW-Authenticate`
 
+### Requirement: Core routes may require only their extra scopes
+
+A core route MAY declare that it requires only its extra scopes (`ScopeLevel::ExtraOnly`), for tokens that carry no household scopes such as `instance:admin`; its handler then checks the rest. A module route declaring it SHALL fail startup.
+
+#### Scenario: Instance-admin operation
+
+- **WHEN** a principal with only `openid` and `instance:admin` calls a core operation that requires only its extra scope `instance:admin`
+- **THEN** the request reaches the handler; a principal with `core:read` and `core:write` but without `instance:admin` gets 403 with `scope="instance:admin"` in `WWW-Authenticate`
+
+#### Scenario: Module route requiring only extra scopes
+
+- **WHEN** a module contributes a route that declares `ScopeLevel::ExtraOnly`
+- **THEN** startup fails naming the route
+
 ### Requirement: Requests act in the token's household
 
 Every authenticated request SHALL act in the household of its principal; no header, path or body value SHALL change it. Before the handler runs, the server SHALL check that the household exists and is neither deleted nor suspended and, for principals with an account, that the membership still exists; these checks MAY be cached for at most 30 seconds. Household-scoped operations called by a principal without a household SHALL be rejected.

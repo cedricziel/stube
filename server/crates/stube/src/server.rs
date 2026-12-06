@@ -33,6 +33,9 @@ pub struct Loaded {
     sections: BTreeMap<&'static str, Value>,
     /// The `[identity]` section.
     identity: stube_identity::IdentityConfig,
+    /// Filled with identity's services once it started; its `/api/v1`
+    /// routes answer `not-ready` until then.
+    identity_api: stube_identity::api::ApiHandle,
     /// The `[server.cors]` section.
     cors: stube_gateway::CorsConfig,
     /// The gateway's rate limits, from `[server.rate_limit]`.
@@ -161,7 +164,8 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
     let mut registry = Registry::default();
     registry.provide(Capability::Db);
     registry.provide(Capability::Authz);
-    registry.register_core(Box::new(core_module()))?;
+    let identity_api = stube_identity::api::ApiHandle::default();
+    registry.register_core(Box::new(core_module(&identity_api)))?;
     for module in modules {
         registry.register(module)?;
     }
@@ -177,6 +181,7 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
         registry,
         sections: module_sections,
         identity,
+        identity_api,
         cors: cors_policy,
         limits,
         web,
@@ -185,8 +190,9 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
 }
 
 /// The core pseudo-module with every core crate's contributions.
-pub(crate) fn core_module() -> CoreModule {
+pub(crate) fn core_module(identity_api: &stube_identity::api::ApiHandle) -> CoreModule {
     CoreModule::new()
+        .with_part("identity", stube_identity::api::contribute(identity_api))
         .with_part("authz", stube_authz::builtins::contribute)
         .with_part("blobs", stube_blobs::contribute)
 }
@@ -249,6 +255,7 @@ pub async fn serve(
         registry,
         sections,
         identity: identity_config,
+        identity_api,
         cors: cors_policy,
         limits,
         web,
@@ -309,7 +316,7 @@ pub async fn serve(
 
     let services = shared_services(db, sealer, &registry, &modules_config, &metrics, authz);
     let mut started = Vec::new();
-    let identity = (&core, &identity_config, &identity_pages);
+    let identity = (&core, &identity_config, (&identity_pages, &identity_api));
     let starting = start_identity_and_modules(
         &order,
         &sections,
@@ -391,10 +398,10 @@ async fn start_identity_and_modules<'a>(
     order: &stube_sdk::StartupOrder<'a>,
     sections: &BTreeMap<&'static str, Value>,
     services: &SharedServices,
-    (core, identity_config, identity_pages): (
+    (core, identity_config, (identity_pages, identity_api)): (
         &CoreConfig,
         &stube_identity::IdentityConfig,
-        &LateRouter,
+        (&LateRouter, &stube_identity::api::ApiHandle),
     ),
     (table, gateway, limits): (
         &stube_gateway::RouteTable,
@@ -409,6 +416,7 @@ async fn start_identity_and_modules<'a>(
         .map(str::to_owned)
         .collect();
     let identity = start_identity(services, core, identity_config, identity_pages, modules).await?;
+    identity_api.set(identity.api_services());
     let contexts = start_modules(order, sections, services, started).await?;
     metric_names_unique(&services.metrics)?;
     // Every route's owner was started: the table holds only enabled modules' routes.

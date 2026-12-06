@@ -37,7 +37,7 @@ An account SHALL be able to change its own `display_name` and `username` through
 #### Scenario: Attempt to self-promote
 
 - **WHEN** an account sends `PATCH /api/v1/me` setting `instance_admin` to true
-- **THEN** the response is 422 with problem type `urn:stube:problem:validation` and the flag is unchanged
+- **THEN** the response is 400 with problem type `urn:stube:problem:validation` and the flag is unchanged
 
 #### Scenario: Stale ETag
 
@@ -338,7 +338,7 @@ Owners and admins SHALL be able to create service accounts in the current househ
 #### Scenario: Service account role too high
 
 - **WHEN** a service account is requested with role `admin` or `owner`
-- **THEN** the response is 422 with problem type `urn:stube:problem:validation`
+- **THEN** the response is 400 with problem type `urn:stube:problem:validation`
 
 #### Scenario: Member cannot create service accounts
 

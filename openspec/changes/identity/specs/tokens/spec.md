@@ -112,7 +112,7 @@ An account SHALL be able to create personal access tokens through `POST /api/v1/
 #### Scenario: Expiry too long
 
 - **WHEN** the requested expiry exceeds 365 days
-- **THEN** the response is 422 with problem type `urn:stube:problem:validation`
+- **THEN** the response is 400 with problem type `urn:stube:problem:validation`
 
 #### Scenario: Scope beyond role
 
@@ -127,12 +127,12 @@ An account SHALL be able to create personal access tokens through `POST /api/v1/
 #### Scenario: PAT at /mcp
 
 - **WHEN** a PAT is presented to `/mcp`, or a PAT is requested with audience `/mcp`
-- **THEN** `/mcp` answers 401 and the creation request is answered 422 with problem type `urn:stube:problem:validation`
+- **THEN** `/mcp` answers 401 and the creation request is answered 400 with problem type `urn:stube:problem:validation`
 
 #### Scenario: PAT for instance administration
 
 - **WHEN** an instance admin requests a PAT with scope `instance:admin`
-- **THEN** the response is 422 with problem type `urn:stube:problem:validation`
+- **THEN** the response is 400 with problem type `urn:stube:problem:validation`
 
 ### Requirement: Personal access token revocation
 

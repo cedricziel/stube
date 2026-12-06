@@ -8,6 +8,7 @@
     reason = "fixtures fail the test by panicking"
 )]
 
+pub mod api;
 pub mod authenticator;
 pub mod oauth;
 

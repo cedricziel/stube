@@ -18,7 +18,7 @@ Instance admins SHALL manage upstream OpenID Providers through `/api/v1/admin/id
 #### Scenario: Unreachable issuer
 
 - **WHEN** the issuer's discovery document cannot be fetched or its `issuer` differs
-- **THEN** the response is 422 with problem type `urn:stube:problem:validation`
+- **THEN** the response is 400 with problem type `urn:stube:problem:validation`
 
 #### Scenario: Secret not readable
 
@@ -143,7 +143,7 @@ Owners and admins SHALL manage join rules for the current household through `/ap
 #### Scenario: Untrusted provider
 
 - **WHEN** a rule names a provider not marked `trusted_for_auto_join`
-- **THEN** the response is 422 with problem type `urn:stube:problem:validation`
+- **THEN** the response is 400 with problem type `urn:stube:problem:validation`
 
 #### Scenario: Member manages rules
 

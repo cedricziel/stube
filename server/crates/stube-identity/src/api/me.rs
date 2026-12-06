@@ -1,0 +1,317 @@
+//! `/me`: the caller's own account, its households and its session (the
+//! `accounts` spec).
+
+use axum::body::Bytes;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{delete, get, patch};
+use axum::{Extension, Json};
+use http::{HeaderMap, Method, StatusCode, header};
+use serde::Serialize;
+use serde_json::{Map, Value, json};
+use stube_sdk::problem::FieldError;
+use stube_sdk::{AccountId, ETag, HouseholdId, IfMatch, Principal, Problem};
+use time::OffsetDateTime;
+
+use super::{ApiHandle, Route, account_of, account_problem, internal, json, self_read};
+use crate::accounts::{Account, Accounts};
+
+pub(super) fn routes() -> Vec<Route> {
+    vec![
+        (Method::GET, "/me", "getMe", get(read)),
+        (Method::PATCH, "/me", "updateMe", patch(update)),
+        (Method::DELETE, "/me", "deleteMe", delete(remove)),
+        (Method::GET, "/me/export", "exportMe", get(export)),
+        (Method::GET, "/me/session", "getMySession", get(session)),
+        (
+            Method::GET,
+            "/me/households",
+            "listMyHouseholds",
+            get(households),
+        ),
+    ]
+}
+
+/// The account as its owner reads it.
+#[derive(Serialize)]
+struct Me<'a> {
+    id: AccountId,
+    username: &'a str,
+    display_name: &'a str,
+    email: Option<&'a str>,
+    email_verified: bool,
+    instance_admin: bool,
+}
+
+impl<'a> From<&'a Account> for Me<'a> {
+    fn from(account: &'a Account) -> Self {
+        Self {
+            id: account.id,
+            username: &account.username,
+            display_name: &account.display_name,
+            email: account.email.as_deref(),
+            email_verified: account.email_verified,
+            instance_admin: account.instance_admin,
+        }
+    }
+}
+
+fn etag(account: &Account) -> ETag {
+    ETag::strong(account.version.unsigned_abs())
+}
+
+fn with_etag(account: &Account) -> Response {
+    (
+        [(header::ETAG, etag(account).header_value())],
+        Json(Me::from(account)),
+    )
+        .into_response()
+}
+
+async fn current(handle: &ApiHandle, principal: &Principal) -> Result<Account, Problem> {
+    handle
+        .get()?
+        .accounts
+        .get(account_of(principal)?)
+        .await
+        .map_err(account_problem)?
+        .ok_or_else(|| Problem::core(stube_sdk::CoreProblem::NotFound))
+}
+
+async fn read(
+    Extension(handle): Extension<ApiHandle>,
+    principal: Principal,
+) -> Result<Response, Problem> {
+    self_read(&principal)?;
+    Ok(with_etag(&current(&handle, &principal).await?))
+}
+
+/// The fields `PATCH /me` may change; every other field is refused.
+const MUTABLE: [&str; 2] = ["display_name", "username"];
+
+async fn update(
+    Extension(handle): Extension<ApiHandle>,
+    principal: Principal,
+    if_match: IfMatch,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, Problem> {
+    // A rename without a precondition would undo another device's edit.
+    if !headers.contains_key(header::IF_MATCH) {
+        return Err(Problem::core(stube_sdk::CoreProblem::PreconditionFailed)
+            .with_detail("PATCH /me needs If-Match with the account's ETag"));
+    }
+    let changes: Map<String, Value> = json(&body)?;
+    let mut errors = Vec::new();
+    let mut text = |field: &str| match changes.get(field) {
+        None => None,
+        Some(Value::String(value)) => Some(value.clone()),
+        Some(_) => {
+            errors.push(FieldError::new(format!("/{field}"), "must be a string"));
+            None
+        }
+    };
+    let (display_name, username) = (text("display_name"), text("username"));
+    errors.extend(
+        changes
+            .keys()
+            .filter(|key| !MUTABLE.contains(&key.as_str()))
+            .map(|key| FieldError::new(format!("/{key}"), "cannot be changed here")),
+    );
+    if !errors.is_empty() {
+        return Err(Problem::validation(errors));
+    }
+    let account = current(&handle, &principal).await?;
+    if_match.check(&etag(&account))?;
+    if display_name.is_none() && username.is_none() {
+        return Ok(with_etag(&account));
+    }
+    let updated = handle
+        .get()?
+        .accounts
+        .update_profile(
+            account.id,
+            account.version,
+            display_name.as_deref(),
+            username.as_deref(),
+        )
+        .await
+        .map_err(account_problem)?;
+    Ok(with_etag(&updated))
+}
+
+async fn remove(
+    Extension(handle): Extension<ApiHandle>,
+    principal: Principal,
+) -> Result<StatusCode, Problem> {
+    let services = handle.get()?;
+    let account = services.stepped_up(&principal).await?;
+    services
+        .accounts
+        .delete(account)
+        .await
+        .map_err(account_problem)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn session(principal: Principal) -> Result<Json<Value>, Problem> {
+    self_read(&principal)?;
+    Ok(Json(json!({
+        "account_id": principal.account_id(),
+        "household_id": principal.household_id(),
+        "role": principal.membership_role(),
+        "client_id": principal.client_id(),
+        "scopes": principal.scopes().iter().collect::<Vec<_>>(),
+        "kind": principal.kind(),
+    })))
+}
+
+#[derive(Serialize)]
+struct MyHousehold {
+    id: HouseholdId,
+    name: String,
+    role: String,
+    current: bool,
+}
+
+async fn households(
+    Extension(handle): Extension<ApiHandle>,
+    principal: Principal,
+) -> Result<Json<Value>, Problem> {
+    self_read(&principal)?;
+    let account = account_of(&principal)?;
+    let mut tx = handle.get()?.db.instance_tx().await.map_err(internal)?;
+    let rows: Vec<(HouseholdId, String, String)> = sqlx::query_as(
+        "SELECT h.id, h.name, m.role FROM core.memberships m \
+         JOIN core.households h ON h.id = m.household_id \
+         WHERE m.account_id = $1 AND h.deleted_at IS NULL ORDER BY h.name, h.id",
+    )
+    .bind(account)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(internal)?;
+    tx.commit().await.map_err(internal)?;
+    let items: Vec<MyHousehold> = rows
+        .into_iter()
+        .map(|(id, name, role)| MyHousehold {
+            current: principal.household_id() == Some(id),
+            id,
+            name,
+            role,
+        })
+        .collect();
+    Ok(Json(json!({ "items": items, "next_cursor": null })))
+}
+
+/// Rows of the export, as JSON objects built in SQL: every column is listed
+/// by name, so no credential column can slip in.
+async fn rows(
+    tx: &mut stube_db::InstanceTx,
+    sql: &'static str,
+    account: AccountId,
+) -> Result<Vec<Value>, Problem> {
+    sqlx::query_scalar(sql)
+        .bind(account)
+        .fetch_all(tx.conn())
+        .await
+        .map_err(internal)
+}
+
+async fn export(
+    Extension(handle): Extension<ApiHandle>,
+    principal: Principal,
+) -> Result<Json<Value>, Problem> {
+    let services = handle.get()?;
+    // One transaction: the document is a consistent snapshot.
+    let mut tx = services.db.instance_tx().await.map_err(internal)?;
+    let account = Accounts::get_in(&mut tx, account_of(&principal)?)
+        .await
+        .map_err(account_problem)?
+        .ok_or_else(|| Problem::core(stube_sdk::CoreProblem::NotFound))?;
+    let memberships = rows(
+        &mut tx,
+        "SELECT json_build_object('household_id', 'stube:core:household:' || h.id, \
+           'household_name', h.name, 'role', m.role, 'created_at', m.created_at) \
+         FROM core.memberships m JOIN core.households h ON h.id = m.household_id \
+         WHERE m.account_id = $1 ORDER BY m.created_at, h.id",
+        account.id,
+    )
+    .await?;
+    let consent_grants = rows(
+        &mut tx,
+        "SELECT json_build_object('client_id', client_id, \
+           'household_id', 'stube:core:household:' || household_id, \
+           'scopes', scopes, 'updated_at', updated_at) \
+         FROM core.consent_grants WHERE account_id = $1 ORDER BY updated_at, client_id",
+        account.id,
+    )
+    .await?;
+    let sessions = rows(
+        &mut tx,
+        "SELECT json_build_object('id', id, 'created_at', created_at, \
+           'last_seen_at', last_seen_at, 'ip', host(ip), 'user_agent', user_agent) \
+         FROM core.sessions WHERE account_id = $1 ORDER BY created_at, id",
+        account.id,
+    )
+    .await?;
+    let token_grants = rows(
+        &mut tx,
+        "SELECT json_build_object('id', id, 'client_id', client_id, \
+           'household_id', 'stube:core:household:' || household_id, 'resource', resource, \
+           'scopes', scopes, 'created_at', created_at, 'expires_at', absolute_expires_at, \
+           'revoked_at', revoked_at) \
+         FROM core.refresh_families WHERE account_id = $1 ORDER BY created_at, id",
+        account.id,
+    )
+    .await?;
+    let personal_access_tokens = rows(
+        &mut tx,
+        "SELECT json_build_object('id', id, 'name', name, \
+           'household_id', 'stube:core:household:' || household_id, 'resource', resource, \
+           'scopes', scopes, 'created_at', created_at, 'expires_at', expires_at, \
+           'last_used_at', last_used_at) \
+         FROM core.personal_access_tokens WHERE account_id = $1 ORDER BY created_at, id",
+        account.id,
+    )
+    .await?;
+    let passkeys = rows(
+        &mut tx,
+        "SELECT json_build_object('id', id, 'name', name, 'created_at', created_at, \
+           'last_used_at', last_used_at) \
+         FROM core.passkeys WHERE account_id = $1 ORDER BY created_at, id",
+        account.id,
+    )
+    .await?;
+    let has_password: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM core.password_credentials WHERE account_id = $1)",
+    )
+    .bind(account.id)
+    .fetch_one(tx.conn())
+    .await
+    .map_err(internal)?;
+    tx.commit().await.map_err(internal)?;
+    Ok(Json(json!({
+        "exported_at": rfc3339(services.clock.now())?,
+        "account": {
+            "id": account.id,
+            "kind": account.kind.as_str(),
+            "username": account.username,
+            "display_name": account.display_name,
+            "email": account.email,
+            "email_verified": account.email_verified,
+            "instance_admin": account.instance_admin,
+            "created_at": rfc3339(account.created_at)?,
+            "password_sign_in": has_password,
+        },
+        "memberships": memberships,
+        "consent_grants": consent_grants,
+        "sessions": sessions,
+        "token_grants": token_grants,
+        "personal_access_tokens": personal_access_tokens,
+        "passkeys": passkeys,
+    })))
+}
+
+fn rfc3339(at: OffsetDateTime) -> Result<String, Problem> {
+    at.format(&time::format_description::well_known::Rfc3339)
+        .map_err(internal)
+}

@@ -94,7 +94,7 @@ An account SHALL only hold a password credential together with an enrolled TOTP 
 #### Scenario: Short password
 
 - **WHEN** the password has fewer than 12 characters
-- **THEN** the response is 422 with problem type `urn:stube:problem:validation`
+- **THEN** the response is 400 with problem type `urn:stube:problem:validation`
 
 #### Scenario: Retried password change
 
