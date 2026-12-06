@@ -52,8 +52,8 @@ Each group is one PR of under ~500 changed lines. Database tests use the testcon
   - `complete_in_commits_result_and_success_atomically`
   - `complete_in_after_lost_lease_rolls_back_handler_tx`
   - `heartbeat_update_is_hot` (`n_tup_hot_upd` grows)
-- [ ] 4.3 Add the reaper. Prove with failing test `expired_lease_reschedules_with_attempt_counted_and_code_lease_expired`.
-- [ ] 4.4 Make the reaper and the failure path handle each job in its own transaction: a host-minted `HouseholdTx` for household jobs (dead-letter publish included once 11.3 lands), an `InstanceTx` for instance jobs. Prove with failing tests `one_failing_reap_does_not_block_other_19` and `reap_errors_counted`.
+- [x] 4.3 Add the reaper. Prove with failing test `expired_lease_reschedules_with_attempt_counted_and_code_lease_expired`.
+- [x] 4.4 Make the reaper and the failure path handle each job in its own transaction: a host-minted `HouseholdTx` for household jobs (dead-letter publish included once 11.3 lands), an `InstanceTx` for instance jobs. Prove with failing tests `one_failing_reap_does_not_block_other_19` and `reap_errors_counted`.
 
 ## 5. Retries, dead letters, cancellation, prune
 

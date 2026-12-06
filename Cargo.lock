@@ -3327,10 +3327,12 @@ dependencies = [
 name = "stube-jobs"
 version = "0.1.0"
 dependencies = [
+ "prometheus-client",
  "serde_json",
  "sqlx",
  "stube-db",
  "stube-sdk",
+ "thiserror 2.0.21",
  "time",
  "tokio",
  "tracing",

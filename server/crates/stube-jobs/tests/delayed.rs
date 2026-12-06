@@ -26,8 +26,9 @@ async fn delayed_job_not_claimable_before_run_at_and_claimable_within_2s_after()
     tx.commit().await.unwrap();
 
     let (stop, stopped) = tokio::sync::watch::channel(false);
-    let promoter = tokio::spawn(stube_jobs::maintenance::run_promoter(
+    let promoter = tokio::spawn(stube_jobs::maintenance::run_maintenance(
         fx.db().clone(),
+        stube_jobs::metrics::JobMetrics::default(),
         stube_jobs::maintenance::TICK,
         stopped,
     ));
@@ -49,13 +50,14 @@ async fn delayed_job_not_claimable_before_run_at_and_claimable_within_2s_after()
 }
 
 #[tokio::test]
-async fn promoter_started_after_stop_returns_at_once() {
+async fn maintenance_started_after_stop_returns_at_once() {
     let fx = Fixture::new().await;
     let (stop, stopped) = tokio::sync::watch::channel(false);
     stop.send(true).unwrap();
 
-    let promoter = stube_jobs::maintenance::run_promoter(
+    let promoter = stube_jobs::maintenance::run_maintenance(
         fx.db().clone(),
+        stube_jobs::metrics::JobMetrics::default(),
         stube_jobs::maintenance::TICK,
         stopped,
     );
