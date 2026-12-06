@@ -63,9 +63,15 @@ pub async fn reap(db: &Db, metrics: &JobMetrics) -> Result<usize, DbError> {
             attempt,
             max_attempts,
             claim_token,
+            waited: Duration::ZERO,
         };
         match record(db, &job, &outcome).await {
-            Ok(_) => reaped += 1,
+            Ok(state) => {
+                if state.is_some() {
+                    metrics.record_run(&job.kind, "expired");
+                }
+                reaped += 1;
+            }
             Err(error) => {
                 metrics.reap_errors.inc();
                 tracing::error!(job.id = %job.id, %error, "reaping an expired job failed");

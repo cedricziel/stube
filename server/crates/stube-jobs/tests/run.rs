@@ -85,6 +85,7 @@ async fn heartbeat_keeps_long_job_leased() {
     let worker = tokio::spawn(run_queue(
         fx.db().clone(),
         Arc::clone(&fx.registry),
+        stube_jobs::metrics::JobMetrics::default(),
         "default".into(),
         2,
         stopped,
@@ -162,7 +163,13 @@ async fn complete_in_commits_result_and_success_atomically() {
     let id = fx.pending("files", a, "files.chain").await;
     let job = fx.claim("default", 1).await.remove(0);
 
-    run_claimed(fx.db().clone(), Arc::clone(&fx.registry), job).await;
+    run_claimed(
+        fx.db().clone(),
+        Arc::clone(&fx.registry),
+        stube_jobs::metrics::JobMetrics::default(),
+        job,
+    )
+    .await;
 
     // Success and the handler's write committed together; the later Retry outcome was
     // fenced out because the job was no longer running.
@@ -188,7 +195,12 @@ async fn complete_in_after_lost_lease_rolls_back_handler_tx() {
     let a = fx.household("A").await;
     let id = fx.pending("files", a, "files.chain").await;
     let job = fx.claim("default", 1).await.remove(0);
-    let run = tokio::spawn(run_claimed(fx.db().clone(), Arc::clone(&fx.registry), job));
+    let run = tokio::spawn(run_claimed(
+        fx.db().clone(),
+        Arc::clone(&fx.registry),
+        stube_jobs::metrics::JobMetrics::default(),
+        job,
+    ));
 
     // Another claim takes the job over before the handler finishes.
     let mut tx = fx.db().instance_tx().await.unwrap();
@@ -299,6 +311,7 @@ async fn claim_loop_ends_when_stop_sender_is_dropped() {
     let worker = tokio::spawn(run_queue(
         fx.db().clone(),
         Arc::clone(&fx.registry),
+        stube_jobs::metrics::JobMetrics::default(),
         "default".into(),
         1,
         stopped,

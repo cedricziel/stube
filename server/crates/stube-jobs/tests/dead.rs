@@ -108,7 +108,13 @@ async fn invalid_payload_dead_after_one_attempt() {
     let id = fx.pending("files", a, Thumbnail::KIND).await;
     let job = fx.claim("default", 1).await.remove(0);
 
-    run_claimed(fx.db().clone(), Arc::clone(&fx.registry), job).await;
+    run_claimed(
+        fx.db().clone(),
+        Arc::clone(&fx.registry),
+        stube_jobs::metrics::JobMetrics::default(),
+        job,
+    )
+    .await;
 
     assert_eq!(
         dead_row(&fx, id).await,
