@@ -31,7 +31,7 @@ pub trait Authz: Send + Sync {
     fn check<'a>(&'a self, tx: &'a mut HouseholdTx, p: &'a Principal, permission: &'a str, object: &'a ObjectRef) -> BoxFuture<'a, Result<bool, AuthzError>>;
     fn check_batch<'a>(&'a self, tx: &'a mut HouseholdTx, p: &'a Principal, permission: &'a str, objects: &'a [ObjectRef]) -> BoxFuture<'a, Result<Vec<bool>, AuthzError>>; // ≤ 1000
     fn access<'a>(&'a self, tx: &'a mut HouseholdTx, p: &'a Principal, required: &'a str, object: &'a ObjectRef) -> BoxFuture<'a, Result<Access, AuthzError>>;
-    fn list_objects<'a>(&'a self, tx: &'a mut HouseholdTx, p: &'a Principal, permission: &'a str, type_: &'a str, cursor: Option<SealedCursor>, limit: u16) -> BoxFuture<'a, Result<ListedObjects, AuthzError>>;
+    fn list_objects<'a>(&'a self, tx: &'a mut HouseholdTx, p: &'a Principal, permission: &'a str, type_: &'a str, cursor: Option<&'a str>, limit: u16) -> BoxFuture<'a, Result<ListedObjects, AuthzError>>;
     fn list_subjects<'a>(&'a self, tx: &'a mut HouseholdTx, object: &'a ObjectRef, permission: &'a str) -> BoxFuture<'a, Result<Vec<SubjectRef>, AuthzError>>;
     fn write<'a>(&'a self, tx: &'a mut HouseholdTx, actor: &'a Principal, add: &'a [TupleWrite], remove: &'a [TupleKey]) -> BoxFuture<'a, Result<(), AuthzError>>;
     fn remove_object<'a>(&'a self, tx: &'a mut HouseholdTx, actor: &'a Principal, object: &'a ObjectRef) -> BoxFuture<'a, Result<(), AuthzError>>;
@@ -39,7 +39,8 @@ pub trait Authz: Send + Sync {
     fn check_removed<'a>(&'a self, tx: &'a mut HouseholdTx, p: &'a Principal, permission: &'a str, objects: &'a [ObjectRef]) -> BoxFuture<'a, Result<Vec<bool>, AuthzError>>; // ≤ 1000, D11
 }
 // TupleWrite { key: TupleKey, expires_at: Option<OffsetDateTime> }   -- None = permanent
-// ListedObjects { all_objects: bool, items: Vec<Uuid>, next_cursor: Option<SealedCursor> }
+// ListedObjects { all_objects: bool, items: Vec<Uuid>, next_cursor: Option<String> }   -- cursors are the gateway's sealed strings (`Cursors`, R30)
+// AuthzError: Invalid(Vec<FieldError>) | BatchTooLarge 400; HouseholdRequired, Forbidden 403; Undeclared, Internal 500 (fail closed)
 
 pub trait LinkTokenIssuer: Send + Sync {
     // signs kind=link, sub=stube:core:link:<id>, hh, aud=<public_url>/api, scope, 10 min, no refresh

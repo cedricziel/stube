@@ -45,6 +45,10 @@ pub use semver;
 /// The `time` crate, whose `OffsetDateTime` the contract API uses.
 pub use time;
 
+pub use authz::{
+    Access, Authz, AuthzError, AuthzTypeDef, IssuedToken, LinkTokenIssuer, ListedObjects,
+    ObjectRef, SubjectRef, TupleKey, TupleWrite,
+};
 pub use changes::{ChangeFilter, ChangeKind, ChangeSet, Changes, SyncPosition, SyncState};
 pub use conditional::{ETAG_CODINGS, ETag, IfMatch, IfNoneMatch, IfNoneMatchFailed, NotModified};
 pub use contributions::{

@@ -153,6 +153,26 @@ pub struct GlobalId {
 }
 
 impl GlobalId {
+    /// The global ID of `uuid` in module `module` and type `ty`.
+    ///
+    /// # Errors
+    ///
+    /// [`IdError`] when a segment does not match `[a-z][a-z0-9-]*` (at most 32
+    /// characters) or the UUID is not version 7.
+    pub fn from_parts(module: &str, ty: &str, uuid: Uuid) -> Result<Self, IdError> {
+        if !is_valid_segment(module) {
+            return Err(IdError::Module);
+        }
+        if !is_valid_segment(ty) {
+            return Err(IdError::Type);
+        }
+        Ok(Self {
+            module: module.into(),
+            ty: ty.into(),
+            uuid: require_v7(uuid)?,
+        })
+    }
+
     /// The `<module>` segment.
     #[must_use]
     pub fn module(&self) -> &str {

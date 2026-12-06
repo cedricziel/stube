@@ -11,6 +11,7 @@ use prometheus_client::registry::{Metric, Registry};
 use serde::de::DeserializeOwned;
 
 use crate::BoxFuture;
+use crate::authz::Authz;
 use crate::household_modules::HouseholdModules;
 use crate::module::Capability;
 use crate::problem::{CoreProblem, Problem};
@@ -293,6 +294,19 @@ impl ModuleCtx {
             .ok_or(CapabilityError::WrongType {
                 module: self.0.module,
                 capability: name,
+            })
+    }
+
+    /// The authorization engine; needs the `authz` capability.
+    ///
+    /// # Errors
+    ///
+    /// `internal` (the cause is logged) when the manifest does not declare `authz`.
+    pub fn authz(&self) -> Result<&dyn Authz, Problem> {
+        self.service::<dyn Authz>(Capability::Authz)
+            .map_err(|error| {
+                tracing::error!(%error, "authorization engine unavailable");
+                Problem::core(CoreProblem::Internal)
             })
     }
 
@@ -634,6 +648,103 @@ mod tests {
         let problem = ctx.begin(&scope).await.unwrap_err();
 
         assert_eq!(problem.type_uri(), "urn:stube:problem:internal");
+    }
+
+    struct DenyAll;
+
+    impl Authz for DenyAll {
+        fn check<'a>(
+            &'a self,
+            _: &'a mut HouseholdTx,
+            _: &'a crate::Principal,
+            _: &'a str,
+            _: &'a crate::ObjectRef,
+        ) -> BoxFuture<'a, Result<bool, crate::AuthzError>> {
+            Box::pin(async { Ok(false) })
+        }
+        fn check_batch<'a>(
+            &'a self,
+            _: &'a mut HouseholdTx,
+            _: &'a crate::Principal,
+            _: &'a str,
+            objects: &'a [crate::ObjectRef],
+        ) -> BoxFuture<'a, Result<Vec<bool>, crate::AuthzError>> {
+            Box::pin(async { Ok(vec![false; objects.len()]) })
+        }
+        fn access<'a>(
+            &'a self,
+            _: &'a mut HouseholdTx,
+            _: &'a crate::Principal,
+            _: &'a str,
+            _: &'a crate::ObjectRef,
+        ) -> BoxFuture<'a, Result<crate::Access, crate::AuthzError>> {
+            Box::pin(async { Ok(crate::Access::NotFound) })
+        }
+        fn list_objects<'a>(
+            &'a self,
+            _: &'a mut HouseholdTx,
+            _: &'a crate::Principal,
+            _: &'a str,
+            _: &'a str,
+            _: Option<&'a str>,
+            _: u16,
+        ) -> BoxFuture<'a, Result<crate::ListedObjects, crate::AuthzError>> {
+            Box::pin(async { Ok(crate::ListedObjects::default()) })
+        }
+        fn list_subjects<'a>(
+            &'a self,
+            _: &'a mut HouseholdTx,
+            _: &'a crate::ObjectRef,
+            _: &'a str,
+        ) -> BoxFuture<'a, Result<Vec<crate::SubjectRef>, crate::AuthzError>> {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+        fn write<'a>(
+            &'a self,
+            _: &'a mut HouseholdTx,
+            _: &'a crate::Principal,
+            _: &'a [crate::TupleWrite],
+            _: &'a [crate::TupleKey],
+        ) -> BoxFuture<'a, Result<(), crate::AuthzError>> {
+            Box::pin(async { Err(crate::AuthzError::Forbidden) })
+        }
+        fn remove_object<'a>(
+            &'a self,
+            _: &'a mut HouseholdTx,
+            _: &'a crate::Principal,
+            _: &'a crate::ObjectRef,
+        ) -> BoxFuture<'a, Result<(), crate::AuthzError>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn acl_epoch<'a>(
+            &'a self,
+            _: &'a mut HouseholdTx,
+        ) -> BoxFuture<'a, Result<u64, crate::AuthzError>> {
+            Box::pin(async { Ok(0) })
+        }
+    }
+
+    #[test]
+    fn authz_without_capability_is_error() {
+        let build = |manifest: &Manifest| {
+            ModuleCtxBuilder::new(manifest, serde_json::Value::Null, metrics("notes"))
+                .service::<dyn Authz>(Capability::Authz, Arc::new(DenyAll))
+                .sealer(test_sealer())
+                .household_modules(test_household_modules())
+                .build()
+                .unwrap()
+        };
+
+        let undeclared = build(&Manifest::new("notes", "0.1.0").contract("^1"));
+        let problem = undeclared.authz().map(|_| ()).unwrap_err();
+        assert_eq!(problem.type_uri(), "urn:stube:problem:internal");
+
+        let declared = build(
+            &Manifest::new("notes", "0.1.0")
+                .contract("^1")
+                .capabilities(&[Capability::Authz]),
+        );
+        assert!(declared.authz().is_ok());
     }
 
     #[test]
