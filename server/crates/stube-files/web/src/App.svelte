@@ -127,10 +127,11 @@
         "No home folder",
         "This account has no home folder in this household.",
       );
-    const [self, ancestors, { items, state }] = await Promise.all([
+    // The listing's state predates the metadata, so `/changes` reports a rename in between.
+    const { items, state } = await listChildren(ctx.api, id, signal);
+    const [self, ancestors] = await Promise.all([
       getNode(ctx.api, id, signal),
       getPath(ctx.api, id, signal),
-      listChildren(ctx.api, id, signal),
     ]);
     return { kind: "folder", folder: self, ancestors, items, state };
   }
@@ -263,6 +264,7 @@
         }
         if (!signal.aborted) {
           view = next;
+          ctx.window.setTitle(labelOf(next.folder));
           const ids = new Set(next.items.map((i) => i.id));
           selected = selected.filter((s) => ids.has(s));
         }

@@ -2,7 +2,7 @@ import type { CollectionEvent } from "@stube/sdk";
 import { fireEvent, waitFor } from "@testing-library/dom";
 import { afterEach, describe, expect, it } from "vitest";
 import { mount } from "../src/index.ts";
-import { collectionOf } from "../src/live.ts";
+import { collectionOf, followSpace } from "../src/live.ts";
 import {
   HOME,
   SPACES,
@@ -61,11 +61,7 @@ afterEach(async () => {
 });
 
 /** Opens a window whose event stream the test drives through `emit`. */
-function open(
-  route: string,
-  api: Record<string, unknown>,
-  role = "member",
-) {
+function open(route: string, api: Record<string, unknown>, role = "member") {
   const el = document.createElement("div");
   document.body.append(el);
   const base = filesContext({
@@ -73,7 +69,10 @@ function open(
     api: { ...SPACES, [changesPath("s1")]: NO_CHANGES, ...api },
     session: { role },
   });
-  const listeners: { collections: readonly string[]; cb: (e: CollectionEvent) => void }[] = [];
+  const listeners: {
+    collections: readonly string[];
+    cb: (e: CollectionEvent) => void;
+  }[] = [];
   const ctx = {
     ...base,
     events: {
@@ -118,7 +117,9 @@ describe("Files live updates", () => {
         const first = !caughtUp;
         caughtUp = true;
         return Response.json(
-          first ? NO_CHANGES : { ...NO_CHANGES, created: [fileId(9)], new_state: "s2" },
+          first
+            ? NO_CHANGES
+            : { ...NO_CHANGES, created: [fileId(9)], new_state: "s2" },
         );
       },
     });
@@ -163,7 +164,10 @@ describe("Files live updates", () => {
     const { el, emit } = open(`/folder/${DOCS.id}`, {
       ...folder(DOCS, [], [HOME_ROOT]),
       [childrenPath(DOCS.id)]: list.fixture,
-      [changesPath("s1")]: problem(410, "urn:stube:problem:cannot-calculate-changes"),
+      [changesPath("s1")]: problem(
+        410,
+        "urn:stube:problem:cannot-calculate-changes",
+      ),
     });
     await waitFor(() => {
       expect(names(el)).toEqual(["upload.jpg"]);
@@ -172,6 +176,60 @@ describe("Files live updates", () => {
     await waitFor(() => {
       expect(list.listed).toBe(3);
     });
+  });
+
+  it("live_rename_updates_the_title", async () => {
+    let named = 0;
+    const { ctx } = open(`/folder/${DOCS.id}`, {
+      ...folder(DOCS, [], [HOME_ROOT]),
+      [changesPath("s1")]: {
+        ...NO_CHANGES,
+        updated: [DOCS.id],
+        new_state: "s2",
+      },
+      [nodePath(DOCS.id)]: () => {
+        named += 1;
+        return Response.json(named === 1 ? DOCS : { ...DOCS, name: "Papers" });
+      },
+    });
+    await waitFor(() => {
+      expect(ctx.calls.window).toContainEqual(["setTitle", "Papers"]);
+    });
+  });
+
+  it("failed_catch_up_is_retried", async () => {
+    let calls = 0;
+    const base = filesContext({
+      api: {
+        [changesPath("s1")]: () => {
+          calls += 1;
+          return calls === 1
+            ? problem(503, "urn:stube:problem:unavailable", "Try later")
+            : Response.json({
+                ...NO_CHANGES,
+                created: [fileId(9)],
+                new_state: "s2",
+              });
+        },
+      },
+    });
+    let reloads = 0;
+    followSpace(
+      base,
+      { id: "sp_home", kind: "home", name: null, root: HOME, state: "s1" },
+      "s1",
+      () => true,
+      () => {
+        reloads += 1;
+        return Promise.resolve("s2");
+      },
+      base.signal,
+      () => 0,
+    );
+    await waitFor(() => {
+      expect(reloads).toBe(1);
+    });
+    expect(calls).toBe(2);
   });
 
   it("trashed_folder_shows_the_problem", async () => {
@@ -184,7 +242,11 @@ describe("Files live updates", () => {
           calls += 1;
           return calls === 1
             ? Response.json(DOCS)
-            : problem(404, "urn:stube:problem:not-found", "This folder is gone");
+            : problem(
+                404,
+                "urn:stube:problem:not-found",
+                "This folder is gone",
+              );
         };
       })(),
     });
@@ -205,9 +267,7 @@ const MOUNTS = "GET /api/files/v1/mounts";
 const mediaApi = (state: string, extra: Record<string, unknown> = {}) => ({
   ...folder(
     MEDIA,
-    [
-      node(fileId(21), "film.mkv", { origin: "external", available: false }),
-    ],
+    [node(fileId(21), "film.mkv", { origin: "external", available: false })],
     [HOME_ROOT],
   ),
   [MOUNTS]: {
@@ -252,7 +312,9 @@ describe("Files mounts", () => {
       "admin",
     );
     const accept = await waitFor(() => {
-      const button = el.querySelector<HTMLButtonElement>("[role=status] button");
+      const button = el.querySelector<HTMLButtonElement>(
+        "[role=status] button",
+      );
       if (!button) throw new Error("no action");
       return button;
     });

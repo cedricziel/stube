@@ -16,7 +16,8 @@ export const collectionOf = (root: string): string =>
  * Follows a space from `since` and calls `reload`, which answers the space's state after it, when
  * a page of changes `touches` what the window shows, when the state expired (410) or when the
  * shell asks for a resync. It catches up once on subscribing. One catch-up runs at a time;
- * events meanwhile fold into one more.
+ * events meanwhile fold into one more. A failed catch-up is tried again after `retryDelay`, so the
+ * listing recovers without waiting for another change.
  */
 export function followSpace(
   ctx: ModuleContext,
@@ -25,11 +26,18 @@ export function followSpace(
   touches: (changes: Changes) => boolean,
   reload: () => Promise<string>,
   signal: AbortSignal,
+  retryDelay: (failures: number) => number = (n) =>
+    Math.min(60_000, 2000 * 2 ** (n - 1)),
 ): Unsubscribe {
   const collection = collectionOf(space.root);
   let state = since;
   let running = false;
   let queued: "changes" | "reset" | null = null;
+  let failures = 0;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  signal.addEventListener("abort", () => {
+    clearTimeout(retry);
+  });
 
   async function catchUp(): Promise<void> {
     try {
@@ -64,9 +72,20 @@ export function followSpace(
         })
       : catchUp()
     )
-      .catch((error: unknown) => {
-        if (!signal.aborted) console.error(error);
-      })
+      .then(
+        () => {
+          failures = 0;
+        },
+        (error: unknown) => {
+          if (signal.aborted) return;
+          console.error(error);
+          failures += 1;
+          clearTimeout(retry);
+          retry = setTimeout(() => {
+            run(kind);
+          }, retryDelay(failures));
+        },
+      )
       .finally(() => {
         running = false;
         const next = queued;
