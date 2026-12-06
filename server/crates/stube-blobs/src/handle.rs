@@ -52,6 +52,20 @@ impl ModuleBlobs {
         self.module
     }
 
+    /// The engine `Grant::Via` is checked with.
+    pub(crate) fn authz(&self) -> &dyn Authz {
+        self.authz.as_ref()
+    }
+
+    /// Refuses an owner of another module: a module touches only its own objects' blobs.
+    fn own(&self, owner: &GlobalId) -> Result<(), BlobError> {
+        if owner.module() == self.module {
+            Ok(())
+        } else {
+            Err(BlobError::ForeignOwner)
+        }
+    }
+
     async fn put_inner(
         &self,
         scope: &TxScope,
@@ -137,13 +151,10 @@ impl Blobs for ModuleBlobs {
         _: &'a BlobHash,
         _: ByteRange,
     ) -> BoxFuture<'a, Result<BlobRead, BlobError>> {
-        let foreign = owner.module() != self.module;
+        let boundary = self.own(owner);
         Box::pin(async move {
-            Err(if foreign {
-                BlobError::ForeignOwner
-            } else {
-                BlobError::NotFound
-            })
+            boundary?;
+            Err(BlobError::NotFound)
         })
     }
 
@@ -156,16 +167,10 @@ impl Blobs for ModuleBlobs {
         grant: Grant<'a>,
         hint: Option<&'a str>,
     ) -> BoxFuture<'a, Result<(), BlobError>> {
-        Box::pin(refs::reference(
-            tx,
-            self.authz.as_ref(),
-            self.module,
-            p,
-            hash,
-            owner,
-            grant,
-            hint,
-        ))
+        Box::pin(async move {
+            self.own(owner)?;
+            refs::reference(self, tx, p, hash, owner, grant, hint).await
+        })
     }
 
     fn release<'a>(
@@ -174,6 +179,9 @@ impl Blobs for ModuleBlobs {
         owner: &'a GlobalId,
         hash: Option<&'a BlobHash>,
     ) -> BoxFuture<'a, Result<u64, BlobError>> {
-        Box::pin(refs::release(tx, self.module, owner, hash))
+        Box::pin(async move {
+            self.own(owner)?;
+            refs::release(tx, owner, hash).await
+        })
     }
 }

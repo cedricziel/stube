@@ -4,43 +4,35 @@
 //! who else holds the blob: `Claim` is one key lookup, `Via` one authorization check
 //! plus one key lookup, `Receipt` an in-memory comparison. Any failure is `NotFound`.
 
-use stube_sdk::authz::{Authz, ObjectRef};
+use stube_sdk::authz::ObjectRef;
 use stube_sdk::scope::HouseholdTx;
 use stube_sdk::{BlobError, BlobHash, GlobalId, Grant, Principal};
 use uuid::Uuid;
 
+use crate::handle::ModuleBlobs;
 use crate::store::charge;
 use crate::usage::backend;
 
-/// Attaches `hash` to `owner` for module `module` (see [`stube_sdk::Blobs::reference`]).
-#[expect(
-    clippy::too_many_arguments,
-    reason = "`Blobs::reference`'s arguments plus the handle's module and engine"
-)]
+/// Attaches `hash` to `owner`, an object of `blobs`' module (see
+/// [`stube_sdk::Blobs::reference`]).
 pub(crate) async fn reference(
+    blobs: &ModuleBlobs,
     tx: &mut HouseholdTx,
-    authz: &dyn Authz,
-    module: &str,
     p: &Principal,
     hash: &BlobHash,
     owner: &GlobalId,
     grant: Grant<'_>,
     hint: Option<&str>,
 ) -> Result<(), BlobError> {
-    if owner.module() != module {
-        return Err(BlobError::ForeignOwner);
-    }
     let household = tx.household();
-    if let Grant::Receipt(receipt) = grant
-        && (receipt.module() != module
-            || receipt.household() != household
-            || receipt.hash() != hash)
-    {
-        return Err(BlobError::NotFound);
-    }
+    let account = p.account_id();
     let granted = match grant {
-        Grant::Receipt(_) => true,
-        Grant::Claim => match p.account_id() {
+        Grant::Receipt(receipt) => {
+            receipt.module() == blobs.module()
+                && receipt.household() == household
+                && receipt.hash() == hash
+        }
+        Grant::Claim => match account {
             Some(account) => sqlx::query_scalar::<_, i32>(
                 "SELECT 1 FROM core.blob_claims \
                  WHERE household_id = $1 AND hash = $2 AND account_id = $3 \
@@ -57,7 +49,8 @@ pub(crate) async fn reference(
         },
         Grant::Via(via) => {
             // An undeclared type or permission fails closed, like a denial.
-            let view = authz
+            let view = blobs
+                .authz()
                 .check(tx, p, "view", &ObjectRef::from(via))
                 .await
                 .unwrap_or(false);
@@ -67,19 +60,19 @@ pub(crate) async fn reference(
     };
     // The blob's own row is read only after the grant, so an unknown hash costs the
     // same checks as one another member holds.
-    let present: Option<String> = sqlx::query_scalar(
-        "SELECT state FROM core.blobs WHERE household_id = $1 AND hash = $2 FOR SHARE",
+    let unreferenced: Option<bool> = sqlx::query_scalar(
+        "SELECT unreferenced_since IS NOT NULL FROM core.blobs \
+         WHERE household_id = $1 AND hash = $2 AND state = 'present' FOR SHARE",
     )
     .bind(household.uuid())
     .bind(hash.as_bytes().as_slice())
     .fetch_optional(tx.conn())
     .await
     .map_err(backend)?;
-    if !granted || present.as_deref() != Some("present") {
+    let Some(unreferenced) = unreferenced.filter(|_| granted) else {
         return Err(BlobError::NotFound);
-    }
+    };
 
-    let account = p.account_id().map(|a| a.uuid());
     sqlx::query(
         "INSERT INTO core.blob_refs \
          (household_id, hash, owner_module, owner_type, owner_id, account_id, hint) \
@@ -93,23 +86,25 @@ pub(crate) async fn reference(
     .bind(owner.module())
     .bind(owner.type_name())
     .bind(owner.uuid())
-    .bind(account)
+    .bind(account.map(|a| a.uuid()))
     .bind(hint)
     .execute(tx.conn())
     .await
     .map_err(backend)?;
-    if let Some(account) = p.account_id() {
+    if let Some(account) = account {
         charge(tx.conn(), household, account, hash).await?;
     }
-    sqlx::query(
-        "UPDATE core.blobs SET unreferenced_since = NULL \
-         WHERE household_id = $1 AND hash = $2 AND unreferenced_since IS NOT NULL",
-    )
-    .bind(household.uuid())
-    .bind(hash.as_bytes().as_slice())
-    .execute(tx.conn())
-    .await
-    .map_err(backend)?;
+    if unreferenced {
+        sqlx::query(
+            "UPDATE core.blobs SET unreferenced_since = NULL \
+             WHERE household_id = $1 AND hash = $2",
+        )
+        .bind(household.uuid())
+        .bind(hash.as_bytes().as_slice())
+        .execute(tx.conn())
+        .await
+        .map_err(backend)?;
+    }
     Ok(())
 }
 
@@ -140,16 +135,11 @@ async fn references(
 /// [`stube_sdk::Blobs::release`]).
 pub(crate) async fn release(
     tx: &mut HouseholdTx,
-    module: &str,
     owner: &GlobalId,
     hash: Option<&BlobHash>,
 ) -> Result<u64, BlobError> {
-    if owner.module() != module {
-        return Err(BlobError::ForeignOwner);
-    }
     let household = tx.household().uuid();
     let only: Option<&[u8]> = hash.map(|h| h.as_bytes().as_slice());
-    let owner_key = (owner.module(), owner.type_name(), owner.uuid());
 
     // Lock the blob rows first, in hash order, so concurrent releases of the same blobs
     // serialize without deadlocking; the second then sees the first's deletions.
@@ -162,9 +152,9 @@ pub(crate) async fn release(
          ORDER BY b.hash FOR UPDATE OF b",
     )
     .bind(household)
-    .bind(owner_key.0)
-    .bind(owner_key.1)
-    .bind(owner_key.2)
+    .bind(owner.module())
+    .bind(owner.type_name())
+    .bind(owner.uuid())
     .bind(only)
     .fetch_all(tx.conn())
     .await
@@ -180,9 +170,9 @@ pub(crate) async fn release(
          RETURNING hash, account_id",
     )
     .bind(household)
-    .bind(owner_key.0)
-    .bind(owner_key.1)
-    .bind(owner_key.2)
+    .bind(owner.module())
+    .bind(owner.type_name())
+    .bind(owner.uuid())
     .bind(&hashes)
     .fetch_all(tx.conn())
     .await
@@ -201,10 +191,14 @@ pub(crate) async fn release(
     .await
     .map_err(backend)?;
 
+    let released = removed.len() as u64;
     let (charged_hashes, accounts): (Vec<Vec<u8>>, Vec<Uuid>) = removed
-        .iter()
-        .filter_map(|(hash, account)| account.map(|a| (hash.clone(), a)))
+        .into_iter()
+        .filter_map(|(hash, account)| account.map(|a| (hash, a)))
         .unzip();
+    if charged_hashes.is_empty() {
+        return Ok(released);
+    }
     sqlx::query(
         "WITH gone AS ( \
            DELETE FROM core.blob_charges c \
@@ -231,5 +225,5 @@ pub(crate) async fn release(
     .await
     .map_err(backend)?;
 
-    Ok(removed.len() as u64)
+    Ok(released)
 }
