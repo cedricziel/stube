@@ -6,7 +6,7 @@
 //! order and a reader never passes a lower one still uncommitted. `since` reads whole
 //! sequence groups, folds them per object and leaves out what the caller may not see.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::collections::hash_map::Entry;
 use std::fmt;
 use std::hash::Hash;
@@ -186,7 +186,7 @@ impl Changes for PgChanges {
         collection: &'a str,
         state: &'a SyncState,
         max_changes: u32,
-        _filter: &'a dyn ChangeFilter,
+        filter: &'a dyn ChangeFilter,
     ) -> BoxFuture<'a, Result<ChangeSet, Problem>> {
         Box::pin(async move {
             if max_changes == 0 {
@@ -259,6 +259,26 @@ impl Changes for PgChanges {
                     Folded::Updated => set.updated.push(id),
                     Folded::Destroyed => set.destroyed.push(id),
                 }
+            }
+            // After truncation: `has_more` and `new_state` follow whole transactions,
+            // and an id left out here never comes back in a later page.
+            let live = [set.created.as_slice(), set.updated.as_slice()].concat();
+            if !live.is_empty() {
+                let visible: HashSet<GlobalId> = filter
+                    .visible(tx, principal, &live)
+                    .await?
+                    .into_iter()
+                    .collect();
+                set.created.retain(|id| visible.contains(id));
+                set.updated.retain(|id| visible.contains(id));
+            }
+            if !set.destroyed.is_empty() {
+                let was_visible: HashSet<GlobalId> = filter
+                    .was_visible(tx, principal, &set.destroyed)
+                    .await?
+                    .into_iter()
+                    .collect();
+                set.destroyed.retain(|id| was_visible.contains(id));
             }
             Ok(set)
         })
@@ -395,5 +415,7 @@ mod sweep;
 
 pub use sweep::prune_changes;
 
+#[cfg(test)]
+mod delta;
 #[cfg(test)]
 mod tests;
