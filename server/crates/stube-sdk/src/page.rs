@@ -60,19 +60,24 @@ pub struct Page<T> {
     pub next_cursor: Option<String>,
 }
 
-/// The query fingerprint a cursor is bound to: SHA-256 of `query`'s parameters other
-/// than `cursor` and `limit`, as JSON with sorted keys. Pass the operation's whole query
-/// struct (with its `PageRequest` flattened in or not), so a cursor issued for one
-/// filter does not open for another.
-#[must_use]
-pub fn query_fingerprint(query: &impl Serialize) -> [u8; 32] {
-    let mut params = serde_json::to_value(query).unwrap_or_default();
+/// The query fingerprint a cursor is bound to: SHA-256 of `query` as JSON, with object
+/// keys sorted and any top-level `cursor` and `limit` dropped. Pass the operation's
+/// filter parameters, with its `PageRequest` flattened in (`#[serde(flatten)]`) or left
+/// out, so a cursor issued for one filter does not open for another. Use ordered
+/// collections (`Vec`, `BTreeSet`) in it: a `HashSet` serializes in a different order
+/// per request, and its cursors would not open.
+///
+/// # Errors
+///
+/// `internal` (the cause is logged) when `query` does not serialize to JSON.
+pub fn query_fingerprint(query: &impl Serialize) -> Result<[u8; 32], Problem> {
+    let mut params = serde_json::to_value(query).map_err(|e| Problem::internal(&e))?;
     if let Some(params) = params.as_object_mut() {
         params.remove("cursor");
         params.remove("limit");
     }
     // `serde_json::Map` keeps its keys sorted, so equal queries give equal bytes.
-    Sha256::digest(params.to_string()).into()
+    Ok(Sha256::digest(params.to_string()).into())
 }
 
 /// Seals and opens pagination cursors (design §10). A cursor is encrypted and bound to
@@ -136,16 +141,20 @@ mod tests {
             },
         };
 
-        let first = query_fingerprint(&query(None, None, "a"));
-        assert_eq!(first, query_fingerprint(&query(Some("c"), Some(10), "a")));
+        let first = query_fingerprint(&query(None, None, "a")).unwrap();
+        assert_eq!(
+            first,
+            query_fingerprint(&query(Some("c"), Some(10), "a")).unwrap()
+        );
         assert_eq!(
             first,
             query_fingerprint(&Reordered {
                 sort: "name",
                 folder: "a"
             })
+            .unwrap()
         );
-        assert_ne!(first, query_fingerprint(&query(None, None, "b")));
+        assert_ne!(first, query_fingerprint(&query(None, None, "b")).unwrap());
     }
 
     #[test]

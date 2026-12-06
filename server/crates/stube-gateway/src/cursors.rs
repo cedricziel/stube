@@ -200,8 +200,21 @@ mod tests {
         assert_refused(cursors.open(&alice, OP, QUERY, &flipped));
         assert_refused(cursors.open(&alice, OP, QUERY, "not a cursor!"));
         assert_refused(cursors.open(&alice, OP, QUERY, ""));
-        // A cursor from another household's key does not open either.
+        // Nor does it under another instance's master key.
         let elsewhere = SealedCursors::new(sealer());
         assert_refused(elsewhere.open(&alice, OP, QUERY, &cursor));
+    }
+
+    #[test]
+    fn cursor_from_other_household_is_validation_400() {
+        let cursors = SealedCursors::new(sealer());
+        let alice = user("alice", &[]);
+        let cursor = cursors.seal(&alice, OP, QUERY, &json!(1)).unwrap();
+        // The same account, bound to another household.
+        let elsewhere = alice
+            .clone()
+            .with_household_id(stube_sdk::HouseholdId::new());
+
+        assert_refused(cursors.open(&elsewhere, OP, QUERY, &cursor));
     }
 }

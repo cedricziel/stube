@@ -33,7 +33,7 @@ async fn list_items(
     Query(page): Query<PageRequest>,
 ) -> Result<Json<Page<u64>>, Problem> {
     let cursors = ctx.cursors();
-    let query_fp = query_fingerprint(&page);
+    let query_fp = query_fingerprint(&page)?;
     let after = match &page.cursor {
         Some(cursor) => cursors
             .open(&principal, OP, query_fp, cursor)?

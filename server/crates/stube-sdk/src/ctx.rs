@@ -373,6 +373,37 @@ impl fmt::Debug for ModuleCtx {
     }
 }
 
+/// The host's cursors with every operation qualified by the module id (`<module>/<op>`;
+/// module ids hold no `/`).
+struct ModuleCursors {
+    module: &'static str,
+    cursors: Arc<dyn Cursors>,
+}
+
+impl Cursors for ModuleCursors {
+    fn seal(
+        &self,
+        principal: &crate::Principal,
+        op: &str,
+        query_fp: [u8; 32],
+        keyset: &serde_json::Value,
+    ) -> Result<String, Problem> {
+        let op = format!("{}/{op}", self.module);
+        self.cursors.seal(principal, &op, query_fp, keyset)
+    }
+
+    fn open(
+        &self,
+        principal: &crate::Principal,
+        op: &str,
+        query_fp: [u8; 32],
+        cursor: &str,
+    ) -> Result<serde_json::Value, Problem> {
+        let op = format!("{}/{op}", self.module);
+        self.cursors.open(principal, &op, query_fp, cursor)
+    }
+}
+
 /// Builds a [`ModuleCtx`] for one module; used by the host.
 #[doc(hidden)]
 pub struct ModuleCtxBuilder {
@@ -442,11 +473,15 @@ impl ModuleCtxBuilder {
         self
     }
 
-    /// Registers the pagination cursors; every module gets them.
+    /// Registers the pagination cursors; every module gets them, bound to the module so
+    /// one module's cursor never opens in another's list.
     #[cfg(any(test, feature = "core-mint"))]
     #[must_use]
     pub fn cursors(mut self, cursors: Arc<dyn Cursors>) -> Self {
-        self.inner.cursors = Some(cursors);
+        self.inner.cursors = Some(Arc::new(ModuleCursors {
+            module: self.inner.module,
+            cursors,
+        }));
         self
     }
 
@@ -855,6 +890,57 @@ mod tests {
         ) -> BoxFuture<'a, Result<Vec<bool>, crate::AuthzError>> {
             Box::pin(async { Ok(vec![false; objects.len()]) })
         }
+    }
+
+    /// Cursors that record the operations they are asked for.
+    #[derive(Default)]
+    struct RecordedOps(Mutex<Vec<String>>);
+
+    impl Cursors for RecordedOps {
+        fn seal(
+            &self,
+            _: &crate::Principal,
+            op: &str,
+            _: [u8; 32],
+            _: &serde_json::Value,
+        ) -> Result<String, Problem> {
+            self.0.lock().unwrap().push(op.to_owned());
+            Ok(String::new())
+        }
+        fn open(
+            &self,
+            _: &crate::Principal,
+            op: &str,
+            _: [u8; 32],
+            _: &str,
+        ) -> Result<serde_json::Value, Problem> {
+            self.0.lock().unwrap().push(op.to_owned());
+            Ok(serde_json::Value::Null)
+        }
+    }
+
+    #[test]
+    fn cursors_are_bound_to_the_module() {
+        let recorded = Arc::new(RecordedOps::default());
+        let manifest = Manifest::new("notes", "0.1.0").contract("^1");
+        let ctx = ModuleCtxBuilder::new(&manifest, serde_json::Value::Null, metrics("notes"))
+            .sealer(test_sealer())
+            .household_modules(test_household_modules())
+            .cursors(recorded.clone())
+            .build()
+            .unwrap();
+        let principal = crate::Principal::mint(
+            crate::PrincipalKind::User,
+            crate::Jti::new("t"),
+            crate::Scopes::default(),
+        );
+
+        ctx.cursors()
+            .seal(&principal, "list", [0; 32], &serde_json::Value::Null)
+            .unwrap();
+        ctx.cursors().open(&principal, "list", [0; 32], "").unwrap();
+
+        assert_eq!(*recorded.0.lock().unwrap(), ["notes/list", "notes/list"]);
     }
 
     #[test]
