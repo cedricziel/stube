@@ -26,15 +26,11 @@ fail() {
   return 1
 }
 
-database_major() {
-  python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["database"]["major"])' \
-    "$ROOT/deploy/image/versions.toml"
-}
-
-database_image() {
-  python3 -c 'import sys, tomllib; d = tomllib.load(open(sys.argv[1], "rb"))["database"]; print(f"{d[\"image\"]}:{d[\"tag\"]}@{d[\"digest\"]}")' \
-    "$ROOT/deploy/image/versions.toml"
-}
+# The pinned database: "<major> <image>:<tag>@<digest>".
+read -r DATABASE_MAJOR DATABASE_IMAGE < <(python3 -c '
+import sys, tomllib
+d = tomllib.load(open(sys.argv[1], "rb"))["database"]
+print(d["major"], d["image"] + ":" + d["tag"] + "@" + d["digest"])' "$ROOT/deploy/image/versions.toml")
 
 # Starts the pinned database with a role the server accepts; prints nothing.
 start_database() {
@@ -43,7 +39,7 @@ start_database() {
   fi
   docker network create --label "$LABEL" "$RUN_ID" >/dev/null 2>&1 || true
   docker run -d --name "$RUN_ID-db" --label "$LABEL" --network "$RUN_ID" --network-alias db \
-    -e POSTGRES_PASSWORD=admin "$(database_image)" >/dev/null
+    -e POSTGRES_PASSWORD=admin "$DATABASE_IMAGE" >/dev/null
   for _ in $(seq 60); do
     docker exec "$RUN_ID-db" pg_isready -U postgres -q 2>/dev/null && break
     sleep 1
@@ -90,13 +86,11 @@ wait_ready() {
 test_web_stage_failure_fails_the_build() {
   local context
   context=$(mktemp -d)
+  trap 'rm -rf "$context"' RETURN
   git -C "$ROOT" archive HEAD | tar -x -C "$context"
   echo "broken: [" >>"$context/pnpm-lock.yaml"
-  if docker build -q --target web -f "$context/server/Dockerfile" "$context" >/dev/null 2>&1; then
-    rm -rf "$context"
+  ! docker build -q --target web -f "$context/server/Dockerfile" "$context" >/dev/null 2>&1 ||
     fail "the web stage built with a broken lock file"
-  fi
-  rm -rf "$context"
 }
 
 test_contents_have_no_node_cargo_git_or_source() {
@@ -121,8 +115,7 @@ test_labels_match_release_inputs() {
 }
 
 test_pg_dump_major_matches_pinned_database() {
-  local major tool version
-  major=$(database_major)
+  local major=$DATABASE_MAJOR tool version
   for tool in pg_dump pg_restore; do
     version=$(docker run --rm --entrypoint "$tool" "$IMAGE" --version)
     [[ "$version" =~ \ $major\. ]] || fail "$tool reports '$version', expected major $major"
@@ -138,7 +131,7 @@ test_starts_read_only_with_cap_drop_all() {
   if docker exec -u 0 "$server" sh -c ': > /usr/local/bin/x' 2>/dev/null; then
     fail "wrote /usr/local/bin/x on a read-only root"
   fi
-  wait_ready "$server"
+  [ "$(docker inspect -f '{{.State.Running}}' "$server")" = true ] || fail "the server stopped after the write attempt"
 }
 
 test_runs_as_arbitrary_non_root_user_on_owned_volumes() {

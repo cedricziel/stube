@@ -67,5 +67,18 @@ class ImageRulesTest(unittest.TestCase):
         self.assertEqual(len(image_errors(versions=versions)), 1)
 
 
+class NodeVersionTest(unittest.TestCase):
+    def test_node_image_must_match_nvmrc(self) -> None:
+        dockerfile = f"FROM node:26.13.0-trixie-slim@{DIGEST} AS web\n"
+        errors = check_deploy.check_node_version("server/Dockerfile", dockerfile, "26.14.0\n")
+        self.assertEqual(len(errors), 1)
+        self.assertIn("26.13.0", errors[0])
+        self.assertIn(".nvmrc", errors[0])
+
+    def test_matching_node_image_passes(self) -> None:
+        dockerfile = f"FROM node:26.14.0-trixie-slim@{DIGEST} AS web\n"
+        self.assertEqual(check_deploy.check_node_version("server/Dockerfile", dockerfile, "26.14.0\n"), [])
+
+
 if __name__ == "__main__":
     unittest.main()

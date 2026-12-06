@@ -100,6 +100,17 @@ def check_image(dockerfile_path: str, dockerfile: str, packages_text: str, versi
     return errors
 
 
+def check_node_version(dockerfile_path: str, dockerfile: str, nvmrc: str) -> list[str]:
+    """The web stage's Node image has the version `.nvmrc` names."""
+    wanted = nvmrc.strip()
+    return [
+        f"{dockerfile_path}:{number}: Node image `{match.group(1)}` differs from .nvmrc `{wanted}`"
+        for number, line in logical_lines(dockerfile)
+        if (match := re.match(r"\s*FROM\s+(?:--\S+\s+)*node:([^-@\s]+)", line, re.IGNORECASE))
+        and match.group(1) != wanted
+    ]
+
+
 def main() -> int:
     import tomllib  # Python 3.11+; imported here so the unit tests run on older interpreters.
 
@@ -111,6 +122,7 @@ def main() -> int:
         (ROOT / "deploy/image/runtime-packages.txt").read_text(),
         versions,
     )
+    errors += check_node_version(dockerfile, (ROOT / dockerfile).read_text(), (ROOT / ".nvmrc").read_text())
     for error in errors:
         print(error, file=sys.stderr)
     return 1 if errors else 0
