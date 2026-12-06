@@ -1,13 +1,14 @@
 //! Prometheus metrics (design D13): build info, HTTP request durations by method, route
 //! template and status, and database pool gauges, served on the admin listener only.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 use std::time::Instant;
 
 use axum::Router;
 use axum::extract::{MatchedPath, Request};
-use axum::http::HeaderValue;
 use axum::http::header::CONTENT_TYPE;
+use axum::http::{HeaderValue, Method};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -25,7 +26,7 @@ const CORE: &str = "core";
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
 struct HttpLabels {
-    method: String,
+    method: Cow<'static, str>,
     /// The matched route template, or `unmatched`; never a raw path.
     route: String,
     status: u16,
@@ -42,6 +43,20 @@ struct BuildLabels {
 }
 
 type DurationFamily = Family<HttpLabels, Histogram, fn() -> Histogram>;
+
+/// The method as a label without allocating for the standard ones.
+fn static_method(method: &Method) -> Cow<'static, str> {
+    match *method {
+        Method::GET => Cow::Borrowed("GET"),
+        Method::POST => Cow::Borrowed("POST"),
+        Method::PUT => Cow::Borrowed("PUT"),
+        Method::PATCH => Cow::Borrowed("PATCH"),
+        Method::DELETE => Cow::Borrowed("DELETE"),
+        Method::HEAD => Cow::Borrowed("HEAD"),
+        Method::OPTIONS => Cow::Borrowed("OPTIONS"),
+        _ => Cow::Owned(method.as_str().to_owned()),
+    }
+}
 
 /// The server's metrics; module metrics share its registry.
 #[derive(Debug)]
@@ -94,7 +109,7 @@ impl Metrics {
         router.layer(middleware::from_fn(move |request: Request, next: Next| {
             let metrics = Arc::clone(&metrics);
             async move {
-                let method = request.method().as_str().to_owned();
+                let method = static_method(request.method());
                 let route = request
                     .extensions()
                     .get::<MatchedPath>()

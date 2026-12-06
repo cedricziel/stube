@@ -41,7 +41,7 @@ pub fn app_with_readiness(
     metrics: &std::sync::Arc<metrics::Metrics>,
 ) -> Router {
     let core = Router::new()
-        .route("/healthz", get(|| async { Json(json!({"status": "ok"})) }))
+        .route("/healthz", get(healthz))
         .route("/.well-known/stube", get(move || async move { discovery }))
         .merge(extra_routes);
     let handled = with_problem_handling(core).layer(middleware::map_response(add_trace_id));
@@ -49,6 +49,11 @@ pub fn app_with_readiness(
     // Request spans outermost, so panics, fallbacks, the trace id step and requests turned
     // away during startup all run inside them.
     telemetry::with_request_spans(gated)
+}
+
+/// Liveness: answers while the process runs, whatever the database does.
+pub(crate) async fn healthz() -> Json<serde_json::Value> {
+    Json(json!({"status": "ok"}))
 }
 
 /// Adds the request's `trace_id` to every `internal` problem, so a user can quote it and

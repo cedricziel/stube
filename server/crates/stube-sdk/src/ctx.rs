@@ -64,10 +64,13 @@ pub struct MissingService {
 /// id); a second registration of a name is not registered but kept as a
 /// [`MetricCollision`], which the server reports at startup.
 #[derive(Default)]
-pub struct SharedMetrics {
-    registry: Mutex<Registry>,
-    owners: Mutex<BTreeMap<String, String>>,
-    collisions: Mutex<Vec<MetricCollision>>,
+pub struct SharedMetrics(Mutex<MetricsInner>);
+
+#[derive(Default)]
+struct MetricsInner {
+    registry: Registry,
+    owners: BTreeMap<String, String>,
+    collisions: Vec<MetricCollision>,
 }
 
 /// Two registrations expose the same metric name.
@@ -86,36 +89,33 @@ impl SharedMetrics {
     /// Registers `metric` as `name` for `owner` (`core` or a module id), unless the
     /// exposed name is taken.
     pub fn register(&self, owner: &str, name: &str, help: &str, metric: impl Metric) {
-        // Counters are exposed with a `_total` suffix.
+        // The name as exposed: counters and info metrics get the suffix the text format
+        // adds.
         let exposed = match metric.metric_type() {
             MetricType::Counter => format!("{name}_total"),
+            MetricType::Info => format!("{name}_info"),
             _ => name.to_owned(),
         };
-        let mut owners = self.owners.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(first) = owners.get(&exposed) {
-            self.collisions
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .push(MetricCollision {
-                    name: exposed,
-                    first: first.clone(),
-                    second: owner.to_owned(),
-                });
+        let mut inner = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(first) = inner.owners.get(&exposed).cloned() {
+            inner.collisions.push(MetricCollision {
+                name: exposed,
+                first,
+                second: owner.to_owned(),
+            });
             return;
         }
-        owners.insert(exposed, owner.to_owned());
-        self.registry
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .register(name, help, metric);
+        inner.owners.insert(exposed, owner.to_owned());
+        inner.registry.register(name, help, metric);
     }
 
     /// Every name registered twice so far.
     #[must_use]
     pub fn collisions(&self) -> Vec<MetricCollision> {
-        self.collisions
+        self.0
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+            .collisions
             .clone()
     }
 
@@ -128,7 +128,11 @@ impl SharedMetrics {
         let mut text = String::new();
         prometheus_client::encoding::text::encode(
             &mut text,
-            &self.registry.lock().unwrap_or_else(PoisonError::into_inner),
+            &self
+                .0
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .registry,
         )?;
         Ok(text)
     }
