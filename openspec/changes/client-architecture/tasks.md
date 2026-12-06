@@ -127,7 +127,7 @@ Requires: client-architecture group 14 ("Gateway: web-session authentication and
 Requires: client-architecture group 10 ("UI manifest endpoint"); client-architecture group 14 ("Gateway: web-session authentication and CSRF")
 
 - [x] 16.1 Create `web/shell` (Svelte 5, Vite) with the import map generated from Svelte's `exports`, `shared-specifiers.json` for `@stube/sdk`, the unsupported-browser page and an 80 KB initial budget; prove with failing tests `web/shell/test/importmap.test.ts::maps_every_svelte_export`, `writes_shared_specifiers_with_svelte_version`, `budget.test.ts::initial_load_within_80kb`.
-- [ ] 16.2 Boot: `/bff/session`, manifest, redirect to `/bff/login?return_to=<deep link>` on 401; prove with failing tests `boot.test.ts::redirects_to_login_with_return_to_on_401`, `boot.test.ts::loads_manifest_after_session`.
+- [x] 16.2 Boot: `/bff/session`, manifest, redirect to `/bff/login?return_to=<deep link>` on 401; prove with failing tests `boot.test.ts::redirects_to_login_with_return_to_on_401`, `boot.test.ts::loads_manifest_after_session`.
 - [ ] 16.3 Module loader: contract and runtime checks, one import per bundle, shadow-root host with bundle CSS, error panel, 5 s unmount timeout; prove with failing browser tests `loader.test.ts::imports_bundle_once_for_two_windows`, `mount_throw_shows_error_panel_only_in_its_window`, `refuses_contract_mismatch`, `module_css_does_not_leak_into_dock`, `slow_unmount_times_out`.
 
 ## 17. Shell implementation of `ModuleContext`

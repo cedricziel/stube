@@ -1,8 +1,14 @@
 <script lang="ts">
-  // The desktop arrives with boot (16.2) and the window manager's frame (19.2).
+  import type { Booted } from "./boot/boot.ts";
+
+  // The windows and dock arrive with the loader (16.3), the frame (19.2) and the dock (20).
+  let { booted }: { booted: Booted } = $props();
 </script>
 
-<div class="desktop" aria-label="Desktop"></div>
+<div
+  class="desktop"
+  aria-label="Desktop of {booted.manifest.household.name}"
+></div>
 
 <style>
   .desktop {
