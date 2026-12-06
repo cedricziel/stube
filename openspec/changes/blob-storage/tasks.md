@@ -11,7 +11,7 @@ Each numbered group is one PR of under ~500 changed lines. This is change 7, and
 
 ## 2. stube-blobs crate, config and backends
 
-- [x] 2.1 Create `server/crates/stube-blobs` (deps `object_store` with `aws`, `blake3`, `sha2`) and wire it into the `core` pseudo-module; verify `cargo build -p stube` succeeds
+- [x] 2.1 Create `server/crates/stube-blobs` (dep `object_store` with `aws-base` and `ring`; `blake3` and `sha2` arrive with 4.1, which first uses them) and wire it into the `core` pseudo-module; verify `cargo build -p stube` succeeds
 - [x] 2.2 Register and parse `[blobs]`, with sizes, durations and `_FILE` secrets; prove with `config_rejects_s3_without_bucket_naming_blobs_s3_bucket`, `unknown_key_in_blobs_section_fails_startup` and `config_defaults_match_design`
 - [x] 2.3 Build the backend and run the startup probe; prove with `startup_fails_when_local_path_not_writable` and `startup_probe_writes_readme_and_removes_probe_object`
 - [x] 2.4 Implement `object_key(household, hash)`; prove with `object_key_uses_two_level_fanout_under_household`
@@ -29,6 +29,7 @@ Each numbered group is one PR of under ~500 changed lines. This is change 7, and
 - [ ] 4.3 Implement the decide, publish and finish commit (pending row, publish outside the lock, flip to present, claim, charge); prove with `same_bytes_twice_in_household_store_one_object`, `same_bytes_in_two_households_store_two_objects` and `commit_holds_no_lock_or_transaction_while_publishing`
 - [ ] 4.4 Implement healing and dedup with a `head` check; prove with `commit_rewrites_corrupt_blob_and_marks_present` and `dedup_with_missing_object_rewrites_it`
 - [ ] 4.5 Implement `Blobs::put` returning a `PutReceipt`; prove with `put_with_wrong_expected_hash_fails_digest_mismatch_and_stores_nothing`
+- [ ] 4.6 Register the `Blobs` implementation with the server, one handle bound to each module id that declares the `blobs` capability; prove with `server_binds_blobs_handle_per_module_id`
 
 ## 5. Reference, release and charges
 
