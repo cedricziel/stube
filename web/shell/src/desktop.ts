@@ -19,6 +19,9 @@ export function startDesktop(target: HTMLElement, booted: Booted): void {
     assign: (url) => {
       location.assign(url);
     },
+    reload: () => {
+      location.reload();
+    },
     newId: () => `w_${uuidv7()}`,
     newKey: () => crypto.randomUUID(),
     area: { width: innerWidth, height: innerHeight },

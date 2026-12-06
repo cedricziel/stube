@@ -3,6 +3,7 @@
   import { Button, EmptyState } from "@stube/ui";
   import { onMount } from "svelte";
   import type { ManifestModule } from "../boot/types.ts";
+  import { errorMessage } from "../context/http.ts";
   import { LoadError, type ModuleLoader, unmountWithin } from "./loader.ts";
 
   let {
@@ -38,7 +39,7 @@
       abort.abort();
       if (current === mounting)
         failure = {
-          message: error instanceof Error ? error.message : String(error),
+          message: errorMessage(error),
           retryable: !(error instanceof LoadError) || error.retryable,
         };
       return;

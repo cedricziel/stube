@@ -7,7 +7,11 @@
   import type { WindowEntry } from "./context/windows.ts";
   import ToastRegion from "./context/ToastRegion.svelte";
   import Desktop from "./desktop/Desktop.svelte";
+  import { IconButton } from "@stube/ui";
+  import AccountMenu from "./dock/AccountMenu.svelte";
   import Dock from "./dock/Dock.svelte";
+  import { type LauncherApp, launcherApps } from "./launcher/apps.ts";
+  import Launcher from "./launcher/Launcher.svelte";
   import { defaultPinned } from "./dock/dock.ts";
   import { type LoaderOptions, ModuleLoader } from "./loader/loader.ts";
   import ModuleView from "./loader/ModuleView.svelte";
@@ -28,6 +32,16 @@
   // The stored desktop state sets these with group 21.
   const pinned = $derived(defaultPinned(booted.manifest.modules));
   const position = "bottom";
+
+  const apps = $derived(launcherApps(booted.manifest));
+  let launcher = $state(false);
+
+  function openApp(app: LauncherApp): void {
+    if (app.module) shell.windows.open(app.module);
+    // System apps arrive with groups 30 to 34.
+    else shell.toasts.show(`${app.name} is not available yet.`);
+  }
+  const settings = $derived(apps.find((app) => app.id === "system:settings"));
 
   const loader = new ModuleLoader(untrack(() => loaderOptions));
 
@@ -62,8 +76,30 @@
     {pinned}
     {position}
     {apple}
-  />
+  >
+    {#snippet start()}
+      <IconButton
+        label="Launcher"
+        icon="search"
+        size="lg"
+        aria-haspopup="dialog"
+        onclick={() => {
+          launcher = true;
+        }}
+      />
+    {/snippet}
+    {#snippet end()}
+      <AccountMenu
+        account={shell.account}
+        name={booted.session.display_name}
+        household={booted.manifest.household}
+        toasts={shell.toasts}
+        onsettings={settings && openApp.bind(null, settings)}
+      />
+    {/snippet}
+  </Dock>
 </div>
+<Launcher bind:open={launcher} {apps} onopen={openApp} />
 <ToastRegion toasts={shell.toasts} />
 <ReauthDialog request={reauth} />
 

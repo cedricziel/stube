@@ -158,6 +158,18 @@ describe("module context", () => {
     expect(guard).toHaveBeenCalledTimes(1);
   });
 
+  it("leaving_the_page_asks_every_close_guard", async () => {
+    const { windows, contextOf } = setup();
+    const a = windows.open(notes) ?? "";
+    const b = windows.open(files) ?? "";
+    contextOf(a).window.onBeforeClose(() => true);
+    const stop = contextOf(b).window.onBeforeClose(() => false);
+    await expect(windows.mayLeave()).resolves.toBe(false);
+    stop();
+    await expect(windows.mayLeave()).resolves.toBe(true);
+    expect(windows.entries()).toHaveLength(2);
+  });
+
   it("listeners_end_with_the_mount_signal", () => {
     const { windows, contextOf } = setup();
     const id = windows.open(files) ?? "";

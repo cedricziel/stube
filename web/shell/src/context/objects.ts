@@ -9,7 +9,8 @@ import type {
   ObjectAccess,
   ObjectRef,
 } from "@stube/sdk";
-import { fillRoute, ProblemError } from "@stube/sdk";
+import { fillRoute } from "@stube/sdk";
+import { expectOk } from "./http.ts";
 import type { ManifestModule } from "../boot/types.ts";
 import type { Toasts } from "./toasts.ts";
 import { qualify, type Windows } from "./windows.ts";
@@ -76,11 +77,7 @@ export function createObjects(
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ ids }),
     });
-    if (!response.ok)
-      throw (
-        (await ProblemError.fromResponse(response)) ??
-        new Error(`resolving objects answered ${String(response.status)}`)
-      );
+    await expectOk(response, "resolving objects");
     const { items } = (await response.json()) as { items: Summary[] };
     return items.map(({ id, type, title, mime, deep_link }) => ({
       id,

@@ -192,6 +192,22 @@ export class Windows {
 
   /** Asks the close guards, then closes; false when a guard kept the window open. */
   async close(id: string): Promise<boolean> {
+    if (!(await this.#guardsAllow(id))) return false;
+    if (!this.#entries.delete(id)) return true;
+    this.#listeners.delete(id);
+    this.#states.delete(id);
+    this.#setDesktop(wm.close(this.#desktop, id));
+    return true;
+  }
+
+  /** Asks every window's close guards before the page goes away; false when one refuses. */
+  async mayLeave(): Promise<boolean> {
+    for (const id of this.#entries.keys())
+      if (!(await this.#guardsAllow(id))) return false;
+    return true;
+  }
+
+  async #guardsAllow(id: string): Promise<boolean> {
     for (const guard of this.#listeners.get(id)?.guards ?? []) {
       let ok = true;
       try {
@@ -202,10 +218,6 @@ export class Windows {
       }
       if (!ok) return false;
     }
-    if (!this.#entries.delete(id)) return true;
-    this.#listeners.delete(id);
-    this.#states.delete(id);
-    this.#setDesktop(wm.close(this.#desktop, id));
     return true;
   }
 

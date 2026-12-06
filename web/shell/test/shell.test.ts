@@ -28,6 +28,7 @@ function shellWith(fetch: ShellEnv["fetch"]) {
       } as unknown as BroadcastChannel;
     },
     assign: vi.fn(),
+    reload: vi.fn(),
     newId: () => "w_1",
     newKey: () => "key",
     area: { width: 1280, height: 800 },

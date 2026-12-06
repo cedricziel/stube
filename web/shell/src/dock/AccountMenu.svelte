@@ -1,0 +1,86 @@
+<script lang="ts">
+  import type { MenuItem } from "@stube/ui";
+  import { MenuButton } from "@stube/ui";
+  import type { Account, Household } from "../context/account.ts";
+  import { errorMessage } from "../context/http.ts";
+  import type { Toasts } from "../context/toasts.ts";
+
+  let {
+    account,
+    name,
+    household,
+    toasts,
+    onsettings,
+  }: {
+    account: Account;
+    /** The person's display name. */
+    name: string;
+    /** The household this session is bound to, shown until the list arrives. */
+    household: { readonly id: string; readonly name: string };
+    toasts: Toasts;
+    /** Opens Settings; absent when the manifest does not list it. */
+    onsettings?: (() => void) | undefined;
+  } = $props();
+
+  let households: readonly Household[] | null = $state(null);
+
+  $effect(() => {
+    account.households().then(
+      (list) => {
+        households = list;
+      },
+      (error: unknown) => {
+        // The menu still works with the bound household alone.
+        console.error(error);
+      },
+    );
+  });
+
+  const failed = (what: string) => (error: unknown) => {
+    toasts.show(`${what}: ${errorMessage(error)}`, { kind: "error" });
+  };
+
+  const items: MenuItem[] = $derived([
+    ...(households ?? [{ ...household, role: "", current: true }]).map(
+      (h): MenuItem =>
+        h.current
+          ? {
+              id: h.id,
+              label: `${h.name} (current)`,
+              icon: "check",
+              disabled: true,
+              onselect: () => undefined,
+            }
+          : {
+              id: h.id,
+              label: `Switch to ${h.name}`,
+              icon: "household",
+              onselect: () => {
+                account
+                  .switchTo(h.id)
+                  .catch(failed(`Could not switch to ${h.name}`));
+              },
+            },
+    ),
+    ...(onsettings
+      ? [
+          {
+            id: "settings",
+            label: "Settings",
+            icon: "settings" as const,
+            onselect: onsettings,
+          },
+        ]
+      : []),
+    {
+      id: "sign-out",
+      label: "Sign out",
+      danger: true,
+      onselect: () => {
+        account.signOut().catch(failed("Could not sign out"));
+      },
+    },
+  ]);
+</script>
+
+<MenuButton label="Account: {name}" icon="user" {items} />
