@@ -1,0 +1,80 @@
+//! `core.prune` (D5): an hourly instance job that deletes finished jobs, succeeded and
+//! cancelled ones after 7 days and dead ones after 30, at most [`BATCH`] rows per
+//! transaction so no transaction holds back the event sequencer's horizon for long.
+
+use std::sync::Arc;
+
+use stube_db::{Db, InstanceTx};
+use stube_sdk::BoxFuture;
+use stube_sdk::jobs::{ErrorCode, JobCtx, JobHandler, JobKind, JobOutcome};
+
+/// The job kind.
+pub const KIND: &str = "core.prune";
+
+/// Rows deleted per transaction.
+pub const BATCH: i64 = 1000;
+
+/// Deletes up to [`BATCH`] expired finished jobs in `tx`; returns how many.
+///
+/// # Errors
+///
+/// The database failed.
+pub async fn prune_batch(tx: &mut InstanceTx) -> Result<u64, sqlx::Error> {
+    let deleted = sqlx::query(
+        "DELETE FROM core.jobs WHERE id IN ( \
+           SELECT id FROM core.jobs \
+           WHERE (state IN ('succeeded', 'cancelled') \
+                  AND finished_at < now() - interval '7 days') \
+              OR (state = 'dead' AND finished_at < now() - interval '30 days') \
+           LIMIT $1)",
+    )
+    .bind(BATCH)
+    .execute(tx.conn())
+    .await?;
+    Ok(deleted.rows_affected())
+}
+
+/// Prunes batch after batch, each in its own transaction, until a batch comes back
+/// short; returns the number of batches.
+///
+/// # Errors
+///
+/// The database failed.
+pub async fn prune(db: &Db) -> Result<u32, stube_db::DbError> {
+    let mut batches = 0;
+    loop {
+        let mut tx = db.instance_tx().await?;
+        let deleted = prune_batch(&mut tx).await?;
+        tx.commit().await?;
+        batches += 1;
+        if deleted < BATCH.unsigned_abs() {
+            return Ok(batches);
+        }
+    }
+}
+
+/// The `core.prune` job kind, run by the core.
+#[must_use]
+pub fn kind(db: Db) -> JobKind {
+    JobKind::new(KIND, Arc::new(Prune(db)))
+}
+
+struct Prune(Db);
+
+impl JobHandler for Prune {
+    fn run(&self, ctx: JobCtx, _payload: String) -> BoxFuture<'static, JobOutcome> {
+        let db = self.0.clone();
+        Box::pin(async move {
+            match prune(&db).await {
+                Ok(_) => JobOutcome::Done,
+                Err(error) => {
+                    tracing::warn!(job.id = %ctx.job_id(), %error, "pruning jobs failed");
+                    JobOutcome::Retry {
+                        after: None,
+                        code: ErrorCode::new("database-error").unwrap_or(ErrorCode::PANICKED),
+                    }
+                }
+            }
+        })
+    }
+}

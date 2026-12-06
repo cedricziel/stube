@@ -21,6 +21,7 @@ pub fn migrations() -> MigrationSource {
 mod enqueue;
 pub mod maintenance;
 pub mod metrics;
+pub mod prune;
 pub mod queue;
 pub mod reaper;
 pub mod registry;
