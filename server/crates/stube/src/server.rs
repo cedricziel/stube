@@ -1,8 +1,11 @@
 //! The server's life (design D11): load and validate the configuration of the core and
 //! every compiled-in module, then bind, start, serve and stop.
 
+use std::collections::BTreeMap;
+use std::fmt;
 use std::future::{Future, IntoFuture as _};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use prometheus_client::registry::Registry as MetricsRegistry;
 use serde_json::Value;
@@ -20,37 +23,67 @@ use crate::core_module::CoreModule;
 use crate::discovery::Discovery;
 use crate::startup::{self, Health, Readiness, StartupError};
 
-/// The validated configuration, before anything is bound.
-#[derive(Debug)]
+/// The validated configuration and modules, before anything is bound.
 pub struct Loaded {
     /// The core sections.
     pub core: CoreConfig,
     /// Every configured secret value, for log redaction.
     pub secrets: Vec<String>,
     /// Which modules the instance enables.
-    pub modules: ModulesConfig,
+    modules_config: ModulesConfig,
+    /// The core and every compiled-in module, checked to fit together.
+    registry: Registry,
     /// Each compiled-in module's `[modules.<id>]` section without `enabled`.
-    sections: Vec<(&'static str, Value)>,
+    sections: BTreeMap<&'static str, Value>,
+}
+
+impl fmt::Debug for Loaded {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Secrets and module sections (with `_FILE` secrets resolved) stay out.
+        f.debug_struct("Loaded")
+            .field("core", &self.core)
+            .field("modules", &self.registry)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Why the configuration or the set of modules cannot be served; reported before
+/// anything is bound.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum LoadError {
+    /// A configuration key is invalid, missing or unknown.
+    #[error("{0}")]
+    Config(#[from] ConfigError),
+    /// The modules do not fit together (ids, contract, requirements, capabilities).
+    #[error("{0}")]
+    Registry(#[from] stube_sdk::RegistryError),
+    /// A contribution was refused.
+    #[error("{}", .0.iter().map(ToString::to_string).collect::<Vec<_>>().join("; "))]
+    Contributions(Vec<stube_sdk::ContributionError>),
 }
 
 /// Loads the configuration from `sources` for the core and `modules`, runs every enabled
-/// module's `validate_config`, then reports unknown keys. Nothing is bound.
+/// module's `validate_config`, reports unknown keys, then resolves the startup order and
+/// validates every contribution. Nothing is bound.
 ///
 /// # Errors
 ///
-/// The first invalid, missing or unknown key, naming it and its source.
-pub fn load(sources: &Sources, modules: &[Box<dyn Module>]) -> Result<Loaded, ConfigError> {
+/// The first invalid, missing or unknown key (naming it and its source), modules that do
+/// not fit together, or a refused contribution.
+pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, LoadError> {
     let mut sections = ConfigSections::default();
     CoreConfig::register(&mut sections);
-    for module in modules {
+    for module in &modules {
         let manifest = module.manifest();
         sections.register_module(manifest.id, manifest.secret_keys);
     }
     let config = sections.load(sources)?;
+    let secrets = config.secret_values();
 
-    let mut enabled = ModulesConfig::default();
-    let mut module_sections = Vec::new();
-    for module in modules {
+    let mut modules_config = ModulesConfig::default();
+    let mut module_sections = BTreeMap::new();
+    for module in &modules {
         let id = module.manifest().id;
         let path = format!("modules.{id}");
         let mut section: Value = config.section(&path)?;
@@ -62,7 +95,8 @@ pub fn load(sources: &Sources, modules: &[Box<dyn Module>]) -> Result<Loaded, Co
                     key: format!("{path}.enabled"),
                     origin: config.origin(&format!("{path}.enabled"), None),
                     reason: "must be true or false".into(),
-                });
+                }
+                .into());
             }
         };
         if section.is_null() {
@@ -74,20 +108,38 @@ pub fn load(sources: &Sources, modules: &[Box<dyn Module>]) -> Result<Loaded, Co
                 .map_err(|error| ConfigError::Invalid {
                     key: path.clone(),
                     origin: config.origin(&path, None),
-                    reason: error.to_string(),
+                    // Printed before log redaction is set up: never echo a secret.
+                    reason: without_secrets(&error.to_string(), &secrets),
                 })?;
+            module_sections.insert(id, section);
         } else {
-            enabled.set_enabled(id, false);
+            modules_config.set_enabled(id, false);
         }
-        module_sections.push((id, section));
     }
     // After every module validated its section: what is left is a typo.
     config.check_unknown()?;
+    let core = CoreConfig::from_config(&config)?;
+
+    let mut registry = Registry::default();
+    registry.provide(Capability::Db);
+    registry.register_core(Box::new(CoreModule::new()))?;
+    for module in modules {
+        registry.register(module)?;
+    }
+    let order = registry.resolve(&modules_config)?;
+    contributions::collect(&order, &Validators::new()).map_err(LoadError::Contributions)?;
     Ok(Loaded {
-        core: CoreConfig::from_config(&config)?,
-        secrets: config.secret_values(),
-        modules: enabled,
+        core,
+        secrets,
+        modules_config,
+        registry,
         sections: module_sections,
+    })
+}
+
+fn without_secrets(text: &str, secrets: &[String]) -> String {
+    secrets.iter().fold(text.to_owned(), |text, secret| {
+        text.replace(secret.as_str(), "[redacted]")
     })
 }
 
@@ -101,9 +153,6 @@ pub enum ServeError {
     /// The modules do not fit together.
     #[error("{0}")]
     Registry(#[from] stube_sdk::RegistryError),
-    /// A contribution was refused.
-    #[error("{}", .0.iter().map(ToString::to_string).collect::<Vec<_>>().join("; "))]
-    Contributions(Vec<stube_sdk::ContributionError>),
     /// The discovery document could not be built.
     #[error("{0}")]
     Discovery(#[from] serde_json::Error),
@@ -121,42 +170,40 @@ pub enum ServeError {
 /// Anything that prevents serving; modules started so far are stopped first.
 pub async fn serve(
     loaded: Loaded,
-    modules: Vec<Box<dyn Module>>,
     extra_routes: axum::Router,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> Result<(), ServeError> {
     let Loaded {
         core,
-        modules: modules_config,
+        modules_config,
+        registry,
         sections,
         ..
     } = loaded;
-    let listener = tokio::net::TcpListener::bind(core.server.listen).await?;
-    tracing::info!(addr = %listener.local_addr()?, "stube listening");
-
-    let mut registry = Registry::default();
-    registry.provide(Capability::Db);
-    registry.register_core(Box::new(CoreModule::new()))?;
-    for module in modules {
-        registry.register(module)?;
-    }
     let order = registry.resolve(&modules_config)?;
-    let collected =
-        contributions::collect(&order, &Validators::new()).map_err(ServeError::Contributions)?;
+    let collected = contributions::collect(&order, &Validators::new())
+        .unwrap_or_else(|_| unreachable!("`load` validated the same modules and configuration"));
     for warning in &collected.warnings {
         tracing::warn!(%warning, "undeclared capability");
     }
     let discovery = Discovery::builder(core.public_url.clone(), &order).build()?;
+    let listener = tokio::net::TcpListener::bind(core.server.listen).await?;
+    tracing::info!(addr = %listener.local_addr()?, "stube listening");
 
     let readiness = Readiness::new();
     let health = Health::new(readiness.clone());
-    let app = crate::app_with_readiness(
-        discovery,
-        health.routes().merge(extra_routes),
-        readiness.clone(),
+    // Requests still running when the shutdown timeout ends are dropped through this.
+    let (abort, aborted) = tokio::sync::watch::channel(false);
+    let app = abortable(
+        crate::app_with_readiness(
+            discovery,
+            health.routes().merge(extra_routes),
+            readiness.clone(),
+        ),
+        aborted,
     );
 
-    // One shutdown signal for the server and a startup still in progress.
+    // One shutdown signal for the server, a startup and module starts in progress.
     let (stop, stopped) = tokio::sync::watch::channel(false);
     tokio::spawn(async move {
         shutdown.await;
@@ -164,7 +211,7 @@ pub async fn serve(
     });
     let mut server_stopped = stopped.clone();
     let stopping = readiness.clone();
-    let mut server = tokio::spawn(
+    let server = tokio::spawn(
         axum::serve(listener, app)
             .with_graceful_shutdown(async move {
                 let _ = server_stopped.wait_for(|stop| *stop).await;
@@ -172,60 +219,104 @@ pub async fn serve(
             })
             .into_future(),
     );
+    let signalled = stopped;
+    let until_stopped = || {
+        let mut signalled = signalled.clone();
+        async move {
+            let _ = signalled.wait_for(|stop| *stop).await;
+        }
+    };
 
     let module_sources: Vec<MigrationSource> = order
         .iter()
         .filter(|(manifest, _)| manifest.id != stube_sdk::CORE_ID)
         .map(|(manifest, module)| MigrationSource::module(manifest.id, module.migrations()))
         .collect();
-    let mut startup_stopped = stopped.clone();
     let (db, sealer) = tokio::select! {
         result = startup::start(&core, &health, module_sources) => match result {
             Ok(started) => started,
             Err(error) => {
                 server.abort();
+                health.close_database().await;
                 return Err(error.into());
             }
         },
-        () = async { let _ = startup_stopped.wait_for(|stop| *stop).await; } => {
-            readiness.set_stopping();
+        () = until_stopped() => {
             tracing::info!("shutdown requested during startup");
-            let _ = (&mut server).await;
-            return Ok(());
+            let outcome = finish(server, &abort, core.server.shutdown_timeout).await;
+            health.close_database().await;
+            return outcome;
         }
     };
 
     let services = shared_services(db, sealer, &registry, &modules_config);
-    let started = match start_modules(&order, &sections, &services).await {
-        Ok(started) => started,
-        Err(error) => {
-            server.abort();
-            services.db.pool().close().await;
-            return Err(error.into());
+    let mut started = Vec::new();
+    let starting = start_modules(&order, &sections, &services, &mut started);
+    let start_result = tokio::select! {
+        result = starting => result,
+        () = until_stopped() => {
+            tracing::info!("shutdown requested while modules were starting");
+            Ok(())
         }
     };
-    readiness.set_ready();
-    tracing::info!("stube ready");
+    if let Err(error) = start_result {
+        stop_modules(&started).await;
+        server.abort();
+        services.db.pool().close().await;
+        return Err(error.into());
+    }
+    if !*signalled.borrow() {
+        readiness.set_ready();
+        tracing::info!("stube ready");
+    }
 
-    let mut signalled = stopped;
-    let _ = signalled.wait_for(|stop| *stop).await;
-    // In-flight requests may finish within the shutdown timeout; then they are dropped.
-    let outcome =
-        if let Ok(joined) = tokio::time::timeout(core.server.shutdown_timeout, &mut server).await {
-            joined
-                .map_err(std::io::Error::other)
-                .and_then(|served| served)
-        } else {
-            tracing::warn!(
-                timeout = ?core.server.shutdown_timeout,
-                "shutdown timeout reached; dropping remaining requests"
-            );
-            server.abort();
-            Ok(())
-        };
+    until_stopped().await;
+    let outcome = finish(server, &abort, core.server.shutdown_timeout).await;
     stop_modules(&started).await;
     services.db.pool().close().await;
-    outcome?;
+    outcome
+}
+
+/// Drops a request's handler (cancelling it) and answers `not-ready` once `aborted`
+/// turns true: axum runs connections in their own tasks, which aborting the accept loop
+/// does not cancel.
+fn abortable(app: axum::Router, aborted: tokio::sync::watch::Receiver<bool>) -> axum::Router {
+    app.layer(axum::middleware::from_fn(
+        move |request, next: axum::middleware::Next| {
+            let mut aborted = aborted.clone();
+            async move {
+                tokio::select! {
+                    response = next.run(request) => response,
+                    () = async { let _ = aborted.wait_for(|abort| *abort).await; } => {
+                        axum::response::IntoResponse::into_response(
+                            stube_sdk::Problem::core(stube_sdk::CoreProblem::NotReady),
+                        )
+                    }
+                }
+            }
+        },
+    ))
+}
+
+/// Waits for the server to finish its in-flight requests, for at most `timeout`; then
+/// drops the requests still running.
+async fn finish(
+    mut server: tokio::task::JoinHandle<std::io::Result<()>>,
+    abort: &tokio::sync::watch::Sender<bool>,
+    timeout: Duration,
+) -> Result<(), ServeError> {
+    let joined = if let Ok(joined) = tokio::time::timeout(timeout, &mut server).await {
+        joined
+    } else {
+        tracing::warn!(
+            ?timeout,
+            "shutdown timeout reached; dropping remaining requests"
+        );
+        let _ = abort.send(true);
+        // Dropped handlers answer at once; the accept loop then ends.
+        server.await
+    };
+    joined.map_err(std::io::Error::other)??;
     Ok(())
 }
 
@@ -262,34 +353,28 @@ fn shared_services(
     }
 }
 
-/// Starts the modules of `order` one after another. On a failure, stops the modules
-/// started before it in reverse and returns the error.
+/// Starts the modules of `order` one after another, recording each started one in
+/// `started` (so a caller that gives up can still stop them).
 async fn start_modules<'a>(
     order: &stube_sdk::StartupOrder<'a>,
-    sections: &[(&'static str, Value)],
+    sections: &BTreeMap<&'static str, Value>,
     services: &SharedServices,
-) -> Result<Vec<(&'static str, &'a dyn Module)>, StartupError> {
-    let mut started: Vec<(&'static str, &'a dyn Module)> = Vec::new();
+    started: &mut Vec<(&'static str, &'a dyn Module)>,
+) -> Result<(), StartupError> {
     for (manifest, module) in order.iter() {
-        if let Err(error) = start_module(manifest, module, sections, services).await {
-            stop_modules(&started).await;
-            return Err(error);
-        }
+        start_module(manifest, module, sections, services).await?;
         started.push((manifest.id, module));
     }
-    Ok(started)
+    Ok(())
 }
 
 async fn start_module(
     manifest: &Manifest,
     module: &dyn Module,
-    sections: &[(&'static str, Value)],
+    sections: &BTreeMap<&'static str, Value>,
     services: &SharedServices,
 ) -> Result<(), StartupError> {
-    let section = sections
-        .iter()
-        .find(|(id, _)| *id == manifest.id)
-        .map_or(Value::Null, |(_, section)| section.clone());
+    let section = sections.get(manifest.id).cloned().unwrap_or(Value::Null);
     let mut builder = ModuleCtxBuilder::new(
         manifest,
         section,

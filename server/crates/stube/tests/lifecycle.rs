@@ -10,6 +10,7 @@ mod net;
 
 use std::collections::BTreeMap;
 use std::net::TcpListener;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -160,9 +161,9 @@ impl Running {
     }
 }
 
-fn serve(loaded: Loaded, modules: Vec<Box<dyn Module>>, routes: Router) -> Running {
+fn serve(loaded: Loaded, routes: Router) -> Running {
     let (stop, stopped) = oneshot::channel();
-    let task = tokio::spawn(server::serve(loaded, modules, routes, async move {
+    let task = tokio::spawn(server::serve(loaded, routes, async move {
         let _ = stopped.await;
     }));
     Running {
@@ -209,7 +210,7 @@ fn unknown_module_key_fails_before_bind() {
         ("STUBE_MODULES__FILES__ROT", "/srv/files".to_owned()),
     ];
 
-    let error = server::load(&sources(&env, &dir), &[Box::new(files)]).unwrap_err();
+    let error = server::load(&sources(&env, &dir), vec![Box::new(files)]).unwrap_err();
 
     let message = error.to_string();
     assert!(
@@ -217,6 +218,33 @@ fn unknown_module_key_fails_before_bind() {
         "{message}"
     );
     assert!(TcpListener::bind(&addr).is_ok(), "the listener was bound");
+}
+
+#[test]
+fn disabled_requirement_fails_before_bind() {
+    let log = Events::default();
+    let mut photos = Recorder::new("photos", &log);
+    photos.requires = &["files"];
+    let dir = TempDir::new().unwrap();
+    let env = [
+        (
+            "STUBE_DATABASE__URL",
+            "postgres://u@localhost/db".to_owned(),
+        ),
+        ("STUBE_MODULES__FILES__ENABLED", "false".to_owned()),
+    ];
+
+    let error = server::load(
+        &sources(&env, &dir),
+        vec![Box::new(photos), Box::new(Recorder::new("files", &log))],
+    )
+    .unwrap_err();
+
+    let message = error.to_string();
+    assert!(
+        message.contains("`photos`") && message.contains("`files`") && message.contains("disabled"),
+        "{message}"
+    );
 }
 
 #[test]
@@ -240,7 +268,7 @@ fn module_secret_read_from_file() {
         ),
     ];
 
-    let loaded = server::load(&sources(&env, &dir), &[Box::new(music)]).unwrap();
+    let loaded = server::load(&sources(&env, &dir), vec![Box::new(music)]).unwrap();
 
     let seen = section.lock().unwrap().clone().unwrap();
     assert_eq!(seen["api_token"], "token-123456");
@@ -259,9 +287,9 @@ async fn required_module_migrated_and_started_first() {
     let modules: Vec<Box<dyn Module>> = vec![Box::new(photos), Box::new(files)];
     let dir = TempDir::new().unwrap();
     let addr = format!("127.0.0.1:{}", closed_port());
-    let loaded = server::load(&sources(&base_env(&db, &addr), &dir), &modules).unwrap();
+    let loaded = server::load(&sources(&base_env(&db, &addr), &dir), modules).unwrap();
 
-    let running = serve(loaded, modules, Router::new());
+    let running = serve(loaded, Router::new());
     wait_ready(&addr).await;
 
     assert_eq!(events(&log), ["start:files", "start:photos"]);
@@ -293,9 +321,9 @@ async fn disabled_module_contributes_nothing() {
     let addr = format!("127.0.0.1:{}", closed_port());
     let mut env = base_env(&db, &addr);
     env.push(("STUBE_MODULES__PHOTOS__ENABLED", "false".to_owned()));
-    let loaded = server::load(&sources(&env, &dir), &modules).unwrap();
+    let loaded = server::load(&sources(&env, &dir), modules).unwrap();
 
-    let running = serve(loaded, modules, Router::new());
+    let running = serve(loaded, Router::new());
     wait_ready(&addr).await;
 
     assert_eq!(events(&log), ["start:files"]);
@@ -330,9 +358,9 @@ async fn disabled_module_data_survives_reenable() {
         let addr = format!("127.0.0.1:{}", closed_port());
         let mut env = base_env(&db, &addr);
         env.push(("STUBE_MODULES__FILES__ENABLED", enabled.to_string()));
-        let loaded = server::load(&sources(&env, &dir), &modules).unwrap();
+        let loaded = server::load(&sources(&env, &dir), modules).unwrap();
 
-        let running = serve(loaded, modules, Router::new());
+        let running = serve(loaded, Router::new());
         wait_ready(&addr).await;
         if round == 0 {
             sqlx::query("INSERT INTO m_files.items (id, household_id) VALUES ($1, $1)")
@@ -377,9 +405,9 @@ async fn start_failure_stops_started_modules_in_reverse() {
     ];
     let dir = TempDir::new().unwrap();
     let addr = format!("127.0.0.1:{}", closed_port());
-    let loaded = server::load(&sources(&base_env(&db, &addr), &dir), &modules).unwrap();
+    let loaded = server::load(&sources(&base_env(&db, &addr), &dir), modules).unwrap();
 
-    let error = server::serve(loaded, modules, Router::new(), std::future::pending())
+    let error = server::serve(loaded, Router::new(), std::future::pending())
         .await
         .unwrap_err();
 
@@ -390,13 +418,27 @@ async fn start_failure_stops_started_modules_in_reverse() {
     );
 }
 
-/// A route that answers after `delay`.
-fn slow_route(delay: Duration) -> Router {
+/// Sets its flag when dropped: shows that a handler was cancelled.
+struct Dropped(Arc<AtomicBool>);
+
+impl Drop for Dropped {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
+/// A route that answers after `delay`; `dropped` turns true once its handler is gone.
+fn slow_route(delay: Duration, dropped: &Arc<AtomicBool>) -> Router {
+    let dropped = Arc::clone(dropped);
     Router::new().route(
         "/slow",
-        route_get(move || async move {
-            tokio::time::sleep(delay).await;
-            "done"
+        route_get(move || {
+            let guard = Dropped(Arc::clone(&dropped));
+            async move {
+                tokio::time::sleep(delay).await;
+                drop(guard);
+                "done"
+            }
         }),
     )
 }
@@ -408,8 +450,8 @@ async fn in_flight_request_completes_on_sigterm() {
     let modules: Vec<Box<dyn Module>> = vec![Box::new(Recorder::new("files", &log))];
     let dir = TempDir::new().unwrap();
     let addr = format!("127.0.0.1:{}", closed_port());
-    let loaded = server::load(&sources(&base_env(&db, &addr), &dir), &modules).unwrap();
-    let running = serve(loaded, modules, slow_route(Duration::from_secs(1)));
+    let loaded = server::load(&sources(&base_env(&db, &addr), &dir), modules).unwrap();
+    let running = serve(loaded, slow_route(Duration::from_secs(1), &Arc::default()));
     wait_ready(&addr).await;
 
     let request = {
@@ -437,8 +479,12 @@ async fn shutdown_timeout_aborts_and_stops_modules() {
     let addr = format!("127.0.0.1:{}", closed_port());
     let mut env = base_env(&db, &addr);
     env.push(("STUBE_SERVER__SHUTDOWN_TIMEOUT", "300ms".to_owned()));
-    let loaded = server::load(&sources(&env, &dir), &modules).unwrap();
-    let running = serve(loaded, modules, slow_route(Duration::from_secs(30)));
+    let loaded = server::load(&sources(&env, &dir), modules).unwrap();
+    let handler_dropped = Arc::new(AtomicBool::new(false));
+    let running = serve(
+        loaded,
+        slow_route(Duration::from_secs(30), &handler_dropped),
+    );
     wait_ready(&addr).await;
 
     let request = {

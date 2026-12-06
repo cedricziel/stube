@@ -17,15 +17,16 @@ fn modules() -> Vec<Box<dyn Module>> {
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    let modules = modules();
-    let mut loaded =
-        match Sources::from_process().and_then(|sources| server::load(&sources, &modules)) {
-            Ok(loaded) => loaded,
-            Err(error) => {
-                report_startup_error(&error);
-                return ExitCode::from(EXIT_CONFIG);
-            }
-        };
+    let loaded = Sources::from_process()
+        .map_err(server::LoadError::from)
+        .and_then(|sources| server::load(&sources, modules()));
+    let mut loaded = match loaded {
+        Ok(loaded) => loaded,
+        Err(error) => {
+            report_startup_error(&error);
+            return ExitCode::from(EXIT_CONFIG);
+        }
+    };
     let telemetry = match Telemetry::install(
         &loaded.core.observability,
         Redactor::new(std::mem::take(&mut loaded.secrets)),
@@ -41,7 +42,7 @@ async fn main() -> ExitCode {
         tracing::warn!(%error, "OTLP exporter unavailable; traces are not exported");
     }
 
-    let exit = match server::serve(loaded, modules, axum::Router::new(), shutdown_signal()).await {
+    let exit = match server::serve(loaded, axum::Router::new(), shutdown_signal()).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             tracing::error!(%error, "server failed");

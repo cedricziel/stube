@@ -124,6 +124,13 @@ impl Health {
         })))
     }
 
+    /// Closes the pool, if startup got as far as creating it.
+    pub async fn close_database(&self) {
+        if let Some(db) = self.db.get() {
+            db.pool().close().await;
+        }
+    }
+
     /// `SELECT 1` within 2 s; a success is reused for 1 s.
     async fn database_ok(&self) -> bool {
         let Some(db) = self.db.get() else {
