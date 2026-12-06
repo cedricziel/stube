@@ -1,4 +1,4 @@
 import { defineConfig } from "vite";
-import { shellConfig } from "./build/config.ts";
+import { shellConfig } from "./vite/config.ts";
 
 export default defineConfig(shellConfig());

@@ -11,6 +11,8 @@ async function start(target: HTMLElement): Promise<void> {
     const booted = await boot({
       fetch: (input, init) => fetch(input, init),
       location,
+      storage: sessionStorage,
+      now: Date.now,
     });
     if (booted) mount(App, { target, props: { booted } });
   } catch (error) {

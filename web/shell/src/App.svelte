@@ -5,10 +5,10 @@
   let { booted }: { booted: Booted } = $props();
 </script>
 
-<div
+<main
   class="desktop"
   aria-label="Desktop of {booted.manifest.household.name}"
-></div>
+></main>
 
 <style>
   .desktop {

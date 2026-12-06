@@ -2,7 +2,7 @@ import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { build } from "vite";
-import { shellConfig, type ShellBuildOptions } from "../build/config.ts";
+import { shellConfig, type ShellBuildOptions } from "../vite/config.ts";
 
 export interface BuiltShell {
   readonly dir: string;

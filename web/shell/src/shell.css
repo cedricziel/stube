@@ -11,21 +11,14 @@ body {
   font-family: var(--font-sans);
 }
 
-/* Shown by main.ts on a browser without import maps, or after 3 s when modules never ran. */
+/* Shown by main.ts without import maps, or by assets/unsupported.js without ES modules. */
 .unsupported {
-  visibility: hidden;
+  display: none;
   max-width: 36rem;
   margin: var(--space-16) auto;
   padding: var(--space-6);
-  animation: show-unsupported 0s 3s forwards;
 }
 
 .unsupported.shown {
-  visibility: visible;
-}
-
-@keyframes show-unsupported {
-  to {
-    visibility: visible;
-  }
+  display: block;
 }

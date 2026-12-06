@@ -7,6 +7,9 @@ import type { Manifest, Session } from "./types.ts";
 export interface BootEnv {
   fetch(input: string, init?: RequestInit): Promise<Response>;
   readonly location: { readonly href: string; assign(url: string): void };
+  /** Remembers the last sign-in redirect across it (session storage). */
+  readonly storage: Pick<Storage, "getItem" | "setItem">;
+  now(): number;
 }
 
 export interface Booted {
@@ -28,11 +31,20 @@ export class BootError extends Error {
 
 const SIGNED_OUT = Symbol("signed-out");
 
-/** The return target the BFF accepts: `/` or a path under `/app` (design D16). */
+const REDIRECT_KEY = "stube-login-redirect";
+/** A 401 this soon after sending the browser to sign-in means the cookie does not stick. */
+const REDIRECT_LOOP_MS = 30_000;
+
+/**
+ * The return target the BFF accepts (design D16): a path under `/app`, or `/` with its query
+ * (`/?open=…` and `/?notifications=…` from notification links, design D2).
+ */
 export function returnTarget(href: string): string {
   const url = new URL(href);
   const isApp = url.pathname === "/app" || url.pathname.startsWith("/app/");
-  return isApp ? url.pathname + url.search + url.hash : "/";
+  if (isApp || url.pathname === "/")
+    return url.pathname + url.search + url.hash;
+  return "/";
 }
 
 export const loginUrl = (href: string): string =>
@@ -59,6 +71,13 @@ export async function boot(env: BootEnv): Promise<Booted | null> {
       ? SIGNED_OUT
       : await getJson<Manifest>(env, "/api/v1/ui/manifest");
   if (session === SIGNED_OUT || manifest === SIGNED_OUT) {
+    const last = Number(env.storage.getItem(REDIRECT_KEY));
+    if (env.now() - last < REDIRECT_LOOP_MS)
+      throw new BootError(
+        session === SIGNED_OUT ? "/bff/session" : "/api/v1/ui/manifest",
+        401,
+      );
+    env.storage.setItem(REDIRECT_KEY, String(env.now()));
     env.location.assign(loginUrl(env.location.href));
     return null;
   }
