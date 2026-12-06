@@ -9,6 +9,9 @@ use crate::{Db, DbError};
 /// Opens household transactions for one module: bound to the scope's
 /// household, outside instance scope, with the module's schema first on the
 /// `search_path` and `pg_temp` last.
+///
+/// The binding is checked at commit (see [`HouseholdTx`]); it guards against
+/// accidental setting changes by trusted native code, not deliberate ones.
 #[derive(Debug, Clone)]
 pub struct ModuleTxSource {
     db: Db,

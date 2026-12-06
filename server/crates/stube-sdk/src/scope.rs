@@ -104,12 +104,15 @@ impl TxScope {
     }
 }
 
-/// A database transaction bound to one household; every query in it sees only that
-/// household's rows.
+/// A database transaction bound to one household: row-level security limits its
+/// queries to that household's rows while the binding is in place.
 ///
 /// Before committing it reads `stube.household_id`, `stube.scope` and `search_path`
-/// back and rolls back if code in the transaction changed any of them (design D5), so
-/// a transaction moved to another household never commits.
+/// back and rolls back if any of them differs from the binding (design D5), so a
+/// transaction left in another household never commits. The check sees only the
+/// final values: it catches code that changes a setting by mistake, not code that
+/// switches and restores it on purpose. Native modules are trusted code; untrusted
+/// (WASM) guests are refused setting changes per statement (design D18).
 #[derive(Debug)]
 pub struct HouseholdTx {
     tx: Transaction<'static, Postgres>,
