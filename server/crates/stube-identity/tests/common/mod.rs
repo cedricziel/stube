@@ -16,6 +16,7 @@ use stube_db::migrate::migrate;
 use stube_db::sealer::{KeyRing, PgSealer};
 use stube_db::testing::TestDb;
 use stube_identity::authn::password::Passwords;
+use stube_identity::authn::recovery::RecoveryCodes;
 use stube_identity::clock::ManualClock;
 use stube_sdk::sealer::Sealer;
 use stube_sdk::{AccountId, HouseholdId};
@@ -26,6 +27,8 @@ pub struct Fixture {
     pub test_db: TestDb,
     /// The master key ring the sealer uses.
     pub keys: KeyRing,
+    /// The key file text of [`Self::keys`].
+    pub keys_text: zeroize::Zeroizing<String>,
     /// A sealer under [`Self::keys`].
     pub sealer: Arc<dyn Sealer>,
     /// A clock the test moves by hand.
@@ -48,15 +51,22 @@ impl Fixture {
         )
         .await
         .unwrap();
-        let (keys, _) = KeyRing::generate(1).unwrap();
+        let (keys, keys_text) = KeyRing::generate(1).unwrap();
         Self {
             test_db,
+            keys_text,
             sealer: Arc::new(PgSealer::new(keys.clone())),
             keys,
             clock: Arc::new(ManualClock::new(
                 time::OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap(),
             )),
         }
+    }
+
+    /// The recovery-code service on this database and sealer.
+    #[must_use]
+    pub fn recovery_codes(&self) -> RecoveryCodes {
+        RecoveryCodes::new(self.db().clone(), self.sealer.clone())
     }
 
     /// The password service on this database, sealer and clock.
