@@ -393,6 +393,24 @@ mod service {
     }
 
     #[tokio::test]
+    async fn gap_left_by_pruning_is_410() {
+        let log = Log::new().await;
+        let state = log.state().await;
+        for _ in 0..3 {
+            log.record(&[(id(), ChangeKind::Created)]).await;
+        }
+        // A prune removed the middle transaction only.
+        let mut tx = log.db.db().instance_tx().await.unwrap();
+        sqlx::query("DELETE FROM core.change_log WHERE seq = 2")
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+
+        assert_gone(log.since(&state, 500).await);
+    }
+
+    #[tokio::test]
     async fn epoch_mismatch_is_410_cannot_calculate_changes() {
         let log = Log::new().await;
         let state = log.state().await;

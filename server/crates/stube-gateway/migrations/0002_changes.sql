@@ -18,7 +18,9 @@ CREATE TABLE core.change_log (
   object_id    text        NOT NULL,
   -- 1 created, 2 updated, 3 destroyed.
   kind         smallint    NOT NULL CHECK (kind IN (1, 2, 3)),
-  committed_at timestamptz NOT NULL DEFAULT now(),
+  -- When the sequence number was taken, so it rises with seq and pruning by age
+  -- removes the oldest transactions first.
+  committed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   PRIMARY KEY (household_id, collection, seq, object_id)
 );
 CREATE INDEX change_log_committed_at ON core.change_log (committed_at);

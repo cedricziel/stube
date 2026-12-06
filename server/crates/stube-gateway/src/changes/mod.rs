@@ -159,18 +159,16 @@ impl Changes for PgChanges {
             }
             let since = i64::try_from(position.seq).map_err(|_| cannot_calculate())?;
             let household = tx.household();
-            let (head, oldest): (Option<i64>, Option<i64>) = sqlx::query_as(
-                "SELECT (SELECT seq FROM core.change_counters \
-                         WHERE household_id = $1 AND collection = $2), \
-                        (SELECT min(seq) FROM core.change_log \
-                         WHERE household_id = $1 AND collection = $2)",
+            let head: Option<i64> = sqlx::query_scalar(
+                "SELECT seq FROM core.change_counters \
+                 WHERE household_id = $1 AND collection = $2",
             )
             .bind(household)
             .bind(collection)
-            .fetch_one(tx.conn())
+            .fetch_optional(tx.conn())
             .await
             .map_err(|e| Problem::internal(&e))?;
-            if !retained(since, head.unwrap_or(0), oldest) {
+            if since > head.unwrap_or(0) {
                 return Err(cannot_calculate());
             }
 
@@ -187,6 +185,9 @@ impl Changes for PgChanges {
             .fetch_all(tx.conn())
             .await
             .map_err(|e| Problem::internal(&e))?;
+            if !retained(since, head.unwrap_or(0), &rows) {
+                return Err(cannot_calculate());
+            }
             let (rows, has_more) = whole_groups(rows, max_changes)?;
             let new_seq = rows.last().map_or(since, |(seq, _, _)| *seq);
             let entries = rows
@@ -219,11 +220,24 @@ impl Changes for PgChanges {
 /// A change log entry: sequence number, object id and kind code.
 type Row = (i64, String, i16);
 
-/// Whether every change after `since` is still in the log: the state is not ahead of
-/// the counter, and the log reaches back to the sequence number right after it.
-/// Sequence numbers are contiguous, one per recording transaction.
-fn retained(since: i64, head: i64, oldest: Option<i64>) -> bool {
-    since == head || (since < head && oldest.is_some_and(|oldest| oldest <= since + 1))
+/// Whether `rows`, read after the counter stood at `head`, hold every change after
+/// `since`: sequence numbers are contiguous, one per recording transaction, so a gap
+/// (or no rows while the counter is ahead) means pruning removed some. Checking the
+/// rows themselves, not the oldest retained entry, also catches a prune that commits
+/// between the two reads.
+fn retained(since: i64, head: i64, rows: &[Row]) -> bool {
+    if rows.is_empty() {
+        return since >= head;
+    }
+    let mut expected = since + 1;
+    for (seq, _, _) in rows {
+        if *seq == expected {
+            expected += 1;
+        } else if *seq != expected - 1 {
+            return false;
+        }
+    }
+    true
 }
 
 /// The rows of the whole sequence groups that fit in `max`, and whether more follow.
