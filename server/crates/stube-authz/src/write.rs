@@ -393,6 +393,42 @@ impl TupleRow {
     }
 }
 
+/// The ACL epoch of the transaction's household (R70, D16); there is no way to name
+/// another household. A visibility tuple that passed its expiry since the last read
+/// moves the epoch once, as deleting it would, before the prune removes it.
+///
+/// # Errors
+///
+/// [`AuthzError::Internal`] when the database fails.
+pub async fn acl_epoch(tx: &mut HouseholdTx, schema: &CompiledSchema) -> Result<u64, AuthzError> {
+    let household = tx.household();
+    let folded: Option<i64> = sqlx::query_scalar(
+        "UPDATE core.authz_revisions r \
+            SET acl_epoch = acl_epoch + 1, expiry_watermark = now() \
+          WHERE r.household_id = $1 AND EXISTS ( \
+            SELECT 1 FROM core.authz_tuples t \
+             WHERE t.household_id = $1 AND t.relation = ANY($2) \
+               AND t.expires_at > r.expiry_watermark AND t.expires_at <= now()) \
+         RETURNING acl_epoch",
+    )
+    .bind(household)
+    .bind(schema.visibility_relations())
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(internal)?;
+    let epoch = match folded {
+        Some(epoch) => Some(epoch),
+        None => {
+            sqlx::query_scalar("SELECT acl_epoch FROM core.authz_revisions WHERE household_id = $1")
+                .bind(household)
+                .fetch_optional(tx.conn())
+                .await
+                .map_err(internal)?
+        }
+    };
+    Ok(epoch.map_or(0, i64::cast_unsigned))
+}
+
 impl Changed {
     fn note(&mut self, key: &TupleKey) {
         self.relations
@@ -1021,6 +1057,61 @@ mod tests {
             .unwrap();
         assert_eq!(epoch(&mut tx).await, 3);
     }
+
+    #[tokio::test]
+    async fn module_reads_acl_epoch_that_rises_after_share() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let schema = test_schema();
+        let mut tx = fx.tx(h).await;
+        let before = super::acl_epoch(&mut tx, &schema).await.unwrap();
+        tx.commit().await.unwrap();
+
+        let mut tx = fx.tx(h).await;
+        let add = [TupleWrite::permanent(TupleKey::new(
+            folder(),
+            "viewer",
+            account(),
+        ))];
+        super::write(&mut tx, &schema, &actor(h), &add, &[])
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+
+        let mut tx = fx.tx(h).await;
+        assert!(super::acl_epoch(&mut tx, &schema).await.unwrap() > before);
+    }
+
+    #[tokio::test]
+    async fn acl_epoch_of_other_household_not_readable() {
+        let fx = Fixture::new().await;
+        let a = fx.household("A").await;
+        let b = fx.household("B").await;
+        let schema = test_schema();
+        let mut tx = fx.tx(b).await;
+        for _ in 0..3 {
+            super::remove_object(&mut tx, &schema, &actor(b), &folder())
+                .await
+                .unwrap();
+        }
+        tx.commit().await.unwrap();
+
+        let mut tx = fx.tx(a).await;
+        assert_eq!(super::acl_epoch(&mut tx, &schema).await.unwrap(), 0);
+        // Not even by asking for B's row directly.
+        let foreign: Option<i64> = sqlx::query_scalar(
+            "SELECT acl_epoch FROM core.authz_revisions WHERE household_id = $1",
+        )
+        .bind(b)
+        .fetch_optional(tx.conn())
+        .await
+        .unwrap();
+        assert_eq!(foreign, None);
+        let mut tx = fx.tx(b).await;
+        assert_eq!(super::acl_epoch(&mut tx, &schema).await.unwrap(), 3);
+    }
+
+    /// Writes `key` expiring in 300 ms, reads the epoch before and after expiry in
 
     #[tokio::test]
     async fn share_bumps_acl_epoch() {
