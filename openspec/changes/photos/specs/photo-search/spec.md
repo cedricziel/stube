@@ -8,7 +8,7 @@ Makes photos, videos and albums findable by text, place, camera, people and (whe
 
 ### Requirement: Assets and albums are search documents
 
-Photos SHALL declare search sources for `photos/asset` and `photos/album` (permission `view`) and submit a document in every changing transaction. Asset documents SHALL hold description, file name, folder, place names, camera, person names and capture month; facets `kind`, `year`, `country`, `camera`, `person`; and the embedding when present and `semantic_search` is on. Motion partners and trashed assets SHALL not be returned.
+Photos SHALL declare search sources for `photos/asset` and `photos/album` (permission `view`) and submit a document in every changing transaction. Asset documents SHALL hold description, file name, folder, place names, camera, person names from the hook and capture month; facets `kind`, `year`, `country`, `camera`, `person`; and the embedding when present and `semantic_search` is on. Motion partners and trashed assets SHALL not be returned.
 
 #### Scenario: Find by place
 
@@ -18,7 +18,7 @@ Photos SHALL declare search sources for `photos/asset` and `photos/album` (permi
 #### Scenario: Find by person name
 
 - **WHEN** a member searches "Grandma"
-- **THEN** visible photos with a face assigned to the person "Grandma" are returned
+- **THEN** visible photos whose `document_extras` name the person "Grandma" are returned
 
 #### Scenario: Invisible photo
 
@@ -66,36 +66,41 @@ Photos SHALL declare search sources for `photos/asset` and `photos/album` (permi
 
 ### Requirement: Intelligence hook
 
-The photos crate SHALL define the `PhotoIntelligence` extension point: an optional embedding space and face model, its own contributions, and a call with the household's wants in the transaction that stores a preview. Embeddings and faces SHALL enter only through `PhotosStore`, which validates the space and dimension, re-submits the search document and never overwrites manual or rejected faces. Without an implementation everything but semantic search and people SHALL work.
+The photos crate SHALL define `PhotoIntelligence`, the only coupling to photo-intelligence: `preview_ready()` with the household's wants when a preview is stored, `asset_deleted()`, search-document extras, named face regions, the person filter and the status section. Photo-intelligence SHALL touch Photos data only through `PhotosStore`. Without an implementation everything but semantic search and people SHALL work.
 
 #### Scenario: Preview triggers analysis
 
 - **WHEN** an asset's preview is stored in a household with `semantic_search` on and `face_recognition` off
-- **THEN** the implementation is called with `embedding` wanted and `faces` not wanted, in the same transaction
+- **THEN** the implementation's `preview_ready` is called with `embedding` wanted and `faces` not wanted, in the same transaction
+
+#### Scenario: Extras reach search
+
+- **WHEN** photo-intelligence calls `PhotosStore::resubmit_documents` after storing an embedding and naming a person
+- **THEN** the asset's search document is re-submitted at a higher revision with the embedding and the person name from `document_extras`
 
 #### Scenario: Wrong dimension
 
-- **WHEN** an implementation stores a 768-component vector for a space declared with dimension 512
-- **THEN** the store call fails with a validation problem and nothing is stored
-
-#### Scenario: Embedding reaches search
-
-- **WHEN** an embedding is stored for an asset
-- **THEN** the asset's search document is re-submitted with the embedding at a higher revision
+- **WHEN** `document_extras` returns a 768-component vector for a space declared with dimension 512
+- **THEN** the document is submitted without the embedding and the mismatch is logged
 
 #### Scenario: No implementation
 
 - **WHEN** the server is built without the `intelligence` feature
-- **THEN** `GET /api/photos/v1/status` reports `semantic` and `faces` as null and every other Photos endpoint works
+- **THEN** `GET /api/photos/v1/status` reports `intelligence` as null and every other Photos endpoint works
 
 #### Scenario: Semantic search turned off
 
 - **WHEN** a household admin sets `semantic_search` to false and reindexes
-- **THEN** no embedding is requested for new assets and asset documents carry no embeddings
+- **THEN** `preview_ready` is called with `embedding` false and asset documents carry no embeddings
 
 ### Requirement: Status endpoint
 
-`GET /api/photos/v1/status` and `photos_status` SHALL report the intelligence capabilities, the household settings in effect, whether geocoding is available, the stored derivative formats, and the numbers of pending and failed assets in the caller's library.
+`GET /api/photos/v1/status` and `photos_status` SHALL be the one Photos status endpoint: household settings in effect, geocoding availability, stored derivative formats, pending and failed counts of the caller's library, and an `intelligence` section filled by the hook's `status` (null without an implementation).
+
+#### Scenario: Intelligence section
+
+- **WHEN** photo-intelligence is installed and its worker is down
+- **THEN** the status contains the `intelligence` section as the hook returns it, and the rest of the status is unaffected
 
 #### Scenario: Processing backlog
 

@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Produces the thumbnails, previews, poster frames, placeholders and face crops every Photos client shows, safely from untrusted media, as derived blobs owned and purged by Photos.
+Produces the thumbnails, previews, poster frames, and placeholders every Photos client shows, safely from untrusted media, as derived blobs owned and purged by Photos.
 
 ## ADDED Requirements
 
@@ -119,7 +119,7 @@ Pixel decoding SHALL run in child processes with `decode_memory`, `decode_timeou
 
 ### Requirement: Derived data is purged with its owner
 
-Derivatives, Stube sidecars and face crops SHALL be released when their asset or person is deleted, and SHALL be released through blob-storage's module purge when the household purges Photos data. They SHALL be charged to the household, not to an account.
+Derivatives and Stube sidecars SHALL be released when their asset is deleted, and SHALL be released through blob-storage's module purge when the household purges Photos data. They SHALL be charged to the household, not to an account.
 
 #### Scenario: Module purge
 

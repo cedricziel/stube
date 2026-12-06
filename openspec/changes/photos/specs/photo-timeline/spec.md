@@ -8,7 +8,7 @@ Gives every member a fast, scrubbable timeline of the photos and videos they can
 
 ### Requirement: The timeline contains the caller's library
 
-A principal's timeline SHALL contain the assets on which it holds `library` (from `view` on the source file), minus trashed assets, motion partners and the caller's archived and hidden assets; views `favourites`, `archive` and `hidden` SHALL select by the caller's state. With `timeline_include_shared` false only assets whose file the caller owns SHALL be included. Album-only access SHALL NOT put an asset in the timeline.
+A principal's timeline SHALL contain the assets on which it holds `library` (from `view` on the source file), minus trashed assets, motion partners and the caller's archived and hidden assets; views `favourites`, `archive` and `hidden` SHALL select by the caller's state. Album-only access SHALL NOT put an asset in the timeline.
 
 #### Scenario: Shared household folder
 
@@ -24,11 +24,6 @@ A principal's timeline SHALL contain the assets on which it holds `library` (fro
 
 - **WHEN** member A uploads a photo to A's private folder
 - **THEN** it never appears in member B's timeline, buckets, counts or etags
-
-#### Scenario: Only own photos
-
-- **WHEN** member B sets `timeline_include_shared` to false
-- **THEN** B's timeline contains only assets whose file B owns
 
 #### Scenario: Unshared folder disappears
 

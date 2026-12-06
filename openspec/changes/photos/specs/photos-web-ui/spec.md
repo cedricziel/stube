@@ -8,7 +8,7 @@ Defines how the Photos web module behaves inside the Stube web desktop and on ph
 
 ### Requirement: The Photos bundle uses only the module contract
 
-The Photos web UI SHALL be an ES module bundle embedded in the `stube-photos` crate exporting `mount(el, ctx) -> { unmount() }`, SHALL call the server only through `ctx` (the shell's authenticated API access), SHALL take colours, type and spacing only from design-token roles, and SHALL not import the shell. Several Photos windows SHALL work at once, each with its own route and title.
+The Photos web UI SHALL be an ES module bundle embedded in the `stube-photos` crate exporting `mount(el, ctx) -> { unmount() }`, SHALL use only client-architecture's `ModuleContext` members (`ctx.api`, `ctx.route`, `ctx.navigate`, `ctx.window.setTitle`, `ctx.objects.open`, `ctx.dnd`, `ctx.events`, `ctx.session`, …), SHALL take colours, type and spacing only from design-token roles, and SHALL not import the shell. Several Photos windows SHALL work at once, each with its own route and title.
 
 #### Scenario: Two windows
 
@@ -89,7 +89,7 @@ The viewer SHALL show the preview first and the original when zoomed past 100 % 
 
 ### Requirement: Albums, map, people and search views
 
-The module SHALL provide albums (create, rename, delete, share dialog over the core share endpoints, add by picker or by dropping `photos/asset` objects), a map (clusters over the offline basemap or configured tiles), people (rename, hide, merge by selection or drag with confirmation, "Not this person") and search views. With face recognition off the people view SHALL explain that an admin can turn it on.
+The module SHALL provide albums (create, rename, delete, share dialog over the core share endpoints, add by picker or by dropping `photos/asset` or `files/file` objects), a map, people on photo-intelligence's `/api/photos/v1/persons` API (rename, hide, merge with confirmation, "Not this person"; hidden for guests and without photo-intelligence) and search views. With face recognition off the people view SHALL explain that an admin can turn it on.
 
 #### Scenario: Drag photos into an album window
 
@@ -101,6 +101,21 @@ The module SHALL provide albums (create, rename, delete, share dialog over the c
 - **WHEN** the album is view-only for the member
 - **THEN** the drop target is not offered
 
+#### Scenario: Drop an image file from Files
+
+- **WHEN** a member drops two `files/file` images and one PDF from a Files window onto an album they can edit
+- **THEN** the two images are mapped to their assets with `GET /api/photos/v1/assets/by-file/{id}` and added, and the PDF is skipped with a toast
+
+#### Scenario: Photos dragged to Files
+
+- **WHEN** a member drags a photo tile onto a Files folder window
+- **THEN** the drag payload carries both the `photos/asset` id and its `files/file` id, so Files accepts the drop
+
+#### Scenario: Guest sees no People
+
+- **WHEN** a guest opens Photos
+- **THEN** the People tab and person chips are not shown
+
 #### Scenario: Merge by drag
 
 - **WHEN** a member drops person P2 onto "Grandma" and confirms
@@ -111,14 +126,33 @@ The module SHALL provide albums (create, rename, delete, share dialog over the c
 - **WHEN** face recognition is off
 - **THEN** the people view shows the explanation and no person grid
 
+### Requirement: Map runs under the shell's content security policy
+
+The map view SHALL use MapLibre GL's CSP build with its worker served as a same-origin file of the Photos bundle and its stylesheet as a bundle CSS file, so it works under the shell's `worker-src 'self'` and `style-src 'self'` without `blob:` workers or inline styles, and SHALL request tiles only from Photos' own routes or the admin-configured tile URL.
+
+#### Scenario: Map under the shell CSP
+
+- **WHEN** the map view opens in the shell with its production CSP
+- **THEN** the map renders, the console reports no CSP violation, and no worker is created from a `blob:` URL
+
+#### Scenario: No third-party requests by default
+
+- **WHEN** no tile URL is configured and a member pans the map
+- **THEN** every request goes to the Stube origin
+
 ### Requirement: Public shared album and phone layout
 
-Opened through a share link, the module SHALL render only the shared album and its viewer, without navigation, people or (unless allowed) location, with a download button only when the album allows downloads. At phone width the module SHALL use a bottom tab bar (Timeline, Albums, People, Map, Search), 3–4 grid columns, and a draggable scrubber thumb.
+Opened through client-architecture's public share page, the module SHALL render only the shared album and its viewer, or the single shared photo, without navigation, people or location (album location only when allowed), with a download button only when allowed. At phone width the module SHALL use a bottom tab bar (Timeline, Albums, People, Map, Search), 3–4 grid columns, and a draggable scrubber thumb.
 
 #### Scenario: Outsider opens a link
 
 - **WHEN** an outsider opens a viewer share link to an album with downloads disabled
 - **THEN** they see the album grid and viewer with no download button and no other Photos navigation
+
+#### Scenario: Single shared photo
+
+- **WHEN** an outsider opens a single-asset link
+- **THEN** they see that photo with a download button and no location
 
 #### Scenario: Expired link
 

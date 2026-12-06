@@ -2,179 +2,77 @@
 
 ## Purpose
 
-Gives households that opt in a "People" view: persons built from faces that photo-intelligence detects and clusters, which members can name, merge, hide and correct, and which the household can delete entirely, over REST and MCP.
+Connects Photos to the persons and faces that photo-intelligence owns: the household face settings, the `person=` filter on Photos listings, and face names in XMP sidecars and exports, all through the in-crate `PhotoIntelligence` hook. Person and face data, endpoints, tools and events are specified by photo-intelligence.
 
 ## ADDED Requirements
 
-### Requirement: Face recognition is opt-in per household
+### Requirement: Household face and semantic settings
 
-Household setting `face_recognition` SHALL default to false and be changed only by principals with `core/household#manage` through core settings. While it is false, or no intelligence implementation is compiled in, Photos SHALL not request face analysis, `GET /api/photos/v1/people` SHALL return `enabled: false` with no items, and face and person mutations SHALL answer 409 with problem type `urn:stube:problem:photos:faces-disabled`.
+Photos SHALL declare the household settings `face_recognition` (default false) and `semantic_search` (default true), changeable only by principals with `core/household#manage` through core settings, and SHALL pass them to the intelligence hook as the wants of each `preview_ready` call.
 
 #### Scenario: Default off
 
-- **WHEN** a new household indexes 500 photos
-- **THEN** no face analysis is requested and the people list reports `enabled: false`
+- **WHEN** a new household indexes 500 photos with photo-intelligence installed
+- **THEN** every `preview_ready` call carries `faces` false and `embedding` true
 
-#### Scenario: Member cannot turn it on
+#### Scenario: Member cannot turn faces on
 
-- **WHEN** a member without `manage` patches the household setting `face_recognition` to true
+- **WHEN** a member without `manage` patches `face_recognition` to true
 - **THEN** the response is 403 with problem type `urn:stube:problem:forbidden`
 
-#### Scenario: Mutation while off
+#### Scenario: Retried settings change
 
-- **WHEN** a member renames a person while `face_recognition` is false
-- **THEN** the response is 409 with problem type `urn:stube:problem:photos:faces-disabled`
+- **WHEN** an admin sends the same settings patch twice with `Idempotency-Key: "f1"`
+- **THEN** the second response replays the first
 
-### Requirement: Persons are visible through visible faces
+### Requirement: Photos declares no person or face data
 
-`photos/person` SHALL give household viewers `view` and members `edit`, and a person SHALL be readable by a principal only when one of its faces is on an asset the principal can view (else 404). Share-link principals SHALL never see persons or faces. The people and faces endpoints and tools SHALL apply the same rules, and list the caller's hidden persons only with `include_hidden=true`.
+Photos SHALL NOT declare the `photos/person` authorization type, a person resolver, person events, person or face endpoints, person or face MCP tools, or tables for persons, faces or embeddings; these are photo-intelligence's, and Photos SHALL reach them only through the `PhotoIntelligence` hook.
 
-#### Scenario: Person from a shared photo
+#### Scenario: Contribution check
 
-- **WHEN** member B can view one photo containing "Grandma" and the household has 300 photos of her
-- **THEN** B sees the person "Grandma", and listing her assets returns only the photos B can view
+- **WHEN** the server starts with Photos built without the `intelligence` feature
+- **THEN** no `photos/person` type, no `/api/photos/v1/persons` route and no person tool is registered
 
-#### Scenario: Person only on private photos
+### Requirement: Person filter
 
-- **WHEN** a person's faces are all on member A's private photos
-- **THEN** member B's people list does not contain the person and `GET /api/photos/v1/people/{id}` answers B with 404 `urn:stube:problem:not-found`
+`GET /api/photos/v1/assets`, `GET /api/photos/v1/search` and the matching MCP tools SHALL accept `person=<person global id>` and SHALL return only assets that the hook reports for that person under photo-intelligence's visibility rules for the caller and that are in the caller's visible set. A person not visible to the caller, or any person when no intelligence implementation is installed, SHALL answer 404 with problem type `urn:stube:problem:not-found`.
 
-#### Scenario: Link principal
+#### Scenario: Photos of Grandma
 
-- **WHEN** a share-link principal requests `/api/photos/v1/people`
-- **THEN** the response is 403 with problem type `urn:stube:problem:forbidden`
+- **WHEN** a member filters by the person "Grandma" who appears in 300 household photos, 40 of which the member can view
+- **THEN** the response contains those 40 assets only
 
-#### Scenario: Hidden persons
+#### Scenario: Guest
 
-- **WHEN** a member hid a person and lists people without `include_hidden=true`
-- **THEN** the person is absent for that member and still present for others
+- **WHEN** a guest filters by a person
+- **THEN** the response is 404 with problem type `urn:stube:problem:not-found`, because guests do not see persons
+
+#### Scenario: Without photo-intelligence
+
+- **WHEN** the server has no intelligence implementation and a member sends `person=`
+- **THEN** the response is 404 with problem type `urn:stube:problem:not-found`
 
 #### Scenario: REST and MCP agree
 
-- **WHEN** a member calls `photos_list_people` and `GET /api/photos/v1/people`
-- **THEN** both return the same persons in the same order
+- **WHEN** a member calls `photos_list_assets` with `{"person": "<id>"}` and the REST endpoint with the same filter
+- **THEN** both return the same asset ids
 
-### Requirement: Rename, hide and choose a cover
+### Requirement: Named faces reach sidecars and exports
 
-`PATCH /api/photos/v1/people/{id}` and `photos_update_person` SHALL set `name` (at most 100 characters, empty for unnamed) and `cover_face` for principals with person `edit`, with `If-Match` on the person revision, and `hidden` for the caller only for any principal that can see the person. A rename SHALL bump the revision, re-submit search documents of the person's assets, enqueue sidecar writes for them and publish `dev.stube.photos.person.updated`.
+When the hook reports named faces for an asset, Photos SHALL write them as MWG 2.0 face regions (`mwg-rs:Regions`, type `Face`, `mwg-rs:Name`) into the asset's Stube XMP sidecar and into the exported album sidecars, and SHALL rewrite the sidecar when the hook reports a change of names. Named MWG regions read from imported XMP SHALL be handed to the hook, and Photos SHALL store no faces itself.
 
-#### Scenario: Name a person
+#### Scenario: Rename reaches the sidecar
 
-- **WHEN** a member renames an unnamed person to "Grandma"
-- **THEN** the response is 200, searching "Grandma" finds her photos, and their Stube sidecars gain an MWG face region named "Grandma"
-
-#### Scenario: Guest cannot rename
-
-- **WHEN** a guest renames a person they can see
-- **THEN** the response is 403 with problem type `urn:stube:problem:forbidden`
-
-#### Scenario: Guest can hide for themselves
-
-- **WHEN** a guest sends `{"hidden": true}`
-- **THEN** the person is hidden for the guest only
-
-#### Scenario: Cover from an invisible face
-
-- **WHEN** the cover face is on an asset the caller cannot view
-- **THEN** the response is 400 with problem type `urn:stube:problem:validation`
-
-#### Scenario: Stale revision
-
-- **WHEN** the `If-Match` revision is outdated
-- **THEN** the response is 412 with problem type `urn:stube:problem:precondition-failed`
-
-#### Scenario: Retried rename
-
-- **WHEN** the rename is sent twice with the same `Idempotency-Key`
-- **THEN** the revision increased once
-
-### Requirement: Merge persons
-
-`POST /api/photos/v1/people/{id}/merge` and `photos_merge_people` SHALL move all faces of up to 50 source persons into the target for principals with person `edit` who can see every person named, keep the target's name unless it is empty (then the first non-empty source name), delete the sources with their authorization tuples, and publish `dev.stube.photos.person.merged` with `into` for each source. The MCP tool SHALL be destructive.
-
-#### Scenario: Merge two clusters
-
-- **WHEN** a member merges unnamed person P2 into "Grandma"
-- **THEN** P2's faces belong to "Grandma", P2 answers 404, and a `person.merged` event names "Grandma"'s id as `into`
-
-#### Scenario: Merge into itself
-
-- **WHEN** the source list contains the target id
-- **THEN** the response is 400 with problem type `urn:stube:problem:validation`
-
-#### Scenario: Source not visible
-
-- **WHEN** one source person is not visible to the caller
-- **THEN** the response is 404 with problem type `urn:stube:problem:not-found` and nothing is merged
-
-#### Scenario: Retried merge
-
-- **WHEN** the merge is retried with the same `Idempotency-Key`
-- **THEN** the response replays the first result
-
-#### Scenario: Parity
-
-- **WHEN** an agent merges persons with `photos_merge_people` after confirmation
-- **THEN** the result equals the REST representation of the target person
-
-### Requirement: Assign, correct and reject faces
-
-`PUT /api/photos/v1/faces/{id}/person` and `photos_assign_face` SHALL let a principal with `edit` on the face's asset and person `edit` assign the face to an existing person, to a new person (optionally named), or to no one. Assigned faces SHALL be marked `manual`; unassigned faces `rejected`. Automatic clustering SHALL never change manual or rejected faces. A person left with no faces SHALL be deleted.
-
-#### Scenario: Not this person
-
-- **WHEN** a member sets a face's person to `null`
-- **THEN** the face no longer counts for that person and later clustering runs do not reassign it
-
-#### Scenario: New person
-
-- **WHEN** a member assigns a face to `{"new": {"name": "Ana"}}`
-- **THEN** a person "Ana" exists with that face and `dev.stube.photos.person.created` is published
-
-#### Scenario: Album viewer cannot tag
-
-- **WHEN** a member who sees the asset only through a shared album assigns a face
-- **THEN** the response is 403 with problem type `urn:stube:problem:forbidden`
-
-#### Scenario: Retried assignment
-
-- **WHEN** the assignment is retried with the same `Idempotency-Key`
-- **THEN** one person was created
-
-### Requirement: Household can delete all face data
-
-`DELETE /api/photos/v1/faces` SHALL, for principals with `core/household#manage`, enqueue a job that deletes every face, person, per-account person state and face crop of the household and answer 202 with the job id. It SHALL be available over REST only.
-
-#### Scenario: Purge
-
-- **WHEN** a household admin deletes face data
-- **THEN** after the job runs the household has no faces, persons or face-crop blob references, and `dev.stube.photos.person.deleted` was published for each person
-
-#### Scenario: Member denied
-
-- **WHEN** a member without `manage` sends the request
-- **THEN** the response is 403 with problem type `urn:stube:problem:forbidden`
-
-#### Scenario: Retried purge
-
-- **WHEN** the request is retried with the same `Idempotency-Key`
-- **THEN** the same job id is returned
-
-#### Scenario: Not an MCP tool
-
-- **WHEN** an agent lists tools
-- **THEN** no tool deletes all face data
-
-### Requirement: Faces from sidecars and from photo-intelligence
-
-When face recognition is on, Photos SHALL import named MWG face regions from XMP as manual faces (reusing a person with the exact name or creating one) and SHALL accept detected faces and automatic assignments from the photo-intelligence implementation only through the Photos store API, which preserves manual and rejected faces overlapping a new detection.
+- **WHEN** photo-intelligence reports that a person on 12 assets was renamed to "Grandma"
+- **THEN** within a minute the 12 Stube sidecars contain an MWG face region named "Grandma"
 
 #### Scenario: Lightroom face names
 
-- **WHEN** an image's sidecar has an MWG region named "Ana"
-- **THEN** the asset has a manual face assigned to person "Ana"
+- **WHEN** an image's sidecar file has an MWG region named "Ana"
+- **THEN** the hook receives the region for that asset during extraction
 
-#### Scenario: Re-detection keeps corrections
+#### Scenario: Without photo-intelligence
 
-- **WHEN** photo-intelligence replaces an asset's faces with a newer model and a new box overlaps a manually assigned face
-- **THEN** the manual assignment is kept
+- **WHEN** no implementation is installed
+- **THEN** sidecars and exports contain no face regions

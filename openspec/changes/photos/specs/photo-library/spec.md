@@ -13,7 +13,7 @@ The `photos` module SHALL maintain exactly one `photos/asset` per image or video
 #### Scenario: New upload becomes an asset
 
 - **WHEN** Files publishes `dev.stube.files.file.created` for `Photos/Pixel 8/PXL_20260704_101500.jpg` with media type `image/jpeg`
-- **THEN** an asset with `state` `pending` exists for that file, its `source` tuple points at the file, `dev.stube.photos.asset.created` is published in the same transaction, and after the jobs run its `state` is `ready`
+- **THEN** an asset with `state` `pending` exists for that file, its `source` tuple points at the file (written in the event's scope, with no `owner` tuple), `dev.stube.photos.asset.created` is published in the same transaction, and after the jobs run its `state` is `ready`
 
 #### Scenario: Files that existed before Photos was enabled are indexed
 
@@ -61,8 +61,8 @@ An asset SHALL follow its file: a new file version SHALL re-run extraction and d
 
 #### Scenario: File deleted
 
-- **WHEN** Files publishes `file.deleted` for a file whose asset is in two albums and has three faces
-- **THEN** the asset, its album items and faces are gone, its derivative and sidecar blobs are released, `Authz::remove_object` has run for it, and `dev.stube.photos.asset.deleted` is published
+- **WHEN** Files publishes `file.deleted` for a file whose asset is in two albums
+- **THEN** the asset and its album items are gone, the intelligence hook's `asset_deleted` ran in the same transaction, its derivative and sidecar blobs are released, `Authz::remove_object` has run for it, and `dev.stube.photos.asset.deleted` is published
 
 #### Scenario: Folder moved
 
@@ -128,7 +128,7 @@ Photos SHALL extract capture time and offset, GPS, dimensions, orientation, dura
 
 #### Scenario: Edit description
 
-- **WHEN** the file's owner sends `PATCH` with `If-Match: "7"` and `{"description": "Lake Bled at dawn"}`
+- **WHEN** a member with `edit` on the file sends `PATCH` with `If-Match: "7"` and `{"description": "Lake Bled at dawn"}`
 - **THEN** the response is 200 with `revision` 8 and the description, and within a minute the asset's Stube sidecar blob contains `dc:description` "Lake Bled at dawn"
 
 #### Scenario: Stale revision
@@ -163,7 +163,7 @@ Photos SHALL extract capture time and offset, GPS, dimensions, orientation, dura
 
 ### Requirement: Stube writes XMP sidecars for every edited asset
 
-After a change to an asset's description, capture time, location, named faces or its file owner's favourite, Photos SHALL write an XMP sidecar blob with path hint `<original path>.xmp` holding those values (`xmp:Rating` 5 for the owner's favourite, MWG regions for named persons, the asset id) and release the previous one. Sidecars SHALL never be written into Files or external mounts.
+After a change to an asset's description, capture time, location or (as reported by the intelligence hook) named faces, Photos SHALL write an XMP sidecar blob with path hint `<original path>.xmp` holding those values, the original's `xmp:Rating`, MWG regions for named faces and the asset id, and release the previous one. Per-account favourites SHALL NOT be written. Sidecars SHALL never be written into Files or external mounts.
 
 #### Scenario: Recovery places the sidecar next to the original
 
@@ -225,7 +225,7 @@ After a change to an asset's description, capture time, location, named faces or
 
 #### Scenario: Owner reads an asset
 
-- **WHEN** the file owner requests the asset
+- **WHEN** a member with `view` on the file requests the asset
 - **THEN** the response is 200 with `taken_local`, `taken_at`, `location`, `camera`, `source.file` and `state.favourite`
 
 #### Scenario: Not visible
@@ -255,7 +255,7 @@ After a change to an asset's description, capture time, location, named faces or
 
 ### Requirement: Originals are streamed through Photos' authorization
 
-`GET /api/photos/v1/assets/{id}/original` SHALL stream the original bytes, read through the object-content service, with HTTP Range support, to principals with `view` on the asset; a share-link principal SHALL get it only when an album granting its access has `link_allow_download`. An unreachable source SHALL answer 503 with problem type `urn:stube:problem:photos:source-unavailable` and `Retry-After`.
+`GET /api/photos/v1/assets/{id}/original` and `/motion` SHALL stream original bytes with HTTP Range support to principals with `view` on the asset, read through `Content::read_for` with the asset as `via`; album link principals SHALL get them only when the album has `link_allow_download`. An unreachable source SHALL answer 503 with problem type `urn:stube:problem:photos:source-unavailable` and `Retry-After`.
 
 #### Scenario: Ranged video read
 
@@ -265,7 +265,7 @@ After a change to an asset's description, capture time, location, named faces or
 #### Scenario: Album viewer without file access
 
 - **WHEN** a member who sees the asset only through a shared album downloads the original
-- **THEN** the response is 200 with the bytes, although the member has no `view` on the file in Files
+- **THEN** the response is 200 with the bytes, although the member has no `view` on the file in Files, because the content service checks `view` on the asset given as `via`
 
 #### Scenario: Link without download permission
 
@@ -284,7 +284,7 @@ After a change to an asset's description, capture time, location, named faces or
 
 ### Requirement: Content-hash lookup for device backup
 
-`POST /api/photos/v1/assets/lookup` and `photos_lookup` SHALL accept up to 1 000 SHA-256 hashes and return, for each hash, the id of an asset with that content in the caller's library (`library` permission), omitting hashes with no visible match.
+`POST /api/photos/v1/assets/lookup` and `photos_lookup` SHALL accept up to 1 000 BLAKE3 hashes and return, for each hash, the id of an asset with that content in the caller's library (`library` permission), omitting hashes with no visible match.
 
 #### Scenario: Already backed up from another phone
 
@@ -312,7 +312,7 @@ After a change to an asset's description, capture time, location, named faces or
 
 #### Scenario: Retry a failed asset
 
-- **WHEN** the owner reprocesses an asset in `state` `failed` after the admin installed libheif
+- **WHEN** a member with `edit` reprocesses an asset in `state` `failed` after the admin installed libheif
 - **THEN** the response is 202 and the asset becomes `ready`
 
 #### Scenario: Viewer denied
@@ -341,7 +341,7 @@ After a change to an asset's description, capture time, location, named faces or
 
 ### Requirement: Membership removal cleans per-account data and keeps shared albums
 
-When `dev.stube.core.membership.removed` arrives, Photos SHALL delete the departed account's per-account asset and person state and SHALL transfer albums it owned to the household's earliest owner.
+When `dev.stube.core.membership.removed` arrives, Photos SHALL delete the departed account's per-account asset state and SHALL transfer albums it owned to the household's earliest owner.
 
 #### Scenario: Family album survives
 
@@ -350,7 +350,7 @@ When `dev.stube.core.membership.removed` arrives, Photos SHALL delete the depart
 
 ### Requirement: Export writes portable album folders and a library file
 
-The Photos `Exporter` SHALL write under `photos/` a `library.jsonl` with one line per asset in the export's scope, an `albums/<title> (<short id>)/` folder per album with `album.json` and one XMP sidecar per item (including the album title in `dc:subject`), and, for household exports with faces on, `people.json`. Originals SHALL be referenced by path into the archive's `files/` folder rather than duplicated. Embeddings and derivatives SHALL NOT be exported.
+The Photos `Exporter` SHALL write under `photos/` a `library.jsonl` with one line per asset in the export's scope, an `albums/<title> (<short id>)/` folder per album with `album.json` and one XMP sidecar per item (including the album title in `dc:subject` and MWG regions for named faces from the hook). Originals SHALL be referenced by path into the archive's `files/` folder rather than duplicated. Embeddings and derivatives SHALL NOT be exported.
 
 #### Scenario: Household export
 
@@ -360,7 +360,7 @@ The Photos `Exporter` SHALL write under `photos/` a `library.jsonl` with one lin
 #### Scenario: Account export excludes others' state
 
 - **WHEN** a member exports their account
-- **THEN** `library.jsonl` contains only that member's favourite, archive and hidden flags and only assets they own or that are in albums they own
+- **THEN** `library.jsonl` contains only that member's favourite, archive and hidden flags, and only assets in the member's library or in albums the member owns
 
 #### Scenario: External original not included
 
@@ -385,3 +385,27 @@ Photos SHALL publish `dev.stube.photos.asset.created`, `.updated` and `.deleted`
 
 - **WHEN** `POST /api/v1/objects/resolve` is called with an asset id the caller cannot view
 - **THEN** that id is in `not_found`
+
+### Requirement: Single assets are shared by link
+
+`photos/asset` SHALL accept share links with role `viewer`, created through authorization's share-link endpoint by principals with asset `share` (derived from `share` on the source file). A single-asset link principal SHALL see that asset, its derivatives, its motion video and its original, and never location, place names or faces.
+
+#### Scenario: Share one photo
+
+- **WHEN** a member with `share` on the file creates a viewer link for the asset and an outsider redeems it
+- **THEN** the outsider can fetch the preview and the original, and `GET /api/photos/v1/assets/{id}` has no `location` or `place`
+
+#### Scenario: Album-only viewer cannot share
+
+- **WHEN** a member who sees the asset only through a shared album creates a link for it
+- **THEN** the response is 403 with problem type `urn:stube:problem:forbidden`
+
+#### Scenario: Link limited to the asset
+
+- **WHEN** the single-asset link principal requests another asset or the bucket list
+- **THEN** the responses are 404 `urn:stube:problem:not-found` and 403 `urn:stube:problem:forbidden`
+
+#### Scenario: Retried link creation
+
+- **WHEN** the link creation is retried with the same `Idempotency-Key`
+- **THEN** one link exists
