@@ -155,14 +155,17 @@ const SWEEP_INTERVAL: std::time::Duration = std::time::Duration::from_secs(15 * 
 const ROTATION_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 
 /// The paths of identity's pages, for the binary to mount
-/// [`Identity::protocol_router`] at (axum path syntax).
+/// [`Identity::protocol_router`] at (axum path syntax). axum passes the
+/// parameters of the outer mount on to the inner router's extractors, so a
+/// parameter here is `{*rest}`, which no page route uses, and page handlers
+/// extract named structs (`tests/page_paths.rs` checks both).
 pub const PAGE_PATHS: &[&str] = &[
     "/login",
     "/login/{*rest}",
     "/logout",
     "/oauth/authorize",
     "/setup",
-    "/invite/{token}",
+    "/invite/{*rest}",
     "/account/security",
     "/account/security/{*rest}",
     "/static/{*rest}",

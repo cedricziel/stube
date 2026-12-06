@@ -24,6 +24,28 @@ impl Drop for Killed {
     }
 }
 
+/// The server on `db`, at `http://{addr}`, once it is ready.
+fn serve(db: &TestDb, dir: &tempfile::TempDir, addr: &str) -> Killed {
+    let server = Killed(
+        Command::new(env!("CARGO_BIN_EXE_stube"))
+            .current_dir(dir.path())
+            .env_clear()
+            .env("STUBE_SERVER__LISTEN", addr)
+            .env("STUBE_SERVER__PUBLIC_URL", format!("http://{addr}"))
+            .env("STUBE_SERVER__DATA_DIR", dir.path().join("data"))
+            .env("STUBE_DATABASE__URL", db.url())
+            .env("STUBE_OBSERVABILITY__ADMIN_ENABLED", "false")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    wait_for(addr, "/readyz", Duration::from_secs(60), |r| {
+        status(r) == "200"
+    });
+    server
+}
+
 /// A same-origin form POST with an empty body.
 fn post_with_origin(addr: &str, path: &str) -> String {
     use std::io::{Read as _, Write as _};
@@ -156,23 +178,7 @@ async fn api_accepts_identity_issued_token() {
     let db = TestDb::new().await.unwrap();
     let addr = format!("127.0.0.1:{}", closed_port());
     let dir = tempfile::TempDir::new().unwrap();
-    let _server = Killed(
-        Command::new(env!("CARGO_BIN_EXE_stube"))
-            .current_dir(dir.path())
-            .env_clear()
-            .env("STUBE_SERVER__LISTEN", &addr)
-            .env("STUBE_SERVER__PUBLIC_URL", format!("http://{addr}"))
-            .env("STUBE_SERVER__DATA_DIR", dir.path().join("data"))
-            .env("STUBE_DATABASE__URL", db.url())
-            .env("STUBE_OBSERVABILITY__ADMIN_ENABLED", "false")
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap(),
-    );
-    wait_for(&addr, "/readyz", Duration::from_secs(60), |r| {
-        status(r) == "200"
-    });
+    let _server = serve(&db, &dir, &addr);
 
     // A member of a household, and an access token signed with the
     // server's own key, as its token endpoint would issue it.
@@ -242,4 +248,50 @@ async fn api_accepts_identity_issued_token() {
         &format!("Cookie: __Host-stube_session={token}"),
     );
     assert_eq!(status(&cookie), "401", "{cookie}");
+}
+
+/// The invitation page through the binary's own mount of identity's pages:
+/// a path parameter of the mount must not reach the page's extractor too.
+#[tokio::test(flavor = "multi_thread")]
+async fn invite_page_served_under_the_server_mount() {
+    use std::sync::Arc;
+
+    let db = TestDb::new().await.unwrap();
+    let addr = format!("127.0.0.1:{}", closed_port());
+    let dir = tempfile::TempDir::new().unwrap();
+    let _server = serve(&db, &dir, &addr);
+
+    let unknown = get(&addr, "/invite/AbCdEf123").unwrap();
+    assert_eq!(status(&unknown), "404", "{unknown}");
+    assert!(unknown.contains("text/html"), "{unknown}");
+    assert!(
+        unknown.contains("This invitation is not valid"),
+        "{unknown}"
+    );
+
+    // A link to "Home", created by its owner.
+    let accounts = stube_identity::accounts::Accounts::new(db.db().clone());
+    let owner = accounts
+        .create(stube_identity::accounts::NewAccount::person("olga", "Olga"))
+        .await
+        .unwrap()
+        .id;
+    let household = accounts.create_household(owner, "Home").await.unwrap().id;
+    let created = stube_identity::invitations::Invitations::new(
+        db.db().clone(),
+        format!("http://{addr}").parse().unwrap(),
+        Arc::new(stube_identity::clock::SystemClock),
+    )
+    .create(household, owner, stube_sdk::Role::Member, 7, 1)
+    .await
+    .unwrap();
+    let path = created.url.strip_prefix(&format!("http://{addr}")).unwrap();
+
+    let page = get(&addr, path).unwrap();
+    assert_eq!(status(&page), "200", "{page}");
+    assert!(page.contains("Join Home"), "{page}");
+    // So does its form: an empty one is shown again, asking for a name.
+    let submit = post_with_origin(&addr, path);
+    assert_eq!(status(&submit), "422", "{submit}");
+    assert!(submit.contains("Join Home"), "{submit}");
 }
