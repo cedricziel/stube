@@ -6,10 +6,10 @@
 use std::fmt;
 use std::sync::Arc;
 
-use base64::Engine as _;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use stube_sdk::sealer::{DerivedKey, Sealer};
-use stube_sdk::{CoreProblem, Cursors, FieldError, Principal, Problem};
+use stube_sdk::sealer::Sealer;
+use stube_sdk::{Cursors, FieldError, Principal, Problem};
+
+use crate::sealed::{Binding, unbound};
 
 /// The purpose cursor keys are derived for.
 const PURPOSE: &str = "stube/cursor/v1";
@@ -27,9 +27,16 @@ impl SealedCursors {
         Self { sealer }
     }
 
-    /// The household's cursor key.
-    fn key(&self, principal: &Principal) -> DerivedKey {
-        self.sealer.derive(PURPOSE, household(principal).as_bytes())
+    /// What the caller's cursors for `op` and `query_fp` are sealed with.
+    fn binding(&self, principal: &Principal, op: &str, query_fp: [u8; 32]) -> Option<Binding> {
+        Binding::new(
+            &*self.sealer,
+            PURPOSE,
+            household(principal),
+            principal,
+            op,
+            &query_fp,
+        )
     }
 }
 
@@ -47,17 +54,12 @@ impl Cursors for SealedCursors {
         query_fp: [u8; 32],
         keyset: &serde_json::Value,
     ) -> Result<String, Problem> {
-        let Some(aad) = binding(principal, op, query_fp) else {
-            tracing::error!("a cursor was sealed for a caller without an account or link");
-            return Err(Problem::core(CoreProblem::Internal));
-        };
+        let binding = self
+            .binding(principal, op, query_fp)
+            .ok_or_else(|| unbound("cursor"))?;
         let plaintext =
             serde_json::to_vec(&Sealed { v: 1, k: keyset }).map_err(|e| Problem::internal(&e))?;
-        let sealed = self
-            .key(principal)
-            .seal(&aad, &plaintext)
-            .map_err(|e| Problem::internal(&e))?;
-        Ok(URL_SAFE_NO_PAD.encode(sealed))
+        binding.seal(&plaintext)
     }
 
     fn open(
@@ -67,12 +69,10 @@ impl Cursors for SealedCursors {
         query_fp: [u8; 32],
         cursor: &str,
     ) -> Result<serde_json::Value, Problem> {
-        let aad = binding(principal, op, query_fp).ok_or_else(refused)?;
-        let sealed = URL_SAFE_NO_PAD.decode(cursor).map_err(|_| refused())?;
         let plaintext = self
-            .key(principal)
-            .open(&aad, &sealed)
-            .map_err(|_| refused())?;
+            .binding(principal, op, query_fp)
+            .and_then(|binding| binding.open(cursor))
+            .ok_or_else(refused)?;
         let mut opened: serde_json::Value =
             serde_json::from_slice(&plaintext).map_err(|_| refused())?;
         if opened["v"] != 1 {
@@ -97,27 +97,6 @@ fn household(principal: &Principal) -> uuid::Uuid {
         .unwrap_or_default()
 }
 
-/// The caller a sealed token is bound to: the account, or the share link.
-pub(crate) fn caller(principal: &Principal) -> Option<uuid::Uuid> {
-    principal
-        .account_id()
-        .map(|account| account.uuid())
-        .or_else(|| principal.link_id().map(stube_sdk::GlobalId::uuid))
-}
-
-/// What a cursor is bound to: the caller (account or link), household, operation and
-/// query fingerprint; `None` for a caller with neither account nor link.
-fn binding(principal: &Principal, op: &str, query_fp: [u8; 32]) -> Option<Vec<u8>> {
-    let caller = caller(principal)?;
-    let mut aad = Vec::with_capacity(16 + 16 + 4 + op.len() + 32);
-    aad.extend_from_slice(caller.as_bytes());
-    aad.extend_from_slice(household(principal).as_bytes());
-    aad.extend_from_slice(&u32::try_from(op.len()).ok()?.to_be_bytes());
-    aad.extend_from_slice(op.as_bytes());
-    aad.extend_from_slice(&query_fp);
-    Some(aad)
-}
-
 /// The answer to any cursor that does not open for this request.
 fn refused() -> Problem {
     Problem::validation([FieldError::new(
@@ -132,6 +111,7 @@ mod paging;
 #[cfg(test)]
 mod tests {
     use serde_json::json;
+    use stube_sdk::CoreProblem;
 
     use super::*;
     use crate::testing::{sealer, user};

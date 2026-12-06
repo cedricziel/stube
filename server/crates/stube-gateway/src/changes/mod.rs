@@ -6,21 +6,21 @@
 //! order and a reader never passes a lower one still uncommitted. `since` reads whole
 //! sequence groups, folds them per object and leaves out what the caller may not see.
 
-use std::collections::{HashMap, HashSet};
 use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::hash::Hash;
 use std::sync::Arc;
 
-use base64::Engine as _;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use stube_sdk::problem::{CoreProblem, FieldError, Problem};
 use stube_sdk::scope::HouseholdTx;
-use stube_sdk::sealer::{DerivedKey, Sealer};
+use stube_sdk::sealer::Sealer;
 use stube_sdk::{
     BoxFuture, ChangeFilter, ChangeKind, ChangeSet, Changes, GlobalId, HouseholdId, Principal,
     SyncPosition, SyncState,
 };
+
+use crate::sealed::{Binding, unbound};
 
 /// The purpose state keys are derived for, per household (design §11).
 const PURPOSE: &str = "stube/sync-state/v1";
@@ -64,49 +64,27 @@ impl PgChanges {
         Self { sealer, epoch }
     }
 
-    /// The household's state key.
-    fn key(&self, household: HouseholdId) -> DerivedKey {
-        self.sealer.derive(PURPOSE, household.uuid().as_bytes())
-    }
-
-    /// Seals `position` for the caller, household and collection.
-    fn issue(
+    /// What the caller's states for `collection` are sealed with.
+    fn binding(
         &self,
         household: HouseholdId,
         principal: &Principal,
         collection: &str,
-        position: SyncPosition,
-    ) -> Result<SyncState, Problem> {
-        let Some(aad) = binding(household, principal, collection) else {
-            tracing::error!("a sync state was issued to a caller without an account or link");
-            return Err(Problem::core(CoreProblem::Internal));
-        };
-        let sealed = self
-            .key(household)
-            .seal(&aad, &position.encode())
-            .map_err(|e| Problem::internal(&e))?;
-        Ok(SyncState::new(URL_SAFE_NO_PAD.encode(sealed)))
+    ) -> Option<Binding> {
+        Binding::new(
+            &*self.sealer,
+            PURPOSE,
+            household.uuid(),
+            principal,
+            collection,
+            &[],
+        )
     }
+}
 
-    /// The position of a state issued to this caller for this collection; any other
-    /// state is unknown, which RFC 8620 answers like a stale one.
-    fn open(
-        &self,
-        household: HouseholdId,
-        principal: &Principal,
-        collection: &str,
-        state: &SyncState,
-    ) -> Result<SyncPosition, Problem> {
-        let aad = binding(household, principal, collection).ok_or_else(cannot_calculate)?;
-        let sealed = URL_SAFE_NO_PAD
-            .decode(state.as_str())
-            .map_err(|_| cannot_calculate())?;
-        let plaintext = self
-            .key(household)
-            .open(&aad, &sealed)
-            .map_err(|_| cannot_calculate())?;
-        SyncPosition::decode(&plaintext).ok_or_else(cannot_calculate)
-    }
+/// `position` sealed as a state.
+fn issue(binding: &Binding, position: SyncPosition) -> Result<SyncState, Problem> {
+    binding.seal(&position.encode()).map(SyncState::new)
 }
 
 impl Changes for PgChanges {
@@ -167,10 +145,11 @@ impl Changes for PgChanges {
             .fetch_optional(tx.conn())
             .await
             .map_err(|e| Problem::internal(&e))?;
-            self.issue(
-                household,
-                principal,
-                collection,
+            let binding = self
+                .binding(household, principal, collection)
+                .ok_or_else(|| unbound("sync state"))?;
+            issue(
+                &binding,
                 SyncPosition {
                     epoch,
                     seq: seq.map_or(0, i64::unsigned_abs),
@@ -196,7 +175,15 @@ impl Changes for PgChanges {
                 )]));
             }
             let household = tx.household();
-            let position = self.open(household, principal, collection, state)?;
+            // Any state not issued to this caller for this collection is unknown,
+            // which RFC 8620 answers like a stale one.
+            let binding = self
+                .binding(household, principal, collection)
+                .ok_or_else(cannot_calculate)?;
+            let position = binding
+                .open(state.as_str())
+                .and_then(|plaintext| SyncPosition::decode(&plaintext))
+                .ok_or_else(cannot_calculate)?;
             let epoch = self.epoch.acl_epoch(tx).await?;
             if position.epoch != epoch {
                 return Err(cannot_calculate());
@@ -242,10 +229,8 @@ impl Changes for PgChanges {
                 created: Vec::new(),
                 updated: Vec::new(),
                 destroyed: Vec::new(),
-                new_state: self.issue(
-                    household,
-                    principal,
-                    collection,
+                new_state: issue(
+                    &binding,
                     SyncPosition {
                         epoch,
                         seq: new_seq.unsigned_abs(),
@@ -264,37 +249,23 @@ impl Changes for PgChanges {
             // and an id left out here never comes back in a later page.
             let live = [set.created.as_slice(), set.updated.as_slice()].concat();
             if !live.is_empty() {
-                let visible: HashSet<GlobalId> = filter
-                    .visible(tx, principal, &live)
-                    .await?
-                    .into_iter()
-                    .collect();
-                set.created.retain(|id| visible.contains(id));
-                set.updated.retain(|id| visible.contains(id));
+                let visible = filter.visible(tx, principal, &live).await?;
+                keep(&mut set.created, &visible);
+                keep(&mut set.updated, &visible);
             }
             if !set.destroyed.is_empty() {
-                let was_visible: HashSet<GlobalId> = filter
-                    .was_visible(tx, principal, &set.destroyed)
-                    .await?
-                    .into_iter()
-                    .collect();
-                set.destroyed.retain(|id| was_visible.contains(id));
+                let was_visible = filter.was_visible(tx, principal, &set.destroyed).await?;
+                keep(&mut set.destroyed, &was_visible);
             }
             Ok(set)
         })
     }
 }
 
-/// What a state is bound to: the caller (account or link), household and
-/// length-prefixed collection; `None` for a caller with neither account nor link.
-fn binding(household: HouseholdId, principal: &Principal, collection: &str) -> Option<Vec<u8>> {
-    let caller = crate::cursors::caller(principal)?;
-    let mut aad = Vec::with_capacity(16 + 16 + 4 + collection.len());
-    aad.extend_from_slice(caller.as_bytes());
-    aad.extend_from_slice(household.uuid().as_bytes());
-    aad.extend_from_slice(&u32::try_from(collection.len()).ok()?.to_be_bytes());
-    aad.extend_from_slice(collection.as_bytes());
-    Some(aad)
+/// Leaves in `ids` only those in `allowed`.
+fn keep(ids: &mut Vec<GlobalId>, allowed: &[GlobalId]) {
+    let allowed: HashSet<&GlobalId> = allowed.iter().collect();
+    ids.retain(|id| allowed.contains(id));
 }
 
 /// A change log entry: sequence number, object id and kind code.

@@ -18,6 +18,7 @@ mod migrations;
 mod ratelimit;
 mod request_id;
 mod scope;
+mod sealed;
 mod sweeper;
 mod table;
 mod web_session;
