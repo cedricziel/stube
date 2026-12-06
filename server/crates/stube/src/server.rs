@@ -167,6 +167,7 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
     let mut registry = Registry::default();
     registry.provide(Capability::Db);
     registry.provide(Capability::Authz);
+    registry.provide(Capability::Blobs);
     let identity_api = stube_identity::api::ApiHandle::default();
     let manifest = stube_web::manifest::ManifestHandle::default();
     registry.register_core(Box::new(core_module(&identity_api, &manifest)))?;
@@ -304,7 +305,7 @@ pub async fn serve(
         }
     };
 
-    let startup::Started { db, sealer, .. } = tokio::select! {
+    let started = tokio::select! {
         result = startup::start(&core, &health, module_migrations(&order), &blobs_config) => match result {
             Ok(started) => started,
             Err(error) => {
@@ -323,7 +324,7 @@ pub async fn serve(
         }
     };
 
-    let services = shared_services(db, sealer, &registry, &modules_config, &metrics, authz);
+    let services = shared_services(started, &registry, &modules_config, &metrics, authz);
     manifest.start(services.db.clone(), manifest_build);
     let mut started = Vec::new();
     let identity = (&core, &identity_config, (&identity_pages, &identity_api));

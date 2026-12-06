@@ -29,7 +29,7 @@ Each numbered group is one PR of under ~500 changed lines. This is change 7, and
 - [x] 4.3 Implement the decide, publish and finish commit (pending row, publish outside the lock, flip to present, claim, charge); prove with `same_bytes_twice_in_household_store_one_object`, `same_bytes_in_two_households_store_two_objects` and `commit_holds_no_lock_or_transaction_while_publishing`
 - [x] 4.4 Implement healing and dedup with a `head` check; prove with `commit_rewrites_corrupt_blob_and_marks_present` and `dedup_with_missing_object_rewrites_it`
 - [x] 4.5 Implement `Blobs::put` returning a `PutReceipt`; prove with `put_with_wrong_expected_hash_fails_digest_mismatch_and_stores_nothing`
-- [ ] 4.6 Register the `Blobs` implementation with the server, one handle bound to each module id that declares the `blobs` capability; prove with `server_binds_blobs_handle_per_module_id`
+- [x] 4.6 Register the `Blobs` implementation with the server, one handle bound to each module id that declares the `blobs` capability; prove with `server_binds_blobs_handle_per_module_id`
 
 ## 5. Reference, release and charges
 

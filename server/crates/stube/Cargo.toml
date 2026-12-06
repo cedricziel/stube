@@ -42,6 +42,9 @@ url = { version = "2.5.9", features = ["serde"] }
 workspace = true
 
 [dev-dependencies]
+stube-blobs = { workspace = true, features = ["testing"] }
+bytes = "1.12.2"
+futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
 http-body-util = "0.1.5"
 opentelemetry-proto = { version = "0.33.1", default-features = false, features = ["gen-tonic", "trace"] }
 opentelemetry_sdk = { version = "0.33.1", default-features = false, features = ["trace", "testing"] }

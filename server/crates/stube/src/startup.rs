@@ -272,11 +272,11 @@ pub async fn start(
         .clone()
         .unwrap_or_else(|| data_dir.join("master.key"));
     let ring = master_key::open_key_ring(&db, &key_file).await?;
-    let blobs = stube_blobs::Backend::open(blobs, data_dir).await?;
+    let backend = stube_blobs::Backend::open(blobs, data_dir).await?;
     Ok(Started {
+        blobs: stube_blobs::store::BlobStore::new(db.clone(), backend, blobs.into()),
         db,
         sealer: stube_db::sealer::PgSealer::new(ring),
-        blobs,
     })
 }
 
@@ -287,8 +287,8 @@ pub struct Started {
     pub db: Db,
     /// The instance sealer.
     pub sealer: stube_db::sealer::PgSealer,
-    /// The probed blob backend.
-    pub blobs: stube_blobs::Backend,
+    /// The blob store over the probed backend.
+    pub blobs: stube_blobs::store::BlobStore,
 }
 
 /// Retries `SELECT 1` with backoff until it succeeds or `timeout` passes.
