@@ -35,5 +35,6 @@ export function startDesktop(target: HTMLElement, booted: Booted): void {
       ...document.querySelectorAll<HTMLLinkElement>("link[rel=stylesheet]"),
     ].map((link) => link.href),
   };
-  mount(App, { target, props: { booted, shell, loaderOptions } });
+  const apple = /Mac|iPhone|iPad|iPod/.test(navigator.platform);
+  mount(App, { target, props: { booted, shell, loaderOptions, apple } });
 }

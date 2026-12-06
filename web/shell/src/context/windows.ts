@@ -109,6 +109,7 @@ export class Windows {
 
   /** The window that has focus, if any is not minimised. */
   focusedEntry(): WindowEntry | undefined {
+    this.#track();
     const top = wm.focused(this.#desktop);
     return top && this.#entries.get(top.id);
   }
@@ -212,8 +213,14 @@ export class Windows {
     this.#patch(id, { title });
   }
 
+  /** Only positive counts show; they are rounded down, and anything else clears the badge. */
   setBadge(id: string, badge: number | null): void {
-    this.#patch(id, { badge });
+    this.#patch(id, {
+      badge:
+        badge !== null && Number.isFinite(badge) && badge >= 1
+          ? Math.floor(badge)
+          : null,
+    });
   }
 
   /** Moves a window to a module-relative path such as `/folder/x?view=grid`. */
