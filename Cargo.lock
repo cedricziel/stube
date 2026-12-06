@@ -3811,11 +3811,17 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "sqlx",
+ "stube-db",
+ "stube-identity",
  "stube-sdk",
  "thiserror 2.0.21",
+ "time",
  "tokio",
  "tower",
+ "tracing",
  "url",
+ "uuid",
 ]
 
 [[package]]

@@ -89,13 +89,19 @@ async fn bff_session_without_cookie_is_signed_out() {
         response.contains("urn:stube:problem:unauthenticated"),
         "{response}"
     );
-    // The shell's redirect target exists, and follows no return target yet.
+    // The shell's redirect target starts a sign-in at identity as `stube-web`.
     let login = tokio::task::spawn_blocking(move || {
         get(&addr, "/bff/login?return_to=%2Fapp%2Ffiles").unwrap()
     })
     .await
     .unwrap();
-    assert!(login.starts_with("HTTP/1.1 503"), "{login}");
-    assert_eq!(header(&login, "location"), None);
+    assert!(login.starts_with("HTTP/1.1 303"), "{login}");
+    let location = header(&login, "location").unwrap();
+    assert!(location.starts_with("/oauth/authorize?"), "{location}");
+    assert!(location.contains("client_id=stube-web"), "{location}");
+    assert!(
+        header(&login, "set-cookie").is_some_and(|c| c.starts_with("__Host-stube_web_flow_")),
+        "{login}"
+    );
     running.shutdown().await.unwrap();
 }

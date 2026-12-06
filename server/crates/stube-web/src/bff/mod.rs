@@ -1,0 +1,212 @@
+//! The backend-for-frontend (design D16): browser sign-in through identity's
+//! authorization endpoint as the confidential client `stube-web`, and the web
+//! sessions behind the `__Host-stube_web` cookie.
+
+use std::sync::Arc;
+
+use axum::Router;
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use http::header::{CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, REFERRER_POLICY};
+use http::{HeaderMap, HeaderValue, StatusCode};
+use stube_db::Db;
+use stube_identity::clock::Clock;
+use stube_identity::web::WebTokenService;
+use stube_sdk::problem::{CoreProblem, Problem};
+use stube_sdk::sealer::Sealer;
+use url::Url;
+
+use crate::serve::base_headers;
+
+mod flow;
+mod login;
+mod return_to;
+
+/// The paths the BFF serves.
+pub const PATHS: [&str; 2] = ["/bff/session", "/bff/login"];
+
+const NO_STORE: HeaderValue = HeaderValue::from_static("no-store");
+
+/// What the BFF needs once the core has started.
+#[derive(Clone)]
+#[non_exhaustive]
+pub struct BffServices {
+    /// The database.
+    pub db: Db,
+    /// The master key's sealer.
+    pub sealer: Arc<dyn Sealer>,
+    /// Identity's in-process token service for `stube-web`.
+    pub tokens: WebTokenService,
+    /// `server.public_url`.
+    pub public_url: Url,
+    /// The instance-enabled modules, whose scopes a household sign-in requests.
+    pub modules: Vec<String>,
+    /// The clock.
+    pub clock: Arc<dyn Clock>,
+}
+
+impl std::fmt::Debug for BffServices {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BffServices")
+            .field("public_url", &self.public_url.as_str())
+            .field("modules", &self.modules)
+            .finish_non_exhaustive()
+    }
+}
+
+impl BffServices {
+    /// The BFF's services.
+    #[must_use]
+    pub fn new(
+        db: Db,
+        sealer: Arc<dyn Sealer>,
+        tokens: WebTokenService,
+        public_url: Url,
+        modules: Vec<String>,
+        clock: Arc<dyn Clock>,
+    ) -> Self {
+        Self {
+            db,
+            sealer,
+            tokens,
+            public_url,
+            modules,
+            clock,
+        }
+    }
+
+    /// The public URL without a trailing slash, the issuer.
+    fn origin(&self) -> &str {
+        self.public_url.as_str().trim_end_matches('/')
+    }
+}
+
+pub(crate) fn router(services: BffServices) -> Router {
+    Router::new()
+        .route("/bff/session", get(session))
+        .route("/bff/login", get(login::login))
+        .with_state(Arc::new(services))
+}
+
+/// `GET /bff/session`: `401 unauthenticated` until web sessions are stored.
+async fn session() -> Response {
+    let mut response = Problem::core(CoreProblem::Unauthenticated).into_response();
+    let headers = response.headers_mut();
+    base_headers(headers);
+    // A session answer is per browser and must never be reused.
+    headers.insert(CACHE_CONTROL, NO_STORE);
+    response
+}
+
+/// The cookies of a request, in order, as `(name, value)`.
+fn cookies(headers: &HeaderMap) -> impl Iterator<Item = (&str, &str)> {
+    headers
+        .get_all(http::header::COOKIE)
+        .into_iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .filter_map(|pair| {
+            let (name, value) = pair.trim().split_once('=')?;
+            Some((name.trim(), value.trim()))
+        })
+}
+
+/// A `Set-Cookie` value for a `__Host-` cookie.
+fn set_cookie(name: &str, value: &str, max_age: i64, same_site: &str) -> Option<HeaderValue> {
+    HeaderValue::from_str(&format!(
+        "{name}={value}; Path=/; Max-Age={max_age}; HttpOnly; Secure; SameSite={same_site}"
+    ))
+    .ok()
+}
+
+/// The headers every BFF answer carries: never stored, never framed.
+fn page_headers(headers: &mut HeaderMap) {
+    base_headers(headers);
+    headers.insert(CACHE_CONTROL, NO_STORE);
+    headers.insert(REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+}
+
+/// An HTML page with `status`, under [`STATIC_CSP`] unless `headers`
+/// carries a policy of its own.
+fn html(status: StatusCode, mut headers: HeaderMap, body: String) -> Response {
+    page_headers(&mut headers);
+    headers.insert(
+        CONTENT_TYPE,
+        HeaderValue::from_static("text/html; charset=utf-8"),
+    );
+    headers
+        .entry(CONTENT_SECURITY_POLICY)
+        .or_insert(HeaderValue::from_static(STATIC_CSP));
+    (status, headers, body).into_response()
+}
+
+/// An HTML page that fails closed: no script, no style, no form.
+const STATIC_CSP: &str =
+    "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+/// The page a sign-in that cannot start or finish shows.
+fn failure_page(status: StatusCode, headers: HeaderMap, reason: Option<&str>) -> Response {
+    let reason = reason.map_or(String::new(), |r| format!("<p>{r}</p>\n"));
+    let body = format!(
+        "<!doctype html>\n<html lang=\"en\">\n<meta charset=\"utf-8\">\n\
+         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
+         <title>Sign-in failed</title>\n<h1>Sign-in failed</h1>\n\
+         <p>Stube could not sign you in.</p>\n{reason}\
+         <p><a href=\"/bff/login\">Try again</a></p>\n</html>\n"
+    );
+    html(status, headers, body)
+}
+
+#[cfg(test)]
+pub(crate) mod testing {
+    //! A BFF over a database that is never contacted.
+
+    use std::sync::Arc;
+
+    use stube_db::sealer::{KeyRing, PgSealer};
+    use stube_db::{Db, DbSettings};
+    use stube_identity::clock::ManualClock;
+    use stube_identity::oauth::clients::Clients;
+    use stube_identity::oauth::token::TokenEndpoint;
+    use stube_identity::tokens::keys::SigningKeys;
+
+    use super::BffServices;
+
+    pub(crate) const NOW: i64 = 1_800_000_000;
+
+    pub(crate) fn services() -> BffServices {
+        services_with_clock().0
+    }
+
+    pub(crate) fn services_with_clock() -> (BffServices, Arc<ManualClock>) {
+        let db = Db::connect_lazy(&DbSettings {
+            url: "postgres://nobody@127.0.0.1:1/none".into(),
+            max_connections: 1,
+            acquire_timeout: std::time::Duration::from_millis(10),
+        })
+        .unwrap();
+        let (keys, _) = KeyRing::generate(1).unwrap();
+        let sealer: Arc<dyn stube_sdk::sealer::Sealer> = Arc::new(PgSealer::new(keys));
+        let clock = Arc::new(ManualClock::new(
+            time::OffsetDateTime::from_unix_timestamp(NOW).unwrap(),
+        ));
+        let public_url: url::Url = "https://home.example/".parse().unwrap();
+        let tokens = TokenEndpoint::new(
+            db.clone(),
+            Clients::new(db.clone(), clock.clone()),
+            SigningKeys::new(db.clone(), sealer.clone(), clock.clone()),
+            &public_url,
+            clock.clone(),
+        )
+        .web_token_service();
+        let services = BffServices::new(
+            db,
+            sealer,
+            tokens,
+            public_url,
+            vec!["files".into(), "music".into()],
+            clock.clone(),
+        );
+        (services, clock)
+    }
+}
