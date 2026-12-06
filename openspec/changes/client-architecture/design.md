@@ -209,7 +209,7 @@ WIT note: the contribution is plain data. A WASM module returns it as `contribut
 
 ```json
 {
-  "build": "b3:…", // hash over shell build id and every bundle's metadata
+  "build": "sha256:…", // hash over the shell's index.html and every listed module's entry
   "contract": "1.0.0",
   "runtime": { "svelte": "5.x.y" },
   "import_map": {

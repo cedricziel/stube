@@ -122,6 +122,9 @@ async fn setup_page_reachable_on_fresh_start() {
     let me = get(&addr, "/api/v1/me").unwrap();
     assert_eq!(status(&me), "401", "{me}");
     assert!(me.contains("urn:stube:problem:unauthenticated"), "{me}");
+    // So is the shell's UI manifest, which the core contributes too.
+    let manifest = get(&addr, "/api/v1/ui/manifest").unwrap();
+    assert_eq!(status(&manifest), "401", "{manifest}");
     // Other paths keep the core's problem answers.
     let missing = get(&addr, "/does-not-exist").unwrap();
     assert!(missing.contains("application/problem+json"), "{missing}");

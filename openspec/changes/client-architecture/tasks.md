@@ -75,8 +75,8 @@ Requires: core-foundation group 5 ("Contributions registry and core pseudo-modul
 
 Requires: core-foundation group 17 ("Household modules: REST and MCP (`stube`)"); api-gateway group 7 ("stube-gateway: household binding and module enablement (scope `server`)"); identity group 14 ("Token verifier, revocation, introspection"); mcp-host group 6 ("Core tools and parity harness")
 
-- [ ] 10.1 `GET /api/v1/ui/manifest` (`RouteSpec`, `core:read`, `User` only) with build id, `import_map` (byte-identical to the one in `index.html`), modules, surfaces, bundles, `authorized`, `system_apps` by role and flag, and features from discovery; prove with failing tests `tests/ui_manifest.rs::member_sees_enabled_modules_with_bundles`, `import_map_equals_shell_document`, `owner_gets_admin_system_app`, `missing_module_scope_marks_unauthorized`, `unbuilt_bundle_listed_with_reason`, `link_principal_is_forbidden`, `instance_admin_token_is_household_required`, `unauthenticated_is_401`.
-- [ ] 10.2 `ETag`, `Cache-Control: private, no-cache` and 304; prove with failing test `tests/ui_manifest.rs::matching_if_none_match_is_304`.
+- [x] 10.1 `GET /api/v1/ui/manifest` (`RouteSpec`, `core:read`, `User` only) with build id, `import_map` (byte-identical to the one in `index.html`), modules, surfaces, bundles, `authorized`, `system_apps` by role and flag, and features from discovery; prove with failing tests `stube-web/tests/ui_manifest.rs::member_sees_enabled_modules_with_bundles`, `import_map_equals_shell_document`, `owner_gets_admin_system_app`, `missing_module_scope_marks_unauthorized`, `unbuilt_bundle_listed_with_reason`, `link_principal_is_forbidden`, `instance_admin_token_is_household_required`, `unauthenticated_is_401`.
+- [x] 10.2 `ETag`, `Cache-Control: private, no-cache` and 304; prove with failing test `stube-web/tests/ui_manifest.rs::matching_if_none_match_is_304`.
 - [ ] 10.3 REST-only check; prove with failing test `tests/parity.rs::no_ui_tools_and_module_list_matches_core_list_modules`.
 
 ## 11. Desktop state
