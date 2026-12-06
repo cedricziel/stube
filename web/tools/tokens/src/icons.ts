@@ -6,7 +6,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { dartString } from "./dart.ts";
-import { ROOT } from "./model.ts";
+import { readJson, ROOT } from "./model.ts";
 
 export const ICONS_FILE = join(ROOT, "design/icons/icons.json");
 export const CUSTOM_DIR = join(ROOT, "design/icons/custom");
@@ -14,11 +14,9 @@ const LUCIDE_PACKAGE = fileURLToPath(
   new URL("../node_modules/lucide-static/", import.meta.url),
 );
 export const LUCIDE_DIR = join(LUCIDE_PACKAGE, "icons");
-const LUCIDE_VERSION = (
-  JSON.parse(readFileSync(join(LUCIDE_PACKAGE, "package.json"), "utf8")) as {
-    version: string;
-  }
-).version;
+const LUCIDE_VERSION = String(
+  readJson(join(LUCIDE_PACKAGE, "package.json"))["version"],
+);
 
 /** Where Lucide's ISC notice must sit: next to every package that ships the icons. */
 export const NOTICE_FILES = [
@@ -163,7 +161,7 @@ export function buildIcons(
 }
 
 export const loadIconMap = (file = ICONS_FILE): Record<string, string> =>
-  JSON.parse(readFileSync(file, "utf8")) as Record<string, string>;
+  readJson(file) as Record<string, string>;
 
 /** One message per notice file that is missing or is not Lucide's ISC licence. */
 export const noticeErrors = (files = NOTICE_FILES): string[] =>
