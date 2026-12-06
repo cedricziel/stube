@@ -49,7 +49,7 @@ None (no main specs exist yet).
 ## Impact
 
 - `server/crates/stube-sdk`: `Jobs`, `Events`, `JobHandler`, `EventHandler` (all `BoxFuture`), contribution types `JobKind`, `RecurringJob`, `EventType`, `EventSubscriber` for the typed `Contributions` registry, and data types `EnqueueRequest`, `NewEvent`, `EventEnvelope`, `ErrorCode`, `TypePattern`; `ModuleCtx::jobs()`/`events()` gated by the `jobs`/`events` capabilities. No new dependencies beyond R5's list.
-- New `server/crates/stube-jobs`: queue, scheduler, worker runtime, outbox, sequencer, dispatcher, SSE hub, admin routes and MCP tool contributions, migrations in schema `core`. New deps: `croner` (cron), `chrono-tz`, `rand`, `async-stream`.
+- New `server/crates/stube-jobs`: queue, scheduler, worker runtime, outbox, sequencer, dispatcher, SSE hub, admin routes and MCP tool contributions, migrations in schema `core`. New deps: `croner` (cron), `jiff` (time zones), `rand`, `async-stream`.
 - `server/crates/stube`: wires `stube-jobs`; new `worker` subcommand; `[jobs]` config section (with `[jobs.queues.<q>]`, `[jobs.events]`, `[jobs.sse]`).
 - OpenAPI document grows; `stube_api` is regenerated and `stube_core` gains an event-stream client that triggers `/changes`.
 - Postgres: one long-lived `LISTEN` connection per process; a dedicated cluster is recommended because event sequencing waits on the cluster-wide transaction horizon.

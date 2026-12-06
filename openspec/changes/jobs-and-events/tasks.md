@@ -65,9 +65,9 @@ Each group is one PR of under ~500 changed lines. Database tests use the testcon
 
 ## 6. Recurring jobs
 
-- [ ] 6.1 Add `core.job_schedules`, `upsert_schedule`/`delete_schedule`, and the startup upsert of `RecurringJob` contributions. Prove with failing test `module_declared_schedule_upserted_once_across_restarts`.
-- [ ] 6.2 Add the schedule loop with `croner` + `chrono-tz`. Prove with failing tests `occurrence_enqueued_once_with_three_processes`, `missed_occurrences_coalesce_into_one_run` and `berlin_0300_schedule_fires_at_local_time_across_dst`.
-- [ ] 6.3 Add per-household fan-out that skips households with the module disabled. Prove with failing test `per_household_schedule_skips_disabled_households`.
+- [x] 6.1 Add `core.job_schedules`, `upsert_schedule`/`delete_schedule`, and the startup upsert of `RecurringJob` contributions. Prove with failing test `module_declared_schedule_upserted_once_across_restarts`.
+- [x] 6.2 Add the schedule loop with `croner` + `jiff`. Prove with failing tests `occurrence_enqueued_once_with_three_processes`, `missed_occurrences_coalesce_into_one_run` and `berlin_0300_schedule_fires_at_local_time_across_dst`.
+- [x] 6.3 Add per-household fan-out that skips households with the module disabled. Prove with failing test `per_household_schedule_skips_disabled_households`.
 
 ## 7. Worker processes and shutdown
 

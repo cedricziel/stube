@@ -34,13 +34,18 @@ impl Jobs for ModuleJobs {
         req: EnqueueRequest,
     ) -> BoxFuture<'a, Result<JobId, JobError>> {
         let household = tx.household();
-        Box::pin(insert(
-            tx.conn(),
-            &self.registry,
-            self.module,
-            Some(household),
-            req,
-        ))
+        Box::pin(async move {
+            insert(
+                tx.conn(),
+                &self.registry,
+                self.module,
+                Some(household),
+                None,
+                req,
+            )
+            .await
+            .map(|inserted| inserted.id)
+        })
     }
 
     fn cancel<'a>(
@@ -53,18 +58,28 @@ impl Jobs for ModuleJobs {
 
     fn upsert_schedule<'a>(
         &'a self,
-        _tx: &'a mut HouseholdTx,
-        _req: ScheduleRequest,
+        tx: &'a mut HouseholdTx,
+        req: ScheduleRequest,
     ) -> BoxFuture<'a, Result<ScheduleId, JobError>> {
-        Box::pin(async { Err(unsupported("upsert_schedule")) })
+        Box::pin(async move {
+            let household = tx.household();
+            crate::schedule::upsert_household(
+                tx.conn(),
+                &self.registry,
+                self.module,
+                household,
+                &req,
+            )
+            .await
+        })
     }
 
     fn delete_schedule<'a>(
         &'a self,
-        _tx: &'a mut HouseholdTx,
-        _name: &'a str,
+        tx: &'a mut HouseholdTx,
+        name: &'a str,
     ) -> BoxFuture<'a, Result<(), JobError>> {
-        Box::pin(async { Err(unsupported("delete_schedule")) })
+        Box::pin(crate::schedule::delete(tx.conn(), self.module, name))
     }
 }
 
@@ -98,12 +113,6 @@ pub(crate) async fn cancel(
     found.map(|_| ()).ok_or(JobError::NotFound)
 }
 
-/// Operations of later task groups (schedules).
-fn unsupported(operation: &'static str) -> JobError {
-    tracing::error!(operation, "job operation not implemented yet");
-    JobError::Internal
-}
-
 /// Enqueues an instance job (`household_id` NULL); core only.
 ///
 /// # Errors
@@ -114,7 +123,17 @@ pub async fn enqueue_instance(
     registry: &KindRegistry,
     req: EnqueueRequest,
 ) -> Result<JobId, JobError> {
-    insert(tx.conn(), registry, CORE_ID, None, req).await
+    insert(tx.conn(), registry, CORE_ID, None, None, req)
+        .await
+        .map(|inserted| inserted.id)
+}
+
+/// The job an enqueue wrote, or the scheduled or pending duplicate it returned.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Inserted {
+    pub(crate) id: JobId,
+    /// `false` for a dedup no-op.
+    pub(crate) new: bool,
 }
 
 /// Writes one job for `caller` (a module id, or the core) in `household`.
@@ -123,8 +142,9 @@ pub(crate) async fn insert(
     registry: &KindRegistry,
     caller: &'static str,
     household: Option<HouseholdId>,
+    schedule: Option<ScheduleId>,
     req: EnqueueRequest,
-) -> Result<JobId, JobError> {
+) -> Result<Inserted, JobError> {
     let info = registry
         .get(&req.kind)
         .ok_or_else(|| JobError::UnknownKind(req.kind.clone()))?;
@@ -152,28 +172,7 @@ pub(crate) async fn insert(
             reason: "must be between 1 and 2^31 - 1".to_owned(),
         })?;
     if let Some(household) = household {
-        // Shared with other enqueues, exclusive with a toggle or purge of the module
-        // (`HouseholdModulesStore::lock`), so no job slips in behind a purge.
-        sqlx::query("SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0))")
-            .bind(format!(
-                "stube/household-module/{household}/{}",
-                info.module
-            ))
-            .execute(&mut *conn)
-            .await
-            .map_err(internal)?;
-        let choice: Option<bool> = sqlx::query_scalar(
-            "SELECT enabled FROM core.household_modules \
-             WHERE household_id = $1 AND module_id = $2",
-        )
-        .bind(household)
-        .bind(info.module)
-        .fetch_optional(&mut *conn)
-        .await
-        .map_err(internal)?;
-        if !choice.unwrap_or_else(|| registry.default_enabled(info.module)) {
-            return Err(JobError::ModuleDisabled);
-        }
+        module_enabled(conn, registry, household, info.module).await?;
     }
 
     // A duplicate of a scheduled or pending job is a no-op that returns that job: it
@@ -183,9 +182,9 @@ pub(crate) async fn insert(
     let id = loop {
         let inserted: Option<JobId> = sqlx::query_scalar(
             "INSERT INTO core.jobs (id, household_id, queue, kind, module, payload, priority, \
-                                    state, max_attempts, run_at, dedup_key) \
+                                    state, max_attempts, run_at, dedup_key, schedule_id) \
              VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, 'scheduled', $8, coalesce($9, now()), \
-                     $10) \
+                     $10, $11) \
              ON CONFLICT (household_id, kind, dedup_key) \
                WHERE dedup_key IS NOT NULL AND state IN ('scheduled', 'pending') DO NOTHING \
              RETURNING id",
@@ -200,6 +199,7 @@ pub(crate) async fn insert(
         .bind(max_attempts)
         .bind(req.run_at)
         .bind(&req.dedup_key)
+        .bind(schedule)
         .fetch_optional(&mut *conn)
         .await
         .map_err(payload_or_internal)?;
@@ -218,7 +218,7 @@ pub(crate) async fn insert(
         .await
         .map_err(internal)?;
         if let Some(id) = existing {
-            return Ok(id);
+            return Ok(Inserted { id, new: false });
         }
     };
     // Delivered only on commit; wakes the promoters and claim loops.
@@ -227,12 +227,43 @@ pub(crate) async fn insert(
         .execute(&mut *conn)
         .await
         .map_err(internal)?;
-    Ok(id)
+    Ok(Inserted { id, new: true })
+}
+
+/// Fails with [`JobError::ModuleDisabled`] unless `module` is enabled in `household`.
+/// Takes the advisory lock shared with other enqueues and exclusive with a toggle or
+/// purge of the module (`HouseholdModulesStore::lock`), so no job or schedule slips in
+/// behind a purge.
+pub(crate) async fn module_enabled(
+    conn: &mut PgConnection,
+    registry: &KindRegistry,
+    household: HouseholdId,
+    module: &str,
+) -> Result<(), JobError> {
+    sqlx::query("SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0))")
+        .bind(format!("stube/household-module/{household}/{module}"))
+        .execute(&mut *conn)
+        .await
+        .map_err(internal)?;
+    let choice: Option<bool> = sqlx::query_scalar(
+        "SELECT enabled FROM core.household_modules \
+         WHERE household_id = $1 AND module_id = $2",
+    )
+    .bind(household)
+    .bind(module)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(internal)?;
+    if choice.unwrap_or_else(|| registry.default_enabled(module)) {
+        Ok(())
+    } else {
+        Err(JobError::ModuleDisabled)
+    }
 }
 
 /// JSON that `jsonb` refuses (a `\u0000` escape, SQLSTATE 22P05) is an invalid payload,
 /// not a database failure.
-fn payload_or_internal(error: sqlx::Error) -> JobError {
+pub(crate) fn payload_or_internal(error: sqlx::Error) -> JobError {
     let code = error
         .as_database_error()
         .and_then(sqlx::error::DatabaseError::code);

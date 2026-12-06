@@ -28,6 +28,7 @@ async fn delayed_job_not_claimable_before_run_at_and_claimable_within_2s_after()
     let (stop, stopped) = tokio::sync::watch::channel(false);
     let promoter = tokio::spawn(stube_jobs::maintenance::run_maintenance(
         fx.db().clone(),
+        std::sync::Arc::clone(&fx.registry),
         stube_jobs::metrics::JobMetrics::default(),
         stube_jobs::maintenance::TICK,
         stopped,
@@ -57,6 +58,7 @@ async fn maintenance_started_after_stop_returns_at_once() {
 
     let promoter = stube_jobs::maintenance::run_maintenance(
         fx.db().clone(),
+        std::sync::Arc::clone(&fx.registry),
         stube_jobs::metrics::JobMetrics::default(),
         stube_jobs::maintenance::TICK,
         stopped,

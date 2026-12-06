@@ -12,7 +12,9 @@ publish.workspace = true
 kind = "core"
 
 [dependencies]
+croner = { version = "5.0.1", default-features = false, features = ["jiff", "std"] }
 getrandom = "0.4.3"
+jiff = { version = "1.1.0", features = ["tzdb-bundle-always"] }
 prometheus-client.workspace = true
 serde_json.workspace = true
 sqlx = { workspace = true, features = ["postgres", "time", "uuid"] }
@@ -25,6 +27,7 @@ tracing = "0.1.44"
 uuid.workspace = true
 
 [dev-dependencies]
+time = { version = "0.3.55", features = ["macros"] }
 serde.workspace = true
 sqlx = { workspace = true, features = ["postgres", "runtime-tokio", "time", "uuid"] }
 stube-db = { workspace = true, features = ["testing"] }
