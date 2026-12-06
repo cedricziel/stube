@@ -66,7 +66,7 @@ None (no specs exist yet).
 ## Impact
 
 - `server/crates/stube-sdk`: the module contract, `ModuleCtx`, `TxScope`, `Principal`, `TokenVerifier`, `Sealer`, `HouseholdModules`, ID types, `Problem`, contribution types of this change. Dependencies within the agreed list plus `thiserror`, `serde_path_to_error`, `semver` (justified in design.md).
-- New `server/crates/stube-db`: pool, migrations, RLS helpers, invariants, stores, sealer, testcontainers test support.
+- New `server/crates/stube-db`: pool, migrations, RLS helpers, invariants, stores, sealer, test database support (`STUBE_TEST_DATABASE_URL`, else a Docker container).
 - `server/crates/stube`: configuration, startup/shutdown, readiness, `CoreModule`, discovery, telemetry, admin listener, core REST handlers and the export job.
 - The server requires PostgreSQL 16+ with a non-superuser role without `TEMP`; tests need Docker.
 - `clients/packages/stube_core`: `ServerInfo` parses the extended discovery document; the generated Dart client gains the new core endpoints.
