@@ -98,6 +98,29 @@ impl Verifiers {
     pub fn builder() -> VerifiersBuilder {
         VerifiersBuilder::default()
     }
+
+    /// These verifiers with the web session authenticator and origin
+    /// [`VerifiersBuilder::web_session`] takes, for a server that builds its
+    /// verifiers before its web sessions exist.
+    ///
+    /// # Errors
+    ///
+    /// An origin that is not a lowercase `http(s)://host[:port]`.
+    pub fn with_web_session(
+        mut self,
+        authenticator: Arc<dyn WebSessionAuthenticator>,
+        origin: impl Into<String>,
+    ) -> Result<Self, MissingVerifier> {
+        let origin = origin.into();
+        if !is_origin(&origin) {
+            return Err(MissingVerifier::WebOrigin);
+        }
+        self.web_sessions = Some(WebSessions {
+            authenticator,
+            origin,
+        });
+        Ok(self)
+    }
 }
 
 impl VerifiersBuilder {
@@ -140,16 +163,15 @@ impl VerifiersBuilder {
     /// is not a lowercase `http(s)://host[:port]`, which no browser's `Origin`
     /// would equal.
     pub fn build(self) -> Result<Verifiers, MissingVerifier> {
-        if let Some(sessions) = &self.web_sessions
-            && !is_origin(&sessions.origin)
-        {
-            return Err(MissingVerifier::WebOrigin);
-        }
-        Ok(Verifiers {
+        let verifiers = Verifiers {
             token: self.token.ok_or(MissingVerifier::Token)?,
             app_password: self.app_password.ok_or(MissingVerifier::AppPassword)?,
-            web_sessions: self.web_sessions,
-        })
+            web_sessions: None,
+        };
+        match self.web_sessions {
+            Some(sessions) => verifiers.with_web_session(sessions.authenticator, sessions.origin),
+            None => Ok(verifiers),
+        }
     }
 }
 
@@ -668,6 +690,13 @@ mod tests {
                 .web_session(Arc::new(FakeWebSessions::default()), origin)
                 .build();
             assert_eq!(built.unwrap_err(), MissingVerifier::WebOrigin, "{origin}");
+            let added = Verifiers::builder()
+                .token(Arc::new(FakeVerifier::default()))
+                .app_password(Arc::new(FakeAppPasswordVerifier::default()))
+                .build()
+                .unwrap()
+                .with_web_session(Arc::new(FakeWebSessions::default()), origin);
+            assert_eq!(added.unwrap_err(), MissingVerifier::WebOrigin, "{origin}");
         }
     }
 

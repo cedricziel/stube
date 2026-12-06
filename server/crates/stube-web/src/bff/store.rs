@@ -6,7 +6,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hmac::{Hmac, KeyInit as _, Mac as _};
 use sha2::{Digest as _, Sha256};
-use stube_db::DbError;
+use stube_db::{DbError, InstanceTx};
 use stube_identity::crypto::fill_random;
 use stube_identity::web::WebGrant;
 use stube_sdk::{AccountId, HouseholdId};
@@ -25,6 +25,9 @@ const TOUCH_EVERY: Duration = Duration::minutes(5);
 pub(crate) const ABSOLUTE: Duration = Duration::days(90);
 /// The sealing purpose of stored refresh tokens.
 const REFRESH_PURPOSE: &str = "stube/web-session/v1";
+/// The sealing purpose of stored admin-family refresh tokens, so that neither
+/// column's token opens as the other's.
+const ADMIN_REFRESH_PURPOSE: &str = "stube/web-session/admin/v1";
 /// What the CSRF token is the HMAC of.
 const CSRF_MESSAGE: &[u8] = b"stube-web-csrf";
 
@@ -37,6 +40,8 @@ pub(crate) enum StoreError {
     Random,
     #[error("could not seal the refresh token")]
     Seal,
+    #[error("a stored refresh token does not open")]
+    Open,
 }
 
 impl From<sqlx::Error> for StoreError {
@@ -55,13 +60,13 @@ fn hash(cookie: &str) -> [u8; 32] {
     Sha256::digest(cookie.as_bytes()).into()
 }
 
-/// Stores a web session for the household grant `grant`; returns the cookie
-/// value, which is never stored.
+/// Stores a web session for the household grant `grant`; returns its id and
+/// the cookie value, which is never stored.
 pub(crate) async fn create(
     bff: &BffServices,
     grant: &WebGrant,
     user_agent: Option<&str>,
-) -> Result<String, StoreError> {
+) -> Result<(Uuid, String), StoreError> {
     let id = Uuid::now_v7();
     let cookie = URL_SAFE_NO_PAD.encode(random32()?);
     let csrf_secret = random32()?;
@@ -70,7 +75,11 @@ pub(crate) async fn create(
         .as_ref()
         .map(|token| {
             bff.sealer
-                .seal(REFRESH_PURPOSE, id.as_bytes(), token.expose().as_bytes())
+                .seal(
+                    Family::Household.purpose(),
+                    id.as_bytes(),
+                    token.expose().as_bytes(),
+                )
                 .map_err(|_| StoreError::Seal)
         })
         .transpose()?;
@@ -98,7 +107,7 @@ pub(crate) async fn create(
     .execute(tx.conn())
     .await?;
     tx.commit().await?;
-    Ok(cookie)
+    Ok((id, cookie))
 }
 
 /// A live web session, as `GET /bff/session` reports it.
@@ -178,18 +187,13 @@ pub(crate) async fn find(bff: &BffServices, cookie: &str) -> Result<Option<Sessi
         tx.commit().await?;
         return Ok(None);
     };
-    let mut idle_expires_at = idle_expires_at;
-    if now - last_seen_at >= TOUCH_EVERY {
-        idle_expires_at = (now + IDLE).min(absolute_expires_at);
-        sqlx::query(
-            "UPDATE core.web_sessions SET last_seen_at = $2, idle_expires_at = $3 WHERE id = $1",
-        )
-        .bind(id)
-        .bind(now)
-        .bind(idle_expires_at)
-        .execute(tx.conn())
-        .await?;
-    }
+    let idle_expires_at = touch(
+        &mut tx,
+        id,
+        now,
+        (last_seen_at, idle_expires_at, absolute_expires_at),
+    )
+    .await?;
     tx.commit().await?;
     Ok(Some(Session {
         account,
@@ -202,6 +206,197 @@ pub(crate) async fn find(bff: &BffServices, cookie: &str) -> Result<Option<Sessi
         has_admin,
         idle_expires_at,
     }))
+}
+
+/// Records use of session `id` at `now` if more than [`TOUCH_EVERY`] passed
+/// since the recorded one, sliding the idle deadline but never past the
+/// absolute one; returns the idle deadline.
+async fn touch(
+    tx: &mut InstanceTx,
+    id: Uuid,
+    now: OffsetDateTime,
+    (last_seen_at, idle_expires_at, absolute_expires_at): (
+        OffsetDateTime,
+        OffsetDateTime,
+        OffsetDateTime,
+    ),
+) -> Result<OffsetDateTime, StoreError> {
+    if now - last_seen_at < TOUCH_EVERY {
+        return Ok(idle_expires_at);
+    }
+    let idle_expires_at = (now + IDLE).min(absolute_expires_at);
+    sqlx::query(
+        "UPDATE core.web_sessions SET last_seen_at = $2, idle_expires_at = $3 WHERE id = $1",
+    )
+    .bind(id)
+    .bind(now)
+    .bind(idle_expires_at)
+    .execute(tx.conn())
+    .await?;
+    Ok(idle_expires_at)
+}
+
+/// A token family of a web session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Family {
+    /// The household family, which every session has.
+    Household,
+    /// The instance-admin family, after an admin sign-in.
+    Admin,
+}
+
+impl Family {
+    fn purpose(self) -> &'static str {
+        match self {
+            Self::Household => REFRESH_PURPOSE,
+            Self::Admin => ADMIN_REFRESH_PURPOSE,
+        }
+    }
+}
+
+/// A web session as an API request uses it.
+#[derive(Debug)]
+pub(crate) struct ApiSession {
+    pub id: Uuid,
+    pub has_admin: bool,
+    pub csrf_token: String,
+}
+
+/// The session behind `cookie` for an API request, recording its use as
+/// [`find`] does. A session past its idle or absolute expiry is deleted.
+/// Whether its account and families are still good is for identity to say,
+/// at the next refresh and when verifying the access token.
+pub(crate) async fn for_api(
+    bff: &BffServices,
+    cookie: &str,
+) -> Result<Option<ApiSession>, StoreError> {
+    let now = stube_identity::clock::Clock::now(&*bff.clock);
+    let mut tx = bff.db.instance_tx().await?;
+    let row: Option<(
+        Uuid,
+        OffsetDateTime,
+        OffsetDateTime,
+        OffsetDateTime,
+        Vec<u8>,
+        bool,
+    )> = sqlx::query_as(
+        "SELECT id, last_seen_at, idle_expires_at, absolute_expires_at, csrf_secret, \
+               admin_sid IS NOT NULL \
+             FROM core.web_sessions WHERE token_hash = $1",
+    )
+    .bind(hash(cookie).as_slice())
+    .fetch_optional(tx.conn())
+    .await?;
+    let Some((id, last_seen_at, idle_expires_at, absolute_expires_at, csrf_secret, has_admin)) =
+        row
+    else {
+        tx.commit().await?;
+        return Ok(None);
+    };
+    if idle_expires_at <= now || absolute_expires_at <= now {
+        delete_id(&mut tx, id).await?;
+        tx.commit().await?;
+        return Ok(None);
+    }
+    touch(
+        &mut tx,
+        id,
+        now,
+        (last_seen_at, idle_expires_at, absolute_expires_at),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Some(ApiSession {
+        id,
+        has_admin,
+        csrf_token: csrf_token(&csrf_secret),
+    }))
+}
+
+/// Locks session `id`'s row until `tx` ends and opens `family`'s refresh
+/// token; `None` when the session or the family is gone.
+pub(crate) async fn lock_refresh(
+    bff: &BffServices,
+    tx: &mut InstanceTx,
+    id: Uuid,
+    family: Family,
+) -> Result<Option<zeroize::Zeroizing<String>>, StoreError> {
+    let query = match family {
+        Family::Household => {
+            "SELECT refresh_sealed FROM core.web_sessions WHERE id = $1 FOR UPDATE"
+        }
+        Family::Admin => {
+            "SELECT admin_refresh_sealed FROM core.web_sessions WHERE id = $1 FOR UPDATE"
+        }
+    };
+    let sealed: Option<Option<Vec<u8>>> = sqlx::query_scalar(query)
+        .bind(id)
+        .fetch_optional(tx.conn())
+        .await?;
+    let Some(sealed) = sealed.flatten() else {
+        return Ok(None);
+    };
+    let opened = bff
+        .sealer
+        .open(family.purpose(), id.as_bytes(), &sealed)
+        .map_err(|_| StoreError::Open)?;
+    String::from_utf8(opened)
+        .map(|token| Some(zeroize::Zeroizing::new(token)))
+        .map_err(|_| StoreError::Open)
+}
+
+/// Stores `family`'s rotated refresh token `token` of session `id`.
+pub(crate) async fn store_refresh(
+    bff: &BffServices,
+    tx: &mut InstanceTx,
+    id: Uuid,
+    family: Family,
+    token: &str,
+) -> Result<(), StoreError> {
+    let sealed = bff
+        .sealer
+        .seal(family.purpose(), id.as_bytes(), token.as_bytes())
+        .map_err(|_| StoreError::Seal)?;
+    let query = match family {
+        Family::Household => "UPDATE core.web_sessions SET refresh_sealed = $2 WHERE id = $1",
+        Family::Admin => "UPDATE core.web_sessions SET admin_refresh_sealed = $2 WHERE id = $1",
+    };
+    sqlx::query(query)
+        .bind(id)
+        .bind(sealed)
+        .execute(tx.conn())
+        .await?;
+    Ok(())
+}
+
+/// Ends `family` of session `id`, whose refresh identity refused: the
+/// session, for the household family; the admin columns, for the admin one.
+pub(crate) async fn drop_family(
+    tx: &mut InstanceTx,
+    id: Uuid,
+    family: Family,
+) -> Result<(), StoreError> {
+    match family {
+        Family::Household => delete_id(tx, id).await,
+        Family::Admin => {
+            sqlx::query(
+                "UPDATE core.web_sessions SET admin_refresh_sealed = NULL, admin_sid = NULL, \
+                   admin_auth_time = NULL WHERE id = $1",
+            )
+            .bind(id)
+            .execute(tx.conn())
+            .await?;
+            Ok(())
+        }
+    }
+}
+
+async fn delete_id(tx: &mut InstanceTx, id: Uuid) -> Result<(), StoreError> {
+    sqlx::query("DELETE FROM core.web_sessions WHERE id = $1")
+        .bind(id)
+        .execute(tx.conn())
+        .await?;
+    Ok(())
 }
 
 /// `base64url(HMAC-SHA256(csrf_secret, "stube-web-csrf"))`.

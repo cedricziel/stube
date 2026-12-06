@@ -426,13 +426,18 @@ async fn start_identity_and_modules<'a>(
         .filter(|id| *id != "core")
         .map(str::to_owned)
         .collect();
-    let identity = start_identity(services, core, identity_config, identity_pages, modules).await?;
+    let (identity, bff) =
+        start_identity(services, core, identity_config, identity_pages, modules).await?;
     identity_api.set(identity.api_services());
     let contexts = start_modules(order, sections, services, started).await?;
     metric_names_unique(&services.metrics)?;
     // Every route's owner was started: the table holds only enabled modules' routes.
     let verifiers = crate::verifiers::verifiers(
         identity.token_verifier(stube_identity::tokens::verify::Resource::Api),
+    )?
+    .with_web_session(
+        Arc::new(stube_web::WebSessions::new(bff)),
+        core.public_url.origin().ascii_serialization(),
     )?;
     let binding = stube_gateway::HouseholdBinding::new(
         services.db.clone(),
@@ -552,14 +557,15 @@ fn page_routes(web: &stube_web::Web, bundles: stube_web::Bundles) -> (LateRouter
 }
 
 /// Starts identity on the migrated database and fills its page routes and the
-/// backend-for-frontend's.
+/// backend-for-frontend's; returns identity and the BFF's services, whose web
+/// sessions the gateway authenticates with.
 async fn start_identity(
     services: &SharedServices,
     core: &CoreConfig,
     config: &stube_identity::IdentityConfig,
     pages: &LateRouter,
     modules: std::collections::BTreeSet<String>,
-) -> Result<stube_identity::Identity, StartupError> {
+) -> Result<(stube_identity::Identity, stube_web::BffServices), StartupError> {
     let mut server =
         stube_identity::ServerSettings::new(core.public_url.clone(), core.server.data_dir.clone());
     server
@@ -583,8 +589,12 @@ async fn start_identity(
         modules.into_iter().collect(),
         clock,
     );
-    pages.set(identity.protocol_router().merge(stube_web::bff_router(bff)));
-    Ok(identity)
+    pages.set(
+        identity
+            .protocol_router()
+            .merge(stube_web::bff_router(bff.clone())),
+    );
+    Ok((identity, bff))
 }
 
 /// A router mounted before startup and filled in once its services exist;

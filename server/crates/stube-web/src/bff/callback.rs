@@ -113,7 +113,15 @@ pub(super) async fn callback(
     }
     let user_agent = headers.get(USER_AGENT).and_then(|v| v.to_str().ok());
     let cookie = match store::create(&bff, &grant, user_agent).await {
-        Ok(cookie) => cookie,
+        Ok((id, cookie)) => {
+            // The session's first API requests need no refresh.
+            bff.cache_access_token(
+                (id, store::Family::Household),
+                grant.access_token,
+                grant.expires_in,
+            );
+            cookie
+        }
         Err(error) => {
             tracing::error!(%error, "could not store a web session");
             return fail(StatusCode::SERVICE_UNAVAILABLE, None);
