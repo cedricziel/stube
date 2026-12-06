@@ -183,6 +183,7 @@ mod tests {
                 &ctx,
                 &crate::testing::verifiers(),
                 &crate::testing::binding(),
+                &crate::testing::rate_limits(),
             )
     }
 

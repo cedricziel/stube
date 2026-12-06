@@ -35,6 +35,8 @@ pub struct Loaded {
     identity: stube_identity::IdentityConfig,
     /// The `[server.cors]` section.
     cors: stube_gateway::CorsConfig,
+    /// The gateway's rate limits, from `[server.rate_limit]`.
+    limits: stube_gateway::RateLimits,
     /// The web shell, with the `[web]` section checked against `server.public_url`.
     web: stube_web::Web,
     /// The `[blobs]` section.
@@ -130,6 +132,11 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
         config.section(stube_identity::IdentityConfig::SECTION)?;
     let cors_policy: stube_gateway::CorsConfig =
         config.section(stube_gateway::CorsConfig::SECTION)?;
+    let limits = rate_limits(
+        &config.section(stube_gateway::RateLimitConfig::SECTION)?,
+        &core,
+        &identity,
+    );
     let web: stube_web::WebConfig = config.section(stube_web::WebConfig::SECTION)?;
     web.check(&core.public_url, core.server.listen)
         .map_err(|error| ConfigError::Invalid {
@@ -171,6 +178,7 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
         sections: module_sections,
         identity,
         cors: cors_policy,
+        limits,
         web,
         blobs,
     })
@@ -242,6 +250,7 @@ pub async fn serve(
         sections,
         identity: identity_config,
         cors: cors_policy,
+        limits,
         web,
         blobs: blobs_config,
         ..
@@ -301,13 +310,12 @@ pub async fn serve(
     let services = shared_services(db, sealer, &registry, &modules_config, &metrics, authz);
     let mut started = Vec::new();
     let identity = (&core, &identity_config, &identity_pages);
-    let gateway = (&table, &gateway);
     let starting = start_identity_and_modules(
         &order,
         &sections,
         &services,
         identity,
-        gateway,
+        (&table, &gateway, &limits),
         &mut started,
     );
     let start_result = tokio::select! {
@@ -388,7 +396,11 @@ async fn start_identity_and_modules<'a>(
         &stube_identity::IdentityConfig,
         &LateRouter,
     ),
-    (table, gateway): (&stube_gateway::RouteTable, &LateRouter),
+    (table, gateway, limits): (
+        &stube_gateway::RouteTable,
+        &LateRouter,
+        &stube_gateway::RateLimits,
+    ),
     started: &mut Vec<(&'static str, &'a dyn Module)>,
 ) -> Result<Option<stube_identity::Identity>, StartupError> {
     let modules = order
@@ -405,8 +417,31 @@ async fn start_identity_and_modules<'a>(
         services.db.clone(),
         Arc::clone(&services.household_modules),
     );
-    gateway.set(table.router(&|owner| contexts[owner].clone(), &verifiers, &binding));
+    gateway.set(table.router(
+        &|owner| contexts[owner].clone(),
+        &verifiers,
+        &binding,
+        limits,
+    ));
     Ok(Some(identity))
+}
+
+/// The gateway's rate limits of `config`, telling client IPs by identity's rule over
+/// `[server] trusted_proxies` and `identity.forwarded_header`, so the gateway and
+/// identity's throttles count a client the same way.
+fn rate_limits(
+    config: &stube_gateway::RateLimitConfig,
+    core: &CoreConfig,
+    identity: &stube_identity::IdentityConfig,
+) -> stube_gateway::RateLimits {
+    let client_ip = stube_identity::authn::ip::ClientIpConfig::new(
+        core.server.trusted_proxies.clone(),
+        identity.forwarded_header,
+    );
+    stube_gateway::RateLimits::new(
+        config,
+        Arc::new(move |extensions, headers| client_ip.resolve(extensions, headers)),
+    )
 }
 
 /// The route table, the authorization engine and the web bundles of `order`'s

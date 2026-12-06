@@ -24,6 +24,7 @@ sqlx = { workspace = true, features = ["postgres", "uuid"] }
 stube-db.workspace = true
 stube-sdk.workspace = true
 thiserror = "2.0.21"
+time = { version = "0.3.55", features = ["formatting", "macros"] }
 tokio = { version = "1.54.1", features = ["time"] }
 tower = { version = "0.5.3", features = ["util"] }
 tower-http = { version = "0.7.1", features = ["catch-panic", "compression-br", "compression-gzip", "compression-zstd", "cors"] }
@@ -34,6 +35,8 @@ uuid.workspace = true
 # The JSON extractor, whose text rejections the error rendering replaces.
 axum = { version = "0.8.9", default-features = false, features = ["json", "matched-path"] }
 http-body-util = { version = "0.1.5", features = ["channel"] }
+# Trusted proxy networks for identity's client IP rule, which the IP limit uses.
+ipnet = "2.12.3"
 serde_json.workspace = true
 stube-db = { workspace = true, features = ["testing"] }
 # Its migrations create `core.memberships`, which the household binding reads.

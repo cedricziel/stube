@@ -135,6 +135,32 @@ pub(crate) fn binding() -> crate::HouseholdBinding {
     crate::HouseholdBinding::with_status(Arc::new(AllActive), Arc::new(AllModulesOn))
 }
 
+/// Rate limits too generous for any test to reach, each request counted for its
+/// `ConnectInfo` peer, or `127.0.0.1` without one.
+pub(crate) fn rate_limits() -> crate::RateLimits {
+    let lots = std::num::NonZeroU32::new(1_000_000).unwrap();
+    let mut config = crate::RateLimitConfig::default();
+    config.ip = crate::Quota::new(lots, lots);
+    config.client = config.ip;
+    config.account = config.ip;
+    limits_with(config)
+}
+
+/// The limits of `config`, each request counted for its `ConnectInfo` peer, or
+/// `127.0.0.1` without one.
+pub(crate) fn limits_with(config: crate::RateLimitConfig) -> crate::RateLimits {
+    crate::RateLimits::new(
+        &config,
+        Arc::new(|extensions, _| {
+            Some(
+                extensions
+                    .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+                    .map_or(std::net::Ipv4Addr::LOCALHOST.into(), |peer| peer.0.ip()),
+            )
+        }),
+    )
+}
+
 /// A context for `module` without any declared service.
 pub(crate) fn ctx(module: &'static str) -> ModuleCtx {
     ctx_builder(&Manifest::new(module, "0.1.0").contract("^1"))
@@ -161,6 +187,31 @@ pub(crate) async fn send(
     headers: &[(&str, &str)],
 ) -> (StatusCode, HeaderMap, String) {
     send_body(app, method, path, headers, Body::empty()).await
+}
+
+/// Like [`send`], from the TCP peer `peer` (`ip:port`).
+pub(crate) async fn send_from(
+    app: Router,
+    peer: &str,
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+) -> (StatusCode, HeaderMap, String) {
+    let mut request = Request::builder().method(method).uri(path);
+    for (name, value) in headers {
+        request = request.header(*name, *value);
+    }
+    let mut request = request.body(Body::empty()).unwrap();
+    request
+        .extensions_mut()
+        .insert(axum::extract::ConnectInfo::<std::net::SocketAddr>(
+            peer.parse().unwrap(),
+        ));
+    let response = app.oneshot(request).await.unwrap();
+    let status = response.status();
+    let headers = response.headers().clone();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    (status, headers, String::from_utf8_lossy(&body).into_owned())
 }
 
 /// Like [`send`], with a request body.
