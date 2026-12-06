@@ -110,18 +110,29 @@ mod tests {
         let fx = Fixture::new().await;
         let h = fx.household("H").await;
         let x = fx.member(h, "member").await;
-        let f = folder();
+        let (f, deleted) = (folder(), folder());
         let mut tx = fx.tx(h).await;
         add(
             &mut tx,
             h,
-            vec![TupleKey::new(f.clone(), "editor", account_of(&x))],
+            vec![
+                TupleKey::new(f.clone(), "editor", account_of(&x)),
+                TupleKey::new(deleted.clone(), "viewer", account_of(&x)),
+            ],
         )
         .await;
+        crate::write::remove_object(&mut tx, &test_schema(), &user(h, "admin"), &deleted)
+            .await
+            .unwrap();
         tx.commit().await.unwrap();
         let engine = Engine::new(Arc::new(test_schema()));
         let mut tx = fx.tx(h).await;
         assert!(engine.check(&mut tx, &x, "edit", &f).await.unwrap());
+        let was_visible = engine
+            .check_removed(&mut tx, &x, "view", std::slice::from_ref(&deleted))
+            .await
+            .unwrap();
+        assert_eq!(was_visible, [true]);
         tx.commit().await.unwrap();
 
         remove_member(&fx, h, &x).await;
@@ -140,6 +151,12 @@ mod tests {
         let mut tx = fx.tx(h).await;
         assert!(!engine.check(&mut tx, &x, "edit", &f).await.unwrap());
         assert!(!engine.check(&mut tx, &x, "view", &f).await.unwrap());
+        // Retained tuples of removed objects go too: no destroyed IDs of old shares.
+        let was_visible = engine
+            .check_removed(&mut tx, &x, "view", std::slice::from_ref(&deleted))
+            .await
+            .unwrap();
+        assert_eq!(was_visible, [false]);
         assert_eq!(tuples_naming(&mut tx, &x).await, 0);
     }
 
@@ -157,6 +174,51 @@ mod tests {
             .await
             .unwrap();
         (epoch, revisions)
+    }
+
+    #[tokio::test]
+    async fn deleted_account_is_purged_from_every_household() {
+        let fx = Fixture::new().await;
+        let (h, o) = (fx.household("H").await, fx.household("O").await);
+        let x = fx.member(h, "member").await;
+        let account = x.account_id().unwrap().uuid();
+        let mut tx = fx.db().instance_tx().await.unwrap();
+        sqlx::query(
+            "INSERT INTO core.memberships (household_id, account_id, role, created_at) \
+             VALUES ($1, $2, 'guest', now())",
+        )
+        .bind(o)
+        .bind(account)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        for household in [h, o] {
+            let mut tx = fx.tx(household).await;
+            add(
+                &mut tx,
+                household,
+                vec![TupleKey::new(folder(), "viewer", account_of(&x))],
+            )
+            .await;
+            tx.commit().await.unwrap();
+        }
+        let before = (epoch(&fx, h).await.0, epoch(&fx, o).await.0);
+
+        // Identity deletes the account; the memberships go by cascade.
+        let mut tx = fx.db().instance_tx().await.unwrap();
+        sqlx::query("DELETE FROM core.accounts WHERE id = $1")
+            .bind(account)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+
+        for household in [h, o] {
+            let mut tx = fx.tx(household).await;
+            assert_eq!(tuples_naming(&mut tx, &x).await, 0);
+        }
+        assert!(epoch(&fx, h).await.0 > before.0 && epoch(&fx, o).await.0 > before.1);
     }
 
     #[tokio::test]
