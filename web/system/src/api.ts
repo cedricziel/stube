@@ -108,6 +108,24 @@ export function asProblem(error: unknown): ProblemError {
 export const describe = (problem: ProblemError): string =>
   problem.detail ?? problem.title;
 
+/**
+ * What a form says about `problem` beside its fields: the errors none of `shown` (the JSON
+ * pointers of the fields on screen) displays, or, without field errors, the problem itself.
+ */
+export function formMessage(
+  problem: ProblemError | null,
+  shown: readonly string[],
+): string | null {
+  if (!problem) return null;
+  if (problem.errors.length === 0) return describe(problem);
+  const left = problem.errors.filter((e) => !shown.includes(e.pointer));
+  if (left.length === 0) return null;
+  const details = left.map((e) => e.detail).filter(Boolean);
+  return details.length > 0
+    ? `${problem.title}: ${details.join(" ")}`
+    : problem.title;
+}
+
 /** `describe` for any thrown value. */
 export const explain = (error: unknown): string => describe(asProblem(error));
 

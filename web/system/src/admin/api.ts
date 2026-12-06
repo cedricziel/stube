@@ -70,3 +70,43 @@ export interface ReindexRun {
 export interface SearchSettings {
   readonly language: string;
 }
+
+/** A household join rule (identity `core.household_join_rules`); the JSON is assumed. */
+export interface JoinRule {
+  readonly id: string;
+  readonly provider_id: string;
+  readonly match_kind: "email_domain" | "claim";
+  /** The claim's name; null for `email_domain`. */
+  readonly claim: string | null;
+  readonly value: string;
+  readonly role: "member" | "guest";
+  readonly status: "pending" | "active";
+}
+
+/** Something the server names for display: an account or a provider. */
+export interface Named {
+  readonly id: string;
+  readonly display_name: string;
+}
+
+/** A provider a join rule may name: one marked `trusted_for_auto_join`. */
+export type TrustedProvider = Named;
+
+/**
+ * `GET /api/v1/household/join-rules`. The spec names no way for owners to list trusted
+ * providers, so this assumes the list carries them.
+ */
+export interface JoinRules {
+  readonly items: readonly JoinRule[];
+  readonly providers: readonly TrustedProvider[];
+}
+
+/** An entry of `GET /api/v1/household/audit/recoveries` (identity `core.recovery_audit`). */
+export interface RecoveryEntry {
+  readonly id: string;
+  /** Null once the account was deleted. */
+  readonly account: Named | null;
+  readonly issued_by: Named | null;
+  readonly issued_at: string;
+  readonly used_at: string | null;
+}
