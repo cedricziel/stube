@@ -152,7 +152,7 @@ fn no_file_uses_defaults_and_env() {
     let (_, core) = CoreConfig::load(&fx.sources()).unwrap();
 
     assert_eq!(core.server.listen.to_string(), "127.0.0.1:8080");
-    assert_eq!(core.database.url.as_deref(), Some("postgres://db/stube"));
+    assert_eq!(core.database.url.unwrap().expose(), "postgres://db/stube");
 }
 
 #[test]
@@ -183,4 +183,74 @@ fn parses_config_argument() {
     );
     assert!(args(&["--config"]).is_err());
     assert!(args(&["--bogus"]).is_err());
+}
+
+#[test]
+fn secret_from_file_strips_one_newline() {
+    let fx = fixture();
+    let file = fx.path("db");
+    std::fs::write(&file, "postgres://db/stube\n\n").unwrap();
+    let fx = fx.env("STUBE_DATABASE__URL_FILE", file.to_str().unwrap());
+
+    let url = fx.core().unwrap().database.url.unwrap();
+    assert_eq!(url.expose(), "postgres://db/stube\n");
+}
+
+#[test]
+fn secret_and_file_variant_together_is_an_error() {
+    let fx = fixture()
+        .env("STUBE_DATABASE__URL", "postgres://db/stube")
+        .env("STUBE_DATABASE__URL_FILE", "/run/secrets/db");
+
+    let err = fx.core().unwrap_err().to_string();
+    assert!(err.contains("STUBE_DATABASE__URL "), "{err}");
+    assert!(err.contains("STUBE_DATABASE__URL_FILE"), "{err}");
+}
+
+#[test]
+fn unreadable_secret_file_names_path() {
+    let fx = fixture();
+    let missing = fx.path("missing");
+    let fx = fx.env("STUBE_DATABASE__URL_FILE", missing.to_str().unwrap());
+
+    let err = fx.core().unwrap_err().to_string();
+    assert!(err.contains("STUBE_DATABASE__URL_FILE"), "{err}");
+    assert!(err.contains(missing.to_str().unwrap()), "{err}");
+}
+
+#[test]
+fn secret_debug_is_redacted() {
+    let fx = fixture().env("STUBE_DATABASE__URL", "postgres://stube:hunter2@db/stube");
+    let core = fx.core().unwrap();
+
+    assert!(!format!("{core:?}").contains("hunter2"));
+    assert_eq!(core.database.url.unwrap().to_string(), "[redacted]");
+}
+
+#[test]
+fn numeric_secret_error_omits_value() {
+    #[derive(Debug, Default, Deserialize)]
+    #[serde(default)]
+    struct Music {
+        api_token: Vec<u8>,
+    }
+    let fx = fixture().env("STUBE_MODULES__MUSIC__API_TOKEN", "123456");
+    let config = fx
+        .sections(|s| s.register_module("music", &["api_token"]).unwrap())
+        .unwrap();
+
+    let err = config
+        .section::<Music>("modules.music")
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("modules.music.api_token"), "{err}");
+    assert!(!err.contains("123456"), "{err}");
+    assert!(err.contains("STUBE_MODULES__MUSIC__API_TOKEN"), "{err}");
+}
+
+#[test]
+fn numeric_secret_is_read_as_string() {
+    let fx = fixture().env("STUBE_DATABASE__URL", "123456");
+
+    assert_eq!(fx.core().unwrap().database.url.unwrap().expose(), "123456");
 }

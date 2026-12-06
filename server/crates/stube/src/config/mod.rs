@@ -7,6 +7,7 @@
 
 mod core;
 mod env;
+mod secret;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -16,7 +17,8 @@ use figment::providers::{Format, Toml};
 use serde::de::DeserializeOwned;
 
 pub use self::core::{CoreConfig, DatabaseConfig, LogFormat, ObservabilityConfig, ServerConfig};
-use self::env::{EnvProvider, ListenAlias};
+use self::env::{EnvProvider, ListenAlias, SecretFiles};
+pub use self::secret::Secret;
 
 /// Where the configuration comes from: the process arguments, environment and
 /// working directory, injectable for tests.
@@ -120,6 +122,24 @@ pub enum ConfigError {
         /// What is wrong, without the value of a secret.
         reason: String,
     },
+    /// Both a secret variable and its `_FILE` variant are set.
+    #[error("both {var} and {file_var} are set; set only one")]
+    SecretConflict {
+        /// The variable holding the value.
+        var: String,
+        /// The variable naming a file holding the value.
+        file_var: String,
+    },
+    /// The file named by a `_FILE` variable cannot be read.
+    #[error("cannot read the file {} named by {var}: {reason}", path.display())]
+    SecretFile {
+        /// The `_FILE` variable.
+        var: String,
+        /// The file path.
+        path: PathBuf,
+        /// Why reading failed.
+        reason: String,
+    },
     /// The same section path was registered twice.
     #[error("configuration section `{path}` is registered twice")]
     DuplicateSection {
@@ -196,6 +216,21 @@ impl ConfigSections {
         Ok(())
     }
 
+    /// The full dotted paths of every registered secret key.
+    fn secret_paths(&self) -> Vec<String> {
+        self.sections
+            .iter()
+            .flat_map(|s| s.secret_keys.iter().map(|k| format!("{}.{k}", s.path)))
+            .collect()
+    }
+
+    /// Whether `key` is a secret key or lies inside one.
+    fn is_secret(&self, key: &str) -> bool {
+        self.secret_paths()
+            .iter()
+            .any(|p| key == p || key.starts_with(&format!("{p}.")))
+    }
+
     /// Reads the configuration file and environment.
     ///
     /// # Errors
@@ -206,9 +241,11 @@ impl ConfigSections {
         if let Some(file) = sources.file()? {
             figment = figment.merge(Toml::file_exact(file));
         }
+        let secret_files = SecretFiles::read(&sources.env, &self.secret_paths())?;
         let figment = figment
             .merge(ListenAlias::new(&sources.env))
-            .merge(EnvProvider::new(&sources.env));
+            .merge(EnvProvider::new(&sources.env, &secret_files))
+            .merge(secret_files);
         Ok(Config {
             figment,
             sections: self,
@@ -220,7 +257,6 @@ impl ConfigSections {
 #[derive(Debug)]
 pub struct Config {
     figment: Figment,
-    #[expect(dead_code, reason = "read by the unknown-key check (task 3.4)")]
     sections: ConfigSections,
 }
 
@@ -237,15 +273,26 @@ impl Config {
             return Ok(T::default());
         }
         self.figment
-            .extract_inner(path)
-            .map_err(|e| self.invalid(&e))
+            .focus(path)
+            .extract()
+            .map_err(|e| self.invalid(path, &e))
     }
 
-    fn invalid(&self, error: &figment::Error) -> ConfigError {
-        let key = error.path.join(".");
+    /// Rebuilds a figment error for the section at `section`, naming the
+    /// full key and its source.
+    fn invalid(&self, section: &str, error: &figment::Error) -> ConfigError {
+        let key = std::iter::once(section)
+            .chain(error.path.iter().map(String::as_str))
+            .collect::<Vec<_>>()
+            .join(".");
+        let reason = if self.sections.is_secret(&key) {
+            redacted_reason(&error.kind)
+        } else {
+            error.kind.to_string()
+        };
         ConfigError::Invalid {
             origin: self.origin(&key, error.metadata.as_ref()),
-            reason: error.kind.to_string(),
+            reason,
             key,
         }
     }
@@ -261,6 +308,17 @@ impl Config {
         }
         let keys: Vec<&str> = key.split('.').collect();
         metadata.interpolate(&figment::Profile::Default, &keys)
+    }
+}
+
+/// Describes what is wrong with a secret value without the value.
+fn redacted_reason(kind: &figment::error::Kind) -> String {
+    use figment::error::Kind;
+    match kind {
+        Kind::InvalidType(_, expected) => format!("invalid type: expected {expected}"),
+        Kind::InvalidValue(_, expected) => format!("invalid value: expected {expected}"),
+        Kind::InvalidLength(_, expected) => format!("invalid length: expected {expected}"),
+        _ => "invalid value".into(),
     }
 }
 

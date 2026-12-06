@@ -1,9 +1,12 @@
 //! `STUBE_*` environment variables as a configuration provider.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use figment::value::{Dict, Map, Value};
 use figment::{Error, Metadata, Profile, Provider};
+
+use super::ConfigError;
 
 const PREFIX: &str = "STUBE_";
 
@@ -64,10 +67,13 @@ pub(super) struct EnvProvider {
 }
 
 impl EnvProvider {
-    pub(super) fn new(env: &BTreeMap<String, String>) -> Self {
+    /// Reads every configuration variable except the `_FILE` variants of
+    /// secret keys, which [`SecretFiles`] resolves.
+    pub(super) fn new(env: &BTreeMap<String, String>, secret_files: &SecretFiles) -> Self {
         Self {
             vars: env
                 .iter()
+                .filter(|(k, _)| !secret_files.file_vars.contains(k))
                 .filter_map(|(k, v)| Some((key_path(k)?, v.clone())))
                 .collect(),
         }
@@ -115,6 +121,66 @@ impl Provider for ListenAlias {
                 &["server".into(), "listen".into()],
                 listen.clone().into(),
             );
+        }
+        Ok(Profile::Default.collect(dict))
+    }
+}
+
+/// Secret values read from the files named by `STUBE_<KEY>_FILE`.
+#[derive(Debug)]
+pub(super) struct SecretFiles {
+    /// The `_FILE` variable of every registered secret key.
+    file_vars: Vec<String>,
+    values: Vec<(Vec<String>, String)>,
+}
+
+impl SecretFiles {
+    /// Reads the file of every secret key whose `_FILE` variable is set,
+    /// dropping one trailing newline.
+    pub(super) fn read(
+        env: &BTreeMap<String, String>,
+        secret_paths: &[String],
+    ) -> Result<Self, ConfigError> {
+        let mut file_vars = Vec::new();
+        let mut values = Vec::new();
+        for path in secret_paths {
+            let segments: Vec<&str> = path.split('.').collect();
+            let var = var_name(&segments);
+            let file_var = format!("{var}_FILE");
+            if let Some(file) = env.get(&file_var) {
+                if env.contains_key(&var) {
+                    return Err(ConfigError::SecretConflict { var, file_var });
+                }
+                let contents =
+                    std::fs::read_to_string(file).map_err(|e| ConfigError::SecretFile {
+                        var: file_var.clone(),
+                        path: PathBuf::from(file),
+                        reason: e.kind().to_string(),
+                    })?;
+                let value = contents
+                    .strip_suffix('\n')
+                    .map_or(contents.as_str(), |v| v.strip_suffix('\r').unwrap_or(v));
+                values.push((
+                    segments.iter().map(ToString::to_string).collect(),
+                    value.to_owned(),
+                ));
+            }
+            file_vars.push(file_var);
+        }
+        Ok(Self { file_vars, values })
+    }
+}
+
+impl Provider for SecretFiles {
+    fn metadata(&self) -> Metadata {
+        Metadata::named("secret file")
+            .interpolater(|_: &Profile, keys: &[&str]| format!("{}_FILE", var_name(keys)))
+    }
+
+    fn data(&self) -> Result<Map<Profile, Dict>, Error> {
+        let mut dict = Dict::new();
+        for (path, value) in &self.values {
+            insert(&mut dict, path, value.clone().into());
         }
         Ok(Profile::Default.collect(dict))
     }

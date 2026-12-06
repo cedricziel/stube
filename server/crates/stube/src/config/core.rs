@@ -8,7 +8,7 @@ use ipnet::IpNet;
 use serde::Deserialize;
 use url::Url;
 
-use super::{Config, ConfigError, ConfigSections, Sources};
+use super::{Config, ConfigError, ConfigSections, Secret, Sources};
 
 /// `[server]`.
 #[derive(Debug, Clone, Deserialize)]
@@ -59,7 +59,7 @@ impl ServerConfig {
 #[non_exhaustive]
 pub struct DatabaseConfig {
     /// The PostgreSQL connection URL.
-    pub url: Option<String>,
+    pub url: Option<Secret<String>>,
     /// Upper bound of the connection pool.
     pub max_connections: u32,
     /// How long startup waits for the database.
