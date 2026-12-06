@@ -16,9 +16,9 @@ Each numbered group is one PR (< ~500 changed lines). Write the named test first
 
 ## 3. Password, TOTP and recovery codes
 
-- [ ] 3.1 Migration `0002_credentials` (password_credentials, recovery_codes, one_time_links); Argon2id with dummy-hash timing for unknown users; TOTP secret sealed with `Sealer`; prove with `tests/password.rs::unknown_user_still_hashes` and `tests/password.rs::totp_secret_is_sealed_at_rest`
-- [ ] 3.2 TOTP enrol/verify with ±1 step and replay rejection; prove with `authn::totp::tests::same_step_code_rejected_twice` and `authn::totp::tests::two_steps_drift_rejected`
-- [ ] 3.3 Password rules (12–128 chars, TOTP mandatory); prove with `tests/password.rs::password_without_totp_rejected`
+- [x] 3.1 Migration `0002_credentials` (password_credentials, recovery_codes, one_time_links); Argon2id with dummy-hash timing for unknown users; TOTP secret sealed with `Sealer`; prove with `tests/password.rs::unknown_user_still_hashes` and `tests/password.rs::totp_secret_is_sealed_at_rest`
+- [x] 3.2 TOTP enrol/verify with ±1 step and replay rejection; prove with `authn::totp::tests::same_step_code_rejected_twice` and `authn::totp::tests::two_steps_drift_rejected`
+- [x] 3.3 Password rules (12–128 chars, TOTP mandatory); prove with `tests/password.rs::password_without_totp_rejected`
 - [ ] 3.4 Recovery codes: 10 × 12 Crockford base32 chars, replace previous set, single use; prove with `tests/recovery.rs::code_consumed_once`, `tests/recovery.rs::regeneration_invalidates_old_set` and `authn::recovery::tests::code_has_60_bits`
 - [ ] 3.5 Store recovery codes as `DerivedKey::mac` tags (`identity/recovery-code/v1`, context = account ID) in `code_mac`, verify by scanning the account's unused rows with `verify_mac`; prove with failing tests `tests/recovery.rs::stored_value_is_keyed_mac_not_sha256`, `tests/recovery.rs::code_verifies_after_master_key_rotation` and `tests/recovery.rs::other_accounts_code_rejected`
 

@@ -47,6 +47,15 @@ impl OpaqueKind {
 #[error("the operating system's random number generator failed: {0}")]
 pub struct RandomError(getrandom::Error);
 
+/// Fills `dest` with operating-system randomness.
+///
+/// # Errors
+///
+/// [`RandomError`] when the operating system cannot supply randomness.
+pub fn fill_random(dest: &mut [u8]) -> Result<(), RandomError> {
+    getrandom::fill(dest).map_err(RandomError)
+}
+
 /// A prefixed opaque token. The value is wiped on drop and never shown by
 /// `Debug`.
 pub struct OpaqueToken {
@@ -72,7 +81,7 @@ impl OpaqueToken {
     /// [`RandomError`] when the operating system cannot supply randomness.
     pub fn generate(kind: OpaqueKind) -> Result<Self, RandomError> {
         let mut bytes = Zeroizing::new([0u8; SECRET_LEN]);
-        getrandom::fill(bytes.as_mut_slice()).map_err(RandomError)?;
+        fill_random(bytes.as_mut_slice())?;
         let mut value = Zeroizing::new(String::with_capacity(kind.prefix().len() + ENCODED_LEN));
         value.push_str(kind.prefix());
         URL_SAFE_NO_PAD.encode_string(bytes.as_slice(), &mut value);
