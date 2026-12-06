@@ -219,11 +219,14 @@ pub enum StartupError {
     /// Identity could not start.
     #[error("identity: {0}")]
     Identity(#[from] stube_identity::StartError),
+    /// The blob backend or staging directory cannot be used.
+    #[error("blob storage {0}")]
+    Blobs(#[from] stube_blobs::BackendError),
 }
 
 /// Runs the core part of startup after the listener is bound (database, role,
-/// migrations of the core and of `module_sources` in startup order, schema, master key)
-/// and returns the pool and the instance sealer. The caller starts the modules and then
+/// migrations of the core and of `module_sources` in startup order, schema, master key,
+/// the probed blob backend) and returns what it built. The caller starts the modules and then
 /// calls [`Readiness::set_ready`].
 ///
 /// # Errors
@@ -233,7 +236,8 @@ pub async fn start(
     core: &CoreConfig,
     health: &Health,
     module_sources: Vec<migrate::MigrationSource>,
-) -> Result<(Db, stube_db::sealer::PgSealer), StartupError> {
+    blobs: &stube_blobs::BlobsConfig,
+) -> Result<Started, StartupError> {
     let settings = DbSettings {
         url: core.database_url.expose().to_owned(),
         max_connections: core.database.max_connections,
@@ -264,7 +268,23 @@ pub async fn start(
         .clone()
         .unwrap_or_else(|| data_dir.join("master.key"));
     let ring = master_key::open_key_ring(&db, &key_file).await?;
-    Ok((db, stube_db::sealer::PgSealer::new(ring)))
+    let blobs = stube_blobs::Backend::open(blobs, data_dir).await?;
+    Ok(Started {
+        db,
+        sealer: stube_db::sealer::PgSealer::new(ring),
+        blobs,
+    })
+}
+
+/// What the core part of startup built.
+#[derive(Debug)]
+pub struct Started {
+    /// The database pool.
+    pub db: Db,
+    /// The instance sealer.
+    pub sealer: stube_db::sealer::PgSealer,
+    /// The probed blob backend.
+    pub blobs: stube_blobs::Backend,
 }
 
 /// Retries `SELECT 1` with backoff until it succeeds or `timeout` passes.

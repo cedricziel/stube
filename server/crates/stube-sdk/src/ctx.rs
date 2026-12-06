@@ -884,7 +884,8 @@ mod tests {
 
     /// A blob store whose `put` reports the module it was bound to in its receipt. The
     /// SDK half of the binding: `ctx.blobs()` hands each module the handle registered for
-    /// it. Registering one handle per module id is the host's half (blob-storage task 2.1).
+    /// it. Registering one handle per module id is the host's half, added and
+    /// tested with the server's `Blobs` implementation (blob-storage task 4.6).
     struct BoundBlobs(&'static str);
 
     impl Blobs for BoundBlobs {

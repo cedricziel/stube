@@ -22,6 +22,7 @@ serde.workspace = true
 serde_ignored = "0.1.14"
 serde_json.workspace = true
 stube-authz.workspace = true
+stube-blobs.workspace = true
 stube-db.workspace = true
 stube-gateway.workspace = true
 stube-identity.workspace = true
