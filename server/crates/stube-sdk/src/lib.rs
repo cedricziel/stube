@@ -6,7 +6,10 @@ mod module;
 pub mod problem;
 mod registry;
 
+/// The `semver` crate, whose `Version` the contract API uses.
+pub use semver;
+
 pub use ids::{AccountId, GlobalId, HouseholdId, Id, IdError, IdKind, SessionId};
-pub use module::{Manifest, Module};
+pub use module::{Capability, Hosts, MODULE_CONTRACT_VERSION, Manifest, Module};
 pub use problem::{CoreProblem, FieldError, Problem};
-pub use registry::{Registry, RegistryError};
+pub use registry::{RESERVED_IDS, Registry, RegistryError};

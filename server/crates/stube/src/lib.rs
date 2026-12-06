@@ -69,10 +69,7 @@ mod tests {
 
     impl Module for Files {
         fn manifest(&self) -> Manifest {
-            Manifest {
-                id: "files",
-                version: "0.1.0",
-            }
+            Manifest::new("files", "0.1.0").contract("^1")
         }
     }
 

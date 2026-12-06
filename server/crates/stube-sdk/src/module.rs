@@ -1,17 +1,144 @@
 use serde::Serialize;
 
-/// Static description of a module, published in the server's discovery document.
+/// The module contract version this core implements. Additive changes bump the minor
+/// version, removals and signature changes the major (R49).
+pub const MODULE_CONTRACT_VERSION: semver::Version = semver::Version::new(1, 0, 0);
+
+/// A core service a module may use. Declared in the [`Manifest`]; using an undeclared
+/// capability fails, and declaring one the server does not provide aborts startup.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Capability {
+    /// The module's own database schema.
+    Db,
+    /// Blob storage.
+    Blobs,
+    /// The search index.
+    Search,
+    /// The activity feed.
+    Activity,
+    /// Background jobs.
+    Jobs,
+    /// Events.
+    Events,
+    /// MCP tools, resources and prompts.
+    Mcp,
+    /// Authorization checks and relation tuples.
+    Authz,
+    /// Outbound HTTP to the given hosts (reserved; no provider yet).
+    HttpOutbound(Hosts),
+    /// User notifications (reserved; no provider yet).
+    Notify,
+    /// Outgoing mail (reserved; no provider yet).
+    Mail,
+    /// A per-module scratch directory (reserved; no provider yet).
+    Scratch,
+    /// A capability given by name, as declared by components that cannot name the enum
+    /// (WIT). A name that is not one of the above aborts startup.
+    Named(&'static str),
+}
+
+/// Hosts a module may reach with [`Capability::HttpOutbound`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Hosts {
+    /// Any host.
+    Any,
+    /// Only these hosts.
+    Allow(&'static [&'static str]),
+}
+
+/// Static description of a module. Build it with [`Manifest::new`] and the const builders.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
 pub struct Manifest {
     /// Stable identifier, also the `<module>` segment of global IDs.
     pub id: &'static str,
     /// Module version, reported verbatim to clients.
     pub version: &'static str,
+    /// The module contract range this module was built for, e.g. `^1`.
+    #[serde(skip)]
+    pub contract: &'static str,
+    /// Modules that must be migrated and started before this one (ordering only).
+    #[serde(skip)]
+    pub requires: &'static [&'static str],
+    /// Core services this module uses.
+    #[serde(skip)]
+    pub capabilities: &'static [Capability],
+    /// Client protocols this module serves, e.g. `caldav`.
+    #[serde(skip)]
+    pub protocols: &'static [&'static str],
+    /// Whether the module is on for a household that has not chosen.
+    #[serde(skip)]
+    pub default_enabled: bool,
+    /// Keys of `[modules.<id>]` that hold secrets.
+    #[serde(skip)]
+    pub secret_keys: &'static [&'static str],
+}
+
+impl Manifest {
+    /// A manifest with no contract range (which the registry refuses), requirements,
+    /// capabilities, protocols or secret keys, on by default for households.
+    #[must_use]
+    pub const fn new(id: &'static str, version: &'static str) -> Self {
+        Self {
+            id,
+            version,
+            contract: "",
+            requires: &[],
+            capabilities: &[],
+            protocols: &[],
+            default_enabled: true,
+            secret_keys: &[],
+        }
+    }
+
+    /// Sets the module contract range, e.g. `^1`.
+    #[must_use]
+    pub const fn contract(mut self, range: &'static str) -> Self {
+        self.contract = range;
+        self
+    }
+
+    /// Sets the modules this one requires.
+    #[must_use]
+    pub const fn requires(mut self, ids: &'static [&'static str]) -> Self {
+        self.requires = ids;
+        self
+    }
+
+    /// Sets the capabilities this module uses.
+    #[must_use]
+    pub const fn capabilities(mut self, capabilities: &'static [Capability]) -> Self {
+        self.capabilities = capabilities;
+        self
+    }
+
+    /// Sets the client protocols this module serves.
+    #[must_use]
+    pub const fn protocols(mut self, protocols: &'static [&'static str]) -> Self {
+        self.protocols = protocols;
+        self
+    }
+
+    /// Sets whether the module is on for households that have not chosen.
+    #[must_use]
+    pub const fn default_enabled(mut self, enabled: bool) -> Self {
+        self.default_enabled = enabled;
+        self
+    }
+
+    /// Sets the keys of `[modules.<id>]` that hold secrets.
+    #[must_use]
+    pub const fn secret_keys(mut self, keys: &'static [&'static str]) -> Self {
+        self.secret_keys = keys;
+        self
+    }
 }
 
 /// The contract every module implements. It grows through `OpenSpec` changes and must
 /// stay expressible as a WIT interface.
 pub trait Module: Send + Sync {
-    /// Describes this module for discovery.
+    /// Describes this module.
     fn manifest(&self) -> Manifest;
 }
