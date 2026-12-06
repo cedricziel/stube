@@ -178,6 +178,20 @@ impl Login {
         Ok(account)
     }
 
+    /// Counts the start of a passkey sign-in ceremony from client `ip`, so
+    /// unauthenticated starts cannot pile up ceremony state.
+    ///
+    /// # Errors
+    ///
+    /// [`LoginError::RateLimited`] while the IP has started too many.
+    pub async fn passkey_start(&self, ip: IpAddr) -> Result<(), LoginError> {
+        let _counted = self
+            .throttle
+            .reserve(Bucket::PasskeyStartIp, &ip_key(ip), self.clock.now())
+            .await?;
+        Ok(())
+    }
+
     /// Reserves a passkey attempt from client `ip` in the IP's bucket only,
     /// before the assertion is checked. Pass the reservation to
     /// [`Self::passkey_succeeded`] when the assertion verifies; a failed one

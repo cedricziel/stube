@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Sign in{% endblock %}
+{% block head %}<script src="/static/webauthn.js" defer></script>{% endblock %}
+{% block content %}
+<h1>Sign in</h1>
+{% if let Some(message) = message %}<p class="error" role="alert">{{ message }}</p>{% endif %}
+<p id="passkey-error" class="error" role="alert" hidden></p>
+<button type="button" id="passkey-sign-in" class="primary" hidden>Sign in with a passkey</button>
+<ul class="alternatives">
+<li><a href="/login/password">Sign in with password and authenticator code</a></li>
+<li><a href="/login/recovery">Use a recovery code</a></li>
+</ul>
+{% endblock %}

@@ -1,0 +1,405 @@
+//! The server-rendered sign-in pages: security headers, origin checks and
+//! the sign-in flows.
+
+#![expect(clippy::unwrap_used, reason = "helpers fail the test by panicking")]
+
+pub mod common;
+
+use axum::body::Body;
+use http::{Method, Request, StatusCode, header};
+use http_body_util::BodyExt;
+use tower::ServiceExt;
+
+use common::Fixture;
+
+/// A request from 192.0.2.10, as the server's listener would pass it.
+fn request(method: Method, uri: &str) -> http::request::Builder {
+    Request::builder()
+        .method(method)
+        .uri(uri)
+        .extension(axum::extract::ConnectInfo(std::net::SocketAddr::from((
+            [192, 0, 2, 10],
+            40000,
+        ))))
+}
+
+async fn body(response: axum::response::Response) -> String {
+    String::from_utf8(
+        response
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes()
+            .to_vec(),
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn pages_send_csp() {
+    let fx = Fixture::new().await;
+    let pages = fx.pages();
+
+    for uri in [
+        "/login",
+        "/login/password",
+        "/login/recovery",
+        "/static/stube.css",
+    ] {
+        let response = pages
+            .clone()
+            .oneshot(request(Method::GET, uri).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{uri}");
+        let headers = response.headers().clone();
+        let csp = headers[header::CONTENT_SECURITY_POLICY].to_str().unwrap();
+        for directive in [
+            "default-src 'self'",
+            "script-src 'self'",
+            "style-src 'self'",
+            "frame-ancestors 'none'",
+            "form-action 'self'",
+            "base-uri 'none'",
+            "object-src 'none'",
+        ] {
+            assert!(csp.contains(directive), "{uri}: {csp}");
+        }
+        assert!(!csp.contains("unsafe"), "{uri}: {csp}");
+        assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff", "{uri}");
+        assert_eq!(headers[header::REFERRER_POLICY], "no-referrer", "{uri}");
+        let html = body(response).await;
+        if uri.starts_with("/login") {
+            assert!(html.starts_with("<!doctype html>"), "{uri}");
+            assert!(!html.contains("<script>"), "{uri}: inline script");
+            assert!(!html.contains(" style="), "{uri}: inline style");
+            for handler in [" onclick=", " onsubmit=", " onload=", "javascript:"] {
+                assert!(!html.contains(handler), "{uri}: inline handler");
+            }
+            assert!(
+                html.contains(r#"<link rel="stylesheet" href="/static/stube.css">"#),
+                "{uri}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn foreign_origin_post_is_403() {
+    let fx = Fixture::new().await;
+    let pages = fx.pages();
+    let form = "username=alice&password=correct+horse+battery&code=123456";
+
+    for origin in [
+        Some("https://evil.example"),
+        Some("http://home.example"),
+        Some("https://home.example:8443"),
+        Some("null"),
+        None,
+    ] {
+        let mut builder = request(Method::POST, "/login/password")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+        if let Some(origin) = origin {
+            builder = builder.header(header::ORIGIN, origin);
+        }
+        let response = pages
+            .clone()
+            .oneshot(builder.body(Body::from(form)).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN, "{origin:?}");
+        assert!(
+            response
+                .headers()
+                .contains_key(header::CONTENT_SECURITY_POLICY)
+        );
+    }
+
+    let response = pages
+        .oneshot(
+            request(Method::POST, "/login/password")
+                .header(header::ORIGIN, "https://home.example")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(form))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_ne!(response.status(), StatusCode::FORBIDDEN);
+}
+
+const PASSWORD: &str = "correct horse battery";
+
+/// `alice` with password and TOTP; returns the authenticator secret.
+async fn alice_with_password(
+    fx: &Fixture,
+) -> (
+    stube_sdk::AccountId,
+    stube_identity::authn::totp::TotpSecret,
+) {
+    use stube_identity::clock::Clock;
+    let id = stube_identity::accounts::Accounts::new(fx.db().clone())
+        .create(stube_identity::accounts::NewAccount::person(
+            "alice", "Alice",
+        ))
+        .await
+        .unwrap()
+        .id;
+    let secret = stube_identity::authn::totp::TotpSecret::generate().unwrap();
+    let code = secret.code_at(fx.clock.now_unix());
+    fx.passwords()
+        .set(id, PASSWORD, &secret, &code)
+        .await
+        .unwrap();
+    fx.clock.advance_secs(30);
+    (id, secret)
+}
+
+fn post_form(uri: &str, form: &str) -> Request<Body> {
+    request(Method::POST, uri)
+        .header(header::ORIGIN, "https://home.example")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(form.to_owned()))
+        .unwrap()
+}
+
+/// The `name=value` of the session cookie a response sets.
+fn session_cookie(response: &axum::response::Response) -> String {
+    let set = response.headers()[header::SET_COOKIE].to_str().unwrap();
+    set.split(';').next().unwrap().to_owned()
+}
+
+fn with_cookie(mut request: Request<Body>, cookie: &str) -> Request<Body> {
+    request
+        .headers_mut()
+        .insert(header::COOKIE, cookie.parse().unwrap());
+    request
+}
+
+#[tokio::test]
+async fn wrong_totp_and_unknown_user_render_same_body() {
+    let fx = Fixture::new().await;
+    let pages = fx.pages();
+    alice_with_password(&fx).await;
+
+    let mut answers = Vec::new();
+    for form in [
+        format!("username=alice&password={PASSWORD}&code=000000"),
+        format!("username=nobody&password={PASSWORD}&code=000000"),
+        "username=alice&password=wrong+password%21&code=000000".to_owned(),
+    ] {
+        let response = pages
+            .clone()
+            .oneshot(post_form("/login/password", &form))
+            .await
+            .unwrap();
+        let status = response.status();
+        assert!(!response.headers().contains_key(header::SET_COOKIE));
+        answers.push((status, body(response).await));
+    }
+    assert_eq!(answers[0].0, StatusCode::UNAUTHORIZED);
+    assert!(answers[0].1.contains("did not sign you in"));
+    assert_eq!(answers[0], answers[1]);
+    assert_eq!(answers[0], answers[2]);
+}
+
+#[tokio::test]
+async fn password_sign_in_sets_session_and_logout_needs_csrf() {
+    use stube_identity::clock::Clock;
+    let fx = Fixture::new().await;
+    let pages = fx.pages();
+    let (_, secret) = alice_with_password(&fx).await;
+    let code = secret.code_at(fx.clock.now_unix());
+
+    let response = pages
+        .clone()
+        .oneshot(post_form(
+            "/login/password",
+            &format!("username=alice&password={PASSWORD}&code={code}"),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert_eq!(response.headers()[header::LOCATION], "/");
+    let cookie = session_cookie(&response);
+    assert!(cookie.starts_with("__Host-stube_session="));
+
+    let page = pages
+        .clone()
+        .oneshot(with_cookie(
+            request(Method::GET, "/account/security")
+                .body(Body::empty())
+                .unwrap(),
+            &cookie,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(page.status(), StatusCode::OK);
+    let html = body(page).await;
+    let csrf = html
+        .split(r#"name="csrf" value=""#)
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .unwrap()
+        .to_owned();
+
+    let refused = pages
+        .clone()
+        .oneshot(with_cookie(post_form("/logout", "csrf=forged"), &cookie))
+        .await
+        .unwrap();
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+
+    let out = pages
+        .clone()
+        .oneshot(with_cookie(
+            post_form("/logout", &format!("csrf={csrf}")),
+            &cookie,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(out.status(), StatusCode::SEE_OTHER);
+    assert!(
+        out.headers()[header::SET_COOKIE]
+            .to_str()
+            .unwrap()
+            .contains("Max-Age=0")
+    );
+    let after = pages
+        .oneshot(with_cookie(
+            request(Method::GET, "/account/security")
+                .body(Body::empty())
+                .unwrap(),
+            &cookie,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(after.status(), StatusCode::SEE_OTHER);
+    assert_eq!(after.headers()[header::LOCATION], "/login");
+}
+
+#[tokio::test]
+async fn restricted_session_only_reaches_account_security() {
+    let fx = Fixture::new().await;
+    let pages = fx.pages();
+    let (alice, _) = alice_with_password(&fx).await;
+    let codes = fx.recovery_codes().regenerate(alice).await.unwrap();
+
+    let response = pages
+        .clone()
+        .oneshot(post_form(
+            "/login/recovery",
+            &format!("username=alice&code={}", codes[0].as_str()),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert_eq!(response.headers()[header::LOCATION], "/account/security");
+    let cookie = session_cookie(&response);
+
+    for path in [
+        "/login",
+        "/login/password",
+        "/consent",
+        "/oauth/authorize?x=1",
+    ] {
+        let response = pages
+            .clone()
+            .oneshot(with_cookie(
+                request(Method::GET, path).body(Body::empty()).unwrap(),
+                &cookie,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::SEE_OTHER, "{path}");
+        assert_eq!(
+            response.headers()[header::LOCATION],
+            "/account/security",
+            "{path}"
+        );
+    }
+    let page = pages
+        .oneshot(with_cookie(
+            request(Method::GET, "/account/security")
+                .body(Body::empty())
+                .unwrap(),
+            &cookie,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(page.status(), StatusCode::OK);
+    assert!(body(page).await.contains("recovery code"));
+}
+
+#[tokio::test]
+async fn passkey_sign_in_through_pages() {
+    use stube_identity::accounts::{Accounts, NewAccount};
+    let fx = Fixture::new().await;
+    let pages = fx.pages();
+    let passkeys = fx.passkeys();
+    let alice = Accounts::new(fx.db().clone())
+        .create(NewAccount::person("alice", "Alice"))
+        .await
+        .unwrap()
+        .id;
+    let (ceremony, options) = passkeys.start_registration(alice).await.unwrap();
+    let (mut key, response) = common::authenticator::SoftKey::register(1, &options);
+    passkeys
+        .finish_registration(alice, ceremony, "Phone", &response)
+        .await
+        .unwrap();
+
+    let start = pages
+        .clone()
+        .oneshot(
+            request(Method::POST, "/login/passkey/start")
+                .header(header::ORIGIN, "https://home.example")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from("{}"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(start.status(), StatusCode::OK);
+    let start: serde_json::Value = serde_json::from_str(&body(start).await).unwrap();
+    let options = serde_json::from_value(start["options"].clone()).unwrap();
+    let assertion = key.assert(&options);
+    let finish = serde_json::json!({ "ceremony": start["ceremony"], "credential": assertion });
+    let finished = pages
+        .oneshot(
+            request(Method::POST, "/login/passkey/finish")
+                .header(header::ORIGIN, "https://home.example")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(finish.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(finished.status(), StatusCode::OK);
+    assert!(session_cookie(&finished).starts_with("__Host-stube_session="));
+    assert_eq!(body(finished).await, r#"{"redirect":"/"}"#);
+}
+
+#[tokio::test]
+async fn throttled_sign_in_page_has_retry_after() {
+    let fx = Fixture::new().await;
+    let pages = fx.pages();
+    for _ in 0..5 {
+        let form = "username=alice&password=wrong+password%21&code=000000";
+        pages
+            .clone()
+            .oneshot(post_form("/login/password", form))
+            .await
+            .unwrap();
+    }
+    let response = pages
+        .oneshot(post_form(
+            "/login/password",
+            "username=alice&password=wrong+password%21&code=000000",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(response.headers()[header::RETRY_AFTER], "900");
+}

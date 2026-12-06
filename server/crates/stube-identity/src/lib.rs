@@ -7,6 +7,7 @@ pub mod authn;
 pub mod clock;
 pub mod config;
 pub mod crypto;
+pub mod pages;
 
 pub use config::{HouseholdCreation, IdentityConfig};
 

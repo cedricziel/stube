@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Use a recovery code{% endblock %}
+{% block content %}
+<h1>Use a recovery code</h1>
+<p>A recovery code signs you in once, so you can add a new passkey or password.</p>
+{% if let Some(message) = message %}<p class="error" role="alert">{{ message }}</p>{% endif %}
+<form method="post" action="/login/recovery">
+<label for="username">Username</label>
+<input id="username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+<label for="code">Recovery code</label>
+<input id="code" name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" required>
+<button type="submit" class="primary">Continue</button>
+</form>
+<p><a href="/login">Other ways to sign in</a></p>
+{% endblock %}

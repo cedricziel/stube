@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>{% block title %}{% endblock %} · Stube</title>
+<link rel="stylesheet" href="/static/stube.css">
+{% block head %}{% endblock %}
+</head>
+<body>
+<main class="card">
+<p class="brand">Stube</p>
+{% block content %}{% endblock %}
+</main>
+</body>
+</html>
