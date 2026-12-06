@@ -1,5 +1,7 @@
 //! HTTP surface of the Stube server.
 
+pub mod config;
+
 use std::any::Any;
 use std::sync::Arc;
 
