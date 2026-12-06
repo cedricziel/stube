@@ -7,9 +7,15 @@ import type { ManifestModule } from "../boot/types.ts";
 
 /** Why a module could not be loaded; shown in its window's error panel. */
 export class LoadError extends Error {
-  constructor(message: string, options?: ErrorOptions) {
+  /** False when trying again cannot help (a contract or runtime mismatch). */
+  readonly retryable: boolean;
+  constructor(
+    message: string,
+    options?: ErrorOptions & { readonly retryable?: boolean },
+  ) {
     super(message, options);
     this.name = "LoadError";
+    this.retryable = options?.retryable ?? true;
   }
 }
 
@@ -24,6 +30,8 @@ export function satisfiesContract(range: string, version: string): boolean {
   const [wantMajor, wantMinor, wantPatch] = parts(want);
   const [major, minor, patch] = parts(have);
   if (major !== wantMajor) return false;
+  // Below 1.0.0 a minor is a breaking change (semver caret semantics).
+  if (major === 0 && minor !== wantMinor) return false;
   if (minor !== wantMinor) return (minor ?? 0) > (wantMinor ?? 0);
   return (patch ?? 0) >= (wantPatch ?? 0);
 }
@@ -31,6 +39,10 @@ export function satisfiesContract(range: string, version: string): boolean {
 export interface LoaderOptions {
   /** The shell's web contract version. */
   readonly contract: string;
+  /** The Svelte version this shell page runs. */
+  readonly svelte: string;
+  /** The shell's Svelte version according to the manifest; differs after a server update. */
+  readonly manifestSvelte: string;
   readonly importModule?: (url: string) => Promise<unknown>;
   /**
    * Stylesheets every shadow root gets before the bundle's own: the shell's, which carry the
@@ -43,7 +55,10 @@ const isBundle = (value: unknown): value is ModuleBundle =>
   typeof (value as Partial<ModuleBundle> | null)?.mount === "function";
 
 export class ModuleLoader {
+  /** By entry URL, so a changed bundle in a refreshed manifest is imported anew. */
   readonly #imports = new Map<string, Promise<ModuleBundle>>();
+  /** Failed imports by entry URL: the browser caches a failed module, so retries add a query. */
+  readonly #failures = new Map<string, number>();
   readonly #options: LoaderOptions;
 
   constructor(options: LoaderOptions) {
@@ -52,11 +67,12 @@ export class ModuleLoader {
 
   /** The bundle's exports; imported once per module, again only after a failed import. */
   load(module: ManifestModule): Promise<ModuleBundle> {
-    let loading = this.#imports.get(module.id);
+    const key = module.bundle?.entry ?? module.id;
+    let loading = this.#imports.get(key);
     if (!loading) {
       loading = this.#import(module);
-      this.#imports.set(module.id, loading);
-      loading.catch(() => this.#imports.delete(module.id));
+      this.#imports.set(key, loading);
+      loading.catch(() => this.#imports.delete(key));
     }
     return loading;
   }
@@ -66,19 +82,31 @@ export class ModuleLoader {
     if (!bundle)
       throw new LoadError(
         `${module.id} has no web interface (${module.reason ?? "none"})`,
+        { retryable: false },
       );
-    const contract = this.#options.contract;
+    const { contract, svelte, manifestSvelte } = this.#options;
     if (!satisfiesContract(bundle.contract, contract))
       throw new LoadError(
         `${module.id} needs web contract ${bundle.contract}, but this Stube implements ${contract}`,
+        { retryable: false },
+      );
+    if (bundle.runtime === "shared" && manifestSvelte !== svelte)
+      throw new LoadError(
+        `${module.id} is built for Svelte ${manifestSvelte}, but this page runs Svelte ${svelte}; reload the page`,
+        { retryable: false },
       );
     const importModule =
       this.#options.importModule ??
       ((url: string) => import(/* @vite-ignore */ url));
+    const failures = this.#failures.get(bundle.entry) ?? 0;
+    const url = failures
+      ? `${bundle.entry}?retry=${String(failures)}`
+      : bundle.entry;
     let exports: unknown;
     try {
-      exports = await importModule(bundle.entry);
+      exports = await importModule(url);
     } catch (cause) {
+      this.#failures.set(bundle.entry, failures + 1);
       throw new LoadError(`${module.id} could not be loaded`, { cause });
     }
     if (!isBundle(exports))
@@ -108,7 +136,16 @@ export class ModuleLoader {
     );
     const container = document.createElement("div");
     container.className = "module";
+    // Styles first, so the module's first layout and measurements see them.
+    const styled = links.map(
+      (link) =>
+        new Promise((resolve) => {
+          link.addEventListener("load", resolve, { once: true });
+          link.addEventListener("error", resolve, { once: true });
+        }),
+    );
     root.replaceChildren(...links, container);
+    await Promise.all(styled);
     return bundle.mount(container, ctx);
   }
 }

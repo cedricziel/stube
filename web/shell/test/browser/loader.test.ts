@@ -16,7 +16,7 @@ const blob = (code: string, type: string): string => {
 const moduleWith = (
   id: string,
   entryCode: string,
-  extra: { css?: string; contract?: string } = {},
+  extra: { css?: string; contract?: string; shared?: boolean } = {},
 ): ManifestModule => ({
   id,
   version: "0.1.0",
@@ -26,7 +26,7 @@ const moduleWith = (
     entry: blob(entryCode, "text/javascript"),
     css: extra.css ? [blob(extra.css, "text/css")] : [],
     contract: extra.contract ?? "^1",
-    runtime: "bundled",
+    runtime: extra.shared ? "shared" : "bundled",
     windows: { multi: true },
     backgrounds: [],
     accepts: [],
@@ -72,7 +72,14 @@ function show(
 
 const loaderWith = (
   importModule = (url: string) => import(/* @vite-ignore */ url),
-) => new ModuleLoader({ contract: "1.0.0", importModule });
+  svelte = { shell: "5.60.2", manifest: "5.60.2" },
+) =>
+  new ModuleLoader({
+    contract: "1.0.0",
+    svelte: svelte.shell,
+    manifestSvelte: svelte.manifest,
+    importModule,
+  });
 
 afterEach(async () => {
   for (const view of views.splice(0)) await unmount(view);
@@ -178,5 +185,60 @@ describe("module loader", () => {
     flushSync();
     expect(view.ctx()?.signal.aborted).toBe(true);
     expect(view.target.textContent).toContain("This app stopped working");
+  });
+
+  it("refuses_shared_bundle_for_other_svelte", async () => {
+    const importModule = vi.fn((url: string) => import(/* @vite-ignore */ url));
+    const view = show(
+      moduleWith("files", RENDERS, { shared: true }),
+      loaderWith(importModule, { shell: "5.60.2", manifest: "5.61.0" }),
+    );
+    await vi.waitFor(() => {
+      expect(view.target.textContent).toContain("Svelte 5.61.0");
+    });
+    expect(view.target.textContent).not.toContain("Try again");
+    expect(importModule).not.toHaveBeenCalled();
+  });
+
+  it("closing_while_mounting_still_unmounts", async () => {
+    let finish: (value: unknown) => void = () => undefined;
+    const unmounted = vi.fn();
+    const importModule = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const view = show(moduleWith("late", RENDERS), loaderWith(importModule));
+    await vi.waitFor(() => {
+      expect(importModule).toHaveBeenCalled();
+    });
+    const exported = view.view as { teardown(): Promise<boolean> };
+    await exported.teardown();
+    finish({ mount: () => ({ unmount: unmounted }) });
+    await vi.waitFor(() => {
+      expect(unmounted).toHaveBeenCalledOnce();
+    });
+  });
+
+  it("retry_after_failed_import_imports_again", async () => {
+    const importModule = vi
+      .fn<(url: string) => Promise<unknown>>()
+      .mockRejectedValueOnce(new TypeError("network"))
+      .mockImplementation(
+        (url) => import(/* @vite-ignore */ url.split("?")[0] ?? url),
+      );
+    const view = show(moduleWith("flaky", RENDERS), loaderWith(importModule));
+    await vi.waitFor(() => {
+      expect(view.target.textContent).toContain("could not be loaded");
+    });
+    const retry = [...view.target.querySelectorAll("button")].find(
+      (b) => b.textContent.trim() === "Try again",
+    );
+    retry?.click();
+    await vi.waitFor(() => {
+      expect(moduleButton(view.target)).toBeTruthy();
+    });
+    expect(importModule.mock.calls[1]?.[0]).toMatch(/\?retry=1$/);
   });
 });

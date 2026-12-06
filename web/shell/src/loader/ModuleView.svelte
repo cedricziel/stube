@@ -3,7 +3,7 @@
   import { Button, EmptyState } from "@stube/ui";
   import { onMount } from "svelte";
   import type { ManifestModule } from "../boot/types.ts";
-  import { type ModuleLoader, unmountWithin } from "./loader.ts";
+  import { LoadError, type ModuleLoader, unmountWithin } from "./loader.ts";
 
   let {
     module,
@@ -21,7 +21,7 @@
   } = $props();
 
   let host: HTMLDivElement;
-  let failure: string | null = $state(null);
+  let failure: { message: string; retryable: boolean } | null = $state(null);
   let current: { handle: MountHandle | null; abort: AbortController } | null =
     null;
 
@@ -30,13 +30,24 @@
     const abort = new AbortController();
     const mounting = { handle: null as MountHandle | null, abort };
     current = mounting;
+    let handle: MountHandle;
     try {
-      mounting.handle = await loader.mount(host, module, context(abort.signal));
+      handle = await loader.mount(host, module, context(abort.signal));
     } catch (error) {
       console.error(error);
       abort.abort();
       if (current === mounting)
-        failure = error instanceof Error ? error.message : String(error);
+        failure = {
+          message: error instanceof Error ? error.message : String(error),
+          retryable: !(error instanceof LoadError) || error.retryable,
+        };
+      return;
+    }
+    if (current === mounting) mounting.handle = handle;
+    // Closed or retried while mounting: end this mount now.
+    else {
+      await unmountWithin(handle, unmountTimeoutMs);
+      abort.abort();
     }
   }
 
@@ -50,7 +61,10 @@
       : true;
     mounted.abort.abort();
     if (!ok)
-      failure = `${module.id} did not stop within ${String(unmountTimeoutMs / 1000)} s`;
+      failure = {
+        message: `${module.id} did not stop within ${String(unmountTimeoutMs / 1000)} s`,
+        retryable: true,
+      };
     return ok;
   }
 
@@ -71,11 +85,15 @@
     <EmptyState
       icon="error"
       tone="danger"
-      title="This app stopped working"
-      description={failure}
+      title={failure.retryable
+        ? "This app stopped working"
+        : "This app can't run in this version of Stube"}
+      description={failure.message}
     >
       {#snippet actions()}
-        <Button variant="primary" onclick={retry}>Try again</Button>
+        {#if failure?.retryable}
+          <Button variant="primary" onclick={retry}>Try again</Button>
+        {/if}
         <Button onclick={onclose}>Close window</Button>
       {/snippet}
     </EmptyState>

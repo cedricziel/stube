@@ -10,4 +10,9 @@ describe("contract ranges", () => {
     expect(satisfiesContract("^2", "1.0.0")).toBe(false);
     expect(satisfiesContract(">=1", "1.0.0")).toBe(false);
   });
+
+  it("zero_major_needs_the_same_minor", () => {
+    expect(satisfiesContract("^0.2", "0.2.5")).toBe(true);
+    expect(satisfiesContract("^0.2", "0.3.0")).toBe(false);
+  });
 });
