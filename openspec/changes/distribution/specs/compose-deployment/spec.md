@@ -8,12 +8,12 @@ Defines the canonical Docker Compose stack: its services, networks, volumes, sta
 
 ### Requirement: One canonical Compose file defines the stack
 
-`deploy/compose/compose.yaml` SHALL define these services: `db` (pgvector), `upgrade` (one-shot), `stube` (server), `ml-models` (one-shot), `ml` and `backup`. It SHALL validate with `docker compose config` and SHALL need only the files in `deploy/compose/` and an environment file created from `.env.example` by `deploy/compose/init.sh`.
+`deploy/compose/compose.yaml` SHALL define these services: `db` (pgvector), `upgrade` (one-shot), `stube` (server), `ml-models` (one-shot), `ml`, `backup` and `geo-data` (one-shot). It SHALL validate with `docker compose config` and SHALL need only the files in `deploy/compose/` and an environment file created from `.env.example` by `deploy/compose/init.sh`.
 
 #### Scenario: Valid file
 
 - **WHEN** `docker compose -f deploy/compose/compose.yaml --env-file deploy/compose/.env.example config` runs in CI
-- **THEN** it exits 0 and lists the six services
+- **THEN** it exits 0 and lists the seven services
 
 #### Scenario: First start on a clean host
 
@@ -27,7 +27,7 @@ Defines the canonical Docker Compose stack: its services, networks, volumes, sta
 
 ### Requirement: Start order follows readiness, not timing
 
-Services SHALL declare `depends_on` with conditions: `upgrade` waits for `db` `service_healthy`; `stube` and `backup` wait for `upgrade` `service_completed_successfully`; `ml` waits for `ml-models` `service_completed_successfully`. `stube` SHALL NOT depend on `ml`, so a missing or slow ML worker never blocks the server (jobs that need it retry).
+Services SHALL declare `depends_on` with conditions: `upgrade` waits for `db` `service_healthy`; `stube` and `backup` wait for `upgrade` `service_completed_successfully`; `ml` waits for `ml-models` `service_completed_successfully`. `stube` SHALL NOT depend on `ml` or `geo-data`, so a missing or slow ML worker or a failed dataset download never blocks the server.
 
 #### Scenario: Database slow to start
 
@@ -65,7 +65,7 @@ Services SHALL declare `depends_on` with conditions: `upgrade` waits for `db` `s
 
 ### Requirement: Networks isolate the database and the ML worker
 
-`db`, `ml`, `upgrade` and `backup` SHALL be attached only to an `internal` network (`backend`) that has no route to the outside. `stube` SHALL be attached to `backend` and to a default network that has egress (federation, SMTP and `http_outbound` need it). `ml-models` SHALL be attached only to an egress network and SHALL NOT reach `db` or `stube`. Only `stube`'s public port SHALL be published.
+`db`, `ml`, `upgrade` and `backup` SHALL be attached only to an `internal` network (`backend`) that has no route to the outside. `stube` SHALL be attached to `backend` and to a default network that has egress (federation, SMTP and `http_outbound` need it). `ml-models` and `geo-data` SHALL be attached only to an egress network and SHALL NOT reach `db` or `stube`. Only `stube`'s public port SHALL be published.
 
 #### Scenario: ML worker has no egress
 
@@ -84,12 +84,16 @@ Services SHALL declare `depends_on` with conditions: `upgrade` waits for `db` `s
 
 ### Requirement: Services are hardened by default
 
-Every Stube service (`upgrade`, `stube`, `ml-models`, `ml`, `backup`) SHALL set `read_only: true`, a `tmpfs` for `/tmp`, `cap_drop: [ALL]`, `security_opt: [no-new-privileges:true]` and a non-root `user` (`${STUBE_UID:-10001}:${STUBE_GID:-10001}`). `db` SHALL run as the image's `postgres` user with `no-new-privileges`. `stube` SHALL set `stop_grace_period` greater than `server.shutdown_timeout` by at least 10 seconds, and `db` SHALL set `stop_signal: SIGINT` and `stop_grace_period: 60s`.
+Every Stube service (`upgrade`, `stube`, `ml-models`, `ml`, `backup`, `geo-data`) SHALL set `read_only: true`, a `tmpfs` for `/tmp`, `cap_drop: [ALL]`, `security_opt: [no-new-privileges:true]` and a non-root `user` (`${STUBE_UID:-10001}:${STUBE_GID:-10001}`). `db` SHALL run as the image's `postgres` user with `no-new-privileges`. `db` SHALL set `stop_signal: SIGINT` and `stop_grace_period: 60s`.
 
 #### Scenario: Hardening audit
 
 - **WHEN** `make deploy-check` inspects `docker compose config` output
 - **THEN** every Stube service has the five settings, and it fails naming any service that lacks one
+
+### Requirement: The server gets time to shut down
+
+`stube` SHALL set `stop_grace_period` greater than `server.shutdown_timeout` by at least 10 seconds.
 
 #### Scenario: Shutdown inside the grace period
 
@@ -129,6 +133,39 @@ The stack SHALL declare the volumes `db` (`/var/lib/postgresql/data`), `data` (`
 - **WHEN** a process in the `ml` container writes to `/models`
 - **THEN** the write fails because the mount is read-only
 
+### Requirement: Photo intelligence is one switch with three values
+
+`STUBE_ML_PROFILE` SHALL accept `off`, `default` and `quality` (default `default`). With `off`, `ml` and `ml-models` SHALL NOT start and `stube` SHALL receive `clip_model` and `face_model` of `none`. Otherwise `ml-models` SHALL run `fetch-models --models <profile>`, `stube` SHALL receive the worker URL `http://ml:8091` and the token file path, and `ml` SHALL mount only the `ml` subdirectory of `keys`, read-only.
+
+#### Scenario: Switched off
+
+- **WHEN** `STUBE_ML_PROFILE=off` and the stack starts
+- **THEN** no `ml` or `ml-models` container exists and `stube` reaches readiness
+
+#### Scenario: Token wired
+
+- **WHEN** the profile is `default`
+- **THEN** `stube` and `ml` read the same token file and `ml` cannot read `/keys/master.key`
+
+#### Scenario: Wrong token
+
+- **WHEN** a request reaches `ml` with a token other than the generated one
+- **THEN** the worker answers 401
+
+### Requirement: Geographic data is fetched by a one-shot
+
+The `geo-data` service SHALL run `stube data fetch`, which downloads the datasets in `deploy/image/datasets.lock` into `/data/photos/`, verifies each SHA-256 and writes a marker. It SHALL mount only the `photos` subpath of `data`, hold no credential and be skipped when `STUBE_GEO_DATA=off`.
+
+#### Scenario: Hash mismatch
+
+- **WHEN** a downloaded dataset differs from its pinned SHA-256
+- **THEN** the partial file is deleted, the service exits non-zero naming the dataset, and `stube` stays healthy
+
+#### Scenario: Already fetched
+
+- **WHEN** the marker matches the lock file
+- **THEN** the service makes no request and exits 0
+
 ### Requirement: Secrets are files, never environment values
 
 The database administrator password SHALL reach `db`, `upgrade` and `restore` through a Compose `secrets:` file read by `POSTGRES_PASSWORD_FILE` and `STUBE_OPS__ADMIN_PASSWORD_FILE`. The server and the backup scheduler SHALL receive no administrator credential. `docker compose config` output and container environments SHALL contain no password.
@@ -145,7 +182,7 @@ The database administrator password SHALL reach `db`, `upgrade` and `restore` th
 
 ### Requirement: Configuration is environment-first with an optional file
 
-All Stube settings the stack needs SHALL be expressible as `STUBE_*` environment variables in `.env` (public URL, SMTP, trusted proxies, external mounts, log format). Advanced operators MAY mount a `stube.toml` through a documented override and set `STUBE_CONFIG`. `.env.example` SHALL contain every variable the stack reads, with a comment each, and `STUBE_SERVER__PUBLIC_URL` SHALL be required.
+All Stube settings the stack needs SHALL be expressible as `STUBE_*` environment variables in `.env` (public URL, SMTP, web push, extra CA file, trusted proxies, external mounts with their household lists, log format). Advanced operators MAY mount a `stube.toml` through a documented override and set `STUBE_CONFIG`. `.env.example` SHALL contain every variable the stack reads, with a comment each, and `STUBE_SERVER__PUBLIC_URL` SHALL be required.
 
 #### Scenario: Missing public URL
 
@@ -182,7 +219,7 @@ The published port SHALL bind `${STUBE_BIND:-127.0.0.1}:${STUBE_PORT:-8080}`. `s
 
 ### Requirement: External storage is mounted read-only through an overlay
 
-`deploy/compose/external-mounts.example.yaml` SHALL show a bind mount with `read_only: true` and `create_host_path: false` of a host directory at `/external/<id>` and the matching environment variables for `[modules.files.external_mounts]`. The stack SHALL NOT mount any host path read-write except the `data`, `keys` and `backups` volumes' bind variants.
+`deploy/compose/external-mounts.example.yaml` SHALL show a bind mount with `read_only: true` and `create_host_path: false` of a host directory at `/external/<id>` (id matching `^[a-z0-9][a-z0-9-]{0,23}$`) and the matching environment variables for `[modules.files.external_mounts]`, including the optional `households` list. The stack SHALL NOT mount any host path read-write except the `data`, `keys` and `backups` volumes' bind variants.
 
 #### Scenario: Missing host path
 

@@ -134,7 +134,7 @@ The `stube` binary SHALL accept the subcommands `serve`, `worker`, `healthcheck`
 
 ### Requirement: The ML image has no network use at runtime except model fetching
 
-The `stube-ml` image SHALL NOT contain model weights. Its `fetch-models` command SHALL download the models named in the image's lock file into `/models`, verify each against its pinned SHA-256 and exit non-zero on any mismatch. Its `serve` command SHALL open no outbound connection and read models only from `/models`.
+The `stube-ml` image (owned by photo-intelligence) SHALL NOT contain model weights. Its `fetch-models [--models <profile|keys>]` command (default profile `default`) SHALL download the models of that profile named in the image's lock file into `/models`, verify each against its pinned SHA-256 and exit non-zero on any mismatch. Its `serve` command SHALL open no outbound connection and read models only from `/models`.
 
 #### Scenario: Checksum mismatch
 
@@ -153,7 +153,7 @@ The `stube-ml` image SHALL NOT contain model weights. Its `fetch-models` command
 
 ### Requirement: The ML worker exposes health and version endpoints
 
-The `stube-ml` `serve` command SHALL expose `GET /healthz`, `GET /readyz` (ready once every model is loaded) and `GET /v1/info` (API version and model digests) on the container-internal port only, and its `healthcheck` command SHALL probe `/readyz` without a shell.
+The `stube-ml` `serve` command SHALL expose `GET /healthz`, `GET /readyz` (ready once every model is loaded), `GET /v1/info` (API version and model digests) and `GET /v1/models` on the container-internal port only, and its `healthcheck` command SHALL probe `/readyz` without a shell. Every route except health and metrics SHALL require the bearer token read from `STUBE_ML_TOKEN_FILE`.
 
 #### Scenario: Not ready until models load
 
@@ -162,8 +162,13 @@ The `stube-ml` `serve` command SHALL expose `GET /healthz`, `GET /readyz` (ready
 
 #### Scenario: Info endpoint
 
-- **WHEN** `GET /v1/info` is requested
+- **WHEN** `GET /v1/info` is requested with the token
 - **THEN** the response names the API version and the SHA-256 of each loaded model
+
+#### Scenario: Missing token
+
+- **WHEN** `GET /v1/info` is requested without the bearer token
+- **THEN** the response is 401 with a problem document
 
 ### Requirement: Image builds are reproducible in their inputs
 

@@ -225,7 +225,7 @@ After its preconditions pass, `stube restore` SHALL provision, restore the dump 
 
 ### Requirement: What a backup does not cover is stated
 
-The documentation SHALL state that backups exclude external storage mounts (the household's own files, mounted read-only), the model files in `models` (re-downloaded and checksum-verified by `ml-models`), and the staging and scratch directories, and that derived data (thumbnails, previews, transcodes, embeddings) is included in v1 because it lives in the database and the blob tree.
+The documentation SHALL state that backups exclude external storage mounts (the household's own files, mounted read-only), the model files in `models` (re-downloaded and checksum-verified by `ml-models`), the geographic datasets in `data/photos` (re-downloaded by `geo-data`), and the staging and scratch directories, and that derived data (thumbnails, previews, transcodes, embeddings) is included in v1 because it lives in the database and the blob tree.
 
 #### Scenario: Restore without models
 

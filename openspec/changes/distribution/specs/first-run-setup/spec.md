@@ -63,6 +63,20 @@ When `<keys>/db/app.url` or `<keys>/db/backup.url` is missing, or its role does 
 - **WHEN** the files are written
 - **THEN** their mode is `0400` and their owner is the process user
 
+### Requirement: The ML worker token is generated with the database credentials
+
+When `<keys>/ml/token` is missing or shorter than 32 bytes, `stube upgrade` SHALL write 32 random bytes as hex atomically with mode `0400`, owned by the process user. It SHALL never replace a valid token. The server and the worker SHALL read it through `STUBE_MODULES__PHOTOS__ML_TOKEN_FILE` and `STUBE_ML_TOKEN_FILE`; no environment variable SHALL hold its value.
+
+#### Scenario: First start
+
+- **WHEN** `stube upgrade` runs on empty volumes
+- **THEN** `<keys>/ml/token` exists with 64 hex characters and mode `0400`
+
+#### Scenario: Existing token kept
+
+- **WHEN** `stube upgrade` runs again
+- **THEN** the token file is unchanged
+
 ### Requirement: Generated credentials stay out of logs and the network edge
 
 The connection URL SHALL use the service host `db` and need no TLS inside the internal network. No generated password SHALL appear in a log line, an environment variable or a process argument.

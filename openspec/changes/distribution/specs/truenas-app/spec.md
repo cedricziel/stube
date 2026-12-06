@@ -82,12 +82,12 @@ The documentation SHALL NOT claim that the community app is available until it i
 
 ### Requirement: Questions collect only what an installer must decide
 
-`questions.yaml` SHALL define six groups: **App Configuration** (`public_url`, `setup_token`, `db_admin_password`, `additional_envs`), **User and Group Configuration** (`run_as`, default 568), **Network Configuration** (`web_port`, `trusted_proxies`), **Mail** (`smtp.*`), **Storage Configuration** (`storage.{data,db,keys,backups,models}`, `external_mounts`) and **Resources Configuration**. Each question SHALL have a label and help text, and every secret SHALL be `private: true`.
+`questions.yaml` SHALL define seven groups: **App Configuration** (`public_url`, `setup_token`, `db_admin_password`, `config_file`, `additional_envs`), **User and Group Configuration** (`run_as`), **Network Configuration** (`web_port`, `trusted_proxies`), **Mail and Notifications**, **Photos**, **Storage Configuration** and **Resources Configuration**. Each question SHALL have a label and help text, and every secret SHALL be `private: true`.
 
 #### Scenario: Group set
 
 - **WHEN** the rendered questions are listed
-- **THEN** exactly the six groups above exist and every secret question is private
+- **THEN** exactly the seven groups above exist and every secret question is private
 
 ### Requirement: The app asks for one database secret and no cryptographic key
 
@@ -166,7 +166,7 @@ The app description SHALL state that `data` is expected to be a large dataset an
 
 ### Requirement: External storage mounts are read-only and never altered
 
-`storage.external_mounts` SHALL be a list of `{id, host_path}` with `id` matching `^[a-z0-9]{1,24}$`. Each host path SHALL be mounted read-only at `/external/<id>` and exposed to the server as the matching `[modules.files.external_mounts]` entry through environment variables. The template SHALL NOT run a `perms` action, set an ACL, create the path or change ownership on an external mount, and SHALL offer no read-write option.
+`storage.external_mounts` SHALL be a list of `{id, host_path, households}` with `id` matching `^[a-z0-9][a-z0-9-]{0,23}$` and `households` an optional list. Each host path SHALL be mounted read-only at `/external/<id>` and exposed to the server as the matching `[modules.files.external_mounts]` entry through environment variables. The template SHALL NOT run a `perms` action, set an ACL, create the path or change ownership on an external mount, and SHALL offer no read-write option.
 
 #### Scenario: Mounted read-only
 
@@ -183,6 +183,16 @@ The app description SHALL state that `data` is expected to be a large dataset an
 - **WHEN** an external path contains the host path chosen for `storage.data`
 - **THEN** the render fails naming both
 
+#### Scenario: Households listed
+
+- **WHEN** an entry has `households: ["<id>"]`
+- **THEN** the rendered `stube` service has the mount's `HOUSEHOLDS` variable as a JSON array with that id
+
+#### Scenario: Id would break the variable name
+
+- **WHEN** an entry has id `a--b`, which maps to `A__B` and would be read as a path separator
+- **THEN** the render fails naming the id
+
 #### Scenario: Bad id
 
 - **WHEN** an entry has id `My_NAS`
@@ -191,7 +201,7 @@ The app description SHALL state that `data` is expected to be a large dataset an
 #### Scenario: No household access by default
 
 - **WHEN** an external mount is configured and the server starts
-- **THEN** no household can use the mount until an instance admin allows it (files module), and the mount appears in the instance admin's configuration view
+- **THEN** no household can use the mount until an instance admin allows it through files' admin endpoint or the entry lists households
 
 #### Scenario: Write attempt
 
@@ -221,9 +231,37 @@ When `smtp.enabled` is true, the template SHALL pass the answers to the mail pro
 - **WHEN** SMTP is enabled and `from` is empty
 - **THEN** the render fails naming `smtp.from`
 
+### Requirement: Photo intelligence is a question with three answers
+
+`photo_intelligence.mode` SHALL accept `off`, `default` and `quality` (default `default`) and SHALL produce the same services, commands and settings as `STUBE_ML_PROFILE` in the Compose stack. With `off` the template SHALL NOT render `ml` or `ml-models`. The token SHALL come from `stube upgrade`, never from a question.
+
+#### Scenario: Off
+
+- **WHEN** the mode is `off`
+- **THEN** the rendered document has no `ml` or `ml-models` service and `stube` has `clip_model` and `face_model` of `none`
+
+#### Scenario: Quality
+
+- **WHEN** the mode is `quality`
+- **THEN** `ml-models` runs `fetch-models --models quality` and `stube` receives the quality model keys
+
+### Requirement: Web push, extra CA and a configuration file are optional answers
+
+`notifications.web_push.enabled` and `.contact` SHALL map to `STUBE_NOTIFY__WEB_PUSH__ENABLED` and `__CONTACT`. `extra_ca_file` and `config_file` SHALL be optional host files mounted read-only at `/etc/stube/`, with `STUBE_HTTP_OUTBOUND__EXTRA_CA_FILE` and `STUBE_CONFIG` set. The README SHALL name `config_file` as the way to set TOML-only options such as `private_allow`.
+
+#### Scenario: Config file
+
+- **WHEN** `config_file` is a host file
+- **THEN** it is mounted read-only at `/etc/stube/stube.toml`, no `perms` action touches it and `STUBE_CONFIG` names it
+
+#### Scenario: Web push without contact
+
+- **WHEN** web push is enabled and `contact` is empty
+- **THEN** the render fails naming `notifications.web_push.contact`
+
 ### Requirement: Containers meet the catalog's rules and Stube's hardening
 
-Every service SHALL run as a non-root user (`run_as` for Stube services, 999 for the database) and set `no-new-privileges`. `upgrade`, `stube`, `ml-models`, `ml` and `backup` SHALL drop all capabilities and set a read-only root file system with a `/tmp` tmpfs. Images SHALL be pinned by version and digest in `ix_values.yaml` under keys ending in `image`.
+Every service SHALL run as a non-root user (`run_as` for Stube services, 999 for the database) and set `no-new-privileges`. `upgrade`, `stube`, `ml-models`, `ml`, `backup` and `geo-data` SHALL drop all capabilities and set a read-only root file system with a `/tmp` tmpfs. Images SHALL be pinned by version and digest in `ix_values.yaml` under keys ending in `image`.
 
 #### Scenario: Audit
 
