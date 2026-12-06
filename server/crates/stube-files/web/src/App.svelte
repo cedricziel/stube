@@ -40,7 +40,13 @@
     toProblem,
   } from "./api.ts";
   import Details from "./Details.svelte";
-  import { Formats, type SortKey, sortNodes } from "./format.ts";
+  import {
+    Formats,
+    type SortKey,
+    crumbsOf,
+    nextSort,
+    sortNodes,
+  } from "./format.ts";
   import Items from "./Items.svelte";
   import { followSpace } from "./live.ts";
   import { ACCEPT, canReceive, dropInto, refOf } from "./moves.ts";
@@ -264,13 +270,10 @@
     view.kind === "folder" ? [...view.ancestors, view.folder] : [],
   );
   const crumbs: BreadcrumbItem[] = $derived(
-    trail.map((node, i) =>
-      i === trail.length - 1
-        ? { label: labelOf(node) }
-        : {
-            label: labelOf(node),
-            href: ctx.basePath + fillRoute(FOLDER, { id: node.id }),
-          },
+    crumbsOf(
+      trail,
+      labelOf,
+      (node) => ctx.basePath + fillRoute(FOLDER, { id: node.id }),
     ),
   );
   const currentSpace = $derived(
@@ -674,11 +677,7 @@
 
   function onsort(key: SortKey): void {
     chosen = true;
-    if (key === sort) descending = !descending;
-    else {
-      sort = key;
-      descending = false;
-    }
+    ({ sort, descending } = nextSort({ sort, descending }, key));
   }
 </script>
 

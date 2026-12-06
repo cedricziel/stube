@@ -102,3 +102,24 @@ export function sortNodes(
     return descending ? -order : order;
   });
 }
+
+/** The sort after choosing `key`: the same key flips the order, another starts ascending. */
+export const nextSort = (
+  current: { readonly sort: SortKey; readonly descending: boolean },
+  key: SortKey,
+): { sort: SortKey; descending: boolean } =>
+  key === current.sort
+    ? { sort: key, descending: !current.descending }
+    : { sort: key, descending: false };
+
+/** Breadcrumbs for a trail of folders; every one but the last links to `href`. */
+export const crumbsOf = (
+  trail: readonly FileNode[],
+  label: (node: FileNode) => string,
+  href: (node: FileNode) => string,
+): { label: string; href?: string }[] =>
+  trail.map((node, i) =>
+    i === trail.length - 1
+      ? { label: label(node) }
+      : { label: label(node), href: href(node) },
+  );

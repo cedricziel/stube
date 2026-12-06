@@ -118,12 +118,11 @@
     {@const url = preview === "text" ? null : body}
     <header class="bar">
       {#if back}
-        {@const to = back}
         <IconButton
           label="Back"
           icon="chevron-left"
           onclick={() => {
-            ctx.navigate(to);
+            if (back) ctx.navigate(back);
           }}
         />
       {/if}
