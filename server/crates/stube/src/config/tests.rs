@@ -471,6 +471,23 @@ fn unknown_server_cors_key_fails_startup() {
 }
 
 #[test]
+fn server_rate_limit_section_is_read() {
+    let fx = fixture().file("[server.rate_limit.ip]\nper_minute = 30\nburst = 5\n");
+    let mut sections = ConfigSections::default();
+    register_sections(&mut sections);
+    let loaded = sections.load(&fx.sources()).unwrap();
+    loaded.check_unknown().unwrap();
+    let limits: stube_gateway::RateLimitConfig = loaded
+        .section(stube_gateway::RateLimitConfig::SECTION)
+        .unwrap();
+    assert_eq!((limits.ip.per_minute.get(), limits.ip.burst.get()), (30, 5));
+    assert_eq!(
+        limits.client,
+        stube_gateway::RateLimitConfig::default().client
+    );
+}
+
+#[test]
 fn unknown_identity_key_fails_startup() {
     let load = |toml: &str| {
         let fx = fixture().file(toml);

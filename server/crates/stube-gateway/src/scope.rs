@@ -133,7 +133,12 @@ mod tests {
             .unwrap();
         RouteTable::build(&contributions(modules()).unwrap())
             .unwrap()
-            .router(&ctx, &verifiers, &crate::testing::binding())
+            .router(
+                &ctx,
+                &verifiers,
+                &crate::testing::binding(),
+                &crate::testing::rate_limits(),
+            )
     }
 
     #[tokio::test]

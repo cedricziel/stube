@@ -18,6 +18,7 @@ use crate::auth::{Verifiers, with_authentication};
 use crate::household::{HouseholdBinding, with_household_binding};
 use crate::limits::{with_body_limit, with_timeout};
 use crate::lookup::{PathMeta, Paths, well_known_routes, with_lookup};
+use crate::ratelimit::{RateLimits, with_ip_limit, with_principal_limit};
 use crate::scope::with_scope_check;
 
 /// One route's owner and metadata, as the pipeline's layers see it.
@@ -112,15 +113,17 @@ impl RouteTable {
     }
 
     /// The router serving every route, each handler with its module's context from
-    /// `ctx_of` (called once per module), behind the route lookup, body limit,
-    /// authentication (with `verifiers`), scope, household binding (with `binding`) and
-    /// timeout layers; plus the well-known redirects. Paths outside the table are
+    /// `ctx_of` (called once per module), behind the route lookup,
+    /// IP rate limit (with `limits`), body limit, authentication (with `verifiers`),
+    /// scope, household binding (with `binding`), principal rate limit and timeout
+    /// layers; plus the well-known redirects. Paths outside the table are
     /// `404 not-found`.
     pub fn router(
         &self,
         ctx_of: &dyn Fn(&'static str) -> ModuleCtx,
         verifiers: &Verifiers,
         binding: &HouseholdBinding,
+        limits: &RateLimits,
     ) -> Router {
         let lookup: Paths = Arc::new(
             self.paths
@@ -130,12 +133,13 @@ impl RouteTable {
         );
         let inner = with_authentication(
             with_scope_check(with_household_binding(
-                with_timeout(self.routes(ctx_of)),
+                with_principal_limit(with_timeout(self.routes(ctx_of)), limits.clone()),
                 binding.clone(),
             )),
             verifiers.clone(),
         );
-        with_lookup(with_body_limit(inner), lookup)
+        let outer = with_ip_limit(with_body_limit(inner), limits.clone());
+        with_lookup(outer, lookup)
             .merge(well_known_routes(&self.well_known))
             .fallback(|| async { Problem::core(CoreProblem::NotFound) })
     }
@@ -450,6 +454,7 @@ mod tests {
                 &ctx,
                 &crate::testing::verifiers(),
                 &crate::testing::binding(),
+                &crate::testing::rate_limits(),
             )
     }
 

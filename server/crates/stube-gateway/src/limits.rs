@@ -197,7 +197,12 @@ mod tests {
         });
         RouteTable::build(&contributions(vec![files]).unwrap())
             .unwrap()
-            .router(&ctx, verifiers, &crate::testing::binding())
+            .router(
+                &ctx,
+                verifiers,
+                &crate::testing::binding(),
+                &crate::testing::rate_limits(),
+            )
     }
 
     static DROPPED: AtomicBool = AtomicBool::new(false);
@@ -318,6 +323,7 @@ mod tests {
                     &ctx,
                     &crate::testing::verifiers(),
                     &crate::testing::binding(),
+                    &crate::testing::rate_limits(),
                 ),
         );
         let length = (2 * MIB).to_string();

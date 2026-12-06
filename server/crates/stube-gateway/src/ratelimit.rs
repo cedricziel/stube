@@ -1,0 +1,689 @@
+//! Rate limiting (design §7): a per-IP limit before any credential work (layer 7) and,
+//! after authentication, a per-(account or share link, client) limit with a
+//! per-account aggregate over all of an account's clients (layer 12).
+//!
+//! Each limit is a keyed GCRA bucket held in memory: a key's state is its theoretical
+//! arrival time, so a full bucket and a forgotten key are the same thing. Idle keys
+//! are dropped once a minute, and a limiter holds at most [`MAX_KEYS`] keys, dropping
+//! the oldest first. Responses carry `RateLimit-Policy` and `RateLimit`
+//! (draft-ietf-httpapi-ratelimit-headers); a `429 rate-limited` adds `Retry-After`.
+
+use std::collections::{HashMap, VecDeque};
+use std::hash::Hash;
+use std::net::IpAddr;
+use std::num::NonZeroU32;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use axum::Router;
+use axum::extract::{Request, State};
+use axum::middleware::{self, Next};
+use axum::response::Response;
+use http::header::RETRY_AFTER;
+use http::{HeaderMap, HeaderName, HeaderValue};
+use serde::Deserialize;
+use stube_sdk::{AccountId, ClientId, CoreProblem, GlobalId, Principal, Problem};
+use tokio::time::Instant;
+
+use crate::errors::rejection;
+
+const RATELIMIT: HeaderName = HeaderName::from_static("ratelimit");
+const RATELIMIT_POLICY: HeaderName = HeaderName::from_static("ratelimit-policy");
+
+/// The most keys one limiter holds; a new key beyond it drops the oldest.
+const MAX_KEYS: usize = 100_000;
+
+/// How often idle keys are dropped.
+const SWEEP_EVERY: Duration = Duration::from_secs(60);
+
+/// One limit: a sustained rate and the burst allowed on top of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[non_exhaustive]
+pub struct Quota {
+    /// Requests per minute, sustained.
+    pub per_minute: NonZeroU32,
+    /// Requests accepted at once from a full bucket.
+    pub burst: NonZeroU32,
+}
+
+impl Quota {
+    /// `per_minute` sustained with bursts of `burst`.
+    #[must_use]
+    pub const fn new(per_minute: NonZeroU32, burst: NonZeroU32) -> Self {
+        Self { per_minute, burst }
+    }
+
+    /// The time one request uses up.
+    fn interval(self) -> Duration {
+        Duration::from_secs(60) / self.per_minute.get()
+    }
+
+    /// How far ahead of now a key's arrival time may run: one full burst.
+    fn tolerance(self) -> Duration {
+        self.interval() * self.burst.get()
+    }
+}
+
+/// A quota from literal numbers.
+const fn quota(per_minute: u32, burst: u32) -> Quota {
+    match (NonZeroU32::new(per_minute), NonZeroU32::new(burst)) {
+        (Some(per_minute), Some(burst)) => Quota::new(per_minute, burst),
+        _ => panic!("quotas are positive"),
+    }
+}
+
+/// The `[server.rate_limit]` configuration section.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+#[non_exhaustive]
+pub struct RateLimitConfig {
+    /// Per client IP (IPv6 by /64), before authentication.
+    pub ip: Quota,
+    /// Per (account or share link, OAuth client).
+    pub client: Quota,
+    /// Per account, over all its clients.
+    pub account: Quota,
+}
+
+impl RateLimitConfig {
+    /// The section path.
+    pub const SECTION: &'static str = "server.rate_limit";
+    /// No key of this section is secret.
+    pub const SECRET_KEYS: &'static [&'static str] = &[];
+}
+
+impl Default for RateLimitConfig {
+    fn default() -> Self {
+        Self {
+            ip: quota(300, 60),
+            client: quota(600, 120),
+            account: quota(1200, 240),
+        }
+    }
+}
+
+/// What one limiter answers for one request.
+#[derive(Debug, Clone, Copy)]
+struct Decision {
+    allowed: bool,
+    /// The key's arrival time after this request (unchanged when refused).
+    tat: Instant,
+    /// Requests left in the bucket after this one.
+    remaining: u32,
+    /// Until the bucket is full again.
+    reset: Duration,
+    /// Until a refused request would be accepted.
+    retry_after: Duration,
+}
+
+/// The keyed buckets of one limiter.
+struct Buckets<K> {
+    /// Each key's theoretical arrival time.
+    tats: HashMap<K, Instant>,
+    /// The keys of `tats`, oldest first.
+    order: VecDeque<K>,
+    /// When idle keys were last dropped.
+    swept: Instant,
+}
+
+/// One keyed GCRA limit.
+struct Limiter<K> {
+    /// The policy name in the response headers.
+    policy: &'static str,
+    quota: Quota,
+    capacity: usize,
+    buckets: Mutex<Buckets<K>>,
+}
+
+impl<K: Hash + Eq + Clone> Limiter<K> {
+    fn new(policy: &'static str, quota: Quota, capacity: usize) -> Self {
+        Self {
+            policy,
+            quota,
+            capacity,
+            buckets: Mutex::new(Buckets {
+                tats: HashMap::new(),
+                order: VecDeque::new(),
+                swept: Instant::now(),
+            }),
+        }
+    }
+
+    fn decide(&self, tat: Instant, now: Instant) -> Decision {
+        let interval = self.quota.interval();
+        let tolerance = self.quota.tolerance();
+        let next = tat.max(now) + interval;
+        let used = next - now;
+        if used <= tolerance {
+            let left = (tolerance - used).as_nanos() / interval.as_nanos();
+            Decision {
+                allowed: true,
+                tat: next,
+                remaining: u32::try_from(left).unwrap_or(u32::MAX),
+                reset: used,
+                retry_after: Duration::ZERO,
+            }
+        } else {
+            Decision {
+                allowed: false,
+                tat,
+                remaining: 0,
+                reset: tat.saturating_duration_since(now),
+                retry_after: used - tolerance,
+            }
+        }
+    }
+
+    /// What a request for `key` at `now` would get, without taking it.
+    fn peek(&self, key: &K, now: Instant) -> Decision {
+        let buckets = self.buckets.lock().unwrap_or_else(PoisonError::into_inner);
+        self.decide(buckets.tats.get(key).copied().unwrap_or(now), now)
+    }
+
+    /// Takes one request for `key` at `now` when the bucket allows it.
+    fn acquire(&self, key: &K, now: Instant) -> Decision {
+        let mut buckets = self.buckets.lock().unwrap_or_else(PoisonError::into_inner);
+        if now.saturating_duration_since(buckets.swept) >= SWEEP_EVERY {
+            // A key whose arrival time has passed has a full bucket: forgetting it
+            // changes nothing.
+            buckets.tats.retain(|_, tat| *tat > now);
+            let Buckets { tats, order, .. } = &mut *buckets;
+            order.retain(|key| tats.contains_key(key));
+            buckets.swept = now;
+        }
+        let decision = self.decide(buckets.tats.get(key).copied().unwrap_or(now), now);
+        if decision.allowed {
+            if let Some(tat) = buckets.tats.get_mut(key) {
+                *tat = decision.tat;
+            } else {
+                while buckets.tats.len() >= self.capacity {
+                    let Some(oldest) = buckets.order.pop_front() else {
+                        break;
+                    };
+                    buckets.tats.remove(&oldest);
+                }
+                buckets.tats.insert(key.clone(), decision.tat);
+                buckets.order.push_back(key.clone());
+            }
+        }
+        decision
+    }
+
+    /// This limit's `RateLimit-Policy` and `RateLimit` items for `decision`.
+    fn items(&self, decision: &Decision) -> [(HeaderName, String); 2] {
+        [
+            (
+                RATELIMIT_POLICY,
+                format!(
+                    "\"{}\";q={};w={}",
+                    self.policy,
+                    self.quota.burst,
+                    ceil_secs(self.quota.tolerance())
+                ),
+            ),
+            (
+                RATELIMIT,
+                format!(
+                    "\"{}\";r={};t={}",
+                    self.policy,
+                    decision.remaining,
+                    ceil_secs(decision.reset)
+                ),
+            ),
+        ]
+    }
+}
+
+/// Appends rate limit header `items` to `headers`.
+fn annotate(headers: &mut HeaderMap, items: impl IntoIterator<Item = (HeaderName, String)>) {
+    for (name, value) in items {
+        // Policy names are fixed and numbers are digits: always header text.
+        if let Ok(value) = HeaderValue::from_str(&value) {
+            headers.append(name, value);
+        }
+    }
+}
+
+/// Whole seconds, rounded up.
+fn ceil_secs(duration: Duration) -> u64 {
+    duration.as_secs() + u64::from(duration.subsec_nanos() > 0)
+}
+
+/// The IP limit's key: an IPv4 address, or the /64 prefix of an IPv6 address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum IpKey {
+    V4(u32),
+    V6([u16; 4]),
+}
+
+impl From<IpAddr> for IpKey {
+    fn from(ip: IpAddr) -> Self {
+        match ip {
+            IpAddr::V4(v4) => Self::V4(v4.into()),
+            IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+                Some(v4) => Self::V4(v4.into()),
+                None => {
+                    let [a, b, c, d, ..] = v6.segments();
+                    Self::V6([a, b, c, d])
+                }
+            },
+        }
+    }
+}
+
+/// Whom a principal's requests are counted for.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum Holder {
+    Account(AccountId),
+    Link(GlobalId),
+}
+
+/// The client IP of a request, from its extensions (the TCP peer as
+/// `ConnectInfo`) and headers (forwarding headers of trusted proxies); `None` when it
+/// cannot be told, which refuses the request.
+pub type ClientIp = Arc<dyn Fn(&http::Extensions, &HeaderMap) -> Option<IpAddr> + Send + Sync>;
+
+struct Limits {
+    ip: Limiter<IpKey>,
+    client: Limiter<(Holder, Option<ClientId>)>,
+    account: Limiter<AccountId>,
+    client_ip: ClientIp,
+}
+
+/// The rate limits of one server, shared by every route.
+#[derive(Clone)]
+pub struct RateLimits(Arc<Limits>);
+
+impl std::fmt::Debug for RateLimits {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RateLimits")
+            .field("ip", &self.0.ip.quota)
+            .field("client", &self.0.client.quota)
+            .field("account", &self.0.account.quota)
+            .finish_non_exhaustive()
+    }
+}
+
+impl RateLimits {
+    /// The limits of `config`, telling client IPs with `client_ip`.
+    pub fn new(config: &RateLimitConfig, client_ip: ClientIp) -> Self {
+        Self(Arc::new(Limits {
+            ip: Limiter::new("ip", config.ip, MAX_KEYS),
+            client: Limiter::new("client", config.client, MAX_KEYS),
+            account: Limiter::new("account", config.account, MAX_KEYS),
+            client_ip,
+        }))
+    }
+}
+
+/// Puts the per-IP limit around `routes`; the route lookup layer must wrap it.
+pub(crate) fn with_ip_limit(routes: Router, limits: RateLimits) -> Router {
+    routes.layer(middleware::from_fn_with_state(limits, limit_ip))
+}
+
+/// Puts the per-principal limits around `routes`; the authentication layer must wrap
+/// it.
+pub(crate) fn with_principal_limit(routes: Router, limits: RateLimits) -> Router {
+    routes.layer(middleware::from_fn_with_state(limits, limit_principal))
+}
+
+async fn limit_ip(State(limits): State<RateLimits>, request: Request, next: Next) -> Response {
+    let Some(ip) = (limits.0.client_ip)(request.extensions(), request.headers()) else {
+        return rejection(Problem::core(CoreProblem::Internal));
+    };
+    let decision = limits.0.ip.acquire(&IpKey::from(ip), Instant::now());
+    if !decision.allowed {
+        return limited(decision.retry_after, limits.0.ip.items(&decision));
+    }
+    let mut response = next.run(request).await;
+    annotate(response.headers_mut(), limits.0.ip.items(&decision));
+    response
+}
+
+async fn limit_principal(
+    State(limits): State<RateLimits>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let Some(principal) = request.extensions().get::<Principal>() else {
+        return next.run(request).await;
+    };
+    let holder = match (principal.account_id(), principal.link_id()) {
+        (Some(account), _) => Holder::Account(account),
+        (None, Some(link)) => Holder::Link(link.clone()),
+        // Every principal kind has one or the other; nothing to count otherwise.
+        (None, None) => return next.run(request).await,
+    };
+    let client_key = (holder, principal.client_id().cloned());
+    let account = principal.account_id();
+    let Limits {
+        client: by_client,
+        account: by_account,
+        ..
+    } = &*limits.0;
+    let now = Instant::now();
+    // Take from both buckets or from neither: a refused request costs no quota.
+    let mut wait = Duration::ZERO;
+    let mut refused = Vec::new();
+    let client_peek = by_client.peek(&client_key, now);
+    if !client_peek.allowed {
+        wait = wait.max(client_peek.retry_after);
+        refused.extend(by_client.items(&client_peek));
+    }
+    if let Some(account) = account {
+        let account_peek = by_account.peek(&account, now);
+        if !account_peek.allowed {
+            wait = wait.max(account_peek.retry_after);
+            refused.extend(by_account.items(&account_peek));
+        }
+    }
+    if !refused.is_empty() {
+        return limited(wait, refused);
+    }
+    let client = by_client.acquire(&client_key, now);
+    let account = account.map(|account| by_account.acquire(&account, now));
+    let mut response = next.run(request).await;
+    annotate(response.headers_mut(), by_client.items(&client));
+    if let Some(account) = account {
+        annotate(response.headers_mut(), by_account.items(&account));
+    }
+    response
+}
+
+/// `429 rate-limited` after `wait`, with the refusing limits' header `items`.
+fn limited(wait: Duration, items: impl IntoIterator<Item = (HeaderName, String)>) -> Response {
+    let mut response = rejection(Problem::core(CoreProblem::RateLimited));
+    let headers = response.headers_mut();
+    headers.insert(RETRY_AFTER, HeaderValue::from(ceil_secs(wait).max(1)));
+    annotate(headers, items);
+    response
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use axum::routing::get;
+    use http::{Method, StatusCode};
+    use stube_identity::authn::ip::{ClientIpConfig, ForwardedHeader};
+    use stube_sdk::openapi::openapi::path::Operation;
+    use stube_sdk::{HouseholdId, Id, Jti, PrincipalKind, RouteSpec};
+
+    use super::*;
+    use crate::testing::{
+        FakeAppPasswordVerifier, FakeVerifier, TestModule, contributions, ctx, limits_with,
+        send_from,
+    };
+    use crate::{RouteTable, Verifiers};
+
+    const PEER: &str = "198.51.100.7:4711";
+
+    fn files() -> TestModule {
+        TestModule::new("files", |c| {
+            c.add(RouteSpec::new(
+                1,
+                Method::GET,
+                "/items",
+                get(|| async { "items" }),
+                Operation::new(),
+            ));
+        })
+    }
+
+    fn app(tokens: FakeVerifier, limits: &RateLimits) -> Router {
+        let verifiers = Verifiers::builder()
+            .token(Arc::new(tokens))
+            .app_password(Arc::new(FakeAppPasswordVerifier::default()))
+            .build()
+            .unwrap();
+        crate::with_error_rendering(
+            RouteTable::build(&contributions(vec![files()]).unwrap())
+                .unwrap()
+                .router(&ctx, &verifiers, &crate::testing::binding(), limits),
+        )
+    }
+
+    /// `ip`, `client` and `account` bursts, each refilling one request a minute.
+    fn config(ip: u32, client: u32, account: u32) -> RateLimitConfig {
+        let one = NonZeroU32::MIN;
+        let burst = |n| Quota::new(one, NonZeroU32::new(n).unwrap());
+        RateLimitConfig {
+            ip: burst(ip),
+            client: burst(client),
+            account: burst(account),
+        }
+    }
+
+    /// A user of `account` in `household` signed in with `client`.
+    fn member(account: AccountId, household: HouseholdId, client: &str) -> Principal {
+        Principal::mint(
+            PrincipalKind::User,
+            Jti::new(client),
+            ["files:read"].into_iter().collect(),
+        )
+        .with_account_id(account)
+        .with_household_id(household)
+        .with_client_id(ClientId::new(client))
+    }
+
+    async fn get_items(app: &Router, peer: &str, token: &str) -> (StatusCode, HeaderMap, String) {
+        let bearer = format!("Bearer {token}");
+        send_from(
+            app.clone(),
+            peer,
+            "GET",
+            "/api/files/v1/items",
+            &[("authorization", &bearer)],
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn garbage_tokens_hit_ip_429_without_verifier_calls() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let app = app(
+            FakeVerifier::default().counting(Arc::clone(&calls)),
+            &limits_with(config(3, 1000, 1000)),
+        );
+        for _ in 0..3 {
+            let (status, headers, _) = get_items(&app, PEER, "garbage").await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED);
+            assert!(headers.contains_key(RATELIMIT_POLICY), "{headers:?}");
+        }
+        for _ in 0..5 {
+            let (status, headers, body) = get_items(&app, PEER, "garbage").await;
+            assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+            assert!(body.contains("urn:stube:problem:rate-limited"), "{body}");
+            assert!(headers.contains_key(RETRY_AFTER), "{headers:?}");
+            assert_eq!(headers[RATELIMIT_POLICY], "\"ip\";q=3;w=180");
+            assert!(
+                headers[RATELIMIT]
+                    .to_str()
+                    .unwrap()
+                    .starts_with("\"ip\";r=0;"),
+                "{headers:?}"
+            );
+        }
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            3,
+            "verifier not called when limited"
+        );
+    }
+
+    #[tokio::test]
+    async fn ipv6_addresses_in_one_slash64_share_a_bucket() {
+        let app = app(FakeVerifier::default(), &limits_with(config(2, 1000, 1000)));
+        let peers = [
+            "[2001:db8:1:2::1]:1",
+            "[2001:db8:1:2:ffff::7]:2",
+            "[2001:db8:1:2:1234:5678:9abc:def0]:3",
+        ];
+        let mut statuses = Vec::new();
+        for peer in peers {
+            statuses.push(get_items(&app, peer, "x").await.0);
+        }
+        assert_eq!(
+            statuses,
+            [
+                StatusCode::UNAUTHORIZED,
+                StatusCode::UNAUTHORIZED,
+                StatusCode::TOO_MANY_REQUESTS
+            ]
+        );
+        // Another /64 has its own bucket, and IPv4 addresses are keyed one by one.
+        let (other, _, _) = get_items(&app, "[2001:db8:1:3::1]:1", "x").await;
+        assert_eq!(other, StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn untrusted_x_forwarded_for_is_ignored() {
+        let trusted = ClientIpConfig::new(
+            vec!["10.0.0.0/8".parse().unwrap()],
+            ForwardedHeader::XForwardedFor,
+        );
+        let limits = RateLimits::new(
+            &config(2, 1000, 1000),
+            Arc::new(move |extensions, headers| trusted.resolve(extensions, headers)),
+        );
+        let app = app(FakeVerifier::default(), &limits);
+        let mut statuses = Vec::new();
+        for n in 1..=3 {
+            let forged = format!("192.0.2.{n}");
+            let (status, _, _) = send_from(
+                app.clone(),
+                "203.0.113.5:443",
+                "GET",
+                "/api/files/v1/items",
+                &[("x-forwarded-for", &forged)],
+            )
+            .await;
+            statuses.push(status);
+        }
+        assert_eq!(statuses[2], StatusCode::TOO_MANY_REQUESTS, "{statuses:?}");
+
+        // Behind a trusted proxy, the forwarded client is counted instead.
+        let (status, _, _) = send_from(
+            app.clone(),
+            "10.0.0.2:443",
+            "GET",
+            "/api/files/v1/items",
+            &[("x-forwarded-for", "192.0.2.200")],
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn exceeding_client_limit_returns_429_with_retry_after() {
+        let account = Id::new();
+        let app = app(
+            FakeVerifier::default().accept("a", member(account, HouseholdId::new(), "app")),
+            &limits_with(config(1000, 2, 1000)),
+        );
+        for _ in 0..2 {
+            let (status, headers, _) = get_items(&app, PEER, "a").await;
+            assert_eq!(status, StatusCode::OK);
+            let policies: Vec<_> = headers.get_all(RATELIMIT_POLICY).iter().collect();
+            assert_eq!(policies.len(), 3, "ip, client and account: {headers:?}");
+        }
+        let (status, headers, body) = get_items(&app, PEER, "a").await;
+        assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+        assert!(body.contains("urn:stube:problem:rate-limited"), "{body}");
+        assert_eq!(headers[RETRY_AFTER], "60");
+        assert_eq!(headers[RATELIMIT_POLICY], "\"client\";q=2;w=120");
+    }
+
+    #[tokio::test]
+    async fn second_client_of_same_account_is_not_limited() {
+        let (account, household) = (Id::new(), HouseholdId::new());
+        let app = app(
+            FakeVerifier::default()
+                .accept("web", member(account, household, "stube-web"))
+                .accept("app", member(account, household, "stube-app")),
+            &limits_with(config(1000, 2, 10)),
+        );
+        for _ in 0..2 {
+            assert_eq!(get_items(&app, PEER, "web").await.0, StatusCode::OK);
+        }
+        assert_eq!(
+            get_items(&app, PEER, "web").await.0,
+            StatusCode::TOO_MANY_REQUESTS
+        );
+        assert_eq!(get_items(&app, PEER, "app").await.0, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn account_aggregate_caps_many_clients() {
+        let (account, household) = (Id::new(), HouseholdId::new());
+        let mut tokens = FakeVerifier::default();
+        for n in 0..5 {
+            let client = format!("dyn-{n}");
+            tokens = tokens.accept(&client, member(account, household, &client));
+        }
+        let app = app(tokens, &limits_with(config(1000, 2, 3)));
+        let mut statuses = Vec::new();
+        for n in 0..5 {
+            statuses.push(get_items(&app, PEER, &format!("dyn-{n}")).await.0);
+        }
+        assert_eq!(
+            statuses,
+            [
+                StatusCode::OK,
+                StatusCode::OK,
+                StatusCode::OK,
+                StatusCode::TOO_MANY_REQUESTS,
+                StatusCode::TOO_MANY_REQUESTS
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn link_principals_are_keyed_by_link() {
+        let link = |uuid: &str| {
+            Principal::mint_link(
+                format!("stube:core:link:{uuid}").parse().unwrap(),
+                HouseholdId::new(),
+                Jti::new(uuid),
+                ["files:read"].into_iter().collect(),
+            )
+        };
+        let app = app(
+            FakeVerifier::default()
+                .accept("one", link("0193a4f2-7c1e-7b3a-9f00-4d2c1a7e5b10"))
+                .accept("two", link("0193a4f2-7c1e-7b3a-9f00-4d2c1a7e5b11")),
+            &limits_with(config(1000, 2, 1000)),
+        );
+        for _ in 0..2 {
+            assert_eq!(get_items(&app, PEER, "one").await.0, StatusCode::OK);
+        }
+        assert_eq!(
+            get_items(&app, PEER, "one").await.0,
+            StatusCode::TOO_MANY_REQUESTS
+        );
+        assert_eq!(get_items(&app, PEER, "two").await.0, StatusCode::OK);
+    }
+
+    #[test]
+    fn oldest_key_is_dropped_at_capacity() {
+        let limiter = Limiter::new("ip", quota(1, 1), 2);
+        let now = Instant::now();
+        for key in [1, 2, 3] {
+            assert!(limiter.acquire(&key, now).allowed);
+        }
+        // Key 1 was dropped for key 3, so its bucket is full again; 2 and 3 are spent.
+        assert!(limiter.acquire(&1, now).allowed);
+        assert!(!limiter.acquire(&3, now).allowed);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn idle_keys_are_swept_after_a_minute() {
+        let limiter = Limiter::new("ip", quota(60, 1), 10);
+        assert!(limiter.acquire(&1, Instant::now()).allowed);
+        tokio::time::advance(SWEEP_EVERY).await;
+        assert!(limiter.acquire(&2, Instant::now()).allowed);
+        let buckets = limiter.buckets.lock().unwrap();
+        assert_eq!(buckets.tats.keys().collect::<Vec<_>>(), [&2]);
+        assert_eq!(buckets.order, [2]);
+    }
+}

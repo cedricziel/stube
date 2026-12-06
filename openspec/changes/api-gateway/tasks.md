@@ -44,7 +44,7 @@ Each group is one PR (under ~500 changed lines). Within a task, write the named 
 
 ## 8. stube-gateway: rate limiting and deprecation headers (scope `server`)
 
-- [ ] 8.1 `IpRateLimit` and `PrincipalRateLimit` (`[server.rate_limit]`, trusted proxies, eviction, map bound); failing tests `garbage_tokens_hit_ip_429_without_verifier_calls`, `ipv6_addresses_in_one_slash64_share_a_bucket`, `exceeding_client_limit_returns_429_with_retry_after`, `second_client_of_same_account_is_not_limited`, `account_aggregate_caps_many_clients`, `link_principals_are_keyed_by_link`, `untrusted_x_forwarded_for_is_ignored`.
+- [x] 8.1 `IpRateLimit` and `PrincipalRateLimit` (`[server.rate_limit]`, trusted proxies, eviction, map bound); failing tests `garbage_tokens_hit_ip_429_without_verifier_calls`, `ipv6_addresses_in_one_slash64_share_a_bucket`, `exceeding_client_limit_returns_429_with_retry_after`, `second_client_of_same_account_is_not_limited`, `account_aggregate_caps_many_clients`, `link_principals_are_keyed_by_link`, `untrusted_x_forwarded_for_is_ignored`.
 - [ ] 8.2 `Deprecation` layer; failing tests `deprecated_route_sends_deprecation_and_sunset`, `deprecated_route_error_keeps_deprecation_header`.
 
 ## 9. Idempotency store (scope `server`)

@@ -549,7 +549,12 @@ mod tests {
             with_error_rendering(
                 RouteTable::build(&contributions(modules).unwrap())
                     .unwrap()
-                    .router(&|owner| self.ctx(owner), &verifiers, binding),
+                    .router(
+                        &|owner| self.ctx(owner),
+                        &verifiers,
+                        binding,
+                        &crate::testing::rate_limits(),
+                    ),
             )
         }
 
@@ -881,7 +886,12 @@ mod tests {
         with_error_rendering(
             RouteTable::build(&contributions(modules).unwrap())
                 .unwrap()
-                .router(&crate::testing::ctx, &verifiers, &binding),
+                .router(
+                    &crate::testing::ctx,
+                    &verifiers,
+                    &binding,
+                    &crate::testing::rate_limits(),
+                ),
         )
     }
 

@@ -27,7 +27,7 @@ Constraint: modules depend on `stube-sdk` (plus pure helper crates, R58). Everyt
 | Crate           | Adds                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `stube-sdk`    | `http` module: `FromRequestParts` for core-foundation's `Principal` and `Option<Principal>`, `HouseholdPrincipal` (403 `household-required` when `household_id` is `None`); `IntoResponse for Problem`; `RouteSpec`, `ProtocolSpec`, `RouteMeta`, `ScopeLevel`, `IdempotencyMode`, `AuthMethods`, `ErrorFormat`, `Deprecation`; `ETag`, `IfMatch`, `IfNoneMatch`, `NotModified`; `Page<T>`, `PageRequest`, `Cursors` service; `Changes` service, `SyncState` (opaque, sealed), `ChangeKind`, `ChangeFilter`; `Idempotency` trait. New deps: `http`, `futures`, `utoipa` with `macros` (R65), re-exported as `stube_sdk::openapi`. |
-| `stube-gateway` | Route table, layers, OpenAPI composition, `PgIdempotency`, `PgChanges`, `SealedCursors`, rate limiter, migrations, `[server.cors]` and `[server.rate_limit]` config sections (R45). Deps: `tower-http`, `utoipa`, `governor`, `sha2`, `hkdf`, `base64`.                                                                                                                                                                                                                                                                                                                                                      |
+| `stube-gateway` | Route table, layers, OpenAPI composition, `PgIdempotency`, `PgChanges`, `SealedCursors`, rate limiter, migrations, `[server.cors]` and `[server.rate_limit]` config sections (R45). Deps: `tower-http`, `utoipa`, `sha2`, `hkdf`, `base64`.                                                                                                                                                                                                                                                                                                                                                      |
 | `stube`         | `app()` calls `stube_gateway::build(...)`; `stube openapi` subcommand; registers verifiers.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 
 `Principal`, `Role`, `AccountId`, `TokenVerifier` and `AppPasswordVerifier` are not defined here (R20, R60).
@@ -85,6 +85,7 @@ Outer layers wrap the whole router (run for every request, matched or not). Inne
  5 ErrorRendering + CatchPanic         by table entry: Problem routes -> problem+json (5xx: fixed internal, 4xx: slug by status, body dropped); Raw routes -> pass handler errors, pipeline errors as empty bodies
    │  ── inner (per matched route) ──
  6 RouteLookup                         MatchedPath -> method map -> RouteMeta; unknown method -> 405; no entry -> 500
+ 6a Deprecation                        Deprecation/Sunset/Link headers on every response of the route, rejections included
  7 IpRateLimit                         per IP (/64 for IPv6) -> 429, before any credential work
  8 BodyLimit                           Content-Length check -> 413; else body wrapped with a counting limit
  9 Authenticate                        Bearer -> TokenVerifier; Basic -> AppPasswordVerifier (protocol routes only) -> 401
@@ -92,13 +93,13 @@ Outer layers wrap the whole router (run for every request, matched or not). Inne
 11 HouseholdBinding                    household active, membership, module enabled for household -> 401 / 404
 12 PrincipalRateLimit                  per (account|link, client) and per-account aggregate -> 429
 13 Idempotency                         household principals, RouteMeta.idempotency != None
-14 Deprecation                         Deprecation/Sunset/Link headers
+14 (Deprecation moved to 6a)
 15 Timeout                             RouteMeta.timeout (default 30 s) unless streaming -> 500 internal
    │
  handler: Principal extractor, ctx.begin(&TxScope::from(&principal)) -> HouseholdTx, Authz::check
 ```
 
-Why: request id, CORS and error rendering outermost so every response, including fallbacks and 429s, carries them. Compression outside idempotency so stored bodies are uncompressed. IP limit before body reading and authentication so a token flood costs no database query (review finding 6). Timeout innermost so the idempotency layer sees the timed-out response and discards the record, and so a request never outlives its 60 s lock.
+Why: request id, CORS and error rendering outermost so every response, including fallbacks and 429s, carries them. Compression outside idempotency so stored bodies are uncompressed. Deprecation right inside the lookup so the pipeline's own rejections (403, 429) of a deprecated route carry its headers too (spec: errors keep `Deprecation`). IP limit before body reading and authentication so a token flood costs no database query (review finding 6). Timeout innermost so the idempotency layer sees the timed-out response and discards the record, and so a request never outlives its 60 s lock.
 
 ### 4. Problem types and error rendering
 
@@ -129,7 +130,7 @@ FROM core.households h WHERE h.id = $1;
 
 ### 7. Rate limiting
 
-`governor` keyed GCRA, in memory, `[server.rate_limit]`:
+Keyed GCRA (a small in-crate implementation: a key's state is one arrival time), in memory, `[server.rate_limit]` (`ip`, `client`, `account`, each `{ per_minute, burst }`):
 
 | Bucket             | Key                                | Default             |
 | ------------------ | ---------------------------------- | ------------------- |
@@ -137,7 +138,7 @@ FROM core.households h WHERE h.id = $1;
 | client (layer 12)  | (account_id or link_id, client_id) | 600/min, burst 120  |
 | account (layer 12) | account_id                         | 1200/min, burst 240 |
 
-Client IP: socket peer unless in `[server] trusted_proxies`, then the right-most untrusted `X-Forwarded-For` hop. Responses carry `RateLimit-Policy` / `RateLimit` (draft-ietf-httpapi-ratelimit-headers); 429 adds `Retry-After`. Idle keys evicted every minute; the ip map is bounded at 100 000 keys (oldest evicted first).
+Client IP: socket peer unless in `[server] trusted_proxies`, then the right-most untrusted hop of the forwarding header (`X-Forwarded-For`, or `Forwarded` per `identity.forwarded_header`); the server passes identity's `ClientIpConfig` so both count a client the same way. A principal with neither account nor link is not counted per principal. Responses carry `RateLimit-Policy` / `RateLimit` (draft-ietf-httpapi-ratelimit-headers); 429 adds `Retry-After`. Idle keys evicted every minute; the ip map is bounded at 100 000 keys (oldest evicted first).
 
 ### 8. Idempotency
 
