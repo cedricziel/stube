@@ -2233,6 +2233,7 @@ dependencies = [
  "argon2",
  "base64 0.23.1",
  "getrandom 0.4.3",
+ "http",
  "serde",
  "serde_json",
  "sha2",

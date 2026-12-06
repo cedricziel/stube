@@ -14,7 +14,7 @@ use stube_db::migrate::MigrationSource;
 use stube_sdk::Migration;
 
 /// The migrations of `core/identity`, applied after `core/db`.
-const MIGRATIONS: [Migration; 2] = [
+const MIGRATIONS: [Migration; 3] = [
     Migration {
         version: 1,
         name: "accounts",
@@ -24,6 +24,11 @@ const MIGRATIONS: [Migration; 2] = [
         version: 2,
         name: "credentials",
         sql: include_str!("../migrations/0002_credentials.sql"),
+    },
+    Migration {
+        version: 3,
+        name: "rate_limits",
+        sql: include_str!("../migrations/0003_rate_limits.sql"),
     },
 ];
 

@@ -19,6 +19,7 @@ testing = []
 argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "password-hash"] }
 base64.workspace = true
 getrandom = "0.4.3"
+http = "1.6.0"
 serde.workspace = true
 sha2.workspace = true
 sqlx = { workspace = true, features = ["postgres", "time", "uuid"] }

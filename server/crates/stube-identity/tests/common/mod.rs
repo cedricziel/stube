@@ -15,6 +15,7 @@ use stube_db::households::Households;
 use stube_db::migrate::migrate;
 use stube_db::sealer::{KeyRing, PgSealer};
 use stube_db::testing::TestDb;
+use stube_identity::authn::login::Login;
 use stube_identity::authn::password::Passwords;
 use stube_identity::authn::recovery::RecoveryCodes;
 use stube_identity::clock::ManualClock;
@@ -67,6 +68,18 @@ impl Fixture {
     #[must_use]
     pub fn recovery_codes(&self) -> RecoveryCodes {
         RecoveryCodes::new(self.db().clone(), self.sealer.clone())
+    }
+
+    /// The sign-in service with throttling, on this database, sealer and
+    /// clock.
+    #[must_use]
+    pub fn login(&self) -> Login {
+        Login::new(
+            self.db().clone(),
+            self.passwords(),
+            self.recovery_codes(),
+            self.clock.clone(),
+        )
     }
 
     /// The password service on this database, sealer and clock.
