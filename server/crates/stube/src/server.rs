@@ -41,8 +41,8 @@ pub struct Loaded {
     identity: stube_identity::IdentityConfig,
     /// The `[server.cors]` section.
     cors: stube_gateway::CorsConfig,
-    /// The `[web]` section, checked against `server.public_url`.
-    web: stube_web::WebConfig,
+    /// The web shell, with the `[web]` section checked against `server.public_url`.
+    web: stube_web::Web,
 }
 
 impl fmt::Debug for Loaded {
@@ -69,6 +69,9 @@ pub enum LoadError {
     /// A contribution was refused.
     #[error("{}", .0.iter().map(ToString::to_string).collect::<Vec<_>>().join("; "))]
     Contributions(Vec<stube_sdk::ContributionError>),
+    /// The embedded web shell is unusable.
+    #[error("{0}")]
+    Shell(#[from] stube_web::ShellError),
 }
 
 /// Loads the configuration from `sources` for the core and `modules`, runs every enabled
@@ -138,6 +141,7 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
             origin: config.origin("web.dev_origins", None),
             reason: error.to_string(),
         })?;
+    let web = stube_web::Web::new(&web)?;
     // Read by the audit prune (authorization group 14); validated now.
     config.section::<stube_authz::AuthzConfig>(stube_authz::AuthzConfig::SECTION)?;
 
@@ -204,9 +208,6 @@ pub enum ServeError {
     /// Startup failed.
     #[error("{0}")]
     Startup(#[from] StartupError),
-    /// The embedded web shell is unusable.
-    #[error("{0}")]
-    Shell(#[from] stube_web::ShellError),
 }
 
 /// Binds, starts the core and the enabled `modules` in startup order (the listener
@@ -242,15 +243,8 @@ pub async fn serve(
     let metrics = Metrics::new();
     // Requests still running when the shutdown timeout ends are dropped through this.
     let (abort, aborted) = tokio::sync::watch::channel(false);
-    let (identity_pages, identity_routes) = identity_routes();
-    // The shell and its assets are code, not data: served without authentication, outside
-    // the `/api` route table, like identity's pages.
-    let web = stube_web::Web::new(&web)?;
-    let routes = health
-        .routes()
-        .merge(identity_routes)
-        .merge(web.router())
-        .merge(extra_routes);
+    let (identity_pages, identity_routes) = page_routes(&web);
+    let routes = health.routes().merge(identity_routes).merge(extra_routes);
     let (gateway, routes) = with_gateway_routes(routes);
     let app = abortable(
         crate::app_with_readiness(discovery, routes, readiness.clone(), &metrics, &cors_policy),
@@ -419,11 +413,12 @@ fn discovery(
     Ok(builder.build()?)
 }
 
-/// Identity's page routes, mounted before startup (the pages need the
-/// database) and filled in by [`start_identity`].
-fn identity_routes() -> (LateRouter, axum::Router) {
+/// The page routes outside the `/api` route table: identity's pages, mounted before
+/// startup (they need the database) and filled in by [`start_identity`], and the web
+/// shell, which serves code, not data, and needs nothing.
+fn page_routes(web: &stube_web::Web) -> (LateRouter, axum::Router) {
     let pages = LateRouter::default();
-    let mut routes = axum::Router::new();
+    let mut routes = web.router();
     for path in stube_identity::PAGE_PATHS {
         routes = routes.route_service(path, pages.clone());
     }
