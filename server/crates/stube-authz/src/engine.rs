@@ -18,6 +18,11 @@ use crate::write::internal;
 /// The most nested steps (computed usersets, arrows, group nesting) a walk takes.
 pub const MAX_DEPTH: usize = 32;
 
+/// The most nodes one top-level walk evaluates. Cut branches are not memoised, so a
+/// wide graph near the depth limit could otherwise revisit shared ancestors along
+/// exponentially many paths; past the budget the walk denies (fail closed).
+pub const MAX_NODES: usize = 2_000;
+
 /// The relation name of a household role.
 #[must_use]
 pub const fn role_relation(role: Role) -> &'static str {
@@ -32,6 +37,8 @@ pub const fn role_relation(role: Role) -> &'static str {
 /// `S(principal)`: every subject a tuple may name to grant the principal something.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SubjectSet {
+    /// The household it was expanded in; it applies to no other.
+    household: Option<HouseholdId>,
     subjects: BTreeSet<SubjectRef>,
     /// The principal's household role, read by virtual household relations.
     role: Option<Role>,
@@ -100,6 +107,7 @@ pub async fn expand(tx: &mut HouseholdTx, principal: &Principal) -> Result<Subje
     };
     let role = principal.membership_role();
     let mut set = SubjectSet {
+        household: Some(household),
         role,
         ..SubjectSet::default()
     };
@@ -200,10 +208,21 @@ impl Engine {
         &self.schema
     }
 
-    /// `stube_authz_depth_exceeded_total`: checks cut at [`MAX_DEPTH`].
+    /// `stube_authz_depth_exceeded_total`: denials decided by a cut at [`MAX_DEPTH`],
+    /// [`MAX_NODES`] or truncated group nesting.
     #[must_use]
     pub fn depth_exceeded(&self) -> &Counter {
         &self.depth_exceeded
+    }
+
+    /// Registers the engine's metrics as owner `core`.
+    pub fn register_metrics(&self, metrics: &stube_sdk::SharedMetrics) {
+        metrics.register(
+            stube_sdk::CORE_ID,
+            "stube_authz_depth_exceeded",
+            "Authorization checks denied after a cut at the depth or node limit",
+            self.depth_exceeded.clone(),
+        );
     }
 
     /// Whether `principal` holds `permission` on `object`.
@@ -235,6 +254,9 @@ impl Engine {
         permission: &str,
         object: &ObjectRef,
     ) -> Result<bool, AuthzError> {
+        if subjects.household != Some(tx.household()) {
+            return Err(AuthzError::HouseholdRequired);
+        }
         self.walk(tx, subjects, permission, object, Tuples::Live)
             .await
     }
@@ -285,14 +307,17 @@ impl Engine {
             columns: subjects.columns(),
             path: Vec::new(),
             memo: HashMap::new(),
+            nodes: 0,
             depth_exceeded: false,
         };
         let outcome = walk
             .eval(tx.conn(), object.clone(), permission.to_owned(), 0)
             .await?;
-        if walk.depth_exceeded {
+        // Counted only when a cut decided a denial, or the subject set was cut.
+        let cut = walk.depth_exceeded && !outcome.granted;
+        if cut || (subjects.truncated() && !outcome.granted) {
             self.depth_exceeded.inc();
-            tracing::warn!(%object, permission, "authz walk cut at depth {MAX_DEPTH}");
+            tracing::warn!(%object, permission, "authz check denied after a cut at the limits");
         }
         Ok(outcome.granted)
     }
@@ -341,6 +366,8 @@ struct Walk<'s> {
     /// The nodes on the current path, for cycle cuts.
     path: Vec<(ObjectRef, String)>,
     memo: HashMap<(ObjectRef, String), bool>,
+    /// Nodes evaluated so far, against [`MAX_NODES`].
+    nodes: usize,
     depth_exceeded: bool,
 }
 
@@ -391,7 +418,8 @@ impl Walk<'_> {
         depth: usize,
     ) -> BoxFuture<'a, Result<Outcome, AuthzError>> {
         Box::pin(async move {
-            if depth > MAX_DEPTH {
+            self.nodes += 1;
+            if depth > MAX_DEPTH || self.nodes > MAX_NODES {
                 self.depth_exceeded = true;
                 return Ok(Outcome::CUT);
             }
@@ -408,7 +436,15 @@ impl Walk<'_> {
             self.path.push(key.clone());
             let outcome = self.node(conn, &key.0, &key.1, depth).await;
             self.path.pop();
-            let outcome = outcome?;
+            let outcome = match outcome {
+                // A type or name reached through a tuple but no longer declared (a
+                // removed module, an older schema) denies its branch only.
+                Err(AuthzError::Undeclared { type_name, name }) if depth > 0 => {
+                    tracing::warn!(type_name, ?name, "authz walk reached an undeclared name");
+                    Outcome::DENIED
+                }
+                other => other?,
+            };
             if !outcome.tainted && !self.subjects.truncated() {
                 self.memo.insert(key, outcome.granted);
             }
@@ -754,6 +790,7 @@ mod tests {
         // The household term is decided from the role alone: it grants even when
         // the subject set is empty and the tuple table cannot be read.
         let admin = super::SubjectSet {
+            household: Some(h),
             role: Some(stube_sdk::principal::Role::Admin),
             ..super::SubjectSet::default()
         };
@@ -1085,6 +1122,134 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(removed, [false]);
+    }
+
+    #[tokio::test]
+    async fn wide_graph_past_the_depth_limit_stays_bounded() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let x = user(h, "member");
+        let mut tx = fx.tx(h).await;
+        // 40 levels of two folders, each with both folders of the level above as
+        // parents: 2^40 paths, no grant anywhere.
+        let levels: Vec<[ObjectRef; 2]> = (0..40).map(|_| [folder(), folder()]).collect();
+        let mut keys = Vec::new();
+        for pair in levels.windows(2) {
+            for child in &pair[1] {
+                for parent in &pair[0] {
+                    keys.push(TupleKey::new(child.clone(), "parent", as_subject(parent)));
+                }
+            }
+        }
+        add(&mut tx, h, keys).await;
+        let engine = engine();
+
+        let started = std::time::Instant::now();
+        assert!(
+            !engine
+                .check(&mut tx, &x, "view", &levels[39][0])
+                .await
+                .unwrap()
+        );
+
+        assert!(started.elapsed() < std::time::Duration::from_secs(60));
+        assert_eq!(engine.depth_exceeded().get(), 1);
+    }
+
+    #[tokio::test]
+    async fn undeclared_type_behind_a_tuple_denies_only_its_branch() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let x = user(h, "member");
+        let (f, live) = (folder(), folder());
+        let mut tx = fx.tx(h).await;
+        add(
+            &mut tx,
+            h,
+            vec![
+                TupleKey::new(f.clone(), "parent", as_subject(&live)),
+                TupleKey::new(live.clone(), "viewer", account_of(&x)),
+            ],
+        )
+        .await;
+        // A parent of a type the schema no longer declares (a purged module).
+        sqlx::query(
+            "INSERT INTO core.authz_tuples (id, household_id, object_type, object_id, relation, \
+               subject_type, subject_id) VALUES ($1, $2, 'files/folder', $3, 'parent', \
+               'gone/thing', $4)",
+        )
+        .bind(Uuid::now_v7())
+        .bind(h)
+        .bind(f.id)
+        .bind(Uuid::now_v7())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+
+        assert!(engine().check(&mut tx, &x, "view", &f).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn subject_set_of_another_household_is_refused() {
+        let fx = Fixture::new().await;
+        let a = fx.household("A").await;
+        let b = fx.household("B").await;
+        let admin = user(a, "admin");
+        let mut tx = fx.tx(a).await;
+        let set = super::expand(&mut tx, &admin).await.unwrap();
+        drop(tx);
+
+        let mut tx = fx.tx(b).await;
+        let result = engine()
+            .check_subjects(&mut tx, &set, "share", &folder())
+            .await;
+
+        assert_eq!(
+            result.unwrap_err(),
+            stube_sdk::AuthzError::HouseholdRequired
+        );
+    }
+
+    #[tokio::test]
+    async fn removing_a_parent_first_drops_inherited_change_reporting() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let y = user(h, "member");
+        let (root, f) = (folder(), folder());
+        let mut tx = fx.tx(h).await;
+        add(
+            &mut tx,
+            h,
+            vec![
+                TupleKey::new(f.clone(), "parent", as_subject(&root)),
+                TupleKey::new(root.clone(), "viewer", account_of(&y)),
+            ],
+        )
+        .await;
+        remove(&mut tx, h, &root).await;
+        remove(&mut tx, h, &f).await;
+
+        // Deliberate (design D11): when f was removed it had no parent any more.
+        // Every removal moves the ACL epoch, so Y's client resyncs fully anyway.
+        let removed = engine()
+            .check_removed(&mut tx, &y, "view", std::slice::from_ref(&f))
+            .await
+            .unwrap();
+        assert_eq!(removed, [false]);
+    }
+
+    #[test]
+    fn depth_exceeded_metric_is_registered() {
+        let metrics = stube_sdk::SharedMetrics::default();
+        let engine = engine();
+        engine.register_metrics(&metrics);
+        engine.depth_exceeded().inc();
+
+        let text = metrics.encode().unwrap();
+        assert!(
+            text.contains("stube_authz_depth_exceeded_total 1"),
+            "{text}"
+        );
     }
 
     #[tokio::test]
