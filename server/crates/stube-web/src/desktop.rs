@@ -10,6 +10,7 @@ use axum::routing::{get, put};
 use http::header::CACHE_CONTROL;
 use http::{HeaderName, HeaderValue, Method, StatusCode};
 use serde_json::{Map, Value};
+use stube_db::ModuleTxSource;
 use stube_sdk::http::Json;
 use stube_sdk::openapi::openapi::path::OperationBuilder;
 use stube_sdk::scope::{TxScope, TxSource as _};
@@ -18,7 +19,7 @@ use stube_sdk::{
     RouteMeta, RouteSpec, ScopeLevel,
 };
 
-use crate::manifest::{ManifestHandle, household_user};
+use crate::manifest::{ManifestHandle, ManifestServices, household_user};
 
 /// The desktop's path under `/api/v1`.
 const PATH: &str = "/ui/desktop";
@@ -37,6 +38,9 @@ const MAX_ID: usize = 128;
 
 /// The most pinned apps.
 const MAX_PINNED: usize = 64;
+
+/// The most violations a response lists.
+const MAX_ERRORS: usize = 50;
 
 /// The largest window coordinate or size, in CSS pixels, either way.
 const MAX_PX: i64 = 100_000;
@@ -100,8 +104,7 @@ async fn read(
 ) -> Result<Response, Problem> {
     let services = handle.get()?;
     let (household, account) = caller(&principal, "core:read")?;
-    let mut tx = services
-        .desktops
+    let mut tx = desktops(services)?
         .begin(&TxScope::from_principal(&principal)?)
         .await?;
     let stored: Option<(Value, i64)> = sqlx::query_as(
@@ -138,8 +141,7 @@ async fn replace(
     if !errors.is_empty() {
         return Err(Problem::validation(errors));
     }
-    let mut tx = services
-        .desktops
+    let mut tx = desktops(services)?
         .begin(&TxScope::from_principal(&principal)?)
         .await?;
     let current: Option<i64> = sqlx::query_scalar(
@@ -169,6 +171,13 @@ async fn replace(
     .map_err(|e| Problem::internal(&e))?;
     tx.commit().await?;
     Ok((StatusCode::NO_CONTENT, etag(version)?, ()).into_response())
+}
+
+fn desktops(services: &ManifestServices) -> Result<&ModuleTxSource, Problem> {
+    services
+        .desktops
+        .as_ref()
+        .ok_or_else(|| Problem::core(CoreProblem::Internal))
 }
 
 /// The household and account of a person signed in to one with `scope`.
@@ -222,7 +231,7 @@ pub(crate) fn validate(state: &Value) -> Vec<FieldError> {
         validate_window,
     );
     array(root.take("order"), "/order", MAX_WINDOWS, e, id);
-    if let Some(focused) = non_null(root.take("focused")) {
+    if let Some(focused) = nullable(root.take("focused"), "/focused", e) {
         id(focused, "/focused", e);
     }
     if let Some(mut dock) = Fields::of(root.take("dock"), "/dock", e) {
@@ -247,6 +256,7 @@ pub(crate) fn validate(state: &Value) -> Vec<FieldError> {
         preferences.finish(e);
     }
     root.finish(e);
+    errors.truncate(MAX_ERRORS);
     errors
 }
 
@@ -272,8 +282,9 @@ fn validate_window(window: &Value, at: &str, e: &mut Vec<FieldError>) {
         }
     }
     choice(window.take("state"), &format!("{at}/state"), &STATES, e);
-    if let Some(snap) = non_null(window.take("snap")) {
-        choice(Some(snap), &format!("{at}/snap"), &SNAPS, e);
+    let snap = format!("{at}/snap");
+    if let Some(value) = nullable(window.take("snap"), &snap, e) {
+        choice(Some(value), &snap, &SNAPS, e);
     }
     window.finish(e);
 }
@@ -322,8 +333,11 @@ fn escape(key: &str) -> String {
     key.replace('~', "~0").replace('/', "~1")
 }
 
-/// `value` unless it is absent or `null`.
-fn non_null(value: Option<&Value>) -> Option<&Value> {
+/// `value` unless it is `null`; a missing member is reported.
+fn nullable<'a>(value: Option<&'a Value>, at: &str, e: &mut Vec<FieldError>) -> Option<&'a Value> {
+    if value.is_none() {
+        e.push(FieldError::new(at, "is required"));
+    }
     value.filter(|v| !v.is_null())
 }
 
@@ -362,11 +376,12 @@ fn string<'a>(
 ) -> Option<&'a str> {
     let text = value
         .and_then(Value::as_str)
-        .filter(|s| !s.is_empty() && s.chars().count() <= max);
+        // PostgreSQL's `jsonb` cannot store U+0000.
+        .filter(|s| !s.is_empty() && s.chars().count() <= max && !s.contains('\0'));
     if text.is_none() {
         e.push(FieldError::new(
             at,
-            format!("must be a string of 1 to {max} characters"),
+            format!("must be a string of 1 to {max} characters other than U+0000"),
         ));
     }
     text
@@ -474,6 +489,18 @@ mod tests {
             ]
         );
         assert_eq!(pointers(&validate(&Value::from("x"))), [""]);
+        let mut nul = state(1);
+        nul["windows"][0]["route"] = "/files/\u{0}".into();
+        assert_eq!(pointers(&validate(&nul)), ["/windows/0/route"]);
+        let mut unset = state(1);
+        unset["windows"][0].as_object_mut().unwrap().remove("snap");
+        unset.as_object_mut().unwrap().remove("focused");
+        assert_eq!(pointers(&validate(&unset)), ["/windows/0/snap", "/focused"]);
+        let mut many = state(0);
+        for i in 0..200 {
+            many[format!("k{i}")] = 0.into();
+        }
+        assert_eq!(validate(&many).len(), MAX_ERRORS);
         let mut missing = state(0);
         missing.as_object_mut().unwrap().remove("dock");
         assert_eq!(validate(&missing)[0].detail, "must be an object");

@@ -44,14 +44,11 @@ impl ManifestHandle {
     /// Serves `build` from `db` once the core started; later calls change
     /// nothing.
     pub fn start(&self, db: Db, build: ManifestBuild) {
-        // Fails only for an invalid module id, which `core` is not.
-        let desktops = match ModuleTxSource::new(db.clone(), CORE_ID) {
-            Ok(source) => source,
-            Err(error) => {
-                tracing::error!(%error, "the core's transactions are unavailable");
-                return;
-            }
-        };
+        // Fails only for an invalid module id, which `core` is not; the
+        // manifest is served either way.
+        let desktops = ModuleTxSource::new(db.clone(), CORE_ID)
+            .inspect_err(|error| tracing::error!(%error, "desktops are unavailable"))
+            .ok();
         let _ = self.0.set(ManifestServices {
             households: Households::new(db.clone()),
             accounts: Accounts::new(db),
@@ -197,7 +194,7 @@ pub(crate) struct ManifestServices {
     households: Households,
     accounts: Accounts,
     /// Household transactions on `core.web_desktops`.
-    pub(crate) desktops: ModuleTxSource,
+    pub(crate) desktops: Option<ModuleTxSource>,
     pub(crate) build: ManifestBuild,
 }
 
