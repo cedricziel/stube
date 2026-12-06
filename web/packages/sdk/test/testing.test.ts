@@ -48,6 +48,38 @@ describe("createTestContext", () => {
     ]);
   });
 
+  it("starting_route_keeps_its_query", () => {
+    const ctx = createTestContext({ route: "/folder/1?sort=name" });
+    expect(ctx.route.path).toBe("/folder/1");
+    expect(ctx.route.query.get("sort")).toBe("name");
+  });
+
+  it("fixture_keys_use_upper_case_methods", async () => {
+    const ctx = createTestContext({ api: { "PATCH /api/x": { ok: true } } });
+    const res = await ctx.api.fetch("/api/x", { method: "patch" });
+    expect(res.status).toBe(200);
+  });
+
+  it("link_session_has_no_account", () => {
+    const ctx = createTestContext({ session: { kind: "link" } });
+    expect(ctx.session.accountId).toBeNull();
+  });
+
+  it("throwing_guard_keeps_window_open", async () => {
+    const ctx = createTestContext();
+    ctx.window.onBeforeClose(async () => {
+      await Promise.resolve();
+      throw new Error("unsaved");
+    });
+    ctx.window.close();
+    ctx.window.close(); // ignored while the first close runs
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(ctx.calls.window.map(([name]) => name)).toEqual([
+      "closeGuardFailed",
+    ]);
+    expect(ctx.signal.aborted).toBe(false);
+  });
+
   it("records_toast_dnd_and_close", async () => {
     const ctx = createTestContext();
     let closed = 0;

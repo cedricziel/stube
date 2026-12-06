@@ -54,7 +54,6 @@ pub use ctx::{
     CapabilityError, MetricCollision, ModuleConfigError, ModuleCtx, ModuleMetrics, SharedMetrics,
 };
 pub use http::HouseholdPrincipal;
-pub use web_contract::WEB_CONTRACT_VERSION;
 pub use idempotency::{IdemBegin, IdemKey, IdemTicket, Idempotency, StoredResponse};
 pub use ids::{AccountId, GlobalId, HouseholdId, Id, IdError, IdKind, SessionId};
 pub use migration::Migration;
@@ -72,4 +71,5 @@ pub use route::{
 };
 pub use scope::{Actor, EventRef, HouseholdTx, JobRef, TxScope, TxSource};
 pub use snapshot::{BackfillDecl, SnapshotPage, SnapshotRecord, SnapshotSource};
+pub use web_contract::WEB_CONTRACT_VERSION;
 pub use well_known::WellKnownClaim;

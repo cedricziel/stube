@@ -1,3 +1,4 @@
+import { isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { build, type Rolldown } from "vite";
@@ -20,7 +21,8 @@ describe("SDK build", () => {
         },
         // Keep every bare import visible in the output instead of bundling it.
         rolldownOptions: {
-          external: (id) => !id.startsWith(".") && !id.startsWith("/"),
+          external: (id) =>
+            !id.startsWith(".") && !isAbsolute(id) && !id.startsWith("\0"),
         },
       },
     });
@@ -36,7 +38,10 @@ describe("SDK build", () => {
         .map((chunk) => chunk.name)
         .sort(),
     ).toEqual(["index", "testing"]);
-    const imports = chunks.flatMap((chunk) => chunk.imports);
+    const imports = chunks.flatMap((chunk) => [
+      ...chunk.imports,
+      ...chunk.dynamicImports,
+    ]);
     expect(imports.filter((id) => FRAMEWORK.test(id))).toEqual([]);
   });
 });

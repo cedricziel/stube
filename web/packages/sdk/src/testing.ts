@@ -46,6 +46,13 @@ export interface TestContext extends ModuleContext {
   readonly calls: TestCalls;
 }
 
+const ORIGIN = "http://stube.test";
+
+const toRoute = (path: string): Route => {
+  const url = new URL(path, ORIGIN);
+  return { path: url.pathname, query: url.searchParams };
+};
+
 const json = (body: unknown, status: number, type: string): Response =>
   new Response(JSON.stringify(body), {
     status,
@@ -74,10 +81,8 @@ export function createTestContext(
     set.add(cb);
     return () => set.delete(cb);
   };
-  let route: Route = {
-    path: options.route ?? "/",
-    query: new URLSearchParams(),
-  };
+  let route = toRoute(options.route ?? "/");
+  let closing = false;
   const running = new Set<string>();
 
   const window: WindowHandle = {
@@ -89,10 +94,19 @@ export function createTestContext(
     setBadge: (count) => calls.window.push(["setBadge", count]),
     focus: () => calls.window.push(["focus"]),
     close: () => {
+      if (closing || abort.signal.aborted) return;
+      closing = true;
       void (async () => {
-        for (const guard of closeGuards) if (!(await guard())) return;
-        calls.window.push(["close"]);
-        abort.abort();
+        try {
+          for (const guard of closeGuards) if (!(await guard())) return;
+          calls.window.push(["close"]);
+          abort.abort();
+        } catch (error) {
+          // A throwing guard keeps the window open, as in the shell.
+          calls.window.push(["closeGuardFailed", error]);
+        } finally {
+          closing = false;
+        }
       })();
     },
     onStateChange: () => () => undefined,
@@ -106,10 +120,15 @@ export function createTestContext(
     basePath: `/app/${module.id}`,
     session: {
       kind: "user",
-      accountId: "stube:core:account:00000000-0000-7000-8000-000000000001",
       householdId: "stube:core:household:00000000-0000-7000-8000-000000000002",
-      role: "member",
-      displayName: "Test User",
+      ...(options.session?.kind === "link"
+        ? { accountId: null, role: "viewer", displayName: "" }
+        : {
+            accountId:
+              "stube:core:account:00000000-0000-7000-8000-000000000001",
+            role: "member",
+            displayName: "Test User",
+          }),
       locale: "en",
       timeZone: "UTC",
       scopes: [],
@@ -117,8 +136,9 @@ export function createTestContext(
     },
     api: {
       fetch: async (path, init) => {
-        const request = new Request(new URL(path, "http://stube.test"), init);
-        const key = `${request.method} ${path}`;
+        const url = new URL(path, ORIGIN);
+        const request = new Request(url, init);
+        const key = `${request.method.toUpperCase()} ${url.pathname}${url.search}`;
         calls.api.push(key);
         const fixture = options.api?.[key];
         if (fixture === undefined)
@@ -193,8 +213,7 @@ export function createTestContext(
     onRouteChange: (cb) => listen(routeListeners, cb),
     navigate: (path, opts) => {
       calls.navigate.push({ path, replace: opts?.replace ?? false });
-      const url = new URL(path, "http://stube.test");
-      route = { path: url.pathname, query: url.searchParams };
+      route = toRoute(path);
       for (const cb of routeListeners) cb(route);
     },
     intent: options.intent ?? null,
