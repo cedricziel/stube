@@ -1,0 +1,11 @@
+{
+  "id": "notes",
+  "contract": "^1",
+  "runtime": { "mode": "shared", "svelte": "5.38.0" },
+  "entry": "index-abc.js",
+  "css": ["index-abc.css"],
+  "windows": { "multi": true, "default_size": [800, 600], "min_size": [320, 240] },
+  "backgrounds": [{ "id": "player", "slot": "mini-player", "title": "Now playing", "autostart": true }],
+  "accepts": ["files/file"],
+  "files": ["chunk-def.js", "index-abc.css", "index-abc.js"]
+}

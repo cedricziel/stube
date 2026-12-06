@@ -1,0 +1,25 @@
+[package]
+name = "stube-web-embed-macros"
+description = "The `bundle!` proc macro behind `stube-web-embed`."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[package.metadata.stube]
+kind = "helper"
+
+[lib]
+proc-macro = true
+
+[dependencies]
+proc-macro2 = "1.0.107"
+quote = "1.0.47"
+serde.workspace = true
+serde_json.workspace = true
+syn = { version = "2.0.119", default-features = false, features = ["parsing", "printing", "proc-macro"] }
+
+[lints]
+workspace = true

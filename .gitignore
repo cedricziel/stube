@@ -7,6 +7,8 @@ node_modules/
 dist/
 # Generated token outputs are committed so tokens-check can diff them.
 !/web/packages/tokens/dist/
+# The fixture build the `bundle!` tests embed.
+!/server/crates/stube-web-embed/tests/fixtures/dist/
 
 # Vitest browser-mode failure screenshots
 .vitest/

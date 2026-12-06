@@ -1,0 +1,5 @@
+error: the web UI build `web/dist` has no stube-bundle.json and STUBE_WEB_REQUIRED=1; build it with `make web`
+ --> tests/ui/missing_dist_required.rs:1:68
+  |
+1 | const BUNDLE: stube_sdk::web::WebBundle = stube_web_embed::bundle!("web/dist");
+  |                                                                    ^^^^^^^^^^

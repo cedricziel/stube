@@ -11,7 +11,8 @@ The core stays thin: it owns identity, authorization, blobs, jobs, events, searc
 
 1. **Core or module?** A core addition must name two or more modules that need it, or the cross-cutting concern it serves (`openspec/config.yaml`, proposal rules). Otherwise it belongs in a module or in a pure `kind = "helper"` crate, such as an iCalendar parser.
 2. **Additive or breaking?** Adding a capability, a contribution kind, a service accessor or a field on a `#[non_exhaustive]` type is a minor contract bump. Changing or removing anything is a major bump of `MODULE_CONTRACT_VERSION`. The design must say which, and `cargo semver-checks` checks it in CI.
-3. **Expressible as WIT?** Modules must be able to run as WASM components later. Use plain data and traits, with no callbacks into Rust-only types, and show the WIT mapping in design.md (core-foundation D18 has the existing mapping).
+3. **Web contract too?** The browser-side module contract (`ModuleContext`, bundle metadata) has its own version, `WEB_CONTRACT_VERSION` in `stube-sdk`, equal to `CONTRACT_VERSION` in `@stube/sdk` (a test keeps them in step). New optional `ctx` members or metadata fields bump its minor, removals or changes its major, independently of `MODULE_CONTRACT_VERSION`. A new field on `WebBundleMeta` is a minor bump of both: the Rust type and the JSON the Vite plugin writes.
+4. **Expressible as WIT?** Modules must be able to run as WASM components later. Use plain data and traits, with no callbacks into Rust-only types, and show the WIT mapping in design.md (core-foundation D18 has the existing mapping).
 
 ## Patterns
 

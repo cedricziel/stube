@@ -487,6 +487,36 @@ mod tests {
     }
 
     #[test]
+    fn second_web_bundle_is_refused() {
+        use crate::web::{Runtime, WebBundle, WebBundleMeta};
+
+        fn bundle() -> WebBundle {
+            WebBundle::new(
+                "notes",
+                WebBundleMeta::new("^1", Runtime::Bundled, "index.js"),
+                &[],
+            )
+        }
+        let mut validators = validators();
+        validators
+            .register::<WebBundle>(Box::new(KeyedOnly))
+            .unwrap();
+
+        let errors = collect_from(
+            vec![("notes", |c| {
+                c.add(bundle()).add(bundle());
+            })],
+            &validators,
+        )
+        .unwrap_err();
+
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].kind, "web-bundle");
+        assert_eq!(errors[0].item, "notes");
+        assert_eq!(errors[0].reason, "contributed more than once");
+    }
+
+    #[test]
     fn kind_without_validator_fails_startup() {
         let errors = collect_from(
             vec![("notes", |c| {

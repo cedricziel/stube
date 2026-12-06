@@ -29,6 +29,7 @@ pub mod scope;
 pub mod sealer;
 pub mod snapshot;
 pub mod surface;
+pub mod web;
 pub mod web_contract;
 pub mod well_known;
 

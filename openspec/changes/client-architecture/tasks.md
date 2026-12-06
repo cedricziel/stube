@@ -50,10 +50,10 @@ Requires: api-gateway group 13 ("OpenAPI document (scope `server`)"); api-gatewa
 
 Requires: core-foundation group 4 ("Manifest and registry (`stube-sdk`)"); core-foundation group 5 ("Contributions registry and core pseudo-module (`stube-sdk`, `stube`)")
 
-- [ ] 7.1 Add `WebBundle`, `WebFile`, `WebBundleMeta`, `Runtime`, `WindowDefaults`, `BackgroundDecl` (with optional `autostart`) to `stube-sdk` (`#[non_exhaustive]`, const constructors, docs; the next minor of the module contract, recorded in the changelog, and module crates require that minor); prove with failing tests `web::tests::bundle_key_is_module_id` and `contributions::tests::second_web_bundle_is_refused`.
-- [ ] 7.2 Create helper crate `server/crates/stube-web-embed` (`kind = "helper"`) with the proc macro `bundle!("web/dist")` and `track()` for `build.rs`; prove with failing tests `tests/embed.rs::embeds_every_listed_file`, `tests/embed.rs::missing_dist_yields_unbuilt_bundle` and trybuild compile-fail case `ui/missing_dist_required.rs` (with `STUBE_WEB_REQUIRED=1`).
-- [ ] 7.3 Amendment C1: reserve module ids `web` and `system`; prove with failing test `registry::tests::web_and_system_ids_are_reserved`.
-- [ ] 7.4 Update `.claude/skills/stube-module/SKILL.md` (contribution table row `WebBundle`, the `web/` project, `build.rs`) and `.claude/skills/stube-core-extension/SKILL.md` (web contract versioning next to the Rust contract); verify the architecture check passes for a module crate that depends on `stube-web-embed`.
+- [x] 7.1 Add `WebBundle`, `WebFile`, `WebBundleMeta`, `Runtime`, `WindowDefaults`, `BackgroundDecl` (with optional `autostart`) to `stube-sdk` (`#[non_exhaustive]`, const constructors, docs; additive, and part of module contract 1.0.0 because additions before the first release do not bump `MODULE_CONTRACT_VERSION`); prove with failing tests `web::tests::bundle_key_is_module_id` and `contributions::tests::second_web_bundle_is_refused`.
+- [x] 7.2 Create helper crate `server/crates/stube-web-embed` (`kind = "helper"`) with the proc macro `bundle!("web/dist")` and `track()` for `build.rs`; prove with failing tests `tests/embed.rs::embeds_every_listed_file`, `tests/embed.rs::missing_dist_yields_unbuilt_bundle` and trybuild compile-fail case `ui/missing_dist_required.rs` (with `STUBE_WEB_REQUIRED=1`).
+- [x] 7.3 Amendment C1: reserve module ids `web` and `system`; prove with failing test `registry::tests::web_and_system_ids_are_reserved`.
+- [x] 7.4 Update `.claude/skills/stube-module/SKILL.md` (contribution table row `WebBundle`, the `web/` project, `build.rs`) and `.claude/skills/stube-core-extension/SKILL.md` (web contract versioning next to the Rust contract); verify the architecture check passes for a module crate that depends on `stube-web-embed`.
 
 ## 8. `stube-web`: crate, configuration and shell serving
 
