@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { ModuleContext } from "@stube/sdk";
   import { Button, Select } from "@stube/ui";
-  import { onDestroy } from "svelte";
+  import { onDestroy, untrack } from "svelte";
   import { call, explain } from "../api.ts";
   import Loaded from "../Loaded.svelte";
   import type { ReindexRun, SearchSettings } from "./api.ts";
@@ -20,7 +20,12 @@
   let failure: string | null = $state(null);
   let run = $state<ReindexRun | null>(null);
   let starting = $state(false);
+  /** A language change started a rebuild this view cannot follow. */
+  let relanguaged = $state(false);
   let timer: ReturnType<typeof setTimeout> | undefined;
+  /** Aborted when the section closes, as the window may stay open with another section. */
+  const closed = new AbortController();
+  const signal = AbortSignal.any([untrack(() => ctx.signal), closed.signal]);
 
   /** Whether `r` has yet to end. */
   const active = (r: ReindexRun | null) =>
@@ -41,9 +46,7 @@
   /** `search.languages` from discovery; an older server without it offers no others. */
   async function advertised(): Promise<string[]> {
     try {
-      const response = await ctx.api.fetch("/.well-known/stube", {
-        signal: ctx.signal,
-      });
+      const response = await ctx.api.fetch("/.well-known/stube", { signal });
       if (!response.ok) return [];
       const body = (await response.json()) as {
         search?: { languages?: string[] };
@@ -57,7 +60,7 @@
   async function load(): Promise<void> {
     const [{ data }, offered] = await Promise.all([
       call<SearchSettings>(ctx.api, "GET", "/search/settings", {
-        signal: ctx.signal,
+        signal,
       }),
       advertised(),
     ]);
@@ -69,14 +72,15 @@
     saving = true;
     failure = null;
     try {
-      const { data } = await call<SearchSettings | undefined>(
-        ctx.api,
-        "PUT",
-        "/search/settings",
-        { body: { language: value }, signal: ctx.signal },
-      );
+      await call(ctx.api, "PUT", "/search/settings", {
+        body: { language: value },
+        signal,
+      });
       confirmed = value;
-      if (data?.reindex) track(data.reindex);
+      // The answer carries no run, so an earlier run's result would mislead.
+      clearTimeout(timer);
+      run = null;
+      relanguaged = true;
       ctx.toast(
         `Search uses ${labelOf(value)} now. The search index is being rebuilt.`,
       );
@@ -91,9 +95,10 @@
   async function reindex(): Promise<void> {
     starting = true;
     failure = null;
+    relanguaged = false;
     try {
       const reply = await call<ReindexRun>(ctx.api, "POST", "/search/reindex", {
-        signal: ctx.signal,
+        signal,
       });
       track(reply.data);
     } catch (error) {
@@ -107,21 +112,23 @@
   function track(next: ReindexRun): void {
     run = next;
     clearTimeout(timer);
-    if (ctx.signal.aborted || !active(next)) return;
+    if (signal.aborted || !active(next)) return;
     timer = setTimeout(() => void check(next.id), POLL_MS);
   }
 
   async function check(id: string): Promise<void> {
+    // A later run replaced this one while the request was on its way.
+    const current = () => !signal.aborted && run?.id === id;
     try {
       const reply = await call<ReindexRun>(
         ctx.api,
         "GET",
         `/search/reindex/${encodeURIComponent(id)}`,
-        { signal: ctx.signal },
+        { signal },
       );
-      track(reply.data);
+      if (current()) track(reply.data);
     } catch (error) {
-      if (ctx.signal.aborted) return;
+      if (!current()) return;
       // The run's state is unknown now; the person may start another one.
       run = null;
       failure = explain(error);
@@ -130,6 +137,7 @@
 
   onDestroy(() => {
     clearTimeout(timer);
+    closed.abort();
   });
 </script>
 
@@ -141,7 +149,7 @@
         label="Search language"
         {options}
         bind:value={language}
-        disabled={saving}
+        disabled={saving || rebuilding}
         onchange={(value: string) => void changeLanguage(value)}
       />
       <p class="type-meta muted">
@@ -154,7 +162,7 @@
     {/if}
     <div class="reindex">
       <Button
-        disabled={rebuilding}
+        disabled={rebuilding || saving}
         loading={starting}
         onclick={() => void reindex()}
       >
@@ -165,6 +173,8 @@
           Rebuilding the search index…
         {:else if run?.state === "completed"}
           The search index was rebuilt.
+        {:else if relanguaged}
+          The search index is being rebuilt for the new language.
         {:else if run?.state === "failed"}
           Rebuilding the search index failed. Try again later.
         {/if}

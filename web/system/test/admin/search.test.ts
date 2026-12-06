@@ -166,6 +166,56 @@ describe("Admin: search", () => {
     expect(rebuild.hasAttribute("disabled")).toBe(false);
   });
 
+  it("language_change_replaces_old_status", async () => {
+    const user = userEvent.setup();
+    openAdmin({
+      route: "/search",
+      api: {
+        ...api,
+        "POST /api/v1/search/reindex": json(
+          { id: "run-1", state: "completed" },
+          202,
+        ),
+        "PUT /api/v1/search/settings": json({ language: "german" }),
+      },
+    });
+    await user.click(
+      await screen.findByRole("button", { name: "Rebuild search index" }),
+    );
+    await screen.findByText("The search index was rebuilt.");
+    await user.click(await language());
+    await user.click(screen.getByRole("option", { name: "German" }));
+    expect(
+      await screen.findByText(
+        "The search index is being rebuilt for the new language.",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByText("The search index was rebuilt.")).toBeNull();
+  });
+
+  it("language_locked_while_rebuilding", async () => {
+    const user = userEvent.setup();
+    openAdmin({
+      route: "/search",
+      api: {
+        ...api,
+        "POST /api/v1/search/reindex": json(
+          { id: "run-1", state: "running" },
+          202,
+        ),
+        "GET /api/v1/search/reindex/run-1": json({
+          id: "run-1",
+          state: "running",
+        }),
+      },
+    });
+    await user.click(
+      await screen.findByRole("button", { name: "Rebuild search index" }),
+    );
+    await screen.findByText("Rebuilding the search index…");
+    expect((await language()).getAttribute("aria-disabled")).toBe("true");
+  });
+
   it("axe_clean", async () => {
     const { el } = openAdmin({ route: "/search", api });
     await language();

@@ -66,11 +66,7 @@ export interface ReindexRun {
   readonly state: "queued" | "running" | "completed" | "failed";
 }
 
-/**
- * `GET`/`PUT /api/v1/search/settings`. `language` is `simple` or one of discovery's
- * `search.languages`; a `PUT` may answer with the reindex it started (assumed).
- */
+/** `GET`/`PUT /api/v1/search/settings`: `simple` or one of discovery's `search.languages`. */
 export interface SearchSettings {
   readonly language: string;
-  readonly reindex?: ReindexRun;
 }
