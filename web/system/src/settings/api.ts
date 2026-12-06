@@ -37,3 +37,19 @@ export interface AppPassword {
 export interface CreatedAppPassword extends AppPassword {
   readonly password: string;
 }
+
+/** A personal access token from `GET /api/v1/me/tokens` (identity group 15; shape assumed). */
+export interface AccessToken {
+  readonly id: string;
+  readonly name: string;
+  readonly prefix: string;
+  readonly scopes: readonly string[];
+  readonly expires_at: string;
+  readonly created_at: string;
+  readonly last_used_at: string | null;
+}
+
+/** `POST /api/v1/me/tokens`: the new token with its value, sent only once. */
+export interface CreatedAccessToken extends AccessToken {
+  readonly token: string;
+}

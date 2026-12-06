@@ -37,3 +37,12 @@ export function bytes(session: SessionInfo, count: number): string {
     maximumFractionDigits: 1,
   }).format(value);
 }
+
+/** A module's name from its id until discovery carries display names: `music` → "Music". */
+export const appName = (id: string): string =>
+  id.charAt(0).toUpperCase() + id.slice(1);
+
+/** The apps a list of `app:verb` scopes reaches, once each: `files:read files:write` → `files`. */
+export const scopeApps = (scopes: readonly string[]): string[] => [
+  ...new Set(scopes.map((s) => s.split(":")[0] ?? s)),
+];

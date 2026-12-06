@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { ModuleContext } from "@stube/sdk";
-  import { Button, Checkbox, Dialog, TextField } from "@stube/ui";
+  import { Button, Dialog, TextField } from "@stube/ui";
   import { SvelteSet } from "svelte/reactivity";
   import {
     asProblem,
@@ -11,8 +11,9 @@
     RetryKey,
     listAll,
   } from "../api.ts";
-  import { dateTime } from "../format.ts";
+  import { appName, dateTime, scopeApps } from "../format.ts";
   import Loaded from "../Loaded.svelte";
+  import AppChoices from "./AppChoices.svelte";
   import type { AppPassword, CreatedAppPassword, Me } from "./api.ts";
 
   let { ctx }: { ctx: ModuleContext } = $props();
@@ -41,10 +42,9 @@
       : [],
   );
 
-  const label = (app: string) => app.charAt(0).toUpperCase() + app.slice(1);
   /** `music:read music:write` → "Music". */
   const appsOf = (scopes: readonly string[]) =>
-    [...new Set(scopes.map((s) => s.split(":")[0] ?? s))].map(label).join(", ");
+    scopeApps(scopes).map(appName).join(", ");
   const serverUrl = (app: string) =>
     `${publicUrl}/dav/${encodeURIComponent(app)}`;
 
@@ -126,7 +126,6 @@
     });
 </script>
 
-<h2 class="type-title">App passwords and tokens</h2>
 <section aria-labelledby="app-passwords-heading">
   <h3 id="app-passwords-heading" class="type-heading">App passwords</h3>
   <p class="type-meta muted">
@@ -189,25 +188,13 @@
       <dt class="type-meta muted">Password</dt>
       <dd class="type-code">{created.password}</dd>
       {#each granted as app (app)}
-        <dt class="type-meta muted">{label(app)} server</dt>
+        <dt class="type-meta muted">{appName(app)} server</dt>
         <dd class="type-code">{serverUrl(app)}</dd>
       {/each}
     </dl>
   {:else}
     <TextField label="Device name" bind:value={name} required />
-    <fieldset>
-      <legend class="type-meta">Apps</legend>
-      {#each apps as app (app)}
-        <Checkbox
-          label={label(app)}
-          checked={chosen.has(app)}
-          onchange={(on) => {
-            if (on) chosen.add(app);
-            else chosen.delete(app);
-          }}
-        />
-      {/each}
-    </fieldset>
+    <AppChoices {apps} {chosen} />
     {#if refusal}
       <p class="error" role="alert">{refusal}</p>
     {/if}
@@ -275,19 +262,6 @@
     display: grid;
     flex: 1;
     gap: var(--space-1);
-  }
-
-  fieldset {
-    display: grid;
-    gap: var(--space-2);
-    margin: 0;
-    padding: 0;
-    border: 0;
-  }
-
-  legend {
-    margin-block-end: var(--space-2);
-    padding: 0;
   }
 
   .secret {
