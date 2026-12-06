@@ -338,7 +338,8 @@ async fn ip_address_public_url_disables_ceremonies_only() {
         fx.db().clone(),
         &"http://127.0.0.1:8080".parse().unwrap(),
         fx.clock.clone(),
-    );
+    )
+    .unwrap();
     assert!(!local.available());
     assert!(matches!(
         local.start_registration(alice).await,

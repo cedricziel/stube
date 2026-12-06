@@ -80,6 +80,9 @@ impl ServerSettings {
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum StartError {
+    /// `public_url` has a domain name that cannot serve passkeys.
+    #[error(transparent)]
+    Passkeys(#[from] authn::passkey::PasskeyError),
     /// The first-run bootstrap failed.
     #[error(transparent)]
     Bootstrap(#[from] bootstrap::BootstrapError),
@@ -125,7 +128,8 @@ impl Identity {
     ///
     /// # Errors
     ///
-    /// [`StartError`] when the bootstrap fails.
+    /// [`StartError`] when passkeys cannot serve a domain-name `public_url`
+    /// or the bootstrap fails.
     pub async fn start(
         db: stube_db::Db,
         sealer: std::sync::Arc<dyn stube_sdk::sealer::Sealer>,
@@ -136,7 +140,8 @@ impl Identity {
         let passwords = authn::password::Passwords::new(db.clone(), sealer.clone(), clock.clone());
         let recovery = authn::recovery::RecoveryCodes::new(db.clone(), sealer.clone());
         let login = authn::login::Login::new(db.clone(), passwords, recovery, clock.clone());
-        let passkeys = authn::passkey::Passkeys::new(db.clone(), &server.public_url, clock.clone());
+        let passkeys =
+            authn::passkey::Passkeys::new(db.clone(), &server.public_url, clock.clone())?;
         let sessions = authn::session::Sessions::new(db.clone(), clock.clone());
         let bootstrap = bootstrap::Bootstrap::new(
             db.clone(),

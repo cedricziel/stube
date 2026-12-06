@@ -205,6 +205,8 @@ impl Pages {
             .route("/account/security/recovery-codes", post(recovery_codes))
             .route("/static/stube.css", get(stylesheet))
             .route("/static/webauthn.js", get(script))
+            .fallback(page_not_found)
+            .method_not_allowed_fallback(method_not_allowed)
             .layer(middleware::from_fn_with_state(self.clone(), session_gate))
             .layer(middleware::from_fn_with_state(self.clone(), origin_check))
             .layer(middleware::from_fn(security_headers))
@@ -432,6 +434,7 @@ struct LoginPage {
 #[derive(Template)]
 #[template(path = "login_password.html")]
 struct PasswordPage {
+    passkeys_available: bool,
     message: Option<String>,
     username: String,
 }
@@ -453,6 +456,7 @@ struct PasskeyRow {
 #[derive(Template)]
 #[template(path = "account_security.html")]
 struct AccountSecurityPage {
+    passkeys_available: bool,
     restricted: bool,
     message: Option<String>,
     passkeys: Vec<PasskeyRow>,
@@ -496,9 +500,10 @@ struct UsernameQuery {
     username: String,
 }
 
-async fn password_page(Query(query): Query<UsernameQuery>) -> Response {
+async fn password_page(State(pages): State<Pages>, Query(query): Query<UsernameQuery>) -> Response {
     render(
         &PasswordPage {
+            passkeys_available: pages.0.passkeys.available(),
             message: None,
             username: query.username.chars().take(256).collect(),
         },
@@ -544,6 +549,7 @@ async fn password_sign_in(State(pages): State<Pages>, request: Request) -> Respo
     let Ok(Form(form)) = Form::<PasswordForm>::from_request(request, &()).await else {
         return render(
             &PasswordPage {
+                passkeys_available: pages.0.passkeys.available(),
                 message: Some(FAILED.into()),
                 username: String::new(),
             },
@@ -563,6 +569,7 @@ async fn password_sign_in(State(pages): State<Pages>, request: Request) -> Respo
         }
         Err(LoginError::Failed) => render(
             &PasswordPage {
+                passkeys_available: pages.0.passkeys.available(),
                 message: Some(FAILED.into()),
                 username: String::new(),
             },
@@ -653,7 +660,19 @@ fn json_unavailable(error: &dyn std::fmt::Display) -> Response {
     )
 }
 
+/// The answer of passkey endpoints when `public_url` cannot be a relying
+/// party: expected, so neither counted nor logged.
+fn passkeys_off() -> Response {
+    json_error(
+        StatusCode::NOT_FOUND,
+        "Passkeys are not available at this server address.",
+    )
+}
+
 async fn passkey_start(State(pages): State<Pages>, request: Request) -> Response {
+    if !pages.0.passkeys.available() {
+        return passkeys_off();
+    }
     let Some(ip) = pages.request_ip(&request) else {
         return json_error(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -983,6 +1002,7 @@ async fn security_page(
     let secret_csrf = |form| csrf::token(session.csrf_secret(), form);
     render(
         &AccountSecurityPage {
+            passkeys_available: pages.0.passkeys.available(),
             restricted: session.restricted,
             message: note.map(str::to_owned),
             passkeys: passkeys
@@ -1020,6 +1040,9 @@ async fn passkey_register_start(
     headers: HeaderMap,
     Json(body): Json<CsrfJson>,
 ) -> Response {
+    if !pages.0.passkeys.available() {
+        return passkeys_off();
+    }
     let session = match change_session(
         &pages,
         &headers,
@@ -1266,6 +1289,7 @@ async fn recovery_codes(
 #[derive(Template)]
 #[template(path = "setup.html")]
 struct SetupPage {
+    passkeys_available: bool,
     token: String,
     resume: bool,
     message: Option<String>,
@@ -1317,6 +1341,7 @@ async fn setup_page(State(pages): State<Pages>, request: Request) -> Response {
             };
             render(
                 &SetupPage {
+                    passkeys_available: pages.0.passkeys.available(),
                     token,
                     resume,
                     message: None,
@@ -1369,6 +1394,7 @@ async fn setup_submit(State(pages): State<Pages>, request: Request) -> Response 
     let retry = |note: &str| {
         render(
             &SetupPage {
+                passkeys_available: pages.0.passkeys.available(),
                 token: form.token.clone(),
                 resume: false,
                 message: Some(note.into()),
@@ -1409,4 +1435,20 @@ async fn setup_submit(State(pages): State<Pages>, request: Request) -> Response 
             unavailable()
         }
     }
+}
+
+async fn page_not_found() -> Response {
+    message(
+        StatusCode::NOT_FOUND,
+        "Page not found",
+        "There is nothing at this address.",
+    )
+}
+
+async fn method_not_allowed() -> Response {
+    message(
+        StatusCode::METHOD_NOT_ALLOWED,
+        "Not allowed",
+        "This page cannot be used that way.",
+    )
 }

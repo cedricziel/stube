@@ -100,6 +100,7 @@ impl Fixture {
             &authenticator::ORIGIN.parse().unwrap(),
             self.clock.clone(),
         )
+        .unwrap()
     }
 
     /// The browser-session service on this database and clock.

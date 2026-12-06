@@ -1,9 +1,9 @@
 {% extends "base.html" %}
 {% block title %}Account security{% endblock %}
-{% block head %}<script src="/static/webauthn.js" defer></script>{% endblock %}
+{% block head %}{% if passkeys_available %}<script src="/static/webauthn.js" defer></script>{% endif %}{% endblock %}
 {% block content %}
 <h1>Account security</h1>
-{% if restricted %}<p class="notice">You signed in with a recovery code. Add a passkey or a password with an authenticator to continue. Removing passkeys and creating recovery codes open up after that.</p>{% endif %}
+{% if restricted %}<p class="notice">You signed in with a recovery code. Add {% if passkeys_available %}a passkey or {% endif %}a password with an authenticator to continue. Removing passkeys and creating recovery codes open up after that.</p>{% endif %}
 {% if let Some(message) = message %}<p class="error" role="alert">{{ message }}</p>{% endif %}
 
 <section aria-labelledby="passkeys-heading">
@@ -21,12 +21,16 @@
 </li>
 {% endfor %}
 </ul>
+{% if passkeys_available %}
 <p id="passkey-error" class="error" role="alert" hidden></p>
 <label for="passkey-name">Name for a new passkey</label>
 <input id="passkey-name" value="Passkey" maxlength="100">
 <input type="hidden" id="passkey-register-csrf" data-form="passkey-register" name="csrf" value="{{ csrf_passkey_register }}">
 <button type="button" id="passkey-register" hidden>Add a passkey</button>
 <noscript><p>Adding a passkey needs JavaScript.</p></noscript>
+{% else %}
+<p>New passkeys need this Stube to be reached by a domain name. Use a password with an authenticator instead.</p>
+{% endif %}
 </section>
 
 <section aria-labelledby="password-heading">

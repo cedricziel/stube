@@ -172,26 +172,30 @@ impl Passkeys {
     /// RP ID. WebAuthn needs a domain name there: with an IP address (the
     /// default on a loopback listener) passkey ceremonies are unavailable,
     /// which is logged; stored passkeys can still be listed and removed.
-    #[must_use]
-    pub fn new(db: Db, public_url: &Url, clock: Arc<dyn Clock>) -> Self {
-        let webauthn = match public_url.domain() {
-            Some(rp_id) => WebauthnBuilder::new(rp_id, public_url)
-                .and_then(|b| b.rp_name("Stube").build())
-                .map_err(|e| e.to_string()),
-            None => Err("the public URL's host is not a domain name".into()),
+    ///
+    /// # Errors
+    ///
+    /// [`PasskeyError::Config`] when `public_url` has a domain name that
+    /// still cannot serve as a relying party.
+    pub fn new(db: Db, public_url: &Url, clock: Arc<dyn Clock>) -> Result<Self, PasskeyError> {
+        let webauthn = if let Some(rp_id) = public_url.domain() {
+            Some(Arc::new(
+                WebauthnBuilder::new(rp_id, public_url)
+                    .and_then(|b| b.rp_name("Stube").build())
+                    .map_err(|e| PasskeyError::Config(e.to_string()))?,
+            ))
+        } else {
+            tracing::warn!(
+                %public_url,
+                "passkeys are unavailable: server.public_url has no domain name"
+            );
+            None
         };
-        let webauthn = match webauthn {
-            Ok(webauthn) => Some(Arc::new(webauthn)),
-            Err(reason) => {
-                tracing::warn!(%public_url, %reason, "passkeys are unavailable; set server.public_url to a domain name to use them");
-                None
-            }
-        };
-        Self {
+        Ok(Self {
             db,
             webauthn,
             clock,
-        }
+        })
     }
 
     /// Whether passkey ceremonies work at this `public_url`.

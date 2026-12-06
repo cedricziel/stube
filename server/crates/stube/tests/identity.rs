@@ -14,6 +14,16 @@ use std::time::Duration;
 use net::{closed_port, get, wait_for};
 use stube_db::testing::TestDb;
 
+/// Kills the server when dropped, also when an assertion fails.
+struct Killed(std::process::Child);
+
+impl Drop for Killed {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 fn status(response: &str) -> &str {
     response.split(' ').nth(1).unwrap_or_default()
 }
@@ -23,17 +33,19 @@ async fn setup_page_reachable_on_fresh_start() {
     let db = TestDb::new().await.unwrap();
     let addr = format!("127.0.0.1:{}", closed_port());
     let dir = tempfile::TempDir::new().unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_stube"))
-        .current_dir(dir.path())
-        .env_clear()
-        .env("STUBE_SERVER__LISTEN", &addr)
-        .env("STUBE_SERVER__DATA_DIR", dir.path().join("data"))
-        .env("STUBE_DATABASE__URL", db.url())
-        .env("STUBE_OBSERVABILITY__ADMIN_ENABLED", "false")
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
+    let _server = Killed(
+        Command::new(env!("CARGO_BIN_EXE_stube"))
+            .current_dir(dir.path())
+            .env_clear()
+            .env("STUBE_SERVER__LISTEN", &addr)
+            .env("STUBE_SERVER__DATA_DIR", dir.path().join("data"))
+            .env("STUBE_DATABASE__URL", db.url())
+            .env("STUBE_OBSERVABILITY__ADMIN_ENABLED", "false")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
 
     wait_for(&addr, "/readyz", Duration::from_secs(60), |r| {
         status(r) == "200"
@@ -64,7 +76,4 @@ async fn setup_page_reachable_on_fresh_start() {
     // Other paths keep the core's problem answers.
     let missing = get(&addr, "/does-not-exist").unwrap();
     assert!(missing.contains("application/problem+json"), "{missing}");
-
-    let _ = child.kill();
-    let _ = child.wait();
 }

@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Sign in{% endblock %}
-{% block head %}<script src="/static/webauthn.js" defer></script>{% endblock %}
+{% block head %}{% if passkeys %}<script src="/static/webauthn.js" defer></script>{% endif %}{% endblock %}
 {% block content %}
 <h1>Sign in</h1>
 {% if let Some(message) = message %}<p class="error" role="alert">{{ message }}</p>{% endif %}
@@ -8,7 +8,7 @@
 {% if passkeys %}<button type="button" id="passkey-sign-in" class="primary" hidden>Sign in with a passkey</button>{% endif %}
 <form method="get" action="/login/password">
 <label for="username">Username</label>
-<input id="username" name="username" autocomplete="username webauthn" autocapitalize="none" spellcheck="false" required>
+<input id="username" name="username" autocomplete="{% if passkeys %}username webauthn{% else %}username{% endif %}" autocapitalize="none" spellcheck="false" required>
 <button type="submit">Continue with password</button>
 </form>
 <ul class="alternatives">

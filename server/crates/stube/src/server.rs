@@ -276,7 +276,7 @@ pub async fn serve(
             Ok(None)
         }
     };
-    let _identity = match start_result {
+    let identity = match start_result {
         Ok(identity) => identity,
         Err(error) => {
             stop_modules(&started).await;
@@ -294,6 +294,7 @@ pub async fn serve(
     until_stopped().await;
     let outcome = finish(server, &abort, core.server.shutdown_timeout).await;
     stop_modules(&started).await;
+    drop(identity);
     services.db.pool().close().await;
     // Last: probes and scrapes keep working while the public listener drains.
     Admin::shutdown(admin).await;
@@ -406,7 +407,7 @@ impl tower::Service<axum::extract::Request> for LateRouter {
             match router {
                 Some(router) => tower::ServiceExt::oneshot(router, request).await,
                 None => Ok(axum::response::IntoResponse::into_response(
-                    axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                    stube_sdk::problem::Problem::core(stube_sdk::problem::CoreProblem::NotReady),
                 )),
             }
         })
