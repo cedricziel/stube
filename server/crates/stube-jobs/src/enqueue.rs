@@ -53,18 +53,28 @@ impl Jobs for ModuleJobs {
 
     fn upsert_schedule<'a>(
         &'a self,
-        _tx: &'a mut HouseholdTx,
-        _req: ScheduleRequest,
+        tx: &'a mut HouseholdTx,
+        req: ScheduleRequest,
     ) -> BoxFuture<'a, Result<ScheduleId, JobError>> {
-        Box::pin(async { Err(unsupported("upsert_schedule")) })
+        Box::pin(async move {
+            let household = tx.household();
+            crate::schedule::upsert_household(
+                tx.conn(),
+                &self.registry,
+                self.module,
+                household,
+                &req,
+            )
+            .await
+        })
     }
 
     fn delete_schedule<'a>(
         &'a self,
-        _tx: &'a mut HouseholdTx,
-        _name: &'a str,
+        tx: &'a mut HouseholdTx,
+        name: &'a str,
     ) -> BoxFuture<'a, Result<(), JobError>> {
-        Box::pin(async { Err(unsupported("delete_schedule")) })
+        Box::pin(crate::schedule::delete(tx.conn(), self.module, name))
     }
 }
 
@@ -96,12 +106,6 @@ pub(crate) async fn cancel(
     .await
     .map_err(internal)?;
     found.map(|_| ()).ok_or(JobError::NotFound)
-}
-
-/// Operations of later task groups (schedules).
-fn unsupported(operation: &'static str) -> JobError {
-    tracing::error!(operation, "job operation not implemented yet");
-    JobError::Internal
 }
 
 /// Enqueues an instance job (`household_id` NULL); core only.
