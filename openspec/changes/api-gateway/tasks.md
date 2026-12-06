@@ -103,7 +103,7 @@ Each group is one PR (under ~500 changed lines). Within a task, write the named 
 
 Requires: identity group 2 ("Accounts, household settings and memberships storage"); identity group 14 ("Token verifier, revocation, introspection"); identity group 15 ("Personal access tokens and app passwords")
 
-- [ ] 18.1 Add the unconditional membership clause to `HouseholdBinding`; integration tests `removed_membership_token_is_401_invalid_token`, `service_principal_skips_membership_check`.
+- [x] 18.1 Add the unconditional membership clause to `HouseholdBinding`; integration tests `removed_membership_token_is_401_invalid_token`, `removed_service_account_token_is_401`, `link_principal_skips_membership_check`, `principal_without_account_is_401`, `suspended_household_token_is_401`.
 - [ ] 18.2 Register identity's `TokenVerifier` and `AppPasswordVerifier` in `stube` in place of `DenyAll`; test `identity_verifiers_are_registered`. Regenerate `server/openapi.json` and `stube_api` with `make api-client` if identity's routes changed the document.
 
 ## 19. Permission epoch for /changes (scope `server`)

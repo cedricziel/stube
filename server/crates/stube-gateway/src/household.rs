@@ -1,7 +1,8 @@
 //! Household binding and module enablement (design §6, layer 11): a principal with a
-//! household reaches a handler only while that household exists and is not deleted, and
-//! only for modules the household has on. A gone household is `401 unauthenticated`
-//! with `invalid_token`, as if the token had been revoked; a module that is off is
+//! household reaches a handler only while that household exists and is neither deleted
+//! nor suspended, while its account (every principal but a share link) is still a
+//! member, and only for modules the household has on. A gone household or membership is `401 unauthenticated` with
+//! `invalid_token`, as if the token had been revoked; a module that is off is
 //! `404 not-found` (bare on protocol routes), as if it were not installed.
 //!
 //! The household's status is cached per (household, account) for 30 s; whether the
@@ -40,7 +41,8 @@ const LOOKUP_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Whether a principal's household still accepts it.
 pub(crate) trait HouseholdStatus: Send + Sync {
-    /// Whether `household` exists and is not deleted.
+    /// Whether `household` exists and is neither deleted nor suspended and, given an
+    /// `account`, that account is still a member of it.
     fn active(
         &self,
         household: HouseholdId,
@@ -48,7 +50,8 @@ pub(crate) trait HouseholdStatus: Send + Sync {
     ) -> BoxFuture<'_, Result<bool, Problem>>;
 }
 
-/// [`HouseholdStatus`] read from `core.households` in an instance-scope transaction.
+/// [`HouseholdStatus`] read from `core.households` and identity's
+/// `core.household_settings` and `core.memberships` in an instance-scope transaction.
 struct PgHouseholdStatus {
     db: Db,
 }
@@ -57,16 +60,23 @@ impl HouseholdStatus for PgHouseholdStatus {
     fn active(
         &self,
         household: HouseholdId,
-        _account: Option<AccountId>,
+        account: Option<AccountId>,
     ) -> BoxFuture<'_, Result<bool, Problem>> {
         Box::pin(async move {
             let mut tx = self.db.instance_tx().await.map_err(|e| problem(&e))?;
-            let active: Option<bool> =
-                sqlx::query_scalar("SELECT deleted_at IS NULL FROM core.households WHERE id = $1")
-                    .bind(household)
-                    .fetch_optional(tx.conn())
-                    .await
-                    .map_err(|e| problem(&e.into()))?;
+            let active: Option<bool> = sqlx::query_scalar(
+                "SELECT h.deleted_at IS NULL \
+                    AND NOT EXISTS (SELECT 1 FROM core.household_settings s \
+                         WHERE s.household_id = h.id AND s.suspended_at IS NOT NULL) \
+                    AND ($2::uuid IS NULL OR EXISTS (SELECT 1 FROM core.memberships m \
+                         WHERE m.household_id = h.id AND m.account_id = $2)) \
+                 FROM core.households h WHERE h.id = $1",
+            )
+            .bind(household)
+            .bind(account)
+            .fetch_optional(tx.conn())
+            .await
+            .map_err(|e| problem(&e.into()))?;
             tx.commit().await.map_err(|e| problem(&e))?;
             Ok(active.unwrap_or(false))
         })
@@ -108,7 +118,9 @@ impl std::fmt::Debug for HouseholdBinding {
 }
 
 impl HouseholdBinding {
-    /// A binding reading households from `db` and module switches from `modules`.
+    /// A binding reading households from `db` and module switches from `modules`. The
+    /// database needs identity's migrations (`core.memberships`,
+    /// `core.household_settings`); without them every household request is `500`.
     #[must_use]
     pub fn new(db: Db, modules: Arc<dyn HouseholdModules>) -> Self {
         Self::with_status(Arc::new(PgHouseholdStatus { db }), modules)
@@ -134,8 +146,7 @@ impl HouseholdBinding {
     }
 
     /// Whether `household` accepts `account`'s requests, from the cache when it is
-    /// fresh. Failures are not cached. Keyed per account because the membership
-    /// check (group 18) answers per account.
+    /// fresh. Failures are not cached.
     async fn active(
         &self,
         household: HouseholdId,
@@ -184,11 +195,17 @@ async fn bind(binding: &HouseholdBinding, request: Request, next: Next) -> Respo
         tracing::error!(route = ?crate::auth::template(&request), "no route entry to bind a household");
         return rejection(Problem::core(CoreProblem::Internal));
     };
-    // Membership is checked for principals acting as an account; links and service
-    // accounts belong to the household itself.
-    let account = match principal.kind() {
-        PrincipalKind::User | PrincipalKind::Agent => principal.account_id(),
-        _ => None,
+    // Membership is checked for every principal with an account: users, agents and
+    // service accounts. Only share links have none; any other principal without an
+    // account is malformed and refused like a revoked one.
+    let account = match (principal.kind(), principal.account_id()) {
+        (PrincipalKind::Link, _) => None,
+        (_, Some(account)) => Some(account),
+        (_, None) => {
+            tracing::warn!(kind = ?principal.kind(), "principal without an account");
+            let app_passwords = entry.meta.auth == AuthMethods::BearerOrAppPassword;
+            return challenge(app_passwords, Some("invalid_token"));
+        }
     };
     let checked = tokio::time::timeout(
         LOOKUP_TIMEOUT,
@@ -281,46 +298,112 @@ mod tests {
         body.ok_or_else(|| Problem::core(CoreProblem::NotFound))
     }
 
-    /// A user of `household` with read access to `files`.
-    fn member_of(household: HouseholdId) -> Principal {
+    /// A `kind` principal of `account` in `household` with read access to `files`.
+    fn principal(kind: PrincipalKind, account: AccountId, household: HouseholdId) -> Principal {
         Principal::mint(
-            PrincipalKind::User,
+            kind,
             Jti::new("t"),
             ["files:read", "core:read"].into_iter().collect(),
         )
-        .with_account_id(stube_sdk::Id::new())
+        .with_account_id(account)
         .with_household_id(household)
+    }
+
+    /// A user `account` of `household`.
+    fn member_of(household: HouseholdId, account: AccountId) -> Principal {
+        principal(PrincipalKind::User, account, household)
     }
 
     struct Fixture {
         db: TestDb,
         a: HouseholdId,
         b: HouseholdId,
+        /// A member of A.
+        alice: AccountId,
+        /// A member of B.
+        bob: AccountId,
+        /// A service account in A.
+        robot: AccountId,
         calls: Arc<AtomicUsize>,
     }
 
     impl Fixture {
         async fn new() -> Self {
             let db = TestDb::migrated().await.unwrap();
-            migrate(db.db(), &[MigrationSource::module("files", &NOTES)])
-                .await
-                .unwrap();
+            migrate(
+                db.db(),
+                &[
+                    stube_identity::migrations(),
+                    MigrationSource::module("files", &NOTES),
+                ],
+            )
+            .await
+            .unwrap();
             let households = Households::new(db.db().clone());
             let a = households.create("A").await.unwrap().id;
             let b = households.create("B").await.unwrap().id;
-            Self {
+            let fixture = Self {
                 db,
                 a,
                 b,
+                alice: stube_sdk::Id::new(),
+                bob: stube_sdk::Id::new(),
+                robot: stube_sdk::Id::new(),
                 calls: Arc::default(),
+            };
+            for (account, name, household) in [
+                (fixture.alice, "alice", a),
+                (fixture.bob, "bob", b),
+                (fixture.robot, "robot", a),
+            ] {
+                fixture.add_member(account, name, household).await;
             }
+            fixture
+        }
+
+        /// The database's superuser, for rows identity would write.
+        async fn admin(&self) -> sqlx::PgConnection {
+            sqlx::PgConnection::connect(self.db.admin_url())
+                .await
+                .unwrap()
+        }
+
+        /// Creates account `account` named `name` as a member of `household`.
+        async fn add_member(&self, account: AccountId, name: &str, household: HouseholdId) {
+            let mut admin = self.admin().await;
+            sqlx::query(
+                "INSERT INTO core.accounts (id, kind, username, display_name, created_at) \
+                 VALUES ($1, CASE WHEN $2 = 'robot' THEN 'service' ELSE 'person' END, $2, $2, now())",
+            )
+            .bind(account)
+            .bind(name)
+            .execute(&mut admin)
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO core.memberships (household_id, account_id, role, created_at) \
+                 VALUES ($1, $2, 'member', now())",
+            )
+            .bind(household)
+            .bind(account)
+            .execute(&mut admin)
+            .await
+            .unwrap();
+        }
+
+        /// Removes `account` from `household`, as identity does.
+        async fn remove_member(&self, account: AccountId, household: HouseholdId) {
+            sqlx::query("DELETE FROM core.memberships WHERE household_id = $1 AND account_id = $2")
+                .bind(household)
+                .bind(account)
+                .execute(&mut self.admin().await)
+                .await
+                .unwrap();
         }
 
         /// Stores household `household`'s choice for `module`, as its admin would.
         async fn set_module(&self, household: HouseholdId, module: &str, enabled: bool) {
-            let mut admin = sqlx::PgConnection::connect(self.db.admin_url())
-                .await
-                .unwrap();
+            let mut admin = self.admin().await;
             sqlx::query(
                 "INSERT INTO core.household_modules (household_id, module_id, enabled) \
                  VALUES ($1, $2, $3)",
@@ -431,9 +514,34 @@ mod tests {
             let verifiers = Verifiers::builder()
                 .token(Arc::new(
                     FakeVerifier::default()
-                        .accept("a", member_of(self.a))
-                        .accept("b", member_of(self.b))
-                        .accept("ghost", member_of(HouseholdId::new())),
+                        .accept("a", member_of(self.a, self.alice))
+                        .accept("b", member_of(self.b, self.bob))
+                        .accept("ghost", member_of(HouseholdId::new(), self.alice))
+                        .accept("agent", principal(PrincipalKind::Agent, self.alice, self.a))
+                        .accept(
+                            "service",
+                            principal(PrincipalKind::Service, self.robot, self.a),
+                        )
+                        .accept(
+                            "link",
+                            Principal::mint_link(
+                                "stube:core:link:0193a4f2-7c1e-7b3a-9f00-4d2c1a7e5b10"
+                                    .parse()
+                                    .unwrap(),
+                                self.a,
+                                Jti::new("link"),
+                                ["files:read"].into_iter().collect(),
+                            ),
+                        )
+                        .accept(
+                            "accountless",
+                            Principal::mint(
+                                PrincipalKind::User,
+                                Jti::new("t"),
+                                ["files:read"].into_iter().collect(),
+                            )
+                            .with_household_id(self.a),
+                        ),
                 ))
                 .app_password(Arc::new(FakeAppPasswordVerifier::default()))
                 .build()
@@ -555,6 +663,122 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn removed_membership_token_is_401_invalid_token() {
+        let fixture = Fixture::new().await;
+        fixture.remove_member(fixture.alice, fixture.a).await;
+        let app = fixture.app(&fixture.binding(Instant::now));
+
+        for (token, path) in [
+            ("Bearer a", "/api/files/v1/items"),
+            ("Bearer a", "/api/v1/thing"),
+            ("Bearer agent", "/api/files/v1/items"),
+        ] {
+            let (status, headers, body) =
+                send(app.clone(), "GET", path, &[("authorization", token)]).await;
+            assert_invalid_token(status, &headers, &body);
+        }
+        let (status, headers, _) = send(
+            app.clone(),
+            "PROPFIND",
+            "/dav/files/x",
+            &[("authorization", "Bearer a")],
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            headers.get_all(WWW_AUTHENTICATE).iter().count(),
+            2,
+            "Basic and Bearer"
+        );
+        assert_eq!(fixture.calls(), 0, "no handler called");
+
+        // A member of another household is unaffected.
+        let (status, _, _) = send(
+            app,
+            "GET",
+            "/api/files/v1/items",
+            &[("authorization", "Bearer b")],
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn removed_service_account_token_is_401() {
+        let fixture = Fixture::new().await;
+        let request = |app: Router| {
+            send(
+                app,
+                "GET",
+                "/api/files/v1/items",
+                &[("authorization", "Bearer service")],
+            )
+        };
+        let app = fixture.app(&fixture.binding(Instant::now));
+        assert_eq!(request(app).await.0, StatusCode::OK);
+
+        fixture.remove_member(fixture.robot, fixture.a).await;
+        let app = fixture.app(&fixture.binding(Instant::now));
+        let (status, headers, body) = request(app).await;
+        assert_invalid_token(status, &headers, &body);
+    }
+
+    #[tokio::test]
+    async fn link_principal_skips_membership_check() {
+        let fixture = Fixture::new().await;
+        let app = fixture.app(&fixture.binding(Instant::now));
+
+        let (status, _, body) = send(
+            app,
+            "GET",
+            "/api/files/v1/items",
+            &[("authorization", "Bearer link")],
+        )
+        .await;
+
+        assert_eq!((status, body.as_str()), (StatusCode::OK, "items"));
+    }
+
+    #[tokio::test]
+    async fn principal_without_account_is_401() {
+        let fixture = Fixture::new().await;
+        let app = fixture.app(&fixture.binding(Instant::now));
+
+        let (status, headers, body) = send(
+            app,
+            "GET",
+            "/api/files/v1/items",
+            &[("authorization", "Bearer accountless")],
+        )
+        .await;
+
+        assert_invalid_token(status, &headers, &body);
+    }
+
+    #[tokio::test]
+    async fn suspended_household_token_is_401() {
+        let fixture = Fixture::new().await;
+        sqlx::query(
+            "INSERT INTO core.household_settings (household_id, suspended_at) VALUES ($1, now())",
+        )
+        .bind(fixture.a)
+        .execute(&mut fixture.admin().await)
+        .await
+        .unwrap();
+        let app = fixture.app(&fixture.binding(Instant::now));
+
+        let (status, headers, body) = send(
+            app,
+            "GET",
+            "/api/files/v1/items",
+            &[("authorization", "Bearer a")],
+        )
+        .await;
+
+        assert_invalid_token(status, &headers, &body);
+    }
+
+    #[tokio::test]
     async fn cached_result_expires_after_30s() {
         let fixture = Fixture::new().await;
         let start = Instant::now();
@@ -644,7 +868,7 @@ mod tests {
         let verifiers = Verifiers::builder()
             .token(Arc::new(
                 FakeVerifier::default()
-                    .accept("hh", member_of(HouseholdId::new()))
+                    .accept("hh", member_of(HouseholdId::new(), stube_sdk::Id::new()))
                     .accept("admin", admin),
             ))
             .app_password(Arc::new(FakeAppPasswordVerifier::default()))
