@@ -22,33 +22,44 @@ use stube_sdk::{CoreProblem, Problem};
 use crate::discovery::Discovery;
 use tower_http::catch_panic::CatchPanicLayer;
 
-/// Builds the HTTP router serving `discovery` and `extra_routes` (module and core-crate
-/// routes).
+/// Builds the HTTP router serving `discovery` and `extra_routes` (core-crate routes, or
+/// routes standing in for the gateway's), with unmatched paths `404 not-found`.
 pub fn app(discovery: Discovery, extra_routes: Router) -> Router {
     app_with_readiness(
         discovery,
-        extra_routes,
+        extra_routes.fallback(|| async { Problem::core(CoreProblem::NotFound) }),
         startup::Readiness::ready(),
         &metrics::Metrics::new(),
+        &stube_gateway::CorsConfig::default(),
     )
 }
 
 /// Like [`app`], answering `not-ready` until `readiness` says startup completed.
+/// `routes` brings its own fallback: the gateway's, which answers every path no other
+/// route claims. The gateway's outer layers (api-gateway design §3) wrap everything:
+/// request id, trace span, CORS, compression, error rendering with panics caught.
 pub fn app_with_readiness(
     discovery: Discovery,
-    extra_routes: Router,
+    routes: Router,
     readiness: startup::Readiness,
     metrics: &std::sync::Arc<metrics::Metrics>,
+    cors_policy: &stube_gateway::CorsConfig,
 ) -> Router {
     let core = Router::new()
         .route("/healthz", get(healthz))
         .route("/.well-known/stube", get(move || async move { discovery }))
-        .merge(extra_routes);
-    let handled = with_problem_handling(core).layer(middleware::map_response(add_trace_id));
+        .merge(routes)
+        .method_not_allowed_fallback(|| async { Problem::core(CoreProblem::MethodNotAllowed) });
+    // The trace id step outside error rendering, so the `internal` problems it renders
+    // carry one too.
+    let handled =
+        stube_gateway::with_error_rendering(core).layer(middleware::map_response(add_trace_id));
     let gated = metrics.record_requests(startup::with_readiness_gate(handled, readiness));
-    // Request spans outermost, so panics, fallbacks, the trace id step and requests turned
-    // away during startup all run inside them.
-    telemetry::with_request_spans(gated)
+    let encoded = stube_gateway::with_cors(stube_gateway::with_compression(gated), cors_policy);
+    // Request spans around everything else, so panics, fallbacks, CORS answers and
+    // requests turned away during startup all run inside them; the request id outermost,
+    // so the span records it.
+    stube_gateway::with_request_id(telemetry::with_request_spans(encoded))
 }
 
 /// Liveness: answers while the process runs, whatever the database does.
@@ -199,7 +210,10 @@ mod tests {
     async fn discovery_includes_public_url_and_links() {
         let (_, body) = get(default_app(), "/.well-known/stube").await;
         assert_eq!(body["public_url"], "https://home.example.org");
-        assert_eq!(body["links"], json!({}));
+        assert_eq!(
+            body["links"],
+            json!({"openapi": "https://home.example.org/api/openapi.json"})
+        );
 
         let mut registry = Registry::default();
         registry.register(Box::new(Files)).unwrap();
@@ -223,6 +237,16 @@ mod tests {
         let (_, body) = get(app, "/.well-known/stube").await;
         assert_eq!(body["links"]["openid-configuration"], openid.as_str());
         assert_eq!(body["mcp"], json!({"endpoint": "/mcp"}));
+    }
+
+    #[tokio::test]
+    async fn discovery_links_openapi() {
+        let (status, body) = get(default_app(), "/.well-known/stube").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            body["links"]["openapi"],
+            "https://home.example.org/api/openapi.json"
+        );
     }
 
     #[tokio::test]

@@ -123,6 +123,17 @@ impl RouteTable {
             .fallback(|| async { Problem::core(CoreProblem::NotFound) })
     }
 
+    /// Every path template [`RouteTable::router`] serves: the routes' and the well-known
+    /// redirects'. A host that builds the router late mounts these in front of it, so its
+    /// own layers see each request's matched template.
+    pub fn templates(&self) -> impl Iterator<Item = String> + '_ {
+        self.paths.keys().cloned().chain(
+            self.well_known
+                .iter()
+                .map(|(name, _)| format!("/.well-known/{name}")),
+        )
+    }
+
     /// Every handler, mounted at its path.
     fn routes(&self, ctx_of: &dyn Fn(&'static str) -> ModuleCtx) -> Router {
         let mut contexts: BTreeMap<&str, ModuleCtx> = BTreeMap::new();
@@ -437,6 +448,25 @@ mod tests {
         assert_eq!((status, body.as_str()), (StatusCode::OK, "core household"));
         let (status, _, _) = send(app, "GET", "/folders/x", &[]).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+
+    #[test]
+    fn templates_list_routes_and_well_known_names() {
+        let all = contributions(vec![TestModule::new("calendar", |c| {
+            c.add(rest(1, Method::GET, "/events", "e"))
+                .add(WellKnownClaim::new("caldav", "/dav/calendar/"))
+                .add(ProtocolSpec::new("/dav/calendar/", any(|| async {})));
+        })])
+        .unwrap();
+        let table = RouteTable::build(&all).unwrap();
+        assert_eq!(
+            table.templates().collect::<Vec<_>>(),
+            [
+                "/api/calendar/v1/events",
+                "/dav/calendar/",
+                "/.well-known/caldav"
+            ]
+        );
     }
 
     #[tokio::test]

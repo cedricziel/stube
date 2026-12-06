@@ -23,7 +23,7 @@ use stube_db::testing::TestDb;
 use stube_sdk::db::sqlx::{self, Connection as _};
 use stube_sdk::{
     BoxFuture, Capability, Contributions, HouseholdId, Manifest, Migration, Module, ModuleCtx,
-    ModuleError, WellKnownClaim,
+    ModuleError, ProtocolSpec, WellKnownClaim,
 };
 use tempfile::TempDir;
 
@@ -74,7 +74,12 @@ impl Module for Recorder {
 
     fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
         let target: &'static str = Box::leak(format!("/dav/{}/", self.id).into_boxed_str());
-        contributions.add(WellKnownClaim::new(self.id, target));
+        contributions
+            .add(WellKnownClaim::new(self.id, target))
+            .add(ProtocolSpec::new(
+                target,
+                axum::routing::any(|| async { "dav" }),
+            ));
         Ok(())
     }
 
@@ -276,6 +281,20 @@ async fn disabled_module_contributes_nothing() {
     };
     assert!(discovery.contains(r#""id":"files""#), "{discovery}");
     assert!(!discovery.contains("photos"), "{discovery}");
+    // The gateway serves the enabled module's routes and claims, not the disabled one's.
+    let fetch = |path: &'static str| {
+        let addr = addr.clone();
+        tokio::task::spawn_blocking(move || get(&addr, path).unwrap())
+    };
+    let files_dav = fetch("/dav/files/").await.unwrap();
+    assert!(files_dav.starts_with("HTTP/1.1 200"), "{files_dav}");
+    assert!(files_dav.ends_with("dav"), "{files_dav}");
+    let claim = fetch("/.well-known/files").await.unwrap();
+    assert!(claim.starts_with("HTTP/1.1 301"), "{claim}");
+    for path in ["/dav/photos/", "/.well-known/photos"] {
+        let response = fetch(path).await.unwrap();
+        assert!(response.starts_with("HTTP/1.1 404"), "{path}: {response}");
+    }
     let schemas: Vec<String> = sqlx::query_scalar(
         "SELECT nspname::text FROM pg_namespace WHERE nspname LIKE 'm\\_%' ORDER BY 1",
     )

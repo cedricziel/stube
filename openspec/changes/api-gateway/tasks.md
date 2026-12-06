@@ -30,11 +30,11 @@ Each group is one PR (under ~500 changed lines). Within a task, write the named 
 
 - [x] 5.1 Error rendering by `ErrorFormat`; failing tests `handler_500_text_body_becomes_internal_without_detail`, `handler_400_text_body_becomes_validation_problem`, `panic_returns_500_internal_without_message`, `wrong_method_returns_405_method_not_allowed_with_allow`, `malformed_json_is_validation_400`, `raw_route_handler_error_passes_through`, `raw_route_pipeline_error_has_empty_body`.
 - [x] 5.2 Body limit and timeout; failing tests `oversized_content_length_is_413_before_verifier_call`, `oversized_chunked_body_is_413`, `streaming_route_is_not_buffered`, `slow_handler_times_out_with_500_internal`, `streaming_route_has_no_timeout`.
-- [ ] 5.3 Switch `stube::app()` to the gateway with `DenyAll` verifiers; existing discovery and health tests stay green; new test `discovery_links_openapi`.
+- [x] 5.3 Switch `stube::app()` to the gateway (outer layers around every route; the route table filled in once module contexts exist); existing discovery and health tests stay green; new test `discovery_links_openapi`. The `DenyAll` verifiers move to 6.1, beside the `Authenticate` layer that consumes them.
 
 ## 6. stube-gateway: authentication and scopes (scope `server`)
 
-- [ ] 6.1 `Authenticate` with bearer/basic dispatch; `FakeVerifier`, `FakeAppPasswordVerifier`; failing tests `accepted_token_yields_principal`, `link_principal_has_no_account`, `verifier_rejection_is_401_invalid_token`, `rejected_token_on_public_route_is_401`, `missing_token_on_protected_route_is_401`, `app_password_on_protocol_route_yields_principal`, `app_password_on_api_route_is_401`, `protocol_401_challenges_basic_and_bearer`, `startup_fails_without_verifiers`.
+- [ ] 6.1 `Authenticate` with bearer/basic dispatch; `stube` registers `DenyAll` verifiers until group 18; `FakeVerifier`, `FakeAppPasswordVerifier`; failing tests `accepted_token_yields_principal`, `link_principal_has_no_account`, `verifier_rejection_is_401_invalid_token`, `rejected_token_on_public_route_is_401`, `missing_token_on_protected_route_is_401`, `app_password_on_protocol_route_yields_principal`, `app_password_on_api_route_is_401`, `protocol_401_challenges_basic_and_bearer`, `startup_fails_without_verifiers`.
 - [ ] 6.2 `RequireScope` from `RouteMeta`; failing tests `post_with_only_read_scope_is_403_insufficient_scope`, `admin_route_without_core_admin_is_403`, `get_with_read_scope_reaches_handler`.
 
 ## 7. stube-gateway: household binding and module enablement (scope `server`)

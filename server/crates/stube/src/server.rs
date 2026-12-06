@@ -15,7 +15,9 @@ use stube_sdk::contributions::{self, Validators};
 use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics};
 use stube_sdk::household_modules::HouseholdModules;
 use stube_sdk::sealer::Sealer;
-use stube_sdk::{Capability, Manifest, Module, ModulesConfig, Registry, SharedMetrics, TxSource};
+use stube_sdk::{
+    Capability, Manifest, Module, ModuleCtx, ModulesConfig, Registry, SharedMetrics, TxSource,
+};
 
 use crate::config::{ConfigError, ConfigSections, CoreConfig, Sources, register_sections};
 use crate::core_module::CoreModule;
@@ -37,6 +39,8 @@ pub struct Loaded {
     sections: BTreeMap<&'static str, Value>,
     /// The `[identity]` section.
     identity: stube_identity::IdentityConfig,
+    /// The `[server.cors]` section.
+    cors: stube_gateway::CorsConfig,
 }
 
 impl fmt::Debug for Loaded {
@@ -123,6 +127,8 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
     let core = CoreConfig::from_config(&config)?;
     let identity: stube_identity::IdentityConfig =
         config.section(stube_identity::IdentityConfig::SECTION)?;
+    let cors_policy: stube_gateway::CorsConfig =
+        config.section(stube_gateway::CorsConfig::SECTION)?;
     // Read by the audit prune (authorization group 14); validated now.
     config.section::<stube_authz::AuthzConfig>(stube_authz::AuthzConfig::SECTION)?;
 
@@ -133,7 +139,10 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
         registry.register(module)?;
     }
     let order = registry.resolve(&modules_config)?;
-    contributions::collect(&order, &validators()).map_err(LoadError::Contributions)?;
+    let collected =
+        contributions::collect(&order, &validators()).map_err(LoadError::Contributions)?;
+    // The table's own checks across kinds: a well-known claim needs a protocol route.
+    stube_gateway::RouteTable::build(&collected.contributions).map_err(LoadError::Contributions)?;
     Ok(Loaded {
         core,
         secrets,
@@ -141,6 +150,7 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
         registry,
         sections: module_sections,
         identity,
+        cors: cors_policy,
     })
 }
 
@@ -152,6 +162,7 @@ fn core_module() -> CoreModule {
 /// The SDK's validators plus those of the kinds core crates own.
 fn validators() -> Validators {
     let mut validators = Validators::new();
+    stube_gateway::register_validators(&mut validators);
     if let Err(error) = stube_authz::AuthzTypeValidator::register(&mut validators) {
         unreachable!("one validator per kind: {error}");
     }
@@ -203,14 +214,11 @@ pub async fn serve(
         registry,
         sections,
         identity: identity_config,
+        cors: cors_policy,
         ..
     } = loaded;
     let order = registry.resolve(&modules_config)?;
-    let collected = contributions::collect(&order, &validators())
-        .unwrap_or_else(|_| unreachable!("`load` validated the same modules and configuration"));
-    for warning in &collected.warnings {
-        tracing::warn!(%warning, "undeclared capability");
-    }
+    let table = route_table(&order);
     let discovery = discovery(&core, &order)?;
     let listener = tokio::net::TcpListener::bind(core.server.listen).await?;
     tracing::info!(addr = %listener.local_addr()?, "stube listening");
@@ -221,13 +229,10 @@ pub async fn serve(
     // Requests still running when the shutdown timeout ends are dropped through this.
     let (abort, aborted) = tokio::sync::watch::channel(false);
     let (identity_pages, identity_routes) = identity_routes();
+    let routes = health.routes().merge(identity_routes).merge(extra_routes);
+    let (gateway, routes) = with_gateway_routes(routes, &table);
     let app = abortable(
-        crate::app_with_readiness(
-            discovery,
-            health.routes().merge(identity_routes).merge(extra_routes),
-            readiness.clone(),
-            &metrics,
-        ),
+        crate::app_with_readiness(discovery, routes, readiness.clone(), &metrics, &cors_policy),
         aborted,
     );
 
@@ -271,7 +276,15 @@ pub async fn serve(
     let services = shared_services(db, sealer, &registry, &modules_config, metrics.shared());
     let mut started = Vec::new();
     let identity = (&core, &identity_config, &identity_pages);
-    let starting = start_identity_and_modules(&order, &sections, &services, identity, &mut started);
+    let gateway = (&table, &gateway);
+    let starting = start_identity_and_modules(
+        &order,
+        &sections,
+        &services,
+        identity,
+        gateway,
+        &mut started,
+    );
     let start_result = tokio::select! {
         result = starting => result,
         () = until_stopped() => {
@@ -338,12 +351,46 @@ async fn start_identity_and_modules<'a>(
         &stube_identity::IdentityConfig,
         &LateRouter,
     ),
+    (table, gateway): (&stube_gateway::RouteTable, &LateRouter),
     started: &mut Vec<(&'static str, &'a dyn Module)>,
 ) -> Result<Option<stube_identity::Identity>, StartupError> {
     let identity = start_identity(services, core, identity_config, identity_pages).await?;
-    start_modules(order, sections, services, started).await?;
+    let contexts = start_modules(order, sections, services, started).await?;
     metric_names_unique(&services.metrics)?;
+    // Every route's owner was started: the table holds only enabled modules' routes.
+    gateway.set(table.router(&|owner| contexts[owner].clone()));
     Ok(Some(identity))
+}
+
+/// The route table of `order`'s contributions; logs undeclared capabilities.
+fn route_table(order: &stube_sdk::StartupOrder<'_>) -> stube_gateway::RouteTable {
+    let collected = contributions::collect(order, &validators())
+        .unwrap_or_else(|_| unreachable!("`load` validated the same modules and configuration"));
+    for warning in &collected.warnings {
+        tracing::warn!(%warning, "undeclared capability");
+    }
+    stube_gateway::RouteTable::build(&collected.contributions)
+        .unwrap_or_else(|_| unreachable!("`load` built the same route table"))
+}
+
+/// `routes` plus the gateway's, mounted before startup (handlers need their module's
+/// context) and filled in by [`start_identity_and_modules`]. Each template is mounted
+/// on its own, so the outer layers see the matched template; every other path is
+/// `404 not-found`, during startup too.
+fn with_gateway_routes(
+    routes: axum::Router,
+    table: &stube_gateway::RouteTable,
+) -> (LateRouter, axum::Router) {
+    let gateway = LateRouter::default();
+    let routes = table
+        .templates()
+        .fold(routes, |routes, template| {
+            routes.route_service(&template, gateway.clone())
+        })
+        .fallback(|| async {
+            stube_sdk::problem::Problem::core(stube_sdk::problem::CoreProblem::NotFound)
+        });
+    (gateway, routes)
 }
 
 /// The discovery document, with the links identity contributes.
@@ -418,6 +465,12 @@ impl tower::Service<axum::extract::Request> for LateRouter {
 
     fn call(&mut self, request: axum::extract::Request) -> Self::Future {
         let router = self.0.get().cloned();
+        // The outer router matched its own template; the inner one matches again and
+        // would append its template to a `MatchedPath` already there.
+        let mut request = request;
+        request
+            .extensions_mut()
+            .remove::<axum::extract::MatchedPath>();
         Box::pin(async move {
             match router {
                 Some(router) => tower::ServiceExt::oneshot(router, request).await,
@@ -579,12 +632,14 @@ async fn start_modules<'a>(
     sections: &BTreeMap<&'static str, Value>,
     services: &SharedServices,
     started: &mut Vec<(&'static str, &'a dyn Module)>,
-) -> Result<(), StartupError> {
+) -> Result<BTreeMap<&'static str, ModuleCtx>, StartupError> {
+    let mut contexts = BTreeMap::new();
     for (manifest, module) in order.iter() {
-        start_module(manifest, module, sections, services).await?;
+        let ctx = start_module(manifest, module, sections, services).await?;
+        contexts.insert(manifest.id, ctx);
         started.push((manifest.id, module));
     }
-    Ok(())
+    Ok(contexts)
 }
 
 async fn start_module(
@@ -592,7 +647,7 @@ async fn start_module(
     module: &dyn Module,
     sections: &BTreeMap<&'static str, Value>,
     services: &SharedServices,
-) -> Result<(), StartupError> {
+) -> Result<ModuleCtx, StartupError> {
     let section = sections.get(manifest.id).cloned().unwrap_or(Value::Null);
     let mut builder = ModuleCtxBuilder::new(
         manifest,
@@ -612,11 +667,11 @@ async fn start_module(
     }
     let ctx = builder.build()?;
     module
-        .start(ctx)
+        .start(ctx.clone())
         .await
         .map_err(|error| StartupError::ModuleStart(manifest.id, error))?;
     tracing::info!(module = manifest.id, "module started");
-    Ok(())
+    Ok(ctx)
 }
 
 /// Stops `started` in reverse start order.
