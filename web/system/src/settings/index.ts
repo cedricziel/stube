@@ -6,3 +6,8 @@ import Settings from "./Settings.svelte";
 export function mount(el: HTMLElement, ctx: ModuleContext): MountHandle {
   return mountApp(Settings, el, ctx);
 }
+export type {
+  Appearance,
+  AppearanceAccess,
+  SettingsContext,
+} from "./appearance.ts";

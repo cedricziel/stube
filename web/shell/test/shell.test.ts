@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DesktopState } from "../src/desktop/persist.ts";
 import { shellTheme } from "../src/context/services.ts";
 import { createShell, type ShellEnv } from "../src/context/shell.ts";
+import { SYSTEM_MODULES } from "../src/system.ts";
+import type { SettingsContext } from "@stube/system/settings";
 import { manifestFixture, sessionFixture } from "./fixtures.ts";
 
 function media(matching: string[]) {
@@ -41,7 +43,7 @@ function shellWith(fetch: ShellEnv["fetch"], { popup = true } = {}) {
     { session: sessionFixture, manifest: manifestFixture },
     env,
   );
-  return { shell, channels, assign: env.assign };
+  return { shell, channels, assign: env.assign, theme: env.theme.state };
 }
 
 function filesContext(shell: ReturnType<typeof shellWith>["shell"]) {
@@ -236,6 +238,63 @@ describe("shell services", () => {
       "/api/v1/ui/desktop",
       expect.objectContaining({ method: "PUT" }),
     );
+  });
+
+  it("settings_appearance_applies_at_once_and_saves", async () => {
+    vi.useFakeTimers();
+    const fetch = vi.fn((_: string, init?: RequestInit) =>
+      Promise.resolve(
+        init?.method === "PUT"
+          ? new Response(null, { status: 204 })
+          : Response.json({
+              v: 1,
+              windows: [],
+              order: [],
+              focused: null,
+              dock: { pinned: [], position: "bottom" },
+              preferences: {
+                theme: "odd",
+                contrast: "system",
+                motion: "system",
+              },
+            }),
+      ),
+    );
+    const { shell, theme } = shellWith(fetch);
+    await shell.loadDesktop();
+    const settings = SYSTEM_MODULES.find((m) => m.id === "system:settings");
+    if (!settings) throw new Error("no Settings app");
+    const ctx = shell.context(
+      shell.windows.open(settings) ?? "",
+      new AbortController().signal,
+    ) as SettingsContext;
+    const appearance = ctx.appearance;
+    if (!appearance) throw new Error("Settings got no appearance");
+    expect(appearance.saved).toBe(true);
+    expect(appearance.current()).toEqual({
+      theme: "system",
+      contrast: "system",
+      motion: "system",
+      dock: "bottom",
+    });
+
+    const docks: string[] = [];
+    shell.appearance.onChange((a) => docks.push(a.dock));
+    appearance.set({ theme: "dark", dock: "left" });
+    expect(theme.scheme).toBe("dark");
+    expect(docks).toEqual(["left"]);
+    expect(appearance.current()).toMatchObject({ theme: "dark", dock: "left" });
+
+    await vi.advanceTimersByTimeAsync(2000);
+    const put = fetch.mock.calls.find(([, init]) => init?.method === "PUT");
+    const body = JSON.parse(put?.[1]?.body as string) as DesktopState;
+    expect(body.preferences.theme).toBe("dark");
+    expect(body.dock.position).toBe("left");
+  });
+
+  it("only_settings_windows_get_appearance", () => {
+    const { shell } = shellWith(() => Promise.resolve(new Response()));
+    expect("appearance" in filesContext(shell)).toBe(false);
   });
 
   it("never_saves_a_desktop_it_could_not_read", async () => {

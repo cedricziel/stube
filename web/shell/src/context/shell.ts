@@ -13,6 +13,8 @@ import { createReauth, type ReauthRequest } from "./reauth.ts";
 import { createServices, type ShellTheme } from "./services.ts";
 import { Toasts } from "./toasts.ts";
 import { Windows } from "./windows.ts";
+import type { Appearance, AppearanceAccess } from "@stube/system/settings";
+import { appearanceOf, withAppearance } from "../desktop/appearance.ts";
 import { openDeepLink } from "../desktop/deeplink.ts";
 import { SYSTEM_MODULES } from "../system.ts";
 import {
@@ -41,10 +43,16 @@ export interface ShellEnv {
   readonly document: PersistenceOptions["document"];
 }
 
+/** Settings windows change the dock position and preferences through this. */
+export interface ShellAppearance extends AppearanceAccess {
+  onChange(cb: (appearance: Appearance) => void): Unsubscribe;
+}
+
 export interface Shell {
   readonly windows: Windows;
   readonly toasts: Toasts;
   readonly account: Account;
+  readonly appearance: ShellAppearance;
   /** The re-authentication question waiting for an answer, if any. */
   reauthRequest(): ReauthRequest | null;
   onReauthRequest(cb: () => void): Unsubscribe;
@@ -68,6 +76,7 @@ export function createShell(booted: Booted, env: ShellEnv): Shell {
 
   let session = booted.session;
   let persistence: Persistence | null = null;
+  let desktop: DesktopState | null = null;
   /** A deep link being opened, so a sign-in redirect on the way returns to it. */
   let pendingLink: string | null = null;
   // Questions for different purposes wait in line; the dialog shows the first.
@@ -139,9 +148,29 @@ export function createShell(booted: Booted, env: ShellEnv): Shell {
     timeZone: env.timeZone,
   });
 
+  const appearanceListeners = new Set<(appearance: Appearance) => void>();
+  const appearance: ShellAppearance = {
+    current: () => appearanceOf(desktop ?? defaultState(modules())),
+    get saved() {
+      return persistence !== null;
+    },
+    set(change) {
+      desktop = withAppearance(desktop ?? defaultState(modules()), change);
+      env.theme.prefer(desktop.preferences);
+      persistence?.update(desktop);
+      const now = appearanceOf(desktop);
+      for (const cb of appearanceListeners) cb(now);
+    },
+    onChange(cb) {
+      appearanceListeners.add(cb);
+      return () => appearanceListeners.delete(cb);
+    },
+  };
+
   return {
     windows,
     toasts,
+    appearance,
     account: createAccount({
       api,
       reload: env.reload,
@@ -153,11 +182,16 @@ export function createShell(booted: Booted, env: ShellEnv): Shell {
       listeners.add(cb);
       return () => listeners.delete(cb);
     },
-    context: (windowId, signal) =>
-      createModuleContext({ windows, windowId, services, signal }),
+    context: (windowId, signal) => {
+      const ctx = createModuleContext({ windows, windowId, services, signal });
+      return windows.get(windowId)?.module.id === "system:settings"
+        ? Object.assign(ctx, { appearance })
+        : ctx;
+    },
     async loadDesktop() {
       const stored = await loadDesktop(api);
-      if (!stored) return defaultState(modules());
+      if (!stored) return (desktop = defaultState(modules()));
+      desktop = stored;
       env.theme.prefer(stored.preferences);
       restoreDesktop(windows, stored, openable());
       persistence = new Persistence({

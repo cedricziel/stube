@@ -112,6 +112,38 @@ describe("desktop persistence", () => {
     expect(new Headers(init.headers).get("X-Stube-CSRF")).toBe("csrf");
   });
 
+  it("update_saves_the_new_preferences_after_2s", async () => {
+    const windows = windowsFixture();
+    const { fetch, api: client } = api(
+      () => new Response(null, { status: 204 }),
+    );
+    const persistence = new Persistence({
+      api: client,
+      windows,
+      state: base,
+      document: page(),
+    });
+    persistence.start();
+    persistence.update({
+      ...base,
+      preferences: { ...base.preferences, theme: "light" },
+    });
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(puts(fetch)).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(1);
+    const [[, init]] = puts(fetch) as [[string, RequestInit]];
+    const body = JSON.parse(init.body as string) as DesktopState;
+    expect(body.preferences.theme).toBe("light");
+
+    // Later layout changes keep the new preferences.
+    windows.open(filesFixture());
+    await vi.advanceTimersByTimeAsync(2000);
+    const [, [, later]] = puts(fetch) as [unknown, [string, RequestInit]];
+    expect(
+      (JSON.parse(later.body as string) as DesktopState).preferences.theme,
+    ).toBe("light");
+  });
+
   it("does_not_save_an_unchanged_layout", async () => {
     const windows = windowsFixture();
     const { fetch, api: client } = api(
