@@ -174,15 +174,6 @@ impl Blobs for ModuleBlobs {
         owner: &'a GlobalId,
         hash: Option<&'a BlobHash>,
     ) -> BoxFuture<'a, Result<u64, BlobError>> {
-        // Releasing arrives with blob-storage task 5.3; the module boundary holds already.
-        let _ = (tx, hash);
-        let foreign = owner.module() != self.module;
-        Box::pin(async move {
-            if foreign {
-                Err(BlobError::ForeignOwner)
-            } else {
-                Ok(0)
-            }
-        })
+        Box::pin(refs::release(tx, self.module, owner, hash))
     }
 }

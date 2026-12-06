@@ -22,6 +22,7 @@ use stube_sdk::{
     AccountId, BlobError, BlobHash, Blobs, ByteStream, GlobalId, Grant, HouseholdId, Principal,
     PutReceipt, TxScope,
 };
+use tokio::sync::Barrier;
 use uuid::Uuid;
 
 const SETTINGS: StoreSettings = StoreSettings {
@@ -107,6 +108,17 @@ impl Fixture {
             .await;
         tx.commit().await.unwrap();
         result
+    }
+
+    async fn release(&self, owner: &GlobalId, hash: Option<&BlobHash>) -> u64 {
+        let mut tx = common::tx(self.db(), self.household).await;
+        let n = self
+            .blobs("files")
+            .release(&mut tx, owner, hash)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        n
     }
 
     async fn scalar<T>(&self, sql: &'static str) -> T
@@ -317,6 +329,100 @@ async fn receipt_from_other_module_handle_is_rejected() {
     fx.reference(&m, own.hash(), &file(), Grant::Receipt(&own))
         .await
         .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn concurrent_release_of_last_two_references_marks_blob_unreferenced() {
+    let fx = Fixture::new().await;
+    let m = fx.member();
+    let hash = fx.upload(&m, b"last two").await;
+    let (a, b) = (file(), file());
+    fx.reference(&m, &hash, &a, Grant::Claim).await.unwrap();
+    fx.reference(&m, &hash, &b, Grant::Claim).await.unwrap();
+
+    let barrier = Arc::new(Barrier::new(2));
+    let releases = [a, b].map(|owner| {
+        let (db, blobs, barrier, household) = (
+            fx.db().clone(),
+            fx.blobs("files"),
+            Arc::clone(&barrier),
+            fx.household,
+        );
+        tokio::spawn(async move {
+            let mut tx = common::tx(&db, household).await;
+            barrier.wait().await;
+            let released = blobs.release(&mut tx, &owner, None).await.unwrap();
+            tx.commit().await.unwrap();
+            released
+        })
+    });
+    for release in releases {
+        assert_eq!(release.await.unwrap(), 1);
+    }
+
+    let unreferenced: bool = fx
+        .scalar("SELECT unreferenced_since IS NOT NULL FROM core.blobs")
+        .await;
+    assert!(unreferenced);
+}
+
+#[tokio::test]
+async fn release_drops_charge_only_when_account_has_no_ref_or_claim() {
+    let fx = Fixture::new().await;
+    let m = fx.member();
+    let hash = fx.upload(&m, b"twice held").await;
+    let (a, b) = (file(), file());
+    fx.reference(&m, &hash, &a, Grant::Claim).await.unwrap();
+    fx.reference(&m, &hash, &b, Grant::Claim).await.unwrap();
+
+    // The upload's claim is still valid: releasing everything keeps the charge.
+    assert_eq!(fx.release(&a, Some(&hash)).await, 1);
+    assert_eq!(fx.release(&b, None).await, 1);
+    assert_eq!(fx.used(&m).await, 10);
+
+    // With the claim expired, one remaining reference still keeps it.
+    fx.reference(&m, &hash, &a, Grant::Claim).await.unwrap();
+    fx.reference(&m, &hash, &b, Grant::Claim).await.unwrap();
+    let mut tx = common::tx(fx.db(), fx.household).await;
+    sqlx::query("UPDATE core.blob_claims SET expires_at = now() - interval '1 second'")
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    fx.release(&a, None).await;
+    assert_eq!(fx.used(&m).await, 10);
+
+    // The last one drops the charge and the account's usage.
+    fx.release(&b, None).await;
+    assert_eq!(fx.used(&m).await, 0);
+    let charges: i64 = fx.scalar("SELECT count(*) FROM core.blob_charges").await;
+    assert_eq!(charges, 0);
+    // Physical usage stays until GC deletes the bytes.
+    assert_eq!(fx.household_used().await, 10);
+}
+
+#[tokio::test]
+async fn release_rolled_back_with_caller_transaction_keeps_reference() {
+    let fx = Fixture::new().await;
+    let m = fx.member();
+    let hash = fx.upload(&m, b"kept").await;
+    let owner = file();
+    fx.reference(&m, &hash, &owner, Grant::Claim).await.unwrap();
+
+    let mut tx = common::tx(fx.db(), fx.household).await;
+    let n = fx
+        .blobs("files")
+        .release(&mut tx, &owner, None)
+        .await
+        .unwrap();
+    tx.rollback().await.unwrap();
+
+    assert_eq!(n, 1);
+    assert_eq!(fx.refs().await.len(), 1);
+    let referenced: bool = fx
+        .scalar("SELECT unreferenced_since IS NULL FROM core.blobs")
+        .await;
+    assert!(referenced);
 }
 
 #[tokio::test]
