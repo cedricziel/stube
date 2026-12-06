@@ -99,7 +99,7 @@ Requires: identity group 6 ("Sessions and login pages"); identity group 10 ("Cli
 
 ## 13. BFF sign-in
 
-Requires: core-foundation group 10 ("Sealing (`stube-sdk`, `stube-db`)"); identity group 12 ("Authorization endpoint, prompt and consent"); client-architecture tasks 12.1 and 12.2 (the `stube-web` client and `exchange_code`)
+Requires: core-foundation group 10 ("Sealing (`stube-sdk`, `stube-db`)"); identity group 12 ("Authorization endpoint, prompt and consent"); client-architecture group 12 ("Identity amendments for the web client", tasks 12.1 and 12.2 only)
 
 - [ ] 13.1 Migration `core/web` 2 (`core.web_sessions`, instance scope only); prove with failing test `migrations::tests::web_sessions_invisible_to_household_tx`.
 - [ ] 13.2 `GET /bff/login` (return-target validation, sealed Lax flow cookie, at most 3, scopes and `max_age` per purpose, PKCE S256); prove with failing tests `bff::tests::return_to_rejects_protocol_relative_and_backslash`, `return_to_rejects_dot_segments`, `return_to_rejects_encoded_dot_segments_and_separators`, `return_to_rejects_control_characters`, `return_to_keeps_valid_deep_link_with_query`, `callback_location_equals_validated_string`, `flow_cookie_is_sealed_host_prefixed_lax`, `fourth_flow_drops_oldest`, `admin_purpose_requests_instance_admin_with_max_age_0`.

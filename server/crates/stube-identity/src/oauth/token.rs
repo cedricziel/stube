@@ -4,8 +4,9 @@
 //! Every grant runs in one instance transaction that consumes what it is
 //! given before anything is issued, so a replayed code is noticed even under
 //! concurrency and revokes the whole refresh family it began, whose ID is
-//! the `sid` of every access token it issued. Tokens are signed after the
-//! transaction commits, with keys loaded before it starts.
+//! the `sid` of every access token it issued. Keys are loaded before the
+//! transaction starts and tokens signed before it commits, so a signing
+//! failure leaves the code unused.
 //!
 //! Errors use the RFC 6749 §5.2 JSON form.
 
@@ -480,6 +481,11 @@ impl TokenEndpoint {
     /// The client registry.
     pub(crate) fn clients(&self) -> &Clients {
         &self.0.clients
+    }
+
+    /// The `/api` resource.
+    pub(crate) fn api_resource(&self) -> String {
+        format!("{}/api", self.0.issuer)
     }
 
     /// `stube-web`'s redirect URI.

@@ -15,7 +15,7 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::crypto::OpaqueToken;
-use crate::oauth::clients::WEB_CLIENT_ID;
+use crate::oauth::clients::{GRANT_AUTHORIZATION_CODE, WEB_CLIENT_ID};
 use crate::oauth::token::{Failure, TokenEndpoint};
 use crate::tokens::jwt::TOKEN_LIFETIME;
 
@@ -101,13 +101,14 @@ impl WebTokenService {
         Self { endpoint }
     }
 
-    /// Redeems an authorization code issued to `stube-web` with its PKCE
-    /// `verifier`.
+    /// Redeems an authorization code issued to `stube-web` for `/api` with
+    /// its PKCE `verifier`.
     ///
     /// # Errors
     ///
     /// [`WebTokenError::InvalidGrant`] for a code that is not good, and
-    /// [`WebTokenError::Unavailable`] when the database or signing fails.
+    /// [`WebTokenError::Unavailable`] when the client may not use the grant,
+    /// or the database or signing fails.
     pub async fn exchange_code(
         &self,
         code: &str,
@@ -124,12 +125,25 @@ impl WebTokenService {
                 return Err(WebTokenError::Unavailable);
             }
         };
+        // As `/oauth/token` checks before redeeming.
+        if !client
+            .grant_types
+            .iter()
+            .any(|g| g == GRANT_AUTHORIZATION_CODE)
+        {
+            tracing::error!("the stube-web client may not use the authorization code grant");
+            return Err(WebTokenError::Unavailable);
+        }
         let redirect_uri = self.endpoint.web_redirect_uri();
         let granted = self
             .endpoint
             .code_grant(&client, code, verifier, &redirect_uri)
             .await?;
         let issued = granted.issued;
+        // The web session calls the REST API; an MCP token is no use to it.
+        if issued.resource != self.endpoint.api_resource() {
+            return Err(WebTokenError::InvalidGrant("the code is not for the API"));
+        }
         Ok(WebGrant {
             account: issued.account,
             household: issued.household,

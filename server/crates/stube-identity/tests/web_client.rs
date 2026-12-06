@@ -160,3 +160,33 @@ async fn exchange_code_refuses_other_clients_codes_and_wrong_verifiers() {
         "{refused:?}"
     );
 }
+
+#[tokio::test]
+async fn exchange_code_refuses_mcp_codes() {
+    let fx = Fixture::new().await;
+    let (browser, household, _) = member(&fx).await;
+    let mcp = [("resource", "https://home.example/mcp")];
+    let code = code_for(&browser, WEB, WEB_REDIRECT, "core:read", household, &mcp).await;
+    let refused = fx
+        .web_token_service()
+        .await
+        .exchange_code(&code, VERIFIER)
+        .await;
+    assert!(
+        matches!(refused, Err(WebTokenError::InvalidGrant(_))),
+        "{refused:?}"
+    );
+}
+
+#[tokio::test]
+async fn stube_web_redirect_matches_exactly_on_loopback() {
+    let fx = Fixture::new().await;
+    let clients = Clients::new(fx.db().clone(), fx.clock.clone());
+    clients
+        .seed_first_party(&"http://127.0.0.1:8080".parse().unwrap())
+        .await
+        .unwrap();
+    let web = clients.get(WEB_CLIENT_ID).await.unwrap().unwrap();
+    assert!(web.redirect_matches("http://127.0.0.1:8080/bff/callback"));
+    assert!(!web.redirect_matches("http://127.0.0.1:9999/bff/callback"));
+}

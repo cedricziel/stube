@@ -128,12 +128,18 @@ pub struct Client {
 
 impl Client {
     /// Whether the authorization request's `redirect_uri` matches one this
-    /// client registered.
+    /// client registered: exactly for first-party clients, whose redirects
+    /// this build defines, so `stube-web`'s callback on a loopback
+    /// `public_url` gets no port exemption.
     #[must_use]
     pub fn redirect_matches(&self, requested: &str) -> bool {
-        self.redirect_uris
-            .iter()
-            .any(|registered| redirect::matches(registered, requested))
+        self.redirect_uris.iter().any(|registered| {
+            if self.kind == ClientKind::FirstParty {
+                registered == requested
+            } else {
+                redirect::matches(registered, requested)
+            }
+        })
     }
 
     /// Whether `uri` is one of this client's claimed redirects.
