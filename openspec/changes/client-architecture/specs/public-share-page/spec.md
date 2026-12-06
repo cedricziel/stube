@@ -1,0 +1,69 @@
+# Spec Delta
+
+## Purpose
+
+Lets a person without an account open a share link: a chrome-less page at `/s/` redeems the link token, keeps the resulting credentials in memory only, and mounts the owning module's web bundle in link mode with a restricted module context.
+
+## ADDED Requirements
+
+### Requirement: The share page redeems links
+
+`GET /s/` SHALL serve the share page with the shell's CSP and `Referrer-Policy: no-referrer`. The page SHALL read the link token from the URL fragment, redeem it through `POST /api/v1/share-links/redeem` without cookies, and render password, rate-limit and not-found answers as pages.
+
+#### Scenario: Open a link
+
+- **WHEN** a visitor opens `<public_url>/s/#<token>` of a valid `viewer` link to a Files folder
+- **THEN** the page redeems the token and mounts the Files bundle showing that folder
+
+#### Scenario: Password required
+
+- **WHEN** the link has a password and the redeem answers 401 with problem type `urn:stube:problem:unauthenticated` and `password_required: true`
+- **THEN** the page shows a password form, and a correct password mounts the module
+
+#### Scenario: Too many attempts
+
+- **WHEN** the redeem answers 429 with problem type `urn:stube:problem:rate-limited` and `Retry-After: 600`
+- **THEN** the form is disabled and the page says to try again in 10 minutes
+
+#### Scenario: Revoked link
+
+- **WHEN** the redeem answers 404 with problem type `urn:stube:problem:not-found`
+- **THEN** the page says the link is not available and mounts nothing
+
+#### Scenario: Signed-in visitor
+
+- **WHEN** a member with a web session opens a share link
+- **THEN** the redeem and every module request carry the link token and no session cookie
+
+### Requirement: Link credentials stay in memory
+
+The link token, the access token and any password SHALL be held in page memory only, never in cookies, Web Storage, IndexedDB or the URL; the page SHALL redeem again before the access token expires and SHALL unmount the module when that fails.
+
+#### Scenario: Inspect storage
+
+- **WHEN** a visitor has a link open for 15 minutes
+- **THEN** no cookie, storage entry or URL holds a token or the password, and API calls keep succeeding
+
+#### Scenario: Link revoked while open
+
+- **WHEN** the owner revokes the link while the visitor has it open
+- **THEN** the next module request answers 401, the renewal answers 404, and the page says the link is no longer available
+
+### Requirement: Modules run in link mode
+
+The share page SHALL load the module's bundle from `GET /ui/link-entry/<module>` and mount it with `session.kind` `"link"`, a fullscreen window, the linked object as an `open` intent and bearer `api.fetch`; `openModule` and `background.start` SHALL reject, and `objects.open` SHALL accept only the link's module.
+
+#### Scenario: Object outside the shared folder
+
+- **WHEN** the Files bundle in link mode opens an id outside the shared folder
+- **THEN** the API answers 404 with problem type `urn:stube:problem:not-found` and the window shows the problem's title
+
+#### Scenario: Other module
+
+- **WHEN** the module calls `ctx.objects.open` with a Photos id or `ctx.openModule("photos")`
+- **THEN** the call rejects and no window opens
+
+#### Scenario: Unknown module entry
+
+- **WHEN** a browser requests `/ui/link-entry/notes` while `notes` is not built or instance-disabled
+- **THEN** the response is 404

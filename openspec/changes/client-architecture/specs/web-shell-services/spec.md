@@ -41,12 +41,17 @@ The launcher SHALL wait 200 ms after the last keystroke before searching and SHA
 
 ### Requirement: The notification tray shows in-app notifications
 
-When the household has a notification provider, the dock SHALL show a tray button with the unread count; the tray SHALL list the caller's notifications newest first, mark them read, and open a notification's object or deep link.
+When the household has a notification provider, the dock SHALL show a tray button with the unread count; the tray SHALL list the caller's notifications newest first, mark them read, and open a notification's object or deep link. It SHALL update from the `dev.stube.core.notification.*` CloudEvents of the shared event stream.
 
 #### Scenario: New notification
 
 - **WHEN** a notification for the member is created while the tray is closed
-- **THEN** within 2 s the unread count increases and a toast shows the notification's title
+- **THEN** within 2 s a `dev.stube.core.notification.created` event arrives, the unread count increases and a toast shows the notification's title
+
+#### Scenario: Read in another tab
+
+- **WHEN** the member marks all notifications read in another tab
+- **THEN** the `read` event's `unread_count` sets this tab's count to 0
 
 #### Scenario: Open a notification
 
@@ -60,12 +65,12 @@ When the household has a notification provider, the dock SHALL show a tray butto
 
 #### Scenario: No provider
 
-- **WHEN** the UI manifest has `features.notifications: false`
+- **WHEN** the UI manifest has `features.notifications: false` and no progress task runs
 - **THEN** the dock shows no tray button
 
 ### Requirement: Web Push is opt-in per device
 
-The shell SHALL ask for notification permission only from an explicit action in Settings, SHALL register the push subscription with the server, and its service worker SHALL show pushed notifications and open only same-origin `/app/` paths.
+The shell SHALL ask for notification permission only from an explicit action in Settings, SHALL register the push subscription with the server, and its service worker SHALL show pushed notifications and open only same-origin `/app/` paths, `/?open=<global id>` and `/?notifications=<id>`.
 
 #### Scenario: Enable on this device
 
@@ -81,6 +86,30 @@ The shell SHALL ask for notification permission only from an explicit action in 
 
 - **WHEN** a push message carries the link `https://evil.example/`
 - **THEN** clicking the notification opens the shell at `/` instead of that link
+
+#### Scenario: Object link in a push
+
+- **WHEN** a push message carries the link `/?open=stube:photos:album:<id>`
+- **THEN** clicking the notification opens the shell at that URL
+
+### Requirement: Notification links open their target
+
+The shell SHALL handle `/?open=<global id>` by resolving the object and opening its deep link, and `/?notifications=<id>` by opening the tray with that notification focused, then replace the URL so a reload does not repeat the action.
+
+#### Scenario: Open an object from an email
+
+- **WHEN** a signed-in member follows `/?open=stube:photos:album:<id>` for an album they can view
+- **THEN** a Photos window opens at the album and the URL becomes its `/app/photos/…` deep link
+
+#### Scenario: Object the member cannot see
+
+- **WHEN** the member follows `/?open=` with the id of another member's private file
+- **THEN** no window opens and a toast says the item was not found
+
+#### Scenario: Open the tray
+
+- **WHEN** the member follows `/?notifications=<id>`
+- **THEN** the tray opens with that notification focused and the URL becomes `/`
 
 ### Requirement: Background surfaces outlive windows
 
@@ -105,6 +134,34 @@ A module SHALL be able to start a declared background surface from any of its wi
 
 - **WHEN** a module calls `ctx.background.start("radio")` without declaring `radio` in its bundle
 - **THEN** the call fails and nothing is mounted
+
+### Requirement: A surface can start without a window
+
+A background surface declared with `autostart` SHALL be mounted by the shell after boot without any window of its module; the `mini-player` slot SHALL be used only for playback surfaces.
+
+#### Scenario: Restored music queue
+
+- **WHEN** a member with a saved Music queue reloads the desktop without a Music window
+- **THEN** the Music `player` surface is mounted and the mini-player shows the queue
+
+#### Scenario: Nothing to restore
+
+- **WHEN** the autostarted surface finds no saved queue and calls `surface.close()`
+- **THEN** the mini-player host stays empty
+
+### Requirement: Long-running tasks report progress in the tray
+
+`ctx.progress(taskId, {label, done, total})` SHALL show a tray entry per module and task id with a progress bar, kept after the reporting window closes and removed when the module reports `null` for that task.
+
+#### Scenario: Upload continues after closing the window
+
+- **WHEN** a member starts an upload of 40 files in Files and closes the Files window
+- **THEN** the tray keeps the entry "Uploading 40 files" with its progress until Files reports the task as finished
+
+#### Scenario: Tray without notifications
+
+- **WHEN** `features.notifications` is false and an upload task runs
+- **THEN** the dock shows the tray button with the task, and hides it when the task ends
 
 ### Requirement: Objects can be dragged between windows
 
@@ -174,7 +231,7 @@ The shell SHALL keep at most one event-stream connection per browser profile for
 #### Scenario: Three tabs
 
 - **WHEN** a member has three shell tabs open
-- **THEN** the server sees one `GET /api/v1/events` stream from that browser and every tab's subscribers receive the same `StateChange` messages
+- **THEN** the server sees one `GET /api/v1/events?types=dev.stube.core.notification.*` stream from that browser and every tab's subscribers receive the same `StateChange` messages
 
 #### Scenario: Leader tab closes
 

@@ -193,3 +193,51 @@ The shell document SHALL be served with a Content Security Policy that allows sc
 
 - **WHEN** another site embeds the shell in an iframe
 - **THEN** the browser refuses to render it
+
+### Requirement: The mobile app hands its session to a webview
+
+`POST /bff/handoff` SHALL accept only a bearer token of client `stube-app` with `core:read` and return a single-use code valid for at most 60 s, stored hashed and bound to the account, household and the token's `sid`. `GET /bff/handoff` SHALL redeem it once into a new linked `stube-web` family, set the session cookie and redirect only to a validated same-origin path.
+
+#### Scenario: Webview signs in
+
+- **WHEN** the General app posts its access token to `/bff/handoff` and loads `/bff/handoff?code=<code>&return_to=/bff/handoff/done` in its webview within 60 s
+- **THEN** the webview receives `__Host-stube_web`, is redirected to `/bff/handoff/done`, and its same-origin `fetch` calls to `/api` succeed
+
+#### Scenario: Web client token
+
+- **WHEN** a token issued to `stube-web` or to a third-party client calls `POST /bff/handoff`
+- **THEN** the response is 403 with problem type `urn:stube:problem:forbidden` and no code is created
+
+#### Scenario: No bearer token
+
+- **WHEN** `POST /bff/handoff` arrives without an `Authorization` header
+- **THEN** the response is 401 with problem type `urn:stube:problem:unauthenticated`
+
+#### Scenario: Code used twice
+
+- **WHEN** the same code is loaded a second time
+- **THEN** an expired-link page is shown and no cookie is set
+
+#### Scenario: Link from another site
+
+- **WHEN** a page on another site links to `/bff/handoff?code=<valid code>`
+- **THEN** the request with `Sec-Fetch-Site: cross-site` sets no cookie and the code stays unused
+
+#### Scenario: Retried code request
+
+- **WHEN** the app retries `POST /bff/handoff` with the same `Idempotency-Key`
+- **THEN** a second code is returned, the first expires unused after 60 s, and neither shares a refresh token with the app
+
+### Requirement: Handed-off sessions end with the app session
+
+The web session created by a handoff SHALL use its own refresh family linked to the app's family, never the app's refresh token, and revoking the app's family SHALL end the web session.
+
+#### Scenario: App signs out
+
+- **WHEN** the member signs out of the General app
+- **THEN** the webview's next API call after its access token's sid check answers 401 with problem type `urn:stube:problem:unauthenticated`
+
+#### Scenario: Concurrent refreshes
+
+- **WHEN** the app and the webview session refresh their tokens at the same moment
+- **THEN** both refreshes succeed because they use different refresh families

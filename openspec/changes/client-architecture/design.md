@@ -67,7 +67,9 @@ Alternatives: putting module UIs in `web/modules/<id>` keeps the web tree in one
 | `GET /ui/modules/{id}/{file}` | files of `id`'s `WebBundle`, same caching; 404 with an empty body for unknown files and for instance-disabled modules |
 | `GET /manifest.webmanifest`   | Web App Manifest (`start_url` `/`, `scope` `/`, `display` `standalone`, icons and theme colour from tokens)           |
 | `GET /sw.js`                  | push service worker (D11), `Cache-Control: no-cache`                                                                  |
-| `/bff/*`                      | D16                                                                                                                   |
+| `GET /s/`                     | public share page (D27): `share.html`, same headers as `index.html` except `Referrer-Policy: no-referrer`             |
+| `GET /ui/link-entry/{id}`     | bundle metadata of module `id` for the share page (D27), no authentication, `Cache-Control: no-cache`                 |
+| `/bff/*`                      | D16, D28                                                                                                              |
 
 Shell and bundle files need no authentication: they are code, not data, and the module list per household comes only from the authenticated manifest. Responses set `X-Content-Type-Options: nosniff`, the content type from the extension (allow-list: `js`, `css`, `svg`, `woff2`, `png`, `webp`, `json`, `wasm`), and `Cross-Origin-Resource-Policy: same-origin`.
 
@@ -85,7 +87,9 @@ Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()
 
 The import map is the only inline script; its SHA-256 is computed when `stube-web` starts. `style-src-attr 'unsafe-inline'` admits Svelte `style=` attributes; style elements and inline `<style>` stay blocked because bundles emit CSS files (D18). Modules that need remote resources (map tiles) fetch them through their own server routes, so no third party sees the viewer's address. In development, `[web] dev_origins` (refused unless `public_url` is loopback) adds Vite dev-server origins to `script-src` and `connect-src`.
 
-Deep links: `/app/<module>/<route>` opens module `<module>` at `<route>`; `/app/system/<app>/<route>` opens a system app. Using a prefix keeps module ids from colliding with identity's pages (`/login`, `/invite`, …).
+Deep links: `/app<route>` opens the module that owns the module-qualified `<route>` (`/app/files/folder/<id>` opens Files at `/files/folder/<id>`); `/app/system/<app>/<route>` opens a system app. Using a prefix keeps module ids from colliding with identity's pages (`/login`, `/invite`, …). Two root query forms come from notification links (notifications-and-outbound): `/?open=<global id>` resolves the object through `POST /api/v1/objects/resolve` and opens its deep link (an object the caller cannot see opens nothing and shows a "not found" toast), and `/?notifications=<notification id>` opens the tray with that notification focused. The shell then replaces the URL with the resulting deep link (or `/`), so a reload does not repeat the action.
+
+Route conventions (core-foundation `ClientSurface`, amendment C3): `ClientSurface.routes`, `open_with[].route` and `ObjectSummary.deep_link` are module-qualified (`/files/folder/{id}`); `deep_link` is one of those routes with its parameters filled in; `web_url` is `<public_url>/app<deep_link>`. Inside a window, `ctx.route.path` and `ctx.navigate` are module-relative: the shell strips the `/<module>` prefix before handing a route to the module and adds it back on `navigate`, so `basePath + route.path` is the URL.
 
 ### D3. Module bundle and `ModuleContext` (web contract 1.0.0)
 
@@ -104,13 +108,17 @@ interface BaseContext {
   readonly contractVersion: string; // "1.0.0"
   readonly module: { readonly id: string; readonly version: string };
   readonly basePath: string; // "/app/files"
-  readonly session: SessionInfo; // accountId, householdId, role, displayName, locale, timeZone, scopes
+  readonly session: SessionInfo; // kind: "user" | "link", accountId, householdId, role, displayName, locale, timeZone, scopes
   readonly api: ApiAccess; // fetch(path, init); client<Paths>() (D17)
   readonly theme: ThemeState; // scheme, contrast, reducedMotion, onChange(cb)
   readonly events: EventAccess; // subscribe(collections, cb) -> unsubscribe (D10)
   readonly objects: ObjectAccess; // open(idOrRef, opts), resolve(ids)
   readonly dnd: DragAndDrop; // D13
   readonly background: BackgroundControl; // start(surfaceId, input?), stop(surfaceId), running(surfaceId)
+  progress(
+    taskId: string,
+    state: { label: string; done: number; total: number | null } | null,
+  ): void; // D11; null ends the task
   toast(message: string, opts?: ToastOptions): void;
   openModule(
     moduleId: string,
@@ -148,7 +156,11 @@ interface BackgroundContext extends BaseContext {
 }
 ```
 
-The spike's members (`contractVersion`, `basePath`, `navigate`, `api.fetch`, `theme`, `onRouteChange`) keep their meaning. Routes are module-relative (`/folder/<id>`); `basePath + route.path` is the deep link.
+The spike's members (`contractVersion`, `basePath`, `navigate`, `api.fetch`, `theme`, `onRouteChange`) keep their meaning. `ctx.route.path` and `navigate` are module-relative (`/folder/<id>`); the module-qualified route is `/<module>` plus that path, and `basePath + route.path` is the URL (D2, route conventions).
+
+Hosts: the web shell, the share page (D27) and the mobile General app's webview all implement every member above; `contractVersion` is always a string. A host may answer "unsupported" only for `dnd.draggable` and `dnd.dropTarget`: they then return a no-op handle and `ctx.dnd.pointerDrag` is `false`. `dnd.offer` ("Send to…") must work in every host except the share page, which has a single window and makes it a no-op. Every other member works as specified, with link-session limits listed in D27.
+
+Long-running work (uploads) runs in module scope, which outlives a window because the bundle is imported once per page. It reports through `ctx.progress(taskId, {label, done, total})`: the shell shows one tray entry per `(module, taskId)` with the label and a progress bar (`total: null` is indeterminate), keeps the entry after the window closes, and removes it on `progress(taskId, null)` or when the page unloads. The `mini-player` slot stays exclusive to playback.
 
 Lifecycle: the shell creates a host element per window, attaches an open shadow root, adds the bundle's CSS `<link>`s and a container to it, and calls `mount(container, ctx)`. Closing calls `onBeforeClose` handlers, then `unmount()`, then aborts `ctx.signal`. A throw or rejection from `mount`, a failed import or an `unmount` taking longer than 5 s replaces the window body with an error panel (retry, close); the shell and other windows keep running. Shadow roots isolate module CSS from the shell and from each other; tokens arrive as inherited custom properties; the `popover` attribute and `<dialog>` put menus and dialogs in the top layer above window clipping.
 
@@ -158,7 +170,7 @@ Lifecycle: the shell creates a host element per window, attaches an open shadow 
 
 - Web contract version `WEB_CONTRACT_VERSION = 1.0.0`, exported by `@stube/sdk` and mirrored as a Rust constant in `stube-sdk` (a test asserts equality). New optional `ctx` members or bundle metadata fields bump the minor; removing or changing a member bumps the major. The `@stube/sdk` package major equals the contract major.
 - Each bundle declares a `contract` range (`^1`). Startup refuses a bundle whose range does not match; the shell checks again before import.
-- `WebBundle` is a new contribution type in `stube-sdk`: additive, so the Rust module contract gets a minor bump (core-foundation D2).
+- `WebBundle` is a new contribution type in `stube-sdk`: additive, so it ships in the next minor of the Rust module contract (core-foundation D2). Several MVP changes add to that contract; whichever lands first takes 1.1.0, and module crates require the minor that contains `WebBundle`, not a fixed number.
 - Runtime mode, recorded by the Vite plugin in the bundle metadata:
   - `shared` (first-party default): the bundle imports `svelte`, every `svelte/*` export the shell maps, `@stube/sdk` and `@stube/ui` as bare specifiers resolved by the import map. The metadata records the exact Svelte version the bundle was compiled with; startup refuses a `shared` bundle whose Svelte version differs from the shell's, naming both versions and the two fixes (rebuild against the workspace catalog, or switch to `bundled`).
   - `bundled`: the bundle carries its own framework runtime (another Svelte version, or any other framework) and may import only `@stube/sdk` from the import map. `@stube/sdk` has no framework dependency, so it is safe to share. `@stube/ui` is then bundled privately.
@@ -178,7 +190,7 @@ pub struct WebBundleMeta {                    // parsed from dist/stube-bundle.j
     pub runtime: Runtime,                     // Shared { svelte: &'static str } | Bundled
     pub entry: &'static str, pub css: &'static [&'static str],
     pub windows: WindowDefaults,              // multi, default_size, min_size
-    pub backgrounds: &'static [BackgroundDecl],   // { id, slot: "mini-player", title }
+    pub backgrounds: &'static [BackgroundDecl],   // { id, slot: "mini-player", title, autostart: bool }
     pub accepts: &'static [&'static str],     // object types any window may accept (documentation for "Send to")
     pub built: bool,                          // false when dist/ was missing at compile time
 }
@@ -200,6 +212,12 @@ WIT note: the contribution is plain data. A WASM module returns it as `contribut
   "build": "b3:…", // hash over shell build id and every bundle's metadata
   "contract": "1.0.0",
   "runtime": { "svelte": "5.x.y" },
+  "import_map": {
+    "imports": {
+      "svelte": "/assets/rt/svelte-9c1d.js",
+      "@stube/sdk": "/assets/rt/sdk-41aa.js"
+    }
+  }, // the full map of D4, byte-identical to the one in index.html
   "household": { "id": "stube:core:household:…", "name": "Ziel" },
   "modules": [
     {
@@ -208,8 +226,8 @@ WIT note: the contribution is plain data. A WASM module returns it as `contribut
       "authorized": true,
       "surface": {
         "nav": { "name": "Files", "icon": "files" },
-        "routes": ["/folder/{id}", "/file/{id}"],
-        "open_with": [{ "mime": "*/*", "route": "/file/{id}" }],
+        "routes": ["/files/folder/{id}", "/files/file/{id}"],
+        "open_with": [{ "mime": "*/*", "route": "/files/file/{id}" }],
         "share_targets": []
       },
       "bundle": {
@@ -224,7 +242,8 @@ WIT note: the contribution is plain data. A WASM module returns it as `contribut
         },
         "backgrounds": [],
         "accepts": ["files/file", "files/folder"]
-      }
+      },
+      "content_reads": []
     }
   ],
   "system_apps": ["search", "settings", "admin"],
@@ -238,6 +257,8 @@ WIT note: the contribution is plain data. A WASM module returns it as `contribut
 
 - `modules` lists the modules enabled for the household (core-foundation's `HouseholdModules`), in dock order (nav entries sorted by `name`), with the surface from `GET /api/v1/household/modules` and the bundle. Modules without a nav entry are still listed (they can be opened through `open_with` or deep links).
 - `authorized` is false when the principal lacks `<module>:read` (the shell offers "Allow access", D16).
+- `import_map` is the shell's import map (D4), so a host that builds its own page (the General app's webview, mobile-apps) loads shared bundles against the same files. It changes only with `build`.
+- `content_reads` repeats the module manifest's declaration of object types whose content it may read (files; for example Photos lists `["files/file"]`), so the household Apps admin can show it (D21).
 - `system_apps` contains `admin` when the role is `owner` or `admin`, or the account is an instance admin.
 - `features` comes from discovery: notifications when a `notify` provider is present, `web_push` when it advertises a VAPID key, `semantic_search` when `search.semantic_spaces` is non-empty.
 - `ETag` = `"<build>-<hash of the body>"`, `Cache-Control: private, no-cache`; `If-None-Match` answers 304.
@@ -284,7 +305,7 @@ State document (JSON Schema checked by the server, `v` = 1):
     {
       "id": "w_0190…",
       "app": "files",
-      "route": "/folder/stube:files:folder:0190…",
+      "route": "/files/folder/stube:files:folder:0190…",
       "x": 40,
       "y": 32,
       "w": 880,
@@ -300,7 +321,7 @@ State document (JSON Schema checked by the server, `v` = 1):
 }
 ```
 
-`app` is a module id or `system:<app>`. At most 24 windows, routes at most 2,048 characters.
+`app` is a module id or `system:<app>`; `route` is module-qualified (D2). At most 24 windows, routes at most 2,048 characters.
 
 - `GET /api/v1/ui/desktop`: `core:read`, `User` principals; 200 with the stored state and `ETag: "<version>"`, or 200 with the default state (pinned = enabled modules with nav entries) and no row written.
 - `PUT /api/v1/ui/desktop`: `core:write`, `User`; replaces the state; optional `If-Match`; `RouteMeta.idempotency = Replay`; body limit 64 KiB (413 `payload-too-large`); schema violations 400 `validation` with pointers.
@@ -317,25 +338,26 @@ State document (JSON Schema checked by the server, `v` = 1):
 
 ### D10. Shared event stream and update detection
 
-`jobs-and-events` allows 4 streams per account and client, and every tab of the shell is the same client (`stube-web`). The shell therefore elects one tab with the Web Locks API (`navigator.locks.request("stube-events")`); the holder opens one `EventSource("/api/v1/events")` (cookie-authenticated, D16) and relays every message over `BroadcastChannel("stube-events")` together with its id. When the holder closes, another tab takes the lock and reconnects with the last relayed id as `Last-Event-ID`. Without Web Locks each tab opens its own stream. `ctx.events.subscribe(["files/file"], cb)` delivers `StateChange` entries for those collections; on `reset` every subscriber is told to resync.
+`jobs-and-events` allows 4 streams per account and client, and every tab of the shell is the same client (`stube-web`). The shell therefore elects one tab with the Web Locks API (`navigator.locks.request("stube-events")`); the holder opens one `EventSource("/api/v1/events?types=dev.stube.core.notification.*")` (cookie-authenticated, D16; `StateChange` entries are always delivered, and the `types` filter adds the notification CloudEvents of notifications-and-outbound) and relays every message over `BroadcastChannel("stube-events")` together with its id. When the holder closes, another tab takes the lock and reconnects with the last relayed id as `Last-Event-ID`. Without Web Locks each tab opens its own stream. `ctx.events.subscribe(["files/file"], cb)` delivers `StateChange` entries for those collections; on `reset` every subscriber is told to resync. CloudEvents go only to the shell's tray, not to modules.
 
 Update detection: the shell refetches the manifest with `If-None-Match` when the stream reconnects, when a tab becomes visible after 5 minutes hidden, and every 30 minutes. A changed `build` shows a persistent notice "Stube was updated" with a Reload action; it never reloads by itself. A module removed from the manifest marks its windows "This app was turned off" and closes them on the next interaction.
 
 ### D11. Notifications tray and Web Push
 
-The tray is a popover from the dock listing the household's in-app notifications newest first, paged, with unread state, "Mark all as read", and each entry opening its object or deep link. It reads and updates them through the `notifications-and-outbound` API (Cross-change needs) and watches its `StateChange` collection; a new unread notification while the tray is closed shows a toast. Without the `notify` provider (`features.notifications` false) the tray button is hidden.
+The tray is a popover from the dock listing the household's in-app notifications newest first, paged, with unread state, "Mark all as read", and each entry opening its object or deep link. It reads and updates them through the `notifications-and-outbound` API (Cross-change needs) and updates on the `dev.stube.core.notification.created|read|dismissed` CloudEvents from the shared stream (D10), taking `unread_count` from their data; a new unread notification while the tray is closed shows a toast. The tray also lists the running `ctx.progress` tasks (D3) above the notifications. Without the `notify` provider (`features.notifications` false) the tray button is shown only while a progress task runs, and then lists only tasks.
 
-Web Push: Settings → Notifications → "Notify me on this device" asks for permission inside the click handler, subscribes with the VAPID public key from discovery (`userVisibleOnly: true`) and registers the subscription with the notifications API. `/sw.js` (scope `/`) handles only `push` (show title, body, `tag`, icon) and `notificationclick` (focus an existing shell tab and post the deep link to it, else `clients.openWindow`). The worker opens only same-origin paths under `/app/` and caches nothing.
+Web Push: Settings → Notifications → "Notify me on this device" asks for permission inside the click handler, subscribes with the VAPID public key from discovery (`userVisibleOnly: true`) and registers the subscription with the notifications API. `/sw.js` (scope `/`) handles only `push` (show title, body, `tag`, icon) and `notificationclick` (focus an existing shell tab and post the deep link to it, else `clients.openWindow`). The worker opens only same-origin URLs whose path starts with `/app/` or that are exactly `/?open=<global id>` or `/?notifications=<id>` (D2); anything else opens `/`. It caches nothing.
 
 ### D12. Background surfaces and the mini-player host
 
-A bundle declares background surfaces (`backgrounds: [{ id: "player", slot: "mini-player", title: "Music player" }]`) and exports their mount functions under `backgrounds`. `ctx.background.start("player", input)` from any window of the module mounts the surface in the shell's mini-player host if it is not running, or passes `input` to `surface.onInput` if it is. The surface keeps running after every window of its module closes, until it calls `surface.close()`, the module's `ctx.background.stop`, or the person dismisses it. One surface occupies the slot; a start from another module replaces the current surface (its `signal` aborts, `unmount` runs). The host has a fixed height (`size.mini-player`), sits in the dock region on the desktop and above the bottom bar in compact mode, is an F6 region with the surface's `title` as its label, and survives window changes but not a full reload (household switch, update).
+A bundle declares background surfaces (`backgrounds: [{ id: "player", slot: "mini-player", title: "Music player" }]`) and exports their mount functions under `backgrounds`. `ctx.background.start("player", input)` from any window of the module mounts the surface in the shell's mini-player host if it is not running, or passes `input` to `surface.onInput` if it is. The surface keeps running after every window of its module closes, until it calls `surface.close()`, the module's `ctx.background.stop`, or the person dismisses it. One surface occupies the slot; a start from another module replaces the current surface (its `signal` aborts, `unmount` runs). A declaration with `autostart: true` is mounted by the shell at boot, without input and without a window, after the manifest loads; the surface decides whether to show anything (Music restores a saved queue, or closes itself when there is none). At most one bundle per household may declare `autostart` on the `mini-player` slot; when several enabled modules do, the first in dock order wins and the others are logged. The slot is for playback only. The host has a fixed height (`size.mini-player`), sits in the dock region on the desktop and above the bottom bar in compact mode, is an F6 region with the surface's `title` as its label, and survives window changes but not a full reload (household switch, update).
 
 ### D13. Drag and drop
 
 - Payload MIME type `application/x-stube-object`, JSON:
   `{"v":1,"items":[{"id":"stube:files:file:0190…","type":"files/file","title":"IMG_0001.jpg","mime":"image/jpeg"}],"source":{"module":"files","window":"w_…"}}`.
   The same drag also sets `text/uri-list` (absolute `/app` URLs from each item's deep link when known) and `text/plain` (titles, one per line) for drops outside Stube.
+- `ctx.dnd.pointerDrag` is `true` where pointer dragging works (the desktop) and `false` in compact mode, the share page and hosts that answer `draggable` and `dropTarget` as unsupported (D3); modules hide drag affordances then.
 - `ctx.dnd.draggable(el, getPayload, { label })` sets `draggable`, fills `dataTransfer` on `dragstart` and sets `effectAllowed` from the source's allowed effects (`copy`, `move`, `link`).
 - `ctx.dnd.dropTarget(el, { label, accept: ["files/file", "photos/*"], effects, onDrop(payload, effect) })` highlights (role `drop-target`) only while a drag with an accepted type is over it. The shell parses and validates the payload before `onDrop`: version 1, 1 to 1,000 items, at most 256 KiB, every `id` a syntactically valid global id whose `<module>/<type>` equals `type`. Invalid payloads are dropped silently.
 - The payload is a hint, never authority: the target module performs the action through its own API, which checks authorization on the IDs.
@@ -486,19 +508,31 @@ System apps live in the shell build as lazy chunks, implement the same `mount(el
 |                                 | Notifications                | Web Push on this device (D11); preferences from notifications-and-outbound                                                                                                         |
 |                                 | Apps                         | per enabled module with a `SettingsSchema`: `GET /settings/{m}?include=schema`, `PATCH /settings/{m}/account`, `/household` (editable with manage permission, read-only otherwise) |
 |                                 | My data                      | `POST /exports` (account), `GET /exports/{id}`; delete account `DELETE /me`                                                                                                        |
+|                                 | Storage                      | `GET /storage/usage`: the caller's used bytes, reserved bytes and quota as a meter; household totals only when the response carries them (manage permission)                       |
 | Admin (household; owner, admin) | Overview                     | `GET/PATCH /household`, `GET /storage/usage`; delete household (owner)                                                                                                             |
 |                                 | Members                      | `GET /household/members`, `PATCH`/`DELETE /household/members/{id}`                                                                                                                 |
-|                                 | Invitations                  | `GET/POST/DELETE /household/invitations` (link; email when `mail` is present)                                                                                                      |
-|                                 | Apps                         | `GET /household/modules`, `PUT /household/modules/{id}`, `DELETE /household/modules/{id}/data` (owner, typed confirmation)                                                         |
+|                                 | Invitations                  | `GET/POST/DELETE /household/invitations` (link; optional email field, notifications-and-outbound group 14: `email: "queued"`, or 503 `mail:not-configured`)                     |
+|                                 | Apps                         | `GET /household/modules`, `PUT /household/modules/{id}`, `DELETE /household/modules/{id}/data` (owner, typed confirmation); each app's `content_reads` ("Can read: Files")       |
 |                                 | Storage                      | `GET /storage/quotas`, `PUT/DELETE /storage/quotas/accounts/{id}`                                                                                                                  |
 |                                 | Search                       | `GET/PUT /search/settings`, `POST /search/reindex`, `GET /search/reindex/{id}`                                                                                                     |
 |                                 | Sign-in rules, audit, export | `/household/join-rules`, `GET /household/audit/recoveries`, `POST /exports` (household, owner)                                                                                     |
 | Admin (instance; admin family)  | Accounts                     | `GET /admin/accounts`, `PATCH /admin/accounts/{id}`, `POST /admin/accounts/{id}/recovery-link`                                                                                     |
 |                                 | Households                   | `GET/POST /admin/households`, `PATCH /admin/households/{id}`, `PUT/DELETE /admin/households/{id}/quota`, `GET /admin/storage`                                                      |
 |                                 | Identity providers, clients  | `/admin/identity-providers`, `GET/PATCH /admin/join-rules`, `GET/DELETE /admin/clients`                                                                                            |
+|                                 | System                       | `GET /admin/system` (status, key-backup banner, `rollback_window_ends_at`), `POST /admin/system/key-backup-acknowledgement` (step-up) (distribution)                               |
+|                                 | Mail                         | `GET /admin/mail` (status, 24-hour counts), `POST /admin/mail/test` (step-up) (notifications-and-outbound)                                                                         |
+|                                 | External storage             | `GET /admin/files/mounts`, `PUT /admin/files/mounts/{id}/households` (files); shown when Files is instance-enabled                                                                 |
 | Search                          |                              | `GET /api/v1/search` with `query`, `type`, `facet.*`, `mode`, `updated_after`, `updated_before`, `cursor`; URL `/app/system/search?q=…`                                            |
 
-Admin sections are hidden when the role or flag does not allow them, but the server's answer decides: a `forbidden` problem renders `ProblemView` in place.
+Admin sections are hidden when the role or flag does not allow them, but the server's answer decides: a `forbidden` problem renders `ProblemView` in place. A section whose endpoint answers 404 (the providing crate is absent, such as Files for External storage) is hidden.
+
+Instance Admin details:
+
+- **System.** A banner stays at the top of every instance Admin section while `key.backup.acknowledged` is false, linking to System. System shows the status fields from distribution's `GET /api/v1/admin/system` (version, database, migrations, backups and `rollback_window_ends_at` as a local date) and an "I have stored the key backup" action that sends the newest key fingerprint shown as `{"fingerprint"}` to `POST …/key-backup-acknowledgement`; a 401 `step-up-required` problem runs the step-up popup (D16) and retries once with the same `Idempotency-Key`; 409 `conflict` (key rotated meanwhile) reloads the status.
+- **Mail.** Shows `GET /api/v1/admin/mail` (`configured`, host, port, security, sender, 24-hour counts, `last_error_code`; never credentials) and "Send test email", which posts `POST /api/v1/admin/mail/test` (step-up, sent to the admin's own verified address) and shows "Sent" or the problem's title, for example 502 `urn:stube:problem:mail:delivery-failed` with its `reason` or 503 `urn:stube:problem:mail:not-configured`.
+- **External storage.** Lists Files' mounts (`id`, label, read-only flag, status, allowed households) and edits the allowed households with a multi-select of `GET /admin/households`, sent as `PUT …/households {"households": [...]}` with an `Idempotency-Key`. Host paths are never shown; mount ids match `^[a-z0-9][a-z0-9-]{0,23}$`. Households configured in the server file are shown locked, because the stored list is unioned with them.
+
+Settings → Storage is the member-facing usage indicator: a meter of used and reserved bytes against the account quota (or "No limit"), refreshed when the section opens; a 429 or 5xx problem shows its title instead.
 
 ### D22. Problem types
 
@@ -513,15 +547,20 @@ Admin sections are hidden when the role or flag does not allow them, but the ser
 | `urn:stube:problem:precondition-failed`    | 412    | `PUT /ui/desktop` with a stale `If-Match`                        |
 | `urn:stube:problem:payload-too-large`      | 413    | desktop state over 64 KiB                                        |
 | `urn:stube:problem:idempotency-key-reused` | 422    | `PUT /ui/desktop` with a reused key and a different body         |
+| `urn:stube:problem:unauthenticated`        | 401    | `POST /bff/handoff` without a valid bearer token (D28)           |
+| `urn:stube:problem:forbidden`              | 403    | `POST /bff/handoff` from a client other than `stube-app`, without `core:read`, or by a link principal |
+| `urn:stube:problem:rate-limited`           | 429    | `POST /bff/handoff` over 10 codes per account per minute         |
+
+`GET /bff/handoff` and the share page are browser navigations: their failures render pages, not problem documents.
 
 The `web` namespace needs `web` to be a reserved module id (amendment C1).
 
 ### D23. Data, events and portability
 
-- Owned: `core.web_sessions` (instance scope, credentials), `core.web_desktops` (tenant). Migrations `core/web` 1 and 2, forward-only and schema-only.
+- Owned: `core.web_sessions` (instance scope, credentials), `core.web_desktops` (tenant), `core.web_handoffs` (instance scope, D28). Migrations `core/web` 1, 2 and 3, forward-only and schema-only.
 - CloudEvents emitted: none. Consumed: `dev.stube.core.household.deleted` (delete desktops of the household), `dev.stube.core.membership.removed` (delete the account's desktop in that household). Web sessions need no subscriber: a revoked family fails at its next refresh, and identity's verifier rejects its access tokens.
-- Portability: desktop state is presentation state, excluded from exports like idempotency records; web sessions hold credentials and are never exported. Nothing new lands on disk; bundles are embedded in the binary.
-- SDK surface: `WebBundle` is additive (Rust contract minor bump, D4); the web contract starts at 1.0.0; `stube_tokens` is a new Dart package.
+- Portability: desktop state is presentation state, excluded from exports like idempotency records; web sessions and handoff codes hold credentials and are never exported. Nothing new lands on disk; bundles are embedded in the binary.
+- SDK surface: `WebBundle` is additive (next minor of the Rust contract, D4); the web contract starts at 1.0.0; `stube_tokens` is a new Dart package.
 
 ### D24. Amendments to core changes
 
@@ -530,7 +569,7 @@ Implemented by task groups of this change; the owning changes' folders are not e
 - **core-foundation**
   - C1: reserved ids gain `web` (problem namespace `urn:stube:problem:web:`) and `system` (deep links `/app/system/…`).
   - C2: `GET /api/v1/settings/{module}?include=schema` and `core_get_settings { include_schema: true }` add `schema: {household, account}` (the compiled JSON Schemas) to the response; parity as before.
-  - C3: `ObjectSummary.deep_link` is a module-qualified client route `/<module>/<route>` where `<route>` matches one of the module's `ClientSurface` routes; `web_url` is `<public_url>/app<deep_link>`. `stube-sdk` gains a test helper that checks a resolver's summaries against the module's surface.
+  - C3: `ClientSurface.routes` and `open_with[].route` are module-qualified (`/files/folder/{id}`), and the `ClientSurface` validator refuses a route that does not start with `/<module id>/`. `ObjectSummary.deep_link` is one of those routes with its parameters filled in (`/files/folder/stube:files:folder:…`); `web_url` is `<public_url>/app<deep_link>`. `stube-sdk` gains a test helper that checks a resolver's summaries against the module's surface.
   - C4: `NavEntry.icon` and `ObjectSummary.icon` must name an icon in `stube_sdk::icons::NAMES`; the `ClientSurface` validator checks the nav icon at startup.
 - **api-gateway**
   - A1: `AuthMethods::WebSession`, included in the default for REST routes, never allowed on protocol routes; the `Authenticate` layer resolves the `__Host-stube_web` cookie through a `WebSessionAuthenticator` (trait in `stube-gateway`, `DenyAll` until `stube-web` registers) into a bearer token before `TokenVerifier`.
@@ -542,21 +581,23 @@ Implemented by task groups of this change; the owning changes' folders are not e
   - I3: for `stube-web`, requested scopes the role or the household's enabled modules do not allow are left out of the grant (RFC 6749 §3.3, granted set in `scope`) instead of failing with `invalid_scope`.
   - I4: `GET /api/v1/me/sessions` lists a web session as its `stube-web` grant; deleting it revokes the family.
   - I5: `Identity::end_browser_session(cookie_value)` so `/bff/logout` also ends the `__Host-stube_session` login session.
-  - I6: `POST /api/v1/household/invitations` accepts an optional `email`; with the `mail` capability present, identity sends the invitation link (sealed replay keeps one email per `Idempotency-Key`); without it the field yields 409 `conflict` with detail "mail is not configured".
+  - I7: `WebTokenService::exchange_handoff(parent_sid, account, household, scopes)` runs identity's token exchange to create a new `stube-web` refresh family whose `parent_sid` is the app family's `sid`; revoking a family revokes its linked children, and the child never sees the parent's refresh token (D28). Refresh families gain a nullable `parent_sid`.
   - The "Cookie on API" scenario stays true: `__Host-stube_session` never authenticates `/api`; only `__Host-stube_web` does, through the gateway.
+- **authorization**
+  - Z1: the response of `POST /api/v1/share-links/redeem` is `{access_token, token_type: "Bearer", expires_in, object, role}`, where `object` is the linked object's global id, so the share page knows which module to mount (D27).
 - **blob-storage**
   - B1: `GET /api/v1/admin/storage` (`instance:admin`, paginated with sealed cursors): per household `{household_id, name, limit_bytes, used_bytes, reserved_bytes}`. Read-only, so no step-up; no MCP tool because instance administration is REST-only.
 
 ### D25. Cross-change needs
 
-| from                         | need                                                                                                                                                                                                                                                                                                                                                                                                             |
-| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `notifications-and-outbound` | REST for in-app notifications of the caller in the household: paginated list (id, created time, read state, title, body, object global id or deep link, actor), mark one and all read, unread count; a `StateChange` collection name for them; Web Push subscription register and delete endpoints; VAPID public key in discovery; notification preferences endpoint; `mail` provider for invitation email (I6). |
-| `mobile-apps`                | The General app implements `ModuleContext` 1.0.0 in its webview bridge with `window.presentation = "fullscreen"`, "Send to…" instead of drag and drop, its own mini-player host for `backgrounds`, and bearer-token `api.fetch`; it reads `GET /api/v1/ui/manifest` and `/ui/modules/…`. `stube_ui` depends on `stube_tokens` for tokens and icons.                                                              |
-| `files`                      | A `WebBundle` with drag sources and drop targets for `files/file` and `files/folder`, `open_with` `*/*` fallback, `share_targets` for uploads, resumable upload UI; deep links per C3.                                                                                                                                                                                                                           |
-| `photos`                     | A `WebBundle`; drop targets that accept `files/file` images where it makes sense; map tiles served through its own routes (D2's CSP admits only same-origin).                                                                                                                                                                                                                                                    |
-| `music`                      | A `WebBundle` declaring background surface `player` in slot `mini-player`; Media Session integration inside the surface; app passwords for OpenSubsonic come from the Settings app.                                                                                                                                                                                                                              |
-| `distribution`               | Builds `make web` before the release `cargo build` with `STUBE_WEB_REQUIRED=1`; pins Node and pnpm in the build image; no web assets outside the binary.                                                                                                                                                                                                                                                         |
+| from                         | need                                                                                                                                                                                                                                                                                                                               |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `notifications-and-outbound` | REST for the caller's in-app notifications (list, mark read, dismiss, unread count); client-visible CloudEvents `dev.stube.core.notification.created\|read\|dismissed` on the event stream (no `StateChange` collection needed); Web Push subscription endpoints; VAPID key in discovery; preferences endpoint; invitation email (group 14); admin mail REST (group 13). |
+| `mobile-apps`                | The General app implements every `ModuleContext` 1.0.0 member with a string `contractVersion` (D3; may answer only `dnd.draggable`/`dropTarget` as unsupported), gets its webview cookie through the handoff (D28) instead of a bearer token in JavaScript, loads shared bundles with the manifest's `import_map`, adds a CSP `<meta>` equal to `index.html`'s, and maps `/app<route>` URLs. `stube_ui` depends on `stube_tokens`. |
+| `files`                      | A `WebBundle` with drag sources and drop targets, `open_with` `*/*`, `share_targets`; module-qualified routes (C3); uploads in module scope reporting through `ctx.progress`; a link mode for the share page (D27); `GET /api/v1/admin/files/mounts` and `PUT …/mounts/{id}/households` (`instance:admin`, REST-only); the `content_reads` manifest declaration and its listing in `GET /household/modules`. |
+| `photos`                     | A `WebBundle`; drop targets that accept `files/file` images; module-qualified routes; a link mode for shared albums and assets (D27); map tiles and workers same-origin under D2's CSP.                                                                                                                                             |
+| `music`                      | A `WebBundle` declaring background surface `player` in slot `mini-player` with `autostart: true` to restore a saved queue; Media Session inside the surface; app passwords come from the Settings app.                                                                                                                             |
+| `distribution`               | `make web` before the release `cargo build` with `STUBE_WEB_REQUIRED=1`; pinned Node and pnpm in the build image; `GET /api/v1/admin/system` and the key-backup acknowledgement (group 10).                                                                                                                                         |
 
 ### D26. Testing and CI
 
@@ -565,6 +606,38 @@ Implemented by task groups of this change; the owning changes' folders are not e
 - End to end: Playwright (Chromium, Firefox, WebKit) against a throwaway server started like the `verify` skill (temporary Postgres, free port, test accounts), covering sign-in, windows, snapping, keyboard model, DnD between two test modules, mini-player persistence, compact mode at 390×844, step-up popup, sign-out, and axe-core scans.
 - `make web-check`: `pnpm install --frozen-lockfile`, Prettier, ESLint (strict TypeScript and Svelte rules), `svelte-check`, `tsc --noEmit`, Vitest, budgets. `make check` runs it with `tokens-check`. CI: `web` job (unit) and `e2e` job (Playwright); actions pinned to commit SHAs.
 - Browser baseline: current and previous major of Chrome, Edge, Firefox, Safari 17+ (import maps, `popover`, `inert`, Web Locks). The shell shows an "unsupported browser" page when import maps are not supported.
+
+### D27. Public share page
+
+`GET /s/` serves `share.html`, a second entry of the shell build with no dock, launcher or window manager (budget 40 KB gzip), under the same CSP and import map as `index.html`, plus `Referrer-Policy: no-referrer` and `X-Robots-Tag: noindex`. A share URL is `<public_url>/s/#<token>` (authorization D13); the fragment never reaches the server.
+
+1. The page reads the token from `location.hash` and posts `{token}` to `POST /api/v1/share-links/redeem` with `credentials: "omit"`, so a signed-in visitor's web session is never used.
+2. 401 `unauthenticated` with `password_required: true` shows a password form; a wrong password shows the problem's title and keeps the form. 429 `rate-limited` disables the form and says when to try again from `Retry-After`. 404 `not-found` shows "This link is not available" (expired, revoked and unknown are not distinguished).
+3. On success (`{access_token, expires_in, object, role}`, amendment Z1) the page holds the access token, the link token and the password in JavaScript memory only: never in a cookie, `localStorage`, `sessionStorage`, IndexedDB or the URL. It redeems again 60 s before `expires_in` runs out; a failed renewal shows "This link is no longer available" and unmounts the module.
+4. It derives the module from `object` (`stube:<module>:…`), fetches `GET /ui/link-entry/<module>` (public; the same `bundle` object as in the UI manifest, plus the build id; 404 for unknown, instance-disabled or unbuilt modules) and mounts the entry with a link context.
+
+The link context implements every member (D3) with these limits: `session.kind = "link"`, `accountId` null, `role` from the redeem response, `scopes` from the token; `window.presentation = "fullscreen"`, `setTitle` sets `document.title`, `close` shows "You can close this tab"; `route.path` is `/` and `intent = {kind: "open", objects: [{id: object}]}`; `api.fetch` sends `Authorization: Bearer <link token>` and no CSRF header (bearer requests are not cookie requests, D16); `objects.open(id)` accepts only ids of the link's module and delivers them to the same window as a new `open` intent through `onRouteChange`, so the module loads them with the link token and anything outside the shared subtree answers 404; `openModule` and `background.start` reject; `dnd.pointerDrag` is false and `offer` is a no-op; `events.subscribe` never fires; `progress` renders in a status strip at the bottom of the page; `toast` works. Modules check `session.kind` to show their link mode.
+
+### D28. Webview session handoff
+
+The mobile General app hosts module bundles in a webview whose JavaScript must never see a token (mobile-apps). It turns its bearer token into a web-session cookie in the webview's own cookie store:
+
+1. `POST /bff/handoff` with `Authorization: Bearer <app access token>` and no cookie. The token must verify as a `User` principal from client `stube-app` with `core:read`; otherwise 401 `unauthenticated` or 403 `forbidden`. At most 10 codes per account per minute (429 `rate-limited`). The server creates 32 random bytes as the code, stores only its SHA-256 in `core.web_handoffs` with the account, household, the token's `sid` and scopes, and `expires_at = now() + 60 s`, and answers 201 `{code, expires_in: 60}` with `Cache-Control: no-store`. `Idempotency-Key` is ignored: a retry mints another code and the unused one expires.
+2. The app loads `GET /bff/handoff?code=<code>&return_to=<path>` in the webview. The server honours it only when `Sec-Fetch-Site` is `none` or absent (a top-level load by the embedding app, not a cross-site link), consumes the code with `DELETE … WHERE code_hash = $1 AND expires_at > now() RETURNING …` (single use), and calls `WebTokenService::exchange_handoff` (amendment I7) for a new `stube-web` refresh family linked to the app's `sid`, with the stored scopes minus `instance:admin`. It creates a web session row as a `household` callback does (D16), sets `__Host-stube_web`, and answers 303 to `return_to`, validated like `/bff/login` with one addition: the literal `/bff/handoff/done`, a static page with no script that the app watches for. An unknown, used or expired code, or a wrong `Sec-Fetch-Site`, renders a generic "Sign-in link expired" page (400) and sets nothing.
+
+The app's refresh token never reaches the BFF, so app and web session never race on one token. Revoking the app family (sign-out, `DELETE /me/sessions/…`) revokes the linked web family; the web session then fails at its next refresh and identity's revoked-sid check stops its access tokens within 30 s.
+
+```sql
+-- core/web migration 3
+CREATE TABLE core.web_handoffs (
+  code_hash bytea PRIMARY KEY CHECK (octet_length(code_hash) = 32),
+  account_id uuid NOT NULL REFERENCES core.accounts ON DELETE CASCADE,
+  household_id uuid NOT NULL, parent_sid uuid NOT NULL, scopes text[] NOT NULL,
+  expires_at timestamptz NOT NULL);
+SELECT core.enable_instance_scope('core.web_handoffs', ARRAY['SELECT','INSERT','DELETE']);
+```
+
+The hourly web-session sweeper also deletes expired codes. Requests from the webview's host page carry the cookie and pass the CSRF rule (D16) because the page runs at the server origin and its `fetch` calls are same-origin; mobile-apps adds a test for that on both platforms.
 
 ## Risks / Trade-offs
 
@@ -584,7 +657,7 @@ Implemented by task groups of this change; the owning changes' folders are not e
 ## Migration Plan
 
 1. Land the toolchain, tokens, SDK packages and Vite plugin (no server change).
-2. Land `stube-web` with migrations `core/web` 1 and 2 (forward-only) and the amendments in the order of tasks.md; until `stube-web` registers its `WebSessionAuthenticator`, the gateway's `DenyAll` keeps cookie authentication off.
+2. Land `stube-web` with migrations `core/web` 1, 2 and 3 (forward-only) and the amendments in the order of tasks.md; until `stube-web` registers its `WebSessionAuthenticator`, the gateway's `DenyAll` keeps cookie authentication off.
 3. Modules add their `WebBundle`s in their own changes; a server without any bundle still serves the shell with the system apps.
 4. Rollback: restore the pre-upgrade database backup and start the previous binary. The new tables hold sessions and layouts only; losing them signs browsers out and resets layouts.
 

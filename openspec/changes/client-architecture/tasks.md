@@ -1,6 +1,6 @@
 # Tasks
 
-Each group is one PR (< ~500 changed lines) and lands its own tests and docs. Every task names the failing test to write first. Rust tests use the Postgres harness from `stube-db`; web unit tests use Vitest (browser mode with Playwright for DOM, shadow-root and drag-and-drop behaviour); end-to-end tests use the Playwright harness of group 18. Commit scopes: `ui` (shell, system apps, components, tokens), `sdk` (`@stube/sdk`, Vite plugin, generated clients, `stube_tokens`), `server` and `core` (Rust), `ci`. Dependencies on MVP changes written in parallel are stated in plain text, not as `Requires:` lines (design.md, "Cross-change needs").
+Each group is one PR (< ~500 changed lines) and lands its own tests and docs. Every task names the failing test to write first. Rust tests use the Postgres harness from `stube-db`; web unit tests use Vitest (browser mode with Playwright for DOM, shadow-root and drag-and-drop behaviour); end-to-end tests use the Playwright harness of group 18. Commit scopes: `ui` (shell, system apps, components, tokens), `sdk` (`@stube/sdk`, Vite plugin, generated clients, `stube_tokens`), `server` and `core` (Rust), `ci`. Dependencies are `Requires:` lines; a group that another MVP change is still adding is cited as `TODO-REQUIRES: <change> ("<title>")` until its number is known.
 
 ## 1. Web workspace and toolchain
 
@@ -24,9 +24,9 @@ Requires: core-foundation group 16 ("Household modules: storage and service (`st
 
 ## 4. `@stube/sdk`: contract and helpers
 
-- [ ] 4.1 Add the contract types of design D3 (`ModuleBundle`, `MountHandle`, `ModuleContext`, `BackgroundContext`, `WindowHandle`, `Intent`, `ObjectRef`, `DragAndDrop`, `BackgroundControl`, `EventAccess`) and `CONTRACT_VERSION = "1.0.0"`; prove with failing type tests `web/packages/sdk/test/contract.test-d.ts::module_context_exposes_window_handle`, `background_context_has_no_window`, `on_before_close_accepts_async_guard`.
+- [ ] 4.1 Add the contract types of design D3 (`ModuleBundle`, `MountHandle`, `ModuleContext`, `BackgroundContext`, `WindowHandle`, `Intent`, `ObjectRef`, `DragAndDrop`, `BackgroundControl`, `EventAccess`) and `CONTRACT_VERSION = "1.0.0"`, including `ctx.progress`, `session.kind` and `dnd.pointerDrag`; prove with failing type tests `web/packages/sdk/test/contract.test-d.ts::module_context_exposes_window_handle`, `background_context_has_no_window`, `on_before_close_accepts_async_guard`, `contract_version_is_string`, `progress_accepts_null_to_end`.
 - [ ] 4.2 Add `isGlobalId`, `parseObjectPayload` and `serializeObjectPayload` (version 1, 1–1,000 items, ≤ 256 KiB, id/type agreement); prove with failing tests `payload.test.ts::round_trips`, `rejects_type_mismatch`, `rejects_more_than_1000_items`, `rejects_over_256_kib`, `rejects_unknown_version`.
-- [ ] 4.3 Add client-route matching for `ClientSurface` patterns and `ProblemError` parsing of `application/problem+json`; prove with failing tests `routes.test.ts::fills_id_placeholder`, `routes.test.ts::matches_deep_link_to_module_route`, `problem.test.ts::keeps_type_title_status_detail_and_pointers`.
+- [ ] 4.3 Add client-route matching for module-qualified `ClientSurface` patterns (`/files/folder/{id}`), prefix stripping to module-relative paths and back, and `ProblemError` parsing of `application/problem+json`; prove with failing tests `routes.test.ts::fills_id_placeholder`, `routes.test.ts::matches_deep_link_to_module_route`, `routes.test.ts::strips_and_restores_module_prefix`, `problem.test.ts::keeps_type_title_status_detail_and_pointers`.
 - [ ] 4.4 Add `@stube/sdk/testing` with `createTestContext` (records window, navigation, toast and drag-and-drop calls; serves API fixtures); prove with failing test `testing.test.ts::records_navigate_and_set_title`.
 - [ ] 4.5 Add `stube_sdk::WEB_CONTRACT_VERSION` and a Rust test that reads the SDK's version source; prove with failing test `web_contract::tests::matches_sdk_package_version`. Assert the SDK build output has no framework import with failing test `build.test.ts::output_imports_no_framework`.
 
@@ -48,7 +48,7 @@ Requires: api-gateway group 13 ("OpenAPI document (scope `server`)"); api-gatewa
 
 Requires: core-foundation group 4 ("Manifest and registry (`stube-sdk`)"); core-foundation group 5 ("Contributions registry and core pseudo-module (`stube-sdk`, `stube`)")
 
-- [ ] 7.1 Add `WebBundle`, `WebFile`, `WebBundleMeta`, `Runtime`, `WindowDefaults`, `BackgroundDecl` to `stube-sdk` (`#[non_exhaustive]`, const constructors, docs; module contract minor bump recorded in the changelog); prove with failing tests `web::tests::bundle_key_is_module_id` and `contributions::tests::second_web_bundle_is_refused`.
+- [ ] 7.1 Add `WebBundle`, `WebFile`, `WebBundleMeta`, `Runtime`, `WindowDefaults`, `BackgroundDecl` (with optional `autostart`) to `stube-sdk` (`#[non_exhaustive]`, const constructors, docs; the next minor of the module contract, recorded in the changelog, and module crates require that minor); prove with failing tests `web::tests::bundle_key_is_module_id` and `contributions::tests::second_web_bundle_is_refused`.
 - [ ] 7.2 Create helper crate `server/crates/stube-web-embed` (`kind = "helper"`) with the proc macro `bundle!("web/dist")` and `track()` for `build.rs`; prove with failing tests `tests/embed.rs::embeds_every_listed_file`, `tests/embed.rs::missing_dist_yields_unbuilt_bundle` and trybuild compile-fail case `ui/missing_dist_required.rs` (with `STUBE_WEB_REQUIRED=1`).
 - [ ] 7.3 Amendment C1: reserve module ids `web` and `system`; prove with failing test `registry::tests::web_and_system_ids_are_reserved`.
 - [ ] 7.4 Update `.claude/skills/stube-module/SKILL.md` (contribution table row `WebBundle`, the `web/` project, `build.rs`) and `.claude/skills/stube-core-extension/SKILL.md` (web contract versioning next to the Rust contract); verify the architecture check passes for a module crate that depends on `stube-web-embed`.
@@ -65,7 +65,7 @@ Requires: core-foundation group 3 ("Configuration (`stube`)"); core-foundation g
 
 Requires: core-foundation group 5 ("Contributions registry and core pseudo-module (`stube-sdk`, `stube`)")
 
-- [ ] 9.1 Register the `WebBundle` validator (design D5 rules); prove with failing tests `validator::tests::refuses_contract_mismatch`, `refuses_svelte_mismatch_naming_both_versions`, `refuses_path_escape`, `refuses_missing_entry`, `refuses_foreign_module_id`, `refuses_unknown_background_slot`, `unbuilt_bundle_only_warns`.
+- [ ] 9.1 Register the `WebBundle` validator (design D5 rules); prove with failing tests `validator::tests::refuses_contract_mismatch`, `refuses_svelte_mismatch_naming_both_versions`, `refuses_path_escape`, `refuses_missing_entry`, `refuses_foreign_module_id`, `refuses_unknown_background_slot`, `unbuilt_bundle_only_warns`, `second_autostart_mini_player_only_warns`.
 - [ ] 9.2 Serve `/ui/modules/{id}/{file}` with the content-type allow-list and immutable caching, 404 for unknown files and instance-disabled modules; prove with failing tests `bundles::tests::entry_is_text_javascript_immutable`, `unknown_file_is_404`, `instance_disabled_module_is_404`.
 - [ ] 9.3 Serve `/manifest.webmanifest` and `/sw.js` from the shell build; prove with failing tests `pwa::tests::manifest_scope_and_start_url_are_root`, `pwa::tests::service_worker_is_no_cache`.
 
@@ -73,7 +73,7 @@ Requires: core-foundation group 5 ("Contributions registry and core pseudo-modul
 
 Requires: core-foundation group 17 ("Household modules: REST and MCP (`stube`)"); api-gateway group 7 ("stube-gateway: household binding and module enablement (scope `server`)"); identity group 14 ("Token verifier, revocation, introspection"); mcp-host group 6 ("Core tools and parity harness")
 
-- [ ] 10.1 `GET /api/v1/ui/manifest` (`RouteSpec`, `core:read`, `User` only) with build id, modules, surfaces, bundles, `authorized`, `system_apps` by role and flag, and features from discovery; prove with failing tests `tests/ui_manifest.rs::member_sees_enabled_modules_with_bundles`, `owner_gets_admin_system_app`, `missing_module_scope_marks_unauthorized`, `unbuilt_bundle_listed_with_reason`, `link_principal_is_forbidden`, `instance_admin_token_is_household_required`, `unauthenticated_is_401`.
+- [ ] 10.1 `GET /api/v1/ui/manifest` (`RouteSpec`, `core:read`, `User` only) with build id, `import_map` (byte-identical to the one in `index.html`), modules, surfaces, bundles, `authorized`, `system_apps` by role and flag, and features from discovery; prove with failing tests `tests/ui_manifest.rs::member_sees_enabled_modules_with_bundles`, `import_map_equals_shell_document`, `owner_gets_admin_system_app`, `missing_module_scope_marks_unauthorized`, `unbuilt_bundle_listed_with_reason`, `link_principal_is_forbidden`, `instance_admin_token_is_household_required`, `unauthenticated_is_401`.
 - [ ] 10.2 `ETag`, `Cache-Control: private, no-cache` and 304; prove with failing test `tests/ui_manifest.rs::matching_if_none_match_is_304`.
 - [ ] 10.3 REST-only check; prove with failing test `tests/parity.rs::no_ui_tools_and_module_list_matches_core_list_modules`.
 
@@ -131,7 +131,7 @@ Requires: client-architecture group 10 ("UI manifest endpoint"); client-architec
 ## 17. Shell implementation of `ModuleContext`
 
 - [ ] 17.1 `ctx.api.fetch` (same-origin, CSRF header, `Idempotency-Key` on unsafe methods, two retries with the same key) and step-up, admin and scope handling with the popup and `BroadcastChannel("stube-bff")`; prove with failing tests `api.test.ts::same_key_on_retry`, `csrf_header_only_on_unsafe_methods`, `step_up_problem_opens_dialog_then_retries_once`, `popup_blocked_falls_back_to_redirect_after_save`.
-- [ ] 17.2 Route, `navigate`, `onRouteChange`, window handle wiring (title, badge, close guard), `toast`, `signal`; prove with failing tests `context.test.ts::navigate_updates_route_and_deep_link`, `close_guard_false_keeps_window`, `signal_aborts_after_unmount`.
+- [ ] 17.2 Route, `navigate`, `onRouteChange`, window handle wiring (title, badge, close guard), `toast`, `signal`; prove with failing tests `context.test.ts::navigate_updates_route_and_deep_link`, `route_is_module_relative`, `close_guard_false_keeps_window`, `signal_aborts_after_unmount`.
 - [ ] 17.3 `ctx.objects.open` (resolve, deep link, `open_with` by MIME specificity, not-found toast) and `openModule`; prove with failing tests `objects.test.ts::open_with_prefers_specific_mime`, `invisible_object_toasts_not_found`, `single_window_module_is_focused`.
 
 ## 18. End-to-end harness and fixture modules
@@ -158,14 +158,14 @@ Requires: identity group 21 ("`/api/v1/me` endpoints")
 Requires: client-architecture group 11 ("Desktop state")
 
 - [ ] 21.1 Save 2 s after changes and on hide with `keepalive`; restore, dropping apps missing from the manifest and re-clamping; prove with failing tests `persist.test.ts::debounces_saves_by_2s`, `saves_on_visibility_hidden_with_keepalive`, `restore_drops_unknown_apps`, and e2e `e2e/desktop.spec.ts::layout_survives_reload`.
-- [ ] 21.2 URL sync with `replaceState`, deep-link opening, notice for apps not in the household; prove with failing tests `deeplink.test.ts::opens_module_route_from_app_path`, `unavailable_app_shows_notice`.
+- [ ] 21.2 URL sync with `replaceState`, deep-link opening, notice for apps not in the household, and `/?open=<global id>` (resolve, open, replace the URL); prove with failing tests `deeplink.test.ts::opens_module_route_from_app_path`, `unavailable_app_shows_notice`, `open_query_resolves_and_opens_window`, `open_query_for_invisible_object_toasts_not_found`, `open_query_is_removed_from_url`.
 - [ ] 21.3 Manifest refresh rules and the "Stube was updated" notice; "turned off" state for removed modules; prove with failing tests `updates.test.ts::changed_build_shows_reload_notice_without_reloading`, `removed_module_marks_windows_turned_off`.
 
 ## 22. Shared event stream
 
 Requires: jobs-and-events group 16 ("SSE stream basics"); jobs-and-events group 18 ("SSE resume, reset and CloudEvents")
 
-- [ ] 22.1 Leader election with Web Locks, relay over `BroadcastChannel("stube-events")`, takeover with the last id, per-tab fallback, `ctx.events.subscribe`, resync on `reset`; prove with failing tests `events.test.ts::one_stream_for_three_tabs`, `takeover_sends_last_event_id`, `falls_back_without_web_locks`, `reset_tells_subscribers_to_resync`.
+- [ ] 22.1 One `EventSource("/api/v1/events?types=dev.stube.core.notification.*")`, leader election with Web Locks, relay over `BroadcastChannel("stube-events")`, takeover with the last id, per-tab fallback, `ctx.events.subscribe`, resync on `reset`; prove with failing tests `events.test.ts::one_stream_for_three_tabs`, `takeover_sends_last_event_id`, `falls_back_without_web_locks`, `reset_tells_subscribers_to_resync`, `stream_requests_notification_types`, `cloudevents_reach_tray_not_modules`.
 
 ## 23. Keyboard model and accessibility
 
@@ -184,6 +184,8 @@ Requires: client-architecture group 18 ("End-to-end harness and fixture modules"
 Requires: client-architecture group 18 ("End-to-end harness and fixture modules")
 
 - [ ] 25.1 `ctx.background.start/stop/running`, `surface.onInput`, slot replacement, undeclared-surface failure, host region in the dock and above the compact bottom bar; prove with failing tests `background.test.ts::start_twice_delivers_input_without_remount`, `other_module_replaces_surface`, `undeclared_surface_rejects`, and e2e `e2e/mini-player.spec.ts::surface_survives_closing_last_window`.
+- [ ] 25.2 `ctx.progress` with the tray button and popover listing tasks (shown while a task runs, also without `features.notifications`), entries kept after the window closes and removed on `null`; prove with failing tests `progress.test.ts::task_survives_window_close`, `null_removes_entry`, `indeterminate_without_total`, `tray_button_only_while_task_runs_without_notifications`.
+- [ ] 25.3 `autostart` surfaces mounted at boot without a window; prove with failing tests `background.test.ts::autostart_mounts_after_manifest_without_window`, `autostart_surface_may_close_itself`, and e2e `e2e/mini-player.spec.ts::autostart_shows_restored_player_after_reload`.
 
 ## 26. Compact mode
 
@@ -206,15 +208,16 @@ Requires: client-architecture group 18 ("End-to-end harness and fixture modules"
 Requires: core-foundation group 19 ("Object resolution (`stube-sdk`, `stube`)"); core-foundation group 20 ("Settings (`stube-sdk`, `stube-db`, `stube`)")
 
 - [ ] 29.1 Amendment C2: `include=schema` on `GET /api/v1/settings/{module}` and `include_schema` on `core_get_settings`; prove with failing tests `tests/settings_api.rs::include_schema_returns_compiled_schemas`, `include_schema_link_principal_is_forbidden`, `include_schema_module_off_is_404`, `tests/parity.rs::core_get_settings_with_schema_matches_rest`.
-- [ ] 29.2 Amendment C3: deep-link format and `stube_sdk::testing::assert_deep_links_match_surface`; prove with failing tests `testing::tests::deep_link_outside_surface_routes_fails`, `testing::tests::deep_link_with_other_module_prefix_fails`.
+- [ ] 29.2 Amendment C3: module-qualified `ClientSurface` routes checked by the validator, deep-link format and `stube_sdk::testing::assert_deep_links_match_surface`; prove with failing tests `surface::tests::route_without_module_prefix_is_refused`, `testing::tests::deep_link_outside_surface_routes_fails`, `testing::tests::deep_link_with_other_module_prefix_fails`.
 
 ## 30. Settings app
 
-Requires: identity group 15 ("Personal access tokens and app passwords"); identity group 21 ("`/api/v1/me` endpoints"); core-foundation group 21 ("Exports (`stube-sdk`, `stube-db`, `stube`)"); client-architecture group 29 ("Core amendments for settings schemas and deep links")
+Requires: identity group 15 ("Personal access tokens and app passwords"); identity group 21 ("`/api/v1/me` endpoints"); core-foundation group 21 ("Exports (`stube-sdk`, `stube-db`, `stube`)"); client-architecture group 29 ("Core amendments for settings schemas and deep links"); blob-storage group 14 ("Quotas, usage API and MCP tool")
 
 - [ ] 30.1 Profile, Security (passkeys with WebAuthn, password with TOTP, recovery codes, linked identities), Sessions and devices (current one marked); prove with failing tests `settings/security.test.ts::passkey_registration_needs_step_up_then_succeeds`, `settings/sessions.test.ts::marks_current_and_ends_other`, and e2e `e2e/settings.spec.ts::end_other_session_signs_it_out`.
 - [ ] 30.2 App passwords and tokens (shown once, protocol URLs from discovery), Households (switch, leave, create when allowed), My data (export, delete account); prove with failing tests `settings/app-passwords.test.ts::secret_shown_once_with_music_url`, `settings/households.test.ts::leave_calls_delete_own_membership`, and e2e `e2e/settings.spec.ts::app_password_after_step_up_keeps_windows`.
 - [ ] 30.3 Appearance (theme, contrast, motion, dock position into desktop `preferences`), Notifications toggle placeholder (hidden without `features.web_push`), Apps (module settings through `SchemaForm`, household read-only without manage); prove with failing tests `settings/appearance.test.ts::dark_theme_applies_and_persists`, `settings/apps.test.ts::member_household_section_read_only`, `settings/apps.test.ts::forbidden_patch_shows_problem_title`, and e2e `e2e/axe.spec.ts::settings_views_have_no_violations`.
+- [ ] 30.4 Storage section: the caller's usage meter from `GET /api/v1/storage/usage` (used, reserved, quota or "No limit"; household totals only when present); prove with failing tests `settings/storage.test.ts::meter_shows_used_of_quota`, `settings/storage.test.ts::no_limit_without_quota`, `settings/storage.test.ts::member_sees_no_household_totals`, `settings/storage.test.ts::problem_title_on_failure`.
 
 ## 31. Admin app: household
 
@@ -232,12 +235,9 @@ Requires: api-gateway group 11 ("Sealed cursors (scope `server`)"); identity gro
 
 ## 33. Invitations by email
 
-Requires: identity group 22 ("`/api/v1/household`: household, members, invitations")
+Requires: identity group 22 ("`/api/v1/household`: household, members, invitations"); notifications-and-outbound group 14 ("Identity: `AccountContacts` and invitation email"); client-architecture group 31 ("Admin app: household")
 
-Depends on `notifications-and-outbound` for the `mail` provider (design.md, Cross-change needs); tests use a fake `mail` provider until it lands.
-
-- [ ] 33.1 Amendment I6: optional `email` on `POST /api/v1/household/invitations`; prove with failing tests `tests/invitations.rs::email_invitation_sends_one_mail`, `retry_with_same_key_sends_no_second_mail`, `without_mail_is_409_and_creates_nothing`, `member_with_email_is_403_and_sends_nothing`.
-- [ ] 33.2 Email field in the Admin invitation form when mail is available; prove with failing test `admin/invitations.test.ts::email_field_hidden_without_mail`.
+- [ ] 33.2 Optional email field in the Admin invitation form: `email: "queued"` confirms the queued email, 503 `urn:stube:problem:mail:not-configured` shows the problem's title and keeps the form, a retry reuses the `Idempotency-Key`; prove with failing tests `admin/invitations.test.ts::queued_email_is_confirmed`, `admin/invitations.test.ts::mail_not_configured_shows_problem_and_keeps_form`, `admin/invitations.test.ts::email_retry_reuses_idempotency_key`.
 
 ## 34. Search app and launcher results
 
@@ -248,18 +248,55 @@ Requires: search-and-activity group 10 ("Search REST, MCP and discovery")
 
 ## 35. Notifications tray and Web Push
 
-Depends on `notifications-and-outbound` for the in-app notification API, its `StateChange` collection, push subscription endpoints and the VAPID key (design.md, Cross-change needs); until it lands the tray stays hidden behind `features.notifications`.
+Requires: notifications-and-outbound group 17 ("`stube-notify`: list and detail over REST"); notifications-and-outbound group 18 ("`stube-notify`: read and dismiss over REST"); notifications-and-outbound group 19 ("`stube-notify`: preferences"); notifications-and-outbound group 24 ("Web Push: keys, discovery and subscription REST"); notifications-and-outbound group 27 ("Per-recipient event stream end to end"); client-architecture group 22 ("Shared event stream"); client-architecture group 25 ("Background surfaces and mini-player host")
 
-- [ ] 35.1 Tray (unread count, list, mark read, mark all, open object, toast on new unread), hidden without the feature; prove with failing tests `tray.test.ts::new_notification_increments_count_and_toasts`, `open_marks_read_and_opens_deep_link`, `hidden_without_feature`.
-- [ ] 35.2 Service worker push and click handling (same-origin `/app/` only) and the Settings toggle that asks for permission only on click; prove with failing tests `sw.test.ts::foreign_link_opens_root`, `sw.test.ts::focuses_existing_tab`, `settings/notifications.test.ts::no_permission_prompt_without_click`.
+- [ ] 35.1 Notifications in the tray (unread count from `dev.stube.core.notification.*` CloudEvent data, list, mark read, mark all, dismiss, open object, toast on new unread), hidden without the feature; prove with failing tests `tray.test.ts::created_event_increments_count_and_toasts`, `read_event_from_other_tab_updates_count`, `open_marks_read_and_opens_deep_link`, `hidden_without_feature`, `other_members_notifications_do_not_appear`.
+- [ ] 35.2 `/?notifications=<id>` opens the tray with that notification focused and is removed from the URL; prove with failing tests `deeplink.test.ts::notifications_query_opens_tray`, `deeplink.test.ts::unknown_notification_opens_tray_without_focus`.
+- [ ] 35.3 Service worker push and click handling (same-origin `/app/…`, `/?open=` and `/?notifications=` only; anything else opens `/`) and the Settings toggle that asks for permission only on click; prove with failing tests `sw.test.ts::foreign_link_opens_root`, `sw.test.ts::open_query_is_allowed`, `sw.test.ts::other_root_query_opens_root`, `sw.test.ts::focuses_existing_tab`, `settings/notifications.test.ts::no_permission_prompt_without_click`.
 
 ## 36. OpenAPI document and generated clients
 
 Requires: api-gateway group 17 ("Client generation, stube_core switch, CI (scopes `sdk`, `ci`)")
 
-- [ ] 36.1 Regenerate the Dart client and the TypeScript types for the endpoints of groups 10, 11, 29, 32 and 33, and update `stube_core` callers if any; verify `make api-check` and `dart test` in `clients/packages/stube_core` pass.
+- [ ] 36.1 Regenerate the Dart client and the TypeScript types for the endpoints of groups 10, 11, 29, 32, 38 and 41, and update `stube_core` callers if any; verify `make api-check` and `dart test` in `clients/packages/stube_core` pass.
 
 ## 37. Verify skill and integration
 
-- [ ] 37.1 Extend `.claude/skills/verify/SKILL.md`: check `GET /` (CSP with import-map hash), `/ui/modules/<id>/<entry>` from the manifest, `GET /api/v1/ui/manifest` with a `stube admin token`, and `GET /bff/session` answering 401 without a cookie; verify by running the skill against a throwaway server.
+- [ ] 37.1 Extend `.claude/skills/verify/SKILL.md`: check `GET /` (CSP with import-map hash), `/ui/modules/<id>/<entry>` from the manifest, `GET /api/v1/ui/manifest` with a `stube admin token`, `GET /bff/session` answering 401 without a cookie, `GET /s/` with the share page's headers, and `POST /bff/handoff` answering 401 without a bearer token; verify by running the skill against a throwaway server.
 - [ ] 37.2 Run `make check` (including `web-check`, `tokens-check` and `api-check`), the Playwright suite and the project `verify` skill; all pass.
+
+## 38. Public share page
+
+Requires: authorization group 12 ("Share links: redemption"); identity group 25 ("Share-link tokens"); client-architecture group 9 ("`stube-web`: bundle serving and validation"); client-architecture group 17 ("Shell implementation of `ModuleContext`")
+
+- [ ] 38.1 Amendment Z1: the redeem response carries `token_type`, `expires_in`, `object` and `role` next to `access_token`; prove with failing test `tests/share_links.rs::redeem_response_names_object_and_role`.
+- [ ] 38.2 Serve `GET /s/` (`share.html`, CSP with the import-map hash, `Referrer-Policy: no-referrer`, `X-Robots-Tag: noindex`) and `GET /ui/link-entry/{id}` (bundle metadata, 404 for unknown, instance-disabled and unbuilt modules); prove with failing tests `share_page::tests::headers_match_shell_with_no_referrer`, `share_page::tests::link_entry_matches_manifest_bundle`, `share_page::tests::link_entry_for_disabled_module_is_404`.
+- [ ] 38.3 Share-page entry: redeem from the fragment with `credentials: "omit"`, password form on 401 `password_required`, 429 with `Retry-After`, 404 "not available", token, link token and password in memory only, renewal 60 s before expiry; prove with failing tests `share/redeem.test.ts::password_prompt_on_401`, `rate_limited_disables_form_until_retry_after`, `not_found_shows_unavailable`, `token_never_in_storage_cookie_or_url`, `renews_before_expiry`, `failed_renewal_unmounts`.
+- [ ] 38.4 Link context (D27): `session.kind = "link"`, fullscreen window, bearer `api.fetch` without CSRF header, `objects.open` limited to the link's module as an `open` intent, `openModule` and `background.start` reject, `dnd.pointerDrag` false; prove with failing tests `share/context.test.ts::api_fetch_sends_bearer_link_token`, `open_of_other_module_rejects`, `open_of_same_module_sets_intent`, `background_start_rejects`, and e2e `e2e/share.spec.ts::password_link_mounts_fixture_module_in_link_mode`, `e2e/share.spec.ts::signed_in_visitor_cookie_is_not_used`.
+- [ ] 38.5 Update `.claude/skills/stube-ui/SKILL.md` (link mode via `session.kind`) and the verify skill (`GET /s/`); verify `e2e/axe.spec.ts::share_page_has_no_violations` passes.
+
+## 39. Webview session handoff
+
+Requires: identity group 17 ("Token exchange and service accounts"); client-architecture group 12 ("Identity amendments for the web client"); client-architecture group 15 ("BFF refresh, switching, step-up and sign-out")
+
+- [ ] 39.1 Amendment I7: `WebTokenService::exchange_handoff` and `parent_sid` on refresh families, with cascading revocation; prove with failing tests `tests/web_token_service.rs::handoff_family_is_new_and_linked`, `tests/web_token_service.rs::revoking_parent_revokes_child`, `tests/web_token_service.rs::child_never_gets_instance_admin`.
+- [ ] 39.2 Migration `core/web` 3 (`core.web_handoffs`) and `POST /bff/handoff`; prove with failing tests `tests/handoff.rs::app_token_gets_code_stored_hashed`, `web_client_token_is_403_forbidden`, `token_without_core_read_is_403_forbidden`, `link_principal_is_403_forbidden`, `no_bearer_is_401_unauthenticated`, `eleventh_code_in_a_minute_is_429_rate_limited`, `retry_with_same_idempotency_key_mints_new_code`.
+- [ ] 39.3 `GET /bff/handoff` (single use, 60 s, `Sec-Fetch-Site` rule, validated `return_to` including `/bff/handoff/done`) and the expired-code page; prove with failing tests `tests/handoff.rs::code_sets_cookie_and_redirects`, `second_use_renders_expired_page`, `code_after_60_s_is_refused`, `cross_site_load_sets_nothing`, `foreign_return_to_falls_back_to_root`, `app_sign_out_ends_web_session`, `sweeper_deletes_expired_codes`.
+- [ ] 39.4 Contract statement for hosts: `@stube/sdk/testing` gains a host conformance suite that fails when a host answers any member other than `dnd.draggable` or `dnd.dropTarget` as unsupported; prove with failing tests `host-conformance.test.ts::shell_context_passes`, `host-conformance.test.ts::unsupported_offer_fails`, `host-conformance.test.ts::numeric_contract_version_fails`.
+
+## 40. Admin app: system, mail and external storage
+
+Requires: distribution group 10 ("Admin system endpoints"); notifications-and-outbound group 13 ("`stube-mail`: admin REST"); client-architecture group 32 ("Instance storage overview and Admin app: instance")
+TODO-REQUIRES: files ("External mounts: instance administration")
+
+- [ ] 40.1 System section and the key-backup banner on every instance section (status, `rollback_window_ends_at`, acknowledgement with step-up and one retry with the same `Idempotency-Key`, 409 reload); prove with failing tests `admin/system.test.ts::banner_until_acknowledged`, `admin/system.test.ts::step_up_then_retry_with_same_key`, `admin/system.test.ts::conflict_reloads_status`, `admin/system.test.ts::household_owner_sees_forbidden_title`.
+- [ ] 40.2 Mail section (status without credentials, test email with step-up, 502 `mail:delivery-failed` reason and 503 `mail:not-configured` titles); prove with failing tests `admin/mail.test.ts::shows_counts_and_no_password`, `admin/mail.test.ts::delivery_failed_shows_reason`, `admin/mail.test.ts::not_configured_shows_problem_title`.
+- [ ] 40.3 External storage section (mounts without host paths, allowed households as a multi-select, config households locked, `PUT` with an `Idempotency-Key`, hidden on 404); prove with failing tests `admin/mounts.test.ts::lists_mounts_without_host_path`, `admin/mounts.test.ts::config_households_are_locked`, `admin/mounts.test.ts::save_retries_with_same_key`, `admin/mounts.test.ts::hidden_when_files_absent`, `admin/mounts.test.ts::household_owner_sees_forbidden_title`, and e2e `e2e/admin.spec.ts::allow_mount_for_household_after_admin_popup`.
+
+## 41. Household Apps admin: content access
+
+Requires: client-architecture group 10 ("UI manifest endpoint"); client-architecture group 31 ("Admin app: household")
+TODO-REQUIRES: files ("Manifest declaration `content_reads`")
+
+- [ ] 41.1 `content_reads` on each module entry of the UI manifest; prove with failing tests `tests/ui_manifest.rs::lists_content_reads_from_module_manifest` and `tests/ui_manifest.rs::content_reads_empty_when_undeclared`.
+- [ ] 41.2 The household Apps admin shows each app's `content_reads` as the apps whose content it may read; prove with failing tests `admin/apps.test.ts::shows_content_reads_of_photos` and `admin/apps.test.ts::no_content_line_when_empty`.

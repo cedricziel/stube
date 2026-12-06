@@ -40,7 +40,7 @@ Each window's module content SHALL render inside its own shadow root with the bu
 
 ### Requirement: The module context is window-aware
 
-`ModuleContext` SHALL provide the contract version, module id and version, base path, session information, API access, theme state, route and route changes, navigation within the window, the window handle (id, presentation, state, title and badge setters, focus, close, close guard), object opening, drag and drop, background control, event subscriptions, toasts and an abort signal.
+`ModuleContext` SHALL provide the contract version as a string, module id and version, base path, session information with its kind, API access, theme state, route and route changes, navigation within the window, the window handle (id, presentation, state, title and badge setters, focus, close, close guard), object opening, drag and drop, background control, progress reporting, event subscriptions, toasts and an abort signal.
 
 #### Scenario: Set the title
 
@@ -56,6 +56,34 @@ Each window's module content SHALL render inside its own shadow root with the bu
 
 - **WHEN** a Files window calls `ctx.navigate("/folder/<id>")`
 - **THEN** its route changes, its `onRouteChange` handlers run, and the deep link of the focused window becomes `/app/files/folder/<id>`
+
+### Requirement: Client routes are module-qualified
+
+`ClientSurface` routes, `open_with` routes and object deep links SHALL start with `/<module id>/`, and the web URL of a deep link SHALL be `<public_url>/app<deep_link>`. Inside a window, `ctx.route.path` and `ctx.navigate` SHALL be module-relative, with the host removing and adding the module prefix.
+
+#### Scenario: Route without the module prefix
+
+- **WHEN** Files declares the client route `/folder/{id}`
+- **THEN** startup fails naming the module and the route
+
+#### Scenario: Route handed to the module
+
+- **WHEN** a member opens `/app/files/folder/<id>`
+- **THEN** the Files window's `ctx.route.path` is `/folder/<id>`
+
+### Requirement: Every host implements the whole context
+
+The web shell, the share page and the mobile General app SHALL implement every `ModuleContext` member of the contract version they report. A host MAY answer only `dnd.draggable` and `dnd.dropTarget` as unsupported, with `ctx.dnd.pointerDrag` false; `dnd.offer` SHALL work in every host with more than one window.
+
+#### Scenario: Host without pointer dragging
+
+- **WHEN** a Files window in the General app calls `ctx.dnd.draggable`
+- **THEN** the call returns a no-op handle, `ctx.dnd.pointerDrag` is false, and `ctx.dnd.offer` still opens "Send to…"
+
+#### Scenario: Host conformance
+
+- **WHEN** a host's context answers `ctx.events.subscribe` as unsupported or reports a numeric `contractVersion`
+- **THEN** the host conformance suite of `@stube/sdk/testing` fails
 
 ### Requirement: Objects open in the module that owns them
 
@@ -161,12 +189,22 @@ The server SHALL serve each bundle file at `/ui/modules/<id>/<file>` without aut
 
 ### Requirement: The UI manifest lists the household's web apps
 
-`GET /api/v1/ui/manifest` SHALL return, for a `User` principal, the build id, contract and runtime versions, the household, each module enabled for the household with its client surface, bundle and whether the token holds its read scope, the permitted system apps, and feature flags.
+`GET /api/v1/ui/manifest` SHALL return, for a `User` principal, the build id, contract and runtime versions, the shell's import map, the household, each module enabled for the household with its client surface, bundle, declared content reads and whether the token holds its read scope, the permitted system apps, and feature flags.
 
 #### Scenario: Member's manifest
 
 - **WHEN** a `member` of a household with Files and Photos enabled and Music disabled requests the manifest
 - **THEN** it lists Files and Photos with their bundles, omits Music, and lists the `search` and `settings` system apps but not `admin`
+
+#### Scenario: Import map for other hosts
+
+- **WHEN** the General app reads the manifest
+- **THEN** its `import_map` is identical to the import map in the shell document of the same build
+
+#### Scenario: Content reads listed
+
+- **WHEN** Photos declares `content_reads: ["files/file"]` and a member requests the manifest
+- **THEN** the Photos entry lists `content_reads` `["files/file"]`
 
 #### Scenario: Owner sees Admin
 
