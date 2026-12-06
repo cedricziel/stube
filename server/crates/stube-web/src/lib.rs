@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use http::HeaderValue;
 
+mod bff;
 pub mod config;
 mod serve;
 pub mod shell;
@@ -48,9 +49,10 @@ impl Web {
         &self.state.shell
     }
 
-    /// `GET /`, `GET /app/{*path}` and `GET /assets/{*file}`; no authentication, since
-    /// they serve code, not data.
+    /// `GET /`, `GET /app/{*path}` and `GET /assets/{*file}`, which need no
+    /// authentication since they serve code, not data; and the BFF's `GET /bff/session`
+    /// and `GET /bff/login`, both signed out until web sessions exist.
     pub fn router(&self) -> axum::Router {
-        serve::router(Arc::clone(&self.state))
+        serve::router(Arc::clone(&self.state)).merge(bff::router())
     }
 }

@@ -67,3 +67,35 @@ async fn shell_served_at_root_without_auth() {
     }
     running.shutdown().await.unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn bff_session_without_cookie_is_signed_out() {
+    let db = TestDb::new().await.unwrap();
+    let dir = TempDir::new().unwrap();
+    let addr = format!("127.0.0.1:{}", closed_port());
+    let loaded = server::load(&sources(&base_env(&db, &addr), &dir), Vec::new()).unwrap();
+    let running = serve(loaded, Router::new());
+    wait_ready(&addr).await;
+
+    let response = {
+        let addr = addr.clone();
+        tokio::task::spawn_blocking(move || get(&addr, "/bff/session").unwrap())
+            .await
+            .unwrap()
+    };
+    assert!(response.starts_with("HTTP/1.1 401"), "{response}");
+    assert_eq!(header(&response, "cache-control"), Some("no-store"));
+    assert!(
+        response.contains("urn:stube:problem:unauthenticated"),
+        "{response}"
+    );
+    // The shell's redirect target exists, and follows no return target yet.
+    let login = tokio::task::spawn_blocking(move || {
+        get(&addr, "/bff/login?return_to=%2Fapp%2Ffiles").unwrap()
+    })
+    .await
+    .unwrap();
+    assert!(login.starts_with("HTTP/1.1 503"), "{login}");
+    assert_eq!(header(&login, "location"), None);
+    running.shutdown().await.unwrap();
+}
