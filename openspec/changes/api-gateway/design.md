@@ -154,7 +154,7 @@ pub trait Idempotency: Send + Sync {
 }
 ```
 
-`IdemTicket` carries the row key and the `lock_token`. Callers without a household never reach it (the layer skips; `begin` returns `Problem` `household-required` defensively).
+`IdemTicket` is opaque to callers; the implementation stores its row key, `lock_token` and (for sealed routes) the in-memory key value in it and downcasts them back. Callers without a household never reach it (the layer skips; `begin` returns `Problem` `household-required` defensively).
 
 Migration `core/stube-gateway 0001_idempotency_keys.sql` (forward-only, R23):
 

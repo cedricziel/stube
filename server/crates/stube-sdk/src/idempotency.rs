@@ -2,11 +2,11 @@
 //! client's `Idempotency-Key` and replays it on retry. REST uses it through the gateway;
 //! other transports (MCP tool calls) call it with their own fingerprint.
 
+use std::any::Any;
+
 use axum::body::Bytes;
-use uuid::Uuid;
 
 use crate::BoxFuture;
-use crate::ids::HouseholdId;
 use crate::principal::Principal;
 use crate::problem::Problem;
 
@@ -44,76 +44,34 @@ pub enum IdemBegin {
     Replay(StoredResponse),
 }
 
-/// The right to complete one key's record, held while its request runs. A ticket
-/// superseded by a takeover completes nothing.
-#[derive(Debug)]
-pub struct IdemTicket {
-    household_id: HouseholdId,
-    principal_id: Uuid,
-    client_id: String,
-    key_hash: [u8; 32],
-    lock_token: Uuid,
-    sealing: Option<String>,
-}
+/// The right to complete one key's record, held while its request runs; a ticket
+/// superseded by a takeover completes nothing. Opaque to callers: only the
+/// [`Idempotency`] implementation that issued it reads what it holds.
+pub struct IdemTicket(Box<dyn Any + Send + Sync>);
 
 impl IdemTicket {
-    /// A ticket for the record with this key, locked by `lock_token`; `sealing` holds
-    /// the key value when the response is stored sealed. Host only.
+    /// Wraps the implementation's record of the lock it holds. Host only.
     #[doc(hidden)]
     #[cfg(any(test, feature = "core-mint"))]
     #[must_use]
-    pub fn new(
-        household_id: HouseholdId,
-        principal_id: Uuid,
-        client_id: String,
-        key_hash: [u8; 32],
-        lock_token: Uuid,
-        sealing: Option<String>,
-    ) -> Self {
-        Self {
-            household_id,
-            principal_id,
-            client_id,
-            key_hash,
-            lock_token,
-            sealing,
-        }
+    pub fn new<T: Any + Send + Sync>(state: T) -> Self {
+        Self(Box::new(state))
     }
 
-    /// The household of the record.
-    #[must_use]
-    pub const fn household_id(&self) -> HouseholdId {
-        self.household_id
+    /// The implementation's record, if this ticket holds a `T`; only the implementation
+    /// can name `T`.
+    ///
+    /// # Errors
+    ///
+    /// The ticket, unchanged, when it holds another type.
+    pub fn downcast<T: Any + Send + Sync>(self) -> Result<T, Self> {
+        self.0.downcast::<T>().map(|state| *state).map_err(Self)
     }
+}
 
-    /// The account id, or link id for link principals.
-    #[must_use]
-    pub const fn principal_id(&self) -> Uuid {
-        self.principal_id
-    }
-
-    /// The client id of the token.
-    #[must_use]
-    pub fn client_id(&self) -> &str {
-        &self.client_id
-    }
-
-    /// SHA-256 of the key value.
-    #[must_use]
-    pub const fn key_hash(&self) -> &[u8; 32] {
-        &self.key_hash
-    }
-
-    /// The lock this ticket holds.
-    #[must_use]
-    pub const fn lock_token(&self) -> Uuid {
-        self.lock_token
-    }
-
-    /// The key value, kept in memory only, when the response is stored sealed.
-    #[must_use]
-    pub fn sealing_key(&self) -> Option<&str> {
-        self.sealing.as_deref()
+impl std::fmt::Debug for IdemTicket {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("IdemTicket(..)")
     }
 }
 
@@ -141,4 +99,16 @@ pub trait Idempotency: Send + Sync {
 
     /// Drops the record of a request that failed, so a retry runs again.
     fn abandon(&self, ticket: IdemTicket) -> BoxFuture<'_, ()>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ticket_returns_only_the_state_it_holds() {
+        let ticket = IdemTicket::new(42_u32);
+        let ticket = ticket.downcast::<String>().unwrap_err();
+        assert_eq!(ticket.downcast::<u32>().unwrap(), 42);
+    }
 }

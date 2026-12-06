@@ -16,10 +16,8 @@ pub const MAX_LIMIT: u32 = 200;
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct PageRequest {
     /// The `next_cursor` of the previous page; absent for the first page.
-    #[serde(default)]
     pub cursor: Option<String>,
     /// The requested page size.
-    #[serde(default)]
     pub limit: Option<u32>,
 }
 
