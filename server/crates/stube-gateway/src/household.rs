@@ -31,8 +31,12 @@ use crate::table::RouteEntry;
 const STATUS_TTL: Duration = Duration::from_secs(30);
 
 /// Past this many cached statuses, expired ones are dropped before a new one is stored;
-/// if none has expired, the cache starts over.
+/// if none has expired, the new one is not stored (the cached ones keep serving).
 const MAX_CACHED: usize = 10_000;
+
+/// How long the household and module lookups may take together; their store is a
+/// database, which may stall, and they run outside the route's timeout.
+const LOOKUP_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Whether a principal's household still accepts it.
 pub(crate) trait HouseholdStatus: Send + Sync {
@@ -130,7 +134,8 @@ impl HouseholdBinding {
     }
 
     /// Whether `household` accepts `account`'s requests, from the cache when it is
-    /// fresh. Failures are not cached.
+    /// fresh. Failures are not cached. Keyed per account because the membership
+    /// check (group 18) answers per account.
     async fn active(
         &self,
         household: HouseholdId,
@@ -148,11 +153,10 @@ impl HouseholdBinding {
         if let Ok(mut cache) = self.cache.lock() {
             if cache.len() >= MAX_CACHED {
                 cache.retain(|_, (read, _)| now.saturating_duration_since(*read) < STATUS_TTL);
-                if cache.len() >= MAX_CACHED {
-                    cache.clear();
-                }
             }
-            cache.insert(key, (now, active));
+            if cache.len() < MAX_CACHED {
+                cache.insert(key, (now, active));
+            }
         }
         Ok(active)
     }
@@ -186,22 +190,46 @@ async fn bind(binding: &HouseholdBinding, request: Request, next: Next) -> Respo
         PrincipalKind::User | PrincipalKind::Agent => principal.account_id(),
         _ => None,
     };
-    match binding.active(household, account).await {
-        Ok(true) => {}
-        Ok(false) => {
+    let checked = tokio::time::timeout(
+        LOOKUP_TIMEOUT,
+        check(binding, household, account, entry.owner),
+    )
+    .await
+    .unwrap_or_else(|_| {
+        tracing::error!(route = ?crate::auth::template(&request), "household binding timed out");
+        Err(Problem::core(CoreProblem::Internal))
+    });
+    match checked {
+        Ok(Binding::Accepted) => next.run(request).await,
+        Ok(Binding::HouseholdGone) => {
             let app_passwords = entry.meta.auth == AuthMethods::BearerOrAppPassword;
-            return challenge(app_passwords, Some("invalid_token"));
+            challenge(app_passwords, Some("invalid_token"))
         }
-        Err(problem) => return rejection(problem),
+        Ok(Binding::ModuleOff) => rejection(Problem::core(CoreProblem::NotFound)),
+        Err(problem) => rejection(problem),
     }
-    if entry.owner != CORE_ID {
-        match binding.modules.is_enabled(household, entry.owner).await {
-            Ok(true) => {}
-            Ok(false) => return rejection(Problem::core(CoreProblem::NotFound)),
-            Err(problem) => return rejection(problem),
-        }
+}
+
+/// The outcome of the household binding.
+enum Binding {
+    Accepted,
+    HouseholdGone,
+    ModuleOff,
+}
+
+async fn check(
+    binding: &HouseholdBinding,
+    household: HouseholdId,
+    account: Option<AccountId>,
+    owner: &str,
+) -> Result<Binding, Problem> {
+    if !binding.active(household, account).await? {
+        return Ok(Binding::HouseholdGone);
     }
-    next.run(request).await
+    if owner != CORE_ID && !binding.modules.is_enabled(household, owner).await? {
+        return Ok(Binding::ModuleOff);
+    }
+    Ok(Binding::Accepted)
 }
 
 #[cfg(test)]
@@ -570,5 +598,130 @@ mod tests {
 
         let (status, _, body) = send(app, "GET", &path, &[("authorization", "Bearer b")]).await;
         assert_eq!((status, body.as_str()), (StatusCode::OK, "B's note"));
+    }
+
+    /// A household status source that answers `answer` after `delay`.
+    struct FixedStatus {
+        answer: Result<bool, Problem>,
+        delay: Duration,
+    }
+
+    impl HouseholdStatus for FixedStatus {
+        fn active(
+            &self,
+            _: HouseholdId,
+            _: Option<AccountId>,
+        ) -> BoxFuture<'_, Result<bool, Problem>> {
+            Box::pin(async move {
+                tokio::time::sleep(self.delay).await;
+                self.answer.clone()
+            })
+        }
+    }
+
+    /// The pipeline over a database-free binding answering `answer` after `delay`, with
+    /// a `files` REST and protocol route; token `hh` has a household, `admin` has none.
+    fn fake_app(answer: Result<bool, Problem>, delay: Duration) -> Router {
+        let modules = vec![TestModule::new("files", |c| {
+            c.add(RouteSpec::new(
+                1,
+                Method::GET,
+                "/items",
+                get(|| async { "items" }),
+                Operation::new(),
+            ))
+            .add(ProtocolSpec::new(
+                "/dav/files/{*path}",
+                any(|| async { "dav" }),
+            ));
+        })];
+        let admin = Principal::mint(
+            PrincipalKind::User,
+            Jti::new("admin"),
+            ["files:read", "instance:admin"].into_iter().collect(),
+        )
+        .with_account_id(stube_sdk::Id::new());
+        let verifiers = Verifiers::builder()
+            .token(Arc::new(
+                FakeVerifier::default()
+                    .accept("hh", member_of(HouseholdId::new()))
+                    .accept("admin", admin),
+            ))
+            .app_password(Arc::new(FakeAppPasswordVerifier::default()))
+            .build()
+            .unwrap();
+        let binding = HouseholdBinding::with_status(
+            Arc::new(FixedStatus { answer, delay }),
+            crate::testing::binding().modules,
+        );
+        with_error_rendering(
+            RouteTable::build(&contributions(modules).unwrap())
+                .unwrap()
+                .router(&crate::testing::ctx, &verifiers, &binding),
+        )
+    }
+
+    #[tokio::test]
+    async fn principal_without_household_is_not_bound() {
+        let app = fake_app(Ok(false), Duration::ZERO);
+        let (status, _, body) = send(
+            app,
+            "GET",
+            "/api/files/v1/items",
+            &[("authorization", "Bearer admin")],
+        )
+        .await;
+        assert_eq!((status, body.as_str()), (StatusCode::OK, "items"));
+    }
+
+    #[tokio::test]
+    async fn gone_household_on_protocol_route_challenges_basic_and_bearer() {
+        let app = fake_app(Ok(false), Duration::ZERO);
+        let request = http::Request::builder()
+            .method("PROPFIND")
+            .uri("/dav/files/a")
+            .header("authorization", "Bearer hh")
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let response = tower::ServiceExt::oneshot(app, request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        let challenges: Vec<_> = response
+            .headers()
+            .get_all(WWW_AUTHENTICATE)
+            .iter()
+            .map(|v| v.to_str().unwrap().to_owned())
+            .collect();
+        assert!(
+            challenges[0].starts_with("Basic realm=\"stube\""),
+            "{challenges:?}"
+        );
+        assert_eq!(challenges[1], "Bearer error=\"invalid_token\"");
+    }
+
+    #[tokio::test]
+    async fn failed_status_lookup_passes_its_problem() {
+        let app = fake_app(Err(Problem::core(CoreProblem::NotReady)), Duration::ZERO);
+        let (status, _, body) = send(
+            app,
+            "GET",
+            "/api/files/v1/items",
+            &[("authorization", "Bearer hh")],
+        )
+        .await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+        assert!(body.contains("urn:stube:problem:not-ready"), "{body}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stalled_status_lookup_is_500_internal() {
+        let app = fake_app(Ok(true), Duration::from_secs(3600));
+        let (status, _, body) = send(
+            app,
+            "GET",
+            "/api/files/v1/items",
+            &[("authorization", "Bearer hh")],
+        )
+        .await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
     }
 }
