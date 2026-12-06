@@ -15,6 +15,7 @@
   import Launcher from "./launcher/Launcher.svelte";
   import { type LoaderOptions, ModuleLoader } from "./loader/loader.ts";
   import ModuleView from "./loader/ModuleView.svelte";
+  import { systemModule } from "./system.ts";
 
   let {
     booted,
@@ -39,8 +40,8 @@
   let launcher = $state(false);
 
   function openApp(app: LauncherApp): void {
-    if (app.module) shell.windows.open(app.module);
-    // System apps arrive with groups 30 to 34.
+    const module = app.module ?? systemModule(app);
+    if (module) shell.windows.open(module);
     else shell.toasts.show(`${app.name} is not available yet.`);
   }
   const settings = $derived(apps.find((app) => app.id === "system:settings"));
