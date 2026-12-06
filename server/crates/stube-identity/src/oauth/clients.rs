@@ -127,6 +127,12 @@ pub struct Client {
 }
 
 impl Client {
+    /// Whether the client is registered for `grant_type`.
+    #[must_use]
+    pub fn may_use(&self, grant_type: &str) -> bool {
+        self.grant_types.iter().any(|g| g == grant_type)
+    }
+
     /// Whether the authorization request's `redirect_uri` matches one this
     /// client registered: exactly for first-party clients, whose redirects
     /// this build defines, so `stube-web`'s callback on a loopback
