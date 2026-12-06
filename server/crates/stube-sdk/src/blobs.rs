@@ -93,12 +93,14 @@ impl std::str::FromStr for BlobHash {
                 _ => Err(InvalidBlobHash),
             }
         }
-        let s = s.as_bytes();
-        if s.len() != 64 {
+        let (pairs, []) = s.as_bytes().as_chunks::<2>() else {
+            return Err(InvalidBlobHash);
+        };
+        if pairs.len() != 32 {
             return Err(InvalidBlobHash);
         }
         let mut bytes = [0; 32];
-        for (byte, pair) in bytes.iter_mut().zip(s.chunks_exact(2)) {
+        for (byte, pair) in bytes.iter_mut().zip(pairs) {
             *byte = (nibble(pair[0])? << 4) | nibble(pair[1])?;
         }
         Ok(Self(bytes))
@@ -109,7 +111,7 @@ impl fmt::Display for BlobHash {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         const DIGITS: &[u8; 16] = b"0123456789abcdef";
         let mut hex = [0; 64];
-        for (pair, byte) in hex.chunks_exact_mut(2).zip(self.0) {
+        for (pair, byte) in hex.as_chunks_mut::<2>().0.iter_mut().zip(self.0) {
             pair[0] = DIGITS[usize::from(byte >> 4)];
             pair[1] = DIGITS[usize::from(byte & 0xf)];
         }
