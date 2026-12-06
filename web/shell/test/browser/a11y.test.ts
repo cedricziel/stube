@@ -214,7 +214,7 @@ describe("desktop accessibility", () => {
     });
     const ctx = {
       ...createTestContext({ module: files }),
-      theme,
+      theme: theme.state,
       signal: abort.signal,
     };
     const handle = await loader.mount(host, files, ctx);

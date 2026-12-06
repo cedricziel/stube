@@ -17,7 +17,7 @@ function shellWith(fetch: ShellEnv["fetch"], { popup = true } = {}) {
     [];
   const env: ShellEnv = {
     fetch,
-    matchMedia: media([]),
+    theme: shellTheme(media([])),
     openPopup: () => (popup ? { closed: false } : null),
     channel: (name) => {
       const channel = { name, listeners: [] as ((e: MessageEvent) => void)[] };
@@ -154,7 +154,7 @@ describe("shell services", () => {
   });
 
   it("theme_follows_media_queries", () => {
-    const theme = shellTheme(
+    const { state: theme } = shellTheme(
       media([
         "(prefers-color-scheme: dark)",
         "(prefers-reduced-motion: reduce)",
@@ -168,16 +168,33 @@ describe("shell services", () => {
   });
 
   it("preferences_override_the_system", () => {
-    const theme = shellTheme(media(["(prefers-color-scheme: dark)"]));
+    const { state: theme, prefer } = shellTheme(
+      media(["(prefers-color-scheme: dark)"]),
+    );
     const changes = vi.fn();
     theme.onChange(changes);
-    theme.prefer({ theme: "light", contrast: "more", motion: "reduced" });
+    prefer({ theme: "light", contrast: "more", motion: "reduced" });
     expect([theme.scheme, theme.contrast, theme.reducedMotion]).toEqual([
       "light",
       "more",
       true,
     ]);
     expect(changes).toHaveBeenCalledWith(theme);
+  });
+
+  it("unsubscribing_one_theme_subscription_keeps_another_for_the_same_callback", () => {
+    const { state, prefer } = shellTheme(media([]));
+    const changes = vi.fn();
+    const off = state.onChange(changes);
+    state.onChange(changes);
+    off();
+    prefer({ theme: "dark", contrast: "system", motion: "system" });
+    expect(changes).toHaveBeenCalledTimes(1);
+  });
+
+  it("modules_cannot_change_the_theme_preferences", () => {
+    const { shell } = shellWith(() => Promise.resolve(new Response()));
+    expect("prefer" in filesContext(shell).theme).toBe(false);
   });
 
   it("restores_the_stored_desktop_and_saves_changes", async () => {

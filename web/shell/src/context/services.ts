@@ -59,9 +59,11 @@ export interface Preferences {
   readonly motion: string;
 }
 
-export interface ShellTheme extends ThemeState {
+export interface ShellTheme {
+  /** What modules see; read-only, so only the shell changes the preferences. */
+  readonly state: ThemeState;
   /** Applies the person's choices on top of the system settings. */
-  prefer(preferences: Preferences): void;
+  readonly prefer: (preferences: Preferences) => void;
 }
 
 const SYSTEM: Preferences = {
@@ -80,11 +82,11 @@ export function shellTheme(matchMedia: Query): ShellTheme {
   let chosen = SYSTEM;
   const listeners = new Set<(theme: ThemeState) => void>();
   const changed = (): void => {
-    for (const cb of listeners) cb(theme);
+    for (const cb of listeners) cb(state);
   };
   for (const query of Object.values(queries))
     query.addEventListener("change", changed);
-  const theme: ShellTheme = {
+  const state: ThemeState = {
     get scheme() {
       if (chosen.theme === "light" || chosen.theme === "dark")
         return chosen.theme;
@@ -99,17 +101,23 @@ export function shellTheme(matchMedia: Query): ShellTheme {
       return chosen.motion === "reduced" || queries.reduce.matches;
     },
     onChange(cb) {
-      listeners.add(cb);
+      // One entry per subscription, so subscribing a callback twice needs two unsubscribes.
+      const entry = (theme: ThemeState): void => {
+        cb(theme);
+      };
+      listeners.add(entry);
       return () => {
-        listeners.delete(cb);
+        listeners.delete(entry);
       };
     },
-    prefer(preferences) {
+  };
+  return {
+    state,
+    prefer: (preferences) => {
       chosen = preferences;
       changed();
     },
   };
-  return theme;
 }
 
 /**

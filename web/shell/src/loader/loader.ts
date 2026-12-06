@@ -150,7 +150,9 @@ export class ModuleLoader {
     // repeated here. Theme and contrast reach it as inherited token values instead; a
     // `data-theme` here would let the copied token sheet override the contrast set.
     const unreflect = reflectTheme(ctx.theme, container, ["motion"]);
-    ctx.signal.addEventListener("abort", unreflect, { once: true });
+    // The window may have closed while the bundle loaded.
+    if (ctx.signal.aborted) unreflect();
+    else ctx.signal.addEventListener("abort", unreflect, { once: true });
     // Styles first, so the module's first layout and measurements see them.
     const styled = styles
       .filter((style) => style instanceof HTMLLinkElement)
