@@ -63,7 +63,7 @@ Requires: photos group 1 ("Crate scaffold, manifest and configuration"); photos 
 
 ## 9. ML client, fake worker and query embedder (`photos`)
 
-Requires: photos group 14 ("Intelligence hook and face storage"); search-and-activity group 7 ("Semantic search and fusion").
+Requires: photos group 14 ("Intelligence hook and face settings"); search-and-activity group 7 ("Semantic search and fusion").
 
 - [ ] 9.1 Wire `MlClient` into the module from configuration and add the `FakeWorker` test harness (`stube-ml-proto` feature `testing`, fixture tags); prove with failing test `ml::tests::fake_worker_embeds_tagged_fixture_deterministically`
 - [ ] 9.2 Contribute the `QueryEmbedder` for the active space (2 s timeout, error code `ml-unavailable`, no logging of the text), none when `clip_model = "none"`; prove with failing tests `search::tests::embedder_registered_for_active_space`, `search::tests::embedder_times_out_after_two_seconds`, `search::tests::no_embedder_when_semantic_off`
@@ -72,7 +72,7 @@ Requires: photos group 14 ("Intelligence hook and face storage"); search-and-act
 
 ## 10. Asset state, reconcile and the processing job (`photos`)
 
-Requires: photos group 7 ("Sandboxed decoding and derivatives"); photos group 14 ("Intelligence hook and face storage"); jobs-and-events group 1 ("Contracts in stube-sdk"); jobs-and-events group 6 ("Recurring jobs").
+Requires: photos group 7 ("Sandboxed decoding and derivatives"); photos group 14 ("Intelligence hook and face settings"); jobs-and-events group 1 ("Contracts in stube-sdk"); jobs-and-events group 6 ("Recurring jobs").
 
 - [ ] 10.1 Implement `PhotoIntelligence::preview_ready` upserting `ml_asset_state` per `Wants` and enqueueing `photos.ml-process` in Photos' derive transaction; prove with failing tests `tests/ml_pipeline.rs::preview_ready_creates_state_row`, `tests/ml_pipeline.rs::same_revision_does_not_requeue`, `tests/ml_pipeline.rs::semantic_search_off_queues_no_embedding`
 - [ ] 10.2 Add recurring `photos.ml-reconcile` creating missing state rows through `PhotosStore::assets_page` (1,000 per transaction); prove with failing test `tests/ml_pipeline.rs::existing_library_is_backfilled`
