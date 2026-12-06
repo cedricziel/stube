@@ -66,10 +66,10 @@ Each group is one PR (under ~500 changed lines). Within a task, write the named 
 
 ## 9. `stube-db`: startup invariants
 
-- [ ] 9.1 Role checks (superuser, `BYPASSRLS`, inherited via `pg_has_role`, `TEMP` privilege); prove with failing tests `tests/invariants.rs::superuser_role_is_refused`, `tests/invariants.rs::inherited_superuser_membership_is_refused`, `tests/invariants.rs::temp_privilege_is_refused`
-- [ ] 9.2 Relation placement and kinds; prove with failing tests `tests/invariants.rs::table_in_public_is_named`, `tests/invariants.rs::materialized_view_is_named`, `tests/invariants.rs::extension_objects_are_ignored`
-- [ ] 9.3 Policy shape via `pg_policies` against helper-created reference policies; prove with failing tests `tests/invariants.rs::table_without_policy_is_named`, `tests/invariants.rs::extra_permissive_policy_is_named`, `tests/invariants.rs::altered_helper_expression_is_named`, `tests/invariants.rs::module_table_without_household_id_is_named`, `tests/invariants.rs::core_table_without_forced_rls_is_named`, `tests/invariants.rs::nullable_household_id_allowed_only_for_jobs_tables`
-- [ ] 9.4 Verify the `core.*` helper definitions (single, not `SECURITY DEFINER`, `pg_get_functiondef` hash recorded by `core/db` migration 1); prove with failing tests `tests/invariants.rs::replaced_helper_body_is_named`, `tests/invariants.rs::helper_overload_is_named`
+- [x] 9.1 Role checks (superuser, `BYPASSRLS`, inherited via `pg_has_role`, `TEMP` privilege); prove with failing tests `tests/invariants.rs::superuser_role_is_refused`, `tests/invariants.rs::inherited_superuser_membership_is_refused`, `tests/invariants.rs::temp_privilege_is_refused`
+- [x] 9.2 Relation placement and kinds; prove with failing tests `tests/invariants.rs::table_in_public_is_named`, `tests/invariants.rs::materialized_view_is_named`, `tests/invariants.rs::extension_objects_are_ignored`
+- [x] 9.3 Policy shape via `pg_policies` against helper-created reference policies; prove with failing tests `tests/invariants.rs::table_without_policy_is_named`, `tests/invariants.rs::extra_permissive_policy_is_named`, `tests/invariants.rs::altered_helper_expression_is_named`, `tests/invariants.rs::module_table_without_household_id_is_named`, `tests/invariants.rs::core_table_without_forced_rls_is_named`, `tests/invariants.rs::nullable_household_id_allowed_only_for_jobs_tables`
+- [x] 9.4 Verify the `core.*` helper definitions (single, not `SECURITY DEFINER`, `pg_get_functiondef` hash recorded by `core/db` migration 1); prove with failing tests `tests/invariants.rs::replaced_helper_body_is_named`, `tests/invariants.rs::helper_overload_is_named`
 
 ## 10. Sealing (`stube-sdk`, `stube-db`)
 

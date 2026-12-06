@@ -3,6 +3,7 @@
 
 pub mod households;
 mod instance;
+pub mod invariants;
 pub mod migrate;
 mod pool;
 #[cfg(feature = "testing")]

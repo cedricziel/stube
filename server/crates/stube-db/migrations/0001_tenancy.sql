@@ -70,3 +70,15 @@ CREATE TABLE core.households (
 );
 SELECT core.enable_instance_scope('core.households', ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE']);
 SELECT core.enable_household_self('core.households');
+
+-- Digests of the helper definitions, checked at every startup: a replaced
+-- or overloaded helper refuses the start.
+CREATE TABLE core.helper_digests (
+  name text PRIMARY KEY,
+  digest bytea NOT NULL
+);
+INSERT INTO core.helper_digests (name, digest)
+  SELECT p.proname, sha256(convert_to(pg_get_functiondef(p.oid), 'UTF8'))
+  FROM pg_proc p
+  WHERE p.pronamespace = 'core'::regnamespace;
+SELECT core.enable_instance_scope('core.helper_digests', ARRAY['SELECT']);
