@@ -1,5 +1,6 @@
 import { formatValue } from "./format.ts";
 import {
+  baseTokens,
   flatten,
   hasAlias,
   isObject,
@@ -70,7 +71,7 @@ function rule(
 export function renderTokensCss(sources: Sources): string {
   // A var() inside a custom property resolves where it is declared, so base tokens that alias
   // themed ones are declared again with every theme and override.
-  const aliasing = [...flatten(sources.base).values()].filter((t) =>
+  const aliasing = [...baseTokens(sources).values()].filter((t) =>
     hasAlias(t.value),
   );
   const dark = properties([...flatten(sources.dark).values(), ...aliasing]);

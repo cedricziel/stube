@@ -2,8 +2,9 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { checkContrast } from "./contrast.ts";
+import { handwrittenErrors, roleErrors, syncErrors } from "./sync.ts";
 import { outputs } from "./generate.ts";
-import { loadSources, ROOT, TOKENS_DIR } from "./model.ts";
+import { loadSources, ROOT, TOKENS_DIR, type TokenGroup } from "./model.ts";
 
 /** The generated files whose committed content differs from a fresh generation. */
 export function staleOutputs(
@@ -21,12 +22,24 @@ if (import.meta.main) {
     const file = join(ROOT, path);
     return existsSync(file) ? readFileSync(file, "utf8") : undefined;
   };
-  const failures = [
-    ...staleOutputs(outputs(sources), read).map(
-      (path) => `${path} is stale: run make tokens`,
-    ),
-    ...checkContrast(sources),
+  const handoff = JSON.parse(
+    readFileSync(join(ROOT, "docs/design/tokens.json"), "utf8"),
+  ) as TokenGroup;
+  const sourceErrors = [
+    ...syncErrors(handoff, sources),
+    ...handwrittenErrors(sources),
+    ...roleErrors(sources),
   ];
+  // Contrast and generation need resolvable sources; report source errors alone first.
+  const failures =
+    sourceErrors.length > 0
+      ? sourceErrors
+      : [
+          ...staleOutputs(outputs(sources), read).map(
+            (path) => `${path} is stale: run make tokens`,
+          ),
+          ...checkContrast(sources),
+        ];
   for (const failure of failures) console.error(`tokens-check: ${failure}`);
   process.exitCode = failures.length > 0 ? 1 : 0;
 }

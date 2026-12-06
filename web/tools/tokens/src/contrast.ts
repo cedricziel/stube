@@ -5,12 +5,10 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  flatten,
+  checkedThemes,
   resolveValue,
-  themeTokens,
   TOKENS_DIR,
   type Sources,
-  type Token,
 } from "./model.ts";
 
 export interface ContrastPair {
@@ -71,31 +69,13 @@ export const loadPairs = (): ContrastPairs =>
     readFileSync(join(TOKENS_DIR, "contrast-pairs.json"), "utf8"),
   ) as ContrastPairs;
 
-/** Every theme the check covers: light, dark and, when overrides exist, both with more contrast. */
-function themes(sources: Sources): Map<string, Map<string, Token>> {
-  const result = new Map([
-    ["light", themeTokens(sources, "light")],
-    ["dark", themeTokens(sources, "dark")],
-  ]);
-  const more = flatten(sources.contrastMore);
-  if (more.size > 0) {
-    for (const theme of ["light", "dark"] as const) {
-      result.set(
-        `${theme} more-contrast`,
-        new Map([...themeTokens(sources, theme), ...more]),
-      );
-    }
-  }
-  return result;
-}
-
 /** One message per pair below its minimum, naming the theme, the pair and the ratio. */
 export function checkContrast(
   sources: Sources,
   pairs: ContrastPairs = loadPairs(),
 ): string[] {
   const failures: string[] = [];
-  for (const [theme, tokens] of themes(sources)) {
+  for (const [theme, tokens] of checkedThemes(sources)) {
     const value = (role: string): unknown =>
       role.startsWith("#")
         ? { hex: role }

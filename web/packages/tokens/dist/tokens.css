@@ -50,6 +50,15 @@
   --layer-modal: 3000;
   --layer-toast: 4000;
   --opacity-disabled: 0.45;
+  --snap-preview: var(--accent-soft);
+  --drop-target: var(--accent-soft);
+  --drop-target-line: var(--accent);
+  --touch-target: 44px;
+  --target-min: 24px;
+  --snap-threshold: 8px;
+  --breakpoint-compact: 720px;
+  --layer-desktop: 0;
+  --layer-drag: 5000;
   --desktop: #e7dfd3;
   --desktop-tile: #ddd3c5;
   --surface: #fbf8f4;
@@ -128,6 +137,9 @@
   --shadow-window: 0 2px 6px 0 rgb(0 0 0 / 0.502), 0 16px 40px -4px rgb(0 0 0 / 0.651);
   --shadow-overlay: 0 4px 12px 0 rgb(0 0 0 / 0.502), 0 24px 56px -8px rgb(0 0 0 / 0.702);
   --focus-ring: 0 0 0 2px var(--surface), 0 0 0 4px var(--focus);
+  --snap-preview: var(--accent-soft);
+  --drop-target: var(--accent-soft);
+  --drop-target-line: var(--accent);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -170,5 +182,28 @@
     --shadow-window: 0 2px 6px 0 rgb(0 0 0 / 0.502), 0 16px 40px -4px rgb(0 0 0 / 0.651);
     --shadow-overlay: 0 4px 12px 0 rgb(0 0 0 / 0.502), 0 24px 56px -8px rgb(0 0 0 / 0.702);
     --focus-ring: 0 0 0 2px var(--surface), 0 0 0 4px var(--focus);
+    --snap-preview: var(--accent-soft);
+    --drop-target: var(--accent-soft);
+    --drop-target-line: var(--accent);
+  }
+}
+
+:root[data-contrast="more"] {
+  --ink-muted: var(--ink);
+  --line: var(--line-strong);
+  --focus-ring: 0 0 0 2px var(--surface), 0 0 0 4px var(--focus);
+  --snap-preview: var(--accent-soft);
+  --drop-target: var(--accent-soft);
+  --drop-target-line: var(--accent);
+}
+
+@media (prefers-contrast: more) {
+  :root:not([data-contrast="normal"]) {
+    --ink-muted: var(--ink);
+    --line: var(--line-strong);
+    --focus-ring: 0 0 0 2px var(--surface), 0 0 0 4px var(--focus);
+    --snap-preview: var(--accent-soft);
+    --drop-target: var(--accent-soft);
+    --drop-target-line: var(--accent);
   }
 }

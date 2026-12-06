@@ -1,0 +1,14 @@
+{
+  "$description": "Hand-written overrides for prefers-contrast: more and data-contrast=\"more\" (design D19), applied on top of either theme. Aliases to existing tokens only.",
+  "color": {
+    "$type": "color",
+    "ink-muted": {
+      "$value": "{color.ink}",
+      "$description": "Secondary text at full ink strength."
+    },
+    "line": {
+      "$value": "{color.line-strong}",
+      "$description": "Dividers drawn as strongly as control borders."
+    }
+  }
+}

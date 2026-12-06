@@ -1,7 +1,8 @@
 import { cssName, GENERATED } from "./css.ts";
 import {
   aliasTarget,
-  flatten,
+  baseTokens,
+  resolveValue,
   isObject,
   themeTokens,
   type Sources,
@@ -84,9 +85,13 @@ const inGroup = (tokens: Iterable<Token>, group: string): Token[] =>
   [...tokens].filter((t) => t.path.startsWith(`${group}.`));
 
 function colours(sources: Sources): string {
+  const tokens = {
+    light: themeTokens(sources, "light"),
+    dark: themeTokens(sources, "dark"),
+  };
   const themes = {
-    light: inGroup(themeTokens(sources, "light").values(), "color"),
-    dark: inGroup(themeTokens(sources, "dark").values(), "color"),
+    light: inGroup(tokens.light.values(), "color"),
+    dark: inGroup(tokens.dark.values(), "color"),
   };
   const roles = themes.light;
   const names = (tokens: Token[]) => tokens.map((t) => t.path);
@@ -102,9 +107,11 @@ function colours(sources: Sources): string {
   }
   const theme = (which: Theme): string => {
     const args = themes[which].map((t) => {
-      if (!isObject(t.value))
+      // Shell roles alias handoff colours; Dart gets the resolved value.
+      const value = resolveValue(tokens[which], t.path);
+      if (!isObject(value))
         throw new Error(`${which}: ${t.path} is not a colour`);
-      return `    ${field(t.path)}: ${argb(t.value)},`;
+      return `    ${field(t.path)}: ${argb(value)},`;
     });
     const label = which === "light" ? "Day" : "Evening";
     return `  /// The ${label} theme.\n  static const ${which} = StubeColors(\n${args.join("\n")}\n  );`;
@@ -231,7 +238,7 @@ function constants(base: Map<string, Token>, spec: Constants): string {
 
 /** `tokens.g.dart` of `stube_tokens`. */
 export function renderDart(sources: Sources): string {
-  const base = flatten(sources.base);
+  const base = baseTokens(sources);
   return [
     `// ${GENERATED}\n// dart format off\n`,
     colours(sources),

@@ -15,6 +15,12 @@ export const IMPORTED_FILES = {
   dark: "semantic.dark.tokens.json",
 } as const;
 
+/** Hand-written build sources (design D19). */
+export const HANDWRITTEN_FILES = {
+  shell: "shell.tokens.json",
+  contrastMore: "semantic.contrast-more.tokens.json",
+} as const;
+
 /** A DTCG group or file: tokens (objects with `$value`) and nested groups. */
 export type TokenGroup = Record<string, unknown>;
 
@@ -29,6 +35,8 @@ export interface Sources {
   readonly base: TokenGroup;
   readonly light: TokenGroup;
   readonly dark: TokenGroup;
+  /** Hand-written shell roles, theme-independent like `base`. */
+  readonly shell: TokenGroup;
   /** Overrides for `prefers-contrast: more`, on top of either scheme. */
   readonly contrastMore: TokenGroup;
 }
@@ -61,7 +69,8 @@ export function loadSources(dir: string): Sources {
     base: readJson(join(dir, IMPORTED_FILES.base)),
     light: readJson(join(dir, IMPORTED_FILES.light)),
     dark: readJson(join(dir, IMPORTED_FILES.dark)),
-    contrastMore: readOptional(join(dir, "semantic.contrast-more.tokens.json")),
+    shell: readJson(join(dir, HANDWRITTEN_FILES.shell)),
+    contrastMore: readOptional(join(dir, HANDWRITTEN_FILES.contrastMore)),
   };
 }
 
@@ -85,12 +94,32 @@ export function flatten(group: TokenGroup, prefix = ""): Map<string, Token> {
   return tokens;
 }
 
-/** The tokens of one theme: base plus that theme's semantic values. */
+/** The theme-independent tokens: the imported base plus the hand-written shell roles. */
+export const baseTokens = (sources: Sources): Map<string, Token> =>
+  new Map([...flatten(sources.base), ...flatten(sources.shell)]);
+
+/** The tokens of one theme: base, shell and that theme's semantic values. */
 export function themeTokens(
   sources: Sources,
   theme: Theme,
 ): Map<string, Token> {
-  return new Map([...flatten(sources.base), ...flatten(sources[theme])]);
+  return new Map([...baseTokens(sources), ...flatten(sources[theme])]);
+}
+
+/** Every theme the checks cover: light and dark, each also with the more-contrast overrides. */
+export function checkedThemes(
+  sources: Sources,
+): Map<string, Map<string, Token>> {
+  const themes = new Map<string, Map<string, Token>>();
+  const more = flatten(sources.contrastMore);
+  for (const theme of ["light", "dark"] as const) {
+    const tokens = themeTokens(sources, theme);
+    themes.set(theme, tokens);
+    if (more.size > 0) {
+      themes.set(`${theme} more-contrast`, new Map([...tokens, ...more]));
+    }
+  }
+  return themes;
 }
 
 /** A token's value with every whole-value alias followed; fails on a missing target or a cycle. */
