@@ -14,14 +14,17 @@ kind = "bin"
 axum = "0.8.9"
 figment = { version = "0.10.19", features = ["parse-value", "toml"] }
 ipnet = { version = "2.12.3", features = ["serde"] }
+opentelemetry = { version = "0.33.1", default-features = false, features = ["trace"] }
+opentelemetry_sdk = { version = "0.33.1", default-features = false, features = ["trace"] }
 serde.workspace = true
 serde_ignored = "0.1.14"
 serde_json.workspace = true
 stube-sdk = { workspace = true, features = ["core-mint"] }
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "signal"] }
-tower-http = { version = "0.7.1", features = ["catch-panic"] }
+tower-http = { version = "0.7.1", features = ["catch-panic", "trace"] }
 tracing = "0.1.44"
+tracing-opentelemetry = { version = "0.34.0", default-features = false }
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 url = { version = "2.5.9", features = ["serde"] }
 
@@ -30,5 +33,6 @@ workspace = true
 
 [dev-dependencies]
 http-body-util = "0.1.5"
+opentelemetry_sdk = { version = "0.33.1", default-features = false, features = ["trace", "testing"] }
 tempfile = "3.27.0"
 tower = { version = "0.5.3", features = ["util"] }

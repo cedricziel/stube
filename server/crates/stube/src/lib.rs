@@ -3,6 +3,7 @@
 pub mod config;
 pub mod core_module;
 pub mod discovery;
+pub mod telemetry;
 
 use std::any::Any;
 
@@ -20,7 +21,8 @@ pub fn app(discovery: Discovery) -> Router {
     let router = Router::new()
         .route("/healthz", get(|| async { Json(json!({"status": "ok"})) }))
         .route("/.well-known/stube", get(move || async move { discovery }));
-    with_problem_handling(router)
+    // Request spans outermost, so panics and fallbacks happen inside them.
+    telemetry::with_request_spans(with_problem_handling(router))
 }
 
 /// Turns unmatched routes, unsupported methods and panics into problem responses.
