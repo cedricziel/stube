@@ -144,6 +144,47 @@ async fn code_exchange_matches_http_grant_claims() {
     assert_invalid_grant(&again);
 }
 
+/// Amendment I3: `stube-web` asks for every scope the shell may use; the
+/// grant leaves out what the member's role and household do not allow
+/// instead of failing the sign-in.
+#[tokio::test]
+async fn stube_web_grant_leaves_out_core_admin_and_disabled_modules() {
+    let fx = Fixture::new().await;
+    let (browser, household, account) = member(&fx).await;
+    let service = fx.web_token_service().await;
+    let scope = "openid offline_access core:read core:admin files:read notes:read photos:read";
+
+    let code = code_for(&browser, WEB, WEB_REDIRECT, scope, household, &[]).await;
+    let grant = service.exchange_code(&code, VERIFIER).await.unwrap();
+    assert_eq!(
+        grant.scopes,
+        ["openid", "offline_access", "core:read", "files:read"]
+    );
+
+    // An owner of the same household keeps `core:admin`.
+    let owner_household = fx.household("Owned").await;
+    fx.member(owner_household, account, "owner").await;
+    let code = code_for(&browser, WEB, WEB_REDIRECT, scope, owner_household, &[]).await;
+    let grant = service.exchange_code(&code, VERIFIER).await.unwrap();
+    assert_eq!(
+        grant.scopes,
+        [
+            "openid",
+            "offline_access",
+            "core:read",
+            "core:admin",
+            "files:read"
+        ]
+    );
+
+    // Another client asking for a module the instance lacks still fails.
+    dynamic_client(&fx).await;
+    let page = browser
+        .authorize(&common::oauth::params(TOOL, TOOL_REDIRECT, "photos:read"))
+        .await;
+    assert_eq!(page.param("error").as_deref(), Some("invalid_scope"));
+}
+
 #[tokio::test]
 async fn exchange_code_refuses_other_clients_codes_and_wrong_verifiers() {
     let fx = Fixture::new().await;
