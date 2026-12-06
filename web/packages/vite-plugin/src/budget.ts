@@ -7,8 +7,14 @@ export const DEFAULT_BUDGET = 60_000;
 
 const kb = (bytes: number): string => `${(bytes / 1000).toFixed(1)} KB`;
 
-/** Gzip size by file name of the entry chunk and its static imports inside `bundle`. */
-function staticGzipSizes(bundle: Rolldown.OutputBundle): Map<string, number> {
+/** Which chunks count as the load being budgeted; default every entry chunk. */
+export type EntryFilter = (chunk: Rolldown.OutputChunk) => boolean;
+
+/** Gzip size by file name of the entry chunks and their static imports inside `bundle`. */
+function staticGzipSizes(
+  bundle: Rolldown.OutputBundle,
+  isEntry: EntryFilter,
+): Map<string, number> {
   const sizes = new Map<string, number>();
   const visit = (fileName: string): void => {
     const file = bundle[fileName];
@@ -17,7 +23,7 @@ function staticGzipSizes(bundle: Rolldown.OutputBundle): Map<string, number> {
     file.imports.forEach(visit);
   };
   for (const file of Object.values(bundle))
-    if (file.type === "chunk" && file.isEntry) visit(file.fileName);
+    if (file.type === "chunk" && isEntry(file)) visit(file.fileName);
   return sizes;
 }
 
@@ -26,8 +32,9 @@ export function budgetError(
   id: string,
   bundle: Rolldown.OutputBundle,
   budget: number,
+  isEntry: EntryFilter = (chunk) => chunk.isEntry,
 ): string | undefined {
-  const sizes = staticGzipSizes(bundle);
+  const sizes = staticGzipSizes(bundle, isEntry);
   const total = [...sizes.values()].reduce((sum, size) => sum + size, 0);
   if (total <= budget) return undefined;
   const parts = [...sizes]

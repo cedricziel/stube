@@ -1,0 +1,118 @@
+/**
+ * The shared runtime (design D4): every shared specifier becomes an entry chunk under
+ * `assets/rt/`, and the import map that resolves the bare specifiers to those chunks goes inline
+ * into `index.html` and into `importmap.json` for the UI manifest.
+ */
+import {
+  budgetError,
+  type SharedSpecifiers,
+  writeSharedSpecifiers,
+} from "@stube/vite-plugin";
+import type { Plugin, Rolldown } from "vite";
+
+/** The shell's initial-load budget in gzip bytes (design D18). */
+export const SHELL_BUDGET = 80_000;
+
+export interface RuntimeOptions {
+  /** Where to write the shared specifiers; default `@stube/sdk/shared-specifiers.json`. */
+  readonly specifiersFile?: string | undefined;
+  /** Gzip budget of the initial load in bytes; default 80 KB. */
+  readonly budget?: number | undefined;
+}
+
+export interface ImportMap {
+  readonly imports: Readonly<Record<string, string>>;
+}
+
+const RUNTIME_PREFIX = "rt-";
+
+/** The entry name of a specifier's chunk: `@stube/sdk` → `rt-stube-sdk`. */
+const entryName = (specifier: string): string =>
+  RUNTIME_PREFIX + specifier.replace(/^@/, "").replaceAll("/", "-");
+
+/** Rolldown inputs for every shared specifier, keyed by entry name. */
+export function runtimeInputs(
+  specifiers: readonly string[],
+): Record<string, string> {
+  return Object.fromEntries(specifiers.map((s) => [entryName(s), s]));
+}
+
+/** Where entry chunks go: runtime entries under `assets/rt/`, the rest under `assets/`. */
+export const entryFileNames = (chunk: { name: string }): string =>
+  chunk.name.startsWith(RUNTIME_PREFIX)
+    ? `assets/rt/${chunk.name.slice(RUNTIME_PREFIX.length)}-[hash].js`
+    : "assets/[name]-[hash].js";
+
+/** The import map for the runtime entry chunks in `bundle`. */
+export function importMapFrom(
+  specifiers: readonly string[],
+  bundle: Rolldown.OutputBundle,
+): ImportMap {
+  const byName = new Map(
+    Object.values(bundle)
+      .filter(
+        (file): file is Rolldown.OutputChunk =>
+          file.type === "chunk" && file.isEntry,
+      )
+      .map((chunk) => [chunk.name, chunk.fileName]),
+  );
+  const imports: Record<string, string> = {};
+  for (const specifier of specifiers) {
+    const file = byName.get(entryName(specifier));
+    if (!file) throw new Error(`no runtime chunk for ${specifier}`);
+    imports[specifier] = `/${file}`;
+  }
+  return { imports };
+}
+
+const isHtmlEntry = (chunk: Rolldown.OutputChunk): boolean =>
+  chunk.isEntry && (chunk.facadeModuleId?.endsWith(".html") ?? false);
+
+/** Builds the runtime chunks, writes the import map and checks the initial-load budget. */
+export function shellRuntime(
+  list: SharedSpecifiers,
+  options: RuntimeOptions = {},
+): Plugin {
+  let map: ImportMap | undefined;
+  const mapFor = (bundle: Rolldown.OutputBundle): ImportMap =>
+    (map ??= importMapFrom(list.specifiers, bundle));
+  return {
+    name: "stube:shell-runtime",
+    apply: "build",
+    buildStart() {
+      map = undefined;
+      writeSharedSpecifiers(list, options.specifiersFile);
+    },
+    transformIndexHtml: {
+      order: "post",
+      handler(_, ctx) {
+        if (!ctx.bundle) return [];
+        return [
+          {
+            tag: "script",
+            attrs: { type: "importmap" },
+            children: JSON.stringify(mapFor(ctx.bundle)),
+            injectTo: "head-prepend",
+          },
+        ];
+      },
+    },
+    generateBundle: {
+      order: "post",
+      handler(_, bundle) {
+        const overBudget = budgetError(
+          "shell",
+          bundle,
+          options.budget ?? SHELL_BUDGET,
+          isHtmlEntry,
+        );
+        if (overBudget) this.error(overBudget);
+        this.emitFile({
+          type: "asset",
+          fileName: "importmap.json",
+          source: `${JSON.stringify(mapFor(bundle), null, 2)}\n`,
+        });
+      },
+    },
+  };
+}

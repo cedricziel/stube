@@ -312,9 +312,28 @@ importers:
 
   web/shell:
     dependencies:
+      '@stube/sdk':
+        specifier: workspace:*
+        version: link:../packages/sdk
       '@stube/tokens':
         specifier: workspace:*
         version: link:../packages/tokens
+      '@stube/ui':
+        specifier: workspace:*
+        version: link:../packages/ui
+      svelte:
+        specifier: 'catalog:'
+        version: 5.60.2(@typescript-eslint/types@8.74.0)
+    devDependencies:
+      '@stube/vite-plugin':
+        specifier: workspace:*
+        version: link:../packages/vite-plugin
+      '@sveltejs/vite-plugin-svelte':
+        specifier: 'catalog:'
+        version: 7.3.3(svelte@5.60.2(@typescript-eslint/types@8.74.0))(vite@8.4.1(@types/node@26.6.11))
+      vite:
+        specifier: 'catalog:'
+        version: 8.4.1(@types/node@26.6.11)
 
   web/tools/lint:
     dependencies:

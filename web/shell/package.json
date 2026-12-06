@@ -3,8 +3,20 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "The web desktop shell (design D7). For now only the window manager's state machine.",
+  "description": "The web desktop shell (design D7): boot, window manager, dock and the shared runtime's import map.",
+  "scripts": {
+    "build": "vite build",
+    "dev": "vite"
+  },
   "dependencies": {
-    "@stube/tokens": "workspace:*"
+    "@stube/sdk": "workspace:*",
+    "@stube/tokens": "workspace:*",
+    "@stube/ui": "workspace:*",
+    "svelte": "catalog:"
+  },
+  "devDependencies": {
+    "@stube/vite-plugin": "workspace:*",
+    "@sveltejs/vite-plugin-svelte": "catalog:",
+    "vite": "catalog:"
   }
 }

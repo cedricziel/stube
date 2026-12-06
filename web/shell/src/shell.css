@@ -1,0 +1,24 @@
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--desktop);
+  color: var(--ink);
+  font: var(--type-body);
+  font-family: var(--font-sans);
+}
+
+/* Shown by main.ts without import maps, or by assets/unsupported.js without ES modules. */
+.unsupported {
+  display: none;
+  max-width: 36rem;
+  margin: var(--space-16) auto;
+  padding: var(--space-6);
+}
+
+.unsupported.shown {
+  display: block;
+}
