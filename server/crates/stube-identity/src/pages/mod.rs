@@ -621,6 +621,14 @@ fn json_rate_limited(limited: &crate::authn::throttle::RateLimited) -> Response 
     response
 }
 
+fn json_registration_unavailable(error: &dyn std::fmt::Display) -> Response {
+    tracing::error!(%error, "passkey registration failed");
+    json_error(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "Passkeys cannot be added right now.",
+    )
+}
+
 fn json_unavailable(error: &dyn std::fmt::Display) -> Response {
     tracing::error!(%error, "passkey sign-in failed");
     json_error(
@@ -809,49 +817,97 @@ async fn require_session(pages: &Pages, headers: &HeaderMap) -> Result<Session, 
     }
 }
 
-/// The session of a change request, or the answer refusing it: no
-/// session (sign in), a bad CSRF token (403), a restricted session doing
-/// more than enrolling (403), or a full session that signed in more than 10
-/// minutes ago (sign in again).
+/// How a refused change is answered: a page, or JSON for the scripts.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reply {
+    Page,
+    Json,
+}
+
+impl Reply {
+    fn refuse(self, status: StatusCode, title: &str, detail: &str) -> Response {
+        match self {
+            Self::Page => message(status, title, detail),
+            Self::Json => json_error(status, detail),
+        }
+    }
+
+    /// Sends the person to sign in again.
+    fn sign_in(self) -> Response {
+        match self {
+            Self::Page => Redirect::to("/login").into_response(),
+            Self::Json => (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({
+                    "message": "Sign in again to make this change.",
+                    "redirect": "/login",
+                })),
+            )
+                .into_response(),
+        }
+    }
+}
+
+/// The session of a change request, or the answer refusing it: no session
+/// or a sign-in older than 10 minutes (sign in again; this also ends a
+/// forgotten recovery-code session's power to enrol), a bad CSRF token
+/// (403), or a restricted session doing more than enrolling (403).
 async fn change_session(
     pages: &Pages,
     headers: &HeaderMap,
     form: &str,
     presented_csrf: &str,
     change: Change,
+    reply: Reply,
 ) -> Result<Session, Response> {
-    let session = require_session(pages, headers).await?;
+    let session = match pages.session(headers).await {
+        Ok(Some(session)) => session,
+        Ok(None) => return Err(reply.sign_in()),
+        Err(()) => {
+            return Err(reply.refuse(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Sign-in is unavailable",
+                "Stube could not finish this right now. Try again in a moment.",
+            ));
+        }
+    };
     if !csrf::verify(session.csrf_secret(), form, presented_csrf) {
-        return Err(message(
+        return Err(reply.refuse(
             StatusCode::FORBIDDEN,
             "Request refused",
             "This form has expired. Reload the page and try again.",
         ));
     }
-    if session.restricted {
-        if change == Change::Enrol {
-            return Ok(session);
-        }
-        return Err(message(
+    if session.restricted && change != Change::Enrol {
+        return Err(reply.refuse(
             StatusCode::FORBIDDEN,
             "Add a sign-in method first",
             "After signing in with a recovery code, add a passkey or a password first.",
         ));
     }
     if pages.0.clock.now() - session.auth_time > FRESH_AUTH {
-        return Err(Redirect::to("/login").into_response());
+        return Err(reply.sign_in());
     }
     Ok(session)
 }
 
-/// After a restricted session enrolled a credential, makes it full.
-async fn upgrade_if_restricted(pages: &Pages, session: &Session, amr: &[Amr]) {
-    if session.restricted
-        && let Err(error) = pages.0.sessions.upgrade(session.id, amr).await
-    {
-        tracing::error!(%error, "could not upgrade a restricted session");
+/// After a restricted session enrolled a credential, makes it full; `false`
+/// (logged) when that failed.
+async fn upgrade_if_restricted(pages: &Pages, session: &Session, amr: &[Amr]) -> bool {
+    if !session.restricted {
+        return true;
+    }
+    match pages.0.sessions.upgrade(session.id, amr).await {
+        Ok(()) => true,
+        Err(error) => {
+            tracing::error!(%error, "could not upgrade a restricted session");
+            false
+        }
     }
 }
+
+/// The note when a credential was added but the session stayed restricted.
+const ADDED_SIGN_IN_AGAIN: &str = "Your new sign-in method was saved. Sign in with it to continue.";
 
 fn format_time(time: time::OffsetDateTime) -> String {
     let format = time::macros::format_description!("[year]-[month]-[day] [hour]:[minute] UTC");
@@ -954,6 +1010,7 @@ async fn passkey_register_start(
         "passkey-register",
         &body.csrf,
         Change::Enrol,
+        Reply::Json,
     )
     .await
     {
@@ -964,7 +1021,7 @@ async fn passkey_register_start(
         Ok((ceremony, options)) => {
             Json(json!({ "ceremony": ceremony.uuid(), "options": options })).into_response()
         }
-        Err(error) => json_unavailable(&error),
+        Err(error) => json_registration_unavailable(&error),
     }
 }
 
@@ -988,6 +1045,7 @@ async fn passkey_register_finish(
         "passkey-register",
         &body.csrf,
         Change::Enrol,
+        Reply::Json,
     )
     .await
     {
@@ -1006,8 +1064,11 @@ async fn passkey_register_finish(
         .await
     {
         Ok(_) => {
-            upgrade_if_restricted(&pages, &session, &[Amr::Hwk]).await;
-            Json(json!({ "redirect": "/account/security" })).into_response()
+            if upgrade_if_restricted(&pages, &session, &[Amr::Hwk]).await {
+                Json(json!({ "redirect": "/account/security" })).into_response()
+            } else {
+                json_error(StatusCode::SERVICE_UNAVAILABLE, ADDED_SIGN_IN_AGAIN)
+            }
         }
         Err(PasskeyError::InvalidName) => json_error(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -1021,7 +1082,7 @@ async fn passkey_register_finish(
             StatusCode::UNPROCESSABLE_ENTITY,
             "That passkey could not be added. Try again.",
         ),
-        Err(error) => json_unavailable(&error),
+        Err(error) => json_registration_unavailable(&error),
     }
 }
 
@@ -1037,6 +1098,7 @@ async fn passkey_delete(
         "passkey-delete",
         &form.csrf,
         Change::Other,
+        Reply::Page,
     )
     .await
     {
@@ -1085,11 +1147,19 @@ async fn password_set(
     headers: HeaderMap,
     Form(form): Form<PasswordSetForm>,
 ) -> Response {
-    let session =
-        match change_session(&pages, &headers, "password", &form.csrf, Change::Enrol).await {
-            Ok(session) => session,
-            Err(refused) => return refused,
-        };
+    let session = match change_session(
+        &pages,
+        &headers,
+        "password",
+        &form.csrf,
+        Change::Enrol,
+        Reply::Page,
+    )
+    .await
+    {
+        Ok(session) => session,
+        Err(refused) => return refused,
+    };
     let secret = open_enrolment(&pages, &session, &form.enrolment);
     let Some(secret) = secret else {
         return security_page(
@@ -1108,8 +1178,14 @@ async fn password_set(
         .await
     {
         Ok(()) => {
-            upgrade_if_restricted(&pages, &session, &[Amr::Pwd, Amr::Otp]).await;
-            return Redirect::to("/account/security").into_response();
+            if upgrade_if_restricted(&pages, &session, &[Amr::Pwd, Amr::Otp]).await {
+                return Redirect::to("/account/security").into_response();
+            }
+            return message(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Saved",
+                ADDED_SIGN_IN_AGAIN,
+            );
         }
         Err(PasswordError::TooShort) => "Use at least 12 characters.",
         Err(PasswordError::TooLong) => "Use at most 128 characters.",
@@ -1141,6 +1217,7 @@ async fn recovery_codes(
         "recovery-codes",
         &form.csrf,
         Change::Other,
+        Reply::Page,
     )
     .await
     {

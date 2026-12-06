@@ -283,7 +283,9 @@ impl Sessions {
     }
 
     /// Makes a restricted session full after it enrolled a first credential
-    /// by `amr`, with a fresh authentication time.
+    /// by `amr`. The enrolled method is added to the session's `amr`, and
+    /// `auth_time` stays the time of the recovery sign-in: the session did
+    /// not authenticate with the new credential.
     ///
     /// # Errors
     ///
@@ -292,12 +294,11 @@ impl Sessions {
         let amr: Vec<&str> = amr.iter().map(|a| a.as_str()).collect();
         let mut tx = self.db.instance_tx().await?;
         sqlx::query(
-            "UPDATE core.sessions SET restricted = false, amr = $2, auth_time = $3 \
+            "UPDATE core.sessions SET restricted = false, amr = amr || $2 \
              WHERE id = $1 AND restricted",
         )
         .bind(id)
         .bind(&amr)
-        .bind(self.clock.now())
         .execute(tx.conn())
         .await?;
         tx.commit().await?;

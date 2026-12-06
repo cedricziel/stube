@@ -98,6 +98,10 @@
     const csrf = document.getElementById("passkey-register-csrf").value;
     const name = document.getElementById("passkey-name").value;
     const start = await postJson("/account/security/passkeys/start", { csrf });
+    if (start.body.redirect && !start.ok) {
+      window.location.assign(start.body.redirect);
+      return;
+    }
     if (!start.ok || !start.body.options || !start.body.options.publicKey) {
       showError(start.body.message || "A passkey cannot be added right now.");
       return;
@@ -130,7 +134,7 @@
         extensions: created.getClientExtensionResults(),
       },
     });
-    if (finish.ok) {
+    if (finish.ok || finish.body.redirect) {
       window.location.assign(finish.body.redirect || "/account/security");
     } else {
       showError(finish.body.message || "That passkey could not be added.");

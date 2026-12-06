@@ -12,6 +12,7 @@ use argon2::{Algorithm, Argon2, Params, PasswordHasher, PasswordVerifier, Versio
 use stube_db::{Db, DbError};
 use stube_sdk::AccountId;
 use stube_sdk::sealer::{SealError, Sealer};
+use subtle::ConstantTimeEq;
 use tokio::sync::Semaphore;
 use zeroize::Zeroizing;
 
@@ -174,8 +175,9 @@ impl Passwords {
 
     /// Sets `account`'s password together with the TOTP authenticator
     /// `secret`, confirmed by `code`; replaces any previous password and
-    /// authenticator. The code must belong to a step later than the last one
-    /// accepted for the account, so re-enrolling cannot replay a spent code.
+    /// authenticator. When the authenticator stays the same, the code must
+    /// belong to a step later than the last one accepted, so re-enrolling
+    /// cannot replay a spent code.
     ///
     /// # Errors
     ///
@@ -211,13 +213,23 @@ impl Passwords {
         if person.is_none() {
             return Err(PasswordError::NotFound);
         }
-        let last_step: i64 = sqlx::query_scalar(
-            "SELECT totp_last_step FROM core.password_credentials WHERE account_id = $1 FOR UPDATE",
+        // The replay floor carries over only for the same authenticator: a
+        // new secret's codes have never been used.
+        let stored: Option<(i64, Vec<u8>)> = sqlx::query_as(
+            "SELECT totp_last_step, totp_secret_sealed FROM core.password_credentials \
+             WHERE account_id = $1 FOR UPDATE",
         )
         .bind(account)
         .fetch_optional(tx.conn())
-        .await?
-        .unwrap_or(0);
+        .await?;
+        let last_step = stored.map_or(0, |(last_step, sealed)| {
+            let same = self
+                .sealer
+                .open(TOTP_SEAL_PURPOSE, account.uuid().as_bytes(), &sealed)
+                .map(Zeroizing::new)
+                .is_ok_and(|old| bool::from(old.as_slice().ct_eq(secret.as_bytes())));
+            if same { last_step } else { 0 }
+        });
         let step = secret
             .verify(code, self.clock.now_unix(), last_step)
             .ok_or(PasswordError::InvalidTotpCode)?;

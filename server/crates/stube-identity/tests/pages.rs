@@ -798,3 +798,24 @@ async fn full_session_sets_password_with_totp() {
         alice
     );
 }
+
+#[tokio::test]
+async fn stale_restricted_session_cannot_enrol() {
+    let fx = Fixture::new().await;
+    let pages = fx.pages();
+    let (_, cookie) = recovery_session(&fx, &pages).await;
+    let csrf = security_csrf(&pages, &cookie, "passkey-register").await;
+    fx.clock.advance_secs(11 * 60);
+
+    let response = pages
+        .oneshot(post_json(
+            "/account/security/passkeys/start",
+            &serde_json::json!({ "csrf": csrf }),
+            &cookie,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    let body: serde_json::Value = serde_json::from_str(&body(response).await).unwrap();
+    assert_eq!(body["redirect"], "/login");
+}
