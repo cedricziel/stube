@@ -4,6 +4,11 @@
 Every workspace crate declares `[package.metadata.stube] kind = "<kind>"`.
 Normal and build dependencies between workspace crates must follow ALLOWED.
 Dev-dependencies are exempt.
+
+A module crate must not enable the host-only `core-mint` feature outside its
+dev-dependencies. Because Cargo unifies features across a workspace build (the
+server binary enables `core-mint`), each module crate is also checked on its own,
+where a call to a host-only constructor fails to compile.
 """
 
 from __future__ import annotations
@@ -12,6 +17,9 @@ import json
 import subprocess
 import sys
 from typing import Any
+
+# The feature that unlocks host-only constructors in the SDK.
+CORE_MINT = "core-mint"
 
 # kind -> kinds it may depend on
 ALLOWED: dict[str, frozenset[str]] = {
@@ -55,6 +63,11 @@ def check(metadata: dict[str, Any]) -> list[str]:
             dst = kinds.get(dep["name"])
             if dst is None or dep["name"] == pkg["name"]:
                 continue
+            if src == "module" and dst == "sdk" and CORE_MINT in dep.get("features", []):
+                errors.append(
+                    f"{pkg['name']} (module) must not enable {dep['name']}/{CORE_MINT}: "
+                    "it unlocks host-only constructors (allowed in dev-dependencies only)"
+                )
             if dst not in ALLOWED[src]:
                 allowed = ", ".join(sorted(ALLOWED[src])) or "nothing"
                 errors.append(
@@ -71,10 +84,31 @@ def main() -> int:
         capture_output=True,
         text=True,
     ).stdout
-    errors = check(json.loads(out))
+    metadata = json.loads(out)
+    errors = check(metadata)
     for error in errors:
         print(f"architecture: {error}", file=sys.stderr)
-    return 1 if errors else 0
+    if errors:
+        return 1
+    for name in module_crates(metadata):
+        # Built alone, without the server, so `core-mint` is off unless the module
+        # itself enables it.
+        result = subprocess.run(["cargo", "check", "--locked", "-p", name, "--lib", "--bins"])
+        if result.returncode != 0:
+            print(f"architecture: {name} does not build on its own", file=sys.stderr)
+            return 1
+    return 0
+
+
+def module_crates(metadata: dict[str, Any]) -> list[str]:
+    """Names of the workspace crates of kind `module`."""
+    members = set(metadata["workspace_members"])
+    return sorted(
+        p["name"]
+        for p in metadata["packages"]
+        if p["id"] in members
+        and ((p.get("metadata") or {}).get("stube") or {}).get("kind") == "module"
+    )
 
 
 if __name__ == "__main__":

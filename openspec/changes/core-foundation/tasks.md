@@ -47,7 +47,7 @@ Each group is one PR (under ~500 changed lines). Within a task, write the named 
 - [x] 6.1 Add `Role`, `PrincipalKind`, `ClientId`, `Scopes`, `Jti`, `Principal` (with `auth_time`; `#[non_exhaustive]`, `mint` behind `core-mint`) and the traits `TokenVerifier`, `AppPasswordVerifier`, `LinkLookup` with `LinkState` (no implementations); prove with failing tests `principal::tests::link_principal_has_no_account`, `principal::tests::instance_admin_is_scope_based`, `principal::tests::auth_time_round_trips`
 - [x] 6.2 Add `TxScope` (`from_principal`; `for_job`/`for_event` behind `core-mint`), `TxSource`, `HouseholdTx`; prove with failing tests `scope::tests::principal_without_household_is_household_required` and the compile-fail test `scope::tests::module_cannot_build_scope_from_household_id` (trybuild)
 - [x] 6.3 Add `ModuleCtx`, `ModuleCtxBuilder` (services type map, declared capabilities), `ModuleMetrics`, and `SnapshotSource::page` with `SnapshotPage`; prove with failing tests `ctx::tests::module_reads_only_its_section_without_enabled`, `ctx::tests::undeclared_capability_accessor_errors`, `ctx::tests::builder_fails_when_a_required_service_is_missing`
-- [ ] 6.4 Extend `scripts/check-architecture.py` to fail when a `kind = "module"` crate enables `stube-sdk/core-mint`; prove with failing test `scripts/tests/test_check_architecture.py::test_module_enabling_core_mint_fails`
+- [x] 6.4 Extend `scripts/check-architecture.py` to fail when a `kind = "module"` crate enables `stube-sdk/core-mint`; prove with failing test `scripts/tests/test_check_architecture.py::test_module_enabling_core_mint_fails`
 
 ## 7. `stube-db`: pool and migration runner
 
