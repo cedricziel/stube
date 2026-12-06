@@ -8,6 +8,7 @@ pub mod bootstrap;
 pub mod clock;
 pub mod config;
 pub mod crypto;
+pub mod egress;
 pub mod oauth;
 pub mod pages;
 pub mod tokens;

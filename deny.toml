@@ -21,6 +21,10 @@ allow = [
     "Zlib",
 ]
 confidence-threshold = 0.9
+# The Mozilla root certificates as data (CDLA-Permissive-2.0, permissive),
+# reached through reqwest's rustls-platform-verifier; identity's egress
+# client uses the system roots instead.
+exceptions = [{ allow = ["CDLA-Permissive-2.0"], crate = "webpki-root-certs" }]
 # Allowlist is deliberately broader than the current dependency tree.
 unused-allowed-license = "allow"
 

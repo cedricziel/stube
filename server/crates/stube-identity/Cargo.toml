@@ -25,7 +25,10 @@ getrandom = { version = "0.4.3", features = ["sys_rng"] }
 hmac = "0.13.0"
 http = "1.6.0"
 ipnet = "2.12.3"
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }
 rsa = "0.10.0"
+rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "0.8.5"
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -35,10 +38,11 @@ stube-sdk.workspace = true
 subtle = "2.6.1"
 thiserror = "2.0.21"
 time = { version = "0.3.55", features = ["formatting", "macros"] }
-tokio = { version = "1.54.1", features = ["rt", "sync", "time"] }
+tokio = { version = "1.54.1", features = ["net", "rt", "sync", "time"] }
 totp-rs = { version = "6.0.0", default-features = false, features = ["otpauth", "zeroize"] }
 tower-http = { version = "0.7.1", default-features = false, features = ["cors"] }
 tracing = "0.1.44"
+url = "2.5.9"
 uuid.workspace = true
 webauthn-rs = { version = "0.6.2", features = ["danger-allow-state-serialisation", "conditional-ui"] }
 zeroize.workspace = true
