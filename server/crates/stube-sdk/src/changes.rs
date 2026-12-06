@@ -120,7 +120,9 @@ pub trait ChangeFilter: Send + Sync {
 /// `<module>/<type>:<uuid>` or `<module>/<name>`.
 pub trait Changes: Send + Sync {
     /// Records the changes of the current transaction to `collection`; they become
-    /// visible in commit order.
+    /// visible in commit order. The collection's counter stays locked until commit, so
+    /// a transaction that records to several collections records them in a fixed
+    /// order (sorted by name), or two such transactions can deadlock.
     fn record<'a>(
         &'a self,
         tx: &'a mut HouseholdTx,
@@ -129,6 +131,7 @@ pub trait Changes: Send + Sync {
     ) -> BoxFuture<'a, Result<(), Problem>>;
 
     /// The current state of `collection` for `principal`, returned with list responses.
+    /// Take it before reading the list's rows, so the page holds every change up to it.
     fn state<'a>(
         &'a self,
         tx: &'a mut HouseholdTx,

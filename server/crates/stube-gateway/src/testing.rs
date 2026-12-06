@@ -486,3 +486,34 @@ pub(crate) fn sealer() -> Arc<dyn Sealer> {
     let (ring, _) = stube_db::sealer::KeyRing::generate(1).unwrap();
     Arc::new(stube_db::sealer::PgSealer::new(ring))
 }
+
+/// A test database with the core and gateway migrations applied.
+pub(crate) async fn migrated() -> stube_db::testing::TestDb {
+    let db = stube_db::testing::TestDb::migrated().await.unwrap();
+    stube_db::migrate::migrate(db.db(), &[crate::migrations()])
+        .await
+        .unwrap();
+    db
+}
+
+/// A new household named `name`.
+pub(crate) async fn household(db: &stube_db::testing::TestDb, name: &str) -> HouseholdId {
+    stube_db::households::Households::new(db.db().clone())
+        .create(name)
+        .await
+        .unwrap()
+        .id
+}
+
+/// A transaction bound to `household`.
+pub(crate) async fn household_tx(
+    db: &stube_db::testing::TestDb,
+    household: HouseholdId,
+) -> stube_sdk::scope::HouseholdTx {
+    use stube_sdk::scope::TxSource as _;
+    stube_db::ModuleTxSource::new(db.db().clone(), "core")
+        .unwrap()
+        .begin(&stube_sdk::scope::TxScope::for_job(household, "test"))
+        .await
+        .unwrap()
+}

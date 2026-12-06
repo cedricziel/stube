@@ -1,34 +1,11 @@
 //! Postgres tests of the idempotency table's isolation.
 
 use sqlx::PgConnection;
-use stube_db::ModuleTxSource;
-use stube_db::households::Households;
-use stube_db::migrate::migrate;
-use stube_db::testing::TestDb;
 use stube_sdk::HouseholdId;
-use stube_sdk::scope::{HouseholdTx, TxScope, TxSource};
 
-async fn migrated() -> TestDb {
-    let db = TestDb::migrated().await.unwrap();
-    migrate(db.db(), &[super::migrations()]).await.unwrap();
-    db
-}
+use stube_db::testing::TestDb;
 
-async fn household(db: &TestDb, name: &str) -> HouseholdId {
-    Households::new(db.db().clone())
-        .create(name)
-        .await
-        .unwrap()
-        .id
-}
-
-async fn household_tx(db: &TestDb, household: HouseholdId) -> HouseholdTx {
-    ModuleTxSource::new(db.db().clone(), "core")
-        .unwrap()
-        .begin(&TxScope::for_job(household, "test"))
-        .await
-        .unwrap()
-}
+use crate::testing::{household, household_tx, migrated};
 
 async fn insert(conn: &mut PgConnection, household: HouseholdId) -> Result<(), sqlx::Error> {
     sqlx::query(

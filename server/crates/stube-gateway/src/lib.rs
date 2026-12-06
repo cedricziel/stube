@@ -3,6 +3,7 @@
 //! design §2, §3).
 
 mod auth;
+mod changes;
 mod compression;
 mod cors;
 mod csrf;
@@ -13,9 +14,11 @@ mod household;
 mod idempotency;
 mod limits;
 mod lookup;
+mod migrations;
 mod ratelimit;
 mod request_id;
 mod scope;
+mod sweeper;
 mod table;
 mod web_session;
 
@@ -23,6 +26,7 @@ mod web_session;
 mod testing;
 
 pub use auth::{MissingVerifier, Verifiers, VerifiersBuilder};
+pub use changes::{AclEpoch, PgChanges, ZeroEpoch, prune_changes};
 pub use compression::with_compression;
 pub use cors::{CorsConfig, with_cors};
 pub use csrf::{CSRF_HEADER, carries_csrf_token, csrf_failed, same_origin};
@@ -30,10 +34,11 @@ pub use cursors::SealedCursors;
 pub use errors::with_error_rendering;
 pub use household::HouseholdBinding;
 pub use idempotency::{
-    IDEMPOTENCY_KEY, IDEMPOTENCY_REPLAYED, IdempotencySweeper, PgIdempotency, migrations,
-    rest_fingerprint, sweep_expired,
+    IDEMPOTENCY_KEY, IDEMPOTENCY_REPLAYED, PgIdempotency, rest_fingerprint, sweep_expired,
 };
+pub use migrations::migrations;
 pub use ratelimit::{ClientIp, Quota, RateLimitConfig, RateLimits};
 pub use request_id::{X_REQUEST_ID, acceptable_request_id, with_request_id};
+pub use sweeper::Sweepers;
 pub use table::{RouteEntry, RouteTable, register_validators};
 pub use web_session::{WEB_SESSION_COOKIE, WebCredential, WebSessionAuthenticator};
