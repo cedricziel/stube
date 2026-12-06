@@ -1,3 +1,4 @@
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use crate::module::MODULE_CONTRACT_VERSION;
@@ -18,6 +19,22 @@ pub enum RegistryError {
         /// Why it was rejected.
         reason: &'static str,
     },
+    /// An enabled module requires a module that is not compiled in or is disabled.
+    #[error(
+        "module `{module}` requires module `{required}`, which is {}",
+        if *disabled { "disabled" } else { "not compiled in" }
+    )]
+    MissingRequirement {
+        /// The requiring module.
+        module: &'static str,
+        /// The missing module.
+        required: &'static str,
+        /// Whether the required module is compiled in but disabled.
+        disabled: bool,
+    },
+    /// Module requirements form a cycle; the path starts and ends with the same id.
+    #[error("module requirements form a cycle: {}", .0.join(" -> "))]
+    Cycle(Vec<&'static str>),
     /// The module's contract range does not include the core's contract version.
     #[error(
         "module `{module}` was built for module contract `{range}`, \
@@ -31,6 +48,62 @@ pub enum RegistryError {
         /// The core's contract version.
         core: semver::Version,
     },
+}
+
+/// Which compiled-in modules the instance enables (`[modules.<id>] enabled`). Every
+/// module is enabled unless disabled here; the core cannot be disabled.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ModulesConfig {
+    disabled: BTreeSet<String>,
+}
+
+impl ModulesConfig {
+    /// Disables module `id` for the whole instance.
+    #[must_use]
+    pub fn disable(mut self, id: impl Into<String>) -> Self {
+        self.set_enabled(id, false);
+        self
+    }
+
+    /// Enables or disables module `id` for the whole instance.
+    pub fn set_enabled(&mut self, id: impl Into<String>, enabled: bool) {
+        let id = id.into();
+        if enabled {
+            self.disabled.remove(&id);
+        } else {
+            self.disabled.insert(id);
+        }
+    }
+
+    /// Whether module `id` is enabled.
+    #[must_use]
+    pub fn is_enabled(&self, id: &str) -> bool {
+        id == "core" || !self.disabled.contains(id)
+    }
+}
+
+/// The enabled modules in startup order: the core first, then every module after the
+/// modules it requires, ties broken by id.
+pub struct StartupOrder<'a> {
+    modules: Vec<(&'a Manifest, &'a dyn Module)>,
+}
+
+impl<'a> StartupOrder<'a> {
+    /// Module ids in startup order.
+    pub fn ids(&self) -> impl Iterator<Item = &'static str> + '_ {
+        self.modules.iter().map(|(m, _)| m.id)
+    }
+
+    /// Manifests and modules in startup order.
+    pub fn iter(&self) -> impl Iterator<Item = (&'a Manifest, &'a dyn Module)> + '_ {
+        self.modules.iter().copied()
+    }
+}
+
+impl fmt::Debug for StartupOrder<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_list().entries(self.ids()).finish()
+    }
 }
 
 /// Ids the core uses for itself and its crates (R26).
@@ -127,11 +200,100 @@ impl Registry {
         Ok(())
     }
 
+    /// The enabled modules in startup order.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RegistryError::MissingRequirement`] when an enabled module requires a
+    /// module that is not compiled in or is disabled, and [`RegistryError::Cycle`] when
+    /// requirements form a cycle.
+    pub fn resolve(&self, config: &ModulesConfig) -> Result<StartupOrder<'_>, RegistryError> {
+        let enabled: BTreeMap<&'static str, (&Manifest, &dyn Module)> = self
+            .modules
+            .iter()
+            .filter(|(m, _)| config.is_enabled(m.id))
+            .map(|(m, module)| (m.id, (m, &**module)))
+            .collect();
+
+        for (manifest, _) in enabled.values() {
+            for &required in manifest.requires {
+                if !enabled.contains_key(required) {
+                    return Err(RegistryError::MissingRequirement {
+                        module: manifest.id,
+                        required,
+                        disabled: self.modules.iter().any(|(m, _)| m.id == required),
+                    });
+                }
+            }
+        }
+
+        // Kahn's algorithm; the ready set orders the core first, then by id.
+        let key = |id: &'static str| (id != "core", id);
+        let mut waiting: BTreeMap<&'static str, usize> = enabled
+            .iter()
+            .map(|(id, (m, _))| (*id, m.requires.iter().collect::<BTreeSet<_>>().len()))
+            .collect();
+        let mut ready: BTreeSet<(bool, &'static str)> = waiting
+            .iter()
+            .filter(|(_, n)| **n == 0)
+            .map(|(id, _)| key(id))
+            .collect();
+        let mut order = Vec::with_capacity(enabled.len());
+        while let Some((_, id)) = ready.pop_first() {
+            waiting.remove(id);
+            order.push(enabled[id]);
+            for (dependent, (m, _)) in &enabled {
+                if m.requires.contains(&id)
+                    && let Some(n) = waiting.get_mut(dependent)
+                {
+                    *n -= 1;
+                    if *n == 0 {
+                        ready.insert(key(dependent));
+                    }
+                }
+            }
+        }
+
+        if waiting.is_empty() {
+            Ok(StartupOrder { modules: order })
+        } else {
+            Err(RegistryError::Cycle(find_cycle(&enabled, &waiting)))
+        }
+    }
+
     /// Manifests of all registered modules, in registration order.
     #[must_use]
     pub fn manifests(&self) -> Vec<Manifest> {
         self.modules.iter().map(|(m, _)| m.clone()).collect()
     }
+}
+
+/// Walks requirements among the modules left after ordering, all of which wait on a
+/// cycle, from the smallest id until an id repeats; returns that cycle.
+fn find_cycle(
+    enabled: &BTreeMap<&'static str, (&Manifest, &dyn Module)>,
+    waiting: &BTreeMap<&'static str, usize>,
+) -> Vec<&'static str> {
+    let mut path: Vec<&'static str> = Vec::new();
+    let mut current = waiting.keys().next().copied();
+    while let Some(id) = current {
+        if let Some(start) = path.iter().position(|p| *p == id) {
+            let mut cycle = path.split_off(start);
+            cycle.push(id);
+            return cycle;
+        }
+        path.push(id);
+        let mut next: Vec<&'static str> = enabled[id]
+            .0
+            .requires
+            .iter()
+            .copied()
+            .filter(|r| waiting.contains_key(r))
+            .collect();
+        next.sort_unstable();
+        current = next.first().copied();
+    }
+    path
 }
 
 #[cfg(test)]
@@ -281,5 +443,146 @@ mod tests {
             Registry::default().register_core(Box::new(Fake("files"))),
             Err(RegistryError::InvalidId { id: "files", .. })
         ));
+    }
+
+    struct Requiring(&'static str, &'static [&'static str]);
+
+    impl Module for Requiring {
+        fn manifest(&self) -> Manifest {
+            Manifest::new(self.0, "0.1.0")
+                .contract("^1")
+                .requires(self.1)
+        }
+    }
+
+    fn build(modules: &[(&'static str, &'static [&'static str])]) -> Registry {
+        let mut registry = Registry::default();
+        for (id, requires) in modules {
+            if *id == "core" {
+                registry
+                    .register_core(Box::new(Requiring(id, requires)))
+                    .unwrap();
+            } else {
+                registry
+                    .register(Box::new(Requiring(id, requires)))
+                    .unwrap();
+            }
+        }
+        registry
+    }
+
+    fn order(registry: &Registry, config: &ModulesConfig) -> Vec<&'static str> {
+        registry.resolve(config).unwrap().ids().collect()
+    }
+
+    #[test]
+    fn required_module_starts_first() {
+        let registry = build(&[("photos", &["files"]), ("files", &[]), ("core", &[])]);
+
+        assert_eq!(
+            order(&registry, &ModulesConfig::default()),
+            ["core", "files", "photos"]
+        );
+
+        let registry = registry_chain();
+        assert_eq!(
+            order(&registry, &ModulesConfig::default()),
+            ["core", "notes", "zfiles", "albums", "photos"]
+        );
+    }
+
+    /// `photos` requires `albums` and `zfiles`; `albums` requires `zfiles`.
+    fn registry_chain() -> Registry {
+        build(&[
+            ("photos", &["albums", "zfiles"]),
+            ("albums", &["zfiles"]),
+            ("zfiles", &[]),
+            ("notes", &[]),
+            ("core", &[]),
+        ])
+    }
+
+    #[test]
+    fn independent_modules_order_by_id() {
+        let registry = build(&[
+            ("photos", &[]),
+            ("files", &[]),
+            ("core", &[]),
+            ("calendar", &[]),
+        ]);
+
+        assert_eq!(
+            order(&registry, &ModulesConfig::default()),
+            ["core", "calendar", "files", "photos"]
+        );
+        assert_eq!(
+            order(&registry, &ModulesConfig::default().disable("files")),
+            ["core", "calendar", "photos"]
+        );
+    }
+
+    #[test]
+    fn missing_or_disabled_requirement_is_an_error() {
+        let registry = build(&[("photos", &["files"]), ("files", &[])]);
+        let error = registry
+            .resolve(&ModulesConfig::default().disable("files"))
+            .unwrap_err();
+        assert_eq!(
+            error,
+            RegistryError::MissingRequirement {
+                module: "photos",
+                required: "files",
+                disabled: true,
+            }
+        );
+        let message = error.to_string();
+        assert!(
+            message.contains("`photos`") && message.contains("`files`"),
+            "{message}"
+        );
+
+        let registry = build(&[("photos", &["files"])]);
+        let error = registry.resolve(&ModulesConfig::default()).unwrap_err();
+        assert_eq!(
+            error,
+            RegistryError::MissingRequirement {
+                module: "photos",
+                required: "files",
+                disabled: false,
+            }
+        );
+
+        // A disabled module's own requirements do not matter.
+        let registry = build(&[("photos", &["files"])]);
+        assert_eq!(
+            order(&registry, &ModulesConfig::default().disable("photos")),
+            Vec::<&str>::new()
+        );
+    }
+
+    #[test]
+    fn cycle_is_reported_with_path() {
+        let registry = build(&[("a", &["b"]), ("b", &["a"]), ("c", &[])]);
+        let error = registry.resolve(&ModulesConfig::default()).unwrap_err();
+        assert_eq!(error, RegistryError::Cycle(vec!["a", "b", "a"]));
+        assert!(error.to_string().contains("a -> b -> a"), "{error}");
+
+        let registry = build(&[("a", &["a"])]);
+        assert_eq!(
+            registry.resolve(&ModulesConfig::default()).unwrap_err(),
+            RegistryError::Cycle(vec!["a", "a"])
+        );
+
+        let registry = build(&[("photos", &["files", "files"]), ("files", &[])]);
+        assert_eq!(
+            order(&registry, &ModulesConfig::default()),
+            ["files", "photos"]
+        );
+
+        let registry = build(&[("x", &["y"]), ("y", &["z"]), ("z", &["y"])]);
+        assert_eq!(
+            registry.resolve(&ModulesConfig::default()).unwrap_err(),
+            RegistryError::Cycle(vec!["y", "z", "y"])
+        );
     }
 }
