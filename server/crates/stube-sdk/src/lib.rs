@@ -28,6 +28,10 @@ pub mod db {
     pub use sqlx;
 }
 
+/// The `utoipa` crate (OpenAPI 3.1 types and derive macros) modules use to describe
+/// their operations in a route contribution (R65).
+pub use utoipa as openapi;
+
 /// The `semver` crate, whose `Version` the contract API uses.
 pub use semver;
 /// The `time` crate, whose `OffsetDateTime` the contract API uses.

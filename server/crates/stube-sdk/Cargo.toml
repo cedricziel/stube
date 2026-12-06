@@ -26,6 +26,7 @@ sqlx = { workspace = true, features = ["postgres", "uuid"] }
 thiserror = "2.0.21"
 time = { version = "0.3.55", features = ["serde", "formatting", "parsing"] }
 tracing = "0.1.44"
+utoipa = { version = "5.5.0", default-features = false, features = ["macros"] }
 uuid.workspace = true
 
 [dev-dependencies]

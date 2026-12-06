@@ -4,7 +4,7 @@ Each group is one PR (under ~500 changed lines). Within a task, write the named 
 
 ## 1. stube-sdk: extractors and route contracts (scope `core`)
 
-- [ ] 1.1 Add `http`, `futures`, `utoipa` (with `macros`, R65, re-exported as `stube_sdk::openapi`); `cargo tree -p stube-sdk -e normal` shows no crate outside R5/R65 plus core-foundation's list.
+- [x] 1.1 Add `utoipa` (with `macros`, R65, re-exported as `stube_sdk::openapi`; `http` is already a dependency, and `futures` is added by the first task that uses it, since an unused dependency is a lint warning); `cargo tree -p stube-sdk -e normal` shows no crate outside R5/R65 plus core-foundation's list.
 - [ ] 1.2 `FromRequestParts` for core-foundation's `Principal`, `Option<Principal>` and `HouseholdPrincipal`; failing tests `principal_extractor_rejects_anonymous_with_401_problem`, `principal_extractor_reads_principal_from_extensions`, `household_principal_without_household_is_403_household_required`.
 - [ ] 1.3 `IntoResponse for Problem`; failing test `problem_response_has_problem_json_content_type_and_status`.
 - [ ] 1.4 `RouteSpec`, `ProtocolSpec`, `RouteMeta` (defaults by method), `Deprecation`, registered as R25 contribution types; failing tests `route_meta_defaults_write_for_post`, `deprecation_shorter_than_180_days_is_rejected`.
