@@ -21,6 +21,7 @@ pub fn app(registry: Registry) -> Router {
 }
 
 /// Turns unmatched routes, unsupported methods and panics into problem responses.
+/// Apply it last: axum's method fallback and layers cover only routes already added.
 fn with_problem_handling(router: Router) -> Router {
     router
         .fallback(|| async { Problem::core(CoreProblem::NotFound) })
@@ -28,11 +29,20 @@ fn with_problem_handling(router: Router) -> Router {
         .layer(CatchPanicLayer::custom(internal_problem_for_panic))
 }
 
-/// The panic message is not logged until secrets can be redacted from it (task 14.3),
-/// and never reaches the client.
+/// The panic message never reaches the client; [`install_panic_hook`] keeps it out of
+/// the log until secrets can be redacted from it (task 14.3).
 fn internal_problem_for_panic(_panic: Box<dyn Any + Send + 'static>) -> Response {
     tracing::error!("request handler panicked");
     Problem::core(CoreProblem::Internal).into_response()
+}
+
+/// Replaces the default panic hook, which prints the panic message (possibly holding a
+/// secret) to stderr, with one that logs only the location.
+pub fn install_panic_hook() {
+    std::panic::set_hook(Box::new(|info| {
+        let location = info.location().map(ToString::to_string);
+        tracing::error!(location, "panic");
+    }));
 }
 
 async fn discovery(State(registry): State<Arc<Registry>>) -> Json<Value> {

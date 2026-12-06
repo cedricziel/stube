@@ -14,28 +14,51 @@ use crate::ids::{Id, IdKind};
 use crate::problem::{CoreProblem, FieldError, Problem};
 
 /// Extracts a typed ID from the route's only path parameter, or from the one named `id`.
-/// Any missing, malformed or mistyped ID is `404 not-found`: a client cannot tell an ID
-/// that does not parse from one that does not exist.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Any malformed or mistyped ID is `404 not-found`: a client cannot tell an ID that does
+/// not parse from one that does not exist. A route with neither is a wiring mistake and
+/// answers `internal`.
 pub struct IdPath<K: IdKind>(pub Id<K>);
+
+impl<K: IdKind> Clone for IdPath<K> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<K: IdKind> Copy for IdPath<K> {}
+
+impl<K: IdKind> std::fmt::Debug for IdPath<K> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("IdPath").field(&self.0).finish()
+    }
+}
 
 impl<K: IdKind, S: Send + Sync> FromRequestParts<S> for IdPath<K> {
     type Rejection = Problem;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Problem> {
-        let not_found = || Problem::core(CoreProblem::NotFound);
+        let path = parts.uri.path().to_owned();
+        let misuse = || {
+            tracing::error!(
+                path,
+                "IdPath needs a route with one path parameter or one named `id`"
+            );
+            Problem::core(CoreProblem::Internal)
+        };
         let params = RawPathParams::from_request_parts(parts, state)
             .await
-            .map_err(|_| not_found())?;
+            .map_err(|_| misuse())?;
         let mut iter = params.iter();
         let value = match (iter.next(), iter.next()) {
-            (Some((_, value)), None) => value,
+            (Some((_, value)), None) => Some(value),
             _ => params
                 .iter()
-                .find_map(|(name, value)| (name == "id").then_some(value))
-                .ok_or_else(not_found)?,
+                .find_map(|(name, value)| (name == "id").then_some(value)),
         };
-        Id::from_str(value).map(Self).map_err(|_| not_found())
+        let value = value.ok_or_else(misuse)?;
+        Id::from_str(value)
+            .map(Self)
+            .map_err(|_| Problem::core(CoreProblem::NotFound))
     }
 }
 
@@ -69,7 +92,20 @@ impl<T: DeserializeOwned, S: Send + Sync> FromRequest<S> for Json<T> {
 
 impl<T: serde::Serialize> IntoResponse for Json<T> {
     fn into_response(self) -> Response {
-        axum::Json(self.0).into_response()
+        match serde_json::to_vec(&self.0) {
+            Ok(body) => (
+                [(
+                    CONTENT_TYPE,
+                    http::HeaderValue::from_static("application/json"),
+                )],
+                body,
+            )
+                .into_response(),
+            Err(error) => {
+                tracing::error!(%error, "response body did not serialize");
+                Problem::core(CoreProblem::Internal).into_response()
+            }
+        }
     }
 }
 
@@ -81,7 +117,9 @@ fn is_json(content_type: Option<&http::HeaderValue>) -> bool {
     let essence = mime.split(';').next().unwrap_or_default().trim();
     essence.eq_ignore_ascii_case("application/json")
         || essence.split_once('/').is_some_and(|(ty, sub)| {
-            ty.eq_ignore_ascii_case("application") && sub.ends_with("+json")
+            ty.eq_ignore_ascii_case("application")
+                && sub.len() >= 5
+                && sub.as_bytes()[sub.len() - 5..].eq_ignore_ascii_case(b"+json")
         })
 }
 
@@ -99,7 +137,8 @@ fn from_slice<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, Problem> {
                     pointer.push('/');
                     push_escaped(&mut pointer, key);
                 }
-                Segment::Unknown => {}
+                // A location serde cannot name: point at the closest known parent.
+                Segment::Unknown => break,
             }
         }
         Problem::validation([FieldError::new(pointer, error.into_inner().to_string())])
@@ -240,5 +279,45 @@ mod tests {
         let mut pointer = String::from("/");
         push_escaped(&mut pointer, "a/b~c");
         assert_eq!(pointer, "/a~1b~0c");
+    }
+
+    #[tokio::test]
+    async fn unserializable_response_is_internal_problem() {
+        let mut map = std::collections::HashMap::new();
+        map.insert((1, 2), "pair keys are not JSON object keys");
+
+        let response = Json(map).into_response();
+
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(response.headers()[CONTENT_TYPE], "application/problem+json");
+    }
+
+    #[tokio::test]
+    async fn id_path_on_route_without_id_parameter_is_internal() {
+        let app = Router::new().route(
+            "/{a}/{b}",
+            get(|IdPath(id): IdPath<Household>| async move { id.to_string() }),
+        );
+        let (status, body) = send(app, Request::get("/x/y").body(Body::empty()).unwrap()).await;
+
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(body["type"], "urn:stube:problem:internal");
+    }
+
+    #[test]
+    fn json_suffix_is_case_insensitive() {
+        for (value, expected) in [
+            ("application/json; charset=utf-8", true),
+            ("application/vnd.api+JSON", true),
+            ("Application/Problem+Json", true),
+            ("text/json", false),
+            ("application/json5", false),
+        ] {
+            assert_eq!(
+                is_json(Some(&http::HeaderValue::from_static(value))),
+                expected,
+                "{value}"
+            );
+        }
     }
 }

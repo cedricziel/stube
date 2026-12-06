@@ -18,6 +18,7 @@ serde_json.workspace = true
 serde_path_to_error = "0.1.20"
 sqlx = { workspace = true, features = ["postgres", "uuid"] }
 thiserror = "2.0.21"
+tracing = "0.1.44"
 uuid.workspace = true
 
 [dev-dependencies]
