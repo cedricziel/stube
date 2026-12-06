@@ -11,8 +11,13 @@ publish.workspace = true
 kind = "sdk"
 
 [dependencies]
-serde = { version = "1.0.229", features = ["derive"] }
+serde.workspace = true
+sqlx = { workspace = true, features = ["postgres", "uuid"] }
 thiserror = "2.0.21"
+uuid.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
 
 [lints]
 workspace = true
