@@ -6,11 +6,15 @@
     places,
     current,
     onopen,
+    attach,
   }: {
     places: readonly Place[];
     /** The key of the place the window shows, if known. */
     current: string | null;
     onopen: (place: Place) => void;
+    /** Runs for each entry's button, e.g. to make it a drop target; a returned function cleans up. */
+    attach?:
+      ((el: HTMLElement, place: Place) => (() => void) | undefined) | undefined;
   } = $props();
 </script>
 
@@ -21,6 +25,7 @@
         <button
           type="button"
           aria-current={place.key === current ? "page" : undefined}
+          {@attach (el: HTMLElement) => attach?.(el, place)}
           onclick={() => {
             onopen(place);
           }}

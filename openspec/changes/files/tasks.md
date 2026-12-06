@@ -223,7 +223,7 @@ Requires: client-architecture group 4 ("`@stube/sdk`: contract and helpers"), cl
 Requires: client-architecture group 4 ("`@stube/sdk`: contract and helpers"), client-architecture group 17 ("Shell implementation of `ModuleContext`"), client-architecture group 19 ("Window manager"), client-architecture group 20 ("Dock, launcher apps and account menu"), client-architecture group 25 ("Background surfaces and mini-player host"), client-architecture group 35 ("Notifications tray and Web Push").
 
 - [x] 29.1 Implement drop, picker and paste of files and folders, folder creation and the resumable upload queue in module scope reporting through `ctx.progress`, never a background surface (3 parallel, BLAKE3 in a worker, pause, resume, retry, cancel); prove with `dropped_folder_tree_is_recreated`, `interrupted_upload_resumes_from_server_offset`, `queue_survives_window_close` and `quota_error_pauses_queue`
-- [ ] 29.2 Implement drag between windows with `application/x-stube-object`; prove with `drag_between_windows_moves_files` and `ctrl_drop_of_files_id_from_other_module_copies`
+- [x] 29.2 Implement drag between windows with `application/x-stube-object`; prove with `drag_between_windows_moves_files` and `ctrl_drop_of_files_id_from_other_module_copies`
 - [ ] 29.3 Implement the keyboard model and accessible names; prove with `f2_renames_and_keeps_focus`, `type_ahead_focuses_match`, `f6_cycles_regions` and an axe accessibility check without violations
 
 ## 30. Web UI: open-with, sharing, link mode, phone layout

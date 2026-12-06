@@ -3,6 +3,7 @@
     fillRoute,
     matchRoute,
     type ModuleContext,
+    type ObjectRef,
     type ProblemError,
     type Route,
   } from "@stube/sdk";
@@ -37,6 +38,7 @@
   import { Formats, type SortKey, sortNodes } from "./format.ts";
   import Items from "./Items.svelte";
   import { followSpace } from "./live.ts";
+  import { ACCEPT, canReceive, dropInto, refOf } from "./moves.ts";
   import MountBanner from "./MountBanner.svelte";
   import NewFolder from "./NewFolder.svelte";
   import PlaceList from "./PlaceList.svelte";
@@ -279,6 +281,7 @@
       label: space.name ?? "Home",
       icon: space.kind === "home" ? ("household" as const) : ("folder" as const),
       path: fillRoute(FOLDER, { id: space.root }),
+      folder: space.root,
     })),
     placeLink({ key: "shared" }),
     ...(trashSpace ? [placeLink({ key: "trash", space: trashSpace })] : []),
@@ -406,6 +409,74 @@
     if (pickTarget) void upload(pickTarget, (parent) => fromPicker(files, parent));
   }
 
+  /** Makes `el` take dropped Files objects into `folder`: a move, or a copy with Ctrl or Option. */
+  function folderTarget(
+    el: HTMLElement,
+    folder: string | undefined,
+    label: string,
+  ): (() => void) | undefined {
+    if (folder === undefined) return undefined;
+    return ctx.dnd.dropTarget(el, {
+      label,
+      accept: ACCEPT,
+      effects: ["move", "copy"],
+      onDrop: (payload, effect) => {
+        const here =
+          effect === "move" && folder === shownFolder
+            ? shown.map((node) => node.id)
+            : [];
+        const skip = new Set([...ancestorsOf(folder), ...here]);
+        void dropInto(ctx.api, folder, payload, effect, ctx.signal, skip).then(
+          (failure) => {
+            if (failure) ctx.toast(failure, { kind: "error" });
+          },
+        );
+      },
+    });
+  }
+
+  /** Ids from the space root down to `folder`, as far as this window knows them. */
+  function ancestorsOf(folder: string): string[] {
+    const ids = trail.map((node) => node.id);
+    const at = ids.indexOf(folder);
+    if (at >= 0) return ids.slice(0, at + 1);
+    return shown.some((node) => node.id === folder) ? [...ids, folder] : [folder];
+  }
+
+  /** The selection when `item` is part of it, else `item` alone, as dragged objects. */
+  function dragged(item: FileNode): ObjectRef[] {
+    if (!selected.includes(item.id)) return [refOf(item)];
+    const ids = new Set(selected);
+    return shown.filter((node) => ids.has(node.id)).map(refOf);
+  }
+
+  /** A row drags; a folder row that can take items is a drop target too. */
+  function attachRow(el: HTMLElement, item: FileNode): () => void {
+    const drag = ctx.dnd.pointerDrag
+      ? ctx.dnd.draggable(el, () => dragged(item), {
+          label: item.name,
+          // An external disk is read-only: what is dragged off it can only be copied.
+          effects: untrack(() =>
+            view.kind === "folder" && canReceive(view.folder)
+              ? ["move", "copy"]
+              : ["copy"],
+          ),
+        })
+      : undefined;
+    const drop =
+      item.kind === "folder" && canReceive(item)
+        ? folderTarget(el, item.id, labelOf(item))
+        : undefined;
+    return () => {
+      drag?.();
+      drop?.();
+    };
+  }
+
+  /** The shown folder's drop target, by value, so a refresh of the listing keeps it. */
+  const dropFolder = $derived(uploadTarget.folder ?? undefined);
+  const dropLabel = $derived(view.kind === "folder" ? labelOf(view.folder) : "");
+
   /** True while the New folder dialog is open. */
   let naming = $state(false);
 
@@ -476,6 +547,8 @@
 <div class="layout" class:details>
   <Sidebar
     {places}
+    attach={(el: HTMLElement, place: Place) =>
+      folderTarget(el, place.folder, place.label)}
     current={currentPlace}
     onopen={(place: Place) => {
       ctx.navigate(place.path);
@@ -487,6 +560,12 @@
         {#if crumbs.length > 0}
           <Breadcrumbs
             items={crumbs}
+            attach={(el: HTMLElement, item: BreadcrumbItem) => {
+              const node = trail[crumbs.indexOf(item)];
+              return node && canReceive(node)
+                ? folderTarget(el, node.id, item.label)
+                : undefined;
+            }}
             onnavigate={(item: BreadcrumbItem) => {
               const node = trail[crumbs.indexOf(item)];
               if (node) go(node.id);
@@ -570,7 +649,11 @@
         <MountBanner {ctx} {trail} {labelOf} />
       {/if}
     </div>
-    <div class="content" class:dropping>
+    <div
+      class="content"
+      class:dropping
+      {@attach (el: HTMLElement) => folderTarget(el, dropFolder, dropLabel)}
+    >
       {#if view.kind === "loading"}
         <div class="center"><Spinner label="Loading" /></div>
       {:else if view.kind === "failed"}
@@ -591,6 +674,7 @@
           {descending}
           {onsort}
           onopen={open}
+          attach={attachRow}
           tapToOpen={touch.current}
           {formats}
         />
