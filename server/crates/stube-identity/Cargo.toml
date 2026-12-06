@@ -17,8 +17,11 @@ testing = []
 
 [dependencies]
 argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "password-hash"] }
+askama = { version = "0.16.1", default-features = false, features = ["derive", "std"] }
+axum = { version = "0.8.9", default-features = false, features = ["form", "json", "query", "tokio"] }
 base64.workspace = true
 getrandom = "0.4.3"
+hmac = "0.13.0"
 http = "1.6.0"
 ipnet = "2.12.3"
 serde.workspace = true
@@ -38,16 +41,17 @@ webauthn-rs = { version = "0.6.2", features = ["danger-allow-state-serialisation
 zeroize.workspace = true
 
 [dev-dependencies]
-axum = { version = "0.8.9", default-features = false }
+http-body-util = "0.1.5"
+p256 = { version = "0.14.0", default-features = false, features = ["ecdsa", "std"] }
 serde_json.workspace = true
-# The integration tests use the `testing` helpers; enable them always.
-stube-identity = { path = ".", features = ["testing"] }
 sqlx = { workspace = true, features = ["postgres", "runtime-tokio", "uuid"] }
 stube-db = { workspace = true, features = ["testing"] }
+# The integration tests use the `testing` helpers; enable them always.
+stube-identity = { path = ".", features = ["testing"] }
 stube-sdk = { workspace = true, features = ["core-mint"] }
 tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread"] }
+tower = { version = "0.5.3", features = ["util"] }
 uuid.workspace = true
-p256 = { version = "0.14.0", default-features = false, features = ["ecdsa", "std"] }
 
 [lints]
 workspace = true

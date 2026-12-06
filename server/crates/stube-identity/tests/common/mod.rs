@@ -23,6 +23,7 @@ use stube_identity::authn::password::Passwords;
 use stube_identity::authn::recovery::RecoveryCodes;
 use stube_identity::authn::session::Sessions;
 use stube_identity::clock::ManualClock;
+use stube_identity::pages::{Pages, PagesConfig};
 use stube_sdk::sealer::Sealer;
 use stube_sdk::{AccountId, HouseholdId};
 
@@ -102,6 +103,18 @@ impl Fixture {
     #[must_use]
     pub fn sessions(&self) -> Sessions {
         Sessions::new(self.db().clone(), self.clock.clone())
+    }
+
+    /// The sign-in pages for `https://home.example`, trusting no proxy.
+    pub fn pages(&self) -> axum::Router {
+        Pages::new(
+            PagesConfig::new(authenticator::ORIGIN.parse().unwrap()),
+            self.sessions(),
+            self.login(),
+            self.passkeys(),
+            self.clock.clone(),
+        )
+        .router()
     }
 
     /// The password service on this database, sealer and clock.

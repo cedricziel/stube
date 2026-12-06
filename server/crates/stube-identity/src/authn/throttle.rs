@@ -19,11 +19,13 @@ pub enum Bucket {
     LoginUsername,
     /// Failed sign-ins of any kind per client IP: 30 per 15 minutes.
     LoginIp,
+    /// Passkey sign-in ceremonies started per client IP: 60 per 15 minutes.
+    PasskeyStartIp,
 }
 
 impl Bucket {
     /// Every bucket.
-    pub const ALL: [Self; 2] = [Self::LoginUsername, Self::LoginIp];
+    pub const ALL: [Self; 3] = [Self::LoginUsername, Self::LoginIp, Self::PasskeyStartIp];
 
     /// The `scope` column value.
     #[must_use]
@@ -31,6 +33,7 @@ impl Bucket {
         match self {
             Self::LoginUsername => "login:username",
             Self::LoginIp => "login:ip",
+            Self::PasskeyStartIp => "passkey_start:ip",
         }
     }
 
@@ -40,6 +43,7 @@ impl Bucket {
         match self {
             Self::LoginUsername => 5,
             Self::LoginIp => 30,
+            Self::PasskeyStartIp => 60,
         }
     }
 
@@ -47,7 +51,7 @@ impl Bucket {
     #[must_use]
     pub const fn window(self) -> Duration {
         match self {
-            Self::LoginUsername | Self::LoginIp => Duration::minutes(15),
+            Self::LoginUsername | Self::LoginIp | Self::PasskeyStartIp => Duration::minutes(15),
         }
     }
 }
@@ -99,11 +103,17 @@ impl RateLimited {
     /// whole seconds (at least 1).
     #[must_use]
     pub fn problem(&self) -> Problem {
+        Problem::core(CoreProblem::RateLimited)
+            .with_header(http::header::RETRY_AFTER, self.retry_after_header())
+    }
+
+    /// The `Retry-After` value: whole seconds, rounded up, at least 1.
+    #[must_use]
+    pub fn retry_after_header(&self) -> http::HeaderValue {
         let secs = (self.retry_after.whole_seconds()
             + i64::from(self.retry_after.subsec_nanoseconds() > 0))
         .max(1);
-        Problem::core(CoreProblem::RateLimited)
-            .with_header(http::header::RETRY_AFTER, http::HeaderValue::from(secs))
+        http::HeaderValue::from(secs)
     }
 }
 

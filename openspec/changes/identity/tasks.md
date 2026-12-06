@@ -39,9 +39,8 @@ Each numbered group is one PR (< ~500 changed lines). Write the named test first
 ## 6. Sessions and login pages
 
 - [x] 6.1 Migration `0005_sessions`; session create/lookup by hash, 7 d idle / 30 d absolute, `__Host-` cookie attributes; prove with `tests/sessions.rs::idle_session_expires` and `tests/sessions.rs::cookie_attributes_are_strict`
-- [ ] 6.2 askama base layout, CSP with `frame-ancestors 'none'`, CSRF token + Origin check; prove with `tests/pages.rs::foreign_origin_post_is_403` and `tests/pages.rs::pages_send_csp`
-- [ ] 6.3 `/login`, `/login/password`, `/login/recovery` (restricted session), `/logout` with generic failure text; starting a passkey sign-in ceremony counts in a `passkey_start:ip` bucket (60 per 15 min), so unauthenticated starts cannot grow `core.webauthn_ceremonies` without bound; prove with `tests/pages.rs::wrong_totp_and_unknown_user_render_same_body` and `tests/pages.rs::restricted_session_only_reaches_account_security`
-- [ ] 6.4 Session cookie never authenticates `/api` or `/mcp`; prove with `tests/sessions.rs::cookie_is_not_a_bearer`
+- [x] 6.2 askama base layout, CSP with `frame-ancestors 'none'`, CSRF token + Origin check; prove with `tests/pages.rs::foreign_origin_post_is_403` and `tests/pages.rs::pages_send_csp`
+- [x] 6.3 `/login`, `/login/password`, `/login/recovery` (restricted session), `/logout` with generic failure text; starting a passkey sign-in ceremony counts in a `passkey_start:ip` bucket (60 per 15 min), so unauthenticated starts cannot grow `core.webauthn_ceremonies` without bound; prove with `tests/pages.rs::wrong_totp_and_unknown_user_render_same_body` and `tests/pages.rs::restricted_session_only_reaches_account_security`
 
 ## 7. Session-backed credential page
 
@@ -52,7 +51,7 @@ Each numbered group is one PR (< ~500 changed lines). Write the named test first
 - [ ] 8.1 Setup token while no instance admin exists, logged URL, `<server.data_dir>/setup-token` 0600; prove with `tests/bootstrap.rs::empty_database_writes_setup_token`
 - [ ] 8.2 `/setup` creates admin account, first household and a restricted session that continues on `/account/security`, deletes the token file, then 404s; prove with `tests/bootstrap.rs::setup_creates_admin_and_household_once` and `tests/bootstrap.rs::concurrent_setup_creates_one_account`
 - [ ] 8.3 Wrong token is 404 and counts toward `setup:ip`; prove with `tests/bootstrap.rs::wrong_token_is_rate_limited`
-- [ ] 8.4 Wire `Identity::start`, `protocol_router` and `routes()` into the `stube` binary (the token verifier is wired in 14.4); `Identity::start` also runs `Throttle::sweep` every 15 minutes; prove with `stube` test `setup_page_reachable_on_fresh_start`
+- [ ] 8.4 Wire `Identity::start`, `protocol_router` and `routes()` into the `stube` binary (the token verifier is wired in 14.4); `Identity::start` also runs `Throttle::sweep` every 15 minutes; the listener is served with `into_make_service_with_connect_info::<SocketAddr>()`, since the pages refuse requests without a recorded client address; prove with `stube` test `setup_page_reachable_on_fresh_start`
 
 ## 9. Signing keys, JWKS, discovery and resource metadata
 
@@ -95,6 +94,7 @@ Each numbered group is one PR (< ~500 changed lines). Write the named test first
 - [ ] 14.2 `POST /oauth/revoke` (refresh → family + sid, access → jti; PATs and foreign tokens no-op 200); prove with `tests/revoke.rs::logout_reaches_access_tokens` and `tests/revoke.rs::foreign_client_revocation_is_noop`
 - [ ] 14.3 `POST /oauth/introspect` limited to the caller's own tokens; prove with `tests/introspect.rs::foreign_token_is_inactive`
 - [ ] 14.4 Wire `token_verifier(Api)` into the gateway's authentication layer in the `stube` binary; prove with `stube` test `api_accepts_identity_issued_token`
+- [ ] 14.5 Session cookie never authenticates `/api` or `/mcp` (moved from 6.4: it needs the bearer verifier); prove with `tests/sessions.rs::cookie_is_not_a_bearer`
 
 ## 15. Personal access tokens and app passwords
 
