@@ -55,11 +55,11 @@ const encode = (buffer: ArrayBuffer): string =>
 export const passkeysSupported = (): boolean =>
   typeof globalThis.PublicKeyCredential === "function";
 
-/** Asks the browser for a new passkey; rejects when the person cancels. */
+/** Asks the browser for a new passkey; null when the person cancels. */
 export async function createPasskey(
   options: CreationOptionsJson,
   signal?: AbortSignal,
-): Promise<RegistrationCredential> {
+): Promise<RegistrationCredential | null> {
   const publicKey: PublicKeyCredentialCreationOptions = {
     ...options,
     challenge: decode(options.challenge),
@@ -69,11 +69,10 @@ export async function createPasskey(
       id: decode(c.id),
     })),
   };
-  const created = (await navigator.credentials.create({
-    publicKey,
-    ...(signal ? { signal } : {}),
-  })) as PublicKeyCredential | null;
-  if (!created) throw new Error("no passkey was created");
+  const created = (await navigator.credentials
+    .create({ publicKey, ...(signal ? { signal } : {}) })
+    .catch(() => null)) as PublicKeyCredential | null;
+  if (!created) return null;
   const response = created.response as AuthenticatorAttestationResponse;
   return {
     id: created.id,

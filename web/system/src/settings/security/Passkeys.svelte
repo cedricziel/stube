@@ -2,7 +2,7 @@
   import type { ModuleContext } from "@stube/sdk";
   import { Button, TextField } from "@stube/ui";
   import { SvelteSet } from "svelte/reactivity";
-  import { call, explain, listAll } from "../../api.ts";
+  import { call, explain } from "../../api.ts";
   import { dateTime } from "../../format.ts";
   import Loaded from "../../Loaded.svelte";
   import {
@@ -29,7 +29,13 @@
   let failure: string | null = $state(null);
 
   async function load(): Promise<void> {
-    passkeys = await listAll<Passkey>(ctx.api, "/me/passkeys", ctx.signal);
+    const { data } = await call<{ items: Passkey[] }>(
+      ctx.api,
+      "GET",
+      "/me/passkeys",
+      { signal: ctx.signal },
+    );
+    passkeys = data.items;
   }
 
   async function add(event: SubmitEvent): Promise<void> {
@@ -45,10 +51,11 @@
         "/me/passkeys/registration",
         { signal: ctx.signal },
       );
-      let credential;
-      try {
-        credential = await createPasskey(start.options.publicKey, ctx.signal);
-      } catch {
+      const credential = await createPasskey(
+        start.options.publicKey,
+        ctx.signal,
+      );
+      if (!credential) {
         failure = "No passkey was added.";
         return;
       }
@@ -81,6 +88,7 @@
   }
 
   async function remove(passkey: Passkey): Promise<void> {
+    if (removing.has(passkey.id)) return;
     removing.add(passkey.id);
     failure = null;
     try {
@@ -138,25 +146,25 @@
         {/each}
       </ul>
     {/if}
-    {#if supported}
-      <form class="add" onsubmit={add}>
-        <TextField
-          label="Passkey name"
-          bind:value={name}
-          placeholder="Passkey"
-          description="Helps you tell your passkeys apart, such as “Phone”."
-        />
-        <div>
-          <Button type="submit" loading={adding}>Add passkey</Button>
-        </div>
-      </form>
-    {:else}
-      <p class="muted">This browser cannot create passkeys.</p>
-    {/if}
-    {#if failure}
-      <p class="error" role="alert">{failure}</p>
-    {/if}
   </Loaded>
+  {#if supported}
+    <form class="add" onsubmit={add}>
+      <TextField
+        label="Passkey name"
+        bind:value={name}
+        placeholder="Passkey"
+        description="Helps you tell your passkeys apart, such as “Phone”."
+      />
+      <div>
+        <Button type="submit" loading={adding}>Add passkey</Button>
+      </div>
+    </form>
+  {:else}
+    <p class="muted">This browser cannot create passkeys.</p>
+  {/if}
+  {#if failure}
+    <p class="error" role="alert">{failure}</p>
+  {/if}
 </section>
 
 <style>

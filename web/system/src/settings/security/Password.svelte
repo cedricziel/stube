@@ -1,9 +1,7 @@
 <script lang="ts">
   import type { ModuleContext, ProblemError } from "@stube/sdk";
   import { Button, TextField } from "@stube/ui";
-  import { asProblem, call } from "../../api.ts";
-  import Loaded from "../../Loaded.svelte";
-  import type { Me } from "../api.ts";
+  import { asProblem, call, describe } from "../../api.ts";
   import { grouped, newSecret, otpauthUri } from "./totp.ts";
 
   let { ctx }: { ctx: ModuleContext } = $props();
@@ -19,12 +17,8 @@
   const general = $derived.by(() =>
     problem?.errors.some((e) => FIELDS.includes(e.pointer))
       ? null
-      : (problem?.detail ?? problem?.title),
+      : problem && describe(problem),
   );
-
-  async function load(): Promise<Me> {
-    return (await call<Me>(ctx.api, "GET", "/me", { signal: ctx.signal })).data;
-  }
 
   async function save(event: SubmitEvent): Promise<void> {
     event.preventDefault();
@@ -54,47 +48,43 @@
     A password always comes with a code from an authenticator app. Setting one
     replaces the password and authenticator you had.
   </p>
-  <Loaded {load}>
-    {#snippet children(me: Me)}
-      <form class="form" onsubmit={save}>
-        <TextField
-          label="New password"
-          type="password"
-          bind:value={password}
-          pointer="/password"
-          {problem}
-          autocomplete="new-password"
-          required
-        />
-        <TextField
-          label="Setup key"
-          value={grouped(secret)}
-          readonly
-          pointer="/totp_secret"
-          {problem}
-          description="Add this key to your authenticator app, or open the link on this device."
-        />
-        <a class="link" href={otpauthUri(me.username, secret)}>
-          Open in an authenticator app
-        </a>
-        <TextField
-          label="Code from the app"
-          bind:value={code}
-          pointer="/totp_code"
-          {problem}
-          inputmode="numeric"
-          autocomplete="one-time-code"
-          required
-        />
-        {#if general}
-          <p class="error" role="alert">{general}</p>
-        {/if}
-        <div>
-          <Button type="submit" loading={saving}>Set password</Button>
-        </div>
-      </form>
-    {/snippet}
-  </Loaded>
+  <form class="form" onsubmit={save}>
+    <TextField
+      label="New password"
+      type="password"
+      bind:value={password}
+      pointer="/password"
+      {problem}
+      autocomplete="new-password"
+      required
+    />
+    <TextField
+      label="Setup key"
+      value={grouped(secret)}
+      readonly
+      pointer="/totp_secret"
+      {problem}
+      description="Add this key to your authenticator app, or open the link on this device."
+    />
+    <a class="link" href={otpauthUri(ctx.session.displayName, secret)}>
+      Open in an authenticator app
+    </a>
+    <TextField
+      label="Code from the app"
+      bind:value={code}
+      pointer="/totp_code"
+      {problem}
+      inputmode="numeric"
+      autocomplete="one-time-code"
+      required
+    />
+    {#if general}
+      <p class="error" role="alert">{general}</p>
+    {/if}
+    <div>
+      <Button type="submit" loading={saving}>Set password</Button>
+    </div>
+  </form>
 </section>
 
 <style>

@@ -181,7 +181,7 @@ describe("Settings: security", () => {
         .getByRole("link", { name: "Open in an authenticator app" })
         .getAttribute("href"),
     ).toBe(
-      `otpauth://totp/Stube:ada?secret=${secret}&issuer=Stube&algorithm=SHA1&digits=6&period=30`,
+      `otpauth://totp/Stube:Test%20User?secret=${secret}&issuer=Stube&algorithm=SHA1&digits=6&period=30`,
     );
     await user.type(
       screen.getByLabelText("New password"),

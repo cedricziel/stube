@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { ModuleContext } from "@stube/sdk";
   import { Button, Dialog } from "@stube/ui";
-  import { call, explain } from "../../api.ts";
+  import { call, copyText, explain } from "../../api.ts";
 
   let { ctx }: { ctx: ModuleContext } = $props();
 
@@ -30,21 +30,17 @@
     }
   }
 
-  async function copy(text: string): Promise<void> {
-    try {
-      await navigator.clipboard.writeText(text);
-      ctx.toast("Codes copied.");
-    } catch {
-      ctx.toast("The codes could not be copied. Select them and copy them.", {
-        kind: "error",
-      });
-    }
-  }
+  const copy = (text: string) =>
+    copyText(ctx, text, {
+      copied: "Codes copied.",
+      failed: "The codes could not be copied. Select them and copy them.",
+    });
 </script>
 
 <section aria-labelledby="recovery-heading">
   <h3 id="recovery-heading" class="type-heading">Recovery codes</h3>
   {#if codes}
+    {@const text = codes.join("\n")}
     <p class="muted">
       Shown only now. Keep them somewhere safe; each one signs you in once.
     </p>
@@ -54,10 +50,7 @@
       {/each}
     </ul>
     <div class="actions">
-      <Button
-        variant="primary"
-        onclick={() => void copy(codes?.join("\n") ?? "")}
-      >
+      <Button variant="primary" onclick={() => void copy(text)}>
         Copy codes
       </Button>
       <Button

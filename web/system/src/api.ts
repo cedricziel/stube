@@ -2,7 +2,7 @@
  * REST calls of the system apps, through the window's `ctx.api.fetch` (design D21). Hand-typed
  * per section until the generated client (group 5) covers these endpoints.
  */
-import { type ApiAccess, ProblemError } from "@stube/sdk";
+import { type ApiAccess, type ModuleContext, ProblemError } from "@stube/sdk";
 
 export interface CallOptions {
   /** Sent as JSON. */
@@ -54,8 +54,7 @@ export async function call<T = undefined>(
 
 interface Page<T> {
   readonly items: readonly T[];
-  /** Absent from lists that are never paged. */
-  readonly next_cursor?: string | null;
+  readonly next_cursor: string | null;
 }
 
 /** Every item of a cursor-paged list (`{items, next_cursor}`). */
@@ -84,7 +83,7 @@ export async function listAll<T>(
       signal ? { signal } : {},
     );
     items.push(...data.items);
-    cursor = data.next_cursor ?? null;
+    cursor = data.next_cursor;
   } while (cursor !== null);
   return items;
 }
@@ -100,8 +99,23 @@ export function asProblem(error: unknown): ProblemError {
   );
 }
 
-/** What to tell the person about a failure: the problem's detail, else its title. */
-export function explain(error: unknown): string {
-  const problem = asProblem(error);
-  return problem.detail ?? problem.title;
+/** What to tell the person about a problem: its detail, else its title. */
+export const describe = (problem: ProblemError): string =>
+  problem.detail ?? problem.title;
+
+/** `describe` for any thrown value. */
+export const explain = (error: unknown): string => describe(asProblem(error));
+
+/** Copies `text` and says so, or says how to copy it by hand. */
+export async function copyText(
+  ctx: ModuleContext,
+  text: string,
+  what: { readonly copied: string; readonly failed: string },
+): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(text);
+    ctx.toast(what.copied);
+  } catch {
+    ctx.toast(what.failed, { kind: "error" });
+  }
 }
