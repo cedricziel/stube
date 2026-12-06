@@ -23,7 +23,7 @@ Each group is one PR (under ~500 changed lines). Within a task, write the named 
 - [x] 3.2 Resolve the file from `--config`, `STUBE_CONFIG`, `./stube.toml`; prove with failing tests `config::tests::explicit_missing_file_is_an_error` and `config::tests::no_file_uses_defaults_and_env`
 - [x] 3.3 Add `Secret<String>` accepting any scalar, `_FILE` resolution for every registered secret key, value-free errors; prove with failing tests `config::tests::secret_from_file_strips_one_newline`, `config::tests::secret_and_file_variant_together_is_an_error`, `config::tests::unreadable_secret_file_names_path`, `config::tests::secret_debug_is_redacted`, `config::tests::numeric_secret_error_omits_value`
 - [x] 3.4 Report unknown keys (after all registrations), top-level keys, wrong types and unknown module sections with key and source; prove with failing tests `config::tests::typo_names_key_and_file`, `config::tests::top_level_key_points_to_section`, `config::tests::later_registered_section_is_not_unknown`, `config::tests::unknown_module_section_is_an_error`
-- [ ] 3.5 Validate and default `server.public_url`; prove with failing tests `config::tests::public_http_url_rejected`, `config::tests::non_loopback_listen_requires_public_url`, `config::tests::loopback_listen_defaults_public_url`
+- [x] 3.5 Validate and default `server.public_url`; prove with failing tests `config::tests::public_http_url_rejected`, `config::tests::non_loopback_listen_requires_public_url`, `config::tests::loopback_listen_defaults_public_url`
 - [ ] 3.6 Load config in `main` before binding (`database.url` optional until 11.1); prove with failing integration test `tests/config_startup.rs::invalid_config_exits_nonzero_without_binding`
 
 ## 4. Manifest and registry (`stube-sdk`)

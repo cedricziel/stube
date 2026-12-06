@@ -1,12 +1,12 @@
 //! The sections owned by the server: `[server]`, `[database]`, `[observability]`.
 
-use std::net::{Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::time::Duration;
 
 use ipnet::IpNet;
 use serde::Deserialize;
-use url::Url;
+use url::{Host, Url};
 
 use super::{Config, ConfigError, ConfigSections, Secret, Sources};
 
@@ -130,6 +130,8 @@ pub struct CoreConfig {
     pub database: DatabaseConfig,
     /// `[observability]`.
     pub observability: ObservabilityConfig,
+    /// The validated `server.public_url`, defaulted on a loopback listener.
+    pub public_url: Url,
 }
 
 impl CoreConfig {
@@ -163,10 +165,62 @@ impl CoreConfig {
     ///
     /// [`ConfigError::Invalid`] naming the first invalid key.
     pub fn from_config(config: &Config) -> Result<Self, ConfigError> {
+        let server: ServerConfig = config.section("server")?;
+        let public_url = public_url(config, &server)?;
         Ok(Self {
-            server: config.section("server")?,
+            server,
             database: config.section("database")?,
             observability: config.section("observability")?,
+            public_url,
         })
     }
+}
+
+/// Validates `server.public_url`: an absolute `http` or `https` URL without
+/// path, query or fragment, `https` unless the host is loopback. Unset, it
+/// defaults to `http://<listen>` on a loopback listener.
+fn public_url(config: &Config, server: &ServerConfig) -> Result<Url, ConfigError> {
+    const KEY: &str = "server.public_url";
+    let Some(url) = &server.public_url else {
+        if server.listen.ip().is_loopback() {
+            return Url::parse(&format!("http://{}", server.listen)).map_err(|e| {
+                ConfigError::Invalid {
+                    key: KEY.into(),
+                    origin: "server.listen".into(),
+                    reason: e.to_string(),
+                }
+            });
+        }
+        return Err(ConfigError::Missing {
+            key: KEY.into(),
+            var: "STUBE_SERVER__PUBLIC_URL".into(),
+            reason: format!(
+                "`server.listen` ({}) is not a loopback address",
+                server.listen
+            ),
+        });
+    };
+    let invalid = |reason: &str| ConfigError::Invalid {
+        key: KEY.into(),
+        origin: config.origin(KEY, None),
+        reason: reason.into(),
+    };
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err(invalid("must be an http or https URL"));
+    }
+    if url.path() != "/" || url.query().is_some() || url.fragment().is_some() {
+        return Err(invalid("must not have a path, query or fragment"));
+    }
+    let loopback = match url.host() {
+        Some(Host::Domain(domain)) => domain.eq_ignore_ascii_case("localhost"),
+        Some(Host::Ipv4(ip)) => IpAddr::V4(ip).is_loopback(),
+        Some(Host::Ipv6(ip)) => IpAddr::V6(ip).is_loopback(),
+        None => false,
+    };
+    if url.scheme() != "https" && !loopback {
+        return Err(invalid(
+            "https is required unless the host is loopback or localhost",
+        ));
+    }
+    Ok(url.clone())
 }

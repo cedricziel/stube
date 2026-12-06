@@ -140,6 +140,16 @@ pub enum ConfigError {
         /// Why reading failed.
         reason: String,
     },
+    /// A required value is not set.
+    #[error("`{key}` is required: {reason}; set it in the configuration file or with {var}")]
+    Missing {
+        /// The dotted key path.
+        key: String,
+        /// The environment variable that sets it.
+        var: String,
+        /// Why it is required.
+        reason: String,
+    },
     /// A key no registered section accepts.
     #[error("unknown configuration key `{key}` (from {origin})")]
     UnknownKey {
@@ -422,7 +432,7 @@ impl Config {
 
     /// Names where the value at `key` came from: the file path or the
     /// environment variable.
-    fn origin(&self, key: &str, metadata: Option<&figment::Metadata>) -> String {
+    pub(crate) fn origin(&self, key: &str, metadata: Option<&figment::Metadata>) -> String {
         let Some(metadata) = metadata.or_else(|| self.figment.find_metadata(key)) else {
             return "defaults".into();
         };

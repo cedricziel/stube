@@ -339,3 +339,47 @@ fn wrong_type_names_key_and_source() {
     assert!(err.contains("database.max_connections"), "{err}");
     assert!(err.contains("STUBE_DATABASE__MAX_CONNECTIONS"), "{err}");
 }
+
+#[test]
+fn public_http_url_rejected() {
+    let fx = fixture().file("[server]\npublic_url = \"http://home.example.org\"\n");
+
+    let err = fx.core().unwrap_err().to_string();
+    assert!(err.contains("server.public_url"), "{err}");
+    assert!(err.contains("https"), "{err}");
+}
+
+#[test]
+fn public_url_with_path_rejected() {
+    for url in [
+        "https://home.example.org/stube",
+        "https://h.example?a=1",
+        "https://h.example#x",
+        "ftp://h.example",
+    ] {
+        let fx = fixture().env("STUBE_SERVER__PUBLIC_URL", url);
+        let err = fx.core().unwrap_err().to_string();
+        assert!(err.contains("server.public_url"), "{url}: {err}");
+    }
+    let fx = fixture().env("STUBE_SERVER__PUBLIC_URL", "http://localhost:8080");
+    assert_eq!(
+        fx.core().unwrap().public_url.as_str(),
+        "http://localhost:8080/"
+    );
+}
+
+#[test]
+fn non_loopback_listen_requires_public_url() {
+    let fx = fixture().file("[server]\nlisten = \"0.0.0.0:8080\"\n");
+
+    let err = fx.core().unwrap_err().to_string();
+    assert!(err.contains("server.public_url"), "{err}");
+}
+
+#[test]
+fn loopback_listen_defaults_public_url() {
+    let fx = fixture().file("[server]\nlisten = \"127.0.0.1:8080\"\n");
+
+    let url = fx.core().unwrap().public_url;
+    assert_eq!(url.origin().ascii_serialization(), "http://127.0.0.1:8080");
+}
