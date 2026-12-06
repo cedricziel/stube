@@ -2039,6 +2039,7 @@ dependencies = [
  "stube-sdk",
  "tokio",
  "tower",
+ "tracing",
 ]
 
 [[package]]

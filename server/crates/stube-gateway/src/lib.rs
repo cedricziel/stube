@@ -2,6 +2,7 @@
 //! protocol routes, mounted on one router behind one request pipeline (api-gateway
 //! design §2, §3).
 
+mod lookup;
 mod table;
 
 #[cfg(test)]
