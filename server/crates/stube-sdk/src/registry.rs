@@ -54,9 +54,12 @@ fn check_id(id: &'static str) -> Result<(), RegistryError> {
     Err(RegistryError::InvalidId { id, reason })
 }
 
-/// Refuses a module whose contract range does not include `core`.
+/// Refuses a module whose contract range does not include `core`, or that would also
+/// accept the next major version (an open range such as `>=1` or `*`).
 fn check_contract(manifest: &Manifest, core: &semver::Version) -> Result<(), RegistryError> {
-    let compatible = semver::VersionReq::parse(manifest.contract).is_ok_and(|r| r.matches(core));
+    let next_major = semver::Version::new(core.major + 1, 0, 0);
+    let compatible = semver::VersionReq::parse(manifest.contract)
+        .is_ok_and(|r| r.matches(core) && !r.matches(&next_major));
     if compatible {
         Ok(())
     } else {
@@ -182,6 +185,22 @@ mod tests {
         assert!(error.to_string().contains("^1.4"));
         assert!(check_contract(&WithContract("").manifest(), &CORE_1_3).is_err());
         assert!(check_contract(&WithContract("not a range").manifest(), &CORE_1_3).is_err());
+        for open in ["*", ">=1", ">=1.0, <99"] {
+            assert!(
+                check_contract(&WithContract(open).manifest(), &CORE_1_3).is_err(),
+                "{open}"
+            );
+        }
+
+        let mut registry = Registry::default();
+        assert!(matches!(
+            registry.register(Box::new(WithContract("^2"))),
+            Err(RegistryError::IncompatibleContract {
+                module: "notes",
+                ..
+            })
+        ));
+        assert_eq!(registry.manifests().len(), 0);
     }
 
     #[test]

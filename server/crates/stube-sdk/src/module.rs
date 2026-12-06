@@ -40,6 +40,7 @@ pub enum Capability {
 
 /// Hosts a module may reach with [`Capability::HttpOutbound`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Hosts {
     /// Any host.
     Any,
