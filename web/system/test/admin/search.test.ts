@@ -137,6 +137,35 @@ describe("Admin: search", () => {
     expect(rebuild.hasAttribute("disabled")).toBe(false);
   });
 
+  it("failed_status_check_reenables_rebuild", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    openAdmin({
+      route: "/search",
+      api: {
+        ...api,
+        "POST /api/v1/search/reindex": json(
+          { id: "run-1", state: "queued" },
+          202,
+        ),
+        "GET /api/v1/search/reindex/run-1": problem(
+          503,
+          "urn:stube:problem:unavailable",
+          "Stube is busy",
+        ),
+      },
+    });
+    const rebuild = await screen.findByRole("button", {
+      name: "Rebuild search index",
+    });
+    await user.click(rebuild);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "Stube is busy",
+    );
+    expect(rebuild.hasAttribute("disabled")).toBe(false);
+  });
+
   it("axe_clean", async () => {
     const { el } = openAdmin({ route: "/search", api });
     await language();

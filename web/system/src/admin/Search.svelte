@@ -22,9 +22,10 @@
   let starting = $state(false);
   let timer: ReturnType<typeof setTimeout> | undefined;
 
-  const rebuilding = $derived(
-    starting || run?.state === "queued" || run?.state === "running",
-  );
+  /** Whether `r` has yet to end. */
+  const active = (r: ReindexRun | null) =>
+    r?.state === "queued" || r?.state === "running";
+  const rebuilding = $derived(starting || active(run));
   /** `german` → "German"; the names are PostgreSQL text search configurations. */
   const labelOf = (name: string) =>
     name === SIMPLE
@@ -61,9 +62,7 @@
       advertised(),
     ]);
     language = confirmed = data.language;
-    languages = offered.includes(data.language)
-      ? offered
-      : [...offered, data.language];
+    languages = [...new Set([...offered, data.language])];
   }
 
   async function changeLanguage(value: string): Promise<void> {
@@ -93,15 +92,10 @@
     starting = true;
     failure = null;
     try {
-      const { data } = await call<ReindexRun>(
-        ctx.api,
-        "POST",
-        "/search/reindex",
-        {
-          signal: ctx.signal,
-        },
-      );
-      track(data);
+      const reply = await call<ReindexRun>(ctx.api, "POST", "/search/reindex", {
+        signal: ctx.signal,
+      });
+      track(reply.data);
     } catch (error) {
       failure = explain(error);
     } finally {
@@ -113,22 +107,25 @@
   function track(next: ReindexRun): void {
     run = next;
     clearTimeout(timer);
-    if (next.state !== "queued" && next.state !== "running") return;
-    timer = setTimeout(() => {
-      call<ReindexRun>(
+    if (ctx.signal.aborted || !active(next)) return;
+    timer = setTimeout(() => void check(next.id), POLL_MS);
+  }
+
+  async function check(id: string): Promise<void> {
+    try {
+      const reply = await call<ReindexRun>(
         ctx.api,
         "GET",
-        `/search/reindex/${encodeURIComponent(next.id)}`,
+        `/search/reindex/${encodeURIComponent(id)}`,
         { signal: ctx.signal },
-      ).then(
-        ({ data }) => {
-          track(data);
-        },
-        (error: unknown) => {
-          if (!ctx.signal.aborted) failure = explain(error);
-        },
       );
-    }, POLL_MS);
+      track(reply.data);
+    } catch (error) {
+      if (ctx.signal.aborted) return;
+      // The run's state is unknown now; the person may start another one.
+      run = null;
+      failure = explain(error);
+    }
   }
 
   onDestroy(() => {
