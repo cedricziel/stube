@@ -18,8 +18,10 @@ base64.workspace = true
 getrandom = "0.4.3"
 serde.workspace = true
 sha2.workspace = true
+sqlx = { workspace = true, features = ["postgres", "time", "uuid"] }
 subtle = "2.6.1"
 thiserror = "2.0.21"
+time = "0.3.55"
 zeroize.workspace = true
 
 [dev-dependencies]

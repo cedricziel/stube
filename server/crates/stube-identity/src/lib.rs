@@ -2,6 +2,7 @@
 //! authentication, the OAuth 2.1/OpenID Connect provider and token
 //! verification (the `identity` change).
 
+pub mod accounts;
 pub mod config;
 pub mod crypto;
 

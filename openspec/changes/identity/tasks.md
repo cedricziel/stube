@@ -10,7 +10,7 @@ Each numbered group is one PR (< ~500 changed lines). Write the named test first
 ## 2. Accounts, household settings and memberships storage
 
 - [x] 2.1 Migration `0001_accounts` (accounts, household_settings, memberships, join_blocks, invitations, recovery_audit) declared through `core.enable_instance_scope` and, for memberships and invitations, `core.enable_tenant_isolation`; prove with `tests/rls.rs::household_tx_sees_only_own_memberships` and `tests/rls.rs::household_tx_cannot_read_accounts`
-- [ ] 2.2 Account and household service: create household through `Households::create` with creator as owner, username uniqueness; prove with `tests/accounts.rs::creator_becomes_owner` and `tests/accounts.rs::duplicate_username_conflicts`
+- [x] 2.2 Account and household service: create household through `Households::create` with creator as owner, username uniqueness; prove with `tests/accounts.rs::creator_becomes_owner` and `tests/accounts.rs::duplicate_username_conflicts`
 - [ ] 2.3 Invariants: last owner, last active instance admin (flag, disable, delete), last sign-in method, under concurrency; prove with `tests/accounts.rs::last_owner_cannot_be_demoted_concurrently`, `tests/accounts.rs::last_instance_admin_cannot_disable_self` and `tests/accounts.rs::admin_cannot_grant_admin`
 - [ ] 2.4 Leaving or removal writes a `join_blocks` row (`left`/`removed`); prove with `tests/accounts.rs::leaving_creates_join_block`
 
