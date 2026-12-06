@@ -415,3 +415,18 @@ fn relative_secret_file_resolves_against_working_directory() {
         "postgres://db/stube"
     );
 }
+
+#[test]
+fn secret_values_lists_configured_secrets_only() {
+    let fx = fixture()
+        .file("[modules.music]\napi_token = \"tok-12345\"\npin = 1234\nflag = true\nname = \"public\"\n")
+        .env("STUBE_DATABASE__URL", "postgres://u:p@db");
+
+    let config = fx
+        .sections(|s| s.register_module("music", &["api_token", "pin", "flag"]))
+        .unwrap();
+    let mut secrets = config.secret_values();
+    secrets.sort();
+
+    assert_eq!(secrets, ["postgres://u:p@db", "tok-12345"]);
+}

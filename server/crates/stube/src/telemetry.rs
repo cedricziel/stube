@@ -2,6 +2,7 @@
 //! carry the current trace ID, and an always-on OpenTelemetry tracer provider so every
 //! request has a trace ID even when nothing is exported.
 
+use std::borrow::Cow;
 use std::fmt as stdfmt;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -46,11 +47,18 @@ impl Telemetry {
         config: &ObservabilityConfig,
         filter: EnvFilter,
         writer: W,
+        redactor: Redactor,
     ) -> (Dispatch, Self)
     where
         W: for<'w> MakeWriter<'w> + Send + Sync + 'static,
     {
-        Self::build(config, filter, writer, SdkTracerProvider::builder())
+        Self::build(
+            config,
+            filter,
+            writer,
+            redactor,
+            SdkTracerProvider::builder(),
+        )
     }
 
     /// Like [`Telemetry::subscriber`], exporting every finished span to `exporter` as it
@@ -59,6 +67,7 @@ impl Telemetry {
         config: &ObservabilityConfig,
         filter: EnvFilter,
         writer: W,
+        redactor: Redactor,
         exporter: E,
     ) -> (Dispatch, Self)
     where
@@ -66,13 +75,14 @@ impl Telemetry {
         E: SpanExporter + 'static,
     {
         let builder = SdkTracerProvider::builder().with_simple_exporter(exporter);
-        Self::build(config, filter, writer, builder)
+        Self::build(config, filter, writer, redactor, builder)
     }
 
     fn build<W>(
         config: &ObservabilityConfig,
         filter: EnvFilter,
         writer: W,
+        redactor: Redactor,
         builder: TracerProviderBuilder,
     ) -> (Dispatch, Self)
     where
@@ -93,6 +103,7 @@ impl Telemetry {
         let format = LogLine {
             json: matches!(config.log_format, LogFormat::Json),
             dispatch: Arc::clone(&own_dispatch),
+            redactor,
         };
         // The log filter applies to log lines only: request spans exist (and carry trace
         // ids) at every log level.
@@ -117,10 +128,10 @@ impl Telemetry {
     /// # Errors
     ///
     /// A global subscriber or `log` logger is already installed.
-    pub fn install(config: &ObservabilityConfig) -> Result<Self, TryInitError> {
+    pub fn install(config: &ObservabilityConfig, redactor: Redactor) -> Result<Self, TryInitError> {
         let filter = EnvFilter::try_from_default_env()
             .unwrap_or_else(|_| EnvFilter::new(&config.log_filter));
-        let (dispatch, telemetry) = Self::subscriber(config, filter, std::io::stdout);
+        let (dispatch, telemetry) = Self::subscriber(config, filter, std::io::stdout, redactor);
         // Also forwards records of crates that use the `log` crate.
         dispatch.try_init()?;
         Ok(telemetry)
@@ -210,6 +221,8 @@ fn trace_id(cx: &opentelemetry::Context) -> Option<String> {
 /// `message`, the event's fields and `trace_id`.
 struct LogLine {
     json: bool,
+    /// Scrubs secrets and URL credentials from every line.
+    redactor: Redactor,
     /// The dispatcher this formatter belongs to, to read the span's OpenTelemetry
     /// context.
     dispatch: Arc<OnceLock<WeakDispatch>>,
@@ -245,8 +258,10 @@ where
             Format::default().format_event(ctx, Writer::new(&mut line), event)?;
             let line = line.trim_end_matches('\n');
             return match trace_id {
-                Some(trace_id) => writeln!(writer, "{line} trace_id={trace_id}"),
-                None => writeln!(writer, "{line}"),
+                Some(trace_id) => {
+                    writeln!(writer, "{} trace_id={trace_id}", self.redactor.scrub(line))
+                }
+                None => writeln!(writer, "{}", self.redactor.scrub(line)),
             };
         }
 
@@ -273,8 +288,136 @@ where
         if let Some(trace_id) = trace_id {
             line.insert("trace_id".into(), trace_id.into());
         }
+        self.redactor.scrub_line(&mut line);
         writeln!(writer, "{}", Value::Object(line))
     }
+}
+
+/// Removes secrets from log lines: the userinfo of any `scheme://user:pass@` URL (so a
+/// credential the configuration does not know is still removed), then every configured
+/// secret value. Each becomes `[redacted]`.
+#[derive(Debug, Clone, Default)]
+pub struct Redactor {
+    /// `(secret, replacement)`, longest secret first, so a secret containing another is
+    /// replaced whole.
+    secrets: Arc<[(String, String)]>,
+}
+
+/// What a scrubbed secret is replaced with.
+const REDACTED: &str = "[redacted]";
+
+impl Redactor {
+    /// A redactor for these secret values (empty ones are ignored).
+    #[must_use]
+    pub fn new(secrets: impl IntoIterator<Item = String>) -> Self {
+        let mut forms = Vec::new();
+        for secret in secrets.into_iter().filter(|s| !s.is_empty()) {
+            // Debug-formatted fields escape quotes, backslashes and control characters.
+            let escaped = format!("{secret:?}");
+            let escaped = &escaped[1..escaped.len() - 1];
+            if escaped != secret {
+                forms.push(escaped.to_owned());
+            }
+            forms.push(secret);
+        }
+        forms.sort_unstable_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+        forms.dedup();
+        let secrets: Vec<(String, String)> = forms
+            .into_iter()
+            .map(|secret| {
+                let replacement = url_replacement(&secret).unwrap_or_else(|| REDACTED.to_owned());
+                (secret, replacement)
+            })
+            .collect();
+        Self {
+            secrets: secrets.into(),
+        }
+    }
+
+    /// `text` without URL credentials or secret values; borrowed when there is nothing
+    /// to remove, which is almost always.
+    #[must_use]
+    pub fn scrub<'a>(&self, text: &'a str) -> Cow<'a, str> {
+        let has_secret = self.secrets.iter().any(|(s, _)| text.contains(s.as_str()));
+        if !has_secret && !text.contains("://") {
+            return Cow::Borrowed(text);
+        }
+        // Whole secrets first: a URL-shaped secret must go entirely, query and all,
+        // before its userinfo is cut out.
+        let mut text = text.to_owned();
+        for (secret, replacement) in self.secrets.iter() {
+            if text.contains(secret.as_str()) {
+                text = text.replace(secret.as_str(), replacement);
+            }
+        }
+        Cow::Owned(strip_url_userinfo(&text))
+    }
+
+    /// Scrubs every string of a JSON log line except its own members (`timestamp`,
+    /// `level`, `target`, `trace_id`), which carry no secrets.
+    fn scrub_line(&self, line: &mut Map<String, Value>) {
+        for (key, value) in line.iter_mut() {
+            if !matches!(key.as_str(), "timestamp" | "level" | "target" | "trace_id") {
+                self.scrub_json(value);
+            }
+        }
+    }
+
+    /// Scrubs every string in `value`.
+    fn scrub_json(&self, value: &mut Value) {
+        match value {
+            Value::String(s) => {
+                if let Cow::Owned(scrubbed) = self.scrub(s) {
+                    *s = scrubbed;
+                }
+            }
+            Value::Array(items) => items.iter_mut().for_each(|v| self.scrub_json(v)),
+            Value::Object(map) => map.values_mut().for_each(|v| self.scrub_json(v)),
+            _ => {}
+        }
+    }
+}
+
+/// For a URL-shaped secret, what to log instead: the URL without userinfo and with its
+/// query redacted (`postgres://[redacted]@db/stube?[redacted]`), keeping what helps
+/// debugging. `None` for other secrets.
+fn url_replacement(secret: &str) -> Option<String> {
+    let (scheme, _) = secret.split_once("://")?;
+    if scheme.is_empty()
+        || !scheme
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"+-.".contains(&b))
+    {
+        return None;
+    }
+    let stripped = strip_url_userinfo(secret);
+    Some(match stripped.split_once('?') {
+        Some((base, _)) => format!("{base}?{REDACTED}"),
+        None => stripped,
+    })
+}
+
+/// Replaces the userinfo of every `scheme://userinfo@host` in `text`.
+fn strip_url_userinfo(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("://") {
+        let (before, after) = rest.split_at(at + 3);
+        out.push_str(before);
+        // The authority ends at the first character that cannot be part of one.
+        let authority_end = after
+            .find(|c: char| c.is_whitespace() || "/?#\"'`,;<>(){}\\".contains(c))
+            .unwrap_or(after.len());
+        match after[..authority_end].rfind('@') {
+            Some(userinfo_end) => {
+                out.push_str(REDACTED);
+                rest = &after[userinfo_end..];
+            }
+            None => rest = after,
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Members of a JSON log line that event fields may not replace.
@@ -385,8 +528,12 @@ pub(crate) mod tests {
     #[test]
     fn json_log_line_has_trace_id() {
         let captured = Captured::default();
-        let (dispatch, _telemetry) =
-            Telemetry::subscriber(&json_config(), EnvFilter::new("info"), captured.clone());
+        let (dispatch, _telemetry) = Telemetry::subscriber(
+            &json_config(),
+            EnvFilter::new("info"),
+            captured.clone(),
+            Redactor::default(),
+        );
 
         let expected = tracing::dispatcher::with_default(&dispatch, || {
             let span = tracing::info_span!("request");
@@ -410,8 +557,12 @@ pub(crate) mod tests {
     #[test]
     fn event_fields_do_not_replace_line_members() {
         let captured = Captured::default();
-        let (dispatch, _telemetry) =
-            Telemetry::subscriber(&json_config(), EnvFilter::new("info"), captured.clone());
+        let (dispatch, _telemetry) = Telemetry::subscriber(
+            &json_config(),
+            EnvFilter::new("info"),
+            captured.clone(),
+            Redactor::default(),
+        );
 
         tracing::dispatcher::with_default(&dispatch, || {
             tracing::info!(level = "admin", trace_id = "forged", "granted");
@@ -427,8 +578,12 @@ pub(crate) mod tests {
     #[test]
     fn spans_get_trace_ids_whatever_the_log_level() {
         let captured = Captured::default();
-        let (dispatch, _telemetry) =
-            Telemetry::subscriber(&json_config(), EnvFilter::new("error"), captured.clone());
+        let (dispatch, _telemetry) = Telemetry::subscriber(
+            &json_config(),
+            EnvFilter::new("error"),
+            captured.clone(),
+            Redactor::default(),
+        );
 
         let trace_id = tracing::dispatcher::with_default(&dispatch, || {
             let span = tracing::info_span!("request");
@@ -440,5 +595,42 @@ pub(crate) mod tests {
         let trace_id = trace_id.unwrap();
         let line: Value = serde_json::from_str(&captured.lines()[0]).unwrap();
         assert_eq!(line["trace_id"], trace_id.as_str());
+    }
+
+    #[test]
+    fn redactor_strips_url_userinfo() {
+        let redactor = Redactor::new(["postgres://u:p@db".to_owned(), "hunter2".to_owned()]);
+
+        assert_eq!(
+            redactor.scrub("connection string postgres://u:p@db"),
+            "connection string postgres://[redacted]@db"
+        );
+        assert_eq!(
+            redactor
+                .scrub("fetch https://alice:s3cret@example.org/x?y and http://plain.example/@z"),
+            "fetch https://[redacted]@example.org/x?y and http://plain.example/@z"
+        );
+        assert_eq!(
+            redactor.scrub("password hunter2 used"),
+            "password [redacted] used"
+        );
+        assert_eq!(redactor.scrub("nothing here"), "nothing here");
+        assert_eq!(redactor.scrub("a://@b"), "a://[redacted]@b");
+        assert_eq!(
+            redactor.scrub(r#"{"url":"http://host","owner":"a@b.c"}"#),
+            r#"{"url":"http://host","owner":"a@b.c"}"#
+        );
+
+        // Whole URL secrets go before userinfo stripping, so their query goes too.
+        let redactor = Redactor::new(["postgres://u:p@db/stube?sslpassword=k3y".to_owned()]);
+        assert_eq!(
+            redactor.scrub("using postgres://u:p@db/stube?sslpassword=k3y now"),
+            "using postgres://[redacted]@db/stube?[redacted] now"
+        );
+
+        // Debug-escaped forms of a secret are redacted too.
+        let redactor = Redactor::new([r#"pa"ss\1word"#.to_owned()]);
+        let escaped = format!("{:?}", r#"pa"ss\1word"#);
+        assert!(!redactor.scrub(&escaped).contains("ss"), "{escaped}");
     }
 }

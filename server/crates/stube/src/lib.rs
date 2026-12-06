@@ -7,6 +7,9 @@ pub mod telemetry;
 
 use std::any::Any;
 
+use axum::http::StatusCode;
+use axum::http::header::{CONTENT_LENGTH, CONTENT_TYPE};
+use axum::middleware;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
@@ -16,13 +19,45 @@ use stube_sdk::{CoreProblem, Problem};
 use crate::discovery::Discovery;
 use tower_http::catch_panic::CatchPanicLayer;
 
-/// Builds the HTTP router serving `discovery`.
-pub fn app(discovery: Discovery) -> Router {
-    let router = Router::new()
+/// Builds the HTTP router serving `discovery` and `extra_routes` (module and core-crate
+/// routes).
+pub fn app(discovery: Discovery, extra_routes: Router) -> Router {
+    let core = Router::new()
         .route("/healthz", get(|| async { Json(json!({"status": "ok"})) }))
-        .route("/.well-known/stube", get(move || async move { discovery }));
-    // Request spans outermost, so panics and fallbacks happen inside them.
-    telemetry::with_request_spans(with_problem_handling(router))
+        .route("/.well-known/stube", get(move || async move { discovery }))
+        .merge(extra_routes);
+    let handled = with_problem_handling(core).layer(middleware::map_response(add_trace_id));
+    // Request spans outermost, so panics, fallbacks and the trace id step run inside them.
+    telemetry::with_request_spans(handled)
+}
+
+/// Adds the request's `trace_id` to every `internal` problem, so a user can quote it and
+/// an operator can find the log entry for the failure.
+async fn add_trace_id(response: Response) -> Response {
+    let is_problem = response
+        .headers()
+        .get(CONTENT_TYPE)
+        .is_some_and(|v| v.as_bytes() == stube_sdk::problem::PROBLEM_JSON.as_bytes());
+    if response.status() != StatusCode::INTERNAL_SERVER_ERROR || !is_problem {
+        return response;
+    }
+    let Some(trace_id) = telemetry::current_trace_id() else {
+        return response;
+    };
+    let (mut parts, body) = response.into_parts();
+    // Problem bodies are small; anything else is left alone.
+    let Ok(bytes) = axum::body::to_bytes(body, 64 * 1024).await else {
+        return Problem::core(CoreProblem::Internal).into_response();
+    };
+    let body = match serde_json::from_slice::<serde_json::Value>(&bytes) {
+        Ok(serde_json::Value::Object(mut problem)) => {
+            problem.insert("trace_id".into(), trace_id.into());
+            serde_json::to_vec(&problem).unwrap_or_else(|_| bytes.to_vec())
+        }
+        _ => bytes.to_vec(),
+    };
+    parts.headers.remove(CONTENT_LENGTH);
+    Response::from_parts(parts, axum::body::Body::from(body))
 }
 
 /// Turns unmatched routes, unsupported methods and panics into problem responses.
@@ -34,19 +69,25 @@ fn with_problem_handling(router: Router) -> Router {
         .layer(CatchPanicLayer::custom(internal_problem_for_panic))
 }
 
-/// The panic message never reaches the client; [`install_panic_hook`] keeps it out of
-/// the log until secrets can be redacted from it (task 14.3).
+/// The panic message never reaches the client; [`install_panic_hook`] logs it with
+/// secrets redacted.
 fn internal_problem_for_panic(_panic: Box<dyn Any + Send + 'static>) -> Response {
-    tracing::error!("request handler panicked");
     Problem::core(CoreProblem::Internal).into_response()
 }
 
-/// Replaces the default panic hook, which prints the panic message (possibly holding a
-/// secret) to stderr, with one that logs only the location.
+/// Replaces the default panic hook, which prints the panic message to stderr, with one
+/// that logs it through the subscriber: secrets are redacted and the line carries the
+/// request's trace id.
 pub fn install_panic_hook() {
     std::panic::set_hook(Box::new(|info| {
         let location = info.location().map(ToString::to_string);
-        tracing::error!(location, "panic");
+        let payload = info.payload();
+        let message = payload
+            .downcast_ref::<&str>()
+            .copied()
+            .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+            .unwrap_or("panic");
+        tracing::error!(location, "{message}");
     }));
 }
 
@@ -104,7 +145,10 @@ mod tests {
             registry.register(module).unwrap();
         }
         let order = registry.resolve(config).unwrap();
-        app(Discovery::builder(public_url(), &order).build().unwrap())
+        app(
+            Discovery::builder(public_url(), &order).build().unwrap(),
+            Router::new(),
+        )
     }
 
     fn default_app() -> Router {
@@ -141,13 +185,16 @@ mod tests {
         let openid: url::Url = "https://home.example.org/.well-known/openid-configuration"
             .parse()
             .unwrap();
-        let app = app(builder
-            .link("openid-configuration", &openid)
-            .unwrap()
-            .capability("mcp", json!({"endpoint": "/mcp"}))
-            .unwrap()
-            .build()
-            .unwrap());
+        let app = app(
+            builder
+                .link("openid-configuration", &openid)
+                .unwrap()
+                .capability("mcp", json!({"endpoint": "/mcp"}))
+                .unwrap()
+                .build()
+                .unwrap(),
+            Router::new(),
+        );
         let (_, body) = get(app, "/.well-known/stube").await;
         assert_eq!(body["links"]["openid-configuration"], openid.as_str());
         assert_eq!(body["mcp"], json!({"endpoint": "/mcp"}));
