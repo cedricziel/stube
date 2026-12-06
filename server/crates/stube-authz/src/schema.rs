@@ -122,7 +122,8 @@ impl CompiledSchema {
         seen: &mut BTreeSet<Edge>,
         relations: &mut BTreeSet<Edge>,
     ) {
-        let Some(ty) = self.get(type_name) else {
+        // Virtual household roles come from memberships, never from tuples.
+        let Some(ty) = self.get(type_name).filter(|ty| !ty.is_virtual(name)) else {
             return;
         };
         if !seen.insert((type_name.to_owned(), name.to_owned())) {
@@ -652,6 +653,10 @@ mod tests {
         }
         assert!(schema.affects_visibility("files/note", "folder"));
         assert!(schema.affects_visibility("core/group", "member"));
+        for role in ["owner", "admin", "member", "guest"] {
+            assert!(!schema.affects_visibility(HOUSEHOLD, role), "{role}");
+        }
+        assert_eq!(schema.dependents_of(HOUSEHOLD).len(), 0);
         assert!(!schema.affects_visibility("files/note", "commenter"));
         // A group's own visibility reads its managers.
         assert!(schema.affects_visibility("core/group", "manager"));

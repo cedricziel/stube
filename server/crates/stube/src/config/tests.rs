@@ -499,28 +499,25 @@ fn unknown_identity_key_fails_startup() {
     );
 }
 
-fn register_authz(sections: &mut ConfigSections) {
-    sections.register::<stube_authz::AuthzConfig>(
-        stube_authz::AuthzConfig::SECTION,
-        stube_authz::AuthzConfig::SECRET_KEYS,
-    );
-}
-
 #[test]
 fn authz_retention_zero_fails_startup() {
-    let fx = fixture().file("[authz]\naudit_retention_days = 0\n");
+    let load = |toml: &str| {
+        let fx = fixture().file(toml);
+        let mut sections = ConfigSections::default();
+        register_sections(&mut sections);
+        sections.load(&fx.sources()).unwrap()
+    };
 
-    let config = fx.sections(register_authz).unwrap();
-    let err = config
+    let err = load("[authz]\naudit_retention_days = 0\n")
         .section::<stube_authz::AuthzConfig>(stube_authz::AuthzConfig::SECTION)
         .unwrap_err();
-
     assert!(
         err.to_string().contains("authz.audit_retention_days"),
         "{err}"
     );
-    let fx = fixture();
-    let config = fx.sections(register_authz).unwrap();
-    let authz: stube_authz::AuthzConfig = config.section("authz").unwrap();
+
+    let defaults = load("");
+    defaults.check_unknown().unwrap();
+    let authz: stube_authz::AuthzConfig = defaults.section("authz").unwrap();
     assert_eq!(authz.audit_retention_days.get(), 365);
 }
