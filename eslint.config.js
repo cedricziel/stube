@@ -43,6 +43,10 @@ export default defineConfig(
     },
     rules: {
       "@eslint-community/eslint-comments/require-description": "error",
+      "@typescript-eslint/no-unused-vars": [
+        "error",
+        { ignoreRestSiblings: true },
+      ],
     },
   },
   ...svelte.configs["flat/recommended"].map((config) => ({

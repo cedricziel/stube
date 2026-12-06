@@ -1,0 +1,12 @@
+{
+  "name": "@stube/tokens",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Stube design tokens, generated from design/tokens/ by make tokens.",
+  "exports": {
+    ".": "./dist/tokens.ts",
+    "./tokens.css": "./dist/tokens.css",
+    "./typography.css": "./dist/typography.css"
+  }
+}
