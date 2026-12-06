@@ -24,13 +24,16 @@ pub fn app(discovery: Discovery) -> Router {
     with_problem_handling(router)
 }
 
-/// Turns unmatched routes, unsupported methods and panics into problem responses.
+/// Turns unmatched routes, unsupported methods and panics into problem responses, and
+/// runs every request in a trace span.
 /// Apply it last: axum's method fallback and layers cover only routes already added.
 fn with_problem_handling(router: Router) -> Router {
-    router
+    let router = router
         .fallback(|| async { Problem::core(CoreProblem::NotFound) })
         .method_not_allowed_fallback(|| async { Problem::core(CoreProblem::MethodNotAllowed) })
-        .layer(CatchPanicLayer::custom(internal_problem_for_panic))
+        .layer(CatchPanicLayer::custom(internal_problem_for_panic));
+    // Outermost, so panics and fallbacks happen inside the request span.
+    telemetry::with_request_spans(router)
 }
 
 /// The panic message never reaches the client; [`install_panic_hook`] keeps it out of

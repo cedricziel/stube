@@ -4,16 +4,25 @@
 
 use std::fmt as stdfmt;
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
+use axum::Router;
+use axum::body::Body;
+use axum::extract::MatchedPath;
+use axum::http::{HeaderMap, HeaderName, Request, Response};
+use tower_http::trace::TraceLayer;
+
+use opentelemetry::propagation::{Extractor, TextMapPropagator};
 use opentelemetry::trace::{TraceContextExt, TracerProvider as _};
 use opentelemetry_sdk::Resource;
-use opentelemetry_sdk::trace::SdkTracerProvider;
+use opentelemetry_sdk::propagation::TraceContextPropagator;
+use opentelemetry_sdk::trace::{SdkTracerProvider, SpanExporter, TracerProviderBuilder};
 use serde_json::{Map, Value};
 use stube_sdk::time;
 use time::format_description::well_known::Rfc3339;
 use tracing::dispatcher::WeakDispatch;
 use tracing::field::{Field, Visit};
-use tracing::{Dispatch, Event, Subscriber};
+use tracing::{Dispatch, Event, Span, Subscriber};
 use tracing_opentelemetry::OpenTelemetrySpanExt;
 use tracing_subscriber::fmt::format::Writer;
 use tracing_subscriber::fmt::{FmtContext, FormatEvent, FormatFields, MakeWriter};
@@ -40,7 +49,35 @@ impl Telemetry {
     where
         W: for<'w> MakeWriter<'w> + Send + Sync + 'static,
     {
-        let provider = SdkTracerProvider::builder()
+        Self::build(config, filter, writer, SdkTracerProvider::builder())
+    }
+
+    /// Like [`Telemetry::subscriber`], exporting every finished span to `exporter` as it
+    /// ends.
+    pub fn with_exporter<W, E>(
+        config: &ObservabilityConfig,
+        filter: EnvFilter,
+        writer: W,
+        exporter: E,
+    ) -> (Dispatch, Self)
+    where
+        W: for<'w> MakeWriter<'w> + Send + Sync + 'static,
+        E: SpanExporter + 'static,
+    {
+        let builder = SdkTracerProvider::builder().with_simple_exporter(exporter);
+        Self::build(config, filter, writer, builder)
+    }
+
+    fn build<W>(
+        config: &ObservabilityConfig,
+        filter: EnvFilter,
+        writer: W,
+        builder: TracerProviderBuilder,
+    ) -> (Dispatch, Self)
+    where
+        W: for<'w> MakeWriter<'w> + Send + Sync + 'static,
+    {
+        let provider = builder
             .with_resource(
                 Resource::builder_empty()
                     .with_service_name(config.service_name.clone())
@@ -91,10 +128,61 @@ impl Telemetry {
     }
 }
 
+/// Wraps `router` so every request runs in a span that continues an incoming W3C
+/// `traceparent`. The span records only the method, the matched route template (or
+/// `unmatched`) and the status: never headers, the query string or bodies.
+pub fn with_request_spans(router: Router) -> Router {
+    router.layer(
+        TraceLayer::new_for_http()
+            .make_span_with(request_span)
+            .on_response(
+                |response: &Response<Body>, latency: Duration, span: &Span| {
+                    let status = response.status().as_u16();
+                    span.record("http.response.status_code", status);
+                    tracing::info!(status, latency_ms = latency.as_millis(), "request finished");
+                },
+            ),
+    )
+}
+
+fn request_span(request: &Request<Body>) -> Span {
+    let method = request.method().as_str();
+    let route = request
+        .extensions()
+        .get::<MatchedPath>()
+        .map_or("unmatched", MatchedPath::as_str);
+    let span = tracing::info_span!(
+        "request",
+        otel.name = %format_args!("{method} {route}"),
+        otel.kind = "server",
+        http.request.method = %method,
+        http.route = %route,
+        http.response.status_code = tracing::field::Empty,
+    );
+    let parent = TraceContextPropagator::new().extract(&HeaderExtractor(request.headers()));
+    if let Err(error) = span.set_parent(parent) {
+        tracing::debug!(%error, "could not continue the incoming trace");
+    }
+    span
+}
+
+/// Reads propagation headers; only the propagator's own fields are looked up.
+struct HeaderExtractor<'a>(&'a HeaderMap);
+
+impl Extractor for HeaderExtractor<'_> {
+    fn get(&self, key: &str) -> Option<&str> {
+        self.0.get(key).and_then(|value| value.to_str().ok())
+    }
+
+    fn keys(&self) -> Vec<&str> {
+        self.0.keys().map(HeaderName::as_str).collect()
+    }
+}
+
 /// The trace ID of the current span, as 32 lowercase hex digits.
 #[must_use]
 pub fn current_trace_id() -> Option<String> {
-    let cx = tracing::Span::current().context();
+    let cx = Span::current().context();
     let span_context = cx.span().span_context().clone();
     span_context
         .is_valid()
