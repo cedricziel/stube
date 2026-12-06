@@ -49,3 +49,53 @@ impl Fixture {
             .unwrap()
     }
 }
+
+/// The core built-ins plus the design D2 folder and a note whose `commenter`
+/// relation no visibility permission reads.
+pub(crate) fn test_schema() -> crate::CompiledSchema {
+    use stube_sdk::authz::{AuthzTypeDef, SubjectType as S};
+
+    let files = [
+        AuthzTypeDef::new("folder")
+            .relation("parent", [S::type_("files/folder")])
+            .relation("owner", [S::ACCOUNT])
+            .relation("editor", S::SHAREES)
+            .relation("viewer", S::SHAREES_AND_LINK)
+            .permission("edit", ["owner", "editor", "parent->edit"])
+            .permission("view", ["viewer", "edit", "parent->view"])
+            .permission("delete", ["owner", "parent->delete"])
+            .permission("share", ["owner", "parent->share", "household:manage"])
+            .visibility("view")
+            .share_role("viewer", "view")
+            .share_role("editor", "edit"),
+        AuthzTypeDef::new("note")
+            .relation("folder", [S::type_("files/folder")])
+            .relation("commenter", [S::ACCOUNT])
+            .permission("view", ["folder->view"])
+            .permission("comment", ["commenter", "folder->edit"])
+            .visibility("view"),
+    ];
+    let core = crate::builtins::builtins();
+    crate::schema::compile(
+        core.iter()
+            .map(|d| (stube_sdk::CORE_ID, d))
+            .chain(files.iter().map(|d| ("files", d))),
+    )
+    .unwrap()
+}
+
+/// A user principal of `household` with `role` and a fresh account.
+pub(crate) fn user(household: HouseholdId, role: &str) -> stube_sdk::Principal {
+    use stube_sdk::principal::{Jti, PrincipalKind, Role, Scopes};
+
+    let role = match role {
+        "owner" => Role::Owner,
+        "admin" => Role::Admin,
+        "guest" => Role::Guest,
+        _ => Role::Member,
+    };
+    stube_sdk::Principal::mint(PrincipalKind::User, Jti::new("test"), Scopes::default())
+        .with_account_id(stube_sdk::AccountId::new())
+        .with_household_id(household)
+        .with_membership_role(role)
+}
