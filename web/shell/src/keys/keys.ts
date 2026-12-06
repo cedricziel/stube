@@ -164,24 +164,33 @@ export class ShellKeys {
 
   #keydown(event: KeyboardEvent): void {
     if (event.defaultPrevented || event.isComposing) return;
+    const { windows } = this.#options;
+    // A modal dialog, such as the launcher, sign-in or a module's own, owns the keyboard.
+    if (modalOpen(event)) {
+      windows.endAdjust(true);
+      // Keeps a second Mod+K from reaching the browser's address bar.
+      if (actionOf(event, this.#options.apple)?.kind === "launcher")
+        event.preventDefault();
+      return;
+    }
     if (this.#adjust(event)) {
       consume(event);
       return;
     }
     const action = actionOf(event, this.#options.apple);
     if (!action) return;
-    const typing = isTextField(event.composedPath()[0]);
-    if (typing && action.kind !== "launcher") return;
-    // A modal dialog, such as the launcher or sign-in, owns the keyboard.
-    if (document.querySelector("dialog[open]")) return;
+    if (isTextField(event.composedPath()[0]) && action.kind !== "launcher")
+      return;
     if (action.kind !== "cycle") this.#cycle = null;
+    windows.endAdjust(true);
     if (this.#run(action)) consume(event);
   }
 
-  /** Arrow keys, Enter and Escape during a keyboard move or resize; true when handled. */
+  /** Plain arrow keys, Enter and Escape during a keyboard move or resize; true when handled. */
   #adjust(event: KeyboardEvent): boolean {
     const { windows } = this.#options;
-    if (!windows.adjusting) return false;
+    if (!windows.adjusting || event.altKey || event.ctrlKey || event.metaKey)
+      return false;
     const arrow = ARROWS[event.key];
     if (arrow) {
       const step = event.shiftKey ? 1 : ADJUST_STEP;
@@ -237,8 +246,11 @@ export class ShellKeys {
   /** Focuses the next (`1`) or previous (`-1`) window in the order the cycle started with. */
   #step(step: 1 | -1): boolean {
     const { windows } = this.#options;
+    // Minimised windows stay out, so cycling past one never restores it.
     this.#cycle ??= {
-      order: windows.desktop.windows.map((w) => w.id),
+      order: windows.desktop.windows
+        .filter((w) => !w.minimised)
+        .map((w) => w.id),
       index: 0,
     };
     const { order } = this.#cycle;
@@ -249,6 +261,15 @@ export class ShellKeys {
     if (id) windows.focus(id);
     return true;
   }
+}
+
+function modalOpen(event: KeyboardEvent): boolean {
+  return (
+    document.querySelector("dialog[open]") !== null ||
+    event
+      .composedPath()
+      .some((el) => el instanceof HTMLDialogElement && el.open)
+  );
 }
 
 function consume(event: KeyboardEvent): void {

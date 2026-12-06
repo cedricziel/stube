@@ -61,8 +61,10 @@
         const button = document.querySelector<HTMLElement>(
           `[data-window="${CSS.escape(id)}"] .title-bar [aria-haspopup="menu"]`,
         );
-        button?.focus();
-        button?.click();
+        // The button toggles the menu; pressing the shortcut again keeps it open.
+        if (!button || button.getAttribute("aria-expanded") === "true") return;
+        button.focus();
+        button.click();
       },
     }).attach(window),
   );

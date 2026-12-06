@@ -194,6 +194,7 @@ export class Windows {
     windows: readonly wm.WindowState[],
     entries: readonly Pick<WindowEntry, "id" | "module" | "route">[],
   ): void {
+    this.#adjust = null;
     this.#entries.clear();
     this.#listeners.clear();
     this.#states.clear();
@@ -394,6 +395,9 @@ export class Windows {
 
   #setDesktop(desktop: wm.Desktop): void {
     this.#desktop = desktop;
+    // Focusing another window ends a keyboard move or resize where it is.
+    if (this.#adjust && wm.focused(desktop)?.id !== this.#adjust.id)
+      this.#adjust = null;
     for (const [id, listeners] of this.#listeners) {
       const { focused, state } = this.handleState(id);
       const key = `${String(focused)} ${state}`;

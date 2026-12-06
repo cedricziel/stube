@@ -140,6 +140,9 @@
       onselect: close,
     },
   ]);
+  const hint = $derived(
+    `${adjusting === "resize" ? "Resize" : "Move"} with the arrow keys, Shift for 1 px. Enter to finish, Escape to cancel.`,
+  );
   const adjust = (mode: AdjustMode) => () => {
     windows.startAdjust(state.id, mode);
   };
@@ -206,11 +209,10 @@
   </header>
   <div class="body">{@render children()}</div>
   {#if adjusting}
-    <p class="adjust-hint" role="status">
-      {adjusting === "move" ? "Move" : "Resize"} with the arrow keys, Shift for 1
-      px. Enter to finish, Escape to cancel.
-    </p>
+    <p class="adjust-hint" aria-hidden="true">{hint}</p>
   {/if}
+  <!-- Always present, so screen readers announce the text when it appears. -->
+  <span class="visually-hidden" role="status">{adjusting ? hint : ""}</span>
   {#if !maximised}
     {#each EDGES as edge (edge)}
       <div
@@ -256,6 +258,15 @@
     color: var(--ink);
     font: var(--type-body);
     text-align: center;
+  }
+
+  .visually-hidden {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 
   .window.maximised {

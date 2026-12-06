@@ -203,7 +203,7 @@ describe("window frame", () => {
     windows.endAdjust(true);
     flushSync();
     expect(box(frame()).x).toBe(42);
-    expect(frame().querySelector("[role=status]")).toBeNull();
+    expect(frame().querySelector("[role=status]")?.textContent).toBe("");
   });
 
   it("edge_drag_keeps_the_grab_offset", () => {

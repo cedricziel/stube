@@ -75,6 +75,28 @@ describe("ShellKeys", () => {
     expect(focusedId(windows)).toBe(first);
   });
 
+  it("cycle_skips_minimised_windows", () => {
+    const { windows, opened } = setup();
+    const [first, second, third] = opened;
+    windows.minimise(third ?? "");
+    press(backtick);
+    expect(focusedId(windows)).toBe(first);
+    expect(windows.desktop.windows.find((w) => w.id === third)?.minimised).toBe(
+      true,
+    );
+    press(backtick);
+    expect(focusedId(windows)).toBe(second);
+  });
+
+  it("focusing_another_window_ends_the_keyboard_move", () => {
+    const { windows, opened } = setup();
+    windows.startAdjust(opened[2] ?? "", "move");
+    press(backtick);
+    expect(windows.adjusting).toBeNull();
+    // Enter belongs to the newly focused window again.
+    expect(press({ key: "Enter" })).toBe(false);
+  });
+
   it("shortcuts_ignored_in_text_field_except_mod_k_and_escape", () => {
     const { windows, opened, calls } = setup();
     const input = document.createElement("input");
@@ -190,13 +212,35 @@ describe("ShellKeys", () => {
     expect(calls.launcher).toHaveBeenCalledOnce();
   });
 
+  it("a_module_dialog_keeps_its_keys", () => {
+    const { windows, opened, calls } = setup();
+    const host = document.createElement("div");
+    document.body.append(host);
+    const dialog = document.createElement("dialog");
+    const button = document.createElement("button");
+    dialog.append(button);
+    host.attachShadow({ mode: "open" }).append(dialog);
+    dialog.show();
+    windows.startAdjust(opened[2] ?? "", "move");
+
+    expect(press({ key: "Escape" }, button)).toBe(false);
+    expect(windows.adjusting).toBeNull();
+    expect(
+      press({ key: "W", code: "KeyW", altKey: true, shiftKey: true }, button),
+    ).toBe(false);
+    expect(windows.get(opened[2] ?? "")).toBeDefined();
+    // Mod+K is still kept from the browser, without opening the launcher.
+    expect(press({ key: "k", code: "KeyK", ctrlKey: true }, button)).toBe(true);
+    expect(calls.launcher).not.toHaveBeenCalled();
+  });
+
   it("ignores_shortcuts_while_a_modal_dialog_is_open", () => {
     const { windows, opened, calls } = setup();
     const dialog = document.createElement("dialog");
     dialog.setAttribute("open", "");
     document.body.append(dialog);
     expect(press(backtick)).toBe(false);
-    expect(press({ key: "k", code: "KeyK", ctrlKey: true })).toBe(false);
+    expect(press({ key: "k", code: "KeyK", ctrlKey: true })).toBe(true);
     expect(focusedId(windows)).toBe(opened[2]);
     expect(calls.launcher).not.toHaveBeenCalled();
   });

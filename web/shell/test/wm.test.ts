@@ -11,6 +11,7 @@ import {
   focused,
   minimise,
   move,
+  nudge,
   open,
   release,
   resize,
@@ -279,6 +280,18 @@ describe("window manager", () => {
       y: 0,
       width: 400,
       height: 500,
+    });
+  });
+
+  it("nudging_a_maximised_window_restores_its_size", () => {
+    let d = opened(createDesktop({ width: 1280, height: 800 }), files, "w");
+    d = nudge(toggleMaximise(d, "w"), "w", { x: 10, y: 0 });
+    expect(d.windows[0]?.snapped).toBeUndefined();
+    expect(d.windows[0]?.rect).toEqual({
+      x: 10,
+      y: 0,
+      width: 600,
+      height: 400,
     });
   });
 });

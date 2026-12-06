@@ -218,17 +218,21 @@ export function snap(desktop: Desktop, id: string, zone: SnapZone): Desktop {
   return update(focus(desktop, id), id, (w) => snapTo(w, zone, desktop.area));
 }
 
-/** Moves a window by `delta` from the keyboard, keeping its size and the title bar reachable. */
+/**
+ * Moves a window by `delta` from the keyboard, keeping the title bar reachable. Like a drag, a
+ * snapped or maximised window gets its previous size back.
+ */
 export function nudge(desktop: Desktop, id: string, delta: Point): Desktop {
-  return update(desktop, id, (w) =>
-    free(
-      w,
-      reachable(
-        { ...w.rect, x: w.rect.x + delta.x, y: w.rect.y + delta.y },
-        desktop.area,
-      ),
-    ),
-  );
+  return update(desktop, id, (w) => {
+    const { width, height } = w.snapped?.restore ?? w.rect;
+    const rect = {
+      x: w.rect.x + delta.x,
+      y: w.rect.y + delta.y,
+      width,
+      height,
+    };
+    return free(w, reachable(rect, desktop.area));
+  });
 }
 
 /** Grows or shrinks a window's bottom-right corner by `delta` from the keyboard. */
