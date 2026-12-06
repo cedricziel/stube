@@ -9,7 +9,7 @@
 //! household (or, without a household, still an instance admin). The
 //! membership role comes from that read, never from the token.
 //!
-//! The published keys are cached for [`KEYS_CACHED`], so a token whose
+//! The published keys are cached for 60 s, so a token whose
 //! signature does not verify costs no database work. Keys are published a
 //! day before they sign anything, so the cache never misses a new key.
 //! Revoked `sid`s are read with the rest rather than from an in-process
