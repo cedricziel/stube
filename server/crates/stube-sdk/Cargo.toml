@@ -11,13 +11,17 @@ publish.workspace = true
 kind = "sdk"
 
 [dependencies]
+axum = { version = "0.8.9", default-features = false, features = ["json"] }
+http = "1.6.0"
 serde.workspace = true
+serde_json.workspace = true
 sqlx = { workspace = true, features = ["postgres", "uuid"] }
 thiserror = "2.0.21"
 uuid.workspace = true
 
 [dev-dependencies]
-serde_json.workspace = true
+http-body-util = "0.1.5"
+tokio = { version = "1.54.1", features = ["macros", "rt"] }
 
 [lints]
 workspace = true
