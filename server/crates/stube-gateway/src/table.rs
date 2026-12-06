@@ -261,8 +261,16 @@ fn meta_problem(meta: &RouteMeta, kind: RouteKind) -> Option<&'static str> {
         RouteKind::Rest if meta.error_format != ErrorFormat::Problem => {
             Some("REST routes render errors as problem documents")
         }
-        RouteKind::Rest if meta.auth != AuthMethods::Bearer => {
-            Some("REST routes accept bearer tokens only")
+        RouteKind::Rest
+            if !matches!(
+                meta.auth,
+                AuthMethods::Bearer | AuthMethods::BearerOrWebSession
+            ) =>
+        {
+            Some("REST routes accept bearer tokens or the web session only")
+        }
+        RouteKind::Protocol if meta.auth == AuthMethods::BearerOrWebSession => {
+            Some("protocol routes never accept the web session cookie")
         }
         RouteKind::Protocol if meta.error_format != ErrorFormat::Raw => {
             Some("protocol routes render their own errors (raw)")
@@ -683,6 +691,42 @@ mod tests {
                 (
                     "GET /api/files/v1/raw",
                     "REST routes render errors as problem documents"
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn startup_refuses_web_session_on_protocol_spec() {
+        let found = errors(vec![TestModule::new("files", |c| {
+            c.add(
+                ProtocolSpec::new("/dav/files/{*p}", any(|| async {}))
+                    .with_meta(RouteMeta::protocol().with_auth(AuthMethods::BearerOrWebSession)),
+            );
+            c.add(rest(1, Method::GET, "/basic", "x").with_meta(
+                RouteMeta::rest(&Method::GET).with_auth(AuthMethods::BearerOrAppPassword),
+            ));
+            // Bearer only stays a valid choice for REST routes.
+            c.add(
+                rest(1, Method::GET, "/bearer", "x")
+                    .with_meta(RouteMeta::rest(&Method::GET).with_auth(AuthMethods::Bearer)),
+            );
+        })]);
+        let mut reasons: Vec<_> = found
+            .iter()
+            .map(|(_, item, reason)| (item.as_str(), reason.as_str()))
+            .collect();
+        reasons.sort_unstable();
+        assert_eq!(
+            reasons,
+            [
+                (
+                    "/dav/files/{*p}",
+                    "protocol routes never accept the web session cookie"
+                ),
+                (
+                    "GET /api/files/v1/basic",
+                    "REST routes accept bearer tokens or the web session only"
                 ),
             ]
         );

@@ -27,6 +27,7 @@ sqlx = { workspace = true, features = ["postgres", "uuid"] }
 stube-db.workspace = true
 # `IdemTicket::new`: the idempotency store issues tickets.
 stube-sdk = { workspace = true, features = ["core-mint"] }
+subtle = "2.6.1"
 thiserror = "2.0.21"
 time = { version = "0.3.55", features = ["formatting", "macros"] }
 tokio = { version = "1.54.1", features = ["time"] }

@@ -101,21 +101,26 @@ pub fn with_cors(router: Router, config: &CorsConfig) -> Router {
     }))
 }
 
+/// Whether `origin` is a lowercase `http(s)://host[:port]`, as browsers send it in
+/// `Origin`: no path, no trailing slash, no wildcard.
+pub(crate) fn is_origin(origin: &str) -> bool {
+    let host = origin
+        .strip_prefix("https://")
+        .or_else(|| origin.strip_prefix("http://"));
+    host.is_some_and(|host| {
+        !host.is_empty()
+            && host
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-.:[]".contains(&b))
+    })
+}
+
 /// Reads `allowed_origins`, refusing anything but a lowercase `http(s)://host[:port]`
 /// (no path, no trailing slash, no wildcard), which would otherwise never match.
 fn origins<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
     let origins = Vec::<String>::deserialize(d)?;
     for origin in &origins {
-        let host = origin
-            .strip_prefix("https://")
-            .or_else(|| origin.strip_prefix("http://"));
-        let valid = host.is_some_and(|host| {
-            !host.is_empty()
-                && host
-                    .bytes()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-.:[]".contains(&b))
-        });
-        if !valid {
+        if !is_origin(origin) {
             return Err(serde::de::Error::custom(format!(
                 "`{origin}` is not an origin like `https://app.example` (lowercase, no path)"
             )));

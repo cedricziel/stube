@@ -365,3 +365,84 @@ pub(crate) fn verifiers() -> crate::Verifiers {
         .build()
         .unwrap()
 }
+
+/// The origin [`FakeWebSessions`] registers with.
+pub(crate) const WEB_ORIGIN: &str = "https://home.example";
+
+/// A web session authenticator answering from a fixed map of cookie values; it
+/// records each `(method, path)` it resolves.
+#[derive(Default, Clone)]
+pub(crate) struct FakeWebSessions {
+    sessions: std::collections::BTreeMap<String, Result<crate::WebCredential, Problem>>,
+    seen: Arc<std::sync::Mutex<Vec<(String, String)>>>,
+}
+
+impl FakeWebSessions {
+    /// Resolves cookie `value` to bearer `token` with CSRF token `csrf`.
+    pub(crate) fn session(mut self, value: &str, token: &str, csrf: &str) -> Self {
+        self.sessions.insert(
+            value.to_owned(),
+            Ok(crate::WebCredential::new(token.to_owned(), csrf.to_owned())),
+        );
+        self
+    }
+
+    /// Answers cookie `value` with `problem`.
+    pub(crate) fn fail(mut self, value: &str, problem: Problem) -> Self {
+        self.sessions.insert(value.to_owned(), Err(problem));
+        self
+    }
+
+    /// The `(method, path)` of each resolution so far.
+    pub(crate) fn seen(&self) -> Vec<(String, String)> {
+        self.seen.lock().unwrap().clone()
+    }
+}
+
+impl crate::WebSessionAuthenticator for FakeWebSessions {
+    fn authenticate<'a>(
+        &'a self,
+        cookie: &'a str,
+        method: &'a http::Method,
+        path: &'a str,
+    ) -> BoxFuture<'a, Result<crate::WebCredential, Problem>> {
+        self.seen
+            .lock()
+            .unwrap()
+            .push((method.to_string(), path.to_owned()));
+        let answer = self
+            .sessions
+            .get(cookie)
+            .cloned()
+            .unwrap_or_else(|| Err(rejected()));
+        Box::pin(async move { answer })
+    }
+}
+
+/// The `Cookie` header of web session `s1`, which [`web_verifiers`] resolves.
+pub(crate) const WEB_COOKIE: (&str, &str) = ("cookie", "theme=dark; __Host-stube_web=s1");
+
+/// Verifiers with web session `s1` (bearer `web` as `tok-web`, CSRF token `csrf-1`;
+/// cookie `broken` fails the store), bearer `good` as `tok-1` and app password
+/// `alice`/`pw` as `app-1`; the users hold `files:read` and `files:write`.
+pub(crate) fn web_verifiers() -> (crate::Verifiers, FakeWebSessions) {
+    let scopes = ["files:read", "files:write"];
+    let sessions = FakeWebSessions::default()
+        .session("s1", "web", "csrf-1")
+        .fail("broken", Problem::core(stube_sdk::CoreProblem::Internal));
+    let verifiers = crate::Verifiers::builder()
+        .token(Arc::new(
+            FakeVerifier::default()
+                .accept("good", user("tok-1", &scopes))
+                .accept("web", user("tok-web", &scopes)),
+        ))
+        .app_password(Arc::new(FakeAppPasswordVerifier::default().accept(
+            "alice",
+            "pw",
+            user("app-1", &scopes),
+        )))
+        .web_session(Arc::new(sessions.clone()), WEB_ORIGIN)
+        .build()
+        .unwrap();
+    (verifiers, sessions)
+}

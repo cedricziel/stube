@@ -5,6 +5,12 @@
 //! anonymous, except on protocol routes, whose clients learn from the `401` challenge
 //! which credentials to send. A rejected credential is `401` on every route, public
 //! ones included: a client must not mistake an expired token for anonymous access.
+//!
+//! On REST routes that accept it, a request without an `Authorization` header may
+//! authenticate with the web session cookie instead (client-architecture amendments
+//! A1 and A2): the [`WebSessionAuthenticator`] turns it into a bearer token for the
+//! [`TokenVerifier`], after the fetch metadata rule and, for unsafe methods, the CSRF
+//! check.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -16,21 +22,35 @@ use axum::middleware::{self, Next};
 use axum::response::Response;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use http::HeaderValue;
 use http::header::{AUTHORIZATION, WWW_AUTHENTICATE};
+use http::{HeaderMap, HeaderValue, Method};
 use stube_sdk::{
     AppPasswordVerifier, AuthMethods, BoxFuture, CoreProblem, Principal, Problem, TokenVerifier,
 };
 
+use crate::cors::is_origin;
+use crate::csrf;
 use crate::errors::rejection;
 use crate::table::RouteEntry;
+use crate::web_session::{WebSessionAuthenticator, session_cookie};
 
-/// The credential verifiers the gateway authenticates with. Both are required: a server
-/// without them would serve every route anonymously.
+/// The credential verifiers the gateway authenticates with. The token and app
+/// password verifiers are required: a server without them would serve every route
+/// anonymously. Web sessions are rejected until an authenticator is registered.
 #[derive(Clone)]
 pub struct Verifiers {
     token: Arc<dyn TokenVerifier>,
     app_password: Arc<dyn AppPasswordVerifier>,
+    web_sessions: Option<WebSessions>,
+}
+
+/// The web session authenticator and the origin of `server.public_url`, which an
+/// unsafe web-session request's `Origin` must equal when it carries no fetch
+/// metadata.
+#[derive(Clone)]
+struct WebSessions {
+    authenticator: Arc<dyn WebSessionAuthenticator>,
+    origin: String,
 }
 
 impl std::fmt::Debug for Verifiers {
@@ -44,6 +64,7 @@ impl std::fmt::Debug for Verifiers {
 pub struct VerifiersBuilder {
     token: Option<Arc<dyn TokenVerifier>>,
     app_password: Option<Arc<dyn AppPasswordVerifier>>,
+    web_sessions: Option<WebSessions>,
 }
 
 impl std::fmt::Debug for VerifiersBuilder {
@@ -51,6 +72,7 @@ impl std::fmt::Debug for VerifiersBuilder {
         f.debug_struct("VerifiersBuilder")
             .field("token", &self.token.is_some())
             .field("app_password", &self.app_password.is_some())
+            .field("web_sessions", &self.web_sessions.is_some())
             .finish()
     }
 }
@@ -65,6 +87,9 @@ pub enum MissingVerifier {
     /// No app password verifier.
     #[error("no app password verifier is registered")]
     AppPassword,
+    /// The web session origin is not a lowercase `http(s)://host[:port]`.
+    #[error("the web session origin is not like `https://home.example`")]
+    WebOrigin,
 }
 
 impl Verifiers {
@@ -90,15 +115,40 @@ impl VerifiersBuilder {
         self
     }
 
-    /// Both verifiers.
+    /// Sets the web session authenticator and the server's origin (`https://host`,
+    /// with a port if not the default), which unsafe web-session requests without
+    /// fetch metadata must name in `Origin`.
+    #[must_use]
+    pub fn web_session(
+        mut self,
+        authenticator: Arc<dyn WebSessionAuthenticator>,
+        origin: impl Into<String>,
+    ) -> Self {
+        self.web_sessions = Some(WebSessions {
+            authenticator,
+            origin: origin.into(),
+        });
+        self
+    }
+
+    /// The verifiers; without a web session authenticator, every web session is
+    /// rejected.
     ///
     /// # Errors
     ///
-    /// The first verifier that was not set.
+    /// The first required verifier that was not set, or a web session origin that
+    /// is not a lowercase `http(s)://host[:port]`, which no browser's `Origin`
+    /// would equal.
     pub fn build(self) -> Result<Verifiers, MissingVerifier> {
+        if let Some(sessions) = &self.web_sessions
+            && !is_origin(&sessions.origin)
+        {
+            return Err(MissingVerifier::WebOrigin);
+        }
         Ok(Verifiers {
             token: self.token.ok_or(MissingVerifier::Token)?,
             app_password: self.app_password.ok_or(MissingVerifier::AppPassword)?,
+            web_sessions: self.web_sessions,
         })
     }
 }
@@ -106,8 +156,9 @@ impl VerifiersBuilder {
 /// Puts the authentication layer around `routes`. The route lookup layer must wrap the
 /// result: it reads the route's entry.
 pub(crate) fn with_authentication(routes: Router, verifiers: Verifiers) -> Router {
+    let verifiers = Arc::new(verifiers);
     routes.layer(middleware::from_fn(move |request: Request, next: Next| {
-        let verifiers = verifiers.clone();
+        let verifiers = Arc::clone(&verifiers);
         async move { authenticate(&verifiers, request, next).await }
     }))
 }
@@ -160,10 +211,10 @@ pub(crate) fn template(request: &Request) -> Option<String> {
 }
 
 /// `verifying`, or `500 internal` once [`VERIFY_TIMEOUT`] passes.
-async fn within_limit(
-    verifying: BoxFuture<'_, Result<Principal, Problem>>,
+async fn within_limit<T>(
+    verifying: BoxFuture<'_, Result<T, Problem>>,
     route: Option<&str>,
-) -> Result<Principal, Problem> {
+) -> Result<T, Problem> {
     tokio::time::timeout(VERIFY_TIMEOUT, verifying)
         .await
         .unwrap_or_else(|_| {
@@ -181,6 +232,18 @@ async fn authenticate(verifiers: &Verifiers, mut request: Request, next: Next) -
     let route = template(&request);
     let verified = match credentials(&request) {
         Credentials::None if app_passwords => return challenge(app_passwords, None),
+        Credentials::None if entry.meta.auth == AuthMethods::BearerOrWebSession => {
+            let parts = (request.method(), request.uri().path(), request.headers());
+            match session_cookie(parts.0, parts.2) {
+                None => None,
+                Some(cookie) => {
+                    match by_web_session(verifiers, parts, cookie, route.as_deref()).await {
+                        Ok(verified) => Some(verified),
+                        Err(refused) => return refused,
+                    }
+                }
+            }
+        }
         Credentials::None => None,
         Credentials::Bearer(token) => {
             Some(within_limit(verifiers.token.verify(&token), route.as_deref()).await)
@@ -208,6 +271,45 @@ async fn authenticate(verifiers: &Verifiers, mut request: Request, next: Next) -
     next.run(request).await
 }
 
+/// The principal of the web session behind `cookie` on a `method` request to `path`
+/// with `headers`, or the verifier's refusal; a request that fails the CSRF check is
+/// answered at once. The parts of the request, not the request: its body is not
+/// `Sync`, so a borrow of it cannot be held across an await. Resolving the session
+/// and verifying its token share one [`VERIFY_TIMEOUT`].
+async fn by_web_session(
+    verifiers: &Verifiers,
+    (method, path, headers): (&Method, &str, &HeaderMap),
+    cookie: &str,
+    route: Option<&str>,
+) -> Result<Result<Principal, Problem>, Response> {
+    let Some(sessions) = &verifiers.web_sessions else {
+        return Ok(Err(Problem::core(CoreProblem::Unauthenticated)));
+    };
+    if !csrf::from_this_origin(method, headers, &sessions.origin) {
+        return Err(rejection(csrf::csrf_failed()));
+    }
+    let verifying = async {
+        let credential = match sessions
+            .authenticator
+            .authenticate(cookie, method, path)
+            .await
+        {
+            Ok(credential) => credential,
+            Err(problem) => return Ok(Err(problem)),
+        };
+        if !csrf::carries_token(method, headers, &credential) {
+            return Err(rejection(csrf::csrf_failed()));
+        }
+        Ok(verifiers.token.verify(credential.bearer()).await)
+    };
+    tokio::time::timeout(VERIFY_TIMEOUT, verifying)
+        .await
+        .unwrap_or_else(|_| {
+            tracing::error!(?route, "web session verification timed out");
+            Ok(Err(Problem::core(CoreProblem::Internal)))
+        })
+}
+
 /// `401 unauthenticated` with the route's challenges: `Bearer` (with `error`, if any)
 /// and, where app passwords are accepted, `Basic realm="stube"`.
 pub(crate) fn challenge(app_passwords: bool, error: Option<&str>) -> Response {
@@ -232,7 +334,7 @@ pub(crate) fn challenge(app_passwords: bool, error: Option<&str>) -> Response {
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use axum::routing::{any, get};
+    use axum::routing::{any, get, post};
     use http::{Method, StatusCode};
     use stube_sdk::openapi::openapi::path::Operation;
     use stube_sdk::{GlobalId, HouseholdId, ProtocolSpec, RouteMeta, RouteSpec};
@@ -240,7 +342,8 @@ mod tests {
     use super::*;
     use crate::RouteTable;
     use crate::testing::{
-        FakeAppPasswordVerifier, FakeVerifier, TestModule, contributions, ctx, send, user,
+        FakeAppPasswordVerifier, FakeVerifier, FakeWebSessions, TestModule, WEB_COOKIE,
+        contributions, ctx, send, user, web_verifiers,
     };
 
     fn files() -> TestModule {
@@ -255,6 +358,18 @@ mod tests {
                         principal.kind(),
                         principal.account_id().is_some(),
                         principal.token_id().as_str()
+                    )
+                }),
+                Operation::new(),
+            ))
+            .add(RouteSpec::new(
+                1,
+                Method::POST,
+                "/notes",
+                post(|principal: Option<Principal>| async move {
+                    principal.map_or_else(
+                        || "anonymous".to_owned(),
+                        |principal| principal.token_id().as_str().to_owned(),
                     )
                 }),
                 Operation::new(),
@@ -287,17 +402,22 @@ mod tests {
     }
 
     fn app_with(tokens: FakeVerifier, passwords: FakeAppPasswordVerifier) -> Router {
-        let verifiers = Verifiers::builder()
-            .token(Arc::new(tokens))
-            .app_password(Arc::new(passwords))
-            .build()
-            .unwrap();
+        app_with_verifiers(
+            &Verifiers::builder()
+                .token(Arc::new(tokens))
+                .app_password(Arc::new(passwords))
+                .build()
+                .unwrap(),
+        )
+    }
+
+    fn app_with_verifiers(verifiers: &Verifiers) -> Router {
         crate::with_error_rendering(
             RouteTable::build(&contributions(vec![files()]).unwrap())
                 .unwrap()
                 .router(
                     &ctx,
-                    &verifiers,
+                    verifiers,
                     &crate::testing::binding(),
                     &crate::testing::rate_limits(),
                 ),
@@ -530,5 +650,189 @@ mod tests {
                 .build()
                 .is_ok()
         );
+    }
+
+    #[test]
+    fn startup_refuses_a_web_origin_no_browser_sends() {
+        for origin in [
+            "",
+            "https://Home.example",
+            "https://home.example/",
+            "home.example",
+            "https://home.example/app",
+        ] {
+            let built = Verifiers::builder()
+                .token(Arc::new(FakeVerifier::default()))
+                .app_password(Arc::new(FakeAppPasswordVerifier::default()))
+                .web_session(Arc::new(FakeWebSessions::default()), origin)
+                .build();
+            assert_eq!(built.unwrap_err(), MissingVerifier::WebOrigin, "{origin}");
+        }
+    }
+
+    fn web_app() -> (Router, FakeWebSessions) {
+        let (verifiers, sessions) = web_verifiers();
+        (app_with_verifiers(&verifiers), sessions)
+    }
+
+    const COOKIE: (&str, &str) = WEB_COOKIE;
+
+    #[tokio::test]
+    async fn cookie_used_without_authorization_header() {
+        let (app, sessions) = web_app();
+        for headers in [
+            vec![COOKIE, ("sec-fetch-site", "same-origin")],
+            // A browser without fetch metadata.
+            vec![COOKIE],
+        ] {
+            let (status, _, body) = send(app.clone(), "GET", "/api/files/v1/me", &headers).await;
+            assert_eq!(
+                (status, body.as_str()),
+                (StatusCode::OK, "user|true|tok-web")
+            );
+        }
+        assert_eq!(
+            sessions.seen(),
+            vec![("GET".to_owned(), "/api/files/v1/me".to_owned()); 2]
+        );
+
+        // An unknown session is a rejected credential, on public routes too.
+        for path in ["/api/files/v1/me", "/api/files/v1/public"] {
+            let (status, headers, body) = send(
+                app.clone(),
+                "GET",
+                path,
+                &[("cookie", "__Host-stube_web=gone")],
+            )
+            .await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED, "{path}");
+            assert_eq!(headers[WWW_AUTHENTICATE], "Bearer error=\"invalid_token\"");
+            assert!(body.contains("urn:stube:problem:unauthenticated"), "{body}");
+        }
+        // A failing session store passes as it is.
+        let (status, _, _) = send(
+            app,
+            "GET",
+            "/api/files/v1/me",
+            &[("cookie", "__Host-stube_web=broken")],
+        )
+        .await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    }
+
+    #[tokio::test]
+    async fn bearer_wins_over_cookie() {
+        let (app, sessions) = web_app();
+        let (status, _, body) = send(
+            app.clone(),
+            "GET",
+            "/api/files/v1/me",
+            &[COOKIE, ("authorization", "Bearer good")],
+        )
+        .await;
+        assert_eq!((status, body.as_str()), (StatusCode::OK, "user|true|tok-1"));
+
+        // A rejected bearer token does not fall back to the cookie.
+        let (status, _, _) = send(
+            app,
+            "GET",
+            "/api/files/v1/me",
+            &[COOKIE, ("authorization", "Bearer expired")],
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(sessions.seen(), Vec::<(String, String)>::new());
+    }
+
+    #[tokio::test]
+    async fn protocol_routes_ignore_cookie() {
+        let (app, sessions) = web_app();
+        let (status, headers, _) = send(
+            app.clone(),
+            "GET",
+            "/dav/files/a.txt",
+            &[COOKIE, ("sec-fetch-site", "same-origin")],
+        )
+        .await;
+        // Without credentials, the protocol challenge, as if no cookie were sent.
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(headers.get_all(WWW_AUTHENTICATE).iter().count(), 2);
+
+        let (status, _, body) = send(
+            app,
+            "GET",
+            "/dav/files/a.txt",
+            &[COOKIE, ("authorization", &basic("alice", "pw"))],
+        )
+        .await;
+        assert_eq!((status, body.as_str()), (StatusCode::OK, "app-1"));
+        assert_eq!(sessions.seen(), Vec::<(String, String)>::new());
+    }
+
+    #[tokio::test]
+    async fn cross_site_fetch_ignores_cookie() {
+        let (app, sessions) = web_app();
+        for site in ["cross-site", "same-site", "bogus", ""] {
+            let (status, _, body) = send(
+                app.clone(),
+                "GET",
+                "/api/files/v1/public",
+                &[COOKIE, ("sec-fetch-site", site)],
+            )
+            .await;
+            // Anonymous, not rejected.
+            assert_eq!(
+                (status, body.as_str()),
+                (StatusCode::OK, "public:false"),
+                "{site}"
+            );
+            let (status, _, body) = send(
+                app.clone(),
+                "POST",
+                "/api/files/v1/notes",
+                &[COOKIE, ("sec-fetch-site", site), ("x-stube-csrf", "csrf-1")],
+            )
+            .await;
+            assert_eq!(
+                (status, body.as_str()),
+                (StatusCode::OK, "anonymous"),
+                "{site}"
+            );
+        }
+        assert_eq!(sessions.seen(), Vec::<(String, String)>::new());
+    }
+
+    #[tokio::test]
+    async fn fetch_site_none_only_for_safe_methods() {
+        let (app, _) = web_app();
+        for method in ["GET", "HEAD"] {
+            let (status, _, _) = send(
+                app.clone(),
+                method,
+                "/api/files/v1/me",
+                &[COOKIE, ("sec-fetch-site", "none")],
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{method}");
+        }
+        let (status, _, body) = send(
+            app,
+            "POST",
+            "/api/files/v1/notes",
+            &[
+                COOKIE,
+                ("sec-fetch-site", "none"),
+                ("x-stube-csrf", "csrf-1"),
+            ],
+        )
+        .await;
+        assert_eq!((status, body.as_str()), (StatusCode::OK, "anonymous"));
+    }
+
+    #[tokio::test]
+    async fn without_an_authenticator_every_session_is_rejected() {
+        let app = app_with(FakeVerifier::default(), FakeAppPasswordVerifier::default());
+        let (status, _, _) = send(app, "GET", "/api/files/v1/public", &[COOKIE]).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
     }
 }
