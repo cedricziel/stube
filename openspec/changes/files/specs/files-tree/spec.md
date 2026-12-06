@@ -149,6 +149,11 @@ Live managed siblings SHALL be unique by NFC case-folded name. A colliding creat
 - **WHEN** a member posts 3 IDs, one of their own file, one of another member's private file and one that never existed
 - **THEN** `items` holds the first and `not_found` holds the other two in no distinguishable way
 
+#### Scenario: Stat hides an invisible parent
+
+- **WHEN** member B, to whom folder `A/Trips/2026` was shared, stats `2026`
+- **THEN** `parent` is null, and B's stat of files inside `2026` names `2026` as their parent
+
 #### Scenario: Breadcrumbs of a shared folder
 
 - **WHEN** member B, to whom folder `A/Trips/2026` in member A's home was shared, requests its path

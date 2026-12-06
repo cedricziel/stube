@@ -223,7 +223,7 @@ Copies never carry shares: the new nodes inherit from their new parent only.
 
 ### D10. Events and the snapshot source
 
-Declared `EventType`s, all `client_visible: true` with `read_permission: "view"`:
+Declared `EventType`s, all `client_visible: false` with `read_permission: "view"`. Their data carries the full space-relative `path` and the `parent` ID, which server-side subscribers (Photos, Music) need, but a member who can view one nested node must not learn the names or IDs of ancestors they cannot view, and the SSE hub forwards stored data unchanged. Clients therefore get only `StateChange` (driven by `collection`, which does not need `client_visible`) and read the node through `/changes` and stat, which apply the visible-ancestor rule (D27):
 
 | type                                                 | when                                                       |
 | ---------------------------------------------------- | ---------------------------------------------------------- |
@@ -379,13 +379,13 @@ interface content {                                   // host import
 
 ### D16. Search and activity
 
-- `SearchSource`s `files/file` and `files/folder` (permission `view`, no embedding spaces). `IndexDocument`: `title` = name; `body` = space-relative path, plus for `text/*`, `application/json`, Markdown and CSV files up to 1 MiB the first 256 KiB of UTF-8 text (invalid UTF-8 dropped); `revision` = `version`; facets `kind` (`file|folder`), `media` (major type), `space` (space UUID), `origin`, `ancestors` (UUIDs of all ancestor folders, ≤ 64 values). Indexing runs in a `files.index` job (dedup per node) so text extraction never runs in a request. Trashed nodes are removed; restored ones re-indexed (subtree sync). `DocumentSource` pages live nodes for reindex.
-- `GET /search?q=&folder=&media=&cursor=` and `files_search` call `ctx.search().query` with types `files/*` and the facet `ancestors=<folder>` when given (after `view` on the folder), so results stay authz-filtered by the core.
+- `SearchSource`s `files/file` and `files/folder` (permission `view`, no embedding spaces). `IndexDocument`: `title` = name; `body` = for `text/*`, `application/json`, Markdown and CSV files up to 1 MiB the first 256 KiB of UTF-8 text (invalid UTF-8 dropped), otherwise empty; no path and no ancestor IDs are indexed, because snippets and facet values reach every caller who can view the document (D27); `revision` = `version`; facets `kind` (`file|folder`), `media` (major type), `space` (space UUID), `origin`. Indexing runs in a `files.index` job (dedup per node) so text extraction never runs in a request. Trashed nodes are removed; restored ones re-indexed (subtree sync). `DocumentSource` pages live nodes for reindex.
+- `GET /search?q=&folder=&media=&cursor=` and `files_search` call `ctx.search().query` with types `files/*`, so results stay authz-filtered by the core. With `folder` (after `view` on it), Files keeps only hits whose ancestor chain contains the folder, scanning at most 1 000 core hits per request; when that limit ends a page early the response carries `truncated: true` and a cursor to continue. Result titles and subtitles come from Files' resolver, so paths are truncated to what the caller can view.
 - Activities (actor = the principal's account; none for scans and jobs): create → `Create`; content replace and rename → `Update`; move → `Move` (origin old parent, target new parent); trash → `Delete` (origin parent); restore → `Add` (target parent); copy → `Create` of the new node. Folder uploads of many files aggregate at read time (search-and-activity D7).
 
 ### D17. Resolver, client surface, settings
 
-- `ObjectResolver`s for `files/file`, `files/folder`, `files/mount`: `title` = name (home roots: "Home"), `subtitle` = space name and parent path, `icon` from the `stube_ui` file-type icon set by media type, `mime`, `deep_link` = the module-qualified route itself, `/files/file/{id}` or `/files/folder/{id}`; `web_url` = `<public_url>/app<deep_link>` (F6). Trashed nodes resolve as not found.
+- `ObjectResolver`s for `files/file`, `files/folder`, `files/mount`: `title` = name (home roots: "Home"), `subtitle` = space name and the parent path truncated to the caller's visible ancestors (D27), `icon` from the `stube_ui` file-type icon set by media type, `mime`, `deep_link` = the module-qualified route itself, `/files/file/{id}` or `/files/folder/{id}`; `web_url` = `<public_url>/app<deep_link>` (F6). Trashed nodes resolve as not found.
 - `ClientSurface`: nav `{name: "Files", icon: "folder"}`; routes `/files`, `/files/space/{id}`, `/files/folder/{id}`, `/files/file/{id}`, `/files/trash/{space}`, `/files/shared`, `/files/mounts`, `/files/save`; `open_with: [{mime: "*/*", route: "/files/file/{id}"}]` (fallback viewer); `share_targets: [{mime: "*/*", route: "/files/save"}]`.
 - `SettingsSchema`: household `{trash_retention_days: integer 1–365 = 30}`; account `{default_view: "list"|"grid" = "list", show_hidden: boolean = false, sort: "name"|"modified"|"size" = "name"}`.
 
@@ -414,7 +414,7 @@ All tools are `ToolSpec`s with `rest_counterpart` and a `ParityCase`; outputs ar
 
 ### D19. Portability (`Exporter`)
 
-Format `{name: "files", standard: "plain files", ext: "*"}`. Household export writes, for every space, `files/<space dir>/<path>` with original bytes (managed only), where `<space dir>` is the shared space's name or `home-<username>`; account export writes the account's home only. Names are already safe path segments (D4); collisions after export path sanitising (case-insensitive file systems are not assumed) cannot occur because siblings are unique by `name_key`. `files/index.json` lists every exported node `{id, path, media_type, size, blake3, created_at, modified_at}` and every external mount `{id, config_id, folder_path}` without host paths; external content is not exported (it already is a plain directory on the host). Trash is not exported. Modification times are set in the ZIP entries. Blob storage's per-household `manifest.jsonl` keeps working as the no-Stube recovery path because every reference carries a path hint (D7).
+Format `{name: "files", standard: "plain files", ext: "*"}`. Household export writes, for every space, `files/<space dir>/<path>` with original bytes (managed only), where `<space dir>` is the shared space's name or `home-<account uuid>` (the same form as the D7 blob hint; usernames are not D4-validated and a member can change theirs, so a username must never become a path segment); account export writes the account's home only. Shared space names and node names are D4-validated, and the exporter re-checks every segment of every entry path (non-empty, no `/`, `\`, NUL or control characters, not `.` or `..`) before `ExportSink::file`, failing the export with `internal` if one fails, so no entry can leave `files/`. `files/index.json` maps each `home-<account uuid>` directory to the account's username at export time for readability. collisions after export path sanitising (case-insensitive file systems are not assumed) cannot occur because siblings are unique by `name_key`. `files/index.json` lists every exported node `{id, path, media_type, size, blake3, created_at, modified_at}` and every external mount `{id, config_id, folder_path}` without host paths; external content is not exported (it already is a plain directory on the host). Trash is not exported. Modification times are set in the ZIP entries. Blob storage's per-household `manifest.jsonl` keeps working as the no-Stube recovery path because every reference carries a path hint (D7).
 
 ### D20. Purge, membership hand-over, household deletion
 
@@ -514,6 +514,17 @@ Files declares the `notify` capability and contributes one `NotificationKind`. S
 | `files.mount-unavailable`   | `storage` ("Storage")     | on / on / off                    | High    | an attachment becomes `unavailable` or `removal_held` (D14)                                      | household owners and admins (`list_subjects(core/household:H, "manage")`)      |
 
 - `files.mount-unavailable` is sent by the job that changes the state, in its transaction, with `subject` = the mount folder, `dedup_key` = `mount:<id>:<state>:<since>`, and a fixed text naming the folder and the state (no host path).
+
+### D27. Visible-ancestor rule (security review)
+
+A member who can view a nested node (for example `2026` shared from `A/Trips/2026`) must not learn the names or IDs of ancestors they cannot view. Every user-visible path and parent reference goes through one helper, `visible_path(principal, node)`: walk the ancestor chain (D5), `check_batch(view)` on it, and keep the suffix that starts at the highest consecutive visible ancestor. It is used by:
+
+- `GET /nodes/{id}/path`, stat and batch stat (`parent` is null when the caller cannot view the parent), listings (the listed folder is visible, so children's `parent` is too), `files_stat`;
+- the trash listing's `original_path` ("…/" prefix for the cut part);
+- the resolver subtitle, and therefore search results, activity rendering and notification subjects;
+- `/changes` (IDs only) and the web UI, which only use the endpoints above.
+
+Server-side event data and snapshot records keep the full path and parent for trusted subscribers; those events are not client-visible (D10). Search documents contain no paths or ancestor IDs (D16).
 
 ## Amends
 

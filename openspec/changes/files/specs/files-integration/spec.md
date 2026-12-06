@@ -8,7 +8,7 @@ Connects Files to the rest of Stube: unified search, the activity feed, object r
 
 ### Requirement: Search source
 
-Files SHALL index live files and folders outside request transactions, with the name as title, the space-relative path plus the first 256 KiB of text of text files up to 1 MiB as body, and facets `kind`, `media`, `space`, `origin` and `ancestors`; it SHALL remove documents of trashed or deleted nodes and re-index restored ones.
+Files SHALL index live files and folders outside request transactions, with the name as title, the first 256 KiB of text of text files up to 1 MiB as body, and facets `kind`, `media`, `space` and `origin`, never indexing paths or ancestor IDs; it SHALL remove documents of trashed or deleted nodes and re-index restored ones.
 
 #### Scenario: Find a file by content
 
@@ -27,7 +27,7 @@ Files SHALL index live files and folders outside request transactions, with the 
 
 ### Requirement: Search within Files
 
-`GET /api/files/v1/search?q=&folder=&media=` and `files_search` SHALL query the core search restricted to Files types and, with `folder`, to that folder's descendants after checking `view` on it.
+`GET /api/files/v1/search?q=&folder=&media=` and `files_search` SHALL query the core search restricted to Files types and, with `folder`, keep only that folder's descendants after checking `view` on it, scanning a bounded number of hits and marking a page cut short as `truncated`.
 
 #### Scenario: Search below a folder without view
 
@@ -38,6 +38,11 @@ Files SHALL index live files and folders outside request transactions, with the 
 
 - **WHEN** the same member calls `GET /api/files/v1/search?q=tax` and `files_search {"q": "tax"}`
 - **THEN** both return the same items in the same order
+
+#### Scenario: Search does not reveal ancestor names
+
+- **WHEN** folder `A/Trips/2026` in member A's home is shared with member B and B searches for `Trips`
+- **THEN** no result is returned for files inside `2026`, and no snippet, subtitle or facet value in B's results contains `Trips` or the global ID of `Trips`
 
 ### Requirement: Activities
 
@@ -55,7 +60,7 @@ Files SHALL record, in the transaction of each user action, an ActivityStreams a
 
 ### Requirement: Object resolution
 
-Files SHALL resolve `files/file`, `files/folder` and `files/mount` global IDs to summaries with the name as title, the space and parent path as subtitle, an icon by media type, the media type, the update time, `deep_link` equal to the route `/files/file/{id}` or `/files/folder/{id}`, and `web_url` equal to `<public_url>/app` followed by the deep link; trashed nodes SHALL resolve as not found.
+Files SHALL resolve `files/file`, `files/folder` and `files/mount` global IDs to summaries with the name as title, the space and the parent path truncated to the ancestors the caller can view as subtitle, an icon by media type, the media type, the update time, `deep_link` equal to the route `/files/file/{id}` or `/files/folder/{id}`, and `web_url` equal to `<public_url>/app` followed by the deep link; trashed nodes SHALL resolve as not found.
 
 #### Scenario: Resolve a file
 
@@ -66,6 +71,11 @@ Files SHALL resolve `files/file`, `files/folder` and `files/mount` global IDs to
 
 - **WHEN** member B resolves the global ID of member A's private file
 - **THEN** the ID is in `not_found`
+
+#### Scenario: Resolve a nested shared file
+
+- **WHEN** member B, to whom folder `A/Trips/2026` was shared, resolves a file inside `2026`
+- **THEN** the subtitle names `2026` but not `Trips`
 
 ### Requirement: Client surface and settings
 
@@ -88,7 +98,7 @@ Files SHALL declare a `ClientSurface` with the nav entry "Files", the deep-link 
 
 ### Requirement: Export as plain files
 
-Files SHALL contribute an exporter that writes, for a household export, every live managed file under `files/<space directory>/<path>` with its original bytes and modification time, where the space directory is the shared space's name or `home-<username>`, and for an account export the account's home only, plus `files/index.json` listing each exported node and each attached external mount without host paths. External content and the trash SHALL NOT be exported.
+Files SHALL contribute an exporter that writes, for a household export, every live managed file under `files/<space directory>/<path>` with its original bytes and modification time, where the space directory is the shared space's name or `home-<account uuid>`, for an account export the account's home only, plus `files/index.json` listing exported nodes and attached mounts without host paths. Every entry SHALL stay under `files/`; external content and the trash SHALL NOT be exported.
 
 #### Scenario: Household export
 
@@ -104,6 +114,11 @@ Files SHALL contribute an exporter that writes, for a household export, every li
 
 - **WHEN** a household member requests a household export
 - **THEN** the response is 403 with problem type `urn:stube:problem:forbidden`
+
+#### Scenario: Username with path separators
+
+- **WHEN** a member changed their username to `x/../../..` and the owner exports the household
+- **THEN** every ZIP entry starts with `files/`, the member's home is under `files/home-<account uuid>/`, and `files/index.json` maps that directory to the username
 
 ### Requirement: Purge and member departure
 

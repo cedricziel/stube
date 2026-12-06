@@ -65,7 +65,7 @@ The space changes SHALL report a trashed node, or a node moved to another space,
 
 ### Requirement: File and folder events
 
-Files SHALL publish, in the transaction of each change, `dev.stube.files.file.{created,updated,moved,trashed,restored,deleted}` and the same verbs for `folder`, with the node's global ID as `subject`, the row version as `subjectversion` and the space collection with its new state. Events SHALL be client-visible with read permission `view`.
+Files SHALL publish, in the transaction of each change, `dev.stube.files.file.{created,updated,moved,trashed,restored,deleted}` and the same verbs for `folder`, with the node's global ID as `subject`, the row version as `subjectversion` and the space collection with its new state. Events SHALL NOT be client-visible: clients learn of changes through `StateChange` and `/changes`, never from event data, which holds full paths for server-side subscribers.
 
 #### Scenario: Upload emits created
 
@@ -77,10 +77,10 @@ Files SHALL publish, in the transaction of each change, `dev.stube.files.file.{c
 - **WHEN** a move fails after its row update because the destination name is taken
 - **THEN** no `moved` event is published
 
-#### Scenario: Client stream filters by view
+#### Scenario: Client stream carries no file events
 
-- **WHEN** member B opens the event stream with `types=dev.stube.files.file.*` and member A uploads into A's private home
-- **THEN** B receives no CloudEvent for that file
+- **WHEN** member B, to whom folder `A/Trips/2026` was shared, opens the event stream with `types=dev.stube.files.file.*` and A uploads into `2026`
+- **THEN** B receives a `StateChange` for the space collection and no CloudEvent, so B never sees the path `Trips/2026`
 
 ### Requirement: File event data
 

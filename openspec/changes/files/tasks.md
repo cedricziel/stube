@@ -38,7 +38,7 @@ Requires: core-foundation group 8 ("`stube-db`: tenancy and transactions"), core
 ## 5. Names and tree primitives
 
 - [ ] 5.1 Implement name validation and `name_key` (NFC, case fold); prove with `name_rejects_slash_nul_control_dot_dotdot_and_edge_whitespace`, `nfd_input_is_stored_nfc` and `name_key_folds_case_and_normalization`
-- [ ] 5.2 Implement the ancestors query (depth ≤ 64), liveness and breadcrumbs; prove with `node_below_trashed_folder_is_not_live`, `depth_65_is_too_deep` and `breadcrumbs_stop_at_highest_visible_ancestor`
+- [ ] 5.2 Implement the ancestors query (depth ≤ 64), liveness and the `visible_path` helper (D27) used by breadcrumbs, stat, trash and the resolver; prove with `node_below_trashed_folder_is_not_live`, `depth_65_is_too_deep`, `breadcrumbs_stop_at_highest_visible_ancestor`, `stat_parent_is_null_when_parent_invisible` and `resolver_subtitle_omits_invisible_ancestors`
 - [ ] 5.3 Implement `on_conflict` resolution (`fail`, `rename`, `replace`); prove with `rename_picks_smallest_free_suffix_before_extension` and `fail_reports_existing_global_id`
 
 ## 6. Authorization types and spaces
@@ -95,7 +95,7 @@ Requires: jobs-and-events group 6 ("Recurring jobs"), files group 34 ("Core: wri
 
 Requires: jobs-and-events group 11 ("Event outbox"), jobs-and-events group 21 ("Snapshot backfill").
 
-- [ ] 12.1 Declare the `EventType`s (client-visible, `view`) and publish them in every mutating transaction with `subject_version` and collection state; prove with `upload_publishes_one_created_event_with_blake3`, `failed_move_publishes_nothing` and `event_stream_hides_private_uploads_from_other_members`
+- [ ] 12.1 Declare the `EventType`s (not client-visible, `view`) and publish them in every mutating transaction with `subject_version` and collection state; prove with `file_event_types_are_not_client_visible`, `upload_publishes_one_created_event_with_blake3`, `failed_move_publishes_nothing` and `event_stream_hides_private_uploads_from_other_members`
 - [ ] 12.2 Implement `files.subtree-sync` (per-file `trashed`/`restored` by current state, version bump, batches); prove with `trashing_folder_emits_trashed_for_each_file`, `trash_then_restore_converges_to_restored` and `subtree_sync_resumes_after_crash`
 - [ ] 12.3 Contribute the `SnapshotSource` for `dev.stube.files.file`; prove with `backfill_delivers_all_live_files_before_live_events`, `snapshot_excludes_trashed_files` and `snapshot_pages_are_stable_under_concurrent_inserts`
 
@@ -119,7 +119,7 @@ Requires: authorization group 10 ("REST: shares"), authorization group 12 ("Shar
 Requires: search-and-activity group 4 ("Index submission and drain"), search-and-activity group 12 ("Activity recording and lifecycle").
 
 - [ ] 15.1 Contribute `SearchSource`s and the `files.index` job (text extraction ≤ 1 MiB, facets, `DocumentSource`); prove with `text_file_is_found_by_content`, `invisible_file_never_appears_in_search` and `trashed_subtree_leaves_search`
-- [ ] 15.2 Implement `GET /search` with `folder` scoping through the `ancestors` facet; prove with `search_below_folder_returns_only_descendants` and `search_below_invisible_folder_is_not_found`
+- [ ] 15.2 Implement `GET /search` with `folder` scoping by ancestor filtering of core hits (bounded scan, `truncated`), and index no paths or ancestor IDs; prove with `search_below_folder_returns_only_descendants`, `search_below_invisible_folder_is_not_found`, `bounded_scan_marks_page_truncated` and `search_never_reveals_invisible_ancestor_names_or_ids`
 - [ ] 15.3 Record activities for user actions only; prove with `upload_records_create_activity_visible_to_viewers`, `move_records_origin_and_target` and `scan_records_no_activity`
 
 ## 16. Resolver, client surface, settings and member departure
@@ -134,7 +134,7 @@ Requires: core-foundation group 19 ("Object resolution (`stube-sdk`, `stube`)"),
 
 Requires: core-foundation group 21 ("Exports (`stube-sdk`, `stube-db`, `stube`)"), core-foundation group 18 ("Module data purge (`stube`)"), identity group 28 ("Household purge and hard delete").
 
-- [ ] 17.1 Contribute the `Exporter` (household and account targets, `files/index.json`, no external content, no trash); prove with `household_export_contains_original_bytes_under_space_paths`, `account_export_contains_only_home` and `export_index_lists_mounts_without_host_paths`
+- [ ] 17.1 Contribute the `Exporter` (household and account targets, `files/index.json`, no external content, no trash); prove with `household_export_contains_original_bytes_under_space_paths`, `account_export_contains_only_home`, `export_index_lists_mounts_without_host_paths` and `username_with_separators_cannot_escape_files_dir`
 - [ ] 17.2 Prove the default purge with `module_purge_deletes_all_files_rows_of_household` and `module_purge_leaves_mount_directory_untouched`
 - [ ] 17.3 Amend identity's household hard-delete job (D20, F34): before deleting the `core.households` row, run every compiled-in module's `PurgeHook` or default purge in host-minted `HouseholdTx`s for that household, in batches, and delete the row only when every module schema is empty for it; prove with `hard_delete_removes_files_rows_before_household_row`, `hard_delete_resumes_module_purge_after_crash` and `hard_delete_leaves_other_households_rows`
 
