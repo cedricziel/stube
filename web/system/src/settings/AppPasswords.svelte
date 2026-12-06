@@ -8,7 +8,7 @@
     copyText,
     discover,
     explain,
-    isStoredRefusal,
+    RetryKey,
     listAll,
   } from "../api.ts";
   import { dateTime } from "../format.ts";
@@ -32,10 +32,7 @@
   let refusal: string | null = $state(null);
   /** The new password, shown until the dialog closes and never again. */
   let created: CreatedAppPassword | null = $state(null);
-  /** Kept until the password is created, so trying again cannot create two. */
-  let key = crypto.randomUUID();
-  /** The request body `key` belongs to; a different password is a new request. */
-  let keyFor = "";
+  const retry = new RetryKey();
 
   /** The apps the new password may use, each with its server URL. */
   const granted = $derived(
@@ -83,25 +80,20 @@
         .filter((app) => chosen.has(app))
         .flatMap((app) => [`${app}:read`, `${app}:write`]),
     };
-    const sent = JSON.stringify(body);
-    if (keyFor !== sent) {
-      key = crypto.randomUUID();
-      keyFor = sent;
-    }
     try {
       const { data } = await call<CreatedAppPassword>(
         ctx.api,
         "POST",
         "/me/app-passwords",
-        { body, idempotencyKey: key, signal: ctx.signal },
+        { body, idempotencyKey: retry.for(body), signal: ctx.signal },
       );
-      keyFor = "";
+      retry.settle();
       created = data;
       const { password: _secret, ...listed } = data;
       passwords = [...passwords, listed];
     } catch (error) {
       const problem = asProblem(error);
-      if (isStoredRefusal(problem)) keyFor = "";
+      retry.settle(problem);
       refusal = explain(problem);
     } finally {
       busy = false;

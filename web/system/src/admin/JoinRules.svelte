@@ -2,13 +2,7 @@
   import type { ModuleContext, ProblemError } from "@stube/sdk";
   import { Button, Select, TextField } from "@stube/ui";
   import { SvelteSet } from "svelte/reactivity";
-  import {
-    asProblem,
-    call,
-    explain,
-    formMessage,
-    isStoredRefusal,
-  } from "../api.ts";
+  import { asProblem, call, explain, formMessage, RetryKey } from "../api.ts";
   import Loaded from "../Loaded.svelte";
   import type { JoinRule, JoinRules, TrustedProvider } from "./api.ts";
   import { ROLE_LABELS } from "./roles.ts";
@@ -35,10 +29,7 @@
   let problem = $state<ProblemError | null>(null);
   let failure: string | null = $state(null);
   const removing = new SvelteSet<string>();
-  /** Kept until the rule is created, so trying again cannot add it twice. */
-  let key = crypto.randomUUID();
-  /** The request body `key` belongs to; a different rule is a new request. */
-  let keyFor = "";
+  const retry = new RetryKey();
 
   /** The pointers whose errors a field shows; others go to the form's message. */
   const fields = $derived(
@@ -83,19 +74,14 @@
       value: value.trim(),
       role,
     };
-    const sent = JSON.stringify(body);
-    if (keyFor !== sent) {
-      key = crypto.randomUUID();
-      keyFor = sent;
-    }
     try {
       const { data } = await call<JoinRule>(
         ctx.api,
         "POST",
         "/household/join-rules",
-        { body, idempotencyKey: key, signal: ctx.signal },
+        { body, idempotencyKey: retry.for(body), signal: ctx.signal },
       );
-      keyFor = "";
+      retry.settle();
       rules = [...rules, data];
       claim = "";
       value = "";
@@ -104,7 +90,7 @@
       );
     } catch (error) {
       problem = asProblem(error);
-      if (isStoredRefusal(problem)) keyFor = "";
+      retry.settle(problem);
     } finally {
       adding = false;
     }

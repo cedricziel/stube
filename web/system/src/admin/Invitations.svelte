@@ -2,13 +2,7 @@
   import type { ModuleContext } from "@stube/sdk";
   import { SvelteSet } from "svelte/reactivity";
   import { Button, Select, TextField } from "@stube/ui";
-  import {
-    asProblem,
-    call,
-    copyText,
-    isStoredRefusal,
-    listAll,
-  } from "../api.ts";
+  import { asProblem, call, copyText, RetryKey, listAll } from "../api.ts";
   import { dateTime } from "../format.ts";
   import Loaded from "../Loaded.svelte";
   import type { CreatedInvitation, Invitation } from "./api.ts";
@@ -26,12 +20,7 @@
   let invitations: Invitation[] = $state([]);
   let role: Role = $state("member");
   let days: (typeof VALIDITY)[number]["value"] = $state("7");
-  /**
-   * Kept until the invitation is created, so trying again cannot create a second one; a
-   * different role or validity is a new request.
-   */
-  let key = crypto.randomUUID();
-  let keyFor = "";
+  const retry = new RetryKey();
   let created: CreatedInvitation | null = $state(null);
   let creating = $state(false);
   let failure: string | null = $state(null);
@@ -51,22 +40,19 @@
     creating = true;
     failure = null;
     const sent = role;
-    if (keyFor !== `${role}/${days}`) {
-      key = crypto.randomUUID();
-      keyFor = `${role}/${days}`;
-    }
+    const body = { role: sent, expires_in_days: Number(days) };
     try {
       const { data } = await call<CreatedInvitation>(
         ctx.api,
         "POST",
         "/household/invitations",
         {
-          body: { role: sent, expires_in_days: Number(days) },
-          idempotencyKey: key,
+          body,
+          idempotencyKey: retry.for(body),
           signal: ctx.signal,
         },
       );
-      keyFor = "";
+      retry.settle();
       created = data;
       // Uses default to one; the request sends no other count.
       const pending: Invitation = {
@@ -84,7 +70,7 @@
     } catch (error) {
       const problem = asProblem(error);
       failure = problem.title;
-      if (isStoredRefusal(problem)) keyFor = "";
+      retry.settle(problem);
     } finally {
       creating = false;
     }
