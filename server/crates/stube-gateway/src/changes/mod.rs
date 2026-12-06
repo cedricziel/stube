@@ -6,20 +6,24 @@
 //! order and a reader never passes a lower one still uncommitted. `since` reads whole
 //! sequence groups, folds them per object and leaves out what the caller may not see.
 
-use std::collections::HashMap;
 use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::hash::Hash;
 use std::sync::Arc;
 
-use base64::Engine as _;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use stube_sdk::problem::{CoreProblem, FieldError, Problem};
 use stube_sdk::scope::HouseholdTx;
+use stube_sdk::sealer::Sealer;
 use stube_sdk::{
-    BoxFuture, ChangeFilter, ChangeKind, ChangeSet, Changes, GlobalId, Principal, SyncPosition,
-    SyncState,
+    BoxFuture, ChangeFilter, ChangeKind, ChangeSet, Changes, GlobalId, HouseholdId, Principal,
+    SyncPosition, SyncState,
 };
+
+use crate::sealed::{Binding, unbound};
+
+/// The purpose state keys are derived for, per household (design §11).
+const PURPOSE: &str = "stube/sync-state/v1";
 
 /// Where `since` reads the household's permission epoch, which every state carries:
 /// a state from another epoch answers 410, so the client resyncs after any change of
@@ -42,6 +46,7 @@ impl AclEpoch for ZeroEpoch {
 /// The change log of every household, in Postgres.
 #[derive(Clone)]
 pub struct PgChanges {
+    sealer: Arc<dyn Sealer>,
     epoch: Arc<dyn AclEpoch>,
 }
 
@@ -52,23 +57,34 @@ impl fmt::Debug for PgChanges {
 }
 
 impl PgChanges {
-    /// The service, reading permission epochs from `epoch`.
+    /// The service, sealing states with `sealer` and reading permission epochs from
+    /// `epoch`.
     #[must_use]
-    pub fn new(epoch: Arc<dyn AclEpoch>) -> Self {
-        Self { epoch }
+    pub fn new(sealer: Arc<dyn Sealer>, epoch: Arc<dyn AclEpoch>) -> Self {
+        Self { sealer, epoch }
     }
 
-    fn issue(position: SyncPosition) -> SyncState {
-        SyncState::new(URL_SAFE_NO_PAD.encode(position.encode()))
+    /// What the caller's states for `collection` are sealed with.
+    fn binding(
+        &self,
+        household: HouseholdId,
+        principal: &Principal,
+        collection: &str,
+    ) -> Option<Binding> {
+        Binding::new(
+            &*self.sealer,
+            PURPOSE,
+            household.uuid(),
+            principal,
+            collection,
+            &[],
+        )
     }
+}
 
-    fn open(state: &SyncState) -> Result<SyncPosition, Problem> {
-        URL_SAFE_NO_PAD
-            .decode(state.as_str())
-            .ok()
-            .and_then(|plaintext| SyncPosition::decode(&plaintext))
-            .ok_or_else(cannot_calculate)
-    }
+/// `position` sealed as a state.
+fn issue(binding: &Binding, position: SyncPosition) -> Result<SyncState, Problem> {
+    binding.seal(&position.encode()).map(SyncState::new)
 }
 
 impl Changes for PgChanges {
@@ -114,7 +130,7 @@ impl Changes for PgChanges {
     fn state<'a>(
         &'a self,
         tx: &'a mut HouseholdTx,
-        _principal: &'a Principal,
+        principal: &'a Principal,
         collection: &'a str,
     ) -> BoxFuture<'a, Result<SyncState, Problem>> {
         Box::pin(async move {
@@ -129,21 +145,27 @@ impl Changes for PgChanges {
             .fetch_optional(tx.conn())
             .await
             .map_err(|e| Problem::internal(&e))?;
-            Ok(Self::issue(SyncPosition {
-                epoch,
-                seq: seq.map_or(0, i64::unsigned_abs),
-            }))
+            let binding = self
+                .binding(household, principal, collection)
+                .ok_or_else(|| unbound("sync state"))?;
+            issue(
+                &binding,
+                SyncPosition {
+                    epoch,
+                    seq: seq.map_or(0, i64::unsigned_abs),
+                },
+            )
         })
     }
 
     fn since<'a>(
         &'a self,
         tx: &'a mut HouseholdTx,
-        _principal: &'a Principal,
+        principal: &'a Principal,
         collection: &'a str,
         state: &'a SyncState,
         max_changes: u32,
-        _filter: &'a dyn ChangeFilter,
+        filter: &'a dyn ChangeFilter,
     ) -> BoxFuture<'a, Result<ChangeSet, Problem>> {
         Box::pin(async move {
             if max_changes == 0 {
@@ -152,13 +174,21 @@ impl Changes for PgChanges {
                     "must be at least 1",
                 )]));
             }
-            let position = Self::open(state)?;
+            let household = tx.household();
+            let binding = self
+                .binding(household, principal, collection)
+                .ok_or_else(|| unbound("sync state"))?;
+            // Any state not issued to this caller for this collection is unknown,
+            // which RFC 8620 answers like a stale one.
+            let position = binding
+                .open(state.as_str())
+                .and_then(|plaintext| SyncPosition::decode(&plaintext))
+                .ok_or_else(cannot_calculate)?;
             let epoch = self.epoch.acl_epoch(tx).await?;
             if position.epoch != epoch {
                 return Err(cannot_calculate());
             }
             let since = i64::try_from(position.seq).map_err(|_| cannot_calculate())?;
-            let household = tx.household();
             let head: Option<i64> = sqlx::query_scalar(
                 "SELECT seq FROM core.change_counters \
                  WHERE household_id = $1 AND collection = $2",
@@ -199,10 +229,13 @@ impl Changes for PgChanges {
                 created: Vec::new(),
                 updated: Vec::new(),
                 destroyed: Vec::new(),
-                new_state: Self::issue(SyncPosition {
-                    epoch,
-                    seq: new_seq.unsigned_abs(),
-                }),
+                new_state: issue(
+                    &binding,
+                    SyncPosition {
+                        epoch,
+                        seq: new_seq.unsigned_abs(),
+                    },
+                )?,
                 has_more,
             };
             for (id, folded) in fold(entries) {
@@ -212,9 +245,29 @@ impl Changes for PgChanges {
                     Folded::Destroyed => set.destroyed.push(id),
                 }
             }
+            // After truncation, so `has_more` and `new_state` follow whole
+            // transactions. Visibility is the objects' current one: an object created
+            // here and destroyed in a later page is left out now and may then show up
+            // in `destroyed`, which clients ignore for ids they do not hold.
+            let live = [set.created.as_slice(), set.updated.as_slice()].concat();
+            if !live.is_empty() {
+                let visible = filter.visible(tx, principal, &live).await?;
+                keep(&mut set.created, &visible);
+                keep(&mut set.updated, &visible);
+            }
+            if !set.destroyed.is_empty() {
+                let was_visible = filter.was_visible(tx, principal, &set.destroyed).await?;
+                keep(&mut set.destroyed, &was_visible);
+            }
             Ok(set)
         })
     }
+}
+
+/// Leaves in `ids` only those in `allowed`.
+fn keep(ids: &mut Vec<GlobalId>, allowed: &[GlobalId]) {
+    let allowed: HashSet<&GlobalId> = allowed.iter().collect();
+    ids.retain(|id| allowed.contains(id));
 }
 
 /// A change log entry: sequence number, object id and kind code.
@@ -335,5 +388,7 @@ mod sweep;
 
 pub use sweep::prune_changes;
 
+#[cfg(test)]
+mod delta;
 #[cfg(test)]
 mod tests;

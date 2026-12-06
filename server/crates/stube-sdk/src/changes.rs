@@ -24,6 +24,7 @@ pub enum ChangeKind {
 
 /// An opaque sync state as the client sees it: sealed to the household, the caller and
 /// the collection by the [`Changes`] service, so a client can neither read nor edit it.
+/// Two states for the same position differ, so clients never compare them.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct SyncState(String);
