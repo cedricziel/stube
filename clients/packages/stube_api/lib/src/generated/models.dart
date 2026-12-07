@@ -174,6 +174,65 @@ class FilesPatchNode {
   };
 }
 
+/// One item of `GET /household/modules` (design D14).
+class ModuleItem {
+  const ModuleItem({
+    required this.enabled,
+    required this.id,
+    required this.protocols,
+    this.surface,
+    required this.version,
+  });
+
+  factory ModuleItem.fromJson(Map<String, dynamic> json) => ModuleItem(
+    enabled: json['enabled'] as bool,
+    id: json['id'] as String,
+    protocols: (json['protocols'] as List<dynamic>)
+        .map((item) => item as String)
+        .toList(),
+    surface: json['surface'] == null
+        ? null
+        : (json['surface'] as Map<String, dynamic>).map(
+            (key, item) => MapEntry(key, item as Object?),
+          ),
+    version: json['version'] as String,
+  );
+
+  final bool enabled;
+  final String id;
+  final List<String> protocols;
+  final Map<String, Object?>? surface;
+  final String version;
+  Map<String, dynamic> toJson() => {
+    'enabled': enabled,
+    'id': id,
+    'protocols': protocols.map((item) => item).toList(),
+    if (surface != null)
+      'surface': surface!.map((key, item) => MapEntry(key, item)),
+    'version': version,
+  };
+}
+
+/// The body of `GET /household/modules`, described for the published document.
+///
+/// It carries the `items` of the SDK's `Page<ModuleItem>`; the list is not paginated, so
+/// `next_cursor` is always null and stays out of the documented schema (a documented
+/// cursor would make the generated clients offer paging over a collection that has none).
+class ModulesPage {
+  const ModulesPage({required this.items});
+
+  factory ModulesPage.fromJson(Map<String, dynamic> json) => ModulesPage(
+    items: (json['items'] as List<dynamic>)
+        .map((item) => ModuleItem.fromJson(item as Map<String, dynamic>))
+        .toList(),
+  );
+
+  final List<ModuleItem> items;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+  };
+}
+
 /// An RFC 9457 problem document; extension members vary by type.
 class Problem {
   const Problem({
@@ -200,4 +259,15 @@ class Problem {
     'title': title,
     'type': type_,
   };
+}
+
+/// The body of `PUT /household/modules/{id}`.
+class Toggle {
+  const Toggle({required this.enabled});
+
+  factory Toggle.fromJson(Map<String, dynamic> json) =>
+      Toggle(enabled: json['enabled'] as bool);
+
+  final bool enabled;
+  Map<String, dynamic> toJson() => {'enabled': enabled};
 }
