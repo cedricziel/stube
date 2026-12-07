@@ -18,6 +18,7 @@ http = "1.6.0"
 jsonschema = { version = "0.46", default-features = false }
 rmcp = { version = "~3.12", default-features = false, features = ["server", "transport-streamable-http-server"] }
 serde.workspace = true
+sqlx = { workspace = true, features = ["postgres", "time", "uuid"] }
 serde_json.workspace = true
 stube-db.workspace = true
 stube-gateway.workspace = true

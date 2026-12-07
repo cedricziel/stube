@@ -69,6 +69,10 @@ pub async fn check_headers(
         return problem;
     }
     if peek.method == "tools/call" {
+        // A tool added after the approval is not in its snapshot: unknown to the client.
+        if let Some(unknown) = outside_snapshot(&parts.extensions, &peek) {
+            return unknown;
+        }
         if let Some(over) = over_tool_limit(&layer, &parts.extensions) {
             return over;
         }
@@ -93,6 +97,26 @@ fn over_tool_limit(layer: &HeaderLayer, extensions: &http::Extensions) -> Option
     let account = principal.account_id()?;
     (!layer.account_tools.acquire(&format!("{account}")))
         .then(|| Problem::core(CoreProblem::RateLimited).into_response())
+}
+
+/// The JSON-RPC "unknown tool" answer for a tool the approval's snapshot does not name.
+fn outside_snapshot(extensions: &http::Extensions, peek: &RpcPeek) -> Option<Response> {
+    let approved = extensions.get::<crate::auth::Approved>()?;
+    let name = peek.name.as_deref()?;
+    if approved.0.tool_snapshot.iter().any(|tool| tool == name) {
+        return None;
+    }
+    let body = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": peek.id,
+        "error": {"code": -32602, "message": format!("Unknown tool: {name}")},
+    })
+    .to_string();
+    let mut response = (http::StatusCode::OK, body).into_response();
+    response
+        .headers_mut()
+        .insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+    Some(response)
 }
 
 /// The 403 for a tool whose scopes the caller does not hold.
