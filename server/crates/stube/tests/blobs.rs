@@ -359,6 +359,26 @@ async fn get_blob_via_viewable_owner_returns_bytes_etag_and_stube_blake3() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn head_reports_the_blob_without_a_body() {
+    let fx = Fixture::new().await;
+    let note = Fixture::note();
+    let bytes = content(2048);
+    let hash = fx.seed(&note, &bytes).await;
+
+    let reply = fx.send(
+        &fx.alice,
+        "HEAD",
+        &format!("/api/v1/blobs/{hash}?via={note}"),
+        &[],
+    );
+
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    assert!(reply.body.is_empty());
+    assert_eq!(reply.header("content-length"), Some("2048"));
+    assert_eq!(reply.header("etag"), Some(format!("\"{hash}\"").as_str()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn get_blob_without_view_on_via_is_404_identical_to_unknown_hash() {
     let fx = Fixture::new().await;
     let note = Fixture::note();

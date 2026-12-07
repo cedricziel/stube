@@ -109,11 +109,11 @@ async fn read(
     Query(query): Query<ReadQuery>,
     headers: HeaderMap,
 ) -> Result<Response, Problem> {
-    serve(&ctx, &handle, &principal, &hash, &query, &headers, true).await
+    serve(&ctx, &handle, &principal, &hash, &query, &headers).await
 }
 
-/// Checks the request, then answers with the blob's headers and, when `body_wanted`,
-/// its bytes.
+/// Checks the request, then answers with the blob's headers and bytes. `HEAD` runs this
+/// handler too; axum drops the body it produces.
 async fn serve(
     ctx: &ModuleCtx,
     handle: &BlobsApiHandle,
@@ -121,7 +121,6 @@ async fn serve(
     hash: &str,
     query: &ReadQuery,
     headers: &HeaderMap,
-    body_wanted: bool,
 ) -> Result<Response, Problem> {
     let hash: BlobHash = hash.parse().map_err(|_| not_found())?;
     let via = via_of(query)?;
@@ -158,17 +157,13 @@ async fn serve(
     } else {
         StatusCode::PARTIAL_CONTENT
     };
-    let body = if body_wanted {
-        // Re-read inside the store, so a blob that changed state since the lookup above
-        // fails there rather than under a stale `ETag`.
-        let read = store
-            .read(&scope, &hash, range)
-            .await
-            .map_err(Problem::from)?;
-        Body::from_stream(read.body)
-    } else {
-        Body::empty()
-    };
+    // Re-read inside the store, so a blob that changed state since the lookup above
+    // fails there rather than under a stale `ETag`.
+    let read = store
+        .read(&scope, &hash, range)
+        .await
+        .map_err(Problem::from)?;
+    let body = Body::from_stream(read.body);
     let mut answer = Response::new(body);
     *answer.status_mut() = status;
     headers_of(&mut answer, &hash, &meta, &bytes, headers);
@@ -302,9 +297,10 @@ fn not_modified(headers: &HeaderMap, tag: &HeaderValue) -> bool {
 /// another representation.
 fn range_of(headers: &HeaderMap, tag: &HeaderValue) -> ByteRange {
     if let Some(if_range) = headers.get(IF_RANGE) {
+        // A strong comparison: a weak validator never matches (RFC 9110 §13.1.5).
         let matches = if_range
             .to_str()
-            .is_ok_and(|value| tag.as_bytes() == value.trim().trim_start_matches("W/").as_bytes());
+            .is_ok_and(|value| tag.as_bytes() == value.trim().as_bytes());
         if !matches {
             return ByteRange::Full;
         }
