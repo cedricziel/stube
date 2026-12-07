@@ -93,11 +93,11 @@ Each group is one PR (under ~500 changed lines). Within a task, write the named 
 
 ## 17. Client generation, stube_core switch, CI (scopes `sdk`, `ci`)
 
-- [ ] 17.1 Add `make api-client` and `make api-check` (temp-dir diff of document, fixture and client); regenerate `stube_api`; `make api-client` on a clean tree leaves `git status` clean.
-- [ ] 17.2 `stube_core` depends on `stube_api` and builds `ServerInfo` from the generated discovery model; failing test `discover_reports_version_and_files_module`; existing `server_info_test.dart` moved to the new entry point.
-- [ ] 17.3 Add `stube_api` and generator tests to `dart-check`, `api-check` to `check`, CI job `api` (SHA-pinned) to `ci.needs`; verify by pushing a branch with a hand-edited `server/openapi.json` and seeing `api` fail.
-- [ ] 17.4 Update `CLAUDE.md` Layout and Commands for `stube-gateway`, `stube_api`, `make api-client`.
-- [ ] 17.5 Run `make check` and the project `verify` skill for groups 1 to 17; both pass.
+- [x] 17.1 Add `make api-client` and `make api-check` (temp-dir diff of document, fixture and client); regenerate `stube_api`; `make api-client` on a clean tree leaves `git status` clean.
+- [x] 17.2 `stube_core` depends on `stube_api` and builds `ServerInfo` from the generated discovery model; failing test `discover_reports_version_and_files_module`; existing `server_info_test.dart` moved to the new entry point.
+- [x] 17.3 Add `stube_api` and generator tests to `dart-check`, `api-check` to `check`, CI job `api` (SHA-pinned) to `ci.needs`; verify by pushing a branch with a hand-edited `server/openapi.json` and seeing `api` fail.
+- [x] 17.4 Update `CLAUDE.md` Layout and Commands for `stube-gateway`, `stube_api`, `make api-client`.
+- [x] 17.5 Run `make check` and the project `verify` skill for groups 1 to 17; both pass.
 
 ## 18. Membership check and identity verifiers (scope `server`)
 

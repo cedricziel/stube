@@ -1,3 +1,5 @@
+import 'package:stube_api/stube_api.dart';
+
 /// What a Stube server reports about itself at `/.well-known/stube`.
 ///
 /// Members the client does not know, and link or protocol entries of a shape
@@ -12,23 +14,28 @@ class ServerInfo {
     this.links = const {},
   });
 
-  /// Parses the discovery document served at `/.well-known/stube`.
-  factory ServerInfo.fromJson(Map<String, dynamic> json) {
-    final publicUrl = json['public_url'] as String?;
-    final links = (json['links'] as Map<String, dynamic>?) ?? const {};
+  /// Builds the discovery from the generated model.
+  factory ServerInfo.fromDiscovery(Discovery discovery) {
     return ServerInfo(
-      version: json['version'] as String,
-      publicUrl: publicUrl == null ? null : Uri.parse(publicUrl),
+      version: discovery.version,
+      publicUrl: discovery.publicUrl == null
+          ? null
+          : Uri.parse(discovery.publicUrl!),
       modules: {
-        for (final m in (json['modules'] as List).cast<Map<String, dynamic>>())
-          m['id'] as String: ModuleInfo.fromJson(m),
+        for (final module in discovery.modules)
+          module.id: ModuleInfo.fromDiscovery(module),
       },
       links: {
-        for (final entry in links.entries)
+        for (final entry
+            in (discovery.links ?? const <String, Object?>{}).entries)
           if (entry.value case final String url) entry.key: Uri.parse(url),
       },
     );
   }
+
+  /// Parses a raw discovery document through the generated model.
+  factory ServerInfo.fromJson(Map<String, dynamic> json) =>
+      ServerInfo.fromDiscovery(Discovery.fromJson(json));
 
   /// Server version, as reported by the server.
   final String version;
@@ -56,19 +63,18 @@ class ModuleInfo {
     this.protocols = const [],
   });
 
-  /// Parses one entry of the discovery document's `modules`.
+  /// Builds one module from the generated model.
   ///
   /// Older servers omit `api` and `protocols`; the API base then defaults to
-  /// `/api/<id>/v1`.
-  factory ModuleInfo.fromJson(Map<String, dynamic> json) {
-    final id = json['id'] as String;
+  /// `/api/<id>/v1`, and non-string protocols are ignored.
+  factory ModuleInfo.fromDiscovery(DiscoveryModule module) {
     return ModuleInfo(
-      id: id,
-      version: json['version'] as String,
-      apiBase: json['api'] as String? ?? '/api/$id/v1',
+      id: module.id,
+      version: module.version,
+      apiBase: module.api ?? '/api/${module.id}/v1',
       protocols: [
-        for (final p in (json['protocols'] as List?) ?? const [])
-          if (p case final String name) name,
+        for (final protocol in module.protocols ?? const <Object?>[])
+          if (protocol case final String name) name,
       ],
     );
   }

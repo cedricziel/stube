@@ -12,3 +12,6 @@ kind = "helper"
 serde.workspace = true
 serde_json.workspace = true
 utoipa = { version = "6.0.0", default-features = false, features = ["macros"] }
+
+[lints]
+workspace = true
