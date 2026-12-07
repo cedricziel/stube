@@ -126,7 +126,7 @@ async fn serve(
     let via = via_of(query)?;
     let scope = TxScope::from_principal(principal)?;
     let store = handle.get()?;
-    allowed(ctx, store, principal, &hash, &via).await?;
+    allowed(ctx, store, principal, &scope, &hash, &via).await?;
 
     let (meta, state) = store
         .read_meta(&scope, &hash)
@@ -176,6 +176,7 @@ async fn allowed(
     ctx: &ModuleCtx,
     store: &BlobStore,
     principal: &HouseholdPrincipal,
+    scope: &TxScope,
     hash: &BlobHash,
     via: &GlobalId,
 ) -> Result<(), Problem> {
@@ -188,8 +189,7 @@ async fn allowed(
     }
     // One transaction for the authorization check and the reference lookup; the read
     // then only needs the row and the object.
-    let scope = TxScope::from_principal(principal)?;
-    let mut tx = store.begin(&scope).await.map_err(Problem::from)?;
+    let mut tx = store.begin(scope).await.map_err(Problem::from)?;
     let view = match ctx
         .authz()?
         .check(&mut tx, principal, "view", &ObjectRef::from(via))
@@ -287,7 +287,8 @@ fn not_modified(headers: &HeaderMap, tag: &HeaderValue) -> bool {
     headers.get_all(IF_NONE_MATCH).iter().any(|value| {
         value.to_str().is_ok_and(|value| {
             value.split(',').any(|candidate| {
-                tag.as_bytes() == candidate.trim().trim_start_matches("W/").as_bytes()
+                let candidate = candidate.trim();
+                candidate == "*" || tag.as_bytes() == candidate.trim_start_matches("W/").as_bytes()
             })
         })
     })
@@ -342,9 +343,11 @@ fn parse_range(value: &str) -> ByteRange {
 fn wants_sha256(headers: &HeaderMap) -> bool {
     headers.get_all(WANT_REPR_DIGEST).iter().any(|value| {
         value.to_str().is_ok_and(|value| {
-            value
-                .split(',')
-                .any(|item| item.trim().starts_with("sha-256"))
+            value.split(',').any(|item| {
+                item.split('=')
+                    .next()
+                    .is_some_and(|name| name.trim().eq_ignore_ascii_case("sha-256"))
+            })
         })
     })
 }
@@ -352,6 +355,26 @@ fn wants_sha256(headers: &HeaderMap) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn validators_and_digest_wishes_compare_by_name() {
+        let tag = HeaderValue::from_static("\"abc\"");
+        let mut headers = HeaderMap::new();
+        headers.insert(IF_NONE_MATCH, HeaderValue::from_static("\"abc\""));
+        assert!(not_modified(&headers, &tag));
+        headers.insert(IF_NONE_MATCH, HeaderValue::from_static("W/\"abc\""));
+        assert!(not_modified(&headers, &tag), "If-None-Match is weak");
+        headers.insert(IF_NONE_MATCH, HeaderValue::from_static("*"));
+        assert!(not_modified(&headers, &tag));
+        headers.insert(IF_NONE_MATCH, HeaderValue::from_static("\"other\""));
+        assert!(!not_modified(&headers, &tag));
+
+        let mut headers = HeaderMap::new();
+        headers.insert(WANT_REPR_DIGEST, HeaderValue::from_static("sha-256x=1"));
+        assert!(!wants_sha256(&headers));
+        headers.insert(WANT_REPR_DIGEST, HeaderValue::from_static("SHA-256=10"));
+        assert!(wants_sha256(&headers));
+    }
 
     #[test]
     fn range_header_selects_one_range_or_the_whole_blob() {
