@@ -32,6 +32,12 @@ const STRICT_VERSION: &str = "2026-07-28";
 pub struct HeaderLayer {
     /// The largest body accepted.
     pub max_request_bytes: usize,
+    /// Tool calls of one `(household, client)`.
+    pub tools: Arc<crate::limits::KeyedLimit>,
+    /// Tool calls of one account, across its clients.
+    pub account_tools: Arc<crate::limits::KeyedLimit>,
+    /// The scopes each contributed tool requires, by its full name.
+    pub catalog: Arc<std::collections::HashMap<String, Vec<String>>>,
 }
 
 /// Reads the body once, checks the protocol headers against it, and hands the rebuilt
@@ -62,8 +68,61 @@ pub async fn check_headers(
     if let Some(problem) = peek.problem(&parts.headers, version.as_deref()) {
         return problem;
     }
+    if peek.method == "tools/call" {
+        if let Some(over) = over_tool_limit(&layer, &parts.extensions) {
+            return over;
+        }
+        if let Some(refused) = insufficient_scope(&layer, &parts.extensions, &peek) {
+            return refused;
+        }
+    }
     next.run(Request::from_parts(parts, Body::from(bytes)))
         .await
+}
+
+/// The 429 for a tool call past its client's or account's bucket.
+fn over_tool_limit(layer: &HeaderLayer, extensions: &http::Extensions) -> Option<Response> {
+    let principal = extensions.get::<stube_sdk::Principal>()?;
+    let household = principal.household_id()?;
+    let client = principal
+        .client_id()
+        .map_or("", stube_sdk::ClientId::as_str);
+    if !layer.tools.acquire(&format!("{household}/{client}")) {
+        return Some(Problem::core(CoreProblem::RateLimited).into_response());
+    }
+    let account = principal.account_id()?;
+    (!layer.account_tools.acquire(&format!("{account}")))
+        .then(|| Problem::core(CoreProblem::RateLimited).into_response())
+}
+
+/// The 403 for a tool whose scopes the caller does not hold.
+fn insufficient_scope(
+    layer: &HeaderLayer,
+    extensions: &http::Extensions,
+    peek: &RpcPeek,
+) -> Option<Response> {
+    let principal = extensions.get::<stube_sdk::Principal>()?;
+    let required = layer.catalog.get(peek.name.as_deref()?)?;
+    let missing: Vec<&String> = required
+        .iter()
+        .filter(|scope| !principal.scopes().has(scope))
+        .collect();
+    if missing.is_empty() {
+        return None;
+    }
+    let challenge = format!(
+        "Bearer error=\"insufficient_scope\", scope=\"{}\"",
+        missing
+            .iter()
+            .map(|scope| scope.as_str())
+            .collect::<Vec<_>>()
+            .join(" ")
+    );
+    let mut problem = Problem::core(CoreProblem::Forbidden);
+    if let Ok(value) = HeaderValue::from_str(&challenge) {
+        problem = problem.with_header(http::header::WWW_AUTHENTICATE, value);
+    }
+    Some(problem.into_response())
 }
 
 /// What the host needs from a request body before rmcp sees it.
