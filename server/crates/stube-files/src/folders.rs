@@ -370,6 +370,12 @@ pub async fn create_in(
             })?;
             crate::spaces::root_of(tx, id).await?
         };
+        // Access first: a space the caller cannot see must be `not-found` whatever the
+        // path holds, or a malformed segment would reveal that the space exists.
+        ctx.authz()?
+            .access(tx, principal, "edit", &folder(root))
+            .await?
+            .require()?;
         let mut current = root;
         for segment in path.split('/') {
             let name = Name::parse(segment, "/path")?;

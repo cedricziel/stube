@@ -429,3 +429,38 @@ async fn create_folder_below_a_file_is_not_a_folder() {
     assert_eq!(status, StatusCode::CONFLICT, "{problem}");
     assert_eq!(problem["type"], "urn:stube:problem:files:not-a-folder");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ensure_does_not_reveal_an_invisible_space_with_a_bad_path() {
+    let db = migrated().await;
+    let h = household(db.db(), "A").await;
+    let alice = member(db.db(), h, "member").await;
+    let bob = member(db.db(), h, "member").await;
+    let ctx = context(db.db());
+    let (alice_space, _root) = home(&ctx, &alice).await;
+    let app = app(&db, ctx, bob, "test");
+
+    // Alice's space exists, but Bob cannot see it: a malformed path must still be 404,
+    // exactly as for a space id that does not exist.
+    let (status, problem) = call(
+        app.clone(),
+        Method::POST,
+        "/api/files/v1/folders",
+        "test",
+        None,
+        Some(&json!({"space": alice_space, "path": "..", "ensure": true}).to_string()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{problem}");
+
+    let (status, problem) = call(
+        app,
+        Method::POST,
+        "/api/files/v1/folders",
+        "test",
+        None,
+        Some(&json!({"space": Uuid::now_v7(), "path": "..", "ensure": true}).to_string()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{problem}");
+}
