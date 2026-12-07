@@ -9,30 +9,33 @@ use stube_sdk::openapi::openapi::response::Response;
 use stube_sdk::openapi::openapi::schema::{
     AdditionalProperties, Array, ObjectBuilder, Schema, Type,
 };
-use stube_sdk::openapi::openapi::{RefOr, Required};
+use stube_sdk::openapi::openapi::{Components, Ref, RefOr, Required};
 
 /// Adds the documented bodies and responses of the household-admin routes.
 pub(super) fn describe(operation: OperationBuilder, method: &str, path: &str) -> OperationBuilder {
     match (method, path) {
         ("GET", "/household/join-rules") => operation.response(
             "200",
-            json("The household's rules and trusted providers", rules()),
+            json("The household's rules and trusted providers", "JoinRules"),
         ),
         ("POST", "/household/join-rules") => operation
-            .request_body(Some(body(rule_request())))
-            .response("201", json("The pending rule", rule())),
+            .request_body(Some(body("JoinRuleRequest")))
+            .response("201", json("The pending rule", "JoinRule")),
         ("DELETE", "/household/join-rules/{id}") => operation
             .parameter(path_id())
             .response("204", Response::new("The rule is gone")),
         ("POST", "/household/service-accounts") => operation
-            .request_body(Some(body(account_request())))
+            .request_body(Some(body("ServiceAccountRequest")))
             .response(
                 "201",
-                json("The account and its one-time secret", created_account()),
+                json(
+                    "The account and its one-time secret",
+                    "CreatedServiceAccount",
+                ),
             ),
         ("POST", "/household/service-accounts/{id}/secret") => operation
             .parameter(path_id())
-            .response("200", json("The new secret", secret())),
+            .response("200", json("The new secret", "RotatedSecret")),
         ("DELETE", "/household/service-accounts/{id}") => operation
             .parameter(path_id())
             .response("204", Response::new("The account is gone")),
@@ -40,11 +43,47 @@ pub(super) fn describe(operation: OperationBuilder, method: &str, path: &str) ->
             "200",
             json(
                 "The recovery links issued for this household's members",
-                recovery_list(),
+                "RecoveryAudit",
             ),
         ),
         _ => operation,
     }
+}
+
+/// Whether the route documents bodies or responses of its own.
+#[must_use]
+pub(super) fn documents(method: &str, path: &str) -> bool {
+    const ROUTES: [(&str, &str); 7] = [
+        ("GET", "/household/join-rules"),
+        ("POST", "/household/join-rules"),
+        ("DELETE", "/household/join-rules/{id}"),
+        ("POST", "/household/service-accounts"),
+        ("POST", "/household/service-accounts/{id}/secret"),
+        ("DELETE", "/household/service-accounts/{id}"),
+        ("GET", "/household/audit/recoveries"),
+    ];
+    ROUTES.contains(&(method, path))
+}
+
+/// The component schemas the documented routes reference.
+#[must_use]
+pub(super) fn components() -> Components {
+    let mut components = Components::new();
+    for (name, schema) in [
+        ("JoinRule", rule()),
+        ("JoinRuleRequest", rule_request()),
+        ("JoinRuleProvider", provider()),
+        ("JoinRules", rules()),
+        ("ServiceAccountRequest", account_request()),
+        ("CreatedServiceAccount", created_account()),
+        ("RotatedSecret", secret()),
+        ("RecoveryNamed", named()),
+        ("RecoveryEntry", recovery()),
+        ("RecoveryAudit", recovery_list()),
+    ] {
+        components.schemas.insert(name.to_owned(), RefOr::T(schema));
+    }
+    components
 }
 
 /// A string schema.
@@ -52,8 +91,18 @@ fn text() -> Schema {
     Schema::Object(ObjectBuilder::new().schema_type(Type::String).build())
 }
 
+/// A reference to the component `name`.
+fn reference(name: &str) -> RefOr<Schema> {
+    RefOr::Ref(Ref::from_schema_name(name))
+}
+
+/// An inline schema.
+fn inline(schema: Schema) -> RefOr<Schema> {
+    RefOr::T(schema)
+}
+
 /// An object schema with `properties` and `required`, closed to unknown fields.
-fn object(properties: &[(&str, Schema)], required: &[&str]) -> Schema {
+fn object(properties: &[(&str, RefOr<Schema>)], required: &[&str]) -> Schema {
     let mut builder = ObjectBuilder::new()
         .schema_type(Type::Object)
         .additional_properties(Some(AdditionalProperties::FreeForm(false)));
@@ -66,22 +115,22 @@ fn object(properties: &[(&str, Schema)], required: &[&str]) -> Schema {
     Schema::Object(builder.build())
 }
 
-/// An array of `schema`.
-fn array(schema: Schema) -> Schema {
-    Schema::Array(Array::new(schema))
+/// An array of the component `name`.
+fn array_of(name: &str) -> RefOr<Schema> {
+    RefOr::T(Schema::Array(Array::new(reference(name))))
 }
 
 /// A rule as the API returns it.
 fn rule() -> Schema {
     object(
         &[
-            ("id", text()),
-            ("provider_id", text()),
-            ("match_kind", text()),
-            ("claim", text()),
-            ("value", text()),
-            ("role", text()),
-            ("status", text()),
+            ("id", inline(text())),
+            ("provider_id", inline(text())),
+            ("match_kind", inline(text())),
+            ("claim", inline(text())),
+            ("value", inline(text())),
+            ("role", inline(text())),
+            ("status", inline(text())),
         ],
         &["id", "provider_id", "match_kind", "value", "role", "status"],
     )
@@ -91,13 +140,21 @@ fn rule() -> Schema {
 fn rule_request() -> Schema {
     object(
         &[
-            ("provider_id", text()),
-            ("match_kind", text()),
-            ("claim", text()),
-            ("value", text()),
-            ("role", text()),
+            ("provider_id", inline(text())),
+            ("match_kind", inline(text())),
+            ("claim", inline(text())),
+            ("value", inline(text())),
+            ("role", inline(text())),
         ],
         &["provider_id", "match_kind", "value", "role"],
+    )
+}
+
+/// A provider a rule may name.
+fn provider() -> Schema {
+    object(
+        &[("id", inline(text())), ("display_name", inline(text()))],
+        &["id", "display_name"],
     )
 }
 
@@ -105,14 +162,8 @@ fn rule_request() -> Schema {
 fn rules() -> Schema {
     object(
         &[
-            ("items", array(rule())),
-            (
-                "providers",
-                array(object(
-                    &[("id", text()), ("display_name", text())],
-                    &["id", "display_name"],
-                )),
-            ),
+            ("items", array_of("JoinRule")),
+            ("providers", array_of("JoinRuleProvider")),
         ],
         &["items", "providers"],
     )
@@ -120,16 +171,16 @@ fn rules() -> Schema {
 
 /// The service-account creation body.
 fn account_request() -> Schema {
-    object(&[("role", text())], &["role"])
+    object(&[("role", inline(text()))], &["role"])
 }
 
 /// A created service account and its secret.
 fn created_account() -> Schema {
     object(
         &[
-            ("id", text()),
-            ("client_id", text()),
-            ("client_secret", text()),
+            ("id", inline(text())),
+            ("client_id", inline(text())),
+            ("client_secret", inline(text())),
         ],
         &["id", "client_id", "client_secret"],
     )
@@ -138,26 +189,31 @@ fn created_account() -> Schema {
 /// A rotated secret.
 fn secret() -> Schema {
     object(
-        &[("client_id", text()), ("client_secret", text())],
+        &[
+            ("client_id", inline(text())),
+            ("client_secret", inline(text())),
+        ],
         &["client_id", "client_secret"],
+    )
+}
+
+/// An account or provider named for display.
+fn named() -> Schema {
+    object(
+        &[("id", inline(text())), ("display_name", inline(text()))],
+        &["id", "display_name"],
     )
 }
 
 /// One recovery-audit entry.
 fn recovery() -> Schema {
-    let named = || {
-        object(
-            &[("id", text()), ("display_name", text())],
-            &["id", "display_name"],
-        )
-    };
     object(
         &[
-            ("id", text()),
-            ("account", named()),
-            ("issued_by", named()),
-            ("issued_at", text()),
-            ("used_at", text()),
+            ("id", inline(text())),
+            ("account", reference("RecoveryNamed")),
+            ("issued_by", reference("RecoveryNamed")),
+            ("issued_at", inline(text())),
+            ("used_at", inline(text())),
         ],
         &["id", "issued_at"],
     )
@@ -166,28 +222,31 @@ fn recovery() -> Schema {
 /// The recovery-audit list.
 fn recovery_list() -> Schema {
     object(
-        &[("items", array(recovery())), ("next_cursor", text())],
+        &[
+            ("items", array_of("RecoveryEntry")),
+            ("next_cursor", inline(text())),
+        ],
         &["items", "next_cursor"],
     )
 }
 
-/// A required JSON body carrying `schema`.
-fn body(schema: Schema) -> RequestBody {
+/// A required JSON body carrying the component `name`.
+fn body(name: &str) -> RequestBody {
     let mut body = RequestBody::new();
     body.required = Some(Required::True);
     body.content.insert(
         "application/json".to_owned(),
-        Content::new(Some(RefOr::T(schema))).into(),
+        Content::new(Some(reference(name))).into(),
     );
     body
 }
 
-/// A JSON response carrying `schema`.
-fn json(description: &str, schema: Schema) -> Response {
+/// A JSON response carrying the component `name`.
+fn json(description: &str, name: &str) -> Response {
     let mut response = Response::new(description);
     response.content.insert(
         "application/json".to_owned(),
-        Content::new(Some(RefOr::T(schema))).into(),
+        Content::new(Some(reference(name))).into(),
     );
     response
 }

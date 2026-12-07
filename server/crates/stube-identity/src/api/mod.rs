@@ -229,14 +229,18 @@ pub fn routes(handle: &ApiHandle) -> Vec<RouteSpec> {
             if OWN_SCOPE_CHECK.contains(&(method.as_str(), path)) {
                 meta = meta.with_scope(ScopeLevel::ExtraOnly);
             }
-            RouteSpec::new(
+            let mut spec = RouteSpec::new(
                 1,
-                method,
+                method.clone(),
                 path,
                 handler.layer(Extension(handle.clone())),
                 op,
             )
-            .with_meta(meta)
+            .with_meta(meta);
+            if document::documents(method.as_str(), path) {
+                spec = spec.with_components(document::components());
+            }
+            spec
         })
         .collect()
 }

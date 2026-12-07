@@ -207,6 +207,26 @@
         ],
         "type": "object"
       },
+      "CreatedServiceAccount": {
+        "additionalProperties": false,
+        "properties": {
+          "client_id": {
+            "type": "string"
+          },
+          "client_secret": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "client_id",
+          "client_secret"
+        ],
+        "type": "object"
+      },
       "Discovery": {
         "additionalProperties": true,
         "properties": {
@@ -352,6 +372,106 @@
             "type": "string"
           }
         },
+        "type": "object"
+      },
+      "JoinRule": {
+        "additionalProperties": false,
+        "properties": {
+          "claim": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "match_kind": {
+            "type": "string"
+          },
+          "provider_id": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "provider_id",
+          "match_kind",
+          "value",
+          "role",
+          "status"
+        ],
+        "type": "object"
+      },
+      "JoinRuleProvider": {
+        "additionalProperties": false,
+        "properties": {
+          "display_name": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "display_name"
+        ],
+        "type": "object"
+      },
+      "JoinRuleRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "claim": {
+            "type": "string"
+          },
+          "match_kind": {
+            "type": "string"
+          },
+          "provider_id": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider_id",
+          "match_kind",
+          "value",
+          "role"
+        ],
+        "type": "object"
+      },
+      "JoinRules": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/JoinRule"
+            },
+            "type": "array"
+          },
+          "providers": {
+            "items": {
+              "$ref": "#/components/schemas/JoinRuleProvider"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "providers"
+        ],
         "type": "object"
       },
       "LinkItem": {
@@ -594,6 +714,66 @@
         ],
         "type": "object"
       },
+      "RecoveryAudit": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RecoveryEntry"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "type": "object"
+      },
+      "RecoveryEntry": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/RecoveryNamed"
+          },
+          "id": {
+            "type": "string"
+          },
+          "issued_at": {
+            "type": "string"
+          },
+          "issued_by": {
+            "$ref": "#/components/schemas/RecoveryNamed"
+          },
+          "used_at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "issued_at"
+        ],
+        "type": "object"
+      },
+      "RecoveryNamed": {
+        "additionalProperties": false,
+        "properties": {
+          "display_name": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "display_name"
+        ],
+        "type": "object"
+      },
       "RedeemRequest": {
         "additionalProperties": false,
         "description": "The body of `POST /share-links/redeem`.",
@@ -671,6 +851,34 @@
         "required": [
           "items",
           "not_found"
+        ],
+        "type": "object"
+      },
+      "RotatedSecret": {
+        "additionalProperties": false,
+        "properties": {
+          "client_id": {
+            "type": "string"
+          },
+          "client_secret": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "client_id",
+          "client_secret"
+        ],
+        "type": "object"
+      },
+      "ServiceAccountRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "role": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "role"
         ],
         "type": "object"
       },
@@ -2839,71 +3047,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": false,
-                  "properties": {
-                    "items": {
-                      "items": {
-                        "additionalProperties": false,
-                        "properties": {
-                          "account": {
-                            "additionalProperties": false,
-                            "properties": {
-                              "display_name": {
-                                "type": "string"
-                              },
-                              "id": {
-                                "type": "string"
-                              }
-                            },
-                            "required": [
-                              "id",
-                              "display_name"
-                            ],
-                            "type": "object"
-                          },
-                          "id": {
-                            "type": "string"
-                          },
-                          "issued_at": {
-                            "type": "string"
-                          },
-                          "issued_by": {
-                            "additionalProperties": false,
-                            "properties": {
-                              "display_name": {
-                                "type": "string"
-                              },
-                              "id": {
-                                "type": "string"
-                              }
-                            },
-                            "required": [
-                              "id",
-                              "display_name"
-                            ],
-                            "type": "object"
-                          },
-                          "used_at": {
-                            "type": "string"
-                          }
-                        },
-                        "required": [
-                          "id",
-                          "issued_at"
-                        ],
-                        "type": "object"
-                      },
-                      "type": "array"
-                    },
-                    "next_cursor": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "items",
-                    "next_cursor"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/RecoveryAudit"
                 }
               }
             },
@@ -3141,71 +3285,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": false,
-                  "properties": {
-                    "items": {
-                      "items": {
-                        "additionalProperties": false,
-                        "properties": {
-                          "claim": {
-                            "type": "string"
-                          },
-                          "id": {
-                            "type": "string"
-                          },
-                          "match_kind": {
-                            "type": "string"
-                          },
-                          "provider_id": {
-                            "type": "string"
-                          },
-                          "role": {
-                            "type": "string"
-                          },
-                          "status": {
-                            "type": "string"
-                          },
-                          "value": {
-                            "type": "string"
-                          }
-                        },
-                        "required": [
-                          "id",
-                          "provider_id",
-                          "match_kind",
-                          "value",
-                          "role",
-                          "status"
-                        ],
-                        "type": "object"
-                      },
-                      "type": "array"
-                    },
-                    "providers": {
-                      "items": {
-                        "additionalProperties": false,
-                        "properties": {
-                          "display_name": {
-                            "type": "string"
-                          },
-                          "id": {
-                            "type": "string"
-                          }
-                        },
-                        "required": [
-                          "id",
-                          "display_name"
-                        ],
-                        "type": "object"
-                      },
-                      "type": "array"
-                    }
-                  },
-                  "required": [
-                    "items",
-                    "providers"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/JoinRules"
                 }
               }
             },
@@ -3270,31 +3350,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "additionalProperties": false,
-                "properties": {
-                  "claim": {
-                    "type": "string"
-                  },
-                  "match_kind": {
-                    "type": "string"
-                  },
-                  "provider_id": {
-                    "type": "string"
-                  },
-                  "role": {
-                    "type": "string"
-                  },
-                  "value": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "provider_id",
-                  "match_kind",
-                  "value",
-                  "role"
-                ],
-                "type": "object"
+                "$ref": "#/components/schemas/JoinRuleRequest"
               }
             }
           },
@@ -3305,39 +3361,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": false,
-                  "properties": {
-                    "claim": {
-                      "type": "string"
-                    },
-                    "id": {
-                      "type": "string"
-                    },
-                    "match_kind": {
-                      "type": "string"
-                    },
-                    "provider_id": {
-                      "type": "string"
-                    },
-                    "role": {
-                      "type": "string"
-                    },
-                    "status": {
-                      "type": "string"
-                    },
-                    "value": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "id",
-                    "provider_id",
-                    "match_kind",
-                    "value",
-                    "role",
-                    "status"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/JoinRule"
                 }
               }
             },
@@ -3828,16 +3852,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "additionalProperties": false,
-                "properties": {
-                  "role": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "role"
-                ],
-                "type": "object"
+                "$ref": "#/components/schemas/ServiceAccountRequest"
               }
             }
           },
@@ -3848,24 +3863,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": false,
-                  "properties": {
-                    "client_id": {
-                      "type": "string"
-                    },
-                    "client_secret": {
-                      "type": "string"
-                    },
-                    "id": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "id",
-                    "client_id",
-                    "client_secret"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/CreatedServiceAccount"
                 }
               }
             },
@@ -4030,20 +4028,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": false,
-                  "properties": {
-                    "client_id": {
-                      "type": "string"
-                    },
-                    "client_secret": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "client_id",
-                    "client_secret"
-                  ],
-                  "type": "object"
+                  "$ref": "#/components/schemas/RotatedSecret"
                 }
               }
             },

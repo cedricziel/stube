@@ -50,6 +50,15 @@ void main() {
     expect(models, isNot(contains("'etag':")));
   });
 
+  test('a paged operation without query parameters declares no arguments', () {
+    final source = emitOperations(
+      pagedWithoutParametersDocument,
+    )['notes.dart']!;
+
+    expect(source, contains('Stream<Note> listNotesAll() =>'));
+    expect(source, isNot(contains('All({})')));
+  });
+
   test('models_import_is_omitted_without_models', () {
     final files = emitOperations(primitiveOperationsDocument);
     final source = files['files.dart']!;

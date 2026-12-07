@@ -46,11 +46,11 @@ class CoreApi {
       _client.post<void>('/api/v1/household/invitations');
 
   /// createJoinRule
-  Future<Object> createJoinRule({required Map<String, dynamic> body}) =>
-      _client.post<Object>(
+  Future<JoinRule> createJoinRule({required JoinRuleRequest body}) =>
+      _client.post<JoinRule>(
         '/api/v1/household/join-rules',
-        body: body,
-        decode: (json) => json,
+        body: body.toJson(),
+        decode: (json) => JoinRule.fromJson(json as Map<String, dynamic>),
       );
 
   /// createPersonalAccessToken
@@ -58,12 +58,14 @@ class CoreApi {
       _client.post<void>('/api/v1/me/tokens');
 
   /// createServiceAccount
-  Future<Object> createServiceAccount({required Map<String, dynamic> body}) =>
-      _client.post<Object>(
-        '/api/v1/household/service-accounts',
-        body: body,
-        decode: (json) => json,
-      );
+  Future<CreatedServiceAccount> createServiceAccount({
+    required ServiceAccountRequest body,
+  }) => _client.post<CreatedServiceAccount>(
+    '/api/v1/household/service-accounts',
+    body: body.toJson(),
+    decode: (json) =>
+        CreatedServiceAccount.fromJson(json as Map<String, dynamic>),
+  );
 
   /// createShare
   Future<ShareItem> createShare({required ShareRequest body}) =>
@@ -202,9 +204,9 @@ class CoreApi {
       _client.get<void>('/api/v1/household/invitations');
 
   /// listJoinRules
-  Future<Object> listJoinRules() => _client.get<Object>(
+  Future<JoinRules> listJoinRules() => _client.get<JoinRules>(
     '/api/v1/household/join-rules',
-    decode: (json) => json,
+    decode: (json) => JoinRules.fromJson(json as Map<String, dynamic>),
   );
 
   /// listMyHouseholds
@@ -221,9 +223,16 @@ class CoreApi {
       _client.get<void>('/api/v1/me/tokens');
 
   /// listRecoveryAudit
-  Future<Object> listRecoveryAudit() => _client.get<Object>(
+  Future<RecoveryAudit> listRecoveryAudit() => _client.get<RecoveryAudit>(
     '/api/v1/household/audit/recoveries',
-    decode: (json) => json,
+    decode: (json) => RecoveryAudit.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// listRecoveryAudit, all pages.
+  Stream<RecoveryEntry> listRecoveryAuditAll() => _client.pages(
+    '/api/v1/household/audit/recoveries',
+
+    item: (json) => RecoveryEntry.fromJson(json as Map<String, dynamic>),
   );
 
   /// listShareLinks
@@ -338,10 +347,10 @@ class CoreApi {
       _client.delete<void>('/api/v1/share-links/${id}');
 
   /// rotateServiceAccountSecret
-  Future<Object> rotateServiceAccountSecret({required String id}) =>
-      _client.post<Object>(
+  Future<RotatedSecret> rotateServiceAccountSecret({required String id}) =>
+      _client.post<RotatedSecret>(
         '/api/v1/household/service-accounts/${id}/secret',
-        decode: (json) => json,
+        decode: (json) => RotatedSecret.fromJson(json as Map<String, dynamic>),
       );
 
   /// setAccountQuota
