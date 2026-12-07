@@ -3,6 +3,7 @@
 
 pub mod authz;
 pub mod config;
+pub mod download;
 pub mod folders;
 pub mod items;
 pub mod names;
@@ -37,7 +38,7 @@ impl Module for Files {
         // advertise WebDAV before it is served (files design D1, amended).
         Manifest::new(MODULE_ID, env!("CARGO_PKG_VERSION"))
             .contract("^1")
-            .capabilities(&[Capability::Db, Capability::Authz])
+            .capabilities(&[Capability::Db, Capability::Authz, Capability::Blobs])
     }
 
     fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
@@ -51,6 +52,9 @@ impl Module for Files {
             contributions.add(route);
         }
         for route in nodes::routes() {
+            contributions.add(route);
+        }
+        for route in download::routes() {
             contributions.add(route);
         }
         Ok(())
@@ -90,7 +94,10 @@ mod tests {
         assert_eq!(manifest.contract, "^1");
         assert!(manifest.default_enabled);
         assert_eq!(manifest.protocols, [""; 0]);
-        assert_eq!(manifest.capabilities, [Capability::Db, Capability::Authz]);
+        assert_eq!(
+            manifest.capabilities,
+            [Capability::Db, Capability::Authz, Capability::Blobs]
+        );
     }
 
     #[test]

@@ -15,23 +15,31 @@ kind = "module"
 axum = { version = "0.8.9", default-features = false, features = ["json", "query"] }
 caseless = "0.2.2"
 http = "1.6.0"
+percent-encoding = "2.3.2"
 serde.workspace = true
 serde_json.workspace = true
 serde_path_to_error = "0.1.20"
+# Feature only: the module queries through the SDK's `db::sqlx` re-export and decodes
+# `timestamptz` and `uuid` columns, whose support lives behind these features.
+sqlx = { workspace = true, features = ["postgres", "time", "uuid"] }
 stube-sdk.workspace = true
 thiserror = "2.0.21"
+time = { version = "0.3.55", features = ["formatting", "macros"] }
 tracing = "0.1.44"
 unicode-normalization = "0.1.26"
 uuid = { workspace = true, features = ["serde"] }
 
 [dev-dependencies]
+bytes = "1.12.2"
+futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
 stube-authz.workspace = true
 stube-gateway.workspace = true
 stube-identity.workspace = true
 stube-sdk = { workspace = true, features = ["core-mint"] }
-sqlx = { workspace = true, features = ["postgres", "runtime-tokio", "uuid"] }
+sqlx = { workspace = true, features = ["postgres", "runtime-tokio", "time", "uuid"] }
 stube-db = { workspace = true, features = ["testing"] }
 tempfile = "3.27.0"
+time = "0.3.55"
 tokio = { version = "1.54.1", features = ["macros", "rt", "rt-multi-thread"] }
 tower = { version = "0.5.3", features = ["util"] }
 

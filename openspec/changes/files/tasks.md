@@ -69,8 +69,8 @@ Requires: blob-storage group 5 ("Reference, release and charges"), blob-storage 
 
 Requires: blob-storage group 6 ("Blob read endpoint and trait read").
 
-- [ ] 9.1 Implement `GET/HEAD /files/{id}/content` for managed files with ranges, `If-Range`, `If-None-Match`, `If-Match`; prove with `range_resume_returns_206_with_content_range`, `if_range_with_old_etag_returns_full_200` and `range_beyond_size_is_416`
-- [ ] 9.2 Implement the content safety headers and the inline allow list; prove with `html_is_always_attachment_with_sandbox_csp`, `jpeg_inline_has_nosniff_and_filename_star` and `download_of_invisible_file_is_not_found`
+- [x] 9.1 Implement `GET/HEAD /files/{id}/content` for managed files with ranges, `If-Range`, `If-None-Match`, `If-Match`; prove with `range_resume_returns_206_with_content_range`, `if_range_with_old_etag_returns_full_200` and `range_beyond_size_is_416`
+- [x] 9.2 Implement the content safety headers and the inline allow list; prove with `html_is_always_attachment_with_sandbox_csp`, `jpeg_inline_has_nosniff_and_filename_star` and `download_of_invisible_file_is_not_found`
 - [ ] 9.3 Implement the streamed ZIP archive with per-entry `view` filtering; prove with `archive_omits_invisible_subfolder`, `archive_uses_zip64_for_large_entries` and `archive_of_invisible_folder_is_not_found`
 
 ## 10. Rename, move and copy
