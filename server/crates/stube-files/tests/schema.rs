@@ -29,7 +29,7 @@ async fn migrated() -> TestDb {
         test_db.db(),
         &[
             stube_db::core_migrations(),
-            MigrationSource::module("files", stube_files::MIGRATIONS),
+            MigrationSource::module(stube_files::MODULE_ID, stube_files::MIGRATIONS),
         ],
     )
     .await
@@ -42,7 +42,7 @@ async fn household(db: &Db, name: &str) -> HouseholdId {
 }
 
 async fn begin(db: &Db, household: HouseholdId) -> HouseholdTx {
-    ModuleTxSource::new(db.clone(), "files")
+    ModuleTxSource::new(db.clone(), stube_files::MODULE_ID)
         .unwrap()
         .begin(&TxScope::for_job(household, "files.test"))
         .await
@@ -337,4 +337,126 @@ async fn external_row_without_mount_is_rejected() {
     .unwrap_err();
 
     assert_eq!(constraint(&error).as_deref(), Some("nodes_external_mount"));
+}
+
+#[tokio::test]
+async fn external_name_longer_than_255_bytes_is_stored() {
+    let (_db, mut tx, space, root) = fixture().await;
+    // A 255 UTF-16 unit host name can be 765 bytes of UTF-8 (design D4).
+    let name = "\u{e9}".repeat(150);
+
+    let node = Node {
+        name: &name,
+        ..Node::external("a.txt")
+    };
+    insert(&mut tx, space, root, node).await.unwrap();
+
+    // Managed names keep the limit.
+    let node = Node {
+        name: &name,
+        ..Node::file("a.txt")
+    };
+    let error = insert(&mut tx, space, root, node).await.unwrap_err();
+    assert_eq!(constraint(&error).as_deref(), Some("nodes_name_length"));
+}
+
+#[tokio::test]
+async fn external_duplicate_path_is_rejected() {
+    let (_db, mut tx, space, root) = fixture().await;
+    insert(&mut tx, space, root, Node::external("a.txt"))
+        .await
+        .unwrap();
+
+    let error = insert(&mut tx, space, root, Node::external("a.txt"))
+        .await
+        .unwrap_err();
+
+    assert_eq!(constraint(&error).as_deref(), Some("nodes_ext"));
+}
+
+#[tokio::test]
+async fn second_home_for_account_is_rejected() {
+    let (_db, mut tx, _space, _root) = fixture().await;
+    let account = Uuid::now_v7();
+    let home = "INSERT INTO m_files.spaces (household_id, id, kind, account_id, name, name_key, \
+                root_id) VALUES (core.current_household(), $1, 'home', $2, '', '', $3)";
+    sqlx::query(home)
+        .bind(Uuid::now_v7())
+        .bind(account)
+        .bind(Uuid::now_v7())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+
+    let error = sqlx::query(home)
+        .bind(Uuid::now_v7())
+        .bind(account)
+        .bind(Uuid::now_v7())
+        .execute(tx.conn())
+        .await
+        .unwrap_err();
+
+    assert_eq!(constraint(&error).as_deref(), Some("spaces_home"));
+}
+
+#[tokio::test]
+async fn shared_space_name_is_case_insensitively_unique() {
+    let (_db, mut tx, _space, _root) = fixture().await;
+    let shared = "INSERT INTO m_files.spaces (household_id, id, kind, name, name_key, root_id) \
+                  VALUES (core.current_household(), $1, 'shared', $2, $3, $4)";
+    sqlx::query(shared)
+        .bind(Uuid::now_v7())
+        .bind("Family")
+        .bind("family")
+        .bind(Uuid::now_v7())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+
+    let error = sqlx::query(shared)
+        .bind(Uuid::now_v7())
+        .bind("family")
+        .bind("family")
+        .bind(Uuid::now_v7())
+        .execute(tx.conn())
+        .await
+        .unwrap_err();
+
+    assert_eq!(constraint(&error).as_deref(), Some("spaces_shared_name"));
+}
+
+#[tokio::test]
+async fn folder_with_blob_is_rejected() {
+    let (_db, mut tx, space, root) = fixture().await;
+
+    let node = Node {
+        kind: "folder",
+        ..Node::file("a")
+    };
+    let error = insert(&mut tx, space, root, node).await.unwrap_err();
+
+    assert_eq!(constraint(&error).as_deref(), Some("nodes_folder_no_blob"));
+}
+
+#[tokio::test]
+async fn write_with_another_households_id_is_rejected() {
+    let test_db = migrated().await;
+    let db = test_db.db();
+    let other = household(db, "B").await;
+    let (_db, mut tx, space, root) = fixture().await;
+
+    let error = sqlx::query(
+        "INSERT INTO m_files.nodes (household_id, id, kind, space_id, parent_id, name, name_key, \
+         origin, blob_hash) VALUES ($1, gen_random_uuid(), 'file', $2, $3, 'a.txt', 'a.txt', \
+         'managed', $4)",
+    )
+    .bind(other.uuid())
+    .bind(space)
+    .bind(root)
+    .bind(vec![7_u8; 32])
+    .execute(tx.conn())
+    .await
+    .unwrap_err();
+
+    assert!(error.to_string().contains("row-level security"), "{error}");
 }

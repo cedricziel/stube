@@ -19,7 +19,10 @@ CREATE TABLE nodes (
   kind text NOT NULL CHECK (kind IN ('folder','file')),
   space_id uuid NOT NULL,
   parent_id uuid,                                    -- NULL only for space roots
-  name text NOT NULL CHECK (octet_length(name) BETWEEN 1 AND 255),
+  -- Managed names are D4's 255 bytes; external rows keep the host's exact name, which
+  -- may be longer in UTF-8 (a 255 UTF-16 unit host name reaches 765 bytes).
+  name text NOT NULL CONSTRAINT nodes_name_length
+    CHECK (origin = 'external' OR octet_length(name) BETWEEN 1 AND 255),
   name_key text NOT NULL,                            -- NFC + default case fold (D4)
   origin text NOT NULL CHECK (origin IN ('managed','external')),
   mount_id uuid,                                     -- external rows and the mount folder
@@ -45,7 +48,7 @@ CREATE TABLE nodes (
 CREATE UNIQUE INDEX nodes_name ON nodes (household_id, parent_id, name_key)
   WHERE trashed_at IS NULL AND (origin = 'managed' OR ext_path = '');  -- mount folders live in managed space
 CREATE UNIQUE INDEX nodes_ext ON nodes (household_id, mount_id, ext_path) WHERE origin = 'external';
-CREATE INDEX nodes_children ON nodes (household_id, parent_id, kind, name_key, id) WHERE trashed_at IS NULL;
+CREATE INDEX nodes_children ON nodes (household_id, parent_id, kind DESC, name_key, id) WHERE trashed_at IS NULL;
 CREATE INDEX nodes_trash ON nodes (household_id, space_id, trashed_at) WHERE trashed_at IS NOT NULL;
 CREATE INDEX nodes_blob ON nodes (household_id, blob_hash) WHERE blob_hash IS NOT NULL;
 
