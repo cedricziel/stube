@@ -275,6 +275,8 @@ async fn decide(
             "the account is not a member of the household",
         ));
     };
+    // `core:admin` follows the live role in the target household.
+    let scopes = standing.allowed(scopes);
     if client.kind != ClientKind::FirstParty {
         let Some(household) = household else {
             return Err(oauth("invalid_target", "the client needs a household"));
@@ -288,7 +290,7 @@ async fn decide(
         .bind(household)
         .fetch_optional(tx.conn())
         .await?;
-        if granted.is_none() {
+        if !granted.is_some_and(|granted| scopes.iter().all(|s| granted.contains(s))) {
             return Err(invalid_grant("consent_required"));
         }
     }

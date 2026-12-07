@@ -1,16 +1,18 @@
 //! RFC 8693 token exchange at `/oauth/token`: household switching and
 //! narrowing of access and refresh tokens.
 
+#![expect(clippy::unwrap_used, reason = "helpers fail the test by panicking")]
+
 pub mod common;
 
 use common::Fixture;
 use common::oauth::{
     Browser, ISSUER, TOOL, TOOL_REDIRECT, TokenAnswer, claims, code_for, dynamic_client, exchange,
-    oauth_post, refresh, token_request, web_client,
+    make_instance_admin, oauth_post, refresh, token_request, web_client,
 };
 use http::StatusCode;
 use stube_identity::oauth::clients::{APP_CLIENT_ID, APP_PRIVATE_USE_REDIRECT};
-use stube_sdk::HouseholdId;
+use stube_sdk::{AccountId, HouseholdId};
 
 const GRANT: &str = "urn:ietf:params:oauth:grant-type:token-exchange";
 const ACCESS: &str = "urn:ietf:params:oauth:token-type:access_token";
@@ -21,6 +23,7 @@ struct Setup {
     fx: Fixture,
     router: axum::Router,
     browser: Browser,
+    account: AccountId,
     a: HouseholdId,
     b: HouseholdId,
 }
@@ -41,6 +44,7 @@ async fn setup() -> Setup {
         fx,
         router,
         browser,
+        account,
         a,
         b,
     }
@@ -202,6 +206,83 @@ async fn revoked_sid_cannot_exchange() {
 }
 
 #[tokio::test]
+async fn instance_admin_cannot_exchange_into_foreign_household() {
+    let s = setup().await;
+    make_instance_admin(&s.fx, s.account).await;
+    let foreign = s.fx.household("Elsewhere").await.to_string();
+    let app = s.tokens(APP_CLIENT_ID, "core:read", s.a).await;
+    for (subject, kind) in [
+        (app.str("access_token"), ACCESS),
+        (app.str("refresh_token"), REFRESH),
+    ] {
+        let answer = exchange_token(
+            &s.router,
+            APP_CLIENT_ID,
+            &subject,
+            kind,
+            &[("household", &foreign)],
+        )
+        .await;
+        assert_error(&answer, "invalid_target");
+        assert!(answer.body.get("access_token").is_none());
+    }
+    // A refused exchange consumes nothing.
+    let own = refresh(&s.router, APP_CLIENT_ID, &app.str("refresh_token")).await;
+    assert_eq!(own.status, StatusCode::OK, "{:?}", own.body);
+}
+
+#[tokio::test]
+async fn widening_scope_is_invalid_scope() {
+    let s = setup().await;
+    let app = s.tokens(APP_CLIENT_ID, "core:read", s.a).await;
+    for (subject, kind) in [
+        (app.str("access_token"), ACCESS),
+        (app.str("refresh_token"), REFRESH),
+    ] {
+        let answer = exchange_token(
+            &s.router,
+            APP_CLIENT_ID,
+            &subject,
+            kind,
+            &[("scope", "core:read files:write")],
+        )
+        .await;
+        assert_error(&answer, "invalid_scope");
+    }
+}
+
+#[tokio::test]
+async fn third_party_without_target_consent_is_consent_required() {
+    let s = setup().await;
+    let tool = s
+        .tokens(TOOL, "core:read files:read offline_access", s.a)
+        .await;
+    let b = s.b.to_string();
+    let answer = exchange_token(
+        &s.router,
+        TOOL,
+        &tool.str("refresh_token"),
+        REFRESH,
+        &[("household", &b)],
+    )
+    .await;
+    assert_error(&answer, "invalid_grant");
+    assert_eq!(answer.str("error_description"), "consent_required");
+    // With consent in B, the same exchange succeeds.
+    s.tokens(TOOL, "core:read files:read offline_access", s.b)
+        .await;
+    let answer = exchange_token(
+        &s.router,
+        TOOL,
+        &tool.str("refresh_token"),
+        REFRESH,
+        &[("household", &b)],
+    )
+    .await;
+    assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.body);
+}
+
+#[tokio::test]
 async fn unsupported_subject_token_type_is_invalid_request() {
     let s = setup().await;
     let app = s.tokens(APP_CLIENT_ID, "core:read", s.a).await;
@@ -214,4 +295,155 @@ async fn unsupported_subject_token_type_is_invalid_request() {
     )
     .await;
     assert_error(&answer, "invalid_request");
+}
+
+impl Setup {
+    /// The scopes stored on the only refresh family of `client`.
+    async fn family_scopes(&self, client: &str) -> Vec<String> {
+        let mut tx = self.fx.db().instance_tx().await.unwrap();
+        let scopes = sqlx::query_scalar(
+            "SELECT scopes FROM core.refresh_families WHERE client_id = $1 AND revoked_at IS NULL",
+        )
+        .bind(client)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        scopes
+    }
+
+    async fn set_role(&self, household: HouseholdId, role: &str) {
+        let mut tx = self.fx.db().instance_tx().await.unwrap();
+        sqlx::query(
+            "UPDATE core.memberships SET role = $3 WHERE household_id = $1 AND account_id = $2",
+        )
+        .bind(household)
+        .bind(self.account)
+        .bind(role)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn target_grant_narrower_than_subject_is_consent_required() {
+    let s = setup().await;
+    let tool = s
+        .tokens(TOOL, "files:read files:write offline_access", s.a)
+        .await;
+    // The grant in B covers less than the subject token.
+    s.tokens(TOOL, "files:read offline_access", s.b).await;
+    let b = s.b.to_string();
+    let answer = exchange_token(
+        &s.router,
+        TOOL,
+        &tool.str("refresh_token"),
+        REFRESH,
+        &[("household", &b)],
+    )
+    .await;
+    assert_error(&answer, "invalid_grant");
+    assert_eq!(answer.str("error_description"), "consent_required");
+    let answer = exchange_token(
+        &s.router,
+        TOOL,
+        &tool.str("refresh_token"),
+        REFRESH,
+        &[("household", &b), ("scope", "files:read offline_access")],
+    )
+    .await;
+    assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.body);
+    assert_eq!(answer.str("scope"), "files:read offline_access");
+}
+
+#[tokio::test]
+async fn core_admin_dropped_for_member_role() {
+    let s = setup().await;
+    s.set_role(s.a, "owner").await;
+    let app = s.tokens(APP_CLIENT_ID, "core:read core:admin", s.a).await;
+    assert_eq!(app.str("scope"), "core:read core:admin");
+    let b = s.b.to_string();
+    let answer = exchange_token(
+        &s.router,
+        APP_CLIENT_ID,
+        &app.str("refresh_token"),
+        REFRESH,
+        &[("household", &b)],
+    )
+    .await;
+    assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.body);
+    assert_eq!(answer.str("scope"), "core:read");
+    assert_eq!(
+        s.claims(&answer.str("access_token")).await["scope"],
+        "core:read"
+    );
+    assert_eq!(s.family_scopes(APP_CLIENT_ID).await, ["core:read"]);
+}
+
+#[tokio::test]
+async fn rebound_family_persists_narrowed_scope() {
+    let s = setup().await;
+    let app = s.tokens(APP_CLIENT_ID, "core:read files:read", s.a).await;
+    let answer = exchange_token(
+        &s.router,
+        APP_CLIENT_ID,
+        &app.str("refresh_token"),
+        REFRESH,
+        &[("scope", "core:read")],
+    )
+    .await;
+    assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.body);
+    assert_eq!(s.family_scopes(APP_CLIENT_ID).await, ["core:read"]);
+    // A later refresh issues only the narrowed scope and cannot widen it.
+    let next = refresh(&s.router, APP_CLIENT_ID, &answer.str("refresh_token")).await;
+    assert_eq!(next.status, StatusCode::OK, "{:?}", next.body);
+    assert_eq!(next.str("scope"), "core:read");
+    let wider = token_request(
+        &s.router,
+        &[
+            ("grant_type", "refresh_token"),
+            ("client_id", APP_CLIENT_ID),
+            ("refresh_token", &next.str("refresh_token")),
+            ("scope", "core:read files:read"),
+        ],
+        None,
+    )
+    .await;
+    assert_error(&wider, "invalid_scope");
+}
+
+#[tokio::test]
+async fn audience_change_without_consent_is_refused() {
+    let s = setup().await;
+    let app = s.tokens(APP_CLIENT_ID, "core:read", s.a).await;
+    let mcp = format!("{ISSUER}/mcp");
+    for (subject, kind) in [
+        (app.str("access_token"), ACCESS),
+        (app.str("refresh_token"), REFRESH),
+    ] {
+        let answer = exchange_token(
+            &s.router,
+            APP_CLIENT_ID,
+            &subject,
+            kind,
+            &[("resource", &mcp)],
+        )
+        .await;
+        assert_error(&answer, "invalid_grant");
+        assert_eq!(answer.str("error_description"), "consent_required");
+        assert!(answer.body.get("access_token").is_none());
+    }
+    // The audience may be named when it does not change.
+    let api = format!("{ISSUER}/api");
+    let answer = exchange_token(
+        &s.router,
+        APP_CLIENT_ID,
+        &app.str("access_token"),
+        ACCESS,
+        &[("resource", &api)],
+    )
+    .await;
+    assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.body);
 }
