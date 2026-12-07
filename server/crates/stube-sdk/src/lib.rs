@@ -21,6 +21,7 @@ pub mod jobs;
 pub mod mcp;
 mod migration;
 mod module;
+pub mod objects;
 pub mod page;
 pub mod pattern;
 pub mod principal;
@@ -85,6 +86,7 @@ pub use jobs::{
 };
 pub use migration::Migration;
 pub use module::{Capability, Hosts, MODULE_CONTRACT_VERSION, Manifest, Module, ModuleError};
+pub use objects::{ObjectResolver, ObjectSummary};
 pub use page::{Cursors, Page, PageRequest, query_fingerprint};
 pub use pattern::{InvalidPattern, TypePattern};
 pub use principal::{

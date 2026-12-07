@@ -185,6 +185,14 @@ class CoreApi {
   Future<void> removeHouseholdMember({required String id}) =>
       _client.delete<void>('/api/v1/household/members/${id}');
 
+  /// resolveObjects
+  Future<ResolveResult> resolveObjects({required ResolveRequest body}) =>
+      _client.post<ResolveResult>(
+        '/api/v1/objects/resolve',
+        body: body.toJson(),
+        decode: (json) => ResolveResult.fromJson(json as Map<String, dynamic>),
+      );
+
   /// revokeAppPassword
   Future<void> revokeAppPassword({required String id}) =>
       _client.delete<void>('/api/v1/me/app-passwords/${id}');

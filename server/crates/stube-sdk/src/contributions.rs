@@ -9,6 +9,7 @@ use crate::content::{ContentSource, ContentSourceValidator};
 use crate::events::{EventSubscriber, EventSubscriberValidator, EventType, EventTypeValidator};
 use crate::jobs::{JobKind, JobKindValidator, RecurringJob, RecurringJobValidator};
 use crate::module::{Capability, Manifest};
+use crate::objects::{ObjectResolver, ObjectResolverValidator};
 use crate::registry::StartupOrder;
 use crate::snapshot::{BackfillDecl, BackfillValidator, SnapshotSource, SnapshotSourceValidator};
 use crate::surface::{ClientSurface, ClientSurfaceValidator};
@@ -157,7 +158,8 @@ pub struct Validators {
 impl Validators {
     /// The validators for the kinds the SDK itself defines: [`WellKnownClaim`],
     /// snapshot sources, [`BackfillDecl`], [`ClientSurface`], [`JobKind`],
-    /// [`RecurringJob`], [`EventType`], [`EventSubscriber`] and content sources.
+    /// [`RecurringJob`], [`EventType`], [`EventSubscriber`], content sources and object
+    /// resolvers.
     #[must_use]
     pub fn new() -> Self {
         let mut validators = Self {
@@ -172,6 +174,7 @@ impl Validators {
         validators.insert::<EventType>(Box::new(EventTypeValidator));
         validators.insert::<EventSubscriber>(Box::new(EventSubscriberValidator));
         validators.insert::<Box<dyn ContentSource>>(Box::new(ContentSourceValidator));
+        validators.insert::<Box<dyn ObjectResolver>>(Box::new(ObjectResolverValidator));
         validators
     }
 
@@ -367,6 +370,24 @@ fn undeclared_capabilities(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A resolver for one object type, for the duplicate-key test.
+    struct Resolver(&'static str);
+
+    impl ObjectResolver for Resolver {
+        fn object_type(&self) -> &'static str {
+            self.0
+        }
+
+        fn resolve<'a>(
+            &'a self,
+            _: &'a crate::ModuleCtx,
+            _: &'a crate::TxScope,
+            _: &'a [crate::GlobalId],
+        ) -> crate::BoxFuture<'a, Result<Vec<crate::ObjectSummary>, crate::Problem>> {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+    }
 
     /// Accepts everything; the unique key is all `collect` checks for test kinds.
     struct KeyedOnly;
@@ -776,6 +797,27 @@ mod tests {
             .resolve(&ModulesConfig::default().disable("contacts-off"))
             .unwrap();
         collect(&order, &Validators::new())
+    }
+
+    #[test]
+    fn second_resolver_for_a_type_is_refused() {
+        let errors = snapshots(vec![
+            ("files", |c| {
+                c.add::<Box<dyn ObjectResolver>>(Box::new(Resolver("files/file")));
+            }),
+            ("photos", |c| {
+                c.add::<Box<dyn ObjectResolver>>(Box::new(Resolver("files/file")));
+            }),
+            ("contacts-off", |_| {}),
+        ])
+        .unwrap_err();
+
+        let duplicate = errors
+            .iter()
+            .find(|error| error.reason == "contributed more than once")
+            .expect("the duplicate key is reported");
+        assert_eq!(duplicate.modules, ["files", "photos"]);
+        assert_eq!(duplicate.item, "files/file");
     }
 
     #[test]
