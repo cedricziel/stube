@@ -1,0 +1,34 @@
+[package]
+name = "stube-ml"
+description = "The Stube ML worker: runs the photo and face models beside the server."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[package.metadata.stube]
+kind = "bin"
+
+[dependencies]
+axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio"] }
+prometheus-client.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+stube-ml-proto.workspace = true
+subtle = "2.6.1"
+thiserror = "2.0.21"
+tokio = { version = "1.54.1", features = ["macros", "net", "rt-multi-thread", "signal", "time"] }
+toml = "0.8.23"
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+
+[dev-dependencies]
+http-body-util = "0.1.5"
+tempfile = "3.27.0"
+tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "time"] }
+tower = { version = "0.5.3", features = ["util"] }
+
+[lints]
+workspace = true

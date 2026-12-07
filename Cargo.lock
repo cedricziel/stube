@@ -4266,6 +4266,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "stube-ml"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "http-body-util",
+ "prometheus-client",
+ "serde",
+ "serde_json",
+ "stube-ml-proto",
+ "subtle",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "toml 0.8.23",
+ "tower",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "stube-ml-proto"
 version = "0.1.0"
 dependencies = [
