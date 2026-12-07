@@ -18,6 +18,9 @@ void main(List<String> arguments) {
   try {
     final output = Directory(arguments[1])..createSync(recursive: true);
     File('${output.path}/models.dart').writeAsStringSync(emitModels(document));
+    for (final entry in emitOperations(document).entries) {
+      File('${output.path}/${entry.key}').writeAsStringSync(entry.value);
+    }
   } on UnsupportedSchema catch (error) {
     stderr.writeln('stube_api_gen: $error');
     exitCode = 1;

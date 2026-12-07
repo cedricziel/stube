@@ -1,0 +1,47 @@
+// GENERATED CODE - DO NOT MODIFY BY HAND.
+// Generated from server/openapi.json by stube_api_gen.
+
+// ignore_for_file: type=lint
+
+import '../runtime/stube_client.dart';
+import 'models.dart';
+
+class FilesApi {
+  const FilesApi(this._client);
+
+  final StubeClient _client;
+
+  /// createFolder
+  Future<Folder> createFolder({required FolderCreate body}) =>
+      _client.post<Folder>(
+        '/api/files/v1/folders',
+        body: body.toJson(),
+        decode: (json) => Folder.fromJson(json as Map<String, dynamic>),
+      );
+
+  /// listFolders
+  Future<FolderPage> listFolders({int? limit}) => _client.get<FolderPage>(
+    '/api/files/v1/folders',
+    query: {'limit': limit?.toString()},
+    decode: (json) => FolderPage.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// listFolders, all pages.
+  Stream<Folder> listFoldersAll({int? limit}) => _client.pages(
+    '/api/files/v1/folders',
+    query: {'limit': limit?.toString()},
+    item: (json) => Folder.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// updateFolder
+  Future<Folder> updateFolder({
+    required String id,
+    String? ifMatch,
+    required FolderUpdate body,
+  }) => _client.patch<Folder>(
+    '/api/files/v1/folders/${id}',
+    body: body.toJson(),
+    ifMatch: ifMatch,
+    decode: (json) => Folder.fromJson(json as Map<String, dynamic>),
+  );
+}

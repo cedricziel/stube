@@ -85,7 +85,7 @@ Each group is one PR (under ~500 changed lines). Within a task, write the named 
 
 ## 15. Dart generator: operations (scope `sdk`)
 
-- [ ] 15.1 Operation emission (one file per tag, `ifMatch` argument, ETag on models, page streams for `{items, next_cursor}`); golden test `operations_golden` on a fixture with GET list, POST and PATCH.
+- [x] 15.1 Operation emission (one file per tag, `ifMatch` argument, ETag on models, page streams for `{items, next_cursor}`); golden test `operations_golden` on a fixture with GET list, POST and PATCH.
 
 ## 16. stube_api runtime (scope `sdk`)
 

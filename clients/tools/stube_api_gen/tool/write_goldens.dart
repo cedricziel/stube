@@ -21,4 +21,9 @@ void main() {
     File('${directory.path}/${entry.key}.dart')
         .writeAsStringSync(formatter.format(emitModels(entry.value)));
   }
+  for (final entry in emitOperations(operationsDocument).entries) {
+    final name = entry.key.replaceAll('.dart', '');
+    File('${directory.path}/operations_$name.txt')
+        .writeAsStringSync(formatter.format(entry.value));
+  }
 }
