@@ -342,3 +342,49 @@ async fn revoke_ends_the_family() {
         tool_refresh.body
     );
 }
+
+#[tokio::test]
+async fn switch_household_requires_membership() {
+    let fx = Fixture::new().await;
+    let (browser, household, account) = web_member(&fx).await;
+    let service = fx.web_token_service().await;
+    let code = code_for(
+        &browser,
+        WEB,
+        WEB_REDIRECT,
+        "openid core:read offline_access",
+        household,
+        &[],
+    )
+    .await;
+    let grant = service.exchange_code(&code, VERIFIER).await.unwrap();
+    let refresh = grant.refresh_token.unwrap();
+    let other = fx.household("Other").await;
+
+    // Not a member: the switch is refused and the presented token survives,
+    // because every check runs before identity consumes it.
+    let error = service
+        .switch_household(refresh.expose(), other)
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        stube_identity::web::WebTokenError::NotAMember
+    ));
+
+    // Once a member, the same token switches; the old binding is gone.
+    fx.member(other, account, "member").await;
+    let switched = service
+        .switch_household(refresh.expose(), other)
+        .await
+        .unwrap();
+    assert_eq!(switched.household, Some(other));
+    assert_eq!(switched.account, account);
+    assert!(
+        switched
+            .refresh_token
+            .unwrap()
+            .expose()
+            .starts_with("stube_rt_")
+    );
+}

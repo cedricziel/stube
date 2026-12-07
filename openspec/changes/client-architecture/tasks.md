@@ -97,7 +97,7 @@ Requires: identity group 6 ("Sessions and login pages"); identity group 10 ("Cli
 - [x] 12.4 Amendments I4 and I5: `/me/sessions` lists the `stube-web` grant and deleting it revokes the family; `WebTokenService::end_browser_session`; prove with failing tests `tests/me_sessions.rs::web_grant_listed_and_deletable`, `tests/sessions.rs::end_browser_session_deletes_row`.
 - [x] 12.5 Amendment I2, `refresh` on identity's `refresh_token` grant code (Requires identity group 13); prove with failing tests `tests/web_client.rs::refresh_reuse_revokes_family`, `refresh_refuses_other_clients_tokens`.
 - [x] 12.6 Amendment I2, `revoke` on identity's revocation code (Requires identity group 14); prove with failing tests `tests/web_client.rs::revoke_ends_the_family`, `stube_web_rejected_on_revoke_and_introspect`.
-- [ ] 12.7 Amendment I2, rest: `switch_household` on identity's exchange code (Requires identity group 17), and the `token.revoked` event of `revoke` (Requires identity group 27, which publishes it for `/oauth/revoke`); prove with failing tests `tests/web_client.rs::switch_household_requires_membership`, `revoke_emits_token_revoked`.
+- [ ] 12.7 Amendment I2, rest: `switch_household` on identity's exchange code (Requires identity group 17), and the `token.revoked` event of `revoke` (Requires identity group 27, which publishes it for `/oauth/revoke`); prove with failing tests `tests/web_client.rs::switch_household_requires_membership` and `revoke_emits_token_revoked` (amended: `switch_household` and its test landed with task 15.2; the `token.revoked` event still waits on identity group 27)
 
 ## 13. BFF sign-in
 

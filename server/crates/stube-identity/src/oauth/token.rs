@@ -53,7 +53,7 @@ use crate::tokens::verify::{Checked, Resource, SKEW, TokenVerifiers};
 mod exchange;
 mod revocation;
 
-use exchange::Exchange;
+use exchange::{Exchange, Subject};
 
 /// A refresh token unused this long expires.
 pub const REFRESH_IDLE: Duration = Duration::days(30);
@@ -632,6 +632,31 @@ impl TokenEndpoint {
     /// Rotates the `presented` refresh token of `client`, which may use the
     /// grant, narrowing the scopes to `requested` if given. Signing happens
     /// before the transaction commits, like for codes.
+    /// Rebinds a `stube-web` refresh token, and the family behind it, to
+    /// `household` by the token exchange (RFC 8693, design "Token exchange"):
+    /// the presented token is rotated and the new one is issued for the target.
+    /// Both halves of the switch happen here, so `/bff/household` reaches no
+    /// HTTP endpoint.
+    pub(crate) async fn switch_household_grant(
+        &self,
+        client: &Client,
+        presented: &str,
+        household: HouseholdId,
+        caller: Caller,
+    ) -> Result<Granted, Failure> {
+        self.exchange_grant(
+            client,
+            Exchange {
+                subject: Subject::Refresh(presented),
+                household: Some(household),
+                resource: None,
+                scope: None,
+            },
+            caller,
+        )
+        .await
+    }
+
     pub(crate) async fn refresh_grant(
         &self,
         client: &Client,

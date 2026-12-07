@@ -72,6 +72,9 @@ pub enum WebTokenError {
     /// wrong verifier; or an account that may no longer use the grant.
     #[error("invalid grant: {0}")]
     InvalidGrant(&'static str),
+    /// The account is not a member of the household a switch names.
+    #[error("the account is not a member of the household")]
+    NotAMember,
     /// The server failed; logged where it happened.
     #[error("the token service failed")]
     Unavailable,
@@ -85,6 +88,11 @@ impl From<Failure> for WebTokenError {
                 description,
                 ..
             } => Self::InvalidGrant(description),
+            // A household switch to one the account does not belong to.
+            Failure::OAuth {
+                error: "invalid_target",
+                ..
+            } => Self::NotAMember,
             Failure::OAuth { error, .. } => {
                 tracing::error!(error, "stube-web token request refused");
                 Self::Unavailable
@@ -149,6 +157,31 @@ impl WebTokenService {
         let granted = self
             .endpoint
             .refresh_grant(&client, refresh_token, None, Caller::Web)
+            .await?;
+        Ok(granted.into())
+    }
+
+    /// Rebinds a `stube-web` refresh token, and the family behind it, to
+    /// `household` (design D16, household switch), rotating the token as a
+    /// refresh does and issuing scopes for the account's role there. The
+    /// presented token is consumed only after every check, so a refused
+    /// switch leaves the session usable.
+    ///
+    /// # Errors
+    ///
+    /// [`WebTokenError::NotAMember`] for a household the account does not
+    /// belong to, [`WebTokenError::InvalidGrant`] for a token that is not
+    /// good, and [`WebTokenError::Unavailable`] when the client may not use
+    /// the grant, or the database or signing fails.
+    pub async fn switch_household(
+        &self,
+        refresh_token: &str,
+        household: HouseholdId,
+    ) -> Result<WebGrant, WebTokenError> {
+        let client = self.client().await?;
+        let granted = self
+            .endpoint
+            .switch_household_grant(&client, refresh_token, household, Caller::Web)
             .await?;
         Ok(granted.into())
     }
