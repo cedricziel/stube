@@ -24,9 +24,9 @@ Requires: core-foundation group 4 ("Manifest and registry (`stube-sdk`)").
 ## 3. Model fetch and verification (`stube-ml`)
 
 - [ ] 3.1 Export and publish the production models with `tools/ml-export/` (pinned versions, opset 17, INT8 text towers), upload them to the `models-2027.1` release, and record URLs, sizes and SHA-256 in `models.lock`; prove with `catalog::tests::rejects_unpinned_url` passing on the real lock (it fails while any hash is empty)
-- [ ] 3.2 Implement `stube-ml fetch-models` (streamed hashing into `.partial`, fsync, rename, resume by range, licence files, `installed.json`); prove with failing tests `fetch::tests::truncated_download_leaves_no_final_file`, `fetch::tests::hash_mismatch_names_file`, `fetch::tests::verified_files_are_skipped_without_network`, `fetch::tests::earlier_verified_models_survive_a_failure` (against a local test HTTP server)
-- [ ] 3.3 Verify every configured file at `serve` startup per model; prove with failing tests `tests/models.rs::tampered_file_marks_model_checksum_mismatch`, `tests/models.rs::other_models_still_serve_when_one_is_bad`
-- [ ] 3.4 Refuse `test-tiny-*` models unless `--allow-test-models`; prove with failing test `tests/models.rs::test_models_refused_by_default`
+- [x] 3.2 Implement `stube-ml fetch-models` (streamed hashing into `.partial`, fsync, rename, resume by range, licence files, `installed.json`); prove with failing tests `fetch::tests::truncated_download_leaves_no_final_file`, `fetch::tests::hash_mismatch_names_file`, `fetch::tests::verified_files_are_skipped_without_network`, `fetch::tests::earlier_verified_models_survive_a_failure` (against a local test HTTP server)
+- [x] 3.3 Verify every configured file at `serve` startup per model; prove with failing tests `tests/models.rs::tampered_file_marks_model_checksum_mismatch`, `tests/models.rs::other_models_still_serve_when_one_is_bad`
+- [x] 3.4 Refuse `test-tiny-*` models unless `--allow-test-models`; prove with failing test `tests/models.rs::test_models_refused_by_default`
 
 ## 4. Image and text embedding inference (`stube-ml`)
 
