@@ -261,6 +261,14 @@ class CoreApi {
   /// putUiDesktop
   Future<void> putUiDesktop() => _client.put<void>('/api/v1/ui/desktop');
 
+  /// redeemShareLink
+  Future<RedeemedToken> redeemShareLink({required RedeemRequest body}) =>
+      _client.post<RedeemedToken>(
+        '/api/v1/share-links/redeem',
+        body: body.toJson(),
+        decode: (json) => RedeemedToken.fromJson(json as Map<String, dynamic>),
+      );
+
   /// removeHouseholdMember
   Future<void> removeHouseholdMember({required String id}) =>
       _client.delete<void>('/api/v1/household/members/${id}');

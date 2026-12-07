@@ -18,12 +18,13 @@ mod links {
         use stube_db::migrate::migrate;
         use stube_db::sealer::{KeyRing, PgSealer};
         use stube_db::testing::TestDb;
+        use stube_sdk::LinkTokenIssuer;
         use stube_sdk::authz::AuthzTypeDef;
         use stube_sdk::contributions::collect;
         use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics, SharedMetrics};
         use stube_sdk::db::sqlx;
         use stube_sdk::household_modules::HouseholdModules;
-        use stube_sdk::time::OffsetDateTime;
+        use stube_sdk::time::{Duration, OffsetDateTime};
         use stube_sdk::{
             AccountId, AppPasswordVerifier, BoxFuture, CORE_ID, Contributions, CoreProblem,
             GlobalId, HouseholdId, Jti, Manifest, Module, ModuleCtx, ModuleError, ModulesConfig,
@@ -62,6 +63,27 @@ mod links {
                 .visibility("view")
                 .share_role("viewer", "view")
                 .share_role("editor", "edit")
+        }
+
+        /// An issuer that counts its calls and returns a distinct token each time.
+        #[derive(Default)]
+        struct FakeIssuer(std::sync::atomic::AtomicUsize);
+
+        impl LinkTokenIssuer for FakeIssuer {
+            fn issue<'a>(
+                &'a self,
+                _: HouseholdId,
+                _: &'a GlobalId,
+                _: &'a stube_sdk::Scopes,
+            ) -> BoxFuture<'a, Result<stube_sdk::IssuedToken, Problem>> {
+                Box::pin(async move {
+                    let serial = self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+                    Ok(stube_sdk::IssuedToken::new(
+                        format!("token-{serial}"),
+                        OffsetDateTime::now_utc() + Duration::minutes(10),
+                    ))
+                })
+            }
         }
 
         /// The core: the authorization built-ins and its REST routes.
@@ -177,6 +199,7 @@ mod links {
         fn api(db: &stube_db::Db, tokens: Tokens, known: GlobalId) -> Router {
             let db = db.clone();
             let handle = stube_authz::http::ApiHandle::default();
+            let issuer = Arc::new(FakeIssuer::default());
             let builtins = stube_authz::builtins::builtins();
             let folder = folder_type();
             let mut definitions: Vec<(&'static str, &AuthzTypeDef)> =
@@ -188,7 +211,9 @@ mod links {
             handle.set(
                 stube_authz::http::Api::new(engine)
                     .with_objects(Arc::new(Catalog(known)))
-                    .with_public_url("https://stube.test".to_owned()),
+                    .with_public_url("https://stube.test".to_owned())
+                    .with_db(db.clone())
+                    .with_link_issuer(issuer),
             );
             let mut registry = Registry::default();
             registry.provide(stube_sdk::Capability::Db);
@@ -337,10 +362,22 @@ mod links {
             key: Option<&str>,
             body: Option<String>,
         ) -> (StatusCode, String) {
-            let mut request = Request::builder()
-                .method(method)
-                .uri(path)
-                .header(header::AUTHORIZATION, "Bearer alice");
+            send_as(fixture, true, method, path, key, body).await
+        }
+
+        /// Sends with `Authorization` when `authenticated`; redemption is anonymous.
+        async fn send_as(
+            fixture: &Fixture,
+            authenticated: bool,
+            method: Method,
+            path: &str,
+            key: Option<&str>,
+            body: Option<String>,
+        ) -> (StatusCode, String) {
+            let mut request = Request::builder().method(method).uri(path);
+            if authenticated {
+                request = request.header(header::AUTHORIZATION, "Bearer alice");
+            }
             if let Some(key) = key {
                 request = request.header("Idempotency-Key", format!("\"{key}\""));
             }
@@ -408,6 +445,51 @@ mod links {
                 .unwrap();
             assert_eq!(rows, 1, "one link exists");
             tx.commit().await.unwrap();
+        }
+
+        #[tokio::test]
+        async fn idempotency_key_ignored_on_redeem() {
+            let fx = fixture().await;
+            let object = GlobalId::from_parts("files", "folder", fx.object).unwrap();
+            let body = serde_json::json!({
+                "object": object.to_string(),
+                "role": "viewer",
+            })
+            .to_string();
+            let (created, created_body) =
+                send(&fx, Method::POST, "/api/v1/share-links", None, Some(body)).await;
+            assert_eq!(created, StatusCode::CREATED, "{created_body}");
+            let created: serde_json::Value = serde_json::from_str(&created_body).unwrap();
+            let token = created["token"].as_str().unwrap();
+
+            let redeem = serde_json::json!({ "token": token }).to_string();
+            let (first, first_body) = send_as(
+                &fx,
+                false,
+                Method::POST,
+                "/api/v1/share-links/redeem",
+                Some("redeem"),
+                Some(redeem.clone()),
+            )
+            .await;
+            let (second, second_body) = send_as(
+                &fx,
+                false,
+                Method::POST,
+                "/api/v1/share-links/redeem",
+                Some("redeem"),
+                Some(redeem),
+            )
+            .await;
+
+            assert_eq!(first, StatusCode::OK, "{first_body}");
+            assert_eq!(second, StatusCode::OK, "{second_body}");
+            let first: serde_json::Value = serde_json::from_str(&first_body).unwrap();
+            let second: serde_json::Value = serde_json::from_str(&second_body).unwrap();
+            assert_ne!(
+                first["access_token"], second["access_token"],
+                "an Idempotency-Key must not replay a redemption"
+            );
         }
 
         #[tokio::test]

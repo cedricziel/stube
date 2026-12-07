@@ -50,6 +50,10 @@ pub struct Api {
     objects: Option<Arc<dyn crate::shares::ShareObjects>>,
     /// The instance's public URL, for the links it hands out.
     public_url: Option<String>,
+    /// The database, for the link lookup that runs outside any household.
+    db: Option<stube_db::Db>,
+    /// The token issuer identity implements; redemption answers `not-ready` without it.
+    issuer: Option<Arc<dyn stube_sdk::LinkTokenIssuer>>,
 }
 
 impl std::fmt::Debug for Api {
@@ -66,6 +70,8 @@ impl Api {
             engine,
             objects: None,
             public_url: None,
+            db: None,
+            issuer: None,
         }
     }
 
@@ -91,6 +97,42 @@ impl Api {
     pub fn public_url(&self) -> Result<&str, Problem> {
         self.public_url
             .as_deref()
+            .ok_or_else(|| Problem::core(CoreProblem::NotReady))
+    }
+
+    /// The database, for the link lookup.
+    #[must_use]
+    pub fn with_db(mut self, db: stube_db::Db) -> Self {
+        self.db = Some(db);
+        self
+    }
+
+    /// The link token issuer identity provides.
+    #[must_use]
+    pub fn with_link_issuer(mut self, issuer: Arc<dyn stube_sdk::LinkTokenIssuer>) -> Self {
+        self.issuer = Some(issuer);
+        self
+    }
+
+    /// The database, or `not-ready` before the core filled it.
+    ///
+    /// # Errors
+    ///
+    /// `not-ready` while the core has not started.
+    pub fn db(&self) -> Result<&stube_db::Db, Problem> {
+        self.db
+            .as_ref()
+            .ok_or_else(|| Problem::core(CoreProblem::NotReady))
+    }
+
+    /// The link token issuer, or `not-ready` before identity provided it.
+    ///
+    /// # Errors
+    ///
+    /// `not-ready` while no issuer is registered.
+    pub fn link_issuer(&self) -> Result<&Arc<dyn stube_sdk::LinkTokenIssuer>, Problem> {
+        self.issuer
+            .as_ref()
             .ok_or_else(|| Problem::core(CoreProblem::NotReady))
     }
 
