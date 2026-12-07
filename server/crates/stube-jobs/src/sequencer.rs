@@ -34,6 +34,9 @@ const LOCK: &str = "stube.events.sequencer";
 /// How long an idle sequencer sleeps before it looks again.
 pub const POLL: Duration = Duration::from_secs(1);
 
+/// How long it waits while an unsequenced event is blocked by an open transaction.
+pub const BLOCKED_POLL: Duration = Duration::from_millis(100);
+
 /// Assigns positions to every event that can no longer be overtaken, in transaction-id
 /// order, together with its household's dense `household_position`, and wakes the
 /// router. Returns how many it sequenced; none when another process is the leader or
@@ -140,12 +143,19 @@ pub async fn run_sequencer(db: Db, metrics: EventMetrics, mut stop: watch::Recei
                 }
             }
         }
-        if let Err(error) = metrics.refresh_lag(&db).await {
-            tracing::warn!(%error, "refreshing the sequencer lag failed");
-        }
+        // Ready-but-blocked events (an open transaction holds the horizon) must be picked
+        // up promptly: the notification that woke this pass will not come again.
+        let blocked = match metrics.refresh_lag(&db).await {
+            Ok(lag) => lag > 0.0,
+            Err(error) => {
+                tracing::warn!(%error, "refreshing the sequencer lag failed");
+                false
+            }
+        };
+        let wait = if blocked { BLOCKED_POLL } else { POLL };
         tokio::select! {
             () = wakeup(&mut listener) => {}
-            () = tokio::time::sleep(POLL) => {}
+            () = tokio::time::sleep(wait) => {}
             changed = stop.changed() => if changed.is_err() || *stop.borrow() { return },
         }
     }
