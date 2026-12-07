@@ -26,8 +26,12 @@ LITERAL_COLOR = re.compile(
 )
 PALETTE = re.compile(r"\bColors\.")
 LITERAL_TEXT_SIZE = re.compile(r"\bTextStyle\([^)]*?fontSize:\s*[0-9]", re.S)
+# The only digit a spacing role may sit next to is a `?? 0` fallback, which is blanked first;
+# every other number, signed or not, is a literal inset.
+FALLBACK_ZERO = re.compile(r"\?\?\s*0(?:\.0+)?")
 LITERAL_EDGES = re.compile(
-    r"\bEdgeInsets\.(?:all|symmetric|only|fromLTRB)\([^)]*?[0-9]", re.S
+    r"\bEdgeInsets\.(?:all|symmetric|only|fromLTRB)\([^)]*?(?<![A-Za-z_0-9])[-+]?[0-9]",
+    re.S,
 )
 
 RULES: tuple[tuple[re.Pattern[str], str], ...] = (
@@ -43,7 +47,9 @@ def code_of(text: str) -> str:
     def blank(match: re.Match[str]) -> str:
         return re.sub(r"[^\n]", " ", match.group(0))
 
-    return STRING.sub(blank, LINE_COMMENT.sub(blank, text))
+    return FALLBACK_ZERO.sub(
+        blank, STRING.sub(blank, LINE_COMMENT.sub(blank, text))
+    )
 
 
 def findings(path: str, text: str) -> list[str]:

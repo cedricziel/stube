@@ -18,6 +18,8 @@ final title = TextStyle(fontSize: 16);
 final body = TextStyle(fontFamily: 'Inter', fontSize: 14.5);
 final padding = EdgeInsets.all(8);
 final sides = EdgeInsets.symmetric(horizontal: 4);
+final negated = EdgeInsets.only(left: -4);
+final falsy = EdgeInsets.all(tokens.space.xs ?? 8);
 """
 
 TOKENS = """\
@@ -25,6 +27,7 @@ final accent = tokens.color.accent;
 final wrapped = Color(StubeColors.light.accent);
 final title = TextStyle(fontSize: tokens.type.title.size);
 final padding = EdgeInsets.all(tokens.space.xs);
+final fallback = EdgeInsets.all(tokens.space.xs ?? 0);
 """
 
 
@@ -41,6 +44,8 @@ class AppVisualsTest(unittest.TestCase):
                 "`Colors.`; name a token role",
                 "a literal `fontSize`; use a type role",
                 "a literal `fontSize`; use a type role",
+                "literal `EdgeInsets`; use a spacing role",
+                "literal `EdgeInsets`; use a spacing role",
                 "literal `EdgeInsets`; use a spacing role",
                 "literal `EdgeInsets`; use a spacing role",
             ],
@@ -91,7 +96,7 @@ class AppVisualsTest(unittest.TestCase):
 
             problems = check_dart_visuals.check(root)
 
-        self.assertEqual(len(problems), 6)
+        self.assertEqual(len(problems), 8)
         self.assertTrue(
             all(problem.startswith("clients/apps/photos/lib/page.dart") for problem in problems)
         )
