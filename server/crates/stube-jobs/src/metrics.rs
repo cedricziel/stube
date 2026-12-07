@@ -1,6 +1,7 @@
 //! The job system's metrics, registered under the core's name.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -164,5 +165,52 @@ impl JobMetrics {
             }
         }
         Ok(())
+    }
+}
+
+/// The event system's metrics (D10).
+#[derive(Debug, Clone, Default)]
+pub struct EventMetrics {
+    /// Age in seconds of the oldest unsequenced event
+    /// (`stube_events_sequencer_lag_seconds`).
+    sequencer_lag: Gauge<f64, AtomicU64>,
+}
+
+impl EventMetrics {
+    /// Registers the metrics in the server's registry.
+    pub fn register(&self, shared: &SharedMetrics) {
+        shared.register(
+            "core",
+            "stube_events_sequencer_lag_seconds",
+            "Age of the oldest event no sequencing transaction has positioned yet.",
+            self.sequencer_lag.clone(),
+        );
+    }
+
+    /// The last measured sequencer lag, in seconds.
+    #[must_use]
+    pub fn lag(&self) -> f64 {
+        self.sequencer_lag.get()
+    }
+
+    /// Re-reads the age of the oldest unsequenced event and returns it (0 when every
+    /// committed event has a position). An open writing transaction holds the horizon,
+    /// so its producers' events age until it ends (D7).
+    ///
+    /// # Errors
+    ///
+    /// The database failed.
+    pub async fn refresh_lag(&self, db: &Db) -> Result<f64, stube_db::DbError> {
+        let mut tx = db.instance_tx().await?;
+        let lag: f64 = sqlx::query_scalar(
+            "SELECT coalesce(extract(epoch FROM now() - min(created_at)), 0)::float8 \
+             FROM core.events WHERE position IS NULL",
+        )
+        .fetch_one(tx.conn())
+        .await?;
+        tx.commit().await?;
+        let lag = lag.max(0.0);
+        self.sequencer_lag.set(lag);
+        Ok(lag)
     }
 }

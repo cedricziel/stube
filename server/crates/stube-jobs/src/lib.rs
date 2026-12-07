@@ -39,6 +39,8 @@ pub mod reaper;
 pub mod registry;
 pub mod runner;
 pub mod schedule;
+pub mod sequencer;
+mod wakeup;
 
 pub use enqueue::{ModuleJobs, enqueue_instance};
 pub use registry::{KindInfo, KindRegistry};
