@@ -122,15 +122,177 @@ describe("Sharing", () => {
     expect(Math.round(days)).toBe(7);
     // The list shows the link with its expiry, and it can be revoked.
     await waitFor(() => {
-      expect(sharing.textContent).toContain("Can view · Expires");
+      expect(sharing.textContent).toMatch(/View link\s*Expires/);
     });
     expect(button(sharing, "Revoke link")).toBeDefined();
 
-    // Shown once: another file and back, and the URL is gone.
+    // Shown once: close the details and open them again, and the URL is gone.
     fireEvent.click(button(el, "Close details") ?? el);
     const again = await sharingOf(el);
     expect(again.querySelector("input[readonly]")).toBeNull();
-    expect(again.textContent).toContain("Can view · Expires");
+    expect(again.textContent).toMatch(/View link\s*Expires/);
+  });
+
+  it("share_with_member_grants_the_role", async () => {
+    let shared: unknown = null;
+    const { el } = open({
+      "POST /api/v1/authz/check": { allowed: true },
+      [`GET /api/v1/shares?object=${object}&limit=200`]: () =>
+        Response.json({
+          items: shared
+            ? [
+                {
+                  id: SHARE,
+                  object: REPORT.id,
+                  subject: GRACE,
+                  role: "viewer",
+                  expires_at: null,
+                  created_by: GRACE,
+                },
+              ]
+            : [],
+          next_cursor: null,
+        }),
+      [`GET /api/v1/share-links?object=${object}&limit=200`]: {
+        items: [],
+        next_cursor: null,
+      },
+      "GET /api/v1/household/members?limit=200": {
+        items: [{ id: GRACE, display_name: "Grace", role: "member" }],
+        next_cursor: null,
+      },
+      "POST /api/v1/shares": async (request: Request) => {
+        shared = await request.json();
+        return Response.json({ id: SHARE }, { status: 201 });
+      },
+    });
+    const sharing = await sharingOf(el);
+    const share = await waitFor(() => {
+      const found = button(sharing, "Share");
+      if (!found) throw new Error("no Share button");
+      return found;
+    });
+    // Grace is the only other member, so she is picked already.
+    fireEvent.click(share);
+    await waitFor(() => {
+      expect(shared).toEqual({
+        object: REPORT.id,
+        subject: GRACE,
+        role: "viewer",
+      });
+    });
+    await waitFor(() => {
+      expect(button(sharing, "Remove access")).toBeDefined();
+    });
+  });
+
+  it("grant_failure_shows_the_problem_detail", async () => {
+    const { el, ctx } = open({
+      "POST /api/v1/authz/check": { allowed: true },
+      [`GET /api/v1/shares?object=${object}&limit=200`]: {
+        items: [],
+        next_cursor: null,
+      },
+      [`GET /api/v1/share-links?object=${object}&limit=200`]: {
+        items: [],
+        next_cursor: null,
+      },
+      "GET /api/v1/household/members?limit=200": {
+        items: [{ id: GRACE, display_name: "Grace", role: "member" }],
+        next_cursor: null,
+      },
+      "POST /api/v1/shares": problem(
+        403,
+        "urn:stube:problem:forbidden",
+        "Forbidden",
+        { detail: "Only the space's owner shares its folders." },
+      ),
+    });
+    const sharing = await sharingOf(el);
+    const share = await waitFor(() => {
+      const found = button(sharing, "Share");
+      if (!found) throw new Error("no Share button");
+      return found;
+    });
+    fireEvent.click(share);
+    await waitFor(() => {
+      expect(ctx.calls.toast.at(-1)?.message).toBe(
+        "The item could not be shared: Forbidden — Only the space's owner shares its folders.",
+      );
+    });
+  });
+
+  it("share_stays_pending_until_the_list_refreshes", async () => {
+    let granted = false;
+    let release: (() => void) | undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = () => {
+        resolve();
+      };
+    });
+    let reads = 0;
+    const { el } = open({
+      "POST /api/v1/authz/check": { allowed: true },
+      // The panel's own first read answers at once; the refresh after the grant waits.
+      [`GET /api/v1/shares?object=${object}&limit=200`]: async () => {
+        reads += 1;
+        if (reads > 1) await gate;
+        return Response.json({
+          items: granted
+            ? [
+                {
+                  id: SHARE,
+                  object: REPORT.id,
+                  subject: GRACE,
+                  role: "viewer",
+                  expires_at: null,
+                  created_by: GRACE,
+                },
+              ]
+            : [],
+          next_cursor: null,
+        });
+      },
+      [`GET /api/v1/share-links?object=${object}&limit=200`]: {
+        items: [],
+        next_cursor: null,
+      },
+      "GET /api/v1/household/members?limit=200": {
+        items: [{ id: GRACE, display_name: "Grace", role: "member" }],
+        next_cursor: null,
+      },
+      "POST /api/v1/shares": () => {
+        granted = true;
+        return Response.json({ id: SHARE }, { status: 201 });
+      },
+    });
+    const sharing = await sharingOf(el);
+    const share = await waitFor(() => {
+      const found = button(sharing, "Share");
+      if (!found) throw new Error("no Share button");
+      return found;
+    });
+    fireEvent.click(share);
+
+    // The grant is posted; while the list is on its way the button stays busy, so a second
+    // click cannot share twice.
+    await waitFor(() => {
+      expect(granted).toBe(true);
+    });
+    // A macrotask later the POST's answer has settled; the refresh is still on its way.
+    await new Promise((resolve) => {
+      setTimeout(resolve, 0);
+    });
+    expect(reads).toBe(2);
+    expect(share.getAttribute("aria-busy")).toBe("true");
+    expect(button(sharing, "Remove access")).toBeUndefined();
+
+    release?.();
+    await waitFor(() => {
+      expect(button(sharing, "Remove access")).toBeDefined();
+    });
+    // Grace has a share now, so she is no longer offered.
+    expect(button(sharing, "Share")).toBeUndefined();
   });
 
   it("share_actions_hidden_without_share_permission", async () => {

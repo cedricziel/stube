@@ -4,13 +4,16 @@
   import {
     type Share,
     type ShareLink,
+    type Member,
     allowed,
     createLink,
+    listMembers,
+    share as grant,
     objectLinks,
     objectShares,
-    toProblem,
     unshare,
   } from "./api.ts";
+  import { ProblemError } from "@stube/sdk";
   import type { Formats } from "./format.ts";
   import { untrack } from "svelte";
 
@@ -48,6 +51,21 @@
   /** The link just created; its URL is shown here once and never listed again. */
   let created = $state<{ id: string; url: string } | null>(null);
   let days = $state("7");
+  /** Members other than the caller, to share with. */
+  let members = $state.raw<readonly Member[] | "failed">([]);
+  /** Members who don't have a share of their own yet. */
+  const candidates = $derived.by(() => {
+    if (members === "failed" || typeof access !== "object" || !access)
+      return [];
+    const have = new Set(access.shares.map((s) => s.subject));
+    return members.filter((m) => !have.has(m.id));
+  });
+  let picked = $state<string | undefined>();
+  const person = $derived(
+    candidates.some((m) => m.id === picked) ? picked : candidates[0]?.id,
+  );
+  let role = $state("viewer");
+  let sharing = $state(false);
   let busy = $state(false);
   /** Ids being removed, so a second click doesn't send a second delete. */
   let removing = $state<ReadonlySet<string>>(new Set());
@@ -77,8 +95,19 @@
     void (async () => {
       const canShare = await allowed(ctx.api, "share", object, signal);
       if (!canShare) return NONE;
+      // The member list only feeds the picker; without it, links still work.
+      void listMembers(ctx.api, signal).then(
+        (all) => {
+          members = all.filter((m) => m.id !== ctx.session.accountId);
+        },
+        (error: unknown) => {
+          if (signal.aborted) return;
+          console.error(error);
+          members = "failed";
+        },
+      );
       const [shares, links] = await Promise.all([
-        objectShares(ctx.api, object, signal),
+        objectShares(ctx.api, object, signal).then(visible),
         objectLinks(ctx.api, object, signal),
       ]);
       return { canShare, shares, links, names: await names(shares) };
@@ -94,18 +123,39 @@
     );
   });
 
+  /** Says why `action` failed, with the problem's title and, when it adds something, its detail. */
+  function failed(error: unknown, action: string): void {
+    if (signal.aborted) return;
+    console.error(error);
+    let reason = ".";
+    if (error instanceof ProblemError) {
+      // The UI guidance asks for both; a detail that repeats the title is said once.
+      const detail = error.detail?.trim();
+      reason =
+        detail === undefined || detail === "" || detail === error.title
+          ? `: ${error.title}`
+          : `: ${error.title} — ${detail}`;
+    }
+    ctx.toast(`${action}${reason}`, { kind: "error" });
+  }
+
+  /** The latest reload of each list; an older answer that arrives later is dropped. */
+  const latest = { shares: 0, "share-links": 0 };
+
   /** Lists again only what a change touched; a failure leaves the list as it was. */
   async function reload(kind: "shares" | "share-links"): Promise<void> {
+    const mine = ++latest[kind];
     try {
       if (kind === "share-links") {
         const links = await objectLinks(ctx.api, object, signal);
         // Read `access` after the wait, so a change that finished meanwhile is kept.
-        if (typeof access === "object" && access) access = { ...access, links };
+        if (mine === latest[kind] && typeof access === "object" && access)
+          access = { ...access, links };
         return;
       }
-      const shares = await objectShares(ctx.api, object, signal);
+      const shares = visible(await objectShares(ctx.api, object, signal));
       const named = await names(shares);
-      if (typeof access === "object" && access)
+      if (mine === latest[kind] && typeof access === "object" && access)
         access = { ...access, shares, names: named };
     } catch (error) {
       if (!signal.aborted) console.error(error);
@@ -120,12 +170,25 @@
       const link = await createLink(ctx.api, object, "viewer", expires, signal);
       created = { id: link.id, url: link.url };
     } catch (error) {
-      ctx.toast(toProblem(error).title, { kind: "error" });
+      failed(error, "The link could not be created");
       return;
     } finally {
       busy = false;
     }
     await reload("share-links");
+  }
+
+  async function shareWith(subject: string): Promise<void> {
+    sharing = true;
+    try {
+      await grant(ctx.api, object, subject, role, signal);
+      // Busy until the list knows: meanwhile the person still looks shareable.
+      await reload("shares");
+    } catch (error) {
+      failed(error, "The item could not be shared");
+    } finally {
+      sharing = false;
+    }
   }
 
   async function remove(
@@ -138,13 +201,17 @@
       await unshare(ctx.api, kind, id, signal);
       if (created?.id === id) created = null;
     } catch (error) {
-      ctx.toast(toProblem(error).title, { kind: "error" });
+      failed(error, "Access could not be removed");
       return;
     } finally {
       removing = new Set([...removing].filter((r) => r !== id));
     }
     await reload(kind);
   }
+
+  /** Shares without link subjects: links are listed on their own. */
+  const visible = (shares: readonly Share[]): Share[] =>
+    shares.filter((s) => !s.subject?.startsWith("stube:core:link:"));
 
   /** Who a share names; a household share says which of its members. */
   function subjectOf(share: Share, names: ReadonlyMap<string, string>): string {
@@ -206,11 +273,11 @@
           <ul>
             {#each access.links as link (link.id)}
               <li>
-                <span class="who">Link</span>
+                <span class="who">View link</span>
                 <span class="meta">
-                  {ROLES[link.role] ?? link.role}{link.expires_at
-                    ? ` · Expires ${formats.date(link.expires_at)}`
-                    : ""}
+                  {link.expires_at
+                    ? `Expires ${formats.date(link.expires_at)}`
+                    : "Never expires"}
                 </span>
                 <IconButton
                   label="Revoke link"
@@ -229,6 +296,40 @@
             <TextField label="New link" value={url} readonly />
             <Button onclick={() => void copy(url)}>Copy link</Button>
             <p class="note">Copy it now: the link is shown only once.</p>
+          </div>
+        {/if}
+        {#if members === "failed"}
+          <p class="note">Household members could not be loaded.</p>
+        {:else if candidates.length > 0}
+          <div class="create">
+            <Select
+              label="Person"
+              options={candidates.map((m) => ({
+                value: m.id,
+                label: m.display_name,
+              }))}
+              value={person}
+              onchange={(id: string) => {
+                picked = id;
+              }}
+            />
+            <Select
+              label="Access"
+              options={Object.entries(ROLES).map(([value, label]) => ({
+                value,
+                label,
+              }))}
+              bind:value={role}
+            />
+            <Button
+              loading={sharing}
+              disabled={person === undefined}
+              onclick={() => {
+                if (person) void shareWith(person);
+              }}
+            >
+              Share
+            </Button>
           </div>
         {/if}
         <div class="create">
@@ -260,10 +361,17 @@
     margin: 0 0 var(--space-3);
     padding: 0;
   }
+  /* Who on the first line, the access below, the remove button beside both. */
   li {
-    display: flex;
+    display: grid;
+    grid-template-columns: 1fr auto;
     align-items: center;
-    gap: var(--space-2);
+    column-gap: var(--space-2);
+    padding-block: var(--space-1);
+  }
+  li > :global(:last-child) {
+    grid-column: 2;
+    grid-row: 1 / span 2;
   }
   .who {
     flex: 1;
