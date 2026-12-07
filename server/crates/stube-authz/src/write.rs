@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 use sqlx::PgConnection;
 use stube_sdk::authz::{AuthzError, ObjectRef, SubjectRef, SubjectType, TupleKey, TupleWrite};
 use stube_sdk::problem::FieldError;
+use stube_sdk::scope::{Actor, TxScope};
 use stube_sdk::{HouseholdId, HouseholdTx, Principal, PrincipalKind};
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -39,6 +40,16 @@ impl AuditActor {
             actor_type,
             actor_id,
             client_id: principal.client_id().map(|c| c.as_str().to_owned()),
+        }
+    }
+
+    /// The module behind a scoped write or removal (files design D24): no account, the
+    /// client names the module.
+    pub(crate) fn system(module: &str) -> Self {
+        Self {
+            actor_type: "system",
+            actor_id: None,
+            client_id: Some(format!("module:{module}")),
         }
     }
 }
@@ -133,16 +144,20 @@ fn validate(
     Ok(())
 }
 
-/// Checks the actor and every tuple before anything changes, and returns the
-/// removals that are not re-added in the same write.
+/// Checks the actor (when a principal acts) and every tuple before anything changes,
+/// and returns the removals that are not re-added in the same write. A `None`
+/// `principal` is a scoped write or removal from a job or event, already checked
+/// against its module and household (D24).
 fn validate_write<'a>(
     schema: &CompiledSchema,
     household: HouseholdId,
-    actor: &Principal,
+    principal: Option<&Principal>,
     add: &[TupleWrite],
     remove: &'a [TupleKey],
 ) -> Result<Vec<&'a TupleKey>, AuthzError> {
-    check_actor(actor, household)?;
+    if let Some(actor) = principal {
+        check_actor(actor, household)?;
+    }
     let now = OffsetDateTime::now_utc();
     let mut errors = Vec::new();
     for (i, w) in add.iter().enumerate() {
@@ -154,7 +169,9 @@ fn validate_write<'a>(
                 format!("{pointer}/expires_at"),
                 "the expiry is in the past",
             ));
-        } else if actor.kind() == PrincipalKind::Link && is_share_role(schema, &w.key) {
+        } else if principal.is_some_and(|actor| {
+            actor.kind() == PrincipalKind::Link && is_share_role(schema, &w.key)
+        }) {
             // Share links never share further (D9); modules still write structural
             // tuples, such as `parent`, for objects a link editor creates.
             return Err(AuthzError::Forbidden);
@@ -233,10 +250,51 @@ pub async fn write(
     remove: &[TupleKey],
 ) -> Result<Changed, AuthzError> {
     let household = tx.household();
-    let remove = validate_write(schema, household, actor, add, remove)?;
+    let remove = validate_write(schema, household, Some(actor), add, remove)?;
+    write_validated(tx, schema, &AuditActor::of(actor), &remove, add).await
+}
 
+/// [`write()`] for a job or event scope of the transaction's household (files design
+/// D24): every written or removed tuple's object must belong to `module`, and the audit
+/// rows say `system` with client `module:<id>`. Nothing is written otherwise.
+///
+/// # Errors
+///
+/// [`AuthzError::Forbidden`] for a request scope, another household's scope or a
+/// foreign object type; otherwise as [`write()`].
+pub async fn write_scoped(
+    tx: &mut HouseholdTx,
+    schema: &CompiledSchema,
+    module: &str,
+    scope: &TxScope,
+    add: &[TupleWrite],
+    remove: &[TupleKey],
+) -> Result<Changed, AuthzError> {
+    let household = tx.household();
+    check_scope(scope, household)?;
+    if !add
+        .iter()
+        .all(|write| is_own_type(module, &write.key.object.type_name))
+        || !remove
+            .iter()
+            .all(|key| is_own_type(module, &key.object.type_name))
+    {
+        return Err(AuthzError::Forbidden);
+    }
+    let remove = validate_write(schema, household, None, add, remove)?;
+    write_validated(tx, schema, &AuditActor::system(module), &remove, add).await
+}
+
+/// Applies removals and additions already validated, auditing each real change.
+async fn write_validated(
+    tx: &mut HouseholdTx,
+    schema: &CompiledSchema,
+    actor: &AuditActor,
+    remove: &[&TupleKey],
+    add: &[TupleWrite],
+) -> Result<Changed, AuthzError> {
+    let household = tx.household();
     lock_household(tx.conn(), household).await?;
-    let actor = AuditActor::of(actor);
     let mut changed = Changed::default();
     for key in remove {
         let removed: Option<Option<OffsetDateTime>> = sqlx::query_scalar(
@@ -262,7 +320,7 @@ pub async fn write(
                 key,
                 expires_at,
             };
-            audit(tx.conn(), household, &actor, &entry).await?;
+            audit(tx.conn(), household, actor, &entry).await?;
             changed.note(key);
         }
     }
@@ -300,12 +358,28 @@ pub async fn write(
                 key,
                 expires_at: write.expires_at,
             };
-            audit(tx.conn(), household, &actor, &entry).await?;
+            audit(tx.conn(), household, actor, &entry).await?;
             changed.note(key);
         }
     }
     bump(tx.conn(), schema, household, &changed).await?;
     Ok(changed)
+}
+
+/// Refuses a scope that is not a job or event of `household`; a request scope keeps
+/// using the principal methods.
+fn check_scope(scope: &TxScope, household: HouseholdId) -> Result<(), AuthzError> {
+    match scope.actor() {
+        Actor::Job(_) | Actor::Event(_) if scope.household() == household => Ok(()),
+        _ => Err(AuthzError::Forbidden),
+    }
+}
+
+/// Whether `object_type` is one of `module`'s own types, `<module>/<type>`.
+fn is_own_type(module: &str, object_type: &str) -> bool {
+    object_type
+        .split_once('/')
+        .is_some_and(|(owner, _)| owner == module)
 }
 
 /// Removes every tuple naming `object` as object or subject, auditing each, and moves
@@ -323,9 +397,40 @@ pub async fn remove_object(
     actor: &Principal,
     object: &ObjectRef,
 ) -> Result<Changed, AuthzError> {
+    check_actor(actor, tx.household())?;
+    remove_object_as(tx, schema, &AuditActor::of(actor), object).await
+}
+
+/// [`remove_object`] for a job or event scope of the transaction's household (files
+/// design D24), whose `object` must belong to `module`. The audit rows say `system`
+/// with client `module:<id>`.
+///
+/// # Errors
+///
+/// [`AuthzError::Forbidden`] for a request scope, another household's scope or a
+/// foreign object type; otherwise as [`remove_object`].
+pub async fn remove_object_scoped(
+    tx: &mut HouseholdTx,
+    schema: &CompiledSchema,
+    module: &str,
+    scope: &TxScope,
+    object: &ObjectRef,
+) -> Result<Changed, AuthzError> {
+    check_scope(scope, tx.household())?;
+    if !is_own_type(module, &object.type_name) {
+        return Err(AuthzError::Forbidden);
+    }
+    remove_object_as(tx, schema, &AuditActor::system(module), object).await
+}
+
+async fn remove_object_as(
+    tx: &mut HouseholdTx,
+    schema: &CompiledSchema,
+    actor: &AuditActor,
+    object: &ObjectRef,
+) -> Result<Changed, AuthzError> {
     let household = tx.household();
     let invalid = |detail: &str| AuthzError::Invalid(vec![FieldError::new("/object", detail)]);
-    check_actor(actor, household)?;
     if schema.get(&object.type_name).is_none() {
         return Err(invalid("the object type is not declared"));
     }
@@ -356,7 +461,6 @@ pub async fn remove_object(
     .fetch_all(tx.conn())
     .await
     .map_err(internal)?;
-    let actor = AuditActor::of(actor);
     let mut changed = Changed::default();
     let keys: Vec<(TupleKey, Option<OffsetDateTime>)> = removed
         .iter()
@@ -365,7 +469,7 @@ pub async fn remove_object(
     for (key, _) in &keys {
         changed.note(key);
     }
-    audit_removed(tx.conn(), household, &actor, &keys).await?;
+    audit_removed(tx.conn(), household, actor, &keys).await?;
     bump(tx.conn(), schema, household, &changed).await?;
     // Removing an object changes what exists, so sync states reset even without
     // tuples (D16); `bump` moved the epoch already when a visibility tuple went.
@@ -578,6 +682,7 @@ pub(crate) async fn bump_epoch(
 #[cfg(test)]
 mod tests {
     use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
+    use stube_sdk::scope::TxScope;
     use stube_sdk::{HouseholdTx, Principal};
     use time::{Duration, OffsetDateTime};
     use uuid::Uuid;
@@ -1404,5 +1509,129 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!(revisions, ["files/note"]);
+    }
+
+    #[tokio::test]
+    async fn scan_job_writes_parent_tuple_audited_as_system() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let schema = test_schema();
+        let mut tx = fx.tx(h).await;
+        let (child, parent) = (folder(), folder());
+        let add = [TupleWrite::permanent(TupleKey::new(
+            child,
+            "parent",
+            SubjectRef::new("files/folder", parent.id),
+        ))];
+        let scope = TxScope::for_job(h, "files.mount-scan");
+
+        super::write_scoped(&mut tx, &schema, "files", &scope, &add, &[])
+            .await
+            .unwrap();
+
+        let (actor_type, actor_id, client_id, created_by): (
+            String,
+            Option<Uuid>,
+            Option<String>,
+            Option<Uuid>,
+        ) = sqlx::query_as(
+            "SELECT a.actor_type, a.actor_id, a.client_id, t.created_by \
+               FROM core.authz_audit a, core.authz_tuples t",
+        )
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        assert_eq!(actor_type, "system");
+        assert_eq!(actor_id, None);
+        assert_eq!(client_id.as_deref(), Some("module:files"));
+        assert_eq!(created_by, None);
+        assert_eq!(audit_actions(&mut tx).await, ["tuple.added"]);
+    }
+
+    #[tokio::test]
+    async fn scoped_write_on_foreign_type_is_forbidden() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let schema = test_schema();
+        let mut tx = fx.tx(h).await;
+        let add = [TupleWrite::permanent(TupleKey::new(
+            folder(),
+            "owner",
+            account(),
+        ))];
+        let scope = TxScope::for_job(h, "photos.ingest");
+
+        let result = super::write_scoped(&mut tx, &schema, "photos", &scope, &add, &[]).await;
+
+        assert!(matches!(result, Err(stube_sdk::AuthzError::Forbidden)));
+        assert_eq!(count(&mut tx, "authz_tuples").await, 0);
+        assert_eq!(count(&mut tx, "authz_audit").await, 0);
+    }
+
+    #[tokio::test]
+    async fn scoped_write_with_request_scope_is_forbidden() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let schema = test_schema();
+        let mut tx = fx.tx(h).await;
+        let add = [TupleWrite::permanent(TupleKey::new(
+            folder(),
+            "owner",
+            account(),
+        ))];
+        let scope = TxScope::from_principal(&actor(h)).unwrap();
+
+        let result = super::write_scoped(&mut tx, &schema, "files", &scope, &add, &[]).await;
+
+        assert!(matches!(result, Err(stube_sdk::AuthzError::Forbidden)));
+        assert_eq!(count(&mut tx, "authz_tuples").await, 0);
+    }
+
+    #[tokio::test]
+    async fn scoped_write_of_other_household_scope_is_refused() {
+        let fx = Fixture::new().await;
+        let (h, other) = (fx.household("H").await, fx.household("Other").await);
+        let schema = test_schema();
+        let mut tx = fx.tx(h).await;
+        let add = [TupleWrite::permanent(TupleKey::new(
+            folder(),
+            "owner",
+            account(),
+        ))];
+        let scope = TxScope::for_job(other, "files.mount-scan");
+
+        let result = super::write_scoped(&mut tx, &schema, "files", &scope, &add, &[]).await;
+
+        assert!(matches!(result, Err(stube_sdk::AuthzError::Forbidden)));
+        assert_eq!(count(&mut tx, "authz_tuples").await, 0);
+    }
+
+    #[tokio::test]
+    async fn scoped_remove_object_revokes_links_and_bumps_epoch() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let schema = test_schema();
+        let mut tx = fx.tx(h).await;
+        let file = ObjectRef::new("files/folder", Uuid::now_v7());
+        let add = [
+            TupleWrite::permanent(TupleKey::new(
+                file.clone(),
+                "viewer",
+                SubjectRef::new("core/link", Uuid::now_v7()),
+            )),
+            TupleWrite::permanent(TupleKey::new(file.clone(), "owner", account())),
+        ];
+        super::write(&mut tx, &schema, &actor(h), &add, &[])
+            .await
+            .unwrap();
+        let before = epoch(&mut tx).await;
+        let scope = TxScope::for_job(h, "files.purge");
+
+        super::remove_object_scoped(&mut tx, &schema, "files", &scope, &file)
+            .await
+            .unwrap();
+
+        assert_eq!(count(&mut tx, "authz_tuples").await, 0);
+        assert!(epoch(&mut tx).await > before);
     }
 }

@@ -1,0 +1,58 @@
+// Blob storage (blob-storage design D1): content-addressed, household-scoped bytes
+// that modules reference from their own objects. The calling module, the transaction
+// and the principal are implicit in the host call context, so a WASM module cannot
+// act for another module or household.
+package stube:core@1.0.0;
+
+interface blobs-types {
+  use wasi:io/streams@0.2.0.{input-stream};
+  use authz-types.{timestamp};
+
+  // 64 lowercase hex characters.
+  type blob-hash = string;
+  // RFC 9110 byte ranges: `bounded` is `first`..=`last`, `suffix` the last n bytes.
+  variant byte-range { full, starting-at(u64), bounded(tuple<u64, u64>), suffix(u64) }
+  enum quota-scope { household, account, instance }
+  // `not-found` also covers a denied grant, so the caller learns nothing about who
+  // else holds the blob.
+  variant blob-error {
+    not-found,
+    foreign-owner,
+    range-not-satisfiable(u64),
+    insufficient-storage(quota-scope),
+    too-large(u64),
+    digest-mismatch,
+    corrupted,
+    backend(string),
+  }
+  record blob-meta {
+    hash: blob-hash,
+    size: u64,
+    sha256: list<u8>,
+    media-type: option<string>,
+    created-at: timestamp,
+  }
+  // Unforgeable proof that this module's handle stored `hash` in `household`.
+  resource put-receipt {
+    hash: func() -> blob-hash;
+    household: func() -> string;
+  }
+  variant grant { claim, via(string), receipt(borrow<put-receipt>) }
+  record blob-read { meta: blob-meta, first: u64, end: u64, body: input-stream }
+}
+
+interface blobs {                    // host import; needs the `blobs` capability
+  use blobs-types.{blob-error, blob-hash, blob-meta, blob-read, byte-range, grant, put-receipt};
+
+  put: func(body: input-stream, expect: option<blob-hash>, media-type: option<string>)
+    -> result<tuple<blob-meta, put-receipt>, blob-error>;
+  read: func(owner: string, hash: blob-hash, range: byte-range)
+    -> result<blob-read, blob-error>;
+  reference: func(hash: blob-hash, owner: string, grant: grant, hint: option<string>)
+    -> result<_, blob-error>;
+  // Jobs and event subscribers only; accepts only this module's `put-receipt` for the
+  // transaction's household and records no account, so the household pays.
+  reference-scoped: func(hash: blob-hash, owner: string, receipt: borrow<put-receipt>,
+                         hint: option<string>) -> result<_, blob-error>;
+  release: func(owner: string, hash: option<blob-hash>) -> result<u64, blob-error>;
+}

@@ -264,9 +264,9 @@ Requires: files group 2 ("Core: object content service"), authorization group 4 
 
 Requires: authorization group 3 ("Tuple store, RLS and writes"), blob-storage group 5 ("Reference, release and charges"), jobs-and-events group 1 ("Contracts in stube-sdk").
 
-- [ ] 34.1 Bind `ctx.authz()` to the calling module and add `Authz::write_scoped` and `remove_object_scoped` (job or event actor of the transaction's household, object types of the calling module only, `actor_type = 'system'`, client `module:<id>`); prove with `scan_job_writes_parent_tuple_audited_as_system`, `scoped_write_on_foreign_type_is_forbidden`, `scoped_write_with_request_scope_is_forbidden`, `scoped_write_of_other_household_scope_is_refused` and `scoped_remove_object_revokes_links_and_bumps_epoch`
-- [ ] 34.2 Add `Blobs::reference_scoped` accepting only a `PutReceipt` from the same module and household, charged to the household; prove with `job_put_then_reference_scoped_charges_household`, `reference_scoped_with_foreign_receipt_is_not_found` and `retried_job_reference_is_idempotent`
-- [ ] 34.3 Add the WIT mapping (`blobs.reference-scoped`, host-side dispatch of guest `authz.write` from job scopes) and update `.claude/skills/stube-module/SKILL.md` (scoped writes from jobs and subscribers); prove with `wit_documents_contain_reference_scoped` and `make spec-check` passing
+- [x] 34.1 Bind `ctx.authz()` to the calling module and add `Authz::write_scoped` and `remove_object_scoped` (job or event actor of the transaction's household, object types of the calling module only, `actor_type = 'system'`, client `module:<id>`); prove with `scan_job_writes_parent_tuple_audited_as_system`, `scoped_write_on_foreign_type_is_forbidden`, `scoped_write_with_request_scope_is_forbidden`, `scoped_write_of_other_household_scope_is_refused` and `scoped_remove_object_revokes_links_and_bumps_epoch`
+- [x] 34.2 Add `Blobs::reference_scoped` accepting only a `PutReceipt` from the same module and household, charged to the household; prove with `job_put_then_reference_scoped_charges_household`, `reference_scoped_with_foreign_receipt_is_not_found` and `retried_job_reference_is_idempotent`
+- [x] 34.3 Add the WIT mapping (`blobs.reference-scoped`, host-side dispatch of guest `authz.write` from job scopes) and update `.claude/skills/stube-module/SKILL.md` (scoped writes from jobs and subscribers); prove with `wit_documents_contain_reference_scoped` and `make spec-check` passing
 
 ## 35. Core: instance-admin routes and module instance settings
 
