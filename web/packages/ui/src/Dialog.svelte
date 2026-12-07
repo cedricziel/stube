@@ -10,6 +10,7 @@
     actions,
     onclose,
     fullscreen = false,
+    placement = "center",
   }: {
     open?: boolean;
     title: string;
@@ -18,9 +19,11 @@
     /** The buttons at the bottom; the primary one last. */
     actions?: Snippet;
     /** Called after the dialog closes, however it closed. */
-    onclose?: () => void;
+    onclose?: (() => void) | undefined;
     /** Fills the viewport, as a page on a phone. */
     fullscreen?: boolean;
+    /** Centred, or along the bottom edge the way a phone's action sheet sits. */
+    placement?: "center" | "bottom";
   } = $props();
 
   const id = $props.id();
@@ -55,6 +58,7 @@
   bind:this={dialog}
   class="dialog"
   class:fullscreen
+  class:bottom={placement === "bottom"}
   aria-labelledby="{id}-title"
   aria-describedby={description === undefined ? undefined : `${id}-description`}
   tabindex="-1"
@@ -99,6 +103,15 @@
     margin: 0;
     border: 0;
     border-radius: 0;
+  }
+  /* Along the bottom edge, square where it meets the edge and at most 44rem wide. */
+  .dialog.bottom {
+    box-sizing: border-box;
+    width: min(44rem, 100vw);
+    max-height: min(80vh, 40rem);
+    margin: auto auto 0;
+    border-bottom-right-radius: 0;
+    border-bottom-left-radius: 0;
   }
   .dialog::backdrop {
     background: var(--scrim);

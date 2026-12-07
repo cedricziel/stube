@@ -10,6 +10,7 @@
   } from "@stube/sdk";
   import {
     type BreadcrumbItem,
+    type MenuItem,
     Breadcrumbs,
     Button,
     IconButton,
@@ -39,6 +40,7 @@
     trashNode,
     toProblem,
   } from "./api.ts";
+  import ActionSheet from "./ActionSheet.svelte";
   import Details from "./Details.svelte";
   import {
     Formats,
@@ -691,6 +693,62 @@
     chosen = true;
     ({ sort, descending } = nextSort({ sort, descending }, key));
   }
+
+  /** The item whose actions the phone's action sheet is for; the sheet is open while set. */
+  let acting = $state<FileNode | null>(null);
+  let sheetOpen = $state(false);
+
+  /** A press held on a row: select it and offer what the window does with it. */
+  function longPressed(item: FileNode): void {
+    selected = [item.id];
+    acting = item;
+    sheetOpen = true;
+  }
+
+  const sheetActions = $derived.by((): readonly MenuItem[] => {
+    const item = acting;
+    if (!item) return [];
+    const managed = item.origin === "managed";
+    return [
+      {
+        id: "open",
+        label: "Open",
+        icon: item.kind === "folder" ? "folder" : "file",
+        onselect: () => {
+          open(item);
+        },
+      },
+      {
+        id: "details",
+        label: "Details",
+        icon: "info",
+        onselect: () => {
+          details = true;
+        },
+      },
+      ...(managed
+        ? [
+            {
+              id: "rename",
+              label: "Rename",
+              onselect: () => {
+                renaming = item;
+                renameOpen = true;
+              },
+            },
+            {
+              id: "trash",
+              label: "Move to trash",
+              icon: "trash" as const,
+              danger: true,
+              onselect: () => {
+                void trash([item]);
+              },
+            },
+          ]
+        : []),
+    ];
+  });
 </script>
 
 <div
@@ -884,6 +942,7 @@
           onkey={onitemkey}
           attach={attachRow}
           tapToOpen={touch.current}
+          onlongpress={longPressed}
           {formats}
         />
       {/if}
@@ -903,6 +962,16 @@
       initial={renaming?.name ?? ""}
       submit={rename}
     />
+    {#if acting}
+      <ActionSheet
+        bind:open={sheetOpen}
+        title={labelOf(acting)}
+        items={sheetActions}
+        onclose={() => {
+          acting = null;
+        }}
+      />
+    {/if}
   </section>
   {#if details && focus}
     <Details
