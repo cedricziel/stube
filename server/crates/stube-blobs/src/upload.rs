@@ -253,10 +253,19 @@ async fn create(
     } else {
         creation.length.unwrap_or(0)
     };
-    let upload = store
+    let upload = match store
         .insert_upload(&scope, account, client, &creation, reserved, &fingerprint)
         .await
-        .map_err(Problem::from)?;
+        .map_err(Problem::from)?
+    {
+        Inserted::Fresh(upload) => upload,
+        Inserted::Existing(upload, stored) => {
+            if stored != fingerprint {
+                return Err(Problem::core(CoreProblem::IdempotencyKeyReused));
+            }
+            return Ok(existing(store, &upload));
+        }
+    };
 
     if creation.complete {
         return complete_single(store, &scope, account, upload, body, creation.media_type).await;
@@ -460,7 +469,7 @@ impl BlobStore {
         creation: &Creation,
         reserved: u64,
         fingerprint: &[u8],
-    ) -> Result<Upload, stube_sdk::BlobError> {
+    ) -> Result<Inserted, stube_sdk::BlobError> {
         let household = scope.household();
         let mut tx = self.begin(scope).await?;
         let conn = tx.conn();
@@ -500,23 +509,33 @@ impl BlobStore {
         .await
         .map_err(crate::usage::backend)?;
         let Some(row) = inserted else {
-            // Another request created the keyed upload first: its reservation stands.
+            // Another request created the keyed upload first; its reservation, and its
+            // fingerprint, are the ones that count.
             tx.rollback().await.map_err(crate::store::problem)?;
             let key = creation
                 .idempotency
                 .as_deref()
                 .ok_or_else(|| stube_sdk::BlobError::Backend("upload insert conflicted".into()))?;
-            return self
+            let (upload, stored) = self
                 .upload_by_key(scope, account, client, key)
                 .await?
-                .map(|(upload, _)| upload)
                 .ok_or_else(|| {
                     stube_sdk::BlobError::Backend("upload disappeared after a conflict".into())
-                });
+                })?;
+            return Ok(Inserted::Existing(upload, stored));
         };
         tx.commit().await.map_err(crate::store::problem)?;
-        Ok(Upload::from(row))
+        Ok(Inserted::Fresh(Upload::from(row)))
     }
+}
+
+/// What [`BlobStore::insert_upload`] found: this request's new upload, or the one another
+/// request created first.
+pub(crate) enum Inserted {
+    /// The upload this request created.
+    Fresh(Upload),
+    /// The upload another request created with the same key, and its fingerprint.
+    Existing(Upload, Vec<u8>),
 }
 
 /// Stages and commits the whole body of a single-request upload.
@@ -639,6 +658,27 @@ impl BlobStore {
         response: &serde_json::Value,
     ) -> Result<(), stube_sdk::BlobError> {
         let mut tx = self.begin(scope).await?;
+        // Whatever a creation reserved for this row is given back with it, so the
+        // counters never outlive the row's own record of what it holds.
+        let reserved: Option<i64> = sqlx::query_scalar(
+            "SELECT reserved FROM core.uploads \
+             WHERE household_id = $1 AND id = $2 AND account_id = $3 FOR UPDATE",
+        )
+        .bind(scope.household().uuid())
+        .bind(id)
+        .bind(account.uuid())
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(crate::usage::backend)?;
+        if let Some(reserved) = reserved.filter(|reserved| *reserved > 0) {
+            crate::usage::unreserve(
+                tx.conn(),
+                scope.household(),
+                Some(account),
+                u64::try_from(reserved).unwrap_or(0),
+            )
+            .await?;
+        }
         sqlx::query(
             "UPDATE core.uploads \
              SET state = 'complete', \"offset\" = $4, reserved = 0, result_hash = $5, \

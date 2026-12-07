@@ -1062,3 +1062,43 @@ async fn completed_single_request_retry_replays_completion() {
     assert_eq!(second, first);
     assert_eq!(fx.upload_count().await, 1);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reused_creation_key_with_another_fingerprint_is_422() {
+    let fx = Fixture::new().await;
+    let create = |complete: &str, length: &str| {
+        [
+            ("Upload-Complete", complete.to_owned()),
+            ("Upload-Length", length.to_owned()),
+            ("Idempotency-Key", "\"shared-key\"".to_owned()),
+        ]
+    };
+
+    let first = fx.send_body(
+        &fx.alice,
+        "POST",
+        "/api/v1/uploads",
+        &create("?0", "1048576"),
+        None,
+    );
+    let reused = fx.send_json(&fx.alice, "/api/v1/uploads", "hello", &create("?1", "5"));
+
+    assert_eq!(first.status, 201, "{}", first.text());
+    assert_eq!(reused.status, 422, "{}", reused.text());
+    assert!(
+        reused
+            .text()
+            .contains("urn:stube:problem:idempotency-key-reused"),
+        "{}",
+        reused.text()
+    );
+    // The reused request wrote nothing: one upload row, and no blob for its body.
+    assert_eq!(fx.upload_count().await, 1);
+    let mut tx = fx.db.db().instance_tx().await.unwrap();
+    let blobs: i64 = stube_sdk::db::sqlx::query_scalar("SELECT count(*) FROM core.blobs")
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(blobs, 0);
+}
