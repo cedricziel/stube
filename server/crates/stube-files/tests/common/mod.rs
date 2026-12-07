@@ -512,6 +512,7 @@ pub fn app(db: &TestDb, ctx: ModuleCtx, principal: Principal, token: &str) -> ax
     let mut validators = stube_sdk::Validators::new();
     stube_gateway::register_validators(&mut validators);
     stube_authz::validator::AuthzTypeValidator::register(&mut validators).unwrap();
+    stube_web::WebBundleValidator::register(&mut validators).unwrap();
     let collected = stube_sdk::contributions::collect(&order, &validators).unwrap();
     let table = stube_gateway::RouteTable::build(&collected.contributions).unwrap();
     let verifiers = stube_gateway::Verifiers::builder()

@@ -716,6 +716,7 @@ async fn files_listing() -> (
     let mut validators = Validators::new();
     stube_gateway::register_validators(&mut validators);
     stube_authz::AuthzTypeValidator::register(&mut validators).unwrap();
+    stube_web::WebBundleValidator::register(&mut validators).unwrap();
     let collected = collect(&order, &validators).unwrap();
 
     let store = Arc::new(stube_db::household_modules::HouseholdModulesStore::new(

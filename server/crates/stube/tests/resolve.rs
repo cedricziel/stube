@@ -229,6 +229,7 @@ async fn fixture() -> Fixture {
     let mut validators = Validators::new();
     stube_gateway::register_validators(&mut validators);
     stube_authz::AuthzTypeValidator::register(&mut validators).unwrap();
+    stube_web::WebBundleValidator::register(&mut validators).unwrap();
     let collected = contributions::collect(&order, &validators).unwrap();
     let schema = Arc::new(
         stube_authz::schema::compile(collected.contributions.get::<AuthzTypeDef>()).unwrap(),
