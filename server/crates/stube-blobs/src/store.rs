@@ -37,6 +37,8 @@ pub struct StoreSettings {
     pub claim_ttl: Duration,
     /// `blobs.upload_expiry`.
     pub upload_expiry: Duration,
+    /// Free bytes on the staging volume at startup; `max_size` is capped at it.
+    pub staging_available: u64,
     /// The default quotas.
     pub quotas: DefaultQuotas,
 }
@@ -47,6 +49,8 @@ impl From<&BlobsConfig> for StoreSettings {
             max_size: config.max_upload_size.0,
             claim_ttl: config.claim_ttl,
             upload_expiry: config.upload_expiry,
+            // Set by `BlobStore::new` from the backend's volume.
+            staging_available: u64::MAX,
             quotas: DefaultQuotas {
                 household: config.default_household_quota,
                 account: config.default_account_quota,
@@ -121,7 +125,10 @@ pub fn lock_key(household: HouseholdId, hash: &BlobHash) -> i64 {
 impl BlobStore {
     /// A store over `db` and `backend`.
     #[must_use]
-    pub fn new(db: Db, backend: Backend, settings: StoreSettings) -> Self {
+    pub fn new(db: Db, backend: Backend, mut settings: StoreSettings) -> Self {
+        // The staging volume bounds every write, whatever `max_upload_size` says.
+        settings.staging_available = backend.staging_available();
+        settings.max_size = settings.max_size.min(settings.staging_available);
         Self {
             inner: Arc::new(Inner {
                 tx: ModuleTxSource::core(db),
@@ -699,6 +706,7 @@ mod tests {
                     max_size: 1 << 30,
                     claim_ttl: Duration::from_secs(86_400),
                     upload_expiry: Duration::from_secs(86_400),
+                    staging_available: u64::MAX,
                     quotas: DefaultQuotas {
                         household: crate::config::Quota::Unlimited,
                         account: crate::config::Quota::Unlimited,
