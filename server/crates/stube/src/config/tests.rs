@@ -540,7 +540,7 @@ fn identity_app_links_load() {
     assert_eq!(links.apps[0].callback_path, "/oauth/app-callback");
     assert_eq!(
         links.apps[0].android.as_ref().unwrap().sha256_fingerprints,
-        [print]
+        [print.clone()]
     );
     assert_eq!(links.apps[1].callback_path, "/oauth/app-callback");
     assert_eq!(
