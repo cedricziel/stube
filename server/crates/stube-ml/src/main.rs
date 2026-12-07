@@ -14,8 +14,8 @@ use stube_ml::auth::Token;
 use stube_ml::config::Config;
 use stube_ml::http::{self, App};
 use stube_ml::metrics::Metrics;
-use stube_ml::state::{ModelSet, SelectionError};
-use stube_ml::{VERSION, healthcheck};
+use stube_ml::models;
+use stube_ml::{VERSION, fetch, healthcheck};
 use stube_ml_proto::catalog::Catalog;
 
 const USAGE: &str =
@@ -30,8 +30,12 @@ async fn main() -> ExitCode {
             serve(allow_test_models).await
         }
         Some("healthcheck") => healthcheck_command().await,
-        Some("fetch-models" | "bench") => {
-            // Their tasks (3.2 and 9.x) implement them; the commands exist now.
+        Some("fetch-models") => {
+            let allow_test_models = args.any(|arg| arg == "--allow-test-models");
+            fetch_models(allow_test_models).await
+        }
+        Some("bench") => {
+            // Its task (9.x) implements it; the command exists now.
             eprintln!("stube-ml: this command lands with its model task");
             ExitCode::from(2)
         }
@@ -59,31 +63,26 @@ fn config() -> Result<Config, ExitCode> {
     })
 }
 
-/// The configured models, refusing the generated test models unless allowed.
-fn models(config: &Config, allow_test_models: bool) -> Result<ModelSet, ExitCode> {
-    let catalog = Catalog::embedded().map_err(|error| {
+/// The embedded catalog, or exit code 2.
+fn catalog() -> Result<Catalog, ExitCode> {
+    Catalog::embedded().map_err(|error| {
         eprintln!("stube-ml: {error}");
         ExitCode::from(2)
-    })?;
-    let selected = ModelSet::select(&catalog, &config.models).map_err(selection)?;
-    if !allow_test_models
-        && selected
-            .iter()
-            .any(|entry| entry.key.id().starts_with("test-"))
-    {
-        eprintln!("stube-ml: the test models are refused without `--allow-test-models`");
-        return Err(ExitCode::from(2));
-    }
-    Ok(ModelSet::new(&selected, &config.model_dir))
+    })
 }
 
-#[expect(
-    clippy::needless_pass_by_value,
-    reason = "`map_err` hands the error over by value"
-)]
-fn selection(error: SelectionError) -> ExitCode {
-    eprintln!("stube-ml: {error}");
-    ExitCode::from(2)
+/// The configured model keys, refusing the generated test models unless allowed.
+fn selected_keys(
+    catalog: &Catalog,
+    config: &Config,
+    allow_test_models: bool,
+) -> Result<Vec<stube_ml_proto::catalog::ModelKey>, ExitCode> {
+    models::resolve(catalog, &config.models, allow_test_models)
+        .map(|entries| entries.iter().map(|entry| entry.key.clone()).collect())
+        .map_err(|error| {
+            eprintln!("stube-ml: {error}");
+            ExitCode::from(2)
+        })
 }
 
 /// `stube-ml serve`.
@@ -105,20 +104,24 @@ async fn serve(allow_test_models: bool) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let models = match models(&config, allow_test_models) {
-        Ok(models) => models,
+    let catalog = match catalog() {
+        Ok(catalog) => catalog,
         Err(code) => return code,
     };
-    // Loading a model is group 4's task; a model whose files exist counts as loaded for
-    // now so the server can reach readiness.
-    for entry in models.entries() {
-        if models.state(&entry.key) == stube_ml_proto::wire::ModelState::Loading {
-            models.set_state(&entry.key, stube_ml_proto::wire::ModelState::Ready);
-        }
-    }
+    let keys = match selected_keys(&catalog, &config, allow_test_models) {
+        Ok(keys) => keys,
+        Err(code) => return code,
+    };
+    let selected: Vec<&stube_ml_proto::catalog::CatalogEntry> =
+        keys.iter().filter_map(|key| catalog.get(key)).collect();
+    // Loading the ONNX sessions is group 4's task; verified files count as loaded.
+    let models = models::verify(&config.model_dir, &selected);
     let metrics = Metrics::new();
     for entry in models.entries() {
-        metrics.loaded(entry.key.id(), true);
+        metrics.loaded(
+            entry.key.id(),
+            models.state(&entry.key) == stube_ml_proto::wire::ModelState::Ready,
+        );
     }
     let app = Arc::new(App {
         models,
@@ -143,6 +146,36 @@ async fn serve(allow_test_models: bool) -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("stube-ml: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `stube-ml fetch-models`.
+async fn fetch_models(allow_test_models: bool) -> ExitCode {
+    let config = match config() {
+        Ok(config) => config,
+        Err(code) => return code,
+    };
+    let catalog = match catalog() {
+        Ok(catalog) => catalog,
+        Err(code) => return code,
+    };
+    let keys = match selected_keys(&catalog, &config, allow_test_models) {
+        Ok(keys) => keys,
+        Err(code) => return code,
+    };
+    let selected: Vec<&stube_ml_proto::catalog::CatalogEntry> =
+        keys.iter().filter_map(|key| catalog.get(key)).collect();
+    match fetch::fetch(&selected, &config.model_dir).await {
+        Ok(installed) => {
+            println!("stube-ml: installed {} model(s)", installed.models.len());
+            ExitCode::SUCCESS
+        }
+        Err(errors) => {
+            for error in errors {
+                eprintln!("stube-ml: {error}");
+            }
             ExitCode::FAILURE
         }
     }

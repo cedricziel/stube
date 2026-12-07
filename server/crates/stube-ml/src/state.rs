@@ -65,6 +65,16 @@ impl ModelSet {
         Ok(entries)
     }
 
+    /// The path of `name` of `key` in `model_dir`.
+    #[must_use]
+    pub fn model_file(
+        model_dir: &Path,
+        key: &stube_ml_proto::catalog::ModelKey,
+        name: &str,
+    ) -> std::path::PathBuf {
+        model_dir.join(key.to_string()).join(name)
+    }
+
     /// The states of `entries` in `model_dir`: `loading` when every file exists, else
     /// `missing`.
     #[must_use]
@@ -79,7 +89,7 @@ impl ModelSet {
                 let installed = entry
                     .files
                     .iter()
-                    .all(|file| model_dir.join(&file.name).exists());
+                    .all(|file| Self::model_file(model_dir, &entry.key, &file.name).exists());
                 let state = if installed {
                     ModelState::Loading
                 } else {
