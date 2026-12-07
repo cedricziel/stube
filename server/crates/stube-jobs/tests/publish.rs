@@ -109,6 +109,8 @@ async fn publish_rejects_undeclared_type() {
     let error = files.publish(&mut tx, undeclared).await.unwrap_err();
     let not_object = NewEvent::new("dev.stube.files.file.created", file(), "[1]");
     let data_error = files.publish(&mut tx, not_object).await.unwrap_err();
+    let bad_collection = created().collection("files/", "s:1");
+    let collection_error = files.publish(&mut tx, bad_collection).await.unwrap_err();
     tx.commit().await.unwrap();
 
     assert!(matches!(error, EventError::Invalid(_)), "{error:?}");

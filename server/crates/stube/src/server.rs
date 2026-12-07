@@ -168,6 +168,7 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
     registry.provide(Capability::Db);
     registry.provide(Capability::Authz);
     registry.provide(Capability::Blobs);
+    registry.provide(Capability::Events);
     let identity_api = stube_identity::api::ApiHandle::default();
     let manifest = stube_web::manifest::ManifestHandle::default();
     registry.register_core(Box::new(core_module(&identity_api, &manifest)))?;
@@ -275,7 +276,8 @@ pub async fn serve(
         ..
     } = loaded;
     let order = registry.resolve(&modules_config)?;
-    let (table, authz, bundles, manifest_build) = route_table_and_authz(&order, web.shell());
+    let (table, authz, event_types, bundles, manifest_build) =
+        route_table_and_authz(&order, web.shell());
     let discovery = discovery(&core, &order)?;
     let listener = tokio::net::TcpListener::bind(core.server.listen).await?;
     tracing::info!(addr = %listener.local_addr()?, "stube listening");
@@ -325,7 +327,13 @@ pub async fn serve(
         }
     };
 
-    let services = shared_services(started, &registry, &modules_config, &metrics, authz);
+    let services = shared_services(
+        started,
+        &registry,
+        &modules_config,
+        &metrics,
+        (authz, event_types),
+    );
     manifest.start(services.db.clone(), manifest_build);
     let mut started = Vec::new();
     let identity = (&core, &identity_config, (&identity_pages, &identity_api));
@@ -487,6 +495,7 @@ fn route_table_and_authz(
 ) -> (
     stube_gateway::RouteTable,
     stube_authz::engine::Engine,
+    stube_jobs::events::EventTypes,
     stube_web::Bundles,
     stube_web::manifest::ManifestBuild,
 ) {
@@ -518,7 +527,8 @@ fn route_table_and_authz(
         manifest_modules,
         stube_web::manifest::Features::default(),
     );
-    (table, authz, bundles, manifest)
+    let event_types = stube_jobs::events::EventTypes::from_contributions(&collected.contributions);
+    (table, authz, event_types, bundles, manifest)
 }
 
 /// `routes` with the gateway behind them, mounted before startup (handlers need their

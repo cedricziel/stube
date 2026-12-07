@@ -174,6 +174,7 @@ mod tests {
         let mut registry = Registry::default();
         registry.provide(stube_sdk::Capability::Db);
         registry.provide(stube_sdk::Capability::Authz);
+        registry.provide(stube_sdk::Capability::Events);
         registry
     }
 

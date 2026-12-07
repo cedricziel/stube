@@ -1,5 +1,5 @@
 //! The context each module starts with: the core services every module gets, and
-//! those its manifest's capabilities unlock (`db`, `authz`, `blobs`).
+//! those its manifest's capabilities unlock (`db`, `authz`, `blobs`, `events`).
 
 use std::sync::Arc;
 
@@ -8,10 +8,12 @@ use stube_authz::engine::Engine;
 use stube_db::ModuleTxSource;
 use stube_db::household_modules::{HouseholdModulesStore, ModuleAvailability};
 use stube_gateway::{AuthzEpoch, PgChanges, SealedCursors};
+use stube_jobs::events::{EventTypes, ModuleEvents};
 use stube_sdk::authz::Authz;
 use stube_sdk::blobs::Blobs;
 use stube_sdk::contributions::{AllContributions, ContributionError};
 use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics};
+use stube_sdk::events::Events;
 use stube_sdk::household_modules::HouseholdModules;
 use stube_sdk::sealer::Sealer;
 use stube_sdk::{
@@ -35,6 +37,8 @@ pub(crate) struct SharedServices {
     pub(crate) blobs: stube_blobs::store::BlobStore,
     /// The change log behind `/changes`, for modules declaring `db`.
     pub(crate) changes: Arc<dyn Changes>,
+    /// Every declared event type, for the `events` service of modules declaring `events`.
+    pub(crate) event_types: Arc<EventTypes>,
 }
 
 /// Builds the services for the modules in `registry` from what core startup built: the
@@ -44,7 +48,7 @@ pub(crate) fn shared_services(
     registry: &Registry,
     modules_config: &ModulesConfig,
     metrics: &crate::metrics::Metrics,
-    authz: Engine,
+    (authz, event_types): (Engine, EventTypes),
 ) -> SharedServices {
     let crate::startup::Started { db, sealer, blobs } = started;
     let metrics = metrics.shared();
@@ -75,6 +79,7 @@ pub(crate) fn shared_services(
         cursors,
         blobs,
         changes,
+        event_types: Arc::new(event_types),
     }
 }
 
@@ -124,6 +129,14 @@ pub(crate) fn module_ctx(
                 .blobs
                 .for_module(manifest.id, Arc::clone(&services.authz)),
         ),
+    )
+    // Registered only when the manifest declares `events`.
+    .service::<dyn Events>(
+        Capability::Events,
+        Arc::new(ModuleEvents::new(
+            manifest.id,
+            Arc::clone(&services.event_types),
+        )),
     );
     if manifest
         .capabilities
@@ -220,6 +233,7 @@ mod tests {
         let mut registry = Registry::default();
         registry.provide(Capability::Db);
         registry.provide(Capability::Authz);
+        registry.provide(Capability::Events);
         registry
             .register_core(Box::new(crate::server::core_module(
                 &stube_identity::api::ApiHandle::default(),
@@ -244,6 +258,9 @@ mod tests {
             cursors: cursors(),
             blobs: blob_store(&db, &staging),
             changes: changes(Arc::clone(&authz)),
+            event_types: Arc::new(stube_jobs::events::EventTypes::from_contributions(
+                &collected.contributions,
+            )),
         };
 
         let ctx = super::module_ctx(&Notes.manifest(), serde_json::Value::Null, &services).unwrap();
@@ -380,6 +397,8 @@ mod tests {
             cursors: cursors(),
             blobs: blob_store(&db, &staging),
             changes: changes(Arc::clone(&authz)),
+            // This test declares no event types.
+            event_types: Arc::new(stube_jobs::events::EventTypes::default()),
         };
         let scope = TxScope::for_job(h, "test");
 

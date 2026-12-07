@@ -105,13 +105,17 @@ impl Events for ModuleEvents {
                     ev.type_, self.module
                 )));
             }
-            if let Some(collection) = &ev.collection
-                && !collection
+            let collection_ok = match (&ev.collection, &ev.collection_state) {
+                (None, None) => true,
+                (Some(collection), Some(_)) => collection
                     .strip_prefix(self.module)
-                    .is_some_and(|rest| rest.starts_with('/'))
-            {
+                    .and_then(|rest| rest.strip_prefix('/'))
+                    .is_some_and(stube_sdk::ids::is_valid_segment),
+                _ => false,
+            };
+            if !collection_ok {
                 return Err(EventError::Invalid(format!(
-                    "collection `{collection}` is not `{}/<type>`",
+                    "a collection is `{}/<type>` and comes with its state",
                     self.module
                 )));
             }

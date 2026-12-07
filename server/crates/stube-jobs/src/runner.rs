@@ -155,7 +155,10 @@ pub async fn record(
         if mine.as_deref() == Some("dead") {
             crate::events::dead_lettered(tx.conn(), household, job.id)
                 .await
-                .map_err(|_| RecordError::Publish)?;
+                .map_err(|error| {
+                    tracing::error!(job.id = %job.id, %error, "dead-letter event not published");
+                    RecordError::Publish
+                })?;
         }
         tx.commit().await?;
         Ok(mine)
