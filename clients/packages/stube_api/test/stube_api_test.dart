@@ -136,6 +136,83 @@ void main() {
     expect(bodies.first, bodies.last);
   });
 
+  test('recovery_audit_decodes_the_nulls_the_server_sends', () async {
+    final api = CoreApi(
+      _client(
+        (_) async => http.Response(
+          jsonEncode({
+            'items': <Map<String, Object?>>[
+              {
+                'id': '01930000-0000-7000-8000-000000000001',
+                'account': null,
+                'issued_by': null,
+                'issued_at': '2026-12-07T00:00:00Z',
+                'used_at': null,
+              },
+              {
+                'id': '01930000-0000-7000-8000-000000000002',
+                'account': {
+                  'id':
+                      'stube:core:account:01930000-0000-7000-8000-000000000003',
+                  'display_name': 'Mia',
+                },
+                'issued_by': {
+                  'id':
+                      'stube:core:account:01930000-0000-7000-8000-000000000004',
+                  'display_name': 'Olga',
+                },
+                'issued_at': '2026-12-07T01:00:00Z',
+                'used_at': '2026-12-07T02:00:00Z',
+              },
+            ],
+            'next_cursor': null,
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        ),
+      ),
+    );
+
+    final audit = await api.listRecoveryAudit();
+
+    expect(audit.nextCursor, isNull);
+    expect(audit.items, hasLength(2));
+    expect(audit.items.first.account, isNull);
+    expect(audit.items.first.issuedBy, isNull);
+    expect(audit.items.first.usedAt, isNull);
+    expect(audit.items.last.account?.displayName, 'Mia');
+    expect(audit.items.last.usedAt, '2026-12-07T02:00:00Z');
+  });
+
+  test('join_rule_decodes_a_null_claim', () async {
+    final api = CoreApi(
+      _client(
+        (_) async => http.Response(
+          jsonEncode({
+            'items': <Map<String, Object?>>[
+              {
+                'id': '01930000-0000-7000-8000-000000000005',
+                'provider_id': '01930000-0000-7000-8000-000000000006',
+                'match_kind': 'email_domain',
+                'claim': null,
+                'value': 'family.example',
+                'role': 'member',
+                'status': 'pending',
+              },
+            ],
+            'providers': <Map<String, Object?>>[],
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        ),
+      ),
+    );
+
+    final rules = await api.listJoinRules();
+
+    expect(rules.items.single.claim, isNull);
+  });
+
   test('bearer_token_requires_https_or_loopback', () async {
     final client = StubeClient(
       baseUrl: Uri.parse('http://home.example.org'),
