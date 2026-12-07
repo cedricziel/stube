@@ -138,9 +138,20 @@ pub const CORE_ID: &str = "core";
 
 /// Ids the core uses for itself and its crates (R26), plus `web` (the web shell's problem
 /// namespace) and `system` (the shell's system apps under `/app/system/`).
-pub const RESERVED_IDS: [&str; 12] = [
-    CORE_ID, "identity", "authz", "jobs", "events", "blobs", "search", "mcp", "admin", "api",
-    "web", "system",
+pub const RESERVED_IDS: [&str; 13] = [
+    CORE_ID,
+    "identity",
+    "authz",
+    "jobs",
+    "events",
+    "blobs",
+    "search",
+    "mcp",
+    "admin",
+    "api",
+    "web",
+    "system",
+    "ml-worker",
 ];
 
 fn check_id(id: &'static str) -> Result<(), RegistryError> {
@@ -509,6 +520,17 @@ mod tests {
                 "{id}: {error:?}"
             );
         }
+    }
+
+    #[test]
+    fn ml_worker_id_is_reserved() {
+        // `urn:stube:problem:ml-worker:…` belongs to the worker (photo-intelligence F26).
+        let mut registry = Registry::default();
+        let error = registry.register(Box::new(Fake("ml-worker"))).unwrap_err();
+        assert!(
+            matches!(error, RegistryError::InvalidId { id: "ml-worker", reason } if reason.contains("reserved")),
+            "{error:?}"
+        );
     }
 
     #[test]
