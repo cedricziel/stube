@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
@@ -115,21 +116,18 @@ void main() {
   });
 
   test('debug_build_accepts_emulator_loopback', () async {
-    final requests = <Uri>[];
     final registry = ServerRegistry.debug(
       httpClient: MockClient((request) async {
-        requests.add(request.url);
+        final origin = request.url.origin;
         return switch (request.url.path) {
           '/.well-known/stube' => _json(
             _discovery(
-              publicUrl: 'http://10.0.2.2:8080',
-              links: {
-                'openid-configuration': 'http://10.0.2.2:8080$_openIdPath',
-              },
+              publicUrl: origin,
+              links: {'openid-configuration': '$origin$_openIdPath'},
             ),
           ),
           _openIdPath => _json(
-            _metadata(origin: 'http://10.0.2.2:8080'),
+            _metadata(origin: origin),
             cacheControl: 'max-age=300',
           ),
           _ => throw StateError('unexpected request ${request.url}'),
@@ -137,14 +135,16 @@ void main() {
       }),
     );
 
-    final result = await registry.add('http://10.0.2.2:8080');
-
-    expect(result, isA<ServerAdded>());
-    expect(
-      (result as ServerAdded).server.origin,
-      Uri.parse('http://10.0.2.2:8080'),
-    );
-    expect(requests.first.host, '10.0.2.2');
+    for (final origin in [
+      'http://10.0.2.2:8080',
+      'http://localhost:8080',
+      'http://127.0.0.1:8080',
+      'http://[::1]:8080',
+    ]) {
+      final result = await registry.add(origin);
+      expect(result, isA<ServerAdded>(), reason: origin);
+      expect((result as ServerAdded).server.origin, Uri.parse(origin));
+    }
 
     final other = await registry.add('http://192.168.1.10:8080');
     expect(other, isA<AddServerRejected>());
@@ -388,6 +388,147 @@ void main() {
       AddServerProblem.signInConfigurationInvalid,
     );
     expect(await storage.load(), isEmpty);
+  });
+
+  test('public_url_userinfo_is_refused', () async {
+    final storage = InMemoryServerStorage();
+    final registry = ServerRegistry.release(
+      httpClient: MockClient(
+        (request) async => _json(
+          _discovery(publicUrl: 'https://home.example.org@evil.example'),
+        ),
+      ),
+      storage: storage,
+    );
+
+    final result = await registry.add('home.example.org');
+
+    expect(
+      result,
+      isA<AddServerRejected>(),
+      reason: 'the prompt would show one host and contact another',
+    );
+    expect(
+      (result as AddServerRejected).problem,
+      AddServerProblem.signInConfigurationInvalid,
+    );
+    expect(await storage.load(), isEmpty);
+  });
+
+  test('public_url_with_a_path_prompts_for_its_origin', () async {
+    final registry = ServerRegistry.release(
+      httpClient: MockClient(
+        (request) async => _json(_discovery(publicUrl: '$_home/sub')),
+      ),
+    );
+
+    final result = await registry.add('https://192.168.1.10');
+
+    expect(result, isA<ServerSwitchRequired>());
+    expect(
+      (result as ServerSwitchRequired).publicUrl,
+      Uri.parse(_home),
+      reason: 'the prompt names the origin the app will talk to',
+    );
+  });
+
+  test('confirm_switch_to_plain_http_is_refused', () async {
+    final storage = InMemoryServerStorage();
+    final registry = ServerRegistry.release(
+      httpClient: MockClient(
+        (request) async => _json(_discovery(publicUrl: 'http://10.0.2.2:8080')),
+      ),
+      storage: storage,
+    );
+
+    final proposed = await registry.add('https://192.168.1.10');
+    expect(proposed, isA<ServerSwitchRequired>());
+
+    final result = await registry.confirmSwitch(
+      proposed as ServerSwitchRequired,
+    );
+
+    expect(
+      (result as AddServerRejected).problem,
+      AddServerProblem.httpsRequired,
+      reason: 'a hostile discovery cannot opt a release build out of https',
+    );
+    expect(await storage.load(), isEmpty);
+  });
+
+  test('timed_out_server_is_unreachable', () async {
+    final registry = ServerRegistry.release(
+      httpClient: MockClient(
+        (request) async => throw TimeoutException('the server never answered'),
+      ),
+    );
+
+    final result = await registry.add('home.example.org');
+
+    expect((result as AddServerRejected).problem, AddServerProblem.unreachable);
+  });
+
+  test('oversized_document_is_refused', () async {
+    final storage = InMemoryServerStorage();
+    final registry = ServerRegistry.release(
+      httpClient: MockClient(
+        (request) async => http.Response('x' * 300000, 200),
+      ),
+      storage: storage,
+    );
+
+    final result = await registry.add('home.example.org');
+
+    expect(
+      (result as AddServerRejected).problem,
+      AddServerProblem.notAStubeServer,
+    );
+    expect(await storage.load(), isEmpty);
+  });
+
+  test(
+    'stored_metadata_that_no_longer_belongs_to_its_server_is_dropped',
+    () async {
+      final info = ServerInfo.fromJson(_discovery());
+      final storage = InMemoryServerStorage([
+        Server(
+          origin: Uri.parse(_home),
+          info: info,
+          metadata: OpenIdMetadata(
+            issuer: Uri.parse('https://other.example'),
+            authorizationEndpoint: Uri.parse(
+              'https://other.example/oauth/authorize',
+            ),
+            tokenEndpoint: Uri.parse('https://other.example/oauth/token'),
+            jwksUri: Uri.parse('https://other.example/.well-known/jwks.json'),
+          ),
+          metadataExpiresAt: DateTime.utc(2027),
+        ),
+      ]);
+      final registry = ServerRegistry.release(
+        httpClient: MockClient(
+          (request) async => throw StateError('unexpected request'),
+        ),
+        storage: storage,
+      );
+
+      await registry.load();
+
+      final restored = registry.servers.single;
+      expect(restored.origin, Uri.parse(_home));
+      expect(restored.info.name, 'Home');
+      expect(
+        restored.metadata,
+        isNull,
+        reason: 'the discovery document survives; the metadata is refetched',
+      );
+    },
+  );
+
+  test('try_from_json_returns_null_for_a_corrupt_entry', () {
+    expect(Server.tryFromJson(null), isNull);
+    expect(Server.tryFromJson('not a server'), isNull);
+    expect(Server.tryFromJson({'info': 'not a document'}), isNull);
   });
 
   test('persists_servers_for_the_next_launch', () async {

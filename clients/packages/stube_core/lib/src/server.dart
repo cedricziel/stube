@@ -12,19 +12,30 @@ class Server {
   });
 
   /// Restores a persisted server.
-  factory Server.fromJson(Map<String, dynamic> json) {
-    final metadata = json['metadata'];
-    final expiresAt = json['metadata_expires_at'];
-    return Server(
-      origin: Uri.parse(json['origin']! as String),
-      info: ServerInfo.fromJson(json['info']! as Map<String, dynamic>),
-      metadata: metadata == null
-          ? null
-          : OpenIdMetadata.fromJson(metadata as Map<String, dynamic>),
-      metadataExpiresAt: expiresAt == null
-          ? null
-          : DateTime.parse(expiresAt as String),
-    );
+  factory Server.fromJson(Map<String, dynamic> json) => Server(
+    origin: Uri.parse(json['origin']! as String),
+    info: ServerInfo.fromJson(json['info']! as Map<String, dynamic>),
+    metadata: json['metadata'] == null
+        ? null
+        : OpenIdMetadata.fromJson(json['metadata']! as Map<String, dynamic>),
+    metadataExpiresAt: json['metadata_expires_at'] == null
+        ? null
+        : DateTime.parse(json['metadata_expires_at']! as String),
+  );
+
+  /// Restores one persisted entry, or null when it cannot be parsed.
+  ///
+  /// Storage implementations drop the entries this returns null for instead of
+  /// failing the whole read.
+  static Server? tryFromJson(Object? json) {
+    if (json is! Map<String, dynamic>) {
+      return null;
+    }
+    try {
+      return Server.fromJson(json);
+    } on Object {
+      return null;
+    }
   }
 
   /// The origin the app talks to: the entered origin, or `public_url` after a

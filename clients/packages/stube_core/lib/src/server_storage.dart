@@ -6,6 +6,9 @@ import 'server.dart';
 /// [InMemoryServerStorage].
 abstract interface class ServerStorage {
   /// Reads the persisted servers, in the order they were added.
+  ///
+  /// Implementations restore each entry with [Server.tryFromJson] and drop the
+  /// ones it cannot parse, so one corrupt record never fails the read.
   Future<List<Server>> load();
 
   /// Replaces the persisted servers with [servers].

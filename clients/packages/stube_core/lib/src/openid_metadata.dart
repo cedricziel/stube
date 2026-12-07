@@ -48,18 +48,7 @@ class OpenIdMetadata {
     required Uri expectedIssuer,
   }) {
     final metadata = OpenIdMetadata.fromJson(json);
-    if (!_sameOrigin(metadata.issuer, expectedIssuer)) {
-      throw const InvalidSignInConfiguration('issuer is not the server origin');
-    }
-    for (final endpoint in [
-      metadata.authorizationEndpoint,
-      metadata.tokenEndpoint,
-      metadata.jwksUri,
-    ]) {
-      if (!_sameOrigin(endpoint, expectedIssuer)) {
-        throw const InvalidSignInConfiguration('endpoint is cross-origin');
-      }
-    }
+    metadata.checkBelongs(expectedIssuer);
     return metadata;
   }
 
@@ -74,6 +63,22 @@ class OpenIdMetadata {
 
   /// Where signing keys are published.
   final Uri jwksUri;
+
+  /// Throws [InvalidSignInConfiguration] unless this metadata belongs to
+  /// [expectedIssuer].
+  ///
+  /// The `issuer` must equal [expectedIssuer] (a trailing slash aside), and
+  /// the three endpoints must be same-origin with the issuer.
+  void checkBelongs(Uri expectedIssuer) {
+    if (!_sameDocument(issuer, expectedIssuer)) {
+      throw const InvalidSignInConfiguration('issuer is not the server origin');
+    }
+    for (final endpoint in [authorizationEndpoint, tokenEndpoint, jwksUri]) {
+      if (!_sameOrigin(endpoint, issuer)) {
+        throw const InvalidSignInConfiguration('endpoint is cross-origin');
+      }
+    }
+  }
 
   /// The persisted form of this metadata.
   Map<String, dynamic> toJson() => {
@@ -98,8 +103,16 @@ class OpenIdMetadata {
   static bool _isHttpUrl(Uri url) =>
       url.hasScheme &&
       url.host.isNotEmpty &&
+      url.userInfo.isEmpty &&
       (url.scheme == 'https' || url.scheme == 'http');
 
   static bool _sameOrigin(Uri url, Uri origin) =>
       _isHttpUrl(url) && _isHttpUrl(origin) && url.origin == origin.origin;
+
+  static bool _sameDocument(Uri url, Uri origin) =>
+      _sameOrigin(url, origin) &&
+      _trimSlash(url.path) == _trimSlash(origin.path);
+
+  static String _trimSlash(String path) =>
+      path.endsWith('/') ? path.substring(0, path.length - 1) : path;
 }

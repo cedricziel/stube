@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
@@ -54,7 +55,7 @@ enum AddServerProblem {
   /// The discovery or OpenID configuration cannot be trusted.
   signInConfigurationInvalid,
 
-  /// The origin could not be reached.
+  /// The origin could not be reached, or took too long.
   unreachable,
 }
 
@@ -75,6 +76,11 @@ const _notAStubeServer = 'No Stube server found at this address';
 const _invalidSignIn = "This server's sign-in configuration is invalid";
 const _unreachable = 'Could not reach this server';
 const _discoveryPath = '/.well-known/stube';
+const _timeout = Duration(seconds: 15);
+
+/// Discovery documents and OpenID configurations are small; anything larger is
+/// not one of ours and is not buffered into memory.
+const _maxDocumentBytes = 256 * 1024;
 
 /// The servers the person added, by origin.
 ///
@@ -82,8 +88,8 @@ const _discoveryPath = '/.well-known/stube';
 /// it links. Release builds accept only `https` origins; [ServerRegistry.debug]
 /// also accepts `http` on loopback and the Android emulator host for the
 /// throwaway test server. A discovery document whose `public_url` differs from
-/// the entered origin yields [ServerSwitchRequired]; only
-/// [confirmSwitch] stores the server, from `public_url`.
+/// the entered origin yields [ServerSwitchRequired]; only [confirmSwitch]
+/// stores the server, from `public_url`.
 class ServerRegistry {
   /// The registry used by release builds: `https` only.
   ServerRegistry.release({
@@ -129,13 +135,16 @@ class ServerRegistry {
   List<Server> get servers => List.unmodifiable(_servers);
 
   /// Reads the stored servers; [add] and [confirmSwitch] do this themselves.
+  ///
+  /// A stored server whose metadata no longer belongs to it keeps its discovery
+  /// document and loses the metadata, so the next [add] fetches it again.
   Future<void> load() => _loaded ??= _load();
 
   Future<void> _load() async {
     final stored = await _storage.load();
     _servers
       ..clear()
-      ..addAll(stored);
+      ..addAll(stored.map(_restored));
   }
 
   /// Adds the server at [input], a URL or bare host.
@@ -162,18 +171,24 @@ class ServerRegistry {
     }
     final info = await _discovery(origin);
     final publicUrl = info.publicUrl;
-    if (publicUrl != null && !_isHttpUrl(publicUrl)) {
-      throw const _AddServerFailure(
-        AddServerProblem.signInConfigurationInvalid,
-        _invalidSignIn,
-      );
-    }
-    if (publicUrl != null && publicUrl.origin != origin.origin) {
-      return ServerSwitchRequired(
-        publicUrl: publicUrl,
-        name: info.name,
-        enteredOrigin: origin,
-      );
+    if (publicUrl != null) {
+      // `https://home.example.org@evil.example` would be shown verbatim while
+      // the app talks to `evil.example`; only a plain http(s) origin is a
+      // usable public URL.
+      if (!_isHttpUrl(publicUrl)) {
+        throw const _AddServerFailure(
+          AddServerProblem.signInConfigurationInvalid,
+          _invalidSignIn,
+        );
+      }
+      final publicOrigin = _normalized(publicUrl);
+      if (publicOrigin != origin) {
+        return ServerSwitchRequired(
+          publicUrl: publicOrigin,
+          name: info.name,
+          enteredOrigin: origin,
+        );
+      }
     }
     return _accept(origin, info);
   });
@@ -192,7 +207,7 @@ class ServerRegistry {
         final info = await _discovery(origin);
         final publicUrl = info.publicUrl;
         if (publicUrl != null &&
-            (!_isHttpUrl(publicUrl) || publicUrl.origin != origin.origin)) {
+            (!_isHttpUrl(publicUrl) || _normalized(publicUrl) != origin)) {
           throw const _AddServerFailure(
             AddServerProblem.signInConfigurationInvalid,
             _invalidSignIn,
@@ -210,11 +225,11 @@ class ServerRegistry {
         _invalidSignIn,
       );
     }
-    final response = await _get(link);
-    final metadata = OpenIdMetadata.validated(
-      _object(response, AddServerProblem.signInConfigurationInvalid),
-      expectedIssuer: origin,
+    final (json, response) = await _fetchJson(
+      link,
+      malformed: AddServerProblem.signInConfigurationInvalid,
     );
+    final metadata = OpenIdMetadata.validated(json, expectedIssuer: origin);
     final server = Server(
       origin: origin,
       info: info,
@@ -247,12 +262,19 @@ class ServerRegistry {
         AddServerProblem.unreachable,
         _unreachable,
       );
+    } on TimeoutException {
+      return const AddServerRejected(
+        AddServerProblem.unreachable,
+        _unreachable,
+      );
     }
   }
 
   Future<ServerInfo> _discovery(Uri origin) async {
-    final response = await _get(origin.resolve(_discoveryPath));
-    final json = _object(response, AddServerProblem.notAStubeServer);
+    final (json, _) = await _fetchJson(
+      origin.resolve(_discoveryPath),
+      malformed: AddServerProblem.notAStubeServer,
+    );
     try {
       return ServerInfo.fromJson(json);
     } on FormatException {
@@ -268,52 +290,72 @@ class ServerRegistry {
     }
   }
 
-  Future<http.Response> _get(Uri url) async {
+  /// Fetches and decodes a JSON document, bounded in time and size.
+  ///
+  /// [malformed] is the problem reported when the document is missing, too
+  /// large or not JSON: the caller knows whether it asked for a discovery
+  /// document or for sign-in configuration.
+  Future<(Map<String, dynamic>, http.Response)> _fetchJson(
+    Uri url, {
+    required AddServerProblem malformed,
+  }) async {
     final http.Response response;
     try {
-      response = await _http.get(
-        url,
-        headers: const {'accept': 'application/json'},
-      );
+      response = await _http
+          .get(url, headers: const {'accept': 'application/json'})
+          .timeout(_timeout);
     } on http.ClientException {
+      throw const _AddServerFailure(AddServerProblem.unreachable, _unreachable);
+    } on TimeoutException {
       throw const _AddServerFailure(AddServerProblem.unreachable, _unreachable);
     }
     if (response.statusCode == 404 || response.statusCode == 410) {
-      throw const _AddServerFailure(
-        AddServerProblem.notAStubeServer,
-        _notAStubeServer,
-      );
+      throw _AddServerFailure(malformed, _messageFor(malformed));
     }
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw const _AddServerFailure(AddServerProblem.unreachable, _unreachable);
     }
-    return response;
-  }
-
-  Map<String, dynamic> _object(
-    http.Response response,
-    AddServerProblem problem,
-  ) {
+    if (response.bodyBytes.length > _maxDocumentBytes) {
+      throw _AddServerFailure(malformed, _messageFor(malformed));
+    }
     try {
       final decoded = jsonDecode(utf8.decode(response.bodyBytes));
       if (decoded is Map<String, dynamic>) {
-        return decoded;
+        return (decoded, response);
       }
       if (decoded is Map) {
-        return {
-          for (final entry in decoded.entries)
-            entry.key.toString(): entry.value,
-        };
+        return (
+          {
+            for (final entry in decoded.entries)
+              entry.key.toString(): entry.value,
+          },
+          response,
+        );
       }
     } on FormatException {
       // Fall through to the failure below.
     }
-    throw _AddServerFailure(
-      problem,
+    throw _AddServerFailure(malformed, _messageFor(malformed));
+  }
+
+  static String _messageFor(AddServerProblem problem) =>
       problem == AddServerProblem.notAStubeServer
-          ? _notAStubeServer
-          : _invalidSignIn,
-    );
+      ? _notAStubeServer
+      : _invalidSignIn;
+
+  /// The stored server, or its discovery document alone when the metadata no
+  /// longer belongs to it.
+  static Server _restored(Server server) {
+    final metadata = server.metadata;
+    if (metadata == null) {
+      return server;
+    }
+    try {
+      metadata.checkBelongs(server.origin);
+      return server;
+    } on InvalidSignInConfiguration {
+      return Server(origin: server.origin, info: server.info);
+    }
   }
 
   /// The origin of [input], with `https` when the person typed no scheme.
@@ -325,20 +367,24 @@ class ServerRegistry {
     final uri = Uri.tryParse(
       trimmed.contains('://') ? trimmed : 'https://$trimmed',
     );
-    if (uri == null ||
-        uri.host.isEmpty ||
-        (uri.scheme != 'https' && uri.scheme != 'http')) {
+    if (uri == null || !_isHttpUrl(uri)) {
       return null;
     }
-    return Uri(
-      scheme: uri.scheme.toLowerCase(),
-      host: uri.host.toLowerCase(),
-      port: uri.hasPort ? uri.port : null,
-    );
+    return _normalized(uri);
   }
 
+  /// [url] without path, query, fragment or userinfo.
+  static Uri _normalized(Uri url) => Uri(
+    scheme: url.scheme.toLowerCase(),
+    host: url.host.toLowerCase(),
+    port: url.hasPort ? url.port : null,
+  );
+
+  /// Whether [url] is a plain `http(s)` URL with a host and no userinfo.
   static bool _isHttpUrl(Uri url) =>
-      url.host.isNotEmpty && (url.scheme == 'https' || url.scheme == 'http');
+      url.host.isNotEmpty &&
+      url.userInfo.isEmpty &&
+      (url.scheme == 'https' || url.scheme == 'http');
 
   AddServerProblem? _originProblem(Uri origin) {
     if (origin.scheme == 'https') {
