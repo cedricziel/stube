@@ -46,6 +46,8 @@ const AUDIT_OP: &str = "authz.audit";
 #[derive(Clone)]
 pub struct Api {
     engine: Arc<Engine>,
+    /// The object resolver service, set once the core started.
+    objects: Option<Arc<dyn crate::shares::ShareObjects>>,
 }
 
 impl std::fmt::Debug for Api {
@@ -55,10 +57,37 @@ impl std::fmt::Debug for Api {
 }
 
 impl Api {
-    /// The routes over `engine`.
+    /// The routes over `engine`, without object resolution.
     #[must_use]
     pub fn new(engine: Arc<Engine>) -> Self {
-        Self { engine }
+        Self {
+            engine,
+            objects: None,
+        }
+    }
+
+    /// The routes with the object resolver behind the share endpoints.
+    #[must_use]
+    pub fn with_objects(mut self, objects: Arc<dyn crate::shares::ShareObjects>) -> Self {
+        self.objects = Some(objects);
+        self
+    }
+
+    /// The engine.
+    #[must_use]
+    pub fn engine(&self) -> &Engine {
+        &self.engine
+    }
+
+    /// The object resolver, or `not-ready` before the core filled it.
+    ///
+    /// # Errors
+    ///
+    /// `not-ready` while the core has not started.
+    pub fn objects(&self) -> Result<&Arc<dyn crate::shares::ShareObjects>, Problem> {
+        self.objects
+            .as_ref()
+            .ok_or_else(|| Problem::core(CoreProblem::NotReady))
     }
 }
 
@@ -74,7 +103,7 @@ impl ApiHandle {
         let _ = self.0.set(api);
     }
 
-    fn get(&self) -> Result<&Api, Problem> {
+    pub(crate) fn get(&self) -> Result<&Api, Problem> {
         self.0
             .get()
             .ok_or_else(|| Problem::core(CoreProblem::NotReady))
@@ -88,6 +117,9 @@ pub fn contribute(
     let handle = handle.clone();
     move |contributions| {
         for route in routes(&handle) {
+            contributions.add(route);
+        }
+        for route in crate::shares::routes(&handle) {
             contributions.add(route);
         }
         Ok(())
@@ -631,100 +663,17 @@ fn components() -> Components {
 mod tests {
     use std::sync::Arc;
 
-    use stube_db::ModuleTxSource;
     use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
-    use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics};
-    use stube_sdk::household_modules::HouseholdModules;
     use stube_sdk::principal::{Jti, PrincipalKind, Scopes};
-    use stube_sdk::scope::TxSource;
-    use stube_sdk::sealer::{DerivedKey, KeyOps, SealError, Sealer};
-    use stube_sdk::{
-        AccountId, BoxFuture, Capability, CoreProblem, Manifest, ModuleCtx, Principal, Problem,
-        SharedMetrics,
-    };
+    use stube_sdk::{AccountId, CoreProblem, Principal};
     use uuid::Uuid;
 
     use super::{Api, ApiHandle, AuditQuery, CheckRequest, audit, check};
     use crate::engine::Engine;
-    use crate::test_support::{Fixture, TestCursors, link_principal, test_schema};
+    use crate::test_support::{Fixture, context, link_principal, test_schema};
 
     fn folder() -> ObjectRef {
         ObjectRef::new("files/folder", Uuid::now_v7())
-    }
-
-    struct NoSealer;
-
-    impl KeyOps for NoSealer {
-        fn seal(&self, _: &[u8], _: &[u8]) -> Result<Vec<u8>, SealError> {
-            Err(SealError::Failed)
-        }
-        fn open(&self, _: &[u8], _: &[u8]) -> Result<Vec<u8>, SealError> {
-            Err(SealError::Invalid)
-        }
-        fn mac(&self, _: &[u8]) -> Vec<u8> {
-            Vec::new()
-        }
-        fn verify_mac(&self, _: &[u8], _: &[u8]) -> bool {
-            false
-        }
-    }
-
-    impl Sealer for NoSealer {
-        fn seal(&self, _: &str, _: &[u8], _: &[u8]) -> Result<Vec<u8>, SealError> {
-            Err(SealError::Failed)
-        }
-        fn open(&self, _: &str, _: &[u8], _: &[u8]) -> Result<Vec<u8>, SealError> {
-            Err(SealError::Invalid)
-        }
-        fn derive(&self, _: &str, _: &[u8]) -> DerivedKey {
-            DerivedKey::new(Arc::new(Self))
-        }
-    }
-
-    /// The household's modules: everything on unless listed.
-    struct Modules(Vec<&'static str>);
-
-    impl HouseholdModules for Modules {
-        fn is_enabled<'a>(
-            &'a self,
-            _: stube_sdk::HouseholdId,
-            module: &'a str,
-        ) -> BoxFuture<'a, Result<bool, Problem>> {
-            Box::pin(async move { Ok(!self.0.contains(&module)) })
-        }
-
-        fn enabled_set(
-            &self,
-            _: stube_sdk::HouseholdId,
-        ) -> BoxFuture<'_, Result<std::collections::BTreeSet<String>, Problem>> {
-            Box::pin(async move {
-                Ok(["core", "files", "photos", "notes", "archive"]
-                    .into_iter()
-                    .filter(|module| !self.0.contains(module))
-                    .map(str::to_owned)
-                    .collect())
-            })
-        }
-    }
-
-    /// The core's context over `fx`'s database.
-    fn context(fx: &Fixture, disabled: &[&'static str]) -> ModuleCtx {
-        let manifest = Manifest::new(stube_sdk::CORE_ID, "0.0.0")
-            .contract("^1")
-            .capabilities(&[Capability::Db]);
-        let source: Arc<dyn TxSource> =
-            Arc::new(ModuleTxSource::new(fx.db().clone(), stube_sdk::CORE_ID).unwrap());
-        ModuleCtxBuilder::new(
-            &manifest,
-            serde_json::Value::Null,
-            ModuleMetrics::new(stube_sdk::CORE_ID, Arc::new(SharedMetrics::default())),
-        )
-        .sealer(Arc::new(NoSealer))
-        .household_modules(Arc::new(Modules(disabled.to_vec())))
-        .cursors(Arc::new(TestCursors))
-        .tx_source(source)
-        .build()
-        .unwrap()
     }
 
     fn handle() -> ApiHandle {

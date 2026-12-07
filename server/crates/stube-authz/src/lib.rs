@@ -13,6 +13,7 @@ mod list;
 mod module;
 pub mod schema;
 mod service;
+pub mod shares;
 pub mod store;
 #[cfg(test)]
 mod test_support;
@@ -31,7 +32,7 @@ use stube_sdk::Migration;
 /// The migrations of `core/authz`, applied after `core/db` (its tables reference
 /// `core.households`); later migrations add triggers on identity's
 /// `core.memberships`, so the server applies them after `core/identity`.
-const MIGRATIONS: [Migration; 3] = [
+const MIGRATIONS: [Migration; 4] = [
     Migration {
         version: 1,
         name: "tuples",
@@ -46,6 +47,11 @@ const MIGRATIONS: [Migration; 3] = [
         version: 3,
         name: "memberships_hooks",
         sql: include_str!("../migrations/0003_memberships_hooks.sql"),
+    },
+    Migration {
+        version: 4,
+        name: "groups",
+        sql: include_str!("../migrations/0004_groups.sql"),
     },
 ];
 

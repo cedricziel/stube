@@ -599,6 +599,245 @@ pub async fn acl_epoch(tx: &mut HouseholdTx, schema: &CompiledSchema) -> Result<
     Ok(epoch.map_or(0, i64::cast_unsigned))
 }
 
+/// What a share write did.
+#[derive(Debug)]
+pub struct ShareWrite {
+    /// The tuple id, kept when an existing share is promoted or re-expired.
+    pub id: Uuid,
+    /// When the share was first created.
+    pub created_at: OffsetDateTime,
+    /// Whether a tuple was inserted, updated or removed.
+    pub changed: bool,
+}
+
+/// Writes the share (`object#relation@subject`) as a tuple, replacing any other share
+/// role for the same object and subject and keeping that share's id (design D12).
+///
+/// # Errors
+///
+/// [`AuthzError::Invalid`] when the tuple is not a writable share of the type, names
+/// another household, or expires in the past; [`AuthzError::Forbidden`] for a link
+/// principal or one bound elsewhere; [`AuthzError::Internal`] when the database fails.
+pub async fn replace_share(
+    tx: &mut HouseholdTx,
+    schema: &CompiledSchema,
+    actor: &Principal,
+    object: &ObjectRef,
+    subject: &SubjectRef,
+    relation: &str,
+    expires_at: Option<OffsetDateTime>,
+) -> Result<ShareWrite, AuthzError> {
+    let household = tx.household();
+    let key = TupleKey::new(object.clone(), relation, subject.clone());
+    let write = TupleWrite {
+        key: key.clone(),
+        expires_at,
+    };
+    validate_write(
+        schema,
+        household,
+        Some(actor),
+        std::slice::from_ref(&write),
+        &[],
+    )?;
+    let roles = share_roles(schema, object)?;
+    let share = ShareSpec {
+        object,
+        subject,
+        relation,
+        expires_at,
+    };
+    lock_household(tx.conn(), household).await?;
+    let existing = existing_share(tx.conn(), household, &share, &roles).await?;
+    let reused = existing.first().map(|row| (row.id, row.created_at));
+    // An unchanged share writes nothing: no audit entry, no revision move.
+    if existing.len() == 1
+        && existing[0].relation == relation
+        && existing[0].expires_at == expires_at
+    {
+        return Ok(ShareWrite {
+            id: existing[0].id,
+            created_at: existing[0].created_at,
+            changed: false,
+        });
+    }
+    let audit_actor = AuditActor::of(actor);
+    let (keep, mut changed) =
+        retire_shares(tx.conn(), household, &share, &existing, &audit_actor).await?;
+    let id = keep
+        .or_else(|| reused.map(|(id, _)| id))
+        .unwrap_or_else(Uuid::now_v7);
+    let inserted = if keep.is_some() {
+        None
+    } else {
+        Some(insert_share(tx.conn(), household, &share, id, &audit_actor).await?)
+    };
+    if inserted.is_some() {
+        let entry = AuditEntry {
+            action: "tuple.added",
+            key: &key,
+            expires_at,
+        };
+        audit(tx.conn(), household, &audit_actor, &entry).await?;
+        changed.note(&key);
+    }
+    bump(tx.conn(), schema, household, &changed).await?;
+    Ok(ShareWrite {
+        id,
+        created_at: inserted
+            .or_else(|| reused.map(|(_, created_at)| created_at))
+            .unwrap_or_else(OffsetDateTime::now_utc),
+        changed: true,
+    })
+}
+
+/// The share being written.
+struct ShareSpec<'a> {
+    object: &'a ObjectRef,
+    subject: &'a SubjectRef,
+    relation: &'a str,
+    expires_at: Option<OffsetDateTime>,
+}
+
+/// One stored share tuple, read under the household lock.
+struct ExistingShare {
+    id: Uuid,
+    relation: String,
+    expires_at: Option<OffsetDateTime>,
+    created_at: OffsetDateTime,
+}
+
+/// The declared share-role relations of the object's type.
+fn share_roles(schema: &CompiledSchema, object: &ObjectRef) -> Result<Vec<String>, AuthzError> {
+    Ok(schema
+        .get(&object.type_name)
+        .ok_or_else(|| {
+            AuthzError::Invalid(vec![FieldError::new(
+                "/object",
+                "the object type is not declared",
+            )])
+        })?
+        .def()
+        .share_roles
+        .iter()
+        .map(|role| role.relation.clone())
+        .collect())
+}
+
+/// The share-role tuples for `object#subject`, locked for the replacement.
+async fn existing_share(
+    conn: &mut PgConnection,
+    household: HouseholdId,
+    share: &ShareSpec<'_>,
+    roles: &[String],
+) -> Result<Vec<ExistingShare>, AuthzError> {
+    let rows: Vec<(Uuid, String, Option<OffsetDateTime>, OffsetDateTime)> = sqlx::query_as(
+        "SELECT id, relation, expires_at, created_at FROM core.authz_tuples \
+          WHERE household_id = $1 AND object_type = $2 AND object_id = $3 \
+            AND subject_type = $4 AND subject_id = $5 \
+            AND subject_relation IS NOT DISTINCT FROM $6 AND relation = ANY($7) \
+          ORDER BY id FOR UPDATE",
+    )
+    .bind(household)
+    .bind(&share.object.type_name)
+    .bind(share.object.id)
+    .bind(&share.subject.type_name)
+    .bind(share.subject.id)
+    .bind(share.subject.relation.as_deref())
+    .bind(roles)
+    .fetch_all(conn)
+    .await
+    .map_err(internal)?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, relation, expires_at, created_at)| ExistingShare {
+            id,
+            relation,
+            expires_at,
+            created_at,
+        })
+        .collect())
+}
+
+/// Removes or re-expires the subject's existing share roles. Returns the id to keep
+/// (when the new role was already one of them) and the changed relations.
+async fn retire_shares(
+    conn: &mut PgConnection,
+    household: HouseholdId,
+    share: &ShareSpec<'_>,
+    existing: &[ExistingShare],
+    actor: &AuditActor,
+) -> Result<(Option<Uuid>, Changed), AuthzError> {
+    let mut changed = Changed::default();
+    let mut keep = None;
+    for row in existing {
+        let old = TupleKey::new(
+            share.object.clone(),
+            row.relation.clone(),
+            share.subject.clone(),
+        );
+        if row.relation == share.relation {
+            // Only the expiry changed: update in place and audit it as such.
+            sqlx::query("UPDATE core.authz_tuples SET expires_at = $2 WHERE id = $1")
+                .bind(row.id)
+                .bind(share.expires_at)
+                .execute(&mut *conn)
+                .await
+                .map_err(internal)?;
+            let entry = AuditEntry {
+                action: "tuple.updated",
+                key: &old,
+                expires_at: share.expires_at,
+            };
+            audit(&mut *conn, household, actor, &entry).await?;
+            keep = Some(row.id);
+        } else {
+            sqlx::query("DELETE FROM core.authz_tuples WHERE id = $1")
+                .bind(row.id)
+                .execute(&mut *conn)
+                .await
+                .map_err(internal)?;
+            let entry = AuditEntry {
+                action: "tuple.removed",
+                key: &old,
+                expires_at: row.expires_at,
+            };
+            audit(&mut *conn, household, actor, &entry).await?;
+        }
+        changed.note(&old);
+    }
+    Ok((keep, changed))
+}
+
+/// Inserts the new share role and returns when it was created.
+async fn insert_share(
+    conn: &mut PgConnection,
+    household: HouseholdId,
+    share: &ShareSpec<'_>,
+    id: Uuid,
+    actor: &AuditActor,
+) -> Result<OffsetDateTime, AuthzError> {
+    sqlx::query_scalar(
+        "INSERT INTO core.authz_tuples (id, household_id, object_type, object_id, relation, \
+           subject_type, subject_id, subject_relation, expires_at, created_by) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) \
+         RETURNING created_at",
+    )
+    .bind(id)
+    .bind(household)
+    .bind(&share.object.type_name)
+    .bind(share.object.id)
+    .bind(share.relation)
+    .bind(&share.subject.type_name)
+    .bind(share.subject.id)
+    .bind(share.subject.relation.as_deref())
+    .bind(share.expires_at)
+    .bind(actor.account_id())
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(internal)
+}
+
 impl Changed {
     fn note(&mut self, key: &TupleKey) {
         self.relations

@@ -1,6 +1,14 @@
 {
   "components": {
     "schemas": {
+      "Audience": {
+        "description": "Which roles a household audience covers.",
+        "enum": [
+          "members",
+          "everyone"
+        ],
+        "type": "string"
+      },
       "AuditItem": {
         "description": "One audit entry.",
         "properties": {
@@ -357,6 +365,65 @@
         ],
         "type": "object"
       },
+      "ObjectDto": {
+        "description": "One resolved object, as listings show it.",
+        "properties": {
+          "deep_link": {
+            "description": "The client route that opens it.",
+            "type": "string"
+          },
+          "icon": {
+            "description": "An icon name.",
+            "type": "string"
+          },
+          "id": {
+            "description": "The object's global ID.",
+            "type": "string"
+          },
+          "mime": {
+            "description": "The media type, when the object has content.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "subtitle": {
+            "description": "A secondary line.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "description": "The title to show.",
+            "type": "string"
+          },
+          "type": {
+            "description": "Its object type.",
+            "type": "string"
+          },
+          "updated_at": {
+            "description": "When the object last changed, RFC 3339.",
+            "type": "string"
+          },
+          "web_url": {
+            "description": "The absolute web URL, when one exists.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "title",
+          "icon",
+          "updated_at",
+          "deep_link"
+        ],
+        "type": "object"
+      },
       "Problem": {
         "additionalProperties": true,
         "description": "An RFC 9457 problem document; extension members vary by type.",
@@ -421,6 +488,129 @@
         "required": [
           "items",
           "not_found"
+        ],
+        "type": "object"
+      },
+      "ShareItem": {
+        "description": "One share.",
+        "properties": {
+          "audience": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Audience",
+                "description": "The household audience, for a household subject."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "description": "When the share was created, RFC 3339.",
+            "type": "string"
+          },
+          "created_by": {
+            "description": "The account that created it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expires_at": {
+            "description": "When the share ends, RFC 3339.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "The share id, `stube:core:share:<tuple uuid>`.",
+            "type": "string"
+          },
+          "object": {
+            "$ref": "#/components/schemas/ObjectDto",
+            "description": "The shared object."
+          },
+          "role": {
+            "description": "The share role, e.g. `viewer`.",
+            "type": "string"
+          },
+          "subject": {
+            "description": "The subject's global ID.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "object",
+          "subject",
+          "role",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "ShareRequest": {
+        "additionalProperties": false,
+        "description": "The body of `POST /shares`.",
+        "properties": {
+          "audience": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Audience",
+                "description": "For a household subject: `members` or `everyone`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expires_at": {
+            "description": "When the share ends; absent makes it permanent.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "object": {
+            "description": "The object, as a global ID: `stube:files:folder:<uuid>`.",
+            "type": "string"
+          },
+          "role": {
+            "description": "The share role the object's type declares, e.g. `viewer` or `editor`.",
+            "type": "string"
+          },
+          "subject": {
+            "description": "The subject: an account, `stube:core:group:<uuid>`, or\n`stube:core:household:<uuid>` with `audience`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "object",
+          "subject",
+          "role"
+        ],
+        "type": "object"
+      },
+      "SharesPage": {
+        "description": "One page of shares.",
+        "properties": {
+          "items": {
+            "description": "The shares.",
+            "items": {
+              "$ref": "#/components/schemas/ShareItem"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "description": "The cursor of the next page; null on the last page.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
         ],
         "type": "object"
       },
@@ -4353,6 +4543,267 @@
           {
             "oidc": [
               "core:read"
+            ]
+          }
+        ],
+        "tags": [
+          "core"
+        ]
+      }
+    },
+    "/api/v1/shares": {
+      "get": {
+        "operationId": "listShares",
+        "parameters": [
+          {
+            "description": "Only shares of this object",
+            "in": "query",
+            "name": "object",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`me`: shares naming the caller",
+            "in": "query",
+            "name": "subject",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The previous page's cursor",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The page size",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SharesPage"
+                }
+              }
+            },
+            "description": "The shares"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "core:read"
+            ]
+          }
+        ],
+        "tags": [
+          "core"
+        ]
+      },
+      "post": {
+        "operationId": "createShare",
+        "parameters": [
+          {
+            "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShareRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShareItem"
+                }
+              }
+            },
+            "description": "The share"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "core:write"
+            ]
+          }
+        ],
+        "tags": [
+          "core"
+        ]
+      }
+    },
+    "/api/v1/shares/{id}": {
+      "delete": {
+        "operationId": "revokeShare",
+        "parameters": [
+          {
+            "description": "The share id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The share is gone"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "core:write"
             ]
           }
         ],
