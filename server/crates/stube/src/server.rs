@@ -593,7 +593,7 @@ fn spawn_server(
 /// identity and the web session sweeper, which the caller keeps until
 /// shutdown (dropping them stops their background work).
 async fn start_identity_and_modules<'a>(
-    order: &stube_sdk::StartupOrder<'a>,
+    order: &'a stube_sdk::StartupOrder<'a>,
     sections: &BTreeMap<&'static str, Value>,
     services: &SharedServices,
     (core, identity_config, (identity_pages, identity_api)): (
@@ -682,6 +682,7 @@ async fn start_identity_and_modules<'a>(
                     Arc::new(stube_mcp::catalog::Enablement::new(Arc::clone(
                         &services.household_modules,
                     ))),
+                    Arc::new(crate::mcp_dispatch::McpDispatch::new(order.handles())),
                 ),
                 state,
             ),
@@ -1036,7 +1037,7 @@ async fn finish(
 /// Starts the modules of `order` one after another, recording each started one in
 /// `started` (so a caller that gives up can still stop them).
 async fn start_modules<'a>(
-    order: &stube_sdk::StartupOrder<'a>,
+    order: &'a stube_sdk::StartupOrder<'a>,
     sections: &BTreeMap<&'static str, Value>,
     services: &SharedServices,
     started: &mut Vec<(&'static str, &'a dyn Module)>,

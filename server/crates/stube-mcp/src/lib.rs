@@ -9,6 +9,7 @@ pub mod consent;
 pub mod endpoint;
 pub mod limits;
 pub mod peek;
+pub mod pipeline;
 pub mod validate;
 
 use stube_db::migrate::MigrationSource;

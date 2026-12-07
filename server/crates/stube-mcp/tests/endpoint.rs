@@ -41,8 +41,33 @@ fn enablement() -> std::sync::Arc<Enablement> {
     std::sync::Arc::new(Enablement::new(std::sync::Arc::new(NoModules)))
 }
 
+/// A dispatcher for tests that never reach a module.
+struct NoDispatch;
+
+impl stube_mcp::pipeline::Dispatch for NoDispatch {
+    fn call<'a>(
+        &'a self,
+        _: &'a str,
+        _: &'a str,
+        _: &'a dyn stube_sdk::mcp::ToolCallCtx,
+        _: serde_json::Value,
+    ) -> stube_sdk::BoxFuture<'a, Result<serde_json::Value, stube_sdk::Problem>> {
+        Box::pin(async { Err(stube_sdk::Problem::core(stube_sdk::CoreProblem::NotFound)) })
+    }
+}
+
+fn dispatch() -> std::sync::Arc<dyn stube_mcp::pipeline::Dispatch> {
+    std::sync::Arc::new(NoDispatch)
+}
+
 fn router() -> axum::Router {
-    endpoint::router(&McpConfig::default(), ORIGIN, catalog(), enablement())
+    endpoint::router(
+        &McpConfig::default(),
+        ORIGIN,
+        catalog(),
+        enablement(),
+        dispatch(),
+    )
 }
 
 /// One POST to `/mcp`.
@@ -249,7 +274,7 @@ async fn oversized_chunked_body_is_413_problem() {
         max_request_bytes: 8,
         ..McpConfig::default()
     };
-    let router = endpoint::router(&config, ORIGIN, catalog(), enablement());
+    let router = endpoint::router(&config, ORIGIN, catalog(), enablement(), dispatch());
     let body = Body::from_stream(futures_util::stream::iter([
         Ok::<_, std::io::Error>("{\"jsonrpc\":\"2.0\","),
         Ok("\"id\":1,\"method\":\"tools/list\"}"),
@@ -316,7 +341,13 @@ async fn tools_list_is_filtered_by_scope_and_approval() {
         ("demo_create".to_owned(), demo_tool("create", false)),
     ]));
     let enablement = std::sync::Arc::new(Enablement::new(std::sync::Arc::new(DemoOn)));
-    let app = endpoint::router(&McpConfig::default(), ORIGIN, catalog, enablement);
+    let app = endpoint::router(
+        &McpConfig::default(),
+        ORIGIN,
+        catalog,
+        enablement,
+        dispatch(),
+    );
     let principal = stube_sdk::Principal::mint(
         stube_sdk::PrincipalKind::Agent,
         stube_sdk::Jti::new("t"),
@@ -374,4 +405,125 @@ async fn tools_list_is_filtered_by_scope_and_approval() {
     ] {
         assert!(tools[0]["annotations"].get(hint).is_some(), "{document}");
     }
+}
+
+/// An agent of `household` holding `scopes`.
+fn agent(household: stube_sdk::HouseholdId, scopes: &[&str]) -> stube_sdk::Principal {
+    stube_sdk::Principal::mint(
+        stube_sdk::PrincipalKind::Agent,
+        stube_sdk::Jti::new("t"),
+        stube_sdk::principal::Scopes::from_iter(scopes.iter().copied()),
+    )
+    .with_household_id(household)
+    .with_account_id(stube_sdk::AccountId::new())
+    .with_client_id(stube_sdk::ClientId::new("agent"))
+}
+
+/// An approval whose snapshot names `tools`.
+fn approval(tools: &[&str]) -> stube_mcp::auth::Approved {
+    stube_mcp::auth::Approved(std::sync::Arc::new(stube_mcp::approvals::Approval {
+        tool_snapshot: tools.iter().map(|tool| (*tool).to_owned()).collect(),
+        scopes: vec!["demo:read".to_owned()],
+        unattended_writes: false,
+        version: 1,
+    }))
+}
+
+/// A `tools/call` for `tool` as the 2026-07-28 rules require it.
+fn tool_call(tool: &str) -> Request<Body> {
+    Request::post("/mcp")
+        .header(header::HOST, "127.0.0.1:8080")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::ACCEPT, "application/json, text/event-stream")
+        .header("mcp-protocol-version", "2026-07-28")
+        .header("mcp-method", "tools/call")
+        .header("mcp-name", tool)
+        .body(Body::from(
+            serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {
+                    "name": tool,
+                    "arguments": {},
+                    "_meta": {
+                        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                        "io.modelcontextprotocol/clientCapabilities": {},
+                    },
+                },
+            })
+            .to_string(),
+        ))
+        .unwrap()
+}
+
+/// A dispatcher that answers one item.
+struct ItemDispatch;
+
+impl stube_mcp::pipeline::Dispatch for ItemDispatch {
+    fn call<'a>(
+        &'a self,
+        owner: &'a str,
+        action: &'a str,
+        _: &'a dyn stube_sdk::mcp::ToolCallCtx,
+        _: serde_json::Value,
+    ) -> stube_sdk::BoxFuture<'a, Result<serde_json::Value, stube_sdk::Problem>> {
+        Box::pin(async move {
+            assert_eq!(owner, "demo");
+            assert_eq!(action, "get");
+            Ok(serde_json::json!({"id": "stube:demo:item:x", "name": "Box"}))
+        })
+    }
+}
+
+#[tokio::test]
+async fn call_tool_is_structured_and_mirrored() {
+    let catalog = std::sync::Arc::new(Catalog::new([(
+        "demo_get".to_owned(),
+        demo_tool("get", true),
+    )]));
+    let enablement = std::sync::Arc::new(Enablement::new(std::sync::Arc::new(DemoOn)));
+    let app = endpoint::router(
+        &McpConfig::default(),
+        ORIGIN,
+        catalog,
+        enablement,
+        std::sync::Arc::new(ItemDispatch),
+    );
+    let household = stube_sdk::HouseholdId::new();
+    let mut request = tool_call("demo_get");
+    request
+        .extensions_mut()
+        .insert(agent(household, &["demo:read"]));
+    request.extensions_mut().insert(approval(&["demo_get"]));
+
+    let response = app.oneshot(request).await.unwrap();
+    let status = response.status();
+    let body = axum::body::to_bytes(response.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let document = body_json(&body);
+    let result = &document["result"];
+
+    assert_eq!(result["isError"], false, "{document}");
+    assert_eq!(
+        result["structuredContent"],
+        serde_json::json!({"id": "stube:demo:item:x", "name": "Box"})
+    );
+    assert_eq!(
+        result["content"][0]["text"],
+        serde_json::to_string_pretty(
+            &serde_json::json!({"id": "stube:demo:item:x", "name": "Box"})
+        )
+        .unwrap()
+    );
+    assert_eq!(
+        result["_meta"]["dev.stube/provenance"]["trust"], "untrusted",
+        "{document}"
+    );
+    assert_eq!(
+        result["content"][0]["annotations"]["audience"],
+        serde_json::json!(["assistant"])
+    );
 }

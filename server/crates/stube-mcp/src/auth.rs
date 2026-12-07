@@ -570,9 +570,29 @@ mod auth_tests {
                 "https://home.example.org",
                 Arc::new(crate::catalog::Catalog::with_scopes(catalog)),
                 enablement(),
+                dispatch(),
             ),
             state,
         )
+    }
+
+    /// A dispatcher for a test that never reaches a module.
+    fn dispatch() -> Arc<dyn crate::pipeline::Dispatch> {
+        struct NoDispatch;
+
+        impl crate::pipeline::Dispatch for NoDispatch {
+            fn call<'a>(
+                &'a self,
+                _: &'a str,
+                _: &'a str,
+                _: &'a dyn stube_sdk::mcp::ToolCallCtx,
+                _: serde_json::Value,
+            ) -> BoxFuture<'a, Result<serde_json::Value, Problem>> {
+                Box::pin(async { Err(Problem::core(CoreProblem::NotFound)) })
+            }
+        }
+
+        Arc::new(NoDispatch)
     }
 
     /// Module choices that answer without a database.
@@ -695,6 +715,7 @@ mod auth_tests {
                 "https://home.example.org",
                 Arc::new(crate::catalog::Catalog::with_scopes(catalog)),
                 enablement(),
+                dispatch(),
             ),
             state,
         )
@@ -736,6 +757,7 @@ mod auth_tests {
                 "https://home.example.org",
                 Arc::new(crate::catalog::Catalog::default()),
                 enablement(),
+                dispatch(),
             ),
             state,
         )

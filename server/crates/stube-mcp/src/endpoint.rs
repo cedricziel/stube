@@ -13,8 +13,9 @@ use http::header::{ALLOW, HeaderValue, ORIGIN};
 use http::{Method, StatusCode};
 use rmcp::ServerHandler;
 use rmcp::model::{
-    CacheScope, Implementation, ListToolsResult, PaginatedRequestParams, ProtocolVersion,
-    ServerCapabilities, ServerConfig, Tool, ToolAnnotations,
+    CacheScope, CallToolRequestParams, CallToolResponse, Implementation, ListToolsResult,
+    PaginatedRequestParams, ProtocolVersion, ServerCapabilities, ServerConfig, Tool,
+    ToolAnnotations,
 };
 use rmcp::service::RequestContext;
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
@@ -24,6 +25,7 @@ use stube_sdk::{CoreProblem, Principal, Problem};
 
 use crate::catalog::{Catalog, Enablement, TTL_MS, View};
 use crate::config::McpConfig;
+use crate::pipeline::{CallCtx, Dispatch, Pipeline, guarded};
 
 /// The server's `name` in `initialize`, which `Mcp-Name` must echo.
 pub const SERVER_NAME: &str = "stube";
@@ -39,13 +41,18 @@ pub struct StubeMcp {
     info: ServerConfig,
     catalog: Arc<Catalog>,
     enablement: Arc<Enablement>,
+    pipeline: Arc<Pipeline>,
 }
 
 impl StubeMcp {
     /// A server advertising tools, resources, prompts and subscriptions, listing
     /// `catalog`'s tools for the modules `enablement` reports on.
     #[must_use]
-    pub fn new(catalog: Arc<Catalog>, enablement: Arc<Enablement>) -> Self {
+    pub fn new(
+        catalog: Arc<Catalog>,
+        enablement: Arc<Enablement>,
+        dispatch: Arc<dyn Dispatch>,
+    ) -> Self {
         let capabilities = ServerCapabilities::builder()
             .enable_tools()
             .enable_resources()
@@ -56,9 +63,31 @@ impl StubeMcp {
             info: ServerConfig::new(capabilities)
                 .with_server_info(Implementation::new(SERVER_NAME, env!("CARGO_PKG_VERSION")))
                 .with_protocol_version(ProtocolVersion::V_2026_07_28),
+            pipeline: Arc::new(Pipeline::new(Arc::clone(&catalog), dispatch)),
             catalog,
             enablement,
         }
+    }
+
+    /// What the request may see: its scopes, the household's modules and the approval's
+    /// snapshot.
+    async fn view(&self, context: &RequestContext<RoleServer>) -> Result<View, ErrorData> {
+        let (principal, approval) = request_parts(context)?;
+        let household = principal
+            .household_id()
+            .ok_or_else(|| ErrorData::internal_error("the request has no household", None))?;
+        let enabled = self
+            .enablement
+            .enabled(household, Instant::now())
+            .await
+            .map_err(|_| {
+                ErrorData::internal_error("could not read the household's modules", None)
+            })?;
+        Ok(View::new(
+            principal.scopes().clone(),
+            enabled,
+            approval.0.tool_snapshot.clone(),
+        ))
     }
 }
 
@@ -101,6 +130,26 @@ impl ServerHandler for StubeMcp {
         Ok(ListToolsResult::with_all_items(tools)
             .with_ttl_ms(TTL_MS)
             .with_cache_scope(CacheScope::Private))
+    }
+
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, ErrorData> {
+        let (principal, _) = request_parts(&context)?;
+        let household = principal
+            .household_id()
+            .ok_or_else(|| ErrorData::internal_error("the request has no household", None))?;
+        let view = self.view(&context).await?;
+        let scope = stube_sdk::TxScope::for_job(household, format!("mcp.{}", request.name));
+        let ctx = CallCtx::new(principal.clone(), scope, context.ct.clone());
+        let args = request.arguments.map_or_else(
+            || serde_json::Value::Object(serde_json::Map::new()),
+            serde_json::Value::Object,
+        );
+        let call = self.pipeline.call(&request.name, &view, &ctx, args);
+        Ok(guarded(call).await?.into())
     }
 }
 
@@ -149,6 +198,7 @@ pub fn router(
     server_origin: &str,
     catalog: Arc<Catalog>,
     enablement: Arc<Enablement>,
+    dispatch: Arc<dyn Dispatch>,
 ) -> Router {
     let mut allowed = vec![server_origin.to_owned()];
     allowed.extend(config.allowed_origins.iter().cloned());
@@ -171,6 +221,7 @@ pub fn router(
             Ok(StubeMcp::new(
                 Arc::clone(&catalog_for_service),
                 Arc::clone(&enablement),
+                Arc::clone(&dispatch),
             ))
         },
         Arc::new(LocalSessionManager::default()),
