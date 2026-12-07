@@ -220,6 +220,10 @@ pub fn register_sections(sections: &mut ConfigSections) {
         stube_mcp::config::McpConfig::SECTION,
         stube_mcp::config::McpConfig::SECRET_KEYS,
     );
+    sections.register::<stube_search::SearchConfig>(
+        stube_search::SearchConfig::SECTION,
+        stube_search::SearchConfig::SECRET_KEYS,
+    );
     sections.register::<stube_authz::AuthzConfig>(
         stube_authz::AuthzConfig::SECTION,
         stube_authz::AuthzConfig::SECRET_KEYS,

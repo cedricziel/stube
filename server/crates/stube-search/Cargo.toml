@@ -1,0 +1,30 @@
+[package]
+name = "stube-search"
+description = "The search index, embedding spaces and activity feed tables for the Stube core."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[package.metadata.stube]
+kind = "core"
+
+[dependencies]
+serde.workspace = true
+sqlx = { workspace = true, features = ["json", "postgres", "time", "uuid"] }
+stube-db.workspace = true
+stube-sdk = { workspace = true, features = ["core-mint"] }
+thiserror = "2.0.21"
+tracing = "0.1.44"
+
+[dev-dependencies]
+serde_json.workspace = true
+sqlx = { workspace = true, features = ["json", "postgres", "runtime-tokio", "time", "uuid"] }
+stube-db = { workspace = true, features = ["testing"] }
+tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread"] }
+uuid.workspace = true
+
+[lints]
+workspace = true

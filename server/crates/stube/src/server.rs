@@ -157,6 +157,7 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
     let scratch: ScratchConfig = config.section(ScratchConfig::SECTION)?;
     let mcp: stube_mcp::config::McpConfig =
         config.section(stube_mcp::config::McpConfig::SECTION)?;
+    search_config(&config)?;
     // Read by the audit prune (authorization group 14); validated now.
     config.section::<stube_authz::AuthzConfig>(stube_authz::AuthzConfig::SECTION)?;
 
@@ -257,6 +258,18 @@ fn blobs_config(config: &Config) -> Result<stube_blobs::BlobsConfig, ConfigError
             },
         )?;
     Ok(blobs)
+}
+
+/// The `[search]` section, validated: every range the design fixes, so an unusable value
+/// stops startup naming its key.
+fn search_config(config: &Config) -> Result<stube_search::SearchConfig, ConfigError> {
+    let search: stube_search::SearchConfig = config.section(stube_search::SearchConfig::SECTION)?;
+    search.validate().map_err(|error| ConfigError::Invalid {
+        key: error.key.to_owned(),
+        origin: config.origin(error.key, None),
+        reason: error.reason,
+    })?;
+    Ok(search)
 }
 
 /// The `[modules.<id>]` sections of the enabled `modules`, and which the instance
