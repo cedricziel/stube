@@ -347,6 +347,17 @@ async fn create(
 
 /// The stored answer to a creation that already happened.
 fn existing(store: &BlobStore, upload: &Upload) -> Response {
+    if upload.state == "failed" {
+        // A failure that left a row behind was a body contradicting its declared length,
+        // the only failure a creation has; the retry gets the same answer.
+        return Problem::standard(
+            INCONSISTENT_UPLOAD_LENGTH,
+            StatusCode::BAD_REQUEST,
+            "Inconsistent upload length",
+        )
+        .with_header(UPLOAD_COMPLETE, HeaderValue::from_static("?0"))
+        .into_response();
+    }
     if upload.state == "complete" {
         let stored = upload
             .last_response
@@ -411,6 +422,14 @@ async fn head(
     if !matches!(upload.state.as_str(), "open" | "committing" | "complete") {
         return Err(not_found());
     }
+    // An upload idle past `upload_expiry` is gone even before the expiry job runs.
+    let expired = upload.state != "complete"
+        && time::OffsetDateTime::now_utc() - upload.last_activity_at
+            >= time::Duration::try_from(store.settings().upload_expiry)
+                .unwrap_or(time::Duration::MAX);
+    if expired {
+        return Err(not_found());
+    }
     let mut headers = vec![
         (
             UPLOAD_OFFSET,
@@ -429,7 +448,11 @@ async fn head(
         (INTEROP, HeaderValue::from_static(INTEROP_VERSION)),
         (CACHE_CONTROL, HeaderValue::from_static("no-store")),
     ];
-    if let Some(length) = upload.length {
+    // A completed upload's length is its final size, declared or not.
+    let length = upload.length.map(i64::unsigned_abs).or_else(|| {
+        (upload.state == "complete").then(|| u64::try_from(upload.offset).unwrap_or(0))
+    });
+    if let Some(length) = length {
         headers.push((
             UPLOAD_LENGTH,
             HeaderValue::from_str(&length.to_string())
@@ -721,6 +744,15 @@ async fn complete_single(
     media_type: Option<String>,
 ) -> Result<Response, Problem> {
     let household = scope.household();
+    // Claim the row before any bytes are published: a cancel that wins keeps it, and
+    // this completion answers 404 instead.
+    if !store
+        .begin_commit(scope, account, upload.id)
+        .await
+        .map_err(Problem::from)?
+    {
+        return Err(not_found());
+    }
     let path = staging_path(store.backend().staging_dir(), household, upload.id);
     let mut reservation = Reservation::new(store.clone(), household, Some(account), path.clone());
     let staged = crate::handle::stage_body(
@@ -735,6 +767,10 @@ async fn complete_single(
         Ok(staged) => staged,
         Err(error) => {
             reservation.abort().await;
+            store
+                .mark_failed(scope, account, upload.id)
+                .await
+                .map_err(Problem::from)?;
             return Err(Problem::from(error));
         }
     };
@@ -808,7 +844,7 @@ impl BlobStore {
         let reserved: Option<i64> = sqlx::query_scalar(
             "SELECT reserved FROM core.uploads \
              WHERE household_id = $1 AND id = $2 AND account_id = $3 \
-               AND state IN ('open', 'committing') FOR UPDATE",
+               AND state = 'open' FOR UPDATE",
         )
         .bind(household.uuid())
         .bind(id)
@@ -848,6 +884,33 @@ impl BlobStore {
             _ => {}
         }
         Ok(true)
+    }
+
+    /// Moves `id` from `open` to `committing`, so no cancel can win while its bytes are
+    /// published; `false` when the row is no longer open.
+    ///
+    /// # Errors
+    ///
+    /// [`stube_sdk::BlobError::Backend`] when the database fails.
+    pub(crate) async fn begin_commit(
+        &self,
+        scope: &TxScope,
+        account: AccountId,
+        id: Uuid,
+    ) -> Result<bool, stube_sdk::BlobError> {
+        let mut tx = self.begin(scope).await?;
+        let marked = sqlx::query(
+            "UPDATE core.uploads SET state = 'committing', last_activity_at = now() \
+             WHERE household_id = $1 AND id = $2 AND account_id = $3 AND state = 'open'",
+        )
+        .bind(scope.household().uuid())
+        .bind(id)
+        .bind(account.uuid())
+        .execute(tx.conn())
+        .await
+        .map_err(crate::usage::backend)?;
+        tx.commit().await.map_err(crate::store::problem)?;
+        Ok(marked.rows_affected() == 1)
     }
 
     /// Marks `upload` failed, releasing whatever it still reserved.
@@ -971,11 +1034,12 @@ impl BlobStore {
             )
             .await?;
         }
-        sqlx::query(
+        let marked = sqlx::query(
             "UPDATE core.uploads \
              SET state = 'complete', \"offset\" = $4, reserved = 0, result_hash = $5, \
                  last_response = $6, last_activity_at = now() \
-             WHERE household_id = $1 AND id = $2 AND account_id = $3",
+             WHERE household_id = $1 AND id = $2 AND account_id = $3 \
+               AND state = 'committing'",
         )
         .bind(scope.household().uuid())
         .bind(id)
@@ -986,6 +1050,11 @@ impl BlobStore {
         .execute(tx.conn())
         .await
         .map_err(crate::usage::backend)?;
+        if marked.rows_affected() != 1 {
+            return Err(stube_sdk::BlobError::Backend(
+                "upload left its committing state".into(),
+            ));
+        }
         tx.commit().await.map_err(crate::store::problem)
     }
 }

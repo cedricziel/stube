@@ -1274,3 +1274,69 @@ async fn cancel_by_other_account_is_404() {
     let head = fx.send(&fx.alice, "HEAD", &format!("/api/v1/uploads/{id}"), &[]);
     assert_eq!(head.status, 204, "{}", head.text());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn head_of_an_expired_upload_is_404() {
+    let fx = Fixture::new().await;
+    let created = fx.send_body(
+        &fx.alice,
+        "POST",
+        "/api/v1/uploads",
+        &[
+            ("Upload-Complete", "?0".to_owned()),
+            ("Upload-Length", "100".to_owned()),
+        ],
+        None,
+    );
+    let id = Fixture::created_id(&created);
+    let mut tx = household_tx(&fx.db, fx.household).await;
+    stube_sdk::db::sqlx::query(
+        "UPDATE core.uploads SET last_activity_at = now() - interval '25 hours'",
+    )
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    let head = fx.send(&fx.alice, "HEAD", &format!("/api/v1/uploads/{id}"), &[]);
+
+    assert_eq!(head.status, 404);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn head_of_a_completed_upload_reports_its_final_length() {
+    let fx = Fixture::new().await;
+    let reply = fx.send_json(
+        &fx.alice,
+        "/api/v1/uploads",
+        "hello",
+        &[("Upload-Complete", "?1".to_owned())],
+    );
+    assert_eq!(reply.status, 201, "{}", reply.text());
+    let id = Fixture::created_id(&reply);
+
+    let head = fx.send(&fx.alice, "HEAD", &format!("/api/v1/uploads/{id}"), &[]);
+
+    assert_eq!(head.status, 204);
+    assert_eq!(head.header("upload-complete"), Some("?1"));
+    assert_eq!(head.header("upload-offset"), Some("5"));
+    assert_eq!(head.header("upload-length"), Some("5"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_creation_retry_repeats_the_failure() {
+    let fx = Fixture::new().await;
+    let headers = [
+        ("Upload-Complete", "?1".to_owned()),
+        ("Upload-Length", "100".to_owned()),
+        ("Idempotency-Key", "\"failed-1\"".to_owned()),
+    ];
+
+    let first = fx.send_json(&fx.alice, "/api/v1/uploads", "hello", &headers);
+    let retried = fx.send_json(&fx.alice, "/api/v1/uploads", "hello", &headers);
+
+    assert_eq!(first.status, 400, "{}", first.text());
+    assert_eq!(retried.status, 400, "{}", retried.text());
+    assert!(retried.text().contains("inconsistent-upload-length"));
+    assert_eq!(fx.upload_count().await, 1);
+}
