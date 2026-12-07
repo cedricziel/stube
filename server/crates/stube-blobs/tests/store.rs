@@ -31,6 +31,7 @@ use tokio::sync::Semaphore;
 const SETTINGS: StoreSettings = StoreSettings {
     max_size: 1 << 30,
     claim_ttl: std::time::Duration::from_secs(86_400),
+    upload_expiry: std::time::Duration::from_secs(86_400),
     quotas: DefaultQuotas {
         household: Quota::Unlimited,
         account: Quota::Unlimited,

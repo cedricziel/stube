@@ -261,14 +261,6 @@ async fn create(
     if creation.complete {
         return complete_single(store, &scope, account, upload, body, creation.media_type).await;
     }
-    // A creation without `Upload-Complete: ?1` has no body.
-    let mut body = body_stream(body);
-    if body.next().await.is_some() {
-        return Err(Problem::validation([FieldError::new(
-            "",
-            "a creation that will be appended to has an empty body",
-        )]));
-    }
     Ok((
         StatusCode::CREATED,
         [
@@ -367,7 +359,7 @@ fn header(headers: &HeaderMap, name: &HeaderName) -> Option<String> {
 
 /// `Upload-Limit: max-size=<bytes>, max-age=<seconds>`.
 fn limit(store: &BlobStore, length: Option<u64>) -> HeaderValue {
-    let ttl = store.settings().claim_ttl.as_secs();
+    let ttl = store.settings().upload_expiry.as_secs();
     let max = length.unwrap_or_else(|| store.settings().max_size);
     HeaderValue::from_str(&format!("max-size={max}, max-age={ttl}"))
         .unwrap_or_else(|_| HeaderValue::from_static("max-size=0, max-age=0"))
