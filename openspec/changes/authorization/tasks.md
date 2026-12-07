@@ -70,8 +70,8 @@ Each `##` group is one PR (< ~500 changed lines). This is change 4; groups 1–1
 
 ## 11. Share links: create, list, revoke
 
-- [ ] 11.1 Migration `0005_share_links`; `POST /api/v1/share-links` (`ReplaySealed`, fragment URL, SHA-256 at rest, default 7 d, max 365 d); `remove_object` and the membership purge trigger revoke links; test first: `links::tests::create_returns_256_bit_token_fragment_url_and_7_day_expiry`, `create_without_share_permission_403`, `retried_create_with_same_key_returns_same_token`, `deleted_object_link_redeem_404`, `removed_member_links_revoked`.
-- [ ] 11.2 `GET /api/v1/share-links` (per object with `share`, household-wide with `manage` and `core:admin`) and `DELETE /api/v1/share-links/{id}`; test first: `links::tests::listing_never_contains_token`, `admin_lists_all_household_links`, `member_household_listing_403`, `member_without_rights_revoke_403`, `invisible_object_revoke_404`, `retried_revoke_with_same_key_204`.
+- [x] 11.1 Migration `0005_share_links`; `POST /api/v1/share-links` (`ReplaySealed`, fragment URL, SHA-256 at rest, default 7 d, max 365 d); `remove_object` and the membership purge trigger revoke links; test first: `links::tests::create_returns_256_bit_token_fragment_url_and_7_day_expiry`, `create_without_share_permission_403`, `retried_create_with_same_key_returns_same_token`, `deleted_object_link_redeem_404`, `removed_member_links_revoked`.
+- [x] 11.2 `GET /api/v1/share-links` (per object with `share`, household-wide with `manage` and `core:admin`) and `DELETE /api/v1/share-links/{id}`; test first: `links::tests::listing_never_contains_token`, `admin_lists_all_household_links`, `member_household_listing_403`, `member_without_rights_revoke_403`, `invisible_object_revoke_404`, `retried_revoke_with_same_key_204`.
 
 ## 12. Share links: redemption
 

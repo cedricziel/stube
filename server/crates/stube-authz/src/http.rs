@@ -48,6 +48,8 @@ pub struct Api {
     engine: Arc<Engine>,
     /// The object resolver service, set once the core started.
     objects: Option<Arc<dyn crate::shares::ShareObjects>>,
+    /// The instance's public URL, for the links it hands out.
+    public_url: Option<String>,
 }
 
 impl std::fmt::Debug for Api {
@@ -63,6 +65,7 @@ impl Api {
         Self {
             engine,
             objects: None,
+            public_url: None,
         }
     }
 
@@ -71,6 +74,24 @@ impl Api {
     pub fn with_objects(mut self, objects: Arc<dyn crate::shares::ShareObjects>) -> Self {
         self.objects = Some(objects);
         self
+    }
+
+    /// The instance's public URL.
+    #[must_use]
+    pub fn with_public_url(mut self, url: String) -> Self {
+        self.public_url = Some(url);
+        self
+    }
+
+    /// The public URL, or `internal` before the core filled it.
+    ///
+    /// # Errors
+    ///
+    /// `not-ready` while the core has not started.
+    pub fn public_url(&self) -> Result<&str, Problem> {
+        self.public_url
+            .as_deref()
+            .ok_or_else(|| Problem::core(CoreProblem::NotReady))
     }
 
     /// The engine.
@@ -120,6 +141,9 @@ pub fn contribute(
             contributions.add(route);
         }
         for route in crate::shares::routes(&handle) {
+            contributions.add(route);
+        }
+        for route in crate::links::routes(&handle) {
             contributions.add(route);
         }
         Ok(())
