@@ -9,7 +9,7 @@ use object_store::{ObjectStoreExt, PutPayload, WriteMultipart};
 use sqlx::PgConnection;
 use stube_db::{Db, ModuleTxSource};
 use stube_sdk::scope::{HouseholdTx, TxScope, TxSource};
-use stube_sdk::{AccountId, BlobError, BlobHash, BlobMeta, HouseholdId};
+use stube_sdk::{AccountId, BlobError, BlobHash, BlobMeta, GlobalId, HouseholdId};
 use time::OffsetDateTime;
 use tokio::io::AsyncReadExt;
 
@@ -132,6 +132,20 @@ impl BlobStore {
     /// [`BlobError::Backend`] when the database fails.
     pub async fn begin(&self, scope: &TxScope) -> Result<HouseholdTx, BlobError> {
         self.inner.tx.begin(scope).await.map_err(problem)
+    }
+
+    /// Whether `owner`, an object of any module, references `hash` in `tx`'s household.
+    ///
+    /// # Errors
+    ///
+    /// [`BlobError::Backend`] when the database fails.
+    pub async fn referenced(
+        &self,
+        tx: &mut HouseholdTx,
+        hash: &BlobHash,
+        owner: &GlobalId,
+    ) -> Result<bool, BlobError> {
+        crate::refs::references(tx, hash, owner).await
     }
 
     /// Commits staged content: stores it once per household, marks it present, claims

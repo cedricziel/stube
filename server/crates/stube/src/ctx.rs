@@ -247,6 +247,7 @@ mod tests {
             .register_core(Box::new(crate::server::core_module(
                 &stube_identity::api::ApiHandle::default(),
                 &stube_web::manifest::ManifestHandle::default(),
+                &stube_blobs::api::BlobsApiHandle::default(),
             )))
             .unwrap();
         registry.register(Box::new(Notes)).unwrap();

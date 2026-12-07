@@ -1,10 +1,12 @@
 //! Content-addressed blob storage for the Stube core (blob-storage change): the
 //! `[blobs]` configuration, the storage backend and the object layout.
 
+pub mod api;
 pub mod backend;
 pub mod config;
 pub mod handle;
 pub mod layout;
+pub mod read;
 mod refs;
 pub mod reservation;
 pub mod staging;
@@ -29,13 +31,22 @@ pub fn migrations() -> MigrationSource {
     MigrationSource::core("blobs", &MIGRATIONS)
 }
 
-/// The core crate's contributions to the `core` pseudo-module.
+/// The core crate's contributions to the `core` pseudo-module: the blob read routes,
+/// served from the store the handle is filled with once the core started.
 ///
 /// # Errors
 ///
 /// Never; the signature matches a `CoreModule` part.
-pub fn contribute(_: &mut Contributions) -> Result<(), ModuleError> {
-    Ok(())
+pub fn contribute(
+    handle: &api::BlobsApiHandle,
+) -> impl Fn(&mut Contributions) -> Result<(), ModuleError> + Send + Sync + 'static {
+    let handle = handle.clone();
+    move |contributions| {
+        for route in api::routes(&handle) {
+            contributions.add(route);
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]

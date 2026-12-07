@@ -1,0 +1,559 @@
+//! Blob reads through the HTTP surface (blob-storage tasks 6.1 to 6.3): authorization
+//! through a viewable owner, ranges, and the caching and digest headers.
+#![expect(
+    clippy::unwrap_used,
+    reason = "test helpers outside #[test] functions fail loudly on setup errors"
+)]
+
+#[path = "common/inprocess.rs"]
+#[expect(dead_code, reason = "helpers the other test binaries use")]
+mod inprocess;
+#[path = "common/net.rs"]
+mod net;
+
+use std::io::{Read as _, Write as _};
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::Router;
+use base64::Engine as _;
+use inprocess::{base_env, serve, sources, wait_ready};
+use sha2::Digest as _;
+use stube::server;
+use stube_db::Db;
+use stube_db::testing::TestDb;
+use stube_sdk::authz::AuthzTypeDef;
+use stube_sdk::{
+    AccountId, Capability, Contributions, GlobalId, HouseholdId, Manifest, Module, ModuleError,
+};
+use tempfile::TempDir;
+use uuid::Uuid;
+
+/// A module whose `note` objects the household's managers may view.
+struct Notes;
+
+impl Module for Notes {
+    fn manifest(&self) -> Manifest {
+        Manifest::new("notes", "0.1.0")
+            .contract("^1")
+            .capabilities(&[Capability::Authz])
+    }
+
+    fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
+        contributions.add(
+            AuthzTypeDef::new("note")
+                .permission("view", ["household:manage"])
+                .permission("manage", ["household:manage"])
+                .visibility("view"),
+        );
+        Ok(())
+    }
+}
+
+/// A running server on a fresh database with the notes module, and one household.
+struct Fixture {
+    db: TestDb,
+    dir: TempDir,
+    addr: String,
+    _running: inprocess::Running,
+    household: HouseholdId,
+    alice: (AccountId, String),
+    bob: (AccountId, String),
+}
+
+impl Fixture {
+    async fn new() -> Self {
+        let db = TestDb::new().await.unwrap();
+        let dir = TempDir::new().unwrap();
+        let addr = format!("127.0.0.1:{}", net::closed_port());
+        let loaded =
+            server::load(&sources(&base_env(&db, &addr), &dir), vec![Box::new(Notes)]).unwrap();
+        let running = serve(loaded, Router::new());
+        wait_ready(&addr).await;
+
+        let household = stube_db::households::Households::new(db.db().clone())
+            .create("Home")
+            .await
+            .unwrap()
+            .id;
+        let alice = add_member(db.db(), household, "alice", "owner").await;
+        let bob = add_member(db.db(), household, "bob", "member").await;
+        // One signing key for both tokens: `active` mints a new key when called again.
+        let key = signing_key(&db, &dir).await;
+        let alice = (alice, token(&key, &addr, alice, household));
+        let bob = (bob, token(&key, &addr, bob, household));
+        Self {
+            db,
+            dir,
+            addr,
+            _running: running,
+            household,
+            alice,
+            bob,
+        }
+    }
+
+    /// An object no table backs: the authorization schema is all a read consults.
+    fn note() -> GlobalId {
+        GlobalId::from_parts("notes", "note", Uuid::now_v7()).unwrap()
+    }
+
+    /// Stores `content` for the household, referenced by `owner`.
+    async fn seed(&self, owner: &GlobalId, content: &[u8]) -> String {
+        let hash = blake3::hash(content).to_hex().to_string();
+        let sha256 = sha2::Sha256::digest(content);
+        let mut tx = household_tx(&self.db, self.household).await;
+        stube_sdk::db::sqlx::query(
+            "INSERT INTO core.blobs \
+             (household_id, hash, size, sha256, media_type, state, unreferenced_since) \
+             VALUES ($1, decode($2, 'hex'), $3, $4, 'application/octet-stream', 'present', NULL)",
+        )
+        .bind(self.household)
+        .bind(&hash)
+        .bind(i64::try_from(content.len()).unwrap())
+        .bind(sha256.as_slice())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        stube_sdk::db::sqlx::query(
+            "INSERT INTO core.blob_refs \
+             (household_id, hash, owner_module, owner_type, owner_id, account_id) \
+             VALUES ($1, decode($2, 'hex'), $3, $4, $5, $6)",
+        )
+        .bind(self.household)
+        .bind(&hash)
+        .bind(owner.module())
+        .bind(owner.type_name())
+        .bind(owner.uuid())
+        .bind(self.alice.0)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        // The object itself, on the local backend.
+        let root = self.dir.path().join("data/blobs/v1");
+        let path = root
+            .join(self.household.uuid().to_string())
+            .join(&hash[0..2])
+            .join(&hash[2..4])
+            .join(&hash);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, content).unwrap();
+        hash
+    }
+
+    /// One request as `(account, bearer)`, with `headers` added.
+    fn send(
+        &self,
+        who: &(AccountId, String),
+        method: &str,
+        path: &str,
+        headers: &[(&str, String)],
+    ) -> Reply {
+        let mut lines: Vec<(String, String)> = headers
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), value.clone()))
+            .collect();
+        lines.push(("Authorization".to_owned(), format!("Bearer {}", who.1)));
+        request(&self.addr, method, path, &lines)
+    }
+}
+
+/// A transaction bound to `household`, for rows the tenant policies guard.
+async fn household_tx(db: &TestDb, household: HouseholdId) -> stube_sdk::scope::HouseholdTx {
+    stube_sdk::scope::TxSource::begin(
+        &stube_db::ModuleTxSource::core(db.db().clone()),
+        &stube_sdk::TxScope::for_job(household, "blobs.test"),
+    )
+    .await
+    .unwrap()
+}
+
+/// A member of `household`, with the token claim's face in the database.
+async fn add_member(db: &Db, household: HouseholdId, name: &str, role: &str) -> AccountId {
+    let account = AccountId::new();
+    let mut tx = db.instance_tx().await.unwrap();
+    stube_sdk::db::sqlx::query(
+        "INSERT INTO core.accounts (id, kind, username, display_name, created_at) \
+         VALUES ($1, 'person', $2, $2, now())",
+    )
+    .bind(account)
+    .bind(name)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    stube_sdk::db::sqlx::query(
+        "INSERT INTO core.memberships (household_id, account_id, role, created_at) \
+         VALUES ($1, $2, $3, now())",
+    )
+    .bind(household)
+    .bind(account)
+    .bind(role)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    account
+}
+
+/// The server's active signing key.
+async fn signing_key(db: &TestDb, dir: &TempDir) -> stube_identity::tokens::keys::ActiveKey {
+    use stube_identity::tokens::keys;
+
+    let ring = stube_db::master_key::open_key_ring(db.db(), &dir.path().join("data/master.key"))
+        .await
+        .unwrap();
+    keys::SigningKeys::new(
+        db.db().clone(),
+        Arc::new(stube_db::sealer::PgSealer::new(ring)),
+        Arc::new(stube_identity::clock::SystemClock),
+    )
+    .active(keys::KeyAlg::EdDSA)
+    .await
+    .unwrap()
+}
+
+/// A `core:read` token for `account` in `household`, signed with `key`.
+fn token(
+    key: &stube_identity::tokens::keys::ActiveKey,
+    addr: &str,
+    account: AccountId,
+    household: HouseholdId,
+) -> String {
+    use stube_identity::tokens::jwt;
+
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    let claims = serde_json::json!({
+        "iss": format!("http://{addr}"), "sub": account.to_string(),
+        "aud": format!("http://{addr}/api"), "exp": now + 600, "iat": now,
+        "jti": Uuid::now_v7(), "client_id": "stube-app", "scope": "core:read",
+        "hh": household.to_string(), "kind": "user", "sid": Uuid::now_v7(),
+        "auth_time": now,
+    });
+    jwt::sign(key, jwt::ACCESS_TYP, &claims).unwrap()
+}
+
+/// One raw response.
+struct Reply {
+    status: u16,
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+}
+
+impl Reply {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.as_str())
+    }
+
+    fn text(&self) -> String {
+        String::from_utf8_lossy(&self.body).into_owned()
+    }
+}
+
+/// One HTTP/1.1 request; `headers` are `(name, value)` including `Authorization`.
+fn request(addr: &str, method: &str, path: &str, headers: &[(String, String)]) -> Reply {
+    let mut stream = std::net::TcpStream::connect(addr).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let mut head = format!("{method} {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n");
+    for (name, value) in headers {
+        head.push_str(name);
+        head.push_str(": ");
+        head.push_str(value);
+        head.push_str("\r\n");
+    }
+    head.push_str("\r\n");
+    stream.write_all(head.as_bytes()).unwrap();
+    let mut raw = Vec::new();
+    stream.read_to_end(&mut raw).unwrap();
+    split_response(&raw)
+}
+
+fn split_response(raw: &[u8]) -> Reply {
+    let end = raw
+        .windows(4)
+        .position(|window| window == b"\r\n\r\n")
+        .unwrap();
+    let head = String::from_utf8_lossy(&raw[..end]).into_owned();
+    let mut lines = head.lines();
+    let status = lines
+        .next()
+        .and_then(|line| line.split_whitespace().nth(1))
+        .and_then(|status| status.parse().ok())
+        .unwrap();
+    let headers = lines
+        .filter_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            Some((name.trim().to_owned(), value.trim().to_owned()))
+        })
+        .collect();
+    let mut body = raw[end + 4..].to_vec();
+    if header_value(&head, "transfer-encoding").is_some() {
+        body = dechunk(&body);
+    }
+    Reply {
+        status,
+        headers,
+        body,
+    }
+}
+
+fn header_value(head: &str, name: &str) -> Option<String> {
+    head.lines().skip(1).find_map(|line| {
+        let (key, value) = line.split_once(':')?;
+        key.eq_ignore_ascii_case(name)
+            .then(|| value.trim().to_owned())
+    })
+}
+
+/// The reader of a chunked body.
+fn dechunk(body: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut rest = body;
+    loop {
+        let end = rest.windows(2).position(|w| w == b"\r\n").unwrap();
+        let size =
+            usize::from_str_radix(std::str::from_utf8(&rest[..end]).unwrap().trim(), 16).unwrap();
+        rest = &rest[end + 2..];
+        if size == 0 {
+            return out;
+        }
+        out.extend_from_slice(&rest[..size]);
+        rest = &rest[size + 2..];
+    }
+}
+
+fn content(size: usize) -> Vec<u8> {
+    (0..size).map(|i| u8::try_from(i % 251).unwrap()).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn get_blob_via_viewable_owner_returns_bytes_etag_and_stube_blake3() {
+    let fx = Fixture::new().await;
+    let note = Fixture::note();
+    let bytes = content(2048);
+    let hash = fx.seed(&note, &bytes).await;
+
+    let reply = fx.send(
+        &fx.alice,
+        "GET",
+        &format!("/api/v1/blobs/{hash}?via={note}"),
+        &[],
+    );
+
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    assert_eq!(reply.body, bytes);
+    assert_eq!(reply.header("etag"), Some(format!("\"{hash}\"").as_str()));
+    assert_eq!(reply.header("stube-blake3"), Some(hash.as_str()));
+    assert_eq!(reply.header("content-length"), Some("2048"));
+    assert_eq!(
+        reply.header("cache-control"),
+        Some("private, max-age=31536000, immutable")
+    );
+    assert_eq!(reply.header("accept-ranges"), Some("bytes"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn head_reports_the_blob_without_a_body() {
+    let fx = Fixture::new().await;
+    let note = Fixture::note();
+    let bytes = content(2048);
+    let hash = fx.seed(&note, &bytes).await;
+
+    let reply = fx.send(
+        &fx.alice,
+        "HEAD",
+        &format!("/api/v1/blobs/{hash}?via={note}"),
+        &[],
+    );
+
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    assert_eq!(reply.body.len(), 0, "{}", reply.text());
+    assert_eq!(reply.header("content-length"), Some("2048"));
+    assert_eq!(reply.header("etag"), Some(format!("\"{hash}\"").as_str()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn get_blob_without_view_on_via_is_404_identical_to_unknown_hash() {
+    let fx = Fixture::new().await;
+    let note = Fixture::note();
+    let hash = fx.seed(&note, b"secret").await;
+
+    let denied = fx.send(
+        &fx.bob,
+        "GET",
+        &format!("/api/v1/blobs/{hash}?via={note}"),
+        &[],
+    );
+    let unknown = fx.send(
+        &fx.bob,
+        "GET",
+        &format!("/api/v1/blobs/{}?via={note}", "ab".repeat(32)),
+        &[],
+    );
+
+    assert_eq!(denied.status, 404, "{}", denied.text());
+    assert_eq!(
+        denied.header("content-type"),
+        unknown.header("content-type")
+    );
+    assert_eq!(denied.body, unknown.body);
+    assert!(denied.text().contains("urn:stube:problem:not-found"));
+    assert_eq!(denied.header("content-range"), None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn claim_alone_does_not_allow_read() {
+    let fx = Fixture::new().await;
+    let note = Fixture::note();
+    let hash = fx.seed(&note, b"claimed").await;
+    // Alice holds a claim on the blob; the note does not reference another hash.
+    let mut tx = household_tx(&fx.db, fx.household).await;
+    stube_sdk::db::sqlx::query(
+        "INSERT INTO core.blob_claims (household_id, hash, account_id, expires_at) \
+         VALUES ($1, decode($2, 'hex'), $3, now() + interval '1 day')",
+    )
+    .bind(fx.household)
+    .bind(&hash)
+    .bind(fx.alice.0)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    let reply = fx.send(
+        &fx.alice,
+        "GET",
+        &format!("/api/v1/blobs/{hash}?via={}", Fixture::note()),
+        &[],
+    );
+
+    assert_eq!(reply.status, 404, "{}", reply.text());
+    assert!(reply.text().contains("urn:stube:problem:not-found"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn via_of_disabled_module_is_404() {
+    let fx = Fixture::new().await;
+    let note = Fixture::note();
+    let hash = fx.seed(&note, b"bytes").await;
+    let ghost = GlobalId::from_parts("ghost", "thing", Uuid::now_v7()).unwrap();
+
+    let reply = fx.send(
+        &fx.alice,
+        "GET",
+        &format!("/api/v1/blobs/{hash}?via={ghost}"),
+        &[],
+    );
+
+    assert_eq!(reply.status, 404, "{}", reply.text());
+    assert!(reply.text().contains("urn:stube:problem:not-found"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn range_request_returns_206_with_content_range() {
+    let fx = Fixture::new().await;
+    let note = Fixture::note();
+    let bytes = content(5000);
+    let hash = fx.seed(&note, &bytes).await;
+
+    let reply = fx.send(
+        &fx.alice,
+        "GET",
+        &format!("/api/v1/blobs/{hash}?via={note}"),
+        &[("Range", "bytes=1000-1999".to_owned())],
+    );
+
+    assert_eq!(reply.status, 206, "{}", reply.text());
+    assert_eq!(reply.header("content-range"), Some("bytes 1000-1999/5000"));
+    assert_eq!(reply.header("content-length"), Some("1000"));
+    assert_eq!(reply.body, bytes[1000..2000]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn unsatisfiable_range_returns_416_range_not_satisfiable() {
+    let fx = Fixture::new().await;
+    let note = Fixture::note();
+    let hash = fx.seed(&note, &content(5000)).await;
+
+    let reply = fx.send(
+        &fx.alice,
+        "GET",
+        &format!("/api/v1/blobs/{hash}?via={note}"),
+        &[("Range", "bytes=6000-".to_owned())],
+    );
+
+    assert_eq!(reply.status, 416, "{}", reply.text());
+    assert_eq!(reply.header("content-range"), Some("bytes */5000"));
+    assert!(
+        reply
+            .text()
+            .contains("urn:stube:problem:blobs:range-not-satisfiable"),
+        "{}",
+        reply.text()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn multiple_ranges_return_full_200() {
+    let fx = Fixture::new().await;
+    let note = Fixture::note();
+    let bytes = content(5000);
+    let hash = fx.seed(&note, &bytes).await;
+
+    let reply = fx.send(
+        &fx.alice,
+        "GET",
+        &format!("/api/v1/blobs/{hash}?via={note}"),
+        &[("Range", "bytes=0-1,4-5".to_owned())],
+    );
+
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    assert_eq!(reply.header("content-range"), None);
+    assert_eq!(reply.body, bytes);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn if_none_match_returns_304() {
+    let fx = Fixture::new().await;
+    let note = Fixture::note();
+    let hash = fx.seed(&note, b"cached").await;
+
+    let reply = fx.send(
+        &fx.alice,
+        "GET",
+        &format!("/api/v1/blobs/{hash}?via={note}"),
+        &[("If-None-Match", format!("\"{hash}\""))],
+    );
+
+    assert_eq!(reply.status, 304, "{}", reply.text());
+    assert_eq!(reply.body.len(), 0, "{}", reply.text());
+    assert_eq!(reply.header("etag"), Some(format!("\"{hash}\"").as_str()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn want_repr_digest_adds_sha256_repr_digest() {
+    let fx = Fixture::new().await;
+    let note = Fixture::note();
+    let bytes = b"digest me";
+    let hash = fx.seed(&note, bytes).await;
+
+    let reply = fx.send(
+        &fx.alice,
+        "GET",
+        &format!("/api/v1/blobs/{hash}?via={note}"),
+        &[("Want-Repr-Digest", "sha-256=10".to_owned())],
+    );
+
+    let digest = base64::engine::general_purpose::STANDARD.encode(sha2::Sha256::digest(bytes));
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    assert_eq!(
+        reply.header("repr-digest"),
+        Some(format!("sha-256=:{digest}:").as_str())
+    );
+}
