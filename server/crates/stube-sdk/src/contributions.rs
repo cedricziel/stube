@@ -11,6 +11,7 @@ use crate::jobs::{JobKind, JobKindValidator, RecurringJob, RecurringJobValidator
 use crate::module::{Capability, Manifest};
 use crate::objects::{ObjectResolver, ObjectResolverValidator};
 use crate::registry::StartupOrder;
+use crate::search::{SearchSource, SearchSourceValidator};
 use crate::snapshot::{BackfillDecl, BackfillValidator, SnapshotSource, SnapshotSourceValidator};
 use crate::surface::{ClientSurface, ClientSurfaceValidator};
 use crate::well_known::{WellKnownClaim, WellKnownClaimValidator};
@@ -158,8 +159,8 @@ pub struct Validators {
 impl Validators {
     /// The validators for the kinds the SDK itself defines: [`WellKnownClaim`],
     /// snapshot sources, [`BackfillDecl`], [`ClientSurface`], [`JobKind`],
-    /// [`RecurringJob`], [`EventType`], [`EventSubscriber`], content sources and object
-    /// resolvers.
+    /// [`RecurringJob`], [`EventType`], [`EventSubscriber`], content sources, object
+    /// resolvers and [`SearchSource`].
     #[must_use]
     pub fn new() -> Self {
         let mut validators = Self {
@@ -175,6 +176,7 @@ impl Validators {
         validators.insert::<EventSubscriber>(Box::new(EventSubscriberValidator));
         validators.insert::<Box<dyn ContentSource>>(Box::new(ContentSourceValidator));
         validators.insert::<Box<dyn ObjectResolver>>(Box::new(ObjectResolverValidator));
+        validators.insert::<SearchSource>(Box::new(SearchSourceValidator));
         validators
     }
 
@@ -369,6 +371,8 @@ fn undeclared_capabilities(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::*;
 
     /// A resolver for one object type, for the duplicate-key test.
@@ -856,6 +860,53 @@ mod tests {
         assert!(message.contains("`calendar`") && message.contains("dev.stube.contacts.contact"));
     }
 
+    /// Pages no documents.
+    struct NoDocuments;
+
+    impl crate::search::DocumentSource for NoDocuments {
+        fn page<'a>(
+            &'a self,
+            _: &'a crate::TxScope,
+            _: Option<String>,
+        ) -> crate::BoxFuture<'a, Result<crate::DocumentPage, crate::Problem>> {
+            Box::pin(async { Ok(crate::DocumentPage::new(Vec::new(), None)) })
+        }
+    }
+
+    #[test]
+    fn collects_search_sources() {
+        let collected = collect_from(
+            vec![("notes", |c| {
+                c.add(SearchSource::new("notes/note", Arc::new(NoDocuments)));
+            })],
+            &validators(),
+        )
+        .unwrap();
+
+        let sources: Vec<&str> = collected
+            .contributions
+            .get::<SearchSource>()
+            .map(|(_, source)| source.type_name.as_str())
+            .collect();
+        assert_eq!(sources, ["notes/note"]);
+    }
+
+    #[test]
+    fn search_source_must_be_its_own_type() {
+        let errors = collect_from(
+            vec![("photos", |c| {
+                c.add(SearchSource::new("notes/note", Arc::new(NoDocuments)));
+            })],
+            &validators(),
+        )
+        .unwrap_err();
+
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].modules, ["photos"]);
+        assert_eq!(errors[0].kind, "search-source");
+        assert!(errors[0].reason.contains("photos/"), "{errors:?}");
+    }
+
     #[test]
     fn second_snapshot_source_for_prefix_fails() {
         let errors = snapshots(vec![
@@ -1045,7 +1096,7 @@ mod tests {
         assert_eq!(errors[0].modules, ["files", "music"]);
     }
 
-    fn handler() -> std::sync::Arc<dyn crate::jobs::JobHandler> {
+    fn handler() -> Arc<dyn crate::jobs::JobHandler> {
         crate::jobs::typed_handler(|_ctx, _p: serde_json::Value| async {
             crate::jobs::JobOutcome::Done
         })
@@ -1068,7 +1119,7 @@ mod tests {
     }
 
     fn subscriber(name: &str, pattern: &str) -> EventSubscriber {
-        EventSubscriber::new(name, [pattern], std::sync::Arc::new(Ignore))
+        EventSubscriber::new(name, [pattern], Arc::new(Ignore))
     }
 
     #[test]
@@ -1183,7 +1234,7 @@ mod tests {
                 .add(EventSubscriber::new(
                     "contacts.none",
                     Vec::<String>::new(),
-                    std::sync::Arc::new(Ignore),
+                    Arc::new(Ignore),
                 ))
                 .add(EventType::new("dev.stube.files.file.created"))
                 .add(EventType::new("dev.stube.contacts.index"))

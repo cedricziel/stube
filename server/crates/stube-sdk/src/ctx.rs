@@ -23,6 +23,9 @@ use crate::page::Cursors;
 use crate::problem::{CoreProblem, Problem};
 use crate::scope::{HouseholdTx, TxScope, TxSource};
 use crate::sealer::Sealer;
+#[cfg(any(test, feature = "core-mint"))]
+use crate::search::ModuleSearch;
+use crate::search::Search;
 
 /// A service accessor was called for a capability the module cannot use.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -397,6 +400,17 @@ impl ModuleCtx {
         self.service::<dyn Events>(Capability::Events)
     }
 
+    /// The search service, bound to this module: it refuses documents and ids of other
+    /// modules before the service sees them (search-and-activity D1).
+    ///
+    /// # Errors
+    ///
+    /// [`CapabilityError::NotDeclared`] unless the manifest declares `search`;
+    /// [`CapabilityError::WrongType`] when the host provided no search service.
+    pub fn search(&self) -> Result<&dyn Search, CapabilityError> {
+        self.service::<dyn Search>(Capability::Search)
+    }
+
     /// A transaction in `scope`'s household; needs the `db` capability.
     pub fn begin<'a>(&'a self, scope: &'a TxScope) -> BoxFuture<'a, Result<HouseholdTx, Problem>> {
         match self.service::<dyn TxSource>(Capability::Db) {
@@ -617,8 +631,22 @@ impl ModuleCtxBuilder {
         self
     }
 
+    /// Registers the search service, kept only when the module declares `search` and
+    /// bound to the module: it refuses documents and ids outside `<module>` (D1).
+    #[cfg(any(test, feature = "core-mint"))]
+    #[must_use]
+    pub fn search(mut self, search: Arc<dyn Search>) -> Self {
+        if self.inner.declared.contains(&Capability::Search.name()) {
+            let bound: Arc<dyn Search> = Arc::new(ModuleSearch::new(self.inner.module, search));
+            self.inner
+                .services
+                .insert(Capability::Search.name(), Box::new(bound));
+        }
+        self
+    }
+
     /// Registers the change log, kept only when the module declares `db` and bound to
-    /// the module: it refuses collections outside `<module>/`.
+    /// the module: it refuses collections outside `<module>`.
     #[cfg(any(test, feature = "core-mint"))]
     #[must_use]
     pub fn changes(mut self, changes: Arc<dyn Changes>) -> Self {
@@ -1340,6 +1368,66 @@ mod tests {
         fn begin<'a>(&'a self, _: &'a TxScope) -> BoxFuture<'a, Result<HouseholdTx, Problem>> {
             Box::pin(async { Err(Problem::core(CoreProblem::NotReady)) })
         }
+    }
+
+    /// Accepts every submission and returns no hits.
+    struct NoSearch;
+
+    impl Search for NoSearch {
+        fn index<'a>(
+            &'a self,
+            _: &'a mut HouseholdTx,
+            _: crate::IndexDocument,
+        ) -> BoxFuture<'a, Result<(), crate::SearchError>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn remove<'a>(
+            &'a self,
+            _: &'a mut HouseholdTx,
+            _: &'a crate::GlobalId,
+            _: i64,
+        ) -> BoxFuture<'a, Result<(), crate::SearchError>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn query<'a>(
+            &'a self,
+            _: &'a crate::Principal,
+            _: crate::SearchQuery,
+        ) -> BoxFuture<'a, Result<crate::SearchPage, Problem>> {
+            Box::pin(async { Ok(crate::SearchPage::new(Vec::new(), None, Vec::new(), true)) })
+        }
+    }
+
+    #[test]
+    fn search_without_capability_is_capability_error() {
+        let ctx = |manifest: &Manifest| {
+            ModuleCtxBuilder::new(manifest, serde_json::Value::Null, metrics(manifest.id))
+                .search(Arc::new(NoSearch))
+                .tx_source(Arc::new(NoTx))
+                .sealer(test_sealer())
+                .household_modules(test_household_modules())
+                .cursors(test_cursors())
+                .build()
+                .unwrap()
+        };
+
+        let error = ctx(&Manifest::new("notes", "0.1.0").contract("^1"))
+            .search()
+            .map(|_| ())
+            .unwrap_err();
+        assert_eq!(
+            error,
+            CapabilityError::NotDeclared {
+                module: "notes",
+                capability: "search",
+            }
+        );
+        let notes = Manifest::new("notes", "0.1.0")
+            .contract("^1")
+            .capabilities(&[Capability::Search]);
+        assert!(ctx(&notes).search().is_ok());
     }
 
     #[test]

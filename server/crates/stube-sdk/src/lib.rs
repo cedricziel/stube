@@ -30,6 +30,7 @@ mod registry;
 pub mod route;
 pub mod scope;
 pub mod sealer;
+pub mod search;
 pub mod snapshot;
 pub mod surface;
 pub mod web;
@@ -100,6 +101,11 @@ pub use route::{
     ProtocolSpec, RouteMeta, RouteSpec, ScopeLevel,
 };
 pub use scope::{Actor, EventRef, HouseholdTx, JobRef, TxScope, TxSource};
+pub use search::{
+    DocumentPage, DocumentSource, Embedding, EmbeddingSpace, Facet, FacetCount, FacetFilter,
+    FacetValues, IndexDocument, QueryEmbedder, Search, SearchError, SearchHit, SearchMode,
+    SearchPage, SearchQuery, SearchSource,
+};
 pub use snapshot::{BackfillDecl, SnapshotPage, SnapshotRecord, SnapshotSource};
 pub use web_contract::WEB_CONTRACT_VERSION;
 pub use well_known::WellKnownClaim;
