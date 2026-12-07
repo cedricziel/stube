@@ -6,7 +6,7 @@ Each group is one PR (< ~500 changed lines). Test names are the failing tests to
 
 Requires: api-gateway group 17 ("Client generation, stube_core switch, CI (scopes `sdk`, `ci`)")
 
-- [ ] 1.1 Add empty Flutter packages `clients/packages/stube_ui`, `stube_module`, `stube_photos` and apps `clients/apps/photos`, `clients/apps/general` (bundle and application ids `dev.stube.photos`, `dev.stube.general`; iOS 17.4, Android API 29) to the pub workspace with the repository's strict `analysis_options.yaml`; failing tests `app_boots_to_placeholder_screen` in each app.
+- [x] 1.1 Add empty Flutter packages `clients/packages/stube_ui`, `stube_module`, `stube_photos` and apps `clients/apps/photos`, `clients/apps/general` (bundle and application ids `dev.stube.photos`, `dev.stube.general`; iOS 17.4, Android API 29) to the pub workspace with the repository's strict `analysis_options.yaml`; failing tests `app_boots_to_placeholder_screen` in each app.
 - [ ] 1.2 Extend `make dart-check` with `flutter analyze --fatal-infos` and `flutter test` for Flutter members, keeping `dart test` for pure-Dart packages; prove by pushing a branch with an analyzer info in `stube_ui` and seeing `make check` fail.
 - [ ] 1.3 Add a `check-dart-visuals` script to `make check` that fails on `Color(`, `Colors.`, `TextStyle(` with literal sizes, and `EdgeInsets` literals outside `stube_ui/lib/src/theme`; failing tests in `scripts/tests/test_check_dart_visuals.py` `test_flags_literal_color_in_app`, `test_allows_theme_mapping`.
 

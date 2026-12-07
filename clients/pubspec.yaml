@@ -5,9 +5,14 @@ environment:
   sdk: ^3.14.0
 
 workspace:
+  - apps/general
+  - apps/photos
   - packages/stube_api
   - packages/stube_core
+  - packages/stube_module
+  - packages/stube_photos
   - packages/stube_tokens
+  - packages/stube_ui
   - tools/stube_api_gen
 
 dev_dependencies:
