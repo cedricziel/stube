@@ -24,6 +24,9 @@ unicode-normalization = "0.1.26"
 uuid.workspace = true
 
 [dev-dependencies]
+stube-authz.workspace = true
+stube-identity.workspace = true
+stube-sdk = { workspace = true, features = ["core-mint"] }
 sqlx = { workspace = true, features = ["postgres", "runtime-tokio", "uuid"] }
 stube-db = { workspace = true, features = ["testing"] }
 tempfile = "3.27.0"
