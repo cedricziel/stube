@@ -257,6 +257,7 @@ pub async fn start(
         stube_jobs::migrations(),
         stube_gateway::migrations(),
         stube_blobs::migrations(),
+        stube_mcp::migrations(),
     ];
     sources.extend(module_sources);
     migrate::migrate(&db, &sources).await?;
