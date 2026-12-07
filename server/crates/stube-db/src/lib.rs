@@ -10,6 +10,7 @@ pub mod master_key;
 pub mod migrate;
 mod pool;
 pub mod sealer;
+pub mod settings;
 #[cfg(feature = "testing")]
 pub mod testing;
 
@@ -30,7 +31,7 @@ pub(crate) const CORE_DB_0001: Migration = Migration {
     sql: include_str!("../migrations/0001_tenancy.sql"),
 };
 
-static CORE_DB_MIGRATIONS: [Migration; 3] = [
+static CORE_DB_MIGRATIONS: [Migration; 4] = [
     CORE_DB_0001,
     Migration {
         version: 2,
@@ -41,6 +42,11 @@ static CORE_DB_MIGRATIONS: [Migration; 3] = [
         version: 3,
         name: "household_modules",
         sql: include_str!("../migrations/0003_household_modules.sql"),
+    },
+    Migration {
+        version: 4,
+        name: "settings",
+        sql: include_str!("../migrations/0004_settings.sql"),
     },
 ];
 

@@ -9,6 +9,7 @@ use stube_authz::engine::Engine;
 use stube_blobs::ContentService;
 use stube_db::ModuleTxSource;
 use stube_db::household_modules::{HouseholdModulesStore, ModuleAvailability};
+use stube_db::settings::SettingsStore;
 use stube_gateway::{AuthzEpoch, PgChanges, SealedCursors};
 use stube_jobs::events::{EventTypes, ModuleEvents};
 use stube_sdk::authz::Authz;
@@ -20,8 +21,8 @@ use stube_sdk::household_modules::HouseholdModules;
 use stube_sdk::scratch::Scratch;
 use stube_sdk::sealer::Sealer;
 use stube_sdk::{
-    Capability, Changes, Cursors, Manifest, ModuleCtx, ModulesConfig, Registry, SharedMetrics,
-    TxSource,
+    Capability, Changes, CompiledSettings, Cursors, Manifest, ModuleCtx, ModulesConfig, Registry,
+    SharedMetrics, TxSource,
 };
 
 use crate::startup::StartupError;
@@ -33,6 +34,8 @@ pub(crate) struct SharedServices {
     pub(crate) household_modules: Arc<dyn HouseholdModules>,
     /// The same store, concrete: the module routes record choices through it.
     pub(crate) household_modules_store: Arc<HouseholdModulesStore>,
+    /// Stored module settings behind the settings routes and `ctx.settings`.
+    pub(crate) settings: Arc<SettingsStore>,
     /// The compiled-in, instance-enabled modules, as the household list shows them.
     pub(crate) modules: Vec<crate::household_modules::ModuleEntry>,
     pub(crate) metrics: Arc<SharedMetrics>,
@@ -77,6 +80,7 @@ pub(crate) fn shared_services(
     metrics: &crate::metrics::Metrics,
     engines: Engines,
     scratch: Arc<crate::scratch::ScratchRoot>,
+    settings_schemas: BTreeMap<String, CompiledSettings>,
 ) -> SharedServices {
     let crate::startup::Started { db, sealer, blobs } = started;
     let Engines {
@@ -100,6 +104,7 @@ pub(crate) fn shared_services(
         });
     let store = Arc::new(HouseholdModulesStore::new(db.clone(), availability));
     let household_modules: Arc<dyn HouseholdModules> = store.clone();
+    let settings = Arc::new(SettingsStore::new(settings_schemas));
     let surfaces: BTreeMap<&'static str, stube_sdk::surface::ClientSurface> = contributions
         .get::<stube_sdk::surface::ClientSurface>()
         .map(|(module, surface)| (module, surface.clone()))
@@ -148,6 +153,7 @@ pub(crate) fn shared_services(
         modules,
         household_modules,
         household_modules_store: store,
+        settings,
         metrics,
         authz,
         authz_engine,
@@ -193,6 +199,11 @@ pub(crate) fn module_ctx(
     )
     .sealer(Arc::clone(&services.sealer))
     .household_modules(Arc::clone(&services.household_modules))
+    .settings(Arc::new(crate::settings::ModuleSettings::new(
+        manifest.id,
+        services.db.clone(),
+        Arc::clone(&services.settings),
+    )))
     .cursors(Arc::clone(&services.cursors))
     // Kept only when the manifest declares `db`.
     .changes(Arc::clone(&services.changes))
@@ -252,6 +263,7 @@ mod tests {
     use stube_db::household_modules::HouseholdModulesStore;
     use stube_db::households::Households;
     use stube_db::migrate::migrate;
+    use stube_db::settings::SettingsStore;
     use stube_db::testing::TestDb;
     use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
     use stube_sdk::contributions::{self, Validators};
@@ -336,6 +348,7 @@ mod tests {
                 &stube_web::manifest::ManifestHandle::default(),
                 &stube_blobs::api::BlobsApiHandle::default(),
                 &crate::household_modules::ApiHandle::default(),
+                &crate::settings::ApiHandle::default(),
                 &stube_authz::http::ApiHandle::default(),
                 &crate::objects::ApiHandle::default(),
                 stube_blobs::BlobsConfig::default().max_upload_size.0,
@@ -375,6 +388,7 @@ mod tests {
         let services = super::SharedServices {
             household_modules,
             household_modules_store: store,
+            settings: Arc::new(SettingsStore::new(std::iter::empty())),
             modules: Vec::new(),
             db: db.clone(),
             sealer: Arc::new(NoSealer),
@@ -560,6 +574,7 @@ mod tests {
         let services = super::SharedServices {
             household_modules,
             household_modules_store: store,
+            settings: Arc::new(SettingsStore::new(std::iter::empty())),
             modules: Vec::new(),
             db: db.clone(),
             sealer: Arc::new(NoSealer),

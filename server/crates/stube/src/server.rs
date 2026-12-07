@@ -11,7 +11,10 @@ use serde_json::Value;
 use stube_db::migrate::MigrationSource;
 use stube_jobs::events::ModuleEvents;
 use stube_sdk::contributions::{self, AllContributions, Validators};
-use stube_sdk::{Capability, Manifest, Module, ModuleCtx, ModulesConfig, Registry, SharedMetrics};
+use stube_sdk::{
+    Capability, CompiledSettings, Contribution, ContributionError, Manifest, Module, ModuleCtx,
+    ModulesConfig, Registry, SettingsSchema, SharedMetrics,
+};
 
 use crate::config::{Config, ConfigError, ConfigSections, CoreConfig, Sources, register_sections};
 use crate::core_module::CoreModule;
@@ -50,6 +53,9 @@ pub struct Loaded {
     /// Filled with the household-module services once the core started; the
     /// module routes answer `not-ready` until then.
     household_modules: crate::household_modules::ApiHandle,
+    /// Filled with the settings store once the core started; the settings routes
+    /// answer `not-ready` until then.
+    settings: crate::settings::ApiHandle,
     /// Filled with the authorization engine once the core started; the
     /// authorization routes answer `not-ready` until then.
     authz_http: stube_authz::http::ApiHandle,
@@ -72,6 +78,8 @@ pub struct Loaded {
     mcp_catalog: McpCatalog,
     /// The `OpenAPI` document the instance serves, for its enabled modules.
     openapi: String,
+    /// Every enabled module's compiled settings schemas, by module id.
+    settings_schemas: BTreeMap<String, CompiledSettings>,
 }
 
 impl fmt::Debug for Loaded {
@@ -97,7 +105,7 @@ pub enum LoadError {
     Registry(#[from] stube_sdk::RegistryError),
     /// A contribution was refused.
     #[error("{}", .0.iter().map(ToString::to_string).collect::<Vec<_>>().join("; "))]
-    Contributions(Vec<stube_sdk::ContributionError>),
+    Contributions(Vec<ContributionError>),
     /// A snapshot backfill subscriber has no source for a matched event type.
     #[error("{0}")]
     Backfill(#[from] stube_jobs::subscriptions::SubscriptionError),
@@ -153,7 +161,8 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
     config.section::<stube_authz::AuthzConfig>(stube_authz::AuthzConfig::SECTION)?;
 
     let (registry, handles) = registry_with_core(modules, blobs.max_upload_size.0)?;
-    let (identity_api, manifest, blobs_api, household_modules, authz_http, objects) = handles;
+    let (identity_api, manifest, blobs_api, household_modules, settings, authz_http, objects) =
+        handles;
     let scratch_modules: Vec<&'static str> = registry
         .manifests()
         .iter()
@@ -176,6 +185,7 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
     let order = registry.resolve(&modules_config)?;
     let collected =
         contributions::collect(&order, &validators()).map_err(LoadError::Contributions)?;
+    let settings_schemas = compiled_settings(&collected.contributions)?;
     stube_jobs::subscriptions::Subscriptions::from_contributions(&collected.contributions)?;
     // The table's own checks across kinds: a well-known claim needs a protocol route.
     let table = stube_gateway::RouteTable::build(&collected.contributions)
@@ -199,6 +209,7 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
         manifest,
         blobs_api,
         household_modules,
+        settings,
         authz_http,
         objects,
         cors: cors_policy,
@@ -209,7 +220,28 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
         mcp,
         mcp_catalog,
         openapi,
+        settings_schemas,
     })
+}
+
+/// Compiles every contributed settings schema, reporting the first failure as a
+/// contribution error (startup validation already refused invalid ones).
+fn compiled_settings(
+    contributions: &AllContributions,
+) -> Result<BTreeMap<String, CompiledSettings>, LoadError> {
+    let mut schemas = BTreeMap::new();
+    for (module, schema) in contributions.get::<SettingsSchema>() {
+        let compiled = CompiledSettings::compile(module, schema).map_err(|error| {
+            LoadError::Contributions(vec![ContributionError {
+                modules: vec![module],
+                kind: SettingsSchema::KIND,
+                item: module.to_owned(),
+                reason: error.reason,
+            }])
+        })?;
+        schemas.insert(module.to_owned(), compiled);
+    }
+    Ok(schemas)
 }
 
 /// The blob store's configuration, validated: a configured backend names its credentials.
@@ -278,6 +310,7 @@ type CoreHandles = (
     stube_web::manifest::ManifestHandle,
     stube_blobs::api::BlobsApiHandle,
     crate::household_modules::ApiHandle,
+    crate::settings::ApiHandle,
     stube_authz::http::ApiHandle,
     crate::objects::ApiHandle,
 );
@@ -299,6 +332,7 @@ pub(crate) fn registry_with_core(
     let manifest = stube_web::manifest::ManifestHandle::default();
     let blobs_api = stube_blobs::api::BlobsApiHandle::default();
     let household_modules = crate::household_modules::ApiHandle::default();
+    let settings = crate::settings::ApiHandle::default();
     let authz_http = stube_authz::http::ApiHandle::default();
     let objects = crate::objects::ApiHandle::default();
     registry.register_core(Box::new(core_module(
@@ -306,6 +340,7 @@ pub(crate) fn registry_with_core(
         &manifest,
         &blobs_api,
         &household_modules,
+        &settings,
         &authz_http,
         &objects,
         blobs_max,
@@ -320,6 +355,7 @@ pub(crate) fn registry_with_core(
             manifest,
             blobs_api,
             household_modules,
+            settings,
             authz_http,
             objects,
         ),
@@ -387,11 +423,16 @@ pub fn openapi_document(modules: Vec<Box<dyn Module>>, version: &str) -> Result<
 }
 
 /// The core pseudo-module with every core crate's contributions.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one handle per core crate's routes, grouped by their callers"
+)]
 pub(crate) fn core_module(
     identity_api: &stube_identity::api::ApiHandle,
     manifest: &stube_web::manifest::ManifestHandle,
     blobs_api: &stube_blobs::api::BlobsApiHandle,
     household_modules: &crate::household_modules::ApiHandle,
+    settings: &crate::settings::ApiHandle,
     authz_http: &stube_authz::http::ApiHandle,
     objects: &crate::objects::ApiHandle,
     blobs_max: u64,
@@ -407,6 +448,7 @@ pub(crate) fn core_module(
             "household-modules",
             crate::household_modules::contribute(household_modules),
         )
+        .with_part("settings", crate::settings::contribute(settings))
         .with_part("objects", crate::objects::contribute(objects))
         .with_part("mcp", stube_mcp::contribute)
         .with_tools(crate::core_module::CoreTools::new(
@@ -509,6 +551,7 @@ pub async fn serve(
         manifest,
         blobs_api,
         household_modules,
+        settings,
         authz_http,
         objects,
         cors: cors_policy,
@@ -519,6 +562,7 @@ pub async fn serve(
         openapi,
         mcp,
         mcp_catalog,
+        settings_schemas,
         ..
     } = loaded;
     let order = registry.resolve(&modules_config)?;
@@ -600,9 +644,11 @@ pub async fn serve(
         &metrics,
         engines,
         Arc::new(scratch),
+        settings_schemas,
     );
     blobs_api.set(services.blobs.clone());
     set_household_modules_api(&household_modules, &services);
+    settings.set(crate::settings::Api::new(Arc::clone(&services.settings)));
     objects.set(services.objects.clone());
     manifest.start(services.db.clone(), manifest_build);
     let mut started = Vec::new();

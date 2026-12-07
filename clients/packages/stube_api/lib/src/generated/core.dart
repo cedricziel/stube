@@ -146,6 +146,14 @@ class CoreApi {
   /// getMySession
   Future<void> getMySession() => _client.get<void>('/api/v1/me/session');
 
+  /// getSettings
+  Future<SettingsDocument> getSettings({required String module}) =>
+      _client.get<SettingsDocument>(
+        '/api/v1/settings/${module}',
+        decode: (json) =>
+            SettingsDocument.fromJson(json as Map<String, dynamic>),
+      );
+
   /// getStorageUsage
   Future<void> getStorageUsage() => _client.get<void>('/api/v1/storage/usage');
 
@@ -302,6 +310,26 @@ class CoreApi {
   /// listStorageQuotas
   Future<void> listStorageQuotas() =>
       _client.get<void>('/api/v1/storage/quotas');
+
+  /// patchAccountSettings
+  Future<SettingsDocument> patchAccountSettings({
+    required String module,
+    required Map<String, dynamic> body,
+  }) => _client.patch<SettingsDocument>(
+    '/api/v1/settings/${module}/account',
+    body: body,
+    decode: (json) => SettingsDocument.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// patchHouseholdSettings
+  Future<SettingsDocument> patchHouseholdSettings({
+    required String module,
+    required Map<String, dynamic> body,
+  }) => _client.patch<SettingsDocument>(
+    '/api/v1/settings/${module}/household',
+    body: body,
+    decode: (json) => SettingsDocument.fromJson(json as Map<String, dynamic>),
+  );
 
   /// putUiDesktop
   Future<void> putUiDesktop() => _client.put<void>('/api/v1/ui/desktop');
