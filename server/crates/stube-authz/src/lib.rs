@@ -8,6 +8,7 @@ pub mod config;
 mod consistency;
 pub mod engine;
 mod hooks;
+pub mod http;
 mod list;
 mod module;
 pub mod schema;

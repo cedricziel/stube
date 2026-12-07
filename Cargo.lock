@@ -4006,6 +4006,7 @@ dependencies = [
 name = "stube-authz"
 version = "0.1.0"
 dependencies = [
+ "axum",
  "moka",
  "prometheus-client",
  "serde",
@@ -4019,6 +4020,7 @@ dependencies = [
  "time",
  "tokio",
  "tracing",
+ "utoipa",
  "uuid",
 ]
 

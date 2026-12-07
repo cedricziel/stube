@@ -429,6 +429,39 @@ impl Engine {
             .await
     }
 
+    /// The same answer [`Engine::check`] gives, with every node the walk evaluated
+    /// (design D5, task 8.2): no short-circuit, no memo and no cache, so an explained
+    /// denial shows each term that failed.
+    ///
+    /// # Errors
+    ///
+    /// As [`Engine::check`].
+    pub async fn explain(
+        &self,
+        tx: &mut HouseholdTx,
+        principal: &Principal,
+        permission: &str,
+        object: &ObjectRef,
+    ) -> Result<Explained, AuthzError> {
+        let snapshot = self.sync(tx).await?;
+        let subjects = self.subjects(tx, principal, snapshot).await?;
+        let mut walk = TraceWalk {
+            schema: &self.schema,
+            household: tx.household(),
+            subjects: &subjects,
+            columns: subjects.columns(),
+            path: Vec::new(),
+            nodes: 0,
+        };
+        let tree = walk
+            .eval(tx.conn(), object.clone(), permission.to_owned(), 0, "union")
+            .await?;
+        Ok(Explained {
+            allowed: tree.allowed,
+            tree,
+        })
+    }
+
     /// Whether `object` has an unexpired tuple naming `subject` as its direct subject,
     /// whatever the relation (files design D15): the single tuple probe behind
     /// `Content::read_for`.
@@ -582,6 +615,42 @@ impl Engine {
             expires: walk.expires,
         })
     }
+}
+
+/// One node of an explanation (design D5, task 8.2): the object evaluated, the
+/// relation or permission, how the evaluator reached it, its result, the tuple that
+/// granted it, and whether a limit or a cycle cut the branch.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct TraceNode {
+    /// The object, in global ID form.
+    pub object: String,
+    /// The relation or permission evaluated on it.
+    pub name: String,
+    /// `permission`, `relation` or `cut` (a branch a limit ended).
+    pub kind: &'static str,
+    /// How the node was reached: `union` for the root, else `household`, `role`,
+    /// `relation`, `computed`, `tuple_to_userset` or `cut`.
+    pub rewrite: &'static str,
+    /// The result of evaluating the node.
+    pub allowed: bool,
+    /// The tuple that granted it, when one did.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tuple: Option<String>,
+    /// The walk stopped at the depth or node limit here.
+    pub depth_exceeded: bool,
+    /// The walk cut a cycle here.
+    pub cycle: bool,
+    /// The nodes evaluated below this one.
+    pub children: Vec<TraceNode>,
+}
+
+/// The result of [`Engine::explain`].
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Explained {
+    /// The top-level result, the same `check` answers.
+    pub allowed: bool,
+    /// The tree, every node of the walk included.
+    pub tree: TraceNode,
 }
 
 /// The result of a top-level walk.
@@ -888,6 +957,254 @@ impl Walk<'_> {
                 ObjectRef::new(type_name, id)
             })
             .collect())
+    }
+}
+
+/// [`DIRECT_LIVE`], also naming the tuple that grants, for an explanation.
+const DIRECT_TRACE: &str = "SELECT id, expires_at FROM core.authz_tuples \
+    WHERE household_id = $1 AND object_type = $2 AND object_id = $3 AND relation = ANY($4) \
+      AND (subject_type, subject_id, coalesce(subject_relation, '')) IN \
+          (SELECT * FROM unnest($5::text[], $6::uuid[], $7::text[])) \
+      AND (expires_at IS NULL OR expires_at > clock_timestamp()) \
+    ORDER BY expires_at DESC NULLS FIRST LIMIT 1";
+
+/// One evaluation that records every node instead of short-circuiting or memoising.
+struct TraceWalk<'s> {
+    schema: &'s CompiledSchema,
+    household: HouseholdId,
+    subjects: &'s SubjectSet,
+    /// The subject set as SQL arrays, built once per walk.
+    columns: (Vec<String>, Vec<Uuid>, Vec<String>),
+    /// The nodes on the current path, for cycle cuts.
+    path: Vec<(ObjectRef, String)>,
+    /// Nodes evaluated so far, against [`MAX_NODES`].
+    nodes: usize,
+}
+
+impl TraceWalk<'_> {
+    fn eval<'a>(
+        &'a mut self,
+        conn: &'a mut PgConnection,
+        object: ObjectRef,
+        name: String,
+        depth: usize,
+        rewrite: &'static str,
+    ) -> BoxFuture<'a, Result<TraceNode, AuthzError>> {
+        Box::pin(async move {
+            self.nodes += 1;
+            if depth > MAX_DEPTH || self.nodes > MAX_NODES {
+                return Ok(TraceNode {
+                    object: object.to_string(),
+                    name,
+                    kind: "cut",
+                    rewrite: "cut",
+                    allowed: false,
+                    tuple: None,
+                    depth_exceeded: true,
+                    cycle: false,
+                    children: Vec::new(),
+                });
+            }
+            let key = (object.clone(), name.clone());
+            if self.path.contains(&key) {
+                return Ok(TraceNode {
+                    object: object.to_string(),
+                    name,
+                    kind: "cut",
+                    rewrite: "cut",
+                    allowed: false,
+                    tuple: None,
+                    depth_exceeded: false,
+                    cycle: true,
+                    children: Vec::new(),
+                });
+            }
+            self.path.push(key);
+            let traced = self.node(conn, &object, &name, depth, rewrite).await;
+            self.path.pop();
+            match traced {
+                Ok(node) => Ok(node),
+                // A type or name reached through a tuple but no longer declared denies
+                // its branch only, as in `Walk::eval`.
+                Err(AuthzError::Undeclared { .. }) if depth > 0 => Ok(TraceNode {
+                    object: object.to_string(),
+                    name,
+                    kind: "cut",
+                    rewrite: "cut",
+                    allowed: false,
+                    tuple: None,
+                    depth_exceeded: false,
+                    cycle: false,
+                    children: Vec::new(),
+                }),
+                Err(error) => Err(error),
+            }
+        })
+    }
+
+    async fn node(
+        &mut self,
+        conn: &mut PgConnection,
+        object: &ObjectRef,
+        name: &str,
+        depth: usize,
+        rewrite: &'static str,
+    ) -> Result<TraceNode, AuthzError> {
+        let undeclared = |name: Option<&str>| AuthzError::Undeclared {
+            type_name: object.type_name.clone(),
+            name: name.map(str::to_owned),
+        };
+        let ty = self
+            .schema
+            .get(&object.type_name)
+            .ok_or_else(|| undeclared(None))?;
+        if ty.is_virtual(name) {
+            let allowed = object.type_name == HOUSEHOLD
+                && object.id == self.household.uuid()
+                && self.subjects.role().map(role_relation) == Some(name);
+            return Ok(traced(object, name, "relation", rewrite, allowed, None));
+        }
+        if ty.relation(name).is_some() {
+            let tuple = self.direct(conn, object, &[name]).await?;
+            return Ok(traced(
+                object,
+                name,
+                "relation",
+                rewrite,
+                tuple.is_some(),
+                tuple,
+            ));
+        }
+        let permission = ty.permission(name).ok_or_else(|| undeclared(Some(name)))?;
+        let mut children = Vec::new();
+        for term in &permission.union {
+            match term {
+                Term::Household(p) => {
+                    let household = ObjectRef::new(HOUSEHOLD, self.household.uuid());
+                    children.push(
+                        self.eval(conn, household, p.clone(), depth + 1, "household")
+                            .await?,
+                    );
+                }
+                Term::Ref(r) if ty.is_virtual(r) => {
+                    children.push(
+                        self.eval(conn, object.clone(), r.clone(), depth + 1, "role")
+                            .await?,
+                    );
+                }
+                Term::Ref(r) if ty.relation(r).is_some() => {
+                    children.push(
+                        self.eval(conn, object.clone(), r.clone(), depth + 1, "relation")
+                            .await?,
+                    );
+                }
+                Term::Ref(p) => {
+                    children.push(
+                        self.eval(conn, object.clone(), p.clone(), depth + 1, "computed")
+                            .await?,
+                    );
+                }
+                Term::Arrow { tupleset, computed } => {
+                    for parent in self.tupleset(conn, object, tupleset).await? {
+                        children.push(
+                            self.eval(
+                                conn,
+                                parent,
+                                computed.clone(),
+                                depth + 1,
+                                "tuple_to_userset",
+                            )
+                            .await?,
+                        );
+                    }
+                }
+                // Unknown term kinds grant nothing.
+                _ => {}
+            }
+        }
+        let allowed = children.iter().any(|child| child.allowed);
+        Ok(traced(object, name, "permission", rewrite, allowed, None).with_children(children))
+    }
+
+    /// The tuple granting `object#relations`, for the node.
+    async fn direct(
+        &mut self,
+        conn: &mut PgConnection,
+        object: &ObjectRef,
+        relations: &[&str],
+    ) -> Result<Option<String>, AuthzError> {
+        let (types, ids, subject_relations) = &self.columns;
+        if types.is_empty() {
+            return Ok(None);
+        }
+        let row: Option<(Uuid, Option<OffsetDateTime>)> = sqlx::query_as(DIRECT_TRACE)
+            .bind(self.household)
+            .bind(&object.type_name)
+            .bind(object.id)
+            .bind(relations)
+            .bind(types)
+            .bind(ids)
+            .bind(subject_relations)
+            .fetch_optional(conn)
+            .await
+            .map_err(internal)?;
+        Ok(row.map(|(id, _)| id.hyphenated().to_string()))
+    }
+
+    /// The objects the unexpired direct `tupleset` tuples of `object` point at.
+    async fn tupleset(
+        &mut self,
+        conn: &mut PgConnection,
+        object: &ObjectRef,
+        tupleset: &str,
+    ) -> Result<Vec<ObjectRef>, AuthzError> {
+        let rows: Vec<(String, Uuid)> = sqlx::query_as(
+            "SELECT subject_type, subject_id FROM core.authz_tuples \
+              WHERE household_id = $1 AND object_type = $2 AND object_id = $3 \
+                AND relation = $4 AND subject_relation IS NULL \
+                AND (expires_at IS NULL OR expires_at > clock_timestamp()) \
+              ORDER BY subject_type, subject_id",
+        )
+        .bind(self.household)
+        .bind(&object.type_name)
+        .bind(object.id)
+        .bind(tupleset)
+        .fetch_all(conn)
+        .await
+        .map_err(internal)?;
+        Ok(rows
+            .into_iter()
+            .map(|(type_name, id)| ObjectRef::new(type_name, id))
+            .collect())
+    }
+}
+
+/// A node without children.
+fn traced(
+    object: &ObjectRef,
+    name: &str,
+    kind: &'static str,
+    rewrite: &'static str,
+    allowed: bool,
+    tuple: Option<String>,
+) -> TraceNode {
+    TraceNode {
+        object: object.to_string(),
+        name: name.to_owned(),
+        kind,
+        rewrite,
+        allowed,
+        tuple,
+        depth_exceeded: false,
+        cycle: false,
+        children: Vec::new(),
+    }
+}
+
+impl TraceNode {
+    fn with_children(mut self, children: Vec<TraceNode>) -> Self {
+        self.children = children;
+        self
     }
 }
 

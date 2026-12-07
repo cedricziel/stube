@@ -23,6 +23,14 @@ class CoreApi {
   Future<void> cancelUpload({required String uploadId}) =>
       _client.delete<void>('/api/v1/uploads/${uploadId}');
 
+  /// checkAuthz
+  Future<CheckResponse> checkAuthz({required CheckRequest body}) =>
+      _client.post<CheckResponse>(
+        '/api/v1/authz/check',
+        body: body.toJson(),
+        decode: (json) => CheckResponse.fromJson(json as Map<String, dynamic>),
+      );
+
   /// checkBlobs
   Future<void> checkBlobs() => _client.post<void>('/api/v1/blobs/check');
 
@@ -97,6 +105,36 @@ class CoreApi {
   /// listAppPasswords
   Future<void> listAppPasswords() =>
       _client.get<void>('/api/v1/me/app-passwords');
+
+  /// listAuthzAudit
+  Future<AuditPage> listAuthzAudit({
+    String? object,
+    String? cursor,
+    int? limit,
+  }) => _client.get<AuditPage>(
+    '/api/v1/authz/audit',
+    query: {
+      'object': object?.toString(),
+      'cursor': cursor?.toString(),
+      'limit': limit?.toString(),
+    },
+    decode: (json) => AuditPage.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// listAuthzAudit, all pages.
+  Stream<AuditItem> listAuthzAuditAll({
+    String? object,
+    String? cursor,
+    int? limit,
+  }) => _client.pages(
+    '/api/v1/authz/audit',
+    query: {
+      'object': object?.toString(),
+      'cursor': cursor?.toString(),
+      'limit': limit?.toString(),
+    },
+    item: (json) => AuditItem.fromJson(json as Map<String, dynamic>),
+  );
 
   /// listHouseholdMembers
   Future<void> listHouseholdMembers() =>
