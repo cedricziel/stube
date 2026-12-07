@@ -456,6 +456,7 @@ Behaviour is specified in `files-web-ui`; implementation follows client-architec
 | `urn:stube:problem:files:too-deep`            | 409    | resulting depth > 32                                                  |
 | `urn:stube:problem:files:not-a-folder`        | 409    | parent, destination or listing target is a file                       |
 | `urn:stube:problem:files:not-trashable`       | 409    | space root or mount folder                                            |
+| `urn:stube:problem:files:cross-space-move`    | 409    | a folder moved into another space (space is derived from the chain)   |
 | `urn:stube:problem:files:space-not-empty`     | 409    | deleting a shared space with content or trash                         |
 | `urn:stube:problem:files:locked`              | 409    | REST/MCP write to a node WebDAV-locked by another account             |
 | `urn:stube:problem:files:read-only`           | 403    | write into, rename in, trash in or move out of an external subtree    |

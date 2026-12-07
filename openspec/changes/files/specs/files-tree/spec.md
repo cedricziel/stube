@@ -210,7 +210,7 @@ Live managed siblings SHALL be unique by NFC case-folded name. A colliding creat
 
 ### Requirement: Rename and move
 
-`PATCH /api/files/v1/nodes/{id} {name?, parent?, on_conflict?}` SHALL rename and/or move a node within or across the household's spaces when the caller holds `delete` on the node and `edit` on the destination, honouring `If-Match`. A move SHALL change only the moved node; descendants move with it. Space roots SHALL NOT be moved or renamed. `files_move` SHALL behave the same.
+`PATCH /api/files/v1/nodes/{id} {name?, parent?, on_conflict?}` SHALL rename and/or move a node when the caller holds `delete` on the node and `edit` on the destination, honouring `If-Match`. A move SHALL change only the moved node; descendants move with it. Space roots SHALL NOT be moved or renamed, and a root the caller cannot see SHALL answer `not-found` rather than `forbidden`. `files_move` SHALL behave the same.
 
 #### Scenario: Rename a file
 
@@ -241,6 +241,15 @@ Live managed siblings SHALL be unique by NFC case-folded name. A colliding creat
 
 - **WHEN** the same member moves one file with `PATCH /nodes/{id}` and an identical second file with `files_move`
 - **THEN** both results show the new parent and name with the same fields apart from `id` and timestamps
+
+### Requirement: Folder moves stay within one space
+
+A file MAY move across the household's spaces. A folder whose descendants would keep their stored `space_id` SHALL NOT: such a move SHALL fail with 409 and problem type `urn:stube:problem:files:cross-space-move` until the effective space is derived from the ancestor chain.
+
+#### Scenario: Cross-space folder move
+
+- **WHEN** a member moves a folder into a folder of another space
+- **THEN** the response is 409 with problem type `urn:stube:problem:files:cross-space-move` and the folder stays where it was
 
 ### Requirement: Moves cannot create cycles
 
