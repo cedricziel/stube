@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use stube_sdk::authz::Authz;
 use stube_sdk::ctx::{ModuleCtx, ModuleCtxBuilder, ModuleMetrics, SharedMetrics};
 use stube_sdk::household_modules::HouseholdModules;
 use stube_sdk::sealer::{DerivedKey, KeyOps, SealError, Sealer};
@@ -93,9 +94,21 @@ impl Cursors for NoCursors {
 ///
 /// # Errors
 ///
-/// [`MissingService`](stube_sdk::ctx::MissingService) when the manifest declares a
-/// capability that needs a service; the demo's `mcp` needs none.
-pub fn context(manifest: &Manifest) -> Result<ModuleCtx, stube_sdk::ctx::MissingService> {
+/// The built-in authorization types or the context could not be built, or a declared
+/// capability needs a service the helper does not provide.
+pub fn context(manifest: &Manifest) -> Result<ModuleCtx, String> {
+    let schema = stube_authz::schema::compile(
+        stube_authz::builtins::builtins()
+            .iter()
+            .map(|def| ("core", def)),
+    )
+    .map_err(|errors| {
+        errors
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("; ")
+    })?;
     ModuleCtxBuilder::new(
         manifest,
         serde_json::Value::Null,
@@ -103,8 +116,13 @@ pub fn context(manifest: &Manifest) -> Result<ModuleCtx, stube_sdk::ctx::Missing
     )
     // The catalog's own service; `mcp` names no trait the context hands out.
     .service::<()>(stube_sdk::Capability::Mcp, Arc::new(()))
+    .service::<dyn Authz>(
+        stube_sdk::Capability::Authz,
+        Arc::new(stube_authz::engine::Engine::new(Arc::new(schema))),
+    )
     .sealer(Arc::new(NoSealer))
     .household_modules(Arc::new(AllModulesOn))
     .cursors(Arc::new(NoCursors))
     .build()
+    .map_err(|error| error.to_string())
 }

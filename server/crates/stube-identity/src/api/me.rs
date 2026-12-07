@@ -12,7 +12,9 @@ use stube_sdk::problem::FieldError;
 use stube_sdk::{AccountId, ETag, HouseholdId, IfMatch, Principal, Problem};
 use time::OffsetDateTime;
 
-use super::{ApiHandle, Route, account_of, account_problem, internal, json, self_read};
+use super::{
+    ApiHandle, ApiServices, Route, account_of, account_problem, internal, json, self_read,
+};
 use crate::accounts::{Account, Accounts};
 
 pub(super) fn routes() -> Vec<Route> {
@@ -155,14 +157,20 @@ async fn remove(
 
 async fn session(principal: Principal) -> Result<Json<Value>, Problem> {
     self_read(&principal)?;
-    Ok(Json(json!({
+    Ok(Json(session_value(&principal)))
+}
+
+/// The `GET /me/session` object, shared with the `core_whoami` tool.
+#[must_use]
+pub(crate) fn session_value(principal: &Principal) -> Value {
+    json!({
         "account_id": principal.account_id(),
         "household_id": principal.household_id(),
         "role": principal.membership_role(),
         "client_id": principal.client_id(),
         "scopes": principal.scopes().iter().collect::<Vec<_>>(),
         "kind": principal.kind(),
-    })))
+    })
 }
 
 #[derive(Serialize)]
@@ -178,8 +186,16 @@ async fn households(
     principal: Principal,
 ) -> Result<Json<Value>, Problem> {
     self_read(&principal)?;
-    let account = account_of(&principal)?;
-    let mut tx = handle.get()?.db.instance_tx().await.map_err(internal)?;
+    Ok(Json(households_value(handle.get()?, &principal).await?))
+}
+
+/// The `GET /me/households` object, shared with the `core_list_households` tool.
+pub(crate) async fn households_value(
+    services: &ApiServices,
+    principal: &Principal,
+) -> Result<Value, Problem> {
+    let account = account_of(principal)?;
+    let mut tx = services.db.instance_tx().await.map_err(internal)?;
     let rows: Vec<(HouseholdId, String, String)> = sqlx::query_as(
         "SELECT h.id, h.name, m.role FROM core.memberships m \
          JOIN core.households h ON h.id = m.household_id \
@@ -199,7 +215,7 @@ async fn households(
             role,
         })
         .collect();
-    Ok(Json(json!({ "items": items, "next_cursor": null })))
+    Ok(json!({ "items": items, "next_cursor": null }))
 }
 
 /// Rows of the export, as JSON objects built in SQL: every column is listed

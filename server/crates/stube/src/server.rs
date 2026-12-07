@@ -10,7 +10,7 @@ use std::time::Duration;
 use serde_json::Value;
 use stube_db::migrate::MigrationSource;
 use stube_jobs::events::ModuleEvents;
-use stube_sdk::contributions::{self, Validators};
+use stube_sdk::contributions::{self, AllContributions, Validators};
 use stube_sdk::{Capability, Manifest, Module, ModuleCtx, ModulesConfig, Registry, SharedMetrics};
 
 use crate::config::{Config, ConfigError, ConfigSections, CoreConfig, Sources, register_sections};
@@ -269,6 +269,7 @@ fn registry_with_core(
     registry.provide(Capability::Authz);
     registry.provide(Capability::Blobs);
     registry.provide(Capability::Events);
+    registry.provide(Capability::Mcp);
     let identity_api = stube_identity::api::ApiHandle::default();
     let manifest = stube_web::manifest::ManifestHandle::default();
     let blobs_api = stube_blobs::api::BlobsApiHandle::default();
@@ -320,6 +321,24 @@ fn with_mcp(
     }
 }
 
+/// The contributions of `modules` and the core, for tests that check tool and route
+/// parity.
+///
+/// # Errors
+///
+/// Modules that do not fit together or refused contributions.
+#[doc(hidden)]
+pub fn contributions_for(modules: Vec<Box<dyn Module>>) -> Result<AllContributions, LoadError> {
+    let (registry, _) = registry_with_core(
+        modules,
+        stube_blobs::BlobsConfig::default().max_upload_size.0,
+    )?;
+    let order = registry.resolve(&ModulesConfig::default())?;
+    Ok(contributions::collect(&order, &validators())
+        .map_err(LoadError::Contributions)?
+        .contributions)
+}
+
 /// The `OpenAPI` document for `modules` (the core included) at `version`, built without
 /// configuration, a database or a listener, so `stube openapi` can run anywhere
 /// (design §13).
@@ -365,11 +384,40 @@ pub(crate) fn core_module(
         )
         .with_part("objects", crate::objects::contribute(objects))
         .with_part("mcp", stube_mcp::contribute)
+        .with_tools(crate::core_module::CoreTools::new(
+            identity_api.clone(),
+            objects.clone(),
+        ))
 }
 
 /// The SDK's validators plus those of the kinds core crates own.
-fn validators() -> Validators {
+pub(crate) fn validators() -> Validators {
+    use stube_sdk::mcp::{ParityExemption, PromptSpec, ResourceSpec, ToolSpec};
+
     let mut validators = Validators::new();
+    for (kind, result) in [
+        (
+            "mcp-tool",
+            validators.register::<ToolSpec>(Box::new(stube_mcp::validate::ToolValidator)),
+        ),
+        (
+            "mcp-resource",
+            validators.register::<ResourceSpec>(Box::new(stube_mcp::validate::ResourceValidator)),
+        ),
+        (
+            "mcp-prompt",
+            validators.register::<PromptSpec>(Box::new(stube_mcp::validate::PromptValidator)),
+        ),
+        (
+            "mcp-parity-exemption",
+            validators
+                .register::<ParityExemption>(Box::new(stube_mcp::validate::ExemptionValidator)),
+        ),
+    ] {
+        if let Err(error) = result {
+            unreachable!("one validator per kind, `{kind}`: {error}");
+        }
+    }
     stube_gateway::register_validators(&mut validators);
     if let Err(error) = stube_authz::AuthzTypeValidator::register(&mut validators) {
         unreachable!("one validator per kind: {error}");

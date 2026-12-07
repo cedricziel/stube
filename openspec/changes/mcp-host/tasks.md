@@ -39,9 +39,9 @@ All dependencies are earlier changes (core-foundation, api-gateway, identity, au
 
 ## 6. Core tools and parity harness
 
-- [ ] 6.1 Build the parity runner in `server/crates/stube/tests/parity/` (`ParityCase` with projection, REST and MCP drivers, throwaway database) and the coverage test (case or exemption per tool, `extra_scopes` equal to the route's). Failing tests `parity::demo_get_matches_rest`, `parity::demo_denied_matches_rest`, `parity::every_tool_has_case_or_exemption`, `parity::extra_scopes_match_routes`.
-- [ ] 6.2 Add `core_whoami` (equal to `GET /api/v1/me/session`) and `core_list_households` (equal to `GET /api/v1/me/households`); failing tests `parity::whoami_matches_rest`, `parity::households_match_rest`, `core_tools::lists_memberships_and_marks_current`, `core_tools::left_household_is_absent`, `core_tools::whoami_without_core_read_is_403`.
-- [ ] 6.3 Add `core_resolve` (≤ 100 IDs, limited to scope and enablement, untrusted output) using the `/api/v1/objects/resolve` service; failing tests `core_tools::resolve_returns_visible_objects_only`, `core_tools::resolve_rejects_101_ids`, `parity::resolve_matches_rest`.
+- [x] 6.1 Build the parity runner in `server/crates/stube/tests/parity/` (`ParityCase` with projection, REST and MCP drivers, throwaway database) and the coverage test (case or exemption per tool, `extra_scopes` equal to the route's). Failing tests `parity::demo_get_matches_rest`, `parity::demo_denied_matches_rest`, `parity::every_tool_has_case_or_exemption`, `parity::extra_scopes_match_routes`.
+- [x] 6.2 Add `core_whoami` (equal to `GET /api/v1/me/session`) and `core_list_households` (equal to `GET /api/v1/me/households`); failing tests `parity::whoami_matches_rest`, `parity::households_match_rest`, `core_tools::lists_memberships_and_marks_current`, `core_tools::left_household_is_absent`, `core_tools::whoami_without_core_read_is_403`.
+- [x] 6.3 Add `core_resolve` (≤ 100 IDs, limited to scope and enablement, untrusted output) using the `/api/v1/objects/resolve` service; failing tests `core_tools::resolve_returns_visible_objects_only`, `core_tools::resolve_rejects_101_ids`, `parity::resolve_matches_rest`.
 
 ## 7. Approvals REST
 

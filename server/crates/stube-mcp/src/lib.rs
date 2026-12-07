@@ -6,6 +6,7 @@ pub mod auth;
 pub mod catalog;
 pub mod config;
 pub mod consent;
+pub mod core_tools;
 pub mod endpoint;
 pub mod limits;
 pub mod peek;
@@ -37,5 +38,8 @@ pub fn migrations() -> MigrationSource {
 /// Never; the signature matches a `CoreModule` part.
 pub fn contribute(contributions: &mut Contributions) -> Result<(), ModuleError> {
     contributions.add(EventType::new(consent::APPROVAL_CREATED));
+    for tool in core_tools::tools().map_err(|error| ModuleError(error.to_string()))? {
+        contributions.add(tool);
+    }
     Ok(())
 }

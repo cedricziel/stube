@@ -163,6 +163,29 @@ impl ApiHandle {
         let _ = self.0.set(services);
     }
 
+    /// The `GET /api/v1/me/session` object for `principal`, as the `core_whoami` tool
+    /// reports it.
+    ///
+    /// # Errors
+    ///
+    /// `forbidden` without `core:read` (or `instance:admin`).
+    pub fn session(&self, principal: &Principal) -> Result<serde_json::Value, Problem> {
+        self_read(principal)?;
+        Ok(me::session_value(principal))
+    }
+
+    /// The `GET /api/v1/me/households` object for `principal`, as the
+    /// `core_list_households` tool reports it.
+    ///
+    /// # Errors
+    ///
+    /// `forbidden` without `core:read` (or `instance:admin`), and `internal` when the
+    /// database fails.
+    pub async fn households(&self, principal: &Principal) -> Result<serde_json::Value, Problem> {
+        self_read(principal)?;
+        me::households_value(self.get()?, principal).await
+    }
+
     fn get(&self) -> Result<&ApiServices, Problem> {
         self.0
             .get()
