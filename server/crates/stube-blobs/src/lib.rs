@@ -4,6 +4,7 @@
 
 pub mod api;
 pub mod backend;
+pub mod check;
 pub mod config;
 pub mod content;
 pub mod handle;
@@ -50,7 +51,10 @@ pub fn contribute(
     let handle = handle.clone();
     move |contributions| {
         contributions.add(EventType::new(BLOB_CORRUPTED));
-        for route in api::routes(&handle) {
+        for route in api::routes(&handle)
+            .into_iter()
+            .chain(check::routes(&handle))
+        {
             contributions.add(route);
         }
         Ok(())

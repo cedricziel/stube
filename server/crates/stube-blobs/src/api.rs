@@ -49,7 +49,7 @@ impl BlobsApiHandle {
         let _ = self.0.set(store);
     }
 
-    fn get(&self) -> Result<&BlobStore, Problem> {
+    pub(crate) fn get(&self) -> Result<&BlobStore, Problem> {
         self.0
             .get()
             .ok_or_else(|| Problem::core(CoreProblem::NotReady))

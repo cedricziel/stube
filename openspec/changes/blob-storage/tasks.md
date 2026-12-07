@@ -48,8 +48,8 @@ Each numbered group is one PR of under ~500 changed lines. This is change 7, and
 
 ## 7. Check before upload
 
-- [ ] 7.1 Implement `POST /api/v1/blobs/check` with the own-charges rule, claim extension only for referenced blobs, and the 1000-hash limit; prove with `check_reports_present_only_for_own_refs_or_claims`, `check_reports_shared_but_unreferenced_hash_absent`, `check_reports_other_households_hash_absent`, `repeated_check_does_not_extend_claim_on_unreferenced_blob` and `check_with_1001_hashes_is_400_validation`
-- [ ] 7.2 Prove idempotent retry through the gateway layer with `check_retried_with_same_idempotency_key_replays_without_extending_claims`
+- [x] 7.1 Implement `POST /api/v1/blobs/check` with the own-charges rule, claim extension only for referenced blobs, and the 1000-hash limit; prove with `check_reports_present_only_for_own_refs_or_claims`, `check_reports_shared_but_unreferenced_hash_absent`, `check_reports_other_households_hash_absent`, `repeated_check_does_not_extend_claim_on_unreferenced_blob` and `check_with_1001_hashes_is_400_validation`
+- [x] 7.2 Prove idempotent retry through the gateway layer with `check_retried_with_same_idempotency_key_replays_without_extending_claims`
 
 ## 8. Resumable uploads: creation, offset, limits, cancel
 

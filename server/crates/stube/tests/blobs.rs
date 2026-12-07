@@ -98,17 +98,29 @@ impl Fixture {
         GlobalId::from_parts("notes", "note", Uuid::now_v7()).unwrap()
     }
 
-    /// Stores `content` for the household, referenced by `owner`.
+    /// Stores `content` for the fixture's household, referenced by `owner`.
     async fn seed(&self, owner: &GlobalId, content: &[u8]) -> String {
+        self.seed_in(self.household, self.alice.0, owner, content)
+            .await
+    }
+
+    /// Stores `content` for `household`, referenced by `owner` for `account`.
+    async fn seed_in(
+        &self,
+        household: HouseholdId,
+        account: AccountId,
+        owner: &GlobalId,
+        content: &[u8],
+    ) -> String {
         let hash = blake3::hash(content).to_hex().to_string();
         let sha256 = sha2::Sha256::digest(content);
-        let mut tx = household_tx(&self.db, self.household).await;
+        let mut tx = household_tx(&self.db, household).await;
         stube_sdk::db::sqlx::query(
             "INSERT INTO core.blobs \
              (household_id, hash, size, sha256, media_type, state, unreferenced_since) \
              VALUES ($1, decode($2, 'hex'), $3, $4, 'application/octet-stream', 'present', NULL)",
         )
-        .bind(self.household)
+        .bind(household)
         .bind(&hash)
         .bind(i64::try_from(content.len()).unwrap())
         .bind(sha256.as_slice())
@@ -120,27 +132,85 @@ impl Fixture {
              (household_id, hash, owner_module, owner_type, owner_id, account_id) \
              VALUES ($1, decode($2, 'hex'), $3, $4, $5, $6)",
         )
-        .bind(self.household)
+        .bind(household)
         .bind(&hash)
         .bind(owner.module())
         .bind(owner.type_name())
         .bind(owner.uuid())
-        .bind(self.alice.0)
+        .bind(account)
         .execute(tx.conn())
         .await
         .unwrap();
         tx.commit().await.unwrap();
 
         // The object itself, on the local backend.
-        let root = self.dir.path().join("data/blobs/v1");
-        let path = root
-            .join(self.household.uuid().to_string())
+        let path = self
+            .dir
+            .path()
+            .join("data/blobs/v1")
+            .join(household.uuid().to_string())
             .join(&hash[0..2])
             .join(&hash[2..4])
             .join(&hash);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, content).unwrap();
         hash
+    }
+
+    /// Stores `content` for `household` with no reference, so only a claim can hold it.
+    async fn seed_unreferenced(&self, household: HouseholdId, content: &[u8]) -> String {
+        let hash = blake3::hash(content).to_hex().to_string();
+        let sha256 = sha2::Sha256::digest(content);
+        let mut tx = household_tx(&self.db, household).await;
+        stube_sdk::db::sqlx::query(
+            "INSERT INTO core.blobs \
+             (household_id, hash, size, sha256, media_type, state, unreferenced_since) \
+             VALUES ($1, decode($2, 'hex'), $3, $4, 'application/octet-stream', 'present', now())",
+        )
+        .bind(household)
+        .bind(&hash)
+        .bind(i64::try_from(content.len()).unwrap())
+        .bind(sha256.as_slice())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        hash
+    }
+
+    /// Writes a claim for `hash` to the fixture's account, expiring at `expires_at`.
+    async fn claim(&self, hash: &str, expires_at: time::OffsetDateTime) {
+        let mut tx = household_tx(&self.db, self.household).await;
+        stube_sdk::db::sqlx::query(
+            "INSERT INTO core.blob_claims (household_id, hash, account_id, expires_at) \
+             VALUES ($1, decode($2, 'hex'), $3, $4) \
+             ON CONFLICT (household_id, hash, account_id) DO UPDATE SET expires_at = excluded.expires_at",
+        )
+        .bind(self.household)
+        .bind(hash)
+        .bind(self.alice.0)
+        .bind(expires_at)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    /// The claim expiry of `hash` for the fixture's account, if any.
+    async fn claim_expiry(&self, hash: &str) -> Option<time::OffsetDateTime> {
+        let mut tx = household_tx(&self.db, self.household).await;
+        let expiry: Option<time::OffsetDateTime> = stube_sdk::db::sqlx::query_scalar(
+            "SELECT expires_at FROM core.blob_claims \
+             WHERE household_id = $1 AND hash = decode($2, 'hex') AND account_id = $3",
+        )
+        .bind(self.household)
+        .bind(hash)
+        .bind(self.alice.0)
+        .fetch_optional(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        expiry
     }
 
     /// Moves `hash` to `state`, as a failed verification or a scrub would.
@@ -168,12 +238,39 @@ impl Fixture {
         path: &str,
         headers: &[(&str, String)],
     ) -> Reply {
+        self.send_body(who, method, path, headers, None)
+    }
+
+    /// One request with a JSON `body`, as `(account, bearer)`.
+    fn send_json(
+        &self,
+        who: &(AccountId, String),
+        path: &str,
+        body: &str,
+        headers: &[(&str, String)],
+    ) -> Reply {
+        let mut headers = headers.to_vec();
+        headers.push(("Content-Type", "application/json".to_owned()));
+        self.send_body(who, "POST", path, &headers, Some(body))
+    }
+
+    fn send_body(
+        &self,
+        who: &(AccountId, String),
+        method: &str,
+        path: &str,
+        headers: &[(&str, String)],
+        body: Option<&str>,
+    ) -> Reply {
         let mut lines: Vec<(String, String)> = headers
             .iter()
             .map(|(name, value)| ((*name).to_owned(), value.clone()))
             .collect();
         lines.push(("Authorization".to_owned(), format!("Bearer {}", who.1)));
-        request(&self.addr, method, path, &lines)
+        if let Some(body) = body {
+            lines.push(("Content-Length".to_owned(), body.len().to_string()));
+        }
+        request_with(&self.addr, method, path, &lines, body)
     }
 }
 
@@ -244,7 +341,7 @@ fn token(
     let claims = serde_json::json!({
         "iss": format!("http://{addr}"), "sub": account.to_string(),
         "aud": format!("http://{addr}/api"), "exp": now + 600, "iat": now,
-        "jti": Uuid::now_v7(), "client_id": "stube-app", "scope": "core:read",
+        "jti": Uuid::now_v7(), "client_id": "stube-app", "scope": "core:read core:write",
         "hh": household.to_string(), "kind": "user", "sid": Uuid::now_v7(),
         "auth_time": now,
     });
@@ -272,7 +369,13 @@ impl Reply {
 }
 
 /// One HTTP/1.1 request; `headers` are `(name, value)` including `Authorization`.
-fn request(addr: &str, method: &str, path: &str, headers: &[(String, String)]) -> Reply {
+fn request_with(
+    addr: &str,
+    method: &str,
+    path: &str,
+    headers: &[(String, String)],
+    body: Option<&str>,
+) -> Reply {
     let mut stream = std::net::TcpStream::connect(addr).unwrap();
     stream
         .set_read_timeout(Some(Duration::from_secs(10)))
@@ -286,6 +389,9 @@ fn request(addr: &str, method: &str, path: &str, headers: &[(String, String)]) -
     }
     head.push_str("\r\n");
     stream.write_all(head.as_bytes()).unwrap();
+    if let Some(body) = body {
+        stream.write_all(body.as_bytes()).unwrap();
+    }
     let mut raw = Vec::new();
     stream.read_to_end(&mut raw).unwrap();
     split_response(&raw)
@@ -597,4 +703,177 @@ async fn reading_corrupt_blob_returns_500_blob_corrupted() {
         "{}",
         reply.text()
     );
+}
+
+/// A claim expiry three hours out, on a whole second so Postgres keeps it exactly.
+fn in_three_hours() -> time::OffsetDateTime {
+    let now = time::OffsetDateTime::now_utc();
+    time::OffsetDateTime::from_unix_timestamp(now.unix_timestamp() + 3 * 3600).unwrap()
+}
+
+/// The JSON body of a check for `hashes`.
+fn check_body(hashes: &[&str]) -> String {
+    serde_json::json!({ "hashes": hashes }).to_string()
+}
+
+/// The `present` entries of a check response, as `(blake3, expires_at)`.
+fn present(reply: &Reply) -> Vec<(String, String)> {
+    let doc: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
+    doc["present"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| {
+            (
+                entry["blake3"].as_str().unwrap().to_owned(),
+                entry["expires_at"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect()
+}
+
+/// The `absent` entries of a check response.
+fn absent(reply: &Reply) -> Vec<String> {
+    let doc: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
+    doc["absent"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry.as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn check_reports_present_only_for_own_refs_or_claims() {
+    let fx = Fixture::new().await;
+    let referenced = fx.seed(&Fixture::note(), b"mine").await;
+    let claimed = fx.seed_unreferenced(fx.household, b"claimed only").await;
+    let expiry = in_three_hours();
+    fx.claim(&claimed, expiry).await;
+    let unknown = "ab".repeat(32);
+
+    let reply = fx.send_json(
+        &fx.alice,
+        "/api/v1/blobs/check",
+        &check_body(&[&referenced, &claimed, &unknown]),
+        &[],
+    );
+
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    let present = present(&reply);
+    assert_eq!(present.len(), 2, "{}", reply.text());
+    assert_eq!(present[0].0, referenced);
+    assert_eq!(present[1].0, claimed);
+    // The claim-only blob keeps the expiry it had, the reference gets a fresh one.
+    assert_eq!(
+        present[1].1,
+        expiry
+            .format(&time::format_description::well_known::Rfc3339)
+            .unwrap()
+    );
+    assert_ne!(present[0].1, present[1].1);
+    assert_eq!(absent(&reply), [unknown]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn check_reports_shared_but_unreferenced_hash_absent() {
+    let fx = Fixture::new().await;
+    let hash = fx.seed(&Fixture::note(), b"alice's").await;
+
+    // Bob may not see that alice's account holds the blob.
+    let reply = fx.send_json(&fx.bob, "/api/v1/blobs/check", &check_body(&[&hash]), &[]);
+
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    assert!(present(&reply).is_empty(), "{}", reply.text());
+    assert_eq!(absent(&reply), [hash]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn check_reports_other_households_hash_absent() {
+    let fx = Fixture::new().await;
+    let other = stube_db::households::Households::new(fx.db.db().clone())
+        .create("Other")
+        .await
+        .unwrap()
+        .id;
+    let hash = fx
+        .seed_in(other, AccountId::new(), &Fixture::note(), b"elsewhere")
+        .await;
+
+    let reply = fx.send_json(&fx.alice, "/api/v1/blobs/check", &check_body(&[&hash]), &[]);
+
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    assert!(present(&reply).is_empty(), "{}", reply.text());
+    assert_eq!(absent(&reply), [hash]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn repeated_check_does_not_extend_claim_on_unreferenced_blob() {
+    let fx = Fixture::new().await;
+    let claimed = fx.seed_unreferenced(fx.household, b"claimed only").await;
+    let expiry = in_three_hours();
+    fx.claim(&claimed, expiry).await;
+
+    for _ in 0..2 {
+        let reply = fx.send_json(
+            &fx.alice,
+            "/api/v1/blobs/check",
+            &check_body(&[&claimed]),
+            &[],
+        );
+        assert_eq!(reply.status, 200, "{}", reply.text());
+        assert_eq!(
+            present(&reply),
+            [(
+                claimed.clone(),
+                expiry
+                    .format(&time::format_description::well_known::Rfc3339)
+                    .unwrap()
+            )]
+        );
+    }
+    assert_eq!(fx.claim_expiry(&claimed).await, Some(expiry));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn check_with_1001_hashes_is_400_validation() {
+    let fx = Fixture::new().await;
+    let hashes: Vec<String> = (0..1001).map(|_| "ab".repeat(32)).collect();
+    let body = serde_json::json!({ "hashes": hashes }).to_string();
+
+    let reply = fx.send_json(&fx.alice, "/api/v1/blobs/check", &body, &[]);
+
+    assert_eq!(reply.status, 400, "{}", reply.text());
+    assert!(
+        reply.text().contains("urn:stube:problem:validation"),
+        "{}",
+        reply.text()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn check_retried_with_same_idempotency_key_replays_without_extending_claims() {
+    let fx = Fixture::new().await;
+    let hash = fx.seed(&Fixture::note(), b"retry me").await;
+    let body = check_body(&[&hash]);
+
+    let first = fx.send_json(
+        &fx.alice,
+        "/api/v1/blobs/check",
+        &body,
+        &[("Idempotency-Key", "\"check-1\"".to_owned())],
+    );
+    assert_eq!(first.status, 200, "{}", first.text());
+    let expiry = fx.claim_expiry(&hash).await.unwrap();
+
+    let second = fx.send_json(
+        &fx.alice,
+        "/api/v1/blobs/check",
+        &body,
+        &[("Idempotency-Key", "\"check-1\"".to_owned())],
+    );
+
+    assert_eq!(second.status, 200, "{}", second.text());
+    assert_eq!(second.body, first.body, "the replayed answer differs");
+    assert_eq!(fx.claim_expiry(&hash).await, Some(expiry));
 }
