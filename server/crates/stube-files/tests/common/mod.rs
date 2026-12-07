@@ -214,11 +214,21 @@ pub fn context(db: &Db) -> ModuleCtx {
 /// [`context`] whose blob store serves `blobs`' content.
 #[must_use]
 pub fn context_with(db: &Db, blobs: Arc<dyn Blobs>) -> ModuleCtx {
+    context_with_section(db, blobs, serde_json::Value::Null)
+}
+
+/// [`context_with`] with `section` as the `[modules.files]` configuration.
+#[must_use]
+pub fn context_with_section(
+    db: &Db,
+    blobs: Arc<dyn Blobs>,
+    section: serde_json::Value,
+) -> ModuleCtx {
     let manifest: Manifest = stube_files::Files.manifest();
     let authz: Arc<dyn Authz> = Arc::new(engine());
     ModuleCtxBuilder::new(
         &manifest,
-        serde_json::Value::Null,
+        section,
         ModuleMetrics::new(stube_files::MODULE_ID, Arc::new(SharedMetrics::default())),
     )
     .tx_source(Arc::new(

@@ -188,9 +188,9 @@ Requires: api-gateway group 3 ("stube-gateway: route table and mounts (scope `se
 
 Requires: core-foundation group 17 ("Household modules: REST and MCP (`stube`)").
 
-- [ ] 25.1 Implement `GET /mounts/available`, `POST /mounts`, `GET /mounts`, `GET /mounts/{id}`; prove with `attach_creates_folder_and_starts_scan`, `attach_of_mount_not_allowed_for_household_is_not_found`, `member_cannot_attach`, `second_attach_is_already_attached` and `responses_never_contain_host_path`
-- [ ] 25.2 Prove retries with `attach_retry_with_same_key_creates_one_attachment`
-- [ ] 25.3 Make external nodes read-only across REST, MCP and WebDAV; prove with `rename_external_file_is_read_only`, `trash_external_file_is_read_only`, `move_out_of_mount_is_read_only` and `dav_put_into_mount_is_403`
+- [x] 25.1 Implement `GET /mounts/available`, `POST /mounts`, `GET /mounts`, `GET /mounts/{id}`; prove with `attach_creates_folder_and_mount` (the scan job is enqueued once jobs-and-events provides the module job service; until then the attachment reports `scanning`), `attach_of_mount_not_allowed_for_household_is_not_found`, `member_cannot_attach`, `second_attach_is_already_attached` and `responses_never_contain_host_path`
+- [x] 25.2 Prove retries with `attach_retry_with_same_key_creates_one_attachment`
+- [x] 25.3 Make external nodes read-only across REST, MCP and WebDAV through the shared node write paths; prove with `rename_external_file_is_read_only`, `trash_external_file_is_read_only` and `move_out_of_mount_is_read_only` (`dav_put_into_mount_is_403` moves to group 22.1: WebDAV routes do not exist yet; its handler will call these same guarded paths)
 
 ## 26. External mounts: scanning
 

@@ -11,6 +11,9 @@ class FilesApi {
 
   final StubeClient _client;
 
+  /// attachMount
+  Future<void> attachMount() => _client.post<void>('/api/files/v1/mounts');
+
   /// batchStatNodes
   Future<void> batchStatNodes() =>
       _client.post<void>('/api/files/v1/nodes/stat');
@@ -32,9 +35,20 @@ class FilesApi {
   Future<void> downloadFile({required String id}) =>
       _client.get<void>('/api/files/v1/files/${id}/content');
 
+  /// getMount
+  Future<void> getMount({required String id}) =>
+      _client.get<void>('/api/files/v1/mounts/${id}');
+
+  /// listAvailableMounts
+  Future<void> listAvailableMounts() =>
+      _client.get<void>('/api/files/v1/mounts/available');
+
   /// listFolderChildren
   Future<void> listFolderChildren({required String id}) =>
       _client.get<void>('/api/files/v1/folders/${id}/children');
+
+  /// listMounts
+  Future<void> listMounts() => _client.get<void>('/api/files/v1/mounts');
 
   /// listSpaceChanges
   Future<void> listSpaceChanges({required String id}) =>
