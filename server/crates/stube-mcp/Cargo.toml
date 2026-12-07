@@ -27,6 +27,7 @@ thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["macros", "rt", "sync", "time"] }
 tower = { version = "0.5.3", features = ["util"] }
 tracing = "0.1.44"
+uuid.workspace = true
 
 [dev-dependencies]
 sqlx = { workspace = true, features = ["postgres", "runtime-tokio", "time", "uuid"] }

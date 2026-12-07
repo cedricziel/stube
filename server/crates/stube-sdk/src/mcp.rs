@@ -558,6 +558,30 @@ pub struct ConsentRequest<'a> {
     pub client: &'a ClientId,
     /// The scopes the grant carries.
     pub scopes: &'a [String],
+    /// The role the person holds in the household.
+    pub role: crate::principal::Role,
+}
+
+impl<'a> ConsentRequest<'a> {
+    /// A request to render consent for `resource`.
+    #[must_use]
+    pub const fn new(
+        resource: &'a str,
+        household: HouseholdId,
+        account: AccountId,
+        client: &'a ClientId,
+        scopes: &'a [String],
+        role: crate::principal::Role,
+    ) -> Self {
+        Self {
+            resource,
+            household,
+            account,
+            client,
+            scopes,
+            role,
+        }
+    }
 }
 
 /// One check on the consent screen.
