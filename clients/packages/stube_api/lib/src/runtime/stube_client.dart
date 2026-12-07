@@ -1,0 +1,266 @@
+import 'dart:convert';
+import 'dart:math';
+
+import 'package:http/http.dart' as http;
+
+import 'stube_problem.dart';
+
+/// The HTTP runtime behind the generated operations.
+///
+/// Every call sends the bearer token when one is configured. Mutations carry an
+/// `Idempotency-Key` (quoted, per RFC 9651) and retry once with the same key and the
+/// same encoded body after a dropped connection or a `409` conflict. A token is never
+/// sent over plain `http://` to a host other than loopback.
+class StubeClient {
+  /// A client for [baseUrl], optionally over [httpClient] (tests) and with
+  /// [bearerToken] called for each request.
+  StubeClient({
+    required this.baseUrl,
+    http.Client? httpClient,
+    this.bearerToken,
+  }) : _http = httpClient ?? http.Client();
+
+  /// The server's base URL, without a trailing slash requirement.
+  final Uri baseUrl;
+
+  /// The bearer token to send, when it returns one.
+  final String? Function()? bearerToken;
+
+  final http.Client _http;
+
+  /// `GET`, decoded by [decode].
+  Future<T> get<T>(
+    String path, {
+    Map<String, String?>? query,
+    T Function(Object? json)? decode,
+  }) => _request('GET', path, query: query, decode: decode);
+
+  /// `POST` with [body], retrying once with the same key.
+  Future<T> post<T>(
+    String path, {
+    Object? body,
+    Map<String, String?>? query,
+    String? ifMatch,
+    String? idempotencyKey,
+    T Function(Object? json)? decode,
+  }) => _request(
+    'POST',
+    path,
+    body: body,
+    query: query,
+    ifMatch: ifMatch,
+    idempotencyKey: idempotencyKey,
+    decode: decode,
+  );
+
+  /// `PUT` with [body], retrying once with the same key.
+  Future<T> put<T>(
+    String path, {
+    Object? body,
+    Map<String, String?>? query,
+    String? ifMatch,
+    String? idempotencyKey,
+    T Function(Object? json)? decode,
+  }) => _request(
+    'PUT',
+    path,
+    body: body,
+    query: query,
+    ifMatch: ifMatch,
+    idempotencyKey: idempotencyKey,
+    decode: decode,
+  );
+
+  /// `PATCH` with [body], retrying once with the same key.
+  Future<T> patch<T>(
+    String path, {
+    Object? body,
+    Map<String, String?>? query,
+    String? ifMatch,
+    String? idempotencyKey,
+    T Function(Object? json)? decode,
+  }) => _request(
+    'PATCH',
+    path,
+    body: body,
+    query: query,
+    ifMatch: ifMatch,
+    idempotencyKey: idempotencyKey,
+    decode: decode,
+  );
+
+  /// `DELETE`, retrying once with the same key.
+  Future<T> delete<T>(
+    String path, {
+    Object? body,
+    Map<String, String?>? query,
+    String? ifMatch,
+    String? idempotencyKey,
+    T Function(Object? json)? decode,
+  }) => _request(
+    'DELETE',
+    path,
+    body: body,
+    query: query,
+    ifMatch: ifMatch,
+    idempotencyKey: idempotencyKey,
+    decode: decode,
+  );
+
+  /// Every item of a `{items, next_cursor}` collection, following the cursor.
+  Stream<T> pages<T>(
+    String path, {
+    Map<String, String?>? query,
+    required T Function(Object? json) item,
+  }) async* {
+    final requested = <String>{};
+    var cursor = query?['cursor'];
+    if (cursor != null) {
+      requested.add(cursor);
+    }
+    do {
+      final page = await get<Map<String, dynamic>>(
+        path,
+        query: {...?query, 'cursor': ?cursor},
+        decode: _asMap,
+      );
+      final items = page['items'];
+      if (items is List) {
+        for (final value in items) {
+          yield item(value);
+        }
+      }
+      final next = page['next_cursor'];
+      cursor = next is String ? next : null;
+      if (cursor != null && !requested.add(cursor)) {
+        throw FormatException('pagination cursor did not advance: $cursor');
+      }
+    } while (cursor != null);
+  }
+
+  /// An externally tagged payload is exactly one capitalized key; an injected `etag`
+  /// would break its single-key decoder.
+  static bool _acceptsEtag(Map<String, dynamic> json) =>
+      json.length != 1 || !RegExp('^[A-Z]').hasMatch(json.keys.single);
+
+  static void _checkTransport(Uri uri, String? token) {
+    if (token == null || uri.scheme == 'https') {
+      return;
+    }
+    const loopback = {'localhost', '127.0.0.1', '::1'};
+    if (!loopback.contains(uri.host)) {
+      throw StateError(
+        'refusing to send a bearer token over ${uri.scheme}:// to ${uri.host}',
+      );
+    }
+  }
+
+  Future<T> _request<T>(
+    String method,
+    String path, {
+    Map<String, String?>? query,
+    Object? body,
+    String? ifMatch,
+    String? idempotencyKey,
+    T Function(Object? json)? decode,
+  }) async {
+    final uri = _uri(path, query);
+    final unsafe = method != 'GET';
+    final key = unsafe ? _quoted(idempotencyKey ?? _uuid4()) : null;
+    final token = bearerToken?.call();
+    _checkTransport(uri, token);
+    final encodedBody = body == null ? null : jsonEncode(body);
+    for (var attempt = 0; attempt < 2; attempt++) {
+      final request = http.Request(method, uri);
+      if (token != null) {
+        request.headers['authorization'] = 'Bearer $token';
+      }
+      if (key != null) {
+        request.headers['idempotency-key'] = key;
+      }
+      if (ifMatch != null) {
+        request.headers['if-match'] = ifMatch;
+      }
+      if (encodedBody != null) {
+        request.headers['content-type'] = 'application/json';
+        request.body = encodedBody;
+      }
+      http.Response response;
+      try {
+        response = await http.Response.fromStream(await _http.send(request));
+      } on http.ClientException {
+        if (unsafe && attempt == 0) {
+          continue;
+        }
+        rethrow;
+      }
+      if (response.statusCode == 409 && unsafe && attempt == 0) {
+        continue;
+      }
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw StubeProblem.fromResponse(response);
+      }
+      final etag = response.headers['etag'];
+      Object? decoded;
+      if (response.bodyBytes.isNotEmpty) {
+        decoded = jsonDecode(utf8.decode(response.bodyBytes));
+        if (etag != null &&
+            decoded is Map<String, dynamic> &&
+            _acceptsEtag(decoded)) {
+          decoded['etag'] = etag;
+        }
+      }
+      if (decode != null) {
+        return decode(decoded);
+      }
+      if (decoded == null) {
+        return null as T;
+      }
+      return decoded as T;
+    }
+    throw StateError('the retry loop returned without a response');
+  }
+
+  Uri _uri(String path, Map<String, String?>? query) {
+    final base = baseUrl.toString().replaceAll(RegExp(r'/+$'), '');
+    final joined = path.startsWith('/') ? '$base$path' : '$base/$path';
+    final uri = Uri.parse(joined);
+    final parameters = <String, String>{
+      for (final entry in (query ?? const <String, String?>{}).entries)
+        if (entry.value != null) entry.key: entry.value!,
+    };
+    if (parameters.isEmpty) {
+      return uri;
+    }
+    return uri.replace(
+      queryParameters: {...uri.queryParameters, ...parameters},
+    );
+  }
+
+  Map<String, dynamic> _asMap(Object? json) {
+    if (json is Map<String, dynamic>) {
+      return json;
+    }
+    if (json is Map) {
+      return json.map((key, value) => MapEntry(key.toString(), value));
+    }
+    throw const FormatException('expected a JSON object');
+  }
+
+  static String _quoted(String key) {
+    final escaped = key.replaceAll(r'\', r'\\').replaceAll('"', r'\"');
+    return '"$escaped"';
+  }
+
+  static String _uuid4() {
+    final random = Random.secure();
+    final bytes = List<int>.generate(16, (_) => random.nextInt(256));
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    final hex = bytes
+        .map((byte) => byte.toRadixString(16).padLeft(2, '0'))
+        .join();
+    return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-'
+        '${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
+  }
+}
