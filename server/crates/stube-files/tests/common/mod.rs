@@ -13,6 +13,10 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use stube_authz::engine::Engine;
+use stube_blobs::backend::Backend;
+use stube_blobs::config::Quota;
+use stube_blobs::store::{BlobStore, StoreSettings};
+use stube_blobs::usage::DefaultQuotas;
 use stube_db::households::Households;
 use stube_db::migrate::{MigrationSource, migrate};
 use stube_db::testing::TestDb;
@@ -41,6 +45,7 @@ pub async fn migrated() -> TestDb {
             stube_identity::migrations(),
             stube_authz::migrations(),
             stube_gateway::migrations(),
+            stube_blobs::migrations(),
             MigrationSource::module(stube_files::MODULE_ID, stube_files::MIGRATIONS),
         ],
     )
@@ -174,6 +179,16 @@ pub async fn member(db: &Db, household: HouseholdId, role: &str) -> Principal {
         })
 }
 
+/// A principal for `account`'s account and household carrying `scopes` on its token.
+#[must_use]
+pub fn principal_with(account: &Principal, scopes: &[&str]) -> Principal {
+    let scopes: Scopes = scopes.iter().copied().collect();
+    Principal::mint(PrincipalKind::User, Jti::new("scoped"), scopes)
+        .with_account_id(account.account_id().unwrap())
+        .with_household_id(account.household_id().unwrap())
+        .with_membership_role(Role::Member)
+}
+
 /// The authorization engine over the core built-ins and the Files types.
 #[must_use]
 pub fn engine() -> Engine {
@@ -197,7 +212,7 @@ pub fn context(db: &Db) -> ModuleCtx {
 
 /// [`context`] whose blob store serves `blobs`' content.
 #[must_use]
-pub fn context_with(db: &Db, blobs: Arc<FakeBlobs>) -> ModuleCtx {
+pub fn context_with(db: &Db, blobs: Arc<dyn Blobs>) -> ModuleCtx {
     let manifest: Manifest = stube_files::Files.manifest();
     ModuleCtxBuilder::new(
         &manifest,
@@ -297,6 +312,83 @@ impl Blobs for FakeBlobs {
         _: Option<&'a BlobHash>,
     ) -> BoxFuture<'a, Result<u64, BlobError>> {
         Box::pin(async { Err(never_written()) })
+    }
+}
+
+/// A real blob store over an in-memory object store and a temporary staging directory: an
+/// upload leaves a claim for the caller's account, exactly as the upload API does.
+#[derive(Debug)]
+pub struct Storage {
+    store: BlobStore,
+    _staging: tempfile::TempDir,
+}
+
+impl Storage {
+    /// A store with no quotas.
+    #[must_use]
+    pub fn unlimited(db: &Db) -> Self {
+        Self::new(
+            db,
+            DefaultQuotas {
+                household: Quota::Unlimited,
+                account: Quota::Unlimited,
+            },
+        )
+    }
+
+    /// A store whose accounts may hold at most `bytes` bytes.
+    #[must_use]
+    pub fn with_account_quota(db: &Db, bytes: u64) -> Self {
+        Self::new(
+            db,
+            DefaultQuotas {
+                household: Quota::Unlimited,
+                account: Quota::Bytes(bytes),
+            },
+        )
+    }
+
+    fn new(db: &Db, quotas: DefaultQuotas) -> Self {
+        let staging = tempfile::tempdir().unwrap();
+        let backend = Backend::in_memory(staging.path().to_owned());
+        let store = BlobStore::new(
+            db.clone(),
+            backend,
+            StoreSettings {
+                max_size: 1 << 30,
+                claim_ttl: std::time::Duration::from_secs(86_400),
+                upload_expiry: std::time::Duration::from_secs(86_400),
+                staging_available: u64::MAX,
+                quotas,
+            },
+        );
+        Self {
+            store,
+            _staging: staging,
+        }
+    }
+
+    /// The [`Blobs`] handle the host binds to Files.
+    #[must_use]
+    pub fn handle(&self) -> Arc<dyn Blobs> {
+        Arc::new(
+            self.store
+                .for_module(stube_files::MODULE_ID, Arc::new(engine())),
+        )
+    }
+
+    /// Uploads `bytes` as `p`, leaving the claim the create route needs.
+    pub async fn upload(&self, p: &Principal, bytes: &[u8], media_type: Option<&str>) -> BlobHash {
+        let scope = TxScope::from_principal(p).unwrap();
+        let body: ByteStream = Box::pin(futures_util::stream::iter([Ok(Bytes::copy_from_slice(
+            bytes,
+        ))]));
+        self.handle()
+            .put(&scope, body, None, media_type)
+            .await
+            .unwrap()
+            .0
+            .hash
     }
 }
 
@@ -633,6 +725,19 @@ pub async fn grant(
     engine().write(tx, actor, &add, &[]).await.unwrap();
 }
 
+/// Removes `(object, relation, subject)` tuples as `actor`.
+pub async fn revoke(
+    tx: &mut HouseholdTx,
+    actor: &Principal,
+    tuples: Vec<(ObjectRef, &str, SubjectRef)>,
+) {
+    let remove: Vec<TupleKey> = tuples
+        .into_iter()
+        .map(|(object, relation, subject)| TupleKey::new(object, relation, subject))
+        .collect();
+    engine().write(tx, actor, &[], &remove).await.unwrap();
+}
+
 /// One request through `app` with `headers`: its status, headers and body.
 pub async fn request(
     app: axum::Router,
@@ -640,6 +745,18 @@ pub async fn request(
     path: &str,
     token: &str,
     headers: &[(&str, &str)],
+) -> (http::StatusCode, http::HeaderMap, Bytes) {
+    send(app, method, path, token, headers, None).await
+}
+
+/// One request through `app` with `headers` and `body`.
+pub async fn send(
+    app: axum::Router,
+    method: http::Method,
+    path: &str,
+    token: &str,
+    headers: &[(&str, &str)],
+    body: Option<&[u8]>,
 ) -> (http::StatusCode, http::HeaderMap, Bytes) {
     use tower::ServiceExt as _;
 
@@ -650,10 +767,10 @@ pub async fn request(
     for (name, value) in headers {
         request = request.header(*name, *value);
     }
-    let response = app
-        .oneshot(request.body(axum::body::Body::empty()).unwrap())
-        .await
-        .unwrap();
+    let body = body.map_or_else(axum::body::Body::empty, |bytes| {
+        axum::body::Body::from(bytes.to_vec())
+    });
+    let response = app.oneshot(request.body(body).unwrap()).await.unwrap();
     let status = response.status();
     let headers = response.headers().clone();
     let body = axum::body::to_bytes(response.into_body(), 16 << 20)

@@ -14,6 +14,9 @@ class FilesApi {
   Future<void> batchStatNodes() =>
       _client.post<void>('/api/files/v1/nodes/stat');
 
+  /// createFile
+  Future<void> createFile() => _client.post<void>('/api/files/v1/files');
+
   /// createFolder
   Future<void> createFolder() => _client.post<void>('/api/files/v1/folders');
 
@@ -42,6 +45,10 @@ class FilesApi {
   /// renameSpace
   Future<void> renameSpace({required String id}) =>
       _client.patch<void>('/api/files/v1/spaces/${id}');
+
+  /// replaceFileContent
+  Future<void> replaceFileContent({required String id}) =>
+      _client.put<void>('/api/files/v1/files/${id}/content');
 
   /// statNode
   Future<void> statNode({required String id}) =>

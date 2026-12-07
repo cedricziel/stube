@@ -58,7 +58,7 @@ pub struct PathBody {
 }
 
 /// The item of node `id` as `principal` sees it, or `not-found`.
-async fn item_in(
+pub(crate) async fn item_in(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
     principal: &stube_sdk::Principal,
