@@ -2,8 +2,14 @@
 //! and tools, through the same contributions and validators as any module (R26).
 
 use std::fmt;
+use std::sync::Arc;
 
-use stube_sdk::{Capability, Contributions, Manifest, Module, ModuleError};
+use serde_json::Value;
+use stube_sdk::mcp::ToolCallCtx;
+use stube_sdk::{
+    BoxFuture, Capability, Contributions, CoreProblem, FieldError, Manifest, Module, ModuleError,
+    Problem,
+};
 
 /// One core crate's contributions.
 pub type CorePart = Box<dyn Fn(&mut Contributions) -> Result<(), ModuleError> + Send + Sync>;
@@ -14,6 +20,70 @@ pub type CorePart = Box<dyn Fn(&mut Contributions) -> Result<(), ModuleError> + 
 #[derive(Default)]
 pub struct CoreModule {
     parts: Vec<(&'static str, CorePart)>,
+    tools: Option<Arc<CoreTools>>,
+}
+
+/// The services the core's tools answer from.
+#[derive(Clone)]
+pub(crate) struct CoreTools {
+    identity: stube_identity::api::ApiHandle,
+    objects: crate::objects::ApiHandle,
+}
+
+impl fmt::Debug for CoreTools {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CoreTools").finish_non_exhaustive()
+    }
+}
+
+impl CoreTools {
+    /// The tools over identity's and the object resolver's handles.
+    pub(crate) fn new(
+        identity: stube_identity::api::ApiHandle,
+        objects: crate::objects::ApiHandle,
+    ) -> Self {
+        Self { identity, objects }
+    }
+
+    /// Answers one core tool call.
+    fn call<'a>(
+        &'a self,
+        ctx: &'a dyn ToolCallCtx,
+        action: &'a str,
+        args: Value,
+    ) -> BoxFuture<'a, Result<Value, Problem>> {
+        Box::pin(async move {
+            let principal = ctx.principal();
+            match action {
+                stube_mcp::core_tools::WHOAMI => self.identity.session(principal),
+                stube_mcp::core_tools::LIST_HOUSEHOLDS => self.identity.households(principal).await,
+                stube_mcp::core_tools::RESOLVE => {
+                    let ids: Vec<String> = args
+                        .get("ids")
+                        .cloned()
+                        .ok_or_else(|| {
+                            Problem::validation([FieldError::new("/ids", "is required")])
+                        })
+                        .and_then(|ids| {
+                            serde_json::from_value(ids).map_err(|_| {
+                                Problem::validation([FieldError::new(
+                                    "/ids",
+                                    "must be a list of global ids",
+                                )])
+                            })
+                        })?;
+                    let resolved = crate::objects::resolve(
+                        &self.objects,
+                        principal,
+                        &crate::objects::ResolveRequest { ids },
+                    )
+                    .await?;
+                    serde_json::to_value(resolved).map_err(|error| Problem::internal(&error))
+                }
+                _ => Err(Problem::core(CoreProblem::NotFound)),
+            }
+        })
+    }
 }
 
 impl CoreModule {
@@ -21,6 +91,13 @@ impl CoreModule {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Gives the core module the services its tools answer from.
+    #[must_use]
+    pub(crate) fn with_tools(mut self, tools: CoreTools) -> Self {
+        self.tools = Some(Arc::new(tools));
+        self
     }
 
     /// Adds the contributions of core crate `name` (e.g. `identity`).
@@ -49,7 +126,12 @@ impl Module for CoreModule {
         // household transactions; the job runtime publishes the core's events.
         Manifest::new("core", env!("CARGO_PKG_VERSION"))
             .contract("^1")
-            .capabilities(&[Capability::Db, Capability::Authz, Capability::Events])
+            .capabilities(&[
+                Capability::Db,
+                Capability::Authz,
+                Capability::Events,
+                Capability::Mcp,
+            ])
     }
 
     fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
@@ -57,5 +139,17 @@ impl Module for CoreModule {
             part(contributions).map_err(|e| ModuleError(format!("core part `{name}`: {e}")))?;
         }
         Ok(())
+    }
+
+    fn call_tool<'a>(
+        &'a self,
+        ctx: &'a dyn ToolCallCtx,
+        action: &'a str,
+        args: Value,
+    ) -> BoxFuture<'a, Result<Value, Problem>> {
+        match &self.tools {
+            Some(tools) => tools.call(ctx, action, args),
+            None => Box::pin(async { Err(Problem::core(CoreProblem::NotReady)) }),
+        }
     }
 }

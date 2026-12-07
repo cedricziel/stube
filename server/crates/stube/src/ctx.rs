@@ -212,6 +212,8 @@ pub(crate) fn module_ctx(
                 .for_module(manifest.id, Arc::clone(&services.authz)),
         ),
     )
+    // The catalog's own service; `mcp` names no trait the context hands out.
+    .service::<()>(Capability::Mcp, Arc::new(()))
     // Registered only when the manifest declares `events`.
     .service::<dyn Events>(
         Capability::Events,
@@ -319,6 +321,7 @@ mod tests {
         registry.provide(Capability::Db);
         registry.provide(Capability::Authz);
         registry.provide(Capability::Events);
+        registry.provide(Capability::Mcp);
         registry
             .register_core(Box::new(crate::server::core_module(
                 &stube_identity::api::ApiHandle::default(),
@@ -333,10 +336,7 @@ mod tests {
         registry.register(Box::new(Notes)).unwrap();
         let config = ModulesConfig::default();
         let order = registry.resolve(&config).unwrap();
-        let mut validators = Validators::new();
-        stube_gateway::register_validators(&mut validators);
-        stube_authz::AuthzTypeValidator::register(&mut validators).unwrap();
-        let collected = contributions::collect(&order, &validators).unwrap();
+        let collected = contributions::collect(&order, &crate::server::validators()).unwrap();
         let authz_engine = Arc::new(super::authz_engine(&collected.contributions).unwrap());
         let authz: Arc<dyn stube_sdk::authz::Authz> = authz_engine.clone();
         let event_types =

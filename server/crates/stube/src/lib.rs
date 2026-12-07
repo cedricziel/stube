@@ -190,6 +190,7 @@ mod tests {
         registry.provide(stube_sdk::Capability::Db);
         registry.provide(stube_sdk::Capability::Authz);
         registry.provide(stube_sdk::Capability::Events);
+        registry.provide(stube_sdk::Capability::Mcp);
         registry
     }
 

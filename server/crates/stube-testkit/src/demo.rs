@@ -11,12 +11,14 @@ use axum::http::{Method, StatusCode};
 use axum::routing::{delete, get, patch, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
+use stube_sdk::authz::AuthzTypeDef;
 use stube_sdk::http::HouseholdPrincipal;
 use stube_sdk::mcp::{OutputTrust, ResourceSpec, ToolAnnotations, ToolCallCtx, ToolSpec};
+use stube_sdk::objects::{ObjectResolver, ObjectSummary};
 use stube_sdk::openapi::openapi::path::OperationBuilder;
 use stube_sdk::{
     BoxFuture, Capability, Contributions, CoreProblem, FieldError, GlobalId, HouseholdId, Manifest,
-    Module, ModuleCtx, ModuleError, Problem, RouteSpec,
+    Module, ModuleCtx, ModuleError, Problem, RouteSpec, TxScope,
 };
 use uuid::Uuid;
 
@@ -160,6 +162,56 @@ impl Demo {
     }
 }
 
+impl DemoService {
+    /// The household's items, for the resolver.
+    #[must_use]
+    pub fn items(&self, household: HouseholdId) -> Vec<Item> {
+        self.items
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&household)
+            .map(|items| items.values().cloned().collect())
+            .unwrap_or_default()
+    }
+}
+
+/// Resolves `demo/item` global IDs into summaries (core-foundation D15).
+struct DemoResolver {
+    service: Arc<DemoService>,
+}
+
+impl ObjectResolver for DemoResolver {
+    fn object_type(&self) -> &'static str {
+        "demo/item"
+    }
+
+    fn resolve<'a>(
+        &'a self,
+        _: &'a ModuleCtx,
+        scope: &'a TxScope,
+        ids: &'a [GlobalId],
+    ) -> BoxFuture<'a, Result<Vec<ObjectSummary>, Problem>> {
+        Box::pin(async move {
+            let items = self.service.items(scope.household());
+            Ok(ids
+                .iter()
+                .filter_map(|id| {
+                    items.iter().find(|item| item.id == *id).map(|item| {
+                        ObjectSummary::new(
+                            item.id.clone(),
+                            "demo/item",
+                            item.name.clone(),
+                            "file-text",
+                            stube_sdk::time::OffsetDateTime::now_utc(),
+                            format!("/demo/items/{}", item.id.uuid()),
+                        )
+                    })
+                })
+                .collect())
+        })
+    }
+}
+
 impl Default for Demo {
     fn default() -> Self {
         Self::new()
@@ -170,10 +222,19 @@ impl Module for Demo {
     fn manifest(&self) -> Manifest {
         Manifest::new(MODULE_ID, env!("CARGO_PKG_VERSION"))
             .contract("^1")
-            .capabilities(&[Capability::Mcp])
+            .capabilities(&[Capability::Mcp, Capability::Authz])
     }
 
     fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
+        contributions.add(
+            AuthzTypeDef::new("item")
+                .permission("view", ["household:view"])
+                .visibility("view"),
+        );
+        let resolver: Box<dyn ObjectResolver> = Box::new(DemoResolver {
+            service: Arc::clone(&self.service),
+        });
+        contributions.add(resolver);
         for route in routes(self) {
             contributions.add(route);
         }

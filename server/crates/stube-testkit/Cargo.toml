@@ -16,8 +16,9 @@ axum = { version = "0.8.9", default-features = false, features = ["json"] }
 http = "1.6.0"
 serde.workspace = true
 serde_json.workspace = true
+stube-authz.workspace = true
 stube-sdk = { workspace = true, features = ["core-mint"] }
-uuid.workspace = true
+uuid = { workspace = true, features = ["serde"] }
 
 [dev-dependencies]
 tokio = { version = "1.54.1", features = ["macros", "rt"] }
