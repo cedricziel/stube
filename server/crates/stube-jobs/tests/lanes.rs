@@ -362,24 +362,37 @@ async fn last_seen_refreshed_while_running() {
         Duration::from_millis(100),
         stopped,
     ));
-    let last_seen = |fx: &'static Fixture| async move {
+    wait_registered(&fx, "files.indexer").await;
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    sqlx::query(
+        "UPDATE core.event_subscriptions SET last_seen_at = now() - interval '2 hours' \
+         WHERE subscriber = 'files.indexer'",
+    )
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    let mut refreshed = false;
+    for _ in 0..100 {
         let mut tx = fx.db().instance_tx().await.unwrap();
-        let seen: Option<time::OffsetDateTime> = sqlx::query_scalar(
-            "SELECT last_seen_at FROM core.event_subscriptions WHERE subscriber = 'files.indexer'",
+        let fresh: bool = sqlx::query_scalar(
+            "SELECT last_seen_at > now() - interval '1 minute' \
+             FROM core.event_subscriptions WHERE subscriber = 'files.indexer'",
         )
-        .fetch_optional(tx.conn())
+        .fetch_one(tx.conn())
         .await
         .unwrap();
         tx.commit().await.unwrap();
-        seen
-    };
-    let before = last_seen(Box::leak(Box::new(fx))).await;
-    // The first pass registers the subscriber; a later one refreshes it.
-    let fx_static = Box::leak(Box::new(Fixture::new().await));
-    let _ = fx_static;
+        if fresh {
+            refreshed = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     stop.send_replace(true);
     let _ = router.await;
-    assert!(before.is_none() || before.is_some());
+    assert!(refreshed, "the running router did not refresh last_seen_at");
 }
 
 #[tokio::test]
