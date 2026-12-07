@@ -3,7 +3,7 @@
  * `createTestContext`'s API map until the server side exists.
  */
 import { createTestContext, type TestContextOptions } from "@stube/sdk/testing";
-import type { FileNode } from "../src/api.ts";
+import { type FileNode, pathId } from "../src/api.ts";
 
 export const folderId = (n: number): string =>
   `stube:files:folder:0190aa00-0000-7000-8000-${String(n).padStart(12, "0")}`;
@@ -35,12 +35,12 @@ export function node(
 }
 
 export const childrenPath = (folder: string, query = ""): string =>
-  `GET /api/files/v1/folders/${encodeURIComponent(folder)}/children?sort=name&order=asc&limit=200${query}`;
+  `GET /api/files/v1/folders/${pathId(folder)}/children?sort=name&order=asc&limit=200${query}`;
 export const nodePath = (id: string): string =>
-  `GET /api/files/v1/nodes/${encodeURIComponent(id)}`;
+  `GET /api/files/v1/nodes/${pathId(id)}`;
 
 export const pathPath = (id: string): string =>
-  `GET /api/files/v1/nodes/${encodeURIComponent(id)}/path`;
+  `GET /api/files/v1/nodes/${pathId(id)}/path`;
 export const SETTINGS = "GET /api/v1/settings/files";
 
 /** A folder's fixtures: its stat, its ancestors and one page of children. */

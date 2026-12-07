@@ -1,6 +1,7 @@
 import { fireEvent, waitFor } from "@testing-library/dom";
 import { afterEach, describe, expect, it } from "vitest";
 import { mount } from "../src/index.ts";
+import { pathId } from "../src/api.ts";
 import {
   HOME,
   SPACES,
@@ -20,7 +21,7 @@ const ARCHIVE = node(fileId(42), "archive.7z", {
 });
 const NOTES = node(fileId(43), "notes.txt", { media_type: "text/plain" });
 const content = (id: string): string =>
-  `GET /api/files/v1/files/${encodeURIComponent(id)}/content?disposition=inline`;
+  `GET /api/files/v1/files/${pathId(id)}/content?disposition=inline`;
 
 /** Files, Music and Photos are enabled; each says which types it opens. */
 const MODULES = {

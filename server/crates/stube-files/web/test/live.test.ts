@@ -2,6 +2,7 @@ import type { CollectionEvent } from "@stube/sdk";
 import { fireEvent, waitFor } from "@testing-library/dom";
 import { afterEach, describe, expect, it } from "vitest";
 import { mount } from "../src/index.ts";
+import { pathId } from "../src/api.ts";
 import { collectionOf, followSpace } from "../src/live.ts";
 import {
   HOME,
@@ -296,7 +297,7 @@ describe("Files mounts", () => {
 
   it("admin_accepts_a_changed_root", async () => {
     let body: unknown = null;
-    const scan = `POST /api/files/v1/mounts/${encodeURIComponent(MOUNT_ID)}/scan`;
+    const scan = `POST /api/files/v1/mounts/${pathId(MOUNT_ID)}/scan`;
     const { el, ctx } = open(
       `/folder/${MEDIA.id}`,
       mediaApi("unavailable", {
@@ -324,7 +325,7 @@ describe("Files mounts", () => {
 
   it("admin_confirms_held_removals", async () => {
     let body: unknown = null;
-    const scan = `POST /api/files/v1/mounts/${encodeURIComponent(MOUNT_ID)}/scan`;
+    const scan = `POST /api/files/v1/mounts/${pathId(MOUNT_ID)}/scan`;
     const { el } = open(
       `/folder/${MEDIA.id}`,
       mediaApi("removal_held", {

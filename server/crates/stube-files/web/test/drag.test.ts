@@ -7,6 +7,7 @@ import type {
 import { waitFor } from "@testing-library/dom";
 import { afterEach, describe, expect, it } from "vitest";
 import { mount } from "../src/index.ts";
+import { pathId } from "../src/api.ts";
 import {
   HOME,
   SPACES,
@@ -108,8 +109,8 @@ function open(
     ...folder(shown, children, ancestors),
   };
   for (const n of [...FILES, TRIP, DOCS]) {
-    routes[`PATCH /api/files/v1/nodes/${encodeURIComponent(n.id)}`] = answer;
-    routes[`POST /api/files/v1/nodes/${encodeURIComponent(n.id)}/copy`] =
+    routes[`PATCH /api/files/v1/nodes/${pathId(n.id)}`] = answer;
+    routes[`POST /api/files/v1/nodes/${pathId(n.id)}/copy`] =
       answer;
   }
   const recorded = recordingDnd();
@@ -163,7 +164,7 @@ describe("Files drag and drop", () => {
     await waitFor(() => {
       expect(to.sent).toEqual(
         FILES.map((f) => ({
-          key: `PATCH /api/files/v1/nodes/${f.id}`,
+          key: `PATCH /api/files/v1/nodes/${pathId(f.id)}`,
           body: { parent: PHOTOS.id },
         })),
       );
@@ -196,7 +197,7 @@ describe("Files drag and drop", () => {
     await waitFor(() => {
       expect(win.sent).toEqual([
         {
-          key: `POST /api/files/v1/nodes/${fileId(33)}/copy`,
+          key: `POST /api/files/v1/nodes/${pathId(fileId(33))}/copy`,
           body: { parent: TRIP.id, on_conflict: "rename" },
         },
       ]);
@@ -219,11 +220,11 @@ describe("Files drag and drop", () => {
     await waitFor(() => {
       expect(win.sent).toEqual([
         {
-          key: `PATCH /api/files/v1/nodes/${fileId(31)}`,
+          key: `PATCH /api/files/v1/nodes/${pathId(fileId(31))}`,
           body: { parent: folderId(90) },
         },
         {
-          key: `PATCH /api/files/v1/nodes/${fileId(32)}`,
+          key: `PATCH /api/files/v1/nodes/${pathId(fileId(32))}`,
           body: { parent: HOME },
         },
       ]);
@@ -244,7 +245,7 @@ describe("Files drag and drop", () => {
     );
     await waitFor(() => {
       expect(win.sent.map((s) => s.key)).toEqual([
-        `PATCH /api/files/v1/nodes/${TRIP.id}`,
+        `PATCH /api/files/v1/nodes/${pathId(TRIP.id)}`,
       ]);
     });
   });
@@ -262,7 +263,7 @@ describe("Files drag and drop", () => {
     );
     await waitFor(() => {
       expect(win.sent.map((s) => s.key)).toEqual([
-        `PATCH /api/files/v1/nodes/${fileId(33)}`,
+        `PATCH /api/files/v1/nodes/${pathId(fileId(33))}`,
       ]);
     });
   });

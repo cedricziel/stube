@@ -1,6 +1,7 @@
 import { fireEvent, waitFor } from "@testing-library/dom";
 import { afterEach, describe, expect, it } from "vitest";
 import { mount } from "../src/index.ts";
+import { pathId } from "../src/api.ts";
 import { axeViolations } from "./axe.ts";
 import {
   HOME,
@@ -60,7 +61,7 @@ describe("Files keyboard", () => {
     let body: unknown = null;
     let renamed = false;
     const { el } = open({
-      [`PATCH /api/files/v1/nodes/${encodeURIComponent(INVOICE.id)}`]: async (
+      [`PATCH /api/files/v1/nodes/${pathId(INVOICE.id)}`]: async (
         request: Request,
       ) => {
         body = await request.json();
@@ -146,8 +147,8 @@ describe("Files keyboard", () => {
       return Promise.resolve(new Response(null, { status: 204 }));
     };
     const { el, ctx } = open({
-      [`DELETE /api/files/v1/nodes/${encodeURIComponent(A.id)}`]: trash,
-      [`DELETE /api/files/v1/nodes/${encodeURIComponent(ZETA.id)}`]: trash,
+      [`DELETE /api/files/v1/nodes/${pathId(A.id)}`]: trash,
+      [`DELETE /api/files/v1/nodes/${pathId(ZETA.id)}`]: trash,
     });
     const list = await listOf(el);
     list.focus();
@@ -161,7 +162,7 @@ describe("Files keyboard", () => {
     fireEvent.keyDown(list, { key: "Delete" });
     await waitFor(() => {
       expect(trashed.sort()).toEqual(
-        [A.id, ZETA.id].map((id) => `/api/files/v1/nodes/${id}`).sort(),
+        [A.id, ZETA.id].map((id) => `/api/files/v1/nodes/${pathId(id)}`).sort(),
       );
     });
     await waitFor(() => {

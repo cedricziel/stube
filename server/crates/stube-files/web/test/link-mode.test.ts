@@ -1,6 +1,7 @@
 import { fireEvent, waitFor } from "@testing-library/dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mount } from "../src/index.ts";
+import { pathId } from "../src/api.ts";
 import {
   HOME,
   fileId,
@@ -14,7 +15,7 @@ const TRIP = node(folderId(20), "Trip");
 const DAY = node(folderId(21), "Day 1");
 const BEACH = node(fileId(22), "beach.jpg", { media_type: "image/jpeg" });
 const archive = (id: string): string =>
-  `GET /api/files/v1/folders/${encodeURIComponent(id)}/archive`;
+  `GET /api/files/v1/folders/${pathId(id)}/archive`;
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
