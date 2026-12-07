@@ -295,6 +295,7 @@ async fn append_body(
         store.clone(),
         scope.household(),
         account,
+        start,
         upload.length.is_none(),
     );
     let mut written = 0u64;
@@ -550,6 +551,8 @@ struct Quota {
     store: BlobStore,
     household: HouseholdId,
     account: AccountId,
+    /// Where the upload already is: the volume holds these bytes for it too.
+    floor: u64,
     /// Still owned by this request; cleared once the row owns the reservation.
     active: bool,
     bytes: u64,
@@ -560,12 +563,14 @@ impl Quota {
         store: BlobStore,
         household: HouseholdId,
         account: AccountId,
+        floor: u64,
         active: bool,
     ) -> Self {
         Self {
             store,
             household,
             account,
+            floor,
             active,
             bytes: 0,
         }
@@ -584,6 +589,12 @@ impl Quota {
         };
         let step = missing.max(STEP);
         match self.reserve(step).await {
+            // A smaller step is no help when the volume itself is the limit.
+            Err(BlobError::InsufficientStorage {
+                scope: stube_sdk::QuotaScope::Instance,
+            }) => Err(BlobError::InsufficientStorage {
+                scope: stube_sdk::QuotaScope::Instance,
+            }),
             Err(BlobError::InsufficientStorage { .. }) if step > missing => {
                 self.reserve(missing).await
             }
@@ -592,7 +603,10 @@ impl Quota {
     }
 
     async fn reserve(&mut self, bytes: u64) -> Result<(), BlobError> {
-        if bytes > self.store.backend().staging_available() {
+        // The upload's staged bytes plus this request's reservation must fit the volume.
+        if self.floor.saturating_add(self.bytes).saturating_add(bytes)
+            > self.store.settings().staging_available
+        {
             return Err(BlobError::InsufficientStorage {
                 scope: stube_sdk::QuotaScope::Instance,
             });
@@ -881,4 +895,68 @@ fn replay_response(upload: &crate::upload::Upload) -> Response {
         ],
     )
         .into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use object_store::memory::InMemory;
+    use stube_db::households::Households;
+    use stube_db::migrate::migrate;
+    use stube_db::testing::TestDb;
+
+    use super::*;
+    use crate::backend::Backend;
+    use crate::store::StoreSettings;
+    use crate::usage::DefaultQuotas;
+
+    /// A store whose staging volume reports `available` free bytes.
+    async fn store(available: u64) -> (TestDb, BlobStore, HouseholdId, tempfile::TempDir) {
+        let test_db = TestDb::new().await.unwrap();
+        migrate(
+            test_db.db(),
+            &[stube_db::core_migrations(), crate::migrations()],
+        )
+        .await
+        .unwrap();
+        let household = Households::new(test_db.db().clone())
+            .create("H")
+            .await
+            .unwrap()
+            .id;
+        let staging = tempfile::tempdir().unwrap();
+        let store = BlobStore::new(
+            test_db.db().clone(),
+            Backend::from_parts(Arc::new(InMemory::new()), staging.path().to_owned())
+                .with_available_space(available),
+            StoreSettings {
+                max_size: 1 << 30,
+                claim_ttl: std::time::Duration::from_secs(86_400),
+                upload_expiry: std::time::Duration::from_secs(86_400),
+                staging_available: u64::MAX,
+                quotas: DefaultQuotas {
+                    household: crate::config::Quota::Unlimited,
+                    account: crate::config::Quota::Unlimited,
+                },
+            },
+        );
+        (test_db, store, household, staging)
+    }
+
+    #[tokio::test]
+    async fn an_append_past_the_staging_volume_keeps_the_step_from_masking_it() {
+        let (_db, store, household, _staging) = store(150).await;
+        // The upload already holds 100 bytes; 60 more would not fit.
+        let mut quota = Quota::new(store, household, AccountId::new(), 100, true);
+
+        let error = quota.grow_to(60).await.unwrap_err();
+
+        assert_eq!(
+            error,
+            BlobError::InsufficientStorage {
+                scope: stube_sdk::QuotaScope::Instance
+            }
+        );
+    }
 }
