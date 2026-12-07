@@ -279,6 +279,7 @@ mod tests {
                 &stube_identity::api::ApiHandle::default(),
                 &stube_web::manifest::ManifestHandle::default(),
                 &stube_blobs::api::BlobsApiHandle::default(),
+                stube_blobs::BlobsConfig::default().max_upload_size.0,
             )))
             .unwrap();
         registry.register(Box::new(Notes)).unwrap();

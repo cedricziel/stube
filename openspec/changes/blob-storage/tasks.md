@@ -53,8 +53,8 @@ Each numbered group is one PR of under ~500 changed lines. This is change 7, and
 
 ## 8. Resumable uploads: creation, offset, limits, cancel
 
-- [ ] 8.1 Implement `OPTIONS` and `POST /api/v1/uploads` (empty and complete bodies, `RouteMeta { streaming, idempotency: None, body_limit: max_upload_size, extra_scopes: [core:write] }`, `Upload-Draft-Interop-Version: 11`); prove with `create_empty_upload_returns_201_location_offset_and_limit`, `create_complete_upload_returns_blob_result_without_repr_digest`, `create_without_core_write_is_403` and `create_without_household_is_403_household_required`
-- [ ] 8.2 Implement native creation idempotency; prove with `create_retried_with_same_idempotency_key_returns_same_location` and `completed_single_request_retry_replays_completion`
+- [x] 8.1 Implement `OPTIONS` and `POST /api/v1/uploads` (empty and complete bodies, `RouteMeta { streaming, idempotency: None, body_limit: max_upload_size, extra_scopes: [core:write] }`, `Upload-Draft-Interop-Version: 11`); prove with `create_empty_upload_returns_201_location_offset_and_limit`, `create_complete_upload_returns_blob_result_without_repr_digest`, `create_without_core_write_is_403` and `create_without_household_is_403_household_required`
+- [x] 8.2 Implement native creation idempotency; prove with `create_retried_with_same_idempotency_key_returns_same_location` and `completed_single_request_retry_replays_completion`
 - [ ] 8.3 Implement HEAD offset retrieval with owner-only access; prove with `head_reports_durable_offset_and_no_store` and `head_by_other_account_is_404`
 - [ ] 8.4 Implement the `max-size` (413) and length-consistency checks; prove with `create_over_max_size_is_413` and `append_past_declared_length_is_400_with_upload_complete_false`
 - [ ] 8.5 Implement DELETE cancellation; prove with `cancel_removes_staging_releases_reservation_and_then_404` and `cancel_by_other_account_is_404`

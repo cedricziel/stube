@@ -107,7 +107,7 @@ impl ModuleBlobs {
 
 /// Stages `body` at `path`, reserving quota as the bytes arrive, and checks it against
 /// `expect`.
-async fn stage_body(
+pub(crate) async fn stage_body(
     path: &std::path::Path,
     mut body: ByteStream,
     max: u64,

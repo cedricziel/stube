@@ -126,7 +126,8 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
     // Read by the audit prune (authorization group 14); validated now.
     config.section::<stube_authz::AuthzConfig>(stube_authz::AuthzConfig::SECTION)?;
 
-    let (registry, identity_api, manifest, blobs_api) = registry_with_core(modules)?;
+    let (registry, identity_api, manifest, blobs_api) =
+        registry_with_core(modules, blobs.max_upload_size.0)?;
     let order = registry.resolve(&modules_config)?;
     let collected =
         contributions::collect(&order, &validators()).map_err(LoadError::Contributions)?;
@@ -217,6 +218,7 @@ fn module_configs(
 /// plus the handles the core's routes answer from, ready for `modules`.
 fn registry_with_core(
     modules: Vec<Box<dyn Module>>,
+    blobs_max: u64,
 ) -> Result<
     (
         Registry,
@@ -234,7 +236,12 @@ fn registry_with_core(
     let identity_api = stube_identity::api::ApiHandle::default();
     let manifest = stube_web::manifest::ManifestHandle::default();
     let blobs_api = stube_blobs::api::BlobsApiHandle::default();
-    registry.register_core(Box::new(core_module(&identity_api, &manifest, &blobs_api)))?;
+    registry.register_core(Box::new(core_module(
+        &identity_api,
+        &manifest,
+        &blobs_api,
+        blobs_max,
+    )))?;
     for module in modules {
         registry.register(module)?;
     }
@@ -250,7 +257,8 @@ fn registry_with_core(
 /// Modules that do not fit together or refused contributions, including a component
 /// two owners define with different content.
 pub fn openapi_document(modules: Vec<Box<dyn Module>>, version: &str) -> Result<String, LoadError> {
-    let (registry, _, _, _) = registry_with_core(modules)?;
+    // The body limit a route declares never shapes the document.
+    let (registry, _, _, _) = registry_with_core(modules, stube_blobs::BlobsConfig::default().max_upload_size.0)?;
     let order = registry.resolve(&ModulesConfig::default())?;
     let collected =
         contributions::collect(&order, &validators()).map_err(LoadError::Contributions)?;
@@ -264,12 +272,13 @@ pub(crate) fn core_module(
     identity_api: &stube_identity::api::ApiHandle,
     manifest: &stube_web::manifest::ManifestHandle,
     blobs_api: &stube_blobs::api::BlobsApiHandle,
+    blobs_max: u64,
 ) -> CoreModule {
     CoreModule::new()
         .with_part("identity", stube_identity::api::contribute(identity_api))
         .with_part("web", stube_web::manifest::contribute(manifest))
         .with_part("authz", stube_authz::builtins::contribute)
-        .with_part("blobs", stube_blobs::contribute(blobs_api))
+        .with_part("blobs", stube_blobs::contribute(blobs_api, blobs_max))
         .with_part("jobs", stube_jobs::events::contribute)
 }
 
