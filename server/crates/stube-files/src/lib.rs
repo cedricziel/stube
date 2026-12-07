@@ -3,6 +3,8 @@
 
 pub mod authz;
 pub mod config;
+pub mod folders;
+pub mod items;
 pub mod names;
 pub mod spaces;
 pub mod tree;
@@ -42,6 +44,9 @@ impl Module for Files {
             contributions.add(def);
         }
         for route in spaces::routes() {
+            contributions.add(route);
+        }
+        for route in folders::routes() {
             contributions.add(route);
         }
         Ok(())
