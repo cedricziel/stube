@@ -258,7 +258,10 @@ fn registry_with_core(
 /// two owners define with different content.
 pub fn openapi_document(modules: Vec<Box<dyn Module>>, version: &str) -> Result<String, LoadError> {
     // The body limit a route declares never shapes the document.
-    let (registry, _, _, _) = registry_with_core(modules, stube_blobs::BlobsConfig::default().max_upload_size.0)?;
+    let (registry, _, _, _) = registry_with_core(
+        modules,
+        stube_blobs::BlobsConfig::default().max_upload_size.0,
+    )?;
     let order = registry.resolve(&ModulesConfig::default())?;
     let collected =
         contributions::collect(&order, &validators()).map_err(LoadError::Contributions)?;
