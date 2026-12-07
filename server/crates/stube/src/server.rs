@@ -12,7 +12,7 @@ use stube_db::migrate::MigrationSource;
 use stube_sdk::contributions::{self, Validators};
 use stube_sdk::{Capability, Manifest, Module, ModuleCtx, ModulesConfig, Registry, SharedMetrics};
 
-use crate::config::{ConfigError, ConfigSections, CoreConfig, Sources, register_sections};
+use crate::config::{Config, ConfigError, ConfigSections, CoreConfig, Sources, register_sections};
 use crate::core_module::CoreModule;
 use crate::ctx::{Engines, SharedServices, shared_services};
 use crate::discovery::Discovery;
@@ -151,16 +151,8 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
             reason: error.to_string(),
         })?;
     let web = stube_web::Web::new(&web)?;
-    let blobs: stube_blobs::BlobsConfig = config.section(stube_blobs::BlobsConfig::SECTION)?;
-    blobs
-        .validate()
-        .map_err(
-            |stube_blobs::BlobsConfigError { key, var, reason }| ConfigError::Missing {
-                key: key.into(),
-                var: var.into(),
-                reason: reason.into(),
-            },
-        )?;
+    let blobs = blobs_config(&config)?;
+    // Read by the audit prune (authorization group 14); validated now.
     // Read by the audit prune (authorization group 14); validated now.
     config.section::<stube_authz::AuthzConfig>(stube_authz::AuthzConfig::SECTION)?;
 
@@ -194,6 +186,21 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
         web,
         blobs,
     })
+}
+
+/// The blob store's configuration, validated: a configured backend names its credentials.
+fn blobs_config(config: &Config) -> Result<stube_blobs::BlobsConfig, ConfigError> {
+    let blobs: stube_blobs::BlobsConfig = config.section(stube_blobs::BlobsConfig::SECTION)?;
+    blobs
+        .validate()
+        .map_err(
+            |stube_blobs::BlobsConfigError { key, var, reason }| ConfigError::Missing {
+                key: key.into(),
+                var: var.into(),
+                reason: reason.into(),
+            },
+        )?;
+    Ok(blobs)
 }
 
 /// The core pseudo-module with every core crate's contributions.
