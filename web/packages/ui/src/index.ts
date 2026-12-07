@@ -18,6 +18,9 @@ export { default as SchemaForm } from "./SchemaForm.svelte";
 export { default as Select } from "./Select.svelte";
 export { default as Spinner } from "./Spinner.svelte";
 export { default as Switch } from "./Switch.svelte";
+export { default as Stat } from "./Stat.svelte";
+export { default as StatGrid } from "./StatGrid.svelte";
+export { default as Table } from "./Table.svelte";
 export { default as Tabs } from "./Tabs.svelte";
 export { default as TextField } from "./TextField.svelte";
 export { default as Toolbar } from "./Toolbar.svelte";
@@ -36,5 +39,7 @@ export type {
   IconButtonProps,
   IconName,
   MenuItem,
+  StatValue,
+  TableColumn,
   TriggerProps,
 } from "./types.ts";
