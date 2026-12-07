@@ -222,6 +222,7 @@ pub struct ShareRole {
 ///
 /// let folder = AuthzTypeDef::new("folder")
 ///     .relation("parent", [S::type_("files/folder")])
+///     .structural_relation("parent")
 ///     .relation("owner", [S::ACCOUNT])
 ///     .relation("viewer", S::SHAREES_AND_LINK)
 ///     .permission("edit", ["owner", "parent->edit"])
@@ -244,6 +245,10 @@ pub struct AuthzTypeDef {
     pub visibility: String,
     /// The roles objects of this type can be shared with; empty means not shareable.
     pub share_roles: Vec<ShareRole>,
+    /// Relations that evidence structure (a node's `parent`), not a grant: they stay in
+    /// the check and list closures but not in the visibility closure, so writing them
+    /// does not move the household ACL epoch (authorization D16).
+    pub structural_relations: Vec<String>,
     /// Terms the builder could not parse.
     pub errors: Vec<TermError>,
 }
@@ -258,6 +263,7 @@ impl AuthzTypeDef {
             permissions: Vec::new(),
             visibility: String::new(),
             share_roles: Vec::new(),
+            structural_relations: Vec::new(),
             errors: Vec::new(),
         }
     }
@@ -273,6 +279,16 @@ impl AuthzTypeDef {
             name: name.into(),
             allowed: allowed.into_iter().collect(),
         });
+        self
+    }
+
+    /// Marks `name` as a structural relation: it is read by permissions like any other
+    /// (inheritance via `parent->view` keeps working) but is excluded from the visibility
+    /// closure, so writing or removing it does not move the household ACL epoch. A change
+    /// of structure is reported by the module's own change log, not by a full resync.
+    #[must_use]
+    pub fn structural_relation(mut self, name: impl Into<String>) -> Self {
+        self.structural_relations.push(name.into());
         self
     }
 
