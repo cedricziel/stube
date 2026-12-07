@@ -311,6 +311,8 @@ impl stube_sdk::household_modules::HouseholdModules for DemoOn {
 async fn tools_list_is_filtered_by_scope_and_approval() {
     let catalog = std::sync::Arc::new(Catalog::new([
         ("demo_get".to_owned(), demo_tool("get", true)),
+        // Read-only and in a scope the token holds, but not in the approval's snapshot.
+        ("demo_peek".to_owned(), demo_tool("peek", true)),
         ("demo_create".to_owned(), demo_tool("create", false)),
     ]));
     let enablement = std::sync::Arc::new(Enablement::new(std::sync::Arc::new(DemoOn)));

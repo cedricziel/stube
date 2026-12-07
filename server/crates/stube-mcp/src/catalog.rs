@@ -19,7 +19,11 @@ use stube_sdk::{HouseholdId, Problem};
 pub const TTL_MS: u64 = 300_000;
 
 /// How long a household's module choices are trusted before the store is asked again.
-pub const ENABLEMENT_TTL: Duration = Duration::from_secs(30);
+///
+/// The store keeps its own copy for 5 seconds (`stube-db`'s `CACHE_TTL`), and this layer
+/// cannot see that copy's age, so it caches for the remainder of the documented 30-second
+/// bound: a change is visible within 25 + 5 seconds.
+pub const ENABLEMENT_TTL: Duration = Duration::from_secs(25);
 
 /// One contributed tool.
 #[derive(Debug, Clone)]
@@ -174,7 +178,8 @@ impl Catalog {
     }
 }
 
-/// The per-household module choices, cached for [`ENABLEMENT_TTL`] (design D12).
+/// The per-household module choices, cached for [`ENABLEMENT_TTL`] (design D12), so a
+/// change reaches this layer within 30 seconds at worst.
 pub struct Enablement {
     source: Arc<dyn HouseholdModules>,
     cache: Mutex<HashMap<HouseholdId, (Instant, BTreeSet<String>)>>,
@@ -377,7 +382,7 @@ mod tests {
         // The first household's answer is cached; the second asked its own question.
         assert_eq!(
             enablement
-                .enabled(home, start + Duration::from_secs(29))
+                .enabled(home, start + Duration::from_secs(24))
                 .await
                 .unwrap(),
             BTreeSet::from(["demo".to_owned()])
