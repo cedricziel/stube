@@ -504,9 +504,10 @@ fn rate_limits(
     )
 }
 
-/// The route table, the engines (authorization over the declarations, and the declared
-/// event types), the web bundles and the UI manifest (with `shell`) of `order`'s
-/// contributions; logs undeclared capabilities and bundle warnings.
+/// The route table, the engines (authorization over the declarations, the declared
+/// event types and the contributions the content service reads), the web bundles and
+/// the UI manifest (with `shell`) of `order`'s contributions; logs undeclared
+/// capabilities and bundle warnings.
 fn route_table_and_authz(
     order: &stube_sdk::StartupOrder<'_>,
     shell: &stube_web::Shell,
@@ -545,7 +546,17 @@ fn route_table_and_authz(
         stube_web::manifest::Features::default(),
     );
     let event_types = stube_jobs::events::EventTypes::from_contributions(&collected.contributions);
-    (table, Engines { authz, event_types }, bundles, manifest)
+    let contributions = Arc::new(collected.contributions);
+    (
+        table,
+        Engines {
+            authz,
+            event_types,
+            contributions,
+        },
+        bundles,
+        manifest,
+    )
 }
 
 /// `routes` with the gateway behind them, mounted before startup (handlers need their
