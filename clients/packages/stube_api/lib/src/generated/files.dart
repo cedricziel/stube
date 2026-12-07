@@ -24,6 +24,10 @@ class FilesApi {
   Future<void> deleteSpace({required String id}) =>
       _client.delete<void>('/api/files/v1/spaces/${id}');
 
+  /// downloadFile
+  Future<void> downloadFile({required String id}) =>
+      _client.get<void>('/api/files/v1/files/${id}/content');
+
   /// listFolderChildren
   Future<void> listFolderChildren({required String id}) =>
       _client.get<void>('/api/files/v1/folders/${id}/children');

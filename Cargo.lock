@@ -3760,8 +3760,11 @@ name = "stube-files"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "bytes",
  "caseless",
+ "futures-util",
  "http",
+ "percent-encoding",
  "serde",
  "serde_json",
  "serde_path_to_error",
@@ -3773,6 +3776,7 @@ dependencies = [
  "stube-sdk",
  "tempfile",
  "thiserror 2.0.21",
+ "time",
  "tokio",
  "tower",
  "tracing",

@@ -8,9 +8,10 @@
     reason = "fixtures fail the test by panicking"
 )]
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use bytes::Bytes;
 use stube_authz::engine::Engine;
 use stube_db::households::Households;
 use stube_db::migrate::{MigrationSource, migrate};
@@ -23,8 +24,11 @@ use stube_sdk::principal::{Jti, PrincipalKind, Role, Scopes};
 use stube_sdk::scope::{HouseholdTx, TxScope, TxSource};
 use stube_sdk::sealer::{DerivedKey, KeyOps, SealError, Sealer};
 use stube_sdk::{
-    AccountId, Authz, BoxFuture, Capability, HouseholdId, Manifest, Module, Principal, Problem,
+    AccountId, Authz, BlobError, BlobHash, BlobMeta, BlobRead, Blobs, BoxFuture, ByteRange,
+    ByteStream, Capability, Content, ContentRead, GlobalId, Grant, HouseholdId, Manifest, Module,
+    Principal, Problem, PutReceipt,
 };
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 /// A database with the core's and Files' migrations applied.
@@ -102,6 +106,36 @@ pub async fn folder(tx: &mut HouseholdTx, space: Uuid, parent: Uuid, name: &str)
     id
 }
 
+/// A managed file `name` below `parent` whose content is `blob_hash` (`bytea`).
+pub async fn file_with_content(
+    tx: &mut HouseholdTx,
+    space: Uuid,
+    parent: Uuid,
+    name: &str,
+    blob_hash: &[u8],
+    media_type: Option<&str>,
+    size: i64,
+) -> Uuid {
+    let id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO m_files.nodes (household_id, id, kind, space_id, parent_id, name, name_key, \
+         origin, blob_hash, media_type, size) \
+         VALUES (core.current_household(), $1, 'file', $2, $3, $4, $5, 'managed', $6, $7, $8)",
+    )
+    .bind(id)
+    .bind(space)
+    .bind(parent)
+    .bind(name)
+    .bind(stube_files::names::name_key(name))
+    .bind(blob_hash)
+    .bind(media_type)
+    .bind(size)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    id
+}
+
 /// A user principal with a fresh account and a membership with `role` in `household`.
 pub async fn member(db: &Db, household: HouseholdId, role: &str) -> Principal {
     let account = AccountId::new();
@@ -154,10 +188,16 @@ pub fn engine() -> Engine {
     Engine::new(Arc::new(schema))
 }
 
-/// A module context over `db`: the core engine with the Files types, a pass-through
-/// sealer and cursors, and every module enabled.
+/// A module context over `db`: the core engine with the Files types, a real sealer and
+/// cursors, and every module enabled.
 #[must_use]
 pub fn context(db: &Db) -> ModuleCtx {
+    context_with(db, Arc::new(FakeBlobs::default()))
+}
+
+/// [`context`] whose blob store serves `blobs`' content.
+#[must_use]
+pub fn context_with(db: &Db, blobs: Arc<FakeBlobs>) -> ModuleCtx {
     let manifest: Manifest = stube_files::Files.manifest();
     ModuleCtxBuilder::new(
         &manifest,
@@ -168,11 +208,121 @@ pub fn context(db: &Db) -> ModuleCtx {
         ModuleTxSource::new(db.clone(), stube_files::MODULE_ID).unwrap(),
     ))
     .service::<dyn Authz>(Capability::Authz, Arc::new(engine()))
+    .service::<dyn Blobs>(Capability::Blobs, blobs)
+    .content(Arc::new(NoContent))
     .sealer(Arc::new(PlainSealer))
     .household_modules(Arc::new(AllModules))
     .cursors(Arc::new(stube_gateway::SealedCursors::new(sealer())))
     .build()
     .unwrap()
+}
+
+/// Blob content held in memory: `read` serves what [`store`](Self::store) put, and every
+/// write fails because a download never writes.
+#[derive(Debug, Default)]
+pub struct FakeBlobs {
+    files: BTreeMap<BlobHash, (Vec<u8>, Option<String>)>,
+}
+
+impl FakeBlobs {
+    /// Stores `bytes` under the arbitrary `hash` and returns the `bytea` a node row keeps.
+    pub fn store(&mut self, hash: [u8; 32], bytes: &[u8], media_type: Option<&str>) -> Vec<u8> {
+        let hash = BlobHash::from_bytes(hash);
+        self.files
+            .insert(hash, (bytes.to_vec(), media_type.map(str::to_owned)));
+        hash.as_bytes().to_vec()
+    }
+}
+
+fn never_written() -> BlobError {
+    BlobError::Backend("the download path never writes blobs".into())
+}
+
+impl Blobs for FakeBlobs {
+    fn put<'a>(
+        &'a self,
+        _: &'a TxScope,
+        _: ByteStream,
+        _: Option<BlobHash>,
+        _: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<(BlobMeta, PutReceipt), BlobError>> {
+        Box::pin(async { Err(never_written()) })
+    }
+
+    fn read<'a>(
+        &'a self,
+        _: &'a TxScope,
+        _: &'a GlobalId,
+        hash: &'a BlobHash,
+        range: ByteRange,
+    ) -> BoxFuture<'a, Result<BlobRead, BlobError>> {
+        Box::pin(async move {
+            let (bytes, media_type) = self.files.get(hash).ok_or(BlobError::NotFound)?;
+            let size = u64::try_from(bytes.len()).unwrap_or_default();
+            let Some(selected) = range.resolve(size) else {
+                return Err(BlobError::RangeNotSatisfiable { size });
+            };
+            let start = usize::try_from(selected.start).unwrap_or_default();
+            let end = usize::try_from(selected.end).unwrap_or_default();
+            let meta = BlobMeta::new(
+                *hash,
+                size,
+                [0; 32],
+                media_type.clone(),
+                OffsetDateTime::UNIX_EPOCH,
+            );
+            let body: ByteStream = Box::pin(futures_util::stream::iter([Ok(Bytes::from(
+                bytes[start..end].to_vec(),
+            ))]));
+            Ok(BlobRead::new(meta, selected, body))
+        })
+    }
+
+    fn reference<'a>(
+        &'a self,
+        _: &'a mut HouseholdTx,
+        _: &'a Principal,
+        _: &'a BlobHash,
+        _: &'a GlobalId,
+        _: Grant<'a>,
+        _: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<(), BlobError>> {
+        Box::pin(async { Err(never_written()) })
+    }
+
+    fn release<'a>(
+        &'a self,
+        _: &'a mut HouseholdTx,
+        _: &'a GlobalId,
+        _: Option<&'a BlobHash>,
+    ) -> BoxFuture<'a, Result<u64, BlobError>> {
+        Box::pin(async { Err(never_written()) })
+    }
+}
+
+/// Refuses every content read: Files serves its own bytes through `blobs`, not through
+/// another module's content.
+struct NoContent;
+
+impl Content for NoContent {
+    fn read<'a>(
+        &'a self,
+        _: &'a TxScope,
+        _: &'a GlobalId,
+        _: ByteRange,
+    ) -> BoxFuture<'a, Result<ContentRead, Problem>> {
+        Box::pin(async { Err(Problem::core(stube_sdk::CoreProblem::NotFound)) })
+    }
+
+    fn read_for<'a>(
+        &'a self,
+        _: &'a TxScope,
+        _: &'a GlobalId,
+        _: &'a GlobalId,
+        _: ByteRange,
+    ) -> BoxFuture<'a, Result<ContentRead, Problem>> {
+        Box::pin(async { Err(Problem::core(stube_sdk::CoreProblem::NotFound)) })
+    }
 }
 
 /// Copies values instead of sealing them: the tests keep no secret.
@@ -241,6 +391,7 @@ pub fn app(db: &TestDb, ctx: ModuleCtx, principal: Principal, token: &str) -> ax
     let mut registry = stube_sdk::Registry::default();
     registry.provide(Capability::Db);
     registry.provide(Capability::Authz);
+    registry.provide(Capability::Blobs);
     registry.register_core(Box::new(Core)).unwrap();
     registry.register(Box::new(stube_files::Files)).unwrap();
     let order = registry
@@ -459,4 +610,54 @@ pub async fn home(ctx: &ModuleCtx, principal: &Principal) -> (Uuid, Uuid) {
         home.id,
         Uuid::parse_str(home.root.rsplit(':').next().unwrap()).unwrap(),
     )
+}
+
+/// The account subject of `p`.
+#[must_use]
+pub fn account_of(p: &Principal) -> SubjectRef {
+    SubjectRef::new("core/account", p.account_id().unwrap().uuid())
+}
+
+/// Writes `(object, relation, subject)` tuples as `actor`.
+pub async fn grant(
+    tx: &mut HouseholdTx,
+    actor: &Principal,
+    tuples: Vec<(ObjectRef, &str, SubjectRef)>,
+) {
+    let add: Vec<TupleWrite> = tuples
+        .into_iter()
+        .map(|(object, relation, subject)| {
+            TupleWrite::permanent(TupleKey::new(object, relation, subject))
+        })
+        .collect();
+    engine().write(tx, actor, &add, &[]).await.unwrap();
+}
+
+/// One request through `app` with `headers`: its status, headers and body.
+pub async fn request(
+    app: axum::Router,
+    method: http::Method,
+    path: &str,
+    token: &str,
+    headers: &[(&str, &str)],
+) -> (http::StatusCode, http::HeaderMap, Bytes) {
+    use tower::ServiceExt as _;
+
+    let mut request = http::Request::builder()
+        .method(method)
+        .uri(path)
+        .header(http::header::AUTHORIZATION, format!("Bearer {token}"));
+    for (name, value) in headers {
+        request = request.header(*name, *value);
+    }
+    let response = app
+        .oneshot(request.body(axum::body::Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let status = response.status();
+    let headers = response.headers().clone();
+    let body = axum::body::to_bytes(response.into_body(), 16 << 20)
+        .await
+        .unwrap();
+    (status, headers, body)
 }

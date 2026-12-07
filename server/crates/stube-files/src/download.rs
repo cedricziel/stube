@@ -1,0 +1,495 @@
+//! Downloads (files design D7): `GET` and `HEAD /files/{id}/content` for managed files,
+//! with single byte ranges, `If-Range`, `If-None-Match` and `If-Match`, and the headers
+//! that keep stored content from running in the shell's origin.
+
+use axum::body::Body;
+use axum::extract::{Path, Query, State};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use http::header::{
+    ACCEPT_RANGES, CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_RANGE,
+    CONTENT_SECURITY_POLICY, CONTENT_TYPE, ETAG, IF_RANGE, LAST_MODIFIED,
+};
+use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_encode};
+use serde::Deserialize;
+use stube_sdk::authz::ObjectRef;
+use stube_sdk::conditional::{ETag, IfMatch, IfNoneMatch, IfNoneMatchFailed};
+use stube_sdk::db::sqlx;
+use stube_sdk::openapi::openapi::path::OperationBuilder;
+use stube_sdk::scope::{HouseholdTx, TxScope};
+use stube_sdk::{
+    BlobHash, ByteRange, CoreProblem, FieldError, GlobalId, IdError, ModuleCtx, Principal, Problem,
+    RouteMeta, RouteSpec,
+};
+use time::format_description::FormatItem;
+use time::macros::format_description;
+use time::{OffsetDateTime, UtcOffset};
+use uuid::Uuid;
+
+use crate::tree::{Chain, Kind, global_id};
+
+/// `Cross-Origin-Resource-Policy`, the web shell's origin is the only one that may embed
+/// a download.
+const CROSS_ORIGIN_RESOURCE_POLICY: HeaderName =
+    HeaderName::from_static("cross-origin-resource-policy");
+/// `X-Content-Type-Options`.
+const X_CONTENT_TYPE_OPTIONS: HeaderName = HeaderName::from_static("x-content-type-options");
+
+/// The CSP of every content response: the bytes are a document no origin may run.
+const SANDBOX: HeaderValue =
+    HeaderValue::from_static("sandbox; default-src 'none'; img-src 'self'; media-src 'self'");
+
+/// `Cache-Control` of a file's content: private, and revalidated every time because the
+/// content version can change under the same URL.
+const REVALIDATE: HeaderValue = HeaderValue::from_static("private, no-cache");
+
+/// RFC 5987 `attr-char`: alphanumerics and `-._~` stay as they are.
+const ATTR_CHAR: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'.')
+    .remove(b'_')
+    .remove(b'~');
+
+/// IMF-fixdate, the `Last-Modified` format of RFC 9110 §5.6.7.
+const IMF_FIXDATE: &[FormatItem<'static>] = format_description!(
+    "[weekday repr:short], [day] [month repr:short] [year] [hour]:[minute]:[second] GMT"
+);
+
+/// The query of a download; `?disposition=inline` asks for display where the media type
+/// allows it.
+#[derive(Debug, Default, Deserialize)]
+pub struct DownloadQuery {
+    /// `inline` or `attachment`; the default is `attachment`.
+    pub disposition: Option<String>,
+}
+
+/// A `m_files.nodes` row as a download needs it: kind, name, origin, blob hash, media
+/// type, content version and modification time.
+type NodeRow = (
+    String,
+    String,
+    String,
+    Option<Vec<u8>>,
+    Option<String>,
+    i64,
+    OffsetDateTime,
+);
+
+/// A file's content columns.
+#[derive(Debug)]
+struct Node {
+    kind: Kind,
+    name: String,
+    /// `managed` or `external`.
+    origin: String,
+    blob_hash: Option<Vec<u8>>,
+    media_type: Option<String>,
+    content_version: i64,
+    modified_at: OffsetDateTime,
+}
+
+impl Node {
+    /// The blob this file's content lives in; `None` for a file whose bytes are not in
+    /// blob storage.
+    fn hash(&self) -> Option<BlobHash> {
+        if self.origin != "managed" {
+            return None;
+        }
+        let bytes = self.blob_hash.as_ref()?;
+        let hash: [u8; 32] = bytes.as_slice().try_into().ok()?;
+        Some(BlobHash::from_bytes(hash))
+    }
+
+    /// The media type of the content.
+    fn media_type(&self) -> &str {
+        self.media_type.as_deref().unwrap_or(OCTET_STREAM)
+    }
+}
+
+/// The media type of a file nobody named one for.
+const OCTET_STREAM: &str = "application/octet-stream";
+
+/// `GET /files/{id}/content`.
+async fn download_route(
+    State(ctx): State<ModuleCtx>,
+    principal: Principal,
+    Path(id): Path<Uuid>,
+    Query(query): Query<DownloadQuery>,
+    headers: HeaderMap,
+    if_match: IfMatch,
+    if_none_match: IfNoneMatch,
+) -> Result<Response, Problem> {
+    download(
+        &ctx,
+        &principal,
+        id,
+        &query,
+        &headers,
+        &if_match,
+        &if_none_match,
+    )
+    .await
+}
+
+/// Answers a download of file `id`.
+///
+/// # Errors
+///
+/// `not-found` for a missing, trashed or invisible file, `forbidden` never (a read of an
+/// object the caller cannot see is `404`), `412 precondition-failed` for a stale
+/// `If-Match`, `416 blobs:range-not-satisfiable` for a range outside the content,
+/// `validation` for an unknown `disposition`.
+pub async fn download(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    id: Uuid,
+    query: &DownloadQuery,
+    headers: &HeaderMap,
+    if_match: &IfMatch,
+    if_none_match: &IfNoneMatch,
+) -> Result<Response, Problem> {
+    let scope = TxScope::from_principal(principal)?;
+    let mut tx = ctx.begin(&scope).await?;
+    let node = node(&mut tx, id).await?;
+    let live = node.is_some() && Chain::load(&mut tx, id).await?.is_some_and(|c| c.is_live());
+    let (Some(node), true) = (node, live) else {
+        return Err(not_found());
+    };
+    // A folder has no content, and an external file's bytes are read through the mount
+    // opener (files task 24.3), which this route does not have.
+    let Some(hash) = node.hash().filter(|_| node.kind == Kind::File) else {
+        return Err(not_found());
+    };
+    let object = node_object(id);
+    let allowed = ctx
+        .authz()?
+        .check(&mut tx, principal, "view", &object)
+        .await?;
+    tx.rollback().await?;
+    if !allowed {
+        return Err(not_found());
+    }
+
+    // The query is validated after the permission check, like the conditions below: a
+    // caller who cannot see the file gets `404`, never `400`.
+    let inline = wants_inline(query)?;
+    let tag = ETag::strong(u64::try_from(node.content_version).unwrap_or_default());
+    if_match.check(&tag)?;
+    if let Err(failed) = if_none_match.check(&tag) {
+        return match failed {
+            IfNoneMatchFailed::NotModified(not_modified) => {
+                let mut answer = not_modified.into_response();
+                let target = answer.headers_mut();
+                target.insert(LAST_MODIFIED, http_date(node.modified_at));
+                safety(target);
+                Ok(answer)
+            }
+            IfNoneMatchFailed::PreconditionFailed(problem) => Err(problem),
+        };
+    }
+
+    let range = requested_range(headers, &tag);
+    let ranged = !matches!(range, ByteRange::Full);
+    let owner = owner_of(id)?;
+    let read = ctx
+        .blobs()
+        .map_err(|e| Problem::internal(&e))?
+        .read(&scope, &owner, &hash, range)
+        .await
+        .map_err(Problem::from)?;
+    let (size, bytes) = (read.meta.size, read.range.clone());
+    let mut answer = Response::new(Body::from_stream(read.body));
+    *answer.status_mut() = if ranged {
+        StatusCode::PARTIAL_CONTENT
+    } else {
+        StatusCode::OK
+    };
+    let target = answer.headers_mut();
+    target.insert(ETAG, tag.header_value());
+    target.insert(LAST_MODIFIED, http_date(node.modified_at));
+    target.insert(ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+    target.insert(CONTENT_TYPE, media_type(node.media_type()));
+    target.insert(
+        CONTENT_LENGTH,
+        HeaderValue::from_str(&bytes.end.saturating_sub(bytes.start).to_string())
+            .unwrap_or_else(|_| HeaderValue::from_static("0")),
+    );
+    if ranged {
+        target.insert(
+            CONTENT_RANGE,
+            HeaderValue::from_str(&format!(
+                "bytes {}-{}/{size}",
+                bytes.start,
+                bytes.end.saturating_sub(1)
+            ))
+            .unwrap_or_else(|_| HeaderValue::from_static("bytes */0")),
+        );
+    }
+    target.insert(
+        CONTENT_DISPOSITION,
+        content_disposition(inline, node.media_type(), &node.name),
+    );
+    safety(target);
+    Ok(answer)
+}
+
+/// The content columns of node `id`, if it exists in the transaction's household.
+async fn node(tx: &mut HouseholdTx, id: Uuid) -> Result<Option<Node>, Problem> {
+    let row: Option<NodeRow> = sqlx::query_as(
+        "SELECT kind, name, origin, blob_hash, media_type, content_version, modified_at \
+             FROM m_files.nodes WHERE household_id = core.current_household() AND id = $1",
+    )
+    .bind(id)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    row.map(
+        |(kind, name, origin, blob_hash, media_type, content_version, modified_at)| {
+            Ok(Node {
+                kind: Kind::parse(&kind)?,
+                name,
+                origin,
+                blob_hash,
+                media_type,
+                content_version,
+                modified_at,
+            })
+        },
+    )
+    .transpose()
+}
+
+/// The same `404` an unknown, trashed or invisible file gets.
+fn not_found() -> Problem {
+    Problem::core(CoreProblem::NotFound)
+}
+
+/// The authorization object of a file.
+fn node_object(id: Uuid) -> ObjectRef {
+    ObjectRef::new("files/file", id)
+}
+
+/// The blob-storage owner of a file's content, `stube:files:file:<id>`.
+fn owner_of(id: Uuid) -> Result<GlobalId, Problem> {
+    global_id(Kind::File, id)
+        .parse()
+        .map_err(|e: IdError| Problem::internal(&e))
+}
+
+/// Whether `?disposition` asks for inline display.
+fn wants_inline(query: &DownloadQuery) -> Result<bool, Problem> {
+    match query.disposition.as_deref() {
+        None | Some("attachment") => Ok(false),
+        Some("inline") => Ok(true),
+        Some(_) => Err(Problem::validation([FieldError::new(
+            "/disposition",
+            "expected `inline` or `attachment`",
+        )])),
+    }
+}
+
+/// The media types that may be displayed inline (files design D7); HTML, SVG, XML and
+/// everything else stay `attachment`, because the shell shares the origin.
+fn inline_allowed(media_type: &str) -> bool {
+    let essence = essence(media_type);
+    matches!(
+        essence.as_str(),
+        "image/png"
+            | "image/jpeg"
+            | "image/gif"
+            | "image/webp"
+            | "image/avif"
+            | "application/pdf"
+            | "text/plain"
+    ) || essence.starts_with("audio/")
+        || essence.starts_with("video/")
+}
+
+/// The media type without its parameters, lowercased.
+fn essence(media_type: &str) -> String {
+    media_type
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase()
+}
+
+/// A header value for `media_type`, falling back to `octet-stream` when the stored value
+/// is not a valid header.
+fn media_type(media_type: &str) -> HeaderValue {
+    HeaderValue::from_str(media_type).unwrap_or_else(|_| HeaderValue::from_static(OCTET_STREAM))
+}
+
+/// The RFC 6266 `Content-Disposition`: an ASCII fallback and the UTF-8 name percent
+/// encoded. `inline` needs an allow-listed media type.
+pub(crate) fn content_disposition(inline: bool, media_type: &str, name: &str) -> HeaderValue {
+    let kind = if inline && inline_allowed(media_type) {
+        "inline"
+    } else {
+        "attachment"
+    };
+    let fallback: String = name
+        .chars()
+        .map(|c| match c {
+            '"' | '\\' => '_',
+            c if c.is_ascii() && !c.is_ascii_control() => c,
+            _ => '_',
+        })
+        .collect();
+    let extended = percent_encode(name.as_bytes(), ATTR_CHAR);
+    HeaderValue::from_str(&format!(
+        "{kind}; filename=\"{fallback}\"; filename*=UTF-8''{extended}"
+    ))
+    .unwrap_or_else(|_| HeaderValue::from_static("attachment"))
+}
+
+/// The headers that keep a stored file out of the shell's origin (files design D7).
+pub(crate) fn safety(target: &mut HeaderMap) {
+    target.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    target.insert(CONTENT_SECURITY_POLICY, SANDBOX.clone());
+    target.insert(
+        CROSS_ORIGIN_RESOURCE_POLICY,
+        HeaderValue::from_static("same-origin"),
+    );
+    target.insert(CACHE_CONTROL, REVALIDATE.clone());
+}
+
+/// `at` as an IMF-fixdate (`Last-Modified`).
+pub(crate) fn http_date(at: OffsetDateTime) -> HeaderValue {
+    at.to_offset(UtcOffset::UTC)
+        .format(IMF_FIXDATE)
+        .ok()
+        .and_then(|date| HeaderValue::from_str(&date).ok())
+        .unwrap_or_else(|| HeaderValue::from_static("Thu, 01 Jan 1970 00:00:00 GMT"))
+}
+
+/// The byte range the request selects: what `Range` asks for, unless `If-Range` names
+/// another representation (RFC 9110 §13.1.5).
+fn requested_range(headers: &HeaderMap, tag: &ETag) -> ByteRange {
+    if let Some(if_range) = headers.get(IF_RANGE) {
+        // A strong comparison: a weak or stale validator serves the whole representation.
+        let matches = if_range
+            .to_str()
+            .is_ok_and(|value| tag.header_value().as_bytes() == value.trim().as_bytes());
+        if !matches {
+            return ByteRange::Full;
+        }
+    }
+    headers
+        .get(http::header::RANGE)
+        .and_then(|value| value.to_str().ok())
+        .map_or(ByteRange::Full, parse_range)
+}
+
+/// One byte range of RFC 9110 (`bytes=1000-1999`, `bytes=1000-`, `bytes=-500`); several
+/// ranges, or anything malformed, select the whole representation.
+fn parse_range(value: &str) -> ByteRange {
+    let Some(spec) = value.strip_prefix("bytes=") else {
+        return ByteRange::Full;
+    };
+    let mut specs = spec.split(',');
+    let Some(only) = specs.next().map(str::trim) else {
+        return ByteRange::Full;
+    };
+    if specs.next().is_some() {
+        return ByteRange::Full;
+    }
+    let Some((first, last)) = only.split_once('-') else {
+        return ByteRange::Full;
+    };
+    let parse = |text: &str| text.trim().parse::<u64>().ok();
+    match (first.trim(), last.trim()) {
+        ("", suffix) => parse(suffix).map_or(ByteRange::Full, ByteRange::Suffix),
+        (first, "") => parse(first).map_or(ByteRange::Full, ByteRange::StartingAt),
+        (first, last) => match (parse(first), parse(last)) {
+            (Some(first), Some(last)) if first <= last => ByteRange::Bounded { first, last },
+            _ => ByteRange::Full,
+        },
+    }
+}
+
+/// The download routes of `/api/files/v1`.
+#[must_use]
+pub fn routes() -> Vec<RouteSpec> {
+    [Method::GET, Method::HEAD]
+        .into_iter()
+        .map(|method| {
+            let operation_id = if method == Method::GET {
+                "downloadFile"
+            } else {
+                "headFile"
+            };
+            let op = OperationBuilder::new()
+                .operation_id(Some(operation_id))
+                .tag("files")
+                .build();
+            let meta = RouteMeta::rest(&method).streaming();
+            RouteSpec::new(1, method, "/files/{id}/content", get(download_route), op)
+                .with_meta(meta)
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_range_is_parsed_and_several_are_ignored() {
+        assert_eq!(
+            parse_range("bytes=0-499"),
+            ByteRange::Bounded {
+                first: 0,
+                last: 499
+            }
+        );
+        assert_eq!(parse_range("bytes=500-"), ByteRange::StartingAt(500));
+        assert_eq!(parse_range("bytes=-500"), ByteRange::Suffix(500));
+        for value in [
+            "bytes=0-1,4-5",
+            "items=0-1",
+            "bytes=",
+            "bytes=a-b",
+            "bytes=9-4",
+            "0-1",
+        ] {
+            assert_eq!(parse_range(value), ByteRange::Full, "{value}");
+        }
+    }
+
+    #[test]
+    fn inline_needs_an_allow_listed_media_type() {
+        assert!(inline_allowed("image/jpeg"));
+        assert!(inline_allowed("video/mp4; codecs=avc1"));
+        assert!(inline_allowed("TEXT/PLAIN"));
+        for media_type in [
+            "text/html",
+            "image/svg+xml",
+            "application/xml",
+            "application/octet-stream",
+        ] {
+            assert!(!inline_allowed(media_type), "{media_type}");
+        }
+    }
+
+    #[test]
+    fn disposition_carries_an_ascii_fallback_and_the_utf8_name() {
+        let header = content_disposition(false, "text/html", "Seite \"1\".html");
+        assert_eq!(
+            header.to_str().unwrap(),
+            "attachment; filename=\"Seite _1_.html\"; filename*=UTF-8''Seite%20%221%22.html"
+        );
+        let inline = content_disposition(true, "image/png", "Bild.png");
+        assert!(inline.to_str().unwrap().starts_with("inline; "));
+        let not_allowed = content_disposition(true, "text/html", "page.html");
+        assert!(not_allowed.to_str().unwrap().starts_with("attachment; "));
+    }
+
+    #[test]
+    fn dates_use_the_imf_fixdate_of_the_wire() {
+        let at = OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap();
+        assert_eq!(http_date(at), "Tue, 14 Nov 2023 22:13:20 GMT");
+    }
+}
