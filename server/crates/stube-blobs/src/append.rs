@@ -17,6 +17,7 @@ use base64::Engine as _;
 use futures_util::StreamExt;
 use http::header::{CONTENT_TYPE, HeaderMap, HeaderValue};
 use http::{Method, StatusCode};
+use sha2::Digest as _;
 use stube_sdk::http::HouseholdPrincipal;
 use stube_sdk::openapi::openapi::path::OperationBuilder;
 use stube_sdk::{
@@ -30,8 +31,8 @@ use uuid::Uuid;
 use crate::api::BlobsApiHandle;
 use crate::store::{BlobStore, Commit};
 use crate::upload::{
-    INCONSISTENT_UPLOAD_LENGTH, INTEROP, INTEROP_VERSION, UPLOAD_COMPLETE, UPLOAD_LIMIT,
-    UPLOAD_OFFSET,
+    IDEMPOTENCY_KEY, INCONSISTENT_UPLOAD_LENGTH, INTEROP, INTEROP_VERSION, UPLOAD_COMPLETE,
+    UPLOAD_LIMIT, UPLOAD_OFFSET,
 };
 
 /// The media type an append must carry.
@@ -143,6 +144,12 @@ async fn append(
     let account = principal.account_id().ok_or_else(not_found)?;
     let complete = complete_requested(&headers)?;
     let provided = provided_offset(&headers)?;
+    let (want_blake3, want_sha256) = crate::upload::expectations(&headers)?;
+    let content = crate::upload::content_digest(&headers);
+    let replay = header(&headers, &IDEMPOTENCY_KEY).map(|key| Idem {
+        fingerprint: fingerprint(&headers, id, provided, complete),
+        key,
+    });
 
     // One append per upload at a time; a second one answers 409 instead of interleaving.
     let Some(_held) = Held::try_take(scope.household(), id) else {
@@ -159,6 +166,14 @@ async fn append(
     if upload.state != "open" || expired(store, &upload) {
         return Err(not_found());
     }
+    if let Some(idem) = &replay
+        && upload.last_idem_key.as_deref() == Some(idem.key.as_str())
+    {
+        if upload.last_fp.as_deref() != Some(idem.fingerprint.as_slice()) {
+            return Err(Problem::core(CoreProblem::IdempotencyKeyReused));
+        }
+        return Ok(replay_response(&upload));
+    }
     if upload.offset != provided {
         return Err(Problem::standard(
             MISMATCHING_OFFSET,
@@ -169,10 +184,17 @@ async fn append(
         .with_extension("provided-offset", provided));
     }
 
+    store
+        .remember_expectations(&scope, account, upload.id, want_blake3, want_sha256)
+        .await
+        .map_err(|error| match error {
+            BlobError::DigestMismatch => crate::upload::digest_mismatch(),
+            other => Problem::from(other),
+        })?;
     let household = scope.household();
     let path = crate::staging::staging_path(store.backend().staging_dir(), household, id);
     append_locked(
-        store, &scope, account, &upload, &path, provided, complete, body,
+        store, &scope, account, &upload, &path, provided, complete, content, replay, body,
     )
     .await
 }
@@ -195,10 +217,21 @@ async fn append_locked(
     path: &std::path::Path,
     provided: i64,
     complete: bool,
+    content: Option<[u8; 32]>,
+    replay: Option<Idem>,
     body: Body,
 ) -> Result<Response, Problem> {
     let appended = append_body(
-        store, scope, account, upload, path, provided, complete, body,
+        store,
+        scope,
+        account,
+        upload,
+        path,
+        provided,
+        complete,
+        content,
+        replay.as_ref(),
+        body,
     )
     .await?;
     let offset = provided.saturating_add(i64::try_from(appended).unwrap_or(i64::MAX));
@@ -215,7 +248,17 @@ async fn append_locked(
         )
             .into_response());
     }
-    complete_upload(store, scope, account, upload.id, path, offset, upload).await
+    complete_upload(
+        store,
+        scope,
+        account,
+        upload.id,
+        path,
+        offset,
+        upload,
+        replay.as_ref(),
+    )
+    .await
 }
 
 /// Writes the body after `offset`, enforces the declared length, the size limit and the
@@ -229,9 +272,12 @@ async fn append_body(
     path: &std::path::Path,
     offset: i64,
     complete: bool,
+    content: Option<[u8; 32]>,
+    replay: Option<&Idem>,
     body: Body,
 ) -> Result<u64, Problem> {
     let start = u64::try_from(offset).unwrap_or(0);
+    let mut body_digest = sha2::Sha256::new();
     let max = store.settings().max_size;
     let mut file = open_staged(path, start).await?;
     // Only an unknown length reserves per append; a declared one was reserved at creation.
@@ -272,11 +318,18 @@ async fn append_body(
             rollback(&mut file, path, start, &mut quota).await;
             return Err(Problem::from(error));
         }
+        body_digest.update(&chunk);
         if let Err(error) = file.write_all(&chunk).await {
             rollback(&mut file, path, start, &mut quota).await;
             return Err(Problem::internal(&error));
         }
         written = written.saturating_add(chunk.len() as u64);
+    }
+    // `Content-Digest` protects this request's body; a mismatch never advances the offset.
+    let body_digest: [u8; 32] = body_digest.finalize().into();
+    if content.is_some_and(|digest| digest != body_digest) {
+        rollback(&mut file, path, start, &mut quota).await;
+        return Err(crate::upload::digest_mismatch());
     }
     // A short body may not complete an upload whose length it declared.
     let end = start.saturating_add(written);
@@ -312,7 +365,7 @@ async fn append_body(
     }
     drop(file);
     commit_offset(
-        store, scope, account, upload.id, offset, end, written, &mut quota,
+        store, scope, account, upload.id, offset, end, written, &mut quota, replay,
     )
     .await?;
     Ok(written)
@@ -332,6 +385,7 @@ async fn commit_offset(
     to: u64,
     written: u64,
     quota: &mut Quota,
+    replay: Option<&Idem>,
 ) -> Result<(), Problem> {
     // Only the bytes written are transferred; the step's spare capacity goes back before
     // another write could see it as taken.
@@ -346,6 +400,7 @@ async fn commit_offset(
             from,
             i64::try_from(to).unwrap_or(i64::MAX),
             held,
+            replay,
         )
         .await
     {
@@ -390,6 +445,7 @@ async fn rollback_quota(bytes: u64, store: &BlobStore, scope: &TxScope, account:
 
 /// Completes the upload from its staged file: publishes the blob, then records the
 /// result. The reservation the row holds is released with that record.
+#[expect(clippy::too_many_arguments, reason = "the pieces of one completion")]
 async fn complete_upload(
     store: &BlobStore,
     scope: &TxScope,
@@ -398,6 +454,7 @@ async fn complete_upload(
     path: &std::path::Path,
     offset: i64,
     upload: &crate::upload::Upload,
+    replay: Option<&Idem>,
 ) -> Result<Response, Problem> {
     if !store
         .begin_commit(scope, account, id)
@@ -414,6 +471,29 @@ async fn complete_upload(
             return Err(Problem::internal(&error));
         }
     };
+    let (want_blake3, want_sha256) = store
+        .expectations_of(scope, account, id)
+        .await
+        .map_err(Problem::from)?;
+    let digest_matches = want_blake3.is_none_or(|hash| hash == staged.digests.blake3)
+        && want_sha256.is_none_or(|sha| sha == staged.digests.sha256);
+    if !digest_matches {
+        let problem = crate::upload::digest_mismatch();
+        // The bytes go with the reservation: a failed upload never publishes, and a
+        // staging file left behind would let a caller exceed the quota it was admitted
+        // under. A delete that fails keeps the reservation, so the bytes stay accounted.
+        match tokio::fs::remove_file(path).await {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                return Err(Problem::internal(&error));
+            }
+            _ => {}
+        }
+        store
+            .mark_failed(scope, account, id, &crate::upload::failure(&problem, None))
+            .await
+            .map_err(Problem::from)?;
+        return Err(problem);
+    }
     let size = staged.len;
     let meta = store
         .commit(Commit {
@@ -438,7 +518,7 @@ async fn complete_upload(
             .map_err(Problem::from)?,
     });
     store
-        .mark_complete(scope, account, id, &meta.hash, size, &completion)
+        .mark_complete(scope, account, id, &meta.hash, size, &completion, replay)
         .await
         .map_err(Problem::from)?;
     Ok((
@@ -688,7 +768,8 @@ impl BlobStore {
     ///
     /// [`BlobError::Backend`] when the database fails; the update may still have
     /// committed, so a caller must not release what it reserved on this error.
-    pub async fn set_offset(
+    #[expect(clippy::too_many_arguments, reason = "the pieces of one append")]
+    pub(crate) async fn set_offset(
         &self,
         scope: &TxScope,
         account: AccountId,
@@ -696,11 +777,14 @@ impl BlobStore {
         from: i64,
         to: i64,
         reserved: u64,
+        replay: Option<&Idem>,
     ) -> Result<bool, BlobError> {
         let mut tx = self.begin(scope).await?;
         let moved = sqlx::query(
             "UPDATE core.uploads \
-             SET \"offset\" = $4, reserved = reserved + $5, last_activity_at = now() \
+             SET \"offset\" = $4, reserved = reserved + $5, last_activity_at = now(), \
+                 last_idem_key = coalesce($7, last_idem_key), last_fp = coalesce($8, last_fp), \
+                 last_response = coalesce(jsonb_build_object('offset', $4), last_response) \
              WHERE household_id = $1 AND id = $2 AND account_id = $3 \
                AND state = 'open' AND \"offset\" = $6",
         )
@@ -710,10 +794,56 @@ impl BlobStore {
         .bind(to)
         .bind(i64::try_from(reserved).unwrap_or(i64::MAX))
         .bind(from)
+        .bind(replay.map(|idem| idem.key.as_str()))
+        .bind(replay.map(|idem| idem.fingerprint.as_slice()))
         .execute(tx.conn())
         .await
         .map_err(crate::usage::backend)?;
         tx.commit().await.map_err(crate::store::problem)?;
         Ok(moved.rows_affected() == 1)
     }
+}
+
+/// A replayable append: its key and the fingerprint of the request that took it.
+pub(crate) struct Idem {
+    pub(crate) key: String,
+    pub(crate) fingerprint: Vec<u8>,
+}
+
+/// The fingerprint of an append: what a retry must repeat, without the body (the digests
+/// protect that).
+fn fingerprint(headers: &HeaderMap, id: Uuid, offset: i64, complete: bool) -> Vec<u8> {
+    let media_type = header(headers, &CONTENT_TYPE).unwrap_or_default();
+    let canonical = format!(
+        "PATCH\n/uploads/{id}\noffset={offset}\ncomplete={complete}\ncontent-type={media_type}"
+    );
+    let mut hasher = sha2::Sha256::new();
+    hasher.update(canonical.as_bytes());
+    hasher.finalize().to_vec()
+}
+
+/// The stored answer to an append that already happened.
+fn replay_response(upload: &crate::upload::Upload) -> Response {
+    let stored = upload.last_response.clone().unwrap_or_default();
+    if upload.state == "complete" {
+        return (
+            StatusCode::CREATED,
+            [
+                (UPLOAD_COMPLETE, HeaderValue::from_static("?1")),
+                (INTEROP, HeaderValue::from_static(INTEROP_VERSION)),
+            ],
+            Json(stored),
+        )
+            .into_response();
+    }
+    let offset = stored["offset"].as_i64().unwrap_or(upload.offset);
+    (
+        StatusCode::NO_CONTENT,
+        [
+            (UPLOAD_OFFSET, number(offset)),
+            (UPLOAD_COMPLETE, HeaderValue::from_static("?0")),
+            (INTEROP, HeaderValue::from_static(INTEROP_VERSION)),
+        ],
+    )
+        .into_response()
 }

@@ -1644,3 +1644,197 @@ async fn concurrent_append_is_409_conflict() {
     assert_eq!(reply.status, 204, "{}", reply.text());
     assert_eq!(reply.header("upload-offset"), Some("200000"));
 }
+
+/// `sha-256=:<base64>:` for `content`.
+fn sha256_digest(content: &[u8]) -> String {
+    format!(
+        "sha-256=:{}:",
+        base64::engine::general_purpose::STANDARD.encode(sha2::Sha256::digest(content))
+    )
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn completion_with_mismatching_blake3_fails_upload_400_digest_mismatch() {
+    let fx = Fixture::new().await;
+    let wrong = blake3::hash(b"not the body").to_hex().to_string();
+
+    let reply = fx.send_json(
+        &fx.alice,
+        "/api/v1/uploads",
+        "hello",
+        &[
+            ("Upload-Complete", "?1".to_owned()),
+            ("Stube-Blake3", wrong),
+        ],
+    );
+
+    assert_eq!(reply.status, 400, "{}", reply.text());
+    assert!(
+        reply
+            .text()
+            .contains("urn:stube:problem:blobs:digest-mismatch"),
+        "{}",
+        reply.text()
+    );
+    let mut tx = fx.db.db().instance_tx().await.unwrap();
+    let blobs: i64 = stube_sdk::db::sqlx::query_scalar("SELECT count(*) FROM core.blobs")
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(blobs, 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn content_digest_mismatch_keeps_previous_offset() {
+    let fx = Fixture::new().await;
+    let id = fx.open_upload(None);
+
+    let mismatched = fx.send_body(
+        &fx.alice,
+        "PATCH",
+        &format!("/api/v1/uploads/{id}"),
+        &[
+            ("Content-Type", "application/partial-upload".to_owned()),
+            ("Upload-Offset", "0".to_owned()),
+            ("Content-Digest", sha256_digest(b"not the body")),
+        ],
+        Some("hello"),
+    );
+    assert_eq!(mismatched.status, 400, "{}", mismatched.text());
+    assert!(
+        mismatched
+            .text()
+            .contains("urn:stube:problem:blobs:digest-mismatch"),
+        "{}",
+        mismatched.text()
+    );
+    let head = fx.send(&fx.alice, "HEAD", &format!("/api/v1/uploads/{id}"), &[]);
+    assert_eq!(head.header("upload-offset"), Some("0"));
+
+    // The same bytes with the right digest go through.
+    let matching = fx.send_body(
+        &fx.alice,
+        "PATCH",
+        &format!("/api/v1/uploads/{id}"),
+        &[
+            ("Content-Type", "application/partial-upload".to_owned()),
+            ("Upload-Offset", "0".to_owned()),
+            ("Content-Digest", sha256_digest(b"hello")),
+        ],
+        Some("hello"),
+    );
+    assert_eq!(matching.status, 204, "{}", matching.text());
+    assert_eq!(matching.header("upload-offset"), Some("5"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn unsupported_digest_algorithm_is_ignored() {
+    let fx = Fixture::new().await;
+    let id = fx.open_upload(Some(5));
+
+    let reply = fx.send_body(
+        &fx.alice,
+        "PATCH",
+        &format!("/api/v1/uploads/{id}"),
+        &[
+            ("Content-Type", "application/partial-upload".to_owned()),
+            ("Upload-Offset", "0".to_owned()),
+            ("Content-Digest", "md5=:bm90IGEgZGlnZXN0:".to_owned()),
+            ("Repr-Digest", "md5=:bm90IGEgZGlnZXN0:".to_owned()),
+        ],
+        Some("hello"),
+    );
+
+    assert_eq!(reply.status, 204, "{}", reply.text());
+    let done = fx.patch(&id, 5, "", true);
+    assert_eq!(done.status, 201, "{}", done.text());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn append_retried_with_same_idempotency_key_replays_without_appending() {
+    let fx = Fixture::new().await;
+    let id = fx.open_upload(None);
+    let headers = [
+        ("Content-Type", "application/partial-upload".to_owned()),
+        ("Upload-Offset", "0".to_owned()),
+        ("Idempotency-Key", "\"append-1\"".to_owned()),
+    ];
+
+    let first = fx.send_body(
+        &fx.alice,
+        "PATCH",
+        &format!("/api/v1/uploads/{id}"),
+        &headers,
+        Some("hello "),
+    );
+    let retried = fx.send_body(
+        &fx.alice,
+        "PATCH",
+        &format!("/api/v1/uploads/{id}"),
+        &headers,
+        Some("hello "),
+    );
+
+    assert_eq!(first.status, 204, "{}", first.text());
+    assert_eq!(first.header("upload-offset"), Some("6"));
+    assert_eq!(retried.status, 204, "{}", retried.text());
+    assert_eq!(retried.header("upload-offset"), Some("6"));
+    let head = fx.send(&fx.alice, "HEAD", &format!("/api/v1/uploads/{id}"), &[]);
+    assert_eq!(head.header("upload-offset"), Some("6"));
+
+    // A different request under the same key is refused.
+    let reused = fx.send_body(
+        &fx.alice,
+        "PATCH",
+        &format!("/api/v1/uploads/{id}"),
+        &[
+            ("Content-Type", "application/partial-upload".to_owned()),
+            ("Upload-Offset", "6".to_owned()),
+            ("Idempotency-Key", "\"append-1\"".to_owned()),
+        ],
+        Some("world"),
+    );
+    assert_eq!(reused.status, 422, "{}", reused.text());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_completion_removes_the_staged_bytes() {
+    let fx = Fixture::new().await;
+    let id = fx.open_upload(None);
+    let first = fx.patch(&id, 0, "hello", false);
+    assert_eq!(first.status, 204, "{}", first.text());
+    let staging = fx
+        .dir
+        .path()
+        .join("data/staging")
+        .join(fx.household.uuid().to_string())
+        .join(format!("{id}.part"));
+    assert!(staging.exists());
+
+    let failed = fx.send_body(
+        &fx.alice,
+        "PATCH",
+        &format!("/api/v1/uploads/{id}"),
+        &[
+            ("Content-Type", "application/partial-upload".to_owned()),
+            ("Upload-Offset", "5".to_owned()),
+            ("Upload-Complete", "?1".to_owned()),
+            (
+                "Stube-Blake3",
+                blake3::hash(b"not the body").to_hex().to_string(),
+            ),
+        ],
+        Some(""),
+    );
+
+    assert_eq!(failed.status, 400, "{}", failed.text());
+    assert!(
+        failed
+            .text()
+            .contains("urn:stube:problem:blobs:digest-mismatch"),
+        "{}",
+        failed.text()
+    );
+    assert!(!staging.exists(), "the staged bytes outlived the failure");
+}
