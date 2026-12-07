@@ -1,0 +1,340 @@
+//! Delivery lanes (D7): one cursor per (subscriber, household). A lane is claimed with a
+//! lease and a claim token, its events are delivered in the handler's own household
+//! transaction, and the cursor advances in that transaction fenced on the token, so a
+//! lost lease or a concurrent runner rolls the handler's writes back with it.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use stube_db::{Db, InstanceTx, ModuleTxSource};
+use stube_sdk::HouseholdId;
+use stube_sdk::events::{DeliveryTx, SubscriberScope};
+use stube_sdk::jobs::ErrorCode;
+use stube_sdk::problem::Problem;
+use stube_sdk::scope::{TxScope, TxSource};
+use tokio::sync::watch;
+use uuid::Uuid;
+
+use crate::events::{StoredEvent, next_after};
+use crate::subscriptions::{SubscriberInfo, Subscriptions, module_enabled};
+
+/// How long a claim holds a lane before another runner may take it.
+pub const LEASE: Duration = Duration::from_secs(60);
+
+/// How long the lane loop sleeps between rounds.
+pub const POLL: Duration = Duration::from_millis(250);
+
+/// A lane this runner may advance, fenced by its claim token.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Lane {
+    /// The subscriber.
+    pub subscriber: String,
+    /// The household.
+    pub household: HouseholdId,
+    /// The last handled position.
+    pub position: i64,
+    /// The highest matching position routed.
+    pub target: i64,
+    /// Fences this claim's advance.
+    pub claim_token: Uuid,
+}
+
+/// What one delivery pass did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Delivered {
+    /// The lane reached its target.
+    Advanced,
+    /// The claim was lost (or another runner advanced the lane); nothing was committed.
+    LeaseLost,
+    /// A handler failed; the lane backs off and retries.
+    Failed,
+}
+
+/// Why delivering a lane failed.
+#[derive(Debug, thiserror::Error)]
+pub enum DeliverError {
+    /// The database failed.
+    #[error(transparent)]
+    Db(#[from] stube_db::DbError),
+    /// A household transaction could not be opened; the cause is logged.
+    #[error("household transaction failed: {}", .0.type_uri())]
+    Household(Problem),
+    /// The delivery transaction was not a household one, which only a bug produces.
+    #[error("delivery transaction is not a household transaction")]
+    Scope,
+}
+
+impl From<Problem> for DeliverError {
+    fn from(problem: Problem) -> Self {
+        Self::Household(problem)
+    }
+}
+
+impl From<sqlx::Error> for DeliverError {
+    fn from(error: sqlx::Error) -> Self {
+        Self::Db(error.into())
+    }
+}
+
+/// Claims up to `limit` due lanes of `subscriber` with a lease, skipping lanes another
+/// runner holds.
+///
+/// # Errors
+///
+/// The database failed.
+pub async fn claim_lanes(
+    tx: &mut InstanceTx,
+    subscriber: &str,
+    limit: i64,
+) -> Result<Vec<Lane>, sqlx::Error> {
+    let rows: Vec<(String, HouseholdId, i64, i64, Uuid)> = sqlx::query_as(
+        "WITH due AS ( \
+           SELECT subscriber, household_id FROM core.event_lanes \
+           WHERE subscriber = $1 AND position < target AND next_attempt_at <= now() \
+             AND (lease_expires_at IS NULL OR lease_expires_at < now()) \
+           ORDER BY next_attempt_at LIMIT $2 FOR UPDATE SKIP LOCKED) \
+         UPDATE core.event_lanes l \
+         SET claim_token = gen_random_uuid(), \
+             lease_expires_at = now() + make_interval(secs => $3) \
+         FROM due WHERE l.subscriber = due.subscriber AND l.household_id = due.household_id \
+         RETURNING l.subscriber, l.household_id, l.position, l.target, l.claim_token",
+    )
+    .bind(subscriber)
+    .bind(limit)
+    .bind(LEASE.as_secs_f64())
+    .fetch_all(tx.conn())
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(
+            |(subscriber, household, position, target, claim_token)| Lane {
+                subscriber,
+                household,
+                position,
+                target,
+                claim_token,
+            },
+        )
+        .collect())
+}
+
+/// Delivers every event of `lane` up to its target, one transaction per event: reads the
+/// next matching event, calls the handler, and advances the cursor fenced on the claim
+/// token. A handler failure rolls the transaction back and records the failure with a
+/// backoff, so the lane retries it; another runner advancing the lane first rolls the
+/// handler's writes back too.
+///
+/// # Errors
+///
+/// The database failed.
+///
+/// # Panics
+///
+/// Never in practice: a household subscriber's delivery transaction is always a
+/// household transaction.
+pub async fn deliver_lane(
+    db: &Db,
+    sub: &SubscriberInfo,
+    default_off: &[&str],
+    lane: &Lane,
+) -> Result<Delivered, DeliverError> {
+    let source = ModuleTxSource::new(db.clone(), &sub.module)?;
+    let mut position = lane.position;
+    while position < lane.target {
+        let Some(candidate) = read_next(db, lane.household, position, sub, lane.target).await?
+        else {
+            return Ok(Delivered::Advanced);
+        };
+        let scope = TxScope::for_event(lane.household, candidate.id.to_string());
+        let mut tx = source.begin(&scope).await?;
+        // Re-read under the household's row-level security: only that household's events
+        // are visible, and an event cannot change after it is stored.
+        let Some(event) = next_after(
+            tx.conn(),
+            lane.household,
+            position,
+            &sub.patterns,
+            lane.target,
+        )
+        .await?
+        else {
+            tx.rollback().await?;
+            return Ok(Delivered::Advanced);
+        };
+        let mut delivery = DeliveryTx::household(tx);
+        // A disabled module gets no deliveries, except the core's lifecycle events, so a
+        // module's own subscriber learns that it was re-enabled (R51).
+        let enabled =
+            module_enabled(delivery.conn(), lane.household, &sub.module, default_off).await?;
+        let deliver = enabled || event.type_.starts_with("dev.stube.core.");
+        if deliver
+            && let Err(code) = sub
+                .subscriber
+                .handler
+                .handle(&mut delivery, &event.envelope())
+                .await
+        {
+            // Undoes the handler's writes: the transaction never advanced the cursor.
+            drop(delivery);
+            record_failure(db, lane, &code).await?;
+            return Ok(Delivered::Failed);
+        }
+        let Some(mut tx) = delivery.into_household() else {
+            return Ok(Delivered::LeaseLost);
+        };
+        let advanced = sqlx::query(
+            "UPDATE core.event_lanes SET position = $4, attempt = 0, \
+                    first_failed_at = NULL, error_code = NULL, next_attempt_at = now(), \
+                    lease_expires_at = now() + make_interval(secs => $5) \
+             WHERE subscriber = $1 AND household_id = $2 AND claim_token = $3 \
+               AND position = $6",
+        )
+        .bind(&lane.subscriber)
+        .bind(lane.household)
+        .bind(lane.claim_token)
+        .bind(event.position)
+        .bind(LEASE.as_secs_f64())
+        .bind(position)
+        .execute(tx.conn())
+        .await?
+        .rows_affected();
+        if advanced != 1 {
+            tx.rollback().await?;
+            return Ok(Delivered::LeaseLost);
+        }
+        tx.commit().await?;
+        position = event.position;
+    }
+    // At the target the lane is idle: release the claim, so the next matching event is
+    // claimable at once instead of after the lease.
+    release(db, lane).await?;
+    Ok(Delivered::Advanced)
+}
+
+/// Releases the claim of `lane` when it is at its target.
+async fn release(db: &Db, lane: &Lane) -> Result<(), stube_db::DbError> {
+    let mut tx = db.instance_tx().await?;
+    sqlx::query(
+        "UPDATE core.event_lanes SET claim_token = NULL, lease_expires_at = NULL \
+         WHERE subscriber = $1 AND household_id = $2 AND claim_token = $3 AND position >= target",
+    )
+    .bind(&lane.subscriber)
+    .bind(lane.household)
+    .bind(lane.claim_token)
+    .execute(tx.conn())
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// The next matching event of `household` after `position`, read in instance scope before
+/// the delivery transaction opens (events are immutable, so it is only used for the id).
+async fn read_next(
+    db: &Db,
+    household: HouseholdId,
+    position: i64,
+    sub: &SubscriberInfo,
+    target: i64,
+) -> Result<Option<StoredEvent>, stube_db::DbError> {
+    let mut tx = db.instance_tx().await?;
+    let event = next_after(tx.conn(), household, position, &sub.patterns, target).await?;
+    tx.commit().await?;
+    Ok(event)
+}
+
+/// Records that attempt of `lane` failed: the lane backs off (1 s doubling, capped at
+/// 5 min, jittered) and releases its lease.
+async fn record_failure(db: &Db, lane: &Lane, code: &ErrorCode) -> Result<(), stube_db::DbError> {
+    let mut tx = db.instance_tx().await?;
+    sqlx::query(
+        "UPDATE core.event_lanes SET attempt = attempt + 1, \
+                first_failed_at = coalesce(first_failed_at, now()), error_code = $3, \
+                next_attempt_at = now() + make_interval(secs => \
+                  least(300, power(2, attempt + 1)) * (0.5 + random() / 2)), \
+                claim_token = NULL, lease_expires_at = NULL \
+         WHERE subscriber = $1 AND household_id = $2 AND claim_token = $4",
+    )
+    .bind(&lane.subscriber)
+    .bind(lane.household)
+    .bind(code.as_str())
+    .bind(lane.claim_token)
+    .execute(tx.conn())
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Runs the delivery loop until `stop` turns true: claims up to `concurrency` lanes per
+/// household subscriber, delivers them, and sleeps `poll` between rounds.
+pub async fn run_lanes(
+    db: Db,
+    subscriptions: Arc<Subscriptions>,
+    poll: Duration,
+    mut stop: watch::Receiver<bool>,
+) {
+    let default_off: Arc<Vec<String>> = Arc::new(
+        subscriptions
+            .default_off_modules()
+            .map(str::to_owned)
+            .collect(),
+    );
+    loop {
+        if *stop.borrow() {
+            return;
+        }
+        for (sub, lane) in claim_all(&db, &subscriptions, 4).await {
+            let db = db.clone();
+            let default_off = Arc::clone(&default_off);
+            let task = tokio::spawn(async move {
+                let off: Vec<&str> = default_off.iter().map(String::as_str).collect();
+                match deliver_lane(&db, &sub, &off, &lane).await {
+                    Ok(Delivered::Failed) => tracing::warn!(
+                        subscriber = %lane.subscriber,
+                        household = %lane.household,
+                        "event delivery failed; the lane backs off"
+                    ),
+                    Ok(_) => {}
+                    Err(error) => tracing::warn!(
+                        subscriber = %lane.subscriber,
+                        household = %lane.household,
+                        %error,
+                        "delivering a lane failed"
+                    ),
+                }
+            });
+            let _ = task.await;
+        }
+        tokio::select! {
+            () = tokio::time::sleep(poll) => {}
+            changed = stop.changed() => if changed.is_err() || *stop.borrow() { return },
+        }
+    }
+}
+
+/// Claims lanes of every household subscriber, in one instance transaction.
+async fn claim_all(
+    db: &Db,
+    subscriptions: &Subscriptions,
+    concurrency: i64,
+) -> Vec<(SubscriberInfo, Lane)> {
+    let mut claimed = Vec::new();
+    let Ok(mut tx) = db.instance_tx().await else {
+        return claimed;
+    };
+    for sub in subscriptions.iter() {
+        if sub.subscriber.scope != SubscriberScope::Household {
+            continue;
+        }
+        match claim_lanes(&mut tx, &sub.subscriber.name, concurrency).await {
+            Ok(lanes) => claimed.extend(lanes.into_iter().map(|lane| (sub.clone(), lane))),
+            Err(error) => tracing::warn!(%error, "claiming lanes failed"),
+        }
+    }
+    if let Err(error) = tx.commit().await {
+        tracing::warn!(%error, "committing claimed lanes failed");
+        return Vec::new();
+    }
+    claimed
+}
