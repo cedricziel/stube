@@ -1,0 +1,673 @@
+//! Creating and replacing a file's content (files tasks 8.1 to 8.3, design D7): a managed
+//! file from a completed upload, the in-place replace, and the server-side write that MCP
+//! and `WebDAV` stream into.
+//!
+//! Blob storage has no metadata lookup, only [`Blobs::read`](stube_sdk::Blobs::read), so a
+//! file created from an upload gets its size and media type from a read once the
+//! reference has committed: the row is written with size zero and completed in a second
+//! transaction within the same request. An SDK `Blobs::meta` would make it one write.
+
+use axum::Json;
+use axum::body::Bytes;
+use axum::extract::{Path, State};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{post, put};
+use http::{Method, StatusCode};
+use serde::Deserialize;
+use stube_sdk::authz::ObjectRef;
+use stube_sdk::db::sqlx;
+use stube_sdk::http::HouseholdPrincipal;
+use stube_sdk::openapi::openapi::path::OperationBuilder;
+use stube_sdk::time::OffsetDateTime;
+use stube_sdk::{
+    BlobHash, BlobMeta, ByteRange, ByteStream, CoreProblem, ETag, FieldError, GlobalId, Grant,
+    HouseholdTx, IdError, IfMatch, ModuleCtx, Principal, Problem, RouteMeta, RouteSpec, TxScope,
+};
+use uuid::Uuid;
+
+use crate::items::NodeItem;
+use crate::names::Name;
+use crate::tree::{Chain, Kind, OnConflict, Resolved, global_id, resolve_name};
+
+/// The fallback media type of a file whose name and upload say nothing.
+const OCTET_STREAM: &str = "application/octet-stream";
+
+/// The body of `POST /files`: a file from a completed upload (files design D7).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewFile {
+    /// The parent folder's global ID.
+    pub parent: String,
+    /// The new file's name.
+    pub name: String,
+    /// The BLAKE3 hash of the uploaded blob.
+    pub blob: String,
+    /// The media type; the upload's, the name's guess and `octet-stream` fill in.
+    pub media_type: Option<String>,
+    /// What to do when a live sibling holds the name (files design D4).
+    #[serde(default)]
+    pub on_conflict: OnConflict,
+    /// When the file was last modified on the client.
+    #[serde(default, with = "stube_sdk::time::serde::rfc3339::option")]
+    pub modified_at: Option<OffsetDateTime>,
+}
+
+/// The body of `PUT /files/{id}/content`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReplaceContent {
+    /// The BLAKE3 hash of the uploaded blob that replaces the content.
+    pub blob: String,
+    /// The media type; the upload's, the file's name and `octet-stream` fill in.
+    pub media_type: Option<String>,
+    /// When the file was last modified on the client.
+    #[serde(default, with = "stube_sdk::time::serde::rfc3339::option")]
+    pub modified_at: Option<OffsetDateTime>,
+}
+
+/// `POST /files`: creates a managed file that references an uploaded blob.
+///
+/// # Errors
+///
+/// `not-found` for an invisible parent or a blob the caller holds no claim on,
+/// `forbidden` without `edit` on the parent, `409 files:not-a-folder`, `409 files:too-deep`,
+/// `409 files:name-conflict` and `validation` for a malformed body or hash.
+pub async fn create(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    request: NewFile,
+) -> Result<(StatusCode, NodeItem), Problem> {
+    let scope = TxScope::from_principal(principal)?;
+    let hash = blob_hash(&request.blob)?;
+    let parent = crate::nodes::node_id(&request.parent)?;
+    let name = Name::parse(&request.name, "/name")?;
+
+    let mut tx = ctx.begin(&scope).await?;
+    let chain = editable_parent(ctx, &mut tx, principal, parent).await?;
+    let (status, id) =
+        match resolve_name(&mut tx, parent, name, None, request.on_conflict, true).await? {
+            Resolved::Free(name) => {
+                let id = insert_file(
+                    ctx,
+                    &mut tx,
+                    principal,
+                    parent,
+                    &name,
+                    &hash,
+                    request.modified_at,
+                )
+                .await?;
+                let hint = hint(&mut tx, &chain, name.as_str()).await?;
+                attach(
+                    ctx,
+                    &mut tx,
+                    principal,
+                    id,
+                    &hash,
+                    Grant::Claim,
+                    &hint,
+                    request.modified_at,
+                    None,
+                )
+                .await?;
+                (StatusCode::CREATED, id)
+            }
+            Resolved::Replace(existing) => {
+                let file = writable_file(ctx, &mut tx, principal, existing).await?;
+                if file.origin != "managed" {
+                    return Err(read_only());
+                }
+                attach(
+                    ctx,
+                    &mut tx,
+                    principal,
+                    existing,
+                    &hash,
+                    Grant::Claim,
+                    &file.hint,
+                    request.modified_at,
+                    file.previous.as_ref(),
+                )
+                .await?;
+                (StatusCode::OK, existing)
+            }
+        };
+    tx.commit().await?;
+    let item = settle(
+        ctx,
+        &scope,
+        principal,
+        id,
+        &hash,
+        request.media_type.as_deref(),
+    )
+    .await?;
+    Ok((status, item))
+}
+
+/// `PUT /files/{id}/content`: replaces a managed file's content in place, releasing the
+/// previous blob and bumping the content version (files design D7).
+///
+/// # Errors
+///
+/// `not-found` for an invisible, trashed or missing file or an unclaimed blob,
+/// `forbidden` without `edit` and `403 files:read-only` for an external file,
+/// `412 precondition-failed` for a stale `If-Match`, `validation` for a malformed hash.
+pub async fn replace(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    id: Uuid,
+    request: ReplaceContent,
+    if_match: &IfMatch,
+) -> Result<NodeItem, Problem> {
+    let scope = TxScope::from_principal(principal)?;
+    let hash = blob_hash(&request.blob)?;
+    let mut tx = ctx.begin(&scope).await?;
+    let file = writable_file(ctx, &mut tx, principal, id).await?;
+    if file.origin != "managed" {
+        return Err(read_only());
+    }
+    // The condition is checked after the permission check, so an invisible file is `404`.
+    if_match.check(&ETag::strong(
+        u64::try_from(file.content_version).unwrap_or_default(),
+    ))?;
+    attach(
+        ctx,
+        &mut tx,
+        principal,
+        id,
+        &hash,
+        Grant::Claim,
+        &file.hint,
+        request.modified_at,
+        file.previous.as_ref(),
+    )
+    .await?;
+    tx.commit().await?;
+    settle(
+        ctx,
+        &scope,
+        principal,
+        id,
+        &hash,
+        request.media_type.as_deref(),
+    )
+    .await
+}
+
+/// Creates `name` below `parent` from `body`, streaming the bytes into blob storage first
+/// (files task 8.3): MCP `files_write` and `WebDAV` `PUT` write this way.
+///
+/// # Errors
+///
+/// `not-found` for an invisible parent, `forbidden` without `edit` on it,
+/// `507 insufficient-storage` or `413 payload-too-large` from the store (which create
+/// nothing), `409 files:name-conflict` and `validation` for a bad name.
+pub async fn write(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    parent: Uuid,
+    name: &str,
+    media_type: Option<&str>,
+    on_conflict: OnConflict,
+    body: ByteStream,
+) -> Result<(StatusCode, NodeItem), Problem> {
+    let scope = TxScope::from_principal(principal)?;
+    let name = Name::parse(name, "/name")?;
+    // Access and depth are checked before a byte is staged, so a refused write costs no
+    // upload at all.
+    let mut tx = ctx.begin(&scope).await?;
+    editable_parent(ctx, &mut tx, principal, parent).await?;
+    tx.rollback().await?;
+
+    let (meta, receipt) = ctx
+        .blobs()
+        .map_err(|e| Problem::internal(&e))?
+        .put(&scope, body, None, media_type)
+        .await
+        .map_err(Problem::from)?;
+
+    let mut tx = ctx.begin(&scope).await?;
+    let chain = editable_parent(ctx, &mut tx, principal, parent).await?;
+    let (status, id) = match resolve_name(&mut tx, parent, name, None, on_conflict, true).await? {
+        Resolved::Free(name) => {
+            let id = insert_file(ctx, &mut tx, principal, parent, &name, &meta.hash, None).await?;
+            let hint = hint(&mut tx, &chain, name.as_str()).await?;
+            attach(
+                ctx,
+                &mut tx,
+                principal,
+                id,
+                &meta.hash,
+                Grant::Receipt(&receipt),
+                &hint,
+                None,
+                None,
+            )
+            .await?;
+            (StatusCode::CREATED, id)
+        }
+        Resolved::Replace(existing) => {
+            let file = writable_file(ctx, &mut tx, principal, existing).await?;
+            if file.origin != "managed" {
+                return Err(read_only());
+            }
+            attach(
+                ctx,
+                &mut tx,
+                principal,
+                existing,
+                &meta.hash,
+                Grant::Receipt(&receipt),
+                &file.hint,
+                None,
+                file.previous.as_ref(),
+            )
+            .await?;
+            (StatusCode::OK, existing)
+        }
+    };
+    // The store already returned the metadata, so this is the only write it needs.
+    store_meta(&mut tx, id, &meta, media_type).await?;
+    let item = NodeItem::from_row(crate::nodes::row(&mut tx, id).await?)?;
+    tx.commit().await?;
+    Ok((status, item))
+}
+
+/// An existing file a content write replaces.
+struct Writable {
+    /// `managed` or `external`.
+    origin: String,
+    /// The content version the `If-Match` is checked against.
+    content_version: i64,
+    /// The blob the file holds now.
+    previous: Option<BlobHash>,
+    /// The reference hint of the file's current location.
+    hint: String,
+}
+
+/// The file `id` a content write may replace, checked for liveness and `edit`.
+async fn writable_file(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    id: Uuid,
+) -> Result<Writable, Problem> {
+    let Some(chain) = Chain::load(tx, id).await? else {
+        return Err(not_found());
+    };
+    if !chain.is_live() || chain.node().kind != Kind::File {
+        return Err(not_found());
+    }
+    ctx.authz()?
+        .access(tx, principal, "edit", &node_object(id))
+        .await?
+        .require()?;
+    let row: Option<(String, Option<Vec<u8>>, i64)> = sqlx::query_as(
+        "SELECT origin, blob_hash, content_version FROM m_files.nodes \
+         WHERE household_id = core.current_household() AND id = $1",
+    )
+    .bind(id)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    let Some((origin, previous, content_version)) = row else {
+        return Err(not_found());
+    };
+    Ok(Writable {
+        origin,
+        content_version,
+        previous: previous.as_deref().and_then(blake3_of),
+        hint: hint(tx, &chain, &chain.node().name).await?,
+    })
+}
+
+/// The editable parent chain of `parent`, or the problem that refuses it.
+async fn editable_parent(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    parent: Uuid,
+) -> Result<Chain, Problem> {
+    let Some(chain) = Chain::load(tx, parent).await? else {
+        return Err(not_found());
+    };
+    if !chain.is_live() {
+        return Err(not_found());
+    }
+    if chain.node().kind == Kind::File {
+        return Err(Problem::module(
+            "files",
+            "not-a-folder",
+            StatusCode::CONFLICT,
+            "This item is a file, not a folder",
+        ));
+    }
+    ctx.authz()?
+        .access(tx, principal, "edit", &folder_object(parent))
+        .await?
+        .require()?;
+    chain.check_room_below(1)?;
+    Ok(chain)
+}
+
+/// Inserts a managed file `name` below `parent` that will reference `hash`, and writes its
+/// `parent` tuple.
+async fn insert_file(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    parent: Uuid,
+    name: &Name,
+    hash: &BlobHash,
+    modified_at: Option<OffsetDateTime>,
+) -> Result<Uuid, Problem> {
+    let space: Uuid = sqlx::query_scalar(
+        "SELECT space_id FROM m_files.nodes \
+         WHERE household_id = core.current_household() AND id = $1",
+    )
+    .bind(parent)
+    .fetch_one(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    let id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO m_files.nodes (household_id, id, kind, space_id, parent_id, name, name_key, \
+         origin, blob_hash, modified_at, created_by) \
+         VALUES (core.current_household(), $1, 'file', $2, $3, $4, $5, 'managed', $6, \
+         coalesce($7, now()), $8)",
+    )
+    .bind(id)
+    .bind(space)
+    .bind(parent)
+    .bind(name.as_str())
+    .bind(name.key())
+    .bind(hash.as_bytes().as_slice())
+    .bind(modified_at)
+    .bind(principal.account_id().map(|a| a.uuid()))
+    .execute(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    ctx.authz()?
+        .write(
+            tx,
+            principal,
+            &[stube_sdk::authz::TupleWrite::permanent(
+                stube_sdk::authz::TupleKey::new(
+                    node_object(id),
+                    "parent",
+                    stube_sdk::authz::SubjectRef::new("files/folder", parent),
+                ),
+            )],
+            &[],
+        )
+        .await?;
+    Ok(id)
+}
+
+/// References `hash` for file `id`, releases `previous` and bumps the content version: the
+/// attach half of a create or replace, in `tx`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one call site each for create, replace, write and the replace-on-create path"
+)]
+async fn attach(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    id: Uuid,
+    hash: &BlobHash,
+    grant: Grant<'_>,
+    hint: &str,
+    modified_at: Option<OffsetDateTime>,
+    previous: Option<&BlobHash>,
+) -> Result<(), Problem> {
+    let owner = owner_of(id)?;
+    ctx.blobs()
+        .map_err(|e| Problem::internal(&e))?
+        .reference(tx, principal, hash, &owner, grant, Some(hint))
+        .await
+        .map_err(Problem::from)?;
+    if let Some(previous) = previous.filter(|previous| *previous != hash) {
+        ctx.blobs()
+            .map_err(|e| Problem::internal(&e))?
+            .release(tx, &owner, Some(previous))
+            .await
+            .map_err(Problem::from)?;
+    }
+    if previous.is_some() {
+        sqlx::query(
+            "UPDATE m_files.nodes SET blob_hash = $2, size = 0, \
+             content_version = content_version + 1, version = version + 1, \
+             modified_at = coalesce($3, now()), modified_by = $4 \
+             WHERE household_id = core.current_household() AND id = $1",
+        )
+        .bind(id)
+        .bind(hash.as_bytes().as_slice())
+        .bind(modified_at)
+        .bind(principal.account_id().map(|a| a.uuid()))
+        .execute(tx.conn())
+        .await
+        .map_err(|e| Problem::internal(&e))?;
+    }
+    Ok(())
+}
+
+/// Writes the blob's size and media type onto file `id` once its reference committed, and
+/// answers with the file as `principal` may see it.
+///
+/// The item is projected through [`crate::nodes::item_in`], so `parent` is `null` when the
+/// caller cannot view the parent folder: a direct `files/file#editor` grant allows the
+/// replace without granting `view` on the folder, whose ID must not leak (design D27).
+async fn settle(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    principal: &Principal,
+    id: Uuid,
+    hash: &BlobHash,
+    requested: Option<&str>,
+) -> Result<NodeItem, Problem> {
+    let meta = blob_meta(ctx, scope, id, hash).await?;
+    let mut tx = ctx.begin(scope).await?;
+    store_meta(&mut tx, id, &meta, requested).await?;
+    let item = crate::nodes::item_in(ctx, &mut tx, principal, id).await?;
+    tx.commit().await?;
+    Ok(item)
+}
+
+/// Writes `meta`'s size and media type onto file `id`, in `tx`.
+async fn store_meta(
+    tx: &mut HouseholdTx,
+    id: Uuid,
+    meta: &BlobMeta,
+    requested: Option<&str>,
+) -> Result<(), Problem> {
+    let name: Option<String> = sqlx::query_scalar(
+        "SELECT name FROM m_files.nodes \
+         WHERE household_id = core.current_household() AND id = $1",
+    )
+    .bind(id)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    let name = name.ok_or_else(not_found)?;
+    // The request's media type wins over the upload's; the name's guess fills in last.
+    let media_type = requested.map_or_else(
+        || media_type(meta.media_type.as_deref(), &name),
+        str::to_owned,
+    );
+    sqlx::query(
+        "UPDATE m_files.nodes SET size = $2, media_type = $3 \
+         WHERE household_id = core.current_household() AND id = $1",
+    )
+    .bind(id)
+    .bind(i64::try_from(meta.size).unwrap_or(i64::MAX))
+    .bind(&media_type)
+    .execute(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    Ok(())
+}
+
+/// The metadata of blob `hash`, read through file `id`.
+///
+/// The SDK has no metadata lookup, so this is a read whose body is dropped: the reference
+/// the create committed is what lets the store answer for the blob.
+async fn blob_meta(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    id: Uuid,
+    hash: &BlobHash,
+) -> Result<BlobMeta, Problem> {
+    let read = ctx
+        .blobs()
+        .map_err(|e| Problem::internal(&e))?
+        .read(scope, &owner_of(id)?, hash, ByteRange::Full)
+        .await
+        .map_err(Problem::from)?;
+    Ok(read.meta)
+}
+
+/// The media type of a new file (files design D7): the upload's, else the name's guess,
+/// else `application/octet-stream`.
+fn media_type(uploaded: Option<&str>, name: &str) -> String {
+    uploaded
+        .map(str::to_owned)
+        .or_else(|| mime_guess::from_path(name).first_raw().map(str::to_owned))
+        .unwrap_or_else(|| OCTET_STREAM.to_owned())
+}
+
+/// The recovery hint of a reference, `<space>/<path>` (files design D7), so the bytes stay
+/// findable without Stube.
+async fn hint(tx: &mut HouseholdTx, chain: &Chain, name: &str) -> Result<String, Problem> {
+    let space: (String, String, Option<Uuid>) = sqlx::query_as(
+        "SELECT s.kind, s.name, s.account_id FROM m_files.spaces s \
+         JOIN m_files.nodes n ON n.space_id = s.id \
+         WHERE n.household_id = core.current_household() AND n.id = $1",
+    )
+    .bind(chain.node().id)
+    .fetch_one(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    let label = match space.0.as_str() {
+        "home" => space
+            .2
+            .map_or_else(|| "home".to_owned(), |account| format!("home-{account}")),
+        _ => space.1,
+    };
+    let mut parts = vec![label];
+    // The chain runs from the node up to the space root; the hint runs from the space
+    // down, and the root's own name is the space's label.
+    let mut ancestors: Vec<String> = chain
+        .nodes()
+        .iter()
+        .rev()
+        .skip(1)
+        .map(|ancestor| ancestor.name.clone())
+        .collect();
+    parts.append(&mut ancestors);
+    parts.push(name.to_owned());
+    Ok(parts.join("/"))
+}
+
+/// The 32 bytes of a stored `blob_hash` column.
+fn blake3_of(bytes: &[u8]) -> Option<BlobHash> {
+    <[u8; 32]>::try_from(bytes).ok().map(BlobHash::from_bytes)
+}
+
+/// The parsed [`NewFile::blob`].
+fn blob_hash(raw: &str) -> Result<BlobHash, Problem> {
+    raw.parse()
+        .map_err(|_| Problem::validation([FieldError::new("/blob", "not a BLAKE3 hash")]))
+}
+
+/// `stube:files:file:<id>`, the reference owner.
+fn owner_of(id: Uuid) -> Result<GlobalId, Problem> {
+    global_id(Kind::File, id)
+        .parse()
+        .map_err(|e: IdError| Problem::internal(&e))
+}
+
+/// The authorization object of a file.
+fn node_object(id: Uuid) -> ObjectRef {
+    ObjectRef::new("files/file", id)
+}
+
+/// The authorization object of a folder.
+fn folder_object(id: Uuid) -> ObjectRef {
+    ObjectRef::new("files/folder", id)
+}
+
+/// The same `404` an invisible or missing node gets.
+fn not_found() -> Problem {
+    Problem::core(CoreProblem::NotFound)
+}
+
+/// `403 files:read-only`: an external file's bytes belong to its mount.
+fn read_only() -> Problem {
+    Problem::module(
+        "files",
+        "read-only",
+        StatusCode::FORBIDDEN,
+        "Files on an external mount are read-only",
+    )
+}
+
+/// `POST /files`.
+async fn create_route(
+    State(ctx): State<ModuleCtx>,
+    principal: HouseholdPrincipal,
+    body: Bytes,
+) -> Result<Response, Problem> {
+    let request: NewFile = serde_json::from_slice(&body)
+        .map_err(|e| Problem::validation([FieldError::new("", e.to_string())]))?;
+    let (status, item) = create(&ctx, &principal, request).await?;
+    Ok((status, Json(item)).into_response())
+}
+
+/// `PUT /files/{id}/content`.
+async fn replace_route(
+    State(ctx): State<ModuleCtx>,
+    principal: HouseholdPrincipal,
+    Path(id): Path<Uuid>,
+    if_match: IfMatch,
+    body: Bytes,
+) -> Result<Json<NodeItem>, Problem> {
+    let request: ReplaceContent = serde_json::from_slice(&body)
+        .map_err(|e| Problem::validation([FieldError::new("", e.to_string())]))?;
+    Ok(Json(
+        replace(&ctx, &principal, id, request, &if_match).await?,
+    ))
+}
+
+/// The content-write routes of `/api/files/v1`.
+#[must_use]
+pub fn routes() -> Vec<RouteSpec> {
+    let op = |id: &str| {
+        OperationBuilder::new()
+            .operation_id(Some(id))
+            .tag("files")
+            .build()
+    };
+    // Both attach a blob the caller uploaded, so both need the upload scope too.
+    let create_meta = RouteMeta::rest(&Method::POST).with_extra_scope("core:write");
+    let replace_meta = RouteMeta::rest(&Method::PUT).with_extra_scope("core:write");
+    vec![
+        RouteSpec::new(
+            1,
+            Method::POST,
+            "/files",
+            post(create_route),
+            op("createFile"),
+        )
+        .with_meta(create_meta),
+        RouteSpec::new(
+            1,
+            Method::PUT,
+            "/files/{id}/content",
+            put(replace_route),
+            op("replaceFileContent"),
+        )
+        .with_meta(replace_meta),
+    ]
+}

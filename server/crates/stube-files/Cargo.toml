@@ -15,6 +15,7 @@ kind = "module"
 axum = { version = "0.8.9", default-features = false, features = ["json", "query"] }
 caseless = "0.2.2"
 http = "1.6.0"
+mime_guess = "2.0.5"
 percent-encoding = "2.3.2"
 serde.workspace = true
 serde_json.workspace = true
@@ -33,6 +34,7 @@ uuid = { workspace = true, features = ["serde"] }
 bytes = "1.12.2"
 futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
 stube-authz.workspace = true
+stube-blobs = { workspace = true, features = ["testing"] }
 stube-gateway.workspace = true
 stube-identity.workspace = true
 stube-sdk = { workspace = true, features = ["core-mint"] }

@@ -1,0 +1,535 @@
+//! Creating and replacing a file's content (files tasks 8.1 to 8.3, design D7): the blob
+//! reference of a create, the replace that releases the old blob, and the server-side
+//! write's quota refusal.
+
+#![expect(clippy::unwrap_used, reason = "tests fail by panicking")]
+
+pub mod common;
+
+use common::{
+    Storage, account_of, app, begin, context_with, grant, household, member, migrated,
+    principal_with, request, revoke, send, space,
+};
+use http::{Method, StatusCode};
+use stube_db::testing::TestDb;
+use stube_files::tree::OnConflict;
+use stube_sdk::authz::{ObjectRef, SubjectRef};
+use stube_sdk::{BlobHash, HouseholdId, Principal};
+use uuid::Uuid;
+
+/// The bearer token every test app accepts.
+const TOKEN: &str = "test-token";
+
+/// The path of the create route.
+const FILES: &str = "/api/files/v1/files";
+
+/// A household whose space root `alice` owns and `bob` only exists in.
+struct World {
+    db: TestDb,
+    storage: Storage,
+    alice: Principal,
+    bob: Principal,
+    root: Uuid,
+}
+
+impl World {
+    async fn new() -> Self {
+        Self::with_storage().await
+    }
+
+    async fn with_storage() -> Self {
+        let db = migrated().await;
+        let h: HouseholdId = household(db.db(), "A").await;
+        let alice = member(db.db(), h, "member").await;
+        let bob = member(db.db(), h, "member").await;
+        let mut tx = begin(db.db(), h).await;
+        let (_, root) = space(&mut tx).await;
+        grant(
+            &mut tx,
+            &alice,
+            vec![(folder(root), "owner", account_of(&alice))],
+        )
+        .await;
+        tx.commit().await.unwrap();
+        let storage = Storage::unlimited(db.db());
+        Self {
+            db,
+            storage,
+            alice,
+            bob,
+            root,
+        }
+    }
+
+    fn app(&self, principal: &Principal) -> axum::Router {
+        app(
+            &self.db,
+            context_with(self.db.db(), self.storage.handle()),
+            principal.clone(),
+            TOKEN,
+        )
+    }
+
+    /// Every reference in the household as `(owner id, hint)`.
+    async fn refs(&self, h: HouseholdId) -> Vec<(Uuid, Option<String>)> {
+        let mut tx = begin(self.db.db(), h).await;
+        let rows = sqlx::query_as("SELECT owner_id, hint FROM core.blob_refs ORDER BY hint")
+            .fetch_all(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        rows
+    }
+
+    /// The file rows below the root.
+    async fn file_count(&self, h: HouseholdId) -> i64 {
+        let mut tx = begin(self.db.db(), h).await;
+        let count = sqlx::query_scalar(
+            "SELECT count(*) FROM m_files.nodes \
+             WHERE household_id = core.current_household() AND parent_id = $1",
+        )
+        .bind(self.root)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        count
+    }
+}
+
+fn folder(id: Uuid) -> ObjectRef {
+    ObjectRef::new("files/folder", id)
+}
+
+fn file(id: Uuid) -> ObjectRef {
+    ObjectRef::new("files/file", id)
+}
+
+fn parent_of(root: Uuid) -> SubjectRef {
+    SubjectRef::new("files/folder", root)
+}
+
+/// The JSON body of a create.
+fn create_body(root: Uuid, name: &str, hash: &BlobHash) -> Vec<u8> {
+    serde_json::json!({
+        "parent": format!("stube:files:folder:{root}"),
+        "name": name,
+        "blob": hash.to_string(),
+    })
+    .to_string()
+    .into_bytes()
+}
+
+/// The JSON body of a replace.
+fn replace_body(hash: &BlobHash) -> Vec<u8> {
+    serde_json::json!({ "blob": hash.to_string() })
+        .to_string()
+        .into_bytes()
+}
+
+/// The UUID of a `stube:files:<kind>:<uuid>` id.
+fn uuid_of(id: &str) -> Uuid {
+    Uuid::parse_str(id.rsplit(':').next().unwrap()).unwrap()
+}
+
+#[tokio::test]
+async fn upload_then_create_references_blob() {
+    let world = World::new().await;
+    let hash = world
+        .storage
+        .upload(&world.alice, b"trip video", Some("video/mp4"))
+        .await;
+
+    let (status, _, body) = send(
+        world.app(&world.alice),
+        Method::POST,
+        FILES,
+        TOKEN,
+        &[("content-type", "application/json")],
+        Some(&create_body(world.root, "trip.mp4", &hash)),
+    )
+    .await;
+
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "{}",
+        String::from_utf8_lossy(&body)
+    );
+    let item: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(item["size"], 10);
+    assert_eq!(item["media_type"], "video/mp4");
+    assert_eq!(item["blake3"], hash.to_string());
+    assert_eq!(item["origin"], "managed");
+    // The blob is referenced from the new file, under its space-relative hint.
+    let refs = world.refs(world.alice.household_id().unwrap()).await;
+    assert_eq!(refs.len(), 1);
+    assert_eq!(
+        refs[0].0.to_string(),
+        item["id"].as_str().unwrap().rsplit(':').next().unwrap()
+    );
+    assert!(
+        refs[0].1.as_deref().unwrap().ends_with("/trip.mp4"),
+        "{:?}",
+        refs[0].1
+    );
+}
+
+#[tokio::test]
+async fn media_type_falls_back_to_the_name() {
+    let world = World::new().await;
+    let hash = world.storage.upload(&world.alice, b"fLaC", None).await;
+
+    let (status, _, body) = send(
+        world.app(&world.alice),
+        Method::POST,
+        FILES,
+        TOKEN,
+        &[("content-type", "application/json")],
+        Some(&create_body(world.root, "song.flac", &hash)),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::CREATED);
+    let item: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(item["media_type"], "audio/flac");
+}
+
+#[tokio::test]
+async fn create_with_unclaimed_hash_is_not_found() {
+    let world = World::new().await;
+    // Bob uploaded it; alice holds no claim of her own.
+    let hash = world.storage.upload(&world.bob, b"bobs bytes", None).await;
+
+    let (status, _, body) = send(
+        world.app(&world.alice),
+        Method::POST,
+        FILES,
+        TOKEN,
+        &[("content-type", "application/json")],
+        Some(&create_body(world.root, "bobs.txt", &hash)),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let problem: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(problem["type"], "urn:stube:problem:not-found");
+    assert_eq!(
+        world.file_count(world.alice.household_id().unwrap()).await,
+        0
+    );
+}
+
+#[tokio::test]
+async fn create_without_core_write_scope_is_forbidden() {
+    let world = World::new().await;
+    let hash = world.storage.upload(&world.alice, b"scoped", None).await;
+    let scoped = principal_with(&world.alice, &["files:read", "files:write"]);
+
+    let (status, _, body) = send(
+        world.app(&scoped),
+        Method::POST,
+        FILES,
+        TOKEN,
+        &[("content-type", "application/json")],
+        Some(&create_body(world.root, "scoped.txt", &hash)),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let problem: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(problem["type"], "urn:stube:problem:forbidden");
+    assert_eq!(
+        world.file_count(world.alice.household_id().unwrap()).await,
+        0
+    );
+}
+
+#[tokio::test]
+async fn create_retry_with_same_key_creates_one_file() {
+    let world = World::new().await;
+    let hash = world.storage.upload(&world.alice, b"retried", None).await;
+    let body = create_body(world.root, "once.txt", &hash);
+
+    for _ in 0..2 {
+        let (status, _, body_bytes) = send(
+            world.app(&world.alice),
+            Method::POST,
+            FILES,
+            TOKEN,
+            &[
+                ("content-type", "application/json"),
+                ("idempotency-key", "\"create-once\""),
+            ],
+            Some(&body),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::CREATED,
+            "{}",
+            String::from_utf8_lossy(&body_bytes)
+        );
+    }
+
+    assert_eq!(
+        world.file_count(world.alice.household_id().unwrap()).await,
+        1
+    );
+}
+
+/// Creates `name` from a fresh upload and answers the file's UUID.
+async fn create_file(world: &World, name: &str, bytes: &[u8]) -> Uuid {
+    let hash = world.storage.upload(&world.alice, bytes, None).await;
+    let (status, _, body) = send(
+        world.app(&world.alice),
+        Method::POST,
+        FILES,
+        TOKEN,
+        &[("content-type", "application/json")],
+        Some(&create_body(world.root, name, &hash)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let item: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    item["id"]
+        .as_str()
+        .unwrap()
+        .rsplit(':')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap()
+}
+
+#[tokio::test]
+async fn create_with_on_conflict_replace_keeps_the_id() {
+    let world = World::new().await;
+    let id = create_file(&world, "notes.txt", b"first").await;
+    let replacement = world.storage.upload(&world.alice, b"second", None).await;
+    let mut body: serde_json::Value =
+        serde_json::from_slice(&create_body(world.root, "notes.txt", &replacement)).unwrap();
+    body["on_conflict"] = serde_json::json!("replace");
+
+    let (status, _, response) = send(
+        world.app(&world.alice),
+        Method::POST,
+        FILES,
+        TOKEN,
+        &[("content-type", "application/json")],
+        Some(body.to_string().as_bytes()),
+    )
+    .await;
+
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&response)
+    );
+    let item: serde_json::Value = serde_json::from_slice(&response).unwrap();
+    // The same file, with new content: no second row, and the old blob is released.
+    assert_eq!(uuid_of(item["id"].as_str().unwrap()), id);
+    assert_eq!(item["content_version"], 2);
+    assert_eq!(item["size"], 6);
+    assert_eq!(
+        world.file_count(world.alice.household_id().unwrap()).await,
+        1
+    );
+    let refs = world.refs(world.alice.household_id().unwrap()).await;
+    assert_eq!(refs.len(), 1);
+    assert_eq!(refs[0].0, id);
+}
+
+#[tokio::test]
+async fn replace_releases_previous_blob() {
+    let world = World::new().await;
+    let id = create_file(&world, "notes.txt", b"first").await;
+    let replacement = world.storage.upload(&world.alice, b"second", None).await;
+
+    let (status, _, body) = send(
+        world.app(&world.alice),
+        Method::PUT,
+        &format!("/api/files/v1/files/{id}/content"),
+        TOKEN,
+        &[("content-type", "application/json")],
+        Some(&replace_body(&replacement)),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let item: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(item["blake3"], replacement.to_string());
+    assert_eq!(item["content_version"], 2);
+    assert_eq!(item["size"], 6);
+    // Only the new blob is referenced now.
+    let refs = world.refs(world.alice.household_id().unwrap()).await;
+    assert_eq!(refs.len(), 1);
+    assert_eq!(refs[0].0, id);
+    assert!(refs[0].1.as_deref().unwrap().ends_with("/notes.txt"));
+}
+
+#[tokio::test]
+async fn replace_with_stale_etag_is_412() {
+    let world = World::new().await;
+    let id = create_file(&world, "notes.txt", b"first").await;
+    let replacement = world.storage.upload(&world.alice, b"second", None).await;
+
+    let (status, _, body) = send(
+        world.app(&world.alice),
+        Method::PUT,
+        &format!("/api/files/v1/files/{id}/content"),
+        TOKEN,
+        &[("content-type", "application/json"), ("if-match", "\"7\"")],
+        Some(&replace_body(&replacement)),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::PRECONDITION_FAILED);
+    let problem: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(problem["type"], "urn:stube:problem:precondition-failed");
+    // Nothing moved: the old blob is still the file's.
+    let refs = world.refs(world.alice.household_id().unwrap()).await;
+    assert_eq!(refs.len(), 1);
+    assert_eq!(refs[0].0, id);
+}
+
+#[tokio::test]
+async fn replace_without_view_on_the_parent_returns_no_parent() {
+    let world = World::new().await;
+    let id = create_file(&world, "shared.txt", b"first").await;
+    // Alice keeps `edit` on the file through a direct grant while the root stops being
+    // hers, so she cannot view the folder the file sits in (files design D27).
+    let mut tx = begin(world.db.db(), world.alice.household_id().unwrap()).await;
+    revoke(
+        &mut tx,
+        &world.alice,
+        vec![(folder(world.root), "owner", account_of(&world.alice))],
+    )
+    .await;
+    grant(
+        &mut tx,
+        &world.alice,
+        vec![(file(id), "editor", account_of(&world.alice))],
+    )
+    .await;
+    tx.commit().await.unwrap();
+    let replacement = world.storage.upload(&world.alice, b"second", None).await;
+
+    let (status, _, response) = send(
+        world.app(&world.alice),
+        Method::PUT,
+        &format!("/api/files/v1/files/{id}/content"),
+        TOKEN,
+        &[("content-type", "application/json")],
+        Some(&replace_body(&replacement)),
+    )
+    .await;
+
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&response)
+    );
+    let item: serde_json::Value = serde_json::from_slice(&response).unwrap();
+    // The parent folder's id is not the caller's to learn.
+    assert_eq!(item["parent"], serde_json::Value::Null);
+    // ...and the stat route agrees.
+    let (status, _, stat) = request(
+        world.app(&world.alice),
+        Method::GET,
+        &format!("/api/files/v1/nodes/{id}"),
+        TOKEN,
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let stat: serde_json::Value = serde_json::from_slice(&stat).unwrap();
+    assert_eq!(stat["parent"], serde_json::Value::Null);
+}
+
+#[tokio::test]
+async fn replace_external_file_is_read_only() {
+    let world = World::new().await;
+    let id = Uuid::now_v7();
+    let mut tx = begin(world.db.db(), world.alice.household_id().unwrap()).await;
+    let space: Uuid = sqlx::query_scalar(
+        "SELECT space_id FROM m_files.nodes \
+         WHERE household_id = core.current_household() AND id = $1",
+    )
+    .bind(world.root)
+    .fetch_one(tx.conn())
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO m_files.nodes (household_id, id, kind, space_id, parent_id, name, name_key, \
+         origin, mount_id, ext_path, ext_dev, ext_ino, ext_mtime_ns) \
+         VALUES (core.current_household(), $1, 'file', $2, $3, 'movie.mkv', 'movie.mkv', \
+         'external', $4, '', 1, 1, 1)",
+    )
+    .bind(id)
+    .bind(space)
+    .bind(world.root)
+    .bind(Uuid::now_v7())
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    grant(
+        &mut tx,
+        &world.alice,
+        vec![
+            (file(id), "parent", parent_of(world.root)),
+            (file(id), "editor", account_of(&world.alice)),
+        ],
+    )
+    .await;
+    tx.commit().await.unwrap();
+    let replacement = world.storage.upload(&world.alice, b"new", None).await;
+
+    let (status, _, body) = send(
+        world.app(&world.alice),
+        Method::PUT,
+        &format!("/api/files/v1/files/{id}/content"),
+        TOKEN,
+        &[("content-type", "application/json")],
+        Some(&replace_body(&replacement)),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let problem: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(problem["type"], "urn:stube:problem:files:read-only");
+}
+
+#[tokio::test]
+async fn server_side_write_over_quota_is_insufficient_storage_and_creates_nothing() {
+    let world = World::new().await;
+    let storage = Storage::with_account_quota(world.db.db(), 3);
+    let ctx = context_with(world.db.db(), storage.handle());
+
+    let body: stube_sdk::ByteStream = Box::pin(futures_util::stream::iter([Ok(
+        bytes::Bytes::from(vec![7_u8; 5]),
+    )]));
+    let error = stube_files::uploads::write(
+        &ctx,
+        &world.alice,
+        world.root,
+        "too-big.bin",
+        None,
+        OnConflict::Fail,
+        body,
+    )
+    .await
+    .unwrap_err();
+
+    assert_eq!(error.type_uri(), "urn:stube:problem:insufficient-storage");
+    assert_eq!(
+        world.file_count(world.alice.household_id().unwrap()).await,
+        0
+    );
+    assert_eq!(
+        world.refs(world.alice.household_id().unwrap()).await,
+        Vec::new()
+    );
+}

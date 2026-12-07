@@ -16,7 +16,7 @@ use http::{Method, StatusCode};
 use stube_db::testing::TestDb;
 use stube_sdk::authz::ObjectRef;
 use stube_sdk::scope::HouseholdTx;
-use stube_sdk::{HouseholdId, Principal};
+use stube_sdk::{Blobs, HouseholdId, Principal};
 use uuid::Uuid;
 
 /// The bearer token every test app accepts.
@@ -58,12 +58,8 @@ async fn grant_owned(tx: &mut HouseholdTx, alice: &Principal, root: Uuid, chain:
 
 /// The app `principal` uses over `db`, whose blob store serves `blobs`.
 fn app_for(db: &TestDb, blobs: &Arc<FakeBlobs>, principal: &Principal) -> axum::Router {
-    app(
-        db,
-        context_with(db.db(), Arc::clone(blobs)),
-        principal.clone(),
-        TOKEN,
-    )
+    let blobs: Arc<dyn Blobs> = blobs.clone();
+    app(db, context_with(db.db(), blobs), principal.clone(), TOKEN)
 }
 
 fn path(id: Uuid) -> String {

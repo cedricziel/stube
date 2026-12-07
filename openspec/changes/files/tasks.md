@@ -61,9 +61,9 @@ Requires: api-gateway group 3 ("stube-gateway: route table and mounts (scope `se
 
 Requires: blob-storage group 5 ("Reference, release and charges"), blob-storage group 10 ("Resumable uploads: completion and quotas").
 
-- [ ] 8.1 Implement `POST /files` with `Grant::Claim`, media type selection and `on_conflict`; prove with `upload_then_create_references_blob`, `create_with_unclaimed_hash_is_not_found`, `create_without_core_write_scope_is_forbidden` and `create_retry_with_same_key_creates_one_file`
-- [ ] 8.2 Implement `PUT /files/{id}/content` and `replace` conflicts (release old blob, bump `content_version`); prove with `replace_releases_previous_blob`, `replace_with_stale_etag_is_412` and `replace_external_file_is_read_only`
-- [ ] 8.3 Implement the server-side write helper (`Blobs::put` + `Grant::Receipt`) used by MCP and WebDAV; prove with `server_side_write_over_quota_is_insufficient_storage_and_creates_nothing`
+- [x] 8.1 Implement `POST /files` with `Grant::Claim`, media type selection and `on_conflict`; prove with `upload_then_create_references_blob`, `create_with_unclaimed_hash_is_not_found`, `create_without_core_write_scope_is_forbidden` and `create_retry_with_same_key_creates_one_file`
+- [x] 8.2 Implement `PUT /files/{id}/content` and `replace` conflicts (release old blob, bump `content_version`); prove with `replace_releases_previous_blob`, `replace_with_stale_etag_is_412` and `replace_external_file_is_read_only`
+- [x] 8.3 Implement the server-side write helper (`Blobs::put` + `Grant::Receipt`) used by MCP and WebDAV; prove with `server_side_write_over_quota_is_insufficient_storage_and_creates_nothing`
 
 ## 9. Downloads and archives
 

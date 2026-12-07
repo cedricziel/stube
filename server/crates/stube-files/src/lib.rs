@@ -10,6 +10,7 @@ pub mod names;
 pub mod nodes;
 pub mod spaces;
 pub mod tree;
+pub mod uploads;
 
 use stube_sdk::{
     BoxFuture, Capability, Contributions, Manifest, Migration, Module, ModuleCtx, ModuleError,
@@ -55,6 +56,9 @@ impl Module for Files {
             contributions.add(route);
         }
         for route in download::routes() {
+            contributions.add(route);
+        }
+        for route in uploads::routes() {
             contributions.add(route);
         }
         Ok(())
