@@ -109,6 +109,25 @@ impl Api {
         principal: &Principal,
         ids: &[GlobalId],
     ) -> Result<ResolveResult, Problem> {
+        let (items, not_found) = self.resolve_summaries(principal, ids).await?;
+        Ok(ResolveResult {
+            items: items.into_iter().map(SummaryDto::from).collect(),
+            not_found: not_found.iter().map(ToString::to_string).collect(),
+        })
+    }
+
+    /// [`Api::resolve`] without the transport shape: the summaries of the ids the
+    /// caller may view, and every other ID, both in request order. The sharing service
+    /// reads it to show and validate objects.
+    ///
+    /// # Errors
+    ///
+    /// As [`Api::resolve`].
+    pub async fn resolve_summaries(
+        &self,
+        principal: &Principal,
+        ids: &[GlobalId],
+    ) -> Result<(Vec<ObjectSummary>, Vec<GlobalId>), Problem> {
         let scope = TxScope::from_principal(principal)?;
         let mut by_type: BTreeMap<String, Vec<GlobalId>> = BTreeMap::new();
         for id in ids {
@@ -187,14 +206,15 @@ impl Api {
                 Err(error) => return Err(internal(&error)),
             }
         }
-        let mut result = ResolveResult::default();
+        let mut items = Vec::new();
+        let mut not_found = Vec::new();
         for id in ids {
             match summaries.get(id) {
-                Some(summary) => result.items.push(SummaryDto::from(summary.clone())),
-                None => result.not_found.push(id.to_string()),
+                Some(summary) => items.push(summary.clone()),
+                None => not_found.push(id.clone()),
             }
         }
-        Ok(result)
+        Ok((items, not_found))
     }
 
     /// The ids `principal` may view, with one batch check in the request's household.

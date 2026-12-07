@@ -49,6 +49,14 @@ class CoreApi {
   Future<void> createPersonalAccessToken() =>
       _client.post<void>('/api/v1/me/tokens');
 
+  /// createShare
+  Future<ShareItem> createShare({required ShareRequest body}) =>
+      _client.post<ShareItem>(
+        '/api/v1/shares',
+        body: body.toJson(),
+        decode: (json) => ShareItem.fromJson(json as Map<String, dynamic>),
+      );
+
   /// createUpload
   Future<void> createUpload() => _client.post<void>('/api/v1/uploads');
 
@@ -174,6 +182,40 @@ class CoreApi {
   Future<void> listPersonalAccessTokens() =>
       _client.get<void>('/api/v1/me/tokens');
 
+  /// listShares
+  Future<SharesPage> listShares({
+    String? object,
+    String? subject,
+    String? cursor,
+    int? limit,
+  }) => _client.get<SharesPage>(
+    '/api/v1/shares',
+    query: {
+      'object': object?.toString(),
+      'subject': subject?.toString(),
+      'cursor': cursor?.toString(),
+      'limit': limit?.toString(),
+    },
+    decode: (json) => SharesPage.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// listShares, all pages.
+  Stream<ShareItem> listSharesAll({
+    String? object,
+    String? subject,
+    String? cursor,
+    int? limit,
+  }) => _client.pages(
+    '/api/v1/shares',
+    query: {
+      'object': object?.toString(),
+      'subject': subject?.toString(),
+      'cursor': cursor?.toString(),
+      'limit': limit?.toString(),
+    },
+    item: (json) => ShareItem.fromJson(json as Map<String, dynamic>),
+  );
+
   /// listStorageQuotas
   Future<void> listStorageQuotas() =>
       _client.get<void>('/api/v1/storage/quotas');
@@ -204,6 +246,10 @@ class CoreApi {
   /// revokePersonalAccessToken
   Future<void> revokePersonalAccessToken({required String id}) =>
       _client.delete<void>('/api/v1/me/tokens/${id}');
+
+  /// revokeShare
+  Future<void> revokeShare({required String id}) =>
+      _client.delete<void>('/api/v1/shares/${id}');
 
   /// setAccountQuota
   Future<void> setAccountQuota({required String accountId}) =>

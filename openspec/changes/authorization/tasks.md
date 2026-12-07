@@ -64,9 +64,9 @@ Each `##` group is one PR (< ~500 changed lines). This is change 4; groups 1–1
 
 ## 10. REST: shares
 
-- [ ] 10.1 `POST /api/v1/shares` with object resolution via `ObjectResolver`, subject validation, role validation, no-escalation rule, one-role replacement; test first: `shares::tests::share_with_account_grants_edit`, `household_members_audience_excludes_guests`, `nonexistent_object_404_for_admin`, `invisible_object_404`, `non_member_subject_400`, `unknown_role_400`, `viewer_granting_editor_403`, `no_share_permission_403`, `promote_viewer_to_editor_keeps_id_and_audits_both`, `past_expiry_400`, `retried_share_with_same_key_replays`.
-- [ ] 10.2 `GET /api/v1/shares?object=` and `?subject=me` (sealed cursors, disabled modules omitted) and `DELETE /api/v1/shares/{id}` (share-role, non-link tuples only); test first: `shares::tests::owner_lists_two_shares`, `viewer_listing_shares_403`, `shared_via_group_appears_for_me`, `others_direct_shares_hidden`, `recipient_leaves_share_204`, `unrelated_revoke_404`, `structural_tuple_delete_404`, `retried_revoke_with_same_key_replays_204`.
-- [ ] 10.3 Regenerate `server/openapi.json` and the Dart client `stube_api` (`make api-client`); no apps exist yet to update; verify `make api-check` passes.
+- [x] 10.1 `POST /api/v1/shares` with object resolution via `ObjectResolver`, subject validation, role validation, no-escalation rule, one-role replacement; test first: `shares::tests::share_with_account_grants_edit`, `household_members_audience_excludes_guests`, `nonexistent_object_404_for_admin`, `invisible_object_404`, `non_member_subject_400`, `unknown_role_400`, `viewer_granting_editor_403`, `no_share_permission_403`, `promote_viewer_to_editor_keeps_id_and_audits_both`, `past_expiry_400`, `retried_share_with_same_key_replays`.
+- [x] 10.2 `GET /api/v1/shares?object=` and `?subject=me` (sealed cursors, disabled modules omitted) and `DELETE /api/v1/shares/{id}` (share-role, non-link tuples only); test first: `shares::tests::owner_lists_two_shares`, `viewer_listing_shares_403`, `shared_via_group_appears_for_me`, `others_direct_shares_hidden`, `recipient_leaves_share_204`, `unrelated_revoke_404`, `structural_tuple_delete_404`, `retried_revoke_with_same_key_replays_204`.
+- [x] 10.3 Regenerate `server/openapi.json` and the Dart client `stube_api` (`make api-client`); no apps exist yet to update; verify `make api-check` passes.
 
 ## 11. Share links: create, list, revoke
 

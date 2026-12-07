@@ -191,3 +191,85 @@ impl stube_sdk::Cursors for TestCursors {
         Ok(sealed["keyset"].take())
     }
 }
+
+/// The core's context over `fx`'s database, with `disabled` modules off.
+pub(crate) fn context(fx: &Fixture, disabled: &[&'static str]) -> stube_sdk::ModuleCtx {
+    use std::sync::Arc;
+
+    use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics};
+    use stube_sdk::{Capability, Manifest, SharedMetrics};
+
+    let manifest = Manifest::new(stube_sdk::CORE_ID, "0.0.0")
+        .contract("^1")
+        .capabilities(&[Capability::Db]);
+    let source: Arc<dyn TxSource> =
+        Arc::new(ModuleTxSource::new(fx.db().clone(), stube_sdk::CORE_ID).unwrap());
+    ModuleCtxBuilder::new(
+        &manifest,
+        serde_json::Value::Null,
+        ModuleMetrics::new(stube_sdk::CORE_ID, Arc::new(SharedMetrics::default())),
+    )
+    .sealer(Arc::new(NoSealer))
+    .household_modules(Arc::new(Modules(disabled.to_vec())))
+    .cursors(Arc::new(TestCursors))
+    .tx_source(source)
+    .build()
+    .unwrap()
+}
+
+/// The household's modules: everything on unless listed.
+pub(crate) struct Modules(pub(crate) Vec<&'static str>);
+
+impl stube_sdk::household_modules::HouseholdModules for Modules {
+    fn is_enabled<'a>(
+        &'a self,
+        _: HouseholdId,
+        module: &'a str,
+    ) -> stube_sdk::BoxFuture<'a, Result<bool, stube_sdk::Problem>> {
+        Box::pin(async move { Ok(!self.0.contains(&module)) })
+    }
+
+    fn enabled_set(
+        &self,
+        _: HouseholdId,
+    ) -> stube_sdk::BoxFuture<'_, Result<std::collections::BTreeSet<String>, stube_sdk::Problem>>
+    {
+        Box::pin(async move {
+            Ok(["core", "files", "photos", "notes", "archive"]
+                .into_iter()
+                .filter(|module| !self.0.contains(module))
+                .map(str::to_owned)
+                .collect())
+        })
+    }
+}
+
+/// A sealer that refuses everything; tests do not seal through it.
+pub(crate) struct NoSealer;
+
+impl stube_sdk::sealer::KeyOps for NoSealer {
+    fn seal(&self, _: &[u8], _: &[u8]) -> Result<Vec<u8>, stube_sdk::sealer::SealError> {
+        Err(stube_sdk::sealer::SealError::Failed)
+    }
+    fn open(&self, _: &[u8], _: &[u8]) -> Result<Vec<u8>, stube_sdk::sealer::SealError> {
+        Err(stube_sdk::sealer::SealError::Invalid)
+    }
+    fn mac(&self, _: &[u8]) -> Vec<u8> {
+        Vec::new()
+    }
+    fn verify_mac(&self, _: &[u8], _: &[u8]) -> bool {
+        false
+    }
+}
+
+impl stube_sdk::sealer::Sealer for NoSealer {
+    fn seal(&self, _: &str, _: &[u8], _: &[u8]) -> Result<Vec<u8>, stube_sdk::sealer::SealError> {
+        Err(stube_sdk::sealer::SealError::Failed)
+    }
+    fn open(&self, _: &str, _: &[u8], _: &[u8]) -> Result<Vec<u8>, stube_sdk::sealer::SealError> {
+        Err(stube_sdk::sealer::SealError::Invalid)
+    }
+    fn derive(&self, _: &str, _: &[u8]) -> stube_sdk::sealer::DerivedKey {
+        stube_sdk::sealer::DerivedKey::new(std::sync::Arc::new(Self))
+    }
+}

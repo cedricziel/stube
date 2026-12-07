@@ -499,9 +499,10 @@ pub async fn serve(
     let services = shared_services(started, &registry, &modules_config, &metrics, engines);
     blobs_api.set(services.blobs.clone());
     set_household_modules_api(&household_modules, &services);
-    authz_http.set(stube_authz::http::Api::new(Arc::clone(
-        &services.authz_engine,
-    )));
+    authz_http.set(
+        stube_authz::http::Api::new(Arc::clone(&services.authz_engine))
+            .with_objects(Arc::new(ShareCatalog(services.objects.clone()))),
+    );
     objects.set(services.objects.clone());
     manifest.start(services.db.clone(), manifest_build);
     let mut started = Vec::new();
@@ -549,6 +550,22 @@ pub async fn serve(
     // Last: probes and scrapes keep working while the public listener drains.
     Admin::shutdown(admin).await;
     outcome
+}
+
+/// The object resolver service the share routes show and validate objects with.
+struct ShareCatalog(crate::objects::Api);
+
+impl stube_authz::shares::ShareObjects for ShareCatalog {
+    fn resolve<'a>(
+        &'a self,
+        principal: &'a stube_sdk::Principal,
+        ids: &'a [stube_sdk::GlobalId],
+    ) -> stube_sdk::BoxFuture<'a, Result<Vec<stube_sdk::ObjectSummary>, stube_sdk::Problem>> {
+        Box::pin(async move {
+            let (summaries, _) = self.0.resolve_summaries(principal, ids).await?;
+            Ok(summaries)
+        })
+    }
 }
 
 /// Fills the household-module routes' handle with the store, the module list and the core's

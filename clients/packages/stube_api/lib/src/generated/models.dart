@@ -3,6 +3,26 @@
 
 // ignore_for_file: type=lint
 
+/// Which roles a household audience covers.
+enum Audience {
+  members('members'),
+  everyone('everyone');
+
+  const Audience(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static Audience fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () => throw FormatException('Unknown Audience: $value'),
+  );
+
+  /// Encodes the wire value.
+  String toJson() => wire;
+}
+
 /// One audit entry.
 class AuditItem {
   const AuditItem({
@@ -365,6 +385,54 @@ class ModulesPage {
   };
 }
 
+/// One resolved object, as listings show it.
+class ObjectDto {
+  const ObjectDto({
+    required this.deepLink,
+    required this.icon,
+    required this.id,
+    this.mime,
+    this.subtitle,
+    required this.title,
+    required this.type_,
+    required this.updatedAt,
+    this.webUrl,
+  });
+
+  factory ObjectDto.fromJson(Map<String, dynamic> json) => ObjectDto(
+    deepLink: json['deep_link'] as String,
+    icon: json['icon'] as String,
+    id: json['id'] as String,
+    mime: json['mime'] == null ? null : json['mime'] as String,
+    subtitle: json['subtitle'] == null ? null : json['subtitle'] as String,
+    title: json['title'] as String,
+    type_: json['type'] as String,
+    updatedAt: json['updated_at'] as String,
+    webUrl: json['web_url'] == null ? null : json['web_url'] as String,
+  );
+
+  final String deepLink;
+  final String icon;
+  final String id;
+  final String? mime;
+  final String? subtitle;
+  final String title;
+  final String type_;
+  final String updatedAt;
+  final String? webUrl;
+  Map<String, dynamic> toJson() => {
+    'deep_link': deepLink,
+    'icon': icon,
+    'id': id,
+    if (mime != null) 'mime': mime!,
+    if (subtitle != null) 'subtitle': subtitle!,
+    'title': title,
+    'type': type_,
+    'updated_at': updatedAt,
+    if (webUrl != null) 'web_url': webUrl!,
+  };
+}
+
 /// An RFC 9457 problem document; extension members vary by type.
 class Problem {
   const Problem({
@@ -423,6 +491,107 @@ class ResolveResult {
   Map<String, dynamic> toJson() => {
     'items': items.map((item) => item.toJson()).toList(),
     'not_found': notFound.map((item) => item).toList(),
+  };
+}
+
+/// One share.
+class ShareItem {
+  const ShareItem({
+    this.audience,
+    required this.createdAt,
+    this.createdBy,
+    this.expiresAt,
+    required this.id,
+    required this.object,
+    required this.role,
+    required this.subject,
+  });
+
+  factory ShareItem.fromJson(Map<String, dynamic> json) => ShareItem(
+    audience: json['audience'] == null
+        ? null
+        : Audience.fromJson(json['audience'] as String),
+    createdAt: json['created_at'] as String,
+    createdBy: json['created_by'] == null ? null : json['created_by'] as String,
+    expiresAt: json['expires_at'] == null ? null : json['expires_at'] as String,
+    id: json['id'] as String,
+    object: ObjectDto.fromJson(json['object'] as Map<String, dynamic>),
+    role: json['role'] as String,
+    subject: json['subject'] as String,
+  );
+
+  final Audience? audience;
+  final String createdAt;
+  final String? createdBy;
+  final String? expiresAt;
+  final String id;
+  final ObjectDto object;
+  final String role;
+  final String subject;
+  Map<String, dynamic> toJson() => {
+    if (audience != null) 'audience': audience!.toJson(),
+    'created_at': createdAt,
+    if (createdBy != null) 'created_by': createdBy!,
+    if (expiresAt != null) 'expires_at': expiresAt!,
+    'id': id,
+    'object': object.toJson(),
+    'role': role,
+    'subject': subject,
+  };
+}
+
+/// The body of `POST /shares`.
+class ShareRequest {
+  const ShareRequest({
+    this.audience,
+    this.expiresAt,
+    required this.object,
+    required this.role,
+    required this.subject,
+  });
+
+  factory ShareRequest.fromJson(Map<String, dynamic> json) => ShareRequest(
+    audience: json['audience'] == null
+        ? null
+        : Audience.fromJson(json['audience'] as String),
+    expiresAt: json['expires_at'] == null ? null : json['expires_at'] as String,
+    object: json['object'] as String,
+    role: json['role'] as String,
+    subject: json['subject'] as String,
+  );
+
+  final Audience? audience;
+  final String? expiresAt;
+  final String object;
+  final String role;
+  final String subject;
+  Map<String, dynamic> toJson() => {
+    if (audience != null) 'audience': audience!.toJson(),
+    if (expiresAt != null) 'expires_at': expiresAt!,
+    'object': object,
+    'role': role,
+    'subject': subject,
+  };
+}
+
+/// One page of shares.
+class SharesPage {
+  const SharesPage({required this.items, this.nextCursor});
+
+  factory SharesPage.fromJson(Map<String, dynamic> json) => SharesPage(
+    items: (json['items'] as List<dynamic>)
+        .map((item) => ShareItem.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    nextCursor: json['next_cursor'] == null
+        ? null
+        : json['next_cursor'] as String,
+  );
+
+  final List<ShareItem> items;
+  final String? nextCursor;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    if (nextCursor != null) 'next_cursor': nextCursor!,
   };
 }
 
