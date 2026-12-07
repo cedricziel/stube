@@ -3,7 +3,9 @@ use serde::Serialize;
 use crate::BoxFuture;
 use crate::contributions::Contributions;
 use crate::ctx::ModuleCtx;
+use crate::ids::GlobalId;
 use crate::migration::Migration;
+use crate::problem::Problem;
 
 /// The module contract version this core implements. Additive changes bump the minor
 /// version, removals and signature changes the major (R49). 1.0.0 is the contract as of
@@ -237,5 +239,121 @@ pub trait Module: Send + Sync {
     /// Stops the module; modules stop in reverse startup order.
     fn stop(&self) -> BoxFuture<'_, ()> {
         Box::pin(async {})
+    }
+
+    /// Serves one MCP tool call for `action`; the host routes by the tool's owner.
+    ///
+    /// # Errors
+    ///
+    /// `not-found` for an action this module does not serve; the tool's own problem
+    /// otherwise.
+    fn call_tool<'a>(
+        &'a self,
+        _ctx: &'a dyn crate::mcp::ToolCallCtx,
+        _action: &'a str,
+        _args: serde_json::Value,
+    ) -> BoxFuture<'a, Result<serde_json::Value, Problem>> {
+        Box::pin(async { Err(Problem::core(crate::problem::CoreProblem::NotFound)) })
+    }
+
+    /// Reads one MCP resource this module owns.
+    ///
+    /// # Errors
+    ///
+    /// `not-found` for a resource this module does not own.
+    fn read_resource<'a>(
+        &'a self,
+        _ctx: &'a dyn crate::mcp::ToolCallCtx,
+        _id: GlobalId,
+    ) -> BoxFuture<'a, Result<crate::mcp::ResourceContents, Problem>> {
+        Box::pin(async { Err(Problem::core(crate::problem::CoreProblem::NotFound)) })
+    }
+
+    /// Renders one MCP prompt this module contributes.
+    ///
+    /// # Errors
+    ///
+    /// `not-found` for a prompt this module does not contribute.
+    fn get_prompt<'a>(
+        &'a self,
+        _ctx: &'a dyn crate::mcp::ToolCallCtx,
+        _action: &'a str,
+        _args: std::collections::BTreeMap<String, String>,
+    ) -> BoxFuture<'a, Result<Vec<crate::mcp::PromptMessage>, Problem>> {
+        Box::pin(async { Err(Problem::core(crate::problem::CoreProblem::NotFound)) })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use super::*;
+    use crate::mcp::ToolCallCtx;
+    use crate::principal::{Jti, PrincipalKind, Scopes};
+    use crate::scope::TxScope;
+    use crate::{HouseholdId, Principal};
+
+    struct Empty;
+
+    impl Module for Empty {
+        fn manifest(&self) -> Manifest {
+            Manifest::new("empty", "0.1.0").contract("^1")
+        }
+    }
+
+    struct Ctx {
+        principal: Principal,
+        scope: TxScope,
+        cancelled: AtomicBool,
+    }
+
+    impl ToolCallCtx for Ctx {
+        fn principal(&self) -> &Principal {
+            &self.principal
+        }
+
+        fn scope(&self) -> &TxScope {
+            &self.scope
+        }
+
+        fn progress(&self, _: f64, _: Option<f64>, _: Option<&str>) {}
+
+        fn is_cancelled(&self) -> bool {
+            self.cancelled.load(Ordering::SeqCst)
+        }
+    }
+
+    fn context() -> Ctx {
+        let household = HouseholdId::new();
+        let principal = Principal::mint(PrincipalKind::User, Jti::new("t"), Scopes::default())
+            .with_household_id(household);
+        Ctx {
+            principal,
+            scope: TxScope::for_job(household, "test"),
+            cancelled: AtomicBool::new(false),
+        }
+    }
+
+    #[tokio::test]
+    async fn module_without_contributions_reports_not_found_for_any_tool() {
+        let module = Empty;
+        let ctx = context();
+        let owner = GlobalId::from_parts("empty", "thing", uuid::Uuid::now_v7()).unwrap();
+
+        for problem in [
+            module
+                .call_tool(&ctx, "anything", serde_json::json!({}))
+                .await
+                .unwrap_err(),
+            module.read_resource(&ctx, owner).await.unwrap_err(),
+            module
+                .get_prompt(&ctx, "anything", BTreeMap::new())
+                .await
+                .unwrap_err(),
+        ] {
+            assert_eq!(problem.type_uri(), "urn:stube:problem:not-found");
+        }
     }
 }

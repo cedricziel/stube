@@ -6,9 +6,9 @@ All dependencies are earlier changes (core-foundation, api-gateway, identity, au
 
 ## 1. Contribution contract in stube-sdk
 
-- [ ] 1.1 Add `stube-sdk::mcp`: `ToolSpec`, `ToolAnnotations`, `Exposure`, `OutputTrust`, `ResourceSpec`, `PromptSpec` and `ParityExemption`, all `#[non_exhaustive]` with builders and registered as `Contributions` types; failing test `mcp::tests::tool_spec_builder_requires_all_annotations`.
-- [ ] 1.2 Add `Module::call_tool`, `read_resource` and `get_prompt` (`BoxFuture`) with default bodies that return `not-found`, and `ToolCallCtx`; failing test `module::tests::module_without_contributions_reports_not_found_for_any_tool`.
-- [ ] 1.3 Add the `ConsentExtension` trait (`applies_to`, `needs_consent(account, client, household)`, `sections`, `on_granted`) and its types; failing test `consent::tests::extension_applies_only_to_its_resource`.
+- [x] 1.1 Add `stube-sdk::mcp`: `ToolSpec`, `ToolAnnotations`, `Exposure`, `OutputTrust`, `ResourceSpec`, `PromptSpec` and `ParityExemption`, all `#[non_exhaustive]` with builders and registered as `Contributions` types; failing test `mcp::tests::tool_spec_builder_requires_all_annotations`.
+- [x] 1.2 Add `Module::call_tool`, `read_resource` and `get_prompt` (`BoxFuture`) with default bodies that return `not-found`, and `ToolCallCtx`; failing test `module::tests::module_without_contributions_reports_not_found_for_any_tool`.
+- [x] 1.3 Add the `ConsentExtension` trait (`applies_to`, `needs_consent(account, client, household)`, `sections`, `on_granted`) and its types; failing test `consent::tests::extension_applies_only_to_its_resource`.
 
 ## 2. Contribution validation and transport skeleton (disabled by default)
 

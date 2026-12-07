@@ -18,6 +18,7 @@ pub mod icons;
 pub mod idempotency;
 pub mod ids;
 pub mod jobs;
+pub mod mcp;
 mod migration;
 mod module;
 pub mod page;
