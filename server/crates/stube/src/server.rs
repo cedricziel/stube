@@ -547,12 +547,6 @@ pub async fn serve(
     let services = shared_services(started, &registry, &modules_config, &metrics, engines);
     blobs_api.set(services.blobs.clone());
     set_household_modules_api(&household_modules, &services);
-    authz_http.set(
-        stube_authz::http::Api::new(Arc::clone(&services.authz_engine))
-            .with_objects(Arc::new(ShareCatalog(services.objects.clone())))
-            .with_public_url(core.public_url.as_str().trim_end_matches('/').to_owned())
-            .with_db(services.db.clone()),
-    );
     objects.set(services.objects.clone());
     manifest.start(services.db.clone(), manifest_build);
     let mut started = Vec::new();
@@ -586,6 +580,15 @@ pub async fn serve(
             return Err(error.into());
         }
     };
+    if let Some((identity, _)) = &identity {
+        authz_http.set(
+            stube_authz::http::Api::new(Arc::clone(&services.authz_engine))
+                .with_objects(Arc::new(ShareCatalog(services.objects.clone())))
+                .with_public_url(core.public_url.as_str().trim_end_matches('/').to_owned())
+                .with_db(services.db.clone())
+                .with_link_issuer(identity.link_token_issuer()),
+        );
+    }
     let sweepers = stube_gateway::Sweepers::spawn(&services.db);
     if !*signalled.borrow() {
         readiness.set_ready();
@@ -934,6 +937,10 @@ async fn start_identity(
         clock.clone(),
     )
     .await?;
+    identity.attach_link_lookup(Arc::new(stube_authz::links::LinkStore::new(
+        services.db.clone(),
+        services.authz_engine.schema_arc(),
+    )));
     let bff = stube_web::BffServices::new(
         services.db.clone(),
         Arc::clone(&services.sealer),

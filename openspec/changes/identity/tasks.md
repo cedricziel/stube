@@ -163,7 +163,7 @@ Requires: authorization group 7 ("Membership hooks, wiring and performance gate"
 
 Requires: authorization group 1 ("Contracts in stube-sdk", adds `LinkTokenIssuer`); authorization group 12 ("Share links: redemption", implements `LinkLookup`)
 
-- [ ] 25.1 `impl LinkTokenIssuer` and `/api` verifier support for `kind=link` via `LinkLookup::lookup`; `/mcp` verifier rejects link tokens; prove with `tests/link_tokens.rs::issued_token_verifies_as_link_principal`, `tests/link_tokens.rs::revoked_link_token_is_401`, `tests/link_tokens.rs::link_token_rejected_at_mcp` and `stube` test `auth::tests::revoked_link_token_is_401_on_next_request`
+- [x] 25.1 `impl LinkTokenIssuer` and `/api` verifier support for `kind=link` via `LinkLookup::lookup`; `/mcp` verifier rejects link tokens; prove with `tests/link_tokens.rs::issued_token_verifies_as_link_principal`, `tests/link_tokens.rs::revoked_link_token_is_401`, `tests/link_tokens.rs::link_token_rejected_at_mcp` and `stube` test `auth::tests::revoked_link_token_is_401_on_next_request`
 
 ## 26. MCP consent extension
 

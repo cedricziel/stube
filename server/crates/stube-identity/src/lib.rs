@@ -418,6 +418,18 @@ impl Identity {
         self.verifiers.verifier(resource)
     }
 
+    /// Makes the `/api` verifier accept link tokens, using authorization's lookup
+    /// (R61). Later calls change nothing.
+    pub fn attach_link_lookup(&self, links: std::sync::Arc<dyn stube_sdk::LinkLookup>) {
+        self.verifiers.attach_link_lookup(links);
+    }
+
+    /// The issuer of link tokens (`LinkTokenIssuer`), for the redeem route.
+    #[must_use]
+    pub fn link_token_issuer(&self) -> std::sync::Arc<dyn stube_sdk::LinkTokenIssuer> {
+        std::sync::Arc::new(self.verifiers.clone())
+    }
+
     /// The HTTP Basic verifier for app passwords, wired only into the protocol routes
     /// under `/dav/` (design.md §4).
     #[must_use]
