@@ -5,7 +5,7 @@ use stube_db::migrate::MigrationSource;
 use stube_sdk::Migration;
 
 /// The migrations of `core/jobs`, applied after `core/db`.
-const MIGRATIONS: [Migration; 3] = [
+const MIGRATIONS: [Migration; 4] = [
     Migration {
         version: 1,
         name: "jobs",
@@ -21,6 +21,11 @@ const MIGRATIONS: [Migration; 3] = [
         name: "events",
         sql: include_str!("../migrations/0003_events.sql"),
     },
+    Migration {
+        version: 4,
+        name: "event_backfill",
+        sql: include_str!("../migrations/0004_event_backfill.sql"),
+    },
 ];
 
 /// The job and event tables' migrations, tracked as `core/jobs` in schema `core`.
@@ -29,6 +34,7 @@ pub fn migrations() -> MigrationSource {
     MigrationSource::core("jobs", &MIGRATIONS)
 }
 
+pub mod backfill;
 mod enqueue;
 pub mod events;
 pub mod lanes;

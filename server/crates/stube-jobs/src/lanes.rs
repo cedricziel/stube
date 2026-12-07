@@ -92,7 +92,8 @@ pub async fn claim_lanes(
     let rows: Vec<(String, HouseholdId, i64, i64, Uuid)> = sqlx::query_as(
         "WITH due AS ( \
            SELECT subscriber, household_id FROM core.event_lanes \
-           WHERE subscriber = $1 AND position < target AND next_attempt_at <= now() \
+           WHERE subscriber = $1 AND position < target AND backfill_state = 'none' \
+             AND next_attempt_at <= now() \
              AND (lease_expires_at IS NULL OR lease_expires_at < now()) \
            ORDER BY next_attempt_at LIMIT $2 FOR UPDATE SKIP LOCKED) \
          UPDATE core.event_lanes l \

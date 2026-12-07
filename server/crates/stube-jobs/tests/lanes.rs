@@ -345,6 +345,25 @@ async fn router_creates_lane_per_household_with_matching_events() {
 }
 
 #[tokio::test]
+async fn lane_loop_skips_lanes_in_backfill() {
+    let _guard = SERIAL.lock().await;
+    let fx = Fixture::new().await;
+    let (household, _) = ready(&fx, Arc::new(Recorder::new())).await;
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    sqlx::query(
+        "UPDATE core.event_lanes SET backfill_state = 'pending' \
+         WHERE subscriber = 'files.indexer' AND household_id = $1",
+    )
+    .bind(household)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    assert_eq!(claim(&fx, "files.indexer", 1).await, Vec::<Lane>::new());
+}
+
+#[tokio::test]
 async fn last_seen_refreshed_while_running() {
     let _guard = SERIAL.lock().await;
     let fx = Fixture::new().await;
