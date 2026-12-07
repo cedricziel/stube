@@ -260,6 +260,10 @@ mod tests {
             Arc::new(super::authz_engine(&collected.contributions).unwrap());
         let event_types =
             stube_jobs::events::EventTypes::from_contributions(&collected.contributions);
+        let dead_lettered = event_types
+            .get(stube_jobs::events::DEAD_LETTERED)
+            .expect("the core declares `job.dead-lettered`");
+        assert_eq!(dead_lettered.module, stube_sdk::CORE_ID);
         let services = super::SharedServices {
             household_modules: Arc::new(HouseholdModulesStore::new(db.clone(), [])),
             db: db.clone(),
