@@ -1,6 +1,7 @@
 import { fireEvent, waitFor } from "@testing-library/dom";
 import { afterEach, describe, expect, it } from "vitest";
 import { mount } from "../src/index.ts";
+import type { FileNode } from "../src/api.ts";
 import {
   HOME,
   SPACES,
@@ -44,6 +45,21 @@ const names = (el: HTMLElement): string[] =>
   );
 
 describe("Files bundle", () => {
+  it("ancestor_without_availability_is_not_an_unavailable_disk", async () => {
+    // `/nodes/{id}/path` returns id, kind and name only; ancestors have no
+    // `available` field. That must not read as an unavailable mount.
+    const ancestors = [
+      { id: HOME, kind: "folder", name: "Home" },
+    ] as unknown as readonly FileNode[];
+    const a = open(`/folder/${PHOTOS.id}`, {
+      ...SPACES,
+      ...folder(PHOTOS, [node(fileId(5), "beach.jpg")], ancestors),
+    });
+
+    await waitFor(() => expect(names(a.el)).toEqual(["beach.jpg"]));
+    expect(a.el.textContent).not.toContain("disk of this folder is unavailable");
+  });
+
   it("two_windows_keep_independent_state", async () => {
     const a = open(`/folder/${PHOTOS.id}`);
     const b = open(`/folder/${DOCS.id}`);

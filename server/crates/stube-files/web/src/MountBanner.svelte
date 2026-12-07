@@ -17,7 +17,7 @@
   } = $props();
 
   const admin = untrack(() => isAdmin(ctx.session));
-  const unavailable = $derived(trail.some((node) => !node.available));
+  const unavailable = $derived(trail.some((node) => node.available === false));
   let mount = $state<Mount | null>(null);
   let busy = $state(false);
   /** The mount of the shown external folders, if any. */
