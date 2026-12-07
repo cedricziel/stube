@@ -1,0 +1,20 @@
+[package]
+name = "stube-dav"
+description = "WebDAV XML and header helpers for the Stube Files module."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[package.metadata.stube]
+kind = "helper"
+
+[dependencies]
+http = "1.6.0"
+quick-xml = "0.41.0"
+thiserror = "2.0.21"
+
+[lints]
+workspace = true

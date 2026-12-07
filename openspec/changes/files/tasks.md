@@ -155,8 +155,8 @@ Requires: mcp-host group 9 ("Confirmation of destructive tools"), mcp-host group
 
 ## 20. WebDAV XML helpers
 
-- [ ] 20.1 Add PROPFIND, PROPPATCH and LOCK request parsing to `stube-dav` (bounded XML size and depth, no external entities); prove with `propfind_parses_allprop_propname_and_prop`, `xml_with_doctype_is_rejected` and `xml_over_1_mib_is_rejected`
-- [ ] 20.2 Add the multistatus and `DAV:error` writers; prove with `multistatus_escapes_hrefs_and_names` and `error_body_contains_precondition_element`
+- [x] 20.1 Add PROPFIND, PROPPATCH and LOCK request parsing to `stube-dav` (bounded XML size and depth, no external entities); prove with `propfind_parses_allprop_propname_and_prop`, `xml_with_doctype_is_rejected` and `xml_over_1_mib_is_rejected`
+- [x] 20.2 Add the multistatus and `DAV:error` writers; prove with `multistatus_escapes_hrefs_and_names` and `error_body_contains_precondition_element`
 
 ## 21. WebDAV read methods
 
