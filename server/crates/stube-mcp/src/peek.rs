@@ -36,8 +36,8 @@ pub struct HeaderLayer {
     pub tools: Arc<crate::limits::KeyedLimit>,
     /// Tool calls of one account, across its clients.
     pub account_tools: Arc<crate::limits::KeyedLimit>,
-    /// The scopes each contributed tool requires, by its full name.
-    pub catalog: Arc<std::collections::HashMap<String, Vec<String>>>,
+    /// The tools and the scopes they require.
+    pub catalog: Arc<crate::catalog::Catalog>,
 }
 
 /// Reads the body once, checks the protocol headers against it, and hands the rebuilt
@@ -126,21 +126,19 @@ fn insufficient_scope(
     peek: &RpcPeek,
 ) -> Option<Response> {
     let principal = extensions.get::<stube_sdk::Principal>()?;
-    let required = layer.catalog.get(peek.name.as_deref()?)?;
-    let missing: Vec<&String> = required
+    let entry = layer.catalog.entry(peek.name.as_deref()?)?;
+    let missing: Vec<&str> = entry
+        .scopes()
         .iter()
-        .filter(|scope| !principal.scopes().has(scope))
+        .map(String::as_str)
+        .filter(|scope| !crate::catalog::satisfies(principal.scopes(), scope))
         .collect();
     if missing.is_empty() {
         return None;
     }
     let challenge = format!(
         "Bearer error=\"insufficient_scope\", scope=\"{}\"",
-        missing
-            .iter()
-            .map(|scope| scope.as_str())
-            .collect::<Vec<_>>()
-            .join(" ")
+        missing.join(" ")
     );
     let mut problem = Problem::core(CoreProblem::Forbidden);
     if let Ok(value) = HeaderValue::from_str(&challenge) {

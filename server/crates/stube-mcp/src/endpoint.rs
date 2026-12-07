@@ -2,8 +2,8 @@
 //! protocol versions, mounted behind the Origin/Host guard.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Instant;
 
 use axum::Router;
 use axum::extract::Request;
@@ -12,11 +12,17 @@ use axum::response::{IntoResponse, Response};
 use http::header::{ALLOW, HeaderValue, ORIGIN};
 use http::{Method, StatusCode};
 use rmcp::ServerHandler;
-use rmcp::model::{Implementation, ProtocolVersion, ServerCapabilities, ServerConfig};
+use rmcp::model::{
+    CacheScope, Implementation, ListToolsResult, PaginatedRequestParams, ProtocolVersion,
+    ServerCapabilities, ServerConfig, Tool, ToolAnnotations,
+};
+use rmcp::service::RequestContext;
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
-use stube_sdk::{CoreProblem, Problem};
+use rmcp::{ErrorData, RoleServer};
+use stube_sdk::{CoreProblem, Principal, Problem};
 
+use crate::catalog::{Catalog, Enablement, TTL_MS, View};
 use crate::config::McpConfig;
 
 /// The server's `name` in `initialize`, which `Mcp-Name` must echo.
@@ -26,16 +32,20 @@ pub const SERVER_NAME: &str = "stube";
 pub const VERSIONS: [ProtocolVersion; 2] =
     [ProtocolVersion::V_2026_07_28, ProtocolVersion::V_2025_11_25];
 
-/// The MCP server. Group 2 serves discovery only; tools arrive with their groups.
+/// The MCP server: discovery, and the tool catalog the request's scopes, household and
+/// approval narrow.
 #[derive(Debug, Clone)]
 pub struct StubeMcp {
     info: ServerConfig,
+    catalog: Arc<Catalog>,
+    enablement: Arc<Enablement>,
 }
 
 impl StubeMcp {
-    /// A server advertising tools, resources, prompts and subscriptions.
+    /// A server advertising tools, resources, prompts and subscriptions, listing
+    /// `catalog`'s tools for the modules `enablement` reports on.
     #[must_use]
-    pub fn new() -> Self {
+    pub fn new(catalog: Arc<Catalog>, enablement: Arc<Enablement>) -> Self {
         let capabilities = ServerCapabilities::builder()
             .enable_tools()
             .enable_resources()
@@ -46,13 +56,9 @@ impl StubeMcp {
             info: ServerConfig::new(capabilities)
                 .with_server_info(Implementation::new(SERVER_NAME, env!("CARGO_PKG_VERSION")))
                 .with_protocol_version(ProtocolVersion::V_2026_07_28),
+            catalog,
+            enablement,
         }
-    }
-}
-
-impl Default for StubeMcp {
-    fn default() -> Self {
-        Self::new()
     }
 }
 
@@ -64,19 +70,85 @@ impl ServerHandler for StubeMcp {
     fn supported_protocol_versions(&self) -> Cow<'static, [ProtocolVersion]> {
         Cow::Borrowed(&VERSIONS)
     }
+
+    async fn list_tools(
+        &self,
+        _: Option<PaginatedRequestParams>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<ListToolsResult, ErrorData> {
+        let (principal, approval) = request_parts(&context)?;
+        let household = principal
+            .household_id()
+            .ok_or_else(|| ErrorData::internal_error("the request has no household", None))?;
+        let enabled = self
+            .enablement
+            .enabled(household, Instant::now())
+            .await
+            .map_err(|_| {
+                ErrorData::internal_error("could not read the household's modules", None)
+            })?;
+        let view = View::new(
+            principal.scopes().clone(),
+            enabled,
+            approval.0.tool_snapshot.clone(),
+        );
+        let tools = self
+            .catalog
+            .list(&view)
+            .filter_map(|entry| entry.tool().map(|spec| tool(entry.name(), spec)))
+            .collect();
+        // D3: clients cache the list for five minutes, private to this token.
+        Ok(ListToolsResult::with_all_items(tools)
+            .with_ttl_ms(TTL_MS)
+            .with_cache_scope(CacheScope::Private))
+    }
+}
+
+/// The caller and approval the bearer layer attached to the HTTP request.
+fn request_parts(
+    context: &RequestContext<RoleServer>,
+) -> Result<(&Principal, &crate::auth::Approved), ErrorData> {
+    let parts = context
+        .extensions
+        .get::<http::request::Parts>()
+        .ok_or_else(|| ErrorData::internal_error("the request has no HTTP parts", None))?;
+    let principal = parts
+        .extensions
+        .get::<Principal>()
+        .ok_or_else(|| ErrorData::internal_error("the request is not authenticated", None))?;
+    let approval = parts
+        .extensions
+        .get::<crate::auth::Approved>()
+        .ok_or_else(|| ErrorData::internal_error("the request has no approval", None))?;
+    Ok((principal, approval))
+}
+
+/// One catalog entry as MCP describes it, with all four hints (design D3).
+fn tool(name: &str, spec: &stube_sdk::mcp::ToolSpec) -> Tool {
+    let input_schema = spec.input_schema.as_object().cloned().unwrap_or_default();
+    let mut tool = Tool::new(name.to_owned(), spec.description.clone(), input_schema)
+        .with_title(spec.title.clone())
+        .with_annotations(ToolAnnotations::from_raw(
+            Some(spec.title.clone()),
+            Some(spec.annotations.read_only),
+            Some(spec.annotations.destructive),
+            Some(spec.annotations.idempotent),
+            Some(spec.annotations.open_world),
+        ));
+    if let Some(output) = spec.output_schema.as_object().cloned() {
+        tool = tool.with_raw_output_schema(Arc::new(output));
+    }
+    tool
 }
 
 /// The `/mcp` router: the rmcp service behind the guard, ready to be nested at `/mcp`.
 ///
 /// `allowed_origins` is the server's own origin plus `[mcp].allowed_origins`.
-#[expect(
-    clippy::implicit_hasher,
-    reason = "the catalog is built once with the default hasher"
-)]
 pub fn router(
     config: &McpConfig,
     server_origin: &str,
-    catalog: Arc<HashMap<String, Vec<String>>>,
+    catalog: Arc<Catalog>,
+    enablement: Arc<Enablement>,
 ) -> Router {
     let mut allowed = vec![server_origin.to_owned()];
     allowed.extend(config.allowed_origins.iter().cloned());
@@ -93,8 +165,14 @@ pub fn router(
             .trim_start_matches("http://")
             .to_owned()
     }));
+    let catalog_for_service = Arc::clone(&catalog);
     let server = StreamableHttpService::new(
-        || Ok(StubeMcp::new()),
+        move || {
+            Ok(StubeMcp::new(
+                Arc::clone(&catalog_for_service),
+                Arc::clone(&enablement),
+            ))
+        },
         Arc::new(LocalSessionManager::default()),
         StreamableHttpServerConfig::default()
             .with_legacy_session_mode(true)
