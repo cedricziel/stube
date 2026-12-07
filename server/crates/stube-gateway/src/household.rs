@@ -147,7 +147,14 @@ impl HouseholdBinding {
 
     /// Whether `household` accepts `account`'s requests, from the cache when it is
     /// fresh. Failures are not cached.
-    async fn active(
+    ///
+    /// The gateway uses it per request; the MCP endpoint uses it for the same membership
+    /// rule (mcp-host design D2).
+    ///
+    /// # Errors
+    ///
+    /// `internal` when the status store fails.
+    pub async fn active(
         &self,
         household: HouseholdId,
         account: Option<AccountId>,

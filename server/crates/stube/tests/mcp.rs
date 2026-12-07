@@ -71,7 +71,7 @@ async fn discovery_document_lists_mcp_endpoint() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn mcp_endpoint_answers_initialize() {
+async fn mcp_endpoint_requires_an_agent_token() {
     let db = TestDb::new().await.unwrap();
     let dir = TempDir::new().unwrap();
     let (addr, _running) = start(&db, &dir).await;
@@ -87,6 +87,10 @@ async fn mcp_endpoint_answers_initialize() {
 
     let (status, response) = post(&addr, "/mcp", &body);
 
-    assert_eq!(status, 200, "{response}");
-    assert!(response.contains("\"protocolVersion\":\"2025-11-25\""));
+    assert_eq!(status, 401, "{response}");
+    assert!(
+        response.contains("resource_metadata=\"http://")
+            && response.contains("/.well-known/oauth-protected-resource/mcp"),
+        "{response}"
+    );
 }

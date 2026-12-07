@@ -4205,11 +4205,13 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
+ "futures-util",
  "http",
  "jsonschema",
  "rmcp",
  "serde",
  "serde_json",
+ "stube-gateway",
  "stube-sdk",
  "thiserror 2.0.21",
  "tokio",
