@@ -259,12 +259,13 @@ fn with_mcp(
     routes: axum::Router,
     mcp: &stube_mcp::config::McpConfig,
     core: &CoreConfig,
+    modules: &[&'static str],
 ) -> axum::Router {
     if mcp.enabled {
-        routes.nest(
-            "/mcp",
-            stube_mcp::endpoint::router(mcp, &core.public_url.origin().ascii_serialization()),
-        )
+        let origin = core.public_url.origin().ascii_serialization();
+        routes
+            .nest("/mcp", stube_mcp::endpoint::router(mcp, &origin))
+            .merge(stube_mcp::auth::router(&origin, modules))
     } else {
         routes
     }
@@ -391,10 +392,12 @@ pub async fn serve(
     // Requests still running when the shutdown timeout ends are dropped through this.
     let (abort, aborted) = tokio::sync::watch::channel(false);
     let (identity_pages, identity_routes) = page_routes(&web, bundles);
+    let modules: Vec<&'static str> = order.ids().filter(|id| *id != stube_sdk::CORE_ID).collect();
     let routes = with_mcp(
         app_routes(&health, identity_routes, &openapi, extra_routes),
         &mcp,
         &core,
+        &modules,
     );
     let (gateway, routes) = with_gateway_routes(routes);
     let app = abortable(
