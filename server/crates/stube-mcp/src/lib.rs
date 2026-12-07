@@ -4,6 +4,7 @@
 pub mod approvals;
 pub mod auth;
 pub mod config;
+pub mod consent;
 pub mod endpoint;
 pub mod limits;
 pub mod peek;
