@@ -57,7 +57,7 @@ export default defineConfig({
 
 ## Shared web components
 
-`@stube/ui` (client-architecture design D20) holds the shared Svelte components. Each one follows its WAI-ARIA Authoring Practices pattern and takes its looks only from tokens. Use them before writing your own; a test checks that this table matches the package's exports.
+`@stube/ui` (client-architecture design D20) holds the shared Svelte components. Each one follows its WAI-ARIA Authoring Practices pattern and takes its looks only from tokens. Use them before writing your own; a test checks that this table matches the package's exports. For choosing between them, extending one with a variant, or the table/stats contracts, load the `ui-components` skill.
 
 | Component     | Use it for                                                                                                         |
 | ------------- | ------------------------------------------------------------------------------------------------------------------ |
