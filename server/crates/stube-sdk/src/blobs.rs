@@ -10,9 +10,8 @@
 //! # WIT
 //!
 //! `wit/blobs.wit` maps the [`Blobs`] service to the host interface `blobs` of
-//! `stube:core@<MODULE_CONTRACT_VERSION>`; a guest call from a job or event scope maps
-//! to [`Blobs::reference_scoped`], because the actor is implicit in the host call
-//! context.
+//! `stube:core@1.0.0`; a guest call from a job or event scope maps to
+//! [`Blobs::reference_scoped`], because the actor is implicit in the host call context.
 
 use std::fmt;
 use std::pin::Pin;
