@@ -1,0 +1,18 @@
+name: stube_ui
+description: "Stube's Flutter design system: tokens to theme, icons and the shared components (mobile-apps design D1)."
+version: 0.1.0
+publish_to: none
+resolution: workspace
+
+environment:
+  sdk: ^3.14.0
+  flutter: ">=3.50.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  lints: ^6.0.0

@@ -1,0 +1,8 @@
+include: ../../analysis_options.yaml
+
+# Flutter writes build output and the platform projects here; neither is analysed.
+analyzer:
+  exclude:
+    - build/**
+    - android/**
+    - ios/**

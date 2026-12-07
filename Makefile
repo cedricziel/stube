@@ -1,6 +1,6 @@
-.PHONY: check fmt lint test rust-check dart-check deny architecture spec-check semver web web-browsers web-check tokens tokens-check tokens-import deploy-check openapi api-client api-check
+.PHONY: check fmt lint test rust-check dart-check check-dart-visuals deny architecture spec-check semver web web-browsers web-check tokens tokens-check tokens-import deploy-check openapi api-client api-check
 
-check: rust-check deny architecture dart-check spec-check semver web-check tokens-check deploy-check api-check
+check: rust-check deny architecture dart-check check-dart-visuals spec-check semver web-check tokens-check deploy-check api-check
 
 rust-check:
 	cargo fmt --all --check
@@ -22,14 +22,22 @@ semver:
 deny:
 	cargo deny --locked check
 
+# The client workspace holds Flutter members, so it resolves with `flutter pub get` and is
+# analysed by `flutter analyze`; pure-Dart packages keep `dart test`.
 dart-check:
-	cd clients && dart pub get
+	cd clients && flutter pub get
 	cd clients && dart format --set-exit-if-changed .
-	cd clients && dart analyze --fatal-infos
+	cd clients && flutter analyze --fatal-infos
 	cd clients/packages/stube_core && dart test
 	cd clients/packages/stube_tokens && dart test
 	cd clients/packages/stube_api && dart test
 	cd clients/tools/stube_api_gen && dart test
+	cd clients/apps/photos && flutter test
+	cd clients/apps/general && flutter test
+
+# Colours, text sizes and insets come from the tokens (mobile-apps design D6).
+check-dart-visuals:
+	python3 scripts/check-dart-visuals.py
 
 spec-check:
 	openspec validate --all --strict
