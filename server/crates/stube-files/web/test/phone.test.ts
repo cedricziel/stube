@@ -1,5 +1,5 @@
 import { fireEvent, waitFor } from "@testing-library/dom";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { mount } from "../src/index.ts";
 import {
   HOME,
@@ -10,6 +10,7 @@ import {
   folderId,
   node,
 } from "./fixtures.ts";
+import { axeViolations } from "./axe.ts";
 
 const ROOT = node(HOME, "");
 const DOCS = node(folderId(3), "Docs");
@@ -113,5 +114,57 @@ describe("Phone layout", () => {
     // The next Back leaves for the parent.
     fireEvent.click(back());
     expect(ctx.calls.navigate.at(-1)?.path).toBe(`/folder/${HOME}`);
+  });
+
+  it("long_press_selects_and_opens_action_sheet", async () => {
+    const el = document.createElement("div");
+    document.body.append(el);
+    const ctx = filesContext({
+      route: `/folder/${HOME}`,
+      api: {
+        ...SPACES,
+        ...folder(ROOT, [DOCS, ...MANY]),
+        ...folder(DOCS, [node(fileId(9), "tax.pdf")], [ROOT]),
+      },
+    });
+    const handle = mount(el, ctx);
+    cleanup.push(() => handle.unmount());
+
+    const row = (await listOf(el, DOCS.id)).querySelector<HTMLElement>(
+      `[data-node="${DOCS.id}"]`,
+    );
+    if (!row) throw new Error("no row");
+
+    // A press held down selects the row and offers its actions.
+    vi.useFakeTimers();
+    fireEvent.pointerDown(row, { pointerType: "touch", clientX: 10, clientY: 10 });
+    vi.advanceTimersByTime(600);
+    vi.useRealTimers();
+
+    const sheet = await waitFor(() => {
+      const dialog = el.querySelector<HTMLDialogElement>("dialog[open]");
+      if (!dialog) throw new Error("no action sheet");
+      return dialog;
+    });
+    expect(sheet.textContent).toContain("Move to trash");
+    expect(
+      row.closest("[role=option]")?.getAttribute("aria-selected"),
+    ).toBe("true");
+    expect(await axeViolations(el)).toEqual([]);
+
+    // Letting go of a held press does not also open the folder.
+    fireEvent.pointerUp(row, { pointerType: "touch" });
+    fireEvent.click(row);
+    expect(ctx.calls.navigate).toHaveLength(0);
+
+    // The sheet's Details action opens the details pane.
+    const actions = [...sheet.querySelectorAll("button")];
+    const details = actions.find((b) => b.textContent.trim() === "Details");
+    if (!details) throw new Error("no Details action");
+    fireEvent.click(details);
+    await waitFor(() => {
+      expect(el.querySelector("aside[aria-label=Details]")).not.toBeNull();
+    });
+    expect(el.querySelector("dialog[open]")).toBeNull();
   });
 });
