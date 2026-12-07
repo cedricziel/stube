@@ -3,7 +3,8 @@
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
-use axum::routing::get;
+use axum::response::IntoResponse;
+use axum::routing::{get, post};
 use http::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
 use stube_sdk::db::sqlx;
@@ -18,7 +19,8 @@ use stube_sdk::{
 use uuid::Uuid;
 
 use crate::items::{NODE_COLUMNS, NodeItem, NodeRow};
-use crate::tree::{AuthzView, Chain, Kind, ViewCheck};
+use crate::names::Name;
+use crate::tree::{AuthzView, Chain, Kind, OnConflict, Resolved, ViewCheck, resolve_name};
 
 /// How children are ordered within the folders and the files.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -268,11 +270,287 @@ pub fn routes() -> Vec<RouteSpec> {
         .operation_id(Some("listFolderChildren"))
         .tag("files")
         .build();
-    vec![RouteSpec::new(
-        1,
-        Method::GET,
-        "/folders/{id}/children",
-        get(children_route),
-        op,
-    )]
+    vec![
+        RouteSpec::new(
+            1,
+            Method::GET,
+            "/folders/{id}/children",
+            get(children_route),
+            op,
+        ),
+        RouteSpec::new(
+            1,
+            Method::POST,
+            "/folders",
+            post(create_route),
+            OperationBuilder::new()
+                .operation_id(Some("createFolder"))
+                .tag("files")
+                .build(),
+        ),
+    ]
+}
+
+/// The body of `POST /folders`: either `{parent, name}` or `{space, path, ensure}`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewFolder {
+    /// The parent folder's global ID; with `name`, creates one folder.
+    pub parent: Option<String>,
+    /// The new folder's name; with `parent`, creates one folder.
+    pub name: Option<String>,
+    /// `"home"` or a space id; with `path` and `ensure`, creates every missing folder.
+    pub space: Option<String>,
+    /// A `/`-separated path below the space root; with `space` and `ensure`.
+    pub path: Option<String>,
+    /// Like `mkdir -p`: reuse existing folders along `path` and answer 200.
+    #[serde(default)]
+    pub ensure: bool,
+}
+
+/// `POST /folders`: creates one folder, or every missing folder of a path with `ensure`.
+///
+/// # Errors
+///
+/// `forbidden` without `edit` on the parent, `not-found` for an invisible parent,
+/// `409 files:name-conflict` for a taken name, `409 files:too-deep` past the depth limit,
+/// `validation` for a malformed body or path.
+pub async fn create(
+    ctx: &ModuleCtx,
+    principal: &stube_sdk::Principal,
+    request: NewFolder,
+) -> Result<(StatusCode, NodeItem), Problem> {
+    let scope = TxScope::from_principal(principal)?;
+    let mut tx = ctx.begin(&scope).await?;
+    let created = create_in(ctx, &mut tx, principal, request).await?;
+    tx.commit().await?;
+    Ok(created)
+}
+
+/// [`create`] in `tx`.
+///
+/// # Errors
+///
+/// As [`create`].
+pub async fn create_in(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &stube_sdk::Principal,
+    request: NewFolder,
+) -> Result<(StatusCode, NodeItem), Problem> {
+    if request.ensure {
+        let space = request.space.as_deref().ok_or_else(|| {
+            Problem::validation([stube_sdk::FieldError::new(
+                "/space",
+                "required with `ensure`",
+            )])
+        })?;
+        let path = request.path.as_deref().ok_or_else(|| {
+            Problem::validation([stube_sdk::FieldError::new(
+                "/path",
+                "required with `ensure`",
+            )])
+        })?;
+        if request.parent.is_some() || request.name.is_some() {
+            return Err(Problem::validation([stube_sdk::FieldError::new(
+                "/parent",
+                "`ensure` takes `space` and `path`, not `parent` and `name`",
+            )]));
+        }
+        let root = if space == "home" {
+            crate::spaces::home_root(ctx, tx, principal)
+                .await?
+                .ok_or_else(|| Problem::core(CoreProblem::Forbidden))?
+        } else {
+            let id = Uuid::parse_str(space).map_err(|_| {
+                Problem::validation([stube_sdk::FieldError::new(
+                    "/space",
+                    "use \"home\" or a space id",
+                )])
+            })?;
+            crate::spaces::root_of(tx, id).await?
+        };
+        // Access first: a space the caller cannot see must be `not-found` whatever the
+        // path holds, or a malformed segment would reveal that the space exists.
+        ctx.authz()?
+            .access(tx, principal, "edit", &folder(root))
+            .await?
+            .require()?;
+        let mut current = root;
+        for segment in path.split('/') {
+            let name = Name::parse(segment, "/path")?;
+            current = descend_or_create(ctx, tx, principal, current, name).await?;
+        }
+        let item = NodeItem::from_row(crate::nodes::row(tx, current).await?)?;
+        return Ok((StatusCode::OK, item));
+    }
+
+    let parent = request
+        .parent
+        .as_deref()
+        .ok_or_else(|| Problem::validation([stube_sdk::FieldError::new("/parent", "required")]))
+        .and_then(crate::nodes::node_id)?;
+    let name = Name::parse(
+        request.name.as_deref().ok_or_else(|| {
+            Problem::validation([stube_sdk::FieldError::new("/name", "required")])
+        })?,
+        "/name",
+    )?;
+    let Some(chain) = Chain::load(tx, parent).await? else {
+        return Err(Problem::core(CoreProblem::NotFound));
+    };
+    if !chain.is_live() {
+        return Err(Problem::core(CoreProblem::NotFound));
+    }
+    if chain.node().kind == Kind::File {
+        return Err(not_a_folder());
+    }
+    ctx.authz()?
+        .access(tx, principal, "edit", &folder(parent))
+        .await?
+        .require()?;
+    chain.check_room_below(1)?;
+    let Resolved::Free(name) =
+        resolve_name(tx, parent, name, None, OnConflict::Fail, false).await?
+    else {
+        return Err(Problem::internal(&UnexpectedReplace));
+    };
+    let id = insert_folder(ctx, tx, principal, parent, &name).await?;
+    Ok((
+        StatusCode::CREATED,
+        NodeItem::from_row(crate::nodes::row(tx, id).await?)?,
+    ))
+}
+
+/// The live child of `parent` with `key`, if any.
+async fn child(
+    tx: &mut HouseholdTx,
+    parent: Uuid,
+    key: &str,
+) -> Result<Option<(Uuid, Kind)>, Problem> {
+    let row: Option<(Uuid, String)> = sqlx::query_as(
+        "SELECT id, kind FROM m_files.nodes \
+         WHERE household_id = core.current_household() AND parent_id = $1 AND name_key = $2 \
+           AND trashed_at IS NULL AND (origin = 'managed' OR ext_path = '')",
+    )
+    .bind(parent)
+    .bind(key)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    row.map(|(id, kind)| Ok((id, Kind::parse(&kind)?)))
+        .transpose()
+}
+
+/// The existing folder `name` below `parent`, or a new one; `mkdir -p` for one segment.
+async fn descend_or_create(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &stube_sdk::Principal,
+    parent: Uuid,
+    name: Name,
+) -> Result<Uuid, Problem> {
+    let Some(chain) = Chain::load(tx, parent).await? else {
+        return Err(Problem::core(CoreProblem::NotFound));
+    };
+    if !chain.is_live() {
+        return Err(Problem::core(CoreProblem::NotFound));
+    }
+    ctx.authz()?
+        .access(tx, principal, "edit", &folder(parent))
+        .await?
+        .require()?;
+    if let Some((id, kind)) = child(tx, parent, name.key()).await? {
+        return match kind {
+            Kind::Folder => Ok(id),
+            Kind::File => Err(not_a_folder()),
+        };
+    }
+    chain.check_room_below(1)?;
+    let Resolved::Free(name) =
+        resolve_name(tx, parent, name, None, OnConflict::Fail, false).await?
+    else {
+        return Err(Problem::internal(&UnexpectedReplace));
+    };
+    insert_folder(ctx, tx, principal, parent, &name).await
+}
+
+/// Inserts an empty managed folder `name` below `parent` and writes its `parent` tuple.
+async fn insert_folder(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &stube_sdk::Principal,
+    parent: Uuid,
+    name: &Name,
+) -> Result<Uuid, Problem> {
+    let space: Uuid = sqlx::query_scalar(
+        "SELECT space_id FROM m_files.nodes \
+         WHERE household_id = core.current_household() AND id = $1",
+    )
+    .bind(parent)
+    .fetch_one(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    let id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO m_files.nodes (household_id, id, kind, space_id, parent_id, name, name_key, \
+         origin, created_by) VALUES (core.current_household(), $1, 'folder', $2, $3, $4, $5, \
+         'managed', $6)",
+    )
+    .bind(id)
+    .bind(space)
+    .bind(parent)
+    .bind(name.as_str())
+    .bind(name.key())
+    .bind(principal.account_id().map(|a| a.uuid()))
+    .execute(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    ctx.authz()?
+        .write(
+            tx,
+            principal,
+            &[stube_sdk::authz::TupleWrite::permanent(
+                stube_sdk::authz::TupleKey::new(
+                    folder(id),
+                    "parent",
+                    stube_sdk::authz::SubjectRef::new("files/folder", parent),
+                ),
+            )],
+            &[],
+        )
+        .await?;
+    Ok(id)
+}
+
+/// `object#relation@subject`'s object for a folder.
+fn folder(id: Uuid) -> stube_sdk::authz::ObjectRef {
+    stube_sdk::authz::ObjectRef::new("files/folder", id)
+}
+
+/// `409 files:not-a-folder`.
+fn not_a_folder() -> Problem {
+    Problem::module(
+        "files",
+        "not-a-folder",
+        StatusCode::CONFLICT,
+        "This item is a file, not a folder",
+    )
+}
+
+/// [`Resolved::Replace`] cannot come out of a folder resolution.
+#[derive(Debug, thiserror::Error)]
+#[error("folder name resolution returned a replace")]
+struct UnexpectedReplace;
+
+/// `POST /folders`.
+async fn create_route(
+    State(ctx): State<ModuleCtx>,
+    principal: HouseholdPrincipal,
+    body: axum::body::Bytes,
+) -> Result<axum::response::Response, Problem> {
+    let request: NewFolder = serde_json::from_slice(&body)
+        .map_err(|e| Problem::validation([stube_sdk::FieldError::new("", e.to_string())]))?;
+    let (status, item) = create(&ctx, &principal, request).await?;
+    Ok((status, Json(item)).into_response())
 }

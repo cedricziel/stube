@@ -590,6 +590,38 @@ fn route(
     RouteSpec::new(1, method, path, handler, op)
 }
 
+/// The caller's home root, created on first use; `None` for principals that get no home.
+pub(crate) async fn home_root(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+) -> Result<Option<Uuid>, Problem> {
+    ensure_home(ctx, tx, principal).await?;
+    let row: Option<(Uuid,)> = sqlx::query_as(
+        "SELECT root_id FROM m_files.spaces \
+         WHERE household_id = core.current_household() AND kind = 'home' AND account_id = $1",
+    )
+    .bind(home_owner(principal))
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    Ok(row.map(|(root,)| root))
+}
+
+/// The root of space `id` in the transaction's household.
+pub(crate) async fn root_of(tx: &mut HouseholdTx, id: Uuid) -> Result<Uuid, Problem> {
+    let row: Option<(Uuid,)> = sqlx::query_as(
+        "SELECT root_id FROM m_files.spaces \
+         WHERE household_id = core.current_household() AND id = $1",
+    )
+    .bind(id)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    row.map(|(root,)| root)
+        .ok_or_else(|| Problem::core(CoreProblem::NotFound))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

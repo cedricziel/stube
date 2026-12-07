@@ -10,6 +10,13 @@ class FilesApi {
 
   final StubeClient _client;
 
+  /// batchStatNodes
+  Future<void> batchStatNodes() =>
+      _client.post<void>('/api/files/v1/nodes/stat');
+
+  /// createFolder
+  Future<void> createFolder() => _client.post<void>('/api/files/v1/folders');
+
   /// createSpace
   Future<void> createSpace() => _client.post<void>('/api/files/v1/spaces');
 
@@ -24,7 +31,15 @@ class FilesApi {
   /// listSpaces
   Future<void> listSpaces() => _client.get<void>('/api/files/v1/spaces');
 
+  /// nodePath
+  Future<void> nodePath({required String id}) =>
+      _client.get<void>('/api/files/v1/nodes/${id}/path');
+
   /// renameSpace
   Future<void> renameSpace({required String id}) =>
       _client.patch<void>('/api/files/v1/spaces/${id}');
+
+  /// statNode
+  Future<void> statNode({required String id}) =>
+      _client.get<void>('/api/files/v1/nodes/${id}');
 }

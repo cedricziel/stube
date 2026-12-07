@@ -1,31 +1,18 @@
 //! Folder listing (files task 7.1, design D5 and D27): ordering, sealed cursors and the
 //! visibility filter.
 
-#![expect(clippy::unwrap_used, reason = "tests fail by panicking")]
-
 pub mod common;
 
 use common::{
-    app, begin, call, context, engine, household, linked_file, linked_folder, member, migrated,
+    app, begin, call, context, engine, home, household, linked_file, linked_folder, member,
+    migrated,
 };
 use http::{Method, StatusCode};
+use serde_json::json;
 use stube_files::folders::{self, ChildrenQuery, Order, Sort};
+use stube_sdk::PageRequest;
 use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
-use stube_sdk::{PageRequest, Principal};
 use uuid::Uuid;
-
-/// The caller's home root, creating the home on first use.
-async fn home(ctx: &stube_sdk::ModuleCtx, principal: &Principal) -> (Uuid, Uuid) {
-    let spaces = stube_files::spaces::list(ctx, principal).await.unwrap();
-    let home = spaces
-        .into_iter()
-        .find(|s| s.kind == stube_files::spaces::SpaceKind::Home)
-        .unwrap();
-    (
-        home.id,
-        Uuid::parse_str(home.root.rsplit(':').next().unwrap()).unwrap(),
-    )
-}
 
 fn query(cursor: Option<String>, limit: u32) -> ChildrenQuery {
     ChildrenQuery {
@@ -242,4 +229,238 @@ async fn children_route_is_mounted() {
             .unwrap()
             .starts_with("stube:files:folder:")
     );
+}
+
+fn gid(id: Uuid) -> String {
+    format!("stube:files:folder:{id}")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ensure_reuses_existing_folders() {
+    let db = migrated().await;
+    let h = household(db.db(), "A").await;
+    let alice = member(db.db(), h, "member").await;
+    let ctx = context(db.db());
+    let (_space, root) = home(&ctx, &alice).await;
+    let app = app(&db, ctx, alice, "test");
+    let (status, photos) = call(
+        app.clone(),
+        Method::POST,
+        "/api/files/v1/folders",
+        "test",
+        Some("\"photos\""),
+        Some(&json!({"parent": gid(root), "name": "Photos"}).to_string()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{photos}");
+    let photos_id = photos["id"].as_str().unwrap().to_owned();
+    let body = json!({"space": "home", "path": "Photos/Pixel 9", "ensure": true}).to_string();
+
+    let (status, first) = call(
+        app.clone(),
+        Method::POST,
+        "/api/files/v1/folders",
+        "test",
+        None,
+        Some(&body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    assert_eq!(first["name"], "Pixel 9");
+    assert_eq!(first["parent"], photos_id);
+
+    let (status, second) = call(
+        app,
+        Method::POST,
+        "/api/files/v1/folders",
+        "test",
+        None,
+        Some(&body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{second}");
+    assert_eq!(second["id"], first["id"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn viewer_cannot_create_folder() {
+    let db = migrated().await;
+    let h = household(db.db(), "A").await;
+    let alice = member(db.db(), h, "member").await;
+    let bob = member(db.db(), h, "member").await;
+    let ctx = context(db.db());
+    let (_space, root) = home(&ctx, &alice).await;
+    {
+        let mut tx = begin(db.db(), h).await;
+        engine()
+            .write(
+                &mut tx,
+                &alice,
+                &[TupleWrite::permanent(TupleKey::new(
+                    ObjectRef::new("files/folder", root),
+                    "viewer",
+                    SubjectRef::new("core/account", bob.account_id().unwrap().uuid()),
+                ))],
+                &[],
+            )
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+    let app = app(&db, ctx, bob, "test");
+
+    let (status, problem) = call(
+        app,
+        Method::POST,
+        "/api/files/v1/folders",
+        "test",
+        None,
+        Some(&json!({"parent": gid(root), "name": "Nope"}).to_string()),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::FORBIDDEN, "{problem}");
+    assert_eq!(problem["type"], "urn:stube:problem:forbidden");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn create_folder_retry_returns_stored_response() {
+    let db = migrated().await;
+    let h = household(db.db(), "A").await;
+    let alice = member(db.db(), h, "member").await;
+    let ctx = context(db.db());
+    let (_space, root) = home(&ctx, &alice).await;
+    let app = app(&db, ctx, alice, "test");
+    let body = json!({"parent": gid(root), "name": "Taxes"}).to_string();
+
+    let (status, first) = call(
+        app.clone(),
+        Method::POST,
+        "/api/files/v1/folders",
+        "test",
+        Some("\"taxes\""),
+        Some(&body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{first}");
+    let (status, second) = call(
+        app,
+        Method::POST,
+        "/api/files/v1/folders",
+        "test",
+        Some("\"taxes\""),
+        Some(&body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{second}");
+    assert_eq!(second, first);
+
+    let mut tx = begin(db.db(), h).await;
+    let count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM m_files.nodes WHERE parent_id = $1 AND name = 'Taxes'",
+    )
+    .bind(root)
+    .fetch_one(tx.conn())
+    .await
+    .unwrap();
+    assert_eq!(count, 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn create_folder_key_reuse_with_other_body_is_422() {
+    let db = migrated().await;
+    let h = household(db.db(), "A").await;
+    let alice = member(db.db(), h, "member").await;
+    let ctx = context(db.db());
+    let (_space, root) = home(&ctx, &alice).await;
+    let app = app(&db, ctx, alice, "test");
+    let first = json!({"parent": gid(root), "name": "One"}).to_string();
+    let other = json!({"parent": gid(root), "name": "Two"}).to_string();
+
+    let (status, _) = call(
+        app.clone(),
+        Method::POST,
+        "/api/files/v1/folders",
+        "test",
+        Some("\"reuse\""),
+        Some(&first),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (status, problem) = call(
+        app,
+        Method::POST,
+        "/api/files/v1/folders",
+        "test",
+        Some("\"reuse\""),
+        Some(&other),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{problem}");
+    assert_eq!(problem["type"], "urn:stube:problem:idempotency-key-reused");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn create_folder_below_a_file_is_not_a_folder() {
+    let db = migrated().await;
+    let h = household(db.db(), "A").await;
+    let alice = member(db.db(), h, "member").await;
+    let ctx = context(db.db());
+    let (space, root) = home(&ctx, &alice).await;
+    let file_id = {
+        let mut tx = begin(db.db(), h).await;
+        let id = linked_file(&mut tx, &alice, space, root, "a.txt").await;
+        tx.commit().await.unwrap();
+        id
+    };
+    let app = app(&db, ctx, alice, "test");
+
+    let (status, problem) = call(
+        app,
+        Method::POST,
+        "/api/files/v1/folders",
+        "test",
+        None,
+        Some(&json!({"parent": format!("stube:files:file:{file_id}"), "name": "Nope"}).to_string()),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::CONFLICT, "{problem}");
+    assert_eq!(problem["type"], "urn:stube:problem:files:not-a-folder");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ensure_does_not_reveal_an_invisible_space_with_a_bad_path() {
+    let db = migrated().await;
+    let h = household(db.db(), "A").await;
+    let alice = member(db.db(), h, "member").await;
+    let bob = member(db.db(), h, "member").await;
+    let ctx = context(db.db());
+    let (alice_space, _root) = home(&ctx, &alice).await;
+    let app = app(&db, ctx, bob, "test");
+
+    // Alice's space exists, but Bob cannot see it: a malformed path must still be 404,
+    // exactly as for a space id that does not exist.
+    let (status, problem) = call(
+        app.clone(),
+        Method::POST,
+        "/api/files/v1/folders",
+        "test",
+        None,
+        Some(&json!({"space": alice_space, "path": "..", "ensure": true}).to_string()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{problem}");
+
+    let (status, problem) = call(
+        app,
+        Method::POST,
+        "/api/files/v1/folders",
+        "test",
+        None,
+        Some(&json!({"space": Uuid::now_v7(), "path": "..", "ensure": true}).to_string()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{problem}");
 }

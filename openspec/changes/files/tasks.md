@@ -54,8 +54,8 @@ Requires: authorization group 2 ("Schema compiler, built-ins and configuration")
 Requires: api-gateway group 3 ("stube-gateway: route table and mounts (scope `server`)"), api-gateway group 11 ("Sealed cursors (scope `server`)"), api-gateway group 2 ("stube-sdk: conditional requests and pagination types (scope `core`)").
 
 - [x] 7.1 Implement `GET /folders/{id}/children` with sort, order and sealed cursors; prove with `paging_120_children_returns_each_once`, `cursor_of_other_caller_is_validation_error`, `listing_file_is_not_a_folder` and `listing_invisible_folder_is_not_found`
-- [ ] 7.2 Implement `GET /nodes/{id}` (ETag, 304), `POST /nodes/stat` (≤ 100) and `GET /nodes/{id}/path`; prove with `stat_if_none_match_returns_304`, `batch_stat_hides_invisible_and_missing_alike` and `batch_stat_over_100_is_validation_error`
-- [ ] 7.3 Implement `POST /folders` including `ensure` paths; prove with `ensure_reuses_existing_folders`, `viewer_cannot_create_folder`, `create_folder_retry_returns_stored_response` and `create_folder_key_reuse_with_other_body_is_422`
+- [x] 7.2 Implement `GET /nodes/{id}` (ETag, 304), `POST /nodes/stat` (≤ 100) and `GET /nodes/{id}/path`; prove with `stat_if_none_match_returns_304`, `batch_stat_hides_invisible_and_missing_alike` and `batch_stat_over_100_is_validation_error`
+- [x] 7.3 Implement `POST /folders` including `ensure` paths; prove with `ensure_reuses_existing_folders`, `viewer_cannot_create_folder`, `create_folder_retry_returns_stored_response` and `create_folder_key_reuse_with_other_body_is_422`
 
 ## 8. Create and replace files from uploads
 
