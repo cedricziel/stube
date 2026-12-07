@@ -71,4 +71,47 @@ describe("Phone layout", () => {
     // The space's root has nothing above it, so there is no Back.
     expect(el.querySelector('button[aria-label="Back"]')).toBeNull();
   });
+
+  it("phone_back_closes_details_before_leaving_the_folder", async () => {
+    const el = document.createElement("div");
+    document.body.append(el);
+    const ctx = filesContext({
+      route: `/folder/${DOCS.id}`,
+      api: {
+        ...SPACES,
+        ...folder(ROOT, [DOCS]),
+        ...folder(DOCS, [node(fileId(9), "tax.pdf")], [ROOT]),
+      },
+    });
+    const handle = mount(el, ctx);
+    cleanup.push(() => handle.unmount());
+
+    await listOf(el, fileId(9));
+    const toggle = el.querySelector<HTMLButtonElement>(
+      'button[aria-label="Details"]',
+    );
+    if (!toggle) throw new Error("no Details");
+    fireEvent.click(toggle);
+    await waitFor(() => {
+      expect(el.querySelector("aside[aria-label=Details]")).not.toBeNull();
+    });
+
+    // Back closes the details and keeps the folder.
+    const back = (): HTMLButtonElement => {
+      const el2 = el.querySelector<HTMLButtonElement>(
+        'button[aria-label="Back"]',
+      );
+      if (!el2) throw new Error("no Back");
+      return el2;
+    };
+    fireEvent.click(back());
+    await waitFor(() => {
+      expect(el.querySelector("aside[aria-label=Details]")).toBeNull();
+    });
+    expect(ctx.calls.navigate).toHaveLength(0);
+
+    // The next Back leaves for the parent.
+    fireEvent.click(back());
+    expect(ctx.calls.navigate.at(-1)?.path).toBe(`/folder/${HOME}`);
+  });
 });
