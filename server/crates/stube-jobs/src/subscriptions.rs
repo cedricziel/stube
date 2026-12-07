@@ -6,8 +6,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use stube_db::{Db, InstanceTx};
+use stube_sdk::SnapshotSource;
 use stube_sdk::contributions::AllContributions;
-use stube_sdk::events::EventSubscriber;
+use stube_sdk::events::{EventSubscriber, EventType};
 use stube_sdk::pattern::{InvalidPattern, TypePattern};
 use tokio::sync::watch;
 
@@ -23,6 +24,22 @@ pub const POLL: Duration = Duration::from_secs(1);
 /// How often a running server refreshes its subscribers' `last_seen_at`; retention and
 /// the completion query treat a subscriber not seen for a day as gone (D7).
 pub const REFRESH: Duration = Duration::from_secs(60);
+
+/// A subscription could not be built or its snapshot declarations are incomplete.
+#[derive(Debug, thiserror::Error)]
+pub enum SubscriptionError {
+    /// A declared event pattern is invalid.
+    #[error(transparent)]
+    Pattern(#[from] InvalidPattern),
+    /// A backfill subscriber has no source for a matched event type.
+    #[error("backfill subscriber `{subscriber}` has no SnapshotSource for `{type_}`")]
+    MissingSnapshotSource {
+        /// Subscriber missing a source.
+        subscriber: String,
+        /// Matched event type missing a source.
+        type_: String,
+    },
+}
 
 /// A declared subscriber with its parsed patterns and its module's default.
 #[derive(Clone)]
@@ -74,10 +91,21 @@ impl Subscriptions {
     /// # Errors
     ///
     /// A pattern that does not parse; startup validation refuses those first.
-    pub fn from_contributions(all: &AllContributions) -> Result<Self, InvalidPattern> {
+    pub fn from_contributions(all: &AllContributions) -> Result<Self, SubscriptionError> {
         let mut subscriptions = Self::new();
         for (module, subscriber) in all.get::<EventSubscriber>() {
             subscriptions.register(module, subscriber.clone())?;
+        }
+        let types: Vec<String> = all
+            .get::<EventType>()
+            .map(|(_, event)| event.type_.clone())
+            .collect();
+        let sources: Vec<String> = all
+            .get::<Box<dyn SnapshotSource>>()
+            .map(|(_, source)| source.event_type_prefix().to_owned())
+            .collect();
+        for info in subscriptions.iter().filter(|info| info.subscriber.backfill) {
+            validate_backfill_sources(&info.subscriber.name, &info.patterns, &types, &sources)?;
         }
         Ok(subscriptions)
     }
@@ -141,6 +169,25 @@ impl Subscriptions {
     pub fn is_empty(&self) -> bool {
         self.by_name.is_empty()
     }
+}
+
+fn validate_backfill_sources(
+    subscriber: &str,
+    patterns: &[TypePattern],
+    event_types: &[String],
+    source_prefixes: &[String],
+) -> Result<(), SubscriptionError> {
+    for type_ in event_types {
+        if patterns.iter().any(|pattern| pattern.matches(type_))
+            && !source_prefixes.iter().any(|prefix| prefix == type_)
+        {
+            return Err(SubscriptionError::MissingSnapshotSource {
+                subscriber: subscriber.to_owned(),
+                type_: type_.clone(),
+            });
+        }
+    }
+    Ok(())
 }
 
 /// Registers every declared subscriber with `core.event_subscriptions`: a new one starts
@@ -345,4 +392,26 @@ pub async fn module_enabled(
     .bind(default_off)
     .fetch_one(conn)
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_backfill_sources;
+    use stube_sdk::pattern::TypePattern;
+
+    #[test]
+    fn backfill_subscriber_without_snapshot_source_rejected() {
+        let pattern = TypePattern::parse("dev.stube.files.file.**").unwrap();
+        let result = validate_backfill_sources(
+            "files.indexer",
+            &[pattern],
+            &["dev.stube.files.file.created".into()],
+            &[],
+        );
+
+        assert!(matches!(
+            result,
+            Err(super::SubscriptionError::MissingSnapshotSource { .. })
+        ));
+    }
 }
