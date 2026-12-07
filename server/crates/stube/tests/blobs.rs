@@ -373,7 +373,7 @@ async fn head_reports_the_blob_without_a_body() {
     );
 
     assert_eq!(reply.status, 200, "{}", reply.text());
-    assert!(reply.body.is_empty());
+    assert_eq!(reply.body.len(), 0, "{}", reply.text());
     assert_eq!(reply.header("content-length"), Some("2048"));
     assert_eq!(reply.header("etag"), Some(format!("\"{hash}\"").as_str()));
 }
@@ -532,7 +532,7 @@ async fn if_none_match_returns_304() {
     );
 
     assert_eq!(reply.status, 304, "{}", reply.text());
-    assert!(reply.body.is_empty(), "{}", reply.text());
+    assert_eq!(reply.body.len(), 0, "{}", reply.text());
     assert_eq!(reply.header("etag"), Some(format!("\"{hash}\"").as_str()));
 }
 
