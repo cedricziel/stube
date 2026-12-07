@@ -473,6 +473,57 @@ pub(crate) fn csrf_token(secret: &[u8]) -> String {
     URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes())
 }
 
+/// Locks a live session behind `cookie` until `tx` ends and returns its id,
+/// bound household and CSRF token; `None` without one, or when it is past its
+/// idle or absolute lifetime.
+pub(crate) async fn lock_for_switch(
+    tx: &mut InstanceTx,
+    cookie: &str,
+    now: OffsetDateTime,
+) -> Result<Option<(Uuid, Option<HouseholdId>, String)>, StoreError> {
+    let row: Option<(Uuid, Option<HouseholdId>, Vec<u8>)> = sqlx::query_as(
+        "SELECT id, household_id, csrf_secret FROM core.web_sessions \
+         WHERE token_hash = $1 AND idle_expires_at > $2 AND absolute_expires_at > $2 \
+         FOR UPDATE",
+    )
+    .bind(hash(cookie).as_slice())
+    .bind(now)
+    .fetch_optional(tx.conn())
+    .await?;
+    Ok(row.map(|(id, household, secret)| (id, household, csrf_token(&secret))))
+}
+
+/// Rebinds session `id` to `household`: its stored refresh token is `refresh`,
+/// the family keeps its id, and `scopes` follow the account's role there.
+pub(crate) async fn bind_household(
+    bff: &BffServices,
+    tx: &mut InstanceTx,
+    id: Uuid,
+    household: HouseholdId,
+    refresh: &str,
+    scopes: &[String],
+) -> Result<(), StoreError> {
+    let sealed = bff
+        .sealer
+        .seal(
+            Family::Household.purpose(),
+            id.as_bytes(),
+            refresh.as_bytes(),
+        )
+        .map_err(|_| StoreError::Seal)?;
+    sqlx::query(
+        "UPDATE core.web_sessions SET household_id = $2, refresh_sealed = $3, scopes = $4 \
+         WHERE id = $1",
+    )
+    .bind(id)
+    .bind(household)
+    .bind(sealed)
+    .bind(scopes)
+    .execute(tx.conn())
+    .await?;
+    Ok(())
+}
+
 /// Locks the session behind `cookie` until `tx` ends, expired or not, and
 /// returns its id and CSRF token; `None` without one.
 pub(crate) async fn lock_for_logout(

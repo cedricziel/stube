@@ -121,7 +121,7 @@ Requires: api-gateway group 6 ("stube-gateway: authentication and scopes (scope 
 Requires: client-architecture group 14 ("Gateway: web-session authentication and CSRF"); client-architecture group 12 ("Identity amendments for the web client")
 
 - [x] 15.1 Serialised refresh (row lock plus single-flight, store before use; built with 14.3); prove with failing tests `tests/bff_api.rs::burst_of_20_refreshes_once`, `tests/bff_api.rs::invalid_grant_deletes_session`.
-- [ ] 15.2 `POST /bff/household` (Requires task 12.7 of this change); prove with failing tests `tests/bff_switch.rs::switch_to_member_household`, `foreign_household_is_404_and_binding_kept`, `retry_does_not_exchange_twice`, `missing_csrf_is_403`.
+- [x] 15.2 `POST /bff/household` (Requires task 12.7 of this change); prove with failing tests `tests/bff_switch.rs::switch_to_member_household`, `foreign_household_is_404_and_binding_kept`, `retry_does_not_exchange_twice`, `missing_csrf_is_403`.
 - [x] 15.3 `step_up`, `scope` and `admin` purposes in the callback; prove with failing tests `tests/bff_login.rs::step_up_replaces_family_and_revokes_old`, `admin_family_stored_beside_household_family`, `non_admin_admin_family_gets_403_on_admin_api`.
 - [x] 15.4 The hourly expiry sweeper; prove with failing test `bff::sweeper::tests::deletes_idle_and_absolute_expired`.
 - [x] 15.5 `POST /bff/logout` (Requires identity group 14, task 14.2, and task 12.4 of this change); prove with failing tests `tests/bff_logout.rs::logout_revokes_families_and_ends_login_session`, `retried_logout_is_204`, `tests/bff_api.rs::revoked_grant_signs_browser_out_within_30s`.

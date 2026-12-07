@@ -246,6 +246,56 @@ impl Harness {
         form: Option<String>,
         headers: &[(&str, &str)],
     ) -> Answer {
+        match form {
+            Some(form) => {
+                let mut all: Vec<(&str, &str)> = vec![
+                    (header::ORIGIN.as_str(), ORIGIN),
+                    ("content-type", "application/x-www-form-urlencoded"),
+                ];
+                all.extend_from_slice(headers);
+                self.send_raw(browser, method, uri, Body::from(form), &all)
+                    .await
+            }
+            None => {
+                self.send_raw(browser, method, uri, Body::empty(), headers)
+                    .await
+            }
+        }
+    }
+
+    /// `POST uri` with a JSON `body` and `headers` from `browser`.
+    pub async fn post_json(
+        &self,
+        browser: &mut Browser,
+        uri: &str,
+        json: &str,
+        headers: &[(&str, &str)],
+    ) -> Answer {
+        let mut all: Vec<(&str, &str)> = vec![
+            (header::ORIGIN.as_str(), ORIGIN),
+            ("content-type", "application/json"),
+        ];
+        all.extend_from_slice(headers);
+        self.send_raw(
+            browser,
+            Method::POST,
+            uri,
+            Body::from(json.to_owned()),
+            &all,
+        )
+        .await
+    }
+
+    /// Sends a request with `headers` and `body` from `browser`, keeping the
+    /// cookies it sets.
+    async fn send_raw(
+        &self,
+        browser: &mut Browser,
+        method: Method,
+        uri: &str,
+        body: Body,
+        headers: &[(&str, &str)],
+    ) -> Answer {
         let uri = uri.strip_prefix(ORIGIN).unwrap_or(uri);
         let mut request =
             Request::builder()
@@ -266,15 +316,6 @@ impl Harness {
                 .collect();
             request = request.header(header::COOKIE, cookies.join("; "));
         }
-        let body = match form {
-            Some(form) => {
-                request = request
-                    .header(header::ORIGIN, ORIGIN)
-                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
-                Body::from(form)
-            }
-            None => Body::empty(),
-        };
         let response = self
             .router
             .clone()
