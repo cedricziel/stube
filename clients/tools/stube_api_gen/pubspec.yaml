@@ -1,0 +1,13 @@
+name: stube_api_gen
+description: Generates the typed Dart client from Stube's OpenAPI document.
+version: 0.1.0
+publish_to: none
+resolution: workspace
+
+environment:
+  sdk: ^3.14.0
+
+dev_dependencies:
+  dart_style: ^3.1.14
+  lints: ^6.0.0
+  test: ^1.25.6
