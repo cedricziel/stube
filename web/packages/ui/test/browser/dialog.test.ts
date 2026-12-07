@@ -48,6 +48,18 @@ describe("Dialog", () => {
     expect(document.activeElement).toBe(opener);
   });
 
+  it("bottom_placement_sits_on_the_bottom_edge", async () => {
+    render(DialogHarness, { bottom: true });
+    await userEvent.click(screen.getByRole("button", { name: "Rename" }));
+    const dialog = screen.getByRole("dialog", { name: "Rename folder" });
+    const box = dialog.getBoundingClientRect();
+    expect(Math.round(box.bottom)).toBe(window.innerHeight);
+    expect(Math.round(box.left + box.width / 2)).toBe(
+      Math.round(window.innerWidth / 2),
+    );
+    expect(getComputedStyle(dialog).borderBottomLeftRadius).toBe("0px");
+  });
+
   it("axe_clean", async () => {
     const { container } = render(DialogHarness);
     await userEvent.click(screen.getByRole("button", { name: "Rename" }));
