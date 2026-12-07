@@ -68,10 +68,10 @@ Each numbered group is one PR of under ~500 changed lines. This is change 7, and
 
 ## 10. Resumable uploads: completion and quotas
 
-- [ ] 10.1 Implement completion through the commit path, the `committing` state and the completed-upload rules; prove with `repeat_completion_replays_201`, `append_after_completion_is_409_upload_completed` and `head_during_committing_reports_incomplete`
-- [ ] 10.2 Enforce quotas on creation and append (household, account, instance staging); prove with `create_over_household_quota_is_507_scope_household`, `append_over_account_quota_is_507_and_offset_unchanged` and `staging_space_below_reservation_is_507_scope_instance`
-- [ ] 10.3 Emit `dev.stube.core.upload.completed` in the finish transaction; prove with `completion_writes_upload_completed_outbox_event`
-- [ ] 10.4 Prove the MCP surface excludes uploads with `mcp_tool_list_contains_no_upload_tools`
+- [x] 10.1 Implement completion through the commit path, the `committing` state and the completed-upload rules; prove with `repeat_completion_replays_201`, `append_after_completion_is_409_upload_completed` and `head_during_committing_reports_incomplete`
+- [x] 10.2 Enforce quotas on creation and append (household, account, instance staging); prove with `create_over_household_quota_is_507_scope_household`, `append_over_account_quota_is_507_and_offset_unchanged` and `staging_space_below_reservation_is_507_scope_instance`
+- [x] 10.3 Emit `dev.stube.core.upload.completed` in the finish transaction; prove with `completion_writes_upload_completed_outbox_event`
+- [ ] 10.4 Prove the MCP surface excludes uploads with `mcp_tool_list_contains_no_upload_tools` — blocked: `mcp-host` has no ticked tasks and the server has no `/mcp` route yet
 
 ## 11. Garbage collection and upload expiry
 

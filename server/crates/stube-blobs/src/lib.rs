@@ -27,6 +27,8 @@ use stube_sdk::{Contributions, Migration, ModuleError};
 
 /// Published when a read or scrub finds a stored blob altered.
 pub const BLOB_CORRUPTED: &str = "dev.stube.core.blob.corrupted";
+/// Published when an upload finishes and its content becomes a blob.
+pub const UPLOAD_COMPLETED: &str = "dev.stube.core.upload.completed";
 
 /// The migrations of `core/blobs`, applied after `core/db`.
 const MIGRATIONS: [Migration; 1] = [Migration {
@@ -54,6 +56,7 @@ pub fn contribute(
     let handle = handle.clone();
     move |contributions| {
         contributions.add(EventType::new(BLOB_CORRUPTED));
+        contributions.add(EventType::new(UPLOAD_COMPLETED));
         for route in api::routes(&handle)
             .into_iter()
             .chain(check::routes(&handle))

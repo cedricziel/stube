@@ -88,9 +88,24 @@ impl Reservation {
     ///
     /// The commit's error.
     pub async fn commit(
+        self,
+        staged: &Staged,
+        media_type: Option<&str>,
+    ) -> Result<BlobMeta, BlobError> {
+        self.commit_upload(staged, media_type, None).await
+    }
+
+    /// [`Reservation::commit`] for an upload completion, which also announces
+    /// `upload.completed`.
+    ///
+    /// # Errors
+    ///
+    /// The commit's error.
+    pub async fn commit_upload(
         mut self,
         staged: &Staged,
         media_type: Option<&str>,
+        upload: Option<uuid::Uuid>,
     ) -> Result<BlobMeta, BlobError> {
         let commit = Commit {
             household: self.household,
@@ -98,6 +113,7 @@ impl Reservation {
             staged,
             media_type,
             reserved: self.bytes,
+            upload,
         };
         let result = self.store.commit(commit).await;
         match result {

@@ -278,10 +278,10 @@ impl From<UploadRow> for Upload {
 
 /// The client's creation request.
 pub(crate) struct Creation {
-    complete: bool,
-    length: Option<u64>,
-    media_type: Option<String>,
-    idempotency: Option<String>,
+    pub(crate) complete: bool,
+    pub(crate) length: Option<u64>,
+    pub(crate) media_type: Option<String>,
+    pub(crate) idempotency: Option<String>,
 }
 
 /// Creates an upload, or completes a single-request one.
@@ -547,6 +547,16 @@ fn not_found() -> Problem {
     Problem::core(CoreProblem::NotFound)
 }
 
+/// The problem for any append to a finished upload other than replaying its completion.
+pub(crate) fn upload_completed() -> Problem {
+    Problem::module(
+        "blobs",
+        "upload-completed",
+        StatusCode::CONFLICT,
+        "Upload completed",
+    )
+}
+
 /// The digest problem the draft gives a value that contradicts an earlier one.
 pub(crate) fn digest_mismatch() -> Problem {
     Problem::module(
@@ -766,6 +776,11 @@ impl BlobStore {
         fingerprint: &[u8],
     ) -> Result<Inserted, stube_sdk::BlobError> {
         let household = scope.household();
+        if reserved > self.backend().staging_available() {
+            return Err(stube_sdk::BlobError::InsufficientStorage {
+                scope: stube_sdk::QuotaScope::Instance,
+            });
+        }
         let mut tx = self.begin(scope).await?;
         let conn = tx.conn();
         if reserved > 0 {
@@ -826,6 +841,7 @@ impl BlobStore {
 
 /// What [`BlobStore::insert_upload`] found: this request's new upload, or the one another
 /// request created first.
+#[derive(Debug)]
 pub(crate) enum Inserted {
     /// The upload this request created.
     Fresh(Upload),
@@ -904,7 +920,7 @@ async fn complete_single(
         return Err(problem.with_header(UPLOAD_COMPLETE, HeaderValue::from_static("?0")));
     }
     let meta = reservation
-        .commit(&staged, media_type.as_deref())
+        .commit_upload(&staged, media_type.as_deref(), Some(upload.id))
         .await
         .map_err(Problem::from)?;
     let completion = Completion {

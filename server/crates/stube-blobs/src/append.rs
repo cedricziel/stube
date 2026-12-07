@@ -163,7 +163,17 @@ async fn append(
     else {
         return Err(not_found());
     };
-    if upload.state != "open" || expired(store, &upload) {
+    // A finished upload replays its completion response, or refuses anything else.
+    if upload.state == "complete" {
+        if complete && provided == upload.offset {
+            return Ok(replay_completion(&upload));
+        }
+        return Err(crate::upload::upload_completed());
+    }
+    if expired(store, &upload) {
+        return Err(not_found());
+    }
+    if upload.state != "open" {
         return Err(not_found());
     }
     if let Some(idem) = &replay
@@ -503,6 +513,7 @@ async fn complete_upload(
             media_type: upload.media_type.as_deref(),
             // The row's reservation is released by `mark_complete`, not twice here.
             reserved: 0,
+            upload: Some(id),
         })
         .await
         .map_err(Problem::from)?;
@@ -581,6 +592,11 @@ impl Quota {
     }
 
     async fn reserve(&mut self, bytes: u64) -> Result<(), BlobError> {
+        if bytes > self.store.backend().staging_available() {
+            return Err(BlobError::InsufficientStorage {
+                scope: stube_sdk::QuotaScope::Instance,
+            });
+        }
         let scope = TxScope::for_job(self.household, "core.blobs.append");
         let quotas = self.store.settings().quotas;
         let mut tx = self.store.begin(&scope).await?;
@@ -820,6 +836,25 @@ fn fingerprint(headers: &HeaderMap, id: Uuid, offset: i64, complete: bool) -> Ve
     let mut hasher = sha2::Sha256::new();
     hasher.update(canonical.as_bytes());
     hasher.finalize().to_vec()
+}
+
+/// The completion body of a finished upload.
+fn replay_completion(upload: &crate::upload::Upload) -> Response {
+    (
+        StatusCode::CREATED,
+        [
+            (UPLOAD_OFFSET, number(upload.offset)),
+            (UPLOAD_COMPLETE, HeaderValue::from_static("?1")),
+            (INTEROP, HeaderValue::from_static(INTEROP_VERSION)),
+        ],
+        Json(
+            upload
+                .last_response
+                .clone()
+                .unwrap_or(serde_json::Value::Null),
+        ),
+    )
+        .into_response()
 }
 
 /// The stored answer to an append that already happened.

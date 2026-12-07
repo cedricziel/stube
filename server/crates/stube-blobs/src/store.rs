@@ -93,6 +93,8 @@ pub struct Commit<'a> {
     pub media_type: Option<&'a str>,
     /// The bytes reserved for this write, released when it finishes.
     pub reserved: u64,
+    /// The upload this commit completes, for `upload.completed`.
+    pub upload: Option<uuid::Uuid>,
 }
 
 /// What the decide step found.
@@ -493,7 +495,28 @@ impl BlobStore {
             .map_err(backend)?;
             charge(conn, household, account, &hash).await?;
         }
-        usage::unreserve(conn, household, commit.account, commit.reserved).await
+        usage::unreserve(conn, household, commit.account, commit.reserved).await?;
+        // The upload is a blob now: announce it in the same transaction that finishes it.
+        if let Some(upload) = commit.upload
+            && let Some(events) = self.inner.events.get()
+        {
+            let subject = GlobalId::from_parts(stube_sdk::CORE_ID, "upload", upload)
+                .map_err(|e| BlobError::Backend(e.to_string()))?;
+            let data = serde_json::json!({
+                "blake3": hash.to_string(),
+                "size": commit.staged.len,
+                "media_type": commit.media_type,
+                "account": commit.account.map(|account| account.to_string()),
+            })
+            .to_string();
+            if let Err(error) = events
+                .publish(tx, NewEvent::new(crate::UPLOAD_COMPLETED, subject, data))
+                .await
+            {
+                tracing::warn!(%household, %hash, %error, "could not publish upload.completed");
+            }
+        }
+        Ok(())
     }
 }
 
@@ -651,6 +674,10 @@ mod tests {
 
     impl Fixture {
         async fn new() -> Self {
+            Self::with_available(u64::MAX).await
+        }
+
+        async fn with_available(available: u64) -> Self {
             let test_db = TestDb::new().await.unwrap();
             migrate(
                 test_db.db(),
@@ -666,7 +693,8 @@ mod tests {
             let staging = tempfile::tempdir().unwrap();
             let store = BlobStore::new(
                 test_db.db().clone(),
-                Backend::from_parts(Arc::new(InMemory::new()), staging.path().to_owned()),
+                Backend::from_parts(Arc::new(InMemory::new()), staging.path().to_owned())
+                    .with_available_space(available),
                 StoreSettings {
                     max_size: 1 << 30,
                     claim_ttl: Duration::from_secs(86_400),
@@ -706,6 +734,7 @@ mod tests {
                     staged: &staged,
                     media_type: None,
                     reserved: 0,
+                    upload: None,
                 })
                 .await
                 .unwrap();
@@ -800,5 +829,30 @@ mod tests {
         fx.corrupt(&hash, seen).await.unwrap();
 
         assert_eq!(fx.state().await, "corrupt");
+    }
+
+    #[tokio::test]
+    async fn staging_space_below_reservation_is_507_scope_instance() {
+        let fx = Fixture::with_available(4).await;
+        let scope = TxScope::for_job(fx.household, "core.blobs.test");
+        let creation = crate::upload::Creation {
+            complete: false,
+            length: Some(100),
+            media_type: None,
+            idempotency: None,
+        };
+
+        let error = fx
+            .store
+            .insert_upload(&scope, AccountId::new(), "client", &creation, 100, &[0])
+            .await
+            .unwrap_err();
+
+        assert_eq!(
+            error,
+            BlobError::InsufficientStorage {
+                scope: stube_sdk::QuotaScope::Instance
+            }
+        );
     }
 }
