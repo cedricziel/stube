@@ -479,6 +479,15 @@ async fn complete_upload(
         && want_sha256.is_none_or(|sha| sha == staged.digests.sha256);
     if !digest_matches {
         let problem = crate::upload::digest_mismatch();
+        // The bytes go with the reservation: a failed upload never publishes, and a
+        // staging file left behind would let a caller exceed the quota it was admitted
+        // under. A delete that fails keeps the reservation, so the bytes stay accounted.
+        match tokio::fs::remove_file(path).await {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                return Err(Problem::internal(&error));
+            }
+            _ => {}
+        }
         store
             .mark_failed(scope, account, id, &crate::upload::failure(&problem, None))
             .await

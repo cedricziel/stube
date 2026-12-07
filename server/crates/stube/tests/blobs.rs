@@ -1797,3 +1797,44 @@ async fn append_retried_with_same_idempotency_key_replays_without_appending() {
     );
     assert_eq!(reused.status, 422, "{}", reused.text());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_completion_removes_the_staged_bytes() {
+    let fx = Fixture::new().await;
+    let id = fx.open_upload(None);
+    let first = fx.patch(&id, 0, "hello", false);
+    assert_eq!(first.status, 204, "{}", first.text());
+    let staging = fx
+        .dir
+        .path()
+        .join("data/staging")
+        .join(fx.household.uuid().to_string())
+        .join(format!("{id}.part"));
+    assert!(staging.exists());
+
+    let failed = fx.send_body(
+        &fx.alice,
+        "PATCH",
+        &format!("/api/v1/uploads/{id}"),
+        &[
+            ("Content-Type", "application/partial-upload".to_owned()),
+            ("Upload-Offset", "5".to_owned()),
+            ("Upload-Complete", "?1".to_owned()),
+            (
+                "Stube-Blake3",
+                blake3::hash(b"not the body").to_hex().to_string(),
+            ),
+        ],
+        Some(""),
+    );
+
+    assert_eq!(failed.status, 400, "{}", failed.text());
+    assert!(
+        failed
+            .text()
+            .contains("urn:stube:problem:blobs:digest-mismatch"),
+        "{}",
+        failed.text()
+    );
+    assert!(!staging.exists(), "the staged bytes outlived the failure");
+}
