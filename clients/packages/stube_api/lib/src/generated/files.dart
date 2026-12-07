@@ -53,4 +53,8 @@ class FilesApi {
   /// statNode
   Future<void> statNode({required String id}) =>
       _client.get<void>('/api/files/v1/nodes/${id}');
+
+  /// updateNode
+  Future<void> updateNode({required String id}) =>
+      _client.patch<void>('/api/files/v1/nodes/${id}');
 }
