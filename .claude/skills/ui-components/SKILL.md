@@ -1,0 +1,107 @@
+---
+name: ui-components
+description: Pick, extend or add a shared Stube UI component instead of writing a one-off. Use whenever a task touches a table, stats, list, grid, form, dialog, toolbar, empty/loading/error state, or any screen in web/packages/ui, web/system, web/shell, a module's web/ directory, or clients/packages/stube_ui; also use it when two screens need the same widget or a component grows a variant. Enforces one implementation with variants so the product stays consistent as it grows.
+---
+
+# Shared UI components
+
+Stube's UI grows one screen at a time, and the failure mode is silent: every screen invents its own table, its own stat tile, its own empty state, and after a year there are fifteen near-copies with different behaviour. The goal of this skill is the opposite: each family of component has exactly one implementation, and screens pick a variant of it.
+
+Two clients implement this:
+
+- Web: `@stube/ui` in `web/packages/ui/src`, consumed by `web/shell`, `web/system` and module web UIs (`server/crates/<module>/web`).
+- Flutter: `stube_ui` in `clients/packages/stube_ui`, consumed by `clients/apps/*`.
+
+Both are token-driven. A screen composes them; it does not restyle them.
+
+## Before writing any UI
+
+1. Search the inventory below and `web/packages/ui/src/index.ts` / `clients/packages/stube_ui/lib/stube_ui.dart`.
+2. If the component exists: use it. If it almost fits, add a variant to it — a new prop or a `variant` union member — with tests. Do not clone it into your screen.
+3. If it does not exist and only one screen needs it: keep it local, still token-driven, and say so in the PR. Promote it to the shared package when the second consumer appears; migrate both call sites in that PR.
+4. If it does not exist and several screens will need it: build it once in the shared package, with the standard behaviour below, before using it anywhere.
+
+A per-screen copy of a shared component is a bug to fix in the PR that touches it, not a pattern to follow.
+
+## Inventory
+
+### Web (`@stube/ui`)
+
+| Family | Components | Notes |
+| --- | --- | --- |
+| Actions | `Button`, `IconButton`, `MenuButton`, `Menu` | `Button` variants `primary`, `secondary`, `quiet`, `danger`; `loading` sets `aria-busy`. |
+| Selection | `Switch`, `Checkbox`, `RadioGroup`, `Select` | Use the native-like one that matches the commitment: immediate → `Switch`, submitted → `Checkbox`. |
+| Input | `TextField`, `SchemaForm` | `SchemaForm` renders a module `SettingsSchema`; never hand-build settings fields. |
+| Overlays | `Dialog`, `Popover`, `Tooltip` | Modal decisions use `Dialog`; `Tooltip` is never interactive. |
+| Layout | `Tabs`, `Toolbar`, `Breadcrumbs` | `Toolbar` is one tab stop; bulk actions live here. |
+| Collections | `Collection`, `ListView`, `GridView` | Virtualised, keyboard-driven, selection and drag built in. |
+| States | `EmptyState`, `ProblemView`, `Spinner`, `ProgressBar` | Every async screen renders all four states. |
+| Missing, build here first | `Table`, `Stat`/`StatGrid`, column filters, export action | Do not build these inside a screen; see the contracts below. |
+
+### Flutter (`stube_ui`)
+
+| Family | Components |
+| --- | --- |
+| Theme and icons | `StubeTheme`, `StubeTokens`, `StubeIcon` |
+| Layout | `StubeScaffold`, `StubeSettingsTile` family, `StubeProgressRow` |
+| Collections | `StubeMediaGrid`, ThumbHash placeholder |
+| States | `StubeEmptyState`, `StubeLoading`, `StubeOfflineBanner`, `StubeProblemView` |
+| Missing, build here first | `StubeTable` (large screens), `StubeStat`/`StubeStatGrid` |
+
+## Table contract
+
+When `Table` is built (or extended), it carries the whole behaviour once, so every table behaves the same:
+
+- **Sorting.** Every data column is sortable by default; the header is a button and sets `aria-sort`. Sorting is stable and the default sort is explicit, never implicit insertion order. Server-side sort when pagination is server-side; the cursor must encode the sort.
+- **Filtering.** A filter row under the header, one control per filterable column, debounced, with a visible "clear all". Filters are part of the query state, not a client-only post-filter over the loaded page.
+- **Endless scrolling.** Cursor pagination (`has_more` + cursor), never offsets or page numbers. A sentinel at the bottom loads the next page, preserves scroll position, shows a loading row, and never duplicates or drops rows when a page is retried.
+- **Summary row.** Pinned below the body. It states its scope in words: totals for the loaded set say "of N loaded", server-aggregated totals say "all N". Numbers use the same formatting and alignment as their column; an empty set shows zeroes, not a blank row.
+- **Selection and bulk actions.** Selection is keyboard-reachable, announces the count, and bulk actions render in the `Toolbar` above the table. "Select all" means the current filter, not just the loaded page, and says which.
+- **Export.** One action, exporting the current filter and sort. CSV by default; add JSON only when a consumer needs it. Large exports stream from the server rather than truncating silently in the browser, and the filename follows `<resource>-<yyyy-mm-dd>.csv`.
+- **States.** Loading, empty (with the action that creates the first row), and error (`ProblemView`, retry) render inside the table's own frame so the layout does not jump.
+- **Responsive.** Below the narrow breakpoint, priority columns stay and the rest collapse into a detail row; do not introduce horizontal scrolling on a phone. Reuse `ListView`'s compact layout rather than a second table implementation.
+- **Accessibility.** Real table semantics (`<table>`, `<caption>`, `scope`), header buttons with `aria-sort`, and roving focus or natural tab order through the filter row.
+
+A screen never forks `Table` to change one behaviour; it passes a variant or a column definition.
+
+## Stats contract
+
+- One `Stat` (label, value, unit, optional delta/trend, hint, `loading`) and one `StatGrid` layout (`2`/`3`/`4` columns, wrapping on narrow screens).
+- Variants: `card` (dashboard), `inline` (in a header), `compact` (inside a table summary). Same component, different density.
+- Numbers are formatted centrally (locale, significant digits, units); a stat never renders a raw float. Deltas carry direction in text and icon, not colour alone; "no change" is a state, not a blank.
+- A stat links to the filtered view that explains it; the whole tile is the target.
+- Loading renders a skeleton with the same box size, so the grid does not reflow.
+- Do not build stat-like tiles from styled `<div>`s in a screen; if the shape is genuinely new, add a variant.
+
+## Rules that keep it consistent
+
+- **One implementation per family.** Variants are props (`variant`, `size`, `density`), not forks and not boolean explosions. If a variant needs a new behaviour, it needs a test in the shared package.
+- **Tokens only.** Colours, type, spacing, radius and motion come from `@stube/tokens` / `StubeTokens`. Web avoids hard-coded colours and sizes; Flutter's `check-dart-visuals` fails on literal `Color(`, `TextStyle(` sizes and `EdgeInsets` outside the theme.
+- **Compose, don't reimplement.** A screen's job is data, state and layout; behaviour (focus, keyboard, sorting, virtualization) belongs to the component.
+- **Promote on the second consumer.** A first use may stay local; the second use moves it into the shared package and migrates the first. Never copy.
+- **Keep the inventory current.** Adding a shared component means adding it to this skill's inventory and the package export in the same PR.
+- **Accessibility is part of the component.** WAI-ARIA pattern, keyboard model, focus return, accessible names. A screen does not patch a11y per usage.
+- **Tests live with the component.** Web: jsdom tests plus a browser test for focus/keyboard behaviour. Flutter: widget tests and goldens at text scale 1.0 and 2.0 where layout matters. A screen test proves the screen, not the component.
+
+## Decision guide
+
+| Need | Use |
+| --- | --- |
+| Tabular data with sorting/filtering/summary/export | `Table` (shared) |
+| Large or media list, drag between windows | `ListView` / `GridView` / `StubeMediaGrid` |
+| KPI or count display | `Stat` / `StatGrid` / `StubeStat` |
+| Empty, loading, offline, failed | `EmptyState`, `Spinner`, `ProblemView` (Flutter: the `Stube*` states) |
+| Destructive confirmation | `Dialog` with a typed name where the action is irreversible |
+| Module settings | `SchemaForm` from the module's `SettingsSchema` |
+| Bulk actions over a selection | `Toolbar` + selection state from the collection |
+
+## Anti-patterns
+
+- A `<table>` written in a screen because `Table` was "almost" right.
+- A second `Button`/`Switch`/`Dialog` copy with slightly different padding.
+- CSS colours or pixel sizes in a screen; Flutter literal `Color(...)`.
+- Offset pagination, "load more" by page number, or a client-only summary labelled as a total.
+- Export that silently truncates, or exports only the loaded page.
+- A stat tile built from styled divs with a hard-coded trend colour.
+- Patching keyboard or focus behaviour at the call site.
+- Adding a component to the package but not to this inventory, or to this inventory but not the export.
