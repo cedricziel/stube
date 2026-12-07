@@ -52,6 +52,12 @@ pub const UPLOAD_OFFSET: HeaderName = HeaderName::from_static("upload-offset");
 pub const UPLOAD_LIMIT: HeaderName = HeaderName::from_static("upload-limit");
 /// `Idempotency-Key`, which upload routes handle themselves.
 pub const IDEMPOTENCY_KEY: HeaderName = HeaderName::from_static("idempotency-key");
+/// `Stube-Blake3`, the content hash a client expects the upload to produce.
+pub const STUBE_BLAKE3: HeaderName = HeaderName::from_static("stube-blake3");
+/// `Repr-Digest`, the representation digests the client expects.
+pub const REPR_DIGEST: HeaderName = HeaderName::from_static("repr-digest");
+/// `Content-Digest`, the digest of this request's body.
+pub const CONTENT_DIGEST: HeaderName = HeaderName::from_static("content-digest");
 
 /// The upload creation routes, and the `OPTIONS` that advertises them.
 #[must_use]
@@ -166,7 +172,14 @@ pub struct Upload {
     pub last_response: Option<serde_json::Value>,
     /// When the upload last moved; its expiry counts from here.
     pub last_activity_at: time::OffsetDateTime,
+    /// The last append's `Idempotency-Key`, for a replay.
+    pub last_idem_key: Option<String>,
+    /// The last append's fingerprint.
+    pub last_fp: Option<Vec<u8>>,
 }
+
+/// An upload's expected digests: BLAKE3 and SHA-256.
+type ExpectRow = (Option<Vec<u8>>, Option<Vec<u8>>);
 
 /// An upload row with its creation fingerprint.
 type KeyedRow = (
@@ -179,6 +192,8 @@ type KeyedRow = (
     Option<Vec<u8>>,
     Option<serde_json::Value>,
     time::OffsetDateTime,
+    Option<String>,
+    Option<Vec<u8>>,
     Option<Vec<u8>>,
 );
 
@@ -193,6 +208,8 @@ type UploadRow = (
     Option<Vec<u8>>,
     Option<serde_json::Value>,
     time::OffsetDateTime,
+    Option<String>,
+    Option<Vec<u8>>,
 );
 
 impl BlobStore {
@@ -210,7 +227,7 @@ impl BlobStore {
         let mut tx = self.begin(scope).await?;
         let row: Option<UploadRow> = sqlx::query_as(
             "SELECT id, state, length, \"offset\", reserved, media_type, result_hash, \
-                    last_response, last_activity_at \
+                    last_response, last_activity_at, last_idem_key, last_fp \
              FROM core.uploads \
              WHERE household_id = $1 AND id = $2 AND account_id = $3",
         )
@@ -237,6 +254,8 @@ impl From<UploadRow> for Upload {
             result,
             last_response,
             last_activity_at,
+            last_idem_key,
+            last_fp,
         ): UploadRow,
     ) -> Self {
         Self {
@@ -251,6 +270,8 @@ impl From<UploadRow> for Upload {
                 .map(BlobHash::from_bytes),
             last_response,
             last_activity_at,
+            last_idem_key,
+            last_fp,
         }
     }
 }
@@ -279,6 +300,7 @@ async fn create(
     })?;
     let scope = TxScope::from_principal(&principal)?;
     let creation = Creation::parse(&headers)?;
+    let (want_blake3, want_sha256) = expectations(&headers)?;
     let max = store.settings().max_size;
     if creation.length.is_some_and(|length| length > max) {
         return Err(Problem::core(CoreProblem::PayloadTooLarge));
@@ -320,6 +342,16 @@ async fn create(
         }
     };
 
+    if let Err(error) = store
+        .remember_expectations(&scope, account, upload.id, want_blake3, want_sha256)
+        .await
+    {
+        return match error {
+            stube_sdk::BlobError::DigestMismatch => Err(digest_mismatch()),
+            other => Err(Problem::from(other)),
+        };
+    }
+
     if creation.complete {
         return complete_single(
             store,
@@ -327,6 +359,8 @@ async fn create(
             account,
             upload,
             creation.length,
+            want_blake3,
+            want_sha256,
             body,
             creation.media_type,
         )
@@ -513,6 +547,53 @@ fn not_found() -> Problem {
     Problem::core(CoreProblem::NotFound)
 }
 
+/// The digest problem the draft gives a value that contradicts an earlier one.
+pub(crate) fn digest_mismatch() -> Problem {
+    Problem::module(
+        "blobs",
+        "digest-mismatch",
+        StatusCode::BAD_REQUEST,
+        "Digest mismatch",
+    )
+}
+
+/// The content the client says this upload must produce: `Stube-Blake3` and the sha-256
+/// member of `Repr-Digest`, if the request carries them.
+pub(crate) fn expectations(
+    headers: &HeaderMap,
+) -> Result<(Option<BlobHash>, Option<[u8; 32]>), Problem> {
+    let blake3 = match header(headers, &STUBE_BLAKE3) {
+        None => None,
+        Some(value) => Some(value.parse::<BlobHash>().map_err(|_| digest_mismatch())?),
+    };
+    Ok((blake3, sha256_member(headers.get(REPR_DIGEST))))
+}
+
+/// The sha-256 digest of this request's body from `Content-Digest`, if it carries one;
+/// other algorithms are ignored.
+pub(crate) fn content_digest(headers: &HeaderMap) -> Option<[u8; 32]> {
+    sha256_member(headers.get(CONTENT_DIGEST))
+}
+
+/// The `sha-256` member of a structured digest field (`sha-256=:<base64>:`).
+fn sha256_member(value: Option<&HeaderValue>) -> Option<[u8; 32]> {
+    let value = value?.to_str().ok()?;
+    for item in value.split(',') {
+        let Some((algorithm, digest)) = item.trim().split_once('=') else {
+            continue;
+        };
+        if !algorithm.trim().eq_ignore_ascii_case("sha-256") {
+            continue;
+        }
+        let digest = digest.trim().trim_matches(':');
+        return base64::engine::general_purpose::STANDARD
+            .decode(digest)
+            .ok()
+            .and_then(|bytes| <[u8; 32]>::try_from(bytes).ok());
+    }
+    None
+}
+
 impl Creation {
     fn parse(headers: &HeaderMap) -> Result<Self, Problem> {
         let complete = match header(headers, &UPLOAD_COMPLETE).as_deref() {
@@ -621,7 +702,7 @@ impl BlobStore {
         let mut tx = self.begin(scope).await?;
         let row: Option<KeyedRow> = sqlx::query_as(
             "SELECT id, state, length, \"offset\", reserved, media_type, result_hash, \
-                    last_response, last_activity_at, create_fp \
+                    last_response, last_activity_at, last_idem_key, last_fp, create_fp \
              FROM core.uploads \
              WHERE household_id = $1 AND account_id = $2 AND client_id = $3 \
                AND create_idem_key = $4",
@@ -645,6 +726,8 @@ impl BlobStore {
                 result,
                 last_response,
                 last_activity_at,
+                last_idem_key,
+                last_fp,
                 fp,
             )| {
                 (
@@ -658,6 +741,8 @@ impl BlobStore {
                         result,
                         last_response,
                         last_activity_at,
+                        last_idem_key,
+                        last_fp,
                     )),
                     fp.unwrap_or_default(),
                 )
@@ -700,7 +785,7 @@ impl BlobStore {
              VALUES ($1, $2, $3, $4, 'open', $5, 0, $6, $7, $8, $9) \
              ON CONFLICT (household_id, account_id, client_id, create_idem_key) DO NOTHING \
              RETURNING id, state, length, \"offset\", reserved, media_type, result_hash, \
-                       last_response, last_activity_at",
+                       last_response, last_activity_at, last_idem_key, last_fp",
         )
         .bind(household.uuid())
         .bind(Uuid::now_v7())
@@ -749,12 +834,15 @@ pub(crate) enum Inserted {
 }
 
 /// Stages and commits the whole body of a single-request upload.
+#[expect(clippy::too_many_arguments, reason = "the pieces of one creation")]
 async fn complete_single(
     store: &BlobStore,
     scope: &TxScope,
     account: AccountId,
     upload: Upload,
     declared: Option<u64>,
+    want_blake3: Option<BlobHash>,
+    want_sha256: Option<[u8; 32]>,
     body: Body,
     media_type: Option<String>,
 ) -> Result<Response, Problem> {
@@ -791,6 +879,17 @@ async fn complete_single(
         }
     };
     let size = staged.len;
+    let digest_matches = want_blake3.is_none_or(|hash| hash == staged.digests.blake3)
+        && want_sha256.is_none_or(|sha| sha == staged.digests.sha256);
+    if !digest_matches {
+        reservation.abort().await;
+        let problem = digest_mismatch();
+        store
+            .mark_failed(scope, account, upload.id, &failure(&problem, None))
+            .await
+            .map_err(Problem::from)?;
+        return Err(problem);
+    }
     if declared.is_some_and(|declared| declared != size) {
         reservation.abort().await;
         let problem = Problem::standard(
@@ -822,7 +921,7 @@ async fn complete_single(
     };
     let body = serde_json::to_value(&completion).map_err(|error| Problem::internal(&error))?;
     store
-        .mark_complete(scope, account, upload.id, &meta.hash, size, &body)
+        .mark_complete(scope, account, upload.id, &meta.hash, size, &body, None)
         .await
         .map_err(Problem::from)?;
     Ok((
@@ -902,6 +1001,99 @@ impl BlobStore {
         Ok(true)
     }
 
+    /// Records the content the client expects, refusing a value that contradicts one
+    /// recorded earlier for this upload.
+    ///
+    /// # Errors
+    ///
+    /// [`stube_sdk::BlobError::DigestMismatch`] when a recorded value differs;
+    /// [`stube_sdk::BlobError::Backend`] when the database fails.
+    pub(crate) async fn remember_expectations(
+        &self,
+        scope: &TxScope,
+        account: AccountId,
+        id: Uuid,
+        blake3: Option<BlobHash>,
+        sha256: Option<[u8; 32]>,
+    ) -> Result<(), stube_sdk::BlobError> {
+        if blake3.is_none() && sha256.is_none() {
+            return Ok(());
+        }
+        let mut tx = self.begin(scope).await?;
+        let row: Option<ExpectRow> = sqlx::query_as(
+            "SELECT expect_blake3, expect_sha256 FROM core.uploads \
+             WHERE household_id = $1 AND id = $2 AND account_id = $3 FOR UPDATE",
+        )
+        .bind(scope.household().uuid())
+        .bind(id)
+        .bind(account.uuid())
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(crate::usage::backend)?;
+        let Some((current_blake3, current_sha256)) = row else {
+            tx.rollback().await.map_err(crate::store::problem)?;
+            return Ok(());
+        };
+        let conflict = |current: Option<Vec<u8>>, wanted: Option<[u8; 32]>| match (current, wanted)
+        {
+            (Some(current), Some(wanted)) => current.as_slice() != wanted,
+            _ => false,
+        };
+        if conflict(current_blake3, blake3.map(|hash| *hash.as_bytes()))
+            || conflict(current_sha256, sha256)
+        {
+            tx.rollback().await.map_err(crate::store::problem)?;
+            return Err(stube_sdk::BlobError::DigestMismatch);
+        }
+        sqlx::query(
+            "UPDATE core.uploads \
+             SET expect_blake3 = coalesce(expect_blake3, $4), \
+                 expect_sha256 = coalesce(expect_sha256, $5) \
+             WHERE household_id = $1 AND id = $2 AND account_id = $3",
+        )
+        .bind(scope.household().uuid())
+        .bind(id)
+        .bind(account.uuid())
+        .bind(blake3.map(|hash| hash.as_bytes().to_vec()))
+        .bind(sha256.map(|sha| sha.to_vec()))
+        .execute(tx.conn())
+        .await
+        .map_err(crate::usage::backend)?;
+        tx.commit().await.map_err(crate::store::problem)
+    }
+
+    /// What the client said this upload must produce.
+    ///
+    /// # Errors
+    ///
+    /// [`stube_sdk::BlobError::Backend`] when the database fails.
+    pub async fn expectations_of(
+        &self,
+        scope: &TxScope,
+        account: AccountId,
+        id: Uuid,
+    ) -> Result<(Option<BlobHash>, Option<[u8; 32]>), stube_sdk::BlobError> {
+        let mut tx = self.begin(scope).await?;
+        let row: Option<ExpectRow> = sqlx::query_as(
+            "SELECT expect_blake3, expect_sha256 FROM core.uploads \
+             WHERE household_id = $1 AND id = $2 AND account_id = $3",
+        )
+        .bind(scope.household().uuid())
+        .bind(id)
+        .bind(account.uuid())
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(crate::usage::backend)?;
+        tx.commit().await.map_err(crate::store::problem)?;
+        let (blake3, sha256) = row.unwrap_or_default();
+        Ok((
+            blake3
+                .and_then(|bytes| <[u8; 32]>::try_from(bytes.as_slice()).ok())
+                .map(BlobHash::from_bytes),
+            sha256.and_then(|bytes| <[u8; 32]>::try_from(bytes.as_slice()).ok()),
+        ))
+    }
+
     /// Moves `id` from `open` to `committing`, so no cancel can win while its bytes are
     /// published; `false` when the row is no longer open.
     ///
@@ -979,7 +1171,7 @@ impl BlobStore {
 }
 
 /// A stored failure, so an idempotent retry repeats the answer instead of a different one.
-fn failure(problem: &Problem, upload_complete: Option<&str>) -> serde_json::Value {
+pub(crate) fn failure(problem: &Problem, upload_complete: Option<&str>) -> serde_json::Value {
     let mut stored = serde_json::json!({
         "status": problem.status().as_u16(),
         "problem": problem,
@@ -1034,7 +1226,8 @@ impl BlobStore {
     /// # Errors
     ///
     /// [`stube_sdk::BlobError::Backend`] when the database fails.
-    pub async fn mark_complete(
+    #[expect(clippy::too_many_arguments, reason = "the pieces of one completion")]
+    pub(crate) async fn mark_complete(
         &self,
         scope: &TxScope,
         account: AccountId,
@@ -1042,6 +1235,7 @@ impl BlobStore {
         hash: &BlobHash,
         size: u64,
         response: &serde_json::Value,
+        replay: Option<&crate::append::Idem>,
     ) -> Result<(), stube_sdk::BlobError> {
         let mut tx = self.begin(scope).await?;
         // Whatever a creation reserved for this row is given back with it, so the
@@ -1068,7 +1262,9 @@ impl BlobStore {
         let marked = sqlx::query(
             "UPDATE core.uploads \
              SET state = 'complete', \"offset\" = $4, reserved = 0, result_hash = $5, \
-                 last_response = $6, last_activity_at = now() \
+                 last_response = $6, last_activity_at = now(), \
+                 last_idem_key = coalesce($7, last_idem_key), \
+                 last_fp = coalesce($8, last_fp) \
              WHERE household_id = $1 AND id = $2 AND account_id = $3 \
                AND state = 'committing'",
         )
@@ -1078,6 +1274,8 @@ impl BlobStore {
         .bind(i64::try_from(size).unwrap_or(i64::MAX))
         .bind(hash.as_bytes().as_slice())
         .bind(response)
+        .bind(replay.map(|idem| idem.key.as_str()))
+        .bind(replay.map(|idem| idem.fingerprint.as_slice()))
         .execute(tx.conn())
         .await
         .map_err(crate::usage::backend)?;

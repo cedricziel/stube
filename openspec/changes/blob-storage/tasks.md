@@ -63,8 +63,8 @@ Each numbered group is one PR of under ~500 changed lines. This is change 7, and
 
 - [x] 9.1 Implement PATCH append with the offset check and the per-upload mutex; prove with `append_advances_offset`, `append_with_wrong_offset_is_409_with_expected_and_provided_offset`, `concurrent_append_is_409_conflict`, `append_with_wrong_media_type_is_415` and the length check `append_past_declared_length_is_400_with_upload_complete_false`
 - [x] 9.2 Make offsets durable and recover after a crash; prove with `staged_bytes_beyond_recorded_offset_are_truncated_on_next_access` and `upload_resumed_after_restart_has_correct_blake3`
-- [ ] 9.3 Implement the `Stube-Blake3`, `Repr-Digest` and per-request `Content-Digest` checks; prove with `completion_with_mismatching_blake3_fails_upload_400_digest_mismatch`, `content_digest_mismatch_keeps_previous_offset` and `unsupported_digest_algorithm_is_ignored`
-- [ ] 9.4 Implement append idempotency; prove with `append_retried_with_same_idempotency_key_replays_without_appending`
+- [x] 9.3 Implement the `Stube-Blake3`, `Repr-Digest` and per-request `Content-Digest` checks; prove with `completion_with_mismatching_blake3_fails_upload_400_digest_mismatch`, `content_digest_mismatch_keeps_previous_offset` and `unsupported_digest_algorithm_is_ignored`
+- [x] 9.4 Implement append idempotency; prove with `append_retried_with_same_idempotency_key_replays_without_appending`
 
 ## 10. Resumable uploads: completion and quotas
 
