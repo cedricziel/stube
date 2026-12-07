@@ -31,6 +31,7 @@ pub fn migrations() -> MigrationSource {
 
 mod enqueue;
 pub mod events;
+pub mod lanes;
 pub mod maintenance;
 pub mod metrics;
 pub mod prune;
@@ -40,6 +41,7 @@ pub mod registry;
 pub mod runner;
 pub mod schedule;
 pub mod sequencer;
+pub mod subscriptions;
 mod wakeup;
 
 pub use enqueue::{ModuleJobs, enqueue_instance};
