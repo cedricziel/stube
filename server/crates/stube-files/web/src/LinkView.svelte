@@ -90,9 +90,10 @@
     ]).then(
       ([self, ancestors, { items }]) => {
         ctx.window.setTitle(self.name);
-        // The server's path stops at the link; any ancestor above it is left out anyway.
+        // The server's path stops at the link; anything above it is cut, and everything if the
+        // answer does not name the link's root.
         const start = ancestors.findIndex((node) => node.id === root);
-        const trail = [...ancestors.slice(Math.max(start, 0)), self];
+        const trail = [...(start === -1 ? [] : ancestors.slice(start)), self];
         shown = { kind: "folder", self, trail, items };
       },
       (error: unknown) => {

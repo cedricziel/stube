@@ -98,4 +98,30 @@ describe("Link mode", () => {
     });
     expect(ctx.calls.navigate.at(-1)?.path).toBe(`/folder/${DAY.id}`);
   });
+
+  it("link_trail_never_climbs_above_its_root", async () => {
+    const el = document.createElement("div");
+    document.body.append(el);
+    const ctx = filesContext({
+      route: `/folder/${DAY.id}`,
+      session: { kind: "link" },
+      intent: {
+        kind: "open",
+        objects: [{ id: TRIP.id, type: "files/folder" }],
+      },
+      api: {
+        // A path that does not name the link's root leaves nothing to show above the folder.
+        ...folder(TRIP, [DAY, BEACH]),
+        ...folder(DAY, [], [node(HOME, "")]),
+      },
+    });
+    const handle = mount(el, ctx);
+    cleanup.push(() => handle.unmount());
+
+    await waitFor(() => {
+      expect(crumbs(el)).toEqual(["Day 1"]);
+    });
+    // Nothing above the root offers a way up.
+    expect(el.querySelectorAll("nav[aria-label=Breadcrumb] a")).toHaveLength(0);
+  });
 });
