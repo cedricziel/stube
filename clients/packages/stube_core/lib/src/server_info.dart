@@ -8,6 +8,7 @@ import 'package:stube_api/stube_api.dart';
 class ServerInfo {
   /// Creates a [ServerInfo] from already-parsed values.
   ServerInfo({
+    required this.name,
     required this.version,
     required this.modules,
     this.publicUrl,
@@ -17,6 +18,7 @@ class ServerInfo {
   /// Builds the discovery from the generated model.
   factory ServerInfo.fromDiscovery(Discovery discovery) {
     return ServerInfo(
+      name: discovery.name,
       version: discovery.version,
       publicUrl: discovery.publicUrl == null
           ? null
@@ -37,6 +39,9 @@ class ServerInfo {
   factory ServerInfo.fromJson(Map<String, dynamic> json) =>
       ServerInfo.fromDiscovery(Discovery.fromJson(json));
 
+  /// The server's name, as shown to the person.
+  final String name;
+
   /// Server version, as reported by the server.
   final String version;
 
@@ -51,6 +56,18 @@ class ServerInfo {
 
   /// Whether the module [id] is enabled on the server.
   bool hasModule(String id) => modules.containsKey(id);
+
+  /// The persisted form of this document, in the discovery shape.
+  Map<String, dynamic> toJson() => {
+    'name': name,
+    'version': version,
+    if (publicUrl != null) 'public_url': publicUrl!.toString(),
+    'modules': [for (final module in modules.values) module.toJson()],
+    if (links.isNotEmpty)
+      'links': {
+        for (final entry in links.entries) entry.key: entry.value.toString(),
+      },
+  };
 }
 
 /// One enabled module in the discovery document.
@@ -90,4 +107,12 @@ class ModuleInfo {
 
   /// Standard protocols the module serves, e.g. `caldav`.
   final List<String> protocols;
+
+  /// The persisted form of this module, in the discovery shape.
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'version': version,
+    'api': apiBase,
+    'protocols': protocols,
+  };
 }
