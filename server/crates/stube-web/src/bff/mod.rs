@@ -29,9 +29,16 @@ mod return_to;
 mod session;
 mod store;
 mod sweeper;
+mod switch;
 
 /// The paths the BFF serves.
-pub const PATHS: [&str; 4] = ["/bff/session", "/bff/login", "/bff/callback", "/bff/logout"];
+pub const PATHS: [&str; 5] = [
+    "/bff/session",
+    "/bff/login",
+    "/bff/callback",
+    "/bff/logout",
+    "/bff/household",
+];
 
 const NO_STORE: HeaderValue = HeaderValue::from_static("no-store");
 
@@ -98,6 +105,7 @@ pub(crate) fn router(services: BffServices) -> Router {
         .route("/bff/login", get(login::login))
         .route("/bff/callback", get(callback::callback))
         .route("/bff/logout", post(logout::logout))
+        .route("/bff/household", post(switch::switch))
         .with_state(Arc::new(services))
 }
 

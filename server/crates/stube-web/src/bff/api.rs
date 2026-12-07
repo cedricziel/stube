@@ -194,6 +194,12 @@ impl BffServices {
     }
 
     /// Forgets the cached access tokens of session `id`.
+    /// Forgets the cached access token of `family` of session `id`, e.g. after
+    /// the family was rebound to another household while keeping its id.
+    pub(crate) fn forget_access_token(&self, id: Uuid, family: Family) {
+        self.cache.remove((id, family));
+    }
+
     pub(crate) fn forget_access_tokens(&self, id: Uuid) {
         for family in [Family::Household, Family::Admin] {
             self.cache.remove((id, family));
