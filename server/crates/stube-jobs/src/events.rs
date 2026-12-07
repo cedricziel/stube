@@ -17,6 +17,9 @@ use time::OffsetDateTime;
 /// Published when a household job goes `dead` (D9); admin-only, never sent to clients.
 pub const DEAD_LETTERED: &str = "dev.stube.core.job.dead-lettered";
 
+/// The channel the producer notifies on commit and the sequencer listens on (D7).
+pub(crate) const NOTIFY_CHANNEL: &str = "core_events";
+
 /// The event types the core declares through `CoreModule`.
 ///
 /// # Errors
@@ -90,15 +93,10 @@ impl Events for ModuleEvents {
     ) -> BoxFuture<'a, Result<EventId, EventError>> {
         Box::pin(async move {
             let household = tx.household();
-            let declared = ev
-                .type_
-                .strip_prefix("dev.stube.")
-                .and_then(|rest| rest.strip_prefix(self.module))
-                .is_some_and(|rest| rest.starts_with('.'))
-                && self
-                    .types
-                    .get(&ev.type_)
-                    .is_some_and(|info| info.module == self.module);
+            let declared = self
+                .types
+                .get(&ev.type_)
+                .is_some_and(|info| info.module == self.module);
             if !declared {
                 return Err(EventError::Invalid(format!(
                     "`{}` is not an event type declared by `{}`",
@@ -115,8 +113,8 @@ impl Events for ModuleEvents {
             };
             if !collection_ok {
                 return Err(EventError::Invalid(format!(
-                    "a collection is `{}/<type>` and comes with its state",
-                    self.module
+                    "collection {:?} with state {:?} is not `{}/<type>` plus its state",
+                    ev.collection, ev.collection_state, self.module
                 )));
             }
             write(tx.conn(), household, self.module, ev).await
@@ -175,7 +173,8 @@ pub(crate) async fn write(
     .await
     .map_err(internal)?;
     // Delivered only on commit; wakes the sequencer.
-    sqlx::query("SELECT pg_notify('core_events', '')")
+    sqlx::query("SELECT pg_notify($1, '')")
+        .bind(NOTIFY_CHANNEL)
         .execute(&mut *conn)
         .await
         .map_err(internal)?;
