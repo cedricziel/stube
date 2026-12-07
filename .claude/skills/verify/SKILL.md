@@ -7,7 +7,7 @@ description: Launch a throwaway Stube server, exercise its HTTP endpoints, and c
 
 Runs a disposable server on a free local port, against a throwaway PostgreSQL database and a temporary data directory, with no access to user data. The database role is not a superuser and cannot create temporary tables, as in production. The script waits for `/readyz`, checks the endpoints that exist today, and cleans up even when a check fails.
 
-The database comes from `STUBE_TEST_DATABASE_URL` (an admin URL; a database and role are created and dropped) when it is set, otherwise from a `pgvector/pgvector:pg16` Docker container that is removed afterwards. Either way `psql` runs inside a client that is available: the local one, or the container's.
+The database comes from `STUBE_TEST_DATABASE_URL` (an admin URL; a database and role are created and dropped) when it is set, otherwise from a `pgvector/pgvector:pg16` Docker container that is removed afterwards. Either way `psql` runs inside a client that is available: the local one, or the container's. The admin connection installs pgvector in the new database first, the superuser step `core/search` needs, before the non-superuser role starts.
 
 ```bash
 set -euo pipefail
@@ -34,17 +34,27 @@ trap cleanup EXIT
 
 if [ -n "${STUBE_TEST_DATABASE_URL:-}" ]; then
   admin_psql() { psql "$STUBE_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -q "$@"; }
+  admin_db_psql() { psql "$(python3 -c '
+import sys, urllib.parse as u
+url, db = sys.argv[1:]
+p = u.urlsplit(url)
+print(u.urlunsplit(p._replace(path="/" + db)))
+' "$STUBE_TEST_DATABASE_URL" "$1")" -v ON_ERROR_STOP=1 -q -c "$2"; }
   admin_url="$STUBE_TEST_DATABASE_URL"
 else
   db_port=$(free_port)
   container=$(docker run -d --rm -e POSTGRES_PASSWORD=postgres -p "127.0.0.1:$db_port:5432" pgvector/pgvector:pg16)
   admin_psql() { docker exec -i "$container" psql -U postgres -v ON_ERROR_STOP=1 -q "$@"; }
+  admin_db_psql() { docker exec -i "$container" psql -U postgres -d "$1" -v ON_ERROR_STOP=1 -q -c "$2"; }
   # Over TCP: the image's init-time server listens on the socket only, then restarts.
   for _ in $(seq 150); do docker exec "$container" pg_isready -q -h 127.0.0.1 && break; sleep 0.2; done
   admin_url="postgres://postgres:postgres@127.0.0.1:$db_port/postgres"
 fi
 admin_psql -c "CREATE ROLE $name LOGIN PASSWORD '$password'" -c "CREATE DATABASE $name"
 admin_psql -c "GRANT CONNECT, CREATE ON DATABASE $name TO $name" -c "REVOKE TEMPORARY ON DATABASE $name FROM PUBLIC"
+# pgvector is a hard requirement of `core/search` and is not a trusted extension: the
+# superuser installs it once, as a deployment does, before the non-superuser role starts.
+admin_db_psql "$name" "CREATE EXTENSION IF NOT EXISTS vector"
 
 # From the empty work directory and without STUBE_CONFIG, so no developer
 # stube.toml (app links, modules) leaks into the run.

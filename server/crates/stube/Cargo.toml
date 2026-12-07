@@ -35,6 +35,7 @@ stube-gateway.workspace = true
 stube-identity.workspace = true
 stube-jobs.workspace = true
 stube-mcp.workspace = true
+stube-search.workspace = true
 stube-sdk = { workspace = true, features = ["core-mint"] }
 stube-web.workspace = true
 thiserror = "2.0.21"

@@ -21,6 +21,7 @@ stube-jobs = { path = "server/crates/stube-jobs" }
 stube-mcp = { path = "server/crates/stube-mcp" }
 stube-ml-proto = { path = "server/crates/stube-ml-proto" }
 stube-sdk = { path = "server/crates/stube-sdk" }
+stube-search = { path = "server/crates/stube-search" }
 stube-web = { path = "server/crates/stube-web" }
 stube-web-embed = { path = "server/crates/stube-web-embed" }
 base64 = "0.23.1"

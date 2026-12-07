@@ -141,6 +141,19 @@ fn subsection_registered_by_other_crate_is_accepted() {
 }
 
 #[test]
+fn unknown_search_key_fails_startup() {
+    let fx = fixture().file("[search]\nprefilter_limit = 5\nprefilter_limt = 7\n");
+    let mut sections = ConfigSections::default();
+    register_sections(&mut sections);
+    let config = sections.load(&fx.sources()).unwrap();
+
+    let search: stube_search::SearchConfig = config.section("search").unwrap();
+    assert_eq!(search.prefilter_limit, 5);
+    let err = config.check_unknown().unwrap_err().to_string();
+    assert!(err.contains("search.prefilter_limt"), "{err}");
+}
+
+#[test]
 fn explicit_missing_file_is_an_error() {
     let mut sources = fixture().sources();
     sources.config_arg = Some(PathBuf::from("/etc/stube/missing.toml"));

@@ -74,6 +74,8 @@ pub struct Loaded {
     scratch: ScratchConfig,
     /// The `[mcp]` section.
     mcp: stube_mcp::config::McpConfig,
+    /// The embedding spaces every enabled module and query embedder declares.
+    search_spaces: stube_search::Spaces,
     /// Every contributed MCP tool, by its full name.
     mcp_catalog: McpCatalog,
     /// The `OpenAPI` document the instance serves, for its enabled modules.
@@ -112,6 +114,9 @@ pub enum LoadError {
     /// The embedded web shell is unusable.
     #[error("{0}")]
     Shell(#[from] stube_web::ShellError),
+    /// The declared embedding spaces cannot be indexed.
+    #[error("search: {0}")]
+    Search(#[from] stube_search::SpacesError),
 }
 
 /// Loads the configuration from `sources` for the core and `modules`, runs every enabled
@@ -157,6 +162,7 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
     let scratch: ScratchConfig = config.section(ScratchConfig::SECTION)?;
     let mcp: stube_mcp::config::McpConfig =
         config.section(stube_mcp::config::McpConfig::SECTION)?;
+    search_config(&config)?;
     // Read by the audit prune (authorization group 14); validated now.
     config.section::<stube_authz::AuthzConfig>(stube_authz::AuthzConfig::SECTION)?;
 
@@ -198,6 +204,8 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
             .get::<stube_sdk::mcp::ToolSpec>()
             .map(|(module, tool)| (format!("{module}_{}", tool.action), tool.clone())),
     ));
+    let search_spaces = stube_search::Spaces::from_contributions(&collected.contributions)
+        .map_err(LoadError::Search)?;
     Ok(Loaded {
         core,
         secrets,
@@ -218,6 +226,7 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
         blobs,
         scratch,
         mcp,
+        search_spaces,
         mcp_catalog,
         openapi,
         settings_schemas,
@@ -257,6 +266,18 @@ fn blobs_config(config: &Config) -> Result<stube_blobs::BlobsConfig, ConfigError
             },
         )?;
     Ok(blobs)
+}
+
+/// The `[search]` section, validated: every range the design fixes, so an unusable value
+/// stops startup naming its key.
+fn search_config(config: &Config) -> Result<stube_search::SearchConfig, ConfigError> {
+    let search: stube_search::SearchConfig = config.section(stube_search::SearchConfig::SECTION)?;
+    search.validate().map_err(|error| ConfigError::Invalid {
+        key: error.key.to_owned(),
+        origin: config.origin(error.key, None),
+        reason: error.reason,
+    })?;
+    Ok(search)
 }
 
 /// The `[modules.<id>]` sections of the enabled `modules`, and which the instance
@@ -492,6 +513,11 @@ pub(crate) fn validators() -> Validators {
     if let Err(error) = stube_web::WebBundleValidator::register(&mut validators) {
         unreachable!("one validator per kind: {error}");
     }
+    if let Err(error) = validators.register::<Box<dyn stube_sdk::QueryEmbedder>>(Box::new(
+        stube_search::QueryEmbedderValidator,
+    )) {
+        unreachable!("one validator per kind: {error}");
+    }
     validators
 }
 
@@ -561,6 +587,7 @@ pub async fn serve(
         scratch: scratch_config,
         openapi,
         mcp,
+        search_spaces,
         mcp_catalog,
         settings_schemas,
         ..
@@ -616,6 +643,13 @@ pub async fn serve(
             return outcome;
         }
     };
+
+    if let Err(error) = stube_search::spaces::ensure_indexes(&started.db, &search_spaces).await {
+        server.abort();
+        Admin::abort(admin);
+        health.close_database().await;
+        return Err(StartupError::from(error).into());
+    }
 
     let scratch_modules: Vec<&'static str> = order
         .iter()
