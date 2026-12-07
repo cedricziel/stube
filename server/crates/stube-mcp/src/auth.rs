@@ -568,10 +568,35 @@ mod auth_tests {
             crate::endpoint::router(
                 &crate::config::McpConfig::default(),
                 "https://home.example.org",
-                Arc::new(catalog),
+                Arc::new(crate::catalog::Catalog::with_scopes(catalog)),
+                enablement(),
             ),
             state,
         )
+    }
+
+    /// Module choices that answer without a database.
+    fn enablement() -> Arc<crate::catalog::Enablement> {
+        struct AllOn;
+
+        impl stube_sdk::household_modules::HouseholdModules for AllOn {
+            fn is_enabled<'a>(
+                &'a self,
+                _: HouseholdId,
+                _: &'a str,
+            ) -> BoxFuture<'a, Result<bool, Problem>> {
+                Box::pin(async { Ok(true) })
+            }
+
+            fn enabled_set(
+                &self,
+                _: HouseholdId,
+            ) -> BoxFuture<'_, Result<std::collections::BTreeSet<String>, Problem>> {
+                Box::pin(async { Ok(std::collections::BTreeSet::new()) })
+            }
+        }
+
+        Arc::new(crate::catalog::Enablement::new(Arc::new(AllOn)))
     }
 
     /// A `tools/call` for `tool` as the 2026-07-28 rules require it.
@@ -668,7 +693,8 @@ mod auth_tests {
             crate::endpoint::router(
                 &crate::config::McpConfig::default(),
                 "https://home.example.org",
-                Arc::new(catalog),
+                Arc::new(crate::catalog::Catalog::with_scopes(catalog)),
+                enablement(),
             ),
             state,
         )
@@ -708,7 +734,8 @@ mod auth_tests {
             crate::endpoint::router(
                 &crate::config::McpConfig::default(),
                 "https://home.example.org",
-                Arc::new(std::collections::HashMap::new()),
+                Arc::new(crate::catalog::Catalog::default()),
+                enablement(),
             ),
             state,
         )

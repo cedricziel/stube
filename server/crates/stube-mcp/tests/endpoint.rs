@@ -5,18 +5,44 @@
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
+use stube_mcp::catalog::{Catalog, Enablement};
 use stube_mcp::config::McpConfig;
 use stube_mcp::endpoint;
 use tower::ServiceExt;
 
 const ORIGIN: &str = "http://127.0.0.1:8080";
 
+/// A household registry that turns nothing on beyond `core`.
+struct NoModules;
+
+impl stube_sdk::household_modules::HouseholdModules for NoModules {
+    fn is_enabled<'a>(
+        &'a self,
+        _: stube_sdk::HouseholdId,
+        _: &'a str,
+    ) -> stube_sdk::BoxFuture<'a, Result<bool, stube_sdk::Problem>> {
+        Box::pin(async { Ok(false) })
+    }
+
+    fn enabled_set(
+        &self,
+        _: stube_sdk::HouseholdId,
+    ) -> stube_sdk::BoxFuture<'_, Result<std::collections::BTreeSet<String>, stube_sdk::Problem>>
+    {
+        Box::pin(async { Ok(std::collections::BTreeSet::new()) })
+    }
+}
+
+fn catalog() -> std::sync::Arc<Catalog> {
+    std::sync::Arc::new(Catalog::default())
+}
+
+fn enablement() -> std::sync::Arc<Enablement> {
+    std::sync::Arc::new(Enablement::new(std::sync::Arc::new(NoModules)))
+}
+
 fn router() -> axum::Router {
-    endpoint::router(
-        &McpConfig::default(),
-        ORIGIN,
-        std::sync::Arc::new(std::collections::HashMap::new()),
-    )
+    endpoint::router(&McpConfig::default(), ORIGIN, catalog(), enablement())
 }
 
 /// One POST to `/mcp`.
@@ -223,11 +249,7 @@ async fn oversized_chunked_body_is_413_problem() {
         max_request_bytes: 8,
         ..McpConfig::default()
     };
-    let router = endpoint::router(
-        &config,
-        ORIGIN,
-        std::sync::Arc::new(std::collections::HashMap::new()),
-    );
+    let router = endpoint::router(&config, ORIGIN, catalog(), enablement());
     let body = Body::from_stream(futures_util::stream::iter([
         Ok::<_, std::io::Error>("{\"jsonrpc\":\"2.0\","),
         Ok("\"id\":1,\"method\":\"tools/list\"}"),
@@ -246,4 +268,108 @@ async fn oversized_chunked_body_is_413_problem() {
         response.headers().get(header::CONTENT_TYPE).unwrap(),
         "application/problem+json"
     );
+}
+
+/// A tool with the schemas MCP requires.
+fn demo_tool(action: &str, read_only: bool) -> stube_sdk::mcp::ToolSpec {
+    stube_sdk::mcp::ToolSpec::builder(action, "Demo", "Does a demo thing")
+        .input_schema(serde_json::json!({
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false,
+        }))
+        .output_schema(serde_json::json!({"type": "object"}))
+        .annotations(stube_sdk::mcp::ToolAnnotations::new(
+            read_only, false, read_only, false,
+        ))
+        .build()
+        .unwrap()
+}
+
+/// A household registry with `demo` on.
+struct DemoOn;
+
+impl stube_sdk::household_modules::HouseholdModules for DemoOn {
+    fn is_enabled<'a>(
+        &'a self,
+        _: stube_sdk::HouseholdId,
+        module: &'a str,
+    ) -> stube_sdk::BoxFuture<'a, Result<bool, stube_sdk::Problem>> {
+        Box::pin(async move { Ok(module == "demo") })
+    }
+
+    fn enabled_set(
+        &self,
+        _: stube_sdk::HouseholdId,
+    ) -> stube_sdk::BoxFuture<'_, Result<std::collections::BTreeSet<String>, stube_sdk::Problem>>
+    {
+        Box::pin(async { Ok(std::collections::BTreeSet::from(["demo".to_owned()])) })
+    }
+}
+
+#[tokio::test]
+async fn tools_list_is_filtered_by_scope_and_approval() {
+    let catalog = std::sync::Arc::new(Catalog::new([
+        ("demo_get".to_owned(), demo_tool("get", true)),
+        ("demo_create".to_owned(), demo_tool("create", false)),
+    ]));
+    let enablement = std::sync::Arc::new(Enablement::new(std::sync::Arc::new(DemoOn)));
+    let app = endpoint::router(&McpConfig::default(), ORIGIN, catalog, enablement);
+    let principal = stube_sdk::Principal::mint(
+        stube_sdk::PrincipalKind::Agent,
+        stube_sdk::Jti::new("t"),
+        stube_sdk::principal::Scopes::from_iter(["demo:read"]),
+    )
+    .with_household_id(stube_sdk::HouseholdId::new())
+    .with_account_id(stube_sdk::AccountId::new())
+    .with_client_id(stube_sdk::ClientId::new("agent"));
+    let approval = stube_mcp::auth::Approved(std::sync::Arc::new(stube_mcp::approvals::Approval {
+        tool_snapshot: vec!["demo_get".to_owned(), "demo_create".to_owned()],
+        scopes: vec!["demo:read".to_owned()],
+        unattended_writes: false,
+        version: 1,
+    }));
+    let mut request = Request::post("/mcp")
+        .header(header::HOST, "127.0.0.1:8080")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::ACCEPT, "application/json, text/event-stream")
+        .header("mcp-protocol-version", "2026-07-28")
+        .header("mcp-method", "tools/list")
+        .body(Body::from(
+            serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/list",
+                "params": {"_meta": {
+                    "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                    "io.modelcontextprotocol/clientCapabilities": {},
+                }},
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    request.extensions_mut().insert(principal);
+    request.extensions_mut().insert(approval);
+
+    let response = app.oneshot(request).await.unwrap();
+    let status = response.status();
+    let body = axum::body::to_bytes(response.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let document = body_json(&body);
+    let tools = document["result"]["tools"].as_array().unwrap();
+
+    assert_eq!(tools.len(), 1, "{document}");
+    assert_eq!(tools[0]["name"], "demo_get");
+    assert_eq!(document["result"]["ttlMs"], 300_000);
+    assert_eq!(document["result"]["cacheScope"], "private");
+    for hint in [
+        "readOnlyHint",
+        "destructiveHint",
+        "idempotentHint",
+        "openWorldHint",
+    ] {
+        assert!(tools[0]["annotations"].get(hint).is_some(), "{document}");
+    }
 }

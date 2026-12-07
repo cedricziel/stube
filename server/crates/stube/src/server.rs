@@ -1,7 +1,7 @@
 //! The server's life (design D11): load and validate the configuration of the core and
 //! every compiled-in module, then bind, start, serve and stop.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::fmt;
 use std::future::{Future, IntoFuture as _};
 use std::sync::Arc;
@@ -20,8 +20,8 @@ use crate::discovery::Discovery;
 use crate::metrics::Metrics;
 use crate::startup::{self, Health, Readiness, StartupError};
 
-/// The scopes each MCP tool requires, by its full name.
-pub type McpScopes = Arc<HashMap<String, Vec<String>>>;
+/// Every contributed MCP tool, by its full name.
+pub type McpCatalog = Arc<stube_mcp::catalog::Catalog>;
 
 /// The validated configuration and modules, before anything is bound.
 pub struct Loaded {
@@ -59,8 +59,8 @@ pub struct Loaded {
     blobs: stube_blobs::BlobsConfig,
     /// The `[mcp]` section.
     mcp: stube_mcp::config::McpConfig,
-    /// The scopes each MCP tool requires, by its full name.
-    mcp_scopes: McpScopes,
+    /// Every contributed MCP tool, by its full name.
+    mcp_catalog: McpCatalog,
     /// The `OpenAPI` document the instance serves, for its enabled modules.
     openapi: String,
 }
@@ -149,18 +149,12 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
         .map_err(LoadError::Contributions)?;
     let openapi = stube_gateway::compose(&table, |_| true, env!("CARGO_PKG_VERSION"))
         .map_err(LoadError::Contributions)?;
-    let mcp_scopes = Arc::new(
+    let mcp_catalog = Arc::new(stube_mcp::catalog::Catalog::new(
         collected
             .contributions
             .get::<stube_sdk::mcp::ToolSpec>()
-            .map(|(module, tool)| {
-                (
-                    format!("{module}_{}", tool.action),
-                    tool.required_scopes(module),
-                )
-            })
-            .collect::<HashMap<_, _>>(),
-    );
+            .map(|(module, tool)| (format!("{module}_{}", tool.action), tool.clone())),
+    ));
     Ok(Loaded {
         core,
         secrets,
@@ -177,7 +171,7 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
         web,
         blobs,
         mcp,
-        mcp_scopes,
+        mcp_catalog,
         openapi,
     })
 }
@@ -420,7 +414,7 @@ pub async fn serve(
         blobs: blobs_config,
         openapi,
         mcp,
-        mcp_scopes,
+        mcp_catalog,
         ..
     } = loaded;
     let order = registry.resolve(&modules_config)?;
@@ -483,7 +477,7 @@ pub async fn serve(
     let identity = (&core, &identity_config, (&identity_pages, &identity_api));
     let mcp_late_ref = mcp
         .enabled
-        .then_some((&mcp, &mcp_late, modules.as_slice(), &mcp_scopes));
+        .then_some((&mcp, &mcp_late, modules.as_slice(), &mcp_catalog));
     let starting = start_identity_and_modules(
         &order,
         &sections,
@@ -602,7 +596,7 @@ async fn start_identity_and_modules<'a>(
         &stube_mcp::config::McpConfig,
         &stube_mcp::auth::LateRouter,
         &[&'static str],
-        &McpScopes,
+        &McpCatalog,
     )>,
     started: &mut Vec<(&'static str, &'a dyn Module)>,
 ) -> Result<Option<(stube_identity::Identity, stube_web::WebSessionSweeper)>, StartupError> {
@@ -641,7 +635,7 @@ async fn start_identity_and_modules<'a>(
         limits,
         &idempotency,
     ));
-    if let Some((config, late, modules, scopes_catalog)) = mcp {
+    if let Some((config, late, modules, catalog)) = mcp {
         let origin = core.public_url.origin().ascii_serialization();
         // The challenge names the read scopes only, as the MCP authorization spec asks.
         let mut scopes = vec!["core:read".to_owned()];
@@ -667,7 +661,14 @@ async fn start_identity_and_modules<'a>(
         // The gateway's per-IP bucket first: it must run before any credential work.
         late.set(stube_gateway::ip_limited(
             stube_mcp::auth::with_auth(
-                stube_mcp::endpoint::router(config, &origin, Arc::clone(scopes_catalog)),
+                stube_mcp::endpoint::router(
+                    config,
+                    &origin,
+                    Arc::clone(catalog),
+                    Arc::new(stube_mcp::catalog::Enablement::new(Arc::clone(
+                        &services.household_modules,
+                    ))),
+                ),
                 state,
             ),
             limits.clone(),

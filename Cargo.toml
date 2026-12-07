@@ -20,7 +20,6 @@ stube-identity = { path = "server/crates/stube-identity" }
 stube-jobs = { path = "server/crates/stube-jobs" }
 stube-mcp = { path = "server/crates/stube-mcp" }
 stube-sdk = { path = "server/crates/stube-sdk" }
-stube-testkit = { path = "server/crates/stube-testkit" }
 stube-web = { path = "server/crates/stube-web" }
 base64 = "0.23.1"
 prometheus-client = "0.26.0"
