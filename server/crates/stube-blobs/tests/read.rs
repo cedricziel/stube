@@ -1,5 +1,6 @@
-//! Reading blobs through a module handle (blob-storage tasks 6.1 and 6.2): the reference
-//! check, the module boundary, and the resolved byte range.
+//! Reading blobs through a module handle (blob-storage tasks 6.1, 6.2 and 6.4): the
+//! reference check, the module boundary, the resolved byte range, and the hash check of a
+//! full read.
 
 #![expect(clippy::unwrap_used, reason = "tests fail by panicking")]
 
@@ -10,6 +11,7 @@ use std::sync::Arc;
 use bytes::Bytes;
 use common::Views;
 use futures_util::StreamExt;
+use object_store::ObjectStoreExt as _;
 use object_store::memory::InMemory;
 use stube_blobs::backend::Backend;
 use stube_blobs::config::Quota;
@@ -18,7 +20,9 @@ use stube_blobs::store::{BlobStore, StoreSettings};
 use stube_blobs::usage::DefaultQuotas;
 use stube_db::Db;
 use stube_db::testing::TestDb;
+use stube_sdk::events::{EventError, EventId, Events, NewEvent};
 use stube_sdk::principal::{Jti, PrincipalKind, Scopes};
+use stube_sdk::scope::HouseholdTx;
 use stube_sdk::{
     AccountId, BlobError, BlobHash, Blobs, ByteRange, ByteStream, GlobalId, Grant, HouseholdId,
     Principal, TxScope,
@@ -34,10 +38,34 @@ const SETTINGS: StoreSettings = StoreSettings {
     },
 };
 
+/// Records the event types published through it.
+#[derive(Debug, Default)]
+struct Recorded(std::sync::Mutex<Vec<String>>);
+
+impl Events for Recorded {
+    fn publish<'a>(
+        &'a self,
+        _: &'a mut HouseholdTx,
+        ev: NewEvent,
+    ) -> stube_sdk::BoxFuture<'a, Result<EventId, EventError>> {
+        self.0.lock().unwrap().push(ev.type_);
+        Box::pin(async { Ok(EventId::new()) })
+    }
+
+    fn lanes_passed<'a>(
+        &'a self,
+        _: &'a TxScope,
+        _: EventId,
+    ) -> stube_sdk::BoxFuture<'a, Result<bool, EventError>> {
+        Box::pin(async { Ok(true) })
+    }
+}
+
 struct Fixture {
     test_db: TestDb,
     store: BlobStore,
     views: Arc<Views>,
+    events: Arc<Recorded>,
     household: HouseholdId,
     _staging: tempfile::TempDir,
 }
@@ -49,10 +77,13 @@ impl Fixture {
         let backend = Backend::from_parts(Arc::new(InMemory::new()), staging.path().to_owned());
         let store = BlobStore::new(test_db.db().clone(), backend, SETTINGS);
         let household = common::household(test_db.db(), "H").await;
+        let events = Arc::new(Recorded::default());
+        store.set_events(events.clone());
         Self {
             test_db,
             store,
             views: Views::none(),
+            events,
             household,
             _staging: staging,
         }
@@ -233,4 +264,97 @@ async fn range_beyond_the_size_is_range_not_satisfiable() {
         .unwrap_err();
 
     assert_eq!(error, BlobError::RangeNotSatisfiable { size: 10 });
+}
+
+#[tokio::test]
+async fn full_read_of_altered_object_aborts_before_last_byte_and_marks_corrupt() {
+    let fx = Fixture::new().await;
+    let m = fx.member();
+    let owner = file();
+    let hash = fx.stored(&m, b"0123456789abcdef", &owner).await;
+    // The object on the backend no longer matches its hash; same length, so only the
+    // content check can notice.
+    fx.store
+        .backend()
+        .store()
+        .put(
+            &stube_blobs::layout::object_key(fx.household, &hash),
+            object_store::PutPayload::from_static(b"fedcba9876543210"),
+        )
+        .await
+        .unwrap();
+
+    let scope = TxScope::from_principal(&m).unwrap();
+    let read = fx
+        .blobs("files")
+        .read(&scope, &owner, &hash, ByteRange::Full)
+        .await
+        .unwrap();
+    let mut body = read.body;
+    let mut received = Vec::new();
+    let mut error = None;
+    while let Some(chunk) = body.next().await {
+        match chunk {
+            Ok(chunk) => received.extend_from_slice(&chunk),
+            Err(e) => {
+                error = Some(e);
+                break;
+            }
+        }
+    }
+
+    // The last chunk never went out, so the client cannot mistake the bytes for the blob.
+    assert!(error.is_some(), "the altered body completed");
+    assert!(received.len() < 16, "received {} bytes", received.len());
+    let mut tx = common::tx(fx.db(), fx.household).await;
+    let state: String = sqlx::query_scalar("SELECT state FROM core.blobs")
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+    assert_eq!(state, "corrupt");
+    tx.commit().await.unwrap();
+    assert_eq!(
+        fx.events.0.lock().unwrap().as_slice(),
+        [stube_blobs::BLOB_CORRUPTED]
+    );
+
+    // The next read is a 500-shaped error, not more of the bytes.
+    let error = fx
+        .read(&m, &owner, &hash, ByteRange::Full)
+        .await
+        .unwrap_err();
+    assert_eq!(error, BlobError::Corrupted);
+}
+
+#[tokio::test]
+async fn a_range_read_of_an_altered_object_is_not_marked_corrupt() {
+    let fx = Fixture::new().await;
+    let m = fx.member();
+    let owner = file();
+    let hash = fx.stored(&m, b"0123456789abcdef", &owner).await;
+    fx.store
+        .backend()
+        .store()
+        .put(
+            &stube_blobs::layout::object_key(fx.household, &hash),
+            object_store::PutPayload::from_static(b"fedcba9876543210"),
+        )
+        .await
+        .unwrap();
+
+    // A range says nothing about the rest of the blob, so it is served unverified.
+    let (_, bytes) = fx
+        .read(&m, &owner, &hash, ByteRange::Bounded { first: 0, last: 3 })
+        .await
+        .unwrap();
+
+    assert_eq!(bytes, b"fedc");
+    let mut tx = common::tx(fx.db(), fx.household).await;
+    let state: String = sqlx::query_scalar("SELECT state FROM core.blobs")
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+    assert_eq!(state, "present");
+    tx.commit().await.unwrap();
+    assert!(fx.events.0.lock().unwrap().is_empty());
 }

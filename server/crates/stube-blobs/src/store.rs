@@ -2,12 +2,14 @@
 //! decision 5, steps 3 to 5): decide under the per-blob advisory lock, publish without
 //! any lock or transaction, then finish.
 
-use std::sync::Arc;
+use std::fmt;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use object_store::{ObjectStoreExt, PutPayload, WriteMultipart};
 use sqlx::PgConnection;
 use stube_db::{Db, ModuleTxSource};
+use stube_sdk::events::{Events, NewEvent};
 use stube_sdk::scope::{HouseholdTx, TxScope, TxSource};
 use stube_sdk::{AccountId, BlobError, BlobHash, BlobMeta, GlobalId, HouseholdId};
 use time::OffsetDateTime;
@@ -56,11 +58,22 @@ pub struct BlobStore {
     inner: Arc<Inner>,
 }
 
-#[derive(Debug)]
 struct Inner {
     tx: ModuleTxSource,
     backend: Backend,
     settings: StoreSettings,
+    /// The core's event service, for `blob.corrupted`; set once the host built it.
+    events: OnceLock<Arc<dyn Events>>,
+}
+
+impl fmt::Debug for Inner {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Inner")
+            .field("backend", &self.backend)
+            .field("settings", &self.settings)
+            .field("events", &self.events.get().is_some())
+            .finish_non_exhaustive()
+    }
 }
 
 /// One commit: content staged for `household`, with `reserved` bytes reserved for it at
@@ -109,6 +122,7 @@ impl BlobStore {
                 tx: ModuleTxSource::core(db),
                 backend,
                 settings,
+                events: OnceLock::new(),
             }),
         }
     }
@@ -123,6 +137,11 @@ impl BlobStore {
     #[must_use]
     pub fn backend(&self) -> &Backend {
         &self.inner.backend
+    }
+
+    /// Publishes `blob.corrupted` through `events`; later calls change nothing.
+    pub fn set_events(&self, events: Arc<dyn Events>) {
+        let _ = self.inner.events.set(events);
     }
 
     /// A transaction bound to `scope`'s household, on the core tables.
@@ -286,6 +305,92 @@ impl BlobStore {
                 stored.size, staged.len
             )))
         }
+    }
+
+    /// Marks `hash` corrupt after a read found its object altered, and publishes
+    /// `dev.stube.core.blob.corrupted` with the owners that referenced it. A row that is
+    /// no longer `present` (healed or collected meanwhile) is left alone.
+    pub(crate) async fn corrupt(
+        &self,
+        household: HouseholdId,
+        hash: &BlobHash,
+        seen: Option<OffsetDateTime>,
+    ) -> Result<(), BlobError> {
+        let scope = TxScope::for_job(household, "core.blobs.read");
+        let mut tx = self.begin(&scope).await?;
+        // The same lock the commit sequence takes, so no publish starts while the object
+        // is re-checked and the row is not in the middle of a heal.
+        sqlx::query("SELECT pg_advisory_xact_lock($1)")
+            .bind(lock_key(household, hash))
+            .execute(tx.conn())
+            .await
+            .map_err(backend)?;
+        let row: Option<(String, Option<OffsetDateTime>, i64)> = sqlx::query_as(
+            "SELECT state, last_verified_at, size FROM core.blobs \
+             WHERE household_id = $1 AND hash = $2 FOR UPDATE",
+        )
+        .bind(household.uuid())
+        .bind(hash.as_bytes().as_slice())
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(backend)?;
+        // Gone or already handled, or being healed right now: nothing to mark.
+        let Some((state, verified_at, size)) = row else {
+            return tx.commit().await.map_err(problem);
+        };
+        if state != "present" {
+            return tx.commit().await.map_err(problem);
+        }
+        // Another commit finished since this read opened the object. If it replaced the
+        // bytes, they may be the blob now; confirm against the object itself, because a
+        // same-size dedup bumps this value without touching them.
+        if verified_at != seen
+            && self
+                .object_matches(household, hash, u64::try_from(size).unwrap_or(0))
+                .await?
+        {
+            return tx.commit().await.map_err(problem);
+        }
+        sqlx::query(
+            "UPDATE core.blobs SET state = 'corrupt', pending_since = NULL \
+             WHERE household_id = $1 AND hash = $2 AND state = 'present'",
+        )
+        .bind(household.uuid())
+        .bind(hash.as_bytes().as_slice())
+        .execute(tx.conn())
+        .await
+        .map_err(backend)?;
+        if let Some(events) = self.inner.events.get() {
+            let owners: Vec<String> = sqlx::query_as::<_, (String, String, uuid::Uuid)>(
+                "SELECT owner_module, owner_type, owner_id FROM core.blob_refs \
+                 WHERE household_id = $1 AND hash = $2",
+            )
+            .bind(household.uuid())
+            .bind(hash.as_bytes().as_slice())
+            .fetch_all(tx.conn())
+            .await
+            .map_err(backend)?
+            .into_iter()
+            .filter_map(|(module, ty, id)| GlobalId::from_parts(&module, &ty, id).ok())
+            .map(|owner| owner.to_string())
+            .collect();
+            let data = serde_json::json!({
+                "blake3": hash.to_string(),
+                "size": size,
+                "state": "corrupt",
+                "owners": owners,
+            })
+            .to_string();
+            let subject = GlobalId::from_parts(stube_sdk::CORE_ID, "household", household.uuid())
+                .map_err(|e| BlobError::Backend(e.to_string()))?;
+            if let Err(error) = events
+                .publish(&mut tx, NewEvent::new(crate::BLOB_CORRUPTED, subject, data))
+                .await
+            {
+                tracing::warn!(%household, %hash, %error, "could not publish blob.corrupted");
+            }
+        }
+        tx.commit().await.map_err(problem)
     }
 
     /// Gives up a commit whose publish failed: under the blob's lock, deletes the
@@ -490,4 +595,206 @@ pub(crate) async fn meta(
 )]
 pub(crate) fn problem(problem: stube_sdk::Problem) -> BlobError {
     BlobError::Backend(format!("transaction: {}", problem.status()))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use bytes::Bytes;
+    use object_store::memory::InMemory;
+    use stube_db::households::Households;
+    use stube_db::migrate::migrate;
+    use stube_db::testing::TestDb;
+    use stube_sdk::ByteStream;
+    use stube_sdk::events::{EventError, EventId, Events, NewEvent};
+    use stube_sdk::scope::HouseholdTx;
+
+    use super::*;
+    use crate::layout::object_key;
+    use crate::store::Commit;
+    use crate::usage::DefaultQuotas;
+
+    /// Records the event types published through it.
+    #[derive(Debug, Default)]
+    struct Recorded(Mutex<Vec<String>>);
+
+    impl Events for Recorded {
+        fn publish<'a>(
+            &'a self,
+            _: &'a mut HouseholdTx,
+            ev: NewEvent,
+        ) -> stube_sdk::BoxFuture<'a, Result<EventId, EventError>> {
+            self.0.lock().unwrap().push(ev.type_);
+            Box::pin(async { Ok(EventId::new()) })
+        }
+
+        fn lanes_passed<'a>(
+            &'a self,
+            _: &'a TxScope,
+            _: EventId,
+        ) -> stube_sdk::BoxFuture<'a, Result<bool, EventError>> {
+            Box::pin(async { Ok(true) })
+        }
+    }
+
+    struct Fixture {
+        _db: TestDb,
+        store: BlobStore,
+        events: Arc<Recorded>,
+        household: HouseholdId,
+        _staging: tempfile::TempDir,
+    }
+
+    impl Fixture {
+        async fn new() -> Self {
+            let test_db = TestDb::new().await.unwrap();
+            migrate(
+                test_db.db(),
+                &[stube_db::core_migrations(), crate::migrations()],
+            )
+            .await
+            .unwrap();
+            let household = Households::new(test_db.db().clone())
+                .create("H")
+                .await
+                .unwrap()
+                .id;
+            let staging = tempfile::tempdir().unwrap();
+            let store = BlobStore::new(
+                test_db.db().clone(),
+                Backend::from_parts(Arc::new(InMemory::new()), staging.path().to_owned()),
+                StoreSettings {
+                    max_size: 1 << 30,
+                    claim_ttl: Duration::from_secs(86_400),
+                    quotas: DefaultQuotas {
+                        household: crate::config::Quota::Unlimited,
+                        account: crate::config::Quota::Unlimited,
+                    },
+                },
+            );
+            let events = Arc::new(Recorded::default());
+            store.set_events(events.clone());
+            Self {
+                _db: test_db,
+                store,
+                events,
+                household,
+                _staging: staging,
+            }
+        }
+
+        /// Commits `content` as a job of the core, returning its hash and generation.
+        async fn stored(&self, content: &'static [u8]) -> (BlobHash, Option<OffsetDateTime>) {
+            let staging = tempfile::tempdir().unwrap();
+            let path = staging.path().join("staged");
+            let mut writer = crate::staging::StagedWriter::create(path).await.unwrap();
+            let body: ByteStream = Box::pin(futures_util::stream::iter([Ok(Bytes::from_static(
+                content,
+            ))]));
+            writer.append(body, None).await.unwrap();
+            let staged = writer.finish().await.unwrap();
+            let meta = self
+                .store
+                .commit(Commit {
+                    household: self.household,
+                    account: None,
+                    staged: &staged,
+                    media_type: None,
+                    reserved: 0,
+                })
+                .await
+                .unwrap();
+            let scope = TxScope::for_job(self.household, "core.blobs.test");
+            let (_, _, verified_at) = self.store.read_meta(&scope, &meta.hash).await.unwrap();
+            (meta.hash, verified_at)
+        }
+
+        /// Replaces the object on the backend.
+        async fn alter(&self, hash: &BlobHash, content: &'static [u8]) {
+            self.store
+                .backend()
+                .store()
+                .put(
+                    &object_key(self.household, hash),
+                    PutPayload::from_static(content),
+                )
+                .await
+                .unwrap();
+        }
+
+        async fn state(&self) -> String {
+            let scope = TxScope::for_job(self.household, "core.blobs.test");
+            let mut tx = self.store.begin(&scope).await.unwrap();
+            let state: String = sqlx::query_scalar("SELECT state FROM core.blobs")
+                .fetch_one(tx.conn())
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+            state
+        }
+
+        /// Bumps `last_verified_at` as a heal (or a same-size dedup) would.
+        async fn verify_now(&self) {
+            let scope = TxScope::for_job(self.household, "core.blobs.test");
+            let mut tx = self.store.begin(&scope).await.unwrap();
+            sqlx::query("UPDATE core.blobs SET last_verified_at = now()")
+                .execute(tx.conn())
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+        }
+
+        async fn corrupt(
+            &self,
+            hash: &BlobHash,
+            seen: Option<OffsetDateTime>,
+        ) -> Result<(), BlobError> {
+            self.store.corrupt(self.household, hash, seen).await
+        }
+    }
+
+    #[tokio::test]
+    async fn a_heal_that_finished_meanwhile_is_not_marked_corrupt() {
+        let fx = Fixture::new().await;
+        let (hash, seen) = fx.stored(b"0123456789abcdef").await;
+        // The read streamed the object, then an upload healed it with the right bytes and
+        // its finish bumped the generation.
+        fx.alter(&hash, b"fedcba9876543210").await;
+        fx.alter(&hash, b"0123456789abcdef").await;
+        fx.verify_now().await;
+
+        fx.corrupt(&hash, seen).await.unwrap();
+
+        assert_eq!(fx.state().await, "present");
+        assert!(fx.events.0.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_dedup_that_kept_the_bytes_is_still_marked_corrupt() {
+        let fx = Fixture::new().await;
+        let (hash, seen) = fx.stored(b"0123456789abcdef").await;
+        // A same-size dedup bumps the generation without replacing the altered bytes.
+        fx.alter(&hash, b"fedcba9876543210").await;
+        fx.verify_now().await;
+
+        fx.corrupt(&hash, seen).await.unwrap();
+
+        assert_eq!(fx.state().await, "corrupt");
+        assert_eq!(
+            fx.events.0.lock().unwrap().as_slice(),
+            [crate::BLOB_CORRUPTED]
+        );
+    }
+
+    #[tokio::test]
+    async fn an_unchanged_generation_is_marked_corrupt_without_a_re_read() {
+        let fx = Fixture::new().await;
+        let (hash, seen) = fx.stored(b"0123456789abcdef").await;
+        fx.alter(&hash, b"fedcba9876543210").await;
+
+        fx.corrupt(&hash, seen).await.unwrap();
+
+        assert_eq!(fx.state().await, "corrupt");
+    }
 }

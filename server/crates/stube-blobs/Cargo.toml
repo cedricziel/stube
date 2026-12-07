@@ -19,6 +19,7 @@ testing = []
 axum = { version = "0.8.9", default-features = false, features = ["query", "tokio"] }
 base64.workspace = true
 blake3 = "1.8.9"
+bytes = "1.12.2"
 futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
 http = "1.6.0"
 # `aws-base` with ring rather than `aws`, whose aws-lc-rs needs a C toolchain (as for
@@ -27,6 +28,7 @@ object_store = { version = "0.14.2", features = ["aws-base", "reqwest", "ring"] 
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }
 rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
 serde.workspace = true
+serde_json.workspace = true
 sha2.workspace = true
 sqlx = { workspace = true, features = ["postgres", "time", "uuid"] }
 stube-db.workspace = true
@@ -40,9 +42,7 @@ uuid.workspace = true
 [dev-dependencies]
 stube-blobs = { path = ".", features = ["testing"] }
 async-trait = "0.1.92"
-bytes = "1.12.2"
 http = "1.6.0"
-serde_json.workspace = true
 sqlx = { workspace = true, features = ["postgres", "runtime-tokio", "time", "uuid"] }
 stube-db = { workspace = true, features = ["testing"] }
 stube-gateway.workspace = true

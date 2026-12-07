@@ -19,7 +19,11 @@ pub use backend::{Backend, BackendError};
 pub use config::{BlobsConfig, BlobsConfigError};
 pub use content::ContentService;
 use stube_db::migrate::MigrationSource;
+use stube_sdk::events::EventType;
 use stube_sdk::{Contributions, Migration, ModuleError};
+
+/// Published when a read or scrub finds a stored blob altered.
+pub const BLOB_CORRUPTED: &str = "dev.stube.core.blob.corrupted";
 
 /// The migrations of `core/blobs`, applied after `core/db`.
 const MIGRATIONS: [Migration; 1] = [Migration {
@@ -45,6 +49,7 @@ pub fn contribute(
 ) -> impl Fn(&mut Contributions) -> Result<(), ModuleError> + Send + Sync + 'static {
     let handle = handle.clone();
     move |contributions| {
+        contributions.add(EventType::new(BLOB_CORRUPTED));
         for route in api::routes(&handle) {
             contributions.add(route);
         }
