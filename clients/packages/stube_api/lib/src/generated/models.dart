@@ -590,6 +590,40 @@ class Problem {
   };
 }
 
+/// The body of `POST /share-links/redeem`.
+class RedeemRequest {
+  const RedeemRequest({this.password, required this.token});
+
+  factory RedeemRequest.fromJson(Map<String, dynamic> json) => RedeemRequest(
+    password: json['password'] == null ? null : json['password'] as String,
+    token: json['token'] as String,
+  );
+
+  final String? password;
+  final String token;
+  Map<String, dynamic> toJson() => {
+    if (password != null) 'password': password!,
+    'token': token,
+  };
+}
+
+/// The access token a redeemed link returns.
+class RedeemedToken {
+  const RedeemedToken({required this.accessToken, required this.expiresAt});
+
+  factory RedeemedToken.fromJson(Map<String, dynamic> json) => RedeemedToken(
+    accessToken: json['access_token'] as String,
+    expiresAt: json['expires_at'] as String,
+  );
+
+  final String accessToken;
+  final String expiresAt;
+  Map<String, dynamic> toJson() => {
+    'access_token': accessToken,
+    'expires_at': expiresAt,
+  };
+}
+
 /// The body of `POST /objects/resolve`.
 class ResolveRequest {
   const ResolveRequest({required this.ids});

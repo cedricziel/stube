@@ -106,10 +106,29 @@ pub async fn expand(tx: &mut HouseholdTx, principal: &Principal) -> Result<Subje
         return Err(AuthzError::HouseholdRequired);
     }
     if principal.kind() == PrincipalKind::Link {
-        // Link principals hold only their link, re-checked against the live link
-        // row; share links arrive with authorization group 11, so until then no link
-        // is valid and the set stays empty (fail closed).
-        return Ok(SubjectSet::default());
+        // A link holds only itself, re-checked against the live row every time: a
+        // revoked, expired or removed link evaluates as the empty set (design D13).
+        let Some(link_id) = principal.link_id() else {
+            return Ok(SubjectSet::default());
+        };
+        let live: Option<bool> = sqlx::query_scalar(
+            "SELECT revoked_at IS NULL AND expires_at > clock_timestamp() \
+               FROM core.share_links WHERE id = $1 AND household_id = $2",
+        )
+        .bind(link_id.uuid())
+        .bind(household)
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(internal)?;
+        let mut set = SubjectSet {
+            household: Some(household),
+            ..SubjectSet::default()
+        };
+        if live.unwrap_or(false) {
+            set.subjects
+                .insert(SubjectRef::new("core/link", link_id.uuid()));
+        }
+        return Ok(set);
     }
     let Some(account) = principal.account_id() else {
         return Err(AuthzError::Forbidden);

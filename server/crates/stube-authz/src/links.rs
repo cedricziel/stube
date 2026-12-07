@@ -7,15 +7,16 @@
 //! the member that created the link revokes it in the same transaction.
 
 use axum::Extension;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
-use axum::http::{Method, StatusCode};
+use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::response::IntoResponse;
 use axum::routing::{delete, get, post};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use stube_sdk::LinkLookup;
 use stube_sdk::authz::{ObjectRef, SubjectRef, SubjectType, TupleKey};
 use stube_sdk::http::{HouseholdPrincipal, Json as Body};
 use stube_sdk::openapi::openapi::path::{OperationBuilder, Parameter, ParameterIn};
@@ -26,8 +27,8 @@ use stube_sdk::page::query_fingerprint;
 use stube_sdk::time::format_description::well_known::Rfc3339;
 use stube_sdk::time::{Duration, OffsetDateTime};
 use stube_sdk::{
-    CoreProblem, FieldError, GlobalId, HouseholdId, ModuleCtx, PageRequest, Principal, Problem,
-    RouteMeta, RouteSpec, ScopeLevel, TxScope,
+    BoxFuture, CoreProblem, FieldError, GlobalId, HouseholdId, ModuleCtx, PageRequest, Principal,
+    Problem, RouteMeta, RouteSpec, ScopeLevel, TxScope,
 };
 use tokio::sync::Semaphore;
 use uuid::Uuid;
@@ -373,7 +374,7 @@ pub async fn list(
                 principal,
                 LINKS_OP,
                 fingerprint,
-                &serde_json::json!({ "after": last_id(&last.id)? }),
+                &serde_json::json!({ "after": last_id(&last.id)?.hyphenated().to_string() }),
             )
         })
     } else {
@@ -654,6 +655,295 @@ async fn revoke_route(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// The body of `POST /share-links/redeem`.
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RedeemRequest {
+    /// The token from the link's fragment.
+    pub token: String,
+    /// The link's password, when it has one.
+    #[serde(default)]
+    pub password: Option<String>,
+}
+
+/// The access token a redeemed link returns.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct RedeemedToken {
+    /// The bearer token, valid for at most ten minutes.
+    pub access_token: String,
+    /// When it expires, RFC 3339.
+    pub expires_at: String,
+}
+
+/// The most failed attempts one link gets per window.
+pub const MAX_ATTEMPTS: i32 = 5;
+/// How long an attempt window lasts.
+pub const ATTEMPT_WINDOW: Duration = Duration::minutes(15);
+
+/// One reserved redemption attempt.
+#[derive(Debug, sqlx::FromRow)]
+struct Reservation {
+    id: Uuid,
+    household_id: HouseholdId,
+    object_type: String,
+    object_id: Uuid,
+    relation: String,
+    expires_at: OffsetDateTime,
+    password_hash: Option<String>,
+    failed_attempts: i32,
+    window_started_at: Option<OffsetDateTime>,
+}
+
+/// `POST /share-links/redeem`: reserves an attempt and, with the right password,
+/// returns a scoped access token for the link.
+///
+/// # Errors
+///
+/// `not-found` for an unknown, expired or revoked token; `unauthenticated` with the
+/// link-password challenge for a missing or wrong password; `rate-limited` past
+/// [`MAX_ATTEMPTS`] in a window or when the password queue is full; and `internal`
+/// when the database or the issuer fails.
+pub async fn redeem(
+    ctx: &ModuleCtx,
+    api: &Api,
+    request: &RedeemRequest,
+) -> Result<RedeemedToken, Problem> {
+    let issuer = Arc::clone(api.link_issuer()?);
+    let db = api.db()?;
+    let hash: [u8; 32] = Sha256::digest(request.token.as_bytes()).into();
+    // Reserve the attempt before any verification, so concurrent guesses cannot
+    // exceed the window's limit (D13).
+    let mut tx = db
+        .instance_tx()
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+    let reservation: Option<Reservation> = sqlx::query_as(
+        "UPDATE core.share_links \
+            SET failed_attempts = CASE WHEN window_started_at IS NULL \
+                     OR window_started_at < now() - make_interval(secs => $2) \
+                   THEN 1 ELSE failed_attempts + 1 END, \
+                window_started_at = CASE WHEN window_started_at IS NULL \
+                     OR window_started_at < now() - make_interval(secs => $2) \
+                   THEN now() ELSE window_started_at END \
+          WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > now() \
+         RETURNING id, household_id, object_type, object_id, relation, expires_at, \
+                   password_hash, failed_attempts, window_started_at",
+    )
+    .bind(&hash[..])
+    .bind(ATTEMPT_WINDOW.as_seconds_f64())
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    let Some(reservation) = reservation else {
+        return Err(Problem::core(CoreProblem::NotFound));
+    };
+    tx.commit()
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+    if reservation.failed_attempts > MAX_ATTEMPTS {
+        return Err(too_many_attempts(reservation.window_started_at));
+    }
+    if let Some(stored) = &reservation.password_hash {
+        match request.password.as_deref() {
+            Some(password) if verify_password(password.to_owned(), stored.clone()).await? => {}
+            _ => return Err(password_required()),
+        }
+    }
+    let scopes = link_scopes(api, &reservation.object_type, &reservation.relation);
+    let link_id = GlobalId::from_parts("core", "link", reservation.id)
+        .map_err(|error| Problem::internal(&error))?;
+    let principal = Principal::mint_link(
+        link_id.clone(),
+        reservation.household_id,
+        stube_sdk::principal::Jti::new("redeem"),
+        scopes.clone(),
+    );
+    let scope = TxScope::from_principal(&principal)?;
+    let mut tx = ctx.begin(&scope).await?;
+    sqlx::query(
+        "UPDATE core.share_links SET failed_attempts = 0, window_started_at = NULL \
+          WHERE id = $1",
+    )
+    .bind(reservation.id)
+    .execute(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    let key = TupleKey::new(
+        ObjectRef::new(reservation.object_type.clone(), reservation.object_id),
+        reservation.relation.clone(),
+        SubjectRef::new("core/link", reservation.id),
+    );
+    write::audit(
+        tx.conn(),
+        reservation.household_id,
+        &write::AuditActor::of(&principal),
+        &write::AuditEntry {
+            action: "link.redeemed",
+            key: &key,
+            expires_at: Some(reservation.expires_at),
+        },
+    )
+    .await?;
+    let token = issuer
+        .issue(reservation.household_id, &link_id, &scopes)
+        .await?;
+    tx.commit().await?;
+    Ok(RedeemedToken {
+        access_token: token.access_token,
+        expires_at: crate::shares::format_time(token.expires_at)?,
+    })
+}
+
+/// The scopes a link's role grants: `<module>:read`, plus `<module>:write` when the
+/// role implies `edit` (D13).
+fn link_scopes(api: &Api, object_type: &str, relation: &str) -> stube_sdk::principal::Scopes {
+    let module = object_type.split_once('/').map_or("", |(module, _)| module);
+    let mut scopes = vec![format!("{module}:read")];
+    let edits = api
+        .engine()
+        .schema()
+        .get(object_type)
+        .and_then(|ty| {
+            ty.def()
+                .share_roles
+                .iter()
+                .find(|role| role.relation == relation)
+        })
+        .is_some_and(|role| role.implies == "edit");
+    if edits {
+        scopes.push(format!("{module}:write"));
+    }
+    scopes.into_iter().collect()
+}
+
+/// The link-password challenge.
+fn password_required() -> Problem {
+    Problem::core(CoreProblem::Unauthenticated)
+        .with_header(
+            header::WWW_AUTHENTICATE,
+            HeaderValue::from_static("Stube-Link-Password realm=\"share-link\""),
+        )
+        .with_extension("password_required", true)
+}
+
+/// `429` until the attempt window resets.
+fn too_many_attempts(window_started_at: Option<OffsetDateTime>) -> Problem {
+    let retry = window_started_at
+        .map_or(1, |started| {
+            let remaining = (started + ATTEMPT_WINDOW - OffsetDateTime::now_utc()).whole_seconds();
+            remaining.clamp(1, ATTEMPT_WINDOW.whole_seconds())
+        })
+        .to_string();
+    let value = HeaderValue::from_str(&retry).unwrap_or_else(|_| HeaderValue::from_static("1"));
+    Problem::core(CoreProblem::RateLimited).with_header(header::RETRY_AFTER, value)
+}
+
+/// Argon2id verification under the password semaphore.
+async fn verify_password(password: String, stored: String) -> Result<bool, Problem> {
+    let _permit = tokio::time::timeout(PASSWORD_QUEUE, PASSWORD_PERMITS.acquire())
+        .await
+        .map_err(|_| Problem::core(CoreProblem::RateLimited))?
+        .map_err(|_| Problem::core(CoreProblem::Internal))?;
+    tokio::task::spawn_blocking(move || {
+        use argon2::{Argon2, PasswordHash, PasswordVerifier};
+
+        let Ok(hash) = PasswordHash::new(&stored) else {
+            return false;
+        };
+        Argon2::default()
+            .verify_password(password.as_bytes(), &hash)
+            .is_ok()
+    })
+    .await
+    .map_err(|error| Problem::internal(&error))
+}
+
+/// An unknown link id, for the verifier's link lookup.
+impl LinkLookup for LinkStore {
+    fn lookup<'a>(
+        &'a self,
+        link_id: &'a GlobalId,
+    ) -> BoxFuture<'a, Result<Option<stube_sdk::LinkState>, Problem>> {
+        Box::pin(async move {
+            let mut tx = self
+                .db
+                .instance_tx()
+                .await
+                .map_err(|error| Problem::internal(&error))?;
+            let row: Option<(
+                HouseholdId,
+                OffsetDateTime,
+                Option<OffsetDateTime>,
+                String,
+                String,
+            )> = sqlx::query_as(
+                "SELECT household_id, expires_at, revoked_at, object_type, relation \
+                       FROM core.share_links WHERE id = $1",
+            )
+            .bind(link_id.uuid())
+            .fetch_optional(tx.conn())
+            .await
+            .map_err(|error| Problem::internal(&error))?;
+            tx.commit()
+                .await
+                .map_err(|error| Problem::internal(&error))?;
+            Ok(row.map(
+                |(household_id, expires_at, revoked_at, object_type, relation)| {
+                    stube_sdk::LinkState::new(
+                        household_id,
+                        revoked_at.is_some(),
+                        Some(expires_at),
+                        self.scopes(&object_type, &relation),
+                    )
+                },
+            ))
+        })
+    }
+}
+
+/// The link lookup over `core.share_links`, for identity's token verifier (R61).
+#[derive(Debug, Clone)]
+pub struct LinkStore {
+    db: stube_db::Db,
+    schema: Arc<crate::schema::CompiledSchema>,
+}
+
+impl LinkStore {
+    /// The lookup over `db`, deriving scopes from `schema`.
+    #[must_use]
+    pub fn new(db: stube_db::Db, schema: Arc<crate::schema::CompiledSchema>) -> Self {
+        Self { db, schema }
+    }
+
+    fn scopes(&self, object_type: &str, relation: &str) -> stube_sdk::principal::Scopes {
+        let module = object_type.split_once('/').map_or("", |(module, _)| module);
+        let mut scopes = vec![format!("{module}:read")];
+        let edits = self
+            .schema
+            .get(object_type)
+            .and_then(|ty| {
+                ty.def()
+                    .share_roles
+                    .iter()
+                    .find(|role| role.relation == relation)
+            })
+            .is_some_and(|role| role.implies == "edit");
+        if edits {
+            scopes.push(format!("{module}:write"));
+        }
+        scopes.into_iter().collect()
+    }
+}
+
+/// `POST /share-links/redeem`.
+async fn redeem_route(
+    State(ctx): State<ModuleCtx>,
+    Extension(api): Extension<crate::http::ApiHandle>,
+    Body(request): Body<RedeemRequest>,
+) -> Result<Json<RedeemedToken>, Problem> {
+    Ok(Json(redeem(&ctx, api.get()?, &request).await?))
+}
+
 /// The share-link routes of `/api/v1`.
 #[must_use]
 pub fn routes(handle: &crate::http::ApiHandle) -> Vec<RouteSpec> {
@@ -699,8 +989,33 @@ pub fn routes(handle: &crate::http::ApiHandle) -> Vec<RouteSpec> {
             stube_sdk::openapi::openapi::response::Response::new("The link is revoked"),
         )
         .build();
+    let mut redeem_body = RequestBody::new();
+    redeem_body.required = Some(Required::True);
+    redeem_body.content.insert(
+        "application/json".to_owned(),
+        Content::new(Some(reference("RedeemRequest"))).into(),
+    );
+    let redeem_op = OperationBuilder::new()
+        .operation_id(Some("redeemShareLink"))
+        .tag("shares")
+        .request_body(Some(redeem_body))
+        .response("200", described("The link's access token", "RedeemedToken"))
+        .build();
     let components = components();
     vec![
+        RouteSpec::new(
+            1,
+            Method::POST,
+            "/share-links/redeem",
+            post(redeem_route).layer(Extension(handle.clone())),
+            redeem_op,
+        )
+        .with_meta(
+            RouteMeta::rest(&Method::POST)
+                .with_scope(ScopeLevel::ExtraOnly)
+                .with_idempotency(stube_sdk::IdempotencyMode::None),
+        )
+        .with_components(components.clone()),
         RouteSpec::new(
             1,
             Method::POST,
@@ -769,6 +1084,8 @@ fn components() -> Components {
         ("LinkItem", LinkItem::schema()),
         ("LinksPage", LinksPage::schema()),
         ("ObjectDto", ObjectDto::schema()),
+        ("RedeemRequest", RedeemRequest::schema()),
+        ("RedeemedToken", RedeemedToken::schema()),
     ] {
         components.schemas.insert(name.to_owned(), schema);
     }
@@ -780,21 +1097,25 @@ mod tests {
     use std::collections::BTreeSet;
     use std::sync::Arc;
 
+    use std::sync::Mutex;
     use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
     use stube_sdk::principal::{Jti, Scopes};
-    use stube_sdk::time::OffsetDateTime;
     use stube_sdk::time::format_description::well_known::Rfc3339;
+    use stube_sdk::time::{Duration, OffsetDateTime};
     use stube_sdk::{
         AccountId, BoxFuture, CoreProblem, GlobalId, HouseholdId, ObjectSummary, Principal,
         PrincipalKind, Problem, Role,
     };
     use uuid::Uuid;
 
-    use super::{LinkQuery, LinkRequest, create, list, redeemable, revoke};
+    use super::{
+        LinkQuery, LinkRequest, LinkStore, RedeemRequest, create, list, redeem, redeemable, revoke,
+    };
     use crate::engine::Engine;
     use crate::http::{Api, ApiHandle};
     use crate::shares::ShareObjects;
     use crate::test_support::{Fixture, context, test_schema};
+    use stube_sdk::{IssuedToken, LinkLookup, LinkTokenIssuer};
 
     fn folder() -> ObjectRef {
         ObjectRef::new("files/folder", Uuid::now_v7())
@@ -1216,6 +1537,553 @@ mod tests {
             .unwrap_err();
 
         assert_eq!(problem.type_uri(), CoreProblem::NotFound.type_uri());
+    }
+
+    /// A link token issuer that records the scopes it was asked for.
+    #[derive(Default)]
+    struct FakeIssuer {
+        scopes: Mutex<Vec<Scopes>>,
+    }
+
+    impl LinkTokenIssuer for FakeIssuer {
+        fn issue<'a>(
+            &'a self,
+            _: HouseholdId,
+            _: &'a GlobalId,
+            scopes: &'a Scopes,
+        ) -> BoxFuture<'a, Result<IssuedToken, Problem>> {
+            Box::pin(async move {
+                let mut recorded = self.scopes.lock().unwrap();
+                recorded.push(scopes.clone());
+                let serial = recorded.len();
+                Ok(IssuedToken::new(
+                    format!("token-{serial}"),
+                    OffsetDateTime::now_utc() + Duration::minutes(10),
+                ))
+            })
+        }
+    }
+
+    fn redeem_handle(
+        fx: &Fixture,
+        catalog: Catalog,
+        engine: Arc<Engine>,
+        issuer: Arc<dyn LinkTokenIssuer>,
+    ) -> ApiHandle {
+        let handle = ApiHandle::default();
+        handle.set(
+            Api::new(engine)
+                .with_objects(Arc::new(catalog))
+                .with_public_url("https://stube.test".to_owned())
+                .with_db(fx.db().clone())
+                .with_link_issuer(issuer),
+        );
+        handle
+    }
+
+    fn link_id(created: &super::CreatedLink) -> GlobalId {
+        created.id.parse().unwrap()
+    }
+
+    fn redeem_request(token: &str) -> RedeemRequest {
+        RedeemRequest {
+            token: token.to_owned(),
+            password: None,
+        }
+    }
+
+    fn link_principal(id: GlobalId, household: HouseholdId, scopes: Scopes) -> Principal {
+        Principal::mint_link(id, household, Jti::new("redeem"), scopes)
+    }
+
+    /// Sets the link row's expiry or revocation through its token hash.
+    async fn expire_or_revoke(fx: &Fixture, token: &str, expire: bool) {
+        use sha2::{Digest, Sha256};
+
+        let hash: [u8; 32] = Sha256::digest(token.as_bytes()).into();
+        let mut tx = fx.test_db.db().instance_tx().await.unwrap();
+        if expire {
+            sqlx::query(
+                "UPDATE core.share_links SET expires_at = now() - interval '1 minute' \
+                  WHERE token_hash = $1",
+            )
+        } else {
+            sqlx::query("UPDATE core.share_links SET revoked_at = now() WHERE token_hash = $1")
+        }
+        .bind(&hash[..])
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn redeemed_token_reads_linked_album() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let (f, sibling) = (folder(), folder());
+        let owner = owner(&fx, h, &f).await;
+        let issuer = Arc::new(FakeIssuer::default());
+        let api = redeem_handle(&fx, catalog(&[&f]), engine(), issuer.clone());
+        let ctx = context(&fx, &[]);
+        let created = create(
+            &ctx,
+            api.get().unwrap(),
+            &owner,
+            &link_request(&f, "viewer"),
+        )
+        .await
+        .unwrap();
+
+        let redeemed = redeem(&ctx, api.get().unwrap(), &redeem_request(&created.token))
+            .await
+            .unwrap();
+
+        assert!(redeemed.access_token.starts_with("token-"));
+        let scopes = issuer.scopes.lock().unwrap()[0].clone();
+        let principal = link_principal(link_id(&created), h, scopes);
+        let mut tx = fx.tx(h).await;
+        assert!(
+            engine()
+                .check(&mut tx, &principal, "view", &f)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !engine()
+                .check(&mut tx, &principal, "view", &sibling)
+                .await
+                .unwrap(),
+            "a link reaches only its own object"
+        );
+        tx.rollback().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn link_cannot_reach_sibling_404() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let (f, sibling) = (folder(), folder());
+        let owner = owner(&fx, h, &f).await;
+        let issuer = Arc::new(FakeIssuer::default());
+        let api = redeem_handle(&fx, catalog(&[&f, &sibling]), engine(), issuer.clone());
+        let ctx = context(&fx, &[]);
+        let created = create(
+            &ctx,
+            api.get().unwrap(),
+            &owner,
+            &link_request(&f, "viewer"),
+        )
+        .await
+        .unwrap();
+        redeem(&ctx, api.get().unwrap(), &redeem_request(&created.token))
+            .await
+            .unwrap();
+        let principal = link_principal(
+            link_id(&created),
+            h,
+            issuer.scopes.lock().unwrap()[0].clone(),
+        );
+
+        let mut tx = fx.tx(h).await;
+        assert!(
+            !engine()
+                .check(&mut tx, &principal, "view", &sibling)
+                .await
+                .unwrap()
+        );
+        tx.rollback().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn viewer_link_token_has_read_scope_only() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let f = folder();
+        let owner = owner(&fx, h, &f).await;
+        let issuer = Arc::new(FakeIssuer::default());
+        let api = redeem_handle(&fx, catalog(&[&f]), engine(), issuer.clone());
+        let ctx = context(&fx, &[]);
+        let created = create(
+            &ctx,
+            api.get().unwrap(),
+            &owner,
+            &link_request(&f, "viewer"),
+        )
+        .await
+        .unwrap();
+
+        redeem(&ctx, api.get().unwrap(), &redeem_request(&created.token))
+            .await
+            .unwrap();
+
+        let scopes = issuer.scopes.lock().unwrap()[0].clone();
+        assert_eq!(scopes.iter().collect::<Vec<_>>().join(" "), "files:read");
+    }
+
+    #[tokio::test]
+    async fn editor_link_token_has_write_scope() {
+        use stube_sdk::authz::{AuthzTypeDef, SubjectType as S};
+
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let f = folder();
+        let owner = owner(&fx, h, &f).await;
+        let def = AuthzTypeDef::new("folder")
+            .relation("owner", [S::ACCOUNT])
+            .relation("viewer", S::SHAREES_AND_LINK)
+            .relation("editor", S::SHAREES_AND_LINK)
+            .permission("view", ["viewer", "edit"])
+            .permission("edit", ["owner", "editor"])
+            .permission("share", ["owner", "household:manage"])
+            .visibility("view")
+            .share_role("viewer", "view")
+            .share_role("editor", "edit");
+        let core = crate::builtins::builtins();
+        let schema = crate::schema::compile(
+            core.iter()
+                .map(|def| (stube_sdk::CORE_ID, def))
+                .chain(std::iter::once(("files", &def))),
+        )
+        .unwrap();
+        let engine = Arc::new(Engine::new(Arc::new(schema)));
+        let issuer = Arc::new(FakeIssuer::default());
+        let api = redeem_handle(&fx, catalog(&[&f]), engine, issuer.clone());
+        let ctx = context(&fx, &[]);
+        let created = create(
+            &ctx,
+            api.get().unwrap(),
+            &owner,
+            &link_request(&f, "editor"),
+        )
+        .await
+        .unwrap();
+
+        redeem(&ctx, api.get().unwrap(), &redeem_request(&created.token))
+            .await
+            .unwrap();
+
+        let scopes = issuer.scopes.lock().unwrap()[0].clone();
+        assert_eq!(
+            scopes.iter().collect::<Vec<_>>().join(" "),
+            "files:read files:write"
+        );
+    }
+
+    #[tokio::test]
+    async fn expired_revoked_unknown_all_404() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let f = folder();
+        let owner = owner(&fx, h, &f).await;
+        let issuer = Arc::new(FakeIssuer::default());
+        let api = redeem_handle(&fx, catalog(&[&f]), engine(), issuer);
+        let ctx = context(&fx, &[]);
+        let created = create(
+            &ctx,
+            api.get().unwrap(),
+            &owner,
+            &link_request(&f, "viewer"),
+        )
+        .await
+        .unwrap();
+
+        expire_or_revoke(&fx, &created.token, true).await;
+        let expired = redeem(&ctx, api.get().unwrap(), &redeem_request(&created.token))
+            .await
+            .unwrap_err();
+        assert_eq!(expired.type_uri(), CoreProblem::NotFound.type_uri());
+
+        expire_or_revoke(&fx, &created.token, false).await;
+        let revoked = redeem(&ctx, api.get().unwrap(), &redeem_request(&created.token))
+            .await
+            .unwrap_err();
+        assert_eq!(revoked.type_uri(), CoreProblem::NotFound.type_uri());
+
+        let unknown = redeem(&ctx, api.get().unwrap(), &redeem_request("nope"))
+            .await
+            .unwrap_err();
+        assert_eq!(unknown.type_uri(), CoreProblem::NotFound.type_uri());
+    }
+
+    #[tokio::test]
+    async fn link_principal_cannot_share_403() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let f = folder();
+        let target = AccountId::new();
+        let link = GlobalId::from_parts("core", "link", Uuid::now_v7()).unwrap();
+        let principal = link_principal(link, h, ["files:read"].into_iter().collect());
+        let mut tx = fx.tx(h).await;
+
+        let error = crate::write::write(
+            &mut tx,
+            &test_schema(),
+            &principal,
+            &[TupleWrite::permanent(TupleKey::new(
+                f,
+                "viewer",
+                SubjectRef::new("core/account", target.uuid()),
+            ))],
+            &[],
+        )
+        .await
+        .unwrap_err();
+
+        assert!(
+            matches!(error, stube_sdk::AuthzError::Forbidden),
+            "{error:?}"
+        );
+        tx.rollback().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn missing_or_wrong_password_401_with_www_authenticate() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let f = folder();
+        let owner = owner(&fx, h, &f).await;
+        let issuer = Arc::new(FakeIssuer::default());
+        let api = redeem_handle(&fx, catalog(&[&f]), engine(), issuer);
+        let ctx = context(&fx, &[]);
+        let mut request = link_request(&f, "viewer");
+        request.password = Some("correct horse battery".to_owned());
+        let created = create(&ctx, api.get().unwrap(), &owner, &request)
+            .await
+            .unwrap();
+
+        let missing = redeem(&ctx, api.get().unwrap(), &redeem_request(&created.token))
+            .await
+            .unwrap_err();
+        assert_eq!(missing.type_uri(), CoreProblem::Unauthenticated.type_uri());
+        assert_eq!(
+            missing.extensions()["password_required"],
+            serde_json::Value::Bool(true)
+        );
+
+        let mut wrong = redeem_request(&created.token);
+        wrong.password = Some("wrong password!!".to_owned());
+        let refused = redeem(&ctx, api.get().unwrap(), &wrong).await.unwrap_err();
+        assert_eq!(refused.type_uri(), CoreProblem::Unauthenticated.type_uri());
+    }
+
+    #[tokio::test]
+    async fn sixth_attempt_429_with_retry_after() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let f = folder();
+        let owner = owner(&fx, h, &f).await;
+        let issuer = Arc::new(FakeIssuer::default());
+        let api = redeem_handle(&fx, catalog(&[&f]), engine(), issuer);
+        let ctx = context(&fx, &[]);
+        let mut request = link_request(&f, "viewer");
+        request.password = Some("correct horse battery".to_owned());
+        let created = create(&ctx, api.get().unwrap(), &owner, &request)
+            .await
+            .unwrap();
+        // A missing password refuses before hashing, so the attempt counter is the
+        // only thing under test and the shared hash queue cannot interfere.
+        let wrong = redeem_request(&created.token);
+        for _ in 0..super::MAX_ATTEMPTS {
+            let refused = redeem(&ctx, api.get().unwrap(), &wrong).await.unwrap_err();
+            assert_eq!(refused.type_uri(), CoreProblem::Unauthenticated.type_uri());
+        }
+
+        let limited = redeem(&ctx, api.get().unwrap(), &wrong).await.unwrap_err();
+        assert_eq!(limited.type_uri(), CoreProblem::RateLimited.type_uri());
+    }
+
+    #[tokio::test]
+    async fn twenty_concurrent_wrong_passwords_verify_at_most_five() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let f = folder();
+        let owner = owner(&fx, h, &f).await;
+        let issuer = Arc::new(FakeIssuer::default());
+        let api = redeem_handle(&fx, catalog(&[&f]), engine(), issuer);
+        let ctx = context(&fx, &[]);
+        let mut request = link_request(&f, "viewer");
+        request.password = Some("correct horse battery".to_owned());
+        let created = create(&ctx, api.get().unwrap(), &owner, &request)
+            .await
+            .unwrap();
+        let token = created.token;
+
+        let mut tasks = Vec::new();
+        for _ in 0..20 {
+            let ctx = ctx.clone();
+            let api = api.clone();
+            let token = token.clone();
+            tasks.push(tokio::spawn(async move {
+                let mut request = redeem_request(&token);
+                request.password = Some("wrong password!!".to_owned());
+                redeem(&ctx, api.get().unwrap(), &request).await
+            }));
+        }
+        let mut refused = 0;
+        let mut limited = 0;
+        for task in tasks {
+            match task.await.unwrap().unwrap_err().type_uri() {
+                "urn:stube:problem:unauthenticated" => refused += 1,
+                "urn:stube:problem:rate-limited" => limited += 1,
+                other => panic!("unexpected problem {other}"),
+            }
+        }
+        assert!(refused <= super::MAX_ATTEMPTS, "{refused} verified");
+        assert_eq!(refused + limited, 20);
+    }
+
+    #[tokio::test]
+    async fn queue_overflow_429() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let f = folder();
+        let owner = owner(&fx, h, &f).await;
+        let issuer = Arc::new(FakeIssuer::default());
+        let api = redeem_handle(&fx, catalog(&[&f]), engine(), issuer);
+        let ctx = context(&fx, &[]);
+        let mut request = link_request(&f, "viewer");
+        request.password = Some("correct horse battery".to_owned());
+        let created = create(&ctx, api.get().unwrap(), &owner, &request)
+            .await
+            .unwrap();
+        // Hold both verification permits so the next hash waits out its queue.
+        let one = super::PASSWORD_PERMITS.acquire().await.unwrap();
+        let two = super::PASSWORD_PERMITS.acquire().await.unwrap();
+        let mut wrong = redeem_request(&created.token);
+        wrong.password = Some("wrong password!!".to_owned());
+        let limited = redeem(&ctx, api.get().unwrap(), &wrong).await.unwrap_err();
+        drop((one, two));
+        assert_eq!(limited.type_uri(), CoreProblem::RateLimited.type_uri());
+    }
+
+    /// The expression clippy wants when a test only needs the engine's schema.
+    fn lookup_engine() -> Arc<Engine> {
+        engine()
+    }
+
+    #[tokio::test]
+    async fn lookup_live_link_returns_household_expiry_and_read_scope() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let f = folder();
+        let owner = owner(&fx, h, &f).await;
+        let issuer = Arc::new(FakeIssuer::default());
+        let engine = lookup_engine();
+        let api = redeem_handle(&fx, catalog(&[&f]), Arc::clone(&engine), issuer);
+        let ctx = context(&fx, &[]);
+        let created = create(
+            &ctx,
+            api.get().unwrap(),
+            &owner,
+            &link_request(&f, "viewer"),
+        )
+        .await
+        .unwrap();
+        let lookup = LinkStore::new(fx.db().clone(), engine.schema_arc());
+
+        let state = lookup.lookup(&link_id(&created)).await.unwrap().unwrap();
+
+        assert_eq!(state.household_id, h);
+        assert!(!state.revoked);
+        assert!(state.expires_at.is_some());
+        assert_eq!(
+            state.scopes.iter().collect::<Vec<_>>().join(" "),
+            "files:read"
+        );
+    }
+
+    #[tokio::test]
+    async fn lookup_revoked_link_reports_revoked() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let f = folder();
+        let owner = owner(&fx, h, &f).await;
+        let issuer = Arc::new(FakeIssuer::default());
+        let engine = lookup_engine();
+        let api = redeem_handle(&fx, catalog(&[&f]), Arc::clone(&engine), issuer);
+        let ctx = context(&fx, &[]);
+        let created = create(
+            &ctx,
+            api.get().unwrap(),
+            &owner,
+            &link_request(&f, "viewer"),
+        )
+        .await
+        .unwrap();
+        expire_or_revoke(&fx, &created.token, false).await;
+        let lookup = LinkStore::new(fx.db().clone(), engine.schema_arc());
+
+        let state = lookup.lookup(&link_id(&created)).await.unwrap().unwrap();
+
+        assert!(state.revoked);
+    }
+
+    #[tokio::test]
+    async fn lookup_object_removed_link_reports_revoked() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let f = folder();
+        let owner = owner(&fx, h, &f).await;
+        let issuer = Arc::new(FakeIssuer::default());
+        let engine = lookup_engine();
+        let api = redeem_handle(&fx, catalog(&[&f]), Arc::clone(&engine), issuer);
+        let ctx = context(&fx, &[]);
+        let created = create(
+            &ctx,
+            api.get().unwrap(),
+            &owner,
+            &link_request(&f, "viewer"),
+        )
+        .await
+        .unwrap();
+        let mut tx = fx.tx(h).await;
+        crate::write::remove_object(&mut tx, &test_schema(), &owner, &f)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let lookup = LinkStore::new(fx.db().clone(), engine.schema_arc());
+
+        let state = lookup.lookup(&link_id(&created)).await.unwrap().unwrap();
+
+        assert!(state.revoked);
+    }
+
+    #[tokio::test]
+    async fn lookup_expired_link_reports_past_expiry() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let f = folder();
+        let owner = owner(&fx, h, &f).await;
+        let issuer = Arc::new(FakeIssuer::default());
+        let engine = lookup_engine();
+        let api = redeem_handle(&fx, catalog(&[&f]), Arc::clone(&engine), issuer);
+        let ctx = context(&fx, &[]);
+        let created = create(
+            &ctx,
+            api.get().unwrap(),
+            &owner,
+            &link_request(&f, "viewer"),
+        )
+        .await
+        .unwrap();
+        expire_or_revoke(&fx, &created.token, true).await;
+        let lookup = LinkStore::new(fx.db().clone(), engine.schema_arc());
+
+        let state = lookup.lookup(&link_id(&created)).await.unwrap().unwrap();
+
+        assert!(!state.revoked);
+        assert!(state.expires_at.unwrap() < OffsetDateTime::now_utc());
+    }
+
+    #[tokio::test]
+    async fn lookup_unknown_link_is_none() {
+        let fx = Fixture::new().await;
+        let engine = lookup_engine();
+        let lookup = LinkStore::new(fx.db().clone(), engine.schema_arc());
+        let id = GlobalId::from_parts("core", "link", Uuid::now_v7()).unwrap();
+
+        assert!(lookup.lookup(&id).await.unwrap().is_none());
     }
 
     /// Uses the account helper so clippy does not flag it as dead in this module.

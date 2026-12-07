@@ -502,7 +502,8 @@ pub async fn serve(
     authz_http.set(
         stube_authz::http::Api::new(Arc::clone(&services.authz_engine))
             .with_objects(Arc::new(ShareCatalog(services.objects.clone())))
-            .with_public_url(core.public_url.as_str().trim_end_matches('/').to_owned()),
+            .with_public_url(core.public_url.as_str().trim_end_matches('/').to_owned())
+            .with_db(services.db.clone()),
     );
     objects.set(services.objects.clone());
     manifest.start(services.db.clone(), manifest_build);

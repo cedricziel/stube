@@ -575,7 +575,7 @@ fn items_cursor(
             principal,
             SHARES_OP,
             fingerprint,
-            &serde_json::json!({ "after": id }),
+            &serde_json::json!({ "after": id.hyphenated().to_string() }),
         )
         .map(Some)
 }
