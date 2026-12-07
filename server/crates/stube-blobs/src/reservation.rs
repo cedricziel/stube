@@ -72,6 +72,12 @@ impl Reservation {
     }
 
     async fn reserve(&mut self, bytes: u64) -> Result<(), BlobError> {
+        // The staging volume, not just the quotas, bounds what this write may hold.
+        if self.bytes.saturating_add(bytes) > self.store.settings().staging_available {
+            return Err(BlobError::InsufficientStorage {
+                scope: stube_sdk::QuotaScope::Instance,
+            });
+        }
         let scope = TxScope::for_job(self.household, "core.blobs.reserve");
         let quotas = self.store.settings().quotas;
         let mut tx = self.store.begin(&scope).await?;
