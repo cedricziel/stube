@@ -22,7 +22,10 @@ pub struct Approval {
     pub scopes: Vec<String>,
     /// Whether unattended write tools were accepted.
     pub unattended_writes: bool,
-    /// The version of the row, so a change is seen even inside the cache window.
+    /// The row's approval time in milliseconds, which changes when a grant replaces it.
+    ///
+    /// A cached answer is served for up to [`CACHE_TTL`], so a replacement is reflected
+    /// after that window and not sooner.
     pub version: u64,
 }
 
@@ -121,11 +124,11 @@ impl Approvals for PgApprovals {
             let scope = TxScope::for_job(household, "core.mcp.approval");
             let mut tx = self.source.begin(&scope).await?;
             let row: Option<(Vec<String>, Vec<String>, bool, i64)> = sqlx::query_as(
-                "SELECT tool_snapshot, scopes, unattended_writes, \\
-                        (extract(epoch from approved_at) * 1000)::bigint \
-                 FROM core.mcp_approvals \
-                 WHERE household_id = $1 AND account_id = $2 AND client_id = $3 \\
-                   AND revoked_at IS NULL",
+                r"SELECT tool_snapshot, scopes, unattended_writes,
+                         (extract(epoch from approved_at) * 1000)::bigint
+                  FROM core.mcp_approvals
+                  WHERE household_id = $1 AND account_id = $2 AND client_id = $3
+                    AND revoked_at IS NULL",
             )
             .bind(household.uuid())
             .bind(account.uuid())

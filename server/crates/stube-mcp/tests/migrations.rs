@@ -7,8 +7,9 @@ use stube_db::households::Households;
 use stube_db::migrate::migrate;
 use stube_db::testing::TestDb;
 use stube_db::{Db, ModuleTxSource, invariants};
+use stube_mcp::approvals::{Approvals as _, PgApprovals};
 use stube_sdk::scope::{TxScope, TxSource};
-use stube_sdk::{AccountId, HouseholdId};
+use stube_sdk::{AccountId, ClientId, HouseholdId};
 use uuid::Uuid;
 
 async fn migrated() -> TestDb {
@@ -100,4 +101,57 @@ async fn approvals_rls_hides_other_households() {
         .unwrap();
     theirs.commit().await.unwrap();
     assert_eq!(kept, 1);
+}
+
+#[tokio::test]
+async fn pg_approvals_reads_the_active_approval() {
+    let test_db = migrated().await;
+    let db = test_db.db();
+    let home = Households::new(db.clone()).create("Home").await.unwrap().id;
+    let alice = account(db, "alice").await;
+    approve(db, home, alice).await;
+    let approvals = PgApprovals::new(db.clone());
+
+    let found = approvals
+        .lookup(home, alice, &ClientId::new("agent"))
+        .await
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(found.tool_snapshot, ["core_whoami"]);
+    assert_eq!(found.scopes, ["core:read"]);
+    assert!(!found.unattended_writes);
+    // The version is the approval's time, so a real row has a non-zero one.
+    assert!(found.version > 0);
+    assert!(
+        approvals
+            .lookup(home, alice, &ClientId::new("other"))
+            .await
+            .unwrap()
+            .is_none(),
+        "another client saw the approval"
+    );
+}
+
+#[tokio::test]
+async fn pg_approvals_ignores_a_revoked_row() {
+    let test_db = migrated().await;
+    let db = test_db.db();
+    let home = Households::new(db.clone()).create("Home").await.unwrap().id;
+    let alice = account(db, "alice").await;
+    approve(db, home, alice).await;
+    let mut revoke = tx(db, home).await;
+    sqlx::query("UPDATE core.mcp_approvals SET revoked_at = now() WHERE account_id = $1")
+        .bind(alice)
+        .execute(revoke.conn())
+        .await
+        .unwrap();
+    revoke.commit().await.unwrap();
+
+    let found = PgApprovals::new(db.clone())
+        .lookup(home, alice, &ClientId::new("agent"))
+        .await
+        .unwrap();
+
+    assert!(found.is_none(), "a revoked approval still answered");
 }

@@ -206,12 +206,15 @@ async fn require_bearer(
     if !state.requests.acquire(&format!("{household}/{client}")) {
         return Problem::core(CoreProblem::RateLimited).into_response();
     }
-    let Ok(Some(approval)) = state
+    let approval = match state
         .approvals
         .lookup(household, account, &client_id(&principal), Instant::now())
         .await
-    else {
-        return challenge(&state, Some("invalid_token"));
+    {
+        Ok(Some(approval)) => approval,
+        Ok(None) => return challenge(&state, Some("invalid_token")),
+        // A lookup that failed is an outage, not a bad token.
+        Err(_) => return Problem::core(CoreProblem::Internal).into_response(),
     };
     request
         .extensions_mut()
