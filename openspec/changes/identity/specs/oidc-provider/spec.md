@@ -55,7 +55,7 @@ The server SHALL sign access tokens with Ed25519 keys (`EdDSA`) and ID tokens wi
 
 ### Requirement: Preregistered first-party clients
 
-The server SHALL preregister the public client `stube-app` (Flutter apps) with the claimed redirect `https://stube.58lab.org/oauth/app-callback` and the private-use redirect `dev.stube.app:/oauth/callback` (no loopback), and `stube-cli` with no redirect URIs and no grants. Because a public client's identity cannot be verified (RFC 8252 §8.6), `stube-app` SHALL never get a code without the person signing in or confirming a "Continue as <name>" page. First-party clients cannot be deleted.
+The server SHALL preregister the public client `stube-app` (Flutter apps) with the claimed redirects `https://stube.58lab.org/oauth/app-callback`, `…/photos` and `…/general`, and the private-use redirect `dev.stube.app:/oauth/callback` for desktop builds (no loopback). It SHALL preregister `stube-cli` with no redirects and no grants. `stube-app` SHALL never get a code without the person signing in or confirming a "Continue as <name>" page (RFC 8252 §8.6). First-party clients cannot be deleted.
 
 #### Scenario: First-party login
 
@@ -71,6 +71,11 @@ The server SHALL preregister the public client `stube-app` (Flutter apps) with t
 
 - **WHEN** an authorization request for `stube-app` uses `http://127.0.0.1:5000/callback`
 - **THEN** the server renders an error page and does not redirect
+
+#### Scenario: Per-app claimed redirects
+
+- **WHEN** the registry is read after seeding
+- **THEN** `stube-app` has the claimed `https` redirects `/oauth/app-callback`, `/oauth/app-callback/photos` and `/oauth/app-callback/general` on the app-link host, no per-app private-use redirect, and a trailing slash never matches
 
 ### Requirement: Instance administration only on the instance's own origin
 
@@ -482,12 +487,27 @@ The `/oauth/*` endpoints SHALL ignore `Idempotency-Key`; replays are handled by 
 
 ### Requirement: App-link association files
 
-The server SHALL serve `/.well-known/assetlinks.json` and `/.well-known/apple-app-site-association` built from `[identity.app_links]` so the first-party apps can claim the `https://stube.58lab.org/oauth/app-callback` redirect, and SHALL answer 404 `not-found` for both paths when the section is unset.
+The server SHALL serve `/.well-known/assetlinks.json` and `/.well-known/apple-app-site-association` built from `[identity.app_links]` so the first-party apps can claim their `https://stube.58lab.org/oauth/app-callback/<app>` redirects. Each `[[identity.app_links.app]]` entry SHALL name one app and the callback path it claims, one path per store app. The Apple file SHALL list each app only for its own path. `assetlinks.json` SHALL list every configured package.
 
 #### Scenario: Configured app links
 
 - **WHEN** `[identity.app_links]` names the Android package with one signing fingerprint and the iOS team and bundle ids
 - **THEN** `GET /.well-known/assetlinks.json` returns that package and fingerprint with the `delegate_permission/common.handle_all_urls` relation, and `GET /.well-known/apple-app-site-association` lists the app id for the path `/oauth/app-callback`
+
+#### Scenario: Two apps with their own paths
+
+- **WHEN** `[identity.app_links]` names the Photos app on `/oauth/app-callback/photos` and the General app on `/oauth/app-callback/general`
+- **THEN** `assetlinks.json` lists both packages and `apple-app-site-association` lists each app id only for its own path
+
+#### Scenario: Single-app section from the previous shape
+
+- **WHEN** `[identity.app_links]` names one `[[ios]]` app and no `[[app]]` entry
+- **THEN** the section parses and that app is listed for the path `/oauth/app-callback`
+
+#### Scenario: Configuration that cannot disambiguate
+
+- **WHEN** two iOS apps name the same `callback_path`, a `callback_path` is not an absolute path, or the section names no app
+- **THEN** the server refuses to start and names what is wrong, instead of publishing an ambiguous association file
 
 #### Scenario: App links not configured
 

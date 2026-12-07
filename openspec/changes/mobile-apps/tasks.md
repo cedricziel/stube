@@ -38,8 +38,8 @@ Requires: core-foundation group 13 ("Discovery (`stube`, `clients/packages/stube
 
 Requires: identity group 10 ("Client registry and dynamic registration")
 
-- [ ] 6.1 Seed `stube-app` with the claimed redirects `https://<app-link domain>/oauth/app-callback/photos` and `…/general`, adding no private-use redirect; failing tests `tests/clients.rs::stube_app_registers_per_app_claimed_redirects`, `tests/clients.rs::stube_app_has_no_per_app_private_use_redirect`, `tests/clients.rs::stube_app_admin_scope_refused_on_per_app_redirect` (`invalid_scope`).
-- [ ] 6.2 `[identity.app_links]` accepts several apps (one entry per app: Android package and fingerprints, iOS team and bundle id); the Apple association file lists each app only for its own callback path and `assetlinks.json` lists both packages; failing tests `pages::tests::assetlinks_lists_both_apps`, `pages::tests::aasa_maps_each_callback_path_to_one_app`, `config::tests::single_app_section_still_parses`.
+- [x] 6.1 Seed `stube-app` with the claimed redirects `https://<app-link domain>/oauth/app-callback/photos` and `…/general`, adding no private-use redirect; failing tests `tests/clients.rs::stube_app_registers_per_app_claimed_redirects`, `tests/clients.rs::stube_app_has_no_per_app_private_use_redirect`, `tests/clients.rs::stube_app_admin_scope_refused_on_per_app_redirect` (`invalid_scope`).
+- [x] 6.2 `[identity.app_links]` accepts several apps (one entry per app: Android package and fingerprints, iOS team and bundle id); the Apple association file lists each app only for its own callback path and `assetlinks.json` lists both packages; failing tests `pages::tests::assetlinks_lists_both_apps`, `pages::tests::aasa_maps_each_callback_path_to_one_app`, `config::tests::single_app_section_still_parses`.
 
 ## 7. stube_core: browser sign-in with PKCE (scope `sdk`)
 

@@ -2,9 +2,9 @@
 //! clients every instance preregisters.
 //!
 //! `stube-app` is the public client of the Flutter apps. Its redirects are
-//! the claimed `https` app link (RFC 8252 §7.2) and a private-use scheme
-//! for desktop builds that cannot claim links (§7.1); it has no loopback
-//! redirect. `stube-web` is the web desktop's backend-for-frontend
+//! the claimed `https` app links (RFC 8252 §7.2), one path per app, and a
+//! private-use scheme for desktop builds that cannot claim links (§7.1); it
+//! has no loopback redirect. `stube-web` is the web desktop's backend-for-frontend
 //! (client-architecture amendment I1): confidential, with the single
 //! redirect `<public_url>/bff/callback`, and with no secret anyone could
 //! present, because it obtains tokens only in process through
@@ -35,9 +35,19 @@ pub const WEB_CALLBACK_PATH: &str = "/bff/callback";
 pub const CLI_CLIENT_ID: &str = "stube-cli";
 /// The path of `stube-app`'s claimed redirect, on the app-link host.
 pub const APP_CALLBACK_PATH: &str = "/oauth/app-callback";
-/// `stube-app`'s claimed `https` redirect (RFC 8252 §7.2).
+/// The Photos app's callback path on the app-link host.
+pub const APP_PHOTOS_CALLBACK_PATH: &str = "/oauth/app-callback/photos";
+/// The General app's callback path on the app-link host.
+pub const APP_GENERAL_CALLBACK_PATH: &str = "/oauth/app-callback/general";
+/// `stube-app`'s claimed `https` redirect (RFC 8252 §7.2), for builds from
+/// before the apps claimed one path each.
 pub const APP_CLAIMED_REDIRECT: &str = "https://stube.58lab.org/oauth/app-callback";
-/// `stube-app`'s private-use redirect (RFC 8252 §7.1).
+/// The Photos app's claimed redirect.
+pub const APP_PHOTOS_CLAIMED_REDIRECT: &str = "https://stube.58lab.org/oauth/app-callback/photos";
+/// The General app's claimed redirect.
+pub const APP_GENERAL_CLAIMED_REDIRECT: &str = "https://stube.58lab.org/oauth/app-callback/general";
+/// `stube-app`'s private-use redirect (RFC 8252 §7.1), for desktop builds
+/// only: the store apps claim one `https` path each and register no scheme.
 pub const APP_PRIVATE_USE_REDIRECT: &str = "dev.stube.app:/oauth/callback";
 
 /// The `authorization_code` grant.
@@ -205,8 +215,17 @@ const FIRST_PARTY: [Seed; 3] = [
     Seed {
         id: APP_CLIENT_ID,
         name: "Stube",
-        redirect_uris: &[APP_CLAIMED_REDIRECT, APP_PRIVATE_USE_REDIRECT],
-        claimed: &[APP_CLAIMED_REDIRECT],
+        redirect_uris: &[
+            APP_CLAIMED_REDIRECT,
+            APP_PHOTOS_CLAIMED_REDIRECT,
+            APP_GENERAL_CLAIMED_REDIRECT,
+            APP_PRIVATE_USE_REDIRECT,
+        ],
+        claimed: &[
+            APP_CLAIMED_REDIRECT,
+            APP_PHOTOS_CLAIMED_REDIRECT,
+            APP_GENERAL_CLAIMED_REDIRECT,
+        ],
         grant_types: &[
             GRANT_AUTHORIZATION_CODE,
             GRANT_REFRESH_TOKEN,

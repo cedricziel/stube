@@ -6,6 +6,8 @@ use serde::Deserialize;
 
 pub use crate::authn::ip::ForwardedHeader;
 
+use crate::oauth::clients::APP_CALLBACK_PATH;
+
 /// Who may create households through `POST /api/v1/households`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -42,18 +44,34 @@ pub struct IdentityConfig {
 }
 
 /// `[identity.app_links]` (design.md §6): the signed apps named in
-/// `/.well-known/assetlinks.json` (`[[identity.app_links.android]]`) and
-/// `/.well-known/apple-app-site-association` (`[[identity.app_links.ios]]`).
-/// A section that names no app is refused, so a misspelt table header does
-/// not silently publish nothing.
+/// `/.well-known/assetlinks.json` and `/.well-known/apple-app-site-association`.
+///
+/// Each `[[identity.app_links.app]]` entry is one app: its Android package with
+/// signing fingerprints and/or its iOS team and bundle ID, and the callback path
+/// it claims on the app-link host. The older `[[identity.app_links.android]]`
+/// and `[[identity.app_links.ios]]` tables still parse; they claim
+/// [`APP_CALLBACK_PATH`] and are what a single-app section used before the apps
+/// claimed one path each. A section that names no app is refused, so a misspelt
+/// table header does not silently publish nothing.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "RawAppLinks")]
 #[non_exhaustive]
 pub struct AppLinksConfig {
-    /// Android apps.
-    pub android: Vec<AndroidApp>,
-    /// iOS apps.
-    pub ios: Vec<IosApp>,
+    /// The apps: the `[[app]]` entries first, then the single-platform tables.
+    pub apps: Vec<LinkedApp>,
+}
+
+/// One signed app and the callback path the app-link host serves it on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct LinkedApp {
+    /// The path the app claims, such as
+    /// [`crate::oauth::clients::APP_PHOTOS_CALLBACK_PATH`].
+    pub callback_path: String,
+    /// The Android app, when it ships on Android.
+    pub android: Option<AndroidApp>,
+    /// The iOS app, when it ships on iOS.
+    pub ios: Option<IosApp>,
 }
 
 #[derive(Deserialize)]
@@ -63,20 +81,93 @@ struct RawAppLinks {
     android: Vec<AndroidApp>,
     #[serde(default)]
     ios: Vec<IosApp>,
+    #[serde(default)]
+    app: Vec<RawLinkedApp>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawLinkedApp {
+    callback_path: String,
+    #[serde(default)]
+    android: Option<AndroidApp>,
+    #[serde(default)]
+    ios: Option<IosApp>,
 }
 
 impl TryFrom<RawAppLinks> for AppLinksConfig {
-    type Error = &'static str;
+    type Error = String;
 
     fn try_from(raw: RawAppLinks) -> Result<Self, Self::Error> {
-        if raw.android.is_empty() && raw.ios.is_empty() {
-            return Err("[identity.app_links] names no [[android]] or [[ios]] app");
+        let mut apps = Vec::with_capacity(raw.app.len() + raw.android.len() + raw.ios.len());
+        for app in raw.app {
+            if app.android.is_none() && app.ios.is_none() {
+                return Err(
+                    "an [[identity.app_links.app]] entry names no android or ios app".into(),
+                );
+            }
+            apps.push(LinkedApp {
+                callback_path: app.callback_path,
+                android: app.android,
+                ios: app.ios,
+            });
         }
-        Ok(Self {
-            android: raw.android,
-            ios: raw.ios,
-        })
+        for android in raw.android {
+            apps.push(LinkedApp {
+                callback_path: APP_CALLBACK_PATH.to_owned(),
+                android: Some(android),
+                ios: None,
+            });
+        }
+        for ios in raw.ios {
+            apps.push(LinkedApp {
+                callback_path: APP_CALLBACK_PATH.to_owned(),
+                android: None,
+                ios: Some(ios),
+            });
+        }
+        if apps.is_empty() {
+            return Err("[identity.app_links] names no [[app]], [[android]] or [[ios]] app".into());
+        }
+        // One path belongs to one app: the operating system otherwise delivers
+        // the code to whichever app it picks, which is what per-app paths exist
+        // to prevent.
+        for (index, app) in apps.iter().enumerate() {
+            if !is_callback_path(&app.callback_path) {
+                return Err(format!(
+                    "{:?} is not a callback path such as {APP_CALLBACK_PATH}",
+                    app.callback_path
+                ));
+            }
+            if app.ios.is_none() {
+                continue;
+            }
+            if let Some(other) = apps[..index]
+                .iter()
+                .find(|other| other.ios.is_some() && other.callback_path == app.callback_path)
+            {
+                return Err(format!(
+                    "callback_path {:?} is claimed by two iOS apps ({}, {})",
+                    app.callback_path,
+                    other.ios.as_ref().map_or_else(String::new, IosApp::app_id),
+                    app.ios.as_ref().map_or_else(String::new, IosApp::app_id),
+                ));
+            }
+        }
+        Ok(Self { apps })
     }
+}
+
+/// Whether `path` is an absolute URL path: one segment list, no wildcard, no
+/// query or fragment, no traversal.
+///
+/// The Apple association file treats `*` as a wildcard across `/`, so a path
+/// that carried one would claim every other app's path.
+fn is_callback_path(path: &str) -> bool {
+    path.starts_with('/')
+        && !path[1..].is_empty()
+        && !path.contains([' ', '*', '?', '#'])
+        && !path.split('/').any(|segment| segment == "..")
 }
 
 /// An Android app and the SHA-256 fingerprints of its signing certificates.
@@ -228,9 +319,14 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(
-            ok.android[0].sha256_fingerprints,
+            ok.apps[0].android.as_ref().unwrap().package,
+            "dev.stube.app"
+        );
+        assert_eq!(
+            ok.apps[0].android.as_ref().unwrap().sha256_fingerprints,
             [print.to_ascii_uppercase()]
         );
+        assert_eq!(ok.apps[0].callback_path, "/oauth/app-callback");
         for bad in [
             serde_json::json!({"android": [{"package": "dev.stube.app"}]}),
             serde_json::json!({"android": [{"package": "dev.stube.app", "sha256_fingerprints": []}]}),
@@ -240,6 +336,10 @@ mod tests {
             serde_json::json!({"ios": [{"team_id": "short", "bundle_id": "dev.stube.app"}]}),
             serde_json::json!({"ios": [{"team_id": "ABCDE12345", "bundle_id": "dev stube"}]}),
             serde_json::json!({"windows": []}),
+            serde_json::json!({"app": [{"callback_path": "/oauth/app-callback/*",
+                "ios": {"team_id": "ABCDE12345", "bundle_id": "dev.stube.app"}}]}),
+            serde_json::json!({"app": [{"callback_path": "photos",
+                "android": {"package": "dev.stube.photos", "sha256_fingerprints": [print]}}]}),
             serde_json::json!({}),
             serde_json::json!({"android": [{"package": "org.58lab.app", "sha256_fingerprints": [print]}]}),
             serde_json::json!({"android": [{"package": "_dev.app", "sha256_fingerprints": [print]}]}),
@@ -249,6 +349,39 @@ mod tests {
                 "{bad}"
             );
         }
+    }
+
+    #[test]
+    fn single_app_section_still_parses() {
+        // The section an instance wrote before the apps claimed a path each:
+        // one app per platform, no `[[app]]` entry.
+        let print = ["ab"; 32].join(":");
+        let links: AppLinksConfig = serde_json::from_value(serde_json::json!({
+            "android": [{"package": "dev.stube.app", "sha256_fingerprints": [print]}],
+            "ios": [{"team_id": "ABCDE12345", "bundle_id": "dev.stube.app"}],
+        }))
+        .unwrap();
+        assert_eq!(links.apps.len(), 2);
+        assert!(
+            links
+                .apps
+                .iter()
+                .all(|app| app.callback_path == "/oauth/app-callback")
+        );
+        assert!(links.apps.iter().any(|app| app.android.is_some()));
+        assert!(links.apps.iter().any(|app| app.ios.is_some()));
+
+        // Two iOS apps on one path are refused: the OS would deliver the code
+        // to whichever app it picks.
+        let err = serde_json::from_value::<AppLinksConfig>(serde_json::json!({
+            "ios": [
+                {"team_id": "ABCDE12345", "bundle_id": "dev.stube.photos"},
+                {"team_id": "ABCDE12345", "bundle_id": "dev.stube.general"},
+            ],
+        }))
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("claimed by two iOS apps"), "{err}");
     }
 
     #[test]

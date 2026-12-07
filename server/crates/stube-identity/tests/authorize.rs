@@ -8,23 +8,12 @@ use stube_identity::clock::Clock;
 use stube_identity::oauth::clients::{
     APP_CLAIMED_REDIRECT, APP_CLIENT_ID, APP_PRIVATE_USE_REDIRECT,
 };
-use stube_sdk::{AccountId, HouseholdId};
 
 use common::Fixture;
 use common::oauth::{
     Browser, ISSUER, TOOL, TOOL_REDIRECT, WEB, WEB_REDIRECT, app_client, codes, dynamic_client,
-    make_instance_admin, params, web_client,
+    make_instance_admin, member, params, web_client,
 };
-
-/// A member of one household, signed in.
-async fn member(fx: &Fixture, role: &str) -> (Browser, HouseholdId, AccountId) {
-    let household = fx.household("Home").await;
-    let account = fx.account("alice").await;
-    fx.member(household, account, role).await;
-    let mut browser = Browser::new(fx);
-    browser.sign_in(fx, account).await;
-    (browser, household, account)
-}
 
 #[tokio::test]
 async fn plain_pkce_is_invalid_request() {
@@ -341,7 +330,7 @@ async fn dcr_client_cannot_get_instance_admin() {
 }
 
 #[tokio::test]
-async fn stube_app_instance_admin_is_invalid_scope_on_every_redirect() {
+async fn stube_app_instance_admin_is_invalid_scope_on_the_bare_redirects() {
     let fx = Fixture::new().await;
     app_client(&fx).await;
     let (browser, _, account) = member(&fx, "owner").await;

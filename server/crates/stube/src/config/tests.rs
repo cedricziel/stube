@@ -547,8 +547,42 @@ fn identity_app_links_load() {
         .section(stube_identity::IdentityConfig::SECTION)
         .unwrap();
     let links = identity.app_links.unwrap();
-    assert_eq!(links.ios[0].app_id(), "ABCDE12345.dev.stube.app");
-    assert_eq!(links.android[0].sha256_fingerprints, [print]);
+    // The single-app tables from before per-app callback paths still parse and
+    // claim the bare path.
+    assert_eq!(links.apps.len(), 2);
+    assert_eq!(links.apps[0].callback_path, "/oauth/app-callback");
+    assert_eq!(
+        links.apps[0].android.as_ref().unwrap().sha256_fingerprints,
+        std::slice::from_ref(&print)
+    );
+    assert_eq!(links.apps[1].callback_path, "/oauth/app-callback");
+    assert_eq!(
+        links.apps[1].ios.as_ref().unwrap().app_id(),
+        "ABCDE12345.dev.stube.app"
+    );
+
+    let per_app = load(&format!(
+        "[[identity.app_links.app]]\ncallback_path = \"/oauth/app-callback/photos\"\n\
+         [identity.app_links.app.android]\npackage = \"dev.stube.photos\"\n\
+         sha256_fingerprints = [\"{print}\"]\n\
+         [identity.app_links.app.ios]\nteam_id = \"ABCDE12345\"\n\
+         bundle_id = \"dev.stube.photos\"\n"
+    ));
+    per_app.check_unknown().unwrap();
+    let identity: stube_identity::IdentityConfig = per_app
+        .section(stube_identity::IdentityConfig::SECTION)
+        .unwrap();
+    let links = identity.app_links.unwrap();
+    assert_eq!(links.apps.len(), 1);
+    assert_eq!(links.apps[0].callback_path, "/oauth/app-callback/photos");
+    assert_eq!(
+        links.apps[0].ios.as_ref().unwrap().bundle_id,
+        "dev.stube.photos"
+    );
+    assert_eq!(
+        links.apps[0].android.as_ref().unwrap().package,
+        "dev.stube.photos"
+    );
 
     let typo = load(
         "[[identity.app_links.ios]]\nteam_id = \"ABCDE12345\"\nbundle_id = \"dev.stube.app\"\n\

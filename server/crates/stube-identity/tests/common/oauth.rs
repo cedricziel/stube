@@ -208,6 +208,16 @@ pub fn params<'a>(client: &'a str, redirect: &'a str, scope: &'a str) -> Vec<(&'
     ]
 }
 
+/// A member of one household, signed in, as the authorization endpoint sees it.
+pub async fn member(fx: &Fixture, role: &str) -> (Browser, stube_sdk::HouseholdId, AccountId) {
+    let household = fx.household("Home").await;
+    let account = fx.account("alice").await;
+    fx.member(household, account, role).await;
+    let mut browser = Browser::new(fx);
+    browser.sign_in(fx, account).await;
+    (browser, household, account)
+}
+
 /// Registers the dynamic client [`TOOL`].
 pub async fn dynamic_client(fx: &Fixture) {
     insert_client(fx, TOOL, "dynamic", TOOL_REDIRECT).await;
