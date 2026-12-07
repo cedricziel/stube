@@ -93,6 +93,7 @@ mod tests {
 }
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use axum::extract::{Request, State};
 use axum::middleware::Next;
@@ -126,6 +127,7 @@ pub struct AuthState {
     membership: Arc<dyn Membership>,
     challenge: HeaderValue,
     requests: Arc<crate::limits::KeyedLimit>,
+    approvals: Arc<crate::approvals::Cache>,
 }
 
 impl std::fmt::Debug for AuthState {
@@ -144,6 +146,7 @@ impl AuthState {
         scopes: &[String],
         origin: &str,
         requests: Arc<crate::limits::KeyedLimit>,
+        approvals: Arc<crate::approvals::Cache>,
     ) -> Self {
         let metadata = format!(
             "{}{}",
@@ -159,6 +162,7 @@ impl AuthState {
             ))
             .unwrap_or_else(|_| HeaderValue::from_static("Bearer")),
             requests,
+            approvals,
         }
     }
 }
@@ -188,10 +192,11 @@ async fn require_bearer(
     if principal.kind() != PrincipalKind::Agent {
         return challenge(&state, Some("invalid_token"));
     }
-    let (Some(household), account) = (principal.household_id(), principal.account_id()) else {
+    let (Some(household), Some(account)) = (principal.household_id(), principal.account_id())
+    else {
         return challenge(&state, Some("invalid_token"));
     };
-    if !state.membership.active(household, account).await {
+    if !state.membership.active(household, Some(account)).await {
         return challenge(&state, Some("invalid_token"));
     }
     // The client's own bucket, before the body is read.
@@ -201,8 +206,33 @@ async fn require_bearer(
     if !state.requests.acquire(&format!("{household}/{client}")) {
         return Problem::core(CoreProblem::RateLimited).into_response();
     }
+    let approval = match state
+        .approvals
+        .lookup(household, account, &client_id(&principal), Instant::now())
+        .await
+    {
+        Ok(Some(approval)) => approval,
+        Ok(None) => return challenge(&state, Some("invalid_token")),
+        // A lookup that failed is an outage, not a bad token.
+        Err(_) => return Problem::core(CoreProblem::Internal).into_response(),
+    };
+    request
+        .extensions_mut()
+        .insert(Approved(Arc::new(approval)));
     request.extensions_mut().insert(principal);
     next.run(request).await
+}
+
+/// The approval this request runs under.
+#[derive(Debug, Clone)]
+pub struct Approved(pub Arc<crate::approvals::Approval>);
+
+/// A principal's client id, or an empty one.
+fn client_id(principal: &stube_sdk::Principal) -> stube_sdk::ClientId {
+    principal
+        .client_id()
+        .cloned()
+        .unwrap_or_else(|| stube_sdk::ClientId::new(""))
 }
 
 /// A 401 problem with the challenge header.
@@ -278,6 +308,7 @@ mod auth_tests {
 
     use axum::body::Body;
     use axum::http::{Request, StatusCode, header};
+    use serde_json::Value;
     use stube_sdk::principal::{Jti, Scopes};
     use stube_sdk::{Principal, Problem};
     use tower::ServiceExt;
@@ -323,6 +354,56 @@ mod auth_tests {
     fn agent() -> Principal {
         Principal::mint(PrincipalKind::Agent, Jti::new("t"), Scopes::default())
             .with_household_id(HouseholdId::new())
+            .with_account_id(AccountId::new())
+            .with_client_id(stube_sdk::ClientId::new("agent"))
+    }
+
+    /// Every agent is approved.
+    struct Approved;
+
+    impl crate::approvals::Approvals for Approved {
+        fn lookup(
+            &self,
+            _: HouseholdId,
+            _: AccountId,
+            _: &stube_sdk::ClientId,
+        ) -> BoxFuture<'_, Result<Option<crate::approvals::Approval>, Problem>> {
+            Box::pin(async {
+                Ok(Some(crate::approvals::Approval {
+                    tool_snapshot: Vec::new(),
+                    scopes: Vec::new(),
+                    unattended_writes: false,
+                    version: 1,
+                }))
+            })
+        }
+    }
+
+    fn approvals() -> Arc<crate::approvals::Cache> {
+        Arc::new(crate::approvals::Cache::new(Arc::new(Approved)))
+    }
+
+    /// An approval with `snapshot`, or none.
+    struct Snapshot(Option<Vec<String>>);
+
+    impl crate::approvals::Approvals for Snapshot {
+        fn lookup(
+            &self,
+            _: HouseholdId,
+            _: AccountId,
+            _: &stube_sdk::ClientId,
+        ) -> BoxFuture<'_, Result<Option<crate::approvals::Approval>, Problem>> {
+            let approval = self
+                .0
+                .clone()
+                .map(|tool_snapshot| crate::approvals::Approval {
+                    tool_snapshot,
+                    scopes: Vec::new(),
+                    unattended_writes: false,
+                    version: 1,
+                });
+            Box::pin(async move { Ok(approval) })
+        }
     }
 
     fn app(principal: Principal, membership: Arc<dyn Membership>) -> Router {
@@ -335,6 +416,7 @@ mod auth_tests {
             &["core:read".to_owned()],
             "https://home.example.org",
             Arc::new(crate::limits::KeyedLimit::new(600, 120)),
+            approvals(),
         );
         with_auth(
             Router::new().route("/", axum::routing::post(|_: String| async { "ok" })),
@@ -459,6 +541,7 @@ mod auth_tests {
             scopes.iter().map(|scope| (*scope).to_owned()).collect(),
         )
         .with_household_id(HouseholdId::new())
+        .with_account_id(AccountId::new())
         .with_client_id(stube_sdk::ClientId::new("client"))
     }
 
@@ -466,6 +549,7 @@ mod auth_tests {
     fn gated(
         principal: Principal,
         catalog: std::collections::HashMap<String, Vec<String>>,
+        tool: &str,
     ) -> Router {
         let state = AuthState::new(
             Arc::new(Fixed {
@@ -476,6 +560,9 @@ mod auth_tests {
             &["core:read".to_owned()],
             "https://home.example.org",
             Arc::new(crate::limits::KeyedLimit::new(600, 120)),
+            Arc::new(crate::approvals::Cache::new(Arc::new(Snapshot(Some(
+                vec![tool.to_owned()],
+            ))))),
         );
         with_auth(
             crate::endpoint::router(
@@ -513,7 +600,7 @@ mod auth_tests {
             vec!["files:write".to_owned()],
         )]);
 
-        let response = gated(agent_with(&["files:read"]), catalog)
+        let response = gated(agent_with(&["files:read"]), catalog, "files_create")
             .oneshot(tool_call("files_create"))
             .await
             .unwrap();
@@ -540,7 +627,7 @@ mod auth_tests {
             vec!["core:read".to_owned(), "core:admin".to_owned()],
         )]);
 
-        let response = gated(agent_with(&["core:read"]), catalog)
+        let response = gated(agent_with(&["core:read"]), catalog, "core_jobs")
             .oneshot(tool_call("core_jobs"))
             .await
             .unwrap();
@@ -555,6 +642,81 @@ mod auth_tests {
                 .unwrap()
                 .contains("scope=\"core:admin\"")
         );
+    }
+
+    #[tokio::test]
+    async fn a_tool_added_after_the_approval_is_unknown() {
+        let catalog = std::collections::HashMap::from([(
+            "demo_new".to_owned(),
+            vec!["demo:read".to_owned()],
+        )]);
+        let state = AuthState::new(
+            Arc::new(Fixed {
+                token: "good",
+                principal: agent_with(&["demo:read"]),
+            }),
+            Arc::new(Anyone),
+            &["core:read".to_owned()],
+            "https://home.example.org",
+            Arc::new(crate::limits::KeyedLimit::new(600, 120)),
+            Arc::new(crate::approvals::Cache::new(Arc::new(Snapshot(Some(
+                vec!["demo_old".to_owned()],
+            ))))),
+        );
+
+        let response = with_auth(
+            crate::endpoint::router(
+                &crate::config::McpConfig::default(),
+                "https://home.example.org",
+                Arc::new(catalog),
+            ),
+            state,
+        )
+        .oneshot(tool_call("demo_new"))
+        .await
+        .unwrap();
+
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        let document: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(document["error"]["code"], -32602);
+        assert!(
+            document["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("demo_new")
+        );
+    }
+
+    #[tokio::test]
+    async fn an_agent_without_an_approval_is_rejected() {
+        let state = AuthState::new(
+            Arc::new(Fixed {
+                token: "good",
+                principal: agent_with(&[]),
+            }),
+            Arc::new(Anyone),
+            &["core:read".to_owned()],
+            "https://home.example.org",
+            Arc::new(crate::limits::KeyedLimit::new(600, 120)),
+            Arc::new(crate::approvals::Cache::new(Arc::new(Snapshot(None)))),
+        );
+
+        let response = with_auth(
+            crate::endpoint::router(
+                &crate::config::McpConfig::default(),
+                "https://home.example.org",
+                Arc::new(std::collections::HashMap::new()),
+            ),
+            state,
+        )
+        .oneshot(tool_call("core_whoami"))
+        .await
+        .unwrap();
+
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     }
 
     #[test]

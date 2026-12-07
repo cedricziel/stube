@@ -26,9 +26,9 @@ All dependencies are earlier changes (core-foundation, api-gateway, identity, au
 
 ## 4. Approvals and consent
 
-- [ ] 4.1 Add migration `0001_mcp_approvals` (RLS through helpers, partial unique index); failing test `migrations::approvals_rls_hides_other_households`.
-- [ ] 4.2 Add the request-time approval lookup (30 s cache) and the tool-snapshot filter; failing tests `auth::revoked_approval_is_rejected_within_30_seconds` (paused clock) and `auth::tool_added_after_approval_is_hidden_and_unknown`.
-- [ ] 4.3 Implement `ConsentExtension` for `/mcp`: `needs_consent` when no active approval exists or the snapshot changed; sections with tools by scope and destructive flag; the unattended choice hidden for guests; `on_granted` inserting the approval and emitting `dev.stube.core.mcp-approval.created`. Failing tests `consent::needs_consent_without_active_approval`, `consent::needs_consent_after_catalog_change`, `consent::lists_tools_for_requested_scopes`, `consent::guest_gets_no_unattended_choice`.
+- [x] 4.1 Add migration `0001_mcp_approvals` (RLS through helpers, partial unique index); failing test `migrations::approvals_rls_hides_other_households`.
+- [x] 4.2 Add the request-time approval lookup (30 s cache) and the tool-snapshot filter; failing tests `auth::revoked_approval_is_rejected_within_30_seconds` (paused clock) and `auth::tool_added_after_approval_is_hidden_and_unknown`.
+- [x] 4.3 Implement `ConsentExtension` for `/mcp`: `needs_consent` when no active approval exists or the snapshot changed; sections with tools by scope and destructive flag; the unattended choice hidden for guests; `on_granted` inserting the approval and emitting `dev.stube.core.mcp-approval.created`. Failing tests `consent::needs_consent_without_active_approval`, `consent::needs_consent_after_catalog_change`, `consent::lists_tools_for_requested_scopes`, `consent::guest_gets_no_unattended_choice`.
 
 ## 5. Tool pipeline
 

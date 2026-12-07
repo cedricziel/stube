@@ -345,6 +345,7 @@ pub(crate) fn core_module(
             "household-modules",
             crate::household_modules::contribute(household_modules),
         )
+        .with_part("mcp", stube_mcp::contribute)
 }
 
 /// The SDK's validators plus those of the kinds core crates own.
@@ -659,6 +660,9 @@ async fn start_identity_and_modules<'a>(
                 config.rate_limit.requests_per_minute,
                 config.rate_limit.tool_call_burst,
             )),
+            Arc::new(stube_mcp::approvals::Cache::new(Arc::new(
+                stube_mcp::approvals::PgApprovals::new(services.db.clone()),
+            ))),
         );
         // The gateway's per-IP bucket first: it must run before any credential work.
         late.set(stube_gateway::ip_limited(
