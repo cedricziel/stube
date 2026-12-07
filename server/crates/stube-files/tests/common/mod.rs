@@ -500,6 +500,15 @@ pub fn sealer() -> Arc<dyn Sealer> {
 /// An in-process app over the real gateway: the Files routes and pipeline with `token`
 /// as the only accepted bearer.
 pub fn app(db: &TestDb, ctx: ModuleCtx, principal: Principal, token: &str) -> axum::Router {
+    app_with_verifier(db, ctx, Arc::new(FixedToken(token.to_owned(), principal)))
+}
+
+/// The same app, authenticated by `verifier`.
+pub fn app_with_verifier(
+    db: &TestDb,
+    ctx: ModuleCtx,
+    verifier: Arc<dyn stube_sdk::TokenVerifier>,
+) -> axum::Router {
     let mut registry = stube_sdk::Registry::default();
     registry.provide(Capability::Db);
     registry.provide(Capability::Authz);
@@ -516,7 +525,7 @@ pub fn app(db: &TestDb, ctx: ModuleCtx, principal: Principal, token: &str) -> ax
     let collected = stube_sdk::contributions::collect(&order, &validators).unwrap();
     let table = stube_gateway::RouteTable::build(&collected.contributions).unwrap();
     let verifiers = stube_gateway::Verifiers::builder()
-        .token(Arc::new(FixedToken(token.to_owned(), principal)))
+        .token(verifier)
         .app_password(Arc::new(NoAppPasswords))
         .build()
         .unwrap();

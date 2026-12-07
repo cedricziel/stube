@@ -1,0 +1,557 @@
+//! Sharing and link principals on Files objects (files task 14.1 and 14.2).
+
+#![expect(clippy::unwrap_used, reason = "tests fail by panicking")]
+
+pub mod common;
+
+use std::sync::{Arc, Mutex};
+
+use common::{
+    FakeBlobs, account_of, app, app_with_verifier, begin, call, context, context_with, engine,
+    file_with_content, grant, home, household, linked_folder, member, migrated, request,
+};
+use http::{Method, StatusCode};
+use stube_authz::http::Api;
+use stube_authz::links::{LinkRequest, RedeemRequest, create, redeem};
+use stube_authz::shares::ShareObjects;
+use stube_db::sealer::{KeyRing, PgSealer};
+use stube_db::testing::TestDb;
+use stube_identity::clock::{Clock, SystemClock};
+use stube_identity::tokens::keys::SigningKeys;
+use stube_identity::tokens::verify::{Resource, TokenVerifiers};
+use stube_sdk::principal::{Jti, Scopes};
+use stube_sdk::time::{Duration, OffsetDateTime};
+use stube_sdk::{
+    BoxFuture, GlobalId, HouseholdId, IssuedToken, LinkLookup, LinkState, LinkTokenIssuer,
+    ObjectRef, ObjectSummary, Principal, Problem,
+};
+use uuid::Uuid;
+
+/// A link principal with `scopes` in `household`.
+fn link_principal(household: HouseholdId, link: GlobalId, scopes: Scopes) -> Principal {
+    Principal::mint_link(link, household, Jti::new("link"), scopes)
+}
+
+fn read_scopes() -> Scopes {
+    ["files:read"].into_iter().collect()
+}
+
+fn gid(id: Uuid) -> GlobalId {
+    GlobalId::from_parts("files", "folder", id).unwrap()
+}
+
+/// A live `core.share_links` row for `link`, so the engine's link expansion accepts it.
+async fn live_link(db: &stube_db::Db, household: HouseholdId, link: Uuid, object: Uuid) {
+    let mut tx = db.instance_tx().await.unwrap();
+    sqlx::query(
+        "INSERT INTO core.share_links (id, household_id, object_type, object_id, relation, \
+           token_hash, expires_at, created_by) \
+         VALUES ($1, $2, 'files/folder', $3, 'viewer', $4, now() + interval '1 day', $5)",
+    )
+    .bind(link)
+    .bind(household)
+    .bind(object)
+    .bind([7u8; 32].to_vec())
+    .bind(Uuid::now_v7())
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+}
+
+/// A home with a linked folder `F`, a child file, and a sibling folder.
+async fn linked_home(db: &TestDb, alice: &Principal, link: Uuid) -> (Uuid, Uuid, Uuid, Uuid) {
+    let h = alice.household_id().unwrap();
+    let ctx = context(db.db());
+    let (space, root) = home(&ctx, alice).await;
+    let mut tx = begin(db.db(), h).await;
+    let folder = linked_folder(&mut tx, alice, space, root, "Shared").await;
+    let sibling = linked_folder(&mut tx, alice, space, root, "Private").await;
+    // The caller's blob store serves this hash.
+    let hash = [9u8; 32];
+    let file = file_with_content(
+        &mut tx,
+        space,
+        folder,
+        "note.txt",
+        &hash,
+        Some("text/plain"),
+        14,
+    )
+    .await;
+    grant(
+        &mut tx,
+        alice,
+        vec![
+            (
+                ObjectRef::new("files/folder", root),
+                "owner",
+                account_of(alice),
+            ),
+            (
+                ObjectRef::new("files/folder", folder),
+                "parent",
+                stube_sdk::authz::SubjectRef::new("files/folder", root),
+            ),
+            (
+                ObjectRef::new("files/folder", sibling),
+                "parent",
+                stube_sdk::authz::SubjectRef::new("files/folder", root),
+            ),
+            (
+                ObjectRef::new("files/file", file),
+                "parent",
+                stube_sdk::authz::SubjectRef::new("files/folder", folder),
+            ),
+            (
+                ObjectRef::new("files/folder", folder),
+                "viewer",
+                stube_sdk::authz::SubjectRef::new("core/link", link),
+            ),
+        ],
+    )
+    .await;
+    tx.commit().await.unwrap();
+    live_link(db.db(), h, link, folder).await;
+    (folder, sibling, file, space)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn link_lists_and_downloads_linked_folder() {
+    let db = migrated().await;
+    let h = household(db.db(), "A").await;
+    let alice = member(db.db(), h, "member").await;
+    let link = Uuid::now_v7();
+    let (folder, _sibling, file, _space) = linked_home(&db, &alice, link).await;
+    let mut blobs = FakeBlobs::default();
+    blobs.store([9; 32], b"linked content", Some("text/plain"));
+    let blobs = Arc::new(blobs);
+    let visitor = link_principal(h, gid(link), read_scopes());
+    let web = app(&db, context_with(db.db(), blobs), visitor, "link");
+
+    let (status, body) = call(
+        web.clone(),
+        Method::GET,
+        &format!("/api/files/v1/folders/{folder}/children"),
+        "link",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let (status, _headers, body) = request(
+        web.clone(),
+        Method::GET,
+        &format!("/api/files/v1/files/{file}/content"),
+        "link",
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+
+    let (status, body) = call(
+        web,
+        Method::GET,
+        &format!("/api/files/v1/nodes/{file}/path"),
+        "link",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let first = body["items"][0]["id"].as_str().unwrap();
+    assert_eq!(
+        first,
+        format!("stube:files:folder:{folder}"),
+        "path starts at the link"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn link_cannot_reach_sibling() {
+    let db = migrated().await;
+    let h = household(db.db(), "A").await;
+    let alice = member(db.db(), h, "member").await;
+    let link = Uuid::now_v7();
+    let (_folder, sibling, _file, _space) = linked_home(&db, &alice, link).await;
+    let visitor = link_principal(h, gid(link), read_scopes());
+    let web = app(&db, context(db.db()), visitor, "link");
+
+    let (status, body) = call(
+        web,
+        Method::GET,
+        &format!("/api/files/v1/nodes/{sibling}"),
+        "link",
+        None,
+        None,
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn link_on_write_route_is_forbidden() {
+    let db = migrated().await;
+    let h = household(db.db(), "A").await;
+    let alice = member(db.db(), h, "member").await;
+    let link = Uuid::now_v7();
+    let (folder, _sibling, _file, _space) = linked_home(&db, &alice, link).await;
+    let visitor = link_principal(h, gid(link), read_scopes());
+    let web = app(&db, context(db.db()), visitor, "link");
+
+    let (status, body) = call(
+        web,
+        Method::POST,
+        "/api/files/v1/folders",
+        "link",
+        Some("\"create\""),
+        Some(&format!(
+            r#"{{"parent":"stube:files:folder:{folder}","name":"New"}}"#
+        )),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn link_on_spaces_is_forbidden() {
+    let db = migrated().await;
+    let h = household(db.db(), "A").await;
+    let link = Uuid::now_v7();
+    live_link(db.db(), h, link, Uuid::now_v7()).await;
+    let visitor = link_principal(h, gid(link), read_scopes());
+    let web = app(&db, context(db.db()), visitor, "link");
+
+    let (status, body) = call(web, Method::GET, "/api/files/v1/spaces", "link", None, None).await;
+
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn trash_and_restore_keep_shares() {
+    let db = migrated().await;
+    let h = household(db.db(), "A").await;
+    let alice = member(db.db(), h, "member").await;
+    let bob = member(db.db(), h, "member").await;
+    let ctx = context(db.db());
+    let (space, root) = home(&ctx, &alice).await;
+    let folder = {
+        let mut tx = begin(db.db(), h).await;
+        let folder = linked_folder(&mut tx, &alice, space, root, "Trips").await;
+        grant(
+            &mut tx,
+            &alice,
+            vec![
+                (
+                    ObjectRef::new("files/folder", root),
+                    "owner",
+                    account_of(&alice),
+                ),
+                (
+                    ObjectRef::new("files/folder", folder),
+                    "parent",
+                    stube_sdk::authz::SubjectRef::new("files/folder", root),
+                ),
+                (
+                    ObjectRef::new("files/folder", folder),
+                    "viewer",
+                    account_of(&bob),
+                ),
+            ],
+        )
+        .await;
+        tx.commit().await.unwrap();
+        folder
+    };
+    let alice_app = app(&db, context(db.db()), alice.clone(), "alice");
+    let bob_app = app(&db, context(db.db()), bob.clone(), "bob");
+
+    let (status, body) = call(
+        alice_app.clone(),
+        Method::DELETE,
+        &format!("/api/files/v1/nodes/{folder}"),
+        "alice",
+        Some("\"trash\""),
+        None,
+    )
+    .await;
+    assert!(
+        status == StatusCode::OK || status == StatusCode::NO_CONTENT,
+        "{body}"
+    );
+    let (status, _) = call(
+        bob_app.clone(),
+        Method::GET,
+        &format!("/api/files/v1/nodes/{folder}"),
+        "bob",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "trashed");
+
+    let (status, body) = call(
+        alice_app,
+        Method::POST,
+        &format!("/api/files/v1/trash/{folder}/restore"),
+        "alice",
+        Some("\"restore\""),
+        Some("{}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = call(
+        bob_app,
+        Method::GET,
+        &format!("/api/files/v1/nodes/{folder}"),
+        "bob",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "the share survived the trash: {body}"
+    );
+}
+
+/// A resolver that knows one folder.
+struct Catalog(GlobalId);
+
+impl ShareObjects for Catalog {
+    fn resolve<'a>(
+        &'a self,
+        _: &'a Principal,
+        ids: &'a [GlobalId],
+    ) -> BoxFuture<'a, Result<Vec<ObjectSummary>, Problem>> {
+        Box::pin(async move {
+            Ok(ids
+                .iter()
+                .filter(|id| *id == &self.0)
+                .map(|id| {
+                    ObjectSummary::new(
+                        id.clone(),
+                        "files/folder",
+                        "Shared",
+                        "folder",
+                        OffsetDateTime::now_utc(),
+                        format!("/files/folder/{}", id.uuid()),
+                    )
+                })
+                .collect())
+        })
+    }
+}
+
+#[derive(Default)]
+struct FakeIssuer(Mutex<Vec<Scopes>>);
+
+impl LinkTokenIssuer for FakeIssuer {
+    fn issue<'a>(
+        &'a self,
+        _: HouseholdId,
+        _: &'a GlobalId,
+        scopes: &'a Scopes,
+    ) -> BoxFuture<'a, Result<IssuedToken, Problem>> {
+        Box::pin(async move {
+            let mut recorded = self.0.lock().unwrap();
+            recorded.push(scopes.clone());
+            Ok(IssuedToken::new(
+                format!("token-{}", recorded.len()),
+                OffsetDateTime::now_utc() + Duration::minutes(10),
+            ))
+        })
+    }
+}
+
+/// The authz routes' services over the Files engine and one folder.
+fn link_api(db: &TestDb, folder: GlobalId, issuer: Arc<FakeIssuer>) -> Api {
+    Api::new(Arc::new(engine()))
+        .with_objects(Arc::new(Catalog(folder)))
+        .with_public_url("https://stube.test".to_owned())
+        .with_db(db.db().clone())
+        .with_link_issuer(issuer)
+}
+
+/// A folder `alice` owns in her home.
+async fn owned_folder(db: &TestDb, alice: &Principal, ctx: &stube_sdk::ModuleCtx) -> Uuid {
+    let h = alice.household_id().unwrap();
+    let (space, root) = home(ctx, alice).await;
+    let mut tx = begin(db.db(), h).await;
+    let folder = linked_folder(&mut tx, alice, space, root, "Shared").await;
+    grant(
+        &mut tx,
+        alice,
+        vec![
+            (
+                ObjectRef::new("files/folder", root),
+                "owner",
+                account_of(alice),
+            ),
+            (
+                ObjectRef::new("files/folder", folder),
+                "parent",
+                stube_sdk::authz::SubjectRef::new("files/folder", root),
+            ),
+        ],
+    )
+    .await;
+    tx.commit().await.unwrap();
+    folder
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn editor_link_is_rejected() {
+    let db = migrated().await;
+    let h = household(db.db(), "A").await;
+    let alice = member(db.db(), h, "owner").await;
+    let ctx = context(db.db());
+    let folder = owned_folder(&db, &alice, &ctx).await;
+    let api = link_api(&db, gid(folder), Arc::new(FakeIssuer::default()));
+
+    let problem = create(
+        &ctx,
+        &api,
+        &alice,
+        &LinkRequest {
+            object: format!("stube:files:folder:{folder}"),
+            role: "editor".to_owned(),
+            expires_at: None,
+            password: None,
+        },
+    )
+    .await
+    .unwrap_err();
+
+    assert_eq!(problem.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(problem.extensions()["errors"][0]["pointer"], "/role");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn viewer_link_token_has_files_read_only() {
+    let db = migrated().await;
+    let h = household(db.db(), "A").await;
+    let alice = member(db.db(), h, "owner").await;
+    let ctx = context(db.db());
+    let folder = owned_folder(&db, &alice, &ctx).await;
+    let issuer = Arc::new(FakeIssuer::default());
+    let api = link_api(&db, gid(folder), issuer.clone());
+    let created = create(
+        &ctx,
+        &api,
+        &alice,
+        &LinkRequest {
+            object: format!("stube:files:folder:{folder}"),
+            role: "viewer".to_owned(),
+            expires_at: None,
+            password: None,
+        },
+    )
+    .await
+    .unwrap();
+
+    redeem(
+        &ctx,
+        &api,
+        &RedeemRequest {
+            token: created.token,
+            password: None,
+        },
+    )
+    .await
+    .unwrap();
+
+    let scopes = issuer.0.lock().unwrap()[0].clone();
+    assert_eq!(scopes.iter().collect::<Vec<_>>(), ["files:read"]);
+}
+
+/// A link lookup over the fixture's rows.
+struct Lookup(stube_db::Db);
+
+impl LinkLookup for Lookup {
+    fn lookup<'a>(
+        &'a self,
+        link_id: &'a GlobalId,
+    ) -> BoxFuture<'a, Result<Option<LinkState>, Problem>> {
+        let db = self.0.clone();
+        Box::pin(async move {
+            let mut tx = db.instance_tx().await.map_err(|e| Problem::internal(&e))?;
+            let row: Option<(HouseholdId, OffsetDateTime, Option<OffsetDateTime>)> =
+                sqlx::query_as(
+                    "SELECT household_id, expires_at, revoked_at FROM core.share_links \
+                      WHERE id = $1",
+                )
+                .bind(link_id.uuid())
+                .fetch_optional(tx.conn())
+                .await
+                .map_err(|e| Problem::internal(&e))?;
+            tx.commit().await.map_err(|e| Problem::internal(&e))?;
+            Ok(row.map(|(household, expires, revoked)| {
+                LinkState::new(household, revoked.is_some(), Some(expires), read_scopes())
+            }))
+        })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn revoked_link_with_valid_token_is_unauthenticated() {
+    let db = migrated().await;
+    let h = household(db.db(), "A").await;
+    let alice = member(db.db(), h, "member").await;
+    let link = Uuid::now_v7();
+    let (folder, _sibling, _file, _space) = linked_home(&db, &alice, link).await;
+    let (keys, _) = KeyRing::generate(1).unwrap();
+    let sealer: Arc<dyn stube_sdk::sealer::Sealer> = Arc::new(PgSealer::new(keys));
+    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+    let signing = SigningKeys::new(db.db().clone(), sealer, Arc::clone(&clock));
+    signing.rotate().await.unwrap();
+    let verifiers = TokenVerifiers::new(
+        db.db().clone(),
+        signing,
+        &"https://home.example".parse().unwrap(),
+        clock,
+    );
+    verifiers.attach_link_lookup(Arc::new(Lookup(db.db().clone())));
+    let link_id = GlobalId::from_parts("core", "link", link).unwrap();
+    let token = verifiers.issue(h, &link_id, &read_scopes()).await.unwrap();
+    verifiers
+        .verifier(Resource::Api)
+        .verify(&token.access_token)
+        .await
+        .expect("the issued link token verifies");
+    let web = app_with_verifier(&db, context(db.db()), verifiers.verifier(Resource::Api));
+
+    let (status, body) = call(
+        web.clone(),
+        Method::GET,
+        &format!("/api/files/v1/folders/{folder}/children"),
+        &token.access_token,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let mut tx = db.db().instance_tx().await.unwrap();
+    sqlx::query("UPDATE core.share_links SET revoked_at = now() WHERE id = $1")
+        .bind(link)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let (status, body) = call(
+        web,
+        Method::GET,
+        &format!("/api/files/v1/folders/{folder}/children"),
+        &token.access_token,
+        None,
+        None,
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+}

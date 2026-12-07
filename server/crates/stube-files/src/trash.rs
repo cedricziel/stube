@@ -187,14 +187,18 @@ async fn is_mount_folder(tx: &mut HouseholdTx, id: Uuid) -> Result<bool, Problem
 ///
 /// # Errors
 ///
-/// `not-found` when the caller cannot view the space root, `validation` for a cursor
-/// that is not this request's.
+/// Also `forbidden` for a share-link principal: a link is rooted at its node and sees
+/// no trash; `not-found` when the caller cannot view the space root; `validation` for a
+/// cursor that is not this request's.
 pub async fn list(
     ctx: &ModuleCtx,
     principal: &stube_sdk::Principal,
     space: Uuid,
     page: &PageRequest,
 ) -> Result<Page<TrashItem>, Problem> {
+    if principal.kind() == stube_sdk::PrincipalKind::Link {
+        return Err(Problem::core(CoreProblem::Forbidden));
+    }
     let scope = TxScope::from_principal(principal)?;
     let mut tx = ctx.begin(&scope).await?;
     let page = list_in(ctx, &mut tx, principal, space, page).await?;
