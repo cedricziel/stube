@@ -24,6 +24,7 @@ serde_json.workspace = true
 stube-authz.workspace = true
 stube-blobs.workspace = true
 stube-db.workspace = true
+stube-files = { workspace = true, optional = true }
 stube-gateway.workspace = true
 stube-identity.workspace = true
 stube-jobs.workspace = true
@@ -37,6 +38,11 @@ tracing = "0.1.44"
 tracing-opentelemetry = { version = "0.34.0", default-features = false }
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 url = { version = "2.5.9", features = ["serde"] }
+
+[features]
+default = ["files"]
+# The Files module (files design D1).
+files = ["dep:stube-files"]
 
 [lints]
 workspace = true

@@ -1,0 +1,485 @@
+//! The `[modules.files]` section (files design D14 and "Configuration").
+
+use std::collections::BTreeMap;
+use std::path::{Component, Path, PathBuf};
+use std::time::Duration;
+
+use serde::Deserialize;
+use stube_sdk::ModuleError;
+
+/// The key prefix every error and warning names.
+const PREFIX: &str = "modules.files";
+
+/// The shortest and longest `scan_interval`, as written in errors and in seconds.
+const SCAN_INTERVAL_TEXT: (&str, &str) = ("15m", "7d");
+const SCAN_INTERVAL: std::ops::RangeInclusive<Duration> =
+    Duration::from_secs(15 * 60)..=Duration::from_secs(7 * 86_400);
+
+/// The longest mount id (`^[a-z0-9][a-z0-9-]{0,23}$`, mvp-reconciliation F14).
+const MAX_MOUNT_ID: usize = 24;
+
+/// `[modules.files]` without `enabled`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+#[non_exhaustive]
+pub struct FilesConfig {
+    /// Host directories shown read-only inside Files, by mount id.
+    pub external_mounts: BTreeMap<String, MountConfig>,
+    /// The most bytes of a text file the search index reads.
+    pub max_text_index_bytes: u64,
+    /// Folder copies above this many nodes run as a job.
+    pub copy_sync_limit: u32,
+}
+
+impl Default for FilesConfig {
+    fn default() -> Self {
+        Self {
+            external_mounts: BTreeMap::new(),
+            max_text_index_bytes: 1 << 20,
+            copy_sync_limit: 500,
+        }
+    }
+}
+
+/// `[modules.files.external_mounts.<id>]`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[non_exhaustive]
+pub struct MountConfig {
+    /// Absolute, canonical host path as the server process sees it.
+    pub path: PathBuf,
+    /// Must be `true`: writable mounts are not supported.
+    pub read_only: bool,
+    /// Households that may attach the mount: household UUIDs, or `["*"]` for all.
+    #[serde(default)]
+    pub households: Vec<String>,
+    /// How often a full scan runs.
+    #[serde(default = "default_scan_interval", deserialize_with = "duration")]
+    pub scan_interval: Duration,
+    /// Whether to watch the tree with inotify where available.
+    #[serde(default = "yes")]
+    pub watch: bool,
+    /// Whether a scan stays on the root's filesystem.
+    #[serde(default = "yes")]
+    pub one_filesystem: bool,
+}
+
+/// A host path the core uses, which no mount may equal, contain or lie inside.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProtectedPath {
+    /// The configuration key that sets it, or the path itself for fixed system paths.
+    pub key: &'static str,
+    /// The path, canonical where it exists.
+    pub path: PathBuf,
+}
+
+impl ProtectedPath {
+    /// A protected `path` set by configuration `key`.
+    #[must_use]
+    pub fn new(key: &'static str, path: impl Into<PathBuf>) -> Self {
+        Self {
+            key,
+            path: path.into(),
+        }
+    }
+}
+
+/// The system directories no mount may overlap. The core's own directories (`server.data_dir`,
+/// `blobs.path`, `blobs.staging_dir`, the master key's directory) join them once the core
+/// hands them to modules (files design, "Cross-change needs", core-foundation).
+#[must_use]
+pub fn system_paths() -> Vec<ProtectedPath> {
+    ["/proc", "/sys", "/dev"]
+        .into_iter()
+        .map(|path| ProtectedPath::new(path, path))
+        .collect()
+}
+
+impl FilesConfig {
+    /// Deserializes the section.
+    ///
+    /// # Errors
+    ///
+    /// A key has the wrong type or is unknown; the error names it.
+    pub fn parse(section: &serde_json::Value) -> Result<Self, ModuleError> {
+        serde_path_to_error::deserialize(section).map_err(|error| {
+            let path = error.path().to_string();
+            let key = if path == "." {
+                PREFIX.to_owned()
+            } else {
+                format!("{PREFIX}.{path}")
+            };
+            ModuleError(format!("{key}: {}", error.into_inner()))
+        })
+    }
+
+    /// Checks every mount against the rules of design D14, with `protected` as the paths no
+    /// mount may overlap; returns the warnings. A mount path that does not exist only warns (the mount starts
+    /// `unavailable`).
+    ///
+    /// # Errors
+    ///
+    /// The first unsafe mount, naming its key.
+    pub fn validate(&self, protected: &[ProtectedPath]) -> Result<Vec<String>, ModuleError> {
+        let mut warnings = Vec::new();
+        for (id, mount) in &self.external_mounts {
+            let key = format!("{PREFIX}.external_mounts.{id}");
+            if !valid_mount_id(id) {
+                return Err(ModuleError(format!(
+                    "{key}: mount ids match ^[a-z0-9][a-z0-9-]{{0,23}}$"
+                )));
+            }
+            if !mount.read_only {
+                return Err(ModuleError(format!(
+                    "{key}.read_only: writable mounts are not supported; set it to true"
+                )));
+            }
+            if !valid_households(&mount.households) {
+                return Err(ModuleError(format!(
+                    "{key}.households: must be [\"*\"] or lowercase hyphenated household UUIDs"
+                )));
+            }
+            if !SCAN_INTERVAL.contains(&mount.scan_interval) {
+                let (min, max) = SCAN_INTERVAL_TEXT;
+                return Err(ModuleError(format!(
+                    "{key}.scan_interval: must be between {min} and {max}"
+                )));
+            }
+            if let Some(warning) = check_path(&key, &mount.path, protected)? {
+                warnings.push(warning);
+            }
+        }
+        Ok(warnings)
+    }
+}
+
+/// Checks that `path` is an absolute, canonical directory without symlink components that
+/// overlaps no `protected` path. A missing path only warns, once its longest existing
+/// prefix passes the same checks.
+fn check_path(
+    key: &str,
+    path: &Path,
+    protected: &[ProtectedPath],
+) -> Result<Option<String>, ModuleError> {
+    let invalid = |reason: &str| ModuleError(format!("{key}.path: {reason}"));
+    if !path.is_absolute() {
+        return Err(invalid("must be an absolute path"));
+    }
+    let normal: PathBuf = path.components().collect();
+    if normal.as_os_str() != path.as_os_str()
+        || path
+            .components()
+            .any(|c| matches!(c, Component::ParentDir | Component::CurDir))
+    {
+        return Err(invalid(
+            "must be canonical: no `.`, `..`, repeated or trailing `/`",
+        ));
+    }
+    // `symlink_metadata` sees a dangling symlink, which then fails to resolve below.
+    let existing = path
+        .ancestors()
+        .find(|p| p.symlink_metadata().is_ok())
+        .unwrap_or(path);
+    let real = existing
+        .canonicalize()
+        .map_err(|error| invalid(&format!("cannot be resolved: {error}")))?;
+    if real.as_os_str() != existing.as_os_str() {
+        return Err(invalid(&format!(
+            "must not contain symlinks; {} resolves to {}",
+            existing.display(),
+            real.display()
+        )));
+    }
+    if let Some(other) = protected.iter().find(|p| {
+        let other = p.path.canonicalize().unwrap_or_else(|_| p.path.clone());
+        path.starts_with(&other) || other.starts_with(path)
+    }) {
+        return Err(invalid(&format!(
+            "overlaps `{}` ({}); a mount must not equal, contain or lie inside it",
+            other.key,
+            other.path.display()
+        )));
+    }
+    if existing != path {
+        return Ok(Some(format!(
+            "{key}.path: {} does not exist; the mount stays unavailable until it appears",
+            path.display()
+        )));
+    }
+    if !path.is_dir() {
+        return Err(invalid("must be a directory"));
+    }
+    Ok(None)
+}
+
+/// `["*"]`, or household UUIDs in the form household ids render in.
+fn valid_households(households: &[String]) -> bool {
+    households == ["*"]
+        || households
+            .iter()
+            .all(|h| uuid::Uuid::try_parse(h).is_ok_and(|id| id.hyphenated().to_string() == *h))
+}
+
+fn valid_mount_id(id: &str) -> bool {
+    let bytes = id.as_bytes();
+    let allowed = |b: &u8| b.is_ascii_lowercase() || b.is_ascii_digit();
+    !bytes.is_empty()
+        && bytes.len() <= MAX_MOUNT_ID
+        && allowed(&bytes[0])
+        && bytes[1..].iter().all(|b| allowed(b) || *b == b'-')
+}
+
+const fn default_scan_interval() -> Duration {
+    Duration::from_secs(6 * 3600)
+}
+
+const fn yes() -> bool {
+    true
+}
+
+/// A duration written as `<integer><unit>` with `s`, `m`, `h` or `d`.
+fn duration<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Duration, D::Error> {
+    let text = String::deserialize(deserializer)?;
+    parse_duration(&text).ok_or_else(|| {
+        serde::de::Error::invalid_value(
+            serde::de::Unexpected::Str(&text),
+            &"a duration such as 15m, 6h or 7d",
+        )
+    })
+}
+
+fn parse_duration(text: &str) -> Option<Duration> {
+    let split = text.find(|c: char| !c.is_ascii_digit())?;
+    let (number, unit) = text.split_at(split);
+    let seconds = match unit {
+        "s" => 1,
+        "m" => 60,
+        "h" => 3600,
+        "d" => 86_400,
+        _ => return None,
+    };
+    number
+        .parse::<u64>()
+        .ok()?
+        .checked_mul(seconds)
+        .map(Duration::from_secs)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn mounts(mounts: &serde_json::Value) -> FilesConfig {
+        FilesConfig::parse(&json!({ "external_mounts": mounts })).unwrap()
+    }
+
+    fn real_dir() -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().canonicalize().unwrap();
+        (dir, path)
+    }
+
+    fn error(config: &FilesConfig, protected: &[ProtectedPath]) -> String {
+        config.validate(protected).unwrap_err().0
+    }
+
+    #[test]
+    fn defaults_apply() {
+        let config = FilesConfig::parse(&json!({})).unwrap();
+        assert_eq!(config, FilesConfig::default());
+        assert_eq!(config.max_text_index_bytes, 1 << 20);
+        assert_eq!(config.copy_sync_limit, 500);
+
+        let (_dir, path) = real_dir();
+        let config = mounts(&json!({"media": {"path": path, "read_only": true}}));
+        let media = &config.external_mounts["media"];
+        assert_eq!(media.scan_interval, Duration::from_secs(6 * 3600));
+        assert!(media.watch && media.one_filesystem && media.households.is_empty());
+        assert_eq!(config.validate(&system_paths()), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn writable_mount_fails_validation_naming_key() {
+        let (_dir, path) = real_dir();
+        let config = mounts(&json!({"media": {"path": path, "read_only": false}}));
+
+        let message = error(&config, &[]);
+
+        assert!(
+            message.starts_with("modules.files.external_mounts.media.read_only:"),
+            "{message}"
+        );
+        assert!(message.contains("writable mounts are not supported"));
+    }
+
+    #[test]
+    fn mount_inside_blob_path_fails_validation() {
+        let (_dir, root) = real_dir();
+        let blobs = ProtectedPath::new("blobs.path", root.join("blobs"));
+        std::fs::create_dir_all(root.join("blobs/inner")).unwrap();
+
+        for path in [root.clone(), root.join("blobs"), root.join("blobs/inner")] {
+            let config = mounts(&json!({"media": {"path": path, "read_only": true}}));
+            let message = error(&config, std::slice::from_ref(&blobs));
+            assert!(
+                message.starts_with("modules.files.external_mounts.media.path:"),
+                "{message}"
+            );
+            assert!(message.contains("`blobs.path`"), "{message}");
+        }
+
+        let sibling = root.join("media");
+        std::fs::create_dir(&sibling).unwrap();
+        let config = mounts(&json!({"media": {"path": sibling, "read_only": true}}));
+        assert_eq!(config.validate(&[blobs]), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn mount_of_system_directory_fails_validation() {
+        let config = mounts(&json!({"proc": {"path": "/proc/sys", "read_only": true}}));
+        assert!(error(&config, &system_paths()).contains("`/proc`"));
+        let config = mounts(&json!({"root": {"path": "/", "read_only": true}}));
+        assert!(error(&config, &system_paths()).contains("overlaps"));
+    }
+
+    #[test]
+    fn relative_mount_path_fails_validation() {
+        for path in [
+            "media",
+            "./media",
+            "/srv/../etc",
+            "/srv/./media",
+            "/srv//media",
+            "/srv/",
+        ] {
+            let config = mounts(&json!({"media": {"path": path, "read_only": true}}));
+            let message = error(&config, &[]);
+            assert!(
+                message.starts_with("modules.files.external_mounts.media.path:"),
+                "{path}: {message}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinked_mount_path_fails_validation() {
+        let (_dir, root) = real_dir();
+        std::fs::create_dir(root.join("real")).unwrap();
+        std::os::unix::fs::symlink(root.join("real"), root.join("link")).unwrap();
+        let config = mounts(&json!({"media": {"path": root.join("link"), "read_only": true}}));
+        assert!(error(&config, &[]).contains("must not contain symlinks"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn missing_mount_below_symlink_fails_validation() {
+        let (_dir, root) = real_dir();
+        std::fs::create_dir(root.join("blobs")).unwrap();
+        std::os::unix::fs::symlink(root.join("blobs"), root.join("link")).unwrap();
+        std::os::unix::fs::symlink(root.join("gone"), root.join("dangling")).unwrap();
+
+        for path in [root.join("link/later"), root.join("dangling")] {
+            let config = mounts(&json!({"media": {"path": path, "read_only": true}}));
+            assert!(error(&config, &[]).contains(".path:"), "{}", path.display());
+        }
+    }
+
+    #[test]
+    fn file_mount_path_fails_validation() {
+        let (_dir, root) = real_dir();
+        std::fs::write(root.join("media.tar"), b"").unwrap();
+        let config = mounts(&json!({"media": {"path": root.join("media.tar"), "read_only": true}}));
+        assert!(error(&config, &[]).contains("must be a directory"));
+    }
+
+    #[test]
+    fn missing_mount_path_only_warns() {
+        let (_dir, root) = real_dir();
+        let config = mounts(&json!({"media": {"path": root.join("gone"), "read_only": true}}));
+
+        let warnings = config.validate(&system_paths()).unwrap();
+
+        assert_eq!(warnings.len(), 1);
+        let warning = &warnings[0];
+        assert!(
+            warning.starts_with("modules.files.external_mounts.media.path:"),
+            "{warning}"
+        );
+        assert!(warning.contains("does not exist"));
+    }
+
+    #[test]
+    fn mount_ids_follow_the_distribution_rule() {
+        let (_dir, path) = real_dir();
+        for id in ["media", "a", "nas-2", "a23456789012345678901234"] {
+            let config = mounts(&json!({ id: {"path": path, "read_only": true}}));
+            assert_eq!(config.validate(&[]), Ok(Vec::new()), "{id}");
+        }
+        for id in ["Media", "-a", "a_b", "a234567890123456789012345", ""] {
+            let config = mounts(&json!({ id: {"path": path, "read_only": true}}));
+            assert!(error(&config, &[]).contains("mount ids match"), "{id}");
+        }
+    }
+
+    #[test]
+    fn households_and_scan_interval_are_checked() {
+        let (_dir, path) = real_dir();
+        for households in [
+            json!(["*"]),
+            json!(["0190f0a2-6c1e-7b3a-9f00-4d2c1a7e5b10"]),
+        ] {
+            let config = mounts(&json!({"media": {
+                "path": path, "read_only": true, "households": households, "scan_interval": "15m"
+            }}));
+            assert_eq!(config.validate(&[]), Ok(Vec::new()), "{households}");
+        }
+        for households in [
+            json!(["family"]),
+            json!(["*", "0190f0a2-6c1e-7b3a-9f00-4d2c1a7e5b10"]),
+            json!(["0190F0A2-6C1E-7B3A-9F00-4D2C1A7E5B10"]),
+            json!(["0190f0a26c1e7b3a9f004d2c1a7e5b10"]),
+        ] {
+            let config = mounts(&json!({"media": {
+                "path": path, "read_only": true, "households": households
+            }}));
+            assert!(
+                error(&config, &[]).starts_with("modules.files.external_mounts.media.households:"),
+                "{households}"
+            );
+        }
+
+        for interval in ["14m", "8d"] {
+            let config = mounts(&json!({"media": {
+                "path": path, "read_only": true, "scan_interval": interval
+            }}));
+            assert!(
+                error(&config, &[]).contains(".scan_interval:"),
+                "{interval}"
+            );
+        }
+    }
+
+    #[test]
+    fn unknown_or_mistyped_key_is_named() {
+        let error = FilesConfig::parse(&json!({"external_mounts": {"media": {
+            "path": "/srv", "read_only": true, "scan_interval": "soon"
+        }}}))
+        .unwrap_err()
+        .0;
+        assert!(
+            error.starts_with("modules.files.external_mounts.media.scan_interval:"),
+            "{error}"
+        );
+
+        let error = FilesConfig::parse(&json!({"copy_limit": 3})).unwrap_err().0;
+        assert!(error.contains("copy_limit"), "{error}");
+
+        let error = FilesConfig::parse(&json!({"external_mounts": {"media": {"path": "/srv"}}}))
+            .unwrap_err()
+            .0;
+        assert!(error.contains("read_only"), "{error}");
+    }
+}

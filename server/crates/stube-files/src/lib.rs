@@ -1,2 +1,64 @@
-//! The Files module (files design D1). For now this crate only hosts the web UI in `web/`;
-//! the manifest, service layer and routes arrive with files task 3.1.
+//! The Files module (files design D1): spaces, folders and files over REST, MCP, `WebDAV`
+//! and the web desktop. The web UI lives in `web/`.
+
+pub mod config;
+
+use stube_sdk::{BoxFuture, Capability, Manifest, Module, ModuleCtx, ModuleError};
+
+pub use config::FilesConfig;
+
+/// The module id, also the `<module>` segment of the global IDs Files mints.
+pub const MODULE_ID: &str = "files";
+
+/// The Files module.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Files;
+
+impl Module for Files {
+    fn manifest(&self) -> Manifest {
+        // Capabilities and protocols are declared by the group that first uses them: the
+        // server refuses a declared capability it does not provide, and discovery would
+        // advertise WebDAV before it is served (files design D1, amended).
+        Manifest::new(MODULE_ID, env!("CARGO_PKG_VERSION"))
+            .contract("^1")
+            .capabilities(&[Capability::Db, Capability::Authz])
+    }
+
+    fn validate_config(&self, section: &serde_json::Value) -> Result<(), ModuleError> {
+        // Warnings wait for `start`: logging is not set up while the server loads.
+        FilesConfig::parse(section)?
+            .validate(&config::system_paths())
+            .map(drop)
+    }
+
+    fn start(&self, ctx: ModuleCtx) -> BoxFuture<'_, Result<(), ModuleError>> {
+        Box::pin(async move {
+            let config: FilesConfig = ctx.config().map_err(|e| ModuleError(e.to_string()))?;
+            for warning in config.validate(&config::system_paths())? {
+                tracing::warn!(module = MODULE_ID, "{warning}");
+            }
+            Ok(())
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn manifest_declares_provided_capabilities() {
+        let manifest = Files.manifest();
+
+        assert_eq!(manifest.id, "files");
+        assert_eq!(manifest.contract, "^1");
+        assert!(manifest.default_enabled);
+        assert_eq!(manifest.protocols, [""; 0]);
+        assert_eq!(manifest.capabilities, [Capability::Db, Capability::Authz]);
+    }
+
+    #[test]
+    fn empty_section_is_valid() {
+        assert_eq!(Files.validate_config(&serde_json::json!({})), Ok(()));
+    }
+}
