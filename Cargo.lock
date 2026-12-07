@@ -4034,6 +4034,7 @@ dependencies = [
  "http",
  "nix",
  "object_store",
+ "prometheus-client",
  "reqwest",
  "rustls",
  "serde",

@@ -96,13 +96,16 @@ impl EventHandler for Ignore {
     }
 }
 
-/// `files` serves `files/file`; `photos` subscribes to its events; `notes` does not.
-struct Test(&'static str);
+/// `files` serves `files/file`; `photos` subscribes to its events and declares the
+/// type; `notes` declares it without subscribing; `music` subscribes without declaring.
+struct Test(&'static str, &'static [&'static str]);
 
 impl Module for Test {
     fn manifest(&self) -> Manifest {
         // Undeclared capabilities only warn; the tests call the handles directly.
-        Manifest::new(self.0, "0.1.0").contract("^1")
+        Manifest::new(self.0, "0.1.0")
+            .contract("^1")
+            .content_reads(self.1)
     }
 
     fn contribute(&self, c: &mut Contributions) -> Result<(), ModuleError> {
@@ -111,9 +114,9 @@ impl Module for Test {
                 c.add::<Box<dyn ContentSource>>(Box::new(FileSource));
                 c.add(EventType::new("dev.stube.files.file.created"));
             }
-            "photos" => {
+            "photos" | "music" => {
                 c.add(EventSubscriber::new(
-                    "photos.files",
+                    format!("{}.files", self.0),
                     ["dev.stube.files.file.*"],
                     Arc::new(Ignore),
                 ));
@@ -124,8 +127,25 @@ impl Module for Test {
     }
 }
 
-/// Grants `view` on the listed objects only.
-struct ViewOnly(Vec<ObjectRef>);
+/// Grants `view` on the listed objects only, and reports the listed direct relations.
+struct ViewOnly {
+    viewable: Vec<ObjectRef>,
+    related: Vec<(ObjectRef, ObjectRef)>,
+}
+
+impl ViewOnly {
+    fn new(viewable: Vec<ObjectRef>) -> Self {
+        Self {
+            viewable,
+            related: Vec::new(),
+        }
+    }
+
+    fn with_relation(mut self, via: ObjectRef, object: ObjectRef) -> Self {
+        self.related.push((via, object));
+        self
+    }
+}
 
 impl Authz for ViewOnly {
     fn check<'a>(
@@ -135,7 +155,21 @@ impl Authz for ViewOnly {
         permission: &'a str,
         object: &'a ObjectRef,
     ) -> BoxFuture<'a, Result<bool, AuthzError>> {
-        Box::pin(async move { Ok(permission == "view" && self.0.contains(object)) })
+        Box::pin(async move { Ok(permission == "view" && self.viewable.contains(object)) })
+    }
+
+    fn has_direct_subject<'a>(
+        &'a self,
+        _: &'a mut HouseholdTx,
+        object: &'a ObjectRef,
+        subject: &'a ObjectRef,
+    ) -> BoxFuture<'a, Result<bool, AuthzError>> {
+        Box::pin(async move {
+            Ok(self
+                .related
+                .iter()
+                .any(|(via, target)| via == object && target == subject))
+        })
     }
     fn check_batch<'a>(
         &'a self,
@@ -210,17 +244,27 @@ struct World {
     modules: Arc<HouseholdModulesStore>,
 }
 
-/// The three modules over `db`, with `view` on `viewable` only.
+/// The four modules over `db`, with `view` and relations as `view` says.
 fn world(db: &Db, viewable: Vec<ObjectRef>) -> World {
+    world_with(db, ViewOnly::new(viewable))
+}
+
+fn world_with(db: &Db, view: ViewOnly) -> World {
     let mut registry = Registry::default();
-    for id in ["files", "photos", "notes"] {
-        registry.register(Box::new(Test(id))).unwrap();
+    let modules: [(&'static str, &'static [&'static str]); 4] = [
+        ("files", &[]),
+        ("photos", &["files/file"]),
+        ("notes", &["files/file"]),
+        ("music", &[]),
+    ];
+    for (id, reads) in modules {
+        registry.register(Box::new(Test(id, reads))).unwrap();
     }
     let order = registry.resolve(&ModulesConfig::default()).unwrap();
     let collected = contributions::collect(&order, &Validators::new()).unwrap();
-    let modules = Arc::new(HouseholdModulesStore::new(
+    let household_modules = Arc::new(HouseholdModulesStore::new(
         db.clone(),
-        ["files", "photos", "notes"].map(|id| ModuleAvailability {
+        modules.map(|(id, _)| ModuleAvailability {
             id: id.into(),
             default_enabled: true,
             instance_enabled: true,
@@ -228,9 +272,11 @@ fn world(db: &Db, viewable: Vec<ObjectRef>) -> World {
     ));
     let service = ContentService::new(
         Arc::new(collected.contributions),
-        modules.clone(),
-        Arc::new(ViewOnly(viewable)),
+        &registry.manifests(),
+        household_modules.clone(),
+        Arc::new(view),
         db.clone(),
+        &SharedMetrics::default(),
     );
     let sealer: Arc<PgSealer> = Arc::new(PgSealer::new(KeyRing::generate(1).unwrap().0));
     let metrics = Arc::new(SharedMetrics::default());
@@ -241,13 +287,16 @@ fn world(db: &Db, viewable: Vec<ObjectRef>) -> World {
             ModuleMetrics::new(manifest.id, Arc::clone(&metrics)),
         )
         .sealer(sealer.clone())
-        .household_modules(modules.clone())
+        .household_modules(household_modules.clone())
         .cursors(Arc::new(stube_gateway::SealedCursors::new(sealer.clone())))
         .build()
         .unwrap();
         service.register(&ctx);
     }
-    World { service, modules }
+    World {
+        service,
+        modules: household_modules,
+    }
 }
 
 /// A stored file of `household` holding `bytes`.
@@ -290,6 +339,20 @@ async fn read(
     range: ByteRange,
 ) -> Result<ContentRead, Problem> {
     world.service.bind(module).read(scope, object, range).await
+}
+
+async fn read_for(
+    world: &World,
+    module: &'static str,
+    scope: &TxScope,
+    object: &GlobalId,
+    via: &GlobalId,
+) -> Result<ContentRead, Problem> {
+    world
+        .service
+        .bind(module)
+        .read_for(scope, object, via, ByteRange::Full)
+        .await
 }
 
 fn type_of(result: Result<ContentRead, Problem>) -> String {
@@ -448,4 +511,131 @@ async fn source_internal_error_maps_to_internal() {
         let result = read(&world, "photos", &scope, &f, ByteRange::Full).await;
         assert_eq!(type_of(result), expected, "{type_uri}");
     }
+}
+
+#[tokio::test]
+async fn read_of_undeclared_type_is_forbidden() {
+    let test_db = migrated().await;
+    let h = household(test_db.db(), "H").await;
+    let f = file(h, b"bytes");
+    // Even a principal that can view the file may not read an undeclared type.
+    let world = world(test_db.db(), vec![ObjectRef::from(&f)]);
+    let scope = TxScope::from_principal(&member(h)).unwrap();
+
+    let result = read(&world, "music", &scope, &f, ByteRange::Full).await;
+
+    assert_eq!(type_of(result), FORBIDDEN);
+}
+
+#[tokio::test]
+async fn subscriber_without_declaration_is_forbidden() {
+    let test_db = migrated().await;
+    let h = household(test_db.db(), "H").await;
+    let world = world(test_db.db(), Vec::new());
+    let f = file(h, b"bytes");
+    let scope = TxScope::for_job(h, "music.scan");
+
+    let result = read(&world, "music", &scope, &f, ByteRange::Full).await;
+
+    assert_eq!(type_of(result), FORBIDDEN);
+}
+
+#[tokio::test]
+async fn own_type_needs_no_declaration() {
+    let test_db = migrated().await;
+    let h = household(test_db.db(), "H").await;
+    let f = file(h, b"own bytes");
+    let world = world(test_db.db(), vec![ObjectRef::from(&f)]);
+    let scope = TxScope::from_principal(&member(h)).unwrap();
+
+    let read = read(&world, "files", &scope, &f, ByteRange::Full)
+        .await
+        .unwrap();
+
+    assert_eq!(body(read).await, b"own bytes");
+}
+
+fn asset() -> GlobalId {
+    GlobalId::from_parts("photos", "asset", Uuid::now_v7()).unwrap()
+}
+
+#[tokio::test]
+async fn album_viewer_reads_source_through_asset() {
+    let test_db = migrated().await;
+    let h = household(test_db.db(), "H").await;
+    let (f, a) = (file(h, b"the original"), asset());
+    let world = world_with(
+        test_db.db(),
+        ViewOnly::new(vec![ObjectRef::from(&a)])
+            .with_relation(ObjectRef::from(&a), ObjectRef::from(&f)),
+    );
+    let scope = TxScope::from_principal(&member(h)).unwrap();
+
+    let read = read_for(&world, "photos", &scope, &f, &a).await.unwrap();
+
+    assert_eq!(body(read).await, b"the original");
+}
+
+#[tokio::test]
+async fn read_for_without_relation_is_not_found() {
+    let test_db = migrated().await;
+    let h = household(test_db.db(), "H").await;
+    let (f, a) = (file(h, b"bytes"), asset());
+    let world = world_with(test_db.db(), ViewOnly::new(vec![ObjectRef::from(&a)]));
+    let scope = TxScope::from_principal(&member(h)).unwrap();
+
+    let result = read_for(&world, "photos", &scope, &f, &a).await;
+
+    assert_eq!(type_of(result), NOT_FOUND);
+}
+
+#[tokio::test]
+async fn read_for_without_view_on_via_is_not_found() {
+    let test_db = migrated().await;
+    let h = household(test_db.db(), "H").await;
+    let (f, a) = (file(h, b"bytes"), asset());
+    let world = world_with(
+        test_db.db(),
+        ViewOnly::new(Vec::new()).with_relation(ObjectRef::from(&a), ObjectRef::from(&f)),
+    );
+    let scope = TxScope::from_principal(&member(h)).unwrap();
+
+    let result = read_for(&world, "photos", &scope, &f, &a).await;
+
+    assert_eq!(type_of(result), NOT_FOUND);
+}
+
+#[tokio::test]
+async fn read_for_from_job_scope_is_forbidden() {
+    let test_db = migrated().await;
+    let h = household(test_db.db(), "H").await;
+    let (f, a) = (file(h, b"bytes"), asset());
+    let world = world_with(
+        test_db.db(),
+        ViewOnly::new(vec![ObjectRef::from(&a)])
+            .with_relation(ObjectRef::from(&a), ObjectRef::from(&f)),
+    );
+    let scope = TxScope::for_job(h, "photos.scan");
+
+    let result = read_for(&world, "photos", &scope, &f, &a).await;
+
+    assert_eq!(type_of(result), FORBIDDEN);
+}
+
+#[tokio::test]
+async fn read_for_via_of_other_module_is_forbidden() {
+    let test_db = migrated().await;
+    let h = household(test_db.db(), "H").await;
+    let f = file(h, b"bytes");
+    let via = GlobalId::from_parts("files", "folder", Uuid::now_v7()).unwrap();
+    let world = world_with(
+        test_db.db(),
+        ViewOnly::new(vec![ObjectRef::from(&via)])
+            .with_relation(ObjectRef::from(&via), ObjectRef::from(&f)),
+    );
+    let scope = TxScope::from_principal(&member(h)).unwrap();
+
+    let result = read_for(&world, "photos", &scope, &f, &via).await;
+
+    assert_eq!(type_of(result), FORBIDDEN);
 }

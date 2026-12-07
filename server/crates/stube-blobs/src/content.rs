@@ -5,6 +5,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, RwLock};
 
+use prometheus_client::encoding::EncodeLabelSet;
+use prometheus_client::metrics::counter::Counter;
+use prometheus_client::metrics::family::Family;
 use stube_db::{Db, ModuleTxSource};
 use stube_sdk::authz::{Authz, ObjectRef};
 use stube_sdk::blobs::{ByteRange, RANGE_NOT_SATISFIABLE};
@@ -14,7 +17,7 @@ use stube_sdk::events::{EventSubscriber, EventType, SubscriberScope};
 use stube_sdk::household_modules::HouseholdModules;
 use stube_sdk::problem::{CoreProblem, Problem};
 use stube_sdk::scope::{Actor, TxScope, TxSource};
-use stube_sdk::{BoxFuture, GlobalId, ModuleCtx, TypePattern};
+use stube_sdk::{BoxFuture, GlobalId, Manifest, ModuleCtx, SharedMetrics, TypePattern};
 
 /// The source problem types a read passes on; every other source error is `internal`.
 const PASSED_ON: [&str; 3] = [
@@ -26,6 +29,15 @@ const PASSED_ON: [&str; 3] = [
 /// The job kind of the scope a source opens content in.
 const SOURCE_JOB: &str = "core.content";
 
+/// `stube_content_read_for_total{module}`: reads on behalf of a related object.
+const READ_FOR_METRIC: &str = "stube_content_read_for";
+
+/// The label set of [`READ_FOR_METRIC`].
+#[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
+struct ReadForLabels {
+    module: String,
+}
+
 /// The content service of every enabled module. [`ContentService::bind`] hands each
 /// module its own handle; [`ContentService::register`] adds each module's context once
 /// it is built, so sources run in their own module's context.
@@ -34,6 +46,9 @@ pub struct ContentService(Arc<Shared>);
 
 struct Shared {
     contributions: Arc<AllContributions>,
+    /// The object types each module may read, from its `Manifest.content_reads`; its own
+    /// types need no entry.
+    reads: BTreeMap<&'static str, BTreeSet<&'static str>>,
     /// The object types each reader module declares a household subscriber for (for one
     /// of the type's events).
     subscribed: BTreeMap<&'static str, BTreeSet<String>>,
@@ -41,30 +56,53 @@ struct Shared {
     authz: Arc<dyn Authz>,
     /// The transactions the principal check runs in.
     tx: ModuleTxSource,
+    /// Reads on behalf of a related object, by module.
+    read_for: Family<ReadForLabels, Counter>,
     /// The started modules' contexts, by module id. Each context holds a handle on this
     /// service; the cycle lives as long as the server.
     contexts: RwLock<BTreeMap<&'static str, ModuleCtx>>,
 }
 
 impl ContentService {
-    /// The service over the sources and subscribers in `contributions`; principal checks
-    /// run in transactions of `db`.
+    /// The service over the sources and subscribers in `contributions`; `manifests`
+    /// carry each module's content declarations, and principal checks run in
+    /// transactions of `db`. The read-for counter is registered on `metrics`.
     #[must_use]
     pub fn new(
         contributions: Arc<AllContributions>,
+        manifests: &[Manifest],
         household_modules: Arc<dyn HouseholdModules>,
         authz: Arc<dyn Authz>,
         db: Db,
+        metrics: &SharedMetrics,
     ) -> Self {
         let subscribed = subscribed(&contributions);
+        let reads = manifests
+            .iter()
+            .map(|manifest| {
+                (
+                    manifest.id,
+                    manifest.content_reads.iter().copied().collect(),
+                )
+            })
+            .collect();
+        let read_for = Family::default();
+        metrics.register(
+            stube_sdk::CORE_ID,
+            READ_FOR_METRIC,
+            "Content reads through a related object, by module",
+            read_for.clone(),
+        );
         let tx = ModuleTxSource::new(db, stube_sdk::CORE_ID)
             .unwrap_or_else(|_| unreachable!("`m_core` is a valid schema name"));
         Self(Arc::new(Shared {
             contributions,
+            reads,
             subscribed,
             household_modules,
             authz,
             tx,
+            read_for,
             contexts: RwLock::new(BTreeMap::new()),
         }))
     }
@@ -141,22 +179,37 @@ struct Bound {
 }
 
 impl Bound {
-    async fn read_checked(
-        &self,
-        scope: &TxScope,
-        object: &GlobalId,
-        range: ByteRange,
-    ) -> Result<ContentRead, Problem> {
-        let not_found = || Problem::core(CoreProblem::NotFound);
-        let object_ref = ObjectRef::from(object);
-        let object_type = object_ref.type_name.as_str();
-        let source = self
-            .shared
+    /// The source of `object_type`, if some module serves it.
+    fn source(&self, object_type: &str) -> Option<&dyn ContentSource> {
+        self.shared
             .contributions
             .get::<Box<dyn ContentSource>>()
             .find(|(_, source)| source.object_type() == object_type)
-            .map(|(_, source)| source)
-            .ok_or_else(not_found)?;
+            .map(|(_, source)| source.as_ref())
+    }
+
+    /// Whether this module may read `object_type`: its own types always, any other only
+    /// when its manifest lists it.
+    fn may_read(&self, object_type: &str) -> bool {
+        is_owner(self.module, object_type)
+            || self
+                .shared
+                .reads
+                .get(self.module)
+                .is_some_and(|types| types.contains(object_type))
+    }
+
+    /// The source and owner of `object` after the checks every read makes: a known type
+    /// served by an enabled module, and a declared one.
+    async fn readable<'a>(
+        &'a self,
+        scope: &'a TxScope,
+        object: &'a GlobalId,
+    ) -> Result<(&'a dyn ContentSource, &'a str, String), Problem> {
+        let not_found = || Problem::core(CoreProblem::NotFound);
+        let object_ref = ObjectRef::from(object);
+        let object_type = object_ref.type_name.as_str();
+        let source = self.source(object_type).ok_or_else(not_found)?;
         let owner = object.module();
         if !self
             .shared
@@ -166,6 +219,47 @@ impl Bound {
         {
             return Err(not_found());
         }
+        if !self.may_read(object_type) {
+            return Err(Problem::core(CoreProblem::Forbidden));
+        }
+        Ok((source, owner, object_type.to_owned()))
+    }
+
+    /// Opens the source of `owner` in its own module's context and checks the range it
+    /// answered.
+    async fn open(
+        &self,
+        scope: &TxScope,
+        owner: &str,
+        source: &dyn ContentSource,
+        object: &GlobalId,
+        range: ByteRange,
+    ) -> Result<ContentRead, Problem> {
+        let ctx = self
+            .shared
+            .contexts
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(owner)
+            .cloned()
+            .ok_or_else(|| Problem::core(CoreProblem::NotReady))?;
+        let source_scope = TxScope::for_job(scope.household(), SOURCE_JOB);
+        let read = source
+            .open(&ctx, &source_scope, object, range)
+            .await
+            .map_err(|problem| passed_on(problem, source.object_type()))?;
+        check_range(read, range, source.object_type())
+    }
+
+    async fn read_checked(
+        &self,
+        scope: &TxScope,
+        object: &GlobalId,
+        range: ByteRange,
+    ) -> Result<ContentRead, Problem> {
+        let not_found = || Problem::core(CoreProblem::NotFound);
+        let object_ref = ObjectRef::from(object);
+        let (source, owner, object_type) = self.readable(scope, object).await?;
         match scope.actor() {
             Actor::Principal(principal) => {
                 let mut tx = self.shared.tx.begin(scope).await?;
@@ -183,24 +277,66 @@ impl Bound {
                 .shared
                 .subscribed
                 .get(self.module)
-                .is_some_and(|types| types.contains(object_type)) => {}
+                .is_some_and(|types| types.contains(&object_type)) => {}
             _ => return Err(Problem::core(CoreProblem::Forbidden)),
         }
-        let ctx = self
-            .shared
-            .contexts
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(owner)
-            .cloned()
-            .ok_or_else(|| Problem::core(CoreProblem::NotReady))?;
-        let source_scope = TxScope::for_job(scope.household(), SOURCE_JOB);
-        let read = source
-            .open(&ctx, &source_scope, object, range)
-            .await
-            .map_err(|problem| passed_on(problem, object_type))?;
-        check_range(read, range, object_type)
+        self.open(scope, owner, source, object, range).await
     }
+
+    async fn read_for_checked(
+        &self,
+        scope: &TxScope,
+        object: &GlobalId,
+        via: &GlobalId,
+        range: ByteRange,
+    ) -> Result<ContentRead, Problem> {
+        let not_found = || Problem::core(CoreProblem::NotFound);
+        let Actor::Principal(principal) = scope.actor() else {
+            return Err(Problem::core(CoreProblem::Forbidden));
+        };
+        let via_ref = ObjectRef::from(via);
+        if !is_owner(self.module, &via_ref.type_name) {
+            return Err(Problem::core(CoreProblem::Forbidden));
+        }
+        let object_ref = ObjectRef::from(object);
+        let (source, owner, _object_type) = self.readable(scope, object).await?;
+        let mut tx = self.shared.tx.begin(scope).await?;
+        let view = self
+            .shared
+            .authz
+            .check(&mut tx, principal, "view", &via_ref)
+            .await?;
+        let related = view
+            && self
+                .shared
+                .authz
+                .has_direct_subject(&mut tx, &via_ref, &object_ref)
+                .await?;
+        tx.rollback().await?;
+        if !related {
+            return Err(not_found());
+        }
+        tracing::info!(
+            module = self.module,
+            %via,
+            %object,
+            "content read through a related object"
+        );
+        self.shared
+            .read_for
+            .get_or_create(&ReadForLabels {
+                module: self.module.to_owned(),
+            })
+            .inc();
+        self.open(scope, owner, source, object, range).await
+    }
+}
+
+/// Whether `module` owns `object_type` (`<module>/<type>`).
+fn is_owner(module: &str, object_type: &str) -> bool {
+    object_type
+        .split_once('/')
+        .is_some_and(|(owner, _)| owner == module)
 }
 
 impl Content for Bound {
@@ -216,17 +352,11 @@ impl Content for Bound {
     fn read_for<'a>(
         &'a self,
         scope: &'a TxScope,
-        _: &'a GlobalId,
-        _: &'a GlobalId,
-        _: ByteRange,
+        object: &'a GlobalId,
+        via: &'a GlobalId,
+        range: ByteRange,
     ) -> BoxFuture<'a, Result<ContentRead, Problem>> {
-        // Files group 33 adds reads on behalf of a related object; until then no
-        // relation is found.
-        let problem = match scope.actor() {
-            Actor::Principal(_) => CoreProblem::NotFound,
-            _ => CoreProblem::Forbidden,
-        };
-        Box::pin(async move { Err(Problem::core(problem)) })
+        Box::pin(self.read_for_checked(scope, object, via, range))
     }
 }
 

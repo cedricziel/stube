@@ -429,6 +429,36 @@ impl Engine {
             .await
     }
 
+    /// Whether `object` has an unexpired tuple naming `subject` as its direct subject,
+    /// whatever the relation (files design D15): the single tuple probe behind
+    /// `Content::read_for`.
+    ///
+    /// # Errors
+    ///
+    /// [`AuthzError::Internal`] when the database fails.
+    pub async fn has_direct_subject(
+        &self,
+        tx: &mut HouseholdTx,
+        object: &ObjectRef,
+        subject: &ObjectRef,
+    ) -> Result<bool, AuthzError> {
+        let found: Option<i32> = sqlx::query_scalar(
+            "SELECT 1 FROM core.authz_tuples \
+              WHERE household_id = $1 AND object_type = $2 AND object_id = $3 \
+                AND subject_type = $4 AND subject_id = $5 AND subject_relation IS NULL \
+                AND (expires_at IS NULL OR expires_at > clock_timestamp()) LIMIT 1",
+        )
+        .bind(tx.household().uuid())
+        .bind(&object.type_name)
+        .bind(object.id)
+        .bind(&subject.type_name)
+        .bind(subject.id)
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(internal)?;
+        Ok(found.is_some())
+    }
+
     /// One check at the snapshot its top-level call read.
     pub(crate) async fn check_at(
         &self,
@@ -1739,6 +1769,41 @@ mod tests {
                 .await
                 .unwrap_err(),
             stube_sdk::AuthzError::HouseholdRequired
+        );
+    }
+
+    #[tokio::test]
+    async fn has_direct_subject_matches_only_direct_tuples() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let engine = engine();
+        let mut tx = fx.tx(h).await;
+        let (child, parent, unrelated) = (folder(), folder(), folder());
+        add(
+            &mut tx,
+            h,
+            vec![TupleKey::new(child.clone(), "parent", as_subject(&parent))],
+        )
+        .await;
+
+        assert!(
+            engine
+                .has_direct_subject(&mut tx, &child, &parent)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !engine
+                .has_direct_subject(&mut tx, &child, &unrelated)
+                .await
+                .unwrap()
+        );
+        // The relation is directed: the parent does not name the child.
+        assert!(
+            !engine
+                .has_direct_subject(&mut tx, &parent, &child)
+                .await
+                .unwrap()
         );
     }
 }

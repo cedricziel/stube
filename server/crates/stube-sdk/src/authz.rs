@@ -770,6 +770,20 @@ pub trait Authz: Send + Sync {
         Box::pin(async { Err(AuthzError::Forbidden) })
     }
 
+    /// Whether any unexpired tuple of `object` names `subject` as its direct subject,
+    /// whatever the relation. `Content::read_for` uses one such probe to authorize a
+    /// read through a related object without a permission check on the subject. The
+    /// default answers `false`.
+    fn has_direct_subject<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        object: &'a ObjectRef,
+        subject: &'a ObjectRef,
+    ) -> BoxFuture<'a, Result<bool, AuthzError>> {
+        let _ = (tx, object, subject);
+        Box::pin(async { Ok(false) })
+    }
+
     /// The ACL epoch of the transaction's household; it rises whenever visibility may
     /// have changed (design D16).
     fn acl_epoch<'a>(&'a self, tx: &'a mut HouseholdTx) -> BoxFuture<'a, Result<u64, AuthzError>>;

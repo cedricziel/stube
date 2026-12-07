@@ -103,9 +103,11 @@ pub(crate) fn shared_services(
     ));
     let content = ContentService::new(
         contributions,
+        &registry.manifests(),
         Arc::clone(&household_modules),
         Arc::clone(&authz),
         db.clone(),
+        &metrics,
     );
     SharedServices {
         db,
@@ -310,11 +312,14 @@ mod tests {
         assert_eq!(dead_lettered.module, stube_sdk::CORE_ID);
         let household_modules: Arc<dyn stube_sdk::household_modules::HouseholdModules> =
             Arc::new(HouseholdModulesStore::new(db.clone(), []));
+        let shared_metrics = SharedMetrics::default();
         let content = stube_blobs::ContentService::new(
             Arc::new(collected.contributions),
+            &registry.manifests(),
             Arc::clone(&household_modules),
             Arc::clone(&authz),
             db.clone(),
+            &shared_metrics,
         );
         let services = super::SharedServices {
             household_modules,
@@ -480,11 +485,14 @@ mod tests {
         let authz: Arc<dyn stube_sdk::authz::Authz> = authz_engine.clone();
         let household_modules: Arc<dyn stube_sdk::household_modules::HouseholdModules> =
             Arc::new(HouseholdModulesStore::new(db.clone(), []));
+        let shared_metrics = SharedMetrics::default();
         let content = stube_blobs::ContentService::new(
             Arc::new(collected.contributions),
+            &registry.manifests(),
             Arc::clone(&household_modules),
             Arc::clone(&authz),
             db.clone(),
+            &shared_metrics,
         );
         let services = super::SharedServices {
             household_modules,

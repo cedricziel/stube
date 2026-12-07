@@ -222,12 +222,13 @@ mod tests {
 
     const AUTHZ_WIT: &str = include_str!("../wit/authz.wit");
     const CONTENT_WIT: &str = include_str!("../wit/content.wit");
+    const MANIFEST_WIT: &str = include_str!("../wit/manifest.wit");
 
     #[test]
     fn wit_documents_contain_content_interface_at_contract_version() {
         let package = format!("package stube:core@{};", crate::MODULE_CONTRACT_VERSION);
         // One package: every document carries the same version.
-        for document in [AUTHZ_WIT, CONTENT_WIT] {
+        for document in [AUTHZ_WIT, CONTENT_WIT, MANIFEST_WIT] {
             assert!(
                 document.lines().any(|line| line == package),
                 "not `{package}`"
@@ -241,8 +242,14 @@ mod tests {
             "open-content: func(object: string, range: byte-range)",
             "record content-source { object-type: string }",
             "body: input-stream",
+            "record content-declarations { content-reads: list<string> }",
         ] {
-            assert!(CONTENT_WIT.contains(item), "content.wit lacks `{item}`");
+            let document = if item.starts_with("record content-declarations") {
+                MANIFEST_WIT
+            } else {
+                CONTENT_WIT
+            };
+            assert!(document.contains(item), "a WIT document lacks `{item}`");
         }
     }
 
