@@ -190,7 +190,7 @@ Live managed siblings SHALL be unique by NFC case-folded name. A colliding creat
 
 #### Scenario: Too deep
 
-- **WHEN** a folder would be created at depth 65 below its space root
+- **WHEN** a folder would be created at depth 33 below its space root
 - **THEN** the response is 409 with problem type `urn:stube:problem:files:too-deep`
 
 #### Scenario: Retried creation

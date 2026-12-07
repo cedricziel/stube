@@ -111,3 +111,58 @@ async fn household_admin_can_share_in_shared_space() {
     // A guest holds neither `household#edit` nor `manage`.
     assert!(!can(&mut tx, &guest, "view", &file).await);
 }
+
+#[tokio::test]
+async fn inherited_view_covers_the_deepest_allowed_folder() {
+    let test_db = migrated().await;
+    let h = household(test_db.db(), "A").await;
+    let alice = member(test_db.db(), h, "member").await;
+    let bob = member(test_db.db(), h, "member").await;
+    let mut tx = begin(test_db.db(), h).await;
+    let root = Uuid::now_v7();
+    write(
+        &mut tx,
+        &alice,
+        vec![(folder(root), "owner", account(&alice))],
+    )
+    .await;
+    write(
+        &mut tx,
+        &alice,
+        vec![(folder(root), "viewer", account(&bob))],
+    )
+    .await;
+
+    let mut parent = root;
+    let mut deepest = root;
+    for _ in 1..=stube_files::tree::MAX_DEPTH {
+        deepest = Uuid::now_v7();
+        write(
+            &mut tx,
+            &alice,
+            vec![(
+                folder(deepest),
+                "parent",
+                SubjectRef::new("files/folder", parent),
+            )],
+        )
+        .await;
+        parent = deepest;
+    }
+    // The deepest folder the tree allows still inherits the root's share...
+    assert!(can(&mut tx, &bob, "view", &folder(deepest)).await);
+
+    // ...and one level deeper does not, which is why the tree stops here.
+    let beyond = Uuid::now_v7();
+    write(
+        &mut tx,
+        &alice,
+        vec![(
+            folder(beyond),
+            "parent",
+            SubjectRef::new("files/folder", deepest),
+        )],
+    )
+    .await;
+    assert!(!can(&mut tx, &bob, "view", &folder(beyond)).await);
+}

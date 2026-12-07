@@ -13,7 +13,12 @@ use uuid::Uuid;
 use crate::names::{MAX_NAME_BYTES, Name, name_key};
 
 /// The deepest a node may sit below its space root (the root is at depth 0).
-pub const MAX_DEPTH: usize = 64;
+///
+/// Authorization's inherited-access walk stops after 32 steps (authorization design,
+/// `permission-checks`: "Evaluation depth is limited"), so a deeper node could never
+/// reach the grant on its space root through its parent chain. The tree stops where the
+/// walk does.
+pub const MAX_DEPTH: usize = 32;
 
 /// The most ` (n)` suffixes `rename` tries.
 const MAX_RENAMES: u32 = 1000;
