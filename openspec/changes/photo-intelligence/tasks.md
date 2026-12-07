@@ -4,11 +4,11 @@ Each group is one PR (under ~500 changed lines). Within a task, write the named 
 
 ## 1. Model catalog and wire types (`stube-ml-proto`)
 
-- [ ] 1.1 Create `server/crates/stube-ml-proto` with `[package.metadata.stube] kind = "helper"`, and extend `scripts/check-architecture.py` so a `bin` crate named `stube-ml*` may depend on `helper` crates only; prove with failing test `scripts/tests/test_check_architecture.py::test_ml_bin_may_depend_on_helpers_only`
-- [ ] 1.2 Add catalog types (`ModelKey` `<id>@<version>`, `Task`, `CatalogEntry` with dimension, input, thresholds, licence, memory estimate, profiles, files) and the embedded `models.lock` parser; prove with failing tests `catalog::tests::parses_embedded_lock`, `catalog::tests::model_key_rejects_missing_version`
-- [ ] 1.3 Add the licence and pinning gate: allow-listed SPDX ids only, non-empty SHA-256 and size, URLs with an immutable revision, every `face` model has an HNSW index name; prove with failing tests `catalog::tests::rejects_noncommercial_licence`, `catalog::tests::rejects_unpinned_url`, `catalog::tests::face_model_needs_index_name`
-- [ ] 1.4 Add serde wire types for every worker route (D3) and the problem slugs; prove with failing test `wire::tests::round_trips_every_route_fixture` (JSON fixtures under `tests/fixtures/wire/`)
-- [ ] 1.5 Add `MlClient` (base URL, bearer token, timeout, no redirects, multipart upload, problem mapping to `MlError`); prove with failing tests `client::tests::maps_overloaded_with_retry_after`, `client::tests::refuses_redirect`, `client::tests::never_sends_token_to_other_host`
+- [x] 1.1 Create `server/crates/stube-ml-proto` with `[package.metadata.stube] kind = "helper"`, and extend `scripts/check-architecture.py` so a `bin` crate named `stube-ml*` may depend on `helper` crates only; prove with failing test `scripts/tests/test_check_architecture.py::test_ml_bin_may_depend_on_helpers_only`
+- [x] 1.2 Add catalog types (`ModelKey` `<id>@<version>`, `Task`, `CatalogEntry` with dimension, input, thresholds, licence, memory estimate, profiles, files) and the embedded `models.lock` parser; prove with failing tests `catalog::tests::parses_embedded_lock`, `catalog::tests::model_key_rejects_missing_version`
+- [x] 1.3 Add the licence and pinning gate: allow-listed SPDX ids only, non-empty SHA-256 and size, URLs with an immutable revision, every `face` model has an HNSW index name; prove with failing tests `catalog::tests::rejects_noncommercial_licence`, `catalog::tests::rejects_unpinned_url`, `catalog::tests::face_model_needs_index_name`
+- [x] 1.4 Add serde wire types for every worker route (D3) and the problem slugs; prove with failing test `wire::tests::round_trips_every_route_fixture` (JSON fixtures under `tests/fixtures/wire/`)
+- [x] 1.5 Add `MlClient` (base URL, bearer token, timeout, no redirects, multipart upload, problem mapping to `MlError`); prove with failing tests `client::tests::maps_overloaded_with_retry_after`, `client::tests::refuses_redirect`, `client::tests::never_sends_token_to_other_host`
 
 ## 2. Worker skeleton: configuration, token, health and metrics (`stube-ml`)
 

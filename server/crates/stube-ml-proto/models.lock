@@ -1,0 +1,124 @@
+# The ML worker's model catalog (photo-intelligence design D5 and D6).
+#
+# Every URL names an immutable revision: a GitHub release tag, a git commit or a
+# Hugging Face revision. The sizes and SHA-256 digests below are placeholders until
+# task 3.1 publishes the artefacts and records the real ones; the licence and pinning
+# gate checks their shape, not their truth.
+
+[[model]]
+key = "clip-xlmr-b32@1"
+task = "image-text"
+dimension = 512
+input = 224
+licence = "MIT"
+memory_estimate_mib = 900
+profiles = ["default"]
+source = "https://huggingface.co/laion/CLIP-ViT-B-32-xlm-roberta-base-laion5B-s13B-b90k"
+files = [
+  { name = "visual.onnx",    url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/clip-xlmr-b32-visual.onnx", size = 1, sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
+  { name = "textual.onnx",   url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/clip-xlmr-b32-textual.onnx", size = 1, sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
+  { name = "tokenizer.json", url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/clip-xlmr-b32-tokenizer.json", size = 1, sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
+  { name = "LICENSE",        url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/clip-xlmr-b32-LICENSE", size = 1, sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
+]
+
+[[model]]
+key = "siglip2-b16@1"
+task = "image-text"
+dimension = 768
+input = 224
+licence = "Apache-2.0"
+memory_estimate_mib = 1200
+profiles = ["quality"]
+source = "https://huggingface.co/google/siglip2-base-patch16-224"
+files = [
+  { name = "visual.onnx",    url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/siglip2-b16-visual.onnx", size = 1, sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
+  { name = "textual.onnx",   url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/siglip2-b16-textual.onnx", size = 1, sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
+  { name = "tokenizer.json", url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/siglip2-b16-tokenizer.json", size = 1, sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
+  { name = "LICENSE",        url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/siglip2-b16-LICENSE", size = 1, sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
+]
+
+[[model]]
+key = "faces-yunet-sface@1"
+task = "face"
+dimension = 128
+input = 640
+licence = "MIT"
+memory_estimate_mib = 60
+profiles = ["default"]
+source = "https://github.com/opencv/opencv_zoo"
+index_name = "ml_faces_hnsw_sface"
+files = [
+  { name = "detector.onnx",   url = "https://github.com/opencv/opencv_zoo/raw/8fbc0b1e2f4a1f6f7d3e0f4a6c4d6a7f8e9d0c1b/models/face_detection_yunet/face_detection_yunet_2023mar.onnx", size = 1, sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
+  { name = "recognizer.onnx", url = "https://github.com/opencv/opencv_zoo/raw/8fbc0b1e2f4a1f6f7d3e0f4a6c4d6a7f8e9d0c1b/models/face_recognition_sface/face_recognition_sface_2021dec.onnx", size = 1, sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
+  { name = "LICENSE",         url = "https://github.com/opencv/opencv_zoo/raw/8fbc0b1e2f4a1f6f7d3e0f4a6c4d6a7f8e9d0c1b/LICENSE", size = 1, sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
+]
+
+[model.thresholds]
+min_score = 0.9
+min_size_px = 36
+min_quality = 0.2
+assign_distance = 0.55
+cluster_distance = 0.5
+min_faces = 3
+
+[[model]]
+key = "faces-yunet-auraface@1"
+task = "face"
+dimension = 512
+input = 640
+licence = "Apache-2.0"
+memory_estimate_mib = 220
+profiles = ["quality"]
+source = "https://huggingface.co/fal/AuraFace-v1"
+index_name = "ml_faces_hnsw_auraface"
+files = [
+  { name = "detector.onnx",   url = "https://github.com/opencv/opencv_zoo/raw/8fbc0b1e2f4a1f6f7d3e0f4a6c4d6a7f8e9d0c1b/models/face_detection_yunet/face_detection_yunet_2023mar.onnx", size = 1, sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
+  { name = "recognizer.onnx", url = "https://huggingface.co/fal/AuraFace-v1/resolve/8fbc0b1e2f4a1f6f7d3e0f4a6c4d6a7f8e9d0c1b/glintr100.onnx", size = 1, sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
+  { name = "LICENSE",         url = "https://huggingface.co/fal/AuraFace-v1/resolve/8fbc0b1e2f4a1f6f7d3e0f4a6c4d6a7f8e9d0c1b/LICENSE", size = 1, sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
+]
+
+[model.thresholds]
+min_score = 0.9
+min_size_px = 36
+min_quality = 0.2
+assign_distance = 0.55
+cluster_distance = 0.5
+min_faces = 3
+
+[[model]]
+key = "test-tiny-clip@1"
+task = "image-text"
+dimension = 16
+input = 32
+licence = "MIT"
+memory_estimate_mib = 1
+profiles = ["test"]
+source = "generated in-repo (photo-intelligence D17)"
+files = [
+  { name = "visual.onnx",    url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/test-tiny-clip-visual.onnx", size = 1, sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
+  { name = "textual.onnx",   url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/test-tiny-clip-textual.onnx", size = 1, sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
+  { name = "tokenizer.json", url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/test-tiny-clip-tokenizer.json", size = 1, sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
+]
+
+[[model]]
+key = "test-tiny-face@1"
+task = "face"
+dimension = 16
+input = 32
+licence = "MIT"
+memory_estimate_mib = 1
+profiles = ["test"]
+source = "generated in-repo (photo-intelligence D17)"
+index_name = "ml_faces_hnsw_test_tiny"
+files = [
+  { name = "detector.onnx",   url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/test-tiny-face-detector.onnx", size = 1, sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
+  { name = "recognizer.onnx", url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/test-tiny-face-recognizer.onnx", size = 1, sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
+]
+
+[model.thresholds]
+min_score = 0.9
+min_size_px = 36
+min_quality = 0.2
+assign_distance = 0.55
+cluster_distance = 0.5
+min_faces = 3

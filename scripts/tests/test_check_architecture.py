@@ -47,6 +47,24 @@ class CheckArchitectureTest(unittest.TestCase):
         )
         self.assertEqual(check_architecture.check(md), [])
 
+    def test_ml_bin_may_depend_on_helpers_only(self) -> None:
+        md = metadata(
+            package("stube-ml-proto", "helper"),
+            package("stube-ml", "bin", [("stube-ml-proto", "normal")]),
+        )
+        self.assertEqual(check_architecture.check(md), [])
+
+        md = metadata(
+            package("stube-ml-proto", "helper"),
+            package("sdk", "sdk"),
+            package("stube-ml", "bin", [("sdk", "normal")]),
+        )
+        errors = check_architecture.check(md)
+        self.assertTrue(
+            any("stube-ml (bin) must not depend on sdk" in error for error in errors),
+            errors,
+        )
+
     @unittest.skipIf(sys.version_info < (3, 11), "tomllib needs Python 3.11")
     def test_module_with_web_bundle_passes(self) -> None:
         # The real kinds of the embedding crates (client-architecture task 7.4).
