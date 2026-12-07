@@ -547,6 +547,18 @@ impl Accounts {
         if !may_manage(actor_role, role) {
             return Err(AccountError::Forbidden);
         }
+        // A service account is a member or guest, never an owner or admin: an owner could
+        // otherwise promote one and then demote the last person owner.
+        if !matches!(role, Role::Member | Role::Guest) {
+            let kind: Option<String> =
+                sqlx::query_scalar("SELECT kind FROM core.accounts WHERE id = $1")
+                    .bind(target)
+                    .fetch_optional(tx.conn())
+                    .await?;
+            if kind.as_deref() == Some("service") {
+                return Err(AccountError::Forbidden);
+            }
+        }
         if current == Role::Owner && role != Role::Owner {
             ensure_other_owner(&mut tx, household).await?;
         }
@@ -680,9 +692,13 @@ impl Accounts {
         lock_households(&mut tx, &households).await?;
         let sole_owner: Option<HouseholdId> = sqlx::query_scalar(
             "SELECT m.household_id FROM core.memberships m \
-             WHERE m.account_id = $1 AND m.role = 'owner' AND NOT EXISTS ( \
-               SELECT 1 FROM core.memberships o WHERE o.household_id = m.household_id \
-               AND o.role = 'owner' AND o.account_id <> $1) \
+             JOIN core.accounts a ON a.id = m.account_id \
+             WHERE m.account_id = $1 AND m.role = 'owner' \
+               AND a.kind = 'person' AND a.status = 'active' AND NOT EXISTS ( \
+               SELECT 1 FROM core.memberships o \
+               JOIN core.accounts oa ON oa.id = o.account_id \
+               WHERE o.household_id = m.household_id AND o.role = 'owner' \
+                 AND o.account_id <> $1 AND oa.kind = 'person' AND oa.status = 'active') \
              ORDER BY m.household_id LIMIT 1",
         )
         .bind(account)
@@ -837,7 +853,10 @@ async fn ensure_other_owner(
     household: HouseholdId,
 ) -> Result<(), AccountError> {
     let owners: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM core.memberships WHERE household_id = $1 AND role = 'owner'",
+        "SELECT count(*) FROM core.memberships m \
+         JOIN core.accounts a ON a.id = m.account_id \
+         WHERE m.household_id = $1 AND m.role = 'owner' \
+           AND a.kind = 'person' AND a.status = 'active'",
     )
     .bind(household)
     .fetch_one(tx.conn())
