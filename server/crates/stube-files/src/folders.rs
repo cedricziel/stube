@@ -253,14 +253,35 @@ fn seal_cursor(
     ctx.cursors().seal(principal, &op(id), query_fp, &keyset)
 }
 
+/// A folder's page and the space's change state at the time of the listing (D11).
+#[derive(Debug, Serialize)]
+struct ChildrenBody {
+    /// The live children, folders first.
+    items: Vec<NodeItem>,
+    /// The cursor of the next page.
+    next_cursor: Option<String>,
+    /// The space's current state, to pass to `GET /spaces/{id}/changes`.
+    state: String,
+}
+
 /// `GET /folders/{id}/children`.
 async fn children_route(
     State(ctx): State<ModuleCtx>,
     principal: HouseholdPrincipal,
     Path(id): Path<Uuid>,
     Query(query): Query<ChildrenQuery>,
-) -> Result<Json<Page<NodeItem>>, Problem> {
-    Ok(Json(children(&ctx, &principal, id, query).await?))
+) -> Result<Json<ChildrenBody>, Problem> {
+    let scope = TxScope::from_principal(&principal)?;
+    let mut tx = ctx.begin(&scope).await?;
+    // The state is taken before the page's rows, so the page holds every change up to it.
+    let state = crate::changes::state_of_node(&ctx, &mut tx, &principal, id).await?;
+    let page = children_in(&ctx, &mut tx, &principal, id, &query).await?;
+    tx.commit().await?;
+    Ok(Json(ChildrenBody {
+        items: page.items,
+        next_cursor: page.next_cursor,
+        state: state.as_str().to_owned(),
+    }))
 }
 
 /// The folder routes of `/api/files/v1`.

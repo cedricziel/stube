@@ -34,6 +34,8 @@ pub struct Space {
     pub name: Option<String>,
     /// The root folder's global ID, `stube:files:folder:<uuid>`.
     pub root: String,
+    /// The space's change collection state, to pass to `GET /spaces/{id}/changes` (D11).
+    pub state: String,
 }
 
 /// What a space is.
@@ -155,26 +157,28 @@ pub async fn list_in(
     .await
     .map_err(|e| Problem::internal(&e))?;
     let visible = visible_roots(ctx, tx, principal, &rows).await?;
-    rows.into_iter()
-        .zip(visible)
-        .filter(|(_, shown)| *shown)
-        .map(|((id, kind, _account, orphaned, name, root), _)| {
-            let (kind, name) = match (kind.as_str(), orphaned, name) {
-                ("home", Some(_), name) => (SpaceKind::Orphaned, Some(orphaned_name(&name))),
-                ("home", None, _) => (SpaceKind::Home, None),
-                ("shared", _, name) => (SpaceKind::Shared, Some(name)),
-                (other, _, _) => {
-                    return Err(Problem::internal(&UnknownKind(other.to_owned())));
-                }
-            };
-            Ok(Space {
-                id,
-                kind,
-                name,
-                root: folder_id(root),
-            })
-        })
-        .collect()
+    let mut spaces = Vec::new();
+    for ((id, kind, _account, orphaned, name, root), shown) in rows.into_iter().zip(visible) {
+        if !shown {
+            continue;
+        }
+        let (kind, name) = match (kind.as_str(), orphaned, name) {
+            ("home", Some(_), name) => (SpaceKind::Orphaned, Some(orphaned_name(&name))),
+            ("home", None, _) => (SpaceKind::Home, None),
+            ("shared", _, name) => (SpaceKind::Shared, Some(name)),
+            (other, _, _) => {
+                return Err(Problem::internal(&UnknownKind(other.to_owned())));
+            }
+        };
+        spaces.push(Space {
+            id,
+            kind,
+            name,
+            root: folder_id(root),
+            state: state_of(ctx, tx, principal, root).await?,
+        });
+    }
+    Ok(spaces)
 }
 
 /// `(id, kind, account_id, orphaned_from, name, root_id)`.
@@ -197,6 +201,19 @@ async fn visible_roots(
         visible.extend(authz.check_batch(tx, principal, "view", page).await?);
     }
     Ok(visible)
+}
+
+/// The space's change collection state for `principal` (D11).
+async fn state_of(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    root: Uuid,
+) -> Result<String, Problem> {
+    let state = crate::changes::service(ctx)?
+        .state(tx, principal, &crate::changes::collection(root))
+        .await?;
+    Ok(state.as_str().to_owned())
 }
 
 /// Creates the caller's home space when it does not exist yet; one concurrent creator
@@ -301,11 +318,13 @@ pub async fn create_in(
             &[],
         )
         .await?;
+    let state = state_of(ctx, tx, principal, root).await?;
     Ok(Space {
         id,
         kind: SpaceKind::Shared,
         name: Some(name.as_str().to_owned()),
         root: folder_id(root),
+        state,
     })
 }
 
@@ -353,12 +372,14 @@ pub async fn rename(
     .execute(tx.conn())
     .await
     .map_err(|e| Problem::internal(&e))?;
+    let state = state_of(ctx, &mut tx, principal, root).await?;
     tx.commit().await?;
     Ok(Space {
         id,
         kind: SpaceKind::Shared,
         name: Some(name.as_str().to_owned()),
         root: folder_id(root),
+        state,
     })
 }
 

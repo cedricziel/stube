@@ -9,7 +9,7 @@
 )]
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use bytes::Bytes;
 use stube_authz::engine::Engine;
@@ -21,6 +21,7 @@ use stube_db::households::Households;
 use stube_db::migrate::{MigrationSource, migrate};
 use stube_db::testing::TestDb;
 use stube_db::{Db, ModuleTxSource};
+use stube_gateway::{AuthzEpoch, PgChanges};
 use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
 use stube_sdk::ctx::{ModuleCtx, ModuleCtxBuilder, ModuleMetrics, SharedMetrics};
 use stube_sdk::household_modules::HouseholdModules;
@@ -214,6 +215,7 @@ pub fn context(db: &Db) -> ModuleCtx {
 #[must_use]
 pub fn context_with(db: &Db, blobs: Arc<dyn Blobs>) -> ModuleCtx {
     let manifest: Manifest = stube_files::Files.manifest();
+    let authz: Arc<dyn Authz> = Arc::new(engine());
     ModuleCtxBuilder::new(
         &manifest,
         serde_json::Value::Null,
@@ -222,9 +224,13 @@ pub fn context_with(db: &Db, blobs: Arc<dyn Blobs>) -> ModuleCtx {
     .tx_source(Arc::new(
         ModuleTxSource::new(db.clone(), stube_files::MODULE_ID).unwrap(),
     ))
-    .service::<dyn Authz>(Capability::Authz, Arc::new(engine()))
+    .service::<dyn Authz>(Capability::Authz, Arc::clone(&authz))
     .service::<dyn Blobs>(Capability::Blobs, blobs)
     .content(Arc::new(NoContent))
+    .changes(Arc::new(PgChanges::new(
+        sealer(),
+        Arc::new(AuthzEpoch::new(authz)),
+    )))
     .sealer(Arc::new(PlainSealer))
     .household_modules(Arc::new(AllModules))
     .cursors(Arc::new(stube_gateway::SealedCursors::new(sealer())))
@@ -470,11 +476,15 @@ impl HouseholdModules for AllModules {
 }
 
 /// A real sealer over a freshly generated master key, so cursors and idempotency records
-/// bind and refuse exactly as in the server.
+/// bind and refuse exactly as in the server. One per process: a context built for the
+/// same test must open the sync states another one sealed.
 #[must_use]
 pub fn sealer() -> Arc<dyn Sealer> {
-    let (ring, _) = stube_db::sealer::KeyRing::generate(1).unwrap();
-    Arc::new(stube_db::sealer::PgSealer::new(ring))
+    static SEALER: OnceLock<Arc<dyn Sealer>> = OnceLock::new();
+    Arc::clone(SEALER.get_or_init(|| {
+        let (ring, _) = stube_db::sealer::KeyRing::generate(1).unwrap();
+        Arc::new(stube_db::sealer::PgSealer::new(ring))
+    }))
 }
 
 /// An in-process app over the real gateway: the Files routes and pipeline with `token`
