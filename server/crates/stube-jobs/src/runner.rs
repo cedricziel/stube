@@ -157,7 +157,7 @@ pub async fn record(
                 .await
                 .map_err(|error| {
                     tracing::error!(job.id = %job.id, %error, "dead-letter event not published");
-                    RecordError::Publish
+                    RecordError::DeadLetter
                 })?;
         }
         tx.commit().await?;
@@ -179,9 +179,10 @@ pub enum RecordError {
     /// The household transaction failed; the cause is logged.
     #[error("household transaction failed: {}", .0.type_uri())]
     Household(Problem),
-    /// Publishing `job.dead-lettered` failed; the cause is logged.
+    /// Publishing `job.dead-lettered` failed; the transaction rolled back, so the job
+    /// stays `running` until its lease expires and the claim loop recovers it.
     #[error("publishing the dead-letter event failed")]
-    Publish,
+    DeadLetter,
 }
 
 impl From<sqlx::Error> for RecordError {
