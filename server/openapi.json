@@ -164,6 +164,49 @@
         ],
         "type": "object"
       },
+      "CreatedLink": {
+        "description": "A link as its creation returns it: the only time the token appears.",
+        "properties": {
+          "expires_at": {
+            "description": "When it expires, RFC 3339.",
+            "type": "string"
+          },
+          "has_password": {
+            "description": "Whether redemption needs the password.",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "The link id, `stube:core:link:<uuid>`.",
+            "type": "string"
+          },
+          "object": {
+            "$ref": "#/components/schemas/ObjectDto",
+            "description": "The linked object."
+          },
+          "role": {
+            "description": "The share role the link grants.",
+            "type": "string"
+          },
+          "token": {
+            "description": "The secret, shown once.",
+            "type": "string"
+          },
+          "url": {
+            "description": "`<public_url>/s/#<token>`; the token is in the fragment.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "url",
+          "token",
+          "object",
+          "role",
+          "expires_at",
+          "has_password"
+        ],
+        "type": "object"
+      },
       "Discovery": {
         "additionalProperties": true,
         "properties": {
@@ -309,6 +352,107 @@
             "type": "string"
           }
         },
+        "type": "object"
+      },
+      "LinkItem": {
+        "description": "One live link.",
+        "properties": {
+          "created_at": {
+            "description": "When it was created, RFC 3339.",
+            "type": "string"
+          },
+          "created_by": {
+            "description": "The account that created it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expires_at": {
+            "description": "When it expires, RFC 3339.",
+            "type": "string"
+          },
+          "has_password": {
+            "description": "Whether redemption needs a password.",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "The link id.",
+            "type": "string"
+          },
+          "object": {
+            "$ref": "#/components/schemas/ObjectDto",
+            "description": "The linked object."
+          },
+          "role": {
+            "description": "The share role it grants.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "object",
+          "role",
+          "expires_at",
+          "has_password",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "LinkRequest": {
+        "additionalProperties": false,
+        "description": "The body of `POST /share-links`.",
+        "properties": {
+          "expires_at": {
+            "description": "When the link expires; defaults to seven days and is at most 365 days ahead.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "object": {
+            "description": "The object, as a global ID.",
+            "type": "string"
+          },
+          "password": {
+            "description": "Protects redemption; the server stores only its Argon2id hash.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "role": {
+            "description": "The declared share role, e.g. `viewer`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "object",
+          "role"
+        ],
+        "type": "object"
+      },
+      "LinksPage": {
+        "description": "One page of live links.",
+        "properties": {
+          "items": {
+            "description": "The links.",
+            "items": {
+              "$ref": "#/components/schemas/LinkItem"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "description": "The cursor of the next page; null on the last page.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
         "type": "object"
       },
       "ModuleItem": {
@@ -4543,6 +4687,258 @@
           {
             "oidc": [
               "core:read"
+            ]
+          }
+        ],
+        "tags": [
+          "core"
+        ]
+      }
+    },
+    "/api/v1/share-links": {
+      "get": {
+        "operationId": "listShareLinks",
+        "parameters": [
+          {
+            "description": "Only live links of this object",
+            "in": "query",
+            "name": "object",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The previous page's cursor",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The page size",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinksPage"
+                }
+              }
+            },
+            "description": "The live links"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "core:read"
+            ]
+          }
+        ],
+        "tags": [
+          "core"
+        ]
+      },
+      "post": {
+        "operationId": "createShareLink",
+        "parameters": [
+          {
+            "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LinkRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedLink"
+                }
+              }
+            },
+            "description": "The link and its token"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "core:write"
+            ]
+          }
+        ],
+        "tags": [
+          "core"
+        ]
+      }
+    },
+    "/api/v1/share-links/{id}": {
+      "delete": {
+        "operationId": "revokeShareLink",
+        "parameters": [
+          {
+            "description": "The link id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The link is revoked"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "core:write"
             ]
           }
         ],

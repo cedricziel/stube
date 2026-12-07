@@ -438,6 +438,18 @@ async fn remove_object_as(
         return Err(invalid("a household is not removed through authz"));
     }
     lock_household(tx.conn(), household).await?;
+    // A link to the object stops working with it (D13).
+    sqlx::query(
+        "UPDATE core.share_links SET revoked_at = now() \
+          WHERE household_id = $1 AND object_type = $2 AND object_id = $3 \
+            AND revoked_at IS NULL",
+    )
+    .bind(household)
+    .bind(&object.type_name)
+    .bind(object.id)
+    .execute(tx.conn())
+    .await
+    .map_err(internal)?;
     let removed: Vec<TupleRow> = sqlx::query_as(
         "WITH removed AS ( \
            DELETE FROM core.authz_tuples \

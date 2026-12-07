@@ -4012,7 +4012,10 @@ dependencies = [
 name = "stube-authz"
 version = "0.1.0"
 dependencies = [
+ "argon2",
  "axum",
+ "base64 0.23.1",
+ "getrandom 0.4.3",
  "moka",
  "prometheus-client",
  "serde",

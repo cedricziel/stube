@@ -619,7 +619,7 @@ fn is_share(engine: &Engine, object: &ObjectRef, relation: &str) -> bool {
 }
 
 /// The declared share role `name` of the object's type.
-fn share_role<'a>(
+pub(crate) fn share_role<'a>(
     engine: &'a Engine,
     object: &ObjectRef,
     name: &str,
@@ -707,7 +707,7 @@ async fn validate_subject(
 }
 
 /// Whether the object's module is on for the household; `core` always is.
-async fn module_enabled(
+pub(crate) async fn module_enabled(
     ctx: &ModuleCtx,
     household: HouseholdId,
     object: &ObjectRef,
@@ -722,7 +722,10 @@ async fn module_enabled(
 }
 
 /// Every module on for the household, `core` included.
-async fn enabled_modules(ctx: &ModuleCtx, household: HouseholdId) -> Result<Vec<String>, Problem> {
+pub(crate) async fn enabled_modules(
+    ctx: &ModuleCtx,
+    household: HouseholdId,
+) -> Result<Vec<String>, Problem> {
     let mut enabled: Vec<String> = ctx
         .household_modules()
         .enabled_set(household)
@@ -734,7 +737,7 @@ async fn enabled_modules(ctx: &ModuleCtx, household: HouseholdId) -> Result<Vec<
 }
 
 /// The object `raw` names.
-fn parse_object(raw: &str) -> Result<ObjectRef, Problem> {
+pub(crate) fn parse_object(raw: &str) -> Result<ObjectRef, Problem> {
     raw.parse::<ObjectRef>().map_err(|_| {
         Problem::validation([FieldError::new(
             "/object",
@@ -773,24 +776,24 @@ fn expiry_invalid() -> Problem {
     )])
 }
 
-fn invalid_cursor() -> Problem {
+pub(crate) fn invalid_cursor() -> Problem {
     Problem::validation([FieldError::new(
         "/cursor",
         "the cursor is not valid for this listing",
     )])
 }
 
-fn format_optional(at: Option<OffsetDateTime>) -> Result<Option<String>, Problem> {
+pub(crate) fn format_optional(at: Option<OffsetDateTime>) -> Result<Option<String>, Problem> {
     at.map(format_time).transpose()
 }
 
-fn format_time(at: OffsetDateTime) -> Result<String, Problem> {
+pub(crate) fn format_time(at: OffsetDateTime) -> Result<String, Problem> {
     at.format(&Rfc3339)
         .map_err(|error| Problem::internal(&error))
 }
 
 /// Refuses a share-link principal: links never share further (D9).
-fn refuse_link(principal: &Principal) -> Result<(), Problem> {
+pub(crate) fn refuse_link(principal: &Principal) -> Result<(), Problem> {
     if principal.kind() == PrincipalKind::Link {
         return Err(Problem::core(CoreProblem::Forbidden));
     }

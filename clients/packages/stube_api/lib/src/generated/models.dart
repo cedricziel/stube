@@ -155,6 +155,46 @@ class CheckResponse {
   };
 }
 
+/// A link as its creation returns it: the only time the token appears.
+class CreatedLink {
+  const CreatedLink({
+    required this.expiresAt,
+    required this.hasPassword,
+    required this.id,
+    required this.object,
+    required this.role,
+    required this.token,
+    required this.url,
+  });
+
+  factory CreatedLink.fromJson(Map<String, dynamic> json) => CreatedLink(
+    expiresAt: json['expires_at'] as String,
+    hasPassword: json['has_password'] as bool,
+    id: json['id'] as String,
+    object: ObjectDto.fromJson(json['object'] as Map<String, dynamic>),
+    role: json['role'] as String,
+    token: json['token'] as String,
+    url: json['url'] as String,
+  );
+
+  final String expiresAt;
+  final bool hasPassword;
+  final String id;
+  final ObjectDto object;
+  final String role;
+  final String token;
+  final String url;
+  Map<String, dynamic> toJson() => {
+    'expires_at': expiresAt,
+    'has_password': hasPassword,
+    'id': id,
+    'object': object.toJson(),
+    'role': role,
+    'token': token,
+    'url': url,
+  };
+}
+
 class Discovery {
   const Discovery({
     this.links,
@@ -323,6 +363,95 @@ class FilesPatchNode {
     if (name != null) 'name': name!,
     if (onConflict != null) 'on_conflict': onConflict!,
     if (parent != null) 'parent': parent!,
+  };
+}
+
+/// One live link.
+class LinkItem {
+  const LinkItem({
+    required this.createdAt,
+    this.createdBy,
+    required this.expiresAt,
+    required this.hasPassword,
+    required this.id,
+    required this.object,
+    required this.role,
+  });
+
+  factory LinkItem.fromJson(Map<String, dynamic> json) => LinkItem(
+    createdAt: json['created_at'] as String,
+    createdBy: json['created_by'] == null ? null : json['created_by'] as String,
+    expiresAt: json['expires_at'] as String,
+    hasPassword: json['has_password'] as bool,
+    id: json['id'] as String,
+    object: ObjectDto.fromJson(json['object'] as Map<String, dynamic>),
+    role: json['role'] as String,
+  );
+
+  final String createdAt;
+  final String? createdBy;
+  final String expiresAt;
+  final bool hasPassword;
+  final String id;
+  final ObjectDto object;
+  final String role;
+  Map<String, dynamic> toJson() => {
+    'created_at': createdAt,
+    if (createdBy != null) 'created_by': createdBy!,
+    'expires_at': expiresAt,
+    'has_password': hasPassword,
+    'id': id,
+    'object': object.toJson(),
+    'role': role,
+  };
+}
+
+/// The body of `POST /share-links`.
+class LinkRequest {
+  const LinkRequest({
+    this.expiresAt,
+    required this.object,
+    this.password,
+    required this.role,
+  });
+
+  factory LinkRequest.fromJson(Map<String, dynamic> json) => LinkRequest(
+    expiresAt: json['expires_at'] == null ? null : json['expires_at'] as String,
+    object: json['object'] as String,
+    password: json['password'] == null ? null : json['password'] as String,
+    role: json['role'] as String,
+  );
+
+  final String? expiresAt;
+  final String object;
+  final String? password;
+  final String role;
+  Map<String, dynamic> toJson() => {
+    if (expiresAt != null) 'expires_at': expiresAt!,
+    'object': object,
+    if (password != null) 'password': password!,
+    'role': role,
+  };
+}
+
+/// One page of live links.
+class LinksPage {
+  const LinksPage({required this.items, this.nextCursor});
+
+  factory LinksPage.fromJson(Map<String, dynamic> json) => LinksPage(
+    items: (json['items'] as List<dynamic>)
+        .map((item) => LinkItem.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    nextCursor: json['next_cursor'] == null
+        ? null
+        : json['next_cursor'] as String,
+  );
+
+  final List<LinkItem> items;
+  final String? nextCursor;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    if (nextCursor != null) 'next_cursor': nextCursor!,
   };
 }
 
