@@ -25,6 +25,7 @@ use crate::module::Capability;
 use crate::page::Cursors;
 use crate::problem::{CoreProblem, Problem};
 use crate::scope::{HouseholdTx, TxScope, TxSource};
+use crate::scratch::Scratch;
 use crate::sealer::Sealer;
 #[cfg(any(test, feature = "core-mint"))]
 use crate::search::ModuleSearch;
@@ -377,6 +378,15 @@ impl ModuleCtx {
             module: self.0.module,
             capability,
         })
+    }
+
+    /// The module's scratch directory (music design D16).
+    ///
+    /// # Errors
+    ///
+    /// [`CapabilityError::NotDeclared`] unless the manifest declares `scratch`.
+    pub fn scratch(&self) -> Result<&dyn Scratch, CapabilityError> {
+        self.service::<dyn Scratch>(Capability::Scratch)
     }
 
     /// The change log of the module's collections (`<module>/…`) behind `/changes`
@@ -1622,6 +1632,59 @@ mod tests {
             assert_eq!(receipt.module(), id);
             assert_eq!(receipt.household(), household);
         }
+    }
+
+    /// Accepts no operation; the accessor test never calls one.
+    struct NoScratch;
+
+    impl Scratch for NoScratch {
+        fn dir(&self) -> &std::path::Path {
+            std::path::Path::new("/nonexistent")
+        }
+
+        fn create<'a>(
+            &'a self,
+            _: &'a str,
+        ) -> BoxFuture<'a, Result<crate::ScratchFile, crate::ScratchError>> {
+            Box::pin(async { Err(crate::ScratchError::InvalidPath) })
+        }
+
+        fn remove<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<(), crate::ScratchError>> {
+            Box::pin(async { Err(crate::ScratchError::InvalidPath) })
+        }
+
+        fn usage(&self) -> crate::ScratchUsage {
+            crate::ScratchUsage::new(0, 0)
+        }
+    }
+
+    #[test]
+    fn scratch_without_capability_is_capability_error() {
+        let ctx = |manifest: &Manifest| {
+            ModuleCtxBuilder::new(manifest, serde_json::Value::Null, metrics(manifest.id))
+                .service::<dyn Scratch>(Capability::Scratch, Arc::new(NoScratch))
+                .sealer(test_sealer())
+                .household_modules(test_household_modules())
+                .cursors(test_cursors())
+                .build()
+                .unwrap()
+        };
+
+        let error = ctx(&Manifest::new("notes", "0.1.0").contract("^1"))
+            .scratch()
+            .map(|_| ())
+            .unwrap_err();
+        assert_eq!(
+            error,
+            CapabilityError::NotDeclared {
+                module: "notes",
+                capability: "scratch",
+            }
+        );
+        let music = Manifest::new("music", "0.1.0")
+            .contract("^1")
+            .capabilities(&[Capability::Scratch]);
+        assert!(ctx(&music).scratch().is_ok());
     }
 
     struct Empty;

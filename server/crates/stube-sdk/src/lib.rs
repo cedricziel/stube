@@ -30,6 +30,7 @@ pub mod problem;
 mod registry;
 pub mod route;
 pub mod scope;
+pub mod scratch;
 pub mod sealer;
 pub mod search;
 pub mod snapshot;
@@ -108,6 +109,7 @@ pub use route::{
     ProtocolSpec, RouteMeta, RouteSpec, ScopeLevel,
 };
 pub use scope::{Actor, EventRef, HouseholdTx, JobRef, TxScope, TxSource};
+pub use scratch::{Scratch, ScratchError, ScratchFile, ScratchUsage};
 pub use search::{
     DocumentPage, DocumentSource, Embedding, EmbeddingSpace, Facet, FacetCount, FacetFilter,
     FacetValues, IndexDocument, QueryEmbedder, Search, SearchError, SearchHit, SearchMode,

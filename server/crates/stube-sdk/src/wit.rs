@@ -10,6 +10,7 @@ const DOCUMENTS: &[(&str, &str)] = &[
     ("content", include_str!("../wit/content.wit")),
     ("manifest", include_str!("../wit/manifest.wit")),
     ("mcp", include_str!("../wit/mcp.wit")),
+    ("scratch", include_str!("../wit/scratch.wit")),
     ("search", include_str!("../wit/search.wit")),
 ];
 
@@ -59,6 +60,28 @@ mod tests {
                     "`{name}` lacks `{interface}`: {interfaces:?}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn scratch_wit_parses() {
+        // `scratch.wit` imports WASI streams; the parser needs that package present.
+        const WASI_IO: &str = "package wasi:io@0.2.0;\n\
+            interface streams { resource input-stream; resource output-stream; }";
+        let (_, source) = DOCUMENTS
+            .iter()
+            .find(|(document, _)| *document == "scratch")
+            .copied()
+            .unwrap();
+        let mut resolve = wit_parser::Resolve::default();
+        resolve.push_str("wasi-io.wit", WASI_IO).unwrap();
+        let package = resolve.push_str("scratch.wit", source).unwrap();
+        let interfaces = interfaces(&resolve, package);
+        for interface in ["scratch-types", "scratch"] {
+            assert!(
+                interfaces.iter().any(|declared| declared == interface),
+                "`scratch` lacks `{interface}`: {interfaces:?}"
+            );
         }
     }
 

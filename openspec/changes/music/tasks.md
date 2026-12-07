@@ -6,8 +6,8 @@ Each group is one PR (< ~500 changed lines). Test names are the failing tests to
 
 Requires: core-foundation group 4 ("Manifest and registry (`stube-sdk`)"); core-foundation group 6 ("Principal, TxScope and ModuleCtx (`stube-sdk`)").
 
-- [ ] 1.1 Add `stube_sdk::scratch` (`Scratch` trait, `ScratchFile`, `ScratchUsage`, `ScratchError`, `#[non_exhaustive]`) and the capability-gated `ModuleCtx::scratch()`; prove with `ctx::tests::scratch_without_capability_is_capability_error` and `scratch::tests::rel_path_rejects_dot_dot_and_absolute`.
-- [ ] 1.2 Add the `scratch` WIT host interface and bump `MODULE_CONTRACT_VERSION` to the next minor in landing order (additive; 1.1.0 if nothing else bumped it first, reconciliation F25); prove with `wit::tests::scratch_wit_parses` and `wit::tests::package_version_matches_contract_version`.
+- [x] 1.1 Add `stube_sdk::scratch` (`Scratch` trait, `ScratchFile`, `ScratchUsage`, `ScratchError`, `#[non_exhaustive]`) and the capability-gated `ModuleCtx::scratch()`; prove with `ctx::tests::scratch_without_capability_is_capability_error` and `scratch::tests::rel_path_rejects_dot_dot_and_absolute`.
+- [x] 1.2 Add the `scratch` WIT host interface and bump `MODULE_CONTRACT_VERSION` to the next minor in landing order (additive; 1.1.0 if nothing else bumped it first, reconciliation F25); prove with `wit::tests::scratch_wit_parses` and `wit::tests::package_version_matches_contract_version`.
 
 ## 2. Scratch provider in stube
 

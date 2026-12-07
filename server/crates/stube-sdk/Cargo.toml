@@ -28,6 +28,7 @@ sha2.workspace = true
 sqlx = { workspace = true, features = ["postgres", "uuid"] }
 thiserror = "2.0.21"
 time = { version = "0.3.55", features = ["serde", "formatting", "parsing"] }
+tokio = { version = "1.54.1", features = ["fs", "io-util"] }
 tracing = "0.1.44"
 utoipa = { version = "6.0.0", default-features = false, features = ["macros"] }
 uuid.workspace = true
