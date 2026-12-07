@@ -80,8 +80,8 @@ Each group is one PR (under ~500 changed lines). Within a task, write the named 
 
 ## 14. Dart generator: fixtures and models (scope `sdk`)
 
-- [ ] 14.1 Test-only crate `stube-openapi-fixtures` writing `clients/tools/stube_api_gen/test/fixtures/utoipa.json`; failing test `fixture_is_up_to_date` (diff against committed file).
-- [ ] 14.2 Create `clients/tools/stube_api_gen`; model emission for the supported shapes; golden tests `nullable_ref_oneof_golden`, `externally_tagged_enum_golden`, `internally_tagged_enum_golden`, `nullable_primitive_golden`, `string_enum_golden`, and `rejects_unsupported_construct_with_json_pointer`.
+- [x] 14.1 Test-only crate `stube-openapi-fixtures` writing `clients/tools/stube_api_gen/test/fixtures/utoipa.json`; failing test `fixture_is_up_to_date` (diff against committed file).
+- [x] 14.2 Create `clients/tools/stube_api_gen`; model emission for the supported shapes; golden tests `nullable_ref_oneof_golden`, `externally_tagged_enum_golden`, `internally_tagged_enum_golden`, `nullable_primitive_golden`, `string_enum_golden`, and `rejects_unsupported_construct_with_json_pointer`.
 
 ## 15. Dart generator: operations (scope `sdk`)
 

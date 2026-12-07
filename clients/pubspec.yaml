@@ -7,6 +7,7 @@ environment:
 workspace:
   - packages/stube_core
   - packages/stube_tokens
+  - tools/stube_api_gen
 
 dev_dependencies:
   lints: ^6.0.0

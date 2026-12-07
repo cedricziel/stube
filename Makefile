@@ -58,6 +58,7 @@ web-check: web web-browsers
 # The committed OpenAPI document (`server/openapi.json`), for the Dart client generator.
 openapi:
 	cargo run -q -p stube --locked -- openapi > server/openapi.json
+	cargo test -q -p stube-openapi-fixtures --locked -- --ignored write_fixture
 
 # Design tokens (design D19): docs/design/tokens.json is the only place values are edited.
 tokens: web

@@ -1,0 +1,64 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:dart_style/dart_style.dart';
+import 'package:stube_api_gen/stube_api_gen.dart';
+import 'package:test/test.dart';
+
+import 'documents.dart';
+
+String _golden(String name) =>
+    File('test/golden/$name.dart').readAsStringSync();
+
+String _formatted(Map<String, Object?> document) =>
+    DartFormatter(languageVersion: DartFormatter.latestLanguageVersion)
+        .format(emitModels(document));
+
+void main() {
+  test('nullable_ref_oneof_golden', () {
+    expect(_formatted(nullableRefOneof), _golden('nullable_ref_oneof'));
+  });
+
+  test('externally_tagged_enum_golden', () {
+    expect(_formatted(externallyTaggedEnum), _golden('externally_tagged_enum'));
+  });
+
+  test('internally_tagged_enum_golden', () {
+    expect(_formatted(internallyTaggedEnum), _golden('internally_tagged_enum'));
+  });
+
+  test('nullable_primitive_golden', () {
+    expect(_formatted(nullablePrimitive), _golden('nullable_primitive'));
+  });
+
+  test('string_enum_golden', () {
+    expect(_formatted(stringEnum), _golden('string_enum'));
+  });
+
+  test('rejects_unsupported_construct_with_json_pointer', () {
+    expect(
+      () => emitModels(unsupportedAllOf),
+      throwsA(
+        isA<UnsupportedSchema>().having(
+          (error) => error.pointer,
+          'pointer',
+          '#/components/schemas/Bad/allOf/1/properties/x',
+        ),
+      ),
+    );
+  });
+
+  test('utoipa_fixture_is_supported', () {
+    final document = jsonDecode(
+      File('test/fixtures/utoipa.json').readAsStringSync(),
+    );
+
+    final models = _formatted(document as Map<String, Object?>);
+
+    expect(models, contains('class Folder {'));
+    expect(models, contains('sealed class Entry {'));
+    expect(models, contains('sealed class Upload {'));
+    expect(models, contains('enum FolderKind {'));
+    expect(models, contains('typedef IdOrName = Object;'));
+  });
+}
