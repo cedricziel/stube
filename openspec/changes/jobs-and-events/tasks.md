@@ -114,13 +114,13 @@ Requires: mcp-host group 5 ("Tool pipeline"); mcp-host group 6 ("Core tools and 
 
 ## 11. Event outbox
 
-- [ ] 11.1 Add migration `0003_events.sql` with the events, subscriptions and lanes tables and the RLS helpers. Prove with failing tests `household_tx_sees_only_its_events`, `household_tx_sees_only_its_lanes` and `household_tx_cannot_read_event_subscriptions`.
-- [ ] 11.2 Add `Events::publish` with validation, `subjectversion` and transactional `pg_notify`. Prove with failing tests:
+- [x] 11.1 Add migration `0003_events.sql` with the events, subscriptions and lanes tables and the RLS helpers. Prove with failing tests `household_tx_sees_only_its_events`, `household_tx_sees_only_its_lanes` and `household_tx_cannot_read_event_subscriptions`.
+- [x] 11.2 Add `Events::publish` with validation, `subjectversion` and transactional `pg_notify`. Prove with failing tests:
   - `rolled_back_publish_leaves_no_event`
   - `publish_rejects_foreign_module_type`
   - `publish_rejects_undeclared_type`
   - `notify_arrives_only_after_commit`
-- [ ] 11.3 Make dead-lettering publish `dev.stube.core.job.dead-lettered` through `CoreModule`. Prove with failing test `dead_job_publishes_dead_lettered_event_in_same_tx`.
+- [x] 11.3 Make dead-lettering publish `dev.stube.core.job.dead-lettered` through `CoreModule`. Prove with failing test `dead_job_publishes_dead_lettered_event_in_same_tx`.
 
 ## 12. Sequencer
 

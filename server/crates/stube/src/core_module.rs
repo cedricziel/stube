@@ -46,10 +46,10 @@ impl fmt::Debug for CoreModule {
 impl Module for CoreModule {
     fn manifest(&self) -> Manifest {
         // Identity's household routes check `core/household` permissions in
-        // household transactions.
+        // household transactions; the job runtime publishes the core's events.
         Manifest::new("core", env!("CARGO_PKG_VERSION"))
             .contract("^1")
-            .capabilities(&[Capability::Db, Capability::Authz])
+            .capabilities(&[Capability::Db, Capability::Authz, Capability::Events])
     }
 
     fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {

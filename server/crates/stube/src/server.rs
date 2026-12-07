@@ -12,9 +12,9 @@ use stube_db::migrate::MigrationSource;
 use stube_sdk::contributions::{self, Validators};
 use stube_sdk::{Capability, Manifest, Module, ModuleCtx, ModulesConfig, Registry, SharedMetrics};
 
-use crate::config::{ConfigError, ConfigSections, CoreConfig, Sources, register_sections};
+use crate::config::{Config, ConfigError, ConfigSections, CoreConfig, Sources, register_sections};
 use crate::core_module::CoreModule;
-use crate::ctx::{SharedServices, shared_services};
+use crate::ctx::{Engines, SharedServices, shared_services};
 use crate::discovery::Discovery;
 use crate::metrics::Metrics;
 use crate::startup::{self, Health, Readiness, StartupError};
@@ -151,16 +151,8 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
             reason: error.to_string(),
         })?;
     let web = stube_web::Web::new(&web)?;
-    let blobs: stube_blobs::BlobsConfig = config.section(stube_blobs::BlobsConfig::SECTION)?;
-    blobs
-        .validate()
-        .map_err(
-            |stube_blobs::BlobsConfigError { key, var, reason }| ConfigError::Missing {
-                key: key.into(),
-                var: var.into(),
-                reason: reason.into(),
-            },
-        )?;
+    let blobs = blobs_config(&config)?;
+    // Read by the audit prune (authorization group 14); validated now.
     // Read by the audit prune (authorization group 14); validated now.
     config.section::<stube_authz::AuthzConfig>(stube_authz::AuthzConfig::SECTION)?;
 
@@ -168,6 +160,7 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
     registry.provide(Capability::Db);
     registry.provide(Capability::Authz);
     registry.provide(Capability::Blobs);
+    registry.provide(Capability::Events);
     let identity_api = stube_identity::api::ApiHandle::default();
     let manifest = stube_web::manifest::ManifestHandle::default();
     registry.register_core(Box::new(core_module(&identity_api, &manifest)))?;
@@ -195,6 +188,21 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
     })
 }
 
+/// The blob store's configuration, validated: a configured backend names its credentials.
+fn blobs_config(config: &Config) -> Result<stube_blobs::BlobsConfig, ConfigError> {
+    let blobs: stube_blobs::BlobsConfig = config.section(stube_blobs::BlobsConfig::SECTION)?;
+    blobs
+        .validate()
+        .map_err(
+            |stube_blobs::BlobsConfigError { key, var, reason }| ConfigError::Missing {
+                key: key.into(),
+                var: var.into(),
+                reason: reason.into(),
+            },
+        )?;
+    Ok(blobs)
+}
+
 /// The core pseudo-module with every core crate's contributions.
 pub(crate) fn core_module(
     identity_api: &stube_identity::api::ApiHandle,
@@ -205,6 +213,7 @@ pub(crate) fn core_module(
         .with_part("web", stube_web::manifest::contribute(manifest))
         .with_part("authz", stube_authz::builtins::contribute)
         .with_part("blobs", stube_blobs::contribute)
+        .with_part("jobs", stube_jobs::events::contribute)
 }
 
 /// The SDK's validators plus those of the kinds core crates own.
@@ -274,7 +283,7 @@ pub async fn serve(
         ..
     } = loaded;
     let order = registry.resolve(&modules_config)?;
-    let (table, authz, bundles, manifest_build) = route_table_and_authz(&order, web.shell());
+    let (table, engines, bundles, manifest_build) = route_table_and_authz(&order, web.shell());
     let discovery = discovery(&core, &order)?;
     let listener = tokio::net::TcpListener::bind(core.server.listen).await?;
     tracing::info!(addr = %listener.local_addr()?, "stube listening");
@@ -324,7 +333,7 @@ pub async fn serve(
         }
     };
 
-    let services = shared_services(started, &registry, &modules_config, &metrics, authz);
+    let services = shared_services(started, &registry, &modules_config, &metrics, engines);
     manifest.start(services.db.clone(), manifest_build);
     let mut started = Vec::new();
     let identity = (&core, &identity_config, (&identity_pages, &identity_api));
@@ -477,15 +486,15 @@ fn rate_limits(
     )
 }
 
-/// The route table, the authorization engine, the web bundles and the UI
-/// manifest (with `shell`) of `order`'s contributions; logs undeclared
-/// capabilities and bundle warnings.
+/// The route table, the engines (authorization over the declarations, and the declared
+/// event types), the web bundles and the UI manifest (with `shell`) of `order`'s
+/// contributions; logs undeclared capabilities and bundle warnings.
 fn route_table_and_authz(
     order: &stube_sdk::StartupOrder<'_>,
     shell: &stube_web::Shell,
 ) -> (
     stube_gateway::RouteTable,
-    stube_authz::engine::Engine,
+    Engines,
     stube_web::Bundles,
     stube_web::manifest::ManifestBuild,
 ) {
@@ -517,7 +526,8 @@ fn route_table_and_authz(
         manifest_modules,
         stube_web::manifest::Features::default(),
     );
-    (table, authz, bundles, manifest)
+    let event_types = stube_jobs::events::EventTypes::from_contributions(&collected.contributions);
+    (table, Engines { authz, event_types }, bundles, manifest)
 }
 
 /// `routes` with the gateway behind them, mounted before startup (handlers need their

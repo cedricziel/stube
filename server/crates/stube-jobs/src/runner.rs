@@ -133,7 +133,8 @@ pub async fn finish_to(
 }
 
 /// Records `outcome` for `job` in a transaction of its own: a host-minted `HouseholdTx`
-/// for a household job, so the failure path can publish in the household (D5), and an
+/// for a household job, in which a job that goes `dead` publishes
+/// `dev.stube.core.job.dead-lettered` (D5, D9), and an
 /// `InstanceTx` for an instance job. Returns the state the job moved to, or `None` when
 /// the claim was no longer current.
 ///
@@ -151,6 +152,14 @@ pub async fn record(
             .begin(&TxScope::for_job(household, job.kind.clone()))
             .await?;
         let mine = finish_to(tx.conn(), job, outcome).await?;
+        if mine.as_deref() == Some("dead") {
+            crate::events::dead_lettered(tx.conn(), household, job.id)
+                .await
+                .map_err(|error| {
+                    tracing::error!(job.id = %job.id, %error, "dead-letter event not published");
+                    RecordError::DeadLetter
+                })?;
+        }
         tx.commit().await?;
         Ok(mine)
     } else {
@@ -170,6 +179,10 @@ pub enum RecordError {
     /// The household transaction failed; the cause is logged.
     #[error("household transaction failed: {}", .0.type_uri())]
     Household(Problem),
+    /// Publishing `job.dead-lettered` failed; the transaction rolled back, so the job
+    /// stays `running` until its lease expires and the claim loop recovers it.
+    #[error("publishing the dead-letter event failed")]
+    DeadLetter,
 }
 
 impl From<sqlx::Error> for RecordError {

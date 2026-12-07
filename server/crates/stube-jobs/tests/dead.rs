@@ -121,3 +121,55 @@ async fn invalid_payload_dead_after_one_attempt() {
         ("dead".into(), 1, Some("payload-invalid".into()), true)
     );
 }
+
+#[tokio::test]
+async fn dead_job_publishes_dead_lettered_event_in_same_tx() {
+    let fx = Fixture::new().await;
+    let a = fx.household("A").await;
+    let id = fx.pending("files", a, "files.thumbnail").await;
+    let job = fx.claim("default", 1).await.remove(0);
+    let permanent = JobOutcome::Permanent {
+        code: ErrorCode::new("unsupported-format").unwrap(),
+    };
+
+    let state = stube_jobs::runner::record(fx.db(), &job, &permanent)
+        .await
+        .unwrap();
+    assert_eq!(state.as_deref(), Some("dead"));
+
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    // `xid8`'s low half is the `xid`; the job row's `xmin` is the transaction that last
+    // updated it, so equality means the event and the dead state committed together.
+    let (household, ty, module, subject, envelope, same_tx): (
+        uuid::Uuid,
+        String,
+        String,
+        String,
+        serde_json::Value,
+        bool,
+    ) = sqlx::query_as(
+        "SELECT e.household_id, e.type, e.module, e.subject, e.envelope, \
+                (e.txid::text::bigint % 4294967296) = j.xmin::text::bigint \
+         FROM core.events e, core.jobs j WHERE j.id = $1",
+    )
+    .bind(id)
+    .fetch_one(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    assert_eq!(household, a.uuid());
+    assert_eq!(ty, "dev.stube.core.job.dead-lettered");
+    assert_eq!(module, "core");
+    assert_eq!(subject, id.to_string());
+    assert_eq!(
+        envelope["data"],
+        serde_json::json!({
+            "kind": "files.thumbnail",
+            "queue": "default",
+            "attempt": 1,
+            "error_code": "unsupported-format",
+        })
+    );
+    assert!(same_tx, "the event and the dead job committed apart");
+}

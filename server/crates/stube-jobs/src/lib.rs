@@ -1,12 +1,11 @@
 //! Background jobs, the event outbox and client push for the Stube core (the
-//! `jobs-and-events` change). Owns `core.jobs`, `core.job_schedules` and, later, the
-//! event tables.
+//! `jobs-and-events` change). Owns `core.jobs`, `core.job_schedules` and the event tables.
 
 use stube_db::migrate::MigrationSource;
 use stube_sdk::Migration;
 
 /// The migrations of `core/jobs`, applied after `core/db`.
-const MIGRATIONS: [Migration; 2] = [
+const MIGRATIONS: [Migration; 3] = [
     Migration {
         version: 1,
         name: "jobs",
@@ -17,6 +16,11 @@ const MIGRATIONS: [Migration; 2] = [
         name: "jobs_finished",
         sql: include_str!("../migrations/0002_jobs_finished.sql"),
     },
+    Migration {
+        version: 3,
+        name: "events",
+        sql: include_str!("../migrations/0003_events.sql"),
+    },
 ];
 
 /// The job and event tables' migrations, tracked as `core/jobs` in schema `core`.
@@ -26,6 +30,7 @@ pub fn migrations() -> MigrationSource {
 }
 
 mod enqueue;
+pub mod events;
 pub mod maintenance;
 pub mod metrics;
 pub mod prune;
