@@ -4269,6 +4269,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "stube-testkit"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "http",
+ "serde",
+ "serde_json",
+ "stube-sdk",
+ "tokio",
+ "tower",
+ "uuid",
+]
+
+[[package]]
 name = "stube-web"
 version = "0.1.0"
 dependencies = [
