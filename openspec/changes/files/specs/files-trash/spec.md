@@ -56,7 +56,7 @@ Makes deletion recoverable: deleting moves a node to its space's trash, from whi
 
 ### Requirement: Restore
 
-`POST /api/files/v1/trash/{id}/restore {parent?, on_conflict?}` SHALL restore a trashed node when the caller holds `delete` on it and `edit` on the target, into `parent`, else its original parent when that is live, else the space root, resolving name conflicts by `on_conflict` (default `rename`). Descendants SHALL become reachable again. `files_restore` SHALL behave the same.
+`POST /api/files/v1/trash/{id}/restore {parent?, on_conflict?}` SHALL restore a trashed node when the caller holds `delete` on it and `edit` on the target, into `parent`, else its original parent when that is live, else the space root, resolving name conflicts by `on_conflict` (default `rename`). Descendants SHALL become reachable again. A file may restore into another space; a folder may not (409 `urn:stube:problem:files:cross-space-move`). `files_restore` SHALL behave the same.
 
 #### Scenario: Restore to the original folder
 
@@ -87,6 +87,11 @@ Makes deletion recoverable: deleting moves a node to its space's trash, from whi
 
 - **WHEN** the same member restores one item with REST and another with `files_restore`
 - **THEN** both results show the restored node with the same fields apart from `id` and name
+
+#### Scenario: Restore across spaces
+
+- **WHEN** a member restores a trashed folder into a folder of another space
+- **THEN** the response is 409 with problem type `urn:stube:problem:files:cross-space-move` and the folder stays in the trash
 
 ### Requirement: Permanent deletion and emptying
 
