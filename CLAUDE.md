@@ -2,6 +2,21 @@
 
 Modular, self-hosted home server: a thin Rust core, feature modules, Flutter apps, MCP built in. The architecture principles live in `openspec/config.yaml`; read them before proposing a change.
 
+## How we build
+
+These rules exist so a third-party module can do anything a first-party one can, and a household's data stays readable without Stube. Read `.claude/skills/stube-feature/SKILL.md` before adding a feature, module, core capability, screen, route, MCP tool, migration, job or integration.
+
+- **Spec before code.** Non-trivial work is an OpenSpec change; each task names the failing test that proves it. If reality disagrees with a spec, amend that change in the same PR and list it under "Spec amendments"; never diverge silently.
+- **One task group, one PR.** Land groups in dependency order, under about 500 changed lines, and update the owning skill when a contribution, service or component changes.
+- **Thin core, fat SDK.** The core owns identity, authorization, blobs, jobs, events, search, activity, the gateway and MCP. A core addition must name two modules that need it or the cross-cutting concern it serves; modules use only `stube-sdk` plus pure helpers, enforced by `scripts/check-architecture.py`.
+- **Events, not calls.** Modules never call each other. Use the ID form the surface defines: global IDs (`stube:<module>:<type>:<uuidv7>`) across modules, in events, deep links and authz tuples; module-local UUIDs in a module's own REST paths.
+- **Tenancy is structural.** Tenant tables carry `household_id` under forced RLS; every transaction acts in one household; every data scenario has a denied-authorization variant. A visibility change moves the ACL epoch and forces clients to resync.
+- **Standards first.** RFC 9457 problems, OIDC/PKCE, CloudEvents, JMAP-style cursors, WebDAV; no vendor dialect in the core. Every user-facing capability is REST and MCP from one service and one authorization check, with a parity test; a deliberate exception carries a documented `ParityExemption`.
+- **One UI, variants only.** Use `ui-components`: keep a first use local, promote it on the second consumer, take every value from tokens, and let the component own accessibility.
+- **Boundaries.** Seal secrets by purpose and never log them, require step-up for unsafe `instance:admin` mutations, keep egress off the request path, and treat remote sources as read-only.
+- **Generated stays generated.** `make api-client` owns the OpenAPI document, the fixture and the Dart client; lockfiles come from the package manager. Migrations are schema-only and state their rollback path.
+- **Verify, then ship.** Run `make check` and the `verify` skill before a PR; after merge, wait for the image built from that commit (`sha-<commit>`) before redeploying the home instance.
+
 ## Commands
 
 - `make check`: everything CI runs (rustfmt, clippy with `-D warnings`, rustdoc, Rust tests, `cargo deny`, `scripts/check-architecture.py`, `dart format`, `dart analyze --fatal-infos`, Dart tests, and `make web-check`).
@@ -16,8 +31,8 @@ Modular, self-hosted home server: a thin Rust core, feature modules, Flutter app
 - `server/crates/stube-sdk`: public module SDK: module contract (`Module`, `Manifest`) and `Registry`.
 - `server/crates/stube`: server binary and HTTP routes (`/healthz`, `/.well-known/stube`).
 - `server/crates/stube-gateway`: the API gateway: route table, authentication, scopes, rate limits, idempotency, changes and the OpenAPI document.
-- `server/crates/stube-<module>`: one crate per module (none yet).
-- `clients/`: Dart pub workspace. `packages/stube_*` are shared, including the generated `stube_api` client; `tools/stube_api_gen` generates it from `server/openapi.json`; `apps/` holds the Flutter apps (none yet).
+- `server/crates/stube-<module>`: one crate per module (Files today).
+- `clients/`: Dart pub workspace. `packages/stube_*` are shared, including the generated `stube_api` client; `tools/stube_api_gen` generates it from `server/openapi.json`; `apps/` holds the Flutter apps (Photos and General today).
 - `web/`: pnpm workspace for the web client. `packages/` holds `@stube/*` packages, `tools/` the build and lint tools (`tools/lint` is the `@stube/eslint-plugin`).
 - `openspec/`: specs and changes.
 
