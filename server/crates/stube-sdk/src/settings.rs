@@ -111,10 +111,7 @@ impl CompiledSection {
     /// no longer validates.
     #[must_use]
     pub fn effective(&self, stored: Option<&Value>) -> Value {
-        let mut value = self.defaults.clone();
-        if let Some(stored) = stored {
-            merge(&mut value, stored);
-        }
+        let value = self.merged(stored);
         let errors = self.errors(&value);
         if errors.is_empty() {
             return value;
@@ -124,6 +121,17 @@ impl CompiledSection {
             "stored settings no longer validate; using the defaults"
         );
         self.defaults.clone()
+    }
+
+    /// The stored value merged over the defaults, without the validity check of
+    /// [`Self::effective`]: writers validate the merged document themselves.
+    #[must_use]
+    pub fn merged(&self, stored: Option<&Value>) -> Value {
+        let mut value = self.defaults.clone();
+        if let Some(stored) = stored {
+            merge(&mut value, stored);
+        }
+        value
     }
 
     /// Checks `value` against the schema, pointing at each invalid key.
@@ -265,6 +273,13 @@ impl CompiledInstanceSettings {
         self.section.effective(stored)
     }
 
+    /// `document` merged over the defaults, without the fallback [`Self::effective`]
+    /// applies: a `null` member keeps the default, as in household settings.
+    #[must_use]
+    pub fn merged(&self, document: &Value) -> Value {
+        self.section.merged(Some(document))
+    }
+
     /// Checks `document` against the schema, pointing at each invalid member.
     ///
     /// # Errors
@@ -385,21 +400,24 @@ fn merge(defaults: &mut Value, stored: &Value) {
     }
 }
 
-/// The JSON pointer a validation error points at, naming a missing required property
-/// rather than the object that lacks it.
+/// The JSON pointer of the member that failed validation, naming the offending property
+/// when the schema reports its container (a missing required property, an unexpected one).
 fn field_error(error: &jsonschema::ValidationError<'_>) -> FieldError {
+    let member = match error.kind() {
+        jsonschema::error::ValidationErrorKind::Required { property } => property.as_str(),
+        jsonschema::error::ValidationErrorKind::AdditionalProperties { unexpected }
+        | jsonschema::error::ValidationErrorKind::UnevaluatedProperties { unexpected } => {
+            unexpected.first().map(String::as_str)
+        }
+        _ => None,
+    };
     let instance = error.instance_path().to_string();
-    let pointer = if !instance.is_empty() {
-        instance
-    } else if error.schema_path().to_string() == "/required"
-        && let Some(name) = error
-            .to_string()
-            .strip_prefix('"')
-            .and_then(|rest| rest.split('"').next())
-    {
-        format!("/{}", name.replace('~', "~0").replace('/', "~1"))
-    } else {
-        String::new()
+    let pointer = match member {
+        Some(member) => format!(
+            "{instance}/{}",
+            member.replace('~', "~0").replace('/', "~1")
+        ),
+        None => instance,
     };
     FieldError::new(pointer, error.to_string())
 }
@@ -515,5 +533,48 @@ mod tests {
         let error = CompiledInstanceSettings::compile("files", &schema).unwrap_err();
 
         assert!(error.reason.contains("/limit"), "{error}");
+    }
+
+    #[test]
+    fn missing_or_unexpected_members_are_pointed_at() {
+        let schema = InstanceSettingsSchema::new(json!({
+            "type": "object",
+            "properties": {
+                "mount": {
+                    "type": "object",
+                    "required": ["households"],
+                    "properties": {"households": {"type": "array"}}
+                }
+            },
+            "additionalProperties": false
+        }));
+        let compiled = CompiledInstanceSettings::compile("files", &schema).unwrap();
+
+        let missing = compiled.validate(&json!({"mount": {}})).unwrap_err();
+        assert_eq!(missing[0].pointer, "/mount/households", "{missing:?}");
+
+        let unexpected = compiled.validate(&json!({"extra": 1})).unwrap_err();
+        assert_eq!(unexpected[0].pointer, "/extra", "{unexpected:?}");
+    }
+
+    #[test]
+    fn explicit_null_takes_the_default_and_readers_agree() {
+        let schema = InstanceSettingsSchema::new(json!({
+            "type": "object",
+            "properties": {
+                "greeting": {"type": ["string", "null"], "default": "hi"}
+            }
+        }));
+        let compiled = CompiledInstanceSettings::compile("files", &schema).unwrap();
+        let written = json!({"greeting": null});
+
+        let stored = compiled.merged(&written);
+
+        assert_eq!(
+            stored,
+            json!({"greeting": "hi"}),
+            "a null takes the default"
+        );
+        assert_eq!(compiled.effective(Some(&written)), stored);
     }
 }

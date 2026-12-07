@@ -47,12 +47,17 @@ pub(crate) fn required(entry: &RouteEntry, method: &http::Method) -> Vec<String>
 }
 
 async fn require_scope(request: Request, next: Next) -> Response {
-    let Some(principal) = request.extensions().get::<Principal>() else {
-        return next.run(request).await;
-    };
     let Some(entry) = request.extensions().get::<Arc<RouteEntry>>() else {
         tracing::error!(route = ?crate::auth::template(&request), "no route entry for a scope check");
         return rejection(Problem::core(CoreProblem::Internal));
+    };
+    let Some(principal) = request.extensions().get::<Principal>() else {
+        // An instance-admin route never serves an anonymous caller, whether its handler
+        // extracts a principal or not.
+        if entry.instance_admin {
+            return crate::auth::challenge(false, None);
+        }
+        return next.run(request).await;
     };
     let missing: Vec<String> = required(entry, request.method())
         .into_iter()

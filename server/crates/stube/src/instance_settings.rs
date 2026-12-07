@@ -64,9 +64,13 @@ impl ModuleInstanceSettings {
             .map(|(_, value)| value.clone())
     }
 
-    fn remember(&self, value: &Value) {
+    /// Caches `value`, read or written as of `at`; an entry from a later moment is
+    /// never replaced by an earlier one.
+    fn remember(&self, at: Instant, value: &Value) {
         let mut cache = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
-        *cache = Some(((self.now)(), value.clone()));
+        if cache.as_ref().is_none_or(|(read, _)| *read <= at) {
+            *cache = Some((at, value.clone()));
+        }
     }
 }
 
@@ -76,8 +80,11 @@ impl stube_sdk::InstanceSettings for ModuleInstanceSettings {
             if let Some(value) = self.cached() {
                 return Ok(value);
             }
+            // The cache is stamped when the read starts: a write committed after this
+            // moment must not be hidden for five seconds past it.
+            let started = (self.now)();
             let value = self.store.effective(&self.db, self.module).await?;
-            self.remember(&value);
+            self.remember(started, &value);
             Ok(value)
         })
     }
@@ -98,8 +105,55 @@ impl stube_sdk::InstanceSettings for ModuleInstanceSettings {
                 .store
                 .put(&self.db, self.module, value, updated_by)
                 .await?;
-            self.remember(&stored);
+            // Stamped after the commit, when the write became visible.
+            self.remember((self.now)(), &stored);
             Ok(stored)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    /// The service of a module over no store at all; no test here reaches the database.
+    fn service(now: impl Fn() -> Instant + Send + Sync + 'static) -> ModuleInstanceSettings {
+        let db = Db::connect_lazy(&stube_db::DbSettings {
+            url: "postgres://unused@127.0.0.1:1/unused".to_owned(),
+            max_connections: 1,
+            acquire_timeout: Duration::from_millis(1),
+        })
+        .unwrap();
+        ModuleInstanceSettings::new("files", db, Arc::new(InstanceSettingsStore::new([])))
+            .with_clock(now)
+    }
+
+    #[tokio::test]
+    async fn a_cached_document_expires_after_five_seconds() {
+        let start = Instant::now();
+        let now = Arc::new(Mutex::new(start));
+        let clock = Arc::clone(&now);
+        let service = service(move || *clock.lock().unwrap());
+        service.remember(start, &json!({"greeting": "hi"}));
+
+        *now.lock().unwrap() = start + Duration::from_secs(4);
+        assert_eq!(service.cached(), Some(json!({"greeting": "hi"})));
+        *now.lock().unwrap() = start + Duration::from_secs(5);
+        assert_eq!(service.cached(), None);
+    }
+
+    #[tokio::test]
+    async fn an_older_read_does_not_replace_a_newer_document() {
+        let start = Instant::now();
+        let now = Arc::new(Mutex::new(start + Duration::from_secs(2)));
+        let clock = Arc::clone(&now);
+        let service = service(move || *clock.lock().unwrap());
+
+        service.remember(start + Duration::from_secs(2), &json!({"greeting": "new"}));
+        service.remember(start, &json!({"greeting": "old"}));
+
+        assert_eq!(service.cached(), Some(json!({"greeting": "new"})));
     }
 }

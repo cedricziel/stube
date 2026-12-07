@@ -720,6 +720,23 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn anonymous_instance_admin_route_is_401() {
+        for (method, path) in [
+            ("GET", "/api/v1/admin/files/mounts"),
+            ("PUT", "/api/v1/admin/files/mounts/home"),
+        ] {
+            let (status, headers, body) = send(admin_app(), method, path, &[]).await;
+
+            assert_eq!(status, StatusCode::UNAUTHORIZED, "{method} {body}");
+            assert!(
+                body.contains("urn:stube:problem:unauthenticated"),
+                "{method} {body}"
+            );
+            assert_eq!(headers[http::header::WWW_AUTHENTICATE], "Bearer");
+        }
+    }
+
+    #[tokio::test]
     async fn household_owner_on_instance_admin_route_is_forbidden() {
         let (status, _, body) = send(
             admin_app(),

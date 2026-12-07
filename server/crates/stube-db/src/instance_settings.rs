@@ -51,7 +51,8 @@ impl InstanceSettingsStore {
     }
 
     /// Replaces the document of `module` with `document`, validated against its schema,
-    /// and returns the effective document (defaults filled in).
+    /// and returns the document readers see: defaults filled in, and a `null` member
+    /// replaced by its default (RFC 7396), so a later `effective` returns the same value.
     ///
     /// # Errors
     ///
@@ -66,7 +67,11 @@ impl InstanceSettingsStore {
         updated_by: AccountId,
     ) -> Result<Value, Problem> {
         let compiled = self.module(module)?;
+        // The input is checked as given, so an invalid member (a `null` where an object
+        // must go, say) is reported rather than dropped by the merge.
         compiled.validate(document).map_err(Problem::validation)?;
+        let stored = compiled.merged(document);
+        compiled.validate(&stored).map_err(Problem::validation)?;
         let mut tx = db.instance_tx().await.map_err(|e| problem(&e))?;
         sqlx::query(
             "INSERT INTO core.module_instance_settings (module_id, value, updated_by) \
@@ -75,13 +80,13 @@ impl InstanceSettingsStore {
              SET value = EXCLUDED.value, updated_at = now(), updated_by = EXCLUDED.updated_by",
         )
         .bind(module)
-        .bind(document)
+        .bind(&stored)
         .bind(updated_by)
         .execute(tx.conn())
         .await
         .map_err(|e| problem(&e.into()))?;
         tx.commit().await.map_err(|e| problem(&e))?;
-        Ok(compiled.effective(Some(document)))
+        Ok(stored)
     }
 
     fn module(&self, module: &str) -> Result<&CompiledInstanceSettings, Problem> {

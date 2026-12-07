@@ -100,7 +100,7 @@ impl Fixture {
                 CompiledInstanceSettings::compile(
                     "notes",
                     &schema(&json!({
-                        "greeting": {"type": "string", "default": "hi"},
+                        "greeting": {"type": ["string", "null"], "default": "hi"},
                         "limit": {"type": "integer", "default": 5},
                     })),
                 )
@@ -110,7 +110,10 @@ impl Fixture {
                 "tasks".to_owned(),
                 CompiledInstanceSettings::compile(
                     "tasks",
-                    &schema(&json!({"label": {"type": "string", "default": "task"}})),
+                    &schema(&json!({
+                        "greeting": {"type": ["string", "null"], "default": "hi"},
+                        "limit": {"type": "integer", "default": 5},
+                    })),
                 )
                 .unwrap(),
             ),
@@ -180,26 +183,63 @@ fn member() -> Principal {
 #[tokio::test]
 async fn module_reads_only_its_own_instance_settings() {
     let fixture = Fixture::new().await;
-    let notes = fixture.ctx("notes");
-    let tasks = fixture.ctx("tasks");
     let admin = instance_admin();
 
-    let stored = notes
+    // Both modules declare the same schema, so one reading the other's row would be
+    // visible rather than falling back to its own defaults.
+    fixture
+        .ctx("notes")
         .instance_settings()
         .unwrap()
-        .put(&admin, &json!({"greeting": "hello", "limit": 9}))
+        .put(&admin, &json!({"greeting": "notes", "limit": 1}))
         .await
         .unwrap();
-    assert_eq!(stored, json!({"greeting": "hello", "limit": 9}));
+    fixture
+        .ctx("tasks")
+        .instance_settings()
+        .unwrap()
+        .put(&admin, &json!({"greeting": "tasks", "limit": 2}))
+        .await
+        .unwrap();
 
+    // Fresh contexts read through the database, not the writer's cache.
+    let notes = fixture.ctx("notes");
+    let tasks = fixture.ctx("tasks");
     assert_eq!(
         notes.instance_settings().unwrap().get().await.unwrap(),
-        json!({"greeting": "hello", "limit": 9})
+        json!({"greeting": "notes", "limit": 1})
     );
-    // `tasks` reads its own document, never the one `notes` wrote.
     assert_eq!(
         tasks.instance_settings().unwrap().get().await.unwrap(),
-        json!({"label": "task"})
+        json!({"greeting": "tasks", "limit": 2})
+    );
+}
+
+#[tokio::test]
+async fn put_returns_what_a_reader_sees() {
+    let fixture = Fixture::new().await;
+    let writer = fixture.ctx("notes");
+    let admin = instance_admin();
+
+    // An explicit `null` takes the default (RFC 7396), and the write returns that
+    // document, so a reader and the writer agree.
+    let stored = writer
+        .instance_settings()
+        .unwrap()
+        .put(&admin, &json!({"greeting": null, "limit": 3}))
+        .await
+        .unwrap();
+
+    assert_eq!(stored, json!({"greeting": "hi", "limit": 3}));
+    assert_eq!(
+        fixture
+            .ctx("notes")
+            .instance_settings()
+            .unwrap()
+            .get()
+            .await
+            .unwrap(),
+        stored
     );
 }
 
