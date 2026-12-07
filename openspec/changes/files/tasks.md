@@ -77,8 +77,8 @@ Requires: blob-storage group 6 ("Blob read endpoint and trait read").
 
 Requires: jobs-and-events group 3 ("Enqueue, dedup and fairness"), files group 34 ("Core: writes from job and event scopes").
 
-- [ ] 10.1 Implement `PATCH /nodes/{id}` (ordered row locks, cycle check, depth check, parent tuple swap); prove with `rename_bumps_version`, `move_into_descendant_is_cycle`, `concurrent_opposite_moves_one_wins` and `move_of_folder_does_not_touch_descendant_rows`
-- [ ] 10.2 Prove authorization on moves with `move_into_view_only_folder_is_forbidden`, `move_out_of_shared_folder_revokes_sharee_view` and `move_retry_with_same_key_moves_once`
+- [x] 10.1 Implement `PATCH /nodes/{id}` (ordered row locks, cycle check, depth check, parent tuple swap); prove with `rename_bumps_version`, `move_into_descendant_is_cycle`, `concurrent_opposite_moves_one_wins` and `move_of_folder_does_not_touch_descendant_rows`
+- [x] 10.2 Prove authorization on moves with `move_into_view_only_folder_is_forbidden`, `move_out_of_shared_folder_revokes_sharee_view` and `move_retry_with_same_key_moves_once`
 - [ ] 10.3 Implement `POST /nodes/{id}/copy` for files (`Grant::Via`, external via `Blobs::put`) and small folders; prove with `file_copy_shares_blob_without_new_bytes`, `copy_does_not_carry_shares` and `copy_from_invisible_source_is_not_found`
 - [ ] 10.4 Implement the `files.copy-tree` job for folders over 500 nodes (batches of 500, resumable); prove with `copy_of_2000_files_returns_202_and_completes`, `copy_tree_job_resumes_after_crash` and `copy_retry_with_same_key_returns_same_job`
 

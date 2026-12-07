@@ -470,6 +470,17 @@ pub fn name_conflict(kind: Kind, existing: Uuid) -> Problem {
     .with_extension("existing", global_id(kind, existing))
 }
 
+/// `409 files:cycle`: a move would put a node below itself.
+#[must_use]
+pub fn cycle() -> Problem {
+    Problem::module(
+        "files",
+        "cycle",
+        StatusCode::CONFLICT,
+        "A folder cannot be moved below itself",
+    )
+}
+
 fn too_deep() -> Problem {
     Problem::module(
         "files",
