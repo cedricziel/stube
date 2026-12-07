@@ -110,6 +110,11 @@
       letGo();
   }
 
+  // A list that goes away mid-press leaves no timer behind.
+  $effect(() => () => {
+    letGo();
+  });
+
   const common = $derived({
     label,
     items,
