@@ -24,7 +24,7 @@ Requires: client-architecture group 2 ("Design tokens: source and generator"); c
 
 ## 4. stube_ui: layout and list components (scope `ui`)
 
-- [ ] 4.1 `StubeScaffold` (bottom bar up to 4 plus "More", rail on wide screens), `StubeSettingsTile` set, `StubeProgressRow`, `StubeSheet`; failing widget tests `scaffold_shows_more_after_four_destinations`, `scaffold_uses_rail_above_600dp`, `settings_switch_tile_toggles_and_has_semantics`, `progress_row_reports_value_to_semantics`.
+- [x] 4.1 `StubeScaffold` (bottom bar up to 4 plus "More", rail on wide screens), `StubeSettingsTile` set, `StubeProgressRow`, `StubeSheet`; failing widget tests `scaffold_shows_more_after_four_destinations`, `scaffold_uses_rail_above_600dp`, `settings_switch_tile_toggles_and_has_semantics`, `progress_row_reports_value_to_semantics`.
 - [ ] 4.2 `StubeMediaGrid` (sections with sticky headers, fixed extents, 3/5/7 columns by pinch, selection mode, video badge, ThumbHash placeholder); failing widget tests `grid_builds_only_visible_tiles`, `pinch_changes_column_count`, `selection_announces_selected_state`, `tiles_meet_tap_target_guideline`, `thumbhash_placeholder_shown_until_thumb_loads`.
 
 ## 5. stube_core: server registry and discovery (scope `sdk`)
