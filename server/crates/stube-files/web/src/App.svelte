@@ -162,6 +162,11 @@
   let view = $state.raw<View>({ kind: "loading" });
   let selected = $state<readonly string[]>([]);
   let details = $state(false);
+  /**
+   * Each folder's list scroll, so going back shows it where it was left. The list binds this
+   * folder's entry: it opens there and writes the position back as it scrolls.
+   */
+  const scrolled: Record<string, number> = {};
 
   async function load(
     folder: string | null,
@@ -253,6 +258,11 @@
     else if (ref) openObject(ref.id, entry.name, ref.mime ?? null);
   }
 
+  /** Back on one pane: closes the details, else goes up a folder. */
+  function back(): void {
+    if (details) details = false;
+    else if (parent) go(parent.id);
+  }
 
   const shown = $derived(
     view.kind === "folder"
@@ -269,6 +279,9 @@
   const trail = $derived(
     view.kind === "folder" ? [...view.ancestors, view.folder] : [],
   );
+  const parent = $derived(trail.at(-2));
+  /** On one pane the header offers Back, to the parent or out of the details. */
+  const canGoBack = $derived(details || parent !== undefined);
   const crumbs: BreadcrumbItem[] = $derived(
     crumbsOf(
       trail,
@@ -669,7 +682,6 @@
       return;
     }
     const up = event.key === "Backspace" || (event.altKey && event.key === "ArrowUp");
-    const parent = trail.at(-2);
     if (!up || !parent) return;
     event.preventDefault();
     go(parent.id);
@@ -726,6 +738,11 @@
   />
   <section class="main">
     <header class="bar">
+      {#if canGoBack}
+        <span class="back">
+          <IconButton label="Back" icon="chevron-left" onclick={back} />
+        </span>
+      {/if}
       <div class="trail">
         {#if crumbs.length > 0}
           <Breadcrumbs
@@ -848,11 +865,18 @@
       {:else if view.kind === "place"}
         <PlaceList place={view} onopen={openEntry} />
       {:else}
+        {@const folder = view.folder.id}
         <Items
           items={shown}
           label={labelOf(view.folder)}
           view={mode}
           bind:selected
+          bind:scrollTop={
+            () => scrolled[folder] ?? 0,
+            (top) => {
+              scrolled[folder] = top;
+            }
+          }
           {sort}
           {descending}
           {onsort}
@@ -940,8 +964,9 @@
     overflow-x: auto;
   }
 
-  /* The sidebar lists the spaces on wide windows. */
-  .spaces {
+  /* The sidebar lists the spaces and breadcrumbs lead up on wide windows. */
+  .spaces,
+  .back {
     display: none;
   }
 
@@ -972,7 +997,8 @@
       display: none;
     }
 
-    .spaces {
+    .spaces,
+    .back {
       display: block;
     }
   }

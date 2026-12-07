@@ -1,0 +1,117 @@
+import { fireEvent, waitFor } from "@testing-library/dom";
+import { afterEach, describe, expect, it } from "vitest";
+import { mount } from "../src/index.ts";
+import {
+  HOME,
+  SPACES,
+  fileId,
+  filesContext,
+  folder,
+  folderId,
+  node,
+} from "./fixtures.ts";
+
+const ROOT = node(HOME, "");
+const DOCS = node(folderId(3), "Docs");
+const MANY = Array.from({ length: 40 }, (_, i) =>
+  node(fileId(100 + i), `photo-${String(i).padStart(2, "0")}.jpg`),
+);
+
+const cleanup: (() => unknown)[] = [];
+afterEach(async () => {
+  for (const off of cleanup.splice(0)) await off();
+  document.body.replaceChildren();
+});
+
+/** The list once it shows `first`; a folder's list is made anew for each folder. */
+const listOf = (el: HTMLElement, first: string): Promise<HTMLElement> =>
+  waitFor(() => {
+    const list = el.querySelector<HTMLElement>("[role=listbox]");
+    if (!list?.querySelector(`[data-node="${first}"]`))
+      throw new Error(`no ${first}`);
+    return list;
+  });
+
+describe("Phone layout", () => {
+  it("phone_back_returns_to_parent_with_scroll_position", async () => {
+    const el = document.createElement("div");
+    document.body.append(el);
+    const ctx = filesContext({
+      route: `/folder/${HOME}`,
+      api: {
+        ...SPACES,
+        ...folder(ROOT, [DOCS, ...MANY]),
+        ...folder(DOCS, [node(fileId(9), "tax.pdf")], [ROOT]),
+      },
+    });
+    const handle = mount(el, ctx);
+    cleanup.push(() => handle.unmount());
+
+    // The space's root, scrolled down a little.
+    const home = await listOf(el, DOCS.id);
+    home.scrollTop = 400;
+    fireEvent.scroll(home);
+
+    // Into a folder: it starts at the top and offers Back.
+    ctx.navigate(`/folder/${DOCS.id}`);
+    const docs = await listOf(el, fileId(9));
+    expect(docs.scrollTop).toBe(0);
+    const back = el.querySelector<HTMLButtonElement>(
+      'button[aria-label="Back"]',
+    );
+    if (!back) throw new Error("no Back");
+
+    // Back shows the parent where it was left.
+    fireEvent.click(back);
+    expect(ctx.calls.navigate.at(-1)?.path).toBe(`/folder/${HOME}`);
+    const again = await listOf(el, DOCS.id);
+    await waitFor(() => {
+      expect(again.scrollTop).toBe(400);
+    });
+    // The space's root has nothing above it, so there is no Back.
+    expect(el.querySelector('button[aria-label="Back"]')).toBeNull();
+  });
+
+  it("phone_back_closes_details_before_leaving_the_folder", async () => {
+    const el = document.createElement("div");
+    document.body.append(el);
+    const ctx = filesContext({
+      route: `/folder/${DOCS.id}`,
+      api: {
+        ...SPACES,
+        ...folder(ROOT, [DOCS]),
+        ...folder(DOCS, [node(fileId(9), "tax.pdf")], [ROOT]),
+      },
+    });
+    const handle = mount(el, ctx);
+    cleanup.push(() => handle.unmount());
+
+    await listOf(el, fileId(9));
+    const toggle = el.querySelector<HTMLButtonElement>(
+      'button[aria-label="Details"]',
+    );
+    if (!toggle) throw new Error("no Details");
+    fireEvent.click(toggle);
+    await waitFor(() => {
+      expect(el.querySelector("aside[aria-label=Details]")).not.toBeNull();
+    });
+
+    // Back closes the details and keeps the folder.
+    const back = (): HTMLButtonElement => {
+      const el2 = el.querySelector<HTMLButtonElement>(
+        'button[aria-label="Back"]',
+      );
+      if (!el2) throw new Error("no Back");
+      return el2;
+    };
+    fireEvent.click(back());
+    await waitFor(() => {
+      expect(el.querySelector("aside[aria-label=Details]")).toBeNull();
+    });
+    expect(ctx.calls.navigate).toHaveLength(0);
+
+    // The next Back leaves for the parent.
+    fireEvent.click(back());
+    expect(ctx.calls.navigate.at(-1)?.path).toBe(`/folder/${HOME}`);
+  });
+});

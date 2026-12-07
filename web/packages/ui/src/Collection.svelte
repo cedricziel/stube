@@ -1,6 +1,7 @@
 <script lang="ts" generics="T">
   import { isTypeAheadKey, TypeAhead, typeAheadMatch } from "./focus.ts";
   import type { CollectionProps } from "./types.ts";
+  import { untrack } from "svelte";
 
   let {
     label,
@@ -9,6 +10,7 @@
     textOf,
     selection = "single",
     selected = $bindable([]),
+    scrollTop = $bindable(0),
     onselectionchange,
     onactivate,
     onkey,
@@ -29,7 +31,6 @@
   const OVERSCAN = 3;
   const typeAhead = new TypeAhead();
   let viewport: HTMLElement | undefined = $state();
-  let scrollTop = $state(0);
   let height = $state(0);
   let width = $state(0);
   // Focus and the range anchor follow their items by key when `items` changes.
@@ -71,9 +72,12 @@
   });
   const pageRows = $derived(Math.max(1, Math.floor(height / rowHeight)));
 
-  // A new viewport (after the empty state) starts at the top.
+  // A new viewport (after the empty state) opens at the bound position, as far as it reaches.
+  // The read is untracked: following `scrollTop` would move the viewport on every scroll.
   $effect(() => {
-    if (viewport) scrollTop = viewport.scrollTop;
+    if (!viewport) return;
+    viewport.scrollTop = untrack(() => scrollTop);
+    scrollTop = viewport.scrollTop;
   });
 
   function select(keys: readonly string[]): void {
