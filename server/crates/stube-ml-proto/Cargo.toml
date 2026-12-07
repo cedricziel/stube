@@ -1,0 +1,27 @@
+[package]
+name = "stube-ml-proto"
+description = "The model catalog, worker wire types and client for the Stube ML worker."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[package.metadata.stube]
+kind = "helper"
+
+[dependencies]
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "multipart", "rustls-no-provider"] }
+rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
+serde.workspace = true
+serde_json.workspace = true
+thiserror = "2.0.21"
+toml = "0.8.23"
+url = "2.5.9"
+
+[dev-dependencies]
+tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread"] }
+
+[lints]
+workspace = true

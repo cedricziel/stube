@@ -21,6 +21,11 @@ from typing import Any
 # The feature that unlocks host-only constructors in the SDK.
 CORE_MINT = "core-mint"
 
+# The ML worker is a separate process with its own toolchain; it may share the ML
+# protocol helper crate and nothing else from the workspace (photo-intelligence D1).
+ML_BIN_PREFIX = "stube-ml"
+ML_BIN_ALLOWED = frozenset({"helper"})
+
 # kind -> kinds it may depend on
 ALLOWED: dict[str, frozenset[str]] = {
     "sdk": frozenset({"helper"}),
@@ -80,8 +85,11 @@ def check(metadata: dict[str, Any]) -> list[str]:
                     f"{pkg['name']} (module) must not enable {dep['name']}/{CORE_MINT}: "
                     "it unlocks host-only constructors (allowed in dev-dependencies only)"
                 )
-            if dst not in ALLOWED[src]:
-                allowed = ", ".join(sorted(ALLOWED[src])) or "nothing"
+            allowed_kinds = ALLOWED[src]
+            if src == "bin" and pkg["name"].startswith(ML_BIN_PREFIX):
+                allowed_kinds = ML_BIN_ALLOWED
+            if dst not in allowed_kinds:
+                allowed = ", ".join(sorted(allowed_kinds)) or "nothing"
                 errors.append(
                     f"{pkg['name']} ({src}) must not depend on {dep['name']} ({dst}): "
                     f"a {src} crate may depend only on workspace crates of kind {allowed}"
