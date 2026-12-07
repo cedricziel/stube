@@ -2,6 +2,7 @@
 //! protocol versions, mounted behind the Origin/Host guard.
 
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::Router;
@@ -68,7 +69,15 @@ impl ServerHandler for StubeMcp {
 /// The `/mcp` router: the rmcp service behind the guard, ready to be nested at `/mcp`.
 ///
 /// `allowed_origins` is the server's own origin plus `[mcp].allowed_origins`.
-pub fn router(config: &McpConfig, server_origin: &str) -> Router {
+#[expect(
+    clippy::implicit_hasher,
+    reason = "the catalog is built once with the default hasher"
+)]
+pub fn router(
+    config: &McpConfig,
+    server_origin: &str,
+    catalog: Arc<HashMap<String, Vec<String>>>,
+) -> Router {
     let mut allowed = vec![server_origin.to_owned()];
     allowed.extend(config.allowed_origins.iter().cloned());
     // rmcp compares the `Host` header against bare hosts, and `Origin` against origins.
@@ -98,6 +107,15 @@ pub fn router(config: &McpConfig, server_origin: &str) -> Router {
     );
     let headers = Arc::new(crate::peek::HeaderLayer {
         max_request_bytes: config.max_request_bytes,
+        tools: Arc::new(crate::limits::KeyedLimit::new(
+            config.rate_limit.tool_calls_per_minute,
+            config.rate_limit.tool_call_burst,
+        )),
+        account_tools: Arc::new(crate::limits::KeyedLimit::new(
+            config.rate_limit.account_tool_calls_per_minute,
+            config.rate_limit.tool_call_burst,
+        )),
+        catalog,
     });
     Router::new()
         .fallback_service(server)

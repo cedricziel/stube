@@ -12,7 +12,11 @@ use tower::ServiceExt;
 const ORIGIN: &str = "http://127.0.0.1:8080";
 
 fn router() -> axum::Router {
-    endpoint::router(&McpConfig::default(), ORIGIN)
+    endpoint::router(
+        &McpConfig::default(),
+        ORIGIN,
+        std::sync::Arc::new(std::collections::HashMap::new()),
+    )
 }
 
 /// One POST to `/mcp`.
@@ -210,5 +214,36 @@ async fn base64_mcp_name_is_decoded() {
     assert_eq!(
         stube_mcp::peek::decode_name("core_resolve").as_deref(),
         Some("core_resolve")
+    );
+}
+
+#[tokio::test]
+async fn oversized_chunked_body_is_413_problem() {
+    let config = McpConfig {
+        max_request_bytes: 8,
+        ..McpConfig::default()
+    };
+    let router = endpoint::router(
+        &config,
+        ORIGIN,
+        std::sync::Arc::new(std::collections::HashMap::new()),
+    );
+    let body = Body::from_stream(futures_util::stream::iter([
+        Ok::<_, std::io::Error>("{\"jsonrpc\":\"2.0\","),
+        Ok("\"id\":1,\"method\":\"tools/list\"}"),
+    ]));
+    let request = Request::post("/mcp")
+        .header(header::HOST, "127.0.0.1:8080")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("transfer-encoding", "chunked")
+        .body(body)
+        .unwrap();
+
+    let response = router.oneshot(request).await.unwrap();
+
+    assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(
+        response.headers().get(header::CONTENT_TYPE).unwrap(),
+        "application/problem+json"
     );
 }

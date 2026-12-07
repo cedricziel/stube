@@ -4,5 +4,6 @@
 pub mod auth;
 pub mod config;
 pub mod endpoint;
+pub mod limits;
 pub mod peek;
 pub mod validate;

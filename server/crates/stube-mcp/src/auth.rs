@@ -125,6 +125,7 @@ pub struct AuthState {
     verifier: Arc<dyn TokenVerifier>,
     membership: Arc<dyn Membership>,
     challenge: HeaderValue,
+    requests: Arc<crate::limits::KeyedLimit>,
 }
 
 impl std::fmt::Debug for AuthState {
@@ -142,6 +143,7 @@ impl AuthState {
         membership: Arc<dyn Membership>,
         scopes: &[String],
         origin: &str,
+        requests: Arc<crate::limits::KeyedLimit>,
     ) -> Self {
         let metadata = format!(
             "{}{}",
@@ -156,6 +158,7 @@ impl AuthState {
                 scopes.join(" ")
             ))
             .unwrap_or_else(|_| HeaderValue::from_static("Bearer")),
+            requests,
         }
     }
 }
@@ -190,6 +193,13 @@ async fn require_bearer(
     };
     if !state.membership.active(household, account).await {
         return challenge(&state, Some("invalid_token"));
+    }
+    // The client's own bucket, before the body is read.
+    let client = principal
+        .client_id()
+        .map_or("", stube_sdk::ClientId::as_str);
+    if !state.requests.acquire(&format!("{household}/{client}")) {
+        return Problem::core(CoreProblem::RateLimited).into_response();
     }
     request.extensions_mut().insert(principal);
     next.run(request).await
@@ -324,6 +334,7 @@ mod auth_tests {
             membership,
             &["core:read".to_owned()],
             "https://home.example.org",
+            Arc::new(crate::limits::KeyedLimit::new(600, 120)),
         );
         with_auth(
             Router::new().route("/", axum::routing::post(|_: String| async { "ok" })),
@@ -439,6 +450,111 @@ mod auth_tests {
 
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
         assert!(!read.load(Ordering::SeqCst), "the body was polled");
+    }
+
+    fn agent_with(scopes: &[&str]) -> Principal {
+        Principal::mint(
+            PrincipalKind::Agent,
+            Jti::new("t"),
+            scopes.iter().map(|scope| (*scope).to_owned()).collect(),
+        )
+        .with_household_id(HouseholdId::new())
+        .with_client_id(stube_sdk::ClientId::new("client"))
+    }
+
+    /// The endpoint behind the bearer layer, with `catalog`'s tool scopes.
+    fn gated(
+        principal: Principal,
+        catalog: std::collections::HashMap<String, Vec<String>>,
+    ) -> Router {
+        let state = AuthState::new(
+            Arc::new(Fixed {
+                token: "good",
+                principal,
+            }),
+            Arc::new(Anyone),
+            &["core:read".to_owned()],
+            "https://home.example.org",
+            Arc::new(crate::limits::KeyedLimit::new(600, 120)),
+        );
+        with_auth(
+            crate::endpoint::router(
+                &crate::config::McpConfig::default(),
+                "https://home.example.org",
+                Arc::new(catalog),
+            ),
+            state,
+        )
+    }
+
+    /// A `tools/call` for `tool` as the 2026-07-28 rules require it.
+    fn tool_call(tool: &str) -> Request<Body> {
+        Request::post("/")
+            .header(header::HOST, "home.example.org")
+            .header(AUTHORIZATION, "Bearer good")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header("mcp-protocol-version", "2026-07-28")
+            .header("mcp-method", "tools/call")
+            .header("mcp-name", tool)
+            .body(Body::from(
+                serde_json::json!({
+                    "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                    "params": {"name": tool, "arguments": {}},
+                })
+                .to_string(),
+            ))
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn read_token_cannot_call_write_tool() {
+        let catalog = std::collections::HashMap::from([(
+            "files_create".to_owned(),
+            vec!["files:write".to_owned()],
+        )]);
+
+        let response = gated(agent_with(&["files:read"]), catalog)
+            .oneshot(tool_call("files_create"))
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        let challenge = response
+            .headers()
+            .get(WWW_AUTHENTICATE)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_owned();
+        assert!(
+            challenge.contains("error=\"insufficient_scope\""),
+            "{challenge}"
+        );
+        assert!(challenge.contains("scope=\"files:write\""), "{challenge}");
+    }
+
+    #[tokio::test]
+    async fn admin_tool_challenge_lists_core_admin() {
+        let catalog = std::collections::HashMap::from([(
+            "core_jobs".to_owned(),
+            vec!["core:read".to_owned(), "core:admin".to_owned()],
+        )]);
+
+        let response = gated(agent_with(&["core:read"]), catalog)
+            .oneshot(tool_call("core_jobs"))
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        assert!(
+            response
+                .headers()
+                .get(WWW_AUTHENTICATE)
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .contains("scope=\"core:admin\"")
+        );
     }
 
     #[test]
