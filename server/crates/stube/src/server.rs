@@ -49,6 +49,9 @@ pub struct Loaded {
     /// Filled with the household-module services once the core started; the
     /// module routes answer `not-ready` until then.
     household_modules: crate::household_modules::ApiHandle,
+    /// Filled with the authorization engine once the core started; the
+    /// authorization routes answer `not-ready` until then.
+    authz_http: stube_authz::http::ApiHandle,
     /// The `[server.cors]` section.
     cors: stube_gateway::CorsConfig,
     /// The gateway's rate limits, from `[server.rate_limit]`.
@@ -139,7 +142,7 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
     // Read by the audit prune (authorization group 14); validated now.
     config.section::<stube_authz::AuthzConfig>(stube_authz::AuthzConfig::SECTION)?;
 
-    let (registry, identity_api, manifest, blobs_api, household_modules) =
+    let (registry, identity_api, manifest, blobs_api, household_modules, authz_http) =
         registry_with_core(modules, blobs.max_upload_size.0)?;
     let order = registry.resolve(&modules_config)?;
     let collected =
@@ -172,6 +175,7 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
         manifest,
         blobs_api,
         household_modules,
+        authz_http,
         cors: cors_policy,
         limits,
         web,
@@ -254,6 +258,7 @@ fn registry_with_core(
         stube_web::manifest::ManifestHandle,
         stube_blobs::api::BlobsApiHandle,
         crate::household_modules::ApiHandle,
+        stube_authz::http::ApiHandle,
     ),
     stube_sdk::RegistryError,
 > {
@@ -266,11 +271,13 @@ fn registry_with_core(
     let manifest = stube_web::manifest::ManifestHandle::default();
     let blobs_api = stube_blobs::api::BlobsApiHandle::default();
     let household_modules = crate::household_modules::ApiHandle::default();
+    let authz_http = stube_authz::http::ApiHandle::default();
     registry.register_core(Box::new(core_module(
         &identity_api,
         &manifest,
         &blobs_api,
         &household_modules,
+        &authz_http,
         blobs_max,
     )))?;
     for module in modules {
@@ -282,6 +289,7 @@ fn registry_with_core(
         manifest,
         blobs_api,
         household_modules,
+        authz_http,
     ))
 }
 
@@ -315,7 +323,7 @@ fn with_mcp(
 /// two owners define with different content.
 pub fn openapi_document(modules: Vec<Box<dyn Module>>, version: &str) -> Result<String, LoadError> {
     // The body limit a route declares never shapes the document.
-    let (registry, _, _, _, _) = registry_with_core(
+    let (registry, _, _, _, _, _) = registry_with_core(
         modules,
         stube_blobs::BlobsConfig::default().max_upload_size.0,
     )?;
@@ -333,12 +341,14 @@ pub(crate) fn core_module(
     manifest: &stube_web::manifest::ManifestHandle,
     blobs_api: &stube_blobs::api::BlobsApiHandle,
     household_modules: &crate::household_modules::ApiHandle,
+    authz_http: &stube_authz::http::ApiHandle,
     blobs_max: u64,
 ) -> CoreModule {
     CoreModule::new()
         .with_part("identity", stube_identity::api::contribute(identity_api))
         .with_part("web", stube_web::manifest::contribute(manifest))
         .with_part("authz", stube_authz::builtins::contribute)
+        .with_part("authz-http", stube_authz::http::contribute(authz_http))
         .with_part("blobs", stube_blobs::contribute(blobs_api, blobs_max))
         .with_part("jobs", stube_jobs::events::contribute)
         .with_part(
@@ -414,6 +424,7 @@ pub async fn serve(
         manifest,
         blobs_api,
         household_modules,
+        authz_http,
         cors: cors_policy,
         limits,
         web,
@@ -478,6 +489,9 @@ pub async fn serve(
     let services = shared_services(started, &registry, &modules_config, &metrics, engines);
     blobs_api.set(services.blobs.clone());
     set_household_modules_api(&household_modules, &services);
+    authz_http.set(stube_authz::http::Api::new(Arc::clone(
+        &services.authz_engine,
+    )));
     manifest.start(services.db.clone(), manifest_build);
     let mut started = Vec::new();
     let identity = (&core, &identity_config, (&identity_pages, &identity_api));

@@ -316,6 +316,7 @@ mod tests {
                 &stube_web::manifest::ManifestHandle::default(),
                 &stube_blobs::api::BlobsApiHandle::default(),
                 &crate::household_modules::ApiHandle::default(),
+                &stube_authz::http::ApiHandle::default(),
                 stube_blobs::BlobsConfig::default().max_upload_size.0,
             )))
             .unwrap();

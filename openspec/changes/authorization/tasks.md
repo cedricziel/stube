@@ -52,10 +52,10 @@ Each `##` group is one PR (< ~500 changed lines). This is change 4; groups 1–1
 
 ## 8. REST: check, explain and audit
 
-- [ ] 8.1 `POST /api/v1/authz/check` as a `RouteSpec` (`core:read`), with disabled-module objects treated as not found; test first: `http::tests::self_check_returns_allowed`, `unseen_and_nonexistent_objects_both_false`, `malformed_object_is_400_validation_with_pointer`, `link_principal_is_403`, `household_less_token_is_403_household_required`, `disabled_module_object_is_404`.
-- [ ] 8.2 Explain mode and `subject` gated by household `manage`, evaluated with the subject's role, no cache; test first: `http::tests::admin_explains_member_denial_with_household_node_false` and `member_explain_is_403_forbidden`.
-- [ ] 8.3 `GET /api/v1/authz/audit` (`view_audit`, `core:admin`, sealed cursor, `object` filter); test first: `http::tests::admin_reads_audit_newest_first` and `member_reading_audit_is_403`.
-- [ ] 8.4 OpenAPI fragments for these routes; test first: `openapi::tests::authz_paths_present`.
+- [x] 8.1 `POST /api/v1/authz/check` as a `RouteSpec` (`core:read`), with disabled-module objects treated as not found; test first: `http::tests::self_check_returns_allowed`, `unseen_and_nonexistent_objects_both_false`, `malformed_object_is_400_validation_with_pointer`, `link_principal_is_403`, `household_less_token_is_403_household_required`, `disabled_module_object_is_404`.
+- [x] 8.2 Explain mode and `subject` gated by household `manage`, evaluated with the subject's role, no cache; test first: `http::tests::admin_explains_member_denial_with_household_node_false` and `member_explain_is_403_forbidden`.
+- [x] 8.3 `GET /api/v1/authz/audit` (`view_audit`, `core:admin`, sealed cursor, `object` filter); test first: `http::tests::admin_reads_audit_newest_first` and `member_reading_audit_is_403`.
+- [x] 8.4 OpenAPI fragments for these routes; test first: `openapi::tests::authz_paths_present`.
 
 ## 9. REST: groups
 

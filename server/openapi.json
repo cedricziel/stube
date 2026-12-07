@@ -1,6 +1,161 @@
 {
   "components": {
     "schemas": {
+      "AuditItem": {
+        "description": "One audit entry.",
+        "properties": {
+          "action": {
+            "description": "`tuple.added`, `tuple.updated`, `tuple.removed`, `link.created`,\n`link.revoked`, `link.redeemed` or `link.redeem_failed`.",
+            "type": "string"
+          },
+          "actor_id": {
+            "description": "The actor's id; absent for `system`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "actor_type": {
+            "description": "`account`, `link` or `system`.",
+            "type": "string"
+          },
+          "client_id": {
+            "description": "The OAuth client the actor used.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expires_at": {
+            "description": "The tuple's expiry, RFC 3339 in UTC.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "The entry's id.",
+            "type": "string"
+          },
+          "object": {
+            "description": "The object, as a global ID.",
+            "type": "string"
+          },
+          "occurred_at": {
+            "description": "When the change happened, RFC 3339 in UTC.",
+            "type": "string"
+          },
+          "relation": {
+            "description": "The relation the change named.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "request_id": {
+            "description": "The request id that made the change.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "subject": {
+            "description": "The subject, as a global ID.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "subject_relation": {
+            "description": "The subject's userset relation, when it named one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "occurred_at",
+          "action",
+          "object",
+          "actor_type"
+        ],
+        "type": "object"
+      },
+      "AuditPage": {
+        "description": "One page of the audit log.",
+        "properties": {
+          "items": {
+            "description": "The entries, newest first.",
+            "items": {
+              "$ref": "#/components/schemas/AuditItem"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "description": "The cursor of the next page; null on the last page.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "CheckRequest": {
+        "additionalProperties": false,
+        "description": "The body of `POST /authz/check`.",
+        "properties": {
+          "explain": {
+            "description": "Return the evaluation tree; requires household `manage`.",
+            "type": "boolean"
+          },
+          "object": {
+            "description": "The object, as a global ID: `stube:files:folder:<uuid>`.",
+            "type": "string"
+          },
+          "permission": {
+            "description": "The permission or relation to evaluate, e.g. `edit`.",
+            "type": "string"
+          },
+          "subject": {
+            "description": "Evaluate as this account instead of the caller; requires household `manage`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "permission",
+          "object"
+        ],
+        "type": "object"
+      },
+      "CheckResponse": {
+        "description": "The answer to `POST /authz/check`.",
+        "properties": {
+          "allowed": {
+            "description": "Whether the permission holds.",
+            "type": "boolean"
+          },
+          "tree": {
+            "description": "The evaluation tree, only when `explain` was requested.",
+            "type": [
+              "object",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "allowed"
+        ],
+        "type": "object"
+      },
       "Discovery": {
         "additionalProperties": true,
         "properties": {
@@ -1353,6 +1508,170 @@
         ],
         "tags": [
           "files"
+        ]
+      }
+    },
+    "/api/v1/authz/audit": {
+      "get": {
+        "operationId": "listAuthzAudit",
+        "parameters": [
+          {
+            "description": "Only entries about this object, as a global ID",
+            "in": "query",
+            "name": "object",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `next_cursor` of the previous page",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The page size",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditPage"
+                }
+              }
+            },
+            "description": "The household's audit log"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "core:read",
+              "core:admin"
+            ]
+          }
+        ],
+        "tags": [
+          "core"
+        ]
+      }
+    },
+    "/api/v1/authz/check": {
+      "post": {
+        "operationId": "checkAuthz",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckResponse"
+                }
+              }
+            },
+            "description": "The check's answer"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "core:read"
+            ]
+          }
+        ],
+        "tags": [
+          "core"
         ]
       }
     },

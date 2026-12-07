@@ -21,3 +21,27 @@ fn cli_runs_without_database_or_config() {
     assert_eq!(document["info"]["version"], "0.0.0-dev");
     assert!(document["paths"].is_object(), "{document:#}");
 }
+
+#[test]
+fn authz_paths_present() {
+    let modules: Vec<Box<dyn stube_sdk::Module>> = Vec::new();
+    let document: serde_json::Value =
+        serde_json::from_str(&stube::server::openapi_document(modules, "0.0.0").unwrap()).unwrap();
+
+    let paths = &document["paths"];
+    assert!(
+        paths["/api/v1/authz/check"]["post"].is_object(),
+        "the check operation is documented: {paths:#}"
+    );
+    assert!(
+        paths["/api/v1/authz/audit"]["get"].is_object(),
+        "the audit operation is documented: {paths:#}"
+    );
+    let schemas = &document["components"]["schemas"];
+    for schema in ["CheckRequest", "CheckResponse", "AuditItem", "AuditPage"] {
+        assert!(
+            schemas[schema].is_object(),
+            "`{schema}` is registered: {schemas:#}"
+        );
+    }
+}

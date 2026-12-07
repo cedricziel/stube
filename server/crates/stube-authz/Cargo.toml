@@ -12,6 +12,7 @@ publish.workspace = true
 kind = "core"
 
 [dependencies]
+axum = { version = "0.8.9", default-features = false, features = ["json", "query"] }
 moka = { version = "0.12.16", default-features = false, features = ["sync"] }
 prometheus-client.workspace = true
 serde.workspace = true
@@ -23,6 +24,7 @@ stube-sdk.workspace = true
 thiserror = "2.0.21"
 time = "0.3.55"
 tracing = "0.1.44"
+utoipa = { version = "6.0.0", default-features = false, features = ["macros"] }
 uuid.workspace = true
 
 [dev-dependencies]

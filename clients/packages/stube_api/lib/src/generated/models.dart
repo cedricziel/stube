@@ -3,6 +3,138 @@
 
 // ignore_for_file: type=lint
 
+/// One audit entry.
+class AuditItem {
+  const AuditItem({
+    required this.action,
+    this.actorId,
+    required this.actorType,
+    this.clientId,
+    this.expiresAt,
+    required this.id,
+    required this.object,
+    required this.occurredAt,
+    this.relation,
+    this.requestId,
+    this.subject,
+    this.subjectRelation,
+  });
+
+  factory AuditItem.fromJson(Map<String, dynamic> json) => AuditItem(
+    action: json['action'] as String,
+    actorId: json['actor_id'] == null ? null : json['actor_id'] as String,
+    actorType: json['actor_type'] as String,
+    clientId: json['client_id'] == null ? null : json['client_id'] as String,
+    expiresAt: json['expires_at'] == null ? null : json['expires_at'] as String,
+    id: json['id'] as String,
+    object: json['object'] as String,
+    occurredAt: json['occurred_at'] as String,
+    relation: json['relation'] == null ? null : json['relation'] as String,
+    requestId: json['request_id'] == null ? null : json['request_id'] as String,
+    subject: json['subject'] == null ? null : json['subject'] as String,
+    subjectRelation: json['subject_relation'] == null
+        ? null
+        : json['subject_relation'] as String,
+  );
+
+  final String action;
+  final String? actorId;
+  final String actorType;
+  final String? clientId;
+  final String? expiresAt;
+  final String id;
+  final String object;
+  final String occurredAt;
+  final String? relation;
+  final String? requestId;
+  final String? subject;
+  final String? subjectRelation;
+  Map<String, dynamic> toJson() => {
+    'action': action,
+    if (actorId != null) 'actor_id': actorId!,
+    'actor_type': actorType,
+    if (clientId != null) 'client_id': clientId!,
+    if (expiresAt != null) 'expires_at': expiresAt!,
+    'id': id,
+    'object': object,
+    'occurred_at': occurredAt,
+    if (relation != null) 'relation': relation!,
+    if (requestId != null) 'request_id': requestId!,
+    if (subject != null) 'subject': subject!,
+    if (subjectRelation != null) 'subject_relation': subjectRelation!,
+  };
+}
+
+/// One page of the audit log.
+class AuditPage {
+  const AuditPage({required this.items, this.nextCursor});
+
+  factory AuditPage.fromJson(Map<String, dynamic> json) => AuditPage(
+    items: (json['items'] as List<dynamic>)
+        .map((item) => AuditItem.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    nextCursor: json['next_cursor'] == null
+        ? null
+        : json['next_cursor'] as String,
+  );
+
+  final List<AuditItem> items;
+  final String? nextCursor;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    if (nextCursor != null) 'next_cursor': nextCursor!,
+  };
+}
+
+/// The body of `POST /authz/check`.
+class CheckRequest {
+  const CheckRequest({
+    this.explain,
+    required this.object,
+    required this.permission,
+    this.subject,
+  });
+
+  factory CheckRequest.fromJson(Map<String, dynamic> json) => CheckRequest(
+    explain: json['explain'] == null ? null : json['explain'] as bool,
+    object: json['object'] as String,
+    permission: json['permission'] as String,
+    subject: json['subject'] == null ? null : json['subject'] as String,
+  );
+
+  final bool? explain;
+  final String object;
+  final String permission;
+  final String? subject;
+  Map<String, dynamic> toJson() => {
+    if (explain != null) 'explain': explain!,
+    'object': object,
+    'permission': permission,
+    if (subject != null) 'subject': subject!,
+  };
+}
+
+/// The answer to `POST /authz/check`.
+class CheckResponse {
+  const CheckResponse({required this.allowed, this.tree});
+
+  factory CheckResponse.fromJson(Map<String, dynamic> json) => CheckResponse(
+    allowed: json['allowed'] as bool,
+    tree: json['tree'] == null
+        ? null
+        : (json['tree'] as Map<String, dynamic>).map(
+            (key, item) => MapEntry(key, item as Object?),
+          ),
+  );
+
+  final bool allowed;
+  final Map<String, Object?>? tree;
+  Map<String, dynamic> toJson() => {
+    'allowed': allowed,
+    if (tree != null) 'tree': tree!.map((key, item) => MapEntry(key, item)),
+  };
+}
+
 class Discovery {
   const Discovery({
     this.links,
