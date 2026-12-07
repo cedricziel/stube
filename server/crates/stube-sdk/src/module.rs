@@ -10,7 +10,7 @@ use crate::problem::Problem;
 /// The module contract version this core implements. Additive changes bump the minor
 /// version, removals and signature changes the major (R49). 1.0.0 is the contract as of
 /// the first release; changes before that release do not bump it.
-pub const MODULE_CONTRACT_VERSION: semver::Version = semver::Version::new(1, 0, 0);
+pub const MODULE_CONTRACT_VERSION: semver::Version = semver::Version::new(1, 1, 0);
 
 /// A core service a module may use. Declared in the [`Manifest`]; using an undeclared
 /// capability fails, and declaring one the server does not provide aborts startup.
@@ -39,7 +39,7 @@ pub enum Capability {
     Notify,
     /// Outgoing mail (reserved; no provider yet).
     Mail,
-    /// A per-module scratch directory (reserved; no provider yet).
+    /// A per-module scratch directory (music design D16).
     Scratch,
     /// A capability given by name, as declared by components that cannot name the enum
     /// (WIT). A name that is not one of the above aborts startup.
