@@ -111,8 +111,8 @@ Requires: api-gateway group 12 ("Changes (scope `server`)"), api-gateway group 1
 
 Requires: authorization group 10 ("REST: shares"), authorization group 12 ("Share links: redemption"), identity group 25 ("Share-link tokens").
 
-- [ ] 14.1 Accept link principals on the read routes and refuse them elsewhere; prove with `link_lists_and_downloads_linked_folder`, `link_cannot_reach_sibling`, `link_on_write_route_is_forbidden` and `link_on_spaces_is_forbidden`
-- [ ] 14.2 Prove sharing behaviour end to end with `editor_link_is_rejected`, `viewer_link_token_has_files_read_only`, `revoked_link_with_valid_token_is_unauthenticated` and `trash_and_restore_keep_shares`
+- [x] 14.1 Accept link principals on the read routes and refuse them elsewhere; prove with `link_lists_and_downloads_linked_folder`, `link_cannot_reach_sibling`, `link_on_write_route_is_forbidden` and `link_on_spaces_is_forbidden`
+- [x] 14.2 Prove sharing behaviour end to end with `editor_link_is_rejected`, `viewer_link_token_has_files_read_only`, `revoked_link_with_valid_token_is_unauthenticated` and `trash_and_restore_keep_shares`
 
 ## 15. Search and activity
 
