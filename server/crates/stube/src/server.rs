@@ -50,6 +50,8 @@ pub struct Loaded {
     web: stube_web::Web,
     /// The `[blobs]` section.
     blobs: stube_blobs::BlobsConfig,
+    /// The `[mcp]` section.
+    mcp: stube_mcp::config::McpConfig,
     /// The `OpenAPI` document the instance serves, for its enabled modules.
     openapi: String,
 }
@@ -123,6 +125,8 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
         })?;
     let web = stube_web::Web::new(&web)?;
     let blobs = blobs_config(&config)?;
+    let mcp: stube_mcp::config::McpConfig =
+        config.section(stube_mcp::config::McpConfig::SECTION)?;
     // Read by the audit prune (authorization group 14); validated now.
     config.section::<stube_authz::AuthzConfig>(stube_authz::AuthzConfig::SECTION)?;
 
@@ -150,6 +154,7 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
         limits,
         web,
         blobs,
+        mcp,
         openapi,
     })
 }
@@ -248,6 +253,23 @@ fn registry_with_core(
     Ok((registry, identity_api, manifest, blobs_api))
 }
 
+/// The `/mcp` endpoint when `[mcp].enabled` is set: it carries its own authentication and
+/// does not go through the route table.
+fn with_mcp(
+    routes: axum::Router,
+    mcp: &stube_mcp::config::McpConfig,
+    core: &CoreConfig,
+) -> axum::Router {
+    if mcp.enabled {
+        routes.nest(
+            "/mcp",
+            stube_mcp::endpoint::router(mcp, &core.public_url.origin().ascii_serialization()),
+        )
+    } else {
+        routes
+    }
+}
+
 /// The `OpenAPI` document for `modules` (the core included) at `version`, built without
 /// configuration, a database or a listener, so `stube openapi` can run anywhere
 /// (design §13).
@@ -332,6 +354,10 @@ pub enum ServeError {
 /// # Errors
 ///
 /// Anything that prevents serving; modules started so far are stopped first.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the server's start-up sequence reads as one story"
+)]
 pub async fn serve(
     loaded: Loaded,
     extra_routes: axum::Router,
@@ -351,11 +377,12 @@ pub async fn serve(
         web,
         blobs: blobs_config,
         openapi,
+        mcp,
         ..
     } = loaded;
     let order = registry.resolve(&modules_config)?;
     let (table, engines, bundles, manifest_build) = route_table_and_authz(&order, web.shell());
-    let discovery = discovery(&core, &order)?;
+    let discovery = discovery(&core, &order, &mcp)?;
     let listener = tokio::net::TcpListener::bind(core.server.listen).await?;
     tracing::info!(addr = %listener.local_addr()?, "stube listening");
     let readiness = Readiness::new();
@@ -364,8 +391,12 @@ pub async fn serve(
     // Requests still running when the shutdown timeout ends are dropped through this.
     let (abort, aborted) = tokio::sync::watch::channel(false);
     let (identity_pages, identity_routes) = page_routes(&web, bundles);
-    let (gateway, routes) =
-        with_gateway_routes(app_routes(&health, identity_routes, &openapi, extra_routes));
+    let routes = with_mcp(
+        app_routes(&health, identity_routes, &openapi, extra_routes),
+        &mcp,
+        &core,
+    );
+    let (gateway, routes) = with_gateway_routes(routes);
     let app = abortable(
         crate::app_with_readiness(discovery, routes, readiness.clone(), &metrics, &cors_policy),
         aborted,
@@ -642,10 +673,14 @@ fn with_gateway_routes(routes: axum::Router) -> (LateRouter, axum::Router) {
 fn discovery(
     core: &CoreConfig,
     order: &stube_sdk::StartupOrder<'_>,
+    mcp: &stube_mcp::config::McpConfig,
 ) -> Result<Discovery, ServeError> {
     let mut builder = Discovery::builder(core.public_url.clone(), order);
     for (name, url) in stube_identity::oauth::metadata::discovery_links(&core.public_url) {
         builder = builder.link(name, &url)?;
+    }
+    if mcp.enabled {
+        builder = builder.capability("mcp", serde_json::json!({"endpoint": "/mcp"}))?;
     }
     Ok(builder.build()?)
 }

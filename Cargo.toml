@@ -18,6 +18,7 @@ stube-files = { path = "server/crates/stube-files" }
 stube-gateway = { path = "server/crates/stube-gateway" }
 stube-identity = { path = "server/crates/stube-identity" }
 stube-jobs = { path = "server/crates/stube-jobs" }
+stube-mcp = { path = "server/crates/stube-mcp" }
 stube-sdk = { path = "server/crates/stube-sdk" }
 stube-web = { path = "server/crates/stube-web" }
 base64 = "0.23.1"

@@ -12,12 +12,22 @@ publish.workspace = true
 kind = "core"
 
 [dependencies]
+axum = { version = "0.8.9", default-features = false, features = ["json"] }
+base64.workspace = true
+http = "1.6.0"
 jsonschema = { version = "0.46", default-features = false }
+rmcp = { version = "~3.12", default-features = false, features = ["server", "transport-streamable-http-server"] }
 serde.workspace = true
 serde_json.workspace = true
 stube-sdk.workspace = true
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["macros", "rt", "sync", "time"] }
+tower = { version = "0.5.3", features = ["util"] }
+tracing = "0.1.44"
+
+[dev-dependencies]
+serde_json.workspace = true
+tower = { version = "0.5.3", features = ["util"] }
 
 [lints]
 workspace = true
