@@ -4,6 +4,7 @@
 // ignore_for_file: type=lint
 
 import '../runtime/stube_client.dart';
+import 'models.dart';
 
 class FilesApi {
   const FilesApi(this._client);
@@ -55,6 +56,12 @@ class FilesApi {
       _client.get<void>('/api/files/v1/nodes/${id}');
 
   /// updateNode
-  Future<void> updateNode({required String id}) =>
-      _client.patch<void>('/api/files/v1/nodes/${id}');
+  Future<FilesNode> updateNode({
+    required String id,
+    required FilesPatchNode body,
+  }) => _client.patch<FilesNode>(
+    '/api/files/v1/nodes/${id}',
+    body: body.toJson(),
+    decode: (json) => FilesNode.fromJson(json as Map<String, dynamic>),
+  );
 }

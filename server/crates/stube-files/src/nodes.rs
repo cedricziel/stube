@@ -10,7 +10,11 @@ use serde::{Deserialize, Serialize};
 use stube_sdk::authz::{Access, Authz, ObjectRef, SubjectRef, TupleKey, TupleWrite};
 use stube_sdk::db::sqlx;
 use stube_sdk::http::HouseholdPrincipal;
-use stube_sdk::openapi::openapi::path::OperationBuilder;
+use stube_sdk::openapi::openapi::path::{Operation, OperationBuilder, Parameter, ParameterIn};
+use stube_sdk::openapi::openapi::request_body::RequestBody;
+use stube_sdk::openapi::openapi::{
+    Components, Content, ObjectBuilder, Ref, RefOr, Required, Response as ApiResponse, Schema, Type,
+};
 use stube_sdk::{
     CoreProblem, ETag, FieldError, GlobalId, HouseholdTx, IfMatch, IfNoneMatch, ModuleCtx, Problem,
     RouteSpec, TxScope,
@@ -263,51 +267,62 @@ async fn patch_in(
     change: Change,
 ) -> Result<NodeItem, Problem> {
     let not_found = || Problem::core(CoreProblem::NotFound);
-    let Some(chain) = Chain::load(tx, id).await? else {
-        return Err(not_found());
-    };
-    let Some(current_parent) = chain.node().parent else {
-        // A space root has no parent tuple and is neither renamed nor moved.
-        return Err(Problem::core(CoreProblem::Forbidden));
-    };
-    let parent = change.parent.unwrap_or(current_parent);
-    let moved = parent != current_parent;
-    // Lock the source and the destination in a fixed order, so two moves in opposite
-    // directions take the same locks in the same order and one then sees the other.
-    let mut ids = vec![id, parent];
-    ids.sort_unstable();
-    ids.dedup();
-    let locked = lock_nodes(tx, &ids).await?;
-    // The checks below read the locked rows, not the snapshot from before the locks.
+    // The source and every ancestor of the destination are locked before any check, so
+    // a concurrent move cannot change the chain between the cycle check and the write.
+    let (locked, current_parent) = lock_move(tx, id, change.parent).await?;
     let Some(chain) = Chain::load(tx, id).await? else {
         return Err(not_found());
     };
     let authz = ctx.authz()?;
     let view = AuthzView { authz, principal };
+    // Visibility comes before the root refusal: a space root the caller cannot see is
+    // not-found, exactly as stat answers; only a visible root gets forbidden.
     if !chain.is_live() || chain.visible(tx, &view).await?.is_none() {
         return Err(not_found());
     }
-    allow(authz, tx, principal, "delete", chain.node().object()).await?;
-    let space = if moved {
-        destination(ctx, tx, principal, id, parent, &view, &locked).await?
-    } else {
-        locked
-            .iter()
-            .find(|row| row.0 == id)
-            .ok_or_else(not_found)?
-            .2
+    let Some(current_parent) = current_parent else {
+        // A space root has no parent tuple and is neither renamed nor moved.
+        return Err(Problem::core(CoreProblem::Forbidden));
     };
-    let version = locked
-        .iter()
-        .find(|row| row.0 == id)
-        .ok_or_else(not_found)?
-        .3;
-    if_match.check(&ETag::strong(u64::try_from(version).unwrap_or_default()))?;
+    let parent = change.parent.unwrap_or(current_parent);
+    let moved = parent != current_parent;
+    let source = locked.get(&id).ok_or_else(not_found)?;
+    allow(authz, tx, principal, "delete", chain.node().object()).await?;
+    // The destination is checked for a rename too: the spec requires `edit` there, and
+    // it keeps the name-conflict reply from naming a sibling the caller cannot see.
+    let space = destination(ctx, tx, principal, id, parent, &view, &locked).await?;
+    // Only the moved row may change (spec "Rename and move"), so a folder cannot cross
+    // spaces: its descendants would keep the old space id while becoming visible under
+    // the new one. Files have no descendants and move freely.
+    if chain.node().kind == Kind::Folder && source.space != space {
+        return Err(Problem::module(
+            "files",
+            "cross-space-move",
+            StatusCode::CONFLICT,
+            "A folder cannot be moved into another space",
+        ));
+    }
+    if_match.check(&ETag::strong(
+        u64::try_from(source.version).unwrap_or_default(),
+    ))?;
     let name = match change.name {
         Some(name) => name,
         None => Name::parse(&chain.node().name, "/name")?,
     };
-    let resolved = resolve_name(tx, parent, name, Some(id), change.on_conflict, false).await?;
+    // `replace` is creation-only; `for_file` still splits a file's extension for `rename`.
+    let on_conflict = match change.on_conflict {
+        OnConflict::Replace => OnConflict::Fail,
+        other => other,
+    };
+    let resolved = resolve_name(
+        tx,
+        parent,
+        name,
+        Some(id),
+        on_conflict,
+        chain.node().kind == Kind::File,
+    )
+    .await?;
     // `resolve_name` refuses `replace` for a move or rename.
     let Resolved::Free(name) = resolved else {
         return Err(Problem::core(CoreProblem::Internal));
@@ -335,27 +350,84 @@ async fn patch_in(
     item_in(ctx, tx, principal, id).await
 }
 
-/// Locks `ids` in one order and returns `(id, parent, space, version)` for each.
+/// One node row held under `FOR UPDATE`.
+#[derive(Debug, Clone, Copy)]
+struct LockedNode {
+    parent: Option<Uuid>,
+    space: Uuid,
+    version: i64,
+}
+
+/// Locks the source, the destination and the destination's ancestors in id order, adding
+/// any ancestor that appeared while locking, and returns the locked rows with the
+/// source's live parent.
+async fn lock_move(
+    tx: &mut HouseholdTx,
+    source: Uuid,
+    requested_parent: Option<Uuid>,
+) -> Result<(std::collections::BTreeMap<Uuid, LockedNode>, Option<Uuid>), Problem> {
+    let not_found = || Problem::core(CoreProblem::NotFound);
+    let Some(chain) = Chain::load(tx, source).await? else {
+        return Err(not_found());
+    };
+    let mut ids: std::collections::BTreeSet<Uuid> = [source].into();
+    if let Some(parent) = requested_parent.or(chain.node().parent) {
+        ids.insert(parent);
+    }
+    // A concurrent move can add an ancestor only by locking a row we already hold, so
+    // three rounds are ample; more means the tree is being rewritten continuously.
+    for _ in 0..3 {
+        let locked = lock_nodes(tx, &ids).await?;
+        let current_parent = locked.get(&source).and_then(|node| node.parent);
+        let mut added = false;
+        for anchor in [requested_parent, current_parent].into_iter().flatten() {
+            if let Some(chain) = Chain::load(tx, anchor).await? {
+                for ancestor in chain.nodes() {
+                    added |= ids.insert(ancestor.id);
+                }
+            }
+        }
+        if !added {
+            return Ok((locked, current_parent));
+        }
+    }
+    Err(Problem::internal(&UnstableTree))
+}
+
+/// Locks `ids` in one order; every id must exist.
 async fn lock_nodes(
     tx: &mut HouseholdTx,
-    ids: &[Uuid],
-) -> Result<Vec<(Uuid, Option<Uuid>, Uuid, i64)>, Problem> {
+    ids: &std::collections::BTreeSet<Uuid>,
+) -> Result<std::collections::BTreeMap<Uuid, LockedNode>, Problem> {
+    let ids: Vec<Uuid> = ids.iter().copied().collect();
     let rows: Vec<(Uuid, Option<Uuid>, Uuid, i64)> = sqlx::query_as(
         "SELECT id, parent_id, space_id, version FROM m_files.nodes \
          WHERE household_id = core.current_household() AND id = ANY($1) \
          ORDER BY id FOR UPDATE",
     )
-    .bind(ids)
+    .bind(&ids)
     .fetch_all(tx.conn())
     .await
     .map_err(|e| Problem::internal(&e))?;
     if rows.len() != ids.len() {
         return Err(Problem::core(CoreProblem::NotFound));
     }
-    Ok(rows)
+    Ok(rows
+        .into_iter()
+        .map(|(id, parent, space, version)| {
+            (
+                id,
+                LockedNode {
+                    parent,
+                    space,
+                    version,
+                },
+            )
+        })
+        .collect())
 }
 
-/// Checks the move of `source` into `parent` and returns the destination's space.
+/// Checks the destination `parent` of `source` and returns its space.
 async fn destination(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
@@ -363,12 +435,15 @@ async fn destination(
     source: Uuid,
     parent: Uuid,
     view: &AuthzView<'_>,
-    locked: &[(Uuid, Option<Uuid>, Uuid, i64)],
+    locked: &std::collections::BTreeMap<Uuid, LockedNode>,
 ) -> Result<Uuid, Problem> {
     let not_found = || Problem::core(CoreProblem::NotFound);
     let Some(target) = Chain::load(tx, parent).await? else {
         return Err(not_found());
     };
+    if !target.is_live() || target.visible(tx, view).await?.is_none() {
+        return Err(not_found());
+    }
     if target.node().kind != Kind::Folder {
         return Err(Problem::module(
             "files",
@@ -377,20 +452,20 @@ async fn destination(
             "This item is a file, not a folder",
         ));
     }
-    if !target.is_live() || target.visible(tx, view).await?.is_none() {
-        return Err(not_found());
-    }
     allow(ctx.authz()?, tx, principal, "edit", target.node().object()).await?;
     if parent == source || target.nodes().iter().any(|ancestor| ancestor.id == source) {
         return Err(crate::tree::cycle());
     }
     target.check_room_below(subtree_height(tx, source).await?)?;
     locked
-        .iter()
-        .find(|row| row.0 == parent)
-        .map(|row| row.2)
+        .get(&parent)
+        .map(|node| node.space)
         .ok_or_else(not_found)
 }
+
+#[derive(Debug, thiserror::Error)]
+#[error("the tree kept changing while its rows were locked")]
+struct UnstableTree;
 
 /// Writes the moved or renamed row.
 async fn write_node(
@@ -544,7 +619,127 @@ pub fn routes() -> Vec<RouteSpec> {
             Method::PATCH,
             "/nodes/{id}",
             axum::routing::patch(patch_route),
-            op("updateNode"),
-        ),
+            patch_operation(),
+        )
+        .with_components(patch_components()),
     ]
+}
+
+/// The `updateNode` operation: its body, the `If-Match` precondition and the node it
+/// answers with.
+fn patch_operation() -> Operation {
+    let text = || Schema::Object(ObjectBuilder::new().schema_type(Type::String).build());
+    OperationBuilder::new()
+        .operation_id(Some("updateNode"))
+        .tag("files")
+        .parameter(
+            Parameter::builder()
+                .name("If-Match")
+                .parameter_in(ParameterIn::Header)
+                .required(Required::True)
+                .description(Some("The node's current ETag"))
+                .schema(Some(text()))
+                .build(),
+        )
+        .request_body(Some(
+            RequestBody::builder()
+                .description(Some("The new name, the destination folder, or both"))
+                .required(Some(Required::True))
+                .content(
+                    "application/json",
+                    Content::new(Some(RefOr::Ref(Ref::from_schema_name("FilesPatchNode")))),
+                )
+                .build(),
+        ))
+        .response(
+            "200",
+            ApiResponse::builder()
+                .description("The updated node")
+                .content(
+                    "application/json",
+                    Content::new(Some(RefOr::Ref(Ref::from_schema_name("FilesNode")))),
+                )
+                .build(),
+        )
+        .response(
+            "412",
+            ApiResponse::builder()
+                .description("The ETag is stale")
+                .build(),
+        )
+        .build()
+}
+
+/// The schemas [`patch_operation`] references.
+fn patch_components() -> Components {
+    let value = serde_json::json!({
+        "schemas": {
+            "FilesNode": {
+                "type": "object",
+                "required": ["id", "kind", "space", "name", "created_at", "modified_at",
+                             "version", "content_version", "origin", "available"],
+                "properties": {
+                    "id": { "type": "string" },
+                    "kind": { "type": "string" },
+                    "space": { "type": "string", "format": "uuid" },
+                    "parent": { "type": "string" },
+                    "name": { "type": "string" },
+                    "size": { "type": "integer", "format": "int64" },
+                    "media_type": { "type": "string" },
+                    "created_at": { "type": "string", "format": "date-time" },
+                    "modified_at": { "type": "string", "format": "date-time" },
+                    "modified_by": { "type": "string", "format": "uuid" },
+                    "version": { "type": "integer", "format": "int64" },
+                    "content_version": { "type": "integer", "format": "int64" },
+                    "origin": { "type": "string" },
+                    "blake3": { "type": "string" },
+                    "available": { "type": "boolean" }
+                }
+            },
+            "FilesPatchNode": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                    "name": { "type": "string" },
+                    "parent": { "type": "string" },
+                    "on_conflict": { "type": "string" }
+                }
+            }
+        }
+    });
+    serde_json::from_value(value).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn update_node_operation_documents_body_and_precondition() {
+        let operation = patch_operation();
+
+        assert_eq!(operation.operation_id.as_deref(), Some("updateNode"));
+        assert!(operation.request_body.is_some(), "the body is documented");
+        assert!(
+            operation.responses.responses.contains_key("200"),
+            "the node response is documented"
+        );
+        assert!(
+            operation.responses.responses.contains_key("412"),
+            "the precondition response is documented"
+        );
+        assert!(
+            operation
+                .parameters
+                .as_ref()
+                .is_some_and(|parameters| parameters.iter().any(|p| matches!(
+                    p,
+                    RefOr::T(parameter) if parameter.name == "If-Match"
+                ))),
+            "If-Match is documented"
+        );
+        let components = patch_components();
+        assert!(components.schemas.contains_key("FilesNode"));
+        assert!(components.schemas.contains_key("FilesPatchNode"));
+    }
 }

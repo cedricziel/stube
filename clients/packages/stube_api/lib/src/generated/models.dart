@@ -80,6 +80,100 @@ class DiscoveryModule {
   };
 }
 
+class FilesNode {
+  const FilesNode({
+    required this.available,
+    this.blake3,
+    required this.contentVersion,
+    required this.createdAt,
+    required this.id,
+    required this.kind,
+    this.mediaType,
+    required this.modifiedAt,
+    this.modifiedBy,
+    required this.name,
+    required this.origin,
+    this.parent,
+    this.size,
+    required this.space,
+    required this.version,
+  });
+
+  factory FilesNode.fromJson(Map<String, dynamic> json) => FilesNode(
+    available: json['available'] as bool,
+    blake3: json['blake3'] == null ? null : json['blake3'] as String,
+    contentVersion: json['content_version'] as int,
+    createdAt: DateTime.parse(json['created_at'] as String),
+    id: json['id'] as String,
+    kind: json['kind'] as String,
+    mediaType: json['media_type'] == null ? null : json['media_type'] as String,
+    modifiedAt: DateTime.parse(json['modified_at'] as String),
+    modifiedBy: json['modified_by'] == null
+        ? null
+        : json['modified_by'] as String,
+    name: json['name'] as String,
+    origin: json['origin'] as String,
+    parent: json['parent'] == null ? null : json['parent'] as String,
+    size: json['size'] == null ? null : json['size'] as int,
+    space: json['space'] as String,
+    version: json['version'] as int,
+  );
+
+  final bool available;
+  final String? blake3;
+  final int contentVersion;
+  final DateTime createdAt;
+  final String id;
+  final String kind;
+  final String? mediaType;
+  final DateTime modifiedAt;
+  final String? modifiedBy;
+  final String name;
+  final String origin;
+  final String? parent;
+  final int? size;
+  final String space;
+  final int version;
+  Map<String, dynamic> toJson() => {
+    'available': available,
+    if (blake3 != null) 'blake3': blake3!,
+    'content_version': contentVersion,
+    'created_at': createdAt.toUtc().toIso8601String(),
+    'id': id,
+    'kind': kind,
+    if (mediaType != null) 'media_type': mediaType!,
+    'modified_at': modifiedAt.toUtc().toIso8601String(),
+    if (modifiedBy != null) 'modified_by': modifiedBy!,
+    'name': name,
+    'origin': origin,
+    if (parent != null) 'parent': parent!,
+    if (size != null) 'size': size!,
+    'space': space,
+    'version': version,
+  };
+}
+
+class FilesPatchNode {
+  const FilesPatchNode({this.name, this.onConflict, this.parent});
+
+  factory FilesPatchNode.fromJson(Map<String, dynamic> json) => FilesPatchNode(
+    name: json['name'] == null ? null : json['name'] as String,
+    onConflict: json['on_conflict'] == null
+        ? null
+        : json['on_conflict'] as String,
+    parent: json['parent'] == null ? null : json['parent'] as String,
+  );
+
+  final String? name;
+  final String? onConflict;
+  final String? parent;
+  Map<String, dynamic> toJson() => {
+    if (name != null) 'name': name!,
+    if (onConflict != null) 'on_conflict': onConflict!,
+    if (parent != null) 'parent': parent!,
+  };
+}
+
 /// An RFC 9457 problem document; extension members vary by type.
 class Problem {
   const Problem({
