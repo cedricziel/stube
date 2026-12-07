@@ -12,8 +12,9 @@ use stube_db::migrate::MigrationSource;
 use stube_jobs::events::ModuleEvents;
 use stube_sdk::contributions::{self, AllContributions, Validators};
 use stube_sdk::{
-    Capability, CompiledSettings, Contribution, ContributionError, Manifest, Module, ModuleCtx,
-    ModulesConfig, Registry, SettingsSchema, SharedMetrics,
+    Capability, CompiledInstanceSettings, CompiledSettings, Contribution, ContributionError,
+    InstanceSettingsSchema, Manifest, Module, ModuleCtx, ModulesConfig, Registry, SettingsSchema,
+    SharedMetrics,
 };
 
 use crate::config::{Config, ConfigError, ConfigSections, CoreConfig, Sources, register_sections};
@@ -83,8 +84,8 @@ pub struct Loaded {
     mcp_catalog: McpCatalog,
     /// The `OpenAPI` document the instance serves, for its enabled modules.
     openapi: String,
-    /// Every enabled module's compiled settings schemas, by module id.
-    settings_schemas: BTreeMap<String, CompiledSettings>,
+    /// Every enabled module's settings schemas, compiled at startup.
+    schemas: crate::ctx::CompiledSchemas,
 }
 
 impl fmt::Debug for Loaded {
@@ -206,7 +207,10 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
     let order = registry.resolve(&modules_config)?;
     let collected =
         contributions::collect(&order, &validators()).map_err(LoadError::Contributions)?;
-    let settings_schemas = compiled_settings(&collected.contributions)?;
+    let schemas = crate::ctx::CompiledSchemas {
+        settings: compiled_settings(&collected.contributions)?,
+        instance: compiled_instance_settings(&collected.contributions)?,
+    };
     stube_jobs::subscriptions::Subscriptions::from_contributions(&collected.contributions)?;
     // The table's own checks across kinds: a well-known claim needs a protocol route.
     let table = stube_gateway::RouteTable::build(&collected.contributions)
@@ -245,7 +249,7 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
         search_spaces,
         mcp_catalog,
         openapi,
-        settings_schemas,
+        schemas,
     })
 }
 
@@ -260,6 +264,26 @@ fn compiled_settings(
             LoadError::Contributions(vec![ContributionError {
                 modules: vec![module],
                 kind: SettingsSchema::KIND,
+                item: module.to_owned(),
+                reason: error.reason,
+            }])
+        })?;
+        schemas.insert(module.to_owned(), compiled);
+    }
+    Ok(schemas)
+}
+
+/// Compiles every contributed instance settings schema, reporting the first failure as a
+/// contribution error (startup validation already refused invalid ones).
+fn compiled_instance_settings(
+    contributions: &AllContributions,
+) -> Result<BTreeMap<String, CompiledInstanceSettings>, LoadError> {
+    let mut schemas = BTreeMap::new();
+    for (module, schema) in contributions.get::<InstanceSettingsSchema>() {
+        let compiled = CompiledInstanceSettings::compile(module, schema).map_err(|error| {
+            LoadError::Contributions(vec![ContributionError {
+                modules: vec![module],
+                kind: InstanceSettingsSchema::KIND,
                 item: module.to_owned(),
                 reason: error.reason,
             }])
@@ -613,7 +637,7 @@ pub async fn serve(
         mcp,
         search_spaces,
         mcp_catalog,
-        settings_schemas,
+        schemas,
         ..
     } = loaded;
     let order = registry.resolve(&modules_config)?;
@@ -702,7 +726,7 @@ pub async fn serve(
         &metrics,
         engines,
         Arc::new(scratch),
-        settings_schemas,
+        schemas,
     );
     blobs_api.set(services.blobs.clone());
     set_household_modules_api(&household_modules, &services);

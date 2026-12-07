@@ -1,0 +1,105 @@
+//! `core.module_instance_settings` and the [`InstanceSettingsStore`] service (files
+//! design D25): one validated JSON document per module, in instance scope.
+
+use std::collections::BTreeMap;
+
+use serde_json::Value;
+use stube_sdk::AccountId;
+use stube_sdk::problem::{CoreProblem, Problem};
+use stube_sdk::settings::CompiledInstanceSettings;
+
+use crate::{Db, DbError};
+
+/// Stored instance settings for the modules that declare an `InstanceSettingsSchema`.
+///
+/// The schemas are compiled at startup ([`CompiledInstanceSettings`]); a module without
+/// one is `not-found` here. Rows live in instance scope, which no module transaction
+/// reaches: the host calls this store behind `ctx.instance_settings()`.
+#[derive(Debug)]
+pub struct InstanceSettingsStore {
+    modules: BTreeMap<String, CompiledInstanceSettings>,
+}
+
+impl InstanceSettingsStore {
+    /// The store over compiled `modules` schemas, by module id.
+    #[must_use]
+    pub fn new(modules: impl IntoIterator<Item = (String, CompiledInstanceSettings)>) -> Self {
+        Self {
+            modules: modules.into_iter().collect(),
+        }
+    }
+
+    /// The document of `module`: every missing member from the schema defaults, and a
+    /// stored document that no longer validates replaced by its defaults.
+    ///
+    /// # Errors
+    ///
+    /// `not-found` for a module without a schema, `not_ready` when the pool is
+    /// exhausted, `internal` when the database fails.
+    pub async fn effective(&self, db: &Db, module: &str) -> Result<Value, Problem> {
+        let compiled = self.module(module)?;
+        let mut tx = db.instance_tx().await.map_err(|e| problem(&e))?;
+        let stored: Option<Value> = sqlx::query_scalar(
+            "SELECT value FROM core.module_instance_settings WHERE module_id = $1",
+        )
+        .bind(module)
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(|e| problem(&e.into()))?;
+        tx.rollback().await.map_err(|e| problem(&e))?;
+        Ok(compiled.effective(stored.as_ref()))
+    }
+
+    /// Replaces the document of `module` with `document`, validated against its schema,
+    /// and returns the effective document (defaults filled in).
+    ///
+    /// # Errors
+    ///
+    /// `not-found` for a module without a schema, `validation` pointing at each invalid
+    /// member, `not_ready` when the pool is exhausted, `internal` when the database
+    /// fails.
+    pub async fn put(
+        &self,
+        db: &Db,
+        module: &str,
+        document: &Value,
+        updated_by: AccountId,
+    ) -> Result<Value, Problem> {
+        let compiled = self.module(module)?;
+        compiled.validate(document).map_err(Problem::validation)?;
+        let mut tx = db.instance_tx().await.map_err(|e| problem(&e))?;
+        sqlx::query(
+            "INSERT INTO core.module_instance_settings (module_id, value, updated_by) \
+             VALUES ($1, $2, $3) \
+             ON CONFLICT (module_id) DO UPDATE \
+             SET value = EXCLUDED.value, updated_at = now(), updated_by = EXCLUDED.updated_by",
+        )
+        .bind(module)
+        .bind(document)
+        .bind(updated_by)
+        .execute(tx.conn())
+        .await
+        .map_err(|e| problem(&e.into()))?;
+        tx.commit().await.map_err(|e| problem(&e))?;
+        Ok(compiled.effective(Some(document)))
+    }
+
+    fn module(&self, module: &str) -> Result<&CompiledInstanceSettings, Problem> {
+        self.modules
+            .get(module)
+            .ok_or_else(|| Problem::core(CoreProblem::NotFound))
+    }
+}
+
+/// Pool exhaustion is overload (`not-ready`, retryable); anything else is logged and
+/// `internal`.
+fn problem(error: &DbError) -> Problem {
+    if matches!(
+        error,
+        DbError::Sqlx(sqlx::Error::PoolTimedOut | sqlx::Error::PoolClosed)
+    ) {
+        return Problem::core(CoreProblem::NotReady);
+    }
+    tracing::error!(%error, "instance settings operation failed");
+    Problem::core(CoreProblem::Internal)
+}

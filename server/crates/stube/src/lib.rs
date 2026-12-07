@@ -6,6 +6,7 @@ mod ctx;
 pub mod discovery;
 pub mod exports;
 pub mod household_modules;
+pub mod instance_settings;
 mod mcp_dispatch;
 pub mod metrics;
 pub mod objects;

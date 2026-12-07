@@ -205,35 +205,145 @@ pub trait Settings: Send + Sync {
     ) -> BoxFuture<'a, Result<EffectiveSettings, Problem>>;
 }
 
+/// The instance settings schema a module contributes: one JSON Schema 2020-12 document
+/// for the instance-wide settings document of that module (files design D25).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InstanceSettingsSchema {
+    schema: Value,
+}
+
+impl InstanceSettingsSchema {
+    /// The schema document.
+    #[must_use]
+    pub const fn new(schema: Value) -> Self {
+        Self { schema }
+    }
+
+    /// The schema document.
+    #[must_use]
+    pub const fn schema(&self) -> &Value {
+        &self.schema
+    }
+}
+
+impl Contribution for InstanceSettingsSchema {
+    const KIND: &'static str = "instance-settings-schema";
+}
+
+/// One module's instance settings schema, compiled once at startup, with its defaults.
+#[derive(Debug)]
+pub struct CompiledInstanceSettings {
+    section: CompiledSection,
+}
+
+impl CompiledInstanceSettings {
+    /// Compiles `schema`, refusing a default that does not validate.
+    ///
+    /// # Errors
+    ///
+    /// A document that is not JSON Schema 2020-12, does not compile, or whose defaults
+    /// do not validate.
+    pub fn compile(
+        module: &str,
+        schema: &InstanceSettingsSchema,
+    ) -> Result<Self, SettingsSchemaError> {
+        Ok(Self {
+            section: CompiledSection::compile(module, schema.schema())?,
+        })
+    }
+
+    /// The schema's defaults.
+    #[must_use]
+    pub const fn defaults(&self) -> &Value {
+        self.section.defaults()
+    }
+
+    /// The stored document merged over the defaults, or the defaults when the stored
+    /// document no longer validates.
+    #[must_use]
+    pub fn effective(&self, stored: Option<&Value>) -> Value {
+        self.section.effective(stored)
+    }
+
+    /// Checks `document` against the schema, pointing at each invalid member.
+    ///
+    /// # Errors
+    ///
+    /// Every invalid value.
+    pub fn validate(&self, document: &Value) -> Result<(), Vec<FieldError>> {
+        self.section.validate(document)
+    }
+}
+
+/// Instance settings a module reads and writes through
+/// [`crate::ModuleCtx::instance_settings`], bound to that module: it only ever reaches the
+/// calling module's own document.
+pub trait InstanceSettings: Send + Sync {
+    /// The module's own document, defaults filled in and cached for five seconds.
+    fn get(&self) -> BoxFuture<'_, Result<Value, Problem>>;
+
+    /// Replaces the module's own document with `value`, which must match the module's
+    /// [`InstanceSettingsSchema`]; only an `instance:admin` principal may write.
+    fn put<'a>(
+        &'a self,
+        principal: &'a crate::Principal,
+        value: &'a Value,
+    ) -> BoxFuture<'a, Result<Value, Problem>>;
+}
+
 /// Checks that every contributed schema compiles and its defaults validate.
 #[derive(Debug)]
 pub struct SettingsSchemaValidator;
 
 impl ContributionValidator for SettingsSchemaValidator {
     fn validate(&self, all: &AllContributions) -> Result<(), Vec<ContributionError>> {
-        let mut seen = BTreeSet::new();
-        let mut errors = Vec::new();
-        for (module, schema) in all.get::<SettingsSchema>() {
-            if !seen.insert(module) {
-                errors.push(ContributionError {
-                    modules: vec![module],
-                    kind: SettingsSchema::KIND,
-                    item: module.to_owned(),
-                    reason: "contributed more than once".to_owned(),
-                });
-                continue;
-            }
-            if let Err(error) = CompiledSettings::compile(module, schema) {
-                errors.push(ContributionError {
-                    modules: vec![module],
-                    kind: SettingsSchema::KIND,
-                    item: module.to_owned(),
-                    reason: error.reason,
-                });
-            }
-        }
-        into_result(errors)
+        validate_schemas(all, |module, schema| {
+            CompiledSettings::compile(module, schema).map(|_| ())
+        })
     }
+}
+
+/// Checks that every contributed instance settings schema compiles and its defaults
+/// validate (files design D25).
+#[derive(Debug)]
+pub struct InstanceSettingsSchemaValidator;
+
+impl ContributionValidator for InstanceSettingsSchemaValidator {
+    fn validate(&self, all: &AllContributions) -> Result<(), Vec<ContributionError>> {
+        validate_schemas(all, |module, schema| {
+            CompiledInstanceSettings::compile(module, schema).map(|_| ())
+        })
+    }
+}
+
+/// Reports each schema of kind `T` that a module contributed twice, or that does not
+/// compile.
+fn validate_schemas<T: Contribution>(
+    all: &AllContributions,
+    compile: impl Fn(&'static str, &T) -> Result<(), SettingsSchemaError>,
+) -> Result<(), Vec<ContributionError>> {
+    let mut seen = BTreeSet::new();
+    let mut errors = Vec::new();
+    for (module, schema) in all.get::<T>() {
+        if !seen.insert(module) {
+            errors.push(ContributionError {
+                modules: vec![module],
+                kind: T::KIND,
+                item: module.to_owned(),
+                reason: "contributed more than once".to_owned(),
+            });
+            continue;
+        }
+        if let Err(error) = compile(module, schema) {
+            errors.push(ContributionError {
+                modules: vec![module],
+                kind: T::KIND,
+                item: module.to_owned(),
+                reason: error.reason,
+            });
+        }
+    }
+    into_result(errors)
 }
 
 /// The defaults a schema document declares: every property's `default`, recursing into
@@ -363,5 +473,47 @@ mod tests {
             effective,
             json!({"default_view": "month", "week_start": "monday"})
         );
+    }
+
+    fn mount_schema() -> InstanceSettingsSchema {
+        InstanceSettingsSchema::new(json!({
+            "type": "object",
+            "properties": {
+                "mounts": {
+                    "type": "object",
+                    "default": {},
+                    "additionalProperties": {"type": "array", "items": {"type": "string"}}
+                }
+            },
+            "additionalProperties": false
+        }))
+    }
+
+    #[test]
+    fn instance_settings_fill_defaults_and_point_at_invalid_members() {
+        let compiled = CompiledInstanceSettings::compile("files", &mount_schema()).unwrap();
+
+        assert_eq!(compiled.effective(None), json!({"mounts": {}}));
+        assert_eq!(
+            compiled.effective(Some(&json!({"mounts": {"home": ["*"]}}))),
+            json!({"mounts": {"home": ["*"]}})
+        );
+
+        let errors = compiled
+            .validate(&json!({"mounts": "not an object"}))
+            .unwrap_err();
+        assert_eq!(errors[0].pointer, "/mounts");
+    }
+
+    #[test]
+    fn invalid_instance_settings_default_names_the_key() {
+        let schema = InstanceSettingsSchema::new(json!({
+            "type": "object",
+            "properties": {"limit": {"type": "integer", "default": "lots"}}
+        }));
+
+        let error = CompiledInstanceSettings::compile("files", &schema).unwrap_err();
+
+        assert!(error.reason.contains("/limit"), "{error}");
     }
 }

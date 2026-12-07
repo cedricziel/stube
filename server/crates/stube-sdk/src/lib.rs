@@ -122,7 +122,9 @@ pub use search::{
     SearchPage, SearchQuery, SearchSource,
 };
 pub use settings::{
-    CompiledSettings, EffectiveSettings, Settings, SettingsSchema, SettingsSchemaError,
+    CompiledInstanceSettings, CompiledSettings, EffectiveSettings, InstanceSettings,
+    InstanceSettingsSchema, InstanceSettingsSchemaValidator, Settings, SettingsSchema,
+    SettingsSchemaError,
 };
 pub use snapshot::{BackfillDecl, SnapshotPage, SnapshotRecord, SnapshotSource};
 pub use web_contract::WEB_CONTRACT_VERSION;

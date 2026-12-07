@@ -30,7 +30,7 @@ use crate::sealer::Sealer;
 #[cfg(any(test, feature = "core-mint"))]
 use crate::search::ModuleSearch;
 use crate::search::Search;
-use crate::settings::{EffectiveSettings, Settings};
+use crate::settings::{EffectiveSettings, InstanceSettings, Settings};
 
 /// A service accessor was called for a capability the module cannot use.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -233,6 +233,8 @@ struct Inner {
     cursors: Option<Arc<dyn Cursors>>,
     /// Set by the host for modules that read their settings.
     settings: Option<Arc<dyn Settings>>,
+    /// Set by the host for modules that keep instance settings.
+    instance_settings: Option<Arc<dyn InstanceSettings>>,
     /// Set by the host for modules that declare `blobs`.
     content: Option<Arc<dyn Content>>,
     /// Kept only when the module declares `db`; see [`ModuleCtxBuilder::changes`].
@@ -311,6 +313,21 @@ impl ModuleCtx {
         } else {
             tracing::error!("the host provided no settings service");
             Box::pin(async { Err(Problem::core(CoreProblem::Internal)) })
+        }
+    }
+
+    /// The module's own instance settings document (files design D25); bound to the
+    /// module, it reaches no other module's document.
+    ///
+    /// # Errors
+    ///
+    /// `internal` when the host provided no instance-settings service.
+    pub fn instance_settings(&self) -> Result<&dyn InstanceSettings, Problem> {
+        if let Some(settings) = &self.0.instance_settings {
+            Ok(settings.as_ref())
+        } else {
+            tracing::error!("the host provided no instance-settings service");
+            Err(Problem::core(CoreProblem::Internal))
         }
     }
 
@@ -613,6 +630,7 @@ impl ModuleCtxBuilder {
                 household_modules: None,
                 cursors: None,
                 settings: None,
+                instance_settings: None,
                 content: None,
                 changes: None,
             },
@@ -658,6 +676,15 @@ impl ModuleCtxBuilder {
     #[must_use]
     pub fn settings(mut self, settings: Arc<dyn Settings>) -> Self {
         self.inner.settings = Some(settings);
+        self
+    }
+
+    /// Registers the instance settings service, bound to this module; the host gives
+    /// every module one.
+    #[cfg(any(test, feature = "core-mint"))]
+    #[must_use]
+    pub fn instance_settings(mut self, settings: Arc<dyn InstanceSettings>) -> Self {
+        self.inner.instance_settings = Some(settings);
         self
     }
 

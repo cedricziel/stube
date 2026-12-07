@@ -13,7 +13,10 @@ use crate::module::{Capability, Manifest};
 use crate::objects::{ObjectResolver, ObjectResolverValidator};
 use crate::registry::StartupOrder;
 use crate::search::{SearchSource, SearchSourceValidator};
-use crate::settings::{SettingsSchema, SettingsSchemaValidator};
+use crate::settings::{
+    InstanceSettingsSchema, InstanceSettingsSchemaValidator, SettingsSchema,
+    SettingsSchemaValidator,
+};
 use crate::snapshot::{BackfillDecl, BackfillValidator, SnapshotSource, SnapshotSourceValidator};
 use crate::surface::{ClientSurface, ClientSurfaceValidator};
 use crate::well_known::{WellKnownClaim, WellKnownClaimValidator};
@@ -162,7 +165,7 @@ impl Validators {
     /// The validators for the kinds the SDK itself defines: [`WellKnownClaim`],
     /// snapshot sources, [`BackfillDecl`], [`ClientSurface`], [`JobKind`],
     /// [`RecurringJob`], [`EventType`], [`EventSubscriber`], content sources, object
-    /// resolvers, [`SearchSource`] and [`SettingsSchema`].
+    /// resolvers, [`SearchSource`], [`SettingsSchema`] and [`InstanceSettingsSchema`].
     #[must_use]
     pub fn new() -> Self {
         let mut validators = Self {
@@ -182,6 +185,7 @@ impl Validators {
         validators.insert::<Box<dyn Importer>>(Box::new(ExporterValidator));
         validators.insert::<SearchSource>(Box::new(SearchSourceValidator));
         validators.insert::<SettingsSchema>(Box::new(SettingsSchemaValidator));
+        validators.insert::<InstanceSettingsSchema>(Box::new(InstanceSettingsSchemaValidator));
         validators
     }
 
