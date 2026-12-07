@@ -1,6 +1,6 @@
-.PHONY: check fmt lint test rust-check dart-check deny architecture spec-check semver web web-browsers web-check tokens tokens-check tokens-import deploy-check openapi api-client api-check
+.PHONY: check fmt lint test rust-check dart-check check-dart-visuals deny architecture spec-check semver web web-browsers web-check tokens tokens-check tokens-import deploy-check openapi api-client api-check
 
-check: rust-check deny architecture dart-check spec-check semver web-check tokens-check deploy-check api-check
+check: rust-check deny architecture dart-check check-dart-visuals spec-check semver web-check tokens-check deploy-check api-check
 
 rust-check:
 	cargo fmt --all --check
@@ -34,6 +34,10 @@ dart-check:
 	cd clients/tools/stube_api_gen && dart test
 	cd clients/apps/photos && flutter test
 	cd clients/apps/general && flutter test
+
+# Colours, text sizes and insets come from the tokens (mobile-apps design D6).
+check-dart-visuals:
+	python3 scripts/check-dart-visuals.py
 
 spec-check:
 	openspec validate --all --strict
