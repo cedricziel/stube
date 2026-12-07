@@ -12,6 +12,7 @@ use std::fmt;
 use std::hash::Hash;
 use std::sync::Arc;
 
+use stube_sdk::authz::Authz;
 use stube_sdk::problem::{CoreProblem, FieldError, Problem};
 use stube_sdk::scope::HouseholdTx;
 use stube_sdk::sealer::Sealer;
@@ -40,6 +41,31 @@ pub struct ZeroEpoch;
 impl AclEpoch for ZeroEpoch {
     fn acl_epoch<'a>(&'a self, _: &'a mut HouseholdTx) -> BoxFuture<'a, Result<u64, Problem>> {
         Box::pin(async { Ok(0) })
+    }
+}
+
+/// The household's ACL epoch from the authorization engine (R70): a visibility-changing
+/// tuple write, or any `remove_object`, resets every sync state of the household.
+#[derive(Clone)]
+pub struct AuthzEpoch(Arc<dyn Authz>);
+
+impl AuthzEpoch {
+    /// The epoch of `authz`.
+    #[must_use]
+    pub fn new(authz: Arc<dyn Authz>) -> Self {
+        Self(authz)
+    }
+}
+
+impl fmt::Debug for AuthzEpoch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AuthzEpoch").finish_non_exhaustive()
+    }
+}
+
+impl AclEpoch for AuthzEpoch {
+    fn acl_epoch<'a>(&'a self, tx: &'a mut HouseholdTx) -> BoxFuture<'a, Result<u64, Problem>> {
+        Box::pin(async move { Ok(self.0.acl_epoch(tx).await?) })
     }
 }
 
@@ -388,6 +414,8 @@ mod sweep;
 
 pub use sweep::prune_changes;
 
+#[cfg(test)]
+mod authz;
 #[cfg(test)]
 mod delta;
 #[cfg(test)]

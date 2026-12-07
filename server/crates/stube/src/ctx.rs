@@ -7,7 +7,7 @@ use serde_json::Value;
 use stube_authz::engine::Engine;
 use stube_db::ModuleTxSource;
 use stube_db::household_modules::{HouseholdModulesStore, ModuleAvailability};
-use stube_gateway::SealedCursors;
+use stube_gateway::{AuthzEpoch, PgChanges, SealedCursors};
 use stube_sdk::authz::Authz;
 use stube_sdk::blobs::Blobs;
 use stube_sdk::contributions::{AllContributions, ContributionError};
@@ -15,7 +15,8 @@ use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics};
 use stube_sdk::household_modules::HouseholdModules;
 use stube_sdk::sealer::Sealer;
 use stube_sdk::{
-    Capability, Cursors, Manifest, ModuleCtx, ModulesConfig, Registry, SharedMetrics, TxSource,
+    Capability, Changes, Cursors, Manifest, ModuleCtx, ModulesConfig, Registry, SharedMetrics,
+    TxSource,
 };
 
 use crate::startup::StartupError;
@@ -32,6 +33,8 @@ pub(crate) struct SharedServices {
     pub(crate) cursors: Arc<dyn Cursors>,
     /// The blob store; each module declaring `blobs` gets a handle bound to its id.
     pub(crate) blobs: stube_blobs::store::BlobStore,
+    /// The change log behind `/changes`, for modules declaring `db`.
+    pub(crate) changes: Arc<dyn Changes>,
 }
 
 /// Builds the services for the modules in `registry` from what core startup built: the
@@ -58,14 +61,20 @@ pub(crate) fn shared_services(
             default_enabled: manifest.default_enabled,
             instance_enabled: modules_config.is_enabled(manifest.id),
         });
+    let authz: Arc<dyn Authz> = Arc::new(authz);
+    let changes = Arc::new(PgChanges::new(
+        Arc::clone(&sealer),
+        Arc::new(AuthzEpoch::new(Arc::clone(&authz))),
+    ));
     SharedServices {
         household_modules: Arc::new(HouseholdModulesStore::new(db.clone(), availability)),
         db,
         sealer,
         metrics,
-        authz: Arc::new(authz),
+        authz,
         cursors,
         blobs,
+        changes,
     }
 }
 
@@ -102,6 +111,8 @@ pub(crate) fn module_ctx(
     .sealer(Arc::clone(&services.sealer))
     .household_modules(Arc::clone(&services.household_modules))
     .cursors(Arc::clone(&services.cursors))
+    // Kept only when the manifest declares `db`.
+    .changes(Arc::clone(&services.changes))
     // Registered only when the manifest declares `authz`.
     .service::<dyn Authz>(Capability::Authz, Arc::clone(&services.authz))
     // Registered only when the manifest declares `blobs`: a handle bound to this module,
@@ -189,8 +200,8 @@ mod tests {
             .with_membership_role(role)
     }
 
-    #[tokio::test]
-    async fn module_ctx_exposes_authz_that_checks_builtin_types() {
+    /// The `notes` module's context, over a migrated database with household `H`.
+    async fn notes_ctx() -> (TestDb, stube_sdk::HouseholdId, stube_sdk::ModuleCtx) {
         let test_db = TestDb::new().await.unwrap();
         let db = test_db.db().clone();
         migrate(
@@ -199,6 +210,7 @@ mod tests {
                 stube_db::core_migrations(),
                 stube_identity::migrations(),
                 stube_authz::migrations(),
+                stube_gateway::migrations(),
             ],
         )
         .await
@@ -221,18 +233,26 @@ mod tests {
         stube_gateway::register_validators(&mut validators);
         stube_authz::AuthzTypeValidator::register(&mut validators).unwrap();
         let collected = contributions::collect(&order, &validators).unwrap();
-        let authz = super::authz_engine(&collected.contributions).unwrap();
+        let authz: Arc<dyn stube_sdk::authz::Authz> =
+            Arc::new(super::authz_engine(&collected.contributions).unwrap());
         let services = super::SharedServices {
             household_modules: Arc::new(HouseholdModulesStore::new(db.clone(), [])),
             db: db.clone(),
             sealer: Arc::new(NoSealer),
             metrics: Arc::new(SharedMetrics::default()),
-            authz: Arc::new(authz),
+            authz: Arc::clone(&authz),
             cursors: cursors(),
             blobs: blob_store(&db, &staging),
+            changes: changes(Arc::clone(&authz)),
         };
 
         let ctx = super::module_ctx(&Notes.manifest(), serde_json::Value::Null, &services).unwrap();
+        (test_db, h, ctx)
+    }
+
+    #[tokio::test]
+    async fn module_ctx_exposes_authz_that_checks_builtin_types() {
+        let (_db, h, ctx) = notes_ctx().await;
         let engine = ctx.authz().unwrap();
         let scope = TxScope::for_job(h, "test");
         let mut tx = ctx.begin(&scope).await.unwrap();
@@ -288,6 +308,16 @@ mod tests {
         )
     }
 
+    fn changes(authz: Arc<dyn stube_sdk::authz::Authz>) -> Arc<dyn stube_sdk::Changes> {
+        let sealer: Arc<dyn Sealer> = Arc::new(stube_db::sealer::PgSealer::new(
+            stube_db::sealer::KeyRing::generate(1).unwrap().0,
+        ));
+        Arc::new(stube_gateway::PgChanges::new(
+            sealer,
+            Arc::new(stube_gateway::AuthzEpoch::new(authz)),
+        ))
+    }
+
     struct WithBlobs(&'static str);
 
     impl Module for WithBlobs {
@@ -295,6 +325,31 @@ mod tests {
             Manifest::new(self.0, "0.1.0")
                 .contract("^1")
                 .capabilities(&[Capability::Blobs])
+        }
+    }
+
+    /// Lets the caller see every object.
+    struct Everything;
+
+    impl stube_sdk::ChangeFilter for Everything {
+        fn visible<'a>(
+            &'a self,
+            _: &'a mut stube_sdk::scope::HouseholdTx,
+            _: &'a Principal,
+            ids: &'a [stube_sdk::GlobalId],
+        ) -> stube_sdk::BoxFuture<'a, Result<Vec<stube_sdk::GlobalId>, stube_sdk::Problem>>
+        {
+            Box::pin(async { Ok(ids.to_vec()) })
+        }
+
+        fn was_visible<'a>(
+            &'a self,
+            _: &'a mut stube_sdk::scope::HouseholdTx,
+            _: &'a Principal,
+            ids: &'a [stube_sdk::GlobalId],
+        ) -> stube_sdk::BoxFuture<'a, Result<Vec<stube_sdk::GlobalId>, stube_sdk::Problem>>
+        {
+            Box::pin(async { Ok(ids.to_vec()) })
         }
     }
 
@@ -310,19 +365,21 @@ mod tests {
         .unwrap();
         let h = Households::new(db.clone()).create("H").await.unwrap().id;
         let staging = tempfile::tempdir().unwrap();
+        let authz: Arc<dyn stube_sdk::authz::Authz> = {
+            let registry = Registry::default();
+            let order = registry.resolve(&ModulesConfig::default()).unwrap();
+            let collected = contributions::collect(&order, &Validators::new()).unwrap();
+            Arc::new(super::authz_engine(&collected.contributions).unwrap())
+        };
         let services = super::SharedServices {
             household_modules: Arc::new(HouseholdModulesStore::new(db.clone(), [])),
             db: db.clone(),
             sealer: Arc::new(NoSealer),
             metrics: Arc::new(SharedMetrics::default()),
-            authz: {
-                let registry = Registry::default();
-                let order = registry.resolve(&ModulesConfig::default()).unwrap();
-                let collected = contributions::collect(&order, &Validators::new()).unwrap();
-                Arc::new(super::authz_engine(&collected.contributions).unwrap())
-            },
+            authz: Arc::clone(&authz),
             cursors: cursors(),
             blobs: blob_store(&db, &staging),
+            changes: changes(Arc::clone(&authz)),
         };
         let scope = TxScope::for_job(h, "test");
 
@@ -346,5 +403,41 @@ mod tests {
         // Without the capability there is no handle.
         let ctx = super::module_ctx(&Notes.manifest(), serde_json::Value::Null, &services).unwrap();
         assert!(ctx.blobs().is_err());
+    }
+
+    #[tokio::test]
+    async fn module_ctx_records_and_reads_its_own_changes() {
+        let (_db, h, ctx) = notes_ctx().await;
+        let mut tx = ctx.begin(&TxScope::for_job(h, "test")).await.unwrap();
+        let alice = user(h, Role::Member);
+
+        // A module declaring `db` records and reads its own collections' changes.
+        let changes = ctx.changes().unwrap();
+        let state = changes.state(&mut tx, &alice, "notes/items").await.unwrap();
+        let note = stube_sdk::GlobalId::from_parts("notes", "note", uuid::Uuid::now_v7()).unwrap();
+        changes
+            .record(
+                &mut tx,
+                "notes/items",
+                &[(note.clone(), stube_sdk::ChangeKind::Created)],
+            )
+            .await
+            .unwrap();
+        let set = changes
+            .since(&mut tx, &alice, "notes/items", &state, 10, &Everything)
+            .await
+            .unwrap();
+        assert_eq!(set.created, std::slice::from_ref(&note));
+        assert!(
+            changes
+                .record(
+                    &mut tx,
+                    "files/folders",
+                    &[(note, stube_sdk::ChangeKind::Created)]
+                )
+                .await
+                .is_err(),
+            "another module's collection"
+        );
     }
 }

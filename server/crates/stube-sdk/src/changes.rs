@@ -4,7 +4,10 @@
 
 use serde::{Deserialize, Serialize};
 
+use std::fmt;
+
 use crate::BoxFuture;
+use crate::authz::{Authz, MAX_BATCH, ObjectRef};
 use crate::ids::GlobalId;
 use crate::principal::Principal;
 use crate::problem::Problem;
@@ -117,12 +120,95 @@ pub trait ChangeFilter: Send + Sync {
     ) -> BoxFuture<'a, Result<Vec<GlobalId>, Problem>>;
 }
 
+/// The production [`ChangeFilter`]: a caller sees a created or updated object when it
+/// holds `view` on it now ([`Authz::check_batch`]), and a destroyed one when it held
+/// `view` when the object was removed ([`Authz::check_removed`], from the tuples
+/// authorization retains for the change-log retention window). Modules whose deletes
+/// keep an object's tuples (a trash) pass their own filter. Every id recorded must be
+/// of an authorization type the module declares: the filter fails closed, and an
+/// undeclared type makes the delta `500 internal`.
+pub struct AuthzChangeFilter<'a>(&'a dyn Authz);
+
+impl<'a> AuthzChangeFilter<'a> {
+    /// The filter over `authz`, usually `ctx.authz()?`.
+    #[must_use]
+    pub fn new(authz: &'a dyn Authz) -> Self {
+        Self(authz)
+    }
+}
+
+impl fmt::Debug for AuthzChangeFilter<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AuthzChangeFilter").finish_non_exhaustive()
+    }
+}
+
+impl AuthzChangeFilter<'_> {
+    /// The ids `p` holds `view` on, now or (`removed`) when the object was removed, in
+    /// batches of [`MAX_BATCH`].
+    async fn viewable(
+        &self,
+        tx: &mut HouseholdTx,
+        p: &Principal,
+        ids: &[GlobalId],
+        removed: bool,
+    ) -> Result<Vec<GlobalId>, Problem> {
+        let mut kept = Vec::new();
+        for chunk in ids.chunks(MAX_BATCH) {
+            let objects: Vec<ObjectRef> = chunk.iter().map(ObjectRef::from).collect();
+            let answers = if removed {
+                self.0.check_removed(tx, p, VIEW, &objects).await?
+            } else {
+                self.0.check_batch(tx, p, VIEW, &objects).await?
+            };
+            kept.extend(
+                chunk
+                    .iter()
+                    .zip(answers)
+                    .filter(|(_, ok)| *ok)
+                    .map(|(id, _)| id.clone()),
+            );
+        }
+        Ok(kept)
+    }
+}
+
+impl ChangeFilter for AuthzChangeFilter<'_> {
+    fn visible<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        principal: &'a Principal,
+        ids: &'a [GlobalId],
+    ) -> BoxFuture<'a, Result<Vec<GlobalId>, Problem>> {
+        Box::pin(self.viewable(tx, principal, ids, false))
+    }
+
+    fn was_visible<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        principal: &'a Principal,
+        ids: &'a [GlobalId],
+    ) -> BoxFuture<'a, Result<Vec<GlobalId>, Problem>> {
+        Box::pin(self.viewable(tx, principal, ids, true))
+    }
+}
+
+/// The permission a change filter checks.
+const VIEW: &str = "view";
+
 /// The change log of the household's collections. A collection is named
 /// `<module>/<type>:<uuid>` or `<module>/<name>`.
+///
+/// Reading the permission epoch (in `state` and `since`) may fold an expired share
+/// into it, which writes and locks the household's authorization row. So commit the
+/// transaction that took a state or a delta, even for a read, or the fold rolls back
+/// and the state's epoch never matches again; and in a write transaction make tuple
+/// writes and take `state` before `record`, so every transaction takes the
+/// authorization row before counter rows.
 pub trait Changes: Send + Sync {
     /// Records the changes of the current transaction to `collection`; they become
     /// visible in commit order. The collection's counter stays locked until commit, so
-    /// a transaction that records to several collections records them in a fixed
+    /// record last in the transaction, and record several collections in a fixed
     /// order (sorted by name), or two such transactions can deadlock.
     fn record<'a>(
         &'a self,

@@ -13,6 +13,7 @@ use serde::de::DeserializeOwned;
 use crate::BoxFuture;
 use crate::authz::Authz;
 use crate::blobs::Blobs;
+use crate::changes::Changes;
 use crate::content::Content;
 use crate::events::Events;
 use crate::household_modules::HouseholdModules;
@@ -224,6 +225,8 @@ struct Inner {
     cursors: Option<Arc<dyn Cursors>>,
     /// Set by the host for modules that declare `blobs`.
     content: Option<Arc<dyn Content>>,
+    /// Kept only when the module declares `db`; see [`ModuleCtxBuilder::changes`].
+    changes: Option<Arc<dyn Changes>>,
 }
 
 /// A module's handle on the core, given to `Module::start`. Cheap to clone.
@@ -368,6 +371,21 @@ impl ModuleCtx {
         })
     }
 
+    /// The change log of the module's collections (`<module>/…`) behind `/changes`
+    /// (R31); needs the `db` capability, whose transactions it records in.
+    ///
+    /// # Errors
+    ///
+    /// [`CapabilityError::NotDeclared`] unless the manifest declares `db`;
+    /// [`CapabilityError::WrongType`] when the host provided no change log.
+    pub fn changes(&self) -> Result<&dyn Changes, CapabilityError> {
+        let capability = self.require(Capability::Db)?;
+        self.0.changes.as_deref().ok_or(CapabilityError::WrongType {
+            module: self.0.module,
+            capability,
+        })
+    }
+
     /// The events service, bound to this module.
     ///
     /// # Errors
@@ -429,6 +447,79 @@ impl Cursors for ModuleCursors {
     }
 }
 
+/// The host's change log, limited to the module's own collections (`<module>/…`), so a
+/// module never records to or reads another's.
+struct ModuleChanges {
+    module: &'static str,
+    changes: Arc<dyn Changes>,
+}
+
+impl ModuleChanges {
+    fn own(&self, collection: &str) -> Result<(), Problem> {
+        if collection
+            .strip_prefix(self.module)
+            .is_some_and(|rest| rest.starts_with('/'))
+        {
+            Ok(())
+        } else {
+            tracing::error!(
+                module = self.module,
+                collection,
+                "a module used another module's change collection"
+            );
+            Err(Problem::core(CoreProblem::Internal))
+        }
+    }
+}
+
+impl Changes for ModuleChanges {
+    fn record<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        collection: &'a str,
+        changes: &'a [(crate::GlobalId, crate::ChangeKind)],
+    ) -> BoxFuture<'a, Result<(), Problem>> {
+        match self.own(collection) {
+            Ok(()) => self.changes.record(tx, collection, changes),
+            Err(problem) => refused(problem),
+        }
+    }
+
+    fn state<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        principal: &'a crate::Principal,
+        collection: &'a str,
+    ) -> BoxFuture<'a, Result<crate::SyncState, Problem>> {
+        match self.own(collection) {
+            Ok(()) => self.changes.state(tx, principal, collection),
+            Err(problem) => refused(problem),
+        }
+    }
+
+    fn since<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        principal: &'a crate::Principal,
+        collection: &'a str,
+        state: &'a crate::SyncState,
+        max_changes: u32,
+        filter: &'a dyn crate::ChangeFilter,
+    ) -> BoxFuture<'a, Result<crate::ChangeSet, Problem>> {
+        match self.own(collection) {
+            Ok(()) => self
+                .changes
+                .since(tx, principal, collection, state, max_changes, filter),
+            Err(problem) => refused(problem),
+        }
+    }
+}
+
+/// A future that fails with `problem`.
+fn refused<'a, T: Send + 'a>(problem: Problem) -> BoxFuture<'a, Result<T, Problem>> {
+    Box::pin(async { Err(problem) })
+}
+
 /// Builds a [`ModuleCtx`] for one module; used by the host.
 #[doc(hidden)]
 pub struct ModuleCtxBuilder {
@@ -462,6 +553,7 @@ impl ModuleCtxBuilder {
                 household_modules: None,
                 cursors: None,
                 content: None,
+                changes: None,
             },
         }
     }
@@ -519,6 +611,20 @@ impl ModuleCtxBuilder {
     pub fn content(mut self, content: Arc<dyn Content>) -> Self {
         if self.inner.declared.contains(&Capability::Blobs.name()) {
             self.inner.content = Some(content);
+        }
+        self
+    }
+
+    /// Registers the change log, kept only when the module declares `db` and bound to
+    /// the module: it refuses collections outside `<module>/`.
+    #[cfg(any(test, feature = "core-mint"))]
+    #[must_use]
+    pub fn changes(mut self, changes: Arc<dyn Changes>) -> Self {
+        if self.inner.declared.contains(&Capability::Db.name()) {
+            self.inner.changes = Some(Arc::new(ModuleChanges {
+                module: self.inner.module,
+                changes,
+            }));
         }
         self
     }
@@ -1179,6 +1285,93 @@ mod tests {
             _: ByteRange,
         ) -> BoxFuture<'a, Result<crate::ContentRead, Problem>> {
             Box::pin(async { Err(Problem::core(CoreProblem::NotFound)) })
+        }
+    }
+
+    struct NoChanges;
+
+    impl Changes for NoChanges {
+        fn record<'a>(
+            &'a self,
+            _: &'a mut HouseholdTx,
+            _: &'a str,
+            _: &'a [(crate::GlobalId, crate::ChangeKind)],
+        ) -> BoxFuture<'a, Result<(), Problem>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn state<'a>(
+            &'a self,
+            _: &'a mut HouseholdTx,
+            _: &'a crate::Principal,
+            _: &'a str,
+        ) -> BoxFuture<'a, Result<crate::SyncState, Problem>> {
+            Box::pin(async { Ok(crate::SyncState::new("s")) })
+        }
+
+        fn since<'a>(
+            &'a self,
+            _: &'a mut HouseholdTx,
+            _: &'a crate::Principal,
+            _: &'a str,
+            _: &'a crate::SyncState,
+            _: u32,
+            _: &'a dyn crate::ChangeFilter,
+        ) -> BoxFuture<'a, Result<crate::ChangeSet, Problem>> {
+            Box::pin(async { Err(Problem::core(CoreProblem::CannotCalculateChanges)) })
+        }
+    }
+
+    struct NoTx;
+
+    impl TxSource for NoTx {
+        fn begin<'a>(&'a self, _: &'a TxScope) -> BoxFuture<'a, Result<HouseholdTx, Problem>> {
+            Box::pin(async { Err(Problem::core(CoreProblem::NotReady)) })
+        }
+    }
+
+    #[test]
+    fn changes_accessor_needs_db_capability() {
+        let ctx = |manifest: &Manifest| {
+            ModuleCtxBuilder::new(manifest, serde_json::Value::Null, metrics(manifest.id))
+                .changes(Arc::new(NoChanges))
+                .tx_source(Arc::new(NoTx))
+                .sealer(test_sealer())
+                .household_modules(test_household_modules())
+                .cursors(test_cursors())
+                .build()
+                .unwrap()
+        };
+
+        let error = ctx(&Manifest::new("notes", "0.1.0").contract("^1"))
+            .changes()
+            .map(|_| ())
+            .unwrap_err();
+        assert_eq!(
+            error,
+            CapabilityError::NotDeclared {
+                module: "notes",
+                capability: "db",
+            }
+        );
+        let files = Manifest::new("files", "0.1.0")
+            .contract("^1")
+            .capabilities(&[Capability::Db]);
+        assert!(ctx(&files).changes().is_ok());
+    }
+
+    #[test]
+    fn changes_are_bound_to_the_module() {
+        let changes = ModuleChanges {
+            module: "files",
+            changes: Arc::new(NoChanges),
+        };
+
+        changes.own("files/folder:x").unwrap();
+        changes.own("files/folders").unwrap();
+        for foreign in ["photos/album:x", "filesx/folders", "files", ""] {
+            let problem = changes.own(foreign).unwrap_err();
+            assert_eq!(problem.status(), http::StatusCode::INTERNAL_SERVER_ERROR);
         }
     }
 
