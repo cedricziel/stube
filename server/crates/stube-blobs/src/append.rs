@@ -84,6 +84,18 @@ fn lock(household: HouseholdId, id: Uuid) -> Arc<AsyncMutex<()>> {
     Arc::clone(locks.entry((household, id)).or_default())
 }
 
+/// Drops the lock of an upload nobody else is appending to, so the registry does not grow
+/// with every upload the server has ever seen.
+fn forget(household: HouseholdId, id: Uuid, held: &Arc<AsyncMutex<()>>) {
+    let mut locks = locks()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    // The map and this request are the only holders: nobody is waiting on it.
+    if Arc::strong_count(held) <= 2 {
+        locks.remove(&(household, id));
+    }
+}
+
 /// Appends the body, and completes the upload when `Upload-Complete: ?1`.
 async fn append(
     Extension(handle): Extension<BlobsApiHandle>,
@@ -126,7 +138,8 @@ async fn append(
         })?;
 
     // One append per upload at a time; a second one answers 409 instead of interleaving.
-    let Some(_guard) = lock(scope.household(), id).try_lock_owned().ok() else {
+    let held = lock(scope.household(), id);
+    let Some(guard) = held.clone().try_lock_owned().ok() else {
         return Err(Problem::core(CoreProblem::Conflict));
     };
 
@@ -152,7 +165,28 @@ async fn append(
 
     let household = scope.household();
     let path = crate::staging::staging_path(store.backend().staging_dir(), household, id);
-    let appended = append_body(store, &scope, account, &upload, &path, provided, body).await?;
+    let result = append_locked(
+        store, &scope, account, &upload, &path, provided, complete, body,
+    )
+    .await;
+    drop(guard);
+    forget(scope.household(), id, &held);
+    result
+}
+
+/// The body of an append, run while this request holds the upload's lock.
+#[expect(clippy::too_many_arguments, reason = "the pieces of one request")]
+async fn append_locked(
+    store: &BlobStore,
+    scope: &TxScope,
+    account: AccountId,
+    upload: &crate::upload::Upload,
+    path: &std::path::Path,
+    provided: i64,
+    complete: bool,
+    body: Body,
+) -> Result<Response, Problem> {
+    let appended = append_body(store, scope, account, upload, path, provided, body).await?;
     let offset = provided + i64::try_from(appended).unwrap_or(i64::MAX);
 
     if !complete {
@@ -161,13 +195,13 @@ async fn append(
             [
                 (UPLOAD_OFFSET, number(offset)),
                 (UPLOAD_COMPLETE, HeaderValue::from_static("?0")),
-                (UPLOAD_LIMIT, crate::upload::remaining(store, &upload)),
+                (UPLOAD_LIMIT, crate::upload::remaining(store, upload)),
                 (INTEROP, HeaderValue::from_static(INTEROP_VERSION)),
             ],
         )
             .into_response());
     }
-    complete_upload(store, &scope, account, id, &path, offset, &upload).await
+    complete_upload(store, scope, account, upload.id, path, offset, upload).await
 }
 
 /// Writes the body after `offset`, enforcing the declared length, the size limit and the
