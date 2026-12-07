@@ -162,9 +162,11 @@
   let view = $state.raw<View>({ kind: "loading" });
   let selected = $state<readonly string[]>([]);
   let details = $state(false);
-  /** Each folder's list scroll, so going back shows it where it was left. */
+  /**
+   * Each folder's list scroll, so going back shows it where it was left. The list binds this
+   * folder's entry: it opens there and writes the position back as it scrolls.
+   */
   const scrolled: Record<string, number> = {};
-  let content: HTMLElement | undefined = $state();
 
   async function load(
     folder: string | null,
@@ -256,15 +258,6 @@
     else if (ref) openObject(ref.id, entry.name, ref.mime ?? null);
   }
 
-
-  // A folder's list opens where it was left; a folder not seen before starts at the top.
-  $effect(() => {
-    if (view.kind !== "folder") return;
-    const id = view.folder.id;
-    const list = content?.querySelector<HTMLElement>("[role=listbox]");
-    if (list) list.scrollTop = scrolled[id] ?? 0;
-  });
-
   /** Back on one pane: closes the details, else goes up a folder. */
   function back(): void {
     if (details) details = false;
@@ -287,6 +280,8 @@
     view.kind === "folder" ? [...view.ancestors, view.folder] : [],
   );
   const parent = $derived(trail.at(-2));
+  /** On one pane the header offers Back, to the parent or out of the details. */
+  const canGoBack = $derived(details || parent !== undefined);
   const crumbs: BreadcrumbItem[] = $derived(
     crumbsOf(
       trail,
@@ -743,7 +738,7 @@
   />
   <section class="main">
     <header class="bar">
-      {#if parent ?? details}
+      {#if canGoBack}
         <span class="back">
           <IconButton label="Back" icon="chevron-left" onclick={back} />
         </span>
@@ -855,13 +850,8 @@
       {/if}
     </div>
     <div
-      bind:this={content}
       class="content"
       class:dropping
-      onscrollcapture={(event: Event) => {
-        if (view.kind === "folder" && event.target instanceof HTMLElement)
-          scrolled[view.folder.id] = event.target.scrollTop;
-      }}
       {@attach (el: HTMLElement) => folderTarget(el, dropFolder, dropLabel)}
     >
       {#if view.kind === "loading"}
@@ -875,11 +865,18 @@
       {:else if view.kind === "place"}
         <PlaceList place={view} onopen={openEntry} />
       {:else}
+        {@const folder = view.folder.id}
         <Items
           items={shown}
           label={labelOf(view.folder)}
           view={mode}
           bind:selected
+          bind:scrollTop={
+            () => scrolled[folder] ?? 0,
+            (top) => {
+              scrolled[folder] = top;
+            }
+          }
           {sort}
           {descending}
           {onsort}
