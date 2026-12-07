@@ -400,3 +400,32 @@ async fn create_folder_key_reuse_with_other_body_is_422() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{problem}");
     assert_eq!(problem["type"], "urn:stube:problem:idempotency-key-reused");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn create_folder_below_a_file_is_not_a_folder() {
+    let db = migrated().await;
+    let h = household(db.db(), "A").await;
+    let alice = member(db.db(), h, "member").await;
+    let ctx = context(db.db());
+    let (space, root) = home(&ctx, &alice).await;
+    let file_id = {
+        let mut tx = begin(db.db(), h).await;
+        let id = linked_file(&mut tx, &alice, space, root, "a.txt").await;
+        tx.commit().await.unwrap();
+        id
+    };
+    let app = app(&db, ctx, alice, "test");
+
+    let (status, problem) = call(
+        app,
+        Method::POST,
+        "/api/files/v1/folders",
+        "test",
+        None,
+        Some(&json!({"parent": format!("stube:files:file:{file_id}"), "name": "Nope"}).to_string()),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::CONFLICT, "{problem}");
+    assert_eq!(problem["type"], "urn:stube:problem:files:not-a-folder");
+}

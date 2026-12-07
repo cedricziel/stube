@@ -396,6 +396,9 @@ pub async fn create_in(
     if !chain.is_live() {
         return Err(Problem::core(CoreProblem::NotFound));
     }
+    if chain.node().kind == Kind::File {
+        return Err(not_a_folder());
+    }
     ctx.authz()?
         .access(tx, principal, "edit", &folder(parent))
         .await?
