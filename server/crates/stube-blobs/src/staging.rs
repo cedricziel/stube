@@ -175,6 +175,41 @@ pub struct Staged {
     pub digests: Digests,
 }
 
+/// The staged file at `path`, hashed from scratch: an upload resumed after a restart has
+/// no running hashers, only its bytes.
+///
+/// # Errors
+///
+/// [`StageError::Disk`] when the file cannot be read.
+pub async fn staged_file(path: PathBuf) -> Result<Staged, StageError> {
+    let mut file = tokio::fs::File::open(&path)
+        .await
+        .map_err(StageError::Disk)?;
+    let mut blake3 = blake3::Hasher::new();
+    let mut sha256 = sha2::Sha256::new();
+    let mut len = 0u64;
+    let mut buffer = vec![0; 1024 * 1024];
+    loop {
+        let n = tokio::io::AsyncReadExt::read(&mut file, &mut buffer)
+            .await
+            .map_err(StageError::Disk)?;
+        if n == 0 {
+            break;
+        }
+        blake3.update(&buffer[..n]);
+        sha256.update(&buffer[..n]);
+        len = len.saturating_add(n as u64);
+    }
+    Ok(Staged {
+        path,
+        len,
+        digests: Digests {
+            blake3: BlobHash::from_bytes(*blake3.finalize().as_bytes()),
+            sha256: sha256.finalize().into(),
+        },
+    })
+}
+
 impl Staged {
     /// Deletes the staging file; a file already gone is not an error.
     ///

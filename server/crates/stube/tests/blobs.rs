@@ -1374,3 +1374,194 @@ async fn a_quota_failed_creation_retry_repeats_the_quota_failure() {
     );
     assert_eq!(fx.upload_count().await, 1);
 }
+
+impl Fixture {
+    /// Creates an empty upload of `length` bytes (or unknown), returning its id.
+    fn open_upload(&self, length: Option<usize>) -> String {
+        let mut headers = vec![("Upload-Complete", "?0".to_owned())];
+        if let Some(length) = length {
+            headers.push(("Upload-Length", length.to_string()));
+        }
+        let reply = self.send_body(&self.alice, "POST", "/api/v1/uploads", &headers, None);
+        assert_eq!(reply.status, 201, "{}", reply.text());
+        Fixture::created_id(&reply)
+    }
+
+    /// One append at `offset`, optionally completing.
+    fn patch(&self, id: &str, offset: usize, body: &str, complete: bool) -> Reply {
+        let mut headers = vec![
+            ("Content-Type", "application/partial-upload".to_owned()),
+            ("Upload-Offset", offset.to_string()),
+        ];
+        if complete {
+            headers.push(("Upload-Complete", "?1".to_owned()));
+        }
+        self.send_body(
+            &self.alice,
+            "PATCH",
+            &format!("/api/v1/uploads/{id}"),
+            &headers,
+            Some(body),
+        )
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn append_advances_offset() {
+    let fx = Fixture::new().await;
+    let id = fx.open_upload(Some(11));
+
+    let first = fx.patch(&id, 0, "hello ", false);
+    assert_eq!(first.status, 204, "{}", first.text());
+    assert_eq!(first.header("upload-offset"), Some("6"));
+    assert_eq!(first.header("upload-complete"), Some("?0"));
+
+    let second = fx.patch(&id, 6, "world", true);
+    assert_eq!(second.status, 201, "{}", second.text());
+    let doc: serde_json::Value = serde_json::from_slice(&second.body).unwrap();
+    assert_eq!(
+        doc["blake3"],
+        blake3::hash(b"hello world").to_hex().to_string()
+    );
+    assert_eq!(doc["size"], 11);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn append_with_wrong_offset_is_409_with_expected_and_provided_offset() {
+    let fx = Fixture::new().await;
+    let id = fx.open_upload(Some(11));
+
+    let reply = fx.patch(&id, 5, "hello", false);
+
+    assert_eq!(reply.status, 409, "{}", reply.text());
+    let doc: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
+    assert_eq!(
+        doc["type"],
+        "https://iana.org/assignments/http-problem-types#mismatching-upload-offset"
+    );
+    assert_eq!(doc["expected-offset"], 0);
+    assert_eq!(doc["provided-offset"], 5);
+    // The upload still starts where it did.
+    let head = fx.send(&fx.alice, "HEAD", &format!("/api/v1/uploads/{id}"), &[]);
+    assert_eq!(head.header("upload-offset"), Some("0"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn append_with_wrong_media_type_is_415() {
+    let fx = Fixture::new().await;
+    let id = fx.open_upload(Some(5));
+
+    let reply = fx.send_body(
+        &fx.alice,
+        "PATCH",
+        &format!("/api/v1/uploads/{id}"),
+        &[
+            ("Content-Type", "application/octet-stream".to_owned()),
+            ("Upload-Offset", "0".to_owned()),
+        ],
+        Some("hello"),
+    );
+
+    assert_eq!(reply.status, 415, "{}", reply.text());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn append_past_declared_length_is_400_with_upload_complete_false() {
+    let fx = Fixture::new().await;
+    let id = fx.open_upload(Some(3));
+
+    let reply = fx.patch(&id, 0, "hello", false);
+
+    assert_eq!(reply.status, 400, "{}", reply.text());
+    assert!(reply.text().contains("inconsistent-upload-length"));
+    assert_eq!(reply.header("upload-complete"), Some("?0"));
+    // Nothing was acknowledged: HEAD still reports zero and a clean append completes.
+    let head = fx.send(&fx.alice, "HEAD", &format!("/api/v1/uploads/{id}"), &[]);
+    assert_eq!(head.header("upload-offset"), Some("0"));
+    let done = fx.patch(&id, 0, "abc", true);
+    assert_eq!(done.status, 201, "{}", done.text());
+    let doc: serde_json::Value = serde_json::from_slice(&done.body).unwrap();
+    assert_eq!(doc["blake3"], blake3::hash(b"abc").to_hex().to_string());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn staged_bytes_beyond_recorded_offset_are_truncated_on_next_access() {
+    let fx = Fixture::new().await;
+    let id = fx.open_upload(Some(11));
+    let staging = fx
+        .dir
+        .path()
+        .join("data/staging")
+        .join(fx.household.uuid().to_string())
+        .join(format!("{id}.part"));
+    std::fs::create_dir_all(staging.parent().unwrap()).unwrap();
+    std::fs::write(&staging, b"garbage").unwrap();
+
+    let done = fx.patch(&id, 0, "hello world", true);
+
+    assert_eq!(done.status, 201, "{}", done.text());
+    let doc: serde_json::Value = serde_json::from_slice(&done.body).unwrap();
+    assert_eq!(
+        doc["blake3"],
+        blake3::hash(b"hello world").to_hex().to_string()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn upload_resumed_after_restart_has_correct_blake3() {
+    let fx = Fixture::new().await;
+    let id = fx.open_upload(None);
+
+    // Each append opens the staging file afresh, as a restarted server would.
+    let first = fx.patch(&id, 0, "hello ", false);
+    assert_eq!(first.status, 204, "{}", first.text());
+    let done = fx.patch(&id, 6, "world", true);
+
+    assert_eq!(done.status, 201, "{}", done.text());
+    let doc: serde_json::Value = serde_json::from_slice(&done.body).unwrap();
+    assert_eq!(
+        doc["blake3"],
+        blake3::hash(b"hello world").to_hex().to_string()
+    );
+    assert_eq!(doc["size"], 11);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn concurrent_append_is_409_conflict() {
+    let fx = Fixture::new().await;
+    let id = fx.open_upload(None);
+    let addr = fx.addr.clone();
+    let token = fx.alice.1.clone();
+    // A first append that sends part of its body and then waits: it holds the upload's
+    // lock while the server is still reading.
+    let mut slow = tokio::net::TcpStream::connect(&addr).await.unwrap();
+    let head = format!(
+        "PATCH /api/v1/uploads/{id} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\
+         Content-Type: application/partial-upload\r\nUpload-Offset: 0\r\n\
+         Content-Length: 200000\r\nAuthorization: Bearer {token}\r\n\r\n"
+    );
+    tokio::io::AsyncWriteExt::write_all(&mut slow, head.as_bytes())
+        .await
+        .unwrap();
+    tokio::io::AsyncWriteExt::write_all(&mut slow, &vec![7u8; 64 * 1024])
+        .await
+        .unwrap();
+    tokio::io::AsyncWriteExt::flush(&mut slow).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(150)).await;
+
+    let second = fx.patch(&id, 0, "x", false);
+    assert_eq!(second.status, 409, "{}", second.text());
+    assert!(second.text().contains("urn:stube:problem:conflict"));
+
+    // The first append still finishes, and its bytes are the upload's.
+    tokio::io::AsyncWriteExt::write_all(&mut slow, &vec![7u8; 200_000 - 64 * 1024])
+        .await
+        .unwrap();
+    let mut raw = Vec::new();
+    tokio::io::AsyncReadExt::read_to_end(&mut slow, &mut raw)
+        .await
+        .unwrap();
+    let reply = split_response(&raw);
+    assert_eq!(reply.status, 204, "{}", reply.text());
+    assert_eq!(reply.header("upload-offset"), Some("200000"));
+}
