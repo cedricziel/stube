@@ -88,6 +88,12 @@ pub(crate) fn shared_services(
     let household_modules: Arc<dyn HouseholdModules> =
         Arc::new(HouseholdModulesStore::new(db.clone(), availability));
     let authz: Arc<dyn Authz> = Arc::new(authz);
+    let event_types = Arc::new(event_types);
+    // A blob read publishes `blob.corrupted` in its own transaction.
+    blobs.set_events(Arc::new(ModuleEvents::new(
+        stube_sdk::CORE_ID,
+        Arc::clone(&event_types),
+    )));
     let changes = Arc::new(PgChanges::new(
         Arc::clone(&sealer),
         Arc::new(AuthzEpoch::new(Arc::clone(&authz))),
@@ -107,7 +113,7 @@ pub(crate) fn shared_services(
         cursors,
         blobs,
         changes,
-        event_types: Arc::new(event_types),
+        event_types,
         content,
     }
 }

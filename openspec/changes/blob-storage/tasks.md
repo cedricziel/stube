@@ -43,8 +43,8 @@ Each numbered group is one PR of under ~500 changed lines. This is change 7, and
 - [x] 6.1 Implement `Blobs::read` and `GET`/`HEAD /api/v1/blobs/{blake3}?via=` (`streaming`, `extra_scopes: [core:read]`, OpenAPI); prove with `get_blob_via_viewable_owner_returns_bytes_etag_and_stube_blake3`, `get_blob_without_view_on_via_is_404_identical_to_unknown_hash`, `claim_alone_does_not_allow_read` and `via_of_disabled_module_is_404`
 - [x] 6.2 Add Range and If-Range handling; prove with `range_request_returns_206_with_content_range`, `unsatisfiable_range_returns_416_range_not_satisfiable` and `multiple_ranges_return_full_200`
 - [x] 6.3 Add conditional and digest headers; prove with `if_none_match_returns_304` and `want_repr_digest_adds_sha256_repr_digest`
-- [ ] 6.4 Add full-read verification with the last chunk held back; prove with `full_read_of_altered_object_aborts_before_last_byte_and_marks_corrupt` and `slow_reader_keeps_server_buffer_bounded`
-- [ ] 6.5 Return 500 `blobs:blob-corrupted` for corrupt blobs; prove with `reading_corrupt_blob_returns_500_blob_corrupted`
+- [x] 6.4 Add full-read verification with the last chunk held back; prove with `full_read_of_altered_object_aborts_before_last_byte_and_marks_corrupt` and `slow_reader_keeps_server_buffer_bounded`
+- [x] 6.5 Return 500 `blobs:blob-corrupted` for corrupt blobs; prove with `reading_corrupt_blob_returns_500_blob_corrupted`
 
 ## 7. Check before upload
 

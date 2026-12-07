@@ -143,6 +143,23 @@ impl Fixture {
         hash
     }
 
+    /// Moves `hash` to `state`, as a failed verification or a scrub would.
+    async fn set_state(&self, hash: &str, state: &str) {
+        let mut tx = household_tx(&self.db, self.household).await;
+        stube_sdk::db::sqlx::query(
+            "UPDATE core.blobs SET state = $3, pending_since = \
+               CASE WHEN $3 = 'pending' THEN now() ELSE NULL END \
+             WHERE household_id = $1 AND hash = decode($2, 'hex')",
+        )
+        .bind(self.household)
+        .bind(hash)
+        .bind(state)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
     /// One request as `(account, bearer)`, with `headers` added.
     fn send(
         &self,
@@ -555,5 +572,29 @@ async fn want_repr_digest_adds_sha256_repr_digest() {
     assert_eq!(
         reply.header("repr-digest"),
         Some(format!("sha-256=:{digest}:").as_str())
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn reading_corrupt_blob_returns_500_blob_corrupted() {
+    let fx = Fixture::new().await;
+    let note = Fixture::note();
+    let hash = fx.seed(&note, b"altered on disk").await;
+    fx.set_state(&hash, "corrupt").await;
+
+    let reply = fx.send(
+        &fx.alice,
+        "GET",
+        &format!("/api/v1/blobs/{hash}?via={note}"),
+        &[],
+    );
+
+    assert_eq!(reply.status, 500, "{}", reply.text());
+    assert!(
+        reply
+            .text()
+            .contains("urn:stube:problem:blobs:blob-corrupted"),
+        "{}",
+        reply.text()
     );
 }

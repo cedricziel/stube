@@ -2,12 +2,14 @@
 //! decision 5, steps 3 to 5): decide under the per-blob advisory lock, publish without
 //! any lock or transaction, then finish.
 
-use std::sync::Arc;
+use std::fmt;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use object_store::{ObjectStoreExt, PutPayload, WriteMultipart};
 use sqlx::PgConnection;
 use stube_db::{Db, ModuleTxSource};
+use stube_sdk::events::{Events, NewEvent};
 use stube_sdk::scope::{HouseholdTx, TxScope, TxSource};
 use stube_sdk::{AccountId, BlobError, BlobHash, BlobMeta, GlobalId, HouseholdId};
 use time::OffsetDateTime;
@@ -56,11 +58,22 @@ pub struct BlobStore {
     inner: Arc<Inner>,
 }
 
-#[derive(Debug)]
 struct Inner {
     tx: ModuleTxSource,
     backend: Backend,
     settings: StoreSettings,
+    /// The core's event service, for `blob.corrupted`; set once the host built it.
+    events: OnceLock<Arc<dyn Events>>,
+}
+
+impl fmt::Debug for Inner {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Inner")
+            .field("backend", &self.backend)
+            .field("settings", &self.settings)
+            .field("events", &self.events.get().is_some())
+            .finish_non_exhaustive()
+    }
 }
 
 /// One commit: content staged for `household`, with `reserved` bytes reserved for it at
@@ -109,6 +122,7 @@ impl BlobStore {
                 tx: ModuleTxSource::core(db),
                 backend,
                 settings,
+                events: OnceLock::new(),
             }),
         }
     }
@@ -123,6 +137,11 @@ impl BlobStore {
     #[must_use]
     pub fn backend(&self) -> &Backend {
         &self.inner.backend
+    }
+
+    /// Publishes `blob.corrupted` through `events`; later calls change nothing.
+    pub fn set_events(&self, events: Arc<dyn Events>) {
+        let _ = self.inner.events.set(events);
     }
 
     /// A transaction bound to `scope`'s household, on the core tables.
@@ -286,6 +305,61 @@ impl BlobStore {
                 stored.size, staged.len
             )))
         }
+    }
+
+    /// Marks `hash` corrupt after a read found its object altered, and publishes
+    /// `dev.stube.core.blob.corrupted` with the owners that referenced it. A row that is
+    /// no longer `present` (healed or collected meanwhile) is left alone.
+    pub(crate) async fn corrupt(
+        &self,
+        household: HouseholdId,
+        hash: &BlobHash,
+    ) -> Result<(), BlobError> {
+        let scope = TxScope::for_job(household, "core.blobs.read");
+        let mut tx = self.begin(&scope).await?;
+        let size: Option<i64> = sqlx::query_scalar(
+            "UPDATE core.blobs SET state = 'corrupt', pending_since = NULL \
+             WHERE household_id = $1 AND hash = $2 AND state = 'present' RETURNING size",
+        )
+        .bind(household.uuid())
+        .bind(hash.as_bytes().as_slice())
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(backend)?;
+        let Some(size) = size else {
+            return tx.commit().await.map_err(problem);
+        };
+        if let Some(events) = self.inner.events.get() {
+            let owners: Vec<String> = sqlx::query_as::<_, (String, String, uuid::Uuid)>(
+                "SELECT owner_module, owner_type, owner_id FROM core.blob_refs \
+                 WHERE household_id = $1 AND hash = $2",
+            )
+            .bind(household.uuid())
+            .bind(hash.as_bytes().as_slice())
+            .fetch_all(tx.conn())
+            .await
+            .map_err(backend)?
+            .into_iter()
+            .filter_map(|(module, ty, id)| GlobalId::from_parts(&module, &ty, id).ok())
+            .map(|owner| owner.to_string())
+            .collect();
+            let data = serde_json::json!({
+                "blake3": hash.to_string(),
+                "size": size,
+                "state": "corrupt",
+                "owners": owners,
+            })
+            .to_string();
+            let subject = GlobalId::from_parts(stube_sdk::CORE_ID, "household", household.uuid())
+                .map_err(|e| BlobError::Backend(e.to_string()))?;
+            if let Err(error) = events
+                .publish(&mut tx, NewEvent::new(crate::BLOB_CORRUPTED, subject, data))
+                .await
+            {
+                tracing::warn!(%household, %hash, %error, "could not publish blob.corrupted");
+            }
+        }
+        tx.commit().await.map_err(problem)
     }
 
     /// Gives up a commit whose publish failed: under the blob's lock, deletes the

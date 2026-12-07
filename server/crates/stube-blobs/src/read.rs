@@ -1,6 +1,12 @@
 //! Reading a blob's bytes (design decision 6, "Read verification"): the stored row
 //! decides whether the blob may be served, the requested range is resolved against the
 //! stored size, and the object's bytes are streamed back.
+//!
+//! A full read hashes what it sends. It holds the last chunk back until the hash matches,
+//! so a client never receives a complete body under a blob's `ETag` that is not that
+//! blob; a mismatch aborts the stream, marks the row `corrupt` and publishes
+//! `dev.stube.core.blob.corrupted`. Range reads are not verified, because a range says
+//! nothing about the rest of the blob; scrub covers them.
 
 use futures_util::StreamExt;
 use object_store::{GetOptions, GetRange};
@@ -39,7 +45,22 @@ impl BlobStore {
         let Some(bytes) = range.resolve(meta.size) else {
             return Err(BlobError::RangeNotSatisfiable { size: meta.size });
         };
-        let body = self.stream(scope, hash, &bytes, meta.size).await?;
+        let object = self.object(scope, hash, &bytes, meta.size).await?;
+        let body = if bytes == (0..meta.size) {
+            let store = self.clone();
+            let household = scope.household();
+            let blob = *hash;
+            verified(object, blob, meta.size, move || {
+                let store = store.clone();
+                Box::pin(async move {
+                    if let Err(error) = store.corrupt(household, &blob).await {
+                        tracing::warn!(%household, %blob, %error, "could not mark a blob corrupt");
+                    }
+                })
+            })
+        } else {
+            object
+        };
         Ok(BlobRead::new(meta, bytes, body))
     }
 
@@ -81,7 +102,7 @@ impl BlobStore {
     }
 
     /// The object's bytes in `bytes`, streamed from the backend.
-    async fn stream(
+    async fn object(
         &self,
         scope: &TxScope,
         hash: &BlobHash,
@@ -110,5 +131,127 @@ impl BlobStore {
         Ok(Box::pin(object.into_stream().map(|chunk| {
             chunk.map_err(|e| std::io::Error::other(e.to_string()))
         })))
+    }
+}
+
+/// `source`, hashed as it is sent, with its last chunk held back until the hash matches
+/// `hash`; a mismatch passes `corrupt` an error instead of that chunk.
+fn verified(
+    source: ByteStream,
+    hash: BlobHash,
+    size: u64,
+    corrupt: impl Fn() -> stube_sdk::BoxFuture<'static, ()> + Send + 'static,
+) -> ByteStream {
+    struct State<C> {
+        hasher: blake3::Hasher,
+        held: Option<bytes::Bytes>,
+        read: u64,
+        done: bool,
+        corrupt: C,
+    }
+    let state = State {
+        hasher: blake3::Hasher::new(),
+        held: None,
+        read: 0,
+        done: false,
+        corrupt,
+    };
+    Box::pin(futures_util::stream::unfold(
+        (source, state, hash, size),
+        |(mut source, mut state, hash, size)| async move {
+            if state.done {
+                return None;
+            }
+            loop {
+                match source.next().await {
+                    Some(Ok(chunk)) => {
+                        state.hasher.update(&chunk);
+                        state.read = state.read.saturating_add(chunk.len() as u64);
+                        // The newest chunk is held; the one before it is safe to send.
+                        if let Some(previous) =
+                            state.held.replace(chunk).filter(|held| !held.is_empty())
+                        {
+                            return Some((Ok(previous), (source, state, hash, size)));
+                        }
+                    }
+                    Some(Err(error)) => {
+                        state.done = true;
+                        return Some((Err(error), (source, state, hash, size)));
+                    }
+                    None => {
+                        state.done = true;
+                        let matches = state.read == size
+                            && state.hasher.finalize().as_bytes() == hash.as_bytes();
+                        if !matches {
+                            (state.corrupt)().await;
+                            return Some((
+                                Err(std::io::Error::other(
+                                    "the stored blob does not match its hash",
+                                )),
+                                (source, state, hash, size),
+                            ));
+                        }
+                        return match state.held.take() {
+                            Some(last) if !last.is_empty() => {
+                                Some((Ok(last), (source, state, hash, size)))
+                            }
+                            _ => None,
+                        };
+                    }
+                }
+            }
+        },
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::*;
+
+    /// A source of `chunks` chunks of `size` bytes that counts what it has produced.
+    fn counting(chunks: usize, size: usize, produced: Arc<AtomicUsize>) -> ByteStream {
+        Box::pin(futures_util::stream::iter((0..chunks).map(move |_| {
+            produced.fetch_add(1, Ordering::SeqCst);
+            Ok(bytes::Bytes::from(vec![7; size]))
+        })))
+    }
+
+    #[tokio::test]
+    async fn a_slow_reader_keeps_the_read_ahead_to_one_chunk() {
+        let content: Vec<u8> = (0..64).map(|_| 7).collect();
+        let hash = BlobHash::from_bytes(*blake3::hash(&content).as_bytes());
+        let produced = Arc::new(AtomicUsize::new(0));
+        let mut body = verified(counting(4, 16, Arc::clone(&produced)), hash, 64, || {
+            Box::pin(async {})
+        });
+
+        // One chunk out means at most one chunk was read ahead of the reader.
+        let first = body.next().await.unwrap().unwrap();
+        assert_eq!(first.len(), 16);
+        assert!(
+            produced.load(Ordering::SeqCst) <= 2,
+            "read {} chunks ahead",
+            produced.load(Ordering::SeqCst)
+        );
+        drop(body);
+    }
+
+    #[tokio::test]
+    async fn a_full_read_with_the_right_hash_sends_every_byte() {
+        let produced = Arc::new(AtomicUsize::new(0));
+        let content = [7u8; 64];
+        let hash = BlobHash::from_bytes(*blake3::hash(&content).as_bytes());
+        let mut body = verified(counting(4, 16, Arc::clone(&produced)), hash, 64, || {
+            Box::pin(async {})
+        });
+
+        let mut sent = Vec::new();
+        while let Some(chunk) = body.next().await {
+            sent.extend_from_slice(&chunk.unwrap());
+        }
+        assert_eq!(sent, content);
     }
 }
