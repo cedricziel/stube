@@ -222,6 +222,9 @@ pub enum StartupError {
     /// The blob backend or staging directory cannot be used.
     #[error("blob storage {0}")]
     Blobs(#[from] stube_blobs::BackendError),
+    /// A search embedding space cannot be indexed.
+    #[error("search: {0}")]
+    Search(#[from] stube_search::SpacesError),
 }
 
 /// Runs the core part of startup after the listener is bound (database, role,
