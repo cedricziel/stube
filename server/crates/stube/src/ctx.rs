@@ -12,12 +12,14 @@ use stube_db::household_modules::{HouseholdModulesStore, ModuleAvailability};
 use stube_db::settings::SettingsStore;
 use stube_gateway::{AuthzEpoch, PgChanges, SealedCursors};
 use stube_jobs::events::{EventTypes, ModuleEvents};
+use stube_jobs::{KindRegistry, ModuleJobs};
 use stube_sdk::authz::Authz;
 use stube_sdk::blobs::Blobs;
 use stube_sdk::contributions::{AllContributions, ContributionError};
 use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics};
 use stube_sdk::events::Events;
 use stube_sdk::household_modules::HouseholdModules;
+use stube_sdk::jobs::Jobs;
 use stube_sdk::scratch::Scratch;
 use stube_sdk::sealer::Sealer;
 use stube_sdk::{
@@ -55,6 +57,12 @@ pub(crate) struct SharedServices {
     pub(crate) content: ContentService,
     /// The object resolver service behind `POST /objects/resolve`.
     pub(crate) objects: crate::objects::Api,
+    /// Every job kind, for modules declaring `jobs` and the export jobs.
+    pub(crate) kind_registry: Arc<KindRegistry>,
+    /// The export service behind `/exports` and its jobs, once the core built it.
+    pub(crate) exports: Option<crate::exports::Api>,
+    /// Every module's context for its exporter, filled as modules start.
+    pub(crate) export_contexts: crate::exports::Contexts,
     /// The per-module scratch directories, for modules declaring `scratch`.
     pub(crate) scratch: Arc<crate::scratch::ScratchRoot>,
 }
@@ -73,6 +81,10 @@ pub(crate) struct Engines {
 /// Builds the services for the modules in `registry` from what core startup built: the
 /// household-module store needs every compiled-in module and whether the instance enables
 /// it, and the content service needs the `contributions`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "building every core service in one sequence keeps their order visible"
+)]
 pub(crate) fn shared_services(
     started: crate::startup::Started,
     registry: &Registry,
@@ -140,12 +152,42 @@ pub(crate) fn shared_services(
         db.clone(),
     );
     let content = ContentService::new(
-        contributions,
+        Arc::clone(&contributions),
         &registry.manifests(),
         Arc::clone(&household_modules),
         Arc::clone(&authz),
         db.clone(),
         &metrics,
+    );
+    let kind_registry = Arc::new(KindRegistry::from_contributions(&contributions, |id| {
+        registry
+            .manifests()
+            .iter()
+            .find(|manifest| manifest.id == id)
+            .is_some_and(|manifest| manifest.default_enabled)
+    }));
+    let jobs: Arc<dyn Jobs> = Arc::new(ModuleJobs::new(
+        stube_sdk::CORE_ID,
+        Arc::clone(&kind_registry),
+    ));
+    let export_modules = modules
+        .iter()
+        .map(|module| crate::exports::ExportModule {
+            id: module.id,
+            version: module.version,
+            instance_enabled: module.instance_enabled,
+        })
+        .collect();
+    let export_contexts = crate::exports::Contexts::default();
+    let exports = crate::exports::Api::new(
+        db.clone(),
+        Arc::new(blobs.for_module(stube_sdk::CORE_ID, Arc::clone(&authz))),
+        jobs,
+        Arc::clone(&authz),
+        Arc::clone(&contributions),
+        export_modules,
+        env!("CARGO_PKG_VERSION").to_owned(),
+        export_contexts.clone(),
     );
     SharedServices {
         db,
@@ -163,6 +205,9 @@ pub(crate) fn shared_services(
         event_types,
         content,
         objects,
+        kind_registry,
+        exports: Some(exports),
+        export_contexts,
         scratch,
     }
 }
@@ -236,6 +281,15 @@ pub(crate) fn module_ctx(
         Arc::new(ModuleEvents::new(
             manifest.id,
             Arc::clone(&services.event_types),
+        )),
+    )
+    // Registered only when the manifest declares `jobs`; bound to this module, so it
+    // enqueues only its own kinds.
+    .service::<dyn Jobs>(
+        Capability::Jobs,
+        Arc::new(ModuleJobs::new(
+            manifest.id,
+            Arc::clone(&services.kind_registry),
         )),
     );
     if let Some(scratch) = services.scratch.for_module(manifest.id) {
@@ -341,6 +395,7 @@ mod tests {
         registry.provide(Capability::Db);
         registry.provide(Capability::Authz);
         registry.provide(Capability::Events);
+        registry.provide(Capability::Jobs);
         registry.provide(Capability::Mcp);
         registry
             .register_core(Box::new(crate::server::core_module(
@@ -349,6 +404,7 @@ mod tests {
                 &stube_blobs::api::BlobsApiHandle::default(),
                 &crate::household_modules::ApiHandle::default(),
                 &crate::settings::ApiHandle::default(),
+                &crate::exports::ApiHandle::default(),
                 &stube_authz::http::ApiHandle::default(),
                 &crate::objects::ApiHandle::default(),
                 stube_blobs::BlobsConfig::default().max_upload_size.0,
@@ -401,6 +457,9 @@ mod tests {
             event_types: Arc::new(event_types),
             content,
             objects,
+            kind_registry: Arc::new(stube_jobs::KindRegistry::default()),
+            exports: None,
+            export_contexts: crate::exports::Contexts::default(),
             scratch: Arc::new(crate::scratch::ScratchRoot::empty()),
         };
 
@@ -588,6 +647,9 @@ mod tests {
             event_types: Arc::new(stube_jobs::events::EventTypes::default()),
             content,
             objects,
+            kind_registry: Arc::new(stube_jobs::KindRegistry::default()),
+            exports: None,
+            export_contexts: crate::exports::Contexts::default(),
             scratch: Arc::new(crate::scratch::ScratchRoot::empty()),
         };
         let scope = TxScope::for_job(h, "test");

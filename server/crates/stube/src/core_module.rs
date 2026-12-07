@@ -162,6 +162,7 @@ impl Module for CoreModule {
                 Capability::Db,
                 Capability::Authz,
                 Capability::Events,
+                Capability::Jobs,
                 Capability::Mcp,
             ])
     }

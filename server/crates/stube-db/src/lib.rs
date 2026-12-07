@@ -31,7 +31,7 @@ pub(crate) const CORE_DB_0001: Migration = Migration {
     sql: include_str!("../migrations/0001_tenancy.sql"),
 };
 
-static CORE_DB_MIGRATIONS: [Migration; 4] = [
+static CORE_DB_MIGRATIONS: [Migration; 5] = [
     CORE_DB_0001,
     Migration {
         version: 2,
@@ -47,6 +47,11 @@ static CORE_DB_MIGRATIONS: [Migration; 4] = [
         version: 4,
         name: "settings",
         sql: include_str!("../migrations/0004_settings.sql"),
+    },
+    Migration {
+        version: 5,
+        name: "exports",
+        sql: include_str!("../migrations/0005_exports.sql"),
     },
 ];
 

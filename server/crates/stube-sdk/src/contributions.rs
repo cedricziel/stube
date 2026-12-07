@@ -7,6 +7,7 @@ use std::fmt;
 
 use crate::content::{ContentSource, ContentSourceValidator};
 use crate::events::{EventSubscriber, EventSubscriberValidator, EventType, EventTypeValidator};
+use crate::exports::{Exporter, ExporterValidator, Importer};
 use crate::jobs::{JobKind, JobKindValidator, RecurringJob, RecurringJobValidator};
 use crate::module::{Capability, Manifest};
 use crate::objects::{ObjectResolver, ObjectResolverValidator};
@@ -177,6 +178,8 @@ impl Validators {
         validators.insert::<EventSubscriber>(Box::new(EventSubscriberValidator));
         validators.insert::<Box<dyn ContentSource>>(Box::new(ContentSourceValidator));
         validators.insert::<Box<dyn ObjectResolver>>(Box::new(ObjectResolverValidator));
+        validators.insert::<Box<dyn Exporter>>(Box::new(ExporterValidator));
+        validators.insert::<Box<dyn Importer>>(Box::new(ExporterValidator));
         validators.insert::<SearchSource>(Box::new(SearchSourceValidator));
         validators.insert::<SettingsSchema>(Box::new(SettingsSchemaValidator));
         validators

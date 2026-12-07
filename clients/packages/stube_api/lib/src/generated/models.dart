@@ -155,6 +155,17 @@ class CheckResponse {
   };
 }
 
+/// The body of `POST /exports`.
+class CreateExport {
+  const CreateExport({required this.scope});
+
+  factory CreateExport.fromJson(Map<String, dynamic> json) =>
+      CreateExport(scope: ExportScope.fromJson(json['scope'] as String));
+
+  final ExportScope scope;
+  Map<String, dynamic> toJson() => {'scope': scope.toJson()};
+}
+
 /// A link as its creation returns it: the only time the token appears.
 class CreatedLink {
   const CreatedLink({
@@ -293,6 +304,46 @@ class DiscoveryModule {
     'id': id,
     if (protocols != null) 'protocols': protocols!.map((item) => item).toList(),
     'version': version,
+  };
+}
+
+/// What an export covers.
+enum ExportScope {
+  household('household'),
+  account('account');
+
+  const ExportScope(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static ExportScope fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () => throw FormatException('Unknown ExportScope: $value'),
+  );
+
+  /// Encodes the wire value.
+  String toJson() => wire;
+}
+
+/// What `POST` and `GET /exports/{id}` answer.
+class ExportSummary {
+  const ExportSummary({this.download, required this.id, required this.status});
+
+  factory ExportSummary.fromJson(Map<String, dynamic> json) => ExportSummary(
+    download: json['download'] == null ? null : json['download'] as String,
+    id: json['id'] as String,
+    status: json['status'] as String,
+  );
+
+  final String? download;
+  final String id;
+  final String status;
+  Map<String, dynamic> toJson() => {
+    if (download != null) 'download': download!,
+    'id': id,
+    'status': status,
   };
 }
 
