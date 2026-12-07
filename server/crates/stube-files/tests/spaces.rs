@@ -28,6 +28,17 @@ async fn list(ctx: &ModuleCtx, principal: &Principal) -> Vec<Space> {
     spaces::list(ctx, principal).await.unwrap()
 }
 
+/// The listing without its states, which are opaque and differ per call.
+fn without_state(spaces: Vec<Space>) -> Vec<Space> {
+    spaces
+        .into_iter()
+        .map(|s| Space {
+            state: String::new(),
+            ..s
+        })
+        .collect()
+}
+
 /// The labels a client shows: the name, or "Home" for a home space.
 fn labels(spaces: &[Space]) -> Vec<&str> {
     spaces
@@ -71,12 +82,15 @@ async fn first_listing_creates_home_once_under_concurrency() {
         );
     }
     // Both requests saw the same home, and the database holds exactly one.
-    assert_eq!(first, second);
+    assert_eq!(without_state(first.clone()), without_state(second));
     let rows = space_rows(&db, h).await;
     assert_eq!(rows.len(), 1, "{rows:?}");
 
     // A later call reuses it.
-    assert_eq!(list(&ctx, &alice).await, first);
+    assert_eq!(
+        without_state(list(&ctx, &alice).await),
+        without_state(first)
+    );
 }
 
 #[tokio::test]

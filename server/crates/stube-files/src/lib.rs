@@ -2,6 +2,7 @@
 //! and the web desktop. The web UI lives in `web/`.
 
 pub mod authz;
+pub mod changes;
 pub mod config;
 pub mod download;
 pub mod folders;
@@ -59,6 +60,9 @@ impl Module for Files {
             contributions.add(route);
         }
         for route in uploads::routes() {
+            contributions.add(route);
+        }
+        for route in changes::routes() {
             contributions.add(route);
         }
         Ok(())

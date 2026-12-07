@@ -103,9 +103,9 @@ Requires: jobs-and-events group 11 ("Event outbox"), jobs-and-events group 21 ("
 
 Requires: api-gateway group 12 ("Changes (scope `server`)"), api-gateway group 19 ("Permission epoch for /changes (scope `server`)"), authorization group 3 ("Tuple store, RLS and writes").
 
-- [ ] 13.1 Record changes per space for every mutation (node only, cross-space moves as destroyed/created); prove with `upload_and_rename_appear_as_created_and_updated`, `cross_space_move_is_destroyed_and_created` and `trashing_big_folder_records_one_change`
-- [ ] 13.2 Implement `GET /spaces/{id}/changes` and the `state` in listings; prove with `changes_of_invisible_space_is_not_found`, `state_before_share_is_410` and `large_copy_never_exceeds_500_changes_per_transaction`
-- [ ] 13.3 Implement `FilesChangeFilter` (`visible` = current `view`; `was_visible` = true for existing trashed or moved-out nodes, `check_removed(view)` for deleted ones); prove with `trashed_file_is_destroyed_for_space_member`, `moved_out_file_is_destroyed_for_space_member` and `deleted_file_never_visible_is_not_reported`
+- [x] 13.1 Record changes per space: `changes::record` is the one call a mutating transaction makes, node only, a cross-space move as `destroyed` in the old and `created` in the new collection, at most 500 entries per transaction; prove with `created_and_updated_are_recorded_in_the_space_collection`, `cross_space_move_is_destroyed_and_created` and `trashing_big_folder_records_one_change` (amended: the upload, move and trash routes are groups 8, 10 and 11 and call this recorder; their own tests carry the wiring)
+- [x] 13.2 Implement `GET /spaces/{id}/changes` and the `state` in the space and folder listings; prove with `changes_of_invisible_space_is_not_found`, `state_before_share_is_410`, `folder_listing_carries_the_space_state` and `large_copy_never_exceeds_500_changes_per_transaction`
+- [x] 13.3 Implement `FilesChangeFilter` (`visible` = current `view`; `was_visible` = true for existing trashed or moved-out nodes, `check_removed(view)` for deleted ones); prove with `trashed_file_is_destroyed_for_space_member`, `moved_out_file_is_destroyed_for_space_member` and `deleted_file_never_visible_is_not_reported`
 
 ## 14. Sharing and link principals
 

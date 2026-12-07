@@ -12,6 +12,7 @@ pub fn types() -> [AuthzTypeDef; 3] {
     [
         AuthzTypeDef::new("folder")
             .relation("parent", [S::type_("files/folder")])
+            .structural_relation("parent")
             .relation("owner", [S::ACCOUNT])
             .relation("editor", S::SHAREES)
             .relation("viewer", S::SHAREES_AND_LINK)
@@ -24,6 +25,7 @@ pub fn types() -> [AuthzTypeDef; 3] {
             .share_role("editor", "edit"),
         AuthzTypeDef::new("file")
             .relation("parent", [S::type_("files/folder")])
+            .structural_relation("parent")
             .relation("editor", S::SHAREES)
             .relation("viewer", S::SHAREES_AND_LINK)
             .permission("edit", ["editor", "parent->edit"])
@@ -44,6 +46,15 @@ pub fn types() -> [AuthzTypeDef; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parent_is_structural_so_nodes_do_not_reset_sync_states() {
+        for def in types() {
+            if def.name == "folder" || def.name == "file" {
+                assert_eq!(def.structural_relations, ["parent"], "{}", def.name);
+            }
+        }
+    }
 
     #[test]
     fn types_parse_without_errors() {

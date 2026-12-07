@@ -35,6 +35,10 @@ class FilesApi {
   Future<void> listFolderChildren({required String id}) =>
       _client.get<void>('/api/files/v1/folders/${id}/children');
 
+  /// listSpaceChanges
+  Future<void> listSpaceChanges({required String id}) =>
+      _client.get<void>('/api/files/v1/spaces/${id}/changes');
+
   /// listSpaces
   Future<void> listSpaces() => _client.get<void>('/api/files/v1/spaces');
 
