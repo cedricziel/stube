@@ -14,6 +14,7 @@ pub mod read;
 mod refs;
 pub mod reservation;
 pub mod staging;
+pub mod storage;
 pub mod store;
 pub mod upload;
 pub mod usage;
@@ -62,6 +63,7 @@ pub fn contribute(
             .chain(check::routes(&handle))
             .chain(upload::routes(&handle, max_size))
             .chain(append::routes(&handle, max_size))
+            .chain(storage::routes(&handle))
         {
             contributions.add(route);
         }
