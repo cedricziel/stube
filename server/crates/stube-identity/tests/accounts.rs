@@ -607,3 +607,26 @@ async fn a_disabled_owner_does_not_block_demoting_another_owner() {
         "{refused}"
     );
 }
+
+#[tokio::test]
+async fn a_disabled_sole_owner_cannot_be_deleted() {
+    let fx = Fixture::new().await;
+    let accounts = accounts(&fx);
+    let alice = accounts
+        .create(NewAccount::person("alice", "Alice Smith"))
+        .await
+        .unwrap();
+    let household = accounts.create_household(alice.id, "Home").await.unwrap();
+    accounts
+        .set_status(alice.id, AccountStatus::Disabled)
+        .await
+        .unwrap();
+
+    // A disabled owner still has to be replaced before it can be deleted.
+    let error = accounts.delete(alice.id).await.unwrap_err();
+
+    assert!(
+        matches!(error, AccountError::LastOwner { household: h } if h == household.id),
+        "{error}"
+    );
+}

@@ -690,11 +690,11 @@ impl Accounts {
                 .await?;
         // A household purged meanwhile has no owner left to protect.
         lock_households(&mut tx, &households).await?;
+        // The target's own status does not matter: a disabled sole owner must not be
+        // deleted either. Only a replacement has to be an active person owner.
         let sole_owner: Option<HouseholdId> = sqlx::query_scalar(
             "SELECT m.household_id FROM core.memberships m \
-             JOIN core.accounts a ON a.id = m.account_id \
-             WHERE m.account_id = $1 AND m.role = 'owner' \
-               AND a.kind = 'person' AND a.status = 'active' AND NOT EXISTS ( \
+             WHERE m.account_id = $1 AND m.role = 'owner' AND NOT EXISTS ( \
                SELECT 1 FROM core.memberships o \
                JOIN core.accounts oa ON oa.id = o.account_id \
                WHERE o.household_id = m.household_id AND o.role = 'owner' \

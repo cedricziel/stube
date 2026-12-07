@@ -726,14 +726,16 @@ class RecoveryAudit {
     items: (json['items'] as List<dynamic>)
         .map((item) => RecoveryEntry.fromJson(item as Map<String, dynamic>))
         .toList(),
-    nextCursor: json['next_cursor'] as String,
+    nextCursor: json['next_cursor'] == null
+        ? null
+        : json['next_cursor'] as String,
   );
 
   final List<RecoveryEntry> items;
-  final String nextCursor;
+  final String? nextCursor;
   Map<String, dynamic> toJson() => {
     'items': items.map((item) => item.toJson()).toList(),
-    'next_cursor': nextCursor,
+    'next_cursor': nextCursor == null ? null : nextCursor,
   };
 }
 

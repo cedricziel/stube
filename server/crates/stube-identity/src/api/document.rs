@@ -7,7 +7,7 @@ use stube_sdk::openapi::openapi::path::{OperationBuilder, Parameter, ParameterIn
 use stube_sdk::openapi::openapi::request_body::RequestBody;
 use stube_sdk::openapi::openapi::response::Response;
 use stube_sdk::openapi::openapi::schema::{
-    AdditionalProperties, Array, ObjectBuilder, Schema, Type,
+    AdditionalProperties, Array, ObjectBuilder, OneOfBuilder, Schema, SchemaType, Type,
 };
 use stube_sdk::openapi::openapi::{Components, Ref, RefOr, Required};
 
@@ -91,9 +91,26 @@ fn text() -> Schema {
     Schema::Object(ObjectBuilder::new().schema_type(Type::String).build())
 }
 
+/// A nullable string schema.
+fn nullable_text() -> Schema {
+    Schema::Object(
+        ObjectBuilder::new()
+            .schema_type(SchemaType::Array(vec![Type::String, Type::Null]))
+            .build(),
+    )
+}
+
 /// A reference to the component `name`.
 fn reference(name: &str) -> RefOr<Schema> {
     RefOr::Ref(Ref::from_schema_name(name))
+}
+
+/// The component `name`, or `null` when the value is gone.
+fn nullable_reference(name: &str) -> RefOr<Schema> {
+    let null = Schema::Object(ObjectBuilder::new().schema_type(Type::Null).build());
+    RefOr::T(Schema::OneOf(
+        OneOfBuilder::new().item(reference(name)).item(null).build(),
+    ))
 }
 
 /// An inline schema.
@@ -127,7 +144,7 @@ fn rule() -> Schema {
             ("id", inline(text())),
             ("provider_id", inline(text())),
             ("match_kind", inline(text())),
-            ("claim", inline(text())),
+            ("claim", inline(nullable_text())),
             ("value", inline(text())),
             ("role", inline(text())),
             ("status", inline(text())),
@@ -210,10 +227,10 @@ fn recovery() -> Schema {
     object(
         &[
             ("id", inline(text())),
-            ("account", reference("RecoveryNamed")),
-            ("issued_by", reference("RecoveryNamed")),
+            ("account", nullable_reference("RecoveryNamed")),
+            ("issued_by", nullable_reference("RecoveryNamed")),
             ("issued_at", inline(text())),
-            ("used_at", inline(text())),
+            ("used_at", inline(nullable_text())),
         ],
         &["id", "issued_at"],
     )
@@ -224,7 +241,7 @@ fn recovery_list() -> Schema {
     object(
         &[
             ("items", array_of("RecoveryEntry")),
-            ("next_cursor", inline(text())),
+            ("next_cursor", inline(nullable_text())),
         ],
         &["items", "next_cursor"],
     )

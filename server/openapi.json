@@ -378,7 +378,10 @@
         "additionalProperties": false,
         "properties": {
           "claim": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "id": {
             "type": "string"
@@ -724,7 +727,10 @@
             "type": "array"
           },
           "next_cursor": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -737,7 +743,14 @@
         "additionalProperties": false,
         "properties": {
           "account": {
-            "$ref": "#/components/schemas/RecoveryNamed"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RecoveryNamed"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "id": {
             "type": "string"
@@ -746,10 +759,20 @@
             "type": "string"
           },
           "issued_by": {
-            "$ref": "#/components/schemas/RecoveryNamed"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RecoveryNamed"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "used_at": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
