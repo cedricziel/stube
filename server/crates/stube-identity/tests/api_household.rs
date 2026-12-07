@@ -479,3 +479,185 @@ async fn instance_admin_token_is_household_required() {
         );
     }
 }
+
+/// An entry of the recovery audit: `issued_by` issued a link for `account`.
+async fn recovery_entry(f: &Fixture, account: AccountId, issued_by: AccountId) {
+    let mut tx = f.db().instance_tx().await.unwrap();
+    sqlx::query(
+        "INSERT INTO core.recovery_audit (id, account_id, issued_by, issued_at) \
+         VALUES ($1, $2, $3, now())",
+    )
+    .bind(uuid::Uuid::now_v7())
+    .bind(account)
+    .bind(issued_by)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+}
+
+#[tokio::test]
+async fn owner_sees_recovery_audit() {
+    let f = Fixture::new().await;
+    let home = Home::new(&f).await;
+    let api = f.api().await;
+    let owner = home.as_(&f, home.owner, Role::Owner);
+    recovery_entry(&f, home.member, home.owner).await;
+
+    let listed = api.get(&owner, "/household/audit/recoveries").await;
+
+    assert_eq!(listed.status, StatusCode::OK, "{}", listed.text);
+    let items = listed.body["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "{}", listed.text);
+    assert_eq!(items[0]["account"]["display_name"], "mia");
+    assert_eq!(items[0]["issued_by"]["display_name"], "olga");
+    assert!(items[0]["used_at"].is_null());
+    assert!(items[0]["issued_at"].is_string());
+}
+
+#[tokio::test]
+async fn member_cannot_read_recovery_audit() {
+    let f = Fixture::new().await;
+    let home = Home::new(&f).await;
+    let api = f.api().await;
+    let member = home.as_(&f, home.member, Role::Member);
+    recovery_entry(&f, home.member, home.owner).await;
+
+    let refused = api.get(&member, "/household/audit/recoveries").await;
+
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.text);
+    assert_eq!(refused.problem(), "urn:stube:problem:forbidden");
+}
+
+/// A service account in `household` with `role`, inserted directly.
+async fn service_account(f: &Fixture, household: HouseholdId, role: &str) -> AccountId {
+    let id = AccountId::new();
+    let mut tx = f.db().instance_tx().await.unwrap();
+    sqlx::query(
+        "INSERT INTO core.accounts (id, kind, username, display_name, created_at) \
+         VALUES ($1, 'service', $2, $2, now())",
+    )
+    .bind(id)
+    .bind(format!("service-{}", id.uuid().simple()))
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO core.memberships (household_id, account_id, role, created_at) \
+         VALUES ($1, $2, $3, now())",
+    )
+    .bind(household)
+    .bind(id)
+    .bind(role)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    id
+}
+
+async fn role_in(f: &Fixture, household: HouseholdId, account: AccountId) -> String {
+    let mut tx = f.db().instance_tx().await.unwrap();
+    let role = sqlx::query_scalar(
+        "SELECT role FROM core.memberships WHERE household_id = $1 AND account_id = $2",
+    )
+    .bind(household)
+    .bind(account)
+    .fetch_one(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    role
+}
+
+#[tokio::test]
+async fn owner_cannot_promote_a_service_account() {
+    let f = Fixture::new().await;
+    let home = Home::new(&f).await;
+    let api = f.api().await;
+    let owner = home.as_(&f, home.owner, Role::Owner);
+    let created = api
+        .send(
+            &owner,
+            Method::POST,
+            "/household/service-accounts",
+            Some(json!({"role": "member"})),
+            &[],
+        )
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.text);
+    let service = created.body["id"].as_str().unwrap();
+
+    for role in ["admin", "owner"] {
+        let refused = api
+            .send(
+                &owner,
+                Method::PATCH,
+                &format!("/household/members/{service}"),
+                Some(json!({"role": role})),
+                &[],
+            )
+            .await;
+        assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.text);
+    }
+    let changed = api
+        .send(
+            &owner,
+            Method::PATCH,
+            &format!("/household/members/{service}"),
+            Some(json!({"role": "guest"})),
+            &[],
+        )
+        .await;
+    assert_eq!(changed.status, StatusCode::OK, "{}", changed.text);
+}
+
+#[tokio::test]
+async fn service_owner_does_not_count_for_owner_continuity() {
+    let f = Fixture::new().await;
+    let home = Home::new(&f).await;
+    let api = f.api().await;
+    let owner = home.as_(&f, home.owner, Role::Owner);
+    let service = service_account(&f, home.id, "owner").await;
+
+    let demoted = api
+        .send(
+            &owner,
+            Method::PATCH,
+            &format!("/household/members/{}", home.owner),
+            Some(json!({"role": "member"})),
+            &[],
+        )
+        .await;
+
+    assert_eq!(demoted.status, StatusCode::CONFLICT, "{}", demoted.text);
+    assert_eq!(demoted.problem(), "urn:stube:problem:conflict");
+    assert_eq!(role_in(&f, home.id, home.owner).await, "owner");
+    assert_eq!(role_in(&f, home.id, service).await, "owner");
+}
+
+#[tokio::test]
+async fn former_member_keeps_recovery_audit() {
+    let f = Fixture::new().await;
+    let home = Home::new(&f).await;
+    let api = f.api().await;
+    let owner = home.as_(&f, home.owner, Role::Owner);
+    recovery_entry(&f, home.member, home.owner).await;
+    let removed = api
+        .send(
+            &owner,
+            Method::DELETE,
+            &format!("/household/members/{}", home.member),
+            None,
+            &[],
+        )
+        .await;
+    assert_eq!(removed.status, StatusCode::NO_CONTENT, "{}", removed.text);
+
+    let listed = api.get(&owner, "/household/audit/recoveries").await;
+
+    assert_eq!(listed.status, StatusCode::OK, "{}", listed.text);
+    let items = listed.body["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "{}", listed.text);
+    assert_eq!(items[0]["account"]["display_name"], "mia");
+}

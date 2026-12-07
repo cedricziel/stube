@@ -448,12 +448,11 @@ void _emitPages(StringBuffer out, _Operation operation, String item) {
   ];
   final query = _query(operation);
   final queryPart = query == null ? '' : 'query: $query,';
+  final named = arguments.isEmpty ? '' : '{${arguments.join(', ')}}';
   out
     ..writeln()
     ..writeln('  /// ${operation.operationId}, all pages.')
-    ..writeln(
-      '  Stream<$item> ${operation.name}All({${arguments.join(', ')}}) =>',
-    )
+    ..writeln('  Stream<$item> ${operation.name}All($named) =>')
     ..writeln('      _client.pages(')
     ..writeln("        '${_interpolated(operation)}',")
     ..writeln('        $queryPart')

@@ -5,7 +5,7 @@
 pub mod common;
 
 use stube_identity::accounts::{AccountError, AccountKind, AccountStatus, Accounts, NewAccount};
-use stube_sdk::Role;
+use stube_sdk::{AccountId, HouseholdId, Role};
 
 use common::Fixture;
 
@@ -55,7 +55,7 @@ async fn creating_household_for_unknown_account_creates_nothing() {
     let accounts = accounts(&fx);
 
     let err = accounts
-        .create_household(stube_sdk::AccountId::new(), "Ghosts")
+        .create_household(AccountId::new(), "Ghosts")
         .await
         .unwrap_err();
 
@@ -171,9 +171,7 @@ async fn blank_email_is_stored_as_none() {
 }
 
 /// A household owned by a fresh account, plus the service.
-async fn household_with_owner(
-    fx: &Fixture,
-) -> (Accounts, stube_sdk::HouseholdId, stube_sdk::AccountId) {
+async fn household_with_owner(fx: &Fixture) -> (Accounts, HouseholdId, AccountId) {
     let accounts = accounts(fx);
     let owner = accounts
         .create(NewAccount::person("owner", "Owner"))
@@ -187,10 +185,10 @@ async fn household_with_owner(
 /// Adds a fresh account to `household` with `role`.
 async fn join(
     accounts: &Accounts,
-    household: stube_sdk::HouseholdId,
+    household: HouseholdId,
     username: &str,
     role: Role,
-) -> stube_sdk::AccountId {
+) -> AccountId {
     let id = accounts
         .create(NewAccount::person(username, username))
         .await
@@ -365,11 +363,7 @@ async fn deleting_last_owner_names_the_household() {
 }
 
 /// The join-block reason recorded for `account` in `household`.
-async fn join_block(
-    fx: &Fixture,
-    household: stube_sdk::HouseholdId,
-    account: stube_sdk::AccountId,
-) -> Option<String> {
+async fn join_block(fx: &Fixture, household: HouseholdId, account: AccountId) -> Option<String> {
     let mut tx = fx.db().instance_tx().await.unwrap();
     let reason = sqlx::query_scalar(
         "SELECT reason FROM core.join_blocks WHERE household_id = $1 AND account_id = $2",
@@ -530,4 +524,109 @@ async fn deletion_racing_household_creation_leaves_no_ownerless_household() {
             deleted.unwrap();
         }
     }
+}
+
+#[tokio::test]
+async fn a_service_owner_does_not_keep_the_last_person_owner() {
+    let fx = Fixture::new().await;
+    let accounts = accounts(&fx);
+    let alice = accounts
+        .create(NewAccount::person("alice", "Alice Smith"))
+        .await
+        .unwrap();
+    let household = accounts.create_household(alice.id, "Home").await.unwrap();
+    // A service account that somehow holds `owner` is not a person who can take over.
+    let service = AccountId::new();
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    sqlx::query(
+        "INSERT INTO core.accounts (id, kind, username, display_name, created_at) \
+         VALUES ($1, 'service', $2, $2, now())",
+    )
+    .bind(service)
+    .bind(format!("service-{}", service.uuid().simple()))
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO core.memberships (household_id, account_id, role, created_at) \
+         VALUES ($1, $2, 'owner', now())",
+    )
+    .bind(household.id)
+    .bind(service)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    let error = accounts.delete(alice.id).await.unwrap_err();
+
+    assert!(
+        matches!(error, AccountError::LastOwner { household: h } if h == household.id),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+async fn a_disabled_owner_does_not_block_demoting_another_owner() {
+    let fx = Fixture::new().await;
+    let accounts = accounts(&fx);
+    let alice = accounts
+        .create(NewAccount::person("alice", "Alice Smith"))
+        .await
+        .unwrap();
+    let bob = accounts
+        .create(NewAccount::person("bob", "Bob Smith"))
+        .await
+        .unwrap();
+    let household = accounts.create_household(alice.id, "Home").await.unwrap();
+    accounts
+        .add_member(household.id, bob.id, Role::Owner)
+        .await
+        .unwrap();
+    accounts
+        .set_status(bob.id, AccountStatus::Disabled)
+        .await
+        .unwrap();
+
+    // A disabled owner cannot take over, so demoting it must not need a third owner.
+    accounts
+        .change_role(household.id, alice.id, bob.id, Role::Member)
+        .await
+        .unwrap();
+    assert_eq!(
+        accounts.role(household.id, bob.id).await.unwrap(),
+        Some(Role::Member)
+    );
+    // The sole active owner still cannot leave.
+    let refused = accounts
+        .change_role(household.id, alice.id, alice.id, Role::Member)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(refused, AccountError::LastOwner { household: h } if h == household.id),
+        "{refused}"
+    );
+}
+
+#[tokio::test]
+async fn a_disabled_sole_owner_cannot_be_deleted() {
+    let fx = Fixture::new().await;
+    let accounts = accounts(&fx);
+    let alice = accounts
+        .create(NewAccount::person("alice", "Alice Smith"))
+        .await
+        .unwrap();
+    let household = accounts.create_household(alice.id, "Home").await.unwrap();
+    accounts
+        .set_status(alice.id, AccountStatus::Disabled)
+        .await
+        .unwrap();
+
+    // A disabled owner still has to be replaced before it can be deleted.
+    let error = accounts.delete(alice.id).await.unwrap_err();
+
+    assert!(
+        matches!(error, AccountError::LastOwner { household: h } if h == household.id),
+        "{error}"
+    );
 }

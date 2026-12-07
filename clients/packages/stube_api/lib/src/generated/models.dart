@@ -195,6 +195,30 @@ class CreatedLink {
   };
 }
 
+class CreatedServiceAccount {
+  const CreatedServiceAccount({
+    required this.clientId,
+    required this.clientSecret,
+    required this.id,
+  });
+
+  factory CreatedServiceAccount.fromJson(Map<String, dynamic> json) =>
+      CreatedServiceAccount(
+        clientId: json['client_id'] as String,
+        clientSecret: json['client_secret'] as String,
+        id: json['id'] as String,
+      );
+
+  final String clientId;
+  final String clientSecret;
+  final String id;
+  Map<String, dynamic> toJson() => {
+    'client_id': clientId,
+    'client_secret': clientSecret,
+    'id': id,
+  };
+}
+
 class Discovery {
   const Discovery({
     this.links,
@@ -363,6 +387,111 @@ class FilesPatchNode {
     if (name != null) 'name': name!,
     if (onConflict != null) 'on_conflict': onConflict!,
     if (parent != null) 'parent': parent!,
+  };
+}
+
+class JoinRule {
+  const JoinRule({
+    this.claim,
+    required this.id,
+    required this.matchKind,
+    required this.providerId,
+    required this.role,
+    required this.status,
+    required this.value,
+  });
+
+  factory JoinRule.fromJson(Map<String, dynamic> json) => JoinRule(
+    claim: json['claim'] == null ? null : json['claim'] as String,
+    id: json['id'] as String,
+    matchKind: json['match_kind'] as String,
+    providerId: json['provider_id'] as String,
+    role: json['role'] as String,
+    status: json['status'] as String,
+    value: json['value'] as String,
+  );
+
+  final String? claim;
+  final String id;
+  final String matchKind;
+  final String providerId;
+  final String role;
+  final String status;
+  final String value;
+  Map<String, dynamic> toJson() => {
+    if (claim != null) 'claim': claim!,
+    'id': id,
+    'match_kind': matchKind,
+    'provider_id': providerId,
+    'role': role,
+    'status': status,
+    'value': value,
+  };
+}
+
+class JoinRuleProvider {
+  const JoinRuleProvider({required this.displayName, required this.id});
+
+  factory JoinRuleProvider.fromJson(Map<String, dynamic> json) =>
+      JoinRuleProvider(
+        displayName: json['display_name'] as String,
+        id: json['id'] as String,
+      );
+
+  final String displayName;
+  final String id;
+  Map<String, dynamic> toJson() => {'display_name': displayName, 'id': id};
+}
+
+class JoinRuleRequest {
+  const JoinRuleRequest({
+    this.claim,
+    required this.matchKind,
+    required this.providerId,
+    required this.role,
+    required this.value,
+  });
+
+  factory JoinRuleRequest.fromJson(Map<String, dynamic> json) =>
+      JoinRuleRequest(
+        claim: json['claim'] == null ? null : json['claim'] as String,
+        matchKind: json['match_kind'] as String,
+        providerId: json['provider_id'] as String,
+        role: json['role'] as String,
+        value: json['value'] as String,
+      );
+
+  final String? claim;
+  final String matchKind;
+  final String providerId;
+  final String role;
+  final String value;
+  Map<String, dynamic> toJson() => {
+    if (claim != null) 'claim': claim!,
+    'match_kind': matchKind,
+    'provider_id': providerId,
+    'role': role,
+    'value': value,
+  };
+}
+
+class JoinRules {
+  const JoinRules({required this.items, required this.providers});
+
+  factory JoinRules.fromJson(Map<String, dynamic> json) => JoinRules(
+    items: (json['items'] as List<dynamic>)
+        .map((item) => JoinRule.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    providers: (json['providers'] as List<dynamic>)
+        .map((item) => JoinRuleProvider.fromJson(item as Map<String, dynamic>))
+        .toList(),
+  );
+
+  final List<JoinRule> items;
+  final List<JoinRuleProvider> providers;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    'providers': providers.map((item) => item.toJson()).toList(),
   };
 }
 
@@ -590,6 +719,74 @@ class Problem {
   };
 }
 
+class RecoveryAudit {
+  const RecoveryAudit({required this.items, required this.nextCursor});
+
+  factory RecoveryAudit.fromJson(Map<String, dynamic> json) => RecoveryAudit(
+    items: (json['items'] as List<dynamic>)
+        .map((item) => RecoveryEntry.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    nextCursor: json['next_cursor'] == null
+        ? null
+        : json['next_cursor'] as String,
+  );
+
+  final List<RecoveryEntry> items;
+  final String? nextCursor;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    'next_cursor': nextCursor == null ? null : nextCursor,
+  };
+}
+
+class RecoveryEntry {
+  const RecoveryEntry({
+    this.account,
+    required this.id,
+    required this.issuedAt,
+    this.issuedBy,
+    this.usedAt,
+  });
+
+  factory RecoveryEntry.fromJson(Map<String, dynamic> json) => RecoveryEntry(
+    account: json['account'] == null
+        ? null
+        : RecoveryNamed.fromJson(json['account'] as Map<String, dynamic>),
+    id: json['id'] as String,
+    issuedAt: json['issued_at'] as String,
+    issuedBy: json['issued_by'] == null
+        ? null
+        : RecoveryNamed.fromJson(json['issued_by'] as Map<String, dynamic>),
+    usedAt: json['used_at'] == null ? null : json['used_at'] as String,
+  );
+
+  final RecoveryNamed? account;
+  final String id;
+  final String issuedAt;
+  final RecoveryNamed? issuedBy;
+  final String? usedAt;
+  Map<String, dynamic> toJson() => {
+    if (account != null) 'account': account!.toJson(),
+    'id': id,
+    'issued_at': issuedAt,
+    if (issuedBy != null) 'issued_by': issuedBy!.toJson(),
+    if (usedAt != null) 'used_at': usedAt!,
+  };
+}
+
+class RecoveryNamed {
+  const RecoveryNamed({required this.displayName, required this.id});
+
+  factory RecoveryNamed.fromJson(Map<String, dynamic> json) => RecoveryNamed(
+    displayName: json['display_name'] as String,
+    id: json['id'] as String,
+  );
+
+  final String displayName;
+  final String id;
+  Map<String, dynamic> toJson() => {'display_name': displayName, 'id': id};
+}
+
 /// The body of `POST /share-links/redeem`.
 class RedeemRequest {
   const RedeemRequest({this.password, required this.token});
@@ -655,6 +852,32 @@ class ResolveResult {
     'items': items.map((item) => item.toJson()).toList(),
     'not_found': notFound.map((item) => item).toList(),
   };
+}
+
+class RotatedSecret {
+  const RotatedSecret({required this.clientId, required this.clientSecret});
+
+  factory RotatedSecret.fromJson(Map<String, dynamic> json) => RotatedSecret(
+    clientId: json['client_id'] as String,
+    clientSecret: json['client_secret'] as String,
+  );
+
+  final String clientId;
+  final String clientSecret;
+  Map<String, dynamic> toJson() => {
+    'client_id': clientId,
+    'client_secret': clientSecret,
+  };
+}
+
+class ServiceAccountRequest {
+  const ServiceAccountRequest({required this.role});
+
+  factory ServiceAccountRequest.fromJson(Map<String, dynamic> json) =>
+      ServiceAccountRequest(role: json['role'] as String);
+
+  final String role;
+  Map<String, dynamic> toJson() => {'role': role};
 }
 
 /// One share.

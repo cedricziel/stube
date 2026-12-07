@@ -547,8 +547,20 @@ impl Accounts {
         if !may_manage(actor_role, role) {
             return Err(AccountError::Forbidden);
         }
+        // A service account is a member or guest, never an owner or admin: an owner could
+        // otherwise promote one and then demote the last person owner.
+        if !matches!(role, Role::Member | Role::Guest) {
+            let kind: Option<String> =
+                sqlx::query_scalar("SELECT kind FROM core.accounts WHERE id = $1")
+                    .bind(target)
+                    .fetch_optional(tx.conn())
+                    .await?;
+            if kind.as_deref() == Some("service") {
+                return Err(AccountError::Forbidden);
+            }
+        }
         if current == Role::Owner && role != Role::Owner {
-            ensure_other_owner(&mut tx, household).await?;
+            ensure_other_owner(&mut tx, household, target).await?;
         }
         sqlx::query(
             "UPDATE core.memberships SET role = $3 WHERE household_id = $1 AND account_id = $2",
@@ -587,7 +599,7 @@ impl Accounts {
             managed_roles(&mut tx, household, actor, target).await?.1
         };
         if current == Role::Owner {
-            ensure_other_owner(&mut tx, household).await?;
+            ensure_other_owner(&mut tx, household, target).await?;
         }
         sqlx::query("DELETE FROM core.memberships WHERE household_id = $1 AND account_id = $2")
             .bind(household)
@@ -678,11 +690,15 @@ impl Accounts {
                 .await?;
         // A household purged meanwhile has no owner left to protect.
         lock_households(&mut tx, &households).await?;
+        // The target's own status does not matter: a disabled sole owner must not be
+        // deleted either. Only a replacement has to be an active person owner.
         let sole_owner: Option<HouseholdId> = sqlx::query_scalar(
             "SELECT m.household_id FROM core.memberships m \
              WHERE m.account_id = $1 AND m.role = 'owner' AND NOT EXISTS ( \
-               SELECT 1 FROM core.memberships o WHERE o.household_id = m.household_id \
-               AND o.role = 'owner' AND o.account_id <> $1) \
+               SELECT 1 FROM core.memberships o \
+               JOIN core.accounts oa ON oa.id = o.account_id \
+               WHERE o.household_id = m.household_id AND o.role = 'owner' \
+                 AND o.account_id <> $1 AND oa.kind = 'person' AND oa.status = 'active') \
              ORDER BY m.household_id LIMIT 1",
         )
         .bind(account)
@@ -835,14 +851,19 @@ async fn managed_roles(
 async fn ensure_other_owner(
     tx: &mut InstanceTx,
     household: HouseholdId,
+    target: AccountId,
 ) -> Result<(), AccountError> {
-    let owners: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM core.memberships WHERE household_id = $1 AND role = 'owner'",
+    let others: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM core.memberships m \
+         JOIN core.accounts a ON a.id = m.account_id \
+         WHERE m.household_id = $1 AND m.role = 'owner' AND m.account_id <> $2 \
+           AND a.kind = 'person' AND a.status = 'active'",
     )
     .bind(household)
+    .bind(target)
     .fetch_one(tx.conn())
     .await?;
-    if owners > 1 {
+    if others > 0 {
         Ok(())
     } else {
         Err(AccountError::LastOwner { household })

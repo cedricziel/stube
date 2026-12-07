@@ -283,3 +283,50 @@ final primitiveOperationsDocument = {
     },
   },
 };
+
+/// A paged result whose list operation takes no query parameters.
+final pagedWithoutParametersDocument = {
+  'openapi': '3.1.0',
+  'info': {'title': 'test', 'version': '0.0.0'},
+  'paths': {
+    '/api/notes/v1/notes': {
+      'get': {
+        'operationId': 'listNotes',
+        'tags': ['notes'],
+        'responses': {
+          '200': {
+            'content': {
+              'application/json': {
+                'schema': {r'$ref': '#/components/schemas/NoteAudit'},
+              },
+            },
+          },
+        },
+      },
+    },
+  },
+  'components': {
+    'schemas': {
+      'Note': {
+        'type': 'object',
+        'properties': {
+          'id': {'type': 'string'},
+        },
+        'required': ['id'],
+      },
+      'NoteAudit': {
+        'type': 'object',
+        'properties': {
+          'items': {
+            'type': 'array',
+            'items': {r'$ref': '#/components/schemas/Note'},
+          },
+          'next_cursor': {
+            'type': ['string', 'null'],
+          },
+        },
+        'required': ['items', 'next_cursor'],
+      },
+    },
+  },
+};

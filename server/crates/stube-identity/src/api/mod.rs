@@ -4,9 +4,12 @@
 //! rules (step-up, ownership, invariants).
 
 mod credentials;
+mod document;
 mod household;
 mod invitations;
+mod join_rules;
 mod me;
+mod service_accounts;
 mod tokens;
 
 use std::sync::{Arc, OnceLock};
@@ -36,6 +39,8 @@ use crate::clock::Clock;
 use crate::config::HouseholdCreation;
 use crate::household::HouseholdStore;
 use crate::invitations::Invitations;
+use crate::join_rules::JoinRules;
+use crate::service_accounts::ServiceAccounts;
 use crate::tokens::app_passwords::AppPasswords;
 use crate::tokens::pat::PersonalAccessTokens;
 
@@ -53,6 +58,8 @@ pub struct ApiServices {
     recovery: RecoveryCodes,
     households: HouseholdStore,
     invitations: Invitations,
+    join_rules: JoinRules,
+    service_accounts: ServiceAccounts,
     personal_access_tokens: PersonalAccessTokens,
     app_passwords: AppPasswords,
     household_creation: HouseholdCreation,
@@ -97,6 +104,8 @@ impl ApiServices {
             recovery: RecoveryCodes::new(db.clone(), sealer),
             households: HouseholdStore::new(db.clone()),
             invitations: Invitations::new(db.clone(), public_url.clone(), clock.clone()),
+            join_rules: JoinRules::new(db.clone()),
+            service_accounts: ServiceAccounts::new(db.clone()),
             personal_access_tokens: PersonalAccessTokens::new(db.clone(), clock.clone()),
             app_passwords: AppPasswords::new(db.clone(), clock.clone()),
             household_creation: HouseholdCreation::default(),
@@ -201,12 +210,18 @@ pub fn routes(handle: &ApiHandle) -> Vec<RouteSpec> {
         .chain(credentials::routes())
         .chain(household::routes())
         .chain(invitations::routes())
+        .chain(join_rules::routes())
+        .chain(service_accounts::routes())
         .chain(tokens::routes())
         .map(|(method, path, id, handler)| {
-            let op = OperationBuilder::new()
-                .operation_id(Some(id))
-                .tag("identity")
-                .build();
+            let op = document::describe(
+                OperationBuilder::new()
+                    .operation_id(Some(id))
+                    .tag("identity"),
+                method.as_str(),
+                path,
+            )
+            .build();
             let mut meta = RouteMeta::rest(&method);
             if SEALED.contains(&(method.as_str(), path)) {
                 meta = meta.with_idempotency(IdempotencyMode::ReplaySealed);
@@ -214,25 +229,31 @@ pub fn routes(handle: &ApiHandle) -> Vec<RouteSpec> {
             if OWN_SCOPE_CHECK.contains(&(method.as_str(), path)) {
                 meta = meta.with_scope(ScopeLevel::ExtraOnly);
             }
-            RouteSpec::new(
+            let mut spec = RouteSpec::new(
                 1,
-                method,
+                method.clone(),
                 path,
                 handler.layer(Extension(handle.clone())),
                 op,
             )
-            .with_meta(meta)
+            .with_meta(meta);
+            if document::documents(method.as_str(), path) {
+                spec = spec.with_components(document::components());
+            }
+            spec
         })
         .collect()
 }
 
 /// Routes whose response carries a secret: a retry replays it from a sealed
 /// copy (design.md §5).
-const SEALED: [(&str, &str); 4] = [
+const SEALED: [(&str, &str); 6] = [
     ("POST", "/me/recovery-codes"),
     ("POST", "/me/tokens"),
     ("POST", "/me/app-passwords"),
     ("POST", "/household/invitations"),
+    ("POST", "/household/service-accounts"),
+    ("POST", "/household/service-accounts/{id}/secret"),
 ];
 
 /// Requests an `instance:admin` token may make although it carries no

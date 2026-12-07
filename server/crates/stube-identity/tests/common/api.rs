@@ -49,7 +49,7 @@ impl stube_sdk::household_modules::HouseholdModules for AllOn {
 }
 
 /// A response: status, headers and the body as JSON (`Null` when empty).
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Response {
     /// The status.
     pub status: StatusCode,
@@ -70,9 +70,15 @@ impl Response {
 }
 
 /// Identity's REST routes mounted at `/api/v1`.
+///
+/// The gateway's idempotency layer is not part of this harness, so `send` stands in for
+/// it: a `POST` with an `Idempotency-Key` replays the first successful response instead of
+/// running the handler again. Tests that care about the gateway's own sealing keep using
+/// the real server.
 #[derive(Debug, Clone)]
 pub struct Api {
     router: axum::Router,
+    replays: Arc<std::sync::Mutex<std::collections::HashMap<String, Response>>>,
 }
 
 impl Api {
@@ -86,8 +92,30 @@ impl Api {
         body: Option<Value>,
         headers: &[(&str, &str)],
     ) -> Response {
+        let idempotency = headers
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case("idempotency-key"))
+            .map(|(_, value)| (*value).to_owned());
+        let key = idempotency.as_ref().map(|key| {
+            format!(
+                "{:?}|{}|{}|{key}",
+                principal.account_id(),
+                method.as_str(),
+                path
+            )
+        });
+        if method == Method::POST
+            && let Some(key) = &key
+            && let Some(response) = self
+                .replays
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(key)
+        {
+            return response.clone();
+        }
         let mut request = Request::builder()
-            .method(method)
+            .method(method.clone())
             .uri(format!("/api/v1{path}"));
         for (name, value) in headers {
             request = request.header(*name, *value);
@@ -111,12 +139,22 @@ impl Api {
         } else {
             serde_json::from_str(&text).unwrap_or(Value::Null)
         };
-        Response {
+        let response = Response {
             status,
             headers,
             body,
             text,
+        };
+        if method == Method::POST
+            && let Some(key) = key
+            && response.status.is_success()
+        {
+            self.replays
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(key, response.clone());
         }
+        response
     }
 
     /// `GET path` as `principal`.
@@ -177,6 +215,7 @@ impl Fixture {
         }
         Api {
             router: router.with_state(ctx),
+            replays: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
         }
     }
 
