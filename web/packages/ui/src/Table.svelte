@@ -1,0 +1,274 @@
+<script lang="ts" generics="T">
+  import type { Snippet } from "svelte";
+  import type { TableColumn } from "./types.ts";
+
+  type Sort = { column: string; direction: "ascending" | "descending" } | null;
+  let {
+    label,
+    columns,
+    rows,
+    sort = null,
+    onSortChange,
+    filters = {},
+    onFiltersChange,
+    selection = [],
+    onSelectionChange,
+    summary,
+    loading = false,
+    empty,
+    error,
+    rowKey = (row: T) => String((row as Record<string, unknown>)["id"]),
+    onLoadMore,
+    hasMore = false,
+    onExport,
+  }: {
+    label: string;
+    columns: readonly TableColumn<T>[];
+    rows: readonly T[];
+    sort?: Sort;
+    onSortChange?: (sort: Sort) => void;
+    filters?: Readonly<Record<string, string>>;
+    onFiltersChange?: (filters: Record<string, string>) => void;
+    selection?: readonly string[];
+    onSelectionChange?: (keys: readonly string[]) => void;
+    rowKey?: (row: T) => string;
+    summary?: { scope: string; cells: Readonly<Record<string, string>> };
+    loading?: boolean;
+    empty?: Snippet;
+    error?: Snippet;
+    onLoadMore?: () => void;
+    hasMore?: boolean;
+    onExport?: () => void;
+  } = $props();
+  let timer: ReturnType<typeof setTimeout>;
+  let sentinel: HTMLElement;
+  $effect(() => {
+    if (!hasMore || !onLoadMore) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry?.isIntersecting) {
+        onLoadMore();
+      }
+    });
+    observer.observe(sentinel);
+    return () => {
+      observer.disconnect();
+    };
+  });
+  function filter(id: string, value: string) {
+    clearTimeout(timer);
+    timer = setTimeout(
+      () => onFiltersChange?.({ ...filters, [id]: value }),
+      250,
+    );
+  }
+  function toggleSort(id: string) {
+    onSortChange?.(
+      sort?.column === id
+        ? {
+            column: id,
+            direction:
+              sort.direction === "ascending" ? "descending" : "ascending",
+          }
+        : { column: id, direction: "ascending" },
+    );
+  }
+  function toggle(key: string) {
+    onSelectionChange?.(
+      selection.includes(key)
+        ? selection.filter((item) => item !== key)
+        : [...selection, key],
+    );
+  }
+</script>
+
+<section class="frame" aria-label={label}>
+  <div class="actions">
+    {#if selection.length}<span role="status">
+        {selection.length} selected
+      </span>{/if}
+    {#if onExport}<button type="button" onclick={onExport}>
+        Export current filters as CSV
+      </button>{/if}
+    {#if Object.values(filters).some(Boolean)}<button
+        type="button"
+        onclick={() => onFiltersChange?.({})}
+      >
+        Clear all filters
+      </button>{/if}
+  </div>
+  <div class="scroll">
+    <table>
+      <caption>{label}</caption>
+      <thead>
+        <tr>
+          <th scope="col">Select</th>
+          {#each columns as column (column.id)}
+            <th
+              scope="col"
+              aria-sort={sort?.column === column.id ? sort.direction : "none"}
+              class="align-{column.align ?? 'start'}"
+              data-priority={column.priority ?? 99}
+            >
+              {#if column.sortable !== false}<button
+                  type="button"
+                  onclick={() => {
+                    toggleSort(column.id);
+                  }}
+                >
+                  {column.header}
+                </button>{:else}{column.header}{/if}
+            </th>
+          {/each}
+        </tr><tr class="filters">
+          <td></td>{#each columns as column (column.id)}<td
+              data-priority={column.priority ?? 99}
+            >
+              {#if column.filter}<label>
+                  <span class="visually-hidden">
+                    Filter {column.header}
+                  </span><input
+                    type={column.filter === "number" ? "number" : "search"}
+                    value={filters[column.id] ?? ""}
+                    oninput={(event) => {
+                      filter(column.id, event.currentTarget.value);
+                    }}
+                  />
+                </label>{/if}
+            </td>{/each}
+        </tr>
+      </thead>
+      <tbody>
+        {#if error}<tr>
+            <td colspan={columns.length + 1}>{@render error()}</td>
+          </tr>
+        {:else if loading && rows.length === 0}<tr>
+            <td colspan={columns.length + 1} aria-busy="true">Loading…</td>
+          </tr>
+        {:else if rows.length === 0}<tr>
+            <td colspan={columns.length + 1}>
+              {#if empty}{@render empty()}{:else}No results{/if}
+            </td>
+          </tr>
+        {:else}{#each rows as row (rowKey(row))}<tr>
+              <td>
+                <input
+                  aria-label="Select row"
+                  type="checkbox"
+                  checked={selection.includes(rowKey(row))}
+                  onchange={() => {
+                    toggle(rowKey(row));
+                  }}
+                />
+              </td>{#each columns as column (column.id)}<td
+                  data-priority={column.priority ?? 99}
+                  class="align-{column.align ?? 'start'}"
+                >
+                  {column.render(row)}
+                </td>{/each}
+            </tr>{/each}{/if}
+        {#if loading && rows.length > 0}<tr>
+            <td colspan={columns.length + 1} aria-busy="true">Loading more…</td>
+          </tr>{/if}
+        <tr bind:this={sentinel} class="sentinel">
+          <td colspan={columns.length + 1}>
+            {hasMore ? "Loading more results" : ""}
+          </td>
+        </tr>
+      </tbody>
+      {#if summary}<tfoot>
+          <tr>
+            <th scope="row" colspan="2">
+              {summary.scope}
+            </th>{#each columns as column (column.id)}<td
+                class="align-{column.align ?? 'start'}"
+              >
+                {summary.cells[column.id] ?? "0"}
+              </td>{/each}
+          </tr>
+        </tfoot>{/if}
+    </table>
+  </div>
+</section>
+
+<style>
+  .frame {
+    min-width: 0;
+    color: var(--ink);
+    font: var(--type-body);
+  }
+  .actions {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-height: var(--control-lg);
+  }
+  button,
+  input {
+    font: inherit;
+    color: inherit;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    min-height: var(--control-md);
+    padding: 0 var(--space-2);
+  }
+  button:focus-visible,
+  input:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
+  }
+  .scroll {
+    max-height: 100%;
+    overflow: auto;
+  }
+  table {
+    border-collapse: collapse;
+    width: 100%;
+    text-align: start;
+  }
+  caption {
+    text-align: start;
+    font: var(--type-heading);
+    padding: var(--space-2);
+  }
+  th,
+  td {
+    padding: var(--space-2);
+    border-bottom: 1px solid var(--border);
+  }
+  thead {
+    position: sticky;
+    top: 0;
+    background: var(--surface);
+    z-index: 1;
+  }
+  tfoot {
+    position: sticky;
+    bottom: 0;
+    background: var(--surface);
+    font: var(--type-body-strong);
+  }
+  .align-end {
+    text-align: end;
+  }
+  .align-center {
+    text-align: center;
+  }
+  .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .sentinel {
+    height: var(--space-2);
+  }
+  @media (max-width: 720px) {
+    th[data-priority]:not([data-priority="1"]),
+    td[data-priority]:not([data-priority="1"]) {
+      display: none;
+    }
+  }
+</style>

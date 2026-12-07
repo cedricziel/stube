@@ -45,6 +45,20 @@ export interface BreadcrumbItem {
   readonly href?: string;
 }
 
+/** A stat value: a number is locale-formatted, a string is shown as given. */
+export type StatValue = number | string;
+
+/** A column in `Table`; `T` is the row type. */
+export interface TableColumn<T> {
+  id: string;
+  header: string;
+  sortable?: boolean;
+  align?: "start" | "end" | "center";
+  render: (row: T) => string;
+  filter?: "text" | "number";
+  priority?: number;
+}
+
 /** What `ListView` and `GridView` share; `T` is the item type. */
 export interface CollectionProps<T> {
   /** Names the list for assistive technology. */
