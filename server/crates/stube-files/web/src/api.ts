@@ -26,8 +26,8 @@ export interface FileNode {
   readonly version: number;
   readonly origin: "managed" | "external";
   readonly blake3: string | null;
-  /** False for an entry of an unavailable mount. */
-  readonly available: boolean;
+  /** False for entries of an unavailable mount; absent on path ancestors. */
+  readonly available?: boolean;
 }
 
 export interface Page<T> extends Paged<T> {
