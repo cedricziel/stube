@@ -5,6 +5,7 @@ environment:
   sdk: ^3.14.0
 
 workspace:
+  - packages/stube_api
   - packages/stube_core
   - packages/stube_tokens
   - tools/stube_api_gen

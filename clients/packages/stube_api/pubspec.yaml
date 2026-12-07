@@ -1,0 +1,15 @@
+name: stube_api
+description: 'Typed Stube API client: generated operations over an HTTP runtime.'
+version: 0.1.0
+publish_to: none
+resolution: workspace
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  http: ^1.6.0
+
+dev_dependencies:
+  lints: ^6.0.0
+  test: ^1.25.6

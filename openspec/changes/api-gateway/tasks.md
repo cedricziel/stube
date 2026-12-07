@@ -89,7 +89,7 @@ Each group is one PR (under ~500 changed lines). Within a task, write the named 
 
 ## 16. stube_api runtime (scope `sdk`)
 
-- [ ] 16.1 `clients/packages/stube_api` runtime with fake `http.Client`; failing tests `problem_json_becomes_stube_problem`, `non_problem_error_becomes_about_blank`, `retry_after_parsed`, `retry_after_dropped_connection_reuses_key`, `caller_key_is_sent_quoted`, `page_stream_follows_cursor_three_requests`, `stale_if_match_throws_412_problem`, `decodes_externally_tagged_enum_from_fixture`.
+- [x] 16.1 `clients/packages/stube_api` runtime with fake `http.Client`; failing tests `problem_json_becomes_stube_problem`, `non_problem_error_becomes_about_blank`, `retry_after_parsed`, `retry_after_dropped_connection_reuses_key`, `caller_key_is_sent_quoted`, `page_stream_follows_cursor_three_requests`, `stale_if_match_throws_412_problem`, `decodes_externally_tagged_enum_from_fixture`.
 
 ## 17. Client generation, stube_core switch, CI (scopes `sdk`, `ci`)
 
