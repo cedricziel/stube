@@ -21,7 +21,9 @@ SKIPPED = ("/build/", "/.dart_tool/", "/ios/", "/android/")
 LINE_COMMENT = re.compile(r"//[^\n]*")
 STRING = re.compile(r"'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\"")
 
-LITERAL_COLOR = re.compile(r"\bColor\(")
+LITERAL_COLOR = re.compile(
+    r"\bColor(?:\.from[A-Za-z]+)?\(\s*(?:0[xX][0-9a-fA-F]+|\d)"
+)
 PALETTE = re.compile(r"\bColors\.")
 LITERAL_TEXT_SIZE = re.compile(r"\bTextStyle\([^)]*?fontSize:\s*[0-9]", re.S)
 LITERAL_EDGES = re.compile(
@@ -29,7 +31,7 @@ LITERAL_EDGES = re.compile(
 )
 
 RULES: tuple[tuple[re.Pattern[str], str], ...] = (
-    (LITERAL_COLOR, "a literal `Color(`; name a token role"),
+    (LITERAL_COLOR, "a literal colour; name a token role"),
     (PALETTE, "`Colors.`; name a token role"),
     (LITERAL_TEXT_SIZE, "a literal `fontSize`; use a type role"),
     (LITERAL_EDGES, "literal `EdgeInsets`; use a spacing role"),

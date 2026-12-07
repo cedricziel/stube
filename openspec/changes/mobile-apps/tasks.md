@@ -14,8 +14,8 @@ Requires: api-gateway group 17 ("Client generation, stube_core switch, CI (scope
 
 Requires: client-architecture group 2 ("Design tokens: source and generator"); client-architecture group 3 ("Icon registry")
 
-- [ ] 2.1 `stube_ui` depends on `stube_tokens`; `StubeTheme.light()`/`dark()` build `ThemeData` from its colour and type roles, plus the `StubeTokens` `ThemeExtension` (spacing, radius, elevation, motion); failing tests `theme_uses_token_primary_for_color_scheme`, `dark_theme_uses_dark_roles`, `tokens_extension_lerps`.
-- [ ] 2.2 `StubeIcon(name)` rendering `stube_tokens`' `icons.g.dart` SVG sources with `flutter_svg`, with fallback; failing tests `known_icon_name_renders_svg`, `unknown_icon_name_falls_back_to_module_icon`.
+- [x] 2.1 `stube_ui` depends on `stube_tokens`; `StubeTheme.light()`/`dark()` build `ThemeData` from its colour and type roles, plus the `StubeTokens` `ThemeExtension` (spacing, radius, elevation, motion); failing tests `theme_uses_token_primary_for_color_scheme`, `dark_theme_uses_dark_roles`, `tokens_extension_lerps`.
+- [x] 2.2 `StubeIcon(name)` rendering `stube_tokens`' `icons.g.dart` SVG sources with `flutter_svg`, with fallback; failing tests `known_icon_name_renders_svg`, `unknown_icon_name_falls_back_to_module_icon`.
 
 ## 3. stube_ui: state components (scope `ui`)
 

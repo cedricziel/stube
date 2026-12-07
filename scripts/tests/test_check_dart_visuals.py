@@ -22,6 +22,7 @@ final sides = EdgeInsets.symmetric(horizontal: 4);
 
 TOKENS = """\
 final accent = tokens.color.accent;
+final wrapped = Color(StubeColors.light.accent);
 final title = TextStyle(fontSize: tokens.type.title.size);
 final padding = EdgeInsets.all(tokens.space.xs);
 """
@@ -36,7 +37,7 @@ class AppVisualsTest(unittest.TestCase):
         self.assertEqual(
             [problem.split(": ", 1)[1] for problem in problems],
             [
-                "a literal `Color(`; name a token role",
+                "a literal colour; name a token role",
                 "`Colors.`; name a token role",
                 "a literal `fontSize`; use a type role",
                 "a literal `fontSize`; use a type role",
