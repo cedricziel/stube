@@ -146,7 +146,8 @@ impl TokenEndpoint {
         };
         let now = self.0.clock.now();
         let mut tx = self.0.db.instance_tx().await?;
-        let (household, scopes, standing) = decide(&mut tx, client, &held, &request).await?;
+        let (household, scopes, standing) =
+            decide(&mut tx, client, &held, &request, self.mcp_resource()).await?;
         mark_used(&mut tx, &client.id, now).await?;
         let granted = self
             .sign_tokens(
@@ -202,7 +203,8 @@ impl TokenEndpoint {
             resource: family.resource.clone(),
             scopes: family.scopes.clone(),
         };
-        let (household, scopes, standing) = decide(&mut tx, client, &held, &request).await?;
+        let (household, scopes, standing) =
+            decide(&mut tx, client, &held, &request, self.mcp_resource()).await?;
         if !rotate(&mut tx, &token, now).await? {
             revoke_family(&mut tx, family.id, now).await?;
             tx.commit().await?;
@@ -244,6 +246,7 @@ async fn decide(
     client: &Client,
     held: &Held,
     request: &Exchange<'_>,
+    mcp: &str,
 ) -> Result<(Option<HouseholdId>, Vec<String>, super::Standing), Failure> {
     let mut scopes: Vec<String> = match request.scope {
         Some(scope) => {
@@ -275,6 +278,13 @@ async fn decide(
             "the account is not a member of the household",
         ));
     };
+    // An `/mcp` token carries the approval of the household it was issued
+    // for; moving it to another one needs the consent step.
+    if held.resource == mcp && household != held.household {
+        return Err(invalid_grant("consent_required"));
+    }
+    // `core:admin` follows the live role in the target household.
+    let scopes = standing.allowed(scopes);
     if client.kind != ClientKind::FirstParty {
         let Some(household) = household else {
             return Err(oauth("invalid_target", "the client needs a household"));
@@ -288,7 +298,7 @@ async fn decide(
         .bind(household)
         .fetch_optional(tx.conn())
         .await?;
-        if granted.is_none() {
+        if !granted.is_some_and(|granted| scopes.iter().all(|s| granted.contains(s))) {
             return Err(invalid_grant("consent_required"));
         }
     }

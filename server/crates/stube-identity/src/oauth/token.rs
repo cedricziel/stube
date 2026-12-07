@@ -811,6 +811,12 @@ impl TokenEndpoint {
         self.0.verifiers.audience(Resource::Api)
     }
 
+    /// The `/mcp` audience; its tokens carry a per-household approval.
+    #[must_use]
+    pub(crate) fn mcp_resource(&self) -> &str {
+        self.0.verifiers.audience(Resource::Mcp)
+    }
+
     /// The verifiers of the access tokens this endpoint issues.
     #[must_use]
     pub fn token_verifiers(&self) -> TokenVerifiers {
