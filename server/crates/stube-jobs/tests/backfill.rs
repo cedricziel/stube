@@ -285,10 +285,13 @@ async fn snapshot_records_delivered_before_live_events() {
     );
     worker.run("files.indexer", household).await.unwrap();
 
-    let events = recorder.0.lock().unwrap();
-    assert_eq!(events.len(), 1);
-    assert!(events[0].snapshot);
-    assert_eq!(events[0].type_, "dev.stube.files.file.snapshot");
+    let (event_count, is_snapshot, event_type) = {
+        let events = recorder.0.lock().unwrap();
+        (events.len(), events[0].snapshot, events[0].type_.clone())
+    };
+    assert_eq!(event_count, 1);
+    assert!(is_snapshot);
+    assert_eq!(event_type, "dev.stube.files.file.snapshot");
     let mut tx = fx.db().instance_tx().await.unwrap();
     let state: String = sqlx::query_scalar(
         "SELECT backfill_state FROM core.event_lanes \
