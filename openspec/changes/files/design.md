@@ -49,7 +49,7 @@ CREATE TABLE spaces (
   orphaned_from uuid,                                -- home of a removed member, handed to the owner (D20)
   created_at timestamptz NOT NULL DEFAULT now(), created_by uuid,
   PRIMARY KEY (household_id, id),
-  CHECK ((kind = 'home') = (account_id IS NOT NULL OR orphaned_from IS NOT NULL)));
+  CONSTRAINT spaces_home_owner CHECK ((kind = 'home') = (account_id IS NOT NULL OR orphaned_from IS NOT NULL)));
 CREATE UNIQUE INDEX spaces_home ON spaces (household_id, account_id) WHERE kind = 'home' AND account_id IS NOT NULL;
 CREATE UNIQUE INDEX spaces_shared_name ON spaces (household_id, name_key) WHERE kind = 'shared';
 
@@ -58,7 +58,7 @@ CREATE TABLE nodes (
   kind text NOT NULL CHECK (kind IN ('folder','file')),
   space_id uuid NOT NULL,
   parent_id uuid,                                    -- NULL only for space roots
-  name text NOT NULL CHECK (octet_length(name) BETWEEN 1 AND 255),
+  name text NOT NULL,                                -- external rows keep the host's exact name
   name_key text NOT NULL,                            -- NFC + default case fold (D4)
   origin text NOT NULL CHECK (origin IN ('managed','external')),
   mount_id uuid,                                     -- external rows and the mount folder
@@ -76,14 +76,16 @@ CREATE TABLE nodes (
   PRIMARY KEY (household_id, id),
   FOREIGN KEY (household_id, parent_id) REFERENCES nodes (household_id, id),
   FOREIGN KEY (household_id, space_id) REFERENCES spaces (household_id, id),
-  CHECK (kind = 'folder' OR origin = 'external' OR blob_hash IS NOT NULL),
-  CHECK (kind = 'file' OR blob_hash IS NULL),
-  CHECK ((origin = 'external') = (ext_path IS NOT NULL)),
-  CHECK (trashed_at IS NULL OR origin = 'managed'));
+  CONSTRAINT nodes_managed_file_blob CHECK (kind = 'folder' OR origin = 'external' OR blob_hash IS NOT NULL),
+  CONSTRAINT nodes_folder_no_blob CHECK (kind = 'file' OR blob_hash IS NULL),
+  CONSTRAINT nodes_external_path CHECK ((origin = 'external') = (ext_path IS NOT NULL)),
+  CONSTRAINT nodes_external_mount CHECK ((origin = 'external') = (mount_id IS NOT NULL)),
+  CONSTRAINT nodes_external_not_trashed CHECK (trashed_at IS NULL OR origin = 'managed'),
+  CONSTRAINT nodes_name_length CHECK (origin = 'external' OR octet_length(name) BETWEEN 1 AND 255));
 CREATE UNIQUE INDEX nodes_name ON nodes (household_id, parent_id, name_key)
-  WHERE trashed_at IS NULL AND origin = 'managed';
+  WHERE trashed_at IS NULL AND (origin = 'managed' OR ext_path = '');  -- mount folders live in managed space
 CREATE UNIQUE INDEX nodes_ext ON nodes (household_id, mount_id, ext_path) WHERE origin = 'external';
-CREATE INDEX nodes_children ON nodes (household_id, parent_id, kind, name_key, id) WHERE trashed_at IS NULL;
+CREATE INDEX nodes_children ON nodes (household_id, parent_id, kind DESC, name_key, id) WHERE trashed_at IS NULL;
 CREATE INDEX nodes_trash ON nodes (household_id, space_id, trashed_at) WHERE trashed_at IS NOT NULL;
 CREATE INDEX nodes_blob ON nodes (household_id, blob_hash) WHERE blob_hash IS NOT NULL;
 
