@@ -4,6 +4,7 @@
 
 #![deny(missing_docs)]
 
+pub mod activity;
 pub mod authz;
 pub mod blobs;
 pub mod changes;
@@ -37,6 +38,9 @@ pub mod web;
 pub mod web_contract;
 pub mod well_known;
 
+#[cfg(test)]
+mod wit;
+
 /// A boxed, sendable future; the contract uses it instead of `async fn` in traits (R24).
 pub type BoxFuture<'a, T> = std::pin::Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -54,6 +58,9 @@ pub use semver;
 /// The `time` crate, whose `OffsetDateTime` the contract API uses.
 pub use time;
 
+pub use activity::{
+    Activity, ActivityError, ActivityRecord, ActivityType, FeedPage, FeedQuery, NewActivity,
+};
 pub use authz::{
     Access, Authz, AuthzError, AuthzTypeDef, IssuedToken, LinkTokenIssuer, ListedObjects,
     ObjectRef, SubjectRef, TupleKey, TupleWrite,

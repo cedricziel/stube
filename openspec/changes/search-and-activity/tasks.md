@@ -9,8 +9,8 @@ Each group is one PR (< ~500 changed lines). This is change 8, last in the R1 or
 
 ## 2. Activity contracts and WIT
 
-- [ ] 2.1 Add `activity.rs` (`ActivityType` with six types, `NewActivity` with target/origin, `FeedQuery`, `FeedPage`, `ActivityError`, `Activity` trait, capability-gated `ctx.activity()`) with per-type validation; prove with `activity::tests::move_without_origin_is_invalid`, `add_without_target_is_invalid`, `rejects_foreign_object`, `activity_type_serialises_as_as2_name`.
-- [ ] 2.2 Add the `search` / `activity` WIT interfaces, the `search-source` record and the `search-documents` export; prove with `wit::tests::search_and_activity_wit_parses` and `wit::tests::package_version_matches_contract_version`.
+- [x] 2.1 Add `activity.rs` (`ActivityType` with six types, `NewActivity` with target/origin, `FeedQuery`, `FeedPage`, `ActivityError`, `Activity` trait, capability-gated `ctx.activity()`) with per-type validation; prove with `activity::tests::move_without_origin_is_invalid`, `add_without_target_is_invalid`, `rejects_foreign_object`, `activity_type_serialises_as_as2_name`.
+- [x] 2.2 Add the `search` / `activity` WIT interfaces, the `search-source` record and the `search-documents` export; prove with `wit::tests::search_and_activity_wit_parses` and `wit::tests::package_version_matches_contract_version`.
 
 ## 3. stube-search crate, configuration, schema and spaces
 

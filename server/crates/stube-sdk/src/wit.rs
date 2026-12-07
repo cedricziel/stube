@@ -1,0 +1,94 @@
+//! The WIT documents of this package, parsed together so a syntax or version mistake in
+//! any of them fails the build. Each domain embeds the document it owns; this module
+//! only collects them for the tests.
+
+/// Every WIT document of `stube:core`, by name.
+const DOCUMENTS: &[(&str, &str)] = &[
+    ("activity", include_str!("../wit/activity.wit")),
+    ("authz", include_str!("../wit/authz.wit")),
+    ("blobs", include_str!("../wit/blobs.wit")),
+    ("content", include_str!("../wit/content.wit")),
+    ("manifest", include_str!("../wit/manifest.wit")),
+    ("mcp", include_str!("../wit/mcp.wit")),
+    ("search", include_str!("../wit/search.wit")),
+];
+
+/// Parses one document. The documents use each other's interfaces across files, so only
+/// those that declare everything they use are parsed here; every document's package line
+/// is checked in [`tests::package_version_matches_contract_version`].
+fn parse(name: &str, source: &str) -> (wit_parser::Resolve, wit_parser::PackageId) {
+    let mut resolve = wit_parser::Resolve::default();
+    let id = resolve
+        .push_str(format!("{name}.wit"), source)
+        .unwrap_or_else(|error| panic!("the `{name}` WIT document does not parse: {error:#}"));
+    (resolve, id)
+}
+
+/// The interface names one document declares.
+fn interfaces(resolve: &wit_parser::Resolve, package: wit_parser::PackageId) -> Vec<String> {
+    resolve.packages[package]
+        .interfaces
+        .iter()
+        .filter_map(|(_, interface)| resolve.interfaces[*interface].name.clone())
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn search_and_activity_wit_parses() {
+        for (name, expected) in [
+            (
+                "search",
+                &["search-types", "search", "search-documents"][..],
+            ),
+            ("activity", &["activity-types", "activity"][..]),
+        ] {
+            let (_, source) = DOCUMENTS
+                .iter()
+                .find(|(document, _)| *document == name)
+                .copied()
+                .unwrap();
+            let (resolve, package) = parse(name, source);
+            let interfaces = interfaces(&resolve, package);
+            for interface in expected {
+                assert!(
+                    interfaces.iter().any(|declared| declared == interface),
+                    "`{name}` lacks `{interface}`: {interfaces:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn package_version_matches_contract_version() {
+        let line = format!("package stube:core@{};", crate::MODULE_CONTRACT_VERSION);
+        for (name, source) in DOCUMENTS {
+            assert!(
+                source.lines().any(|candidate| candidate == line),
+                "`{name}` does not carry `{line}`"
+            );
+        }
+        // The parsed documents report the same version in their package name.
+        for name in ["search", "activity"] {
+            let (_, source) = DOCUMENTS
+                .iter()
+                .find(|(document, _)| *document == name)
+                .copied()
+                .unwrap();
+            let (resolve, package) = parse(name, source);
+            let version = resolve.packages[package]
+                .name
+                .version
+                .clone()
+                .expect("a WIT package version");
+            assert_eq!(
+                semver::Version::new(version.major, version.minor, version.patch),
+                crate::MODULE_CONTRACT_VERSION,
+                "`{name}` is not at the module contract version"
+            );
+        }
+    }
+}

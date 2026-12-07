@@ -1,0 +1,49 @@
+// Search host interface (search-and-activity design D1). The calling module and the
+// household transaction are implicit in the host call context, so a WASM module cannot
+// index or remove on behalf of anyone else.
+package stube:core@1.0.0;
+
+interface search-types {
+  record embedding-space { name: string, dimension: u32, max-distance: f32 }
+  record facet { key: string, values: list<string> }
+  record embedding { space: string, vector: list<f32> }
+  // `revision` never goes backwards; `created-at` and `updated-at` are RFC 3339.
+  record index-document {
+    id: string,
+    revision: s64,
+    title: string,
+    body: string,
+    language: option<string>,
+    facets: list<facet>,
+    created-at: string,
+    updated-at: string,
+    embeddings: list<embedding>,
+  }
+  record document-page { documents: list<index-document>, next-cursor: option<string> }
+  // An RFC 9457 problem, e.g. `urn:stube:problem:not-found` with status 404.
+  record problem { %type: string, status: u16, detail: option<string> }
+  variant search-error {
+    capability,
+    invalid-document(string),
+    unknown-space(string),
+    storage(string),
+  }
+  // The contribution record: one source per object type `<module>/<type>` of the
+  // contributing module, whose hits a caller may see with `permission`.
+  record search-source {
+    type-name: string,
+    permission: string,
+    spaces: list<embedding-space>,
+  }
+}
+
+interface search {                  // host import; needs the `search` capability
+  use search-types.{index-document, search-error};
+  index: func(doc: index-document) -> result<_, search-error>;
+  remove: func(id: string, revision: s64) -> result<_, search-error>;
+}
+
+interface search-documents {        // guest export: a reindex pages the module's objects
+  use search-types.{document-page, problem};
+  search-documents: func(type-name: string, cursor: option<string>) -> result<document-page, problem>;
+}
