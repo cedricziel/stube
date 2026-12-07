@@ -22,14 +22,18 @@ semver:
 deny:
 	cargo deny --locked check
 
+# The client workspace holds Flutter members, so it resolves with `flutter pub get` and is
+# analysed by `flutter analyze`; pure-Dart packages keep `dart test`.
 dart-check:
-	cd clients && dart pub get
+	cd clients && flutter pub get
 	cd clients && dart format --set-exit-if-changed .
-	cd clients && dart analyze --fatal-infos
+	cd clients && flutter analyze --fatal-infos
 	cd clients/packages/stube_core && dart test
 	cd clients/packages/stube_tokens && dart test
 	cd clients/packages/stube_api && dart test
 	cd clients/tools/stube_api_gen && dart test
+	cd clients/apps/photos && flutter test
+	cd clients/apps/general && flutter test
 
 spec-check:
 	openspec validate --all --strict
