@@ -28,8 +28,11 @@ use url::Url;
 
 use super::jwt::{ACCESS_TYP, AccessClaims, TOKEN_LIFETIME, TokenKind, verify_signature};
 use super::keys::{KeyAlg, KeyError, SigningKeys};
+use super::pat::{PersonalAccessTokens, ResolvedPersonalToken};
 use crate::clock::Clock;
+use crate::crypto::{OpaqueKind, OpaqueToken};
 use crate::oauth::metadata::issuer;
+use crate::oauth::scopes::for_role;
 use crate::oauth::token::{Standing, standing};
 
 /// Clock skew accepted on `exp` and `iat`, in seconds.
@@ -174,6 +177,32 @@ impl TokenVerifiers {
         }))
     }
 
+    /// The principal `token` authenticates for `resource`, or `None`.
+    ///
+    /// A personal access token (`stube_pat_`) is a `/api` credential only; every other
+    /// value is verified as an access token.
+    ///
+    /// # Errors
+    ///
+    /// [`KeyError`] when the keys or the database cannot be read.
+    async fn principal(
+        &self,
+        token: &str,
+        resource: Resource,
+    ) -> Result<Option<Principal>, KeyError> {
+        if let Some(pat) = OpaqueToken::parse(OpaqueKind::PersonalAccess, token) {
+            if resource != Resource::Api {
+                return Ok(None);
+            }
+            let tokens = PersonalAccessTokens::new(self.0.db.clone(), self.0.clock.clone());
+            return Ok(tokens.resolve(&pat).await?.map(personal_principal));
+        }
+        Ok(self
+            .check(token, &[resource])
+            .await?
+            .and_then(|checked| principal(checked).ok()))
+    }
+
     /// The claims of `token` if it is an access token for one of
     /// `resources` that this provider signed and that has not expired; it
     /// may still be revoked or its account no longer allowed to use it.
@@ -299,8 +328,8 @@ struct ResourceVerifier {
 impl TokenVerifier for ResourceVerifier {
     fn verify<'a>(&'a self, bearer: &'a str) -> BoxFuture<'a, Result<Principal, Problem>> {
         Box::pin(async move {
-            match self.tokens.check(bearer, &[self.resource]).await {
-                Ok(Some(checked)) => principal(checked),
+            match self.tokens.principal(bearer, self.resource).await {
+                Ok(Some(principal)) => Ok(principal),
                 Ok(None) => Err(unauthenticated()),
                 Err(error) => {
                     tracing::error!(%error, "could not verify a bearer token");
@@ -309,6 +338,24 @@ impl TokenVerifier for ResourceVerifier {
             }
         })
     }
+}
+
+/// The principal of a personal access token: kind `user`, its own household, the
+/// scopes its role still allows, and `client_id` `pat:<id>`.
+fn personal_principal(resolved: ResolvedPersonalToken) -> Principal {
+    let scopes = for_role(resolved.scopes, resolved.role);
+    let mut principal = Principal::mint(
+        PrincipalKind::User,
+        Jti::new(resolved.id.to_string()),
+        scopes.into_iter().collect(),
+    )
+    .with_account_id(resolved.account_id)
+    .with_client_id(ClientId::new(format!("pat:{}", resolved.id)))
+    .with_household_id(resolved.household_id);
+    if let Some(role) = resolved.role {
+        principal = principal.with_membership_role(role);
+    }
+    principal
 }
 
 fn unauthenticated() -> Problem {

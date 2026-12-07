@@ -7,6 +7,7 @@ mod credentials;
 mod household;
 mod invitations;
 mod me;
+mod tokens;
 
 use std::sync::{Arc, OnceLock};
 
@@ -35,6 +36,8 @@ use crate::clock::Clock;
 use crate::config::HouseholdCreation;
 use crate::household::HouseholdStore;
 use crate::invitations::Invitations;
+use crate::tokens::app_passwords::AppPasswords;
+use crate::tokens::pat::PersonalAccessTokens;
 
 /// How recent `auth_time` must be for a sensitive operation (RFC 9470).
 pub const STEP_UP_MAX_AGE: Duration = Duration::minutes(10);
@@ -50,6 +53,8 @@ pub struct ApiServices {
     recovery: RecoveryCodes,
     households: HouseholdStore,
     invitations: Invitations,
+    personal_access_tokens: PersonalAccessTokens,
+    app_passwords: AppPasswords,
     household_creation: HouseholdCreation,
 }
 
@@ -92,6 +97,8 @@ impl ApiServices {
             recovery: RecoveryCodes::new(db.clone(), sealer),
             households: HouseholdStore::new(db.clone()),
             invitations: Invitations::new(db.clone(), public_url.clone(), clock.clone()),
+            personal_access_tokens: PersonalAccessTokens::new(db.clone(), clock.clone()),
+            app_passwords: AppPasswords::new(db.clone(), clock.clone()),
             household_creation: HouseholdCreation::default(),
             db,
             clock,
@@ -171,6 +178,7 @@ pub fn routes(handle: &ApiHandle) -> Vec<RouteSpec> {
         .chain(credentials::routes())
         .chain(household::routes())
         .chain(invitations::routes())
+        .chain(tokens::routes())
         .map(|(method, path, id, handler)| {
             let op = OperationBuilder::new()
                 .operation_id(Some(id))
@@ -197,8 +205,10 @@ pub fn routes(handle: &ApiHandle) -> Vec<RouteSpec> {
 
 /// Routes whose response carries a secret: a retry replays it from a sealed
 /// copy (design.md §5).
-const SEALED: [(&str, &str); 2] = [
+const SEALED: [(&str, &str); 4] = [
     ("POST", "/me/recovery-codes"),
+    ("POST", "/me/tokens"),
+    ("POST", "/me/app-passwords"),
     ("POST", "/household/invitations"),
 ];
 

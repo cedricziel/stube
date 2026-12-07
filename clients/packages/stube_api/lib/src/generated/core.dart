@@ -26,12 +26,20 @@ class CoreApi {
   /// checkBlobs
   Future<void> checkBlobs() => _client.post<void>('/api/v1/blobs/check');
 
+  /// createAppPassword
+  Future<void> createAppPassword() =>
+      _client.post<void>('/api/v1/me/app-passwords');
+
   /// createHousehold
   Future<void> createHousehold() => _client.post<void>('/api/v1/households');
 
   /// createInvitation
   Future<void> createInvitation() =>
       _client.post<void>('/api/v1/household/invitations');
+
+  /// createPersonalAccessToken
+  Future<void> createPersonalAccessToken() =>
+      _client.post<void>('/api/v1/me/tokens');
 
   /// createUpload
   Future<void> createUpload() => _client.post<void>('/api/v1/uploads');
@@ -86,6 +94,10 @@ class CoreApi {
   /// getUiManifest
   Future<void> getUiManifest() => _client.get<void>('/api/v1/ui/manifest');
 
+  /// listAppPasswords
+  Future<void> listAppPasswords() =>
+      _client.get<void>('/api/v1/me/app-passwords');
+
   /// listHouseholdMembers
   Future<void> listHouseholdMembers() =>
       _client.get<void>('/api/v1/household/members');
@@ -103,6 +115,10 @@ class CoreApi {
   /// listMySessions
   Future<void> listMySessions() => _client.get<void>('/api/v1/me/sessions');
 
+  /// listPersonalAccessTokens
+  Future<void> listPersonalAccessTokens() =>
+      _client.get<void>('/api/v1/me/tokens');
+
   /// putUiDesktop
   Future<void> putUiDesktop() => _client.put<void>('/api/v1/ui/desktop');
 
@@ -110,9 +126,17 @@ class CoreApi {
   Future<void> removeHouseholdMember({required String id}) =>
       _client.delete<void>('/api/v1/household/members/${id}');
 
+  /// revokeAppPassword
+  Future<void> revokeAppPassword({required String id}) =>
+      _client.delete<void>('/api/v1/me/app-passwords/${id}');
+
   /// revokeInvitation
   Future<void> revokeInvitation({required String id}) =>
       _client.delete<void>('/api/v1/household/invitations/${id}');
+
+  /// revokePersonalAccessToken
+  Future<void> revokePersonalAccessToken({required String id}) =>
+      _client.delete<void>('/api/v1/me/tokens/${id}');
 
   /// setMyPassword
   Future<void> setMyPassword() => _client.put<void>('/api/v1/me/password');
