@@ -125,6 +125,7 @@ The `FOREIGN KEY (household_id, parent_id)` self-reference and the RLS policy ke
 - **Home.** `GET /spaces` (and the WebDAV root, and the MCP tool) creates the caller's home space in the request's transaction if missing (`INSERT … ON CONFLICT DO NOTHING` on `spaces_home`), with a root folder and the tuple `(root, owner, core/account:<id>)`. Only `User` and `Agent` principals of a member get a home; `Link` and `Service` principals get none. A home has no name; clients render "Home".
 - **Shared.** `POST /spaces {name, audience: members|everyone, role: editor|viewer}` needs `core/household#manage`. It writes the root folder and the tuple `(root, <role>, core/household:H#edit)` for `members` or `#view` for `everyone`. Admins change access afterwards with ordinary shares on the root. `PATCH` renames (`manage`); `DELETE` needs `manage` and an empty root (no live children and an empty trash), else 409 `files:space-not-empty`.
 - **Visibility.** `GET /spaces` returns the caller's home, every shared space whose root the caller can `view` (`check_batch` over all shared roots of the household, at most a few dozen), and orphaned homes the caller can view. Spaces are not an authorization type; access is always the root folder's.
+- **State.** The `state` of a space comes with the changes sync (group 13), which owns the per-space collection; until then the listing returns `id`, `kind`, `name` and `root`.
 
 ### D4. Names
 

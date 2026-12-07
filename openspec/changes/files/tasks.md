@@ -46,8 +46,8 @@ Requires: core-foundation group 8 ("`stube-db`: tenancy and transactions"), core
 Requires: authorization group 2 ("Schema compiler, built-ins and configuration"), authorization group 5 ("Consistency, cache, batch and access").
 
 - [x] 6.1 Contribute the `files/folder`, `files/file` and `files/mount` `AuthzTypeDef`s (D6); prove with `viewer_share_on_folder_grants_view_on_descendants`, `editor_in_shared_space_cannot_share` and `household_admin_can_share_in_shared_space`
-- [ ] 6.2 Implement home space creation on first use and the space listing; prove with `first_listing_creates_home_once_under_concurrency`, `link_principal_gets_no_home` and `guest_sees_only_everyone_spaces`
-- [ ] 6.3 Implement `POST/PATCH/DELETE /spaces` (manage only, unique names, empty check); prove with `member_cannot_create_shared_space`, `duplicate_space_name_conflicts`, `deleting_non_empty_space_conflicts` and `space_creation_retry_with_same_key_creates_one`
+- [x] 6.2 Implement home space creation on first use and the space listing; prove with `first_listing_creates_home_once_under_concurrency`, `link_principal_gets_no_home` and `guest_sees_only_everyone_spaces`
+- [x] 6.3 Implement `POST/PATCH/DELETE /spaces` (manage only, unique names, empty check); prove with `member_cannot_create_shared_space`, `duplicate_space_name_conflicts`, `deleting_non_empty_space_conflicts` and `space_creation_retry_with_same_key_creates_one`
 
 ## 7. Listing, stat and folder creation REST
 

@@ -12,6 +12,7 @@ publish.workspace = true
 kind = "module"
 
 [dependencies]
+axum = { version = "0.8.9", default-features = false, features = ["json"] }
 caseless = "0.2.2"
 http = "1.6.0"
 serde.workspace = true
@@ -21,16 +22,18 @@ stube-sdk.workspace = true
 thiserror = "2.0.21"
 tracing = "0.1.44"
 unicode-normalization = "0.1.26"
-uuid.workspace = true
+uuid = { workspace = true, features = ["serde"] }
 
 [dev-dependencies]
 stube-authz.workspace = true
+stube-gateway.workspace = true
 stube-identity.workspace = true
 stube-sdk = { workspace = true, features = ["core-mint"] }
 sqlx = { workspace = true, features = ["postgres", "runtime-tokio", "uuid"] }
 stube-db = { workspace = true, features = ["testing"] }
 tempfile = "3.27.0"
 tokio = { version = "1.54.1", features = ["macros", "rt", "rt-multi-thread"] }
+tower = { version = "0.5.3", features = ["util"] }
 
 [lints]
 workspace = true

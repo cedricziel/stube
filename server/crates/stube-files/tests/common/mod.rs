@@ -8,16 +8,23 @@
     reason = "fixtures fail the test by panicking"
 )]
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
+
+use stube_authz::engine::Engine;
 use stube_db::households::Households;
 use stube_db::migrate::{MigrationSource, migrate};
 use stube_db::testing::TestDb;
 use stube_db::{Db, ModuleTxSource};
-
-use stube_authz::engine::Engine;
+use stube_sdk::ctx::{ModuleCtx, ModuleCtxBuilder, ModuleMetrics, SharedMetrics};
+use stube_sdk::household_modules::HouseholdModules;
 use stube_sdk::principal::{Jti, PrincipalKind, Role, Scopes};
 use stube_sdk::scope::{HouseholdTx, TxScope, TxSource};
-use stube_sdk::{AccountId, HouseholdId, Principal};
+use stube_sdk::sealer::{DerivedKey, KeyOps, SealError, Sealer};
+use stube_sdk::{
+    AccountId, Authz, BoxFuture, Capability, Cursors, FieldError, HouseholdId, Manifest, Module,
+    Principal, Problem,
+};
 use uuid::Uuid;
 
 /// A database with the core's and Files' migrations applied.
@@ -29,7 +36,8 @@ pub async fn migrated() -> TestDb {
             stube_db::core_migrations(),
             stube_identity::migrations(),
             stube_authz::migrations(),
-            MigrationSource::module("files", stube_files::MIGRATIONS),
+            stube_gateway::migrations(),
+            MigrationSource::module(stube_files::MODULE_ID, stube_files::MIGRATIONS),
         ],
     )
     .await
@@ -44,7 +52,7 @@ pub async fn household(db: &Db, name: &str) -> HouseholdId {
 
 /// A job transaction of `household`.
 pub async fn begin(db: &Db, household: HouseholdId) -> HouseholdTx {
-    ModuleTxSource::new(db.clone(), "files")
+    ModuleTxSource::new(db.clone(), stube_files::MODULE_ID)
         .unwrap()
         .begin(&TxScope::for_job(household, "files.test"))
         .await
@@ -118,7 +126,10 @@ pub async fn member(db: &Db, household: HouseholdId, role: &str) -> Principal {
     .await
     .unwrap();
     tx.commit().await.unwrap();
-    Principal::mint(PrincipalKind::User, Jti::new("test"), Scopes::default())
+    let scopes: Scopes = ["core:read", "core:write", "files:read", "files:write"]
+        .into_iter()
+        .collect();
+    Principal::mint(PrincipalKind::User, Jti::new("test"), scopes)
         .with_account_id(account)
         .with_household_id(household)
         .with_membership_role(match role {
@@ -141,4 +152,228 @@ pub fn engine() -> Engine {
     )
     .unwrap();
     Engine::new(Arc::new(schema))
+}
+
+/// A module context over `db`: the core engine with the Files types, a pass-through
+/// sealer and cursors, and every module enabled.
+#[must_use]
+pub fn context(db: &Db) -> ModuleCtx {
+    let manifest: Manifest = stube_files::Files.manifest();
+    ModuleCtxBuilder::new(
+        &manifest,
+        serde_json::Value::Null,
+        ModuleMetrics::new(stube_files::MODULE_ID, Arc::new(SharedMetrics::default())),
+    )
+    .tx_source(Arc::new(
+        ModuleTxSource::new(db.clone(), stube_files::MODULE_ID).unwrap(),
+    ))
+    .service::<dyn Authz>(Capability::Authz, Arc::new(engine()))
+    .sealer(Arc::new(PlainSealer))
+    .household_modules(Arc::new(AllModules))
+    .cursors(Arc::new(JsonCursors))
+    .build()
+    .unwrap()
+}
+
+/// Copies values instead of sealing them: the tests keep no secret.
+struct PlainSealer;
+
+impl KeyOps for PlainSealer {
+    fn seal(&self, _: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, SealError> {
+        Ok(plaintext.to_vec())
+    }
+
+    fn open(&self, _: &[u8], sealed: &[u8]) -> Result<Vec<u8>, SealError> {
+        Ok(sealed.to_vec())
+    }
+
+    fn mac(&self, data: &[u8]) -> Vec<u8> {
+        data.to_vec()
+    }
+
+    fn verify_mac(&self, data: &[u8], tag: &[u8]) -> bool {
+        data == tag
+    }
+}
+
+impl Sealer for PlainSealer {
+    fn seal(&self, _: &str, _: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, SealError> {
+        Ok(plaintext.to_vec())
+    }
+
+    fn open(&self, _: &str, _: &[u8], sealed: &[u8]) -> Result<Vec<u8>, SealError> {
+        Ok(sealed.to_vec())
+    }
+
+    fn derive(&self, _: &str, _: &[u8]) -> DerivedKey {
+        DerivedKey::new(Arc::new(PlainSealer))
+    }
+}
+
+/// Every module is on in every household.
+struct AllModules;
+
+impl HouseholdModules for AllModules {
+    fn is_enabled<'a>(
+        &'a self,
+        _: HouseholdId,
+        _: &'a str,
+    ) -> BoxFuture<'a, Result<bool, Problem>> {
+        Box::pin(async { Ok(true) })
+    }
+
+    fn enabled_set(&self, _: HouseholdId) -> BoxFuture<'_, Result<BTreeSet<String>, Problem>> {
+        Box::pin(async { Ok(BTreeSet::from([stube_files::MODULE_ID.to_owned()])) })
+    }
+}
+
+/// Seals a keyset as its JSON text; the tests never page.
+struct JsonCursors;
+
+impl Cursors for JsonCursors {
+    fn seal(
+        &self,
+        _: &Principal,
+        _: &str,
+        _: [u8; 32],
+        keyset: &serde_json::Value,
+    ) -> Result<String, Problem> {
+        Ok(keyset.to_string())
+    }
+
+    fn open(
+        &self,
+        _: &Principal,
+        _: &str,
+        _: [u8; 32],
+        cursor: &str,
+    ) -> Result<serde_json::Value, Problem> {
+        serde_json::from_str(cursor)
+            .map_err(|e| Problem::validation([FieldError::new("cursor", e.to_string())]))
+    }
+}
+
+/// An in-process app over the real gateway: the Files routes and pipeline with `token`
+/// as the only accepted bearer.
+pub fn app(db: &TestDb, ctx: ModuleCtx, principal: Principal, token: &str) -> axum::Router {
+    let mut registry = stube_sdk::Registry::default();
+    registry.provide(Capability::Db);
+    registry.provide(Capability::Authz);
+    registry.register_core(Box::new(Core)).unwrap();
+    registry.register(Box::new(stube_files::Files)).unwrap();
+    let order = registry
+        .resolve(&stube_sdk::ModulesConfig::default())
+        .unwrap();
+    let mut validators = stube_sdk::Validators::new();
+    stube_gateway::register_validators(&mut validators);
+    stube_authz::validator::AuthzTypeValidator::register(&mut validators).unwrap();
+    let collected = stube_sdk::contributions::collect(&order, &validators).unwrap();
+    let table = stube_gateway::RouteTable::build(&collected.contributions).unwrap();
+    let verifiers = stube_gateway::Verifiers::builder()
+        .token(Arc::new(FixedToken(token.to_owned(), principal)))
+        .app_password(Arc::new(NoAppPasswords))
+        .build()
+        .unwrap();
+    let binding = stube_gateway::HouseholdBinding::new(db.db().clone(), Arc::new(AllModules));
+    let limits = stube_gateway::RateLimits::new(
+        &stube_gateway::RateLimitConfig::default(),
+        Arc::new(|_, _| Some(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST))),
+    );
+    let idempotency: Arc<dyn stube_sdk::Idempotency> = Arc::new(
+        stube_gateway::PgIdempotency::new(db.db().clone(), Arc::new(PlainSealer)).unwrap(),
+    );
+    table.router(
+        &move |_| ctx.clone(),
+        &verifiers,
+        &binding,
+        &limits,
+        &idempotency,
+    )
+}
+
+/// The core pseudo-module the gateway needs in the registry.
+struct Core;
+
+impl Module for Core {
+    fn manifest(&self) -> Manifest {
+        Manifest::new(stube_sdk::CORE_ID, "0.1.0")
+            .contract("^1")
+            .capabilities(&[Capability::Db, Capability::Authz])
+    }
+
+    fn contribute(
+        &self,
+        contributions: &mut stube_sdk::Contributions,
+    ) -> Result<(), stube_sdk::ModuleError> {
+        for def in stube_authz::builtins::builtins() {
+            contributions.add(def);
+        }
+        Ok(())
+    }
+}
+
+/// Accepts one bearer token and answers with the principal the caller set.
+struct FixedToken(String, Principal);
+
+impl stube_sdk::TokenVerifier for FixedToken {
+    fn verify<'a>(&'a self, bearer: &'a str) -> BoxFuture<'a, Result<Principal, Problem>> {
+        let accepted = bearer == self.0;
+        let principal = self.1.clone();
+        Box::pin(async move {
+            if accepted {
+                Ok(principal)
+            } else {
+                Err(Problem::core(stube_sdk::CoreProblem::Unauthenticated))
+            }
+        })
+    }
+}
+
+/// Rejects every app password.
+struct NoAppPasswords;
+
+impl stube_sdk::AppPasswordVerifier for NoAppPasswords {
+    fn verify<'a>(&'a self, _: &'a str, _: &'a str) -> BoxFuture<'a, Result<Principal, Problem>> {
+        Box::pin(async { Err(Problem::core(stube_sdk::CoreProblem::Unauthenticated)) })
+    }
+}
+
+/// One request through `app`: its status and JSON body (the raw text when it is not
+/// JSON).
+pub async fn call(
+    app: axum::Router,
+    method: http::Method,
+    path: &str,
+    token: &str,
+    key: Option<&str>,
+    body: Option<&str>,
+) -> (http::StatusCode, serde_json::Value) {
+    use tower::ServiceExt as _;
+
+    let mut request = http::Request::builder()
+        .method(method)
+        .uri(path)
+        .header(http::header::AUTHORIZATION, format!("Bearer {token}"));
+    if let Some(key) = key {
+        request = request.header("idempotency-key", key);
+    }
+    let body = body.map_or_else(axum::body::Body::empty, |b| {
+        axum::body::Body::from(b.to_owned())
+    });
+    let request = request
+        .header(http::header::CONTENT_TYPE, "application/json")
+        .body(body)
+        .unwrap();
+    let response = app.oneshot(request).await.unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    let value = if bytes.is_empty() {
+        serde_json::Value::Null
+    } else {
+        serde_json::from_slice(&bytes)
+            .unwrap_or_else(|_| serde_json::Value::String(String::from_utf8_lossy(&bytes).into()))
+    };
+    (status, value)
 }

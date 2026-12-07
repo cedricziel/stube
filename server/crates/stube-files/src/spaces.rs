@@ -1,0 +1,592 @@
+//! Spaces (files design D3): the caller's home space, created on first use, the shared
+//! spaces it may view, and handed-over homes of former members.
+
+use axum::Json;
+use axum::body::Bytes;
+use axum::extract::{Path, State};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{delete, get, patch, post};
+use http::{Method, StatusCode};
+use serde::{Deserialize, Serialize};
+use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
+use stube_sdk::db::sqlx;
+use stube_sdk::openapi::openapi::path::OperationBuilder;
+use stube_sdk::scope::{HouseholdTx, TxScope};
+use stube_sdk::{CoreProblem, ModuleCtx, Principal, PrincipalKind, Problem, RouteSpec};
+use uuid::Uuid;
+
+use crate::names::{Name, name_key};
+
+/// The root folder of a home space carries this name; clients render "Home".
+const HOME_ROOT: &str = "Home";
+
+/// The name shown for a home nobody owns any more, when the hand-over did not set one.
+const ORPHANED_HOME: &str = "Former member's home";
+
+/// One space of the listing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Space {
+    /// The space id.
+    pub id: Uuid,
+    /// Home, shared or a handed-over home.
+    pub kind: SpaceKind,
+    /// The display name.
+    pub name: String,
+    /// The root folder.
+    pub root: Uuid,
+}
+
+/// What a space is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SpaceKind {
+    /// The caller's own home.
+    Home,
+    /// A household-wide shared space.
+    Shared,
+    /// The home of a member who left, handed to the household owners (D20).
+    Orphaned,
+}
+
+/// Who gets access to a new shared space.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Audience {
+    /// Owners, admins and members; guests are excluded.
+    Members,
+    /// Everyone in the household, guests included.
+    Everyone,
+}
+
+/// What a new shared space grants.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SpaceRole {
+    /// Read and write.
+    Editor,
+    /// Read only.
+    Viewer,
+}
+
+impl SpaceRole {
+    /// The relation the role becomes on the root.
+    const fn relation(self) -> &'static str {
+        match self {
+            Self::Editor => "editor",
+            Self::Viewer => "viewer",
+        }
+    }
+}
+
+impl Audience {
+    /// The household userset relation the audience expands to.
+    const fn userset(self) -> &'static str {
+        match self {
+            Self::Members => "edit",
+            Self::Everyone => "view",
+        }
+    }
+}
+
+/// The body of `POST /spaces`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewSpace {
+    /// The display name, unique per household by case-insensitive comparison.
+    pub name: String,
+    /// Who gets access.
+    pub audience: Audience,
+    /// What they may do.
+    pub role: SpaceRole,
+}
+
+/// The body of `PATCH /spaces/{id}`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RenameSpace {
+    /// The new display name.
+    pub name: String,
+}
+
+/// The listing's body.
+#[derive(Debug, Serialize)]
+pub struct SpacesBody {
+    /// The caller's spaces.
+    pub items: Vec<Space>,
+}
+
+/// The caller's spaces, creating their home space when it is missing (D3).
+///
+/// # Errors
+///
+/// `household-required` for a token bound to no household, `internal` on a database or
+/// authorization failure.
+pub async fn list(ctx: &ModuleCtx, principal: &Principal) -> Result<Vec<Space>, Problem> {
+    let scope = TxScope::from_principal(principal)?;
+    let mut tx = ctx.begin(&scope).await?;
+    let spaces = list_in(ctx, &mut tx, principal).await?;
+    tx.commit().await?;
+    Ok(spaces)
+}
+
+/// [`list`] in `tx`.
+///
+/// # Errors
+///
+/// As [`list`], but without opening its own transaction.
+pub async fn list_in(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+) -> Result<Vec<Space>, Problem> {
+    ensure_home(ctx, tx, principal).await?;
+    let rows: Vec<SpaceRow> = sqlx::query_as(
+        "SELECT id, kind, account_id, orphaned_from, name, root_id FROM m_files.spaces \
+         ORDER BY created_at, id",
+    )
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    let visible = visible_roots(ctx, tx, principal, &rows).await?;
+    rows.into_iter()
+        .zip(visible)
+        .filter(|(_, shown)| *shown)
+        .map(|((id, kind, _account, orphaned, name, root), _)| {
+            let (kind, name) = match (kind.as_str(), orphaned, name) {
+                ("home", Some(_), name) => (SpaceKind::Orphaned, orphaned_name(&name)),
+                ("home", None, _) => (SpaceKind::Home, "Home".to_owned()),
+                ("shared", _, name) => (SpaceKind::Shared, name),
+                (other, _, _) => {
+                    return Err(Problem::internal(&UnknownKind(other.to_owned())));
+                }
+            };
+            Ok(Space {
+                id,
+                kind,
+                name,
+                root,
+            })
+        })
+        .collect()
+}
+
+/// `(id, kind, account_id, orphaned_from, name, root_id)`.
+type SpaceRow = (Uuid, String, Option<Uuid>, Option<Uuid>, String, Uuid);
+
+/// One flag per space row: whether `principal` may `view` its root.
+async fn visible_roots(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    rows: &[SpaceRow],
+) -> Result<Vec<bool>, Problem> {
+    let objects: Vec<ObjectRef> = rows
+        .iter()
+        .map(|(_, _, _, _, _, root)| folder(*root))
+        .collect();
+    let authz = ctx.authz()?;
+    let mut visible = Vec::with_capacity(objects.len());
+    for page in objects.chunks(stube_sdk::authz::MAX_BATCH) {
+        visible.extend(
+            authz
+                .check_batch(tx, principal, "view", page)
+                .await
+                .map_err(|e| Problem::internal(&e))?,
+        );
+    }
+    Ok(visible)
+}
+
+/// Creates the caller's home space when it does not exist yet; one concurrent creator
+/// wins the unique index and the others keep its row.
+async fn ensure_home(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+) -> Result<(), Problem> {
+    let Some(account) = home_owner(principal) else {
+        return Ok(());
+    };
+    let (id, root) = (Uuid::now_v7(), Uuid::now_v7());
+    let inserted: Option<(Uuid,)> = sqlx::query_as(
+        "INSERT INTO m_files.spaces (household_id, id, kind, account_id, name, name_key, root_id, \
+         created_by) VALUES (core.current_household(), $1, 'home', $2, '', '', $3, $2) \
+         ON CONFLICT DO NOTHING RETURNING id",
+    )
+    .bind(id)
+    .bind(account)
+    .bind(root)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    if inserted.is_none() {
+        return Ok(());
+    }
+    insert_root(tx, root, id, HOME_ROOT, Some(account)).await?;
+    ctx.authz()?
+        .write(
+            tx,
+            principal,
+            &[TupleWrite::permanent(TupleKey::new(
+                folder(root),
+                "owner",
+                SubjectRef::new("core/account", account),
+            ))],
+            &[],
+        )
+        .await
+        .map_err(|e| Problem::internal(&e))?;
+    Ok(())
+}
+
+/// `POST /spaces`: creates a shared space (D3), for a holder of `household#manage`.
+///
+/// # Errors
+///
+/// `forbidden` without `core/household#manage`, `409 files:name-conflict` for a name
+/// another shared space of the household holds, `validation` for a bad name.
+pub async fn create(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    request: NewSpace,
+) -> Result<Space, Problem> {
+    let scope = TxScope::from_principal(principal)?;
+    let mut tx = ctx.begin(&scope).await?;
+    let space = create_in(ctx, &mut tx, principal, request).await?;
+    tx.commit().await?;
+    Ok(space)
+}
+
+/// [`create`] in `tx`.
+///
+/// # Errors
+///
+/// As [`create`].
+pub async fn create_in(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    request: NewSpace,
+) -> Result<Space, Problem> {
+    manage(ctx, tx, principal).await?;
+    let name = Name::parse(&request.name, "/name")?;
+    let (id, root) = (Uuid::now_v7(), Uuid::now_v7());
+    let account = principal.account_id().map(|a| a.uuid());
+    sqlx::query(
+        "INSERT INTO m_files.spaces (household_id, id, kind, name, name_key, root_id, created_by) \
+         VALUES (core.current_household(), $1, 'shared', $2, $3, $4, $5)",
+    )
+    .bind(id)
+    .bind(name.as_str())
+    .bind(name.key())
+    .bind(root)
+    .bind(account)
+    .execute(tx.conn())
+    .await
+    .map_err(|e| unique_name(&e))?;
+    insert_root(tx, root, id, name.as_str(), account).await?;
+    let subject = SubjectRef::new("core/household", tx.household().uuid())
+        .with_relation(request.audience.userset());
+    ctx.authz()?
+        .write(
+            tx,
+            principal,
+            &[TupleWrite::permanent(TupleKey::new(
+                folder(root),
+                request.role.relation(),
+                subject,
+            ))],
+            &[],
+        )
+        .await
+        .map_err(|e| Problem::internal(&e))?;
+    Ok(Space {
+        id,
+        kind: SpaceKind::Shared,
+        name: name.as_str().to_owned(),
+        root,
+    })
+}
+
+/// `PATCH /spaces/{id}`: renames a shared space.
+///
+/// # Errors
+///
+/// `not-found` for a space the household does not have or that is not shared,
+/// `forbidden` without `core/household#manage`, `409 files:name-conflict` for a taken
+/// name, `validation` for a bad name.
+pub async fn rename(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    id: Uuid,
+    request: RenameSpace,
+) -> Result<Space, Problem> {
+    let scope = TxScope::from_principal(principal)?;
+    let mut tx = ctx.begin(&scope).await?;
+    manage(ctx, &mut tx, principal).await?;
+    let (_, root) = shared(&mut tx, id).await?;
+    let name = Name::parse(&request.name, "/name")?;
+    sqlx::query(
+        "UPDATE m_files.spaces SET name = $2, name_key = $3 \
+         WHERE household_id = core.current_household() AND id = $1",
+    )
+    .bind(id)
+    .bind(name.as_str())
+    .bind(name.key())
+    .execute(tx.conn())
+    .await
+    .map_err(|e| unique_name(&e))?;
+    tx.commit().await?;
+    Ok(Space {
+        id,
+        kind: SpaceKind::Shared,
+        name: name.as_str().to_owned(),
+        root,
+    })
+}
+
+/// `DELETE /spaces/{id}`: deletes a shared space that holds nothing, live or trashed.
+///
+/// # Errors
+///
+/// `not-found` for an unknown or home space, `forbidden` without `manage`,
+/// `409 files:space-not-empty` while any node is still in it.
+pub async fn delete_space(ctx: &ModuleCtx, principal: &Principal, id: Uuid) -> Result<(), Problem> {
+    let scope = TxScope::from_principal(principal)?;
+    let mut tx = ctx.begin(&scope).await?;
+    manage(ctx, &mut tx, principal).await?;
+    let (_, root) = shared(&mut tx, id).await?;
+    let occupied: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM m_files.nodes WHERE space_id = $1 AND id <> $2)",
+    )
+    .bind(id)
+    .bind(root)
+    .fetch_one(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    if occupied {
+        return Err(Problem::module(
+            "files",
+            "space-not-empty",
+            StatusCode::CONFLICT,
+            "The space still holds folders or files",
+        ));
+    }
+    ctx.authz()?
+        .remove_object(&mut tx, principal, &folder(root))
+        .await
+        .map_err(|e| Problem::internal(&e))?;
+    sqlx::query(
+        "DELETE FROM m_files.nodes WHERE household_id = core.current_household() AND space_id = $1",
+    )
+    .bind(id)
+    .execute(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    sqlx::query(
+        "DELETE FROM m_files.spaces WHERE household_id = core.current_household() AND id = $1",
+    )
+    .bind(id)
+    .execute(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// The name and root of shared space `id` in the transaction's household.
+async fn shared(tx: &mut HouseholdTx, id: Uuid) -> Result<(String, Uuid), Problem> {
+    let row: Option<(String, Uuid)> = sqlx::query_as(
+        "SELECT name, root_id FROM m_files.spaces \
+         WHERE household_id = core.current_household() AND id = $1 AND kind = 'shared'",
+    )
+    .bind(id)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    row.ok_or_else(|| Problem::core(CoreProblem::NotFound))
+}
+
+/// Inserts the root folder of space `id`.
+async fn insert_root(
+    tx: &mut HouseholdTx,
+    root: Uuid,
+    id: Uuid,
+    name: &str,
+    account: Option<Uuid>,
+) -> Result<(), Problem> {
+    sqlx::query(
+        "INSERT INTO m_files.nodes (household_id, id, kind, space_id, name, name_key, origin, \
+         created_by) VALUES (core.current_household(), $1, 'folder', $2, $3, $4, 'managed', $5)",
+    )
+    .bind(root)
+    .bind(id)
+    .bind(name)
+    .bind(name_key(name))
+    .bind(account)
+    .execute(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    Ok(())
+}
+
+/// Requires `core/household#manage` in the transaction's household.
+async fn manage(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+) -> Result<(), Problem> {
+    let object = ObjectRef::new("core/household", tx.household().uuid());
+    let allowed = ctx
+        .authz()?
+        .check(tx, principal, "manage", &object)
+        .await
+        .map_err(|e| Problem::internal(&e))?;
+    if allowed {
+        Ok(())
+    } else {
+        Err(Problem::core(CoreProblem::Forbidden))
+    }
+}
+
+/// The account that owns the caller's home, or `None` for principals that get no home
+/// (D3: links and services).
+fn home_owner(principal: &Principal) -> Option<Uuid> {
+    match principal.kind() {
+        PrincipalKind::User | PrincipalKind::Agent => principal.account_id().map(|a| a.uuid()),
+        PrincipalKind::Link | PrincipalKind::Service => None,
+    }
+}
+
+fn folder(id: Uuid) -> ObjectRef {
+    ObjectRef::new("files/folder", id)
+}
+
+fn orphaned_name(name: &str) -> String {
+    if name.is_empty() {
+        ORPHANED_HOME.to_owned()
+    } else {
+        name.to_owned()
+    }
+}
+
+/// Maps the shared-name unique index to `409 files:name-conflict`.
+fn unique_name(error: &sqlx::Error) -> Problem {
+    let taken = error
+        .as_database_error()
+        .and_then(|e| e.constraint())
+        .is_some_and(|c| c == "spaces_shared_name");
+    if taken {
+        Problem::module(
+            "files",
+            "name-conflict",
+            StatusCode::CONFLICT,
+            "A space with this name already exists",
+        )
+    } else {
+        Problem::internal(error)
+    }
+}
+
+/// A `kind` column value this code does not know.
+#[derive(Debug, thiserror::Error)]
+#[error("unknown space kind `{0}`")]
+struct UnknownKind(String);
+
+/// `GET /spaces`.
+async fn list_route(
+    State(ctx): State<ModuleCtx>,
+    principal: Principal,
+) -> Result<Json<SpacesBody>, Problem> {
+    let items = list(&ctx, &principal).await?;
+    Ok(Json(SpacesBody { items }))
+}
+
+/// `POST /spaces`.
+async fn create_route(
+    State(ctx): State<ModuleCtx>,
+    principal: Principal,
+    body: Bytes,
+) -> Result<Response, Problem> {
+    let request: NewSpace = serde_json::from_slice(&body).map_err(|e| {
+        Problem::validation([stube_sdk::problem::FieldError::new("", e.to_string())])
+    })?;
+    let space = create(&ctx, &principal, request).await?;
+    Ok((StatusCode::CREATED, Json(space)).into_response())
+}
+
+/// `PATCH /spaces/{id}`.
+async fn rename_route(
+    State(ctx): State<ModuleCtx>,
+    principal: Principal,
+    Path(id): Path<Uuid>,
+    body: Bytes,
+) -> Result<Json<Space>, Problem> {
+    let request: RenameSpace = serde_json::from_slice(&body).map_err(|e| {
+        Problem::validation([stube_sdk::problem::FieldError::new("", e.to_string())])
+    })?;
+    Ok(Json(rename(&ctx, &principal, id, request).await?))
+}
+
+/// `DELETE /spaces/{id}`.
+async fn delete_route(
+    State(ctx): State<ModuleCtx>,
+    principal: Principal,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode, Problem> {
+    delete_space(&ctx, &principal, id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// The space operations of `/api/files/v1`.
+#[must_use]
+pub fn routes() -> Vec<RouteSpec> {
+    vec![
+        route(Method::GET, "/spaces", "listSpaces", get(list_route)),
+        route(Method::POST, "/spaces", "createSpace", post(create_route)),
+        route(
+            Method::PATCH,
+            "/spaces/{id}",
+            "renameSpace",
+            patch(rename_route),
+        ),
+        route(
+            Method::DELETE,
+            "/spaces/{id}",
+            "deleteSpace",
+            delete(delete_route),
+        ),
+    ]
+}
+
+fn route(
+    method: Method,
+    path: &'static str,
+    operation_id: &str,
+    handler: axum::routing::MethodRouter<ModuleCtx>,
+) -> RouteSpec {
+    let op = OperationBuilder::new()
+        .operation_id(Some(operation_id))
+        .tag("files")
+        .build();
+    RouteSpec::new(1, method, path, handler, op)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn roles_and_audiences_map_to_relations() {
+        assert_eq!(SpaceRole::Editor.relation(), "editor");
+        assert_eq!(SpaceRole::Viewer.relation(), "viewer");
+        assert_eq!(Audience::Members.userset(), "edit");
+        assert_eq!(Audience::Everyone.userset(), "view");
+    }
+
+    #[test]
+    fn an_orphaned_home_without_a_name_still_has_one() {
+        assert_eq!(orphaned_name(""), ORPHANED_HOME);
+        assert_eq!(orphaned_name("Home of Ada"), "Home of Ada");
+    }
+}
