@@ -56,6 +56,9 @@ pub struct Loaded {
     /// Filled with the settings store once the core started; the settings routes
     /// answer `not-ready` until then.
     settings: crate::settings::ApiHandle,
+    /// Filled with the export service once the core started; the export routes answer
+    /// `not-ready` until then.
+    exports: crate::exports::ApiHandle,
     /// Filled with the authorization engine once the core started; the
     /// authorization routes answer `not-ready` until then.
     authz_http: stube_authz::http::ApiHandle,
@@ -122,6 +125,10 @@ pub enum LoadError {
 ///
 /// The first invalid, missing or unknown key (naming it and its source), modules that do
 /// not fit together, or a refused contribution.
+#[expect(
+    clippy::too_many_lines,
+    reason = "loading, validating and compiling the configuration reads as one story"
+)]
 pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, LoadError> {
     let mut sections = ConfigSections::default();
     register_sections(&mut sections);
@@ -161,8 +168,16 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
     config.section::<stube_authz::AuthzConfig>(stube_authz::AuthzConfig::SECTION)?;
 
     let (registry, handles) = registry_with_core(modules, blobs.max_upload_size.0)?;
-    let (identity_api, manifest, blobs_api, household_modules, settings, authz_http, objects) =
-        handles;
+    let (
+        identity_api,
+        manifest,
+        blobs_api,
+        household_modules,
+        settings,
+        exports,
+        authz_http,
+        objects,
+    ) = handles;
     let scratch_modules: Vec<&'static str> = registry
         .manifests()
         .iter()
@@ -210,6 +225,7 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
         blobs_api,
         household_modules,
         settings,
+        exports,
         authz_http,
         objects,
         cors: cors_policy,
@@ -311,6 +327,7 @@ type CoreHandles = (
     stube_blobs::api::BlobsApiHandle,
     crate::household_modules::ApiHandle,
     crate::settings::ApiHandle,
+    crate::exports::ApiHandle,
     stube_authz::http::ApiHandle,
     crate::objects::ApiHandle,
 );
@@ -326,6 +343,7 @@ pub(crate) fn registry_with_core(
     registry.provide(Capability::Authz);
     registry.provide(Capability::Blobs);
     registry.provide(Capability::Events);
+    registry.provide(Capability::Jobs);
     registry.provide(Capability::Mcp);
     registry.provide(Capability::Scratch);
     let identity_api = stube_identity::api::ApiHandle::default();
@@ -333,6 +351,7 @@ pub(crate) fn registry_with_core(
     let blobs_api = stube_blobs::api::BlobsApiHandle::default();
     let household_modules = crate::household_modules::ApiHandle::default();
     let settings = crate::settings::ApiHandle::default();
+    let exports = crate::exports::ApiHandle::default();
     let authz_http = stube_authz::http::ApiHandle::default();
     let objects = crate::objects::ApiHandle::default();
     registry.register_core(Box::new(core_module(
@@ -341,6 +360,7 @@ pub(crate) fn registry_with_core(
         &blobs_api,
         &household_modules,
         &settings,
+        &exports,
         &authz_http,
         &objects,
         blobs_max,
@@ -356,6 +376,7 @@ pub(crate) fn registry_with_core(
             blobs_api,
             household_modules,
             settings,
+            exports,
             authz_http,
             objects,
         ),
@@ -433,6 +454,7 @@ pub(crate) fn core_module(
     blobs_api: &stube_blobs::api::BlobsApiHandle,
     household_modules: &crate::household_modules::ApiHandle,
     settings: &crate::settings::ApiHandle,
+    exports: &crate::exports::ApiHandle,
     authz_http: &stube_authz::http::ApiHandle,
     objects: &crate::objects::ApiHandle,
     blobs_max: u64,
@@ -449,6 +471,7 @@ pub(crate) fn core_module(
             crate::household_modules::contribute(household_modules),
         )
         .with_part("settings", crate::settings::contribute(settings))
+        .with_part("exports", crate::exports::contribute(exports))
         .with_part("objects", crate::objects::contribute(objects))
         .with_part("mcp", stube_mcp::contribute)
         .with_tools(crate::core_module::CoreTools::new(
@@ -552,6 +575,7 @@ pub async fn serve(
         blobs_api,
         household_modules,
         settings,
+        exports,
         authz_http,
         objects,
         cors: cors_policy,
@@ -649,6 +673,9 @@ pub async fn serve(
     blobs_api.set(services.blobs.clone());
     set_household_modules_api(&household_modules, &services);
     settings.set(crate::settings::Api::new(Arc::clone(&services.settings)));
+    if let Some(api) = &services.exports {
+        exports.set(api.clone());
+    }
     objects.set(services.objects.clone());
     manifest.start(services.db.clone(), manifest_build);
     let mut started = Vec::new();
@@ -1253,6 +1280,7 @@ async fn start_module(
     let section = sections.get(manifest.id).cloned().unwrap_or(Value::Null);
     let ctx = crate::ctx::module_ctx(manifest, section, services)?;
     services.objects.register(&ctx);
+    services.export_contexts.register(&ctx);
     module
         .start(ctx.clone())
         .await

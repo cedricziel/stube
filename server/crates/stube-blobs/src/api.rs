@@ -180,10 +180,13 @@ async fn allowed(
     hash: &BlobHash,
     via: &GlobalId,
 ) -> Result<(), Problem> {
-    if !ctx
-        .household_modules()
-        .is_enabled(principal.household_id(), via.module())
-        .await?
+    // The core has no household-module switch; its own objects (an export) are always
+    // on when the caller views them.
+    if via.module() != stube_sdk::CORE_ID
+        && !ctx
+            .household_modules()
+            .is_enabled(principal.household_id(), via.module())
+            .await?
     {
         return Err(not_found());
     }
@@ -267,8 +270,6 @@ fn via_of(query: &ReadQuery) -> Result<GlobalId, Problem> {
         .via
         .as_deref()
         .and_then(|via| via.parse().ok())
-        // The core's own ids are no module objects a reference can hang off.
-        .filter(|via: &GlobalId| via.module() != stube_sdk::CORE_ID)
         .ok_or_else(not_found)
 }
 

@@ -13,6 +13,7 @@ pub mod content;
 pub mod contributions;
 pub mod ctx;
 pub mod events;
+pub mod exports;
 pub mod household_modules;
 pub mod http;
 pub mod icons;
@@ -86,6 +87,10 @@ pub use ctx::{
 pub use events::{
     DeliveryTx, EventEnvelope, EventError, EventHandler, EventId, EventSubscriber, EventType,
     Events, NewEvent, SubscriberScope,
+};
+pub use exports::{
+    ExportFormat, ExportSink, ExportTarget, Exporter, FileReader, FileWriter, ImportSource,
+    Importer,
 };
 pub use http::HouseholdPrincipal;
 pub use idempotency::{IdemBegin, IdemKey, IdemTicket, Idempotency, StoredResponse};

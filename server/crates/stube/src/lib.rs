@@ -4,6 +4,7 @@ pub mod config;
 pub mod core_module;
 mod ctx;
 pub mod discovery;
+pub mod exports;
 pub mod household_modules;
 mod mcp_dispatch;
 pub mod metrics;
@@ -192,6 +193,7 @@ mod tests {
         registry.provide(stube_sdk::Capability::Db);
         registry.provide(stube_sdk::Capability::Authz);
         registry.provide(stube_sdk::Capability::Events);
+        registry.provide(stube_sdk::Capability::Jobs);
         registry.provide(stube_sdk::Capability::Mcp);
         registry
     }

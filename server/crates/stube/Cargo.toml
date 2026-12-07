@@ -17,8 +17,11 @@ ignored = ["utoipa"]
 
 [dependencies]
 axum = "0.8.9"
+bytes = "1.12.2"
 figment = { version = "0.10.19", features = ["parse-value", "toml"] }
+futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
 ipnet = { version = "2.12.3", features = ["serde"] }
+zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 prometheus-client.workspace = true
 rustix = { version = "1.1.6", features = ["fs"] }
 opentelemetry = { version = "0.33.1", default-features = false, features = ["trace"] }
@@ -46,6 +49,7 @@ tracing-opentelemetry = { version = "0.34.0", default-features = false }
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 url = { version = "2.5.9", features = ["serde"] }
 utoipa = { version = "6.0.0", default-features = false, features = ["macros"] }
+uuid.workspace = true
 
 [features]
 default = ["files"]

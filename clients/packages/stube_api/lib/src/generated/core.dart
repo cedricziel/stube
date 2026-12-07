@@ -38,6 +38,14 @@ class CoreApi {
   Future<void> createAppPassword() =>
       _client.post<void>('/api/v1/me/app-passwords');
 
+  /// createExport
+  Future<ExportSummary> createExport({required CreateExport body}) =>
+      _client.post<ExportSummary>(
+        '/api/v1/exports',
+        body: body.toJson(),
+        decode: (json) => ExportSummary.fromJson(json as Map<String, dynamic>),
+      );
+
   /// createHousehold
   Future<void> createHousehold() => _client.post<void>('/api/v1/households');
 
@@ -136,6 +144,13 @@ class CoreApi {
     '/.well-known/stube',
     decode: (json) => Discovery.fromJson(json as Map<String, dynamic>),
   );
+
+  /// getExport
+  Future<ExportSummary> getExport({required String id}) =>
+      _client.get<ExportSummary>(
+        '/api/v1/exports/${id}',
+        decode: (json) => ExportSummary.fromJson(json as Map<String, dynamic>),
+      );
 
   /// getHousehold
   Future<void> getHousehold() => _client.get<void>('/api/v1/household');
