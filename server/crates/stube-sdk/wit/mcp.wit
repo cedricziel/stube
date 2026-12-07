@@ -1,0 +1,63 @@
+// MCP host interface (mcp-host design D3). A module contributes its tools, resources and
+// prompts through the generic contributions import; the host calls back into the
+// `mcp-handler` export this document declares.
+package stube:core@1.0.0;
+
+interface mcp-types {
+  record tool-annotations {
+    read-only: bool,
+    destructive: bool,
+    idempotent: bool,
+    open-world: bool,
+  }
+  enum exposure { internal, deletes-data, exposes-outside-household }
+  enum output-trust { trusted, user-controlled }
+  record tool-spec {
+    action: string,
+    title: string,
+    description: string,
+    input-schema: string,
+    output-schema: string,
+    annotations: tool-annotations,
+    extra-scopes: list<string>,
+    exposure: exposure,
+    output-trust: output-trust,
+    rest-counterpart: option<tuple<string, string>>,
+  }
+  record resource-spec { type-name: string, mime-type: string, listable: bool }
+  record prompt-argument { name: string, description: string, required: bool }
+  record prompt-spec {
+    action: string,
+    title: string,
+    description: string,
+    arguments: list<prompt-argument>,
+  }
+  record resource-contents {
+    uri: string,
+    mime-type: string,
+    text: option<string>,
+    blob: option<list<u8>>,
+  }
+  record prompt-message { role: string, text: string }
+}
+
+interface call-context {
+  resource call-ctx {
+    progress: func(done: f64, total: option<f64>, message: option<string>);
+    is-cancelled: func() -> bool;
+  }
+}
+
+// Exported by the guest; contributions are added through the generic contributions import.
+interface mcp-handler {
+  use call-context.{call-ctx};
+  use mcp-types.{resource-contents, prompt-message};
+  use types.{problem};
+
+  call-tool: func(ctx: borrow<call-ctx>, action: string, arguments: string)
+    -> result<string, problem>;
+  read-resource: func(ctx: borrow<call-ctx>, global-id: string)
+    -> result<resource-contents, problem>;
+  get-prompt: func(ctx: borrow<call-ctx>, action: string, arguments: list<tuple<string, string>>)
+    -> result<list<prompt-message>, problem>;
+}

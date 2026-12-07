@@ -436,11 +436,9 @@ impl ParityExemption {
 }
 
 impl Contribution for ToolSpec {
+    // No key: names are `<module>_<action>`, so uniqueness is the validator's per-module
+    // check rather than a global key.
     const KIND: &'static str = "mcp-tool";
-
-    fn key(&self) -> Option<String> {
-        Some(self.action.clone())
-    }
 
     fn required_capability(&self) -> Option<Capability> {
         Some(Capability::Mcp)
@@ -450,10 +448,6 @@ impl Contribution for ToolSpec {
 impl Contribution for ResourceSpec {
     const KIND: &'static str = "mcp-resource";
 
-    fn key(&self) -> Option<String> {
-        Some(self.type_name.clone())
-    }
-
     fn required_capability(&self) -> Option<Capability> {
         Some(Capability::Mcp)
     }
@@ -461,10 +455,6 @@ impl Contribution for ResourceSpec {
 
 impl Contribution for PromptSpec {
     const KIND: &'static str = "mcp-prompt";
-
-    fn key(&self) -> Option<String> {
-        Some(self.action.clone())
-    }
 
     fn required_capability(&self) -> Option<Capability> {
         Some(Capability::Mcp)
@@ -719,6 +709,31 @@ mod tests {
         assert_eq!(tool.required_scopes("notes"), ["notes:write", "core:admin"]);
         assert_eq!(tool.exposure.as_str(), "deletes-data");
         assert!(!tool.annotations.contradict());
+    }
+
+    const MCP_WIT: &str = include_str!("../wit/mcp.wit");
+
+    #[test]
+    fn mcp_wit_parses_with_contract_version() {
+        let package = format!("package stube:core@{};", crate::MODULE_CONTRACT_VERSION);
+        assert!(
+            MCP_WIT.lines().any(|line| line == package),
+            "not `{package}`"
+        );
+        for item in [
+            "interface mcp-types {",
+            "record tool-spec {",
+            "annotations: tool-annotations,",
+            "enum exposure { internal, deletes-data, exposes-outside-household }",
+            "interface call-context {",
+            "progress: func(done: f64, total: option<f64>, message: option<string>);",
+            "interface mcp-handler {",
+            "call-tool: func(ctx: borrow<call-ctx>, action: string, arguments: string)",
+            "read-resource: func(ctx: borrow<call-ctx>, global-id: string)",
+            "get-prompt: func(ctx: borrow<call-ctx>, action: string,",
+        ] {
+            assert!(MCP_WIT.contains(item), "mcp.wit lacks `{item}`");
+        }
     }
 
     #[test]
