@@ -4,8 +4,11 @@
 
 pub mod config;
 pub mod manifest;
+pub mod migrations;
+#[cfg(test)]
+mod test_support;
 
-use stube_sdk::{BoxFuture, Manifest, Module, ModuleCtx, ModuleError};
+use stube_sdk::{BoxFuture, Manifest, Migration, Module, ModuleCtx, ModuleError};
 
 pub use config::PhotosConfig;
 pub use manifest::MODULE_ID;
@@ -17,6 +20,10 @@ pub struct Photos;
 impl Module for Photos {
     fn manifest(&self) -> Manifest {
         manifest::manifest()
+    }
+
+    fn migrations(&self) -> &'static [Migration] {
+        migrations::MIGRATIONS
     }
 
     fn validate_config(&self, section: &serde_json::Value) -> Result<(), ModuleError> {
