@@ -597,9 +597,10 @@ async fn start_identity_and_modules<'a>(
             &scopes,
             &origin,
         );
-        late.set(stube_mcp::auth::with_auth(
-            stube_mcp::endpoint::router(config, &origin),
-            state,
+        // The gateway's per-IP bucket first: it must run before any credential work.
+        late.set(stube_gateway::ip_limited(
+            stube_mcp::auth::with_auth(stube_mcp::endpoint::router(config, &origin), state),
+            limits.clone(),
         ));
     }
     Ok(Some((identity, sweeper)))

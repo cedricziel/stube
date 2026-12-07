@@ -40,7 +40,7 @@ pub use idempotency::{
 };
 pub use migrations::migrations;
 pub use openapi::compose;
-pub use ratelimit::{ClientIp, Quota, RateLimitConfig, RateLimits};
+pub use ratelimit::{ClientIp, Quota, RateLimitConfig, RateLimits, ip_limited};
 pub use request_id::{X_REQUEST_ID, acceptable_request_id, with_request_id};
 pub use sweeper::Sweepers;
 pub use table::{RouteEntry, RouteTable, register_validators};
