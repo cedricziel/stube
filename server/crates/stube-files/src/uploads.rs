@@ -84,6 +84,24 @@ pub async fn create(
 
     let mut tx = ctx.begin(&scope).await?;
     let chain = editable_parent(ctx, &mut tx, principal, parent).await?;
+    // A create that committed its row and reference but failed before settling leaves a
+    // file with no size or media type. The same request retried completes it instead of
+    // reporting a name conflict, so a `500` here is recoverable (design D7's settle step).
+    if let Some(existing) = pending(&mut tx, parent, name.key(), &hash).await? {
+        let version = content_version(&mut tx, existing).await?;
+        tx.rollback().await?;
+        let item = settle(
+            ctx,
+            &scope,
+            principal,
+            existing,
+            &hash,
+            version,
+            request.media_type.as_deref(),
+        )
+        .await?;
+        return Ok((StatusCode::OK, item));
+    }
     let (status, id) =
         match resolve_name(&mut tx, parent, name, None, request.on_conflict, true).await? {
             Resolved::Free(name) => {
@@ -498,6 +516,29 @@ pub async fn settle(
     Ok(item)
 }
 
+/// The file a create left in the pre-settlement state: same parent and name, same blob, no
+/// size or media type yet. `settle` always writes both, so this state only exists between
+/// the insert and the settlement of one create.
+async fn pending(
+    tx: &mut HouseholdTx,
+    parent: Uuid,
+    key: &str,
+    hash: &BlobHash,
+) -> Result<Option<Uuid>, Problem> {
+    sqlx::query_scalar(
+        "SELECT id FROM m_files.nodes \
+         WHERE household_id = core.current_household() AND parent_id = $1 AND name_key = $2 \
+           AND trashed_at IS NULL AND origin = 'managed' AND blob_hash = $3 \
+           AND size = 0 AND media_type IS NULL",
+    )
+    .bind(parent)
+    .bind(key)
+    .bind(hash.as_bytes().as_slice())
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))
+}
+
 /// The content version file `id` holds in `tx`.
 async fn content_version(tx: &mut HouseholdTx, id: Uuid) -> Result<i64, Problem> {
     sqlx::query_scalar(
@@ -536,7 +577,7 @@ async fn store_meta(
     // between moved the content version (a same-hash replace may only change the media
     // type) and must keep its own metadata.
     sqlx::query(
-        "UPDATE m_files.nodes SET size = $2, media_type = $3 \
+        "UPDATE m_files.nodes SET size = $2, media_type = $3, version = version + 1 \
          WHERE household_id = core.current_household() AND id = $1 \
            AND blob_hash = $4 AND content_version = $5",
     )

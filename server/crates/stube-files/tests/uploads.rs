@@ -617,35 +617,54 @@ async fn create_with_an_invisible_file_as_parent_is_not_found() {
 #[tokio::test]
 async fn stale_settlement_keeps_the_newer_content_metadata() {
     let world = World::new().await;
-    let first = world
+    let hash = world
         .storage
-        .upload(&world.alice, b"first", Some("text/plain"))
+        .upload(&world.alice, b"same bytes", Some("text/plain"))
         .await;
-    let id = create_file(&world, "settle.txt", b"first").await;
-    let replacement = world
-        .storage
-        .upload(&world.alice, b"second!", Some("text/csv"))
-        .await;
+    // Create, then replace with the *same* blob under another media type: the owner keeps
+    // referencing `hash`, so a settlement for it can still read the blob's metadata, and
+    // only the content version tells the two requests apart.
+    let (_, item) = common::call(
+        world.app(&world.alice),
+        Method::POST,
+        FILES,
+        TOKEN,
+        None,
+        Some(&String::from_utf8(create_body(world.root, "settle.txt", &hash)).unwrap()),
+    )
+    .await;
+    let id = uuid_of(item["id"].as_str().unwrap());
     let (status, _, _) = send(
         world.app(&world.alice),
         Method::PUT,
         &format!("/api/files/v1/files/{id}/content"),
         TOKEN,
         &[("content-type", "application/json")],
-        Some(&replace_body(&replacement)),
+        Some(
+            serde_json::json!({ "blob": hash.to_string(), "media_type": "text/csv" })
+                .to_string()
+                .as_bytes(),
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
 
-    // A create that read its metadata before the replace committed settles afterwards;
-    // it must not write its old size and media type over the newer content.
+    // The create's settlement resumes late, with the version it committed (1): the row is
+    // at version 2 by now, so it must leave the replacement's media type alone.
     let scope = TxScope::from_principal(&world.alice).unwrap();
-    let settled =
-        stube_files::uploads::settle(&world.context(), &scope, &world.alice, id, &first, 1, None)
-            .await;
-    // The old blob is no longer the file's content, so the item is answered as it is.
-    assert!(settled.is_ok() || settled.is_err());
+    let settled = stube_files::uploads::settle(
+        &world.context(),
+        &scope,
+        &world.alice,
+        id,
+        &hash,
+        1,
+        Some("text/plain"),
+    )
+    .await
+    .expect("a same-hash settlement still reads the blob");
 
+    assert_eq!(settled.media_type.as_deref(), Some("text/csv"));
     let (status, _, stat) = request(
         world.app(&world.alice),
         Method::GET,
@@ -656,8 +675,96 @@ async fn stale_settlement_keeps_the_newer_content_metadata() {
     .await;
     assert_eq!(status, StatusCode::OK);
     let stat: serde_json::Value = serde_json::from_slice(&stat).unwrap();
-    assert_eq!(stat["size"], 7);
+    assert_eq!(stat["size"], 10);
     assert_eq!(stat["media_type"], "text/csv");
+}
+
+#[tokio::test]
+async fn settlement_advances_the_metadata_version() {
+    let world = World::new().await;
+    let hash = world
+        .storage
+        .upload(&world.alice, b"versioned", Some("text/plain"))
+        .await;
+    let (status, item) = common::call(
+        world.app(&world.alice),
+        Method::POST,
+        FILES,
+        TOKEN,
+        None,
+        Some(&String::from_utf8(create_body(world.root, "v.txt", &hash)).unwrap()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let id = uuid_of(item["id"].as_str().unwrap());
+
+    // A client that read the size-zero row holds ETag "1"; the settlement that filled in
+    // the metadata must not let it answer that tag with 304.
+    let (status, headers, _) = request(
+        world.app(&world.alice),
+        Method::GET,
+        &format!("/api/files/v1/nodes/{id}"),
+        TOKEN,
+        &[("if-none-match", "\"1\"")],
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers["etag"], "\"2\"");
+}
+
+#[tokio::test]
+async fn retried_create_completes_a_pending_settlement() {
+    let world = World::new().await;
+    let hash = world
+        .storage
+        .upload(&world.alice, b"trip bytes", Some("video/mp4"))
+        .await;
+    let body = String::from_utf8(create_body(world.root, "trip.mp4", &hash)).unwrap();
+    let (status, item) = common::call(
+        world.app(&world.alice),
+        Method::POST,
+        FILES,
+        TOKEN,
+        None,
+        Some(body.as_str()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let id = uuid_of(item["id"].as_str().unwrap());
+    // The settled file, rolled back to the state an interrupted settlement leaves.
+    let mut tx = begin(world.db.db(), world.alice.household_id().unwrap()).await;
+    sqlx::query("UPDATE m_files.nodes SET size = 0, media_type = NULL WHERE id = $1")
+        .bind(id)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let (status, _, response) = send(
+        world.app(&world.alice),
+        Method::POST,
+        FILES,
+        TOKEN,
+        &[("content-type", "application/json")],
+        Some(body.as_bytes()),
+    )
+    .await;
+
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&response)
+    );
+    let item: serde_json::Value = serde_json::from_slice(&response).unwrap();
+    assert_eq!(uuid_of(item["id"].as_str().unwrap()), id);
+    assert_eq!(item["size"], 10);
+    assert_eq!(item["media_type"], "video/mp4");
+    assert_eq!(
+        world.file_count(world.alice.household_id().unwrap()).await,
+        1
+    );
 }
 
 #[tokio::test]
