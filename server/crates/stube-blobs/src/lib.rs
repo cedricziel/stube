@@ -14,6 +14,7 @@ mod refs;
 pub mod reservation;
 pub mod staging;
 pub mod store;
+pub mod upload;
 pub mod usage;
 
 pub use backend::{Backend, BackendError};
@@ -47,6 +48,7 @@ pub fn migrations() -> MigrationSource {
 /// Never; the signature matches a `CoreModule` part.
 pub fn contribute(
     handle: &api::BlobsApiHandle,
+    max_size: u64,
 ) -> impl Fn(&mut Contributions) -> Result<(), ModuleError> + Send + Sync + 'static {
     let handle = handle.clone();
     move |contributions| {
@@ -54,6 +56,7 @@ pub fn contribute(
         for route in api::routes(&handle)
             .into_iter()
             .chain(check::routes(&handle))
+            .chain(upload::routes(&handle, max_size))
         {
             contributions.add(route);
         }

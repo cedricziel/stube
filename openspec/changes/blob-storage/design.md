@@ -438,14 +438,14 @@ Check and the quota routes use the gateway's `Idempotency::Replay`. No blob resp
 
 | Route                                                             | `RouteMeta`                                                | Authorization in handler                                  |
 | ----------------------------------------------------------------- | ---------------------------------------------------------- | --------------------------------------------------------- |
-| uploads (all)                                                     | `scope: write`, `extra_scopes: [core:write]`, `streaming` | owning account only                                       |
+| uploads (all)                                                     | `scope: extra-only`, `streaming`; the handler requires `core:write` | owning account only                                       |
 | `POST /blobs/check`                                               | `write`, `[core:write]`                                    | own claims, charges and references only                   |
 | `GET/HEAD /blobs/{h}?via=`                                        | `read`, `[core:read]`, `streaming`                         | `Authz::check(p, "view", via)`, then the reference exists |
 | `GET /storage/usage`                                              | `read`, `[core:read]`                                      | household block only with `core/household#manage`         |
 | `GET /storage/quotas`, `PUT/DELETE /storage/quotas/accounts/{id}` | `read`/`write`, `[core:admin]`                             | `Authz::check(p, "manage", core/household:<h>)` (R46)     |
 | `PUT/DELETE /admin/households/{id}/quota`                         | `write`, `[instance:admin]`, step-up (R34)                 | instance-admin flag                                       |
 
-Tokens without a household (instance-admin tokens, R20) get 403 `household-required` on every route except the admin quota route. Link principals cannot hold `core:*` scopes, so they never reach these routes.
+Tokens without a household (instance-admin tokens, R20) get 403 `household-required` on every route except the admin quota route. Upload routes therefore check `core:write` in the handler, after the household extractor: the gateway's scope layer runs first, and with `scope: write` it would answer `forbidden` to a household-less token before the extractor could answer `household-required`. Link principals cannot hold `core:*` scopes, so they never reach these routes.
 
 **Blob reads** always go through `via`. A claim does not allow reading (review finding 7), so revoking a share takes effect on the next request. If `via` belongs to a module that is disabled for the household (R51), the response is 404.
 

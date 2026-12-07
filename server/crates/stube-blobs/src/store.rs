@@ -35,6 +35,8 @@ pub struct StoreSettings {
     pub max_size: u64,
     /// `blobs.claim_ttl`.
     pub claim_ttl: Duration,
+    /// `blobs.upload_expiry`.
+    pub upload_expiry: Duration,
     /// The default quotas.
     pub quotas: DefaultQuotas,
 }
@@ -44,6 +46,7 @@ impl From<&BlobsConfig> for StoreSettings {
         Self {
             max_size: config.max_upload_size.0,
             claim_ttl: config.claim_ttl,
+            upload_expiry: config.upload_expiry,
             quotas: DefaultQuotas {
                 household: config.default_household_quota,
                 account: config.default_account_quota,
@@ -667,6 +670,7 @@ mod tests {
                 StoreSettings {
                     max_size: 1 << 30,
                     claim_ttl: Duration::from_secs(86_400),
+                    upload_expiry: Duration::from_secs(86_400),
                     quotas: DefaultQuotas {
                         household: crate::config::Quota::Unlimited,
                         account: crate::config::Quota::Unlimited,

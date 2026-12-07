@@ -1,0 +1,707 @@
+//! Resumable uploads (design decision 7): creation, and the idempotency upload routes
+//! implement themselves rather than through the gateway.
+//!
+//! An upload belongs to the account that created it in its household. Creation reserves
+//! the declared length, or nothing when the length is unknown, and either leaves the
+//! upload `open` for appends or stores the whole body in one request and answers with
+//! the completion result.
+
+use std::collections::BTreeMap;
+
+use futures_util::StreamExt;
+
+use axum::body::Body;
+use axum::response::{IntoResponse, Response};
+use axum::routing::any;
+use axum::{Extension, Json};
+use base64::Engine as _;
+use http::header::{ALLOW, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue, LOCATION};
+use http::{Method, StatusCode};
+use serde::Serialize;
+use sha2::Digest as _;
+use stube_sdk::http::HouseholdPrincipal;
+use stube_sdk::openapi::openapi::path::OperationBuilder;
+use stube_sdk::problem::FieldError;
+use stube_sdk::{
+    AccountId, BlobHash, CoreProblem, Problem, RouteMeta, RouteSpec, ScopeLevel, TxScope,
+};
+use uuid::Uuid;
+
+use crate::api::BlobsApiHandle;
+use crate::reservation::Reservation;
+use crate::staging::staging_path;
+use crate::store::BlobStore;
+
+/// The draft's interop version this server implements.
+pub const INTEROP_VERSION: &str = "11";
+/// `Upload-Draft-Interop-Version`.
+pub const INTEROP: HeaderName = HeaderName::from_static("upload-draft-interop-version");
+/// `Upload-Complete`: `?1` once the upload holds its whole content.
+pub const UPLOAD_COMPLETE: HeaderName = HeaderName::from_static("upload-complete");
+/// `Upload-Length`: the declared total, when the client knows it.
+pub const UPLOAD_LENGTH: HeaderName = HeaderName::from_static("upload-length");
+/// `Upload-Offset`: the bytes durably stored.
+pub const UPLOAD_OFFSET: HeaderName = HeaderName::from_static("upload-offset");
+/// `Upload-Limit`: what the server accepts.
+pub const UPLOAD_LIMIT: HeaderName = HeaderName::from_static("upload-limit");
+/// `Idempotency-Key`, which upload routes handle themselves.
+pub const IDEMPOTENCY_KEY: HeaderName = HeaderName::from_static("idempotency-key");
+
+/// The upload creation routes, and the `OPTIONS` that advertises them.
+#[must_use]
+pub fn routes(handle: &BlobsApiHandle, max_size: u64) -> Vec<RouteSpec> {
+    let create_op = OperationBuilder::new()
+        .operation_id(Some("createUpload"))
+        .tag("uploads")
+        .build();
+    let options_op = OperationBuilder::new()
+        .operation_id(Some("uploadOptions"))
+        .tag("uploads")
+        .build();
+    vec![
+        RouteSpec::new(
+            1,
+            Method::POST,
+            "/uploads",
+            any(create).layer(Extension(handle.clone())),
+            create_op,
+        )
+        // The scope is checked in the handler, after the household extractor: a token
+        // bound to no household is `household-required`, not `forbidden`.
+        .with_meta(
+            RouteMeta::rest(&Method::POST)
+                .with_scope(ScopeLevel::ExtraOnly)
+                .with_body_limit(usize::try_from(max_size).unwrap_or(usize::MAX))
+                .streaming(),
+        ),
+        RouteSpec::new(
+            1,
+            Method::OPTIONS,
+            "/uploads",
+            any(options).layer(Extension(handle.clone())),
+            options_op,
+        )
+        // A capability advertisement: no credential and no household is needed.
+        .with_meta(
+            RouteMeta::rest(&Method::OPTIONS)
+                .with_scope(ScopeLevel::ExtraOnly)
+                .streaming(),
+        ),
+    ]
+}
+
+/// The `OPTIONS /uploads` answer: what a client may create.
+async fn options(Extension(handle): Extension<BlobsApiHandle>) -> Response {
+    let store = match handle.get() {
+        Ok(store) => store,
+        Err(problem) => return problem.into_response(),
+    };
+    (
+        StatusCode::OK,
+        [
+            (UPLOAD_LIMIT, limit(store, None)),
+            (INTEROP, HeaderValue::from_static(INTEROP_VERSION)),
+            (ALLOW, HeaderValue::from_static("POST, OPTIONS")),
+        ],
+    )
+        .into_response()
+}
+
+/// One upload, as the routes read it from `core.uploads`.
+#[derive(Debug, Clone)]
+pub struct Upload {
+    /// The upload's UUID, also in its `Location`.
+    pub id: Uuid,
+    /// `open`, `committing`, `complete`, `failed`, `cancelled` or `expired`.
+    pub state: String,
+    /// The declared total, when the client gave one.
+    pub length: Option<i64>,
+    /// The bytes durably stored.
+    pub offset: i64,
+    /// The bytes reserved for it at the quota levels.
+    pub reserved: i64,
+    /// The client's media type.
+    pub media_type: Option<String>,
+    /// The blob it completed to.
+    pub result: Option<BlobHash>,
+    /// The stored answer, for an idempotent retry.
+    pub last_response: Option<serde_json::Value>,
+}
+
+/// An upload row with its creation fingerprint.
+type KeyedRow = (
+    Uuid,
+    String,
+    Option<i64>,
+    i64,
+    i64,
+    Option<String>,
+    Option<Vec<u8>>,
+    Option<serde_json::Value>,
+    Option<Vec<u8>>,
+);
+
+/// One upload row, by the fields the routes read.
+type UploadRow = (
+    Uuid,
+    String,
+    Option<i64>,
+    i64,
+    i64,
+    Option<String>,
+    Option<Vec<u8>>,
+    Option<serde_json::Value>,
+);
+
+impl BlobStore {
+    /// The upload `id` of `account` in `scope`'s household, if there is one.
+    ///
+    /// # Errors
+    ///
+    /// [`stube_sdk::BlobError::Backend`] when the database fails.
+    pub async fn upload(
+        &self,
+        scope: &TxScope,
+        account: AccountId,
+        id: Uuid,
+    ) -> Result<Option<Upload>, stube_sdk::BlobError> {
+        let mut tx = self.begin(scope).await?;
+        let row: Option<UploadRow> = sqlx::query_as(
+            "SELECT id, state, length, \"offset\", reserved, media_type, result_hash, \
+                    last_response \
+             FROM core.uploads \
+             WHERE household_id = $1 AND id = $2 AND account_id = $3",
+        )
+        .bind(scope.household().uuid())
+        .bind(id)
+        .bind(account.uuid())
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(crate::usage::backend)?;
+        tx.commit().await.map_err(crate::store::problem)?;
+        Ok(row.map(Upload::from))
+    }
+}
+
+impl From<UploadRow> for Upload {
+    fn from(
+        (id, state, length, offset, reserved, media_type, result, last_response): UploadRow,
+    ) -> Self {
+        Self {
+            id,
+            state,
+            length,
+            offset,
+            reserved,
+            media_type,
+            result: result
+                .and_then(|bytes| <[u8; 32]>::try_from(bytes.as_slice()).ok())
+                .map(BlobHash::from_bytes),
+            last_response,
+        }
+    }
+}
+
+/// The client's creation request.
+pub(crate) struct Creation {
+    complete: bool,
+    length: Option<u64>,
+    media_type: Option<String>,
+    idempotency: Option<String>,
+}
+
+/// Creates an upload, or completes a single-request one.
+async fn create(
+    Extension(handle): Extension<BlobsApiHandle>,
+    principal: HouseholdPrincipal,
+    headers: HeaderMap,
+    body: Body,
+) -> Result<Response, Problem> {
+    if !principal.scopes().has("core:write") {
+        return Err(Problem::core(CoreProblem::Forbidden));
+    }
+    let store = handle.get()?;
+    let account = principal.account_id().ok_or_else(|| {
+        Problem::core(CoreProblem::Forbidden).with_detail("an upload belongs to an account")
+    })?;
+    let scope = TxScope::from_principal(&principal)?;
+    let creation = Creation::parse(&headers)?;
+    let max = store.settings().max_size;
+    if creation.length.is_some_and(|length| length > max) {
+        return Err(Problem::core(CoreProblem::PayloadTooLarge));
+    }
+    let client = principal
+        .client_id()
+        .map_or("", stube_sdk::ClientId::as_str);
+    let fingerprint = fingerprint(&headers, &creation);
+    if let Some(key) = &creation.idempotency
+        && let Some((upload, stored)) = store
+            .upload_by_key(&scope, account, client, key)
+            .await
+            .map_err(Problem::from)?
+    {
+        if stored != fingerprint {
+            return Err(Problem::core(CoreProblem::IdempotencyKeyReused));
+        }
+        return Ok(existing(store, &upload));
+    }
+
+    // A single-request upload never persists between requests, so its staging
+    // reservation is the one that counts; a resumable one holds its declared length.
+    let reserved = if creation.complete {
+        0
+    } else {
+        creation.length.unwrap_or(0)
+    };
+    let upload = match store
+        .insert_upload(&scope, account, client, &creation, reserved, &fingerprint)
+        .await
+        .map_err(Problem::from)?
+    {
+        Inserted::Fresh(upload) => upload,
+        Inserted::Existing(upload, stored) => {
+            if stored != fingerprint {
+                return Err(Problem::core(CoreProblem::IdempotencyKeyReused));
+            }
+            return Ok(existing(store, &upload));
+        }
+    };
+
+    if creation.complete {
+        return complete_single(store, &scope, account, upload, body, creation.media_type).await;
+    }
+    Ok((
+        StatusCode::CREATED,
+        [
+            (LOCATION, location(upload.id)),
+            (UPLOAD_COMPLETE, HeaderValue::from_static("?0")),
+            (UPLOAD_OFFSET, HeaderValue::from_static("0")),
+            (UPLOAD_LIMIT, limit(store, creation.length)),
+            (INTEROP, HeaderValue::from_static(INTEROP_VERSION)),
+        ],
+    )
+        .into_response())
+}
+
+/// The stored answer to a creation that already happened.
+fn existing(store: &BlobStore, upload: &Upload) -> Response {
+    if upload.state == "complete" {
+        let stored = upload
+            .last_response
+            .clone()
+            .unwrap_or(serde_json::Value::Null);
+        return (
+            StatusCode::CREATED,
+            [
+                (LOCATION, location(upload.id)),
+                (UPLOAD_COMPLETE, HeaderValue::from_static("?1")),
+                (
+                    UPLOAD_OFFSET,
+                    HeaderValue::from_str(&upload.offset.to_string())
+                        .unwrap_or_else(|_| HeaderValue::from_static("0")),
+                ),
+                (INTEROP, HeaderValue::from_static(INTEROP_VERSION)),
+            ],
+            Json(stored),
+        )
+            .into_response();
+    }
+    (
+        StatusCode::CREATED,
+        [
+            (LOCATION, location(upload.id)),
+            (UPLOAD_COMPLETE, HeaderValue::from_static("?0")),
+            (
+                UPLOAD_OFFSET,
+                HeaderValue::from_str(&upload.offset.to_string())
+                    .unwrap_or_else(|_| HeaderValue::from_static("0")),
+            ),
+            (
+                UPLOAD_LIMIT,
+                limit(store, upload.length.map(i64::unsigned_abs)),
+            ),
+            (INTEROP, HeaderValue::from_static(INTEROP_VERSION)),
+        ],
+    )
+        .into_response()
+}
+
+impl Creation {
+    fn parse(headers: &HeaderMap) -> Result<Self, Problem> {
+        let complete = match header(headers, &UPLOAD_COMPLETE).as_deref() {
+            None | Some("?0") => false,
+            Some("?1") => true,
+            Some(other) => {
+                return Err(Problem::validation([FieldError::new(
+                    "/upload-complete",
+                    format!("expected `?0` or `?1`, got `{other}`"),
+                )]));
+            }
+        };
+        let length = match header(headers, &UPLOAD_LENGTH) {
+            None => None,
+            Some(value) => Some(value.parse::<u64>().map_err(|_| {
+                Problem::validation([FieldError::new(
+                    "/upload-length",
+                    "a byte length is a non-negative integer",
+                )])
+            })?),
+        };
+        let media_type = header(headers, &CONTENT_TYPE).filter(|value| !value.is_empty());
+        let idempotency = header(headers, &IDEMPOTENCY_KEY);
+        Ok(Self {
+            complete,
+            length,
+            media_type,
+            idempotency,
+        })
+    }
+}
+
+/// A header's trimmed value.
+fn header(headers: &HeaderMap, name: &HeaderName) -> Option<String> {
+    headers
+        .get(name)
+        .and_then(|value| value.to_str().ok())
+        .map(|value| value.trim().to_owned())
+}
+
+/// `Upload-Limit: max-size=<bytes>, max-age=<seconds>`.
+fn limit(store: &BlobStore, length: Option<u64>) -> HeaderValue {
+    let ttl = store.settings().upload_expiry.as_secs();
+    let max = length.unwrap_or_else(|| store.settings().max_size);
+    HeaderValue::from_str(&format!("max-size={max}, max-age={ttl}"))
+        .unwrap_or_else(|_| HeaderValue::from_static("max-size=0, max-age=0"))
+}
+
+/// Where an upload lives.
+fn location(id: Uuid) -> HeaderValue {
+    HeaderValue::from_str(&format!("/api/v1/uploads/{id}"))
+        .unwrap_or_else(|_| HeaderValue::from_static("/api/v1/uploads"))
+}
+
+/// The creation fingerprint: what must match for an `Idempotency-Key` retry, without the
+/// body (the digests protect that).
+fn fingerprint(headers: &HeaderMap, creation: &Creation) -> Vec<u8> {
+    let mut parts: BTreeMap<&str, String> = BTreeMap::new();
+    parts.insert("method", "POST".to_owned());
+    parts.insert("path", "/uploads".to_owned());
+    parts.insert("complete", creation.complete.to_string());
+    parts.insert(
+        "length",
+        creation.length.map(|l| l.to_string()).unwrap_or_default(),
+    );
+    parts.insert(
+        "content-type",
+        creation.media_type.clone().unwrap_or_default(),
+    );
+    parts.insert(
+        "upload-offset",
+        header(headers, &UPLOAD_OFFSET).unwrap_or_default(),
+    );
+    let canonical = parts
+        .iter()
+        .map(|(key, value)| format!("{key}:{value}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    sha2::Sha256::digest(canonical.as_bytes()).to_vec()
+}
+
+impl BlobStore {
+    /// The upload `account` created with `key`, and whether its fingerprint is `fp`.
+    ///
+    /// # Errors
+    ///
+    /// [`stube_sdk::BlobError::Backend`] when the database fails.
+    pub async fn upload_by_key(
+        &self,
+        scope: &TxScope,
+        account: AccountId,
+        client: &str,
+        key: &str,
+    ) -> Result<Option<(Upload, Vec<u8>)>, stube_sdk::BlobError> {
+        let mut tx = self.begin(scope).await?;
+        let row: Option<KeyedRow> = sqlx::query_as(
+            "SELECT id, state, length, \"offset\", reserved, media_type, result_hash, \
+                    last_response, create_fp \
+             FROM core.uploads \
+             WHERE household_id = $1 AND account_id = $2 AND client_id = $3 \
+               AND create_idem_key = $4",
+        )
+        .bind(scope.household().uuid())
+        .bind(account.uuid())
+        .bind(client)
+        .bind(key.trim_matches('"'))
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(crate::usage::backend)?;
+        tx.commit().await.map_err(crate::store::problem)?;
+        Ok(row.map(
+            |(id, state, length, offset, reserved, media_type, result, last_response, fp)| {
+                (
+                    Upload::from((
+                        id,
+                        state,
+                        length,
+                        offset,
+                        reserved,
+                        media_type,
+                        result,
+                        last_response,
+                    )),
+                    fp.unwrap_or_default(),
+                )
+            },
+        ))
+    }
+
+    /// Inserts the open upload of `account`, reserving `reserved` bytes for it.
+    ///
+    /// # Errors
+    ///
+    /// [`stube_sdk::BlobError::InsufficientStorage`] when a quota has no room;
+    /// [`stube_sdk::BlobError::Backend`] when the database fails.
+    pub(crate) async fn insert_upload(
+        &self,
+        scope: &TxScope,
+        account: AccountId,
+        client: &str,
+        creation: &Creation,
+        reserved: u64,
+        fingerprint: &[u8],
+    ) -> Result<Inserted, stube_sdk::BlobError> {
+        let household = scope.household();
+        let mut tx = self.begin(scope).await?;
+        let conn = tx.conn();
+        if reserved > 0 {
+            crate::usage::reserve(
+                conn,
+                household,
+                Some(account),
+                reserved,
+                self.settings().quotas,
+            )
+            .await?;
+        }
+        let inserted: Option<UploadRow> = sqlx::query_as(
+            "INSERT INTO core.uploads \
+             (household_id, id, account_id, client_id, state, length, \"offset\", reserved, \
+              media_type, create_idem_key, create_fp) \
+             VALUES ($1, $2, $3, $4, 'open', $5, 0, $6, $7, $8, $9) \
+             ON CONFLICT (household_id, account_id, client_id, create_idem_key) DO NOTHING \
+             RETURNING id, state, length, \"offset\", reserved, media_type, result_hash, \
+                       last_response",
+        )
+        .bind(household.uuid())
+        .bind(Uuid::now_v7())
+        .bind(account.uuid())
+        .bind(client)
+        .bind(
+            creation
+                .length
+                .map(|l| i64::try_from(l).unwrap_or(i64::MAX)),
+        )
+        .bind(i64::try_from(reserved).unwrap_or(i64::MAX))
+        .bind(creation.media_type.as_deref())
+        .bind(creation.idempotency.as_deref().map(|k| k.trim_matches('"')))
+        .bind(fingerprint)
+        .fetch_optional(&mut *conn)
+        .await
+        .map_err(crate::usage::backend)?;
+        let Some(row) = inserted else {
+            // Another request created the keyed upload first; its reservation, and its
+            // fingerprint, are the ones that count.
+            tx.rollback().await.map_err(crate::store::problem)?;
+            let key = creation
+                .idempotency
+                .as_deref()
+                .ok_or_else(|| stube_sdk::BlobError::Backend("upload insert conflicted".into()))?;
+            let (upload, stored) = self
+                .upload_by_key(scope, account, client, key)
+                .await?
+                .ok_or_else(|| {
+                    stube_sdk::BlobError::Backend("upload disappeared after a conflict".into())
+                })?;
+            return Ok(Inserted::Existing(upload, stored));
+        };
+        tx.commit().await.map_err(crate::store::problem)?;
+        Ok(Inserted::Fresh(Upload::from(row)))
+    }
+}
+
+/// What [`BlobStore::insert_upload`] found: this request's new upload, or the one another
+/// request created first.
+pub(crate) enum Inserted {
+    /// The upload this request created.
+    Fresh(Upload),
+    /// The upload another request created with the same key, and its fingerprint.
+    Existing(Upload, Vec<u8>),
+}
+
+/// Stages and commits the whole body of a single-request upload.
+async fn complete_single(
+    store: &BlobStore,
+    scope: &TxScope,
+    account: AccountId,
+    upload: Upload,
+    body: Body,
+    media_type: Option<String>,
+) -> Result<Response, Problem> {
+    let household = scope.household();
+    let path = staging_path(store.backend().staging_dir(), household, upload.id);
+    let mut reservation = Reservation::new(store.clone(), household, Some(account), path.clone());
+    let staged = crate::handle::stage_body(
+        &path,
+        body_stream(body),
+        store.settings().max_size,
+        None,
+        &mut reservation,
+    )
+    .await;
+    let staged = match staged {
+        Ok(staged) => staged,
+        Err(error) => {
+            reservation.abort().await;
+            return Err(Problem::from(error));
+        }
+    };
+    let size = staged.len;
+    let meta = reservation
+        .commit(&staged, media_type.as_deref())
+        .await
+        .map_err(Problem::from)?;
+    let completion = Completion {
+        upload_id: upload.id.to_string(),
+        blake3: meta.hash.to_string(),
+        sha256: base64::engine::general_purpose::STANDARD.encode(meta.sha256),
+        size,
+        media_type: media_type.clone(),
+        claim_expires_at: store
+            .claim_expiry(scope, account, &meta.hash)
+            .await
+            .map_err(Problem::from)?
+            .unwrap_or_else(time::OffsetDateTime::now_utc),
+    };
+    let body = serde_json::to_value(&completion).map_err(|error| Problem::internal(&error))?;
+    store
+        .mark_complete(scope, account, upload.id, &meta.hash, size, &body)
+        .await
+        .map_err(Problem::from)?;
+    Ok((
+        StatusCode::CREATED,
+        [
+            (LOCATION, location(upload.id)),
+            (UPLOAD_COMPLETE, HeaderValue::from_static("?1")),
+            (
+                UPLOAD_OFFSET,
+                HeaderValue::from_str(&size.to_string())
+                    .unwrap_or_else(|_| HeaderValue::from_static("0")),
+            ),
+            (INTEROP, HeaderValue::from_static(INTEROP_VERSION)),
+        ],
+        Json(completion),
+    )
+        .into_response())
+}
+
+/// The completion result of an upload.
+#[derive(Debug, Serialize)]
+struct Completion {
+    upload_id: String,
+    blake3: String,
+    sha256: String,
+    size: u64,
+    media_type: Option<String>,
+    #[serde(with = "time::serde::rfc3339")]
+    claim_expires_at: time::OffsetDateTime,
+}
+
+impl BlobStore {
+    /// `account`'s claim expiry for `hash`, if it holds one.
+    ///
+    /// # Errors
+    ///
+    /// [`stube_sdk::BlobError::Backend`] when the database fails.
+    pub async fn claim_expiry(
+        &self,
+        scope: &TxScope,
+        account: AccountId,
+        hash: &BlobHash,
+    ) -> Result<Option<time::OffsetDateTime>, stube_sdk::BlobError> {
+        let mut tx = self.begin(scope).await?;
+        let expiry: Option<time::OffsetDateTime> = sqlx::query_scalar(
+            "SELECT expires_at FROM core.blob_claims \
+             WHERE household_id = $1 AND hash = $2 AND account_id = $3",
+        )
+        .bind(scope.household().uuid())
+        .bind(hash.as_bytes().as_slice())
+        .bind(account.uuid())
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(crate::usage::backend)?;
+        tx.commit().await.map_err(crate::store::problem)?;
+        Ok(expiry)
+    }
+
+    /// Marks `upload` complete, with its result and the stored answer.
+    ///
+    /// # Errors
+    ///
+    /// [`stube_sdk::BlobError::Backend`] when the database fails.
+    pub async fn mark_complete(
+        &self,
+        scope: &TxScope,
+        account: AccountId,
+        id: Uuid,
+        hash: &BlobHash,
+        size: u64,
+        response: &serde_json::Value,
+    ) -> Result<(), stube_sdk::BlobError> {
+        let mut tx = self.begin(scope).await?;
+        // Whatever a creation reserved for this row is given back with it, so the
+        // counters never outlive the row's own record of what it holds.
+        let reserved: Option<i64> = sqlx::query_scalar(
+            "SELECT reserved FROM core.uploads \
+             WHERE household_id = $1 AND id = $2 AND account_id = $3 FOR UPDATE",
+        )
+        .bind(scope.household().uuid())
+        .bind(id)
+        .bind(account.uuid())
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(crate::usage::backend)?;
+        if let Some(reserved) = reserved.filter(|reserved| *reserved > 0) {
+            crate::usage::unreserve(
+                tx.conn(),
+                scope.household(),
+                Some(account),
+                u64::try_from(reserved).unwrap_or(0),
+            )
+            .await?;
+        }
+        sqlx::query(
+            "UPDATE core.uploads \
+             SET state = 'complete', \"offset\" = $4, reserved = 0, result_hash = $5, \
+                 last_response = $6, last_activity_at = now() \
+             WHERE household_id = $1 AND id = $2 AND account_id = $3",
+        )
+        .bind(scope.household().uuid())
+        .bind(id)
+        .bind(account.uuid())
+        .bind(i64::try_from(size).unwrap_or(i64::MAX))
+        .bind(hash.as_bytes().as_slice())
+        .bind(response)
+        .execute(tx.conn())
+        .await
+        .map_err(crate::usage::backend)?;
+        tx.commit().await.map_err(crate::store::problem)
+    }
+}
+
+/// The request body as bytes, with its errors as I/O ones.
+fn body_stream(body: Body) -> stube_sdk::ByteStream {
+    Box::pin(
+        body.into_data_stream()
+            .map(|chunk| chunk.map_err(std::io::Error::other)),
+    )
+}

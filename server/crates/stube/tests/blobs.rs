@@ -59,6 +59,8 @@ struct Fixture {
     household: HouseholdId,
     alice: (AccountId, String),
     bob: (AccountId, String),
+    alice_read_only: String,
+    root: String,
 }
 
 impl Fixture {
@@ -80,8 +82,13 @@ impl Fixture {
         let bob = add_member(db.db(), household, "bob", "member").await;
         // One signing key for both tokens: `active` mints a new key when called again.
         let key = signing_key(&db, &dir).await;
-        let alice = (alice, token(&key, &addr, alice, household));
-        let bob = (bob, token(&key, &addr, bob, household));
+        let alice_token = token(&key, &addr, alice, Some(household), "core:read core:write");
+        let bob_token = token(&key, &addr, bob, Some(household), "core:read core:write");
+        let alice_read_only = token(&key, &addr, alice, Some(household), "core:read");
+        let root_account = add_instance_admin(db.db(), "root").await;
+        let root = token(&key, &addr, root_account, None, "instance:admin");
+        let alice = (alice, alice_token);
+        let bob = (bob, bob_token);
         Self {
             db,
             dir,
@@ -90,6 +97,8 @@ impl Fixture {
             household,
             alice,
             bob,
+            alice_read_only,
+            root,
         }
     }
 
@@ -284,6 +293,23 @@ async fn household_tx(db: &TestDb, household: HouseholdId) -> stube_sdk::scope::
     .unwrap()
 }
 
+/// An instance administrator with no household.
+async fn add_instance_admin(db: &Db, name: &str) -> AccountId {
+    let account = AccountId::new();
+    let mut tx = db.instance_tx().await.unwrap();
+    stube_sdk::db::sqlx::query(
+        "INSERT INTO core.accounts (id, kind, username, display_name, instance_admin, created_at) \
+         VALUES ($1, 'person', $2, $2, true, now())",
+    )
+    .bind(account)
+    .bind(name)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    account
+}
+
 /// A member of `household`, with the token claim's face in the database.
 async fn add_member(db: &Db, household: HouseholdId, name: &str, role: &str) -> AccountId {
     let account = AccountId::new();
@@ -333,18 +359,22 @@ fn token(
     key: &stube_identity::tokens::keys::ActiveKey,
     addr: &str,
     account: AccountId,
-    household: HouseholdId,
+    household: Option<HouseholdId>,
+    scope: &str,
 ) -> String {
     use stube_identity::tokens::jwt;
 
     let now = time::OffsetDateTime::now_utc().unix_timestamp();
-    let claims = serde_json::json!({
+    let mut claims = serde_json::json!({
         "iss": format!("http://{addr}"), "sub": account.to_string(),
         "aud": format!("http://{addr}/api"), "exp": now + 600, "iat": now,
-        "jti": Uuid::now_v7(), "client_id": "stube-app", "scope": "core:read core:write",
-        "hh": household.to_string(), "kind": "user", "sid": Uuid::now_v7(),
+        "jti": Uuid::now_v7(), "client_id": "stube-app", "scope": scope,
+        "kind": "user", "sid": Uuid::now_v7(),
         "auth_time": now,
     });
+    if let Some(household) = household {
+        claims["hh"] = serde_json::json!(household.to_string());
+    }
     jwt::sign(key, jwt::ACCESS_TYP, &claims).unwrap()
 }
 
@@ -876,4 +906,199 @@ async fn check_retried_with_same_idempotency_key_replays_without_extending_claim
     assert_eq!(second.status, 200, "{}", second.text());
     assert_eq!(second.body, first.body, "the replayed answer differs");
     assert_eq!(fx.claim_expiry(&hash).await, Some(expiry));
+}
+
+impl Fixture {
+    /// The number of upload rows the instance sees.
+    async fn upload_count(&self) -> i64 {
+        let mut tx = self.db.db().instance_tx().await.unwrap();
+        let count: i64 = stube_sdk::db::sqlx::query_scalar("SELECT count(*) FROM core.uploads")
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        count
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn create_empty_upload_returns_201_location_offset_and_limit() {
+    let fx = Fixture::new().await;
+
+    let reply = fx.send_body(
+        &fx.alice,
+        "POST",
+        "/api/v1/uploads",
+        &[
+            ("Upload-Complete", "?0".to_owned()),
+            ("Upload-Length", "52428800".to_owned()),
+        ],
+        None,
+    );
+
+    assert_eq!(reply.status, 201, "{}", reply.text());
+    let location = reply.header("location").unwrap();
+    assert!(
+        location.starts_with("/api/v1/uploads/"),
+        "location {location}"
+    );
+    assert_eq!(reply.header("upload-complete"), Some("?0"));
+    assert_eq!(reply.header("upload-offset"), Some("0"));
+    assert_eq!(reply.header("upload-draft-interop-version"), Some("11"));
+    let limit = reply.header("upload-limit").unwrap();
+    assert!(limit.contains("max-age="), "limit {limit}");
+    assert!(limit.contains("max-size=52428800"), "limit {limit}");
+    assert_eq!(reply.body.len(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn create_without_core_write_is_403() {
+    let fx = Fixture::new().await;
+
+    let reply = fx.send_body(
+        &(fx.alice.0, fx.alice_read_only.clone()),
+        "POST",
+        "/api/v1/uploads",
+        &[("Upload-Complete", "?0".to_owned())],
+        None,
+    );
+
+    assert_eq!(reply.status, 403, "{}", reply.text());
+    assert!(reply.text().contains("urn:stube:problem:forbidden"));
+    assert_eq!(fx.upload_count().await, 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn create_without_household_is_403_household_required() {
+    let fx = Fixture::new().await;
+
+    let reply = fx.send_body(
+        &(AccountId::new(), fx.root.clone()),
+        "POST",
+        "/api/v1/uploads",
+        &[("Upload-Complete", "?0".to_owned())],
+        None,
+    );
+
+    assert_eq!(reply.status, 403, "{}", reply.text());
+    assert!(
+        reply
+            .text()
+            .contains("urn:stube:problem:household-required"),
+        "{}",
+        reply.text()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn create_retried_with_same_idempotency_key_returns_same_location() {
+    let fx = Fixture::new().await;
+    let headers = [
+        ("Upload-Complete", "?0".to_owned()),
+        ("Upload-Length", "10".to_owned()),
+        ("Idempotency-Key", "\"create-1\"".to_owned()),
+    ];
+
+    let first = fx.send_body(&fx.alice, "POST", "/api/v1/uploads", &headers, None);
+    let second = fx.send_body(&fx.alice, "POST", "/api/v1/uploads", &headers, None);
+
+    assert_eq!(first.status, 201, "{}", first.text());
+    assert_eq!(second.status, 201, "{}", second.text());
+    assert_eq!(first.header("location"), second.header("location"));
+    assert_eq!(first.header("upload-offset"), Some("0"));
+    assert_eq!(fx.upload_count().await, 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn create_complete_upload_returns_blob_result_without_repr_digest() {
+    let fx = Fixture::new().await;
+    let content = b"a small photo";
+    let body = String::from_utf8(content.to_vec()).unwrap();
+
+    let reply = fx.send_json(
+        &fx.alice,
+        "/api/v1/uploads",
+        &body,
+        &[
+            ("Upload-Complete", "?1".to_owned()),
+            ("Upload-Length", content.len().to_string()),
+            ("Content-Type", "image/jpeg".to_owned()),
+        ],
+    );
+
+    assert_eq!(reply.status, 201, "{}", reply.text());
+    assert_eq!(reply.header("upload-complete"), Some("?1"));
+    assert_eq!(reply.header("repr-digest"), None);
+    let doc: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
+    assert_eq!(doc["blake3"], blake3::hash(content).to_hex().to_string());
+    assert_eq!(
+        doc["sha256"],
+        base64::engine::general_purpose::STANDARD.encode(sha2::Sha256::digest(content))
+    );
+    assert_eq!(doc["size"], content.len());
+    assert_eq!(doc["media_type"], "image/jpeg");
+    assert!(doc["claim_expires_at"].is_string());
+    assert!(doc["upload_id"].is_string());
+    assert!(reply.header("stube-blake3").is_none());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn completed_single_request_retry_replays_completion() {
+    let fx = Fixture::new().await;
+    let headers = [
+        ("Upload-Complete", "?1".to_owned()),
+        ("Upload-Length", "5".to_owned()),
+        ("Idempotency-Key", "\"single-1\"".to_owned()),
+    ];
+
+    let first = fx.send_json(&fx.alice, "/api/v1/uploads", "hello", &headers);
+    let second = fx.send_json(&fx.alice, "/api/v1/uploads", "hello", &headers);
+
+    assert_eq!(first.status, 201, "{}", first.text());
+    assert_eq!(second.status, 201, "{}", second.text());
+    // `last_response` is jsonb, so key order may differ; the answer is the same.
+    let first: serde_json::Value = serde_json::from_slice(&first.body).unwrap();
+    let second: serde_json::Value = serde_json::from_slice(&second.body).unwrap();
+    assert_eq!(second, first);
+    assert_eq!(fx.upload_count().await, 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reused_creation_key_with_another_fingerprint_is_422() {
+    let fx = Fixture::new().await;
+    let create = |complete: &str, length: &str| {
+        [
+            ("Upload-Complete", complete.to_owned()),
+            ("Upload-Length", length.to_owned()),
+            ("Idempotency-Key", "\"shared-key\"".to_owned()),
+        ]
+    };
+
+    let first = fx.send_body(
+        &fx.alice,
+        "POST",
+        "/api/v1/uploads",
+        &create("?0", "1048576"),
+        None,
+    );
+    let reused = fx.send_json(&fx.alice, "/api/v1/uploads", "hello", &create("?1", "5"));
+
+    assert_eq!(first.status, 201, "{}", first.text());
+    assert_eq!(reused.status, 422, "{}", reused.text());
+    assert!(
+        reused
+            .text()
+            .contains("urn:stube:problem:idempotency-key-reused"),
+        "{}",
+        reused.text()
+    );
+    // The reused request wrote nothing: one upload row, and no blob for its body.
+    assert_eq!(fx.upload_count().await, 1);
+    let mut tx = fx.db.db().instance_tx().await.unwrap();
+    let blobs: i64 = stube_sdk::db::sqlx::query_scalar("SELECT count(*) FROM core.blobs")
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(blobs, 0);
 }

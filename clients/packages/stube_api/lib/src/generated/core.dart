@@ -25,6 +25,9 @@ class CoreApi {
   Future<void> createInvitation() =>
       _client.post<void>('/api/v1/household/invitations');
 
+  /// createUpload
+  Future<void> createUpload() => _client.post<void>('/api/v1/uploads');
+
   /// deleteHousehold
   Future<void> deleteHousehold() => _client.delete<void>('/api/v1/household');
 
