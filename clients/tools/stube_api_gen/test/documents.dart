@@ -140,3 +140,123 @@ final unsupportedAllOf = document({
     required: ['x'],
   ),
 });
+
+/// A list, a create and a versioned update for one tag.
+final operationsDocument = {
+  'openapi': '3.1.0',
+  'info': {'title': 'test', 'version': '0.0.0'},
+  'paths': {
+    '/api/files/v1/folders': {
+      'get': {
+        'operationId': 'listFolders',
+        'tags': ['files'],
+        'parameters': [
+          {
+            'name': 'limit',
+            'in': 'query',
+            'schema': {'type': 'integer'},
+          },
+        ],
+        'responses': {
+          '200': {
+            'content': {
+              'application/json': {
+                'schema': {r'$ref': '#/components/schemas/FolderPage'},
+              },
+            },
+          },
+        },
+      },
+      'post': {
+        'operationId': 'createFolder',
+        'tags': ['files'],
+        'requestBody': {
+          'required': true,
+          'content': {
+            'application/json': {
+              'schema': {r'$ref': '#/components/schemas/FolderCreate'},
+            },
+          },
+        },
+        'responses': {
+          '201': {
+            'content': {
+              'application/json': {
+                'schema': {r'$ref': '#/components/schemas/Folder'},
+              },
+            },
+          },
+        },
+      },
+    },
+    '/api/files/v1/folders/{id}': {
+      'patch': {
+        'operationId': 'updateFolder',
+        'tags': ['files'],
+        'parameters': [
+          {
+            'name': 'id',
+            'in': 'path',
+            'required': true,
+            'schema': {'type': 'string'},
+          },
+        ],
+        'requestBody': {
+          'required': true,
+          'content': {
+            'application/json': {
+              'schema': {r'$ref': '#/components/schemas/FolderUpdate'},
+            },
+          },
+        },
+        'responses': {
+          '200': {
+            'headers': {
+              'ETag': {
+                'schema': {'type': 'string'},
+              },
+            },
+            'content': {
+              'application/json': {
+                'schema': {r'$ref': '#/components/schemas/Folder'},
+              },
+            },
+          },
+        },
+      },
+    },
+  },
+  'components': {
+    'schemas': {
+      'Folder': _object(
+        {
+          'id': {'type': 'string'},
+        },
+        required: ['id'],
+      ),
+      'FolderCreate': _object(
+        {
+          'name': {'type': 'string'},
+        },
+        required: ['name'],
+      ),
+      'FolderUpdate': _object({
+        'name': {
+          'type': ['string', 'null'],
+        },
+      }),
+      'FolderPage': _object(
+        {
+          'items': {
+            'type': 'array',
+            'items': {r'$ref': '#/components/schemas/Folder'},
+          },
+          'next_cursor': {
+            'type': ['string', 'null'],
+          },
+        },
+        required: ['items'],
+      ),
+    },
+  },
+};

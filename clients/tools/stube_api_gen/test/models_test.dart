@@ -10,9 +10,12 @@ import 'documents.dart';
 String _golden(String name) =>
     File('test/golden/$name.dart').readAsStringSync();
 
-String _formatted(Map<String, Object?> document) =>
+String _format(String source) =>
     DartFormatter(languageVersion: DartFormatter.latestLanguageVersion)
-        .format(emitModels(document));
+        .format(source);
+
+String _formatted(Map<String, Object?> document) =>
+    _format(emitModels(document));
 
 void main() {
   test('nullable_ref_oneof_golden', () {
@@ -33,6 +36,18 @@ void main() {
 
   test('string_enum_golden', () {
     expect(_formatted(stringEnum), _golden('string_enum'));
+  });
+
+  test('operations_golden', () {
+    final files = emitOperations(operationsDocument);
+    expect(files.keys, ['files.dart']);
+    expect(
+      _format(files['files.dart']!),
+      File('test/golden/operations_files.txt').readAsStringSync(),
+    );
+    final models = _format(emitModels(operationsDocument));
+    expect(models, contains('final String? etag;'));
+    expect(models, isNot(contains("'etag':")));
   });
 
   test('rejects_unsupported_construct_with_json_pointer', () {

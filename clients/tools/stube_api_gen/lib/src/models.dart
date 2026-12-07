@@ -6,9 +6,39 @@ import 'unsupported.dart';
 /// The output is deterministic: schemas are emitted in name order and every generated
 /// line derives from the document alone.
 String emitModels(Map<String, Object?> document) {
-  final generator = _ModelGenerator(ApiDocument(document));
+  final parsed = ApiDocument(document);
+  final generator = _ModelGenerator(parsed, _etaggedSchemas(parsed));
   generator.run();
   return generator.result();
+}
+
+/// The schemas returned by an operation whose response carries an `ETag` header.
+Set<String> _etaggedSchemas(ApiDocument document) {
+  final names = <String>{};
+  for (final path in document.paths.values) {
+    for (final value in path.values) {
+      if (value is! Map) continue;
+      final operation = value.map(
+        (key, item) => MapEntry(key.toString(), item),
+      );
+      final responses = objectAt(operation, 'responses');
+      for (final response in responses.values) {
+        final map = response is Map
+            ? Map<String, Object?>.from(response)
+            : null;
+        if (map == null) continue;
+        final headers = objectAt(map, 'headers');
+        final hasEtag = headers.keys.any((key) => key.toLowerCase() == 'etag');
+        if (!hasEtag) continue;
+        final content = objectAt(map, 'content');
+        final media = objectAt(content, 'application/json');
+        final schema = objectAt(media, 'schema');
+        final ref = schema[r'$ref'];
+        if (ref is String) names.add(ApiDocument.refName(ref));
+      }
+    }
+  }
+  return names;
 }
 
 /// A Dart type, with the expressions that decode it from and encode it to JSON.
@@ -166,12 +196,21 @@ class _Nullable extends _Type {
 
 /// One property of a class, after resolving `allOf` parts.
 class _Field {
-  const _Field(this.jsonName, this.dartName, this.type, this.required);
+  const _Field(
+    this.jsonName,
+    this.dartName,
+    this.type,
+    this.required, {
+    this.inJson = true,
+  });
 
   final String jsonName;
   final String dartName;
   final _Type type;
   final bool required;
+
+  /// Whether the field is part of the wire body (an ETag is a header, not a field).
+  final bool inJson;
 }
 
 /// The constant tag of one variant of a sealed class.
@@ -186,9 +225,10 @@ class _Variant {
 }
 
 class _ModelGenerator {
-  _ModelGenerator(this.document);
+  _ModelGenerator(this.document, this.etagged);
 
   final ApiDocument document;
+  final Set<String> etagged;
   final StringBuffer _body = StringBuffer();
   bool _usesConvert = false;
   bool _usesTypedData = false;
@@ -257,7 +297,7 @@ class _ModelGenerator {
     }
     if (_isClass(schema)) {
       final fields = _fields(schema, pointer);
-      _emitClass(dartName, fields, schema);
+      _emitClass(dartName, fields, schema, etagged.contains(name));
       return;
     }
     final type = _typeOf(schema, pointer);
@@ -306,14 +346,27 @@ class _ModelGenerator {
     String dartName,
     List<_Field> fields,
     Map<String, Object?> schema,
+    bool etag,
   ) {
+    final all = etag
+        ? [
+            ...fields,
+            _Field(
+              'etag',
+              'etag',
+              _Nullable(const _Scalar('String')),
+              false,
+              inJson: false,
+            ),
+          ]
+        : fields;
     _body.writeln('class $dartName {');
-    _writeConstructor(dartName, fields);
-    _writeFromJson(dartName, fields);
-    for (final field in fields) {
+    _writeConstructor(dartName, all);
+    _writeFromJson(dartName, all);
+    for (final field in all) {
       _body.writeln('  final ${field.type.dart} ${field.dartName};');
     }
-    _writeToJson(fields);
+    _writeToJson(all);
     _body.writeln('}');
   }
 
@@ -349,6 +402,7 @@ class _ModelGenerator {
   void _writeToJson(List<_Field> fields) {
     _body.writeln('  Map<String, dynamic> toJson() => {');
     for (final field in fields) {
+      if (!field.inJson) continue;
       final value = field.required
           ? field.type.encode(field.dartName)
           : field.type.nonNullable.encode('${field.dartName}!');
@@ -421,6 +475,7 @@ class _ModelGenerator {
     }
     final entries = StringBuffer('{\n');
     for (final field in variant.fields) {
+      if (!field.inJson) continue;
       final encoded = field.required
           ? field.type.encode(field.dartName)
           : field.type.nonNullable.encode('${field.dartName}!');
@@ -540,6 +595,7 @@ class _ModelGenerator {
     _body.writeln('  Map<String, dynamic> toJson() => {');
     _body.writeln("    '$tag': '${_escape(value)}',");
     for (final field in fields) {
+      if (!field.inJson) continue;
       final encoded = field.required
           ? field.type.encode(field.dartName)
           : field.type.nonNullable.encode('${field.dartName}!');
