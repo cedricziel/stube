@@ -8,6 +8,7 @@
     onactivate,
     onkey,
     dragSource,
+    scrollTop = 0,
   }: {
     count?: number;
     names?: readonly string[];
@@ -15,6 +16,7 @@
     onactivate?: (item: string) => void;
     onkey?: (event: KeyboardEvent, item: string | undefined) => void;
     dragSource?: (el: HTMLElement, item: string) => void;
+    scrollTop?: number;
   } = $props();
 
   const items = $derived(
@@ -35,6 +37,7 @@
     {onactivate}
     {onkey}
     {dragSource}
+    {scrollTop}
   >
     {#snippet row(item)}<span>{item}</span>{/snippet}
     {#snippet empty()}<p>Nothing here</p>{/snippet}
