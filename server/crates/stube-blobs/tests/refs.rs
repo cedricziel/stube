@@ -1,0 +1,377 @@
+//! References, release and charges (blob-storage tasks 5.1 to 5.4): grants, the module
+//! boundary, release ordering and the member oracle.
+
+#![expect(clippy::unwrap_used, reason = "tests fail by panicking")]
+
+pub mod common;
+
+use std::sync::Arc;
+
+use bytes::Bytes;
+use common::Views;
+use object_store::memory::InMemory;
+use stube_blobs::backend::Backend;
+use stube_blobs::config::Quota;
+use stube_blobs::handle::ModuleBlobs;
+use stube_blobs::store::{BlobStore, StoreSettings};
+use stube_blobs::usage::DefaultQuotas;
+use stube_db::Db;
+use stube_db::testing::TestDb;
+use stube_sdk::principal::{Jti, PrincipalKind, Scopes};
+use stube_sdk::{
+    AccountId, BlobError, BlobHash, Blobs, ByteStream, GlobalId, Grant, HouseholdId, Principal,
+    PutReceipt, TxScope,
+};
+use uuid::Uuid;
+
+const SETTINGS: StoreSettings = StoreSettings {
+    max_size: 1 << 30,
+    claim_ttl: std::time::Duration::from_secs(86_400),
+    quotas: DefaultQuotas {
+        household: Quota::Unlimited,
+        account: Quota::Unlimited,
+    },
+};
+
+struct Fixture {
+    test_db: TestDb,
+    store: BlobStore,
+    views: Arc<Views>,
+    household: HouseholdId,
+    _staging: tempfile::TempDir,
+}
+
+impl Fixture {
+    async fn new() -> Self {
+        let test_db = common::migrated().await;
+        let staging = tempfile::tempdir().unwrap();
+        let backend = Backend::from_parts(Arc::new(InMemory::new()), staging.path().to_owned());
+        let store = BlobStore::new(test_db.db().clone(), backend, SETTINGS);
+        let household = common::household(test_db.db(), "H").await;
+        Self {
+            test_db,
+            store,
+            views: Views::none(),
+            household,
+            _staging: staging,
+        }
+    }
+
+    fn db(&self) -> &Db {
+        self.test_db.db()
+    }
+
+    fn blobs(&self, module: &'static str) -> ModuleBlobs {
+        self.store.for_module(module, self.views.clone())
+    }
+
+    fn member(&self) -> Principal {
+        Principal::mint(PrincipalKind::User, Jti::new("t"), Scopes::default())
+            .with_account_id(AccountId::new())
+            .with_household_id(self.household)
+    }
+
+    /// Uploads `data` as `p` (a claim and a charge for `p`'s account).
+    async fn upload(&self, p: &Principal, data: &'static [u8]) -> BlobHash {
+        let scope = TxScope::from_principal(p).unwrap();
+        self.blobs("files")
+            .put(&scope, body(data), None, None)
+            .await
+            .unwrap()
+            .0
+            .hash
+    }
+
+    /// Stores `data` from a job of `module`, returning its receipt.
+    async fn put_job(&self, module: &'static str, data: &'static [u8]) -> PutReceipt {
+        let scope = TxScope::for_job(self.household, "files.test");
+        self.blobs(module)
+            .put(&scope, body(data), None, None)
+            .await
+            .unwrap()
+            .1
+    }
+
+    /// References `hash` from `owner` as `p` and commits.
+    async fn reference(
+        &self,
+        p: &Principal,
+        hash: &BlobHash,
+        owner: &GlobalId,
+        grant: Grant<'_>,
+    ) -> Result<(), BlobError> {
+        let mut tx = common::tx(self.db(), self.household).await;
+        let result = self
+            .blobs("files")
+            .reference(&mut tx, p, hash, owner, grant, Some("a/b.txt"))
+            .await;
+        tx.commit().await.unwrap();
+        result
+    }
+
+    async fn scalar<T>(&self, sql: &'static str) -> T
+    where
+        T: Send + Unpin + for<'r> sqlx::Decode<'r, sqlx::Postgres> + sqlx::Type<sqlx::Postgres>,
+    {
+        let mut tx = common::tx(self.db(), self.household).await;
+        let value = sqlx::query_scalar(sql).fetch_one(tx.conn()).await.unwrap();
+        tx.commit().await.unwrap();
+        value
+    }
+
+    /// The account's used bytes (0 without a usage row).
+    async fn used(&self, p: &Principal) -> i64 {
+        let mut tx = common::tx(self.db(), self.household).await;
+        let used = sqlx::query_scalar(
+            "SELECT coalesce(sum(used_bytes), 0)::bigint FROM core.storage_usage \
+             WHERE account_id = $1",
+        )
+        .bind(p.account_id().unwrap().uuid())
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        used
+    }
+
+    async fn household_used(&self) -> i64 {
+        self.scalar(
+            "SELECT coalesce(sum(used_bytes), 0)::bigint FROM core.storage_usage \
+             WHERE account_id IS NULL",
+        )
+        .await
+    }
+
+    async fn refs(&self) -> Vec<(Uuid, Option<String>)> {
+        let mut tx = common::tx(self.db(), self.household).await;
+        let rows = sqlx::query_as("SELECT owner_id, hint FROM core.blob_refs ORDER BY owner_id")
+            .fetch_all(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        rows
+    }
+}
+
+fn body(data: &'static [u8]) -> ByteStream {
+    Box::pin(futures_util::stream::iter([Ok(Bytes::from_static(data))]))
+}
+
+fn file() -> GlobalId {
+    GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap()
+}
+
+#[tokio::test]
+async fn reference_with_claim_succeeds_in_callers_transaction() {
+    let fx = Fixture::new().await;
+    let m = fx.member();
+    let hash = fx.upload(&m, b"claimed").await;
+    let owner = file();
+
+    // Rolled back with the caller's transaction, it leaves nothing.
+    let mut tx = common::tx(fx.db(), fx.household).await;
+    fx.blobs("files")
+        .reference(&mut tx, &m, &hash, &owner, Grant::Claim, None)
+        .await
+        .unwrap();
+    tx.rollback().await.unwrap();
+    assert_eq!(fx.refs().await, []);
+
+    fx.reference(&m, &hash, &owner, Grant::Claim).await.unwrap();
+    assert_eq!(
+        fx.refs().await,
+        [(owner.uuid(), Some("a/b.txt".to_owned()))]
+    );
+    let unreferenced: bool = fx
+        .scalar("SELECT unreferenced_since IS NULL FROM core.blobs")
+        .await;
+    assert!(unreferenced);
+    // The uploader paid once, at upload; referencing does not charge again.
+    assert_eq!(fx.used(&m).await, 7);
+}
+
+#[tokio::test]
+async fn reference_via_viewable_object_charges_acting_account() {
+    let fx = Fixture::new().await;
+    let (m1, m2) = (fx.member(), fx.member());
+    let hash = fx.upload(&m1, b"shared photo").await;
+    let shared = file();
+    fx.reference(&m1, &hash, &shared, Grant::Claim)
+        .await
+        .unwrap();
+    fx.views.grant(&shared);
+
+    let copy = file();
+    fx.reference(&m2, &hash, &copy, Grant::Via(&shared))
+        .await
+        .unwrap();
+
+    assert_eq!(fx.refs().await.len(), 2);
+    assert_eq!(fx.used(&m2).await, 12);
+    assert_eq!(fx.used(&m1).await, 12);
+    assert_eq!(fx.household_used().await, 12);
+}
+
+#[tokio::test]
+async fn reference_with_denied_grant_is_not_found() {
+    let fx = Fixture::new().await;
+    let (m1, m2) = (fx.member(), fx.member());
+    let hash = fx.upload(&m1, b"private").await;
+    let private = file();
+    fx.reference(&m1, &hash, &private, Grant::Claim)
+        .await
+        .unwrap();
+    let unknown = BlobHash::from_bytes([3; 32]);
+
+    for (hash, grant) in [
+        // M2 holds no claim, cannot view M1's file, or names a hash nobody has.
+        (&hash, Grant::Claim),
+        (&hash, Grant::Via(&private)),
+        (&unknown, Grant::Claim),
+        (&unknown, Grant::Via(&private)),
+    ] {
+        let error = fx.reference(&m2, hash, &file(), grant).await.unwrap_err();
+        assert_eq!(error, BlobError::NotFound);
+    }
+    // A viewable object that does not reference the blob grants nothing either.
+    let other = file();
+    fx.views.grant(&other);
+    let error = fx
+        .reference(&m2, &hash, &file(), Grant::Via(&other))
+        .await
+        .unwrap_err();
+    assert_eq!(error, BlobError::NotFound);
+    assert_eq!(fx.used(&m2).await, 0);
+}
+
+#[tokio::test]
+async fn reference_twice_keeps_one_row_with_latest_hint() {
+    let fx = Fixture::new().await;
+    let m = fx.member();
+    let hash = fx.upload(&m, b"renamed").await;
+    let owner = file();
+    fx.reference(&m, &hash, &owner, Grant::Claim).await.unwrap();
+
+    let mut tx = common::tx(fx.db(), fx.household).await;
+    fx.blobs("files")
+        .reference(
+            &mut tx,
+            &m,
+            &hash,
+            &owner,
+            Grant::Claim,
+            Some("new/name.txt"),
+        )
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    assert_eq!(
+        fx.refs().await,
+        [(owner.uuid(), Some("new/name.txt".to_owned()))]
+    );
+    assert_eq!(fx.used(&m).await, 7);
+}
+
+#[tokio::test]
+async fn reference_and_read_with_foreign_module_owner_fail_foreign_owner() {
+    let fx = Fixture::new().await;
+    let m = fx.member();
+    let hash = fx.upload(&m, b"mine").await;
+    let photo = GlobalId::from_parts("photos", "asset", Uuid::now_v7()).unwrap();
+
+    let error = fx
+        .reference(&m, &hash, &photo, Grant::Claim)
+        .await
+        .unwrap_err();
+    assert_eq!(error, BlobError::ForeignOwner);
+
+    let mut tx = common::tx(fx.db(), fx.household).await;
+    let blobs = fx.blobs("files");
+    let error = blobs.release(&mut tx, &photo, None).await.unwrap_err();
+    assert_eq!(error, BlobError::ForeignOwner);
+    tx.commit().await.unwrap();
+
+    let scope = TxScope::from_principal(&m).unwrap();
+    let error = blobs
+        .read(&scope, &photo, &hash, stube_sdk::ByteRange::Full)
+        .await
+        .unwrap_err();
+    assert_eq!(error, BlobError::ForeignOwner);
+}
+
+#[tokio::test]
+async fn receipt_from_other_module_handle_is_rejected() {
+    let fx = Fixture::new().await;
+    let m = fx.member();
+    let receipt = fx.put_job("photos", b"thumbnail").await;
+
+    let error = fx
+        .reference(&m, receipt.hash(), &file(), Grant::Receipt(&receipt))
+        .await
+        .unwrap_err();
+    assert_eq!(error, BlobError::NotFound);
+
+    // The handle that minted it may use it.
+    let own = fx.put_job("files", b"thumbnail").await;
+    fx.reference(&m, own.hash(), &file(), Grant::Receipt(&own))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn dedup_upload_charges_uploader_like_new_content() {
+    let fx = Fixture::new().await;
+    let (m1, m2) = (fx.member(), fx.member());
+    fx.upload(&m1, b"fifty mebibytes, roughly").await;
+    let before = fx.household_used().await;
+
+    // M2 uploads bytes M1 already holds privately: M2's usage grows exactly as for new
+    // content, so it reveals nothing about M1.
+    fx.upload(&m2, b"fifty mebibytes, roughly").await;
+
+    assert_eq!(fx.used(&m2).await, 24);
+    assert_eq!(fx.used(&m1).await, 24);
+    assert_eq!(fx.household_used().await, before);
+}
+
+#[tokio::test]
+async fn reference_grant_checks_are_constant_count() {
+    let fx = Fixture::new().await;
+    let (m1, m2) = (fx.member(), fx.member());
+    let probe = file();
+
+    // The same denied attach costs one authorization check whether the blob has no
+    // owner, one owner or many, or does not exist.
+    let mut counts = Vec::new();
+    for owners in [0, 1, 5] {
+        let data: &'static [u8] = match owners {
+            0 => b"zero owners",
+            1 => b"one owner",
+            _ => b"five owners",
+        };
+        let hash = fx.upload(&m1, data).await;
+        for _ in 0..owners {
+            fx.reference(&m1, &hash, &file(), Grant::Claim)
+                .await
+                .unwrap();
+        }
+        let before = fx.views.checks();
+        let error = fx
+            .reference(&m2, &hash, &file(), Grant::Via(&probe))
+            .await
+            .unwrap_err();
+        assert_eq!(error, BlobError::NotFound);
+        counts.push(fx.views.checks() - before);
+    }
+    let before = fx.views.checks();
+    let unknown = BlobHash::from_bytes([1; 32]);
+    let error = fx
+        .reference(&m2, &unknown, &file(), Grant::Via(&probe))
+        .await
+        .unwrap_err();
+    assert_eq!(error, BlobError::NotFound);
+    counts.push(fx.views.checks() - before);
+
+    assert_eq!(counts, [1, 1, 1, 1]);
+}

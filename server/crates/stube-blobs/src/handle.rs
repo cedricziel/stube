@@ -1,5 +1,8 @@
 //! The [`Blobs`] service each module gets: the store, bound to the module's id.
 
+use std::sync::Arc;
+
+use stube_sdk::authz::Authz;
 use stube_sdk::scope::{Actor, HouseholdTx, TxScope};
 use stube_sdk::{
     BlobError, BlobHash, BlobMeta, BlobRead, Blobs, BoxFuture, ByteRange, ByteStream, GlobalId,
@@ -9,24 +12,35 @@ use uuid::Uuid;
 
 use futures_util::StreamExt;
 
+use crate::refs;
 use crate::reservation::Reservation;
 use crate::staging::{StageError, Staged, StagedWriter, staging_path};
 use crate::store::BlobStore;
 
-/// The blob store as module `module` sees it.
-#[derive(Debug, Clone)]
+/// The blob store as module `module` sees it, checking `Grant::Via` with `authz`.
+#[derive(Clone)]
 pub struct ModuleBlobs {
     store: BlobStore,
     module: &'static str,
+    authz: Arc<dyn Authz>,
+}
+
+impl std::fmt::Debug for ModuleBlobs {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ModuleBlobs")
+            .field("module", &self.module)
+            .finish_non_exhaustive()
+    }
 }
 
 impl BlobStore {
     /// The [`Blobs`] handle of module `module`.
     #[must_use]
-    pub fn for_module(&self, module: &'static str) -> ModuleBlobs {
+    pub fn for_module(&self, module: &'static str, authz: Arc<dyn Authz>) -> ModuleBlobs {
         ModuleBlobs {
             store: self.clone(),
             module,
+            authz,
         }
     }
 }
@@ -115,36 +129,60 @@ impl Blobs for ModuleBlobs {
         Box::pin(self.put_inner(scope, body, expect, media_type))
     }
 
-    // Reading arrives with blob-storage group 6.
+    // Reading arrives with blob-storage group 6; the module boundary holds already.
     fn read<'a>(
         &'a self,
         _: &'a TxScope,
-        _: &'a GlobalId,
+        owner: &'a GlobalId,
         _: &'a BlobHash,
         _: ByteRange,
     ) -> BoxFuture<'a, Result<BlobRead, BlobError>> {
-        Box::pin(async { Err(BlobError::NotFound) })
+        let foreign = owner.module() != self.module;
+        Box::pin(async move {
+            Err(if foreign {
+                BlobError::ForeignOwner
+            } else {
+                BlobError::NotFound
+            })
+        })
     }
 
-    // References arrive with blob-storage group 5.
     fn reference<'a>(
         &'a self,
-        _: &'a mut HouseholdTx,
-        _: &'a Principal,
-        _: &'a BlobHash,
-        _: &'a GlobalId,
-        _: Grant<'a>,
-        _: Option<&'a str>,
+        tx: &'a mut HouseholdTx,
+        p: &'a Principal,
+        hash: &'a BlobHash,
+        owner: &'a GlobalId,
+        grant: Grant<'a>,
+        hint: Option<&'a str>,
     ) -> BoxFuture<'a, Result<(), BlobError>> {
-        Box::pin(async { Err(BlobError::NotFound) })
+        Box::pin(refs::reference(
+            tx,
+            self.authz.as_ref(),
+            self.module,
+            p,
+            hash,
+            owner,
+            grant,
+            hint,
+        ))
     }
 
     fn release<'a>(
         &'a self,
-        _: &'a mut HouseholdTx,
-        _: &'a GlobalId,
-        _: Option<&'a BlobHash>,
+        tx: &'a mut HouseholdTx,
+        owner: &'a GlobalId,
+        hash: Option<&'a BlobHash>,
     ) -> BoxFuture<'a, Result<u64, BlobError>> {
-        Box::pin(async { Ok(0) })
+        // Releasing arrives with blob-storage task 5.3; the module boundary holds already.
+        let _ = (tx, hash);
+        let foreign = owner.module() != self.module;
+        Box::pin(async move {
+            if foreign {
+                Err(BlobError::ForeignOwner)
+            } else {
+                Ok(0)
+            }
+        })
     }
 }
