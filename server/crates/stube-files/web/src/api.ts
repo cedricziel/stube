@@ -37,6 +37,16 @@ export interface Page<T> extends Paged<T> {
 
 const BASE = "/api/files/v1";
 
+/**
+ * The UUID at the end of a global id (`stube:files:folder:<uuid>`).
+ *
+ * REST paths take bare UUIDs (`Path<Uuid>`), while global ids stay in component state,
+ * routes and drag/drop payloads.
+ */
+export function pathId(id: string): string {
+  return id.slice(id.lastIndexOf(":") + 1);
+}
+
 /** A problem raised in the client, without a server answer. */
 export const clientProblem = (title: string, detail: string): ProblemError =>
   new ProblemError({ type: "about:blank", title, detail }, new Response(null, { status: 503 }));
@@ -112,7 +122,7 @@ export function getNode(
   id: string,
   signal: AbortSignal,
 ): Promise<FileNode> {
-  return get(api, `${BASE}/nodes/${encodeURIComponent(id)}`, signal);
+  return get(api, `${BASE}/nodes/${pathId(id)}`, signal);
 }
 
 /**
@@ -126,7 +136,7 @@ export async function listChildren(
 ): Promise<{ items: FileNode[]; state: string }> {
   const { items, first } = await listAll<Page<FileNode>>(
     api,
-    `${BASE}/folders/${encodeURIComponent(folder)}/children?sort=name&order=asc`,
+    `${BASE}/folders/${pathId(folder)}/children?sort=name&order=asc`,
     signal,
   );
   return { items, state: first.state };
@@ -149,7 +159,7 @@ export function getChanges(
 ): Promise<Changes> {
   return get(
     api,
-    `${BASE}/spaces/${encodeURIComponent(space)}/changes?since=${encodeURIComponent(since)}&max_changes=500`,
+    `${BASE}/spaces/${pathId(space)}/changes?since=${encodeURIComponent(since)}&max_changes=500`,
     signal,
   );
 }
@@ -186,7 +196,7 @@ export async function scanMount(
   body: { accept_new_root: true } | { confirm_removals: number },
   signal: AbortSignal,
 ): Promise<void> {
-  await post(api, `${BASE}/mounts/${encodeURIComponent(mount)}/scan`, body, signal);
+  await post(api, `${BASE}/mounts/${pathId(mount)}/scan`, body, signal);
 }
 
 /** The node's ancestors, from the highest one the caller can view down to its parent. */
@@ -197,7 +207,7 @@ export async function getPath(
 ): Promise<readonly FileNode[]> {
   const { items } = await get<{ items: readonly FileNode[] }>(
     api,
-    `${BASE}/nodes/${encodeURIComponent(id)}/path`,
+    `${BASE}/nodes/${pathId(id)}/path`,
     signal,
   );
   return items;
@@ -302,7 +312,7 @@ export function listTrash(
 ): Promise<TrashedNode[]> {
   return listAll<Paged<TrashedNode>>(
     api,
-    `${BASE}/spaces/${encodeURIComponent(space)}/trash`,
+    `${BASE}/spaces/${pathId(space)}/trash`,
     signal,
   ).then(({ items }) => items);
 }
@@ -456,7 +466,7 @@ export async function moveNode(
 ): Promise<void> {
   await post(
     api,
-    `${BASE}/nodes/${encodeURIComponent(id)}`,
+    `${BASE}/nodes/${pathId(id)}`,
     { parent },
     signal,
     "PATCH",
@@ -472,7 +482,7 @@ export async function renameNode(
 ): Promise<void> {
   await post(
     api,
-    `${BASE}/nodes/${encodeURIComponent(id)}`,
+    `${BASE}/nodes/${pathId(id)}`,
     { name },
     signal,
     "PATCH",
@@ -485,7 +495,7 @@ export async function trashNode(
   id: string,
   signal: AbortSignal,
 ): Promise<void> {
-  await send(api, `${BASE}/nodes/${encodeURIComponent(id)}`, {
+  await send(api, `${BASE}/nodes/${pathId(id)}`, {
     method: "DELETE",
     signal,
   });
@@ -500,7 +510,7 @@ export async function copyNode(
 ): Promise<void> {
   await post(
     api,
-    `${BASE}/nodes/${encodeURIComponent(id)}/copy`,
+    `${BASE}/nodes/${pathId(id)}/copy`,
     { parent, on_conflict: "rename" },
     signal,
   );
@@ -514,7 +524,7 @@ export async function fileContent(
   signal: AbortSignal,
 ): Promise<Response> {
   const query = inline ? "?disposition=inline" : "";
-  return send(api, `${BASE}/files/${encodeURIComponent(id)}/content${query}`, {
+  return send(api, `${BASE}/files/${pathId(id)}/content${query}`, {
     headers: { accept: "*/*" },
     signal,
   });
@@ -632,7 +642,7 @@ export async function unshare(
   id: string,
   signal: AbortSignal,
 ): Promise<void> {
-  await send(api, `/api/v1/${kind}/${encodeURIComponent(id)}`, {
+  await send(api, `/api/v1/${kind}/${pathId(id)}`, {
     method: "DELETE",
     signal,
   });
@@ -671,7 +681,7 @@ export function folderArchive(
   id: string,
   signal: AbortSignal,
 ): Promise<Response> {
-  return send(api, `${BASE}/folders/${encodeURIComponent(id)}/archive`, {
+  return send(api, `${BASE}/folders/${pathId(id)}/archive`, {
     headers: { accept: "application/zip" },
     signal,
   });
