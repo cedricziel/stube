@@ -153,7 +153,11 @@ fn discovery_operation() -> Value {
         "responses": {
             "200": {
                 "description": "The discovery document",
-                "content": { "application/json": { "schema": { "type": "object" } } },
+                "content": {
+                    "application/json": {
+                        "schema": { "$ref": "#/components/schemas/Discovery" },
+                    },
+                },
             },
         },
     })
@@ -163,6 +167,33 @@ fn discovery_operation() -> Value {
 fn core_components() -> Value {
     json!({
         "schemas": {
+            "Discovery": {
+                "type": "object",
+                "required": ["name", "version", "modules"],
+                "properties": {
+                    "name": { "type": "string" },
+                    "version": { "type": "string" },
+                    "public_url": { "type": ["string", "null"] },
+                    "modules": {
+                        "type": "array",
+                        "items": { "$ref": "#/components/schemas/DiscoveryModule" },
+                    },
+                    "links": { "type": "object", "additionalProperties": true },
+                    "mcp": { "type": "object", "additionalProperties": true },
+                },
+                "additionalProperties": true,
+            },
+            "DiscoveryModule": {
+                "type": "object",
+                "required": ["id", "version"],
+                "properties": {
+                    "id": { "type": "string" },
+                    "version": { "type": "string" },
+                    "api": { "type": ["string", "null"] },
+                    "protocols": { "type": "array", "items": {} },
+                },
+                "additionalProperties": true,
+            },
             "Problem": {
                 "type": "object",
                 "description": "An RFC 9457 problem document; extension members vary by type.",

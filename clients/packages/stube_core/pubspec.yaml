@@ -7,6 +7,10 @@ resolution: workspace
 environment:
   sdk: ^3.14.0
 
+dependencies:
+  stube_api: ^0.1.0
+
 dev_dependencies:
+  http: ^1.6.0
   lints: ^6.0.0
   test: ^1.25.6

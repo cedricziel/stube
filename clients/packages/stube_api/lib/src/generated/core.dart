@@ -1,0 +1,122 @@
+// GENERATED CODE - DO NOT MODIFY BY HAND.
+// Generated from server/openapi.json by stube_api_gen.
+
+// ignore_for_file: type=lint
+
+import '../runtime/stube_client.dart';
+import 'models.dart';
+
+class CoreApi {
+  const CoreApi(this._client);
+
+  final StubeClient _client;
+
+  /// acceptInvitation
+  Future<void> acceptInvitation() =>
+      _client.post<void>('/api/v1/invitations/accept');
+
+  /// checkBlobs
+  Future<void> checkBlobs() => _client.post<void>('/api/v1/blobs/check');
+
+  /// createHousehold
+  Future<void> createHousehold() => _client.post<void>('/api/v1/households');
+
+  /// createInvitation
+  Future<void> createInvitation() =>
+      _client.post<void>('/api/v1/household/invitations');
+
+  /// deleteHousehold
+  Future<void> deleteHousehold() => _client.delete<void>('/api/v1/household');
+
+  /// deleteMe
+  Future<void> deleteMe() => _client.delete<void>('/api/v1/me');
+
+  /// deleteMyPasskey
+  Future<void> deleteMyPasskey({required String id}) =>
+      _client.delete<void>('/api/v1/me/passkeys/${id}');
+
+  /// endMySession
+  Future<void> endMySession({required String id}) =>
+      _client.delete<void>('/api/v1/me/sessions/${id}');
+
+  /// exportMe
+  Future<void> exportMe() => _client.get<void>('/api/v1/me/export');
+
+  /// finishPasskeyRegistration
+  Future<void> finishPasskeyRegistration() =>
+      _client.post<void>('/api/v1/me/passkeys/registration/finish');
+
+  /// generateRecoveryCodes
+  Future<void> generateRecoveryCodes() =>
+      _client.post<void>('/api/v1/me/recovery-codes');
+
+  /// getBlob
+  Future<void> getBlob({required String blake3}) =>
+      _client.get<void>('/api/v1/blobs/${blake3}');
+
+  /// getDiscovery
+  Future<Discovery> getDiscovery() => _client.get<Discovery>(
+    '/.well-known/stube',
+    decode: (json) => Discovery.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// getHousehold
+  Future<void> getHousehold() => _client.get<void>('/api/v1/household');
+
+  /// getMe
+  Future<void> getMe() => _client.get<void>('/api/v1/me');
+
+  /// getMySession
+  Future<void> getMySession() => _client.get<void>('/api/v1/me/session');
+
+  /// getUiDesktop
+  Future<void> getUiDesktop() => _client.get<void>('/api/v1/ui/desktop');
+
+  /// getUiManifest
+  Future<void> getUiManifest() => _client.get<void>('/api/v1/ui/manifest');
+
+  /// listHouseholdMembers
+  Future<void> listHouseholdMembers() =>
+      _client.get<void>('/api/v1/household/members');
+
+  /// listInvitations
+  Future<void> listInvitations() =>
+      _client.get<void>('/api/v1/household/invitations');
+
+  /// listMyHouseholds
+  Future<void> listMyHouseholds() => _client.get<void>('/api/v1/me/households');
+
+  /// listMyPasskeys
+  Future<void> listMyPasskeys() => _client.get<void>('/api/v1/me/passkeys');
+
+  /// listMySessions
+  Future<void> listMySessions() => _client.get<void>('/api/v1/me/sessions');
+
+  /// putUiDesktop
+  Future<void> putUiDesktop() => _client.put<void>('/api/v1/ui/desktop');
+
+  /// removeHouseholdMember
+  Future<void> removeHouseholdMember({required String id}) =>
+      _client.delete<void>('/api/v1/household/members/${id}');
+
+  /// revokeInvitation
+  Future<void> revokeInvitation({required String id}) =>
+      _client.delete<void>('/api/v1/household/invitations/${id}');
+
+  /// setMyPassword
+  Future<void> setMyPassword() => _client.put<void>('/api/v1/me/password');
+
+  /// startPasskeyRegistration
+  Future<void> startPasskeyRegistration() =>
+      _client.post<void>('/api/v1/me/passkeys/registration');
+
+  /// updateHousehold
+  Future<void> updateHousehold() => _client.patch<void>('/api/v1/household');
+
+  /// updateHouseholdMember
+  Future<void> updateHouseholdMember({required String id}) =>
+      _client.patch<void>('/api/v1/household/members/${id}');
+
+  /// updateMe
+  Future<void> updateMe() => _client.patch<void>('/api/v1/me');
+}

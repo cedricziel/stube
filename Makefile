@@ -1,6 +1,6 @@
-.PHONY: check fmt lint test rust-check dart-check deny architecture spec-check semver web web-browsers web-check tokens tokens-check tokens-import deploy-check openapi
+.PHONY: check fmt lint test rust-check dart-check deny architecture spec-check semver web web-browsers web-check tokens tokens-check tokens-import deploy-check openapi api-client api-check
 
-check: rust-check deny architecture dart-check spec-check semver web-check tokens-check deploy-check
+check: rust-check deny architecture dart-check spec-check semver web-check tokens-check deploy-check api-check
 
 rust-check:
 	cargo fmt --all --check
@@ -28,6 +28,8 @@ dart-check:
 	cd clients && dart analyze --fatal-infos
 	cd clients/packages/stube_core && dart test
 	cd clients/packages/stube_tokens && dart test
+	cd clients/packages/stube_api && dart test
+	cd clients/tools/stube_api_gen && dart test
 
 spec-check:
 	openspec validate --all --strict
@@ -59,6 +61,25 @@ web-check: web web-browsers
 openapi:
 	cargo run -q -p stube --locked -- openapi > server/openapi.json
 	cargo test -q -p stube-openapi-fixtures --locked -- --ignored write_fixture
+
+# Regenerates the document, the shape fixture and `stube_api`'s generated sources.
+api-client: openapi
+	cd clients && dart pub get
+	cd clients && dart run stube_api_gen ../server/openapi.json packages/stube_api/lib/src/generated
+	cd clients && dart format packages/stube_api/lib/src/generated
+
+# Fails when the committed document, fixture or generated sources are stale.
+api-check:
+	@set -eu; tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
+	cargo run -q -p stube --locked -- openapi > "$$tmp/openapi.json"; \
+	diff -u server/openapi.json "$$tmp/openapi.json"; \
+	STUBE_OPENAPI_FIXTURE="$$tmp/utoipa.json" cargo test -q -p stube-openapi-fixtures --locked -- --ignored write_fixture >/dev/null; \
+	diff -u clients/tools/stube_api_gen/test/fixtures/utoipa.json "$$tmp/utoipa.json"; \
+	cd clients; \
+	dart pub get >/dev/null; \
+	dart run stube_api_gen "$$tmp/openapi.json" "$$tmp/generated"; \
+	dart format "$$tmp/generated" >/dev/null; \
+	diff -ru packages/stube_api/lib/src/generated "$$tmp/generated"
 
 # Design tokens (design D19): docs/design/tokens.json is the only place values are edited.
 tokens: web

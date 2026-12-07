@@ -128,10 +128,10 @@ class _Raw extends _Type {
   const _Raw();
 
   @override
-  String get dart => 'Object';
+  String get dart => 'Object?';
 
   @override
-  String decode(String expression) => expression;
+  String decode(String expression) => '$expression as Object?';
 
   @override
   String encode(String expression) => expression;

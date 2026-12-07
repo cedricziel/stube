@@ -1,4 +1,8 @@
 //! Representative `utoipa` schemas that pin the shapes the Dart generator supports.
+#![expect(
+    dead_code,
+    reason = "the fixture types exist only so `utoipa` can describe their shapes"
+)]
 //!
 //! The committed fixture, `clients/tools/stube_api_gen/test/fixtures/utoipa.json`, is
 //! generated from these types by `make openapi`, so a `utoipa` upgrade that changes a
@@ -13,38 +17,38 @@ use utoipa::{PartialSchema, ToSchema};
 
 /// A nullable reference (`oneOf` of `null` and a `$ref`).
 #[derive(Serialize, ToSchema)]
-pub struct Folder {
-    pub id: String,
-    pub name: String,
-    pub parent: Option<FolderParent>,
-    pub owner: Option<String>,
-    pub size: Option<i64>,
-    pub tags: Vec<String>,
+struct Folder {
+    id: String,
+    name: String,
+    parent: Option<FolderParent>,
+    owner: Option<String>,
+    size: Option<i64>,
+    tags: Vec<String>,
     #[schema(format = "date-time")]
-    pub created_at: String,
-    pub kind: FolderKind,
-    pub entry: Option<Entry>,
-    pub upload: Option<Upload>,
-    pub counts: BTreeMap<String, i64>,
+    created_at: String,
+    kind: FolderKind,
+    entry: Option<Entry>,
+    upload: Option<Upload>,
+    counts: BTreeMap<String, i64>,
 }
 
 /// The target of [`Folder::parent`], a `$ref` beside `null`.
 #[derive(Serialize, ToSchema)]
-pub struct FolderParent {
-    pub id: String,
+struct FolderParent {
+    id: String,
 }
 
 /// A string enum.
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
-pub enum FolderKind {
+enum FolderKind {
     Folder,
     File,
 }
 
 /// An externally tagged enum: a `oneOf` of single-property objects.
 #[derive(Serialize, ToSchema)]
-pub enum Entry {
+enum Entry {
     Created { id: String },
     Deleted { id: String },
 }
@@ -52,7 +56,7 @@ pub enum Entry {
 /// An internally tagged enum: a discriminator and a constant tag property.
 #[derive(Serialize, ToSchema)]
 #[serde(tag = "state", rename_all = "snake_case")]
-pub enum Upload {
+enum Upload {
     Pending { offset: i64 },
     Done,
 }
@@ -60,38 +64,38 @@ pub enum Upload {
 /// Untagged `oneOf` of distinct primitives.
 #[derive(Serialize, ToSchema)]
 #[serde(untagged)]
-pub enum IdOrName {
+enum IdOrName {
     Id(i64),
     Name(String),
 }
 
 /// `allOf` of references with disjoint properties.
 #[derive(Serialize, ToSchema)]
-pub struct Named {
-    pub name: String,
+struct Named {
+    name: String,
 }
 
 /// The second half of [`TaggedThing`]'s `allOf`.
 #[derive(Serialize, ToSchema)]
-pub struct Timestamped {
-    pub created_at: String,
+struct Timestamped {
+    created_at: String,
 }
 
 /// A flattened struct emitted as `allOf` of references.
 #[derive(Serialize, ToSchema)]
-pub struct TaggedThing {
+struct TaggedThing {
     #[serde(flatten)]
-    pub named: Named,
+    named: Named,
     #[serde(flatten)]
-    pub stamped: Timestamped,
-    pub extra: String,
+    stamped: Timestamped,
+    extra: String,
 }
 
 /// The `{items, next_cursor}` page shape.
 #[derive(Serialize, ToSchema)]
-pub struct FolderPage {
-    pub items: Vec<Folder>,
-    pub next_cursor: Option<String>,
+struct FolderPage {
+    items: Vec<Folder>,
+    next_cursor: Option<String>,
 }
 
 /// Every fixture type's schema, including the ones reachable through a field.
@@ -159,6 +163,9 @@ pub fn document() -> Value {
 /// Where the committed fixture lives.
 #[must_use]
 pub fn fixture_path() -> std::path::PathBuf {
+    if let Ok(path) = std::env::var("STUBE_OPENAPI_FIXTURE") {
+        return path.into();
+    }
     std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../../clients/tools/stube_api_gen/test/fixtures/utoipa.json")
 }
@@ -166,8 +173,8 @@ pub fn fixture_path() -> std::path::PathBuf {
 /// The fixture's bytes, pretty JSON with a trailing newline.
 #[must_use]
 pub fn fixture_text() -> String {
-    let mut text =
-        serde_json::to_string_pretty(&document()).expect("a `serde_json::Value` always serializes");
+    let mut text = serde_json::to_string_pretty(&document())
+        .unwrap_or_else(|_| unreachable!("a `serde_json::Value` always serializes"));
     text.push('\n');
     text
 }
