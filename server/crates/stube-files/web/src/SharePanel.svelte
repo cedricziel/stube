@@ -123,15 +123,19 @@
     );
   });
 
-  /** Says why `action` failed with the server's detail; nothing once the panel has gone. */
+  /** Says why `action` failed, with the problem's title and, when it adds something, its detail. */
   function failed(error: unknown, action: string): void {
     if (signal.aborted) return;
     console.error(error);
-    // The detail says what the server refused; the title alone rarely does.
-    const reason =
-      error instanceof ProblemError
-        ? `: ${error.detail ?? error.title}`
-        : ".";
+    let reason = ".";
+    if (error instanceof ProblemError) {
+      // The UI guidance asks for both; a detail that repeats the title is said once.
+      const detail = error.detail?.trim();
+      reason =
+        detail === undefined || detail === "" || detail === error.title
+          ? `: ${error.title}`
+          : `: ${error.title} — ${detail}`;
+    }
     ctx.toast(`${action}${reason}`, { kind: "error" });
   }
 

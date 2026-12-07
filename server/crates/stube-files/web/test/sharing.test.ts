@@ -217,7 +217,7 @@ describe("Sharing", () => {
     fireEvent.click(share);
     await waitFor(() => {
       expect(ctx.calls.toast.at(-1)?.message).toBe(
-        "The item could not be shared: Only the space's owner shares its folders.",
+        "The item could not be shared: Forbidden — Only the space's owner shares its folders.",
       );
     });
   });
