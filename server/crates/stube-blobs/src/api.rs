@@ -128,7 +128,7 @@ async fn serve(
     let store = handle.get()?;
     allowed(ctx, store, principal, &scope, &hash, &via).await?;
 
-    let (meta, state) = store
+    let (meta, state, _) = store
         .read_meta(&scope, &hash)
         .await
         .map_err(Problem::from)?;

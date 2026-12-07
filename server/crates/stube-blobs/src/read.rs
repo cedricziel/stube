@@ -9,7 +9,7 @@
 //! nothing about the rest of the blob; scrub covers them.
 
 use futures_util::StreamExt;
-use object_store::{GetOptions, GetRange};
+use object_store::{GetOptions, GetRange, ObjectStoreExt as _};
 use stube_sdk::{BlobError, BlobHash, BlobMeta, BlobRead, ByteRange, ByteStream, TxScope};
 use time::OffsetDateTime;
 
@@ -18,7 +18,14 @@ use crate::store::BlobStore;
 
 /// A `core.blobs` row as the read needs it: size, sha-256, media type, creation time and
 /// state.
-type MetaRow = (i64, Vec<u8>, Option<String>, OffsetDateTime, String);
+type MetaRow = (
+    i64,
+    Vec<u8>,
+    Option<String>,
+    OffsetDateTime,
+    String,
+    Option<OffsetDateTime>,
+);
 
 impl BlobStore {
     /// Reads the bytes `range` selects from `hash` in `scope`'s household (see
@@ -36,7 +43,7 @@ impl BlobStore {
         hash: &BlobHash,
         range: ByteRange,
     ) -> Result<BlobRead, BlobError> {
-        let (meta, state) = self.read_meta(scope, hash).await?;
+        let (meta, state, verified_at) = self.read_meta(scope, hash).await?;
         match state.as_str() {
             "present" => {}
             "corrupt" => return Err(BlobError::Corrupted),
@@ -53,7 +60,7 @@ impl BlobStore {
             verified(object, blob, meta.size, move || {
                 let store = store.clone();
                 Box::pin(async move {
-                    if let Err(error) = store.corrupt(household, &blob).await {
+                    if let Err(error) = store.corrupt(household, &blob, verified_at).await {
                         tracing::warn!(%household, %blob, %error, "could not mark a blob corrupt");
                     }
                 })
@@ -74,11 +81,11 @@ impl BlobStore {
         &self,
         scope: &TxScope,
         hash: &BlobHash,
-    ) -> Result<(BlobMeta, String), BlobError> {
+    ) -> Result<(BlobMeta, String, Option<OffsetDateTime>), BlobError> {
         let mut tx = self.begin(scope).await?;
         let row: Option<MetaRow> = sqlx::query_as(
-            "SELECT size, sha256, media_type, created_at, state FROM core.blobs \
-             WHERE household_id = $1 AND hash = $2",
+            "SELECT size, sha256, media_type, created_at, state, last_verified_at \
+             FROM core.blobs WHERE household_id = $1 AND hash = $2",
         )
         .bind(scope.household().uuid())
         .bind(hash.as_bytes().as_slice())
@@ -86,7 +93,8 @@ impl BlobStore {
         .await
         .map_err(crate::usage::backend)?;
         tx.commit().await.map_err(crate::store::problem)?;
-        let (size, sha256, media_type, created_at, state) = row.ok_or(BlobError::NotFound)?;
+        let (size, sha256, media_type, created_at, state, verified_at) =
+            row.ok_or(BlobError::NotFound)?;
         let sha256 = <[u8; 32]>::try_from(sha256.as_slice())
             .map_err(|_| BlobError::Backend("stored sha256 is not 32 bytes".into()))?;
         Ok((
@@ -98,6 +106,7 @@ impl BlobStore {
                 created_at,
             ),
             state,
+            verified_at,
         ))
     }
 
@@ -131,6 +140,36 @@ impl BlobStore {
         Ok(Box::pin(object.into_stream().map(|chunk| {
             chunk.map_err(|e| std::io::Error::other(e.to_string()))
         })))
+    }
+}
+
+impl BlobStore {
+    /// Whether the stored object of `hash` is still `size` bytes long and hashes to
+    /// `hash`; for re-checking under the blob's lock before marking it corrupt.
+    pub(crate) async fn object_matches(
+        &self,
+        household: stube_sdk::HouseholdId,
+        hash: &BlobHash,
+        size: u64,
+    ) -> Result<bool, BlobError> {
+        let store = self.backend().store();
+        let key = object_key(household, hash);
+        let mut hasher = blake3::Hasher::new();
+        let mut read = 0u64;
+        let mut object = match store.get(&key).await {
+            Ok(object) => object.into_stream(),
+            Err(object_store::Error::NotFound { .. }) => return Ok(false),
+            Err(e) => return Err(BlobError::Backend(e.to_string())),
+        };
+        while let Some(chunk) = object.next().await {
+            let chunk = chunk.map_err(|e| BlobError::Backend(e.to_string()))?;
+            read = read.saturating_add(chunk.len() as u64);
+            if read > size {
+                return Ok(false);
+            }
+            hasher.update(&chunk);
+        }
+        Ok(read == size && hasher.finalize().as_bytes() == hash.as_bytes())
     }
 }
 
