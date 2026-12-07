@@ -133,7 +133,7 @@ Limits: header parse ≤ 4 MiB (configurable), XMP packet ≤ 1 MiB, nested cont
 c.add(AuthzTypeDef::new("asset")
     .relation("source", [S::type_("files/file")])          // exactly one, written at ingestion
     .relation("in_album", [S::type_("photos/album")])       // one tuple per album membership
-    .relation("viewer", [S::type_("core/link")])            // single-asset share links (reconciliation F19)
+    .relation("viewer", S::SHAREES_AND_LINK)                // single-asset share links (reconciliation F19)
     .permission("library", ["source->view"])                // timeline membership
     .permission("view", ["library", "in_album->view", "viewer"])
     .permission("edit", ["source->edit"])                   // description, date, place
@@ -155,6 +155,8 @@ c.add(AuthzTypeDef::new("album")
 ```
 
 `photos/person` is photo-intelligence's type (reconciliation F2); Photos declares no person type, resolver, events or endpoints.
+
+`photos/asset#viewer` accepts sharees as well as links: authorization refuses a share role that does not accept every sharee. The only share Photos itself creates on an asset is a single-asset link with role `viewer`.
 
 - **Cross-module arrows.** `source->view`, `source->edit` and `source->share` read `files/file`'s permissions. Authorization is core, so evaluating another module's type needs no module call; a Files share or unshare changes Photos visibility immediately with no Photos event. The `source` tuple is written in the delivery's event scope, which files' core amendment allows for the calling module's own types (reconciliation F3). No `owner` tuple is written (F30).
 - **Albums are private by default** (no `household:manage` term): an admin cannot read a member's private album. Sharing goes through authorization's `/api/v1/shares` and `/api/v1/share-links` with the roles above; Photos adds no share endpoints.
