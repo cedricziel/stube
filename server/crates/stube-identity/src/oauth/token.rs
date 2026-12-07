@@ -259,6 +259,11 @@ impl Standing {
     pub(crate) fn allowed(&self, scopes: Vec<String>) -> Vec<String> {
         scopes::for_role(scopes, self.role)
     }
+
+    /// The account's username, for credentials carrying it.
+    pub(crate) fn username(&self) -> &str {
+        &self.username
+    }
 }
 
 /// What a grant issues, decided inside its transaction.

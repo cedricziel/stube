@@ -23,7 +23,7 @@ use stube_db::migrate::MigrationSource;
 use stube_sdk::Migration;
 
 /// The migrations of `core/identity`, applied after `core/db`.
-const MIGRATIONS: [Migration; 9] = [
+const MIGRATIONS: [Migration; 10] = [
     Migration {
         version: 1,
         name: "accounts",
@@ -68,6 +68,11 @@ const MIGRATIONS: [Migration; 9] = [
         version: 9,
         name: "invitation_created_at",
         sql: include_str!("../migrations/0009_invitation_created_at.sql"),
+    },
+    Migration {
+        version: 10,
+        name: "app_passwords",
+        sql: include_str!("../migrations/0010_app_passwords.sql"),
     },
 ];
 
@@ -189,6 +194,7 @@ pub struct Identity {
     protocol: axum::Router,
     web_tokens: web::WebTokenService,
     verifiers: tokens::verify::TokenVerifiers,
+    app_passwords: tokens::app_passwords::AppPasswords,
     api: api::ApiServices,
     _background: std::sync::Arc<Background>,
 }
@@ -369,6 +375,7 @@ impl Identity {
             .method_not_allowed_fallback(|| async {
                 stube_sdk::problem::Problem::core(stube_sdk::problem::CoreProblem::MethodNotAllowed)
             });
+        let app_passwords = tokens::app_passwords::AppPasswords::new(db.clone(), clock.clone());
         let background = Background::spawn(
             keys,
             authn::throttle::Throttle::new(db),
@@ -381,6 +388,7 @@ impl Identity {
             protocol,
             web_tokens,
             verifiers,
+            app_passwords,
             api,
             _background: std::sync::Arc::new(background),
         })
@@ -408,6 +416,13 @@ impl Identity {
         resource: tokens::verify::Resource,
     ) -> std::sync::Arc<dyn stube_sdk::TokenVerifier> {
         self.verifiers.verifier(resource)
+    }
+
+    /// The HTTP Basic verifier for app passwords, wired only into the protocol routes
+    /// under `/dav/` (design.md §4).
+    #[must_use]
+    pub fn app_password_verifier(&self) -> std::sync::Arc<dyn stube_sdk::AppPasswordVerifier> {
+        std::sync::Arc::new(self.app_passwords.clone())
     }
 
     /// The services behind the `/api/v1` routes; fill the

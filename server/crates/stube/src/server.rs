@@ -515,6 +515,7 @@ async fn start_identity_and_modules<'a>(
     // Every route's owner was started: the table holds only enabled modules' routes.
     let verifiers = crate::verifiers::verifiers(
         identity.token_verifier(stube_identity::tokens::verify::Resource::Api),
+        identity.app_password_verifier(),
     )?
     .with_web_session(
         Arc::new(stube_web::WebSessions::new(bff)),

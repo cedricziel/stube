@@ -19,6 +19,9 @@ pub enum Bucket {
     LoginUsername,
     /// Failed sign-ins of any kind per client IP: 30 per 15 minutes.
     LoginIp,
+    /// Failed app-password sign-ins per submitted username: 5 per 15 minutes.
+    /// The `login:` buckets never block a valid app password.
+    AppPasswordUsername,
     /// Passkey sign-in ceremonies started per client IP: 60 per 15 minutes.
     PasskeyStartIp,
     /// Failed `/setup` attempts per client IP: 5 per 15 minutes.
@@ -35,9 +38,10 @@ pub enum Bucket {
 
 impl Bucket {
     /// Every bucket.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::LoginUsername,
         Self::LoginIp,
+        Self::AppPasswordUsername,
         Self::PasskeyStartIp,
         Self::SetupIp,
         Self::InviteIp,
@@ -52,6 +56,7 @@ impl Bucket {
         match self {
             Self::LoginUsername => "login:username",
             Self::LoginIp => "login:ip",
+            Self::AppPasswordUsername => "app_password:username",
             Self::PasskeyStartIp => "passkey_start:ip",
             Self::SetupIp => "setup:ip",
             Self::InviteIp => "invite:ip",
@@ -65,7 +70,7 @@ impl Bucket {
     #[must_use]
     pub const fn limit(self) -> i32 {
         match self {
-            Self::LoginUsername | Self::SetupIp => 5,
+            Self::LoginUsername | Self::AppPasswordUsername | Self::SetupIp => 5,
             Self::DcrIp | Self::ClientAuth => 10,
             Self::CimdIp | Self::InviteIp => 20,
             Self::LoginIp => 30,
@@ -79,6 +84,7 @@ impl Bucket {
         match self {
             Self::LoginUsername
             | Self::LoginIp
+            | Self::AppPasswordUsername
             | Self::PasskeyStartIp
             | Self::SetupIp
             | Self::InviteIp => Duration::minutes(15),
