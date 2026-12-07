@@ -116,6 +116,8 @@ async fn breadcrumbs_stop_at_highest_visible_ancestor() {
     let ids: Vec<Uuid> = path.nodes().iter().map(|n| n.id).collect();
     assert_eq!(ids, [y]);
     assert!(path.is_cut());
+    // The invisible parent above the cut point must not leak its id.
+    assert_eq!(path.nodes()[0].parent, None);
 
     let sees = Sees(HashSet::from([y, t, a, root]));
     let path = chain.visible(&mut tx, &sees).await.unwrap().unwrap();
@@ -167,10 +169,37 @@ async fn resolver_subtitle_omits_invisible_ancestors() {
     assert_eq!(location, "A / Trips / 2026");
 }
 
+/// A managed file `name` below `parent`.
+async fn file(tx: &mut HouseholdTx, space: Uuid, parent: Uuid, name: &str) -> Uuid {
+    let id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO m_files.nodes (household_id, id, kind, space_id, parent_id, name, name_key, \
+         origin, blob_hash, size) VALUES (core.current_household(), $1, 'file', $2, $3, $4, $5, \
+         'managed', $6, 1)",
+    )
+    .bind(id)
+    .bind(space)
+    .bind(parent)
+    .bind(name)
+    .bind(stube_files::names::name_key(name))
+    .bind([0_u8; 32].to_vec())
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    id
+}
+
 async fn resolve(tx: &mut HouseholdTx, parent: Uuid, name: &str, on: OnConflict) -> Resolved {
-    resolve_name(tx, parent, Name::parse(name, "/name").unwrap(), on, true)
-        .await
-        .unwrap()
+    resolve_name(
+        tx,
+        parent,
+        Name::parse(name, "/name").unwrap(),
+        None,
+        on,
+        true,
+    )
+    .await
+    .unwrap()
 }
 
 #[tokio::test]
@@ -202,6 +231,7 @@ async fn fail_reports_existing_global_id() {
         &mut tx,
         root,
         Name::parse("REPORT.pdf", "/name").unwrap(),
+        None,
         OnConflict::Fail,
         true,
     )
@@ -217,6 +247,7 @@ async fn fail_reports_existing_global_id() {
         &mut tx,
         root,
         Name::parse("Report.pdf", "/name").unwrap(),
+        None,
         OnConflict::Replace,
         true,
     )
@@ -248,6 +279,7 @@ async fn folder_rename_appends_suffix_at_end() {
         &mut tx,
         root,
         Name::parse("v1.2", "/name").unwrap(),
+        None,
         OnConflict::Rename,
         false,
     )
@@ -258,4 +290,84 @@ async fn folder_rename_appends_suffix_at_end() {
         resolved,
         Resolved::Free(Name::parse("v1.2 (1)", "/name").unwrap())
     );
+}
+
+#[tokio::test]
+async fn rename_to_another_case_is_free() {
+    let (_db, mut tx, space, root) = fixture().await;
+    let id = folder(&mut tx, space, root, "Report.pdf").await;
+
+    for on in [OnConflict::Fail, OnConflict::Rename] {
+        let resolved = resolve_name(
+            &mut tx,
+            root,
+            Name::parse("REPORT.pdf", "/name").unwrap(),
+            Some(id),
+            on,
+            true,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            resolved,
+            Resolved::Free(Name::parse("REPORT.pdf", "/name").unwrap())
+        );
+    }
+
+    // Without the exclusion the node collides with itself.
+    let problem = resolve_name(
+        &mut tx,
+        root,
+        Name::parse("REPORT.pdf", "/name").unwrap(),
+        None,
+        OnConflict::Fail,
+        true,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(problem.type_uri(), "urn:stube:problem:files:name-conflict");
+}
+
+#[tokio::test]
+async fn replace_targets_an_existing_file() {
+    let (_db, mut tx, space, root) = fixture().await;
+    let existing = file(&mut tx, space, root, "IMG_1.jpg").await;
+
+    let resolved = resolve(&mut tx, root, "img_1.JPG", OnConflict::Replace).await;
+
+    assert_eq!(resolved, Resolved::Replace(existing));
+}
+
+#[tokio::test]
+async fn missing_parent_is_not_found() {
+    let (_db, mut tx, _space, _root) = fixture().await;
+
+    let problem = resolve_name(
+        &mut tx,
+        Uuid::now_v7(),
+        Name::parse("a.txt", "/name").unwrap(),
+        None,
+        OnConflict::Fail,
+        true,
+    )
+    .await
+    .unwrap_err();
+
+    assert_eq!(problem.type_uri(), "urn:stube:problem:not-found");
+}
+
+#[tokio::test]
+async fn rename_resolves_a_name_whose_extension_fills_it() {
+    let (_db, mut tx, space, root) = fixture().await;
+    // 252 bytes: the 250-byte extension leaves no room for a stem and a suffix.
+    let long = format!("a.{}", "\u{e9}".repeat(125));
+    assert_eq!(long.len(), 252);
+    folder(&mut tx, space, root, &long).await;
+
+    let Resolved::Free(name) = resolve(&mut tx, root, &long, OnConflict::Rename).await else {
+        panic!("expected a free name");
+    };
+
+    assert!(name.as_str().len() <= 255);
+    assert!(name.as_str().ends_with(" (1)"), "{}", name.as_str());
 }

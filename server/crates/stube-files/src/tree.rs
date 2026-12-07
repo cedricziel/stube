@@ -7,7 +7,7 @@ use http::StatusCode;
 use stube_sdk::authz::{Authz, ObjectRef};
 use stube_sdk::db::sqlx;
 use stube_sdk::scope::HouseholdTx;
-use stube_sdk::{BoxFuture, Principal, Problem};
+use stube_sdk::{BoxFuture, CoreProblem, Principal, Problem};
 use uuid::Uuid;
 
 use crate::names::{MAX_NAME_BYTES, Name, name_key};
@@ -69,7 +69,8 @@ pub struct Ancestor {
     pub kind: Kind,
     /// The node's name.
     pub name: String,
-    /// Its parent; `None` for a space root.
+    /// Its parent; `None` for a space root, and for the highest visible ancestor of a
+    /// [`VisiblePath`] when the caller cannot see what is above it.
     pub parent: Option<Uuid>,
     /// Whether the node itself is in the trash.
     pub trashed: bool,
@@ -200,10 +201,14 @@ impl Chain {
         }
         let mut nodes = self.0[..shown].to_vec();
         nodes.reverse();
-        Ok(Some(VisiblePath {
-            nodes,
-            cut: shown < self.0.len(),
-        }))
+        let cut = shown < self.0.len();
+        if cut {
+            // The ancestor above the cut point is invisible, so its id must not travel on.
+            if let Some(highest) = nodes.first_mut() {
+                highest.parent = None;
+            }
+        }
+        Ok(Some(VisiblePath { nodes, cut }))
     }
 }
 
@@ -237,15 +242,15 @@ impl VisiblePath {
     }
 
     /// The visible location of the node, e.g. `Trips / 2026`, with `… / ` in front when
-    /// ancestors were cut, for resolver subtitles and trash listings.
+    /// ancestors were cut, for resolver subtitles and trash listings. The space root's name
+    /// is not part of it (the space is named by the caller).
     #[must_use]
     pub fn location(&self) -> String {
         let above = self.nodes.split_last().map_or(&[][..], |(_, above)| above);
-        let names: Vec<&str> = above
-            .iter()
-            .filter(|a| a.parent.is_some())
-            .map(|a| a.name.as_str())
-            .collect();
+        // A complete path starts at the space root, whose own name does not belong here; a
+        // cut path starts at the highest visible ancestor, whose name does.
+        let skip = usize::from(!self.cut);
+        let names: Vec<&str> = above.iter().skip(skip).map(|a| a.name.as_str()).collect();
         let path = names.join(" / ");
         match (self.cut, path.is_empty()) {
             (true, true) => "…".to_owned(),
@@ -324,25 +329,37 @@ pub enum Resolved {
 /// before a file's extension, or at the end of a folder's name, shortening the stem so
 /// the result stays within 255 bytes.
 ///
+/// `excluding` is the node being renamed: its own row never counts as a conflict, so a
+/// rename that only changes case (or normalization) resolves to the requested name. The
+/// caller must already hold `edit` on `parent`: the conflict reports the sibling's global
+/// ID, which the caller may only learn with that permission.
+///
 /// # Errors
 ///
-/// `409 files:name-conflict` with extension `existing`, or `internal`.
+/// `404 not-found` for an invisible or missing `parent`, `409 files:name-conflict` with
+/// extension `existing`, or `internal`.
 pub async fn resolve_name(
     tx: &mut HouseholdTx,
     parent: Uuid,
     name: Name,
+    excluding: Option<Uuid>,
     on_conflict: OnConflict,
     for_file: bool,
 ) -> Result<Resolved, Problem> {
-    sqlx::query(
-        "SELECT 1 FROM m_files.nodes \
+    // The row lock serializes sibling inserts: the foreign key's `FOR KEY SHARE` blocks
+    // against it. No row means the parent is gone (or invisible), which is a 404.
+    let locked: Option<(Uuid,)> = sqlx::query_as(
+        "SELECT id FROM m_files.nodes \
          WHERE household_id = core.current_household() AND id = $1 FOR UPDATE",
     )
     .bind(parent)
-    .execute(tx.conn())
+    .fetch_optional(tx.conn())
     .await
     .map_err(|e| Problem::internal(&e))?;
-    let Some((existing, kind)) = sibling(tx, parent, name.key()).await? else {
+    if locked.is_none() {
+        return Err(Problem::core(CoreProblem::NotFound));
+    }
+    let Some((existing, kind)) = sibling(tx, parent, name.key(), excluding).await? else {
         return Ok(Resolved::Free(name));
     };
     let conflict = || name_conflict(kind, existing);
@@ -350,10 +367,16 @@ pub async fn resolve_name(
         OnConflict::Replace if for_file && kind == Kind::File => Ok(Resolved::Replace(existing)),
         OnConflict::Fail | OnConflict::Replace => Err(conflict()),
         OnConflict::Rename => {
-            let (stem, extension) = if for_file {
-                split_extension(name.as_str())
-            } else {
-                (name.as_str(), "")
+            // The widest suffix is ` (MAX_RENAMES)`; a stem must keep at least one byte,
+            // so a name whose extension leaves no room is renamed as a whole.
+            let widest = format!(" ({MAX_RENAMES})").len();
+            let (stem, extension) = match (for_file, split_extension(name.as_str())) {
+                (true, (stem, extension))
+                    if MAX_NAME_BYTES.saturating_sub(extension.len() + widest) >= 1 =>
+                {
+                    (stem, extension)
+                }
+                _ => (name.as_str(), ""),
             };
             let candidate = |n: u32| {
                 let suffix = format!(" ({n}){extension}");
@@ -361,15 +384,20 @@ pub async fn resolve_name(
                 Name::parse(&format!("{stem}{suffix}"), "/name").ok()
             };
             // Every candidate's stem starts with the shortest one's.
-            let shortest = truncate(stem, MAX_NAME_BYTES.saturating_sub(extension.len() + 7));
+            let shortest = truncate(
+                stem,
+                MAX_NAME_BYTES.saturating_sub(extension.len() + widest),
+            );
             let taken: HashSet<String> = sqlx::query_scalar(
                 "SELECT name_key FROM m_files.nodes \
                  WHERE household_id = core.current_household() AND parent_id = $1 \
                    AND trashed_at IS NULL AND (origin = 'managed' OR ext_path = '') \
+                   AND ($3::uuid IS NULL OR id <> $3) \
                    AND starts_with(name_key, $2) AND strpos(name_key, ' (') > 0",
             )
             .bind(parent)
             .bind(name_key(shortest))
+            .bind(excluding)
             .fetch_all(tx.conn())
             .await
             .map_err(|e| Problem::internal(&e))?
@@ -393,19 +421,22 @@ fn truncate(text: &str, max: usize) -> &str {
     &text[..end]
 }
 
-/// The live sibling below `parent` with `key`, if any.
+/// The live sibling below `parent` with `key`, if any; `excluding` is never returned.
 async fn sibling(
     tx: &mut HouseholdTx,
     parent: Uuid,
     key: &str,
+    excluding: Option<Uuid>,
 ) -> Result<Option<(Uuid, Kind)>, Problem> {
     let row: Option<(Uuid, String)> = sqlx::query_as(
         "SELECT id, kind FROM m_files.nodes \
          WHERE household_id = core.current_household() AND parent_id = $1 AND name_key = $2 \
-           AND trashed_at IS NULL AND (origin = 'managed' OR ext_path = '')",
+           AND trashed_at IS NULL AND (origin = 'managed' OR ext_path = '') \
+           AND ($3::uuid IS NULL OR id <> $3)",
     )
     .bind(parent)
     .bind(key)
+    .bind(excluding)
     .fetch_optional(tx.conn())
     .await
     .map_err(|e| Problem::internal(&e))?;
