@@ -1,11 +1,14 @@
 //! The Files module (files design D1): spaces, folders and files over REST, MCP, `WebDAV`
 //! and the web desktop. The web UI lives in `web/`.
 
+pub mod authz;
 pub mod config;
 pub mod names;
 pub mod tree;
 
-use stube_sdk::{BoxFuture, Capability, Manifest, Migration, Module, ModuleCtx, ModuleError};
+use stube_sdk::{
+    BoxFuture, Capability, Contributions, Manifest, Migration, Module, ModuleCtx, ModuleError,
+};
 
 pub use config::FilesConfig;
 
@@ -31,6 +34,13 @@ impl Module for Files {
         Manifest::new(MODULE_ID, env!("CARGO_PKG_VERSION"))
             .contract("^1")
             .capabilities(&[Capability::Db, Capability::Authz])
+    }
+
+    fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
+        for def in authz::types() {
+            contributions.add(def);
+        }
+        Ok(())
     }
 
     fn migrations(&self) -> &'static [Migration] {

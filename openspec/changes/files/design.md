@@ -134,7 +134,7 @@ Conflict policy on create, copy, move and restore: `on_conflict` = `fail` (defau
 
 ### D5. Tree operations and concurrency
 
-- **Ancestors.** One recursive CTE over the primary key returns a node's chain to its root; maximum depth 64 (create or move beyond it: 409 `files:too-deep`). It also answers "is this node live" (no trashed ancestor) and builds breadcrumbs and paths.
+- **Ancestors.** One recursive CTE over the primary key returns a node's chain to its root; maximum depth 32 (create or move beyond it: 409 `files:too-deep`). The bound is authorization's inherited-access walk, which stops after 32 steps ("Evaluation depth is limited"); a deeper node could never reach the grant on its space root. It also answers "is this node live" (no trashed ancestor) and builds breadcrumbs and paths.
 - **Liveness.** A node is live when neither it nor any ancestor has `trashed_at`. Every endpoint except the trash endpoints treats a non-live node as 404 `not-found`.
 - **Locking.** Mutations lock the affected rows with `SELECT … FOR UPDATE` in ascending `id` order (node, old parent, new parent), so two moves cannot deadlock. A move first checks that the destination is not the node or one of its descendants by walking the destination's ancestors inside the locked transaction (409 `files:cycle`).
 - **Versions.** Every write to a row increments `version` (metadata ETag, `subjectversion`). Content changes also increment `content_version` (content ETag). `If-Match` on PATCH, PUT and DELETE compares against `version`; the gateway's `IfMatch::check` runs after authorization (404 before 412).
@@ -452,7 +452,7 @@ Behaviour is specified in `files-web-ui`; implementation follows client-architec
 | --------------------------------------------- | ------ | -------------------------------------------------------------------- |
 | `urn:stube:problem:files:name-conflict`       | 409    | sibling with the same `name_key` and `on_conflict: fail`; extension `existing` |
 | `urn:stube:problem:files:cycle`               | 409    | move into itself or a descendant                                      |
-| `urn:stube:problem:files:too-deep`            | 409    | resulting depth > 64                                                  |
+| `urn:stube:problem:files:too-deep`            | 409    | resulting depth > 32                                                  |
 | `urn:stube:problem:files:not-a-folder`        | 409    | parent, destination or listing target is a file                       |
 | `urn:stube:problem:files:not-trashable`       | 409    | space root or mount folder                                            |
 | `urn:stube:problem:files:space-not-empty`     | 409    | deleting a shared space with content or trash                         |
@@ -563,7 +563,7 @@ Server-side event data and snapshot records keep the full path and parent for tr
 
 ## Risks / Trade-offs
 
-- [Recursive ancestor queries on every request] → bounded at depth 64 by primary-key probes; authorization walks the same chain and caches it.
+- [Recursive ancestor queries on every request] → bounded at depth 32 by primary-key probes, the same bound authorization's walk uses; authorization walks the chain and caches it.
 - [Subtree events after trash are asynchronous] → Photos may show a trashed photo for seconds; the subtree job is deduplicated and resumable, and current-state events converge after a fast restore.
 - [Copies via `Grant::Via` are charged without a quota reservation] → blob-storage charges the account but `reference` does not check the quota; a member can exceed their account quota by copying shared files. Accepted for the MVP; noted for blob-storage.
 - [Mass-removal guard can hold legitimate large deletions] → admins confirm with one call; the threshold (25 % and > 100 rows) is documented.

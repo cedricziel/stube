@@ -84,22 +84,22 @@ async fn node_below_trashed_folder_is_not_live() {
 }
 
 #[tokio::test]
-async fn depth_65_is_too_deep() {
+async fn depth_33_is_too_deep() {
     let (_db, mut tx, space, root) = fixture().await;
     let mut parent = root;
-    for level in 1..=64 {
+    for level in 1..=32 {
         parent = folder(&mut tx, space, parent, &format!("f{level}")).await;
     }
-    let at_64 = chain(&mut tx, parent).await;
-    assert_eq!(at_64.depth(), 64);
-    let at_63 = chain(&mut tx, at_64.nodes()[1].id).await;
-    at_63.check_room_below(1).unwrap();
+    let at_32 = chain(&mut tx, parent).await;
+    assert_eq!(at_32.depth(), 32);
+    let at_31 = chain(&mut tx, at_32.nodes()[1].id).await;
+    at_31.check_room_below(1).unwrap();
 
-    let problem = at_64.check_room_below(1).unwrap_err();
+    let problem = at_32.check_room_below(1).unwrap_err();
 
     assert_eq!(problem.type_uri(), "urn:stube:problem:files:too-deep");
     // A row written past the limit by hand is refused on read, too.
-    let deeper = folder(&mut tx, space, parent, "f65").await;
+    let deeper = folder(&mut tx, space, parent, "f33").await;
     let problem = Chain::load(&mut tx, deeper).await.unwrap_err();
     assert_eq!(problem.type_uri(), "urn:stube:problem:files:too-deep");
 }
