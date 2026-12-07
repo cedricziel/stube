@@ -134,14 +134,14 @@ Requires: mcp-host group 5 ("Tool pipeline"); mcp-host group 6 ("Core tools and 
 
 ## 13. Router and delivery lanes
 
-- [ ] 13.1 Add subscription registration with the 60 s `last_seen_at` refresh and the router that fills lanes. Prove with failing tests `new_subscriber_starts_at_head`, `router_creates_lane_per_household_with_matching_events` and `last_seen_refreshed_while_running`.
-- [ ] 13.2 Add the lane loop: claim, delivery in the handler's transaction, and the fenced advance (D7). Prove with failing tests:
+- [x] 13.1 Add subscription registration with the 60 s `last_seen_at` refresh and the router that fills lanes. Prove with failing tests `new_subscriber_starts_at_head`, `router_creates_lane_per_household_with_matching_events` and `last_seen_refreshed_while_running`.
+- [x] 13.2 Add the lane loop: claim, delivery in the handler's transaction, and the fenced advance (D7). Prove with failing tests:
   - `cursor_advances_in_handler_tx`
   - `lost_lane_lease_rolls_back_handler_writes`
   - `lease_renewed_per_event_for_long_backlog`
   - `create_handled_before_rename`
-- [ ] 13.3 Add LISTEN wakeup with a 1 s poll and reconnect. Prove with failing tests `event_delivered_within_1s` and `delivery_survives_dropped_listen_connection_within_5s`.
-- [ ] 13.4 Add the disabled-module skip and core lifecycle passthrough. Prove with failing tests `disabled_module_subscriber_not_called` `lifecycle_event_reaches_disabled_module_subscriber` and `module_enabled_event_reaches_reenabled_module_subscriber`.
+- [x] 13.3 Add LISTEN wakeup with a 1 s poll and reconnect. Prove with failing tests `event_delivered_within_1s` and `delivery_survives_dropped_listen_connection_within_5s`.
+- [x] 13.4 Add the disabled-module skip and core lifecycle passthrough. Prove with failing tests `disabled_module_subscriber_not_called` `lifecycle_event_reaches_disabled_module_subscriber` and `module_enabled_event_reaches_reenabled_module_subscriber`.
 
 ## 14. Lane failures
 
