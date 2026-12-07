@@ -9,6 +9,7 @@ mod consistency;
 pub mod engine;
 mod hooks;
 mod list;
+mod module;
 pub mod schema;
 mod service;
 pub mod store;
@@ -19,6 +20,7 @@ pub mod write;
 
 pub use config::AuthzConfig;
 pub use list::MAX_LIST_LIMIT;
+pub use module::ModuleAuthz;
 pub use schema::CompiledSchema;
 pub use validator::AuthzTypeValidator;
 

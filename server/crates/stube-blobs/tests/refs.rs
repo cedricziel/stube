@@ -112,6 +112,29 @@ impl Fixture {
         result
     }
 
+    /// Attaches `receipt` from a Files job and commits.
+    async fn reference_scoped(
+        &self,
+        receipt: &PutReceipt,
+        owner: &GlobalId,
+    ) -> Result<(), BlobError> {
+        let mut tx = common::tx(self.db(), self.household).await;
+        let scope = TxScope::for_job(self.household, "files.index");
+        let result = self
+            .blobs("files")
+            .reference_scoped(
+                &mut tx,
+                &scope,
+                receipt.hash(),
+                owner,
+                receipt,
+                Some("a/b.txt"),
+            )
+            .await;
+        tx.commit().await.unwrap();
+        result
+    }
+
     /// Runs `sql` with `$1` bound to `account` in the household and commits.
     async fn exec(&self, sql: &'static str, account: Uuid) {
         let mut tx = common::tx(self.db(), self.household).await;
@@ -608,4 +631,55 @@ async fn reference_grant_checks_are_constant_count() {
     counts.push(fx.views.checks() - before);
 
     assert_eq!(counts, [1, 1, 1, 1]);
+}
+
+#[tokio::test]
+async fn job_put_then_reference_scoped_charges_household() {
+    let fx = Fixture::new().await;
+    let receipt = fx.put_job("files", b"preview bytes").await;
+    let owner = file();
+
+    fx.reference_scoped(&receipt, &owner).await.unwrap();
+
+    let (account, hint): (Option<Uuid>, Option<String>) = {
+        let mut tx = common::tx(fx.db(), fx.household).await;
+        let row = sqlx::query_as("SELECT account_id, hint FROM core.blob_refs WHERE owner_id = $1")
+            .bind(owner.uuid())
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        row
+    };
+    assert_eq!(account, None, "the household pays, not an account");
+    assert_eq!(hint.as_deref(), Some("a/b.txt"));
+    let charges: i64 = fx
+        .scalar("SELECT count(*)::bigint FROM core.blob_charges")
+        .await;
+    assert_eq!(charges, 0);
+    assert!(fx.household_used().await >= 13);
+}
+
+#[tokio::test]
+async fn reference_scoped_with_foreign_receipt_is_not_found() {
+    let fx = Fixture::new().await;
+    let receipt = fx.put_job("photos", b"photos derivative").await;
+    let owner = file();
+
+    let error = fx.reference_scoped(&receipt, &owner).await.unwrap_err();
+
+    assert_eq!(error, BlobError::NotFound);
+    assert!(fx.refs().await.is_empty(), "nothing is attached");
+}
+
+#[tokio::test]
+async fn retried_job_reference_is_idempotent() {
+    let fx = Fixture::new().await;
+    let receipt = fx.put_job("files", b"preview bytes").await;
+    let owner = file();
+
+    fx.reference_scoped(&receipt, &owner).await.unwrap();
+    fx.reference_scoped(&receipt, &owner).await.unwrap();
+
+    assert_eq!(fx.refs().await.len(), 1);
 }

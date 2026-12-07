@@ -32,6 +32,8 @@ pub(crate) struct SharedServices {
     pub(crate) metrics: Arc<SharedMetrics>,
     /// The authorization engine, for modules declaring `authz`.
     pub(crate) authz: Arc<dyn Authz>,
+    /// The same engine, for the handle bound to each module (files design D24).
+    pub(crate) authz_engine: Arc<Engine>,
     /// The sealed pagination cursors, for every module and the authorization engine.
     pub(crate) cursors: Arc<dyn Cursors>,
     /// The blob store; each module declaring `blobs` gets a handle bound to its id.
@@ -87,7 +89,8 @@ pub(crate) fn shared_services(
         });
     let household_modules: Arc<dyn HouseholdModules> =
         Arc::new(HouseholdModulesStore::new(db.clone(), availability));
-    let authz: Arc<dyn Authz> = Arc::new(authz);
+    let authz_engine = Arc::new(authz);
+    let authz: Arc<dyn Authz> = authz_engine.clone();
     let event_types = Arc::new(event_types);
     // A blob read publishes `blob.corrupted` in its own transaction.
     blobs.set_events(Arc::new(ModuleEvents::new(
@@ -110,6 +113,7 @@ pub(crate) fn shared_services(
         household_modules,
         metrics,
         authz,
+        authz_engine,
         cursors,
         blobs,
         changes,
@@ -155,8 +159,15 @@ pub(crate) fn module_ctx(
     .changes(Arc::clone(&services.changes))
     // Kept only when the manifest declares `blobs`.
     .content(services.content.bind(manifest.id))
-    // Registered only when the manifest declares `authz`.
-    .service::<dyn Authz>(Capability::Authz, Arc::clone(&services.authz))
+    // Registered only when the manifest declares `authz`; bound to this module, so a
+    // job or event scope writes only its own object types (files design D24).
+    .service::<dyn Authz>(
+        Capability::Authz,
+        Arc::new(stube_authz::ModuleAuthz::new(
+            Arc::clone(&services.authz_engine),
+            manifest.id,
+        )),
+    )
     // Registered only when the manifest declares `blobs`: a handle bound to this module,
     // which is what makes foreign owners and other modules' receipts fail.
     .service::<dyn Blobs>(
@@ -198,7 +209,7 @@ mod tests {
     use stube_db::households::Households;
     use stube_db::migrate::migrate;
     use stube_db::testing::TestDb;
-    use stube_sdk::authz::ObjectRef;
+    use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
     use stube_sdk::contributions::{self, Validators};
     use stube_sdk::principal::{Jti, PrincipalKind, Role, Scopes};
     use stube_sdk::sealer::{DerivedKey, KeyOps, SealError, Sealer};
@@ -289,8 +300,8 @@ mod tests {
         stube_gateway::register_validators(&mut validators);
         stube_authz::AuthzTypeValidator::register(&mut validators).unwrap();
         let collected = contributions::collect(&order, &validators).unwrap();
-        let authz: Arc<dyn stube_sdk::authz::Authz> =
-            Arc::new(super::authz_engine(&collected.contributions).unwrap());
+        let authz_engine = Arc::new(super::authz_engine(&collected.contributions).unwrap());
+        let authz: Arc<dyn stube_sdk::authz::Authz> = authz_engine.clone();
         let event_types =
             stube_jobs::events::EventTypes::from_contributions(&collected.contributions);
         let dead_lettered = event_types
@@ -311,6 +322,7 @@ mod tests {
             sealer: Arc::new(NoSealer),
             metrics: Arc::new(SharedMetrics::default()),
             authz: Arc::clone(&authz),
+            authz_engine,
             cursors: cursors(),
             blobs: blob_store(&db, &staging),
             changes: changes(Arc::clone(&authz)),
@@ -362,6 +374,30 @@ mod tests {
                 .open(&alice, "notes.list", [0; 32], &cursor)
                 .unwrap(),
             keyset
+        );
+    }
+
+    #[tokio::test]
+    async fn module_ctx_authz_is_bound_to_the_calling_module() {
+        let (_db, h, ctx) = notes_ctx().await;
+        let scope = TxScope::for_job(h, "notes.index");
+        let mut tx = ctx.begin(&scope).await.unwrap();
+        let key = TupleKey::new(
+            ObjectRef::new("files/folder", uuid::Uuid::now_v7()),
+            "owner",
+            SubjectRef::new("core/account", AccountId::new().uuid()),
+        );
+
+        let error = ctx
+            .authz()
+            .unwrap()
+            .write_scoped(&mut tx, &scope, &[TupleWrite::permanent(key)], &[])
+            .await
+            .unwrap_err();
+
+        assert!(
+            matches!(error, stube_sdk::AuthzError::Forbidden),
+            "a notes job cannot write a files tuple: {error:?}"
         );
     }
 
@@ -440,8 +476,8 @@ mod tests {
         let registry = Registry::default();
         let order = registry.resolve(&ModulesConfig::default()).unwrap();
         let collected = contributions::collect(&order, &Validators::new()).unwrap();
-        let authz: Arc<dyn stube_sdk::authz::Authz> =
-            Arc::new(super::authz_engine(&collected.contributions).unwrap());
+        let authz_engine = Arc::new(super::authz_engine(&collected.contributions).unwrap());
+        let authz: Arc<dyn stube_sdk::authz::Authz> = authz_engine.clone();
         let household_modules: Arc<dyn stube_sdk::household_modules::HouseholdModules> =
             Arc::new(HouseholdModulesStore::new(db.clone(), []));
         let content = stube_blobs::ContentService::new(
@@ -456,6 +492,7 @@ mod tests {
             sealer: Arc::new(NoSealer),
             metrics: Arc::new(SharedMetrics::default()),
             authz: Arc::clone(&authz),
+            authz_engine,
             cursors: cursors(),
             blobs: blob_store(&db, &staging),
             changes: changes(Arc::clone(&authz)),

@@ -14,7 +14,7 @@ use crate::ids::{GlobalId, HouseholdId, IdError};
 use crate::module::Capability;
 use crate::principal::{Principal, Scopes};
 use crate::problem::{CoreProblem, FieldError, Problem};
-use crate::scope::HouseholdTx;
+use crate::scope::{HouseholdTx, TxScope};
 
 /// Whether `name` is a valid relation or permission name: `[a-z][a-z0-9_]*`. Local
 /// type names follow the global ID type segment instead (`[a-z][a-z0-9-]*`, at most 32
@@ -741,6 +741,34 @@ pub trait Authz: Send + Sync {
         actor: &'a Principal,
         object: &'a ObjectRef,
     ) -> BoxFuture<'a, Result<(), AuthzError>>;
+
+    /// [`Authz::write`] for a job or event scope of the transaction's household (files
+    /// design D24): the audit rows say `system` with client `module:<id>`, and every
+    /// written or removed tuple's object must belong to the calling module. A request
+    /// scope, another household or a foreign object type is `Forbidden` and writes
+    /// nothing. The default refuses every call.
+    fn write_scoped<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        scope: &'a TxScope,
+        add: &'a [TupleWrite],
+        remove: &'a [TupleKey],
+    ) -> BoxFuture<'a, Result<(), AuthzError>> {
+        let _ = (tx, scope, add, remove);
+        Box::pin(async { Err(AuthzError::Forbidden) })
+    }
+
+    /// [`Authz::remove_object`] for a job or event scope, whose `object` must belong to
+    /// the calling module (files design D24). The default refuses every call.
+    fn remove_object_scoped<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        scope: &'a TxScope,
+        object: &'a ObjectRef,
+    ) -> BoxFuture<'a, Result<(), AuthzError>> {
+        let _ = (tx, scope, object);
+        Box::pin(async { Err(AuthzError::Forbidden) })
+    }
 
     /// The ACL epoch of the transaction's household; it rises whenever visibility may
     /// have changed (design D16).

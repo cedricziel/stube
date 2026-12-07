@@ -447,6 +447,24 @@ pub trait Blobs: Send + Sync {
         hint: Option<&'a str>,
     ) -> BoxFuture<'a, Result<(), BlobError>>;
 
+    /// [`Blobs::reference`] for a job or event scope of the transaction's household
+    /// (files design D24): only a [`PutReceipt`] from this handle's module and the
+    /// household is accepted, and the reference records no account, so the household
+    /// pays for it. Another module's or household's receipt is `NotFound`, as is a
+    /// request scope. The default refuses every call.
+    fn reference_scoped<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        scope: &'a TxScope,
+        hash: &'a BlobHash,
+        owner: &'a GlobalId,
+        receipt: &'a PutReceipt,
+        hint: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<(), BlobError>> {
+        let _ = (tx, scope, hash, owner, receipt, hint);
+        Box::pin(async { Err(BlobError::NotFound) })
+    }
+
     /// Removes `owner`'s reference to `hash`, or all of its references with `None`, in
     /// the caller's transaction; returns how many were removed.
     ///

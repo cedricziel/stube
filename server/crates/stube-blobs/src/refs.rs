@@ -7,8 +7,10 @@
 
 use sqlx::Acquire;
 use stube_sdk::authz::{AuthzError, ObjectRef};
-use stube_sdk::scope::HouseholdTx;
-use stube_sdk::{BlobError, BlobHash, GlobalId, Grant, Principal, QuotaScope};
+use stube_sdk::scope::{Actor, HouseholdTx, TxScope};
+use stube_sdk::{
+    AccountId, BlobError, BlobHash, GlobalId, Grant, Principal, PutReceipt, QuotaScope,
+};
 use uuid::Uuid;
 
 use crate::handle::ModuleBlobs;
@@ -31,18 +33,7 @@ pub(crate) async fn reference(
 ) -> Result<(), BlobError> {
     let household = tx.household();
     let account = p.account_id();
-    // Lock the blob row first, so neither GC nor a release can pull it away while the
-    // grant is checked. `NO KEY UPDATE` rather than `SHARE`: two attaches that both
-    // un-mark the row would otherwise deadlock upgrading their shared locks.
-    let unreferenced: Option<bool> = sqlx::query_scalar(
-        "SELECT unreferenced_since IS NOT NULL FROM core.blobs \
-         WHERE household_id = $1 AND hash = $2 AND state = 'present' FOR NO KEY UPDATE",
-    )
-    .bind(household.uuid())
-    .bind(hash.as_bytes().as_slice())
-    .fetch_optional(tx.conn())
-    .await
-    .map_err(backend)?;
+    let unreferenced = lock_blob(tx, hash).await?;
     // The grant is checked whatever the row said, so an unknown hash costs the same
     // queries as one another member holds.
     let granted = match grant {
@@ -81,6 +72,64 @@ pub(crate) async fn reference(
     let Some(unreferenced) = unreferenced.filter(|_| granted) else {
         return Err(BlobError::NotFound);
     };
+    attach(blobs, tx, hash, owner, account, hint, unreferenced).await
+}
+
+/// [`reference`] for a job or event scope of the transaction's household (files design
+/// D24): only a receipt from this handle's module and household attaches, and the
+/// reference records no account, so the household pays.
+pub(crate) async fn reference_scoped(
+    blobs: &ModuleBlobs,
+    tx: &mut HouseholdTx,
+    scope: &TxScope,
+    hash: &BlobHash,
+    owner: &GlobalId,
+    receipt: &PutReceipt,
+    hint: Option<&str>,
+) -> Result<(), BlobError> {
+    if scope.household() != tx.household()
+        || !matches!(scope.actor(), Actor::Job(_) | Actor::Event(_))
+    {
+        return Err(BlobError::NotFound);
+    }
+    let household = tx.household();
+    let unreferenced = lock_blob(tx, hash).await?;
+    let granted = receipt.module() == blobs.module()
+        && receipt.household() == household
+        && receipt.hash() == hash;
+    let Some(unreferenced) = unreferenced.filter(|_| granted) else {
+        return Err(BlobError::NotFound);
+    };
+    attach(blobs, tx, hash, owner, None, hint, unreferenced).await
+}
+
+/// Locks the blob row first, so neither GC nor a release can pull it away while the
+/// grant is checked. `NO KEY UPDATE` rather than `SHARE`: two attaches that both
+/// un-mark the row would otherwise deadlock upgrading their shared locks. `None` when
+/// no `present` row exists.
+async fn lock_blob(tx: &mut HouseholdTx, hash: &BlobHash) -> Result<Option<bool>, BlobError> {
+    sqlx::query_scalar(
+        "SELECT unreferenced_since IS NOT NULL FROM core.blobs \
+         WHERE household_id = $1 AND hash = $2 AND state = 'present' FOR NO KEY UPDATE",
+    )
+    .bind(tx.household().uuid())
+    .bind(hash.as_bytes().as_slice())
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(backend)
+}
+
+/// Writes the reference, and the charge when an account pays for it.
+async fn attach(
+    blobs: &ModuleBlobs,
+    tx: &mut HouseholdTx,
+    hash: &BlobHash,
+    owner: &GlobalId,
+    account: Option<AccountId>,
+    hint: Option<&str>,
+    unreferenced: bool,
+) -> Result<(), BlobError> {
+    let household = tx.household();
 
     // A savepoint, so an account over its quota leaves the caller's transaction as it was.
     let mut savepoint = tx.conn().begin().await.map_err(backend)?;
