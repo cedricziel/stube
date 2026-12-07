@@ -336,6 +336,8 @@ pub struct EventEnvelope {
     pub subject_version: Option<i64>,
     /// The data.
     pub data: Value,
+    /// Marks a synthetic snapshot record delivered during backfill.
+    pub snapshot: bool,
 }
 
 impl EventEnvelope {
@@ -361,6 +363,7 @@ impl EventEnvelope {
             time,
             subject_version: None,
             data,
+            snapshot: false,
         }
     }
 
@@ -370,6 +373,15 @@ impl EventEnvelope {
     #[must_use]
     pub const fn with_subject_version(mut self, version: Option<i64>) -> Self {
         self.subject_version = version;
+        self
+    }
+
+    /// Marks the envelope as a snapshot record.
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "core-mint"))]
+    #[must_use]
+    pub const fn with_snapshot(mut self) -> Self {
+        self.snapshot = true;
         self
     }
 
@@ -401,6 +413,9 @@ impl EventEnvelope {
         out.insert("household".into(), json!(self.household.uuid().to_string()));
         if let Some(version) = self.subject_version {
             out.insert("subjectversion".into(), json!(version));
+        }
+        if self.snapshot {
+            out.insert("snapshot".into(), json!(true));
         }
         out.insert("data".into(), self.data.clone());
         Value::Object(out)

@@ -95,6 +95,9 @@ pub enum LoadError {
     /// A contribution was refused.
     #[error("{}", .0.iter().map(ToString::to_string).collect::<Vec<_>>().join("; "))]
     Contributions(Vec<stube_sdk::ContributionError>),
+    /// A snapshot backfill subscriber has no source for a matched event type.
+    #[error("{0}")]
+    Backfill(#[from] stube_jobs::subscriptions::SubscriptionError),
     /// The embedded web shell is unusable.
     #[error("{0}")]
     Shell(#[from] stube_web::ShellError),
@@ -150,6 +153,7 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
     let order = registry.resolve(&modules_config)?;
     let collected =
         contributions::collect(&order, &validators()).map_err(LoadError::Contributions)?;
+    stube_jobs::subscriptions::Subscriptions::from_contributions(&collected.contributions)?;
     // The table's own checks across kinds: a well-known claim needs a protocol route.
     let table = stube_gateway::RouteTable::build(&collected.contributions)
         .map_err(LoadError::Contributions)?;

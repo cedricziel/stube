@@ -4,26 +4,74 @@
 
 pub mod common;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use common::{Done, Fixture};
 use stube_jobs::KindRegistry;
-use stube_jobs::backfill::{KIND, on_lifecycle, start_for_new_lanes};
+use stube_jobs::backfill::{
+    BackfillWorker, KIND, SnapshotPager, on_lifecycle, start, start_for_new_lanes,
+};
 use stube_jobs::subscriptions::Subscriptions;
 use stube_jobs::subscriptions::register_subscriptions;
 use stube_sdk::events::{DeliveryTx, EventEnvelope, EventHandler, EventSubscriber};
 use stube_sdk::jobs::JobKind;
-use stube_sdk::{BoxFuture, CORE_ID};
+use stube_sdk::{BoxFuture, CORE_ID, GlobalId, SnapshotPage, SnapshotRecord};
+use time::OffsetDateTime;
+use uuid::Uuid;
 
-struct Ignore;
+#[derive(Clone, Default)]
+struct Ignore(Arc<Mutex<Vec<EventEnvelope>>>);
 
 impl EventHandler for Ignore {
     fn handle<'a>(
         &'a self,
         _tx: &'a mut DeliveryTx,
-        _event: &'a EventEnvelope,
+        event: &'a EventEnvelope,
     ) -> BoxFuture<'a, Result<(), stube_sdk::jobs::ErrorCode>> {
-        Box::pin(async { Ok(()) })
+        Box::pin(async move {
+            self.0.lock().unwrap().push(event.clone());
+            Ok(())
+        })
+    }
+}
+
+struct OnePage(GlobalId);
+
+impl SnapshotPager for OnePage {
+    fn page<'a>(
+        &'a self,
+        _module: &'a str,
+        _prefix: &'a str,
+        _tx: &'a mut stube_sdk::HouseholdTx,
+        _after: Option<&'a str>,
+        _limit: u32,
+    ) -> BoxFuture<'a, Result<SnapshotPage, stube_sdk::Problem>> {
+        Box::pin(async move {
+            Ok(SnapshotPage::new(
+                vec![SnapshotRecord::new(
+                    self.0.clone(),
+                    serde_json::json!({"name":"snapshot"}),
+                    OffsetDateTime::now_utc(),
+                )],
+                None,
+            ))
+        })
+    }
+}
+
+struct ResumePage(Arc<Mutex<Vec<Option<String>>>>);
+
+impl SnapshotPager for ResumePage {
+    fn page<'a>(
+        &'a self,
+        _module: &'a str,
+        _prefix: &'a str,
+        _tx: &'a mut stube_sdk::HouseholdTx,
+        after: Option<&'a str>,
+        _limit: u32,
+    ) -> BoxFuture<'a, Result<SnapshotPage, stube_sdk::Problem>> {
+        self.0.lock().unwrap().push(after.map(str::to_owned));
+        Box::pin(async { Ok(SnapshotPage::new(Vec::new(), None)) })
     }
 }
 
@@ -41,7 +89,7 @@ fn backfill_subscriptions() -> Subscriptions {
             EventSubscriber::new(
                 "files.indexer",
                 ["dev.stube.files.file.**"],
-                Arc::new(Ignore),
+                Arc::new(Ignore::default()),
             )
             .backfill(),
         )
@@ -117,4 +165,299 @@ async fn module_reenabled_starts_backfill() {
     .unwrap();
     tx.commit().await.unwrap();
     assert_eq!(state, "pending");
+}
+
+#[tokio::test]
+async fn own_module_purged_starts_backfill() {
+    let fx = Fixture::from_registry(5, registry()).await;
+    let household = fx.household("a").await;
+    let subscriptions = backfill_subscriptions();
+    let subscriber = subscriptions.get("files.indexer").unwrap().clone();
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    register_subscriptions(&mut tx, &subscriptions)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    assert!(
+        on_lifecycle(
+            fx.db(),
+            &fx.registry,
+            &subscriber,
+            "dev.stube.core.module.purged",
+            Some("files"),
+            household,
+            &[],
+        )
+        .await
+        .unwrap()
+    );
+
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    let state: String = sqlx::query_scalar(
+        "SELECT backfill_state FROM core.event_lanes \
+         WHERE subscriber = 'files.indexer' AND household_id = $1",
+    )
+    .bind(household)
+    .fetch_one(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(state, "pending");
+}
+
+#[tokio::test]
+async fn concurrent_backfill_deduplicated() {
+    let fx = Fixture::from_registry(5, registry()).await;
+    let household = fx.household("a").await;
+    let subscriptions = backfill_subscriptions();
+    let subscriber = subscriptions.get("files.indexer").unwrap().clone();
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    register_subscriptions(&mut tx, &subscriptions)
+        .await
+        .unwrap();
+    assert!(
+        start(&mut tx, &fx.registry, &subscriber, household, &[])
+            .await
+            .unwrap()
+    );
+    assert!(
+        start(&mut tx, &fx.registry, &subscriber, household, &[])
+            .await
+            .unwrap()
+    );
+    let jobs: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM core.jobs WHERE kind = 'core.event-backfill' \
+         AND dedup_key = $1 AND state IN ('pending', 'scheduled')",
+    )
+    .bind(stube_jobs::backfill::dedup_key("files.indexer", household))
+    .fetch_one(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    assert_eq!(jobs, 1);
+}
+
+#[tokio::test]
+async fn snapshot_records_delivered_before_live_events() {
+    let fx = Fixture::from_registry(5, registry()).await;
+    let household = fx.household("a").await;
+    let recorder = Arc::new(Ignore::default());
+    let mut backfill_subscriptions = Subscriptions::new();
+    backfill_subscriptions
+        .register(
+            "files",
+            EventSubscriber::new(
+                "files.indexer",
+                ["dev.stube.files.file.**"],
+                recorder.clone(),
+            )
+            .backfill(),
+        )
+        .unwrap();
+    let subscriber = backfill_subscriptions.get("files.indexer").unwrap().clone();
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    register_subscriptions(&mut tx, &backfill_subscriptions)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO core.event_lanes \
+         (subscriber, household_id, position, target, backfill_state, backfill_from) \
+         VALUES ('files.indexer', $1, 0, 0, 'pending', 0)",
+    )
+    .bind(household)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    let worker = BackfillWorker::new(
+        fx.db().clone(),
+        [subscriber],
+        [("files".to_owned(), "dev.stube.files.file".to_owned())],
+        [],
+        Arc::new(OnePage(
+            format!("stube:files:file:{}", Uuid::now_v7())
+                .parse::<GlobalId>()
+                .unwrap(),
+        )),
+    );
+    worker.run("files.indexer", household).await.unwrap();
+
+    let (event_count, is_snapshot, event_type) = {
+        let events = recorder.0.lock().unwrap();
+        (events.len(), events[0].snapshot, events[0].type_.clone())
+    };
+    assert_eq!(event_count, 1);
+    assert!(is_snapshot);
+    assert_eq!(event_type, "dev.stube.files.file.snapshot");
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    let state: String = sqlx::query_scalar(
+        "SELECT backfill_state FROM core.event_lanes \
+         WHERE subscriber = 'files.indexer' AND household_id = $1",
+    )
+    .bind(household)
+    .fetch_one(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(state, "none");
+}
+
+#[tokio::test]
+async fn module_disabled_mid_backfill_stops_job() {
+    let fx = Fixture::from_registry(5, registry()).await;
+    let household = fx.household("a").await;
+    let recorder = Arc::new(Ignore::default());
+    let mut subscriptions = Subscriptions::new();
+    subscriptions
+        .register(
+            "files",
+            EventSubscriber::new(
+                "files.indexer",
+                ["dev.stube.files.file.**"],
+                recorder.clone(),
+            )
+            .backfill(),
+        )
+        .unwrap();
+    let subscriber = subscriptions.get("files.indexer").unwrap().clone();
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    register_subscriptions(&mut tx, &subscriptions)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO core.event_lanes \
+         (subscriber, household_id, position, target, backfill_state, backfill_from) \
+         VALUES ('files.indexer', $1, 0, 0, 'pending', 0)",
+    )
+    .bind(household)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    fx.set_module(household, "files", false).await;
+
+    let worker = BackfillWorker::new(
+        fx.db().clone(),
+        [subscriber],
+        [("files".to_owned(), "dev.stube.files.file".to_owned())],
+        [],
+        Arc::new(OnePage(
+            format!("stube:files:file:{}", Uuid::now_v7())
+                .parse::<GlobalId>()
+                .unwrap(),
+        )),
+    );
+    let _status = worker.run("files.indexer", household).await.unwrap();
+
+    assert!(recorder.0.lock().unwrap().is_empty());
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    let state: String = sqlx::query_scalar(
+        "SELECT backfill_state FROM core.event_lanes \
+         WHERE subscriber = 'files.indexer' AND household_id = $1",
+    )
+    .bind(household)
+    .fetch_one(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(state, "pending");
+}
+
+#[tokio::test]
+async fn backfill_resumes_after_crash_at_stored_page() {
+    let fx = Fixture::from_registry(5, registry()).await;
+    let household = fx.household("a").await;
+    let mut subscriptions = Subscriptions::new();
+    subscriptions
+        .register(
+            "files",
+            EventSubscriber::new(
+                "files.indexer",
+                ["dev.stube.files.file.**"],
+                Arc::new(Ignore::default()),
+            )
+            .backfill(),
+        )
+        .unwrap();
+    let subscriber = subscriptions.get("files.indexer").unwrap().clone();
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    register_subscriptions(&mut tx, &subscriptions)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO core.event_lanes \
+         (subscriber, household_id, position, target, backfill_state, backfill_from, backfill_cursor) \
+         VALUES ('files.indexer', $1, 0, 0, 'running', 0, $2)",
+    )
+    .bind(household)
+    .bind(serde_json::json!([0, "page-2"]).to_string())
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let worker = BackfillWorker::new(
+        fx.db().clone(),
+        [subscriber],
+        [("files".to_owned(), "dev.stube.files.file".to_owned())],
+        [],
+        Arc::new(ResumePage(Arc::clone(&seen))),
+    );
+
+    worker.run("files.indexer", household).await.unwrap();
+
+    assert_eq!(*seen.lock().unwrap(), [Some("page-2".to_owned())]);
+}
+
+#[tokio::test]
+async fn rename_during_backfill_delivered_after_snapshot() {
+    let fx = Fixture::from_registry(5, registry()).await;
+    let household = fx.household("a").await;
+    let recorder = Arc::new(Ignore::default());
+    let mut subscriptions = Subscriptions::new();
+    subscriptions
+        .register(
+            "files",
+            EventSubscriber::new("files.indexer", ["dev.stube.files.file.**"], recorder).backfill(),
+        )
+        .unwrap();
+    let subscriber = subscriptions.get("files.indexer").unwrap().clone();
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    register_subscriptions(&mut tx, &subscriptions)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO core.event_lanes \
+         (subscriber, household_id, position, target, backfill_state, backfill_from) \
+         VALUES ('files.indexer', $1, 0, 1, 'pending', 0)",
+    )
+    .bind(household)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let worker = BackfillWorker::new(
+        fx.db().clone(),
+        [subscriber],
+        [("files".to_owned(), "dev.stube.files.file".to_owned())],
+        [],
+        Arc::new(ResumePage(Arc::new(Mutex::new(Vec::new())))),
+    );
+
+    worker.run("files.indexer", household).await.unwrap();
+
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    let cursor: (i64, i64, String) = sqlx::query_as(
+        "SELECT position, target, backfill_state FROM core.event_lanes \
+         WHERE subscriber = 'files.indexer' AND household_id = $1",
+    )
+    .bind(household)
+    .fetch_one(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(cursor, (0, 1, "none".to_owned()));
 }
