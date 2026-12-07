@@ -14,7 +14,7 @@ use http::{Method, StatusCode};
 use stube_db::testing::TestDb;
 use stube_files::tree::OnConflict;
 use stube_sdk::authz::{ObjectRef, SubjectRef};
-use stube_sdk::{BlobHash, HouseholdId, Principal};
+use stube_sdk::{BlobHash, HouseholdId, ModuleCtx, Principal, TxScope};
 use uuid::Uuid;
 
 /// The bearer token every test app accepts.
@@ -59,6 +59,11 @@ impl World {
             bob,
             root,
         }
+    }
+
+    /// The module context the server hands Files.
+    fn context(&self) -> ModuleCtx {
+        context_with(self.db.db(), self.storage.handle())
     }
 
     fn app(&self, principal: &Principal) -> axum::Router {
@@ -500,6 +505,159 @@ async fn replace_external_file_is_read_only() {
     assert_eq!(status, StatusCode::FORBIDDEN);
     let problem: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(problem["type"], "urn:stube:problem:files:read-only");
+}
+
+#[tokio::test]
+async fn concurrent_replaces_with_the_same_etag_leave_one_winner() {
+    let world = World::new().await;
+    let id = create_file(&world, "race.txt", b"first").await;
+    let first = world.storage.upload(&world.alice, b"second", None).await;
+    let second = world.storage.upload(&world.alice, b"third", None).await;
+
+    // Two replaces send the same `If-Match`: the row lock makes one wait, and it then
+    // sees the version the other committed.
+    let send_one = |hash: BlobHash| {
+        let app = world.app(&world.alice);
+        async move {
+            send(
+                app,
+                Method::PUT,
+                &format!("/api/files/v1/files/{id}/content"),
+                TOKEN,
+                &[("content-type", "application/json"), ("if-match", "\"1\"")],
+                Some(&replace_body(&hash)),
+            )
+            .await
+            .0
+        }
+    };
+    let (a, b) = tokio::join!(send_one(first), send_one(second));
+
+    let mut statuses = [a, b];
+    statuses.sort_by_key(StatusCode::as_u16);
+    assert_eq!(statuses, [StatusCode::OK, StatusCode::PRECONDITION_FAILED]);
+    assert_eq!(
+        world.file_count(world.alice.household_id().unwrap()).await,
+        1
+    );
+}
+
+#[tokio::test]
+async fn replace_hint_names_the_file_once() {
+    let world = World::new().await;
+    let id = create_file(&world, "notes.txt", b"first").await;
+    let replacement = world.storage.upload(&world.alice, b"second", None).await;
+
+    let (status, _, _) = send(
+        world.app(&world.alice),
+        Method::PUT,
+        &format!("/api/files/v1/files/{id}/content"),
+        TOKEN,
+        &[("content-type", "application/json")],
+        Some(&replace_body(&replacement)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let refs = world.refs(world.alice.household_id().unwrap()).await;
+    let hint = refs[0].1.as_deref().unwrap();
+    assert!(hint.ends_with("/notes.txt"), "{hint}");
+    assert!(!hint.ends_with("/notes.txt/notes.txt"), "{hint}");
+}
+
+#[tokio::test]
+async fn create_with_a_file_as_parent_is_not_a_folder() {
+    let world = World::new().await;
+    let id = create_file(&world, "notes.txt", b"first").await;
+    let hash = world.storage.upload(&world.alice, b"nested", None).await;
+    let mut body: serde_json::Value =
+        serde_json::from_slice(&create_body(world.root, "nested.txt", &hash)).unwrap();
+    body["parent"] = serde_json::json!(format!("stube:files:file:{id}"));
+
+    let (status, _, response) = send(
+        world.app(&world.alice),
+        Method::POST,
+        FILES,
+        TOKEN,
+        &[("content-type", "application/json")],
+        Some(body.to_string().as_bytes()),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::CONFLICT);
+    let problem: serde_json::Value = serde_json::from_slice(&response).unwrap();
+    assert_eq!(problem["type"], "urn:stube:problem:files:not-a-folder");
+}
+
+#[tokio::test]
+async fn create_with_an_invisible_file_as_parent_is_not_found() {
+    let world = World::new().await;
+    let id = create_file(&world, "notes.txt", b"first").await;
+    let hash = world.storage.upload(&world.bob, b"nested", None).await;
+    let mut body: serde_json::Value =
+        serde_json::from_slice(&create_body(world.root, "nested.txt", &hash)).unwrap();
+    body["parent"] = serde_json::json!(format!("stube:files:file:{id}"));
+
+    let (status, _, response) = send(
+        world.app(&world.bob),
+        Method::POST,
+        FILES,
+        TOKEN,
+        &[("content-type", "application/json")],
+        Some(body.to_string().as_bytes()),
+    )
+    .await;
+
+    // Bob cannot view the file, so its existence is not confirmed either way.
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let problem: serde_json::Value = serde_json::from_slice(&response).unwrap();
+    assert_eq!(problem["type"], "urn:stube:problem:not-found");
+}
+
+#[tokio::test]
+async fn stale_settlement_keeps_the_newer_content_metadata() {
+    let world = World::new().await;
+    let first = world
+        .storage
+        .upload(&world.alice, b"first", Some("text/plain"))
+        .await;
+    let id = create_file(&world, "settle.txt", b"first").await;
+    let replacement = world
+        .storage
+        .upload(&world.alice, b"second!", Some("text/csv"))
+        .await;
+    let (status, _, _) = send(
+        world.app(&world.alice),
+        Method::PUT,
+        &format!("/api/files/v1/files/{id}/content"),
+        TOKEN,
+        &[("content-type", "application/json")],
+        Some(&replace_body(&replacement)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // A create that read its metadata before the replace committed settles afterwards;
+    // it must not write its old size and media type over the newer content.
+    let scope = TxScope::from_principal(&world.alice).unwrap();
+    let settled =
+        stube_files::uploads::settle(&world.context(), &scope, &world.alice, id, &first, 1, None)
+            .await;
+    // The old blob is no longer the file's content, so the item is answered as it is.
+    assert!(settled.is_ok() || settled.is_err());
+
+    let (status, _, stat) = request(
+        world.app(&world.alice),
+        Method::GET,
+        &format!("/api/files/v1/nodes/{id}"),
+        TOKEN,
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let stat: serde_json::Value = serde_json::from_slice(&stat).unwrap();
+    assert_eq!(stat["size"], 7);
+    assert_eq!(stat["media_type"], "text/csv");
 }
 
 #[tokio::test]

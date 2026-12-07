@@ -132,6 +132,7 @@ pub async fn create(
                 (StatusCode::OK, existing)
             }
         };
+    let version = content_version(&mut tx, id).await?;
     tx.commit().await?;
     let item = settle(
         ctx,
@@ -139,6 +140,7 @@ pub async fn create(
         principal,
         id,
         &hash,
+        version,
         request.media_type.as_deref(),
     )
     .await?;
@@ -183,6 +185,7 @@ pub async fn replace(
         file.previous.as_ref(),
     )
     .await?;
+    let version = content_version(&mut tx, id).await?;
     tx.commit().await?;
     settle(
         ctx,
@@ -190,6 +193,7 @@ pub async fn replace(
         principal,
         id,
         &hash,
+        version,
         request.media_type.as_deref(),
     )
     .await
@@ -268,7 +272,8 @@ pub async fn write(
         }
     };
     // The store already returned the metadata, so this is the only write it needs.
-    store_meta(&mut tx, id, &meta, media_type).await?;
+    let version = content_version(&mut tx, id).await?;
+    store_meta(&mut tx, id, &meta, version, media_type).await?;
     let item = NodeItem::from_row(crate::nodes::row(&mut tx, id).await?)?;
     tx.commit().await?;
     Ok((status, item))
@@ -303,9 +308,11 @@ async fn writable_file(
         .access(tx, principal, "edit", &node_object(id))
         .await?
         .require()?;
+    // The lock makes a concurrent replace wait here and re-read the version, so two
+    // requests cannot both pass the same `If-Match`.
     let row: Option<(String, Option<Vec<u8>>, i64)> = sqlx::query_as(
         "SELECT origin, blob_hash, content_version FROM m_files.nodes \
-         WHERE household_id = core.current_household() AND id = $1",
+         WHERE household_id = core.current_household() AND id = $1 FOR UPDATE",
     )
     .bind(id)
     .fetch_optional(tx.conn())
@@ -318,7 +325,7 @@ async fn writable_file(
         origin,
         content_version,
         previous: previous.as_deref().and_then(blake3_of),
-        hint: hint(tx, &chain, &chain.node().name).await?,
+        hint: file_hint(tx, &chain).await?,
     })
 }
 
@@ -335,6 +342,12 @@ async fn editable_parent(
     if !chain.is_live() {
         return Err(not_found());
     }
+    // Visibility first: a file the caller cannot see as a parent is the same `404` as a
+    // missing one, not a `409` that would confirm it exists (files design D27).
+    ctx.authz()?
+        .access(tx, principal, "view", &chain.node().object())
+        .await?
+        .require()?;
     if chain.node().kind == Kind::File {
         return Err(Problem::module(
             "files",
@@ -453,26 +466,48 @@ async fn attach(
     Ok(())
 }
 
-/// Writes the blob's size and media type onto file `id` once its reference committed, and
-/// answers with the file as `principal` may see it.
+/// Fills in the size and media type of the file whose reference committed in `version`,
+/// and answers with it as `principal` may see it.
 ///
-/// The item is projected through [`crate::nodes::item_in`], so `parent` is `null` when the
-/// caller cannot view the parent folder: a direct `files/file#editor` grant allows the
-/// replace without granting `view` on the folder, whose ID must not leak (design D27).
-async fn settle(
+/// The write is bound to `hash` and `version`, so a content write that landed between the
+/// reference commit and this call keeps its own metadata: reading the blob's metadata
+/// cannot see the row's newer content.
+///
+/// The item is projected through `nodes::item_in`, so `parent` is `null` when the caller
+/// cannot view the parent folder: a direct `files/file#editor` grant allows the replace
+/// without granting `view` on the folder, whose ID must not leak (design D27).
+///
+/// # Errors
+///
+/// `not-found` when the file is gone or invisible to `principal`, `internal` on a store
+/// failure.
+pub async fn settle(
     ctx: &ModuleCtx,
     scope: &TxScope,
     principal: &Principal,
     id: Uuid,
     hash: &BlobHash,
+    version: i64,
     requested: Option<&str>,
 ) -> Result<NodeItem, Problem> {
     let meta = blob_meta(ctx, scope, id, hash).await?;
     let mut tx = ctx.begin(scope).await?;
-    store_meta(&mut tx, id, &meta, requested).await?;
+    store_meta(&mut tx, id, &meta, version, requested).await?;
     let item = crate::nodes::item_in(ctx, &mut tx, principal, id).await?;
     tx.commit().await?;
     Ok(item)
+}
+
+/// The content version file `id` holds in `tx`.
+async fn content_version(tx: &mut HouseholdTx, id: Uuid) -> Result<i64, Problem> {
+    sqlx::query_scalar(
+        "SELECT content_version FROM m_files.nodes \
+         WHERE household_id = core.current_household() AND id = $1",
+    )
+    .bind(id)
+    .fetch_one(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))
 }
 
 /// Writes `meta`'s size and media type onto file `id`, in `tx`.
@@ -480,6 +515,7 @@ async fn store_meta(
     tx: &mut HouseholdTx,
     id: Uuid,
     meta: &BlobMeta,
+    version: i64,
     requested: Option<&str>,
 ) -> Result<(), Problem> {
     let name: Option<String> = sqlx::query_scalar(
@@ -496,13 +532,19 @@ async fn store_meta(
         || media_type(meta.media_type.as_deref(), &name),
         str::to_owned,
     );
+    // Only the content this settlement read the metadata for: a replace that committed in
+    // between moved the content version (a same-hash replace may only change the media
+    // type) and must keep its own metadata.
     sqlx::query(
         "UPDATE m_files.nodes SET size = $2, media_type = $3 \
-         WHERE household_id = core.current_household() AND id = $1",
+         WHERE household_id = core.current_household() AND id = $1 \
+           AND blob_hash = $4 AND content_version = $5",
     )
     .bind(id)
     .bind(i64::try_from(meta.size).unwrap_or(i64::MAX))
     .bind(&media_type)
+    .bind(meta.hash.as_bytes().as_slice())
+    .bind(version)
     .execute(tx.conn())
     .await
     .map_err(|e| Problem::internal(&e))?;
@@ -537,8 +579,15 @@ fn media_type(uploaded: Option<&str>, name: &str) -> String {
         .unwrap_or_else(|| OCTET_STREAM.to_owned())
 }
 
+/// The recovery hint of an *existing* file: its own path, without the file's name repeated
+/// the way [`hint`] would for a chain that already ends at the node.
+async fn file_hint(tx: &mut HouseholdTx, chain: &Chain) -> Result<String, Problem> {
+    let path = hint(tx, chain, "").await?;
+    Ok(path.trim_end_matches('/').to_owned())
+}
+
 /// The recovery hint of a reference, `<space>/<path>` (files design D7), so the bytes stay
-/// findable without Stube.
+/// findable without Stube. `name` is the leaf below the chain's node.
 async fn hint(tx: &mut HouseholdTx, chain: &Chain, name: &str) -> Result<String, Problem> {
     let space: (String, String, Option<Uuid>) = sqlx::query_as(
         "SELECT s.kind, s.name, s.account_id FROM m_files.spaces s \
