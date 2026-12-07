@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import 'openid_metadata.dart';
 import 'server.dart';
 import 'server_info.dart';
 import 'server_storage.dart';
@@ -77,31 +78,49 @@ const _discoveryPath = '/.well-known/stube';
 
 /// The servers the person added, by origin.
 ///
-/// Adding a server fetches its discovery document. Release builds accept only
-/// `https` origins; [ServerRegistry.debug] also accepts `http` on loopback and
-/// the Android emulator host for the throwaway test server. A discovery
-/// document whose `public_url` differs from the entered origin yields
-/// [ServerSwitchRequired]; only [confirmSwitch] stores the server, from
-/// `public_url`.
+/// Adding a server fetches its discovery document and the OpenID configuration
+/// it links. Release builds accept only `https` origins; [ServerRegistry.debug]
+/// also accepts `http` on loopback and the Android emulator host for the
+/// throwaway test server. A discovery document whose `public_url` differs from
+/// the entered origin yields [ServerSwitchRequired]; only
+/// [confirmSwitch] stores the server, from `public_url`.
 class ServerRegistry {
   /// The registry used by release builds: `https` only.
   ServerRegistry.release({
     required http.Client httpClient,
     ServerStorage? storage,
-  }) : this._(httpClient, storage ?? InMemoryServerStorage(), false);
+    DateTime Function()? clock,
+  }) : this._(
+         httpClient,
+         storage ?? InMemoryServerStorage(),
+         clock ?? DateTime.now,
+         false,
+       );
 
   /// The registry used by debug builds: plain `http` on loopback and `10.0.2.2`.
   ServerRegistry.debug({
     required http.Client httpClient,
     ServerStorage? storage,
-  }) : this._(httpClient, storage ?? InMemoryServerStorage(), true);
+    DateTime Function()? clock,
+  }) : this._(
+         httpClient,
+         storage ?? InMemoryServerStorage(),
+         clock ?? DateTime.now,
+         true,
+       );
 
-  ServerRegistry._(this._http, this._storage, this._allowInsecureOrigins);
+  ServerRegistry._(
+    this._http,
+    this._storage,
+    this._clock,
+    this._allowInsecureOrigins,
+  );
 
   static const _insecureHosts = {'localhost', '127.0.0.1', '::1', '10.0.2.2'};
 
   final http.Client _http;
   final ServerStorage _storage;
+  final DateTime Function() _clock;
   final bool _allowInsecureOrigins;
   final List<Server> _servers = [];
   Future<void>? _loaded;
@@ -122,7 +141,8 @@ class ServerRegistry {
   /// Adds the server at [input], a URL or bare host.
   ///
   /// A missing scheme defaults to `https`, and an invitation link adds its
-  /// origin.
+  /// origin. Adding a server that is already stored and whose metadata is still
+  /// fresh makes no request.
   Future<AddServerResult> add(String input) => _guarded(() async {
     final origin = _origin(input);
     if (origin == null) {
@@ -136,8 +156,18 @@ class ServerRegistry {
       return AddServerRejected(problem, _httpsRequired);
     }
     await load();
+    final known = _servers.where((server) => server.origin == origin);
+    if (known.isNotEmpty && known.first.metadataIsFresh(_clock())) {
+      return ServerAdded(known.first);
+    }
     final info = await _discovery(origin);
     final publicUrl = info.publicUrl;
+    if (publicUrl != null && !_isHttpUrl(publicUrl)) {
+      throw const _AddServerFailure(
+        AddServerProblem.signInConfigurationInvalid,
+        _invalidSignIn,
+      );
+    }
     if (publicUrl != null && publicUrl.origin != origin.origin) {
       return ServerSwitchRequired(
         publicUrl: publicUrl,
@@ -150,8 +180,8 @@ class ServerRegistry {
 
   /// Switches [proposal]'s server to its `public_url`.
   ///
-  /// Everything fetched from the entered origin is discarded: discovery is
-  /// fetched again from `public_url`.
+  /// Everything fetched from the entered origin is discarded: discovery and
+  /// the OpenID configuration are fetched again from `public_url`.
   Future<AddServerResult> confirmSwitch(ServerSwitchRequired proposal) =>
       _guarded(() async {
         final origin = proposal.publicUrl;
@@ -161,7 +191,8 @@ class ServerRegistry {
         }
         final info = await _discovery(origin);
         final publicUrl = info.publicUrl;
-        if (publicUrl != null && publicUrl.origin != origin.origin) {
+        if (publicUrl != null &&
+            (!_isHttpUrl(publicUrl) || publicUrl.origin != origin.origin)) {
           throw const _AddServerFailure(
             AddServerProblem.signInConfigurationInvalid,
             _invalidSignIn,
@@ -172,7 +203,26 @@ class ServerRegistry {
       });
 
   Future<AddServerResult> _accept(Uri origin, ServerInfo info) async {
-    final server = Server(origin: origin, info: info);
+    final link = info.links['openid-configuration'];
+    if (link == null || !_isHttpUrl(link) || link.origin != origin.origin) {
+      throw const _AddServerFailure(
+        AddServerProblem.signInConfigurationInvalid,
+        _invalidSignIn,
+      );
+    }
+    final response = await _get(link);
+    final metadata = OpenIdMetadata.validated(
+      _object(response, AddServerProblem.signInConfigurationInvalid),
+      expectedIssuer: origin,
+    );
+    final server = Server(
+      origin: origin,
+      info: info,
+      metadata: metadata,
+      metadataExpiresAt: _clock().add(
+        _cacheLifetime(response.headers['cache-control']),
+      ),
+    );
     _servers
       ..removeWhere((stored) => stored.origin == origin)
       ..add(server);
@@ -187,6 +237,11 @@ class ServerRegistry {
       return await body();
     } on _AddServerFailure catch (failure) {
       return AddServerRejected(failure.problem, failure.message);
+    } on InvalidSignInConfiguration {
+      return const AddServerRejected(
+        AddServerProblem.signInConfigurationInvalid,
+        _invalidSignIn,
+      );
     } on http.ClientException {
       return const AddServerRejected(
         AddServerProblem.unreachable,
@@ -282,6 +337,9 @@ class ServerRegistry {
     );
   }
 
+  static bool _isHttpUrl(Uri url) =>
+      url.host.isNotEmpty && (url.scheme == 'https' || url.scheme == 'http');
+
   AddServerProblem? _originProblem(Uri origin) {
     if (origin.scheme == 'https') {
       return null;
@@ -290,6 +348,27 @@ class ServerRegistry {
       return null;
     }
     return AddServerProblem.httpsRequired;
+  }
+
+  /// The lifetime a `Cache-Control` header grants; zero means "do not reuse".
+  static Duration _cacheLifetime(String? header) {
+    if (header == null) {
+      return Duration.zero;
+    }
+    var lifetime = Duration.zero;
+    for (final directive in header.split(',')) {
+      final parts = directive.trim().toLowerCase().split('=');
+      switch (parts.first) {
+        case 'no-store' || 'no-cache':
+          return Duration.zero;
+        case 'max-age' when parts.length == 2:
+          final seconds = int.tryParse(parts[1].replaceAll('"', ''));
+          if (seconds != null && seconds > 0) {
+            lifetime = Duration(seconds: seconds);
+          }
+      }
+    }
+    return lifetime;
   }
 }
 
