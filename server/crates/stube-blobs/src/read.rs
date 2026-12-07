@@ -204,12 +204,27 @@ fn verified(
             loop {
                 match source.next().await {
                     Some(Ok(chunk)) => {
+                        // An empty frame says nothing and must not release the chunk
+                        // before it.
+                        if chunk.is_empty() {
+                            continue;
+                        }
                         state.hasher.update(&chunk);
                         state.read = state.read.saturating_add(chunk.len() as u64);
+                        // A longer object would fill the advertised `Content-Length` with
+                        // bytes that are not the blob, so it aborts before any more go out.
+                        if state.read > size {
+                            state.done = true;
+                            (state.corrupt)().await;
+                            return Some((
+                                Err(std::io::Error::other(
+                                    "the stored blob does not match its hash",
+                                )),
+                                (source, state, hash, size),
+                            ));
+                        }
                         // The newest chunk is held; the one before it is safe to send.
-                        if let Some(previous) =
-                            state.held.replace(chunk).filter(|held| !held.is_empty())
-                        {
+                        if let Some(previous) = state.held.replace(chunk) {
                             return Some((Ok(previous), (source, state, hash, size)));
                         }
                     }
@@ -230,12 +245,10 @@ fn verified(
                                 (source, state, hash, size),
                             ));
                         }
-                        return match state.held.take() {
-                            Some(last) if !last.is_empty() => {
-                                Some((Ok(last), (source, state, hash, size)))
-                            }
-                            _ => None,
-                        };
+                        return state
+                            .held
+                            .take()
+                            .map(|last| (Ok(last), (source, state, hash, size)));
                     }
                 }
             }
@@ -276,6 +289,40 @@ mod tests {
             produced.load(Ordering::SeqCst)
         );
         drop(body);
+    }
+
+    #[tokio::test]
+    async fn an_empty_frame_does_not_release_the_last_chunk() {
+        let content = [7u8; 16];
+        let mut altered = content;
+        altered[0] = 8;
+        let hash = BlobHash::from_bytes(*blake3::hash(&content).as_bytes());
+        // One altered chunk, then the empty frame a backend may append.
+        let source: ByteStream = Box::pin(futures_util::stream::iter([
+            Ok(bytes::Bytes::from(altered.to_vec())),
+            Ok(bytes::Bytes::new()),
+        ]));
+        let mut body = verified(source, hash, 16, || Box::pin(async {}));
+
+        assert!(
+            body.next().await.unwrap().is_err(),
+            "the altered chunk went out before the hash check"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_oversized_object_never_completes_the_body() {
+        let content = [7u8; 16];
+        let hash = BlobHash::from_bytes(*blake3::hash(&content).as_bytes());
+        // The right 16 bytes followed by one more: the advertised length would be filled
+        // by a body that is not the blob.
+        let source: ByteStream = Box::pin(futures_util::stream::iter([
+            Ok(bytes::Bytes::from_static(&[7u8; 16])),
+            Ok(bytes::Bytes::from_static(&[7u8; 1])),
+        ]));
+        let mut body = verified(source, hash, 16, || Box::pin(async {}));
+
+        assert!(body.next().await.unwrap().is_err());
     }
 
     #[tokio::test]
