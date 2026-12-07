@@ -26,8 +26,10 @@ LITERAL_COLOR = re.compile(
 )
 PALETTE = re.compile(r"\bColors\.")
 LITERAL_TEXT_SIZE = re.compile(r"\bTextStyle\([^)]*?fontSize:\s*[0-9]", re.S)
+# A digit right after the parenthesis or after a `:`/`,` names a literal inset; a digit in a
+# `?? 0` fallback does not.
 LITERAL_EDGES = re.compile(
-    r"\bEdgeInsets\.(?:all|symmetric|only|fromLTRB)\([^)]*?[0-9]", re.S
+    r"\bEdgeInsets\.(?:all|symmetric|only|fromLTRB)\(\s*(?:[0-9]|[^)]*?[:(,]\s*[0-9])", re.S
 )
 
 RULES: tuple[tuple[re.Pattern[str], str], ...] = (

@@ -25,6 +25,7 @@ final accent = tokens.color.accent;
 final wrapped = Color(StubeColors.light.accent);
 final title = TextStyle(fontSize: tokens.type.title.size);
 final padding = EdgeInsets.all(tokens.space.xs);
+final fallback = EdgeInsets.all(tokens.space.xs ?? 0);
 """
 
 
