@@ -103,7 +103,7 @@ Each numbered group is one PR of under ~500 changed lines. This is change 7, and
 
 ## 16. OpenAPI and Dart client
 
-- [ ] 16.1 Regenerate the OpenAPI document and the Dart API client; prove with the api-gateway snapshot test `openapi_document_matches_snapshot`, updated for the new paths, and with `dart analyze` passing cleanly
+- [ ] 16.1 Regenerate the OpenAPI document and the Dart API client, declaring each new route's path parameters and its success and not-found responses (review finding on `/uploads/{upload_id}`); prove with the api-gateway snapshot test `openapi_document_matches_snapshot`, updated for the new paths, and with `dart analyze` passing cleanly
 - [ ] 16.2 Add a resumable upload client to `clients/packages/stube_core`: create with an empty body, append in chunks, resume through HEAD after a 409 or a network error, send `Stube-Blake3` and `Repr-Digest`, and check first. Prove with the Dart tests `upload_resumes_from_server_offset_after_interruption` and `upload_skips_bytes_when_check_reports_present`, run against a fake server. No apps exist yet, so no app needs updating
 
 ## 17. Verification
