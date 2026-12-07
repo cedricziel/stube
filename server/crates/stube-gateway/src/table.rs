@@ -25,6 +25,7 @@ use crate::limits::{with_body_limit, with_timeout};
 use crate::lookup::{PathMeta, Paths, well_known_routes, with_lookup};
 use crate::ratelimit::{RateLimits, with_ip_limit, with_principal_limit};
 use crate::scope::with_scope_check;
+use crate::step_up::with_step_up;
 
 /// One route's owner and metadata, as the pipeline's layers see it.
 #[derive(Debug)]
@@ -33,6 +34,9 @@ pub struct RouteEntry {
     pub owner: &'static str,
     /// What the pipeline enforces.
     pub meta: RouteMeta,
+    /// The route serves instance administrators: no household binding, no owner scope,
+    /// `instance:admin` with step-up (files design D25).
+    pub instance_admin: bool,
 }
 
 /// Everything registered on one path template.
@@ -67,6 +71,8 @@ pub(crate) struct Documented {
     pub(crate) components: Components,
     /// What the gateway enforces.
     pub(crate) meta: RouteMeta,
+    /// The route serves instance administrators (`admin` tag).
+    pub(crate) instance_admin: bool,
 }
 
 /// Every route of every enabled module, built once at startup.
@@ -88,9 +94,12 @@ impl std::fmt::Debug for RouteTable {
 }
 
 /// The full path of a REST route: `/api/v<major><path>` for the core,
-/// `/api/<owner>/v<major><path>` for a module.
+/// `/api/<owner>/v<major><path>` for a module, and
+/// `/api/v<major>/admin/<owner><path>` for an instance-admin route.
 fn rest_path(owner: &str, spec: &RouteSpec) -> String {
-    if owner == CORE_ID {
+    if spec.instance_admin {
+        format!("/api/v{}/admin/{owner}{}", spec.major, spec.path)
+    } else if owner == CORE_ID {
         format!("/api/v{}{}", spec.major, spec.path)
     } else {
         format!("/api/{owner}/v{}{}", spec.major, spec.path)
@@ -119,18 +128,26 @@ impl RouteTable {
         let mut documented = Vec::new();
         for (owner, spec) in all.get::<RouteSpec>() {
             let path = rest_path(owner, spec);
+            // Instance-admin routes are full-state sets: the gateway ignores
+            // `Idempotency-Key` there (no household), whatever the meta says.
+            let mut meta = spec.meta.clone();
+            if spec.instance_admin {
+                meta.idempotency = IdempotencyMode::None;
+            }
             documented.push(Documented {
                 owner,
                 path: path.clone(),
                 method: spec.method.clone(),
                 op: spec.op.clone(),
                 components: spec.components.clone(),
-                meta: spec.meta.clone(),
+                meta: meta.clone(),
+                instance_admin: spec.instance_admin,
             });
             let routes = paths.entry(path).or_default();
             let entry = RouteEntry {
                 owner,
-                meta: spec.meta.clone(),
+                meta,
+                instance_admin: spec.instance_admin,
             };
             routes
                 .meta
@@ -145,6 +162,7 @@ impl RouteTable {
             let entry = RouteEntry {
                 owner,
                 meta: spec.meta.clone(),
+                instance_admin: false,
             };
             routes.meta.protocol = Some((spec.methods.clone(), Arc::new(entry)));
             routes.handlers.push((owner, None, spec.handler.clone()));
@@ -160,9 +178,9 @@ impl RouteTable {
     /// The router serving every route, each handler with its module's context from
     /// `ctx_of` (called once per module), behind the route lookup,
     /// deprecation headers, IP rate limit (with `limits`), body limit, authentication (with `verifiers`),
-    /// scope, household binding (with `binding`), principal rate limit, idempotency
-    /// (with `idempotency`) and timeout layers; plus the well-known redirects. Paths outside the table are
-    /// `404 not-found`.
+    /// scope, step-up on instance-admin routes, household binding (with `binding`),
+    /// principal rate limit, idempotency (with `idempotency`) and timeout layers; plus the
+    /// well-known redirects. Paths outside the table are `404 not-found`.
     pub fn router(
         &self,
         ctx_of: &dyn Fn(&'static str) -> ModuleCtx,
@@ -178,13 +196,13 @@ impl RouteTable {
                 .collect(),
         );
         let inner = with_authentication(
-            with_scope_check(with_household_binding(
+            with_scope_check(with_step_up(with_household_binding(
                 with_principal_limit(
                     with_idempotency(with_timeout(self.routes(ctx_of)), Arc::clone(idempotency)),
                     limits.clone(),
                 ),
                 binding.clone(),
-            )),
+            ))),
             verifiers.clone(),
         );
         // Deprecation headers right inside the lookup, so every answer of a deprecated
@@ -470,6 +488,16 @@ impl ContributionValidator for RestRouteValidator {
                     "only core routes may leave the scope check to their extra scopes",
                 );
             }
+            if spec.instance_admin
+                && ![http::Method::GET, http::Method::PUT, http::Method::DELETE]
+                    .contains(&spec.method)
+            {
+                check.reject(
+                    owner,
+                    &item(),
+                    "instance-admin routes are `GET`, `PUT` or `DELETE`",
+                );
+            }
             if MethodFilter::try_from(spec.method.clone()).is_err() {
                 check.reject(owner, &item(), "REST routes use standard HTTP methods");
             }
@@ -526,6 +554,8 @@ mod tests {
     fn rest(major: u16, method: Method, path: &'static str, body: &'static str) -> RouteSpec {
         let handler = match method {
             Method::POST => post(move || async move { body }),
+            Method::PUT => axum::routing::put(move || async move { body }),
+            Method::DELETE => axum::routing::delete(move || async move { body }),
             _ => get(move || async move { body }),
         };
         RouteSpec::new(major, method, path, handler, Operation::new())
@@ -607,6 +637,155 @@ mod tests {
 
         let (status, _, body) = send(app, "PROPFIND", "/dav/calendar/alice/home", &[AUTH]).await;
         assert_eq!((status, body.as_str()), (StatusCode::OK, "PROPFIND"));
+    }
+
+    /// An instance-admin route of `files`: `GET /mounts` and `PUT /mounts/{id}`.
+    fn admin_module() -> TestModule {
+        TestModule::new("files", |c| {
+            c.add(rest(1, Method::GET, "/mounts", "mounts").with_instance_admin())
+                .add(rest(1, Method::PUT, "/mounts/{id}", "saved").with_instance_admin());
+        })
+    }
+
+    /// Verifiers accepting `admin` (an instance admin without a household),
+    /// `stale` (the same, authenticated 30 minutes ago) and `owner` (a household
+    /// owner without `instance:admin`).
+    fn admin_verifiers() -> Verifiers {
+        use stube_sdk::{Jti, Principal, PrincipalKind};
+
+        let admin = |jti: &str, auth_time: Option<time::OffsetDateTime>| {
+            let mut principal = Principal::mint(
+                PrincipalKind::User,
+                Jti::new(jti),
+                ["instance:admin"].into_iter().collect(),
+            )
+            .with_account_id(stube_sdk::Id::new());
+            if let Some(auth_time) = auth_time {
+                principal = principal.with_auth_time(auth_time);
+            }
+            principal
+        };
+        let owner = Principal::mint(
+            PrincipalKind::User,
+            Jti::new("owner"),
+            ["files:read", "files:write"].into_iter().collect(),
+        )
+        .with_account_id(stube_sdk::Id::new())
+        .with_household_id(stube_sdk::HouseholdId::new());
+        Verifiers::builder()
+            .token(Arc::new(
+                crate::testing::FakeVerifier::default()
+                    .accept(
+                        "admin",
+                        admin("admin", Some(time::OffsetDateTime::now_utc())),
+                    )
+                    .accept(
+                        "stale",
+                        admin(
+                            "stale",
+                            Some(time::OffsetDateTime::now_utc() - time::Duration::minutes(30)),
+                        ),
+                    )
+                    .accept("owner", owner),
+            ))
+            .app_password(Arc::new(crate::testing::FakeAppPasswordVerifier::default()))
+            .build()
+            .unwrap()
+    }
+
+    /// The pipeline over an instance-admin route of `files`.
+    fn admin_app() -> Router {
+        RouteTable::build(&contributions(vec![admin_module()]).unwrap())
+            .unwrap()
+            .router(
+                &ctx,
+                &admin_verifiers(),
+                &crate::testing::binding(),
+                &crate::testing::rate_limits(),
+                &crate::testing::idempotency(),
+            )
+    }
+
+    #[tokio::test]
+    async fn instance_admin_route_serves_token_without_household() {
+        let (status, _, body) = send(
+            admin_app(),
+            "GET",
+            "/api/v1/admin/files/mounts",
+            &[("authorization", "Bearer admin")],
+        )
+        .await;
+
+        assert_eq!((status, body.as_str()), (StatusCode::OK, "mounts"));
+    }
+
+    #[tokio::test]
+    async fn household_owner_on_instance_admin_route_is_forbidden() {
+        let (status, _, body) = send(
+            admin_app(),
+            "GET",
+            "/api/v1/admin/files/mounts",
+            &[("authorization", "Bearer owner")],
+        )
+        .await;
+
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        assert!(body.contains("urn:stube:problem:forbidden"), "{body}");
+    }
+
+    #[tokio::test]
+    async fn stale_auth_put_is_step_up_required() {
+        let path = "/api/v1/admin/files/mounts/home";
+        let (status, headers, body) = send(
+            admin_app(),
+            "PUT",
+            path,
+            &[("authorization", "Bearer stale")],
+        )
+        .await;
+
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+        assert!(
+            body.contains("urn:stube:problem:step-up-required"),
+            "{body}"
+        );
+        assert_eq!(
+            headers[http::header::WWW_AUTHENTICATE],
+            "Bearer error=\"insufficient_user_authentication\", max_age=600"
+        );
+
+        // Only unsafe methods need the recent authentication.
+        let (status, _, _) = send(
+            admin_app(),
+            "GET",
+            "/api/v1/admin/files/mounts",
+            &[("authorization", "Bearer stale")],
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let (status, _, _) = send(
+            admin_app(),
+            "PUT",
+            path,
+            &[("authorization", "Bearer admin")],
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+    }
+
+    #[test]
+    fn post_instance_admin_route_fails_startup() {
+        let found = errors(vec![TestModule::new("files", |c| {
+            c.add(rest(1, Method::POST, "/mounts", "x").with_instance_admin());
+        })]);
+
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].0, ["files"]);
+        assert_eq!(found[0].1, "POST /api/v1/admin/files/mounts");
+        assert_eq!(
+            found[0].2,
+            "instance-admin routes are `GET`, `PUT` or `DELETE`"
+        );
     }
 
     fn errors(modules: Vec<TestModule>) -> Vec<(Vec<&'static str>, String, String)> {

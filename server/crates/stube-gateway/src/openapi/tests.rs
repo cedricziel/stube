@@ -148,6 +148,32 @@ fn post_operation_has_idempotency_key_scopes_and_problem_responses() {
 }
 
 #[test]
+fn instance_admin_route_is_tagged_admin_and_needs_no_idempotency() {
+    let doc = document(vec![module("files", || {
+        vec![
+            route(Method::GET, "/mounts", "listMounts").with_instance_admin(),
+            route(Method::PUT, "/mounts/{id}", "setMount").with_instance_admin(),
+        ]
+    })]);
+
+    let put = &doc["paths"]["/api/v1/admin/files/mounts/{id}"]["put"];
+    assert_eq!(put["tags"], json!(["admin"]));
+    assert_eq!(put["security"], json!([{ "oidc": ["instance:admin"] }]));
+    assert_eq!(put["parameters"], Value::Null);
+    assert_eq!(
+        doc["paths"]["/api/v1/admin/files/mounts"]["get"]["tags"],
+        json!(["admin"])
+    );
+    assert!(
+        doc["tags"]
+            .as_array()
+            .unwrap()
+            .contains(&json!({"name": "admin"}))
+    );
+    assert_eq!(doc["components"]["schemas"]["Problem"]["type"], "object");
+}
+
+#[test]
 fn deprecated_route_is_flagged() {
     let doc = document(vec![module("files", || {
         let deprecation = Deprecation::new(datetime!(2027-01-01 0:00 UTC), None).unwrap();

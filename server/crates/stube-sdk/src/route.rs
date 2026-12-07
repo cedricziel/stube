@@ -2,7 +2,8 @@
 //! the metadata the gateway enforces for each (R25).
 //!
 //! The gateway mounts a [`RouteSpec`] at `/api/<module>/v<major>/<path>` (core:
-//! `/api/v<major>/<path>`) and a [`ProtocolSpec`] at `/dav/<module>/<path>`. Every route
+//! `/api/v<major>/<path>`, instance-admin routes: `/api/v<major>/admin/<module>/<path>`)
+//! and a [`ProtocolSpec`] at `/dav/<module>/<path>`. Every route
 //! carries a [`RouteMeta`]; a request whose route has none is refused.
 
 use std::time::Duration;
@@ -324,7 +325,8 @@ impl RouteMeta {
 }
 
 /// A REST operation, mounted at `/api/<module>/v<major>/<path>` (core:
-/// `/api/v<major>/<path>`) and documented in the `OpenAPI` document.
+/// `/api/v<major>/<path>`) and documented in the `OpenAPI` document; an
+/// instance-admin operation mounts at `/api/v<major>/admin/<module>/<path>`.
 #[non_exhaustive]
 pub struct RouteSpec {
     /// The major API version.
@@ -342,6 +344,10 @@ pub struct RouteSpec {
     pub components: Components,
     /// What the gateway enforces.
     pub meta: RouteMeta,
+    /// Serves instance administrators: the gateway mounts the route at
+    /// `/api/v<major>/admin/<module>/<path>`, needs `instance:admin` with step-up for
+    /// unsafe methods, and binds no household (files design D25).
+    pub instance_admin: bool,
 }
 
 impl RouteSpec {
@@ -363,6 +369,7 @@ impl RouteSpec {
             op,
             components: Components::new(),
             meta,
+            instance_admin: false,
         }
     }
 
@@ -377,6 +384,16 @@ impl RouteSpec {
     #[must_use]
     pub fn with_meta(mut self, meta: RouteMeta) -> Self {
         self.meta = meta;
+        self
+    }
+
+    /// Serves instance administrators on `/api/v<major>/admin/<module>/<path>`. The route
+    /// must be a `GET`, `PUT` or `DELETE`; the gateway ignores `Idempotency-Key` on it,
+    /// so it is a full-state set and needs no replay.
+    #[must_use]
+    pub fn with_instance_admin(mut self) -> Self {
+        self.instance_admin = true;
+        self.meta.idempotency = IdempotencyMode::None;
         self
     }
 }
@@ -525,6 +542,30 @@ mod tests {
         let with_sunset = exactly.with_sunset_link("https://x/s");
         assert_eq!(with_sunset.sunset_link(), Some("https://x/s"));
         assert_eq!(open_ended.since().unix_timestamp(), 1_798_761_600);
+    }
+
+    #[test]
+    fn instance_admin_turns_idempotency_off() {
+        let spec = RouteSpec::new(
+            1,
+            Method::PUT,
+            "/mounts/{id}",
+            axum::routing::put(|| async {}),
+            Operation::new(),
+        )
+        .with_instance_admin();
+
+        assert!(spec.instance_admin);
+        assert_eq!(spec.meta.idempotency, IdempotencyMode::None);
+        let plain = RouteSpec::new(
+            1,
+            Method::PUT,
+            "/mounts/{id}",
+            axum::routing::put(|| async {}),
+            Operation::new(),
+        );
+        assert!(!plain.instance_admin);
+        assert_eq!(plain.meta.idempotency, IdempotencyMode::Replay);
     }
 
     #[test]

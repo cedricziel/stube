@@ -105,8 +105,8 @@ pub use objects::{ObjectResolver, ObjectSummary};
 pub use page::{Cursors, Page, PageRequest, query_fingerprint};
 pub use pattern::{InvalidPattern, TypePattern};
 pub use principal::{
-    AppPasswordVerifier, ClientId, Jti, LinkLookup, LinkState, Principal, PrincipalKind, Role,
-    Scopes, TokenVerifier,
+    AppPasswordVerifier, ClientId, INSTANCE_ADMIN_SCOPE, Jti, LinkLookup, LinkState, Principal,
+    PrincipalKind, Role, Scopes, TokenVerifier,
 };
 pub use problem::{CoreProblem, FieldError, Problem};
 pub use registry::{CORE_ID, ModulesConfig, RESERVED_IDS, Registry, RegistryError, StartupOrder};

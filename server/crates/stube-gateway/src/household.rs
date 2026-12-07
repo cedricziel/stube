@@ -193,6 +193,15 @@ async fn bind(binding: &HouseholdBinding, request: Request, next: Next) -> Respo
     let Some(principal) = request.extensions().get::<Principal>() else {
         return next.run(request).await;
     };
+    // Instance administration binds no household and runs no household module check;
+    // the instance-level enablement was checked when the route table was built.
+    if request
+        .extensions()
+        .get::<Arc<RouteEntry>>()
+        .is_some_and(|entry| entry.instance_admin)
+    {
+        return next.run(request).await;
+    }
     // Instance administration without a household: household-scoped extractors refuse
     // it with `household-required`.
     let Some(household) = principal.household_id() else {
