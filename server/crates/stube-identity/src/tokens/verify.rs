@@ -23,10 +23,11 @@ use stube_sdk::principal::{ClientId, INSTANCE_ADMIN_SCOPE, Jti, PrincipalKind};
 use stube_sdk::{
     AccountId, BoxFuture, CoreProblem, HouseholdId, Principal, Problem, SessionId, TokenVerifier,
 };
+use stube_sdk::{GlobalId, IssuedToken, LinkLookup, LinkTokenIssuer, Scopes};
 use time::OffsetDateTime;
 use url::Url;
 
-use super::jwt::{ACCESS_TYP, AccessClaims, TOKEN_LIFETIME, TokenKind, verify_signature};
+use super::jwt::{ACCESS_TYP, AccessClaims, TOKEN_LIFETIME, TokenKind, sign, verify_signature};
 use super::keys::{KeyAlg, KeyError, SigningKeys};
 use super::pat::{PersonalAccessTokens, ResolvedPersonalToken};
 use crate::clock::Clock;
@@ -64,6 +65,8 @@ struct Inner {
     mcp: String,
     /// The published `EdDSA` keys and when they were read.
     keys_cache: std::sync::Mutex<Option<(OffsetDateTime, Arc<[Value]>)>>,
+    /// The link lookup that authorizes link tokens; absent until the host wires it.
+    links: std::sync::OnceLock<Arc<dyn LinkLookup>>,
 }
 
 impl std::fmt::Debug for TokenVerifiers {
@@ -110,7 +113,14 @@ impl TokenVerifiers {
             mcp: format!("{issuer}/mcp"),
             issuer,
             keys_cache: std::sync::Mutex::new(None),
+            links: std::sync::OnceLock::new(),
         }))
+    }
+
+    /// Wires the link lookup the `/api` verifier uses for `kind=link` tokens
+    /// (authorization's implementation of R61). Later calls change nothing.
+    pub fn attach_link_lookup(&self, links: Arc<dyn LinkLookup>) {
+        let _ = self.0.links.set(links);
     }
 
     /// The [`TokenVerifier`] for `resource`: it accepts only tokens whose
@@ -144,6 +154,11 @@ impl TokenVerifiers {
         let Some(claims) = self.decode(token, resources).await? else {
             return Ok(None);
         };
+        self.check_claims(claims).await
+    }
+
+    /// [`TokenVerifiers::check`] for decoded claims of an account token.
+    async fn check_claims(&self, claims: AccessClaims) -> Result<Option<Checked>, KeyError> {
         let (Ok(account), Ok(household)) = (
             claims.sub.parse::<AccountId>(),
             claims
@@ -197,10 +212,70 @@ impl TokenVerifiers {
             let tokens = PersonalAccessTokens::new(self.0.db.clone(), self.0.clock.clone());
             return Ok(tokens.resolve(&pat).await?.map(personal_principal));
         }
+        let Some(claims) = self.decode(token, &[resource]).await? else {
+            return Ok(None);
+        };
+        if claims.kind == TokenKind::Link {
+            return self.link_principal(&claims, resource).await;
+        }
         Ok(self
-            .check(token, &[resource])
+            .check_claims(claims)
             .await?
             .and_then(|checked| principal(checked).ok()))
+    }
+
+    /// The principal of a live link token: its `sub` names the link, and the
+    /// lookup decides whether it is still valid (D13).
+    async fn link_principal(
+        &self,
+        claims: &AccessClaims,
+        resource: Resource,
+    ) -> Result<Option<Principal>, KeyError> {
+        // Link tokens are an `/api` credential only; `/mcp` never accepts them.
+        if resource != Resource::Api {
+            return Ok(None);
+        }
+        let Ok(link_id) = claims.sub.parse::<GlobalId>() else {
+            return Ok(None);
+        };
+        if link_id.module() != "core" || link_id.type_name() != "link" {
+            return Ok(None);
+        }
+        let Some(household) = claims.hh.as_deref().and_then(|hh| hh.parse().ok()) else {
+            return Ok(None);
+        };
+        let Some(links) = self.0.links.get() else {
+            // No lookup wired: fail closed rather than trust the signature alone.
+            return Ok(None);
+        };
+        let state = match links.lookup(&link_id).await {
+            Ok(Some(state)) => state,
+            Ok(None) => return Ok(None),
+            Err(error) => return Err(KeyError::Crypto(format!("link lookup: {error:?}"))),
+        };
+        let now = self.0.clock.now();
+        if state.revoked
+            || state.expires_at.is_some_and(|at| at <= now)
+            || state.household_id != household
+        {
+            return Ok(None);
+        }
+        let mut tx = self.0.db.instance_tx().await?;
+        let revoked: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM core.revoked_jti WHERE jti = $1)")
+                .bind(claims.jti)
+                .fetch_one(tx.conn())
+                .await?;
+        tx.commit().await?;
+        if revoked {
+            return Ok(None);
+        }
+        Ok(Some(Principal::mint_link(
+            link_id,
+            household,
+            Jti::new(claims.jti.to_string()),
+            state.scopes,
+        )))
     }
 
     /// The claims of `token` if it is an access token for one of
@@ -229,9 +304,6 @@ impl TokenVerifiers {
             && resources.iter().any(|r| claims.aud == self.audience(*r))
             && claims.exp + SKEW > now
             && claims.iat - SKEW <= now
-            // Link tokens need the link's live state, which this verifier
-            // does not read yet; until then none is accepted.
-            && claims.kind != TokenKind::Link
             // `instance:admin` tokens never name a household.
             && !(claims.hh.is_some() && instance_admin);
         Ok(valid.then_some(claims))
@@ -316,6 +388,42 @@ impl TokenVerifiers {
             .keys_cache
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+impl LinkTokenIssuer for TokenVerifiers {
+    fn issue<'a>(
+        &'a self,
+        household: HouseholdId,
+        link_id: &'a GlobalId,
+        scopes: &'a Scopes,
+    ) -> BoxFuture<'a, Result<IssuedToken, Problem>> {
+        Box::pin(async move {
+            let now = self.0.clock.now();
+            let key = self
+                .0
+                .keys
+                .active(KeyAlg::EdDSA)
+                .await
+                .map_err(|error| Problem::internal(&error))?;
+            let claims = AccessClaims {
+                iss: self.0.issuer.clone(),
+                sub: link_id.to_string(),
+                aud: self.0.api.clone(),
+                exp: (now + TOKEN_LIFETIME).unix_timestamp(),
+                iat: now.unix_timestamp(),
+                jti: uuid::Uuid::now_v7(),
+                client_id: "share-link".to_owned(),
+                scope: scopes.iter().collect::<Vec<_>>().join(" "),
+                hh: Some(household.to_string()),
+                kind: TokenKind::Link,
+                sid: uuid::Uuid::now_v7(),
+                auth_time: None,
+            };
+            let token =
+                sign(&key, ACCESS_TYP, &claims).map_err(|error| Problem::internal(&error))?;
+            Ok(IssuedToken::new(token, now + TOKEN_LIFETIME))
+        })
     }
 }
 
