@@ -187,7 +187,6 @@ impl BackfillWorker {
                 tx.commit().await?;
                 return Ok(BackfillResult::Complete);
             }
-            let (module, prefix) = &sources[source_index];
             let defaults: Vec<&str> = self.default_off.iter().map(String::as_str).collect();
             let mut check = self.db.instance_tx().await?;
             let enabled = module_enabled(
@@ -201,83 +200,96 @@ impl BackfillWorker {
             if !enabled {
                 return Ok(BackfillResult::Disabled);
             }
-            let source = ModuleTxSource::new(self.db.clone(), module)?;
-            let scope = TxScope::for_event(payload.household, format!("snapshot:{prefix}"));
-            let mut tx = tokio::select! {
-                biased;
-                () = &mut cancelled => return Ok(BackfillResult::Cancelled),
-                tx = source.begin(&scope) => tx.map_err(|problem| {
-                    tracing::warn!(problem = %problem.type_uri(), "opening snapshot household transaction failed");
-                    stube_db::DbError::from(sqlx::Error::Protocol(problem.type_uri().to_owned()))
-                })?,
-            };
-            let page = tokio::select! {
-                biased;
-                () = &mut cancelled => return Ok(BackfillResult::Cancelled),
-                page = self.pager.page(module, prefix, &mut tx, after.as_deref(), PAGE) => {
-                    page.map_err(|problem| {
-                        tracing::warn!(problem = %problem.type_uri(), "reading snapshot page failed");
-                        stube_db::DbError::from(sqlx::Error::Protocol(problem.type_uri().to_owned()))
-                    })?
-                }
-            };
-            let mut delivery = DeliveryTx::household(tx);
-            for record in &page.records {
-                let envelope = EventEnvelope::new(
-                    stube_sdk::events::EventId::from_uuid(Uuid::new_v5(
-                        &Uuid::NAMESPACE_URL,
-                        format!(
-                            "{}:{}:{}:{}",
-                            record.subject, payload.subscriber, payload.household, backfill_from
-                        )
-                        .as_bytes(),
-                    ))
-                    .map_err(|error| {
-                        stube_db::DbError::from(sqlx::Error::Protocol(error.to_string()))
-                    })?,
-                    payload.household,
-                    module,
-                    format!("{prefix}.snapshot"),
-                    record.subject.clone(),
-                    record.data.clone(),
-                    record.time,
-                )
-                .with_snapshot();
-                subscriber
-                    .subscriber
-                    .handler
-                    .handle(&mut delivery, &envelope)
-                    .await
-                    .map_err(|error| {
-                        tracing::warn!(%error, "snapshot handler failed");
-                        stube_db::DbError::from(sqlx::Error::Protocol(error.to_string()))
-                    })?;
-            }
-            let (next_index, next_cursor) = match page.next {
-                Some(next) => (source_index, Some(next)),
-                None => (source_index + 1, None),
-            };
-            let cursor = serde_json::to_string(&(next_index, next_cursor)).unwrap_or_default();
-            let Some(mut tx) = delivery.into_household() else {
-                return Ok(BackfillResult::Cancelled);
-            };
-            sqlx::query(
-                "UPDATE core.event_lanes SET backfill_state = 'running', backfill_cursor = $3 \
-                 WHERE subscriber = $1 AND household_id = $2",
-            )
-            .bind(&payload.subscriber)
-            .bind(payload.household)
-            .bind(cursor)
-            .execute(tx.conn())
-            .await?;
             tokio::select! {
                 biased;
                 () = &mut cancelled => return Ok(BackfillResult::Cancelled),
-                result = tx.commit() => result.map_err(|problem| {
-                    stube_db::DbError::from(sqlx::Error::Protocol(problem.type_uri().to_owned()))
-                })?,
+                result = self.process_page(&payload, subscriber, source_index, after, backfill_from) => {
+                    result?;
+                }
             }
         }
+    }
+
+    async fn process_page(
+        &self,
+        payload: &Payload,
+        subscriber: &SubscriberInfo,
+        source_index: usize,
+        after: Option<String>,
+        backfill_from: i64,
+    ) -> Result<(), stube_db::DbError> {
+        let sources = self
+            .sources
+            .get(&payload.subscriber)
+            .map_or(&[][..], Vec::as_slice);
+        let (module, prefix) = &sources[source_index];
+        let source = ModuleTxSource::new(self.db.clone(), module)?;
+        let scope = TxScope::for_event(payload.household, format!("snapshot:{prefix}"));
+        let mut tx = source.begin(&scope).await.map_err(|problem| {
+            tracing::warn!(problem = %problem.type_uri(), "opening snapshot household transaction failed");
+            stube_db::DbError::from(sqlx::Error::Protocol(problem.type_uri().to_owned()))
+        })?;
+        let page = self
+            .pager
+            .page(module, prefix, &mut tx, after.as_deref(), PAGE)
+            .await
+            .map_err(|problem| {
+                tracing::warn!(problem = %problem.type_uri(), "reading snapshot page failed");
+                stube_db::DbError::from(sqlx::Error::Protocol(problem.type_uri().to_owned()))
+            })?;
+        let mut delivery = DeliveryTx::household(tx);
+        for record in &page.records {
+            let id = Uuid::new_v5(
+                &Uuid::NAMESPACE_URL,
+                format!(
+                    "{}:{}:{}:{}",
+                    record.subject, payload.subscriber, payload.household, backfill_from
+                )
+                .as_bytes(),
+            );
+            let envelope = EventEnvelope::new(
+                stube_sdk::events::EventId::from_uuid(id).map_err(|error| {
+                    stube_db::DbError::from(sqlx::Error::Protocol(error.to_string()))
+                })?,
+                payload.household,
+                module,
+                format!("{prefix}.snapshot"),
+                record.subject.clone(),
+                record.data.clone(),
+                record.time,
+            )
+            .with_snapshot();
+            subscriber
+                .subscriber
+                .handler
+                .handle(&mut delivery, &envelope)
+                .await
+                .map_err(|error| {
+                    tracing::warn!(%error, "snapshot handler failed");
+                    stube_db::DbError::from(sqlx::Error::Protocol(error.to_string()))
+                })?;
+        }
+        let (next_index, next_cursor) = match page.next {
+            Some(next) => (source_index, Some(next)),
+            None => (source_index + 1, None),
+        };
+        let cursor = serde_json::to_string(&(next_index, next_cursor)).unwrap_or_default();
+        let Some(mut tx) = delivery.into_household() else {
+            return Ok(());
+        };
+        sqlx::query(
+            "UPDATE core.event_lanes SET backfill_state = 'running', backfill_cursor = $3 \
+             WHERE subscriber = $1 AND household_id = $2",
+        )
+        .bind(&payload.subscriber)
+        .bind(payload.household)
+        .bind(cursor)
+        .execute(tx.conn())
+        .await?;
+        tx.commit().await.map_err(|problem| {
+            stube_db::DbError::from(sqlx::Error::Protocol(problem.type_uri().to_owned()))
+        })?;
+        Ok(())
     }
 }
 
@@ -285,13 +297,10 @@ impl JobHandler for BackfillWorker {
     fn run(&self, ctx: JobCtx, payload: String) -> BoxFuture<'static, JobOutcome> {
         let worker = self.clone();
         Box::pin(async move {
-            let payload = match serde_json::from_str::<Payload>(&payload) {
-                Ok(payload) => payload,
-                Err(_) => {
-                    return JobOutcome::Permanent {
-                        code: ErrorCode::PAYLOAD_INVALID,
-                    };
-                }
+            let Ok(payload) = serde_json::from_str::<Payload>(&payload) else {
+                return JobOutcome::Permanent {
+                    code: ErrorCode::PAYLOAD_INVALID,
+                };
             };
             match worker.run_payload(payload, ctx.cancelled()).await {
                 Ok(BackfillResult::Complete) => JobOutcome::Done,
