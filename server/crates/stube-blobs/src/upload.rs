@@ -11,11 +11,14 @@ use std::collections::BTreeMap;
 use futures_util::StreamExt;
 
 use axum::body::Body;
+use axum::extract::Path;
 use axum::response::{IntoResponse, Response};
 use axum::routing::any;
 use axum::{Extension, Json};
 use base64::Engine as _;
-use http::header::{ALLOW, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue, LOCATION};
+use http::header::{
+    ALLOW, CACHE_CONTROL, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue, LOCATION,
+};
 use http::{Method, StatusCode};
 use serde::Serialize;
 use sha2::Digest as _;
@@ -34,6 +37,9 @@ use crate::store::BlobStore;
 
 /// The draft's interop version this server implements.
 pub const INTEROP_VERSION: &str = "11";
+/// The IANA problem type the draft gives a body that contradicts `Upload-Length`.
+pub const INCONSISTENT_UPLOAD_LENGTH: &str =
+    "https://iana.org/assignments/http-problem-types#inconsistent-upload-length";
 /// `Upload-Draft-Interop-Version`.
 pub const INTEROP: HeaderName = HeaderName::from_static("upload-draft-interop-version");
 /// `Upload-Complete`: `?1` once the upload holds its whole content.
@@ -58,7 +64,39 @@ pub fn routes(handle: &BlobsApiHandle, max_size: u64) -> Vec<RouteSpec> {
         .operation_id(Some("uploadOptions"))
         .tag("uploads")
         .build();
+    let head_op = OperationBuilder::new()
+        .operation_id(Some("headUpload"))
+        .tag("uploads")
+        .build();
+    let cancel_op = OperationBuilder::new()
+        .operation_id(Some("cancelUpload"))
+        .tag("uploads")
+        .build();
     vec![
+        RouteSpec::new(
+            1,
+            Method::HEAD,
+            "/uploads/{upload_id}",
+            any(head).layer(Extension(handle.clone())),
+            head_op,
+        )
+        .with_meta(
+            RouteMeta::rest(&Method::HEAD)
+                .with_scope(ScopeLevel::ExtraOnly)
+                .streaming(),
+        ),
+        RouteSpec::new(
+            1,
+            Method::DELETE,
+            "/uploads/{upload_id}",
+            any(cancel).layer(Extension(handle.clone())),
+            cancel_op,
+        )
+        .with_meta(
+            RouteMeta::rest(&Method::DELETE)
+                .with_scope(ScopeLevel::ExtraOnly)
+                .streaming(),
+        ),
         RouteSpec::new(
             1,
             Method::POST,
@@ -126,6 +164,8 @@ pub struct Upload {
     pub result: Option<BlobHash>,
     /// The stored answer, for an idempotent retry.
     pub last_response: Option<serde_json::Value>,
+    /// When the upload last moved; its expiry counts from here.
+    pub last_activity_at: time::OffsetDateTime,
 }
 
 /// An upload row with its creation fingerprint.
@@ -138,6 +178,7 @@ type KeyedRow = (
     Option<String>,
     Option<Vec<u8>>,
     Option<serde_json::Value>,
+    time::OffsetDateTime,
     Option<Vec<u8>>,
 );
 
@@ -151,6 +192,7 @@ type UploadRow = (
     Option<String>,
     Option<Vec<u8>>,
     Option<serde_json::Value>,
+    time::OffsetDateTime,
 );
 
 impl BlobStore {
@@ -168,7 +210,7 @@ impl BlobStore {
         let mut tx = self.begin(scope).await?;
         let row: Option<UploadRow> = sqlx::query_as(
             "SELECT id, state, length, \"offset\", reserved, media_type, result_hash, \
-                    last_response \
+                    last_response, last_activity_at \
              FROM core.uploads \
              WHERE household_id = $1 AND id = $2 AND account_id = $3",
         )
@@ -185,7 +227,17 @@ impl BlobStore {
 
 impl From<UploadRow> for Upload {
     fn from(
-        (id, state, length, offset, reserved, media_type, result, last_response): UploadRow,
+        (
+            id,
+            state,
+            length,
+            offset,
+            reserved,
+            media_type,
+            result,
+            last_response,
+            last_activity_at,
+        ): UploadRow,
     ) -> Self {
         Self {
             id,
@@ -198,6 +250,7 @@ impl From<UploadRow> for Upload {
                 .and_then(|bytes| <[u8; 32]>::try_from(bytes.as_slice()).ok())
                 .map(BlobHash::from_bytes),
             last_response,
+            last_activity_at,
         }
     }
 }
@@ -268,7 +321,16 @@ async fn create(
     };
 
     if creation.complete {
-        return complete_single(store, &scope, account, upload, body, creation.media_type).await;
+        return complete_single(
+            store,
+            &scope,
+            account,
+            upload,
+            creation.length,
+            body,
+            creation.media_type,
+        )
+        .await;
     }
     Ok((
         StatusCode::CREATED,
@@ -285,6 +347,32 @@ async fn create(
 
 /// The stored answer to a creation that already happened.
 fn existing(store: &BlobStore, upload: &Upload) -> Response {
+    if upload.state == "failed" {
+        // The retry gets the failure the first attempt caused, also when it was a quota
+        // refusal rather than a length mismatch.
+        let stored = upload.last_response.clone().unwrap_or_default();
+        let status = stored["status"]
+            .as_u64()
+            .and_then(|status| u16::try_from(status).ok())
+            .and_then(|status| StatusCode::from_u16(status).ok())
+            .unwrap_or(StatusCode::BAD_REQUEST);
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            CONTENT_TYPE,
+            HeaderValue::from_static("application/problem+json"),
+        );
+        if let Some(complete) = stored["upload_complete"].as_str()
+            && let Ok(value) = HeaderValue::from_str(complete)
+        {
+            headers.insert(UPLOAD_COMPLETE, value);
+        }
+        let body = stored
+            .get("problem")
+            .cloned()
+            .unwrap_or(serde_json::Value::Null)
+            .to_string();
+        return (status, headers, body).into_response();
+    }
     if upload.state == "complete" {
         let stored = upload
             .last_response
@@ -324,6 +412,105 @@ fn existing(store: &BlobStore, upload: &Upload) -> Response {
         ],
     )
         .into_response()
+}
+
+/// `HEAD /uploads/{upload_id}`: the durable offset and what is still allowed.
+async fn head(
+    Extension(handle): Extension<BlobsApiHandle>,
+    principal: HouseholdPrincipal,
+    Path(upload_id): Path<String>,
+) -> Result<Response, Problem> {
+    if !principal.scopes().has("core:read") {
+        return Err(Problem::core(CoreProblem::Forbidden));
+    }
+    let store = handle.get()?;
+    let id: Uuid = upload_id.parse().map_err(|_| not_found())?;
+    let scope = TxScope::from_principal(&principal)?;
+    let account = principal.account_id().ok_or_else(not_found)?;
+    let Some(upload) = store
+        .upload(&scope, account, id)
+        .await
+        .map_err(Problem::from)?
+    else {
+        return Err(not_found());
+    };
+    if !matches!(upload.state.as_str(), "open" | "committing" | "complete") {
+        return Err(not_found());
+    }
+    // An upload idle past `upload_expiry` is gone even before the expiry job runs.
+    let expired = upload.state != "complete"
+        && time::OffsetDateTime::now_utc() - upload.last_activity_at
+            >= time::Duration::try_from(store.settings().upload_expiry)
+                .unwrap_or(time::Duration::MAX);
+    if expired {
+        return Err(not_found());
+    }
+    let mut headers = vec![
+        (
+            UPLOAD_OFFSET,
+            HeaderValue::from_str(&upload.offset.to_string())
+                .unwrap_or_else(|_| HeaderValue::from_static("0")),
+        ),
+        (
+            UPLOAD_COMPLETE,
+            HeaderValue::from_static(if upload.state == "complete" {
+                "?1"
+            } else {
+                "?0"
+            }),
+        ),
+        (UPLOAD_LIMIT, remaining(store, &upload)),
+        (INTEROP, HeaderValue::from_static(INTEROP_VERSION)),
+        (CACHE_CONTROL, HeaderValue::from_static("no-store")),
+    ];
+    // A completed upload's length is its final size, declared or not.
+    let length = upload.length.map(i64::unsigned_abs).or_else(|| {
+        (upload.state == "complete").then(|| u64::try_from(upload.offset).unwrap_or(0))
+    });
+    if let Some(length) = length {
+        headers.push((
+            UPLOAD_LENGTH,
+            HeaderValue::from_str(&length.to_string())
+                .unwrap_or_else(|_| HeaderValue::from_static("0")),
+        ));
+    }
+    let mut map = HeaderMap::new();
+    for (name, value) in headers {
+        map.insert(name, value);
+    }
+    Ok((StatusCode::NO_CONTENT, map).into_response())
+}
+
+/// `DELETE /uploads/{upload_id}`: drops the staged bytes and the reservation.
+async fn cancel(
+    Extension(handle): Extension<BlobsApiHandle>,
+    principal: HouseholdPrincipal,
+    Path(upload_id): Path<String>,
+) -> Result<Response, Problem> {
+    if !principal.scopes().has("core:write") {
+        return Err(Problem::core(CoreProblem::Forbidden));
+    }
+    let store = handle.get()?;
+    let id: Uuid = upload_id.parse().map_err(|_| not_found())?;
+    let scope = TxScope::from_principal(&principal)?;
+    let account = principal.account_id().ok_or_else(not_found)?;
+    if !store
+        .cancel_upload(&scope, account, id)
+        .await
+        .map_err(Problem::from)?
+    {
+        return Err(not_found());
+    }
+    Ok((
+        StatusCode::NO_CONTENT,
+        [(INTEROP, HeaderValue::from_static(INTEROP_VERSION))],
+    )
+        .into_response())
+}
+
+/// The same 404 an unknown upload gets.
+fn not_found() -> Problem {
+    Problem::core(CoreProblem::NotFound)
 }
 
 impl Creation {
@@ -366,11 +553,22 @@ fn header(headers: &HeaderMap, name: &HeaderName) -> Option<String> {
         .map(|value| value.trim().to_owned())
 }
 
-/// `Upload-Limit: max-size=<bytes>, max-age=<seconds>`.
+/// `Upload-Limit: max-size=<bytes>, max-age=<seconds>` for a creation.
 fn limit(store: &BlobStore, length: Option<u64>) -> HeaderValue {
     let ttl = store.settings().upload_expiry.as_secs();
     let max = length.unwrap_or_else(|| store.settings().max_size);
     HeaderValue::from_str(&format!("max-size={max}, max-age={ttl}"))
+        .unwrap_or_else(|_| HeaderValue::from_static("max-size=0, max-age=0"))
+}
+
+/// `Upload-Limit` for a running upload: its `max-age` counts down from its last activity.
+fn remaining(store: &BlobStore, upload: &Upload) -> HeaderValue {
+    let age = (time::OffsetDateTime::now_utc() - upload.last_activity_at).unsigned_abs();
+    let left = store.settings().upload_expiry.saturating_sub(age).as_secs();
+    let max = upload
+        .length
+        .map_or(store.settings().max_size, i64::unsigned_abs);
+    HeaderValue::from_str(&format!("max-size={max}, max-age={left}"))
         .unwrap_or_else(|_| HeaderValue::from_static("max-size=0, max-age=0"))
 }
 
@@ -423,7 +621,7 @@ impl BlobStore {
         let mut tx = self.begin(scope).await?;
         let row: Option<KeyedRow> = sqlx::query_as(
             "SELECT id, state, length, \"offset\", reserved, media_type, result_hash, \
-                    last_response, create_fp \
+                    last_response, last_activity_at, create_fp \
              FROM core.uploads \
              WHERE household_id = $1 AND account_id = $2 AND client_id = $3 \
                AND create_idem_key = $4",
@@ -437,7 +635,18 @@ impl BlobStore {
         .map_err(crate::usage::backend)?;
         tx.commit().await.map_err(crate::store::problem)?;
         Ok(row.map(
-            |(id, state, length, offset, reserved, media_type, result, last_response, fp)| {
+            |(
+                id,
+                state,
+                length,
+                offset,
+                reserved,
+                media_type,
+                result,
+                last_response,
+                last_activity_at,
+                fp,
+            )| {
                 (
                     Upload::from((
                         id,
@@ -448,6 +657,7 @@ impl BlobStore {
                         media_type,
                         result,
                         last_response,
+                        last_activity_at,
                     )),
                     fp.unwrap_or_default(),
                 )
@@ -490,7 +700,7 @@ impl BlobStore {
              VALUES ($1, $2, $3, $4, 'open', $5, 0, $6, $7, $8, $9) \
              ON CONFLICT (household_id, account_id, client_id, create_idem_key) DO NOTHING \
              RETURNING id, state, length, \"offset\", reserved, media_type, result_hash, \
-                       last_response",
+                       last_response, last_activity_at",
         )
         .bind(household.uuid())
         .bind(Uuid::now_v7())
@@ -544,10 +754,20 @@ async fn complete_single(
     scope: &TxScope,
     account: AccountId,
     upload: Upload,
+    declared: Option<u64>,
     body: Body,
     media_type: Option<String>,
 ) -> Result<Response, Problem> {
     let household = scope.household();
+    // Claim the row before any bytes are published: a cancel that wins keeps it, and
+    // this completion answers 404 instead.
+    if !store
+        .begin_commit(scope, account, upload.id)
+        .await
+        .map_err(Problem::from)?
+    {
+        return Err(not_found());
+    }
     let path = staging_path(store.backend().staging_dir(), household, upload.id);
     let mut reservation = Reservation::new(store.clone(), household, Some(account), path.clone());
     let staged = crate::handle::stage_body(
@@ -562,10 +782,28 @@ async fn complete_single(
         Ok(staged) => staged,
         Err(error) => {
             reservation.abort().await;
-            return Err(Problem::from(error));
+            let problem = Problem::from(error);
+            store
+                .mark_failed(scope, account, upload.id, &failure(&problem, None))
+                .await
+                .map_err(Problem::from)?;
+            return Err(problem);
         }
     };
     let size = staged.len;
+    if declared.is_some_and(|declared| declared != size) {
+        reservation.abort().await;
+        let problem = Problem::standard(
+            INCONSISTENT_UPLOAD_LENGTH,
+            StatusCode::BAD_REQUEST,
+            "Inconsistent upload length",
+        );
+        store
+            .mark_failed(scope, account, upload.id, &failure(&problem, Some("?0")))
+            .await
+            .map_err(Problem::from)?;
+        return Err(problem.with_header(UPLOAD_COMPLETE, HeaderValue::from_static("?0")));
+    }
     let meta = reservation
         .commit(&staged, media_type.as_deref())
         .await
@@ -602,6 +840,154 @@ async fn complete_single(
         Json(completion),
     )
         .into_response())
+}
+
+impl BlobStore {
+    /// Cancels `id` if `account` owns it and it has not finished; `false` when there is
+    /// nothing to cancel, which is what an unknown or foreign upload answers too.
+    ///
+    /// # Errors
+    ///
+    /// [`stube_sdk::BlobError::Backend`] when the database fails.
+    pub async fn cancel_upload(
+        &self,
+        scope: &TxScope,
+        account: AccountId,
+        id: Uuid,
+    ) -> Result<bool, stube_sdk::BlobError> {
+        let household = scope.household();
+        let mut tx = self.begin(scope).await?;
+        let reserved: Option<i64> = sqlx::query_scalar(
+            "SELECT reserved FROM core.uploads \
+             WHERE household_id = $1 AND id = $2 AND account_id = $3 \
+               AND state = 'open' FOR UPDATE",
+        )
+        .bind(household.uuid())
+        .bind(id)
+        .bind(account.uuid())
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(crate::usage::backend)?;
+        let Some(reserved) = reserved else {
+            tx.rollback().await.map_err(crate::store::problem)?;
+            return Ok(false);
+        };
+        sqlx::query(
+            "UPDATE core.uploads \
+             SET state = 'cancelled', reserved = 0, last_activity_at = now() \
+             WHERE household_id = $1 AND id = $2",
+        )
+        .bind(household.uuid())
+        .bind(id)
+        .execute(tx.conn())
+        .await
+        .map_err(crate::usage::backend)?;
+        if reserved > 0 {
+            crate::usage::unreserve(
+                tx.conn(),
+                household,
+                Some(account),
+                u64::try_from(reserved).unwrap_or(0),
+            )
+            .await?;
+        }
+        tx.commit().await.map_err(crate::store::problem)?;
+        let staging = staging_path(self.backend().staging_dir(), household, id);
+        match tokio::fs::remove_file(&staging).await {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                tracing::warn!(path = %staging.display(), error = %e, "could not remove an upload's staging file");
+            }
+            _ => {}
+        }
+        Ok(true)
+    }
+
+    /// Moves `id` from `open` to `committing`, so no cancel can win while its bytes are
+    /// published; `false` when the row is no longer open.
+    ///
+    /// # Errors
+    ///
+    /// [`stube_sdk::BlobError::Backend`] when the database fails.
+    pub(crate) async fn begin_commit(
+        &self,
+        scope: &TxScope,
+        account: AccountId,
+        id: Uuid,
+    ) -> Result<bool, stube_sdk::BlobError> {
+        let mut tx = self.begin(scope).await?;
+        let marked = sqlx::query(
+            "UPDATE core.uploads SET state = 'committing', last_activity_at = now() \
+             WHERE household_id = $1 AND id = $2 AND account_id = $3 AND state = 'open'",
+        )
+        .bind(scope.household().uuid())
+        .bind(id)
+        .bind(account.uuid())
+        .execute(tx.conn())
+        .await
+        .map_err(crate::usage::backend)?;
+        tx.commit().await.map_err(crate::store::problem)?;
+        Ok(marked.rows_affected() == 1)
+    }
+
+    /// Marks `upload` failed, releasing whatever it still reserved.
+    ///
+    /// # Errors
+    ///
+    /// [`stube_sdk::BlobError::Backend`] when the database fails.
+    pub async fn mark_failed(
+        &self,
+        scope: &TxScope,
+        account: AccountId,
+        id: Uuid,
+        failure: &serde_json::Value,
+    ) -> Result<(), stube_sdk::BlobError> {
+        let household = scope.household();
+        let mut tx = self.begin(scope).await?;
+        let reserved: Option<i64> = sqlx::query_scalar(
+            "SELECT reserved FROM core.uploads \
+             WHERE household_id = $1 AND id = $2 AND account_id = $3 FOR UPDATE",
+        )
+        .bind(household.uuid())
+        .bind(id)
+        .bind(account.uuid())
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(crate::usage::backend)?;
+        if let Some(reserved) = reserved.filter(|reserved| *reserved > 0) {
+            crate::usage::unreserve(
+                tx.conn(),
+                household,
+                Some(account),
+                u64::try_from(reserved).unwrap_or(0),
+            )
+            .await?;
+        }
+        sqlx::query(
+            "UPDATE core.uploads \
+             SET state = 'failed', reserved = 0, last_response = $4, last_activity_at = now() \
+             WHERE household_id = $1 AND id = $2 AND account_id = $3",
+        )
+        .bind(household.uuid())
+        .bind(id)
+        .bind(account.uuid())
+        .bind(failure)
+        .execute(tx.conn())
+        .await
+        .map_err(crate::usage::backend)?;
+        tx.commit().await.map_err(crate::store::problem)
+    }
+}
+
+/// A stored failure, so an idempotent retry repeats the answer instead of a different one.
+fn failure(problem: &Problem, upload_complete: Option<&str>) -> serde_json::Value {
+    let mut stored = serde_json::json!({
+        "status": problem.status().as_u16(),
+        "problem": problem,
+    });
+    if let Some(complete) = upload_complete {
+        stored["upload_complete"] = serde_json::json!(complete);
+    }
+    stored
 }
 
 /// The completion result of an upload.
@@ -679,11 +1065,12 @@ impl BlobStore {
             )
             .await?;
         }
-        sqlx::query(
+        let marked = sqlx::query(
             "UPDATE core.uploads \
              SET state = 'complete', \"offset\" = $4, reserved = 0, result_hash = $5, \
                  last_response = $6, last_activity_at = now() \
-             WHERE household_id = $1 AND id = $2 AND account_id = $3",
+             WHERE household_id = $1 AND id = $2 AND account_id = $3 \
+               AND state = 'committing'",
         )
         .bind(scope.household().uuid())
         .bind(id)
@@ -694,6 +1081,11 @@ impl BlobStore {
         .execute(tx.conn())
         .await
         .map_err(crate::usage::backend)?;
+        if marked.rows_affected() != 1 {
+            return Err(stube_sdk::BlobError::Backend(
+                "upload left its committing state".into(),
+            ));
+        }
         tx.commit().await.map_err(crate::store::problem)
     }
 }
