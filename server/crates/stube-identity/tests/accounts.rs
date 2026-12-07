@@ -565,3 +565,45 @@ async fn a_service_owner_does_not_keep_the_last_person_owner() {
         "{error}"
     );
 }
+
+#[tokio::test]
+async fn a_disabled_owner_does_not_block_demoting_another_owner() {
+    let fx = Fixture::new().await;
+    let accounts = accounts(&fx);
+    let alice = accounts
+        .create(NewAccount::person("alice", "Alice Smith"))
+        .await
+        .unwrap();
+    let bob = accounts
+        .create(NewAccount::person("bob", "Bob Smith"))
+        .await
+        .unwrap();
+    let household = accounts.create_household(alice.id, "Home").await.unwrap();
+    accounts
+        .add_member(household.id, bob.id, Role::Owner)
+        .await
+        .unwrap();
+    accounts
+        .set_status(bob.id, AccountStatus::Disabled)
+        .await
+        .unwrap();
+
+    // A disabled owner cannot take over, so demoting it must not need a third owner.
+    accounts
+        .change_role(household.id, alice.id, bob.id, Role::Member)
+        .await
+        .unwrap();
+    assert_eq!(
+        accounts.role(household.id, bob.id).await.unwrap(),
+        Some(Role::Member)
+    );
+    // The sole active owner still cannot leave.
+    let refused = accounts
+        .change_role(household.id, alice.id, alice.id, Role::Member)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(refused, AccountError::LastOwner { household: h } if h == household.id),
+        "{refused}"
+    );
+}

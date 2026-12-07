@@ -111,7 +111,10 @@ async fn recovery_audit(
          FROM core.recovery_audit r \
          LEFT JOIN core.accounts a ON a.id = r.account_id \
          LEFT JOIN core.accounts i ON i.id = r.issued_by \
-         WHERE r.account_id IN (SELECT account_id FROM core.memberships WHERE household_id = $1) \
+         WHERE r.account_id IN ( \
+                 SELECT account_id FROM core.memberships WHERE household_id = $1 \
+                 UNION \
+                 SELECT account_id FROM core.join_blocks WHERE household_id = $1) \
          ORDER BY r.issued_at DESC, r.id DESC",
     )
     .bind(household)

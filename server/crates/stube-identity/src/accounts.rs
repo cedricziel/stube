@@ -560,7 +560,7 @@ impl Accounts {
             }
         }
         if current == Role::Owner && role != Role::Owner {
-            ensure_other_owner(&mut tx, household).await?;
+            ensure_other_owner(&mut tx, household, target).await?;
         }
         sqlx::query(
             "UPDATE core.memberships SET role = $3 WHERE household_id = $1 AND account_id = $2",
@@ -599,7 +599,7 @@ impl Accounts {
             managed_roles(&mut tx, household, actor, target).await?.1
         };
         if current == Role::Owner {
-            ensure_other_owner(&mut tx, household).await?;
+            ensure_other_owner(&mut tx, household, target).await?;
         }
         sqlx::query("DELETE FROM core.memberships WHERE household_id = $1 AND account_id = $2")
             .bind(household)
@@ -851,17 +851,19 @@ async fn managed_roles(
 async fn ensure_other_owner(
     tx: &mut InstanceTx,
     household: HouseholdId,
+    target: AccountId,
 ) -> Result<(), AccountError> {
-    let owners: i64 = sqlx::query_scalar(
+    let others: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM core.memberships m \
          JOIN core.accounts a ON a.id = m.account_id \
-         WHERE m.household_id = $1 AND m.role = 'owner' \
+         WHERE m.household_id = $1 AND m.role = 'owner' AND m.account_id <> $2 \
            AND a.kind = 'person' AND a.status = 'active'",
     )
     .bind(household)
+    .bind(target)
     .fetch_one(tx.conn())
     .await?;
-    if owners > 1 {
+    if others > 0 {
         Ok(())
     } else {
         Err(AccountError::LastOwner { household })

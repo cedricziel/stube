@@ -45,9 +45,25 @@ class CoreApi {
   Future<void> createInvitation() =>
       _client.post<void>('/api/v1/household/invitations');
 
+  /// createJoinRule
+  Future<Object> createJoinRule({required Map<String, dynamic> body}) =>
+      _client.post<Object>(
+        '/api/v1/household/join-rules',
+        body: body,
+        decode: (json) => json,
+      );
+
   /// createPersonalAccessToken
   Future<void> createPersonalAccessToken() =>
       _client.post<void>('/api/v1/me/tokens');
+
+  /// createServiceAccount
+  Future<Object> createServiceAccount({required Map<String, dynamic> body}) =>
+      _client.post<Object>(
+        '/api/v1/household/service-accounts',
+        body: body,
+        decode: (json) => json,
+      );
 
   /// createShare
   Future<ShareItem> createShare({required ShareRequest body}) =>
@@ -79,12 +95,20 @@ class CoreApi {
   Future<void> deleteHouseholdQuota({required String householdId}) =>
       _client.delete<void>('/api/v1/admin/households/${householdId}/quota');
 
+  /// deleteJoinRule
+  Future<void> deleteJoinRule({required String id}) =>
+      _client.delete<void>('/api/v1/household/join-rules/${id}');
+
   /// deleteMe
   Future<void> deleteMe() => _client.delete<void>('/api/v1/me');
 
   /// deleteMyPasskey
   Future<void> deleteMyPasskey({required String id}) =>
       _client.delete<void>('/api/v1/me/passkeys/${id}');
+
+  /// deleteServiceAccount
+  Future<void> deleteServiceAccount({required String id}) =>
+      _client.delete<void>('/api/v1/household/service-accounts/${id}');
 
   /// endMySession
   Future<void> endMySession({required String id}) =>
@@ -177,6 +201,12 @@ class CoreApi {
   Future<void> listInvitations() =>
       _client.get<void>('/api/v1/household/invitations');
 
+  /// listJoinRules
+  Future<Object> listJoinRules() => _client.get<Object>(
+    '/api/v1/household/join-rules',
+    decode: (json) => json,
+  );
+
   /// listMyHouseholds
   Future<void> listMyHouseholds() => _client.get<void>('/api/v1/me/households');
 
@@ -189,6 +219,12 @@ class CoreApi {
   /// listPersonalAccessTokens
   Future<void> listPersonalAccessTokens() =>
       _client.get<void>('/api/v1/me/tokens');
+
+  /// listRecoveryAudit
+  Future<Object> listRecoveryAudit() => _client.get<Object>(
+    '/api/v1/household/audit/recoveries',
+    decode: (json) => json,
+  );
 
   /// listShareLinks
   Future<LinksPage> listShareLinks({
@@ -300,6 +336,13 @@ class CoreApi {
   /// revokeShareLink
   Future<void> revokeShareLink({required String id}) =>
       _client.delete<void>('/api/v1/share-links/${id}');
+
+  /// rotateServiceAccountSecret
+  Future<Object> rotateServiceAccountSecret({required String id}) =>
+      _client.post<Object>(
+        '/api/v1/household/service-accounts/${id}/secret',
+        decode: (json) => json,
+      );
 
   /// setAccountQuota
   Future<void> setAccountQuota({required String accountId}) =>

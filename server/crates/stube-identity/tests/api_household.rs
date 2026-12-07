@@ -635,3 +635,29 @@ async fn service_owner_does_not_count_for_owner_continuity() {
     assert_eq!(role_in(&f, home.id, home.owner).await, "owner");
     assert_eq!(role_in(&f, home.id, service).await, "owner");
 }
+
+#[tokio::test]
+async fn former_member_keeps_recovery_audit() {
+    let f = Fixture::new().await;
+    let home = Home::new(&f).await;
+    let api = f.api().await;
+    let owner = home.as_(&f, home.owner, Role::Owner);
+    recovery_entry(&f, home.member, home.owner).await;
+    let removed = api
+        .send(
+            &owner,
+            Method::DELETE,
+            &format!("/household/members/{}", home.member),
+            None,
+            &[],
+        )
+        .await;
+    assert_eq!(removed.status, StatusCode::NO_CONTENT, "{}", removed.text);
+
+    let listed = api.get(&owner, "/household/audit/recoveries").await;
+
+    assert_eq!(listed.status, StatusCode::OK, "{}", listed.text);
+    let items = listed.body["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "{}", listed.text);
+    assert_eq!(items[0]["account"]["display_name"], "mia");
+}

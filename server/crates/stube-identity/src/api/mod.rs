@@ -4,6 +4,7 @@
 //! rules (step-up, ownership, invariants).
 
 mod credentials;
+mod document;
 mod household;
 mod invitations;
 mod join_rules;
@@ -213,10 +214,14 @@ pub fn routes(handle: &ApiHandle) -> Vec<RouteSpec> {
         .chain(service_accounts::routes())
         .chain(tokens::routes())
         .map(|(method, path, id, handler)| {
-            let op = OperationBuilder::new()
-                .operation_id(Some(id))
-                .tag("identity")
-                .build();
+            let op = document::describe(
+                OperationBuilder::new()
+                    .operation_id(Some(id))
+                    .tag("identity"),
+                method.as_str(),
+                path,
+            )
+            .build();
             let mut meta = RouteMeta::rest(&method);
             if SEALED.contains(&(method.as_str(), path)) {
                 meta = meta.with_idempotency(IdempotencyMode::ReplaySealed);
