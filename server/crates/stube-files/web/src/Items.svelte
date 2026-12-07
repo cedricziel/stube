@@ -15,6 +15,7 @@
     onopen,
     onkey,
     tapToOpen = false,
+    onlongpress,
     formats,
     attach,
     emptyHint = "Files you add here appear in this list.",
@@ -35,6 +36,8 @@
       ((event: KeyboardEvent, item: FileNode | undefined) => void) | undefined;
     /** On a touch screen a tap opens; a double tap zooms instead of activating. */
     tapToOpen?: boolean;
+    /** A press held on a row, which selects it and offers its actions; the tap after it opens nothing. */
+    onlongpress?: ((item: FileNode, event: PointerEvent) => void) | undefined;
     formats: Formats;
     /** Runs for each row's element, e.g. to make it draggable; a returned function cleans up. */
     attach?: ((el: HTMLElement, item: FileNode) => unknown) | undefined;
@@ -50,11 +53,61 @@
   ];
 
   function ontap(event: MouseEvent): void {
+    // A held press offers the actions; its click must not open as well.
+    if (held) {
+      held = false;
+      return;
+    }
     if (!tapToOpen || !(event.target instanceof Element)) return;
     const id =
       event.target.closest<HTMLElement>("[data-node]")?.dataset["node"];
     const item = items.find((candidate) => candidate.id === id);
     if (item) onopen(item);
+  }
+
+  /** How long a press is held to select, and how far it may wander and still count. */
+  const LONG_PRESS_MS = 500;
+  const LONG_PRESS_SLOP = 10;
+  let holding:
+    { readonly x: number; readonly y: number; timer: ReturnType<typeof setTimeout> }
+    | undefined;
+  /** A long press already acted, so the tap that follows opens nothing. */
+  let held = false;
+
+  function press(event: PointerEvent): void {
+    held = false;
+    if (!onlongpress || event.pointerType === "mouse") return;
+    const id =
+      event.target instanceof Element
+        ? event.target.closest<HTMLElement>("[data-node]")?.dataset["node"]
+        : undefined;
+    const item = items.find((candidate) => candidate.id === id);
+    if (!item) return;
+    const { clientX: x, clientY: y } = event;
+    holding = {
+      x,
+      y,
+      timer: setTimeout(() => {
+        holding = undefined;
+        held = true;
+        onlongpress(item, event);
+      }, LONG_PRESS_MS),
+    };
+  }
+
+  function letGo(): void {
+    if (holding) clearTimeout(holding.timer);
+    holding = undefined;
+  }
+
+  /** A finger that moves is scrolling or dragging, not holding. */
+  function wander(event: PointerEvent): void {
+    if (!holding) return;
+    if (
+      Math.abs(event.clientX - holding.x) > LONG_PRESS_SLOP ||
+      Math.abs(event.clientY - holding.y) > LONG_PRESS_SLOP
+    )
+      letGo();
   }
 
   const common = $derived({
@@ -82,6 +135,10 @@
   class="items {view}"
   class:headed={view === "list" && items.length > 0}
   onclick={ontap}
+  onpointerdown={press}
+  onpointerup={letGo}
+  onpointercancel={letGo}
+  onpointermove={wander}
 >
   {#if view === "list"}
     {#if items.length > 0}
