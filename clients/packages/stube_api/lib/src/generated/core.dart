@@ -52,8 +52,16 @@ class CoreApi {
   /// createUpload
   Future<void> createUpload() => _client.post<void>('/api/v1/uploads');
 
+  /// deleteAccountQuota
+  Future<void> deleteAccountQuota({required String accountId}) =>
+      _client.delete<void>('/api/v1/storage/quotas/accounts/${accountId}');
+
   /// deleteHousehold
   Future<void> deleteHousehold() => _client.delete<void>('/api/v1/household');
+
+  /// deleteHouseholdQuota
+  Future<void> deleteHouseholdQuota({required String householdId}) =>
+      _client.delete<void>('/api/v1/admin/households/${householdId}/quota');
 
   /// deleteMe
   Future<void> deleteMe() => _client.delete<void>('/api/v1/me');
@@ -95,6 +103,9 @@ class CoreApi {
 
   /// getMySession
   Future<void> getMySession() => _client.get<void>('/api/v1/me/session');
+
+  /// getStorageUsage
+  Future<void> getStorageUsage() => _client.get<void>('/api/v1/storage/usage');
 
   /// getUiDesktop
   Future<void> getUiDesktop() => _client.get<void>('/api/v1/ui/desktop');
@@ -163,6 +174,10 @@ class CoreApi {
   Future<void> listPersonalAccessTokens() =>
       _client.get<void>('/api/v1/me/tokens');
 
+  /// listStorageQuotas
+  Future<void> listStorageQuotas() =>
+      _client.get<void>('/api/v1/storage/quotas');
+
   /// putUiDesktop
   Future<void> putUiDesktop() => _client.put<void>('/api/v1/ui/desktop');
 
@@ -182,6 +197,10 @@ class CoreApi {
   Future<void> revokePersonalAccessToken({required String id}) =>
       _client.delete<void>('/api/v1/me/tokens/${id}');
 
+  /// setAccountQuota
+  Future<void> setAccountQuota({required String accountId}) =>
+      _client.put<void>('/api/v1/storage/quotas/accounts/${accountId}');
+
   /// setHouseholdModule
   Future<ModuleItem> setHouseholdModule({
     required String id,
@@ -191,6 +210,10 @@ class CoreApi {
     body: body.toJson(),
     decode: (json) => ModuleItem.fromJson(json as Map<String, dynamic>),
   );
+
+  /// setHouseholdQuota
+  Future<void> setHouseholdQuota({required String householdId}) =>
+      _client.put<void>('/api/v1/admin/households/${householdId}/quota');
 
   /// setMyPassword
   Future<void> setMyPassword() => _client.put<void>('/api/v1/me/password');

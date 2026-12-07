@@ -43,6 +43,10 @@ uuid.workspace = true
 
 [dev-dependencies]
 stube-blobs = { path = ".", features = ["testing"] }
+http-body-util = "0.1.5"
+stube-authz.workspace = true
+stube-identity.workspace = true
+tower = { version = "0.5.3", features = ["util"] }
 async-trait = "0.1.92"
 http = "1.6.0"
 sqlx = { workspace = true, features = ["postgres", "runtime-tokio", "time", "uuid"] }
