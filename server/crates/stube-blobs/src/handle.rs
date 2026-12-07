@@ -149,18 +149,21 @@ impl Blobs for ModuleBlobs {
         Box::pin(self.put_inner(scope, body, expect, media_type))
     }
 
-    // Reading arrives with blob-storage group 6; the module boundary holds already.
     fn read<'a>(
         &'a self,
-        _: &'a TxScope,
+        scope: &'a TxScope,
         owner: &'a GlobalId,
-        _: &'a BlobHash,
-        _: ByteRange,
+        hash: &'a BlobHash,
+        range: ByteRange,
     ) -> BoxFuture<'a, Result<BlobRead, BlobError>> {
-        let boundary = self.own(owner);
         Box::pin(async move {
-            boundary?;
-            Err(BlobError::NotFound)
+            self.own(owner)?;
+            let mut tx = self.store.begin(scope).await?;
+            if !self.store.referenced(&mut tx, hash, owner).await? {
+                return Err(BlobError::NotFound);
+            }
+            tx.commit().await.map_err(crate::store::problem)?;
+            self.store.read(scope, hash, range).await
         })
     }
 

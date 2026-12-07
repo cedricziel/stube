@@ -3633,6 +3633,8 @@ name = "stube"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "base64 0.23.1",
+ "blake3",
  "bytes",
  "figment",
  "futures-util",
@@ -3646,6 +3648,7 @@ dependencies = [
  "serde",
  "serde_ignored",
  "serde_json",
+ "sha2",
  "stube-authz",
  "stube-blobs",
  "stube-db",
@@ -3695,9 +3698,12 @@ name = "stube-blobs"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "axum",
+ "base64 0.23.1",
  "blake3",
  "bytes",
  "futures-util",
+ "http",
  "object_store",
  "reqwest",
  "rustls",

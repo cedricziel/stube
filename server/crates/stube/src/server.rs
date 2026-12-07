@@ -39,6 +39,9 @@ pub struct Loaded {
     /// Filled with the UI manifest's services once the core started; the
     /// manifest answers `not-ready` until then.
     manifest: stube_web::manifest::ManifestHandle,
+    /// Filled with the blob store once the core started; the blob routes
+    /// answer `not-ready` until then.
+    blobs_api: stube_blobs::api::BlobsApiHandle,
     /// The `[server.cors]` section.
     cors: stube_gateway::CorsConfig,
     /// The gateway's rate limits, from `[server.rate_limit]`.
@@ -96,41 +99,7 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
     let config = sections.load(sources)?;
     let secrets = config.secret_values();
 
-    let mut modules_config = ModulesConfig::default();
-    let mut module_sections = BTreeMap::new();
-    for module in &modules {
-        let id = module.manifest().id;
-        let path = format!("modules.{id}");
-        let mut section: Value = config.section(&path)?;
-        let on = match section.as_object_mut().and_then(|t| t.remove("enabled")) {
-            None => true,
-            Some(Value::Bool(on)) => on,
-            Some(_) => {
-                return Err(ConfigError::Invalid {
-                    key: format!("{path}.enabled"),
-                    origin: config.origin(&format!("{path}.enabled"), None),
-                    reason: "must be true or false".into(),
-                }
-                .into());
-            }
-        };
-        if section.is_null() {
-            section = Value::Object(serde_json::Map::new());
-        }
-        if on {
-            module
-                .validate_config(&section)
-                .map_err(|error| ConfigError::Invalid {
-                    key: path.clone(),
-                    origin: config.origin(&path, None),
-                    // Printed before log redaction is set up: never echo a secret.
-                    reason: without_secrets(&error.to_string(), &secrets),
-                })?;
-            module_sections.insert(id, section);
-        } else {
-            modules_config.set_enabled(id, false);
-        }
-    }
+    let (modules_config, module_sections) = module_configs(&config, &modules, &secrets)?;
     // After every module validated its section: what is left is a typo.
     config.check_unknown()?;
     let core = CoreConfig::from_config(&config)?;
@@ -153,7 +122,6 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
     let web = stube_web::Web::new(&web)?;
     let blobs = blobs_config(&config)?;
     // Read by the audit prune (authorization group 14); validated now.
-    // Read by the audit prune (authorization group 14); validated now.
     config.section::<stube_authz::AuthzConfig>(stube_authz::AuthzConfig::SECTION)?;
 
     let mut registry = Registry::default();
@@ -163,7 +131,8 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
     registry.provide(Capability::Events);
     let identity_api = stube_identity::api::ApiHandle::default();
     let manifest = stube_web::manifest::ManifestHandle::default();
-    registry.register_core(Box::new(core_module(&identity_api, &manifest)))?;
+    let blobs_api = stube_blobs::api::BlobsApiHandle::default();
+    registry.register_core(Box::new(core_module(&identity_api, &manifest, &blobs_api)))?;
     for module in modules {
         registry.register(module)?;
     }
@@ -181,6 +150,7 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
         identity,
         identity_api,
         manifest,
+        blobs_api,
         cors: cors_policy,
         limits,
         web,
@@ -203,16 +173,62 @@ fn blobs_config(config: &Config) -> Result<stube_blobs::BlobsConfig, ConfigError
     Ok(blobs)
 }
 
+/// The `[modules.<id>]` sections of the enabled `modules`, and which the instance
+/// disabled; a section its module refuses aborts the load, without secrets in the
+/// message.
+fn module_configs(
+    config: &Config,
+    modules: &[Box<dyn Module>],
+    secrets: &[String],
+) -> Result<(ModulesConfig, BTreeMap<&'static str, Value>), ConfigError> {
+    let mut modules_config = ModulesConfig::default();
+    let mut module_sections = BTreeMap::new();
+    for module in modules {
+        let id = module.manifest().id;
+        let path = format!("modules.{id}");
+        let mut section: Value = config.section(&path)?;
+        let on = match section.as_object_mut().and_then(|t| t.remove("enabled")) {
+            None => true,
+            Some(Value::Bool(on)) => on,
+            Some(_) => {
+                return Err(ConfigError::Invalid {
+                    key: format!("{path}.enabled"),
+                    origin: config.origin(&format!("{path}.enabled"), None),
+                    reason: "must be true or false".into(),
+                });
+            }
+        };
+        if section.is_null() {
+            section = Value::Object(serde_json::Map::new());
+        }
+        if on {
+            module
+                .validate_config(&section)
+                .map_err(|error| ConfigError::Invalid {
+                    key: path.clone(),
+                    origin: config.origin(&path, None),
+                    // Printed before log redaction is set up: never echo a secret.
+                    reason: without_secrets(&error.to_string(), secrets),
+                })?;
+            module_sections.insert(id, section);
+        } else {
+            modules_config.set_enabled(id, false);
+        }
+    }
+    Ok((modules_config, module_sections))
+}
+
 /// The core pseudo-module with every core crate's contributions.
 pub(crate) fn core_module(
     identity_api: &stube_identity::api::ApiHandle,
     manifest: &stube_web::manifest::ManifestHandle,
+    blobs_api: &stube_blobs::api::BlobsApiHandle,
 ) -> CoreModule {
     CoreModule::new()
         .with_part("identity", stube_identity::api::contribute(identity_api))
         .with_part("web", stube_web::manifest::contribute(manifest))
         .with_part("authz", stube_authz::builtins::contribute)
-        .with_part("blobs", stube_blobs::contribute)
+        .with_part("blobs", stube_blobs::contribute(blobs_api))
         .with_part("jobs", stube_jobs::events::contribute)
 }
 
@@ -276,6 +292,7 @@ pub async fn serve(
         identity: identity_config,
         identity_api,
         manifest,
+        blobs_api,
         cors: cors_policy,
         limits,
         web,
@@ -307,12 +324,7 @@ pub async fn serve(
     // One shutdown signal for the server, a startup and module starts in progress.
     let signalled = stop_signal(shutdown);
     let server = spawn_server(listener, app, signalled.clone(), readiness.clone());
-    let until_stopped = || {
-        let mut signalled = signalled.clone();
-        async move {
-            let _ = signalled.wait_for(|stop| *stop).await;
-        }
-    };
+    let until_stopped = || stop_waiter(signalled.clone());
 
     let started = tokio::select! {
         result = startup::start(&core, &health, module_migrations(&order), &blobs_config) => match result {
@@ -334,6 +346,7 @@ pub async fn serve(
     };
 
     let services = shared_services(started, &registry, &modules_config, &metrics, engines);
+    blobs_api.set(services.blobs.clone());
     manifest.start(services.db.clone(), manifest_build);
     let mut started = Vec::new();
     let identity = (&core, &identity_config, (&identity_pages, &identity_api));
@@ -376,6 +389,11 @@ pub async fn serve(
     // Last: probes and scrapes keep working while the public listener drains.
     Admin::shutdown(admin).await;
     outcome
+}
+
+/// Resolves once the shutdown signal turns true.
+async fn stop_waiter(mut signalled: tokio::sync::watch::Receiver<bool>) {
+    let _ = signalled.wait_for(|stop| *stop).await;
 }
 
 /// A receiver that turns true once `shutdown` completes.

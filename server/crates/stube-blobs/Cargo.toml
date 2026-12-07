@@ -16,8 +16,11 @@ kind = "core"
 testing = []
 
 [dependencies]
+axum = { version = "0.8.9", default-features = false, features = ["query", "tokio"] }
+base64.workspace = true
 blake3 = "1.8.9"
 futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
+http = "1.6.0"
 # `aws-base` with ring rather than `aws`, whose aws-lc-rs needs a C toolchain (as for
 # identity's egress client and sqlx).
 object_store = { version = "0.14.2", features = ["aws-base", "reqwest", "ring"] }

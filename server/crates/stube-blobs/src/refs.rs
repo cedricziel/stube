@@ -137,7 +137,7 @@ fn clean_hint(hint: &str) -> String {
 }
 
 /// Whether `via` references `hash`: one primary-key lookup.
-async fn references(
+pub(crate) async fn references(
     tx: &mut HouseholdTx,
     hash: &BlobHash,
     via: &GlobalId,

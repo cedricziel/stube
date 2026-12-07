@@ -48,6 +48,9 @@ files = ["dep:stube-files"]
 workspace = true
 
 [dev-dependencies]
+base64.workspace = true
+blake3 = "1.8.9"
+sha2.workspace = true
 stube-blobs = { workspace = true, features = ["testing"] }
 bytes = "1.12.2"
 futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
