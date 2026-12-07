@@ -11,6 +11,9 @@ use prometheus_client::registry::{Metric, Registry};
 use serde::de::DeserializeOwned;
 
 use crate::BoxFuture;
+use crate::activity::Activity;
+#[cfg(any(test, feature = "core-mint"))]
+use crate::activity::ModuleActivity;
 use crate::authz::Authz;
 use crate::blobs::Blobs;
 use crate::changes::Changes;
@@ -400,6 +403,17 @@ impl ModuleCtx {
         self.service::<dyn Events>(Capability::Events)
     }
 
+    /// The activity service, bound to this module: it refuses activities about another
+    /// module's object before the service sees them (search-and-activity D1).
+    ///
+    /// # Errors
+    ///
+    /// [`CapabilityError::NotDeclared`] unless the manifest declares `activity`;
+    /// [`CapabilityError::WrongType`] when the host provided no activity service.
+    pub fn activity(&self) -> Result<&dyn Activity, CapabilityError> {
+        self.service::<dyn Activity>(Capability::Activity)
+    }
+
     /// The search service, bound to this module: it refuses documents and ids of other
     /// modules before the service sees them (search-and-activity D1).
     ///
@@ -627,6 +641,21 @@ impl ModuleCtxBuilder {
     pub fn content(mut self, content: Arc<dyn Content>) -> Self {
         if self.inner.declared.contains(&Capability::Blobs.name()) {
             self.inner.content = Some(content);
+        }
+        self
+    }
+
+    /// Registers the activity service, kept only when the module declares `activity`
+    /// and bound to the module: it refuses activities about other modules' objects (D1).
+    #[cfg(any(test, feature = "core-mint"))]
+    #[must_use]
+    pub fn activity(mut self, activity: Arc<dyn Activity>) -> Self {
+        if self.inner.declared.contains(&Capability::Activity.name()) {
+            let bound: Arc<dyn Activity> =
+                Arc::new(ModuleActivity::new(self.inner.module, activity));
+            self.inner
+                .services
+                .insert(Capability::Activity.name(), Box::new(bound));
         }
         self
     }
@@ -1398,6 +1427,57 @@ mod tests {
         ) -> BoxFuture<'a, Result<crate::SearchPage, Problem>> {
             Box::pin(async { Ok(crate::SearchPage::new(Vec::new(), None, Vec::new(), true)) })
         }
+    }
+
+    /// Accepts every activity and returns an empty feed.
+    struct NoActivity;
+
+    impl Activity for NoActivity {
+        fn record<'a>(
+            &'a self,
+            _: &'a mut HouseholdTx,
+            _: crate::NewActivity,
+        ) -> BoxFuture<'a, Result<uuid::Uuid, crate::ActivityError>> {
+            Box::pin(async { Ok(uuid::Uuid::now_v7()) })
+        }
+
+        fn feed<'a>(
+            &'a self,
+            _: &'a crate::Principal,
+            _: crate::FeedQuery,
+        ) -> BoxFuture<'a, Result<crate::FeedPage, Problem>> {
+            Box::pin(async { Ok(crate::FeedPage::new(Vec::new(), None)) })
+        }
+    }
+
+    #[test]
+    fn activity_without_capability_is_capability_error() {
+        let ctx = |manifest: &Manifest| {
+            ModuleCtxBuilder::new(manifest, serde_json::Value::Null, metrics(manifest.id))
+                .activity(Arc::new(NoActivity))
+                .tx_source(Arc::new(NoTx))
+                .sealer(test_sealer())
+                .household_modules(test_household_modules())
+                .cursors(test_cursors())
+                .build()
+                .unwrap()
+        };
+
+        let error = ctx(&Manifest::new("notes", "0.1.0").contract("^1"))
+            .activity()
+            .map(|_| ())
+            .unwrap_err();
+        assert_eq!(
+            error,
+            CapabilityError::NotDeclared {
+                module: "notes",
+                capability: "activity",
+            }
+        );
+        let notes = Manifest::new("notes", "0.1.0")
+            .contract("^1")
+            .capabilities(&[Capability::Activity]);
+        assert!(ctx(&notes).activity().is_ok());
     }
 
     #[test]

@@ -38,6 +38,7 @@ http-body-util = "0.1.5"
 tokio = { version = "1.54.1", features = ["macros", "rt", "rt-multi-thread"] }
 tower = { version = "0.5.3", features = ["util"] }
 trybuild = "1.0.126"
+wit-parser = "0.264.0"
 
 [lints]
 workspace = true

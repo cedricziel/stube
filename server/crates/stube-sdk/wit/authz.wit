@@ -43,10 +43,11 @@ interface authz-types {
 }
 
 interface authz {                    // host import; needs the `authz` capability
-  use authz-types.{object-ref, subject-ref, tuple-key, tuple-write, listed-objects, access, authz-error};
+  // `access` is the function here, so the enum arrives under another name.
+  use authz-types.{object-ref, subject-ref, tuple-key, tuple-write, listed-objects, access as access-result, authz-error};
   check: func(permission: string, object: object-ref) -> result<bool, authz-error>;
   check-batch: func(permission: string, objects: list<object-ref>) -> result<list<bool>, authz-error>;
-  access: func(required: string, object: object-ref) -> result<access, authz-error>;
+  access: func(required: string, object: object-ref) -> result<access-result, authz-error>;
   list-objects: func(permission: string, type-name: string, cursor: option<string>, limit: u16) -> result<listed-objects, authz-error>;
   list-subjects: func(object: object-ref, permission: string) -> result<list<subject-ref>, authz-error>;
   // As `write` with a principal. A guest job or event delivery dispatches to the

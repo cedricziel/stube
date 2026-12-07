@@ -1,0 +1,29 @@
+// Activity host interface (search-and-activity design D1). The calling module and the
+// household transaction are implicit in the host call context, so a WASM module cannot
+// record activities for anyone else.
+package stube:core@1.0.0;
+
+interface activity-types {
+  // ActivityStreams 2.0 verbs a module may record.
+  enum activity-type { create, update, delete, add, remove, move }
+  // `target` is required for `add` and `move`, `origin` for `remove` and `move`;
+  // `published` is RFC 3339 and clamped to the commit time.
+  record new-activity {
+    kind: activity-type,
+    actor: string,
+    object: string,
+    target: option<string>,
+    origin: option<string>,
+    published: option<string>,
+  }
+  variant activity-error {
+    capability,
+    invalid-activity(string),
+    storage(string),
+  }
+}
+
+interface activity {                // host import; needs the `activity` capability
+  use activity-types.{new-activity, activity-error};
+  %record: func(a: new-activity) -> result<string, activity-error>;
+}
