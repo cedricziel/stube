@@ -1,0 +1,481 @@
+//! `POST /api/v1/objects/resolve` semantics (core-foundation task 19.2, design D15),
+//! exercised through the service the route calls.
+
+#![expect(clippy::unwrap_used, reason = "tests fail by panicking")]
+
+use std::sync::{Arc, Mutex};
+
+use stube_db::households::Households;
+use stube_db::migrate::migrate;
+use stube_db::sealer::{KeyRing, PgSealer};
+use stube_db::testing::TestDb;
+use stube_sdk::TxSource;
+use stube_sdk::authz::{AuthzTypeDef, ObjectRef, SubjectType, TupleKey, TupleWrite};
+use stube_sdk::contributions::{self, Validators};
+use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics, SharedMetrics};
+use stube_sdk::sealer::Sealer;
+use stube_sdk::time::OffsetDateTime;
+use stube_sdk::{
+    AccountId, BoxFuture, Capability, Contributions, GlobalId, HouseholdId, Jti, Manifest, Module,
+    ModuleCtx, ModuleError, ModulesConfig, ObjectResolver, ObjectSummary, Principal, PrincipalKind,
+    Problem, Registry, Role, Scopes, TxScope,
+};
+use uuid::Uuid;
+
+use stube::objects::{Api, ApiHandle, ResolveRequest, resolve};
+
+/// The title a resolver returns, by UUID; the tests fill it.
+static TITLES: Mutex<Vec<(Uuid, &'static str)>> = Mutex::new(Vec::new());
+
+fn has_title(id: Uuid) -> bool {
+    TITLES.lock().unwrap().iter().any(|(uuid, _)| *uuid == id)
+}
+
+fn summary(object_type: &'static str, id: &GlobalId) -> ObjectSummary {
+    ObjectSummary::new(
+        id.clone(),
+        object_type,
+        title_of(id.uuid()),
+        "file-text",
+        OffsetDateTime::UNIX_EPOCH,
+        format!("/{object_type}/{}", id.uuid()),
+    )
+}
+
+fn title_of(id: Uuid) -> String {
+    TITLES
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|(uuid, _)| *uuid == id)
+        .map_or_else(|| "Untitled".to_owned(), |(_, title)| (*title).to_owned())
+}
+
+/// A resolver that answers every id with its recorded title.
+struct Resolver(&'static str);
+
+impl ObjectResolver for Resolver {
+    fn object_type(&self) -> &'static str {
+        self.0
+    }
+
+    fn resolve<'a>(
+        &'a self,
+        _: &'a ModuleCtx,
+        _: &'a TxScope,
+        ids: &'a [GlobalId],
+    ) -> BoxFuture<'a, Result<Vec<ObjectSummary>, Problem>> {
+        Box::pin(async move {
+            Ok(ids
+                .iter()
+                .filter(|id| has_title(id.uuid()))
+                .map(|id| summary(self.0, id))
+                .collect())
+        })
+    }
+}
+
+/// The core's authorization built-ins.
+struct Core;
+
+impl Module for Core {
+    fn manifest(&self) -> Manifest {
+        Manifest::new(stube_sdk::CORE_ID, "0.1.0")
+            .contract("^1")
+            .capabilities(&[Capability::Authz])
+    }
+
+    fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
+        stube_authz::builtins::contribute(contributions)
+    }
+}
+
+/// A resolver that answers `not-found` for the whole batch when one id is missing; the
+/// core must retry the ids one at a time.
+struct Sticky;
+
+impl ObjectResolver for Sticky {
+    fn object_type(&self) -> &'static str {
+        "sticky/thing"
+    }
+
+    fn resolve<'a>(
+        &'a self,
+        _: &'a ModuleCtx,
+        _: &'a TxScope,
+        ids: &'a [GlobalId],
+    ) -> BoxFuture<'a, Result<Vec<ObjectSummary>, Problem>> {
+        Box::pin(async move {
+            if ids.iter().all(|id| has_title(id.uuid())) {
+                Ok(ids
+                    .iter()
+                    .map(|id| summary(self.object_type(), id))
+                    .collect())
+            } else {
+                Err(Problem::core(stube_sdk::CoreProblem::NotFound))
+            }
+        })
+    }
+}
+
+/// One test module with a resolver and an authorization type.
+struct TestModule {
+    module: &'static str,
+    object_type: &'static str,
+}
+
+impl Module for TestModule {
+    fn manifest(&self) -> Manifest {
+        Manifest::new(self.module, "0.1.0")
+            .contract("^1")
+            .capabilities(&[Capability::Authz])
+    }
+
+    fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
+        let (_, local) = self.object_type.split_once('/').unwrap();
+        contributions.add(
+            AuthzTypeDef::new(local)
+                .relation("viewer", [SubjectType::ACCOUNT])
+                .permission("view", ["viewer"])
+                .visibility("view"),
+        );
+        if self.object_type == "sticky/thing" {
+            contributions.add::<Box<dyn ObjectResolver>>(Box::new(Sticky));
+        } else {
+            contributions.add::<Box<dyn ObjectResolver>>(Box::new(Resolver(self.object_type)));
+        }
+        Ok(())
+    }
+}
+
+/// The core and the four test modules.
+fn registry() -> Registry {
+    let mut registry = Registry::default();
+    registry.provide(Capability::Authz);
+    registry.provide(Capability::Db);
+    registry.register_core(Box::new(Core)).unwrap();
+    for (module, object_type) in [
+        ("notes", "notes/note"),
+        ("contacts", "contacts/contact"),
+        ("music", "music/track"),
+        ("sticky", "sticky/thing"),
+    ] {
+        registry
+            .register(Box::new(TestModule {
+                module,
+                object_type,
+            }))
+            .unwrap();
+    }
+    registry
+}
+
+struct Fixture {
+    db: TestDb,
+    api: ApiHandle,
+    household: HouseholdId,
+    alice: Principal,
+    notes: &'static str,
+    contacts: &'static str,
+}
+
+/// Notes and contacts enabled, music compiled in but off by default.
+async fn fixture() -> Fixture {
+    let test_db = TestDb::new().await.unwrap();
+    let db = test_db.db().clone();
+    migrate(
+        &db,
+        &[
+            stube_db::core_migrations(),
+            stube_identity::migrations(),
+            stube_authz::migrations(),
+        ],
+    )
+    .await
+    .unwrap();
+    let household = Households::new(db.clone()).create("A").await.unwrap().id;
+    let alice = member(&db, household, "member").await;
+
+    let registry = registry();
+    let order = registry.resolve(&ModulesConfig::default()).unwrap();
+    let mut validators = Validators::new();
+    stube_authz::AuthzTypeValidator::register(&mut validators).unwrap();
+    let collected = contributions::collect(&order, &validators).unwrap();
+    let schema = Arc::new(
+        stube_authz::schema::compile(collected.contributions.get::<AuthzTypeDef>()).unwrap(),
+    );
+    let engine = Arc::new(stube_authz::engine::Engine::new(schema));
+    let authz: Arc<dyn stube_sdk::authz::Authz> = engine;
+    let modules: Arc<dyn stube_sdk::household_modules::HouseholdModules> =
+        Arc::new(stube_db::household_modules::HouseholdModulesStore::new(
+            db.clone(),
+            [
+                ("notes", true),
+                ("contacts", true),
+                ("music", false),
+                ("sticky", true),
+            ]
+            .map(|(id, default_enabled)| {
+                stube_db::household_modules::ModuleAvailability {
+                    id: id.to_owned(),
+                    default_enabled,
+                    instance_enabled: true,
+                }
+            }),
+        ));
+    let contributions = Arc::new(collected.contributions);
+    let api = Api::new(
+        Arc::clone(&contributions),
+        Arc::clone(&modules),
+        Arc::clone(&authz),
+        db.clone(),
+    );
+    let (keys, _) = KeyRing::generate(1).unwrap();
+    let sealer: Arc<dyn Sealer> = Arc::new(PgSealer::new(keys));
+    let cursors: Arc<dyn stube_sdk::Cursors> =
+        Arc::new(stube_gateway::SealedCursors::new(Arc::clone(&sealer)));
+    for (manifest, _) in order.iter() {
+        let ctx = ModuleCtxBuilder::new(
+            manifest,
+            serde_json::Value::Null,
+            ModuleMetrics::new(manifest.id, Arc::new(SharedMetrics::default())),
+        )
+        .sealer(Arc::clone(&sealer))
+        .household_modules(Arc::clone(&modules))
+        .cursors(Arc::clone(&cursors))
+        .service::<dyn stube_sdk::authz::Authz>(Capability::Authz, Arc::clone(&authz))
+        .build()
+        .unwrap();
+        api.register(&ctx);
+    }
+    let handle = ApiHandle::default();
+    handle.set(api);
+    Fixture {
+        db: test_db,
+        api: handle,
+        household,
+        alice,
+        notes: "notes/note",
+        contacts: "contacts/contact",
+    }
+}
+
+/// An account and membership with `role` in `household`.
+async fn member(db: &stube_db::Db, household: HouseholdId, role: &str) -> Principal {
+    let account = AccountId::new();
+    let mut tx = db.instance_tx().await.unwrap();
+    stube_sdk::db::sqlx::query(
+        "INSERT INTO core.accounts (id, kind, username, display_name, created_at) \
+         VALUES ($1, 'person', $2, 'Test', now())",
+    )
+    .bind(account.uuid())
+    .bind(format!("u{}", account.uuid().simple()))
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    stube_sdk::db::sqlx::query(
+        "INSERT INTO core.memberships (household_id, account_id, role, created_at) \
+         VALUES ($1, $2, $3, now())",
+    )
+    .bind(household)
+    .bind(account.uuid())
+    .bind(role)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    Principal::mint(PrincipalKind::User, Jti::new("test"), Scopes::default())
+        .with_account_id(account)
+        .with_household_id(household)
+        .with_membership_role(Role::Member)
+}
+
+/// A global ID of `type_name` (`<module>/<type>`) and `id`.
+fn gid(type_name: &str, id: Uuid) -> GlobalId {
+    let (module, ty) = type_name.split_once('/').unwrap();
+    GlobalId::from_parts(module, ty, id).unwrap()
+}
+
+/// Grants `alice` `view` on `object` through the test module's `viewer` relation.
+async fn share(fixture: &Fixture, object: GlobalId) {
+    let account = fixture.alice.account_id().unwrap();
+    let scope = TxScope::for_job(fixture.household, "test");
+    let mut tx = stube_db::ModuleTxSource::new(fixture.db.db().clone(), "core")
+        .unwrap()
+        .begin(&scope)
+        .await
+        .unwrap();
+    let notes = AuthzTypeDef::new("note")
+        .relation("viewer", [SubjectType::ACCOUNT])
+        .permission("view", ["viewer"])
+        .visibility("view");
+    let contacts = AuthzTypeDef::new("contact")
+        .relation("viewer", [SubjectType::ACCOUNT])
+        .permission("view", ["viewer"])
+        .visibility("view");
+    let sticky = AuthzTypeDef::new("thing")
+        .relation("viewer", [SubjectType::ACCOUNT])
+        .permission("view", ["viewer"])
+        .visibility("view");
+    let music = AuthzTypeDef::new("track")
+        .relation("viewer", [SubjectType::ACCOUNT])
+        .permission("view", ["viewer"])
+        .visibility("view");
+    let defs = [
+        ("notes", &notes),
+        ("contacts", &contacts),
+        ("sticky", &sticky),
+        ("music", &music),
+    ];
+    let schema = Arc::new(
+        stube_authz::schema::compile(
+            defs.into_iter().chain(
+                stube_authz::builtins::builtins()
+                    .iter()
+                    .map(|def| (stube_sdk::CORE_ID, def)),
+            ),
+        )
+        .unwrap(),
+    );
+    let engine = stube_authz::engine::Engine::new(schema);
+    engine
+        .write(
+            &mut tx,
+            &fixture.alice,
+            &[TupleWrite::permanent(TupleKey::new(
+                ObjectRef::from(&object),
+                "viewer",
+                stube_sdk::authz::SubjectRef::new("core/account", account.uuid()),
+            ))],
+            &[],
+        )
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+}
+
+fn request(ids: &[GlobalId]) -> ResolveRequest {
+    ResolveRequest {
+        ids: ids.iter().map(ToString::to_string).collect(),
+    }
+}
+
+#[tokio::test]
+async fn mixed_modules_in_request_order() {
+    let fixture = fixture().await;
+    let (note, contact) = (Uuid::now_v7(), Uuid::now_v7());
+    TITLES
+        .lock()
+        .unwrap()
+        .extend([(note, "A note"), (contact, "Ada Lovelace")]);
+    let (note, contact) = (gid(fixture.notes, note), gid(fixture.contacts, contact));
+    share(&fixture, note.clone()).await;
+    share(&fixture, contact.clone()).await;
+    let result = resolve(
+        &fixture.api,
+        &fixture.alice,
+        &request(&[contact.clone(), note.clone()]),
+    )
+    .await
+    .unwrap();
+
+    assert!(result.not_found.is_empty(), "nothing is missing");
+    assert_eq!(result.items.len(), 2);
+    assert_eq!(result.items[0].id, contact.to_string());
+    assert_eq!(result.items[0].type_name, fixture.contacts);
+    assert_eq!(result.items[1].id, note.to_string());
+    assert_eq!(result.items[1].type_name, fixture.notes);
+}
+
+#[tokio::test]
+async fn invisible_and_missing_are_indistinguishable() {
+    let fixture = fixture().await;
+    let hidden = gid(fixture.notes, Uuid::now_v7());
+    let missing = gid(fixture.notes, Uuid::now_v7());
+    // The missing id is viewable but its row is gone; the hidden id is not shared.
+    share(&fixture, missing.clone()).await;
+
+    let result = resolve(
+        &fixture.api,
+        &fixture.alice,
+        &request(&[hidden.clone(), missing.clone()]),
+    )
+    .await
+    .unwrap();
+
+    assert!(result.items.is_empty());
+    assert_eq!(
+        result.not_found,
+        [hidden.to_string(), missing.to_string()],
+        "an invisible and a missing id look the same"
+    );
+}
+
+#[tokio::test]
+async fn disabled_module_ids_are_not_found() {
+    let fixture = fixture().await;
+    let track = gid("music/track", Uuid::now_v7());
+    // Visible and resolvable, so only the enablement filter can hide it.
+    TITLES.lock().unwrap().push((track.uuid(), "A track"));
+    share(&fixture, track.clone()).await;
+
+    let result = resolve(
+        &fixture.api,
+        &fixture.alice,
+        &request(std::slice::from_ref(&track)),
+    )
+    .await
+    .unwrap();
+
+    assert!(result.items.is_empty());
+    assert_eq!(result.not_found, [track.to_string()]);
+}
+
+#[tokio::test]
+async fn too_many_or_malformed_ids_point_at_field() {
+    let fixture = fixture().await;
+    let too_many: Vec<String> = (0..=100)
+        .map(|_| gid(fixture.notes, Uuid::now_v7()).to_string())
+        .collect();
+    let error = resolve(
+        &fixture.api,
+        &fixture.alice,
+        &ResolveRequest { ids: too_many },
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error.type_uri(), "urn:stube:problem:validation");
+    let value = serde_json::to_value(&error).unwrap();
+    assert_eq!(value["errors"][0]["pointer"], "/ids");
+
+    let mut ids = vec![gid(fixture.notes, Uuid::now_v7()).to_string(); 4];
+    ids[3] = "stube:notes:note:xyz".to_owned();
+    let error = resolve(&fixture.api, &fixture.alice, &ResolveRequest { ids })
+        .await
+        .unwrap_err();
+    assert_eq!(error.type_uri(), "urn:stube:problem:validation");
+    let value = serde_json::to_value(&error).unwrap();
+    assert_eq!(value["errors"][0]["pointer"], "/ids/3");
+}
+
+#[tokio::test]
+async fn a_resolver_not_found_is_retried_per_id() {
+    let fixture = fixture().await;
+    let (known, missing) = (Uuid::now_v7(), Uuid::now_v7());
+    TITLES.lock().unwrap().push((known, "Sticky note"));
+    let (known, missing) = (gid("sticky/thing", known), gid("sticky/thing", missing));
+    share(&fixture, known.clone()).await;
+    share(&fixture, missing.clone()).await;
+
+    let result = resolve(
+        &fixture.api,
+        &fixture.alice,
+        &request(&[known.clone(), missing.clone()]),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(result.items.len(), 1, "{:?}", result.not_found);
+    assert_eq!(result.items[0].id, known.to_string());
+    assert_eq!(result.not_found, [missing.to_string()]);
+}

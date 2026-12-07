@@ -393,6 +393,87 @@ class Problem {
   };
 }
 
+/// The body of `POST /objects/resolve`.
+class ResolveRequest {
+  const ResolveRequest({required this.ids});
+
+  factory ResolveRequest.fromJson(Map<String, dynamic> json) => ResolveRequest(
+    ids: (json['ids'] as List<dynamic>).map((item) => item as String).toList(),
+  );
+
+  final List<String> ids;
+  Map<String, dynamic> toJson() => {'ids': ids.map((item) => item).toList()};
+}
+
+/// The answer of `POST /objects/resolve`.
+class ResolveResult {
+  const ResolveResult({required this.items, required this.notFound});
+
+  factory ResolveResult.fromJson(Map<String, dynamic> json) => ResolveResult(
+    items: (json['items'] as List<dynamic>)
+        .map((item) => SummaryDto.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    notFound: (json['not_found'] as List<dynamic>)
+        .map((item) => item as String)
+        .toList(),
+  );
+
+  final List<SummaryDto> items;
+  final List<String> notFound;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    'not_found': notFound.map((item) => item).toList(),
+  };
+}
+
+/// One resolved object.
+class SummaryDto {
+  const SummaryDto({
+    required this.deepLink,
+    required this.icon,
+    required this.id,
+    this.mime,
+    this.subtitle,
+    required this.title,
+    required this.type_,
+    required this.updatedAt,
+    this.webUrl,
+  });
+
+  factory SummaryDto.fromJson(Map<String, dynamic> json) => SummaryDto(
+    deepLink: json['deep_link'] as String,
+    icon: json['icon'] as String,
+    id: json['id'] as String,
+    mime: json['mime'] == null ? null : json['mime'] as String,
+    subtitle: json['subtitle'] == null ? null : json['subtitle'] as String,
+    title: json['title'] as String,
+    type_: json['type'] as String,
+    updatedAt: json['updated_at'] as String,
+    webUrl: json['web_url'] == null ? null : json['web_url'] as String,
+  );
+
+  final String deepLink;
+  final String icon;
+  final String id;
+  final String? mime;
+  final String? subtitle;
+  final String title;
+  final String type_;
+  final String updatedAt;
+  final String? webUrl;
+  Map<String, dynamic> toJson() => {
+    'deep_link': deepLink,
+    'icon': icon,
+    'id': id,
+    if (mime != null) 'mime': mime!,
+    if (subtitle != null) 'subtitle': subtitle!,
+    'title': title,
+    'type': type_,
+    'updated_at': updatedAt,
+    if (webUrl != null) 'web_url': webUrl!,
+  };
+}
+
 /// The body of `PUT /household/modules/{id}`.
 class Toggle {
   const Toggle({required this.enabled});

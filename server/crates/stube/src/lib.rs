@@ -6,6 +6,7 @@ mod ctx;
 pub mod discovery;
 pub mod household_modules;
 pub mod metrics;
+pub mod objects;
 pub mod server;
 pub mod startup;
 pub mod telemetry;

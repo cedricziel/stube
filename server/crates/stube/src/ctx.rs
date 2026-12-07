@@ -49,6 +49,8 @@ pub(crate) struct SharedServices {
     pub(crate) event_types: Arc<EventTypes>,
     /// The object content service, for modules declaring `blobs`.
     pub(crate) content: ContentService,
+    /// The object resolver service behind `POST /objects/resolve`.
+    pub(crate) objects: crate::objects::Api,
 }
 
 /// What the host derives from every module's contributions and hands to [`shared_services`].
@@ -122,6 +124,12 @@ pub(crate) fn shared_services(
         Arc::clone(&sealer),
         Arc::new(AuthzEpoch::new(Arc::clone(&authz))),
     ));
+    let objects = crate::objects::Api::new(
+        Arc::clone(&contributions),
+        Arc::clone(&household_modules),
+        Arc::clone(&authz),
+        db.clone(),
+    );
     let content = ContentService::new(
         contributions,
         &registry.manifests(),
@@ -144,6 +152,7 @@ pub(crate) fn shared_services(
         changes,
         event_types,
         content,
+        objects,
     }
 }
 
@@ -317,6 +326,7 @@ mod tests {
                 &stube_blobs::api::BlobsApiHandle::default(),
                 &crate::household_modules::ApiHandle::default(),
                 &stube_authz::http::ApiHandle::default(),
+                &crate::objects::ApiHandle::default(),
                 stube_blobs::BlobsConfig::default().max_upload_size.0,
             )))
             .unwrap();
@@ -339,8 +349,15 @@ mod tests {
         let household_modules: Arc<dyn stube_sdk::household_modules::HouseholdModules> =
             store.clone();
         let shared_metrics = SharedMetrics::default();
+        let contributions = Arc::new(collected.contributions);
+        let objects = crate::objects::Api::new(
+            Arc::clone(&contributions),
+            Arc::clone(&household_modules),
+            Arc::clone(&authz),
+            db.clone(),
+        );
         let content = stube_blobs::ContentService::new(
-            Arc::new(collected.contributions),
+            contributions,
             &registry.manifests(),
             Arc::clone(&household_modules),
             Arc::clone(&authz),
@@ -361,6 +378,7 @@ mod tests {
             changes: changes(Arc::clone(&authz)),
             event_types: Arc::new(event_types),
             content,
+            objects,
         };
 
         let ctx = super::module_ctx(&Notes.manifest(), serde_json::Value::Null, &services).unwrap();
@@ -515,8 +533,15 @@ mod tests {
         let household_modules: Arc<dyn stube_sdk::household_modules::HouseholdModules> =
             store.clone();
         let shared_metrics = SharedMetrics::default();
+        let contributions = Arc::new(collected.contributions);
+        let objects = crate::objects::Api::new(
+            Arc::clone(&contributions),
+            Arc::clone(&household_modules),
+            Arc::clone(&authz),
+            db.clone(),
+        );
         let content = stube_blobs::ContentService::new(
-            Arc::new(collected.contributions),
+            contributions,
             &registry.manifests(),
             Arc::clone(&household_modules),
             Arc::clone(&authz),
@@ -538,6 +563,7 @@ mod tests {
             // This test declares no event types.
             event_types: Arc::new(stube_jobs::events::EventTypes::default()),
             content,
+            objects,
         };
         let scope = TxScope::for_job(h, "test");
 

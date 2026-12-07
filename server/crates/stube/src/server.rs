@@ -52,6 +52,9 @@ pub struct Loaded {
     /// Filled with the authorization engine once the core started; the
     /// authorization routes answer `not-ready` until then.
     authz_http: stube_authz::http::ApiHandle,
+    /// Filled with the object resolvers once the core started; the resolve route
+    /// answers `not-ready` until then.
+    objects: crate::objects::ApiHandle,
     /// The `[server.cors]` section.
     cors: stube_gateway::CorsConfig,
     /// The gateway's rate limits, from `[server.rate_limit]`.
@@ -142,8 +145,8 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
     // Read by the audit prune (authorization group 14); validated now.
     config.section::<stube_authz::AuthzConfig>(stube_authz::AuthzConfig::SECTION)?;
 
-    let (registry, identity_api, manifest, blobs_api, household_modules, authz_http) =
-        registry_with_core(modules, blobs.max_upload_size.0)?;
+    let (registry, handles) = registry_with_core(modules, blobs.max_upload_size.0)?;
+    let (identity_api, manifest, blobs_api, household_modules, authz_http, objects) = handles;
     let order = registry.resolve(&modules_config)?;
     let collected =
         contributions::collect(&order, &validators()).map_err(LoadError::Contributions)?;
@@ -170,6 +173,7 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
         blobs_api,
         household_modules,
         authz_http,
+        objects,
         cors: cors_policy,
         limits,
         web,
@@ -240,22 +244,22 @@ fn module_configs(
     Ok((modules_config, module_sections))
 }
 
+/// The handles the core's routes answer from.
+type CoreHandles = (
+    stube_identity::api::ApiHandle,
+    stube_web::manifest::ManifestHandle,
+    stube_blobs::api::BlobsApiHandle,
+    crate::household_modules::ApiHandle,
+    stube_authz::http::ApiHandle,
+    crate::objects::ApiHandle,
+);
+
 /// A registry with the core's capabilities provided and its pseudo-module registered,
 /// plus the handles the core's routes answer from, ready for `modules`.
 fn registry_with_core(
     modules: Vec<Box<dyn Module>>,
     blobs_max: u64,
-) -> Result<
-    (
-        Registry,
-        stube_identity::api::ApiHandle,
-        stube_web::manifest::ManifestHandle,
-        stube_blobs::api::BlobsApiHandle,
-        crate::household_modules::ApiHandle,
-        stube_authz::http::ApiHandle,
-    ),
-    stube_sdk::RegistryError,
-> {
+) -> Result<(Registry, CoreHandles), stube_sdk::RegistryError> {
     let mut registry = Registry::default();
     registry.provide(Capability::Db);
     registry.provide(Capability::Authz);
@@ -266,12 +270,14 @@ fn registry_with_core(
     let blobs_api = stube_blobs::api::BlobsApiHandle::default();
     let household_modules = crate::household_modules::ApiHandle::default();
     let authz_http = stube_authz::http::ApiHandle::default();
+    let objects = crate::objects::ApiHandle::default();
     registry.register_core(Box::new(core_module(
         &identity_api,
         &manifest,
         &blobs_api,
         &household_modules,
         &authz_http,
+        &objects,
         blobs_max,
     )))?;
     for module in modules {
@@ -279,11 +285,14 @@ fn registry_with_core(
     }
     Ok((
         registry,
-        identity_api,
-        manifest,
-        blobs_api,
-        household_modules,
-        authz_http,
+        (
+            identity_api,
+            manifest,
+            blobs_api,
+            household_modules,
+            authz_http,
+            objects,
+        ),
     ))
 }
 
@@ -317,7 +326,7 @@ fn with_mcp(
 /// two owners define with different content.
 pub fn openapi_document(modules: Vec<Box<dyn Module>>, version: &str) -> Result<String, LoadError> {
     // The body limit a route declares never shapes the document.
-    let (registry, _, _, _, _, _) = registry_with_core(
+    let (registry, _) = registry_with_core(
         modules,
         stube_blobs::BlobsConfig::default().max_upload_size.0,
     )?;
@@ -336,6 +345,7 @@ pub(crate) fn core_module(
     blobs_api: &stube_blobs::api::BlobsApiHandle,
     household_modules: &crate::household_modules::ApiHandle,
     authz_http: &stube_authz::http::ApiHandle,
+    objects: &crate::objects::ApiHandle,
     blobs_max: u64,
 ) -> CoreModule {
     CoreModule::new()
@@ -349,6 +359,7 @@ pub(crate) fn core_module(
             "household-modules",
             crate::household_modules::contribute(household_modules),
         )
+        .with_part("objects", crate::objects::contribute(objects))
         .with_part("mcp", stube_mcp::contribute)
 }
 
@@ -419,6 +430,7 @@ pub async fn serve(
         blobs_api,
         household_modules,
         authz_http,
+        objects,
         cors: cors_policy,
         limits,
         web,
@@ -486,6 +498,7 @@ pub async fn serve(
     authz_http.set(stube_authz::http::Api::new(Arc::clone(
         &services.authz_engine,
     )));
+    objects.set(services.objects.clone());
     manifest.start(services.db.clone(), manifest_build);
     let mut started = Vec::new();
     let identity = (&core, &identity_config, (&identity_pages, &identity_api));
@@ -1058,6 +1071,7 @@ async fn start_module(
 ) -> Result<ModuleCtx, StartupError> {
     let section = sections.get(manifest.id).cloned().unwrap_or(Value::Null);
     let ctx = crate::ctx::module_ctx(manifest, section, services)?;
+    services.objects.register(&ctx);
     module
         .start(ctx.clone())
         .await

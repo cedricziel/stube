@@ -383,6 +383,106 @@
         ],
         "type": "object"
       },
+      "ResolveRequest": {
+        "additionalProperties": false,
+        "description": "The body of `POST /objects/resolve`.",
+        "properties": {
+          "ids": {
+            "description": "1 to 100 global IDs of any module.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "ids"
+        ],
+        "type": "object"
+      },
+      "ResolveResult": {
+        "description": "The answer of `POST /objects/resolve`.",
+        "properties": {
+          "items": {
+            "description": "The objects the caller may view, in request order.",
+            "items": {
+              "$ref": "#/components/schemas/SummaryDto"
+            },
+            "type": "array"
+          },
+          "not_found": {
+            "description": "Every other ID, in request order.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "not_found"
+        ],
+        "type": "object"
+      },
+      "SummaryDto": {
+        "description": "One resolved object.",
+        "properties": {
+          "deep_link": {
+            "description": "The client route that opens the object.",
+            "type": "string"
+          },
+          "icon": {
+            "description": "An icon name from the shared set.",
+            "type": "string"
+          },
+          "id": {
+            "description": "The object's global ID.",
+            "type": "string"
+          },
+          "mime": {
+            "description": "The media type, when the object has content.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "subtitle": {
+            "description": "A secondary line.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "description": "The title to show.",
+            "type": "string"
+          },
+          "type": {
+            "description": "Its object type, e.g. `files/file`.",
+            "type": "string"
+          },
+          "updated_at": {
+            "description": "When the object last changed, as RFC 3339.",
+            "type": "string"
+          },
+          "web_url": {
+            "description": "The absolute web URL, when one exists.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "title",
+          "icon",
+          "updated_at",
+          "deep_link"
+        ],
+        "type": "object"
+      },
       "Toggle": {
         "additionalProperties": false,
         "description": "The body of `PUT /household/modules/{id}`.",
@@ -3969,6 +4069,83 @@
           {
             "oidc": [
               "core:write"
+            ]
+          }
+        ],
+        "tags": [
+          "core"
+        ]
+      }
+    },
+    "/api/v1/objects/resolve": {
+      "post": {
+        "operationId": "resolveObjects",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResolveResult"
+                }
+              }
+            },
+            "description": "The summaries and the ids that are not visible"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "core:read"
             ]
           }
         ],
