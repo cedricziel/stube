@@ -12,8 +12,10 @@ pub mod crypto;
 pub mod egress;
 pub mod household;
 pub mod invitations;
+pub mod join_rules;
 pub mod oauth;
 pub mod pages;
+pub mod service_accounts;
 pub mod tokens;
 pub mod web;
 
@@ -23,7 +25,7 @@ use stube_db::migrate::MigrationSource;
 use stube_sdk::Migration;
 
 /// The migrations of `core/identity`, applied after `core/db`.
-const MIGRATIONS: [Migration; 10] = [
+const MIGRATIONS: [Migration; 11] = [
     Migration {
         version: 1,
         name: "accounts",
@@ -73,6 +75,11 @@ const MIGRATIONS: [Migration; 10] = [
         version: 10,
         name: "app_passwords",
         sql: include_str!("../migrations/0010_app_passwords.sql"),
+    },
+    Migration {
+        version: 11,
+        name: "household_join_rules",
+        sql: include_str!("../migrations/0011_household_join_rules.sql"),
     },
 ];
 

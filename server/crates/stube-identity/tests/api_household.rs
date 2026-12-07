@@ -479,3 +479,52 @@ async fn instance_admin_token_is_household_required() {
         );
     }
 }
+
+/// An entry of the recovery audit: `issued_by` issued a link for `account`.
+async fn recovery_entry(f: &Fixture, account: AccountId, issued_by: AccountId) {
+    let mut tx = f.db().instance_tx().await.unwrap();
+    sqlx::query(
+        "INSERT INTO core.recovery_audit (id, account_id, issued_by, issued_at) \
+         VALUES ($1, $2, $3, now())",
+    )
+    .bind(uuid::Uuid::now_v7())
+    .bind(account)
+    .bind(issued_by)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+}
+
+#[tokio::test]
+async fn owner_sees_recovery_audit() {
+    let f = Fixture::new().await;
+    let home = Home::new(&f).await;
+    let api = f.api().await;
+    let owner = home.as_(&f, home.owner, Role::Owner);
+    recovery_entry(&f, home.member, home.owner).await;
+
+    let listed = api.get(&owner, "/household/audit/recoveries").await;
+
+    assert_eq!(listed.status, StatusCode::OK, "{}", listed.text);
+    let items = listed.body["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "{}", listed.text);
+    assert_eq!(items[0]["account"]["display_name"], "mia");
+    assert_eq!(items[0]["issued_by"]["display_name"], "olga");
+    assert!(items[0]["used_at"].is_null());
+    assert!(items[0]["issued_at"].is_string());
+}
+
+#[tokio::test]
+async fn member_cannot_read_recovery_audit() {
+    let f = Fixture::new().await;
+    let home = Home::new(&f).await;
+    let api = f.api().await;
+    let member = home.as_(&f, home.member, Role::Member);
+    recovery_entry(&f, home.member, home.owner).await;
+
+    let refused = api.get(&member, "/household/audit/recoveries").await;
+
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.text);
+    assert_eq!(refused.problem(), "urn:stube:problem:forbidden");
+}

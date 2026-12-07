@@ -148,9 +148,9 @@ Requires: authorization group 7 ("Membership hooks, wiring and performance gate"
 
 Requires: authorization group 7 ("Membership hooks, wiring and performance gate")
 
-- [ ] 23.1 Join rules API (`manage_join_rules`); prove with `tests/api_join_rules.rs::new_rule_is_pending` and `tests/api_join_rules.rs::member_is_403`
-- [ ] 23.2 Service accounts API (`manage_service_accounts`, `ReplaySealed`) including secret rotation; prove with `tests/api_service_accounts.rs::retried_create_returns_same_secret` and `tests/api_service_accounts.rs::member_is_403`
-- [ ] 23.3 `GET /household/audit/recoveries` (`view_audit`); prove with `tests/api_household.rs::owner_sees_recovery_audit` and `tests/api_household.rs::member_cannot_read_recovery_audit`
+- [x] 23.1 Join rules API (`manage_join_rules`); prove with `tests/api_join_rules.rs::new_rule_is_pending` and `tests/api_join_rules.rs::member_is_403`
+- [x] 23.2 Service accounts API (`manage_service_accounts`, `ReplaySealed`) including secret rotation; prove with `tests/api_service_accounts.rs::retried_create_returns_same_secret` and `tests/api_service_accounts.rs::member_is_403`
+- [x] 23.3 `GET /household/audit/recoveries` (`view_audit`); prove with `tests/api_household.rs::owner_sees_recovery_audit` and `tests/api_household.rs::member_cannot_read_recovery_audit`
 
 ## 24. `/api/v1/admin` instance administration
 

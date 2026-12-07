@@ -53,7 +53,96 @@ pub(super) fn routes() -> Vec<Route> {
             "removeHouseholdMember",
             delete(remove_member),
         ),
+        (
+            Method::GET,
+            "/household/audit/recoveries",
+            "listRecoveryAudit",
+            get(recovery_audit),
+        ),
     ]
+}
+
+/// Something the recovery audit names for display.
+#[derive(Serialize)]
+struct NamedBody {
+    id: AccountId,
+    display_name: String,
+}
+
+/// One entry of `GET /household/audit/recoveries`.
+#[derive(Serialize)]
+struct RecoveryBody {
+    id: uuid::Uuid,
+    account: Option<NamedBody>,
+    issued_by: Option<NamedBody>,
+    #[serde(with = "time::serde::rfc3339")]
+    issued_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339::option")]
+    used_at: Option<OffsetDateTime>,
+}
+
+type RecoveryRow = (
+    uuid::Uuid,
+    uuid::Uuid,
+    Option<String>,
+    uuid::Uuid,
+    Option<String>,
+    OffsetDateTime,
+    Option<OffsetDateTime>,
+);
+
+/// `GET /household/audit/recoveries`: the recovery links an instance admin issued for an
+/// account that is (or was) a member of this household (design.md §3, `accounts` spec).
+async fn recovery_audit(
+    State(ctx): State<ModuleCtx>,
+    Extension(handle): Extension<ApiHandle>,
+    principal: Principal,
+) -> Result<Json<Value>, Problem> {
+    let household = authorize(&ctx, &principal, "view_audit").await?;
+    let mut tx = handle
+        .get()?
+        .db
+        .instance_tx()
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+    let rows: Vec<RecoveryRow> = sqlx::query_as(
+        "SELECT r.id, r.account_id, a.display_name, r.issued_by, i.display_name, \
+                r.issued_at, r.used_at \
+         FROM core.recovery_audit r \
+         LEFT JOIN core.accounts a ON a.id = r.account_id \
+         LEFT JOIN core.accounts i ON i.id = r.issued_by \
+         WHERE r.account_id IN (SELECT account_id FROM core.memberships WHERE household_id = $1) \
+         ORDER BY r.issued_at DESC, r.id DESC",
+    )
+    .bind(household)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    tx.commit()
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+    let named = |id: uuid::Uuid, display_name: Option<String>| {
+        display_name.and_then(|display_name| {
+            AccountId::from_uuid(id)
+                .ok()
+                .map(|id| NamedBody { id, display_name })
+        })
+    };
+    let items: Vec<RecoveryBody> = rows
+        .into_iter()
+        .map(
+            |(id, account, account_name, issued_by, issuer_name, issued_at, used_at)| {
+                RecoveryBody {
+                    id,
+                    account: named(account, account_name),
+                    issued_by: named(issued_by, issuer_name),
+                    issued_at,
+                    used_at,
+                }
+            },
+        )
+        .collect();
+    Ok(Json(json!({"items": items, "next_cursor": null})))
 }
 
 #[derive(Serialize)]
