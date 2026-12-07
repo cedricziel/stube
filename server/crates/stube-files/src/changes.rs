@@ -27,6 +27,10 @@ pub const MAX_PER_TRANSACTION: usize = 500;
 /// The page size when the client sends no `max_changes`.
 const DEFAULT_MAX_CHANGES: u32 = 500;
 
+/// The largest page a request may ask for: reading the whole change log in one response
+/// would hold the household's rows in memory for a value the client chooses.
+const MAX_PAGE: u32 = 1_000;
+
 /// The permission a caller needs on a space root to read its changes.
 const VIEW: &str = "view";
 
@@ -288,7 +292,10 @@ async fn changes_route(
         .since
         .ok_or_else(|| Problem::validation([FieldError::new("/since", "is required")]))?;
     let state = SyncState::new(since);
-    let max_changes = query.max_changes.unwrap_or(DEFAULT_MAX_CHANGES);
+    let max_changes = query
+        .max_changes
+        .unwrap_or(DEFAULT_MAX_CHANGES)
+        .min(MAX_PAGE);
     let scope = TxScope::from_principal(&principal)?;
     let mut tx = ctx.begin(&scope).await?;
     let set = changes_in(&ctx, &mut tx, &principal, space, &state, max_changes).await?;
