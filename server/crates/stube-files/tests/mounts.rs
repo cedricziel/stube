@@ -380,6 +380,47 @@ async fn trash_external_file_is_read_only() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn restore_into_mount_is_read_only() {
+    let world = World::new(&["*"]).await;
+    let folder = folder_of(&world.attach().await);
+    // An external entry with the restored name already shows beside the mount, which must
+    // not change the answer: the guard runs before name resolution.
+    world.external_file(folder, "Restored").await;
+    let trashed = {
+        let mut tx = begin(world.db.db(), world.household).await;
+        let id =
+            common::linked_folder(&mut tx, &world.owner, world.space, world.root, "Restored").await;
+        sqlx::query(
+            "UPDATE m_files.nodes SET trashed_at = now(), trashed_by = $2, \
+               trash_parent_id = $3, trash_name = 'Restored' \
+             WHERE household_id = core.current_household() AND id = $1",
+        )
+        .bind(id)
+        .bind(world.owner.account_id().unwrap().uuid())
+        .bind(world.root)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        id
+    };
+    let app = world.app(world.owner.clone());
+
+    let (status, body) = call(
+        app,
+        Method::POST,
+        &format!("/api/files/v1/trash/{trashed}/restore"),
+        TOKEN,
+        None,
+        Some(&json!({ "parent": folder_gid(folder) }).to_string()),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(problem_type(&body), "urn:stube:problem:files:read-only");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn move_out_of_mount_is_read_only() {
     let world = World::new(&["*"]).await;
     let folder = folder_of(&world.attach().await);
