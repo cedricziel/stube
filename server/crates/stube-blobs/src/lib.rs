@@ -1,9 +1,11 @@
 //! Content-addressed blob storage for the Stube core (blob-storage change): the
-//! `[blobs]` configuration, the storage backend and the object layout.
+//! `[blobs]` configuration, the storage backend, the object layout and the object
+//! content service.
 
 pub mod api;
 pub mod backend;
 pub mod config;
+pub mod content;
 pub mod handle;
 pub mod layout;
 pub mod read;
@@ -15,6 +17,7 @@ pub mod usage;
 
 pub use backend::{Backend, BackendError};
 pub use config::{BlobsConfig, BlobsConfigError};
+pub use content::ContentService;
 use stube_db::migrate::MigrationSource;
 use stube_sdk::{Contributions, Migration, ModuleError};
 

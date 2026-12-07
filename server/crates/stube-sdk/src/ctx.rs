@@ -362,9 +362,11 @@ impl ModuleCtx {
     /// # Errors
     ///
     /// [`CapabilityError::NotDeclared`] unless the manifest declares `blobs`;
-    /// [`CapabilityError::WrongType`] when the host provided no content service.
+    /// [`CapabilityError::WrongType`] when the host provided no content service (which
+    /// [`ModuleCtxBuilder::build`] refuses).
     pub fn content(&self) -> Result<&dyn Content, CapabilityError> {
         let capability = self.require(Capability::Blobs)?;
+        // `build` refuses a `blobs` module without a content service.
         self.0.content.as_deref().ok_or(CapabilityError::WrongType {
             module: self.0.module,
             capability,
@@ -641,8 +643,9 @@ impl ModuleCtxBuilder {
     /// # Errors
     ///
     /// [`MissingService`] for the first declared capability without a service,
-    /// or for `sealer`, `household_modules` or `cursors` when that service was
-    /// not registered.
+    /// for `content` when the module declares `blobs` without a content service, or
+    /// for `sealer`, `household_modules` or `cursors` when that service was not
+    /// registered.
     pub fn build(self) -> Result<ModuleCtx, MissingService> {
         if let Some(missing) = self
             .inner
@@ -653,6 +656,14 @@ impl ModuleCtxBuilder {
             return Err(MissingService {
                 module: self.inner.module,
                 capability: missing,
+            });
+        }
+        if self.inner.services.contains_key(Capability::Blobs.name())
+            && self.inner.content.is_none()
+        {
+            return Err(MissingService {
+                module: self.inner.module,
+                capability: "content",
             });
         }
         if self.inner.sealer.is_none() {
@@ -879,6 +890,7 @@ mod tests {
             .capabilities(&[Capability::Blobs]);
         let ctx = ModuleCtxBuilder::new(&manifest, serde_json::Value::Null, metrics("notes"))
             .service::<dyn Named>(Capability::Blobs, Arc::new(MemoryBlobs))
+            .content(Arc::new(NoContent))
             .sealer(test_sealer())
             .household_modules(test_household_modules())
             .cursors(test_cursors())
@@ -1394,6 +1406,29 @@ mod tests {
                 .capabilities(&[Capability::Blobs]),
         );
         assert!(ctx.content().is_ok());
+    }
+
+    #[test]
+    fn blobs_without_content_service_fails_build() {
+        let manifest = Manifest::new("photos", "0.1.0")
+            .contract("^1")
+            .capabilities(&[Capability::Blobs]);
+
+        let error = ModuleCtxBuilder::new(&manifest, serde_json::Value::Null, metrics("photos"))
+            .service::<dyn Blobs>(Capability::Blobs, Arc::new(BoundBlobs("photos")))
+            .sealer(test_sealer())
+            .household_modules(test_household_modules())
+            .cursors(test_cursors())
+            .build()
+            .unwrap_err();
+
+        assert_eq!(
+            error,
+            MissingService {
+                module: "photos",
+                capability: "content",
+            }
+        );
     }
 
     #[tokio::test]

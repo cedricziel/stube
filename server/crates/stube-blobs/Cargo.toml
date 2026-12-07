@@ -41,9 +41,11 @@ uuid.workspace = true
 stube-blobs = { path = ".", features = ["testing"] }
 async-trait = "0.1.92"
 bytes = "1.12.2"
+http = "1.6.0"
 serde_json.workspace = true
 sqlx = { workspace = true, features = ["postgres", "runtime-tokio", "time", "uuid"] }
 stube-db = { workspace = true, features = ["testing"] }
+stube-gateway.workspace = true
 tempfile = "3.27.0"
 tokio = { version = "1.54.1", features = ["macros", "rt", "rt-multi-thread"] }
 

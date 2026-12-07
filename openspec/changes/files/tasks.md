@@ -14,10 +14,10 @@ Requires: core-foundation group 5 ("Contributions registry and core pseudo-modul
 
 Requires: authorization group 4 ("Check evaluation"), jobs-and-events group 1 ("Contracts in stube-sdk"), core-foundation group 16 ("Household modules: storage and service (`stube-sdk`, `stube-db`)").
 
-- [ ] 2.1 Implement the `Content` service in `stube-blobs` (source lookup, module enablement, household binding) and register it in `stube`; prove with `content_read_unknown_type_is_not_found`, `content_read_of_disabled_module_is_not_found` and `content_read_never_crosses_households`
-- [ ] 2.2 Implement actor authorization (principal `view`; job and event actors need a declared subscriber for the type's events); prove with `principal_without_view_gets_not_found`, `job_of_module_without_subscriber_gets_forbidden` and `job_of_subscribing_module_reads_bytes`
-- [ ] 2.3 Map source errors and ranges; prove with `range_beyond_size_maps_to_range_not_satisfiable` and `source_internal_error_maps_to_internal`
-- [ ] 2.4 Update `.claude/skills/stube-module/SKILL.md` (contribution table gains `ContentSource`, services gain `ctx.content()`) and `.claude/skills/stube-core-extension/SKILL.md` if its patterns list changes; prove with `make spec-check` passing
+- [x] 2.1 Implement the `Content` service in `stube-blobs` (source lookup, module enablement, household binding) and register it in `stube`; prove with `content_read_unknown_type_is_not_found`, `content_read_of_disabled_module_is_not_found` and `content_read_never_crosses_households`
+- [x] 2.2 Implement actor authorization (principal `view`; job and event actors need a declared subscriber for the type's events); prove with `principal_without_view_gets_not_found`, `job_of_module_without_subscriber_gets_forbidden` and `job_of_subscribing_module_reads_bytes`
+- [x] 2.3 Map source errors and ranges; prove with `range_beyond_size_maps_to_range_not_satisfiable` and `source_internal_error_maps_to_internal`
+- [x] 2.4 Update `.claude/skills/stube-module/SKILL.md` (contribution table gains `ContentSource`, services gain `ctx.content()`) and `.claude/skills/stube-core-extension/SKILL.md` if its patterns list changes; prove with `make spec-check` passing
 
 ## 3. Files crate scaffold, manifest and configuration
 

@@ -3722,6 +3722,7 @@ dependencies = [
  "sqlx",
  "stube-blobs",
  "stube-db",
+ "stube-gateway",
  "stube-sdk",
  "tempfile",
  "thiserror 2.0.21",

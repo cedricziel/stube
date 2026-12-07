@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use serde_json::Value;
 use stube_authz::engine::Engine;
+use stube_blobs::ContentService;
 use stube_db::ModuleTxSource;
 use stube_db::household_modules::{HouseholdModulesStore, ModuleAvailability};
 use stube_gateway::{AuthzEpoch, PgChanges, SealedCursors};
@@ -39,6 +40,8 @@ pub(crate) struct SharedServices {
     pub(crate) changes: Arc<dyn Changes>,
     /// Every declared event type, for the `events` service of modules declaring `events`.
     pub(crate) event_types: Arc<EventTypes>,
+    /// The object content service, for modules declaring `blobs`.
+    pub(crate) content: ContentService,
 }
 
 /// What the host derives from every module's contributions and hands to [`shared_services`].
@@ -47,10 +50,14 @@ pub(crate) struct Engines {
     pub(crate) authz: Engine,
     /// Every declared event type, for the `events` service of modules declaring `events`.
     pub(crate) event_types: EventTypes,
+    /// Every module's contributions, which the content service reads its sources and
+    /// subscribers from.
+    pub(crate) contributions: Arc<AllContributions>,
 }
 
 /// Builds the services for the modules in `registry` from what core startup built: the
-/// household-module store needs every compiled-in module and whether the instance enables it.
+/// household-module store needs every compiled-in module and whether the instance enables
+/// it, and the content service needs the `contributions`.
 pub(crate) fn shared_services(
     started: crate::startup::Started,
     registry: &Registry,
@@ -59,7 +66,11 @@ pub(crate) fn shared_services(
     engines: Engines,
 ) -> SharedServices {
     let crate::startup::Started { db, sealer, blobs } = started;
-    let Engines { authz, event_types } = engines;
+    let Engines {
+        authz,
+        event_types,
+        contributions,
+    } = engines;
     let metrics = metrics.shared();
     let sealer: Arc<dyn Sealer> = Arc::new(sealer);
     let cursors: Arc<dyn Cursors> = Arc::new(SealedCursors::new(Arc::clone(&sealer)));
@@ -74,21 +85,30 @@ pub(crate) fn shared_services(
             default_enabled: manifest.default_enabled,
             instance_enabled: modules_config.is_enabled(manifest.id),
         });
+    let household_modules: Arc<dyn HouseholdModules> =
+        Arc::new(HouseholdModulesStore::new(db.clone(), availability));
     let authz: Arc<dyn Authz> = Arc::new(authz);
     let changes = Arc::new(PgChanges::new(
         Arc::clone(&sealer),
         Arc::new(AuthzEpoch::new(Arc::clone(&authz))),
     ));
+    let content = ContentService::new(
+        contributions,
+        Arc::clone(&household_modules),
+        Arc::clone(&authz),
+        db.clone(),
+    );
     SharedServices {
-        household_modules: Arc::new(HouseholdModulesStore::new(db.clone(), availability)),
         db,
         sealer,
+        household_modules,
         metrics,
         authz,
         cursors,
         blobs,
         changes,
         event_types: Arc::new(event_types),
+        content,
     }
 }
 
@@ -127,6 +147,8 @@ pub(crate) fn module_ctx(
     .cursors(Arc::clone(&services.cursors))
     // Kept only when the manifest declares `db`.
     .changes(Arc::clone(&services.changes))
+    // Kept only when the manifest declares `blobs`.
+    .content(services.content.bind(manifest.id))
     // Registered only when the manifest declares `authz`.
     .service::<dyn Authz>(Capability::Authz, Arc::clone(&services.authz))
     // Registered only when the manifest declares `blobs`: a handle bound to this module,
@@ -156,7 +178,10 @@ pub(crate) fn module_ctx(
             Arc::new(ModuleTxSource::new(services.db.clone(), manifest.id)?);
         builder = builder.tx_source(source);
     }
-    Ok(builder.build()?)
+    let ctx = builder.build()?;
+    // Its content sources open in this context.
+    services.content.register(&ctx);
+    Ok(ctx)
 }
 
 #[cfg(test)]
@@ -265,8 +290,16 @@ mod tests {
             .get(stube_jobs::events::DEAD_LETTERED)
             .expect("the core declares `job.dead-lettered`");
         assert_eq!(dead_lettered.module, stube_sdk::CORE_ID);
+        let household_modules: Arc<dyn stube_sdk::household_modules::HouseholdModules> =
+            Arc::new(HouseholdModulesStore::new(db.clone(), []));
+        let content = stube_blobs::ContentService::new(
+            Arc::new(collected.contributions),
+            Arc::clone(&household_modules),
+            Arc::clone(&authz),
+            db.clone(),
+        );
         let services = super::SharedServices {
-            household_modules: Arc::new(HouseholdModulesStore::new(db.clone(), [])),
+            household_modules,
             db: db.clone(),
             sealer: Arc::new(NoSealer),
             metrics: Arc::new(SharedMetrics::default()),
@@ -275,6 +308,7 @@ mod tests {
             blobs: blob_store(&db, &staging),
             changes: changes(Arc::clone(&authz)),
             event_types: Arc::new(event_types),
+            content,
         };
 
         let ctx = super::module_ctx(&Notes.manifest(), serde_json::Value::Null, &services).unwrap();
@@ -396,14 +430,21 @@ mod tests {
         .unwrap();
         let h = Households::new(db.clone()).create("H").await.unwrap().id;
         let staging = tempfile::tempdir().unwrap();
-        let authz: Arc<dyn stube_sdk::authz::Authz> = {
-            let registry = Registry::default();
-            let order = registry.resolve(&ModulesConfig::default()).unwrap();
-            let collected = contributions::collect(&order, &Validators::new()).unwrap();
-            Arc::new(super::authz_engine(&collected.contributions).unwrap())
-        };
+        let registry = Registry::default();
+        let order = registry.resolve(&ModulesConfig::default()).unwrap();
+        let collected = contributions::collect(&order, &Validators::new()).unwrap();
+        let authz: Arc<dyn stube_sdk::authz::Authz> =
+            Arc::new(super::authz_engine(&collected.contributions).unwrap());
+        let household_modules: Arc<dyn stube_sdk::household_modules::HouseholdModules> =
+            Arc::new(HouseholdModulesStore::new(db.clone(), []));
+        let content = stube_blobs::ContentService::new(
+            Arc::new(collected.contributions),
+            Arc::clone(&household_modules),
+            Arc::clone(&authz),
+            db.clone(),
+        );
         let services = super::SharedServices {
-            household_modules: Arc::new(HouseholdModulesStore::new(db.clone(), [])),
+            household_modules,
             db: db.clone(),
             sealer: Arc::new(NoSealer),
             metrics: Arc::new(SharedMetrics::default()),
@@ -413,6 +454,7 @@ mod tests {
             changes: changes(Arc::clone(&authz)),
             // This test declares no event types.
             event_types: Arc::new(stube_jobs::events::EventTypes::default()),
+            content,
         };
         let scope = TxScope::for_job(h, "test");
 
