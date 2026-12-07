@@ -330,6 +330,20 @@ pub async fn call(
     key: Option<&str>,
     body: Option<&str>,
 ) -> (http::StatusCode, serde_json::Value) {
+    let (status, _, value) = call_with(app, method, path, token, key, &[], body).await;
+    (status, value)
+}
+
+/// [`call`] with extra headers, returning the response headers too.
+pub async fn call_with(
+    app: axum::Router,
+    method: http::Method,
+    path: &str,
+    token: &str,
+    key: Option<&str>,
+    headers: &[(&str, &str)],
+    body: Option<&str>,
+) -> (http::StatusCode, http::HeaderMap, serde_json::Value) {
     use tower::ServiceExt as _;
 
     let mut request = http::Request::builder()
@@ -338,6 +352,9 @@ pub async fn call(
         .header(http::header::AUTHORIZATION, format!("Bearer {token}"));
     if let Some(key) = key {
         request = request.header("idempotency-key", key);
+    }
+    for (name, value) in headers {
+        request = request.header(*name, *value);
     }
     let body = body.map_or_else(axum::body::Body::empty, |b| {
         axum::body::Body::from(b.to_owned())
@@ -348,6 +365,7 @@ pub async fn call(
         .unwrap();
     let response = app.oneshot(request).await.unwrap();
     let status = response.status();
+    let headers = response.headers().clone();
     let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
         .await
         .unwrap();
@@ -357,7 +375,7 @@ pub async fn call(
         serde_json::from_slice(&bytes)
             .unwrap_or_else(|_| serde_json::Value::String(String::from_utf8_lossy(&bytes).into()))
     };
-    (status, value)
+    (status, headers, value)
 }
 
 /// A managed file `name` below `parent`; its blob hash is 32 zero bytes.
@@ -428,4 +446,17 @@ pub async fn linked_file(
         .await
         .unwrap();
     id
+}
+
+/// The caller's home space id and root, creating the home on first use.
+pub async fn home(ctx: &ModuleCtx, principal: &Principal) -> (Uuid, Uuid) {
+    let spaces = stube_files::spaces::list(ctx, principal).await.unwrap();
+    let home = spaces
+        .into_iter()
+        .find(|space| space.kind == stube_files::spaces::SpaceKind::Home)
+        .unwrap();
+    (
+        home.id,
+        Uuid::parse_str(home.root.rsplit(':').next().unwrap()).unwrap(),
+    )
 }

@@ -6,6 +6,7 @@ pub mod config;
 pub mod folders;
 pub mod items;
 pub mod names;
+pub mod nodes;
 pub mod spaces;
 pub mod tree;
 
@@ -47,6 +48,9 @@ impl Module for Files {
             contributions.add(route);
         }
         for route in folders::routes() {
+            contributions.add(route);
+        }
+        for route in nodes::routes() {
             contributions.add(route);
         }
         Ok(())
