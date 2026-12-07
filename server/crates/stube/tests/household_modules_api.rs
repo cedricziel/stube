@@ -665,3 +665,141 @@ async fn idempotent_retry_replays() {
         )]
     );
 }
+
+/// The Files module's `ClientSurface` reaches the household listing unchanged, so the
+/// shell can show a launcher app instead of the raw id.
+/// A core context and the household-module handle with only Files enabled.
+async fn files_listing() -> (
+    ModuleCtx,
+    stube::household_modules::ApiHandle,
+    Principal,
+    TestDb,
+) {
+    let test_db = TestDb::new().await.unwrap();
+    let db = test_db.db().clone();
+    migrate(
+        &db,
+        &[
+            stube_db::core_migrations(),
+            stube_identity::migrations(),
+            stube_authz::migrations(),
+            stube_gateway::migrations(),
+            stube_jobs::migrations(),
+        ],
+    )
+    .await
+    .unwrap();
+    let a = Households::new(db.clone()).create("A").await.unwrap().id;
+    let account = account(&db, "alice").await;
+    member(&db, a, account, "admin").await;
+    let alice = Principal::mint(
+        PrincipalKind::User,
+        Jti::new("alice"),
+        ["core:read"].into_iter().collect(),
+    )
+    .with_account_id(account)
+    .with_household_id(a)
+    .with_membership_role(Role::Admin);
+
+    let handle = stube::household_modules::ApiHandle::default();
+    let mut registry = Registry::default();
+    registry.provide(stube_sdk::Capability::Db);
+    registry.provide(stube_sdk::Capability::Authz);
+    registry.provide(stube_sdk::Capability::Blobs);
+    registry.provide(stube_sdk::Capability::Events);
+    registry
+        .register_core(Box::new(Core(handle.clone())))
+        .unwrap();
+    registry.register(Box::new(stube_files::Files)).unwrap();
+    let manifests = registry.manifests();
+    let order = registry.resolve(&ModulesConfig::default()).unwrap();
+    let mut validators = Validators::new();
+    stube_gateway::register_validators(&mut validators);
+    stube_authz::AuthzTypeValidator::register(&mut validators).unwrap();
+    let collected = collect(&order, &validators).unwrap();
+
+    let store = Arc::new(stube_db::household_modules::HouseholdModulesStore::new(
+        db.clone(),
+        [stube_db::household_modules::ModuleAvailability {
+            id: "files".to_owned(),
+            default_enabled: true,
+            instance_enabled: true,
+        }],
+    ));
+    let surfaces: HashMap<&str, ClientSurface> = collected
+        .contributions
+        .get::<ClientSurface>()
+        .map(|(module, surface)| (module, surface.clone()))
+        .collect();
+    let entries = manifests
+        .iter()
+        .filter(|manifest| manifest.id != CORE_ID)
+        .map(|manifest| {
+            stube::household_modules::ModuleEntry::new(
+                manifest,
+                surfaces.get(manifest.id).cloned(),
+                true,
+            )
+        })
+        .collect();
+    let event_types = Arc::new(EventTypes::from_contributions(&collected.contributions));
+    let events: Arc<dyn stube_sdk::Events> = Arc::new(ModuleEvents::new(CORE_ID, event_types));
+    handle.set(stube::household_modules::Api::new(
+        Arc::clone(&store),
+        entries,
+        Arc::clone(&events),
+    ));
+    let schema = Arc::new(
+        stube_authz::schema::compile(
+            collected
+                .contributions
+                .get::<stube_sdk::authz::AuthzTypeDef>(),
+        )
+        .unwrap(),
+    );
+    let authz: Arc<dyn Authz> = Arc::new(stube_authz::engine::Engine::new(schema));
+    let (keys, _) = KeyRing::generate(1).unwrap();
+    let sealer: Arc<dyn stube_sdk::sealer::Sealer> = Arc::new(PgSealer::new(keys));
+    let modules: Arc<dyn HouseholdModules> = store;
+    let ctx = core_context(
+        db.clone(),
+        Arc::clone(&authz),
+        Arc::clone(&sealer),
+        Arc::clone(&modules),
+        events,
+    )();
+    (ctx, handle, alice, test_db)
+}
+
+/// The Files module's `ClientSurface` reaches the household listing unchanged, so the
+/// shell can show a launcher app instead of the raw id.
+#[tokio::test(flavor = "multi_thread")]
+async fn household_modules_listing_contains_files_surface() {
+    let (ctx, handle, alice, _db) = files_listing().await;
+
+    let page = stube::household_modules::list(&ctx, &handle, &alice)
+        .await
+        .unwrap();
+    let files = page
+        .items
+        .iter()
+        .find(|item| item.id == "files")
+        .expect("the files module is listed");
+    let surface = files.surface.as_ref().expect("the surface is published");
+    assert_eq!(surface.nav.as_ref().unwrap().name, "Files");
+    assert_eq!(surface.nav.as_ref().unwrap().icon, "folder");
+    assert!(surface.routes.contains(&"/files/file/{id}"));
+    assert!(surface.routes.contains(&"/files/save"));
+    assert!(
+        surface
+            .open_with
+            .iter()
+            .any(|handler| handler.mime == "*/*" && handler.route == "/files/file/{id}")
+    );
+    assert!(
+        surface
+            .share_targets
+            .iter()
+            .any(|handler| handler.mime == "*/*" && handler.route == "/files/save")
+    );
+}

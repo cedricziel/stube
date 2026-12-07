@@ -6,7 +6,7 @@
 use std::sync::{Arc, Mutex};
 
 use stube_db::households::Households;
-use stube_db::migrate::migrate;
+use stube_db::migrate::{MigrationSource, migrate};
 use stube_db::sealer::{KeyRing, PgSealer};
 use stube_db::testing::TestDb;
 use stube_sdk::TxSource;
@@ -72,6 +72,31 @@ impl ObjectResolver for Resolver {
                 .map(|id| summary(self.0, id))
                 .collect())
         })
+    }
+}
+
+/// Files declares `blobs`, so its context needs a content service; resolution never
+/// reads content.
+struct NoContent;
+
+impl stube_sdk::content::Content for NoContent {
+    fn read<'a>(
+        &'a self,
+        _: &'a TxScope,
+        _: &'a GlobalId,
+        _: stube_sdk::ByteRange,
+    ) -> BoxFuture<'a, Result<stube_sdk::content::ContentRead, Problem>> {
+        Box::pin(async { Err(Problem::core(stube_sdk::CoreProblem::NotFound)) })
+    }
+
+    fn read_for<'a>(
+        &'a self,
+        _: &'a TxScope,
+        _: &'a GlobalId,
+        _: &'a GlobalId,
+        _: stube_sdk::ByteRange,
+    ) -> BoxFuture<'a, Result<stube_sdk::content::ContentRead, Problem>> {
+        Box::pin(async { Err(Problem::core(stube_sdk::CoreProblem::NotFound)) })
     }
 }
 
@@ -153,7 +178,9 @@ fn registry() -> Registry {
     let mut registry = Registry::default();
     registry.provide(Capability::Authz);
     registry.provide(Capability::Db);
+    registry.provide(Capability::Blobs);
     registry.register_core(Box::new(Core)).unwrap();
+    registry.register(Box::new(stube_files::Files)).unwrap();
     for (module, object_type) in [
         ("notes", "notes/note"),
         ("contacts", "contacts/contact"),
@@ -189,6 +216,7 @@ async fn fixture() -> Fixture {
             stube_db::core_migrations(),
             stube_identity::migrations(),
             stube_authz::migrations(),
+            MigrationSource::module(stube_files::MODULE_ID, stube_files::MIGRATIONS),
         ],
     )
     .await
@@ -199,6 +227,7 @@ async fn fixture() -> Fixture {
     let registry = registry();
     let order = registry.resolve(&ModulesConfig::default()).unwrap();
     let mut validators = Validators::new();
+    stube_gateway::register_validators(&mut validators);
     stube_authz::AuthzTypeValidator::register(&mut validators).unwrap();
     let collected = contributions::collect(&order, &validators).unwrap();
     let schema = Arc::new(
@@ -214,6 +243,7 @@ async fn fixture() -> Fixture {
                 ("contacts", true),
                 ("music", false),
                 ("sticky", true),
+                ("files", true),
             ]
             .map(|(id, default_enabled)| {
                 stube_db::household_modules::ModuleAvailability {
@@ -232,22 +262,17 @@ async fn fixture() -> Fixture {
     );
     let (keys, _) = KeyRing::generate(1).unwrap();
     let sealer: Arc<dyn Sealer> = Arc::new(PgSealer::new(keys));
+    let staging = tempfile::tempdir().unwrap();
+    let blobs = stube_blobs::store::BlobStore::new(
+        db.clone(),
+        stube_blobs::Backend::in_memory(staging.path().to_owned()),
+        (&stube_blobs::BlobsConfig::default()).into(),
+    );
     let cursors: Arc<dyn stube_sdk::Cursors> =
         Arc::new(stube_gateway::SealedCursors::new(Arc::clone(&sealer)));
-    for (manifest, _) in order.iter() {
-        let ctx = ModuleCtxBuilder::new(
-            manifest,
-            serde_json::Value::Null,
-            ModuleMetrics::new(manifest.id, Arc::new(SharedMetrics::default())),
-        )
-        .sealer(Arc::clone(&sealer))
-        .household_modules(Arc::clone(&modules))
-        .cursors(Arc::clone(&cursors))
-        .service::<dyn stube_sdk::authz::Authz>(Capability::Authz, Arc::clone(&authz))
-        .build()
-        .unwrap();
-        api.register(&ctx);
-    }
+    register_contexts(
+        &order, &api, &db, &modules, &authz, &sealer, &cursors, &blobs,
+    );
     let handle = ApiHandle::default();
     handle.set(api);
     Fixture {
@@ -257,6 +282,51 @@ async fn fixture() -> Fixture {
         alice,
         notes: "notes/note",
         contacts: "contacts/contact",
+    }
+}
+
+/// Builds every module's context and registers it with the resolve service.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the fixture wires every core service into each module context"
+)]
+fn register_contexts(
+    order: &stube_sdk::StartupOrder<'_>,
+    api: &Api,
+    db: &stube_db::Db,
+    modules: &Arc<dyn stube_sdk::household_modules::HouseholdModules>,
+    authz: &Arc<dyn stube_sdk::authz::Authz>,
+    sealer: &Arc<dyn Sealer>,
+    cursors: &Arc<dyn stube_sdk::Cursors>,
+    blobs: &stube_blobs::store::BlobStore,
+) {
+    for (manifest, _) in order.iter() {
+        let builder = ModuleCtxBuilder::new(
+            manifest,
+            serde_json::Value::Null,
+            ModuleMetrics::new(manifest.id, Arc::new(SharedMetrics::default())),
+        )
+        .sealer(Arc::clone(sealer))
+        .household_modules(Arc::clone(modules))
+        .cursors(Arc::clone(cursors))
+        .content(Arc::new(NoContent))
+        .service::<dyn stube_sdk::authz::Authz>(Capability::Authz, Arc::clone(authz))
+        .service::<dyn stube_sdk::Blobs>(
+            Capability::Blobs,
+            Arc::new(blobs.clone().for_module(manifest.id, Arc::clone(authz))),
+        );
+        let builder = if manifest
+            .capabilities
+            .iter()
+            .any(|capability| capability.name() == Capability::Db.name())
+        {
+            builder.tx_source(Arc::new(
+                stube_db::ModuleTxSource::new(db.clone(), manifest.id).unwrap(),
+            ))
+        } else {
+            builder
+        };
+        api.register(&builder.build().unwrap());
     }
 }
 
@@ -478,4 +548,63 @@ async fn a_resolver_not_found_is_retried_per_id() {
     assert_eq!(result.items.len(), 1, "{:?}", result.not_found);
     assert_eq!(result.items[0].id, known.to_string());
     assert_eq!(result.not_found, [missing.to_string()]);
+}
+
+#[tokio::test]
+async fn resolve_invisible_file_is_not_found() {
+    let fixture = fixture().await;
+    // A file in the member's own home that no tuple grants: the core filters it before
+    // the Files resolver runs.
+    let file = {
+        let scope = TxScope::for_job(fixture.household, "test");
+        let mut tx = stube_db::ModuleTxSource::new(fixture.db.db().clone(), "files")
+            .unwrap()
+            .begin(&scope)
+            .await
+            .unwrap();
+        let (space, root, file) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+        stube_sdk::db::sqlx::query(
+            "INSERT INTO m_files.spaces (household_id, id, kind, account_id, name, name_key, \
+             root_id) VALUES (core.current_household(), $1, 'home', $2, '', '', $3)",
+        )
+        .bind(space)
+        .bind(Uuid::now_v7())
+        .bind(root)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        for (id, kind, parent, name) in [
+            (root, "folder", None, "root"),
+            (file, "file", Some(root), "private.txt"),
+        ] {
+            stube_sdk::db::sqlx::query(
+                "INSERT INTO m_files.nodes (household_id, id, kind, space_id, parent_id, \
+                 name, name_key, origin, blob_hash, size) \
+                 VALUES (core.current_household(), $1, $2, $3, $4, $5, $5, 'managed', $6, 1)",
+            )
+            .bind(id)
+            .bind(kind)
+            .bind(space)
+            .bind(parent)
+            .bind(name)
+            .bind((kind == "file").then_some([0_u8; 32].to_vec()))
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        }
+        tx.commit().await.unwrap();
+        file
+    };
+    let id = GlobalId::from_parts("files", "file", file).unwrap();
+
+    let result = resolve(
+        &fixture.api,
+        &fixture.alice,
+        &request(std::slice::from_ref(&id)),
+    )
+    .await
+    .unwrap();
+
+    assert!(result.items.is_empty());
+    assert_eq!(result.not_found, [id.to_string()]);
 }

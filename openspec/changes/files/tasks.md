@@ -126,7 +126,7 @@ Requires: search-and-activity group 4 ("Index submission and drain"), search-and
 
 Requires: core-foundation group 19 ("Object resolution (`stube-sdk`, `stube`)"), core-foundation group 20 ("Settings (`stube-sdk`, `stube-db`, `stube`)").
 
-- [ ] 16.1 Contribute `ObjectResolver`s for file, folder and mount; prove with `resolve_pdf_returns_title_mime_and_deep_link`, `resolve_trashed_node_is_not_found` and `resolve_invisible_file_is_not_found`
+- [x] 16.1 Contribute `ObjectResolver`s for file, folder and mount; prove with `resolve_pdf_returns_title_mime_and_deep_link`, `resolve_trashed_node_is_not_found` and `resolve_invisible_file_is_not_found`
 - [ ] 16.2 Contribute `ClientSurface` and `SettingsSchema`; prove with `household_modules_listing_contains_files_surface` and `retention_zero_is_validation_error`
 - [ ] 16.3 Implement the `files.member-removed` subscriber (home hand-over, WebDAV locks); prove with `departed_members_home_goes_to_household_owner`, `departed_member_cannot_reach_former_home` and `other_members_do_not_see_handed_over_home`
 
