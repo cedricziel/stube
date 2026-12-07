@@ -124,13 +124,13 @@ Requires: mcp-host group 5 ("Tool pipeline"); mcp-host group 6 ("Core tools and 
 
 ## 12. Sequencer
 
-- [ ] 12.1 Add the sequencer with `pg_try_advisory_xact_lock` per transaction (D7). Prove with failing tests:
+- [x] 12.1 Add the sequencer with `pg_try_advisory_xact_lock` per transaction (D7). Prove with failing tests:
   - `lower_txid_committing_later_gets_lower_position_and_is_not_overtaken`
   - `two_processes_never_commit_interleaved_positions`
   - `leader_connection_drop_discards_its_positions_and_new_leader_continues`
   - `consumers_skip_sequence_gaps`
-- [ ] 12.2 Add `stube_events_sequencer_lag_seconds`. Prove with failing test `open_writing_tx_raises_sequencer_lag`.
-- [ ] 12.3 Assign the dense per-household `household_position` and maintain `core.event_household_heads` in the sequencing transaction (D7). Prove with failing tests `household_positions_are_dense_per_household` and `other_household_commits_do_not_advance_household_head`.
+- [x] 12.2 Add `stube_events_sequencer_lag_seconds`. Prove with failing test `open_writing_tx_raises_sequencer_lag`.
+- [x] 12.3 Assign the dense per-household `household_position` and maintain `core.event_household_heads` in the sequencing transaction (D7). Prove with failing tests `household_positions_are_dense_per_household` and `other_household_commits_do_not_advance_household_head`.
 
 ## 13. Router and delivery lanes
 

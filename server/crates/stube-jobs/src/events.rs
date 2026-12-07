@@ -10,8 +10,9 @@ use sqlx::PgConnection;
 use stube_sdk::contributions::AllContributions;
 use stube_sdk::events::{EventEnvelope, EventError, EventId, EventType, Events, NewEvent};
 use stube_sdk::jobs::JobId;
+use stube_sdk::pattern::TypePattern;
 use stube_sdk::scope::{HouseholdTx, TxScope};
-use stube_sdk::{BoxFuture, CORE_ID, Contributions, HouseholdId, ModuleError};
+use stube_sdk::{BoxFuture, CORE_ID, Contributions, GlobalId, HouseholdId, ModuleError};
 use time::OffsetDateTime;
 
 /// Published when a household job goes `dead` (D9); admin-only, never sent to clients.
@@ -209,3 +210,119 @@ fn internal(error: sqlx::Error) -> EventError {
     tracing::error!(%error, "event query failed");
     EventError::Internal
 }
+
+/// A stored event, as the router and the delivery lanes read it (D7).
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct StoredEvent {
+    /// The event.
+    pub id: EventId,
+    /// The household it happened in.
+    pub household: HouseholdId,
+    /// Its instance-wide position; never sent to clients.
+    pub position: i64,
+    /// Its dense position inside the household: the SSE id (D8).
+    pub household_position: i64,
+    /// The type.
+    pub type_: String,
+    /// The publishing module.
+    pub module: String,
+    /// The object it is about.
+    pub subject: GlobalId,
+    /// When it was published.
+    pub time: OffsetDateTime,
+    /// The subject's version, if the producer set one.
+    pub subject_version: Option<i64>,
+    /// The data.
+    pub data: Value,
+}
+
+impl StoredEvent {
+    /// The envelope a subscriber receives.
+    #[must_use]
+    pub fn envelope(&self) -> EventEnvelope {
+        EventEnvelope::new(
+            self.id,
+            self.household,
+            self.module.clone(),
+            self.type_.clone(),
+            self.subject.clone(),
+            self.data.clone(),
+            self.time,
+        )
+        .with_subject_version(self.subject_version)
+    }
+}
+
+/// Events read per query in [`next_after`].
+const PAGE: i64 = 100;
+
+/// The first stored event of `household` after `after` and at most `up_to` whose type
+/// matches one of `patterns`, read on `conn` (D7). Consumers ask for the next existing
+/// position rather than `position + 1`, so the gaps a rolled-back sequencing transaction
+/// leaves behind never stall them.
+///
+/// # Errors
+///
+/// The database failed, or a stored event is malformed.
+pub async fn next_after(
+    conn: &mut PgConnection,
+    household: HouseholdId,
+    after: i64,
+    patterns: &[TypePattern],
+    up_to: i64,
+) -> Result<Option<StoredEvent>, sqlx::Error> {
+    let mut after = after;
+    loop {
+        let rows: Vec<StoredRow> = sqlx::query_as(
+            "SELECT id, position, household_position, type, module, subject, created_at, \
+                    envelope -> 'data', (envelope ->> 'subjectversion')::bigint \
+             FROM core.events \
+             WHERE household_id = $1 AND position > $2 AND position <= $4 \
+             ORDER BY position LIMIT $3",
+        )
+        .bind(household)
+        .bind(after)
+        .bind(PAGE)
+        .bind(up_to)
+        .fetch_all(&mut *conn)
+        .await?;
+        let Some(last) = rows.last() else {
+            return Ok(None);
+        };
+        for row in &rows {
+            if patterns.iter().any(|pattern| pattern.matches(&row.3)) {
+                let subject = row
+                    .5
+                    .parse()
+                    .map_err(|error| sqlx::Error::Decode(Box::new(error)))?;
+                return Ok(Some(StoredEvent {
+                    id: row.0,
+                    household,
+                    position: row.1,
+                    household_position: row.2,
+                    type_: row.3.clone(),
+                    module: row.4.clone(),
+                    subject,
+                    time: row.6,
+                    subject_version: row.8,
+                    data: row.7.clone(),
+                }));
+            }
+        }
+        after = last.1;
+    }
+}
+
+/// A row of the stored-event query, in its select order.
+type StoredRow = (
+    EventId,
+    i64,
+    i64,
+    String,
+    String,
+    String,
+    OffsetDateTime,
+    Value,
+    Option<i64>,
+);
