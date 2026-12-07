@@ -1,5 +1,5 @@
 //! The context each module starts with: the core services every module gets, and
-//! those its manifest's capabilities unlock (`db`, `authz`).
+//! those its manifest's capabilities unlock (`db`, `authz`, `blobs`).
 
 use std::sync::Arc;
 
@@ -9,6 +9,7 @@ use stube_db::ModuleTxSource;
 use stube_db::household_modules::{HouseholdModulesStore, ModuleAvailability};
 use stube_gateway::SealedCursors;
 use stube_sdk::authz::Authz;
+use stube_sdk::blobs::Blobs;
 use stube_sdk::contributions::{AllContributions, ContributionError};
 use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics};
 use stube_sdk::household_modules::HouseholdModules;
@@ -29,18 +30,20 @@ pub(crate) struct SharedServices {
     pub(crate) authz: Arc<dyn Authz>,
     /// The sealed pagination cursors, for every module and the authorization engine.
     pub(crate) cursors: Arc<dyn Cursors>,
+    /// The blob store; each module declaring `blobs` gets a handle bound to its id.
+    pub(crate) blobs: stube_blobs::store::BlobStore,
 }
 
-/// Builds the services for the modules in `registry`: the household-module store needs
-/// every compiled-in module and whether the instance enables it.
+/// Builds the services for the modules in `registry` from what core startup built: the
+/// household-module store needs every compiled-in module and whether the instance enables it.
 pub(crate) fn shared_services(
-    db: stube_db::Db,
-    sealer: stube_db::sealer::PgSealer,
+    started: crate::startup::Started,
     registry: &Registry,
     modules_config: &ModulesConfig,
     metrics: &crate::metrics::Metrics,
     authz: Engine,
 ) -> SharedServices {
+    let crate::startup::Started { db, sealer, blobs } = started;
     let metrics = metrics.shared();
     let sealer: Arc<dyn Sealer> = Arc::new(sealer);
     let cursors: Arc<dyn Cursors> = Arc::new(SealedCursors::new(Arc::clone(&sealer)));
@@ -62,6 +65,7 @@ pub(crate) fn shared_services(
         metrics,
         authz: Arc::new(authz),
         cursors,
+        blobs,
     }
 }
 
@@ -99,7 +103,13 @@ pub(crate) fn module_ctx(
     .household_modules(Arc::clone(&services.household_modules))
     .cursors(Arc::clone(&services.cursors))
     // Registered only when the manifest declares `authz`.
-    .service::<dyn Authz>(Capability::Authz, Arc::clone(&services.authz));
+    .service::<dyn Authz>(Capability::Authz, Arc::clone(&services.authz))
+    // Registered only when the manifest declares `blobs`: a handle bound to this module,
+    // which is what makes foreign owners and other modules' receipts fail.
+    .service::<dyn Blobs>(
+        Capability::Blobs,
+        Arc::new(services.blobs.for_module(manifest.id)),
+    );
     if manifest
         .capabilities
         .iter()
@@ -190,6 +200,7 @@ mod tests {
         .await
         .unwrap();
         let h = Households::new(db.clone()).create("H").await.unwrap().id;
+        let staging = tempfile::tempdir().unwrap();
         let mut registry = Registry::default();
         registry.provide(Capability::Db);
         registry.provide(Capability::Authz);
@@ -213,9 +224,8 @@ mod tests {
             sealer: Arc::new(NoSealer),
             metrics: Arc::new(SharedMetrics::default()),
             authz: Arc::new(authz),
-            cursors: Arc::new(stube_gateway::SealedCursors::new(Arc::new(
-                stube_db::sealer::PgSealer::new(stube_db::sealer::KeyRing::generate(1).unwrap().0),
-            ))),
+            cursors: cursors(),
+            blobs: blob_store(&db, &staging),
         };
 
         let ctx = super::module_ctx(&Notes.manifest(), serde_json::Value::Null, &services).unwrap();
@@ -257,5 +267,80 @@ mod tests {
                 .unwrap(),
             keyset
         );
+    }
+
+    fn cursors() -> Arc<dyn stube_sdk::Cursors> {
+        Arc::new(stube_gateway::SealedCursors::new(Arc::new(
+            stube_db::sealer::PgSealer::new(stube_db::sealer::KeyRing::generate(1).unwrap().0),
+        )))
+    }
+
+    fn blob_store(db: &stube_db::Db, staging: &tempfile::TempDir) -> stube_blobs::store::BlobStore {
+        let config = stube_blobs::BlobsConfig::default();
+        stube_blobs::store::BlobStore::new(
+            db.clone(),
+            stube_blobs::Backend::in_memory(staging.path().to_owned()),
+            (&config).into(),
+        )
+    }
+
+    struct WithBlobs(&'static str);
+
+    impl Module for WithBlobs {
+        fn manifest(&self) -> Manifest {
+            Manifest::new(self.0, "0.1.0")
+                .contract("^1")
+                .capabilities(&[Capability::Blobs])
+        }
+    }
+
+    #[tokio::test]
+    async fn server_binds_blobs_handle_per_module_id() {
+        let test_db = TestDb::new().await.unwrap();
+        let db = test_db.db().clone();
+        migrate(
+            &db,
+            &[stube_db::core_migrations(), stube_blobs::migrations()],
+        )
+        .await
+        .unwrap();
+        let h = Households::new(db.clone()).create("H").await.unwrap().id;
+        let staging = tempfile::tempdir().unwrap();
+        let services = super::SharedServices {
+            household_modules: Arc::new(HouseholdModulesStore::new(db.clone(), [])),
+            db: db.clone(),
+            sealer: Arc::new(NoSealer),
+            metrics: Arc::new(SharedMetrics::default()),
+            authz: {
+                let registry = Registry::default();
+                let order = registry.resolve(&ModulesConfig::default()).unwrap();
+                let collected = contributions::collect(&order, &Validators::new()).unwrap();
+                Arc::new(super::authz_engine(&collected.contributions).unwrap())
+            },
+            cursors: cursors(),
+            blobs: blob_store(&db, &staging),
+        };
+        let scope = TxScope::for_job(h, "test");
+
+        for id in ["files", "photos"] {
+            let manifest = WithBlobs(id).manifest();
+            let ctx = super::module_ctx(&manifest, serde_json::Value::Null, &services).unwrap();
+            let body: stube_sdk::ByteStream = Box::pin(futures_util::stream::iter([Ok(
+                bytes::Bytes::from_static(b"bound"),
+            )]));
+
+            let (_, receipt) = ctx
+                .blobs()
+                .unwrap()
+                .put(&scope, body, None, None)
+                .await
+                .unwrap();
+
+            assert_eq!(receipt.module(), id);
+            assert_eq!(receipt.household(), h);
+        }
+        // Without the capability there is no handle.
+        let ctx = super::module_ctx(&Notes.manifest(), serde_json::Value::Null, &services).unwrap();
+        assert!(ctx.blobs().is_err());
     }
 }
