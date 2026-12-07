@@ -1340,3 +1340,37 @@ async fn a_failed_creation_retry_repeats_the_failure() {
     assert!(retried.text().contains("inconsistent-upload-length"));
     assert_eq!(fx.upload_count().await, 1);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_quota_failed_creation_retry_repeats_the_quota_failure() {
+    let fx = Fixture::new().await;
+    let mut tx = household_tx(&fx.db, fx.household).await;
+    stube_sdk::db::sqlx::query(
+        "INSERT INTO core.storage_quotas (household_id, account_id, limit_bytes, updated_by) \
+         VALUES ($1, NULL, 5, $2)",
+    )
+    .bind(fx.household)
+    .bind(fx.alice.0)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let headers = [
+        ("Upload-Complete", "?1".to_owned()),
+        ("Idempotency-Key", "\"quota-1\"".to_owned()),
+    ];
+
+    let first = fx.send_json(&fx.alice, "/api/v1/uploads", "hello world", &headers);
+    let retried = fx.send_json(&fx.alice, "/api/v1/uploads", "hello world", &headers);
+
+    assert_eq!(first.status, 507, "{}", first.text());
+    assert_eq!(retried.status, 507, "{}", retried.text());
+    assert!(
+        retried
+            .text()
+            .contains("urn:stube:problem:insufficient-storage"),
+        "{}",
+        retried.text()
+    );
+    assert_eq!(fx.upload_count().await, 1);
+}

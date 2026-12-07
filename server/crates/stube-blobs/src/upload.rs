@@ -348,15 +348,30 @@ async fn create(
 /// The stored answer to a creation that already happened.
 fn existing(store: &BlobStore, upload: &Upload) -> Response {
     if upload.state == "failed" {
-        // A failure that left a row behind was a body contradicting its declared length,
-        // the only failure a creation has; the retry gets the same answer.
-        return Problem::standard(
-            INCONSISTENT_UPLOAD_LENGTH,
-            StatusCode::BAD_REQUEST,
-            "Inconsistent upload length",
-        )
-        .with_header(UPLOAD_COMPLETE, HeaderValue::from_static("?0"))
-        .into_response();
+        // The retry gets the failure the first attempt caused, also when it was a quota
+        // refusal rather than a length mismatch.
+        let stored = upload.last_response.clone().unwrap_or_default();
+        let status = stored["status"]
+            .as_u64()
+            .and_then(|status| u16::try_from(status).ok())
+            .and_then(|status| StatusCode::from_u16(status).ok())
+            .unwrap_or(StatusCode::BAD_REQUEST);
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            CONTENT_TYPE,
+            HeaderValue::from_static("application/problem+json"),
+        );
+        if let Some(complete) = stored["upload_complete"].as_str()
+            && let Ok(value) = HeaderValue::from_str(complete)
+        {
+            headers.insert(UPLOAD_COMPLETE, value);
+        }
+        let body = stored
+            .get("problem")
+            .cloned()
+            .unwrap_or(serde_json::Value::Null)
+            .to_string();
+        return (status, headers, body).into_response();
     }
     if upload.state == "complete" {
         let stored = upload
@@ -767,26 +782,27 @@ async fn complete_single(
         Ok(staged) => staged,
         Err(error) => {
             reservation.abort().await;
+            let problem = Problem::from(error);
             store
-                .mark_failed(scope, account, upload.id)
+                .mark_failed(scope, account, upload.id, &failure(&problem, None))
                 .await
                 .map_err(Problem::from)?;
-            return Err(Problem::from(error));
+            return Err(problem);
         }
     };
     let size = staged.len;
     if declared.is_some_and(|declared| declared != size) {
         reservation.abort().await;
-        store
-            .mark_failed(scope, account, upload.id)
-            .await
-            .map_err(Problem::from)?;
-        return Err(Problem::standard(
+        let problem = Problem::standard(
             INCONSISTENT_UPLOAD_LENGTH,
             StatusCode::BAD_REQUEST,
             "Inconsistent upload length",
-        )
-        .with_header(UPLOAD_COMPLETE, HeaderValue::from_static("?0")));
+        );
+        store
+            .mark_failed(scope, account, upload.id, &failure(&problem, Some("?0")))
+            .await
+            .map_err(Problem::from)?;
+        return Err(problem.with_header(UPLOAD_COMPLETE, HeaderValue::from_static("?0")));
     }
     let meta = reservation
         .commit(&staged, media_type.as_deref())
@@ -923,6 +939,7 @@ impl BlobStore {
         scope: &TxScope,
         account: AccountId,
         id: Uuid,
+        failure: &serde_json::Value,
     ) -> Result<(), stube_sdk::BlobError> {
         let household = scope.household();
         let mut tx = self.begin(scope).await?;
@@ -946,17 +963,31 @@ impl BlobStore {
             .await?;
         }
         sqlx::query(
-            "UPDATE core.uploads SET state = 'failed', reserved = 0, last_activity_at = now() \
+            "UPDATE core.uploads \
+             SET state = 'failed', reserved = 0, last_response = $4, last_activity_at = now() \
              WHERE household_id = $1 AND id = $2 AND account_id = $3",
         )
         .bind(household.uuid())
         .bind(id)
         .bind(account.uuid())
+        .bind(failure)
         .execute(tx.conn())
         .await
         .map_err(crate::usage::backend)?;
         tx.commit().await.map_err(crate::store::problem)
     }
+}
+
+/// A stored failure, so an idempotent retry repeats the answer instead of a different one.
+fn failure(problem: &Problem, upload_complete: Option<&str>) -> serde_json::Value {
+    let mut stored = serde_json::json!({
+        "status": problem.status().as_u16(),
+        "problem": problem,
+    });
+    if let Some(complete) = upload_complete {
+        stored["upload_complete"] = serde_json::json!(complete);
+    }
+    stored
 }
 
 /// The completion result of an upload.
