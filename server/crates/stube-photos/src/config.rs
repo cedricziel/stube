@@ -1,0 +1,436 @@
+//! The `[modules.photos]` section (design D19).
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use serde::Deserialize;
+use stube_sdk::ModuleError;
+
+/// The key prefix every error and warning names.
+const PREFIX: &str = "modules.photos";
+
+/// The header bytes a parser reads, and the range it may be configured in.
+const HEADER_BYTES_TEXT: (&str, &str) = ("64KiB", "64MiB");
+const HEADER_BYTES: std::ops::RangeInclusive<u64> = 64 * 1024..=64 * 1024 * 1024;
+
+/// The largest visible library a request may list, and its range.
+const MAX_LIBRARY_SET_TEXT: (&str, &str) = ("1000", "10000000");
+const MAX_LIBRARY_SET: std::ops::RangeInclusive<u32> = 1_000..=10_000_000;
+
+/// How long a hidden-view re-authentication stays valid, and its range.
+const HIDDEN_REAUTH_TEXT: (&str, &str) = ("1m", "24h");
+const HIDDEN_REAUTH: std::ops::RangeInclusive<Duration> =
+    Duration::from_secs(60)..=Duration::from_secs(24 * 3600);
+
+/// How long one decode may run, and its range.
+const DECODE_TIMEOUT_TEXT: (&str, &str) = ("1s", "1h");
+const DECODE_TIMEOUT: std::ops::RangeInclusive<Duration> =
+    Duration::from_secs(1)..=Duration::from_secs(3600);
+
+/// The address-space cap of one decode, and its range.
+const DECODE_MEMORY_TEXT: (&str, &str) = ("64MiB", "64GiB");
+const DECODE_MEMORY: std::ops::RangeInclusive<u64> = 64 * 1024 * 1024..=64 * 1024 * 1024 * 1024;
+
+/// The pixel cap checked from the header before a decode, and its range.
+const MAX_PIXELS_TEXT: (&str, &str) = ("1000000", "1000000000");
+const MAX_PIXELS: std::ops::RangeInclusive<u64> = 1_000_000..=1_000_000_000;
+
+/// The formats `extra_formats` may add (design D6).
+const EXTRA_FORMATS: [&str; 3] = ["avif", "webp", "jpeg"];
+
+/// `[modules.photos]` without `enabled`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+#[non_exhaustive]
+pub struct PhotosConfig {
+    /// The most bytes of an original a metadata parser reads.
+    pub header_bytes: u64,
+    /// The largest set of visible assets a timeline request lists.
+    pub max_library_set: u32,
+    /// How recent the authentication of a hidden-view request must be.
+    #[serde(deserialize_with = "duration")]
+    pub hidden_reauth: Duration,
+    /// How long one decode may run before the child is killed.
+    #[serde(deserialize_with = "duration")]
+    pub decode_timeout: Duration,
+    /// The address-space cap of one decode, written as `1GiB`.
+    #[serde(deserialize_with = "size")]
+    pub decode_memory: u64,
+    /// Whether decoding may run without Landlock (design D6); reported by `GET /status`.
+    pub allow_weak_sandbox: bool,
+    /// The pixel cap checked from the header before a decode.
+    pub max_pixels: u64,
+    /// The `libvips` toolchain; `None` looks it up on `PATH`.
+    pub vips_path: Option<PathBuf>,
+    /// The `ffmpeg` binary; `None` looks it up on `PATH`.
+    pub ffmpeg_path: Option<PathBuf>,
+    /// The `ffprobe` binary; `None` looks it up on `PATH`.
+    pub ffprobe_path: Option<PathBuf>,
+    /// `[modules.photos.derivatives]`.
+    pub derivatives: DerivativesConfig,
+    /// `[modules.photos.geocoding]`.
+    pub geocoding: GeocodingConfig,
+    /// `[modules.photos.map]`.
+    pub map: MapConfig,
+}
+
+impl Default for PhotosConfig {
+    fn default() -> Self {
+        Self {
+            header_bytes: 4 * 1024 * 1024,
+            max_library_set: 200_000,
+            hidden_reauth: Duration::from_secs(600),
+            decode_timeout: Duration::from_secs(120),
+            decode_memory: 1 << 30,
+            allow_weak_sandbox: false,
+            max_pixels: 200_000_000,
+            vips_path: None,
+            ffmpeg_path: None,
+            ffprobe_path: None,
+            derivatives: DerivativesConfig::default(),
+            geocoding: GeocodingConfig::default(),
+            map: MapConfig::default(),
+        }
+    }
+}
+
+/// `[modules.photos.derivatives]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+#[non_exhaustive]
+pub struct DerivativesConfig {
+    /// Formats `thumb` and `preview` are additionally stored in (design D6).
+    pub extra_formats: Vec<String>,
+}
+
+/// `[modules.photos.geocoding]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+#[non_exhaustive]
+pub struct GeocodingConfig {
+    /// The `GeoNames` extract's directory; `None` turns geocoding off (design D10).
+    pub dataset: Option<PathBuf>,
+}
+
+/// `[modules.photos.map]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+#[non_exhaustive]
+pub struct MapConfig {
+    /// An XYZ raster or style URL the UI may fetch tiles from; `None` keeps the map
+    /// offline (design D10).
+    pub tile_url: Option<String>,
+    /// The text the tile host requires next to its tiles.
+    pub attribution: Option<String>,
+}
+
+impl PhotosConfig {
+    /// Deserializes the section.
+    ///
+    /// # Errors
+    ///
+    /// A key is unknown or has the wrong type; the error names it.
+    pub fn parse(section: &serde_json::Value) -> Result<Self, ModuleError> {
+        serde_path_to_error::deserialize(section).map_err(|error| {
+            let path = error.path().to_string();
+            let key = if path == "." {
+                PREFIX.to_owned()
+            } else {
+                format!("{PREFIX}.{path}")
+            };
+            ModuleError(format!("{key}: {}", error.into_inner()))
+        })
+    }
+
+    /// Checks the ranges and the tool paths that are set (design D19).
+    ///
+    /// # Errors
+    ///
+    /// The first out-of-range value or unusable tool path, naming its key.
+    pub fn validate(&self) -> Result<Vec<String>, ModuleError> {
+        check_range(
+            "header_bytes",
+            HEADER_BYTES.contains(&self.header_bytes),
+            HEADER_BYTES_TEXT,
+        )?;
+        check_range(
+            "max_library_set",
+            MAX_LIBRARY_SET.contains(&self.max_library_set),
+            MAX_LIBRARY_SET_TEXT,
+        )?;
+        check_range(
+            "hidden_reauth",
+            HIDDEN_REAUTH.contains(&self.hidden_reauth),
+            HIDDEN_REAUTH_TEXT,
+        )?;
+        check_range(
+            "decode_timeout",
+            DECODE_TIMEOUT.contains(&self.decode_timeout),
+            DECODE_TIMEOUT_TEXT,
+        )?;
+        check_range(
+            "decode_memory",
+            DECODE_MEMORY.contains(&self.decode_memory),
+            DECODE_MEMORY_TEXT,
+        )?;
+        check_range(
+            "max_pixels",
+            MAX_PIXELS.contains(&self.max_pixels),
+            MAX_PIXELS_TEXT,
+        )?;
+        for (key, path) in [
+            ("vips_path", &self.vips_path),
+            ("ffmpeg_path", &self.ffmpeg_path),
+            ("ffprobe_path", &self.ffprobe_path),
+        ] {
+            if let Some(path) = path {
+                check_executable(&format!("{PREFIX}.{key}"), path)?;
+            }
+        }
+        if let Some(format) = self
+            .derivatives
+            .extra_formats
+            .iter()
+            .find(|format| !EXTRA_FORMATS.contains(&format.as_str()))
+        {
+            return Err(ModuleError(format!(
+                "{PREFIX}.derivatives.extra_formats: `{format}` is not one of {}",
+                EXTRA_FORMATS.join(", ")
+            )));
+        }
+        if let Some(url) = &self.map.tile_url
+            && !(url.starts_with("http://") || url.starts_with("https://"))
+        {
+            return Err(ModuleError(format!(
+                "{PREFIX}.map.tile_url: must be an http:// or https:// URL"
+            )));
+        }
+        Ok(Vec::new())
+    }
+
+    /// The tools a decoder needs that are neither configured nor on `PATH`: warnings from
+    /// `start`, not errors, so a server without the decoders still serves everything
+    /// else (decoding itself fails closed once it lands, design D6).
+    #[must_use]
+    pub fn tool_warnings(&self) -> Vec<String> {
+        [
+            ("vips_path", &self.vips_path, "vips"),
+            ("ffmpeg_path", &self.ffmpeg_path, "ffmpeg"),
+            ("ffprobe_path", &self.ffprobe_path, "ffprobe"),
+        ]
+        .into_iter()
+        .filter(|(_, path, tool)| path.is_none() && !on_path(tool))
+        .map(|(key, _, tool)| {
+            format!(
+                "{PREFIX}.{key}: `{tool}` is not on PATH; the derive jobs fail until it is installed"
+            )
+        })
+        .collect()
+    }
+}
+
+/// That `value` lies in `bounds`, naming `key` otherwise.
+fn check_range(key: &str, within: bool, (min, max): (&str, &str)) -> Result<(), ModuleError> {
+    if within {
+        Ok(())
+    } else {
+        Err(ModuleError(format!(
+            "{PREFIX}.{key}: must be between {min} and {max}"
+        )))
+    }
+}
+
+/// That `path` names an executable file.
+fn check_executable(key: &str, path: &Path) -> Result<(), ModuleError> {
+    let invalid = |reason: &str| ModuleError(format!("{key}: {reason}"));
+    let metadata = path
+        .metadata()
+        .map_err(|_| invalid(&format!("{} does not exist", path.display())))?;
+    if !metadata.is_file() {
+        return Err(invalid(&format!("{} is not a file", path.display())));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        if metadata.permissions().mode() & 0o111 == 0 {
+            return Err(invalid(&format!("{} is not executable", path.display())));
+        }
+    }
+    Ok(())
+}
+
+/// Whether `tool` is an executable file on `PATH`.
+fn on_path(tool: &str) -> bool {
+    std::env::var_os("PATH")
+        .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(tool).is_file()))
+}
+
+/// A duration written as `<integer><unit>` with `s`, `m`, `h` or `d`.
+fn duration<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Duration, D::Error> {
+    let text = String::deserialize(deserializer)?;
+    parse_duration(&text).ok_or_else(|| {
+        serde::de::Error::invalid_value(
+            serde::de::Unexpected::Str(&text),
+            &"a duration such as 120s, 10m or 1h",
+        )
+    })
+}
+
+/// A byte size written as `<integer><unit>` with `KiB`, `MiB` or `GiB`.
+fn size<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<u64, D::Error> {
+    let text = String::deserialize(deserializer)?;
+    parse_size(&text).ok_or_else(|| {
+        serde::de::Error::invalid_value(
+            serde::de::Unexpected::Str(&text),
+            &"a size such as 64MiB, 1GiB or 4GiB",
+        )
+    })
+}
+
+fn parse_duration(text: &str) -> Option<Duration> {
+    let split = text.find(|c: char| !c.is_ascii_digit())?;
+    let (number, unit) = text.split_at(split);
+    let seconds = match unit {
+        "s" => 1,
+        "m" => 60,
+        "h" => 3600,
+        "d" => 86_400,
+        _ => return None,
+    };
+    number
+        .parse::<u64>()
+        .ok()?
+        .checked_mul(seconds)
+        .map(Duration::from_secs)
+}
+
+fn parse_size(text: &str) -> Option<u64> {
+    let split = text.find(|c: char| !c.is_ascii_digit())?;
+    let (number, unit) = text.split_at(split);
+    let factor: u64 = match unit {
+        "KiB" => 1 << 10,
+        "MiB" => 1 << 20,
+        "GiB" => 1 << 30,
+        _ => return None,
+    };
+    number.parse::<u64>().ok()?.checked_mul(factor)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn error(config: &PhotosConfig) -> String {
+        config.validate().unwrap_err().0
+    }
+
+    #[test]
+    fn defaults_apply() {
+        let config = PhotosConfig::parse(&json!({})).unwrap();
+
+        assert_eq!(config, PhotosConfig::default());
+        assert_eq!(config.header_bytes, 4 * 1024 * 1024);
+        assert_eq!(config.max_library_set, 200_000);
+        assert_eq!(config.hidden_reauth, Duration::from_secs(600));
+        assert_eq!(config.decode_timeout, Duration::from_secs(120));
+        assert_eq!(config.decode_memory, 1 << 30);
+        assert!(!config.allow_weak_sandbox);
+        assert_eq!(config.max_pixels, 200_000_000);
+        assert_eq!(config.vips_path, None);
+        assert_eq!(config.ffmpeg_path, None);
+        assert_eq!(config.ffprobe_path, None);
+        assert_eq!(config.derivatives.extra_formats, Vec::<String>::new());
+        assert_eq!(config.geocoding.dataset, None);
+        assert_eq!(config.map.tile_url, None);
+        assert_eq!(config.map.attribution, None);
+        assert_eq!(config.validate(), Ok(Vec::new()));
+
+        let config = PhotosConfig::parse(&json!({
+            "header_bytes": 8 * 1024 * 1024,
+            "decod_memory": "2GiB",
+        }));
+        let message = config.unwrap_err().0;
+        assert!(message.starts_with(PREFIX), "{message}");
+    }
+
+    #[test]
+    fn decode_memory_out_of_range_is_rejected() {
+        for memory in ["32MiB", "65GiB"] {
+            let config = PhotosConfig::parse(&json!({"decode_memory": memory})).unwrap();
+            let message = error(&config);
+            assert!(
+                message.starts_with("modules.photos.decode_memory:"),
+                "{memory}: {message}"
+            );
+            assert!(message.contains("between 64MiB and 64GiB"), "{message}");
+        }
+        let config = PhotosConfig::parse(&json!({"decode_memory": "1GiB"})).unwrap();
+        assert_eq!(config.validate(), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn missing_ffmpeg_fails_naming_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("ffmpeg");
+        let config = PhotosConfig::parse(&json!({"ffmpeg_path": missing})).unwrap();
+
+        let message = error(&config);
+
+        assert!(
+            message.starts_with("modules.photos.ffmpeg_path:"),
+            "{message}"
+        );
+        assert!(message.contains("does not exist"), "{message}");
+    }
+
+    #[test]
+    fn unknown_key_fails_startup() {
+        let message = PhotosConfig::parse(&json!({"decode_memori": "1GiB"}))
+            .unwrap_err()
+            .0;
+        assert!(message.contains("decode_memori"), "{message}");
+        assert!(message.starts_with(PREFIX), "{message}");
+
+        let message = PhotosConfig::parse(&json!({"hidden_reauth": "ten minutes"}))
+            .unwrap_err()
+            .0;
+        assert!(
+            message.starts_with("modules.photos.hidden_reauth:"),
+            "{message}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn non_executable_tool_fails_naming_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let tool = dir.path().join("vips");
+        std::fs::write(&tool, b"").unwrap();
+        let config = PhotosConfig::parse(&json!({"vips_path": tool})).unwrap();
+
+        let message = error(&config);
+
+        assert!(
+            message.starts_with("modules.photos.vips_path:"),
+            "{message}"
+        );
+        assert!(message.contains("not executable"), "{message}");
+    }
+
+    #[test]
+    fn unknown_extra_format_is_rejected() {
+        let config =
+            PhotosConfig::parse(&json!({"derivatives": {"extra_formats": ["avif", "gif"]}}))
+                .unwrap();
+
+        let message = error(&config);
+
+        assert!(
+            message.starts_with("modules.photos.derivatives.extra_formats:"),
+            "{message}"
+        );
+        assert!(message.contains("gif"), "{message}");
+    }
+}

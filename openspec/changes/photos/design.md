@@ -35,6 +35,7 @@ Manifest::new("photos", env!("CARGO_PKG_VERSION"))
 - Pure helper crates (`kind = "helper"`): `stube-xmp` (XMP sidecar read/write, MWG regions; no I/O beyond `&[u8]`) so Files or a future importer can reuse it. EXIF and container parsing use `nom-exif` (pure Rust, header-only reads). Pixel work is never done in-process (D6).
 - `scratch` (core-foundation R66) is needed for video poster frames and HEIC/RAW decoding, which need seekable files. Its contract and provider are music groups 1–2 (reconciliation F16).
 - Photos requires the next module-contract minor that contains `Content::read_for`, `content_reads` and job/event-scope writes (reconciliation F25).
+- Capabilities are declared as their providers land, as in files: this server provides `db`, `blobs`, `events`, `mcp`, `authz` and `scratch` today, so `search`, `activity` and `jobs` join the manifest in the groups that first use them (startup refuses a declared capability no compiled-in component provides).
 
 ### D2. Reading originals
 
@@ -393,7 +394,7 @@ Blob references per asset: derivatives (D6) and the Stube sidecar (D5), owner = 
 - `ObjectResolver`s: `photos/asset` → title = description first line or file name, subtitle = `taken_local` date and place (place omitted for link principals); the caller's hidden assets are omitted (D8), icon `photo`/`video`, mime = media type, deep link `/photos/asset/{id}` (module-qualified route, F6); `photos/album` → title, subtitle "N items", icon `album`. The `photos/person` resolver is photo-intelligence's.
 - `ClientSurface`: nav `{name: "Photos", icon: "photos"}`; routes `/photos`, `/photos/asset/{id}`, `/photos/albums`, `/photos/album/{id}`, `/photos/people`, `/photos/person/{id}`, `/photos/map`, `/photos/favourites`, `/photos/archive`, `/photos/hidden`, `/photos/search`, `/photos/file/{id}`; `open_with` `image/*` and `video/*` → `/photos/file/{id}`; `share_targets` `image/*`, `video/*` → `/photos/add-to-album`.
 - `SettingsSchema`: household `{face_recognition: boolean = false, semantic_search: boolean = true}`; account `{default_view: "timeline" | "albums" = "timeline"}`.
-- Config `[modules.photos]`: `header_bytes` (4 MiB), `max_library_set` (200 000), `hidden_reauth` ("10m"), `[derivatives] extra_formats` ([]), `decode_timeout` ("120s"), `decode_memory` ("1GiB"), `allow_weak_sandbox` (false), `max_pixels` (200 000 000), `vips_path`/`ffmpeg_path`/`ffprobe_path` (PATH lookup), `[geocoding] dataset`, `[map] tile_url`, `attribution`. Validated in `validate_config` (tools executable, sizes in range); a missing tool fails startup naming the key.
+- Config `[modules.photos]`: `header_bytes` (4 MiB), `max_library_set` (200 000), `hidden_reauth` ("10m"), `[derivatives] extra_formats` ([]), `decode_timeout` ("120s"), `decode_memory` ("1GiB"), `allow_weak_sandbox` (false), `max_pixels` (200 000 000), `vips_path`/`ffmpeg_path`/`ffprobe_path` (PATH lookup), `[geocoding] dataset`, `[map] tile_url`, `attribution`. Validated in `validate_config` (tools executable, sizes in range); a missing tool fails startup naming the key. Until the decode jobs land (group 7), `validate_config` refuses only a tool path that is set and unusable, and a tool that is neither set nor on `PATH` warns from `start`; group 7 turns that warning into the startup failure.
 
 ### D20. Lifecycle: membership, module purge, household deletion
 

@@ -4003,6 +4003,7 @@ dependencies = [
  "stube-identity",
  "stube-jobs",
  "stube-mcp",
+ "stube-photos",
  "stube-sdk",
  "stube-search",
  "stube-testkit",
@@ -4313,6 +4314,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "stube-photos"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "serde_path_to_error",
+ "stube-sdk",
+ "tempfile",
+ "tracing",
+]
+
+[[package]]
 name = "stube-sdk"
 version = "0.1.0"
 dependencies = [
@@ -4359,6 +4372,8 @@ name = "stube-testkit"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "bytes",
+ "futures-util",
  "http",
  "serde",
  "serde_json",
