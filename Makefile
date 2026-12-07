@@ -1,4 +1,4 @@
-.PHONY: check fmt lint test rust-check dart-check check-dart-visuals deny architecture spec-check semver web web-browsers web-check tokens tokens-check tokens-import deploy-check openapi api-client api-check
+.PHONY: check fmt lint test rust-check machete dart-check check-dart-visuals deny architecture spec-check semver web web-browsers web-check tokens tokens-check tokens-import deploy-check openapi api-client api-check
 
 check: rust-check deny architecture dart-check check-dart-visuals spec-check semver web-check tokens-check deploy-check api-check
 
@@ -7,6 +7,10 @@ rust-check:
 	cargo clippy --workspace --all-targets --locked -- -D warnings
 	RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace --locked
 	cargo test --workspace --locked
+
+# Unused dependencies (CI runs this in its own job; needs `cargo install cargo-machete`).
+machete:
+	cargo machete
 
 architecture:
 	python3 -m unittest discover -s scripts/tests
