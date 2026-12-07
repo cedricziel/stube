@@ -16,14 +16,14 @@ use stube_db::households::Households;
 use stube_db::migrate::{MigrationSource, migrate};
 use stube_db::testing::TestDb;
 use stube_db::{Db, ModuleTxSource};
+use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
 use stube_sdk::ctx::{ModuleCtx, ModuleCtxBuilder, ModuleMetrics, SharedMetrics};
 use stube_sdk::household_modules::HouseholdModules;
 use stube_sdk::principal::{Jti, PrincipalKind, Role, Scopes};
 use stube_sdk::scope::{HouseholdTx, TxScope, TxSource};
 use stube_sdk::sealer::{DerivedKey, KeyOps, SealError, Sealer};
 use stube_sdk::{
-    AccountId, Authz, BoxFuture, Capability, Cursors, FieldError, HouseholdId, Manifest, Module,
-    Principal, Problem,
+    AccountId, Authz, BoxFuture, Capability, HouseholdId, Manifest, Module, Principal, Problem,
 };
 use uuid::Uuid;
 
@@ -170,7 +170,7 @@ pub fn context(db: &Db) -> ModuleCtx {
     .service::<dyn Authz>(Capability::Authz, Arc::new(engine()))
     .sealer(Arc::new(PlainSealer))
     .household_modules(Arc::new(AllModules))
-    .cursors(Arc::new(JsonCursors))
+    .cursors(Arc::new(stube_gateway::SealedCursors::new(sealer())))
     .build()
     .unwrap()
 }
@@ -227,30 +227,12 @@ impl HouseholdModules for AllModules {
     }
 }
 
-/// Seals a keyset as its JSON text; the tests never page.
-struct JsonCursors;
-
-impl Cursors for JsonCursors {
-    fn seal(
-        &self,
-        _: &Principal,
-        _: &str,
-        _: [u8; 32],
-        keyset: &serde_json::Value,
-    ) -> Result<String, Problem> {
-        Ok(keyset.to_string())
-    }
-
-    fn open(
-        &self,
-        _: &Principal,
-        _: &str,
-        _: [u8; 32],
-        cursor: &str,
-    ) -> Result<serde_json::Value, Problem> {
-        serde_json::from_str(cursor)
-            .map_err(|e| Problem::validation([FieldError::new("cursor", e.to_string())]))
-    }
+/// A real sealer over a freshly generated master key, so cursors and idempotency records
+/// bind and refuse exactly as in the server.
+#[must_use]
+pub fn sealer() -> Arc<dyn Sealer> {
+    let (ring, _) = stube_db::sealer::KeyRing::generate(1).unwrap();
+    Arc::new(stube_db::sealer::PgSealer::new(ring))
 }
 
 /// An in-process app over the real gateway: the Files routes and pipeline with `token`
@@ -376,4 +358,74 @@ pub async fn call(
             .unwrap_or_else(|_| serde_json::Value::String(String::from_utf8_lossy(&bytes).into()))
     };
     (status, value)
+}
+
+/// A managed file `name` below `parent`; its blob hash is 32 zero bytes.
+pub async fn file(tx: &mut HouseholdTx, space: Uuid, parent: Uuid, name: &str) -> Uuid {
+    let id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO m_files.nodes (household_id, id, kind, space_id, parent_id, name, name_key, \
+         origin, blob_hash, size) VALUES (core.current_household(), $1, 'file', $2, $3, $4, $5, \
+         'managed', $6, 1)",
+    )
+    .bind(id)
+    .bind(space)
+    .bind(parent)
+    .bind(name)
+    .bind(stube_files::names::name_key(name))
+    .bind([0_u8; 32].to_vec())
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    id
+}
+
+/// A folder `name` below `parent`, with the `parent` tuple `actor` writes on create.
+pub async fn linked_folder(
+    tx: &mut HouseholdTx,
+    actor: &Principal,
+    space: Uuid,
+    parent: Uuid,
+    name: &str,
+) -> Uuid {
+    let id = folder(tx, space, parent, name).await;
+    engine()
+        .write(
+            tx,
+            actor,
+            &[TupleWrite::permanent(TupleKey::new(
+                ObjectRef::new("files/folder", id),
+                "parent",
+                SubjectRef::new("files/folder", parent),
+            ))],
+            &[],
+        )
+        .await
+        .unwrap();
+    id
+}
+
+/// A file `name` below `parent`, with the `parent` tuple `actor` writes on create.
+pub async fn linked_file(
+    tx: &mut HouseholdTx,
+    actor: &Principal,
+    space: Uuid,
+    parent: Uuid,
+    name: &str,
+) -> Uuid {
+    let id = file(tx, space, parent, name).await;
+    engine()
+        .write(
+            tx,
+            actor,
+            &[TupleWrite::permanent(TupleKey::new(
+                ObjectRef::new("files/file", id),
+                "parent",
+                SubjectRef::new("files/folder", parent),
+            ))],
+            &[],
+        )
+        .await
+        .unwrap();
+    id
 }

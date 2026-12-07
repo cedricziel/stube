@@ -33,7 +33,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    fn parse(kind: &str) -> Result<Self, Problem> {
+    pub(crate) fn parse(kind: &str) -> Result<Self, Problem> {
         match kind {
             "folder" => Ok(Self::Folder),
             "file" => Ok(Self::File),
