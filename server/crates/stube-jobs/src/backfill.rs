@@ -8,13 +8,324 @@
 //! While the lane's `backfill_state` is not `none`, the lane loop delivers nothing live;
 //! when the run finishes the lane resumes from `backfill_from`.
 
-use stube_db::{Db, InstanceTx};
-use stube_sdk::HouseholdId;
-use stube_sdk::jobs::EnqueueRequest;
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use serde::Deserialize;
+use stube_db::{Db, InstanceTx, ModuleTxSource};
+use stube_sdk::events::{DeliveryTx, EventEnvelope};
+use stube_sdk::jobs::{EnqueueRequest, ErrorCode, JobCtx, JobHandler, JobKind, JobOutcome};
+use stube_sdk::scope::{TxScope, TxSource};
+use stube_sdk::{BoxFuture, HouseholdId, SnapshotPage};
+use uuid::Uuid;
 
 use crate::enqueue::enqueue_instance;
 use crate::registry::KindRegistry;
 use crate::subscriptions::{SubscriberInfo, module_enabled};
+
+/// Host adapter that invokes a module's snapshot contribution with its host-minted
+/// `ModuleCtx` while using the supplied household transaction.
+pub trait SnapshotPager: Send + Sync {
+    /// Reads one stable page from the module source.
+    fn page<'a>(
+        &'a self,
+        module: &'a str,
+        prefix: &'a str,
+        tx: &'a mut stube_sdk::HouseholdTx,
+        after: Option<&'a str>,
+        limit: u32,
+    ) -> BoxFuture<'a, Result<SnapshotPage, stube_sdk::Problem>>;
+}
+
+/// The payload of one backfill queue job.
+#[derive(Debug, Deserialize)]
+struct Payload {
+    subscriber: String,
+    household: HouseholdId,
+}
+
+/// The runtime adapter for `core.event-backfill`.
+pub struct BackfillWorker {
+    db: Db,
+    subscribers: BTreeMap<String, SubscriberInfo>,
+    sources: BTreeMap<String, Vec<(String, String)>>,
+    default_off: Vec<String>,
+    pager: Arc<dyn SnapshotPager>,
+}
+
+/// Outcome of processing a subscriber-household snapshot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BackfillResult {
+    /// The lane completed or was already complete.
+    Complete,
+    /// The module is disabled; the queue job should retry after re-enable.
+    Disabled,
+    /// The job was cancelled before it completed.
+    Cancelled,
+}
+
+impl std::fmt::Debug for BackfillWorker {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BackfillWorker")
+            .field("subscribers", &self.subscribers.keys().collect::<Vec<_>>())
+            .field("sources", &self.sources)
+            .finish_non_exhaustive()
+    }
+}
+
+impl BackfillWorker {
+    /// Creates a worker with host-provided snapshot paging.
+    #[must_use]
+    pub fn new(
+        db: Db,
+        subscribers: impl IntoIterator<Item = SubscriberInfo>,
+        sources: impl IntoIterator<Item = (String, String)>,
+        default_off: impl IntoIterator<Item = String>,
+        pager: Arc<dyn SnapshotPager>,
+    ) -> Self {
+        let subscribers: BTreeMap<_, _> = subscribers
+            .into_iter()
+            .map(|subscriber| (subscriber.subscriber.name.clone(), subscriber))
+            .collect();
+        let mut by_subscriber: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
+        for (module, prefix) in sources {
+            for subscriber in subscribers.values().filter(|info| {
+                info.subscriber.backfill && info.matches(&format!("{prefix}.snapshot"))
+            }) {
+                by_subscriber
+                    .entry(subscriber.subscriber.name.clone())
+                    .or_default()
+                    .push((module.clone(), prefix.clone()));
+            }
+        }
+        for sources in by_subscriber.values_mut() {
+            sources.sort_by(|left, right| left.1.cmp(&right.1));
+        }
+        Self {
+            db,
+            subscribers,
+            sources: by_subscriber,
+            default_off: default_off.into_iter().collect(),
+            pager,
+        }
+    }
+
+    /// Creates the core job kind.
+    #[must_use]
+    pub fn kind(self) -> JobKind {
+        JobKind::new(KIND, Arc::new(self))
+    }
+
+    /// Runs one subscriber-household backfill to completion.
+    ///
+    /// # Errors
+    ///
+    /// The database failed, the household transaction could not be opened, or a source
+    /// or handler failed.
+    pub async fn run(
+        &self,
+        subscriber: &str,
+        household: HouseholdId,
+    ) -> Result<BackfillResult, stube_db::DbError> {
+        self.run_payload(
+            Payload {
+                subscriber: subscriber.to_owned(),
+                household,
+            },
+            std::future::pending(),
+        )
+        .await
+    }
+
+    async fn run_payload(
+        &self,
+        payload: Payload,
+        cancelled: impl Future<Output = ()>,
+    ) -> Result<BackfillResult, stube_db::DbError> {
+        let Some(subscriber) = self.subscribers.get(&payload.subscriber) else {
+            tracing::warn!(subscriber = %payload.subscriber, "backfill subscriber is missing");
+            return Ok(BackfillResult::Complete);
+        };
+        let sources = self
+            .sources
+            .get(&payload.subscriber)
+            .map_or(&[][..], Vec::as_slice);
+        let mut cancelled = std::pin::pin!(cancelled);
+        loop {
+            let mut state_tx = self.db.instance_tx().await?;
+            let row: Option<(String, i64, Option<String>)> = sqlx::query_as(
+                "SELECT backfill_state, backfill_from, backfill_cursor \
+                 FROM core.event_lanes WHERE subscriber = $1 AND household_id = $2",
+            )
+            .bind(&payload.subscriber)
+            .bind(payload.household)
+            .fetch_optional(state_tx.conn())
+            .await?;
+            state_tx.commit().await?;
+            let Some((state, backfill_from, cursor)) = row else {
+                return Ok(BackfillResult::Complete);
+            };
+            if state == "none" {
+                return Ok(BackfillResult::Complete);
+            }
+            let (source_index, after): (usize, Option<String>) = cursor
+                .as_deref()
+                .and_then(|cursor| serde_json::from_str(cursor).ok())
+                .unwrap_or((0, None));
+            if source_index >= sources.len() {
+                let mut tx = self.db.instance_tx().await?;
+                sqlx::query(
+                    "UPDATE core.event_lanes SET backfill_state = 'none', backfill_cursor = NULL, \
+                       position = $3, target = greatest(target, $3) \
+                     WHERE subscriber = $1 AND household_id = $2",
+                )
+                .bind(&payload.subscriber)
+                .bind(payload.household)
+                .bind(backfill_from)
+                .execute(tx.conn())
+                .await?;
+                tx.commit().await?;
+                return Ok(BackfillResult::Complete);
+            }
+            let (module, prefix) = &sources[source_index];
+            let defaults: Vec<&str> = self.default_off.iter().map(String::as_str).collect();
+            let mut check = self.db.instance_tx().await?;
+            let enabled = module_enabled(
+                check.conn(),
+                payload.household,
+                &subscriber.module,
+                &defaults,
+            )
+            .await?;
+            check.commit().await?;
+            if !enabled {
+                return Ok(BackfillResult::Disabled);
+            }
+            let source = ModuleTxSource::new(self.db.clone(), module)?;
+            let scope = TxScope::for_event(payload.household, format!("snapshot:{prefix}"));
+            let mut tx = tokio::select! {
+                biased;
+                () = &mut cancelled => return Ok(BackfillResult::Cancelled),
+                tx = source.begin(&scope) => tx.map_err(|problem| {
+                    tracing::warn!(problem = %problem.type_uri(), "opening snapshot household transaction failed");
+                    stube_db::DbError::from(sqlx::Error::Protocol(problem.type_uri().to_owned()))
+                })?,
+            };
+            let page = tokio::select! {
+                biased;
+                () = &mut cancelled => return Ok(BackfillResult::Cancelled),
+                page = self.pager.page(module, prefix, &mut tx, after.as_deref(), PAGE) => {
+                    page.map_err(|problem| {
+                        tracing::warn!(problem = %problem.type_uri(), "reading snapshot page failed");
+                        stube_db::DbError::from(sqlx::Error::Protocol(problem.type_uri().to_owned()))
+                    })?
+                }
+            };
+            let mut delivery = DeliveryTx::household(tx);
+            for record in &page.records {
+                let envelope = EventEnvelope::new(
+                    stube_sdk::events::EventId::from_uuid(Uuid::new_v5(
+                        &Uuid::NAMESPACE_URL,
+                        format!(
+                            "{}:{}:{}:{}",
+                            record.subject, payload.subscriber, payload.household, backfill_from
+                        )
+                        .as_bytes(),
+                    ))
+                    .map_err(|error| {
+                        stube_db::DbError::from(sqlx::Error::Protocol(error.to_string()))
+                    })?,
+                    payload.household,
+                    module,
+                    format!("{prefix}.snapshot"),
+                    record.subject.clone(),
+                    record.data.clone(),
+                    record.time,
+                )
+                .with_snapshot();
+                subscriber
+                    .subscriber
+                    .handler
+                    .handle(&mut delivery, &envelope)
+                    .await
+                    .map_err(|error| {
+                        tracing::warn!(%error, "snapshot handler failed");
+                        stube_db::DbError::from(sqlx::Error::Protocol(error.to_string()))
+                    })?;
+            }
+            let (next_index, next_cursor) = match page.next {
+                Some(next) => (source_index, Some(next)),
+                None => (source_index + 1, None),
+            };
+            let cursor = serde_json::to_string(&(next_index, next_cursor)).unwrap_or_default();
+            let Some(mut tx) = delivery.into_household() else {
+                return Ok(BackfillResult::Cancelled);
+            };
+            sqlx::query(
+                "UPDATE core.event_lanes SET backfill_state = 'running', backfill_cursor = $3 \
+                 WHERE subscriber = $1 AND household_id = $2",
+            )
+            .bind(&payload.subscriber)
+            .bind(payload.household)
+            .bind(cursor)
+            .execute(tx.conn())
+            .await?;
+            tokio::select! {
+                biased;
+                () = &mut cancelled => return Ok(BackfillResult::Cancelled),
+                result = tx.commit() => result.map_err(|problem| {
+                    stube_db::DbError::from(sqlx::Error::Protocol(problem.type_uri().to_owned()))
+                })?,
+            }
+        }
+    }
+}
+
+impl JobHandler for BackfillWorker {
+    fn run(&self, ctx: JobCtx, payload: String) -> BoxFuture<'static, JobOutcome> {
+        let worker = self.clone();
+        Box::pin(async move {
+            let payload = match serde_json::from_str::<Payload>(&payload) {
+                Ok(payload) => payload,
+                Err(_) => {
+                    return JobOutcome::Permanent {
+                        code: ErrorCode::PAYLOAD_INVALID,
+                    };
+                }
+            };
+            match worker.run_payload(payload, ctx.cancelled()).await {
+                Ok(BackfillResult::Complete) => JobOutcome::Done,
+                Ok(BackfillResult::Disabled) => JobOutcome::Retry {
+                    after: None,
+                    code: ErrorCode::new("module-disabled").unwrap_or(ErrorCode::PANICKED),
+                },
+                Ok(BackfillResult::Cancelled) => JobOutcome::Retry {
+                    after: None,
+                    code: ErrorCode::CANCELLED,
+                },
+                Err(error) => {
+                    tracing::warn!(job.id = %ctx.job_id(), %error, "snapshot backfill failed");
+                    JobOutcome::Retry {
+                        after: None,
+                        code: ErrorCode::new("backfill-failed").unwrap_or(ErrorCode::PANICKED),
+                    }
+                }
+            }
+        })
+    }
+}
+
+impl Clone for BackfillWorker {
+    fn clone(&self) -> Self {
+        Self {
+            db: self.db.clone(),
+            subscribers: self.subscribers.clone(),
+            sources: self.sources.clone(),
+            default_off: self.default_off.clone(),
+            pager: Arc::clone(&self.pager),
+        }
+    }
+}
 
 /// The core job kind that runs one household's backfill.
 pub const KIND: &str = "core.event-backfill";

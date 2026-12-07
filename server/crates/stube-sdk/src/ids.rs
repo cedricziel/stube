@@ -1,4 +1,5 @@
-//! Global IDs: `stube:<module>:<type>:<uuid>`, where the UUID is version 7.
+//! Global IDs: `stube:<module>:<type>:<uuid>`, where the UUID is version 7. Event IDs
+//! also permit version 5 for deterministic synthetic snapshot events.
 //!
 //! Typed IDs ([`Id<K>`]) carry their module and type in the Rust type and are stored in
 //! the database as bare `uuid` values. [`GlobalId`] is the untyped form used where any
@@ -286,7 +287,15 @@ impl<K: IdKind> Id<K> {
     /// Returns [`IdError::NotV7`] unless `uuid` is a version 7 UUID.
     pub fn from_uuid(uuid: Uuid) -> Result<Self, IdError> {
         assert_kind::<K>();
-        Ok(Self(require_v7(uuid)?, PhantomData))
+        let deterministic_event_id = K::MODULE == "core"
+            && K::TYPE == "event"
+            && uuid.get_version() == Some(uuid::Version::Sha1);
+        let uuid = if deterministic_event_id {
+            uuid
+        } else {
+            require_v7(uuid)?
+        };
+        Ok(Self(uuid, PhantomData))
     }
 
     /// The bare UUID, as stored in the database.
@@ -587,6 +596,13 @@ mod tests {
             <HouseholdId as PgHasArrayType>::array_type_info(),
             <Uuid as PgHasArrayType>::array_type_info()
         );
+    }
+
+    #[test]
+    fn event_ids_accept_deterministic_version_5() {
+        let uuid = Uuid::parse_str("2ed6657d-e927-568b-95e1-2665a8aea6a2").unwrap();
+        assert!(crate::events::EventId::from_uuid(uuid).is_ok());
+        assert_eq!(HouseholdId::from_uuid(uuid), Err(IdError::NotV7));
     }
 
     #[test]
