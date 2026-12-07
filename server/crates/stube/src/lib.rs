@@ -36,6 +36,18 @@ pub fn app(discovery: Discovery, extra_routes: Router) -> Router {
     )
 }
 
+/// The route serving the instance's `OpenAPI` document at `GET /api/openapi.json`,
+/// anonymously and outside the gateway's authenticated routes (design §13).
+pub fn openapi_route(document: String) -> Router {
+    Router::new().route(
+        "/api/openapi.json",
+        get(move || {
+            let document = document.clone();
+            async move { ([(CONTENT_TYPE, "application/json")], document) }
+        }),
+    )
+}
+
 /// Like [`app`], answering `not-ready` until `readiness` says startup completed.
 /// `routes` brings its own fallback: the gateway's, which answers every path no other
 /// route claims. The gateway's outer layers (api-gateway design §3) wrap everything:
@@ -182,8 +194,12 @@ mod tests {
         "https://home.example.org".parse().unwrap()
     }
 
-    /// The app for `modules` with `config`, the core pseudo-module first.
-    fn app_with(modules: Vec<Box<dyn Module>>, config: &stube_sdk::ModulesConfig) -> Router {
+    /// The app for `modules` with `config`, the core pseudo-module first, plus `routes`.
+    fn app_with_routes(
+        modules: Vec<Box<dyn Module>>,
+        config: &stube_sdk::ModulesConfig,
+        routes: Router,
+    ) -> Router {
         let mut registry = registry();
         registry
             .register_core(Box::new(core_module::CoreModule::new()))
@@ -194,8 +210,13 @@ mod tests {
         let order = registry.resolve(config).unwrap();
         app(
             Discovery::builder(public_url(), &order).build().unwrap(),
-            Router::new(),
+            routes,
         )
+    }
+
+    /// The app for `modules` with `config`, the core pseudo-module first.
+    fn app_with(modules: Vec<Box<dyn Module>>, config: &stube_sdk::ModulesConfig) -> Router {
+        app_with_routes(modules, config, Router::new())
     }
 
     fn default_app() -> Router {
@@ -258,6 +279,60 @@ mod tests {
             body["links"]["openapi"],
             "https://home.example.org/api/openapi.json"
         );
+    }
+
+    #[tokio::test]
+    async fn openapi_json_is_served_anonymously_as_3_1() {
+        let document = server::openapi_document(Vec::new(), env!("CARGO_PKG_VERSION")).unwrap();
+        let app = app_with_routes(
+            Vec::new(),
+            &stube_sdk::ModulesConfig::default(),
+            openapi_route(document),
+        );
+
+        let (status, headers, body) = send(
+            app,
+            Request::get("/api/openapi.json")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(headers[CONTENT_TYPE], "application/json");
+        let document: Value = serde_json::from_str(&body).unwrap();
+        assert!(
+            document["openapi"].as_str().unwrap().starts_with("3.1."),
+            "{}",
+            document["openapi"]
+        );
+        assert_eq!(document["info"]["version"], env!("CARGO_PKG_VERSION"));
+    }
+
+    #[test]
+    fn cli_document_has_version_0_0_0_dev() {
+        let document = server::openapi_document(Vec::new(), "0.0.0-dev").unwrap();
+
+        let document: Value = serde_json::from_str(&document).unwrap();
+        assert_eq!(document["info"]["version"], "0.0.0-dev");
+    }
+
+    #[test]
+    fn cli_equals_served_with_all_enabled_except_version() {
+        let cli = server::openapi_document(Vec::new(), "0.0.0-dev").unwrap();
+        let served = server::openapi_document(Vec::new(), env!("CARGO_PKG_VERSION")).unwrap();
+
+        let mut served: Value = serde_json::from_str(&served).unwrap();
+        served["info"]["version"] = json!("0.0.0-dev");
+        assert_eq!(serde_json::from_str::<Value>(&cli).unwrap(), served);
+    }
+
+    #[test]
+    fn generation_is_byte_identical_twice() {
+        let first = server::openapi_document(Vec::new(), "0.0.0-dev").unwrap();
+        let second = server::openapi_document(Vec::new(), "0.0.0-dev").unwrap();
+
+        assert_eq!(first, second);
     }
 
     #[tokio::test]

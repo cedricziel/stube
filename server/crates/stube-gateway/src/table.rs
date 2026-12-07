@@ -9,6 +9,8 @@ use axum::routing::{MethodFilter, MethodRouter, on_service};
 use stube_sdk::contributions::{
     AllContributions, Contribution, ContributionError, ContributionValidator,
 };
+use stube_sdk::openapi::openapi::Components;
+use stube_sdk::openapi::openapi::path::Operation;
 use stube_sdk::{
     AuthMethods, CORE_ID, CoreProblem, ErrorFormat, Idempotency, IdempotencyMode, ModuleCtx,
     Problem, ProtocolMethods, ProtocolSpec, RouteMeta, RouteSpec, ScopeLevel, Validators,
@@ -51,12 +53,38 @@ impl std::fmt::Debug for PathRoutes {
     }
 }
 
+/// A REST route as the `OpenAPI` document describes it.
+pub(crate) struct Documented {
+    /// The module id, or `core`.
+    pub(crate) owner: &'static str,
+    /// The full path template.
+    pub(crate) path: String,
+    /// The HTTP method.
+    pub(crate) method: http::Method,
+    /// The module's description of the operation.
+    pub(crate) op: Operation,
+    /// The schemas it references.
+    pub(crate) components: Components,
+    /// What the gateway enforces.
+    pub(crate) meta: RouteMeta,
+}
+
 /// Every route of every enabled module, built once at startup.
-#[derive(Debug)]
 pub struct RouteTable {
     paths: BTreeMap<String, PathRoutes>,
+    /// Every REST route, in registration order, for the `OpenAPI` document.
+    pub(crate) documented: Vec<Documented>,
     /// `(name, target)` of every well-known claim.
     well_known: Vec<(&'static str, &'static str)>,
+}
+
+impl std::fmt::Debug for RouteTable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RouteTable")
+            .field("paths", &self.paths)
+            .field("well_known", &self.well_known)
+            .finish_non_exhaustive()
+    }
 }
 
 /// The full path of a REST route: `/api/v<major><path>` for the core,
@@ -88,8 +116,18 @@ impl RouteTable {
             return Err(errors);
         }
         let mut paths: BTreeMap<String, PathRoutes> = BTreeMap::new();
+        let mut documented = Vec::new();
         for (owner, spec) in all.get::<RouteSpec>() {
-            let routes = paths.entry(rest_path(owner, spec)).or_default();
+            let path = rest_path(owner, spec);
+            documented.push(Documented {
+                owner,
+                path: path.clone(),
+                method: spec.method.clone(),
+                op: spec.op.clone(),
+                components: spec.components.clone(),
+                meta: spec.meta.clone(),
+            });
+            let routes = paths.entry(path).or_default();
             let entry = RouteEntry {
                 owner,
                 meta: spec.meta.clone(),
@@ -112,7 +150,11 @@ impl RouteTable {
             routes.handlers.push((owner, None, spec.handler.clone()));
         }
         let well_known = well_known_claims(all, &paths)?;
-        Ok(Self { paths, well_known })
+        Ok(Self {
+            paths,
+            documented,
+            well_known,
+        })
     }
 
     /// The router serving every route, each handler with its module's context from

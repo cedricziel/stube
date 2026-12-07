@@ -82,6 +82,17 @@ assert any(m["id"] == "files" for m in doc["modules"]), doc
 print("discovery ok:", doc)
 '
 grep -qi '^cache-control: public, max-age=300' "$work/discovery-headers"
+# The OpenAPI document is public, 3.1, and does not document itself.
+curl -sf -D "$work/openapi-headers" -o "$work/openapi.json" "http://127.0.0.1:$port/api/openapi.json"
+grep -qi '^content-type: application/json' "$work/openapi-headers"
+python3 - "$work/openapi.json" <<'PY'
+import json, sys
+doc = json.load(open(sys.argv[1]))
+assert doc["openapi"].startswith("3.1."), doc
+assert doc["info"]["version"], doc
+assert doc["paths"]["/.well-known/stube"]["get"], doc
+assert "/api/openapi.json" not in doc["paths"], doc
+PY
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/does-not-exist" | grep -q '^404$'
 grep -qi '^content-type: application/problem+json' "$work/h"
 # Metrics only on the admin listener, labelled by route template, never by raw path.

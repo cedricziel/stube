@@ -24,7 +24,7 @@ pub(crate) fn with_scope_check(routes: Router) -> Router {
 }
 
 /// The scopes a request with `method` to the route of `entry` needs.
-fn required(entry: &RouteEntry, method: &http::Method) -> Vec<String> {
+pub(crate) fn required(entry: &RouteEntry, method: &http::Method) -> Vec<String> {
     let level = match entry.meta.scope.resolve(method) {
         // Only the extra scopes; the handler checks the rest.
         ScopeLevel::ExtraOnly => None,

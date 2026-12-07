@@ -50,6 +50,8 @@ pub struct Loaded {
     web: stube_web::Web,
     /// The `[blobs]` section.
     blobs: stube_blobs::BlobsConfig,
+    /// The `OpenAPI` document the instance serves, for its enabled modules.
+    openapi: String,
 }
 
 impl fmt::Debug for Loaded {
@@ -124,23 +126,15 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
     // Read by the audit prune (authorization group 14); validated now.
     config.section::<stube_authz::AuthzConfig>(stube_authz::AuthzConfig::SECTION)?;
 
-    let mut registry = Registry::default();
-    registry.provide(Capability::Db);
-    registry.provide(Capability::Authz);
-    registry.provide(Capability::Blobs);
-    registry.provide(Capability::Events);
-    let identity_api = stube_identity::api::ApiHandle::default();
-    let manifest = stube_web::manifest::ManifestHandle::default();
-    let blobs_api = stube_blobs::api::BlobsApiHandle::default();
-    registry.register_core(Box::new(core_module(&identity_api, &manifest, &blobs_api)))?;
-    for module in modules {
-        registry.register(module)?;
-    }
+    let (registry, identity_api, manifest, blobs_api) = registry_with_core(modules)?;
     let order = registry.resolve(&modules_config)?;
     let collected =
         contributions::collect(&order, &validators()).map_err(LoadError::Contributions)?;
     // The table's own checks across kinds: a well-known claim needs a protocol route.
-    stube_gateway::RouteTable::build(&collected.contributions).map_err(LoadError::Contributions)?;
+    let table = stube_gateway::RouteTable::build(&collected.contributions)
+        .map_err(LoadError::Contributions)?;
+    let openapi = stube_gateway::compose(&table, |_| true, env!("CARGO_PKG_VERSION"))
+        .map_err(LoadError::Contributions)?;
     Ok(Loaded {
         core,
         secrets,
@@ -155,6 +149,7 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
         limits,
         web,
         blobs,
+        openapi,
     })
 }
 
@@ -216,6 +211,52 @@ fn module_configs(
         }
     }
     Ok((modules_config, module_sections))
+}
+
+/// A registry with the core's capabilities provided and its pseudo-module registered,
+/// plus the handles the core's routes answer from, ready for `modules`.
+fn registry_with_core(
+    modules: Vec<Box<dyn Module>>,
+) -> Result<
+    (
+        Registry,
+        stube_identity::api::ApiHandle,
+        stube_web::manifest::ManifestHandle,
+        stube_blobs::api::BlobsApiHandle,
+    ),
+    stube_sdk::RegistryError,
+> {
+    let mut registry = Registry::default();
+    registry.provide(Capability::Db);
+    registry.provide(Capability::Authz);
+    registry.provide(Capability::Blobs);
+    registry.provide(Capability::Events);
+    let identity_api = stube_identity::api::ApiHandle::default();
+    let manifest = stube_web::manifest::ManifestHandle::default();
+    let blobs_api = stube_blobs::api::BlobsApiHandle::default();
+    registry.register_core(Box::new(core_module(&identity_api, &manifest, &blobs_api)))?;
+    for module in modules {
+        registry.register(module)?;
+    }
+    Ok((registry, identity_api, manifest, blobs_api))
+}
+
+/// The `OpenAPI` document for `modules` (the core included) at `version`, built without
+/// configuration, a database or a listener, so `stube openapi` can run anywhere
+/// (design §13).
+///
+/// # Errors
+///
+/// Modules that do not fit together or refused contributions, including a component
+/// two owners define with different content.
+pub fn openapi_document(modules: Vec<Box<dyn Module>>, version: &str) -> Result<String, LoadError> {
+    let (registry, _, _, _) = registry_with_core(modules)?;
+    let order = registry.resolve(&ModulesConfig::default())?;
+    let collected =
+        contributions::collect(&order, &validators()).map_err(LoadError::Contributions)?;
+    let table = stube_gateway::RouteTable::build(&collected.contributions)
+        .map_err(LoadError::Contributions)?;
+    stube_gateway::compose(&table, |_| true, version).map_err(LoadError::Contributions)
 }
 
 /// The core pseudo-module with every core crate's contributions.
@@ -297,6 +338,7 @@ pub async fn serve(
         limits,
         web,
         blobs: blobs_config,
+        openapi,
         ..
     } = loaded;
     let order = registry.resolve(&modules_config)?;
@@ -304,27 +346,25 @@ pub async fn serve(
     let discovery = discovery(&core, &order)?;
     let listener = tokio::net::TcpListener::bind(core.server.listen).await?;
     tracing::info!(addr = %listener.local_addr()?, "stube listening");
-
     let readiness = Readiness::new();
     let health = Health::new(readiness.clone());
     let metrics = Metrics::new();
     // Requests still running when the shutdown timeout ends are dropped through this.
     let (abort, aborted) = tokio::sync::watch::channel(false);
     let (identity_pages, identity_routes) = page_routes(&web, bundles);
-    let routes = health.routes().merge(identity_routes).merge(extra_routes);
-    let (gateway, routes) = with_gateway_routes(routes);
+    let (gateway, routes) =
+        with_gateway_routes(app_routes(&health, identity_routes, &openapi, extra_routes));
     let app = abortable(
         crate::app_with_readiness(discovery, routes, readiness.clone(), &metrics, &cors_policy),
         aborted,
     );
-
     // Bound before anything runs, so a busy admin port fails cleanly.
     let admin = Admin::bind(&core, &metrics, &health).await?;
 
     // One shutdown signal for the server, a startup and module starts in progress.
     let signalled = stop_signal(shutdown);
     let server = spawn_server(listener, app, signalled.clone(), readiness.clone());
-    let until_stopped = || stop_waiter(signalled.clone());
+    let stopped = || stop_waiter(signalled.clone());
 
     let started = tokio::select! {
         result = startup::start(&core, &health, module_migrations(&order), &blobs_config) => match result {
@@ -336,7 +376,7 @@ pub async fn serve(
                 return Err(error.into());
             }
         },
-        () = until_stopped() => {
+        () = stopped() => {
             tracing::info!("shutdown requested during startup");
             let outcome = finish(server, &abort, core.server.shutdown_timeout).await;
             health.close_database().await;
@@ -360,7 +400,7 @@ pub async fn serve(
     );
     let start_result = tokio::select! {
         result = starting => result,
-        () = until_stopped() => {
+        () = stopped() => {
             tracing::info!("shutdown requested while modules were starting");
             Ok(None)
         }
@@ -381,7 +421,7 @@ pub async fn serve(
         tracing::info!("stube ready");
     }
 
-    until_stopped().await;
+    stopped().await;
     let outcome = finish(server, &abort, core.server.shutdown_timeout).await;
     stop_modules(&started).await;
     drop((identity, sweepers));
@@ -557,6 +597,21 @@ fn route_table_and_authz(
         bundles,
         manifest,
     )
+}
+
+/// The routes around the gateway's: health and readiness, identity's pages, the served
+/// `OpenAPI` document and the caller's extra routes.
+fn app_routes(
+    health: &Arc<Health>,
+    identity: axum::Router,
+    openapi: &str,
+    extra: axum::Router,
+) -> axum::Router {
+    health
+        .routes()
+        .merge(identity)
+        .merge(crate::openapi_route(openapi.to_owned()))
+        .merge(extra)
 }
 
 /// `routes` with the gateway behind them, mounted before startup (handlers need their

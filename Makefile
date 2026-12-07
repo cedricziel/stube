@@ -1,4 +1,4 @@
-.PHONY: check fmt lint test rust-check dart-check deny architecture spec-check semver web web-browsers web-check tokens tokens-check tokens-import deploy-check
+.PHONY: check fmt lint test rust-check dart-check deny architecture spec-check semver web web-browsers web-check tokens tokens-check tokens-import deploy-check openapi
 
 check: rust-check deny architecture dart-check spec-check semver web-check tokens-check deploy-check
 
@@ -54,6 +54,10 @@ web-check: web web-browsers
 	else echo "svelte-check: no .svelte files yet"; fi
 	pnpm run typecheck
 	pnpm run test
+
+# The committed OpenAPI document (`server/openapi.json`), for the Dart client generator.
+openapi:
+	cargo run -q -p stube --locked -- openapi > server/openapi.json
 
 # Design tokens (design D19): docs/design/tokens.json is the only place values are edited.
 tokens: web
