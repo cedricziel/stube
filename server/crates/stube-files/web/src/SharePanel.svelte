@@ -123,11 +123,15 @@
     );
   });
 
-  /** Says why `action` failed; nothing once the panel has gone. */
+  /** Says why `action` failed with the server's detail; nothing once the panel has gone. */
   function failed(error: unknown, action: string): void {
     if (signal.aborted) return;
     console.error(error);
-    const reason = error instanceof ProblemError ? `: ${error.title}` : ".";
+    // The detail says what the server refused; the title alone rarely does.
+    const reason =
+      error instanceof ProblemError
+        ? `: ${error.detail ?? error.title}`
+        : ".";
     ctx.toast(`${action}${reason}`, { kind: "error" });
   }
 
@@ -174,13 +178,13 @@
     sharing = true;
     try {
       await grant(ctx.api, object, subject, role, signal);
+      // Busy until the list knows: meanwhile the person still looks shareable.
+      await reload("shares");
     } catch (error) {
       failed(error, "The item could not be shared");
-      return;
     } finally {
       sharing = false;
     }
-    await reload("shares");
   }
 
   async function remove(
