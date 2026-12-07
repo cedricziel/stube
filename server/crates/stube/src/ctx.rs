@@ -17,6 +17,7 @@ use stube_sdk::contributions::{AllContributions, ContributionError};
 use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics};
 use stube_sdk::events::Events;
 use stube_sdk::household_modules::HouseholdModules;
+use stube_sdk::scratch::Scratch;
 use stube_sdk::sealer::Sealer;
 use stube_sdk::{
     Capability, Changes, Cursors, Manifest, ModuleCtx, ModulesConfig, Registry, SharedMetrics,
@@ -51,6 +52,8 @@ pub(crate) struct SharedServices {
     pub(crate) content: ContentService,
     /// The object resolver service behind `POST /objects/resolve`.
     pub(crate) objects: crate::objects::Api,
+    /// The per-module scratch directories, for modules declaring `scratch`.
+    pub(crate) scratch: Arc<crate::scratch::ScratchRoot>,
 }
 
 /// What the host derives from every module's contributions and hands to [`shared_services`].
@@ -73,6 +76,7 @@ pub(crate) fn shared_services(
     modules_config: &ModulesConfig,
     metrics: &crate::metrics::Metrics,
     engines: Engines,
+    scratch: Arc<crate::scratch::ScratchRoot>,
 ) -> SharedServices {
     let crate::startup::Started { db, sealer, blobs } = started;
     let Engines {
@@ -153,6 +157,7 @@ pub(crate) fn shared_services(
         event_types,
         content,
         objects,
+        scratch,
     }
 }
 
@@ -222,6 +227,9 @@ pub(crate) fn module_ctx(
             Arc::clone(&services.event_types),
         )),
     );
+    if let Some(scratch) = services.scratch.for_module(manifest.id) {
+        builder = builder.service::<dyn Scratch>(Capability::Scratch, scratch);
+    }
     if manifest
         .capabilities
         .iter()
@@ -379,6 +387,7 @@ mod tests {
             event_types: Arc::new(event_types),
             content,
             objects,
+            scratch: Arc::new(crate::scratch::ScratchRoot::empty()),
         };
 
         let ctx = super::module_ctx(&Notes.manifest(), serde_json::Value::Null, &services).unwrap();
@@ -564,6 +573,7 @@ mod tests {
             event_types: Arc::new(stube_jobs::events::EventTypes::default()),
             content,
             objects,
+            scratch: Arc::new(crate::scratch::ScratchRoot::empty()),
         };
         let scope = TxScope::for_job(h, "test");
 
