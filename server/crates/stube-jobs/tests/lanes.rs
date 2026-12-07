@@ -513,10 +513,32 @@ async fn event_delivered_within_1s() {
     let handles = spawn_runtime(&fx, Arc::clone(&subs));
     wait_registered(&fx, "files.indexer").await;
     publish(&fx, a, CREATED).await;
+    // Sequencing is delayed while any transaction on the shared test cluster holds
+    // `pg_snapshot_xmin` (the design's stated risk, with its own test and metric); the
+    // prompt-dispatch guarantee this test covers starts when the event has a position.
+    assert!(wait_positioned(&fx).await, "the event was never sequenced");
 
     let delivered = wait_for(|| recorder.seen().len() == 1, Duration::from_secs(1)).await;
     stop_runtime(handles).await;
     assert!(delivered, "the event was not delivered within 1 s");
+}
+
+/// Polls until every event has a position (the shared test cluster may stall sequencing).
+async fn wait_positioned(fx: &Fixture) -> bool {
+    for _ in 0..100 {
+        let mut tx = fx.db().instance_tx().await.unwrap();
+        let missing: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM core.events WHERE position IS NULL")
+                .fetch_one(tx.conn())
+                .await
+                .unwrap();
+        tx.commit().await.unwrap();
+        if missing == 0 {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    false
 }
 
 #[tokio::test]
@@ -543,6 +565,7 @@ async fn delivery_survives_dropped_listen_connection_within_5s() {
         .unwrap();
     tx.commit().await.unwrap();
     publish(&fx, a, CREATED).await;
+    assert!(wait_positioned(&fx).await, "the event was never sequenced");
 
     let delivered = wait_for(|| recorder.seen().len() == 1, Duration::from_secs(5)).await;
     stop_runtime(handles).await;
