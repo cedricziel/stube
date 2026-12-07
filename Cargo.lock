@@ -3758,6 +3758,7 @@ dependencies = [
 name = "stube-files"
 version = "0.1.0"
 dependencies = [
+ "axum",
  "caseless",
  "http",
  "serde",
@@ -3766,11 +3767,13 @@ dependencies = [
  "sqlx",
  "stube-authz",
  "stube-db",
+ "stube-gateway",
  "stube-identity",
  "stube-sdk",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tower",
  "tracing",
  "unicode-normalization",
  "uuid",

@@ -4,6 +4,7 @@
 pub mod authz;
 pub mod config;
 pub mod names;
+pub mod spaces;
 pub mod tree;
 
 use stube_sdk::{
@@ -39,6 +40,9 @@ impl Module for Files {
     fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
         for def in authz::types() {
             contributions.add(def);
+        }
+        for route in spaces::routes() {
+            contributions.add(route);
         }
         Ok(())
     }

@@ -380,14 +380,23 @@ String _parameterType(Map<String, Object?> schema, String pointer) {
 
 String _emitFile(String tag, List<_Operation> operations) {
   final apiClass = '${className(tag)}Api';
+  // A tag whose operations only take primitives and return nothing must not import
+  // the models: an unused import fails `dart analyze --fatal-infos`.
+  final usesModels = operations.any(
+    (operation) =>
+        operation.body?.isModel == true ||
+        operation.pageItem != null ||
+        (operation.response.decode?.contains('.fromJson') ?? false),
+  );
   final body = StringBuffer()
     ..writeln('// GENERATED CODE - DO NOT MODIFY BY HAND.')
     ..writeln('// Generated from server/openapi.json by stube_api_gen.')
     ..writeln()
     ..writeln('// ignore_for_file: type=lint')
     ..writeln()
-    ..writeln("import '../runtime/stube_client.dart';")
-    ..writeln("import 'models.dart';")
+    ..writeln("import '../runtime/stube_client.dart';");
+  if (usesModels) body.writeln("import 'models.dart';");
+  body
     ..writeln()
     ..writeln('class $apiClass {')
     ..writeln('  const $apiClass(this._client);')
