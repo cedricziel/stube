@@ -91,7 +91,9 @@ pub struct CompiledSchema {
 
 impl CompiledSchema {
     /// Whether writing or removing a `type_name#relation` tuple can change any type's
-    /// visibility, so it moves the ACL epoch (D16).
+    /// visibility, so it moves the ACL epoch (D16). Relations a type declares
+    /// [`structural`](AuthzTypeDef::structural_relation) never do: they only place the
+    /// object they belong to, which the module's change log reports.
     #[must_use]
     pub fn affects_visibility(&self, type_name: &str, relation: &str) -> bool {
         self.visibility
@@ -181,6 +183,16 @@ impl CompiledSchema {
         }
         for (ty, relation) in visibility {
             self.visibility.entry(ty).or_default().insert(relation);
+        }
+        // A structural relation evidences where an object lives, not a grant: writing it
+        // changes only that object, which the module's change log reports, so it must not
+        // reset every sync state of the household (D16).
+        for ty in self.types.values() {
+            for relation in &ty.def.structural_relations {
+                if let Some(relations) = self.visibility.get_mut(&ty.name) {
+                    relations.remove(relation);
+                }
+            }
         }
         self.dependents = dependents;
     }
@@ -323,6 +335,23 @@ fn validate_type(schema: &CompiledSchema, ty: &CompiledType, report: &mut impl F
                     relation.name
                 ));
             }
+        }
+    }
+
+    for structural in &def.structural_relations {
+        if def.find_relation(structural).is_none() {
+            report(format!(
+                "structural relation `{structural}` is not a declared relation"
+            ));
+        } else if def
+            .share_roles
+            .iter()
+            .any(|role| &role.relation == structural)
+        {
+            report(format!(
+                "relation `{structural}` cannot be structural and a share role: a share grants \
+                 access, so it must move the epoch"
+            ));
         }
     }
 
@@ -554,6 +583,7 @@ mod tests {
     fn folder() -> AuthzTypeDef {
         AuthzTypeDef::new("folder")
             .relation("parent", [S::type_("files/folder")])
+            .structural_relation("parent")
             .relation("owner", [S::ACCOUNT])
             .relation("editor", S::SHAREES)
             .relation("viewer", S::SHAREES_AND_LINK)
@@ -638,7 +668,42 @@ mod tests {
     }
 
     #[test]
-    fn visibility_closure_includes_parent_and_viewer() {
+    fn structural_relation_must_be_declared() {
+        let message = single_error(
+            AuthzTypeDef::new("note")
+                .relation("child", [S::type_("files/note")])
+                .structural_relation("parent")
+                .permission("view", ["child->view"])
+                .visibility("view"),
+        );
+
+        assert!(
+            message.contains("structural relation `parent` is not a declared relation"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn structural_relation_cannot_be_a_share_role() {
+        let message = single_error(
+            AuthzTypeDef::new("note")
+                .relation("child", [S::type_("files/note")])
+                .relation("viewer", S::SHAREES)
+                .structural_relation("viewer")
+                .permission("view", ["child->view", "viewer"])
+                .permission("share", ["child->share"])
+                .visibility("view")
+                .share_role("viewer", "view"),
+        );
+
+        assert!(
+            message.contains("cannot be structural and a share role"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn visibility_closure_skips_structural_relations() {
         let notes = AuthzTypeDef::new("note")
             .relation("folder", [S::type_("files/folder")])
             .relation("commenter", [S::ACCOUNT])
@@ -648,7 +713,9 @@ mod tests {
 
         let schema = compile_with("files", &[folder(), notes]).unwrap();
 
-        for relation in ["parent", "viewer", "editor", "owner"] {
+        // `parent` only places a node; grants on the node still move the epoch.
+        assert!(!schema.affects_visibility("files/folder", "parent"));
+        for relation in ["viewer", "editor", "owner"] {
             assert!(
                 schema.affects_visibility("files/folder", relation),
                 "{relation}"

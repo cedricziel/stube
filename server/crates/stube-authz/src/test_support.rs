@@ -86,6 +86,7 @@ pub(crate) fn test_schema() -> crate::CompiledSchema {
     let files = [
         AuthzTypeDef::new("folder")
             .relation("parent", [S::type_("files/folder")])
+            .structural_relation("parent")
             .relation("owner", [S::ACCOUNT])
             .relation("editor", S::SHAREES)
             .relation("viewer", S::SHAREES_AND_LINK)

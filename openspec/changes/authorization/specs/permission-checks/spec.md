@@ -140,6 +140,11 @@ The system SHALL increase a household's ACL epoch in every committed transaction
 - **WHEN** a module writes a tuple on a relation that no type's visibility permission reads
 - **THEN** the household's ACL epoch is unchanged
 
+#### Scenario: Group nesting bumps the epoch
+
+- **WHEN** account X adds group G2 as a member of group G1
+- **THEN** the household's ACL epoch is greater than before
+
 #### Scenario: Expired share bumps the epoch
 
 - **WHEN** account X shared folder F with Y with `expires_at` T, a module read the epoch E before T, and no tuple was written or deleted since
@@ -149,6 +154,15 @@ The system SHALL increase a household's ACL epoch in every committed transaction
 
 - **WHEN** Y's client holds a `/changes` state issued before T for a collection in F, and calls `/changes` with it after T
 - **THEN** the response is 410 with problem type `urn:stube:problem:cannot-calculate-changes`, and Y's next full list of the collection omits F's objects
+
+### Requirement: Structural relations do not move the epoch
+
+A relation a type declares structural SHALL NOT move the epoch, even though its permissions read it: the tuple records where an object lives, not a grant on an existing object, and the owning module's change log reports the object itself.
+
+#### Scenario: Node create and move leave the epoch
+
+- **WHEN** a module creates a node by writing its declared structural `parent` tuple, or moves the node by swapping that tuple
+- **THEN** the household's ACL epoch is unchanged, and the module's `/changes` collection reports the node as created, updated or destroyed
 
 #### Scenario: Expiry of a non-visibility tuple leaves the epoch
 

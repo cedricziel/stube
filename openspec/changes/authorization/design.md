@@ -367,9 +367,11 @@ Problem types (all from the core registry; this change adds no slugs):
 
 `authz_revisions.acl_epoch` moves to a fresh value of `authz_revision_seq` (so a value handed out by a transaction that rolled back is never reused) in any transaction that does one of the following in that household:
 
-- writes or removes a tuple whose relation lies in the compiled closure of some type's `visibility` permission;
+- writes or removes a tuple whose relation lies in the compiled closure of some type's `visibility` permission, except a relation the type declares structural (`AuthzTypeDef::structural_relation`);
 - changes a membership;
 - calls `remove_object`.
+
+A structural relation (Files' `parent` on `files/folder` and `files/file`) evidences where an object lives, not a grant: creating or moving a node writes only that tuple, so excluding it keeps creates, moves and renames out of the epoch and lets a client follow them through `/changes` (`created`, `updated`, `destroyed`) instead of a full resync. It stays in the permission and list closures, so `parent->view` inheritance is unchanged; a share, a revocation, a role change, a group nesting write, a membership change, `remove_object` or a tuple expiry still moves the epoch.
 
 `Authz::acl_epoch(tx)` returns the epoch of the transaction's household (the household R70 names; a module cannot read another household's). Modules read it through `ctx.authz()` to invalidate their own protocol sync tokens, such as WebDAV sync, CalDAV and CardDAV (R70). The gateway's `/changes` helper reads it the same way and returns 410 `cannot-calculate-changes` for states from an older epoch. Expiry of a tuple changes visibility without a write, so expiry counts as a change too. `authz_revisions.expiry_watermark` records the latest expiry instant already folded into the epoch. `acl_epoch(tx)` first runs, under the revisions row lock:
 

@@ -1486,6 +1486,103 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn node_create_keeps_acl_epoch() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let schema = test_schema();
+        let mut tx = fx.tx(h).await;
+        let (child, parent) = (folder(), folder());
+
+        super::write(
+            &mut tx,
+            &schema,
+            &actor(h),
+            &[TupleWrite::permanent(TupleKey::new(
+                child,
+                "parent",
+                SubjectRef::new("files/folder", parent.id),
+            ))],
+            &[],
+        )
+        .await
+        .unwrap();
+
+        // A new node is announced by the module's change log, not by a full resync.
+        assert_eq!(epoch(&mut tx).await, 0);
+    }
+
+    #[tokio::test]
+    async fn node_move_keeps_acl_epoch() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let schema = test_schema();
+        let mut tx = fx.tx(h).await;
+        let (child, old, new) = (folder(), folder(), folder());
+        let subject = |parent: &ObjectRef| SubjectRef::new("files/folder", parent.id);
+
+        super::write(
+            &mut tx,
+            &schema,
+            &actor(h),
+            &[TupleWrite::permanent(TupleKey::new(
+                child.clone(),
+                "parent",
+                subject(&old),
+            ))],
+            &[],
+        )
+        .await
+        .unwrap();
+
+        // Moving swaps the containment tuple: `destroyed` and `created` in the two
+        // collections express it, so no state has to be thrown away.
+        super::write(
+            &mut tx,
+            &schema,
+            &actor(h),
+            &[TupleWrite::permanent(TupleKey::new(
+                child.clone(),
+                "parent",
+                subject(&new),
+            ))],
+            &[TupleKey::new(child, "parent", subject(&old))],
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(epoch(&mut tx).await, 0);
+    }
+
+    #[tokio::test]
+    async fn group_nesting_write_bumps_acl_epoch() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let schema = test_schema();
+        let mut tx = fx.tx(h).await;
+        let (group, nested) = (
+            ObjectRef::new("core/group", Uuid::now_v7()),
+            ObjectRef::new("core/group", Uuid::now_v7()),
+        );
+
+        super::write(
+            &mut tx,
+            &schema,
+            &actor(h),
+            &[TupleWrite::permanent(TupleKey::new(
+                group,
+                "member",
+                SubjectRef::new("core/group", nested.id).with_relation("member"),
+            ))],
+            &[],
+        )
+        .await
+        .unwrap();
+
+        // Nesting changes who can see what, so every sync state resets.
+        assert!(epoch(&mut tx).await > 0);
+    }
+
+    #[tokio::test]
     async fn non_visibility_write_keeps_acl_epoch() {
         let fx = Fixture::new().await;
         let h = fx.household("H").await;
