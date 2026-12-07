@@ -345,6 +345,7 @@ pub(crate) fn core_module(
             "household-modules",
             crate::household_modules::contribute(household_modules),
         )
+        .with_part("mcp", stube_mcp::contribute)
 }
 
 /// The SDK's validators plus those of the kinds core crates own.

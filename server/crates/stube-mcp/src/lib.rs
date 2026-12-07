@@ -11,7 +11,9 @@ pub mod peek;
 pub mod validate;
 
 use stube_db::migrate::MigrationSource;
-use stube_sdk::Migration;
+use stube_sdk::contributions::Contributions;
+use stube_sdk::events::EventType;
+use stube_sdk::{Migration, ModuleError};
 
 /// The migrations of `core/mcp`, applied after `core/db`.
 const MIGRATIONS: [Migration; 1] = [Migration {
@@ -24,4 +26,14 @@ const MIGRATIONS: [Migration; 1] = [Migration {
 #[must_use]
 pub fn migrations() -> MigrationSource {
     MigrationSource::core("mcp", &MIGRATIONS)
+}
+
+/// The core's MCP contributions (design D8): the approval events it publishes.
+///
+/// # Errors
+///
+/// Never; the signature matches a `CoreModule` part.
+pub fn contribute(contributions: &mut Contributions) -> Result<(), ModuleError> {
+    contributions.add(EventType::new(consent::APPROVAL_CREATED));
+    Ok(())
 }

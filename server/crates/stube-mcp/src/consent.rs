@@ -12,7 +12,7 @@ use stube_sdk::{
     AccountId, BoxFuture, ClientId, GlobalId, HouseholdId, HouseholdTx, Problem, Role,
 };
 
-use crate::approvals::{Approval, Approvals};
+use crate::approvals::Approvals;
 
 /// The event emitted when an approval is granted.
 pub const APPROVAL_CREATED: &str = "dev.stube.core.mcp-approval.created";
@@ -150,6 +150,22 @@ impl ConsentExtension for Consent {
                 .collect::<Vec<_>>();
             let unattended = choices.get("unattended_writes").copied().unwrap_or(false)
                 && req.role != Role::Guest;
+            // A renewed grant replaces the active one: the partial unique index allows one
+            // live approval per (household, account, client).
+            sqlx::query(
+                "UPDATE core.mcp_approvals SET revoked_at = now() \
+                 WHERE household_id = $1 AND account_id = $2 AND client_id = $3 \
+                   AND revoked_at IS NULL",
+            )
+            .bind(req.household.uuid())
+            .bind(req.account.uuid())
+            .bind(req.client.as_str())
+            .execute(tx.conn())
+            .await
+            .map_err(|error| {
+                tracing::error!(%error, "could not revoke the previous MCP approval");
+                Problem::core(stube_sdk::CoreProblem::Internal)
+            })?;
             let id = uuid::Uuid::now_v7();
             sqlx::query(
                 "INSERT INTO core.mcp_approvals \
@@ -169,28 +185,23 @@ impl ConsentExtension for Consent {
                 tracing::error!(%error, "could not record an MCP approval");
                 Problem::core(stube_sdk::CoreProblem::Internal)
             })?;
-            let approval = Approval {
-                tool_snapshot: snapshot,
-                scopes: req.scopes.to_vec(),
-                unattended_writes: unattended,
-                version: 1,
-            };
             if let Some(events) = &self.events {
                 let subject = GlobalId::from_parts("core", "mcp-approval", id)
                     .map_err(|error| Problem::internal(&error))?;
                 let data = serde_json::json!({
-                    "client": req.client.as_str(),
-                    "scopes": approval.scopes,
-                    "tools": approval.tool_snapshot,
-                    "unattended_writes": approval.unattended_writes,
+                    "account_id": req.account.to_string(),
+                    "client_id": req.client.as_str(),
                 })
                 .to_string();
-                if let Err(error) = events
+                // The approval exists only with its event: a failed write rolls the grant
+                // back, so a client never sees consent succeed without `…approval.created`.
+                events
                     .publish(tx, NewEvent::new(APPROVAL_CREATED, subject, data))
                     .await
-                {
-                    tracing::warn!(%error, "could not publish mcp-approval.created");
-                }
+                    .map_err(|error| {
+                        tracing::error!(%error, "could not publish mcp-approval.created");
+                        Problem::core(stube_sdk::CoreProblem::Internal)
+                    })?;
             }
             Ok(())
         })
@@ -202,6 +213,7 @@ mod tests {
     use std::sync::Mutex;
 
     use super::*;
+    use crate::approvals::Approval;
 
     /// Approvals that answer what they were told, and record lookups.
     struct Fixed(Mutex<Option<Approval>>);
