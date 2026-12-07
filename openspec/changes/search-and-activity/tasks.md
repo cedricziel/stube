@@ -15,7 +15,7 @@ Each group is one PR (< ~500 changed lines). This is change 8, last in the R1 or
 ## 3. stube-search crate, configuration, schema and spaces
 
 - [x] 3.1 Create crate `server/crates/stube-search` registering the `[search]` section (R45); prove with `config::tests::retention_below_30_days_is_rejected` and `config::tests::unknown_search_key_fails_startup`.
-- [ ] 3.2 Add the forward-only migration `0001_search_activity.sql` (D2) using only R22 helpers; prove with `migrations::tests::search_tables_enforce_tenant_rls`, `instance_scope_can_delete_but_not_insert` and the core-foundation startup policy check passing.
+- [x] 3.2 Add the forward-only migration `0001_search_activity.sql` (D2) using only R22 helpers; prove with `migrations::tests::search_tables_enforce_tenant_rls`, `instance_scope_can_delete_but_not_insert` and the core-foundation startup policy check passing.
 - [ ] 3.3 Build the in-memory space registry from contributions and create the per-space HNSW index in an `InstanceTx`; prove with `spaces::tests::creates_hnsw_index_per_space` and `redeclared_dimension_refuses_startup`.
 
 ## 4. Index submission and drain

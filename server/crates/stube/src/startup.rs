@@ -255,6 +255,7 @@ pub async fn start(
         // After identity: its hooks attach to `core.memberships`.
         stube_authz::migrations(),
         stube_jobs::migrations(),
+        stube_search::migrations(),
         stube_gateway::migrations(),
         stube_blobs::migrations(),
         stube_mcp::migrations(),
