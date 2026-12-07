@@ -10,13 +10,16 @@ pub mod items;
 pub mod mounts;
 pub mod names;
 pub mod nodes;
+pub mod resolvers;
 pub mod spaces;
 pub mod trash;
 pub mod tree;
 pub mod uploads;
 
+use stube_sdk::surface::ClientSurface;
 use stube_sdk::{
     BoxFuture, Capability, Contributions, Manifest, Migration, Module, ModuleCtx, ModuleError,
+    ObjectResolver,
 };
 
 pub use config::FilesConfig;
@@ -73,6 +76,23 @@ impl Module for Files {
         for route in changes::routes() {
             contributions.add(route);
         }
+        contributions.add::<Box<dyn ObjectResolver>>(Box::new(resolvers::FileResolver));
+        contributions.add::<Box<dyn ObjectResolver>>(Box::new(resolvers::FolderResolver));
+        contributions.add::<Box<dyn ObjectResolver>>(Box::new(resolvers::MountResolver));
+        contributions.add(
+            ClientSurface::new()
+                .nav("Files", "folder")
+                .route("/files")
+                .route("/files/space/{id}")
+                .route("/files/folder/{id}")
+                .route("/files/file/{id}")
+                .route("/files/trash/{space}")
+                .route("/files/shared")
+                .route("/files/mounts")
+                .route("/files/save")
+                .open_with("*/*", "/files/file/{id}")
+                .share_target("*/*", "/files/save"),
+        );
         Ok(())
     }
 
