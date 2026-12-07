@@ -1,0 +1,311 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../stube_icon.dart';
+import '../theme/tokens.dart';
+import 'thumbhash.dart';
+
+/// One picture in a timeline: its identity, what it shows, its thumbnail and the ThumbHash that
+/// stands in until the thumbnail arrives (mobile-apps design D6).
+@immutable
+class StubeMediaItem {
+  /// Creates an item.
+  const StubeMediaItem({
+    required this.id,
+    this.caption,
+    this.thumb,
+    this.thumbhash,
+    this.video = false,
+  });
+
+  /// The object's global id.
+  final String id;
+
+  /// What a screen reader says, such as the capture date; a video says "video" as well.
+  final String? caption;
+
+  /// The thumbnail; without it the tile shows the ThumbHash's average colour.
+  final ImageProvider? thumb;
+
+  /// The ThumbHash of the thumbnail, base64 as the API sends it.
+  final String? thumbhash;
+
+  /// Whether the item is a video.
+  final bool video;
+}
+
+/// A titled run of items, such as one month of a timeline.
+@immutable
+class StubeMediaSection {
+  /// Creates a section.
+  const StubeMediaSection({required this.title, required this.items});
+
+  /// The section's sticky header.
+  final String title;
+
+  /// The items under it.
+  final List<StubeMediaItem> items;
+}
+
+/// A timeline of pictures: sticky month headers, a grid that pinches between 3, 5 and 7 columns,
+/// selection mode and a video badge (mobile-apps design D6).
+class StubeMediaGrid extends StatefulWidget {
+  /// Creates the grid.
+  const StubeMediaGrid({
+    required this.sections,
+    this.columns = 3,
+    this.selected = const <String>{},
+    this.selectionMode = false,
+    this.onTap,
+    this.onOpen,
+    super.key,
+  });
+
+  /// The sections, in order.
+  final List<StubeMediaSection> sections;
+
+  /// The starting column count: 3, 5 or 7.
+  final int columns;
+
+  /// The selected ids; only read in selection mode.
+  final Set<String> selected;
+
+  /// Whether a tap selects instead of opening.
+  final bool selectionMode;
+
+  /// Reports a tap on an item.
+  final ValueChanged<StubeMediaItem>? onTap;
+
+  /// Reports a double tap or a tap outside selection mode.
+  final ValueChanged<StubeMediaItem>? onOpen;
+
+  @override
+  State<StubeMediaGrid> createState() => _StubeMediaGridState();
+}
+
+class _StubeMediaGridState extends State<StubeMediaGrid> {
+  /// The column counts a pinch steps through.
+  static const steps = <int>[3, 5, 7];
+  late int _step = steps.indexOf(widget.columns).clamp(0, steps.length - 1);
+  bool _stepped = false;
+
+  int get columns => steps[_step];
+
+  void _pinch(ScaleUpdateDetails details) {
+    if (_stepped) return;
+    if (details.scale > 1.2 && _step > 0) {
+      _stepped = true;
+      setState(() => _step -= 1);
+    } else if (details.scale < 0.8 && _step < steps.length - 1) {
+      _stepped = true;
+      setState(() => _step += 1);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = Theme.of(context).extension<StubeTokens>();
+    final gap = tokens?.space1 ?? 0;
+    return GestureDetector(
+      onScaleStart: (_) => _stepped = false,
+      onScaleUpdate: _pinch,
+      child: CustomScrollView(
+        slivers: <Widget>[
+          for (final section in widget.sections) ...<Widget>[
+            if (section.title.isNotEmpty)
+              SliverPersistentHeader(
+                pinned: true,
+                delegate: _SectionHeader(title: section.title),
+              ),
+            SliverPadding(
+              padding: EdgeInsets.symmetric(horizontal: gap),
+              sliver: SliverGrid(
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: columns,
+                  mainAxisSpacing: gap,
+                  crossAxisSpacing: gap,
+                ),
+                delegate: SliverChildBuilderDelegate(
+                  childCount: section.items.length,
+                  (context, index) {
+                    final item = section.items[index];
+                    return StubeMediaTile(
+                      item: item,
+                      selected: widget.selected.contains(item.id),
+                      selectionMode: widget.selectionMode,
+                      onTap: () {
+                        if (widget.selectionMode) widget.onTap?.call(item);
+                      },
+                      onOpen: widget.onOpen == null
+                          ? null
+                          : () => widget.onOpen!(item),
+                    );
+                  },
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// One picture: its thumbnail, the ThumbHash colour until it loads, the selection state and the
+/// video badge, as a single semantics node.
+class StubeMediaTile extends StatelessWidget {
+  /// Creates the tile.
+  const StubeMediaTile({
+    required this.item,
+    this.selected = false,
+    this.selectionMode = false,
+    this.onTap,
+    this.onOpen,
+    super.key,
+  });
+
+  /// The picture.
+  final StubeMediaItem item;
+
+  /// Whether the person selected it.
+  final bool selected;
+
+  /// Whether tapping selects.
+  final bool selectionMode;
+
+  /// Receives a tap in selection mode.
+  final VoidCallback? onTap;
+
+  /// Receives a tap that opens the picture.
+  final VoidCallback? onOpen;
+
+  /// What a screen reader announces.
+  String get label => <String>[
+    if (item.caption != null) item.caption!,
+    if (item.video) 'video',
+  ].join(', ');
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = Theme.of(context).extension<StubeTokens>();
+    final scheme = Theme.of(context).colorScheme;
+    final average = item.thumbhash == null
+        ? null
+        : averageOfThumbhash(item.thumbhash!);
+    final placeholder = ColoredBox(
+      color: average ?? scheme.surfaceContainerHighest,
+      child: const SizedBox.expand(),
+    );
+    final thumb = item.thumb;
+    final image = thumb == null
+        ? placeholder
+        : Image(
+            image: thumb,
+            fit: BoxFit.cover,
+            frameBuilder: (context, child, frame, synchronous) =>
+                synchronous || frame != null ? child : placeholder,
+            errorBuilder: (context, error, stack) => placeholder,
+          );
+    return Semantics(
+      label: label,
+      selected: selected,
+      button: true,
+      child: GestureDetector(
+        onTap: selectionMode ? onTap : onOpen,
+        child: Container(
+          constraints: BoxConstraints(
+            minWidth: tokens?.targetMin ?? 0,
+            minHeight: tokens?.targetMin ?? 0,
+          ),
+          clipBehavior: Clip.antiAlias,
+          decoration: BoxDecoration(
+            color: scheme.surfaceContainerHighest,
+            borderRadius: BorderRadius.circular(tokens?.radiusSm ?? 0),
+          ),
+          child: Stack(
+            fit: StackFit.expand,
+            children: <Widget>[
+              image,
+              if (item.video)
+                Align(
+                  alignment: Alignment.bottomLeft,
+                  child: Padding(
+                    padding: EdgeInsets.all(tokens?.space1 ?? 0),
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: scheme.scrim,
+                        borderRadius: BorderRadius.circular(
+                          tokens?.radiusXs ?? 0,
+                        ),
+                      ),
+                      child: Padding(
+                        padding: EdgeInsets.all(tokens?.space1 ?? 0),
+                        child: StubeIcon(
+                          'play',
+                          size: tokens?.iconSm,
+                          color: scheme.onInverseSurface,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              if (selected)
+                Align(
+                  alignment: Alignment.topRight,
+                  child: Padding(
+                    padding: EdgeInsets.all(tokens?.space1 ?? 0),
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: scheme.primary,
+                        shape: BoxShape.circle,
+                      ),
+                      child: Padding(
+                        padding: EdgeInsets.all(tokens?.space1 ?? 0),
+                        child: StubeIcon(
+                          'check',
+                          size: tokens?.iconSm,
+                          color: scheme.onPrimary,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SectionHeader extends SliverPersistentHeaderDelegate {
+  _SectionHeader({required this.title});
+
+  final String title;
+
+  @override
+  double get minExtent => 40;
+
+  @override
+  double get maxExtent => 40;
+
+  @override
+  Widget build(
+    BuildContext context,
+    double shrinkOffset,
+    bool overlapsContent,
+  ) {
+    final tokens = Theme.of(context).extension<StubeTokens>();
+    final scheme = Theme.of(context).colorScheme;
+    final style = Theme.of(context).textTheme;
+    return Container(
+      key: ValueKey<String>(title),
+      alignment: Alignment.centerLeft,
+      padding: EdgeInsets.symmetric(horizontal: tokens?.space4 ?? 0),
+      color: scheme.surface,
+      child: Text(title, style: style.labelLarge),
+    );
+  }
+
+  @override
+  bool shouldRebuild(_SectionHeader oldDelegate) => oldDelegate.title != title;
+}

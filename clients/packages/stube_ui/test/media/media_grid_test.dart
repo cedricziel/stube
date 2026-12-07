@@ -1,0 +1,158 @@
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:stube_ui/stube_ui.dart';
+
+// A ThumbHash of a grey picture, as the photos API would send it.
+const hash = '1QcSHQRnh493V4dIh4eXh1h4kJUI';
+// A 1x1 transparent PNG, so a tile has a thumbnail whose frame never arrives synchronously.
+final png = base64Decode(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+);
+
+Widget app(Widget child) => MaterialApp(theme: StubeTheme.light(), home: child);
+
+List<StubeMediaSection> months(int count, int perMonth) => <StubeMediaSection>[
+  for (var month = 0; month < count; month++)
+    StubeMediaSection(
+      title: 'Month $month',
+      items: <StubeMediaItem>[
+        for (var i = 0; i < perMonth; i++)
+          StubeMediaItem(id: 'p$month-$i', caption: 'Photo $month-$i'),
+      ],
+    ),
+];
+
+Finder tileOf(String id) => find.byWidgetPredicate(
+  (widget) => widget is StubeMediaTile && widget.item.id == id,
+);
+
+void main() {
+  testWidgets('grid_builds_only_visible_tiles', (tester) async {
+    await tester.pumpWidget(app(StubeMediaGrid(sections: months(6, 60))));
+
+    // 360 tiles exist; the grid builds the ones near the viewport.
+    expect(find.byType(StubeMediaTile).evaluate().length, lessThan(40));
+    expect(find.text('Month 0'), findsOneWidget);
+  });
+
+  testWidgets('pinch_changes_column_count', (tester) async {
+    await tester.pumpWidget(app(StubeMediaGrid(sections: months(1, 30))));
+
+    final before = tester.getSize(find.byType(StubeMediaTile).first).width;
+    // Pinching in (fingers together) zooms out: more columns, narrower tiles.
+    final centre = tester.getCenter(find.byType(StubeMediaGrid));
+    final first = await tester.createGesture();
+    final second = await tester.createGesture();
+    await first.down(centre - const Offset(80, 0));
+    await second.down(centre + const Offset(80, 0));
+    await tester.pump();
+    await first.moveTo(centre - const Offset(20, 0));
+    await tester.pump();
+    await second.moveTo(centre + const Offset(20, 0));
+    await tester.pump();
+    await first.up();
+    await second.up();
+    await tester.pumpAndSettle();
+
+    final after = tester.getSize(find.byType(StubeMediaTile).first).width;
+    expect(after, lessThan(before), reason: 'zooming out shows more columns');
+  });
+
+  testWidgets('selection_announces_selected_state', (tester) async {
+    final semantics = tester.ensureSemantics();
+    await tester.pumpWidget(
+      app(
+        StubeMediaGrid(
+          selectionMode: true,
+          selected: const <String>{'p0-1'},
+          sections: months(1, 3),
+        ),
+      ),
+    );
+
+    expect(
+      tester.getSemantics(tileOf('p0-1')),
+      isSemantics(
+        label: 'Photo 0-1',
+        hasSelectedState: true,
+        isSelected: true,
+        isButton: true,
+      ),
+    );
+    expect(
+      tester.getSemantics(tileOf('p0-0')),
+      isSemantics(hasSelectedState: true, isSelected: false),
+    );
+    semantics.dispose();
+  });
+
+  testWidgets('tiles_meet_tap_target_guideline', (tester) async {
+    tester.view.physicalSize = const Size(360, 720);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(app(StubeMediaGrid(sections: months(1, 9))));
+
+    for (final element in find.byType(StubeMediaTile).evaluate()) {
+      final size = tester.getSize(find.byWidget(element.widget));
+      expect(size.width, greaterThanOrEqualTo(48));
+      expect(size.height, greaterThanOrEqualTo(48));
+    }
+  });
+
+  testWidgets('thumbhash_placeholder_shown_until_thumb_loads', (tester) async {
+    await tester.pumpWidget(
+      app(
+        StubeMediaGrid(
+          sections: <StubeMediaSection>[
+            StubeMediaSection(
+              title: 'Month',
+              items: <StubeMediaItem>[
+                const StubeMediaItem(
+                  id: 'a',
+                  caption: 'Hashed',
+                  thumbhash: hash,
+                ),
+                StubeMediaItem(
+                  id: 'b',
+                  caption: 'Thumbed',
+                  thumb: MemoryImage(png),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+
+    // Both start on a placeholder: one from its ThumbHash, one while the frame decodes.
+    expect(
+      find.descendant(of: tileOf('a'), matching: find.byType(ColoredBox)),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: tileOf('b'), matching: find.byType(ColoredBox)),
+      findsOneWidget,
+    );
+
+    // Decode the thumbnail outside the widget's own async frame, then rebuild.
+    await tester.runAsync(() async {
+      await precacheImage(
+        MemoryImage(png),
+        tester.element(find.byType(StubeMediaGrid)),
+      );
+    });
+    await tester.pump();
+
+    // The decoded thumbnail replaces the placeholder; the hash-only tile keeps its colour.
+    expect(
+      find.descendant(of: tileOf('b'), matching: find.byType(ColoredBox)),
+      findsNothing,
+    );
+    expect(
+      find.descendant(of: tileOf('a'), matching: find.byType(ColoredBox)),
+      findsOneWidget,
+    );
+  });
+}
