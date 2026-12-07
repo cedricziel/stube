@@ -308,7 +308,7 @@ mod tests {
         )
     }
 
-    fn changes(authz: Arc<dyn stube_sdk::authz::Authz>) -> Arc<dyn Changes> {
+    fn changes(authz: Arc<dyn stube_sdk::authz::Authz>) -> Arc<dyn stube_sdk::Changes> {
         let sealer: Arc<dyn Sealer> = Arc::new(stube_db::sealer::PgSealer::new(
             stube_db::sealer::KeyRing::generate(1).unwrap().0,
         ));
