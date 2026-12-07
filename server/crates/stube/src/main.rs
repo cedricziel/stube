@@ -1,5 +1,6 @@
 //! Stube server entry point.
 
+use std::io::Write as _;
 use std::process::ExitCode;
 
 use stube::config::Sources;
@@ -20,6 +21,9 @@ fn modules() -> Vec<Box<dyn Module>> {
 
 #[tokio::main]
 async fn main() -> ExitCode {
+    if std::env::args().nth(1).as_deref() == Some("openapi") {
+        return openapi();
+    }
     let loaded = Sources::from_process()
         .map_err(server::LoadError::from)
         .and_then(|sources| server::load(&sources, modules()));
@@ -54,6 +58,29 @@ async fn main() -> ExitCode {
     };
     telemetry.shutdown();
     exit
+}
+
+/// `stube openapi`: prints the document for every compiled-in module without reading
+/// configuration, touching the database or binding a port (design §13, R33).
+fn openapi() -> ExitCode {
+    let document = match server::openapi_document(modules(), "0.0.0-dev") {
+        Ok(document) => document,
+        Err(error) => {
+            report_startup_error(&error);
+            return ExitCode::FAILURE;
+        }
+    };
+    let mut stdout = std::io::stdout().lock();
+    match stdout
+        .write_all(document.as_bytes())
+        .and_then(|()| stdout.flush())
+    {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            report_startup_error(&error);
+            ExitCode::FAILURE
+        }
+    }
 }
 
 #[expect(

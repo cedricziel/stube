@@ -74,9 +74,9 @@ Each group is one PR (under ~500 changed lines). Within a task, write the named 
 
 ## 13. OpenAPI document (scope `server`)
 
-- [ ] 13.1 `compose()` from the route table; failing tests `module_paths_are_prefixed_and_tagged`, `component_collision_fails_with_both_owner_names`, `post_operation_has_idempotency_key_scopes_and_problem_responses`, `deprecated_route_is_flagged`, `protocol_routes_are_not_documented`, `instance_disabled_module_is_omitted_from_served_document`.
-- [ ] 13.2 Serve `GET /api/openapi.json` and add `stube openapi`; failing tests `openapi_json_is_served_anonymously_as_3_1`, `cli_document_has_version_0_0_0_dev`, `cli_equals_served_with_all_enabled_except_version`, `generation_is_byte_identical_twice`, `cli_runs_without_database_or_config`.
-- [ ] 13.3 Add `make openapi`, commit `server/openapi.json`; `make openapi && git diff --exit-code server/openapi.json` passes; bumping the crate version alone leaves the file unchanged.
+- [x] 13.1 `compose()` from the route table; failing tests `module_paths_are_prefixed_and_tagged`, `component_collision_fails_with_both_owner_names`, `post_operation_has_idempotency_key_scopes_and_problem_responses`, `deprecated_route_is_flagged`, `protocol_routes_are_not_documented`, `instance_disabled_module_is_omitted_from_served_document`.
+- [x] 13.2 Serve `GET /api/openapi.json` and add `stube openapi`; failing tests `openapi_json_is_served_anonymously_as_3_1`, `cli_document_has_version_0_0_0_dev`, `cli_equals_served_with_all_enabled_except_version`, `generation_is_byte_identical_twice`, `cli_runs_without_database_or_config`.
+- [x] 13.3 Add `make openapi`, commit `server/openapi.json`; `make openapi && git diff --exit-code server/openapi.json` passes; bumping the crate version alone leaves the file unchanged.
 
 ## 14. Dart generator: fixtures and models (scope `sdk`)
 

@@ -15,6 +15,7 @@ mod idempotency;
 mod limits;
 mod lookup;
 mod migrations;
+mod openapi;
 mod ratelimit;
 mod request_id;
 mod scope;
@@ -38,6 +39,7 @@ pub use idempotency::{
     IDEMPOTENCY_KEY, IDEMPOTENCY_REPLAYED, PgIdempotency, rest_fingerprint, sweep_expired,
 };
 pub use migrations::migrations;
+pub use openapi::compose;
 pub use ratelimit::{ClientIp, Quota, RateLimitConfig, RateLimits};
 pub use request_id::{X_REQUEST_ID, acceptable_request_id, with_request_id};
 pub use sweeper::Sweepers;
