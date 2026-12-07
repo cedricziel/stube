@@ -234,7 +234,8 @@ Requires: client-architecture group 38 ("Public share page")
 
 - [x] 30.1 Implement open-object dispatch, the "Open with" menu and the built-in viewer (text, PDF, image, audio, video, download otherwise); prove with `opening_audio_delegates_to_music`, `unknown_type_offers_download_only`
 - [x] 30.2 Implement the sharing panel through `/api/v1/shares` and `/api/v1/share-links`; prove with `create_link_shows_url_once` and `share_actions_hidden_without_share_permission`
-- [ ] 30.3 Implement link mode and the phone layout; prove with `link_mode_is_read_only_rooted_at_link` and `phone_back_returns_to_parent_with_scroll_position`
+- [x] 30.3 Implement link mode and the phone layout; prove with `link_mode_is_read_only_rooted_at_link` and `phone_back_returns_to_parent_with_scroll_position`
+- [x] 30.4 Implement phone selection by long press and an action sheet for the selection; prove with `long_press_selects_and_opens_action_sheet`
 
 ## 31. OpenAPI and Dart client
 

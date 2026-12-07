@@ -664,3 +664,15 @@ export async function share(
 ): Promise<void> {
   await post(api, "/api/v1/shares", { object, subject, role }, signal);
 }
+
+/** A folder's visible subtree as one ZIP (files design D7). */
+export function folderArchive(
+  api: ApiAccess,
+  id: string,
+  signal: AbortSignal,
+): Promise<Response> {
+  return send(api, `${BASE}/folders/${encodeURIComponent(id)}/archive`, {
+    headers: { accept: "application/zip" },
+    signal,
+  });
+}

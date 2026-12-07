@@ -61,6 +61,11 @@ export interface CollectionProps<T> {
   onselectionchange?: ((keys: readonly string[]) => void) | undefined;
   /** Enter or double-click. */
   onactivate?: ((item: T) => void) | undefined;
+  /**
+   * How far the list is scrolled, in px. Bind it to keep a position: a new list opens where the
+   * bound value says, for example where the same folder was left.
+   */
+  scrollTop?: number;
   /** A key the collection leaves alone, such as F2 or Alt+Up, with the item focus is on. */
   onkey?: ((event: KeyboardEvent, item: T | undefined) => void) | undefined;
   /**

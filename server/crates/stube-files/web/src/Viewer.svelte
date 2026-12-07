@@ -1,11 +1,21 @@
 <script lang="ts">
   import type { ModuleContext } from "@stube/sdk";
-  import { Button, Icon, ProblemView, Spinner } from "@stube/ui";
+  import { Button, Icon, IconButton, ProblemView, Spinner } from "@stube/ui";
   import { type FileNode, fileContent, getNode, toProblem } from "./api.ts";
   import { Formats, iconOf } from "./format.ts";
   import { type Preview, previewOf } from "./open.ts";
+  import { saveBlob, saveUrl } from "./save.ts";
 
-  let { ctx, id }: { ctx: ModuleContext; id: string } = $props();
+  let {
+    ctx,
+    id,
+    back,
+  }: {
+    ctx: ModuleContext;
+    id: string;
+    /** Where Back goes; without it there is no Back. */
+    back?: string | undefined;
+  } = $props();
 
   const formats = $derived(
     new Formats(ctx.session.locale, ctx.session.timeZone),
@@ -84,19 +94,11 @@
   async function download(node: FileNode, held: string | null): Promise<void> {
     downloading = true;
     try {
-      const url =
-        held ??
-        URL.createObjectURL(
-          await (await fileContent(ctx.api, node.id, false, ctx.signal)).blob(),
-        );
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = node.name;
-      link.click();
-      if (url !== held)
-        setTimeout(() => {
-          URL.revokeObjectURL(url);
-        }, 0);
+      if (held) saveUrl(held, node.name);
+      else {
+        const response = await fileContent(ctx.api, node.id, false, ctx.signal);
+        saveBlob(await response.blob(), node.name);
+      }
     } catch (error) {
       console.error(error);
       ctx.toast(`${node.name} could not be downloaded.`, { kind: "error" });
@@ -106,15 +108,32 @@
   }
 </script>
 
+{#snippet backButton()}
+  {#if back}
+    {@const to = back}
+    <IconButton
+      label="Back"
+      icon="chevron-left"
+      onclick={() => {
+        ctx.navigate(to);
+      }}
+    />
+  {/if}
+{/snippet}
+
 <div class="viewer">
   {#if shown.kind === "loading"}
     <div class="center"><Spinner label="Loading" /></div>
   {:else if shown.kind === "failed"}
+    {#if back}
+      <header class="bar">{@render backButton()}</header>
+    {/if}
     <ProblemView problem={shown.problem} />
   {:else}
     {@const { node, preview, body } = shown}
     {@const url = preview === "text" ? null : body}
     <header class="bar">
+      {@render backButton()}
       <Icon name={iconOf(node)} />
       <span class="name">{node.name}</span>
       <span class="size">{formats.size(node.size)}</span>

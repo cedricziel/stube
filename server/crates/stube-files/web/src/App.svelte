@@ -10,6 +10,7 @@
   } from "@stube/sdk";
   import {
     type BreadcrumbItem,
+    type MenuItem,
     Breadcrumbs,
     Button,
     IconButton,
@@ -39,8 +40,15 @@
     trashNode,
     toProblem,
   } from "./api.ts";
+  import ActionSheet from "./ActionSheet.svelte";
   import Details from "./Details.svelte";
-  import { Formats, type SortKey, sortNodes } from "./format.ts";
+  import {
+    Formats,
+    type SortKey,
+    crumbsOf,
+    nextSort,
+    sortNodes,
+  } from "./format.ts";
   import Items from "./Items.svelte";
   import { followSpace } from "./live.ts";
   import { ACCEPT, canReceive, dropInto, refOf } from "./moves.ts";
@@ -156,6 +164,11 @@
   let view = $state.raw<View>({ kind: "loading" });
   let selected = $state<readonly string[]>([]);
   let details = $state(false);
+  /**
+   * Each folder's list scroll, so going back shows it where it was left. The list binds this
+   * folder's entry: it opens there and writes the position back as it scrolls.
+   */
+  const scrolled: Record<string, number> = {};
 
   async function load(
     folder: string | null,
@@ -247,6 +260,11 @@
     else if (ref) openObject(ref.id, entry.name, ref.mime ?? null);
   }
 
+  /** Back on one pane: closes the details, else goes up a folder. */
+  function back(): void {
+    if (details) details = false;
+    else if (parent) go(parent.id);
+  }
 
   const shown = $derived(
     view.kind === "folder"
@@ -263,14 +281,14 @@
   const trail = $derived(
     view.kind === "folder" ? [...view.ancestors, view.folder] : [],
   );
+  const parent = $derived(trail.at(-2));
+  /** On one pane the header offers Back, to the parent or out of the details. */
+  const canGoBack = $derived(details || parent !== undefined);
   const crumbs: BreadcrumbItem[] = $derived(
-    trail.map((node, i) =>
-      i === trail.length - 1
-        ? { label: labelOf(node) }
-        : {
-            label: labelOf(node),
-            href: ctx.basePath + fillRoute(FOLDER, { id: node.id }),
-          },
+    crumbsOf(
+      trail,
+      labelOf,
+      (node) => ctx.basePath + fillRoute(FOLDER, { id: node.id }),
     ),
   );
   const currentSpace = $derived(
@@ -666,7 +684,6 @@
       return;
     }
     const up = event.key === "Backspace" || (event.altKey && event.key === "ArrowUp");
-    const parent = trail.at(-2);
     if (!up || !parent) return;
     event.preventDefault();
     go(parent.id);
@@ -674,12 +691,64 @@
 
   function onsort(key: SortKey): void {
     chosen = true;
-    if (key === sort) descending = !descending;
-    else {
-      sort = key;
-      descending = false;
-    }
+    ({ sort, descending } = nextSort({ sort, descending }, key));
   }
+
+  /** The item whose actions the phone's action sheet is for; the sheet is open while set. */
+  let acting = $state<FileNode | null>(null);
+  let sheetOpen = $state(false);
+
+  /** A press held on a row: select it and offer what the window does with it. */
+  function longPressed(item: FileNode): void {
+    selected = [item.id];
+    acting = item;
+    sheetOpen = true;
+  }
+
+  const sheetActions = $derived.by((): readonly MenuItem[] => {
+    const item = acting;
+    if (!item) return [];
+    const managed = item.origin === "managed";
+    return [
+      {
+        id: "open",
+        label: "Open",
+        icon: item.kind === "folder" ? "folder" : "file",
+        onselect: () => {
+          open(item);
+        },
+      },
+      {
+        id: "details",
+        label: "Details",
+        icon: "info",
+        onselect: () => {
+          details = true;
+        },
+      },
+      ...(managed
+        ? [
+            {
+              id: "rename",
+              label: "Rename",
+              onselect: () => {
+                renaming = item;
+                renameOpen = true;
+              },
+            },
+            {
+              id: "trash",
+              label: "Move to trash",
+              icon: "trash" as const,
+              danger: true,
+              onselect: () => {
+                void trash([item]);
+              },
+            },
+          ]
+        : []),
+    ];
+  });
 </script>
 
 <div
@@ -727,6 +796,11 @@
   />
   <section class="main">
     <header class="bar">
+      {#if canGoBack}
+        <span class="back">
+          <IconButton label="Back" icon="chevron-left" onclick={back} />
+        </span>
+      {/if}
       <div class="trail">
         {#if crumbs.length > 0}
           <Breadcrumbs
@@ -849,11 +923,18 @@
       {:else if view.kind === "place"}
         <PlaceList place={view} onopen={openEntry} />
       {:else}
+        {@const folder = view.folder.id}
         <Items
           items={shown}
           label={labelOf(view.folder)}
           view={mode}
           bind:selected
+          bind:scrollTop={
+            () => scrolled[folder] ?? 0,
+            (top) => {
+              scrolled[folder] = top;
+            }
+          }
           {sort}
           {descending}
           {onsort}
@@ -861,6 +942,7 @@
           onkey={onitemkey}
           attach={attachRow}
           tapToOpen={touch.current}
+          onlongpress={longPressed}
           {formats}
         />
       {/if}
@@ -880,6 +962,16 @@
       initial={renaming?.name ?? ""}
       submit={rename}
     />
+    {#if acting}
+      <ActionSheet
+        bind:open={sheetOpen}
+        title={labelOf(acting)}
+        items={sheetActions}
+        onclose={() => {
+          acting = null;
+        }}
+      />
+    {/if}
   </section>
   {#if details && focus}
     <Details
@@ -941,8 +1033,9 @@
     overflow-x: auto;
   }
 
-  /* The sidebar lists the spaces on wide windows. */
-  .spaces {
+  /* The sidebar lists the spaces and breadcrumbs lead up on wide windows. */
+  .spaces,
+  .back {
     display: none;
   }
 
@@ -973,7 +1066,8 @@
       display: none;
     }
 
-    .spaces {
+    .spaces,
+    .back {
       display: block;
     }
   }
