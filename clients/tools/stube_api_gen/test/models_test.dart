@@ -50,6 +50,13 @@ void main() {
     expect(models, isNot(contains("'etag':")));
   });
 
+  test('models_import_is_omitted_without_models', () {
+    final files = emitOperations(primitiveOperationsDocument);
+    final source = files['files.dart']!;
+    expect(source, isNot(contains('models.dart')));
+    expect(source, contains('Future<String> readStatus()'));
+  });
+
   test('rejects_unsupported_construct_with_json_pointer', () {
     expect(
       () => emitModels(unsupportedAllOf),

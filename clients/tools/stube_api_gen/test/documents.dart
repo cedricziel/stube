@@ -260,3 +260,26 @@ final operationsDocument = {
     },
   },
 };
+
+/// One tag whose operations use no model: a primitive response and no body.
+final primitiveOperationsDocument = {
+  'openapi': '3.1.0',
+  'info': {'title': 'test', 'version': '0.0.0'},
+  'paths': {
+    '/api/files/v1/status': {
+      'get': {
+        'operationId': 'readStatus',
+        'tags': ['files'],
+        'responses': {
+          '200': {
+            'content': {
+              'application/json': {
+                'schema': {'type': 'string'},
+              },
+            },
+          },
+        },
+      },
+    },
+  },
+};

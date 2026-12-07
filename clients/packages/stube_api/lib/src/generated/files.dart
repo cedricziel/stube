@@ -4,7 +4,6 @@
 // ignore_for_file: type=lint
 
 import '../runtime/stube_client.dart';
-import 'models.dart';
 
 class FilesApi {
   const FilesApi(this._client);
