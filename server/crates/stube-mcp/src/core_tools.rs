@@ -87,7 +87,8 @@ pub fn tools() -> Result<Vec<ToolSpec>, stube_sdk::mcp::IncompleteTool> {
             "additionalProperties": false,
         }))
         .annotations(annotations)
-        .output_trust(OutputTrust::Trusted)
+        // Household names are written by owners and admins, so they are user content.
+        .output_trust(OutputTrust::UserControlled)
         .rest_counterpart("GET", "/me/households")
         .build()?,
         ToolSpec::builder(

@@ -72,13 +72,45 @@ impl CoreTools {
                                 )])
                             })
                         })?;
-                    let resolved = crate::objects::resolve(
-                        &self.objects,
-                        principal,
-                        &crate::objects::ResolveRequest { ids },
-                    )
-                    .await?;
-                    serde_json::to_value(resolved).map_err(|error| Problem::internal(&error))
+                    let requested = ids
+                        .iter()
+                        .enumerate()
+                        .map(|(index, id)| {
+                            id.parse::<stube_sdk::GlobalId>().map_err(|_| {
+                                Problem::validation([FieldError::new(
+                                    format!("/ids/{index}"),
+                                    "not a global id",
+                                )])
+                            })
+                        })
+                        .collect::<Result<Vec<_>, _>>()?;
+                    // An agent sees only modules its token holds, as its tools do.
+                    let (visible, denied): (Vec<_>, Vec<_>) = requested.iter().partition(|id| {
+                        stube_mcp::catalog::satisfies(
+                            principal.scopes(),
+                            &format!("{}:read", id.module()),
+                        )
+                    });
+                    let mut not_found: Vec<String> =
+                        denied.iter().map(ToString::to_string).collect();
+                    let items = if visible.is_empty() {
+                        Vec::new()
+                    } else {
+                        let resolved = crate::objects::resolve(
+                            &self.objects,
+                            principal,
+                            &crate::objects::ResolveRequest {
+                                ids: visible.iter().map(ToString::to_string).collect(),
+                            },
+                        )
+                        .await?;
+                        not_found.extend(resolved.not_found);
+                        resolved.items
+                    };
+                    let order: Vec<String> = requested.iter().map(ToString::to_string).collect();
+                    not_found.sort_by_key(|id| order.iter().position(|asked| asked == id));
+                    serde_json::to_value(crate::objects::ResolveResult { items, not_found })
+                        .map_err(|error| Problem::internal(&error))
                 }
                 _ => Err(Problem::core(CoreProblem::NotFound)),
             }

@@ -134,3 +134,56 @@ async fn resolve_rejects_101_ids() {
     );
     f.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn households_output_is_untrusted() {
+    let f = Fixture::new().await;
+    let reply = f.mcp_call(
+        &agent(&f, "core:read demo:read demo:write"),
+        "core_list_households",
+        &json!({}),
+    );
+
+    assert_eq!(
+        reply.body["result"]["_meta"]["dev.stube/provenance"]["trust"], "untrusted",
+        "{}",
+        reply.text
+    );
+    assert_eq!(
+        reply.body["result"]["content"][0]["annotations"]["audience"],
+        json!(["assistant"])
+    );
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn resolve_requires_the_module_scope() {
+    let f = Fixture::new().await;
+    let item = create_item(&f, &user(&f, f.home), "Box");
+    let id = item_id(&item).to_string();
+
+    // The token holds `core:read` but not `demo:read`.
+    let reply = f.mcp_call(
+        &agent(&f, "core:read"),
+        "core_resolve",
+        &json!({"ids": [id]}),
+    );
+    let result = &reply.body["result"];
+
+    assert_eq!(result["isError"], false, "{}", reply.text);
+    assert!(
+        result["structuredContent"]["items"]
+            .as_array()
+            .unwrap()
+            .is_empty(),
+        "{}",
+        reply.text
+    );
+    assert_eq!(
+        result["structuredContent"]["not_found"],
+        json!([id]),
+        "{}",
+        reply.text
+    );
+    f.stop().await;
+}
