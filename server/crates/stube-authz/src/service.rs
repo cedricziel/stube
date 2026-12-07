@@ -85,6 +85,15 @@ impl Authz for Engine {
         Box::pin(crate::write::acl_epoch(tx, self.schema()))
     }
 
+    fn has_direct_subject<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        object: &'a ObjectRef,
+        subject: &'a ObjectRef,
+    ) -> BoxFuture<'a, Result<bool, AuthzError>> {
+        Box::pin(Self::has_direct_subject(self, tx, object, subject))
+    }
+
     fn check_removed<'a>(
         &'a self,
         tx: &'a mut HouseholdTx,

@@ -255,7 +255,7 @@ Requires: api-gateway group 17 ("Client generation, stube_core switch, CI (scope
 
 Requires: files group 2 ("Core: object content service"), authorization group 4 ("Check evaluation").
 
-- [ ] 33.1 Add `Manifest.content_reads` (const builder, default empty, WIT `content-reads`) and refuse reads of undeclared types in the `Content` service; prove with `read_of_undeclared_type_is_forbidden`, `subscriber_without_declaration_is_forbidden` and `own_type_needs_no_declaration`
+- [x] 33.1 Add `Manifest.content_reads` (const builder, default empty, WIT `content-reads`) and refuse reads of undeclared types in the `Content` service; prove with `read_of_undeclared_type_is_forbidden`, `subscriber_without_declaration_is_forbidden` and `own_type_needs_no_declaration`
 - [ ] 33.2 Add `content_reads` to the items of `GET /api/v1/household/modules` and `core_list_modules`; prove with `household_modules_item_lists_content_reads` and the existing parity case still passing
 - [ ] 33.3 Add `Content::read_for(scope, object, via, range)` (principal scopes only, `view` on `via`, direct tuple from `via` to `object`, logged and counted); prove with `album_viewer_reads_source_through_asset`, `read_for_without_relation_is_not_found`, `read_for_without_view_on_via_is_not_found`, `read_for_from_job_scope_is_forbidden` and `read_for_via_of_other_module_is_forbidden`
 - [ ] 33.4 Specify `meta.etag` for Files' source (content version plus hash prefix for managed files, hashed stat tuple for external ones); prove with `rename_keeps_content_etag` and `replace_changes_content_etag`

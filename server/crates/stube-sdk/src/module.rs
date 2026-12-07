@@ -130,6 +130,11 @@ pub struct Manifest {
     /// Keys of `[modules.<id>]` that hold secrets.
     #[serde(skip)]
     pub secret_keys: &'static [&'static str],
+    /// Object types whose content this module reads through its content service, e.g.
+    /// `["files/file"]` (files design D15). Reading the module's own types needs no
+    /// declaration; household admins see the list.
+    #[serde(skip)]
+    pub content_reads: &'static [&'static str],
 }
 
 impl Manifest {
@@ -146,6 +151,7 @@ impl Manifest {
             protocols: &[],
             default_enabled: true,
             secret_keys: &[],
+            content_reads: &[],
         }
     }
 
@@ -188,6 +194,13 @@ impl Manifest {
     #[must_use]
     pub const fn secret_keys(mut self, keys: &'static [&'static str]) -> Self {
         self.secret_keys = keys;
+        self
+    }
+
+    /// Sets the object types whose content this module reads, e.g. `["files/file"]`.
+    #[must_use]
+    pub const fn content_reads(mut self, types: &'static [&'static str]) -> Self {
+        self.content_reads = types;
         self
     }
 }

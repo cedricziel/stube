@@ -1,0 +1,10 @@
+// A module's static manifest (module contract R49). The host keeps the rest of the
+// manifest as its own data; the declarations a guest needs at call time live here.
+package stube:core@1.0.0;
+
+interface manifest {
+  // The manifest's content declarations (files design D15): object types
+  // `<module>/<type>` whose content the module may read through the `content`
+  // interface. A module reading its own types needs no entry.
+  record content-declarations { content-reads: list<string> }
+}

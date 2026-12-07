@@ -55,6 +55,9 @@ interface authz {                    // host import; needs the `authz` capabilit
   write: func(add: list<tuple-write>, remove: list<tuple-key>) -> result<_, authz-error>;
   // As `write` for a job or event scope: only the calling module's own object types.
   remove-object: func(object: object-ref) -> result<_, authz-error>;
+  // Whether any unexpired tuple of `object` names `subject` as its direct subject,
+  // whatever the relation; backs `content.read-for`'s single tuple probe.
+  has-direct-subject: func(object: object-ref, subject: object-ref) -> result<bool, authz-error>;
   acl-epoch: func() -> result<u64, authz-error>;
   // Whether the caller held `permission` on each removed object when it was removed (D11).
   check-removed: func(permission: string, objects: list<object-ref>) -> result<list<bool>, authz-error>;
