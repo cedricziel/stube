@@ -4,6 +4,7 @@ pub mod config;
 pub mod core_module;
 mod ctx;
 pub mod discovery;
+pub mod household_modules;
 pub mod metrics;
 pub mod server;
 pub mod startup;

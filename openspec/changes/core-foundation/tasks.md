@@ -118,8 +118,8 @@ Each group is one PR (under ~500 changed lines). Within a task, write the named 
 
 Requires: api-gateway group 1 ("stube-sdk: extractors and route contracts (scope `core`)"); api-gateway group 7 ("stube-gateway: household binding and module enablement (scope `server`)"); api-gateway group 10 ("Idempotency layer, sealing and sweeper (scope `server`)"); authorization group 7 ("Membership hooks, wiring and performance gate"); jobs-and-events group 11 ("Event outbox"); mcp-host group 6 ("Core tools and parity harness")
 
-- [ ] 17.1 `GET /api/v1/household/modules` with role-dependent visibility and surfaces; prove with failing tests `tests/household_modules_api.rs::member_sees_enabled_only`, `tests/household_modules_api.rs::admin_sees_disabled_without_surface`, `tests/household_modules_api.rs::link_principal_is_forbidden`
-- [ ] 17.2 `PUT /api/v1/household/modules/{id}`; prove with failing tests `tests/household_modules_api.rs::admin_turns_module_off_and_emits_disabled_once`, `tests/household_modules_api.rs::unchanged_value_emits_no_event`, `tests/household_modules_api.rs::member_is_forbidden`, `tests/household_modules_api.rs::unknown_module_is_not_found`, `tests/household_modules_api.rs::idempotent_retry_replays`
+- [x] 17.1 `GET /api/v1/household/modules` with role-dependent visibility and surfaces; prove with failing tests `tests/household_modules_api.rs::member_sees_enabled_only`, `tests/household_modules_api.rs::admin_sees_disabled_without_surface`, `tests/household_modules_api.rs::link_principal_is_forbidden`
+- [x] 17.2 `PUT /api/v1/household/modules/{id}`; prove with failing tests `tests/household_modules_api.rs::admin_turns_module_off_and_emits_disabled_once`, `tests/household_modules_api.rs::unchanged_value_emits_no_event`, `tests/household_modules_api.rs::member_is_forbidden`, `tests/household_modules_api.rs::unknown_module_is_not_found`, `tests/household_modules_api.rs::idempotent_retry_replays`
 - [ ] 17.3 MCP `core_list_modules` with a parity case; prove with failing test `tests/parity.rs::core_list_modules_matches_rest`
 
 ## 18. Module data purge (`stube`)

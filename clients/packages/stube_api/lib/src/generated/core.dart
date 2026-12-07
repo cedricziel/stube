@@ -102,6 +102,12 @@ class CoreApi {
   Future<void> listHouseholdMembers() =>
       _client.get<void>('/api/v1/household/members');
 
+  /// listHouseholdModules
+  Future<ModulesPage> listHouseholdModules() => _client.get<ModulesPage>(
+    '/api/v1/household/modules',
+    decode: (json) => ModulesPage.fromJson(json as Map<String, dynamic>),
+  );
+
   /// listInvitations
   Future<void> listInvitations() =>
       _client.get<void>('/api/v1/household/invitations');
@@ -137,6 +143,16 @@ class CoreApi {
   /// revokePersonalAccessToken
   Future<void> revokePersonalAccessToken({required String id}) =>
       _client.delete<void>('/api/v1/me/tokens/${id}');
+
+  /// setHouseholdModule
+  Future<ModuleItem> setHouseholdModule({
+    required String id,
+    required Toggle body,
+  }) => _client.put<ModuleItem>(
+    '/api/v1/household/modules/${id}',
+    body: body.toJson(),
+    decode: (json) => ModuleItem.fromJson(json as Map<String, dynamic>),
+  );
 
   /// setMyPassword
   Future<void> setMyPassword() => _client.put<void>('/api/v1/me/password');

@@ -1,0 +1,667 @@
+//! `GET` and `PUT /api/v1/household/modules` (core-foundation design D14) behind the
+//! gateway, with its scope, household binding and idempotency layers; tokens are fakes
+//! the gateway verifies by name.
+
+#![expect(clippy::unwrap_used, reason = "tests fail by panicking")]
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use axum::Router;
+use axum::body::Body;
+use axum::http::{Method, Request, StatusCode};
+use http_body_util::BodyExt as _;
+use stube_db::ModuleTxSource;
+use stube_db::households::Households;
+use stube_db::migrate::migrate;
+use stube_db::sealer::{KeyRing, PgSealer};
+use stube_db::testing::TestDb;
+use stube_jobs::events::{EventTypes, ModuleEvents};
+use stube_sdk::contributions::collect;
+use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics, SharedMetrics};
+use stube_sdk::db::sqlx;
+use stube_sdk::household_modules::HouseholdModules;
+use stube_sdk::surface::ClientSurface;
+use stube_sdk::{
+    AccountId, AppPasswordVerifier, Authz, BoxFuture, CORE_ID, Contributions, CoreProblem,
+    HouseholdId, Jti, Manifest, Module, ModuleCtx, ModuleError, ModulesConfig, Principal,
+    PrincipalKind, Problem, Registry, Role, TokenVerifier, Validators,
+};
+use tower::ServiceExt as _;
+
+/// A module with a navigation entry, on for households that have not chosen.
+struct Notes;
+
+impl Module for Notes {
+    fn manifest(&self) -> Manifest {
+        Manifest::new("notes", "1.2.3")
+            .contract("^1")
+            .default_enabled(true)
+    }
+
+    fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
+        contributions.add(ClientSurface::new().nav("Notes", "file-text"));
+        Ok(())
+    }
+}
+
+/// A module with a navigation entry, off for households that have not chosen.
+struct Tasks;
+
+impl Module for Tasks {
+    fn manifest(&self) -> Manifest {
+        Manifest::new("tasks", "0.4.0")
+            .contract("^1")
+            .default_enabled(false)
+    }
+
+    fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
+        contributions.add(ClientSurface::new().nav("Tasks", "check"));
+        Ok(())
+    }
+}
+
+/// A module the instance configuration disables; a household may still choose it.
+struct Archive;
+
+impl Module for Archive {
+    fn manifest(&self) -> Manifest {
+        Manifest::new("archive", "0.9.0").contract("^1")
+    }
+}
+
+/// The core: its authorization built-ins and the household-module part.
+struct Core(stube::household_modules::ApiHandle);
+
+impl Module for Core {
+    fn manifest(&self) -> Manifest {
+        Manifest::new(CORE_ID, "0.1.0")
+            .contract("^1")
+            .capabilities(&[
+                stube_sdk::Capability::Db,
+                stube_sdk::Capability::Authz,
+                stube_sdk::Capability::Events,
+            ])
+    }
+
+    fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
+        stube_authz::builtins::contribute(contributions)?;
+        stube::household_modules::contribute(&self.0)(contributions)
+    }
+}
+
+/// Bearer tokens by name.
+#[derive(Clone, Default)]
+struct Tokens(HashMap<&'static str, Principal>);
+
+impl TokenVerifier for Tokens {
+    fn verify<'a>(&'a self, bearer: &'a str) -> BoxFuture<'a, Result<Principal, Problem>> {
+        let found = self.0.get(bearer).cloned();
+        Box::pin(async move { found.ok_or_else(|| Problem::core(CoreProblem::Unauthenticated)) })
+    }
+}
+
+struct NoPasswords;
+
+impl AppPasswordVerifier for NoPasswords {
+    fn verify<'a>(&'a self, _: &'a str, _: &'a str) -> BoxFuture<'a, Result<Principal, Problem>> {
+        Box::pin(async { Err(Problem::core(CoreProblem::Unauthenticated)) })
+    }
+}
+
+struct Fixture {
+    _db: TestDb,
+    db: stube_db::Db,
+    api: Router,
+}
+
+/// Household A with Alice (admin) and Bob (member); tokens `alice`, `bob` and `link`.
+async fn fixture() -> Fixture {
+    let test_db = TestDb::new().await.unwrap();
+    let db = test_db.db().clone();
+    migrate(
+        &db,
+        &[
+            stube_db::core_migrations(),
+            stube_identity::migrations(),
+            stube_authz::migrations(),
+            stube_gateway::migrations(),
+            stube_jobs::migrations(),
+        ],
+    )
+    .await
+    .unwrap();
+    let a = Households::new(db.clone()).create("A").await.unwrap().id;
+    let alice = account(&db, "alice").await;
+    let bob = account(&db, "bob").await;
+    member(&db, a, alice, "admin").await;
+    member(&db, a, bob, "member").await;
+    let api = api(&db, tokens(a, alice, bob));
+    Fixture {
+        _db: test_db,
+        db,
+        api,
+    }
+}
+
+/// The gateway over the core's routes and the two test modules, with `tokens`.
+fn api(db: &stube_db::Db, tokens: Tokens) -> Router {
+    let db = db.clone();
+    let handle = stube::household_modules::ApiHandle::default();
+    let mut registry = Registry::default();
+    registry.provide(stube_sdk::Capability::Db);
+    registry.provide(stube_sdk::Capability::Authz);
+    registry.provide(stube_sdk::Capability::Events);
+    registry
+        .register_core(Box::new(Core(handle.clone())))
+        .unwrap();
+    registry.register(Box::new(Notes)).unwrap();
+    registry.register(Box::new(Tasks)).unwrap();
+    registry.register(Box::new(Archive)).unwrap();
+    let manifests = registry.manifests();
+    let order = registry.resolve(&ModulesConfig::default()).unwrap();
+    let mut validators = Validators::new();
+    stube_gateway::register_validators(&mut validators);
+    stube_authz::AuthzTypeValidator::register(&mut validators).unwrap();
+    let collected = collect(&order, &validators).unwrap();
+
+    let store = store(&db);
+    let event_types = Arc::new(EventTypes::from_contributions(&collected.contributions));
+    let events: Arc<dyn stube_sdk::Events> = Arc::new(ModuleEvents::new(CORE_ID, event_types));
+    let surfaces: HashMap<&str, ClientSurface> = collected
+        .contributions
+        .get::<ClientSurface>()
+        .map(|(module, surface)| (module, surface.clone()))
+        .collect();
+    let entries = manifests
+        .iter()
+        .filter(|manifest| manifest.id != CORE_ID)
+        .map(|manifest| {
+            stube::household_modules::ModuleEntry::new(
+                manifest,
+                surfaces.get(manifest.id).cloned(),
+                manifest.id != "archive",
+            )
+        })
+        .collect();
+    handle.set(stube::household_modules::Api::new(
+        Arc::clone(&store),
+        entries,
+        events.clone(),
+    ));
+
+    let schema = Arc::new(
+        stube_authz::schema::compile(
+            stube_authz::builtins::builtins()
+                .iter()
+                .map(|def| (CORE_ID, def)),
+        )
+        .unwrap(),
+    );
+    let authz: Arc<dyn Authz> = Arc::new(stube_authz::engine::Engine::new(schema));
+    let (keys, _) = KeyRing::generate(1).unwrap();
+    let sealer: Arc<dyn stube_sdk::sealer::Sealer> = Arc::new(PgSealer::new(keys));
+    let modules: Arc<dyn HouseholdModules> = store;
+    let context = core_context(
+        db.clone(),
+        Arc::clone(&authz),
+        Arc::clone(&sealer),
+        Arc::clone(&modules),
+        events,
+    );
+    let verifiers = stube_gateway::Verifiers::builder()
+        .token(Arc::new(tokens))
+        .app_password(Arc::new(NoPasswords))
+        .build()
+        .unwrap();
+    let idempotency: Arc<dyn stube_sdk::Idempotency> =
+        Arc::new(stube_gateway::PgIdempotency::new(db.clone(), sealer).unwrap());
+    stube_gateway::with_error_rendering(
+        stube_gateway::RouteTable::build(&collected.contributions)
+            .unwrap()
+            .router(
+                &move |_| context(),
+                &verifiers,
+                &stube_gateway::HouseholdBinding::new(db.clone(), modules),
+                &stube_gateway::RateLimits::new(
+                    &stube_gateway::RateLimitConfig::default(),
+                    Arc::new(|_, _| Some(std::net::Ipv4Addr::LOCALHOST.into())),
+                ),
+                &idempotency,
+            ),
+    )
+}
+
+/// The household-module store: `notes` on by default, `tasks` off by default, `archive`
+/// compiled in but disabled by the instance.
+fn store(db: &stube_db::Db) -> Arc<stube_db::household_modules::HouseholdModulesStore> {
+    let availability = |id: &str, default_enabled: bool, instance_enabled: bool| {
+        stube_db::household_modules::ModuleAvailability {
+            id: id.to_owned(),
+            default_enabled,
+            instance_enabled,
+        }
+    };
+    Arc::new(stube_db::household_modules::HouseholdModulesStore::new(
+        db.clone(),
+        [
+            availability("notes", true, true),
+            availability("tasks", false, true),
+            availability("archive", true, false),
+        ],
+    ))
+}
+
+/// The context the core's routes run in: a database, the authorization engine, the core's
+/// event service and the household-module store.
+fn core_context(
+    db: stube_db::Db,
+    authz: Arc<dyn Authz>,
+    sealer: Arc<dyn stube_sdk::sealer::Sealer>,
+    modules: Arc<dyn HouseholdModules>,
+    events: Arc<dyn stube_sdk::Events>,
+) -> impl Fn() -> ModuleCtx {
+    move || {
+        let manifest = Manifest::new(CORE_ID, "0.1.0")
+            .contract("^1")
+            .capabilities(&[
+                stube_sdk::Capability::Db,
+                stube_sdk::Capability::Authz,
+                stube_sdk::Capability::Events,
+            ]);
+        ModuleCtxBuilder::new(
+            &manifest,
+            serde_json::Value::Null,
+            ModuleMetrics::new(CORE_ID, Arc::new(SharedMetrics::default())),
+        )
+        .tx_source(Arc::new(ModuleTxSource::new(db.clone(), CORE_ID).unwrap()))
+        .service::<dyn Authz>(stube_sdk::Capability::Authz, Arc::clone(&authz))
+        .service::<dyn stube_sdk::Events>(stube_sdk::Capability::Events, Arc::clone(&events))
+        .sealer(Arc::clone(&sealer))
+        .household_modules(Arc::clone(&modules))
+        .cursors(Arc::new(stube_gateway::SealedCursors::new(Arc::clone(
+            &sealer,
+        ))))
+        .build()
+        .unwrap()
+    }
+}
+
+/// The fixture's tokens by name.
+fn tokens(a: HouseholdId, alice: AccountId, bob: AccountId) -> Tokens {
+    let user = |account: AccountId, role: Role| {
+        Principal::mint(
+            PrincipalKind::User,
+            Jti::new(format!("{account}-{role:?}")),
+            ["core:read", "core:write"].into_iter().collect(),
+        )
+        .with_account_id(account)
+        .with_household_id(a)
+        .with_membership_role(role)
+    };
+    Tokens(HashMap::from([
+        ("alice", user(alice, Role::Admin)),
+        ("bob", user(bob, Role::Member)),
+        (
+            "link",
+            Principal::mint(
+                PrincipalKind::Link,
+                Jti::new("link"),
+                ["core:read", "core:write"].into_iter().collect(),
+            )
+            .with_household_id(a),
+        ),
+    ]))
+}
+
+async fn account(db: &stube_db::Db, username: &str) -> AccountId {
+    let id = AccountId::new();
+    let mut tx = db.instance_tx().await.unwrap();
+    sqlx::query(
+        "INSERT INTO core.accounts (id, kind, username, display_name, created_at) \
+         VALUES ($1, 'person', $2, $2, now())",
+    )
+    .bind(id)
+    .bind(username)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    id
+}
+
+async fn member(db: &stube_db::Db, household: HouseholdId, account: AccountId, role: &str) {
+    let mut tx = db.instance_tx().await.unwrap();
+    sqlx::query(
+        "INSERT INTO core.memberships (household_id, account_id, role, created_at) \
+         VALUES ($1, $2, $3, now())",
+    )
+    .bind(household)
+    .bind(account)
+    .bind(role)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+}
+
+struct Answer {
+    status: StatusCode,
+    body: String,
+}
+
+impl Answer {
+    fn json(&self) -> serde_json::Value {
+        serde_json::from_str(&self.body).unwrap()
+    }
+
+    fn problem(&self) -> String {
+        self.json()["type"].as_str().unwrap_or_default().to_owned()
+    }
+}
+
+async fn send(
+    fx: &Fixture,
+    method: Method,
+    path: &str,
+    token: &str,
+    headers: &[(&str, &str)],
+    body: Option<String>,
+) -> Answer {
+    let mut request = Request::builder()
+        .method(method)
+        .uri(path)
+        .header("authorization", format!("Bearer {token}"));
+    for (name, value) in headers {
+        request = request.header(*name, *value);
+    }
+    if body.is_some() {
+        request = request.header("content-type", "application/json");
+    }
+    let request = request
+        .body(body.map_or_else(Body::empty, Body::from))
+        .unwrap();
+    let response = fx.api.clone().oneshot(request).await.unwrap();
+    let (parts, body) = response.into_parts();
+    let body = body.collect().await.unwrap().to_bytes();
+    Answer {
+        status: parts.status,
+        body: String::from_utf8(body.to_vec()).unwrap(),
+    }
+}
+
+/// `(type, module)` of every household-module event in the outbox, oldest first.
+async fn module_events(fx: &Fixture) -> Vec<(String, String)> {
+    let mut tx = fx.db.instance_tx().await.unwrap();
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT type, envelope->'data'->>'module' FROM core.events \
+         WHERE type LIKE 'dev.stube.core.module.%' ORDER BY seq",
+    )
+    .fetch_all(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    rows
+}
+
+#[tokio::test]
+async fn member_sees_enabled_only() {
+    let fx = fixture().await;
+
+    let answer = send(
+        &fx,
+        Method::GET,
+        "/api/v1/household/modules",
+        "bob",
+        &[],
+        None,
+    )
+    .await;
+
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    let items = answer.json()["items"].as_array().cloned().unwrap();
+    let ids: Vec<&str> = items.iter().filter_map(|m| m["id"].as_str()).collect();
+    // `tasks` is off by default, so a member does not learn it exists.
+    assert_eq!(ids, ["notes"]);
+    assert_eq!(items[0]["enabled"], true);
+    assert_eq!(items[0]["version"], "1.2.3");
+    assert_eq!(items[0]["surface"]["nav"]["name"], "Notes");
+}
+
+#[tokio::test]
+async fn admin_sees_disabled_without_surface() {
+    let fx = fixture().await;
+
+    let answer = send(
+        &fx,
+        Method::GET,
+        "/api/v1/household/modules",
+        "alice",
+        &[],
+        None,
+    )
+    .await;
+
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    let items = answer.json()["items"].as_array().cloned().unwrap();
+    let by_id = |id: &str| {
+        items
+            .iter()
+            .find(|m| m["id"] == id)
+            .unwrap_or_else(|| panic!("{id} missing from {}", answer.body))
+            .clone()
+    };
+    assert_eq!(by_id("notes")["enabled"], true);
+    assert_eq!(by_id("notes")["surface"]["nav"]["name"], "Notes");
+    assert_eq!(by_id("tasks")["enabled"], false);
+    // A disabled module carries no surface, so an old name cannot leak.
+    assert!(by_id("tasks").get("surface").is_none(), "{}", answer.body);
+}
+
+#[tokio::test]
+async fn link_principal_is_forbidden() {
+    let fx = fixture().await;
+
+    let answer = send(
+        &fx,
+        Method::GET,
+        "/api/v1/household/modules",
+        "link",
+        &[],
+        None,
+    )
+    .await;
+
+    assert_eq!(answer.status, StatusCode::FORBIDDEN, "{}", answer.body);
+    assert_eq!(answer.problem(), "urn:stube:problem:forbidden");
+}
+
+#[tokio::test]
+async fn admin_turns_module_off_and_emits_disabled_once() {
+    let fx = fixture().await;
+
+    let answer = send(
+        &fx,
+        Method::PUT,
+        "/api/v1/household/modules/notes",
+        "alice",
+        &[],
+        Some(r#"{"enabled":false}"#.to_owned()),
+    )
+    .await;
+
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    assert_eq!(answer.json()["enabled"], false);
+    assert!(answer.json().get("surface").is_none(), "{}", answer.body);
+    // The module is off for the household now: a member no longer lists it.
+    let member = send(
+        &fx,
+        Method::GET,
+        "/api/v1/household/modules",
+        "bob",
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(member.json()["items"], serde_json::json!([]));
+    assert_eq!(
+        module_events(&fx).await,
+        [(
+            "dev.stube.core.module.disabled".to_owned(),
+            "notes".to_owned()
+        )]
+    );
+}
+
+#[tokio::test]
+async fn unchanged_value_emits_no_event() {
+    let fx = fixture().await;
+
+    // `tasks` is already off, so the choice changes nothing.
+    let answer = send(
+        &fx,
+        Method::PUT,
+        "/api/v1/household/modules/tasks",
+        "alice",
+        &[],
+        Some(r#"{"enabled":false}"#.to_owned()),
+    )
+    .await;
+
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    assert_eq!(answer.json()["enabled"], false);
+    assert_eq!(module_events(&fx).await, []);
+}
+
+#[tokio::test]
+async fn instance_disabled_module_is_stored_but_stays_off() {
+    let fx = fixture().await;
+
+    let answer = send(
+        &fx,
+        Method::PUT,
+        "/api/v1/household/modules/archive",
+        "alice",
+        &[],
+        Some(r#"{"enabled":true}"#.to_owned()),
+    )
+    .await;
+
+    // The instance keeps `archive` off, so the effective state stays off even though the
+    // household's choice was recorded.
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    assert_eq!(answer.json()["enabled"], false);
+    assert!(answer.json().get("surface").is_none(), "{}", answer.body);
+    assert_eq!(module_events(&fx).await, []);
+    // An instance-disabled module is not part of the household's list at all.
+    let admin = send(
+        &fx,
+        Method::GET,
+        "/api/v1/household/modules",
+        "alice",
+        &[],
+        None,
+    )
+    .await;
+    assert!(
+        admin.json()["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|m| m["id"] != "archive"),
+        "{}",
+        admin.body
+    );
+}
+
+#[tokio::test]
+async fn member_is_forbidden() {
+    let fx = fixture().await;
+
+    let answer = send(
+        &fx,
+        Method::PUT,
+        "/api/v1/household/modules/notes",
+        "bob",
+        &[],
+        Some(r#"{"enabled":false}"#.to_owned()),
+    )
+    .await;
+
+    assert_eq!(answer.status, StatusCode::FORBIDDEN, "{}", answer.body);
+    assert_eq!(answer.problem(), "urn:stube:problem:forbidden");
+    // Nothing changed and nothing was published.
+    let admin = send(
+        &fx,
+        Method::GET,
+        "/api/v1/household/modules",
+        "alice",
+        &[],
+        None,
+    )
+    .await;
+    let notes = admin.json()["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["id"] == "notes")
+        .cloned()
+        .unwrap();
+    assert_eq!(notes["enabled"], true);
+    assert_eq!(module_events(&fx).await, []);
+}
+
+#[tokio::test]
+async fn unknown_module_is_not_found() {
+    let fx = fixture().await;
+
+    let answer = send(
+        &fx,
+        Method::PUT,
+        "/api/v1/household/modules/nonexistent",
+        "alice",
+        &[],
+        Some(r#"{"enabled":true}"#.to_owned()),
+    )
+    .await;
+
+    assert_eq!(answer.status, StatusCode::NOT_FOUND, "{}", answer.body);
+    assert_eq!(answer.problem(), "urn:stube:problem:not-found");
+}
+
+#[tokio::test]
+async fn idempotent_retry_replays() {
+    let fx = fixture().await;
+    let body = Some(r#"{"enabled":false}"#.to_owned());
+
+    let first = send(
+        &fx,
+        Method::PUT,
+        "/api/v1/household/modules/notes",
+        "alice",
+        &[("idempotency-key", "\"turn-off\"")],
+        body.clone(),
+    )
+    .await;
+    let retry = send(
+        &fx,
+        Method::PUT,
+        "/api/v1/household/modules/notes",
+        "alice",
+        &[("idempotency-key", "\"turn-off\"")],
+        body,
+    )
+    .await;
+
+    assert_eq!(first.status, StatusCode::OK, "{}", first.body);
+    assert_eq!(retry.status, StatusCode::OK, "{}", retry.body);
+    assert_eq!(retry.json(), first.json());
+    // The choice was recorded and announced once.
+    assert_eq!(
+        module_events(&fx).await,
+        [(
+            "dev.stube.core.module.disabled".to_owned(),
+            "notes".to_owned()
+        )]
+    );
+}

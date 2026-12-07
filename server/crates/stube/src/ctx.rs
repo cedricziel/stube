@@ -1,6 +1,7 @@
 //! The context each module starts with: the core services every module gets, and
 //! those its manifest's capabilities unlock (`db`, `authz`, `blobs`, `events`).
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use serde_json::Value;
@@ -29,6 +30,10 @@ pub(crate) struct SharedServices {
     pub(crate) db: stube_db::Db,
     pub(crate) sealer: Arc<dyn Sealer>,
     pub(crate) household_modules: Arc<dyn HouseholdModules>,
+    /// The same store, concrete: the module routes record choices through it.
+    pub(crate) household_modules_store: Arc<HouseholdModulesStore>,
+    /// The compiled-in, instance-enabled modules, as the household list shows them.
+    pub(crate) modules: Vec<crate::household_modules::ModuleEntry>,
     pub(crate) metrics: Arc<SharedMetrics>,
     /// The authorization engine, for modules declaring `authz`.
     pub(crate) authz: Arc<dyn Authz>,
@@ -87,8 +92,24 @@ pub(crate) fn shared_services(
             default_enabled: manifest.default_enabled,
             instance_enabled: modules_config.is_enabled(manifest.id),
         });
-    let household_modules: Arc<dyn HouseholdModules> =
-        Arc::new(HouseholdModulesStore::new(db.clone(), availability));
+    let store = Arc::new(HouseholdModulesStore::new(db.clone(), availability));
+    let household_modules: Arc<dyn HouseholdModules> = store.clone();
+    let surfaces: BTreeMap<&'static str, stube_sdk::surface::ClientSurface> = contributions
+        .get::<stube_sdk::surface::ClientSurface>()
+        .map(|(module, surface)| (module, surface.clone()))
+        .collect();
+    let modules: Vec<crate::household_modules::ModuleEntry> = registry
+        .manifests()
+        .iter()
+        .filter(|manifest| manifest.id != stube_sdk::CORE_ID)
+        .map(|manifest| {
+            crate::household_modules::ModuleEntry::new(
+                manifest,
+                surfaces.get(manifest.id).cloned(),
+                modules_config.is_enabled(manifest.id),
+            )
+        })
+        .collect();
     let authz_engine = Arc::new(authz);
     let authz: Arc<dyn Authz> = authz_engine.clone();
     let event_types = Arc::new(event_types);
@@ -112,7 +133,9 @@ pub(crate) fn shared_services(
     SharedServices {
         db,
         sealer,
+        modules,
         household_modules,
+        household_modules_store: store,
         metrics,
         authz,
         authz_engine,
@@ -292,6 +315,7 @@ mod tests {
                 &stube_identity::api::ApiHandle::default(),
                 &stube_web::manifest::ManifestHandle::default(),
                 &stube_blobs::api::BlobsApiHandle::default(),
+                &crate::household_modules::ApiHandle::default(),
                 stube_blobs::BlobsConfig::default().max_upload_size.0,
             )))
             .unwrap();
@@ -310,8 +334,9 @@ mod tests {
             .get(stube_jobs::events::DEAD_LETTERED)
             .expect("the core declares `job.dead-lettered`");
         assert_eq!(dead_lettered.module, stube_sdk::CORE_ID);
+        let store = Arc::new(HouseholdModulesStore::new(db.clone(), []));
         let household_modules: Arc<dyn stube_sdk::household_modules::HouseholdModules> =
-            Arc::new(HouseholdModulesStore::new(db.clone(), []));
+            store.clone();
         let shared_metrics = SharedMetrics::default();
         let content = stube_blobs::ContentService::new(
             Arc::new(collected.contributions),
@@ -323,6 +348,8 @@ mod tests {
         );
         let services = super::SharedServices {
             household_modules,
+            household_modules_store: store,
+            modules: Vec::new(),
             db: db.clone(),
             sealer: Arc::new(NoSealer),
             metrics: Arc::new(SharedMetrics::default()),
@@ -483,8 +510,9 @@ mod tests {
         let collected = contributions::collect(&order, &Validators::new()).unwrap();
         let authz_engine = Arc::new(super::authz_engine(&collected.contributions).unwrap());
         let authz: Arc<dyn stube_sdk::authz::Authz> = authz_engine.clone();
+        let store = Arc::new(HouseholdModulesStore::new(db.clone(), []));
         let household_modules: Arc<dyn stube_sdk::household_modules::HouseholdModules> =
-            Arc::new(HouseholdModulesStore::new(db.clone(), []));
+            store.clone();
         let shared_metrics = SharedMetrics::default();
         let content = stube_blobs::ContentService::new(
             Arc::new(collected.contributions),
@@ -496,6 +524,8 @@ mod tests {
         );
         let services = super::SharedServices {
             household_modules,
+            household_modules_store: store,
+            modules: Vec::new(),
             db: db.clone(),
             sealer: Arc::new(NoSealer),
             metrics: Arc::new(SharedMetrics::default()),
