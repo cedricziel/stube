@@ -24,6 +24,8 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(30);
 pub struct Backend {
     store: Arc<dyn ObjectStore>,
     staging_dir: PathBuf,
+    /// Free bytes on the staging volume when it was opened; tests override it.
+    staging_available: u64,
 }
 
 /// Leaves out the store: the S3 store's `Debug` prints the access key id, a secret.
@@ -92,7 +94,12 @@ impl Backend {
         probe_staging(&staging_dir)
             .await
             .map_err(|e| BackendError::new("blobs.staging_dir", e))?;
-        Ok(Self { store, staging_dir })
+        let staging_available = available_space(&staging_dir);
+        Ok(Self {
+            store,
+            staging_dir,
+            staging_available,
+        })
     }
 
     /// A backend over `store` with staging in `staging_dir`, without the startup probe;
@@ -100,7 +107,27 @@ impl Backend {
     #[cfg(feature = "testing")]
     #[must_use]
     pub fn from_parts(store: Arc<dyn ObjectStore>, staging_dir: PathBuf) -> Self {
-        Self { store, staging_dir }
+        Self {
+            store,
+            staging_dir,
+            // A wrapped store in a test has no real volume behind it.
+            staging_available: u64::MAX,
+        }
+    }
+
+    /// The same backend, reporting `available` free bytes on its staging volume; for
+    /// tests that need a full disk.
+    #[cfg(feature = "testing")]
+    #[must_use]
+    pub const fn with_available_space(mut self, available: u64) -> Self {
+        self.staging_available = available;
+        self
+    }
+
+    /// The free bytes the last startup saw on the staging volume (or a test's value).
+    #[must_use]
+    pub const fn staging_available(&self) -> u64 {
+        self.staging_available
     }
 
     /// A backend keeping objects in memory, for tests of code that uses the store.
@@ -178,6 +205,14 @@ fn install_tls_provider() {
     let provider = rustls::crypto::ring::default_provider();
     // An error means another part of the server installed one first, which is fine.
     let _ = provider.install_default();
+}
+
+/// The free bytes on the volume holding `path`; a failure is reported as no space, which
+/// fails a reservation rather than the request.
+fn available_space(path: &Path) -> u64 {
+    nix::sys::statvfs::statvfs(path).map_or(0, |stat| {
+        stat.blocks_available().saturating_mul(stat.fragment_size())
+    })
 }
 
 /// Writes the README, then writes and deletes a probe object.
@@ -340,6 +375,7 @@ mod tests {
         let backend = Backend {
             store: Arc::new(object_store::memory::InMemory::new()),
             staging_dir: PathBuf::from("/s"),
+            staging_available: u64::MAX,
         };
 
         assert_eq!(

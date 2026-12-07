@@ -1838,3 +1838,136 @@ async fn a_failed_completion_removes_the_staged_bytes() {
     );
     assert!(!staging.exists(), "the staged bytes outlived the failure");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn repeat_completion_replays_201() {
+    let fx = Fixture::new().await;
+    let id = fx.open_upload(None);
+    let done = fx.patch(&id, 0, "hello", true);
+    assert_eq!(done.status, 201, "{}", done.text());
+    let body: serde_json::Value = serde_json::from_slice(&done.body).unwrap();
+
+    // The client lost the response and asks again at the final offset.
+    let again = fx.patch(&id, 5, "", true);
+
+    assert_eq!(again.status, 201, "{}", again.text());
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&again.body).unwrap(),
+        body
+    );
+    assert_eq!(again.header("upload-complete"), Some("?1"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn append_after_completion_is_409_upload_completed() {
+    let fx = Fixture::new().await;
+    let id = fx.open_upload(None);
+    let done = fx.patch(&id, 0, "hello", true);
+    assert_eq!(done.status, 201, "{}", done.text());
+
+    let appended = fx.patch(&id, 5, "more", false);
+
+    assert_eq!(appended.status, 409, "{}", appended.text());
+    assert!(
+        appended
+            .text()
+            .contains("urn:stube:problem:blobs:upload-completed"),
+        "{}",
+        appended.text()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn head_during_committing_reports_incomplete() {
+    let fx = Fixture::new().await;
+    let id = fx.open_upload(Some(5));
+    let mut tx = household_tx(&fx.db, fx.household).await;
+    stube_sdk::db::sqlx::query("UPDATE core.uploads SET state = 'committing'")
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let head = fx.send(&fx.alice, "HEAD", &format!("/api/v1/uploads/{id}"), &[]);
+
+    assert_eq!(head.status, 204);
+    assert_eq!(head.header("upload-complete"), Some("?0"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn create_over_household_quota_is_507_scope_household() {
+    let fx = Fixture::new().await;
+    let mut tx = household_tx(&fx.db, fx.household).await;
+    stube_sdk::db::sqlx::query(
+        "INSERT INTO core.storage_quotas (household_id, account_id, limit_bytes, updated_by) \
+         VALUES ($1, NULL, 5, $2)",
+    )
+    .bind(fx.household)
+    .bind(fx.alice.0)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    let reply = fx.send_body(
+        &fx.alice,
+        "POST",
+        "/api/v1/uploads",
+        &[
+            ("Upload-Complete", "?0".to_owned()),
+            ("Upload-Length", "10".to_owned()),
+        ],
+        None,
+    );
+
+    assert_eq!(reply.status, 507, "{}", reply.text());
+    let doc: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
+    assert_eq!(doc["scope"], "household");
+    assert_eq!(fx.upload_count().await, 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn append_over_account_quota_is_507_and_offset_unchanged() {
+    let fx = Fixture::new().await;
+    let id = fx.open_upload(None);
+    let mut tx = household_tx(&fx.db, fx.household).await;
+    stube_sdk::db::sqlx::query(
+        "INSERT INTO core.storage_quotas (household_id, account_id, limit_bytes, updated_by) \
+         VALUES ($1, $2, 5, $2)",
+    )
+    .bind(fx.household)
+    .bind(fx.alice.0)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    let appended = fx.patch(&id, 0, "more than five", false);
+
+    assert_eq!(appended.status, 507, "{}", appended.text());
+    let doc: serde_json::Value = serde_json::from_slice(&appended.body).unwrap();
+    assert_eq!(doc["scope"], "account");
+    let head = fx.send(&fx.alice, "HEAD", &format!("/api/v1/uploads/{id}"), &[]);
+    assert_eq!(head.header("upload-offset"), Some("0"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn completion_writes_upload_completed_outbox_event() {
+    let fx = Fixture::new().await;
+    let id = fx.open_upload(None);
+    let done = fx.patch(&id, 0, "hello", true);
+    assert_eq!(done.status, 201, "{}", done.text());
+
+    let mut tx = fx.db.db().instance_tx().await.unwrap();
+    let (subject, data): (String, serde_json::Value) = stube_sdk::db::sqlx::query_as(
+        "SELECT subject, envelope->'data' FROM core.events \
+         WHERE type = 'dev.stube.core.upload.completed'",
+    )
+    .fetch_one(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(subject, format!("stube:core:upload:{id}"));
+    assert_eq!(data["blake3"], blake3::hash(b"hello").to_hex().to_string());
+    assert_eq!(data["size"], 5);
+}
