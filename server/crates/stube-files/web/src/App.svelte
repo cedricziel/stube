@@ -59,6 +59,7 @@
     placeOf,
   } from "./places.ts";
   import { type Picked, fromDrop, fromPicker } from "./picked.ts";
+  import SharePanel from "./SharePanel.svelte";
   import Sidebar from "./Sidebar.svelte";
   import { uploads } from "./upload.ts";
   import UploadPanel from "./UploadPanel.svelte";
@@ -890,7 +891,13 @@
       onclose={() => {
         details = false;
       }}
-    />
+    >
+      {#snippet sharing(object: string)}
+        {#key object}
+          <SharePanel {ctx} {object} {formats} />
+        {/key}
+      {/snippet}
+    </Details>
   {/if}
 </div>
 </div>

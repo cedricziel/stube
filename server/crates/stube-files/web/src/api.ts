@@ -267,6 +267,10 @@ export interface Share {
   readonly id: string;
   /** The shared object's global id, of any module. */
   readonly object: string;
+  /** An account, group or household audience (authorization spec `sharing`). */
+  readonly subject?: string;
+  /** For a household subject: `members` leaves guests out, `everyone` includes them. */
+  readonly audience?: "members" | "everyone";
   readonly role: string;
   readonly expires_at: string | null;
   /** The sharer's account id; null for the system. */
@@ -552,4 +556,84 @@ export async function listOpeners(
         }))
       : [],
   );
+}
+
+/** Whether the caller holds `permission` on `object` (authorization `POST /api/v1/authz/check`). */
+export async function allowed(
+  api: ApiAccess,
+  permission: string,
+  object: string,
+  signal: AbortSignal,
+): Promise<boolean> {
+  const response = await post(
+    api,
+    "/api/v1/authz/check",
+    { permission, object },
+    signal,
+  );
+  return ((await response.json()) as { allowed: boolean }).allowed;
+}
+
+/** A share link as listed; the token is never listed again after creation. */
+export interface ShareLink {
+  readonly id: string;
+  readonly role: string;
+  readonly expires_at: string | null;
+  readonly has_password: boolean;
+  readonly created_by: string | null;
+}
+
+/** An object's shares, needing `share` on it. */
+export const objectShares = (
+  api: ApiAccess,
+  object: string,
+  signal: AbortSignal,
+): Promise<Share[]> => itemsAbout<Share>(api, "/api/v1/shares", object, signal);
+
+/** An object's live share links, needing `share` on it. */
+export const objectLinks = (
+  api: ApiAccess,
+  object: string,
+  signal: AbortSignal,
+): Promise<ShareLink[]> =>
+  itemsAbout<ShareLink>(api, "/api/v1/share-links", object, signal);
+
+async function itemsAbout<T>(
+  api: ApiAccess,
+  path: string,
+  object: string,
+  signal: AbortSignal,
+): Promise<T[]> {
+  const query = `object=${encodeURIComponent(object)}`;
+  return (await listAll<Paged<T>>(api, `${path}?${query}`, signal)).items;
+}
+
+/** Creates a link; its `url` carries the token, which no later answer shows again. */
+export async function createLink(
+  api: ApiAccess,
+  object: string,
+  role: string,
+  expiresAt: string,
+  signal: AbortSignal,
+): Promise<ShareLink & { readonly url: string }> {
+  const response = await post(
+    api,
+    "/api/v1/share-links",
+    { object, role, expires_at: expiresAt },
+    signal,
+  );
+  return (await response.json()) as ShareLink & { url: string };
+}
+
+/** Removes a share (`/api/v1/shares/{id}`) or revokes a link (`/api/v1/share-links/{id}`). */
+export async function unshare(
+  api: ApiAccess,
+  kind: "shares" | "share-links",
+  id: string,
+  signal: AbortSignal,
+): Promise<void> {
+  await send(api, `/api/v1/${kind}/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+    signal,
+  });
 }
