@@ -13,8 +13,8 @@ Requires: core-foundation group 4 ("Manifest and registry (`stube-sdk`)"); core-
 
 Requires: core-foundation group 3 ("Configuration (`stube`)"); core-foundation group 12 ("Module lifecycle in the server (`stube`)").
 
-- [ ] 2.1 Register the `[scratch]` section (`dir`, `default_quota`, `quotas`) with unknown-module and symlink checks; prove with `scratch::config::tests::unknown_module_in_quotas_fails_startup` and `scratch::config::tests::symlinked_dir_fails_startup`.
-- [ ] 2.2 Implement the provider: wipe and recreate per-module directories (0700) at startup, `O_NOFOLLOW` component-wise opens, quota accounting on `ScratchFile` writes, `usage()`; register it as the `Scratch` capability provider; prove with `scratch::tests::traversal_is_invalid_path`, `scratch::tests::symlink_inside_dir_is_not_followed`, `scratch::tests::write_beyond_quota_fails_and_keeps_usage`, `scratch::tests::restart_empties_module_dir`, `registry::tests::scratch_capability_has_provider`.
+- [x] 2.1 Register the `[scratch]` section (`dir`, `default_quota`, `quotas`) with unknown-module and symlink checks; prove with `scratch::config::tests::unknown_module_in_quotas_fails_startup` and `scratch::config::tests::symlinked_dir_fails_startup`.
+- [x] 2.2 Implement the provider: wipe and recreate per-module directories (0700) at startup, `O_NOFOLLOW` component-wise opens, quota accounting on `ScratchFile` writes, `usage()`; register it as the `Scratch` capability provider; prove with `scratch::tests::traversal_is_invalid_path`, `scratch::tests::symlink_inside_dir_is_not_followed`, `scratch::tests::write_beyond_quota_fails_and_keeps_usage`, `scratch::tests::restart_empties_module_dir`, `registry::tests::scratch_capability_has_provider`.
 
 ## 3. Music crate scaffold, manifest, config and schema
 

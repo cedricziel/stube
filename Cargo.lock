@@ -3987,6 +3987,7 @@ dependencies = [
  "opentelemetry-proto",
  "opentelemetry_sdk",
  "prometheus-client",
+ "rustix",
  "serde",
  "serde_ignored",
  "serde_json",

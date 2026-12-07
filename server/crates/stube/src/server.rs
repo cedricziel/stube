@@ -18,6 +18,7 @@ use crate::core_module::CoreModule;
 use crate::ctx::{Engines, SharedServices, shared_services};
 use crate::discovery::Discovery;
 use crate::metrics::Metrics;
+use crate::scratch::{ScratchConfig, ScratchRoot, ScratchStartupError};
 use crate::startup::{self, Health, Readiness, StartupError};
 
 /// Every contributed MCP tool, by its full name.
@@ -63,6 +64,8 @@ pub struct Loaded {
     web: stube_web::Web,
     /// The `[blobs]` section.
     blobs: stube_blobs::BlobsConfig,
+    /// The `[scratch]` section, checked against the modules that declare it.
+    scratch: ScratchConfig,
     /// The `[mcp]` section.
     mcp: stube_mcp::config::McpConfig,
     /// Every contributed MCP tool, by its full name.
@@ -143,6 +146,7 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
         })?;
     let web = stube_web::Web::new(&web)?;
     let blobs = blobs_config(&config)?;
+    let scratch: ScratchConfig = config.section(ScratchConfig::SECTION)?;
     let mcp: stube_mcp::config::McpConfig =
         config.section(stube_mcp::config::McpConfig::SECTION)?;
     // Read by the audit prune (authorization group 14); validated now.
@@ -150,6 +154,25 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
 
     let (registry, handles) = registry_with_core(modules, blobs.max_upload_size.0)?;
     let (identity_api, manifest, blobs_api, household_modules, authz_http, objects) = handles;
+    let scratch_modules: Vec<&'static str> = registry
+        .manifests()
+        .iter()
+        .filter(|manifest| {
+            manifest.id != stube_sdk::CORE_ID
+                && manifest
+                    .capabilities
+                    .iter()
+                    .any(|capability| capability.name() == Capability::Scratch.name())
+        })
+        .map(|manifest| manifest.id)
+        .collect();
+    scratch
+        .validate(&scratch_modules, &core.server.data_dir)
+        .map_err(|error| ConfigError::Invalid {
+            origin: config.origin(&error.key, None),
+            key: error.key,
+            reason: error.reason,
+        })?;
     let order = registry.resolve(&modules_config)?;
     let collected =
         contributions::collect(&order, &validators()).map_err(LoadError::Contributions)?;
@@ -182,6 +205,7 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
         limits,
         web,
         blobs,
+        scratch,
         mcp,
         mcp_catalog,
         openapi,
@@ -260,7 +284,7 @@ type CoreHandles = (
 
 /// A registry with the core's capabilities provided and its pseudo-module registered,
 /// plus the handles the core's routes answer from, ready for `modules`.
-fn registry_with_core(
+pub(crate) fn registry_with_core(
     modules: Vec<Box<dyn Module>>,
     blobs_max: u64,
 ) -> Result<(Registry, CoreHandles), stube_sdk::RegistryError> {
@@ -270,6 +294,7 @@ fn registry_with_core(
     registry.provide(Capability::Blobs);
     registry.provide(Capability::Events);
     registry.provide(Capability::Mcp);
+    registry.provide(Capability::Scratch);
     let identity_api = stube_identity::api::ApiHandle::default();
     let manifest = stube_web::manifest::ManifestHandle::default();
     let blobs_api = stube_blobs::api::BlobsApiHandle::default();
@@ -453,6 +478,9 @@ pub enum ServeError {
     /// Startup failed.
     #[error("{0}")]
     Startup(#[from] StartupError),
+    /// The scratch directories could not be prepared.
+    #[error("{0}")]
+    Scratch(#[from] ScratchStartupError),
 }
 
 /// Binds, starts the core and the enabled `modules` in startup order (the listener
@@ -487,6 +515,7 @@ pub async fn serve(
         limits,
         web,
         blobs: blobs_config,
+        scratch: scratch_config,
         openapi,
         mcp,
         mcp_catalog,
@@ -544,7 +573,34 @@ pub async fn serve(
         }
     };
 
-    let services = shared_services(started, &registry, &modules_config, &metrics, engines);
+    let scratch_modules: Vec<&'static str> = order
+        .iter()
+        .filter(|(manifest, _)| {
+            manifest
+                .capabilities
+                .iter()
+                .any(|capability| capability.name() == Capability::Scratch.name())
+        })
+        .map(|(manifest, _)| manifest.id)
+        .collect();
+    let scratch =
+        match ScratchRoot::prepare(&scratch_config, &core.server.data_dir, scratch_modules).await {
+            Ok(scratch) => scratch,
+            Err(error) => {
+                server.abort();
+                Admin::abort(admin);
+                health.close_database().await;
+                return Err(error.into());
+            }
+        };
+    let services = shared_services(
+        started,
+        &registry,
+        &modules_config,
+        &metrics,
+        engines,
+        Arc::new(scratch),
+    );
     blobs_api.set(services.blobs.clone());
     set_household_modules_api(&household_modules, &services);
     objects.set(services.objects.clone());

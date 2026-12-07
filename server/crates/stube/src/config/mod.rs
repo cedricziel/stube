@@ -224,6 +224,7 @@ pub fn register_sections(sections: &mut ConfigSections) {
         stube_authz::AuthzConfig::SECTION,
         stube_authz::AuthzConfig::SECRET_KEYS,
     );
+    sections.register::<crate::scratch::ScratchConfig>(crate::scratch::ScratchConfig::SECTION, &[]);
     sections.register::<stube_web::WebConfig>(
         stube_web::WebConfig::SECTION,
         stube_web::WebConfig::SECRET_KEYS,

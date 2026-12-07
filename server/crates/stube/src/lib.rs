@@ -8,6 +8,7 @@ pub mod household_modules;
 mod mcp_dispatch;
 pub mod metrics;
 pub mod objects;
+mod scratch;
 pub mod server;
 pub mod startup;
 pub mod telemetry;
