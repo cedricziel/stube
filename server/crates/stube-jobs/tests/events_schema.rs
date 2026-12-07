@@ -77,6 +77,28 @@ async fn household_tx_sees_only_its_events() {
 }
 
 #[tokio::test]
+async fn instance_tx_cannot_insert_event() {
+    let fx = Fixture::new().await;
+    let a = fx.household("A").await;
+
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    let inserted = sqlx::query(
+        "INSERT INTO core.events (id, household_id, type, module, subject, envelope) \
+         VALUES ($1, $2, 'dev.stube.files.file.created', 'files', 'stube:files:file:x', '{}')",
+    )
+    .bind(Uuid::now_v7())
+    .bind(a)
+    .execute(tx.conn())
+    .await;
+    tx.rollback().await.unwrap();
+
+    assert!(
+        inserted.is_err(),
+        "an instance transaction wrote an event outside a producer's household transaction"
+    );
+}
+
+#[tokio::test]
 async fn household_tx_sees_only_its_lanes() {
     let fx = Fixture::new().await;
     let a = fx.household("A").await;

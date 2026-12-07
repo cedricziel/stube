@@ -58,23 +58,34 @@ async fn rolled_back_publish_leaves_no_event() {
     assert_eq!(event_count(&fx).await, 0);
 
     let mut tx = fx.tx("files", a).await;
-    let ev = created().subject_version(7);
+    let ev = created()
+        .subject_version(7)
+        .collection("files/files", "s:7");
     let subject = ev.subject.to_string();
     let id = events.publish(&mut tx, ev).await.unwrap();
     tx.commit().await.unwrap();
 
     let mut tx = fx.db().instance_tx().await.unwrap();
-    let (household, module, subject_col, envelope): (Uuid, String, String, serde_json::Value) =
-        sqlx::query_as(
-            "SELECT household_id, module, subject, envelope FROM core.events WHERE id = $1",
-        )
-        .bind(id.uuid())
-        .fetch_one(tx.conn())
-        .await
-        .unwrap();
+    let (household, module, subject_col, collection, coll_state, envelope): (
+        Uuid,
+        String,
+        String,
+        Option<String>,
+        Option<String>,
+        serde_json::Value,
+    ) = sqlx::query_as(
+        "SELECT household_id, module, subject, collection, coll_state, envelope \
+         FROM core.events WHERE id = $1",
+    )
+    .bind(id.uuid())
+    .fetch_one(tx.conn())
+    .await
+    .unwrap();
     assert_eq!(household, a.uuid());
     assert_eq!(module, "files");
     assert_eq!(subject_col, subject);
+    assert_eq!(collection.as_deref(), Some("files/files"));
+    assert_eq!(coll_state.as_deref(), Some("s:7"));
     assert_eq!(envelope["id"], id.uuid().to_string());
     assert_eq!(
         envelope["source"],

@@ -138,6 +138,8 @@ async fn dead_job_publishes_dead_lettered_event_in_same_tx() {
     assert_eq!(state.as_deref(), Some("dead"));
 
     let mut tx = fx.db().instance_tx().await.unwrap();
+    // `xid8`'s low half is the `xid`; the job row's `xmin` is the transaction that last
+    // updated it, so equality means the event and the dead state committed together.
     let (household, ty, module, subject, envelope, same_tx): (
         uuid::Uuid,
         String,
