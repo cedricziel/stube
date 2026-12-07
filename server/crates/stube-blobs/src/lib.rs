@@ -3,6 +3,7 @@
 //! content service.
 
 pub mod api;
+pub mod append;
 pub mod backend;
 pub mod check;
 pub mod config;
@@ -57,6 +58,7 @@ pub fn contribute(
             .into_iter()
             .chain(check::routes(&handle))
             .chain(upload::routes(&handle, max_size))
+            .chain(append::routes(&handle, max_size))
         {
             contributions.add(route);
         }

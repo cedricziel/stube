@@ -6,7 +6,6 @@
 )]
 
 #[path = "common/inprocess.rs"]
-#[expect(dead_code, reason = "helpers the other test binaries use")]
 mod inprocess;
 #[path = "common/net.rs"]
 mod net;
@@ -55,7 +54,7 @@ struct Fixture {
     db: TestDb,
     dir: TempDir,
     addr: String,
-    _running: inprocess::Running,
+    running: Option<inprocess::Running>,
     household: HouseholdId,
     alice: (AccountId, String),
     bob: (AccountId, String),
@@ -67,11 +66,7 @@ impl Fixture {
     async fn new() -> Self {
         let db = TestDb::new().await.unwrap();
         let dir = TempDir::new().unwrap();
-        let addr = format!("127.0.0.1:{}", net::closed_port());
-        let loaded =
-            server::load(&sources(&base_env(&db, &addr), &dir), vec![Box::new(Notes)]).unwrap();
-        let running = serve(loaded, Router::new());
-        wait_ready(&addr).await;
+        let (addr, running) = launch(&db, &dir).await;
 
         let household = stube_db::households::Households::new(db.db().clone())
             .create("Home")
@@ -80,26 +75,59 @@ impl Fixture {
             .id;
         let alice = add_member(db.db(), household, "alice", "owner").await;
         let bob = add_member(db.db(), household, "bob", "member").await;
-        // One signing key for both tokens: `active` mints a new key when called again.
-        let key = signing_key(&db, &dir).await;
-        let alice_token = token(&key, &addr, alice, Some(household), "core:read core:write");
-        let bob_token = token(&key, &addr, bob, Some(household), "core:read core:write");
-        let alice_read_only = token(&key, &addr, alice, Some(household), "core:read");
         let root_account = add_instance_admin(db.db(), "root").await;
-        let root = token(&key, &addr, root_account, None, "instance:admin");
-        let alice = (alice, alice_token);
-        let bob = (bob, bob_token);
+        let (alice_token, bob_token, alice_read_only, root) =
+            mint(&db, &dir, &addr, household, alice, bob, root_account).await;
         Self {
             db,
             dir,
             addr,
-            _running: running,
+            running: Some(running),
             household,
-            alice,
-            bob,
+            alice: (alice, alice_token),
+            bob: (bob, bob_token),
             alice_read_only,
             root,
         }
+    }
+
+    /// Stops the server and starts a new one on the same database and data directory, as a
+    /// restart after a crash would; the accounts and uploads survive, the tokens are
+    /// reissued for the new address.
+    async fn restart(&mut self) {
+        if let Some(running) = self.running.take() {
+            running.shutdown().await.unwrap();
+        }
+        let (addr, running) = launch(&self.db, &self.dir).await;
+        let (alice, bob, read_only, root) = mint(
+            &self.db,
+            &self.dir,
+            &addr,
+            self.household,
+            self.alice.0,
+            self.bob.0,
+            self.root_account().await,
+        )
+        .await;
+        self.addr = addr;
+        self.running = Some(running);
+        self.alice = (self.alice.0, alice);
+        self.bob = (self.bob.0, bob);
+        self.alice_read_only = read_only;
+        self.root = root;
+    }
+
+    /// The instance administrator's account, by name.
+    async fn root_account(&self) -> AccountId {
+        let mut tx = self.db.db().instance_tx().await.unwrap();
+        let account: AccountId = stube_sdk::db::sqlx::query_scalar(
+            "SELECT id FROM core.accounts WHERE username = 'root'",
+        )
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        account
     }
 
     /// An object no table backs: the authorization schema is all a read consults.
@@ -335,6 +363,37 @@ async fn add_member(db: &Db, household: HouseholdId, name: &str, role: &str) -> 
     .unwrap();
     tx.commit().await.unwrap();
     account
+}
+
+/// A server on `db` with `dir`'s data, once ready.
+async fn launch(db: &TestDb, dir: &TempDir) -> (String, inprocess::Running) {
+    let addr = format!("127.0.0.1:{}", net::closed_port());
+    let mut env = base_env(db, &addr);
+    env.push(("STUBE_SERVER__PUBLIC_URL", format!("http://{addr}")));
+    let loaded = server::load(&sources(&env, dir), vec![Box::new(Notes)]).unwrap();
+    let running = serve(loaded, Router::new());
+    wait_ready(&addr).await;
+    (addr, running)
+}
+
+/// Tokens for the fixture's accounts at `addr`.
+async fn mint(
+    db: &TestDb,
+    dir: &TempDir,
+    addr: &str,
+    household: HouseholdId,
+    alice: AccountId,
+    bob: AccountId,
+    root: AccountId,
+) -> (String, String, String, String) {
+    // One signing key for every token: `active` mints a new key when called again.
+    let key = signing_key(db, dir).await;
+    (
+        token(&key, addr, alice, Some(household), "core:read core:write"),
+        token(&key, addr, bob, Some(household), "core:read core:write"),
+        token(&key, addr, alice, Some(household), "core:read"),
+        token(&key, addr, root, None, "instance:admin"),
+    )
 }
 
 /// The server's active signing key.
@@ -1373,4 +1432,215 @@ async fn a_quota_failed_creation_retry_repeats_the_quota_failure() {
         retried.text()
     );
     assert_eq!(fx.upload_count().await, 1);
+}
+
+impl Fixture {
+    /// Creates an empty upload of `length` bytes (or unknown), returning its id.
+    fn open_upload(&self, length: Option<usize>) -> String {
+        let mut headers = vec![("Upload-Complete", "?0".to_owned())];
+        if let Some(length) = length {
+            headers.push(("Upload-Length", length.to_string()));
+        }
+        let reply = self.send_body(&self.alice, "POST", "/api/v1/uploads", &headers, None);
+        assert_eq!(reply.status, 201, "{}", reply.text());
+        Fixture::created_id(&reply)
+    }
+
+    /// One append at `offset`, optionally completing.
+    fn patch(&self, id: &str, offset: usize, body: &str, complete: bool) -> Reply {
+        let mut headers = vec![
+            ("Content-Type", "application/partial-upload".to_owned()),
+            ("Upload-Offset", offset.to_string()),
+        ];
+        if complete {
+            headers.push(("Upload-Complete", "?1".to_owned()));
+        }
+        self.send_body(
+            &self.alice,
+            "PATCH",
+            &format!("/api/v1/uploads/{id}"),
+            &headers,
+            Some(body),
+        )
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn append_advances_offset() {
+    let fx = Fixture::new().await;
+    let id = fx.open_upload(Some(11));
+
+    let first = fx.patch(&id, 0, "hello ", false);
+    assert_eq!(first.status, 204, "{}", first.text());
+    assert_eq!(first.header("upload-offset"), Some("6"));
+    assert_eq!(first.header("upload-complete"), Some("?0"));
+
+    let second = fx.patch(&id, 6, "world", true);
+    assert_eq!(second.status, 201, "{}", second.text());
+    let doc: serde_json::Value = serde_json::from_slice(&second.body).unwrap();
+    assert_eq!(
+        doc["blake3"],
+        blake3::hash(b"hello world").to_hex().to_string()
+    );
+    assert_eq!(doc["size"], 11);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn append_with_wrong_offset_is_409_with_expected_and_provided_offset() {
+    let fx = Fixture::new().await;
+    let id = fx.open_upload(Some(11));
+
+    let reply = fx.patch(&id, 5, "hello", false);
+
+    assert_eq!(reply.status, 409, "{}", reply.text());
+    let doc: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
+    assert_eq!(
+        doc["type"],
+        "https://iana.org/assignments/http-problem-types#mismatching-upload-offset"
+    );
+    assert_eq!(doc["expected-offset"], 0);
+    assert_eq!(doc["provided-offset"], 5);
+    // The upload still starts where it did.
+    let head = fx.send(&fx.alice, "HEAD", &format!("/api/v1/uploads/{id}"), &[]);
+    assert_eq!(head.header("upload-offset"), Some("0"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn append_with_wrong_media_type_is_415() {
+    let fx = Fixture::new().await;
+    let id = fx.open_upload(Some(5));
+
+    let reply = fx.send_body(
+        &fx.alice,
+        "PATCH",
+        &format!("/api/v1/uploads/{id}"),
+        &[
+            ("Content-Type", "application/octet-stream".to_owned()),
+            ("Upload-Offset", "0".to_owned()),
+        ],
+        Some("hello"),
+    );
+
+    assert_eq!(reply.status, 415, "{}", reply.text());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn append_past_declared_length_is_400_with_upload_complete_false() {
+    let fx = Fixture::new().await;
+    let id = fx.open_upload(Some(3));
+
+    let reply = fx.patch(&id, 0, "hello", false);
+
+    assert_eq!(reply.status, 400, "{}", reply.text());
+    assert!(reply.text().contains("inconsistent-upload-length"));
+    assert_eq!(reply.header("upload-complete"), Some("?0"));
+    // Nothing was acknowledged: HEAD still reports zero and a clean append completes.
+    let head = fx.send(&fx.alice, "HEAD", &format!("/api/v1/uploads/{id}"), &[]);
+    assert_eq!(head.header("upload-offset"), Some("0"));
+    let done = fx.patch(&id, 0, "abc", true);
+    assert_eq!(done.status, 201, "{}", done.text());
+    let doc: serde_json::Value = serde_json::from_slice(&done.body).unwrap();
+    assert_eq!(doc["blake3"], blake3::hash(b"abc").to_hex().to_string());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn staged_bytes_beyond_recorded_offset_are_truncated_on_next_access() {
+    let fx = Fixture::new().await;
+    let id = fx.open_upload(Some(11));
+    let staging = fx
+        .dir
+        .path()
+        .join("data/staging")
+        .join(fx.household.uuid().to_string())
+        .join(format!("{id}.part"));
+    std::fs::create_dir_all(staging.parent().unwrap()).unwrap();
+    // A stale tail longer than the new body: without truncation the hash would differ.
+    std::fs::write(&staging, b"garbage that is much longer than the body").unwrap();
+
+    let done = fx.patch(&id, 0, "hello world", true);
+
+    assert_eq!(done.status, 201, "{}", done.text());
+    let doc: serde_json::Value = serde_json::from_slice(&done.body).unwrap();
+    assert_eq!(
+        doc["blake3"],
+        blake3::hash(b"hello world").to_hex().to_string()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn upload_resumed_after_restart_has_correct_blake3() {
+    let mut fx = Fixture::new().await;
+    let id = fx.open_upload(None);
+
+    let first = fx.patch(&id, 0, "hello ", false);
+    assert_eq!(first.status, 204, "{}", first.text());
+
+    // A new server on the same database and data directory resumes at the acknowledged
+    // offset and completes with the right digest.
+    fx.restart().await;
+    let head = fx.send(&fx.alice, "HEAD", &format!("/api/v1/uploads/{id}"), &[]);
+    assert_eq!(head.status, 204);
+    assert_eq!(head.header("upload-offset"), Some("6"));
+
+    let done = fx.patch(&id, 6, "world", true);
+    assert_eq!(done.status, 201, "{}", done.text());
+    let doc: serde_json::Value = serde_json::from_slice(&done.body).unwrap();
+    assert_eq!(
+        doc["blake3"],
+        blake3::hash(b"hello world").to_hex().to_string()
+    );
+    assert_eq!(doc["size"], 11);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn append_accepts_a_body_past_the_default_rest_limit() {
+    let fx = Fixture::new().await;
+    let id = fx.open_upload(None);
+    let body = "x".repeat(2 * 1024 * 1024);
+
+    let done = fx.patch(&id, 0, &body, true);
+
+    assert_eq!(done.status, 201, "{}", done.text());
+    let doc: serde_json::Value = serde_json::from_slice(&done.body).unwrap();
+    assert_eq!(doc["size"], 2 * 1024 * 1024);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn concurrent_append_is_409_conflict() {
+    let fx = Fixture::new().await;
+    let id = fx.open_upload(None);
+    let addr = fx.addr.clone();
+    let token = fx.alice.1.clone();
+    // A first append that sends part of its body and then waits: it holds the upload's
+    // lock while the server is still reading.
+    let mut slow = tokio::net::TcpStream::connect(&addr).await.unwrap();
+    let head = format!(
+        "PATCH /api/v1/uploads/{id} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\
+         Content-Type: application/partial-upload\r\nUpload-Offset: 0\r\n\
+         Content-Length: 200000\r\nAuthorization: Bearer {token}\r\n\r\n"
+    );
+    tokio::io::AsyncWriteExt::write_all(&mut slow, head.as_bytes())
+        .await
+        .unwrap();
+    tokio::io::AsyncWriteExt::write_all(&mut slow, &vec![7u8; 64 * 1024])
+        .await
+        .unwrap();
+    tokio::io::AsyncWriteExt::flush(&mut slow).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    let second = fx.patch(&id, 0, "x", false);
+    assert_eq!(second.status, 409, "{}", second.text());
+    assert!(second.text().contains("urn:stube:problem:conflict"));
+
+    // The first append still finishes, and its bytes are the upload's.
+    tokio::io::AsyncWriteExt::write_all(&mut slow, &vec![7u8; 200_000 - 64 * 1024])
+        .await
+        .unwrap();
+    let mut raw = Vec::new();
+    tokio::io::AsyncReadExt::read_to_end(&mut slow, &mut raw)
+        .await
+        .unwrap();
+    let reply = split_response(&raw);
+    assert_eq!(reply.status, 204, "{}", reply.text());
+    assert_eq!(reply.header("upload-offset"), Some("200000"));
 }

@@ -562,7 +562,7 @@ fn limit(store: &BlobStore, length: Option<u64>) -> HeaderValue {
 }
 
 /// `Upload-Limit` for a running upload: its `max-age` counts down from its last activity.
-fn remaining(store: &BlobStore, upload: &Upload) -> HeaderValue {
+pub(crate) fn remaining(store: &BlobStore, upload: &Upload) -> HeaderValue {
     let age = (time::OffsetDateTime::now_utc() - upload.last_activity_at).unsigned_abs();
     let left = store.settings().upload_expiry.saturating_sub(age).as_secs();
     let max = upload

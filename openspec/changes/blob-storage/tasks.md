@@ -61,8 +61,8 @@ Each numbered group is one PR of under ~500 changed lines. This is change 7, and
 
 ## 9. Resumable uploads: append and digests
 
-- [ ] 9.1 Implement PATCH append with the offset check and the per-upload mutex; prove with `append_advances_offset`, `append_with_wrong_offset_is_409_with_expected_and_provided_offset`, `concurrent_append_is_409_conflict`, `append_with_wrong_media_type_is_415` and the length check `append_past_declared_length_is_400_with_upload_complete_false`
-- [ ] 9.2 Make offsets durable and recover after a crash; prove with `staged_bytes_beyond_recorded_offset_are_truncated_on_next_access` and `upload_resumed_after_restart_has_correct_blake3`
+- [x] 9.1 Implement PATCH append with the offset check and the per-upload mutex; prove with `append_advances_offset`, `append_with_wrong_offset_is_409_with_expected_and_provided_offset`, `concurrent_append_is_409_conflict`, `append_with_wrong_media_type_is_415` and the length check `append_past_declared_length_is_400_with_upload_complete_false`
+- [x] 9.2 Make offsets durable and recover after a crash; prove with `staged_bytes_beyond_recorded_offset_are_truncated_on_next_access` and `upload_resumed_after_restart_has_correct_blake3`
 - [ ] 9.3 Implement the `Stube-Blake3`, `Repr-Digest` and per-request `Content-Digest` checks; prove with `completion_with_mismatching_blake3_fails_upload_400_digest_mismatch`, `content_digest_mismatch_keeps_previous_offset` and `unsupported_digest_algorithm_is_ignored`
 - [ ] 9.4 Implement append idempotency; prove with `append_retried_with_same_idempotency_key_replays_without_appending`
 
@@ -77,7 +77,7 @@ Each numbered group is one PR of under ~500 changed lines. This is change 7, and
 
 - [ ] 11.1 Implement the `core.blobs.gc` instance job (`InstanceTx`), which skips `pending` rows and requires grace and no unexpired claim; prove with `gc_deletes_blob_unreferenced_beyond_grace_and_credits_all_charges` and `gc_keeps_blob_within_grace_or_with_unexpired_claim`
 - [ ] 11.2 Prove the race handling with `gc_and_concurrent_reference_never_leave_reference_without_object`, `upload_commit_during_gc_leaves_object_and_row` and `gc_never_selects_pending_blob`
-- [ ] 11.3 Implement the `core.blobs.expire-uploads` instance job (expiry, `committing` recovery through the commit path in a `HouseholdTx` per household, purge of terminal uploads, expiry of claims with charge adjustment); prove with `idle_upload_expires_releases_reservation_and_head_is_404`, `committing_upload_resumes_from_staging_after_crash` and `expired_claim_drops_charge_without_reference`
+- [ ] 11.3 Implement the `core.blobs.expire-uploads` instance job (expiry, `committing` recovery through the commit path in a `HouseholdTx` per household, purge of terminal uploads, expiry of claims with charge adjustment); prove with `idle_upload_expires_releases_reservation_and_head_is_404`, `committing_upload_resumes_from_staging_after_crash` and `expired_claim_drops_charge_without_reference`; this job is also where a `committing` upload left by a failed append/completion is resumed or failed, and where a reservation held by a crash between reserving and recording an offset is reconciled
 
 ## 12. Scrubbing and orphan cleanup
 
@@ -103,7 +103,7 @@ Each numbered group is one PR of under ~500 changed lines. This is change 7, and
 
 ## 16. OpenAPI and Dart client
 
-- [ ] 16.1 Regenerate the OpenAPI document and the Dart API client, declaring each new route's path parameters and its success and not-found responses (review finding on `/uploads/{upload_id}`); prove with the api-gateway snapshot test `openapi_document_matches_snapshot`, updated for the new paths, and with `dart analyze` passing cleanly
+- [ ] 16.1 Regenerate the OpenAPI document and the Dart API client, declaring each new route's path parameters, its success and not-found responses, and the upload headers and `application/partial-upload` body the append client sends (review findings on `/uploads/{upload_id}`); prove with the api-gateway snapshot test `openapi_document_matches_snapshot`, updated for the new paths, and with `dart analyze` passing cleanly
 - [ ] 16.2 Add a resumable upload client to `clients/packages/stube_core`: create with an empty body, append in chunks, resume through HEAD after a 409 or a network error, send `Stube-Blake3` and `Repr-Digest`, and check first. Prove with the Dart tests `upload_resumes_from_server_offset_after_interruption` and `upload_skips_bytes_when_check_reports_present`, run against a fake server. No apps exist yet, so no app needs updating
 
 ## 17. Verification
