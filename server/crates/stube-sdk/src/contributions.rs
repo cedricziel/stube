@@ -12,6 +12,7 @@ use crate::module::{Capability, Manifest};
 use crate::objects::{ObjectResolver, ObjectResolverValidator};
 use crate::registry::StartupOrder;
 use crate::search::{SearchSource, SearchSourceValidator};
+use crate::settings::{SettingsSchema, SettingsSchemaValidator};
 use crate::snapshot::{BackfillDecl, BackfillValidator, SnapshotSource, SnapshotSourceValidator};
 use crate::surface::{ClientSurface, ClientSurfaceValidator};
 use crate::well_known::{WellKnownClaim, WellKnownClaimValidator};
@@ -160,7 +161,7 @@ impl Validators {
     /// The validators for the kinds the SDK itself defines: [`WellKnownClaim`],
     /// snapshot sources, [`BackfillDecl`], [`ClientSurface`], [`JobKind`],
     /// [`RecurringJob`], [`EventType`], [`EventSubscriber`], content sources, object
-    /// resolvers and [`SearchSource`].
+    /// resolvers, [`SearchSource`] and [`SettingsSchema`].
     #[must_use]
     pub fn new() -> Self {
         let mut validators = Self {
@@ -177,6 +178,7 @@ impl Validators {
         validators.insert::<Box<dyn ContentSource>>(Box::new(ContentSourceValidator));
         validators.insert::<Box<dyn ObjectResolver>>(Box::new(ObjectResolverValidator));
         validators.insert::<SearchSource>(Box::new(SearchSourceValidator));
+        validators.insert::<SettingsSchema>(Box::new(SettingsSchemaValidator));
         validators
     }
 
@@ -373,6 +375,8 @@ fn undeclared_capabilities(
 mod tests {
     use std::sync::Arc;
 
+    use serde_json::json;
+
     use super::*;
 
     /// A resolver for one object type, for the duplicate-key test.
@@ -461,6 +465,30 @@ mod tests {
         validators.register::<Thing>(Box::new(KeyedOnly)).unwrap();
         validators.register::<Indexed>(Box::new(KeyedOnly)).unwrap();
         validators
+    }
+
+    #[test]
+    fn invalid_settings_default_fails_startup() {
+        let errors = collect_from(
+            vec![("calendar", |c| {
+                c.add(SettingsSchema::new(
+                    json!({"type": "object", "properties": {
+                        "week_start": {
+                            "type": "string",
+                            "enum": ["monday", "sunday"],
+                            "default": "Funday"
+                        }
+                    }}),
+                    json!({"type": "object"}),
+                ));
+            })],
+            &Validators::new(),
+        )
+        .unwrap_err();
+
+        let message = errors[0].to_string();
+        assert!(message.contains("calendar"), "{message}");
+        assert!(message.contains("week_start"), "{message}");
     }
 
     #[test]

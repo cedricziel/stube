@@ -30,6 +30,7 @@ use crate::sealer::Sealer;
 #[cfg(any(test, feature = "core-mint"))]
 use crate::search::ModuleSearch;
 use crate::search::Search;
+use crate::settings::{EffectiveSettings, Settings};
 
 /// A service accessor was called for a capability the module cannot use.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -230,6 +231,8 @@ struct Inner {
     household_modules: Option<Arc<dyn HouseholdModules>>,
     /// Always set once built; see [`ModuleCtxBuilder::build`].
     cursors: Option<Arc<dyn Cursors>>,
+    /// Set by the host for modules that read their settings.
+    settings: Option<Arc<dyn Settings>>,
     /// Set by the host for modules that declare `blobs`.
     content: Option<Arc<dyn Content>>,
     /// Kept only when the module declares `db`; see [`ModuleCtxBuilder::changes`].
@@ -291,6 +294,23 @@ impl ModuleCtx {
         match &self.0.cursors {
             Some(cursors) => cursors.as_ref(),
             None => unreachable!("ModuleCtxBuilder::build requires cursors"),
+        }
+    }
+
+    /// The module's effective household and account settings in `scope` (design D16).
+    ///
+    /// # Errors
+    ///
+    /// `internal` when the host provided no settings service or the database fails.
+    pub fn settings<'a>(
+        &'a self,
+        scope: &'a TxScope,
+    ) -> BoxFuture<'a, Result<EffectiveSettings, Problem>> {
+        if let Some(settings) = &self.0.settings {
+            settings.effective(scope)
+        } else {
+            tracing::error!("the host provided no settings service");
+            Box::pin(async { Err(Problem::core(CoreProblem::Internal)) })
         }
     }
 
@@ -592,6 +612,7 @@ impl ModuleCtxBuilder {
                 sealer: None,
                 household_modules: None,
                 cursors: None,
+                settings: None,
                 content: None,
                 changes: None,
             },
@@ -628,6 +649,15 @@ impl ModuleCtxBuilder {
     #[must_use]
     pub fn household_modules(mut self, modules: Arc<dyn HouseholdModules>) -> Self {
         self.inner.household_modules = Some(modules);
+        self
+    }
+
+    /// Registers the settings service, bound to this module; the host gives every
+    /// module one.
+    #[cfg(any(test, feature = "core-mint"))]
+    #[must_use]
+    pub fn settings(mut self, settings: Arc<dyn Settings>) -> Self {
+        self.inner.settings = Some(settings);
         self
     }
 

@@ -10,6 +10,7 @@ pub mod metrics;
 pub mod objects;
 mod scratch;
 pub mod server;
+pub mod settings;
 pub mod startup;
 pub mod telemetry;
 mod verifiers;

@@ -33,6 +33,7 @@ pub mod scope;
 pub mod scratch;
 pub mod sealer;
 pub mod search;
+pub mod settings;
 pub mod snapshot;
 pub mod surface;
 pub mod web;
@@ -114,6 +115,9 @@ pub use search::{
     DocumentPage, DocumentSource, Embedding, EmbeddingSpace, Facet, FacetCount, FacetFilter,
     FacetValues, IndexDocument, QueryEmbedder, Search, SearchError, SearchHit, SearchMode,
     SearchPage, SearchQuery, SearchSource,
+};
+pub use settings::{
+    CompiledSettings, EffectiveSettings, Settings, SettingsSchema, SettingsSchemaError,
 };
 pub use snapshot::{BackfillDecl, SnapshotPage, SnapshotRecord, SnapshotSource};
 pub use web_contract::WEB_CONTRACT_VERSION;

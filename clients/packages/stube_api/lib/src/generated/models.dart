@@ -880,6 +880,28 @@ class ServiceAccountRequest {
   Map<String, dynamic> toJson() => {'role': role};
 }
 
+/// The settings document of one module, as `GET /settings/{module}` returns it.
+class SettingsDocument {
+  const SettingsDocument({required this.account, required this.household});
+
+  factory SettingsDocument.fromJson(Map<String, dynamic> json) =>
+      SettingsDocument(
+        account: (json['account'] as Map<String, dynamic>).map(
+          (key, item) => MapEntry(key, item as Object?),
+        ),
+        household: (json['household'] as Map<String, dynamic>).map(
+          (key, item) => MapEntry(key, item as Object?),
+        ),
+      );
+
+  final Map<String, Object?> account;
+  final Map<String, Object?> household;
+  Map<String, dynamic> toJson() => {
+    'account': account.map((key, item) => MapEntry(key, item)),
+    'household': household.map((key, item) => MapEntry(key, item)),
+  };
+}
+
 /// One share.
 class ShareItem {
   const ShareItem({
