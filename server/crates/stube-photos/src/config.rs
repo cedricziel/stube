@@ -249,20 +249,35 @@ fn check_executable(key: &str, path: &Path) -> Result<(), ModuleError> {
     if !metadata.is_file() {
         return Err(invalid(&format!("{} is not a file", path.display())));
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        if metadata.permissions().mode() & 0o111 == 0 {
-            return Err(invalid(&format!("{} is not executable", path.display())));
-        }
+    if !executable(&metadata) {
+        return Err(invalid(&format!("{} is not executable", path.display())));
     }
     Ok(())
 }
 
 /// Whether `tool` is an executable file on `PATH`.
 fn on_path(tool: &str) -> bool {
-    std::env::var_os("PATH")
-        .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(tool).is_file()))
+    std::env::var_os("PATH").is_some_and(|path| {
+        std::env::split_paths(&path).any(|dir| {
+            dir.join(tool)
+                .metadata()
+                .is_ok_and(|metadata| metadata.is_file() && executable(&metadata))
+        })
+    })
+}
+
+/// Whether `metadata` describes a file this process may execute.
+fn executable(metadata: &std::fs::Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        metadata.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = metadata;
+        true
+    }
 }
 
 /// A duration written as `<integer><unit>` with `s`, `m`, `h` or `d`.

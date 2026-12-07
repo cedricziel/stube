@@ -363,6 +363,7 @@ impl SnapshotSource for FilesSnapshot {
                     .position(|file| file.id.to_string().as_str() > cursor)
                     .unwrap_or(files.len())
             });
+            let total = files.len();
             let page: Vec<SnapshotRecord> = files
                 .into_iter()
                 .skip(start)
@@ -376,7 +377,7 @@ impl SnapshotSource for FilesSnapshot {
                     )
                 })
                 .collect();
-            let next = (page.len() == limit as usize).then(|| {
+            let next = (start + page.len() < total).then(|| {
                 page.last()
                     .map(|record| record.subject.to_string())
                     .unwrap_or_default()
