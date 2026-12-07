@@ -42,6 +42,38 @@ Source secrets SHALL be encrypted with the instance key, SHALL never appear in a
 - **WHEN** an admin replaces the credential and tests successfully
 - **THEN** the new sealed value is stored, the old one is overwritten, and the source returns to `ready`
 
+### Requirement: Step-up for source mutations
+
+Every mutating storage-source request — create, edit, delete, test, attach, detach, rescan and secret rotation — SHALL require a first-party client with an authentication time within ten minutes, and SHALL answer `401 urn:stube:problem:step-up-required` otherwise.
+
+#### Scenario: Stale admin session is stopped
+- **WHEN** the holder of an admin refresh family authenticated more than ten minutes ago calls `POST /api/v1/storage/sources/{id}/test`
+- **THEN** the response is 401 with problem `urn:stube:problem:step-up-required`, no connection is attempted and no stored secret is sent anywhere
+
+#### Scenario: Every mutation is covered
+- **WHEN** a stale admin token calls create, edit, delete, attach, detach or rescan
+- **THEN** each answers 401 `step-up-required` and no state changes
+
+#### Scenario: Fresh step-up succeeds
+- **WHEN** the same admin completes step-up and retries within ten minutes
+- **THEN** the request proceeds under the normal instance-admin checks
+
+### Requirement: Retargeting requires a new secret
+
+When a request changes the connect target (host, export or URL) and does not submit a new secret, the server SHALL reject it and SHALL NOT present the stored secret to the new target.
+
+#### Scenario: Target change without secret
+- **WHEN** an admin PATCHes `host` from `nas-a` to `nas-b` without supplying a new secret
+- **THEN** the response is 400 with problem `urn:stube:problem:storage:secret-required`, the source keeps its old target, and no connection to `nas-b` is made
+
+#### Scenario: Target change with secret
+- **WHEN** the same PATCH includes a new secret and passes step-up
+- **THEN** the new secret is sealed, the target is updated, and the test runs against `nas-b` only after the check
+
+#### Scenario: Worker never trusts a stale target
+- **WHEN** a source's target changed and the new secret has not been verified
+- **THEN** the source status is `secret-required`, reads fail with `urn:stube:problem:storage:unavailable`, and the worker does not authenticate
+
 ### Requirement: Egress policy
 
 The connector worker SHALL make outbound connections only to configured hosts, SHALL block cloud metadata addresses, and SHALL verify TLS by default.
@@ -88,7 +120,7 @@ An instance admin SHALL attach a source to one or more households, and members o
 
 ### Requirement: Health, status and scanning
 
-The server SHALL track source health (`ready`, `scanning`, `unavailable`, `forbidden`, `tls`), expose it over REST, and scan on attach, on schedule and on demand.
+The server SHALL track source health (`ready`, `scanning`, `unavailable`, `forbidden`, `tls`, `secret-required`), expose it over REST, and scan on attach, on schedule and on demand.
 
 #### Scenario: Status reflects a failed host
 - **WHEN** the host stops answering during a scan

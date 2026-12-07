@@ -58,7 +58,7 @@ CREATE TABLE core.storage_sources (
   name text NOT NULL,
   config jsonb NOT NULL,          -- non-secret parameters
   secret bytea,                   -- Sealer-sealed credentials, NULL for local
-  status text NOT NULL,           -- ready|scanning|unavailable|forbidden|tls
+  status text NOT NULL,           -- ready|scanning|unavailable|forbidden|tls|secret-required
   last_error text,
   scan_interval interval NOT NULL DEFAULT '1 hour',
   generation bigint NOT NULL DEFAULT 0,
@@ -84,6 +84,12 @@ Emits `dev.stube.core.storage-source.created`, `.updated`, `.attached`, `.detach
 ### Credentials and egress
 
 Secrets are sealed with `Sealer` under `storage-source/<id>`; the API returns `has_secret` only. The worker resolves connect targets through a small policy: private ranges allowed, cloud metadata blocked, no redirects, TLS verified unless a pinned CA is configured. Credentials are passed to the worker over the Unix socket, never via environment or argv.
+
+### Step-up is part of every mutation, including test
+
+Source mutation is an instance-admin operation, so it uses the gateway's existing `require_instance_admin` check: a first-party client and `auth_time` within ten minutes, otherwise 401 `step-up-required`. This applies to create, edit, delete, test, attach, detach, rescan and rotation — `test` especially, because it is the path that presents a stored credential to a network target.
+
+A request that changes the target (host, export, URL) without a new secret is rejected with `storage:secret-required`; the source becomes `secret-required`, and the worker will not authenticate until a fresh secret is verified under step-up. Without that rule, a stolen long-lived admin refresh family could retarget the host and use `test` to exfiltrate the sealed share password to an attacker-controlled IP. Alternative considered: moving the routes under `/api/v1/admin`; rejected because the existing step-up middleware keys on the operation, not the path prefix, and duplicating the router would risk a route escaping the check.
 
 ### Caching
 
