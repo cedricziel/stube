@@ -49,7 +49,11 @@ interface authz {                    // host import; needs the `authz` capabilit
   access: func(required: string, object: object-ref) -> result<access, authz-error>;
   list-objects: func(permission: string, type-name: string, cursor: option<string>, limit: u16) -> result<listed-objects, authz-error>;
   list-subjects: func(object: object-ref, permission: string) -> result<list<subject-ref>, authz-error>;
+  // As `write` with a principal. A guest job or event delivery dispatches to the
+  // host's scoped write (design D24): only the calling module's own object types are
+  // accepted, and the audit says `system` with client `module:<id>`.
   write: func(add: list<tuple-write>, remove: list<tuple-key>) -> result<_, authz-error>;
+  // As `write` for a job or event scope: only the calling module's own object types.
   remove-object: func(object: object-ref) -> result<_, authz-error>;
   acl-epoch: func() -> result<u64, authz-error>;
   // Whether the caller held `permission` on each removed object when it was removed (D11).

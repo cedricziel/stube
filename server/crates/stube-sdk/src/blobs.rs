@@ -9,40 +9,10 @@
 //!
 //! # WIT
 //!
-//! The interface maps to `stube:core/blobs@1.x`, versioned with
-//! [`MODULE_CONTRACT_VERSION`](crate::MODULE_CONTRACT_VERSION):
-//!
-//! ```wit
-//! interface blobs {
-//!     use types.{household-tx, tx-scope, principal, global-id};
-//!
-//!     type blob-hash = string;                 // 64 lowercase hex characters
-//!     variant byte-range { full, starting-at(u64), bounded(tuple<u64, u64>), suffix(u64) }
-//!     enum quota-scope { household, account, instance }
-//!     variant blob-error {
-//!         not-found, foreign-owner, range-not-satisfiable(u64),
-//!         insufficient-storage(quota-scope), too-large(u64),
-//!         digest-mismatch, corrupted, backend(string),
-//!     }
-//!     record blob-meta {
-//!         hash: blob-hash, size: u64, sha256: list<u8>,
-//!         media-type: option<string>, created-at: string,
-//!     }
-//!     resource put-receipt { hash: func() -> blob-hash; }
-//!     variant grant { claim, via(global-id), receipt(borrow<put-receipt>) }
-//!     record blob-read { meta: blob-meta, first: u64, end: u64, body: stream<u8> }
-//!
-//!     put: async func(scope: borrow<tx-scope>, body: stream<u8>, expect: option<blob-hash>,
-//!                     media-type: option<string>) -> result<tuple<blob-meta, put-receipt>, blob-error>;
-//!     read: async func(scope: borrow<tx-scope>, owner: global-id, hash: blob-hash,
-//!                      range: byte-range) -> result<blob-read, blob-error>;
-//!     reference: async func(tx: borrow<household-tx>, p: borrow<principal>, hash: blob-hash,
-//!                           owner: global-id, grant: grant, hint: option<string>)
-//!                           -> result<_, blob-error>;
-//!     release: async func(tx: borrow<household-tx>, owner: global-id,
-//!                         hash: option<blob-hash>) -> result<u64, blob-error>;
-//! }
-//! ```
+//! `wit/blobs.wit` maps the [`Blobs`] service to the host interface `blobs` of
+//! `stube:core@<MODULE_CONTRACT_VERSION>`; a guest call from a job or event scope maps
+//! to [`Blobs::reference_scoped`], because the actor is implicit in the host call
+//! context.
 
 use std::fmt;
 use std::pin::Pin;
@@ -484,6 +454,24 @@ mod tests {
     use super::*;
 
     const HEX: &str = "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262";
+    const BLOBS_WIT: &str = include_str!("../wit/blobs.wit");
+
+    #[test]
+    fn wit_documents_contain_reference_scoped() {
+        let package = format!("package stube:core@{};", crate::MODULE_CONTRACT_VERSION);
+        assert!(
+            BLOBS_WIT.lines().any(|line| line == package),
+            "not `{package}`"
+        );
+        for item in [
+            "interface blobs {",
+            "reference: func(hash: blob-hash, owner: string, grant: grant, hint: option<string>)",
+            "reference-scoped: func(hash: blob-hash, owner: string, receipt: borrow<put-receipt>,",
+            "release: func(owner: string, hash: option<blob-hash>) -> result<u64, blob-error>;",
+        ] {
+            assert!(BLOBS_WIT.contains(item), "blobs.wit lacks `{item}`");
+        }
+    }
 
     #[test]
     fn blob_hash_round_trips_lowercase_hex() {
