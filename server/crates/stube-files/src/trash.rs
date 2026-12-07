@@ -1,0 +1,621 @@
+//! Trash, trash listing and restore (files tasks 11.1 and 11.2, design D9).
+
+use axum::Json;
+use axum::body::Bytes;
+use axum::extract::{Path, Query, State};
+use axum::response::IntoResponse;
+use axum::routing::{delete, get, post};
+use http::{Method, StatusCode};
+use serde::{Deserialize, Serialize};
+use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
+use stube_sdk::db::sqlx;
+use stube_sdk::http::HouseholdPrincipal;
+use stube_sdk::openapi::openapi::path::OperationBuilder;
+use stube_sdk::time::format_description::well_known::Rfc3339;
+use stube_sdk::time::{Duration, OffsetDateTime};
+use stube_sdk::{
+    ChangeKind, CoreProblem, ETag, FieldError, GlobalId, HouseholdTx, IfMatch, ModuleCtx, Page,
+    PageRequest, Problem, RouteSpec, TxScope, query_fingerprint,
+};
+use uuid::Uuid;
+
+use crate::items::NodeItem;
+use crate::names::Name;
+use crate::nodes::{allow, item_in, node_id, row, subtree_height};
+use crate::spaces::root_of;
+use crate::tree::{AuthzView, Chain, Kind, OnConflict, Resolved, ViewCheck, resolve_name};
+
+/// The household's default retention until the settings service lands.
+pub const DEFAULT_RETENTION_DAYS: i64 = 30;
+
+/// One trashed node as `GET /spaces/{id}/trash` returns it.
+#[derive(Debug, Serialize)]
+pub struct TrashItem {
+    /// The node's own fields.
+    #[serde(flatten)]
+    pub node: NodeItem,
+    /// The visible path it was trashed from; `…/` where ancestors are invisible.
+    pub original_path: String,
+    /// When it was trashed.
+    pub trashed_at: String,
+    /// The account that trashed it.
+    pub trashed_by: Option<Uuid>,
+    /// When the retention job may purge it.
+    pub purge_at: String,
+}
+
+/// The body of `POST /trash/{id}/restore`.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RestoreNode {
+    /// The destination folder; the original parent, else the space root, by default.
+    pub parent: Option<String>,
+    /// How to resolve a sibling name conflict; `rename` by default.
+    #[serde(default)]
+    pub on_conflict: RestoreConflict,
+}
+
+/// The restore conflict policy.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RestoreConflict {
+    /// Refuse with `409 files:name-conflict`.
+    Fail,
+    /// Append ` (n)` before the extension (the default).
+    #[default]
+    Rename,
+}
+
+impl RestoreConflict {
+    const fn as_on_conflict(self) -> OnConflict {
+        match self {
+            Self::Fail => OnConflict::Fail,
+            Self::Rename => OnConflict::Rename,
+        }
+    }
+}
+
+/// `DELETE /nodes/{id}`: moves a node to its space's trash.
+///
+/// # Errors
+///
+/// `not-found` for a missing, trashed or invisible node, `forbidden` without `delete`,
+/// `409 files:not-trashable` for a space root or mount folder, `403 files:read-only` for
+/// an external node, `412 precondition-failed` for a stale `If-Match`.
+pub async fn trash(
+    ctx: &ModuleCtx,
+    principal: &stube_sdk::Principal,
+    id: Uuid,
+    if_match: &IfMatch,
+) -> Result<(), Problem> {
+    let scope = TxScope::from_principal(principal)?;
+    let mut tx = ctx.begin(&scope).await?;
+    trash_in(ctx, &mut tx, principal, id, if_match).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+async fn trash_in(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &stube_sdk::Principal,
+    id: Uuid,
+    if_match: &IfMatch,
+) -> Result<(), Problem> {
+    let not_found = || Problem::core(CoreProblem::NotFound);
+    let Some(chain) = Chain::load(tx, id).await? else {
+        return Err(not_found());
+    };
+    let authz = ctx.authz()?;
+    let view = AuthzView { authz, principal };
+    if !chain.is_live() || chain.visible(tx, &view).await?.is_none() {
+        return Err(not_found());
+    }
+    if chain.node().parent.is_none() || is_mount_folder(tx, id).await? {
+        return Err(not_trashable());
+    }
+    allow(authz, tx, principal, "delete", chain.node().object()).await?;
+    let (origin, trashed, version, space): (String, Option<OffsetDateTime>, i64, Uuid) =
+        sqlx::query_as(
+            "SELECT origin, trashed_at, version, space_id FROM m_files.nodes \
+             WHERE household_id = core.current_household() AND id = $1",
+        )
+        .bind(id)
+        .fetch_one(tx.conn())
+        .await
+        .map_err(|e| Problem::internal(&e))?;
+    if origin == "external" {
+        return Err(Problem::module(
+            "files",
+            "read-only",
+            StatusCode::FORBIDDEN,
+            "This item is read-only",
+        ));
+    }
+    if trashed.is_some() {
+        return Err(not_found());
+    }
+    if_match.check(&ETag::strong(u64::try_from(version).unwrap_or_default()))?;
+    let account = principal.account_id().map(|account| account.uuid());
+    sqlx::query(
+        "UPDATE m_files.nodes SET trashed_at = now(), trashed_by = $2, \
+           trash_parent_id = parent_id, trash_name = name, version = version + 1, \
+           modified_at = now(), modified_by = $2 \
+         WHERE household_id = core.current_household() AND id = $1",
+    )
+    .bind(id)
+    .bind(account)
+    .execute(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    // One entry for the node itself: descendants are implied by its subtree (D11).
+    let root = crate::changes::root_of(tx, space).await?;
+    crate::changes::record(
+        ctx,
+        tx,
+        root,
+        &[(node_global(chain.node().kind, id)?, ChangeKind::Destroyed)],
+    )
+    .await?;
+    Ok(())
+}
+
+/// A node that cannot go to the trash is a conflict.
+fn not_trashable() -> Problem {
+    Problem::module(
+        "files",
+        "not-trashable",
+        StatusCode::CONFLICT,
+        "This item cannot be moved to the trash",
+    )
+}
+
+/// Whether `id` is a mount folder.
+async fn is_mount_folder(tx: &mut HouseholdTx, id: Uuid) -> Result<bool, Problem> {
+    let found: Option<i32> = sqlx::query_scalar(
+        "SELECT 1 FROM m_files.mounts \
+         WHERE household_id = core.current_household() AND folder_id = $1",
+    )
+    .bind(id)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    Ok(found.is_some())
+}
+
+/// `GET /spaces/{space_id}/trash`.
+///
+/// # Errors
+///
+/// `not-found` when the caller cannot view the space root, `validation` for a cursor
+/// that is not this request's.
+pub async fn list(
+    ctx: &ModuleCtx,
+    principal: &stube_sdk::Principal,
+    space: Uuid,
+    page: &PageRequest,
+) -> Result<Page<TrashItem>, Problem> {
+    let scope = TxScope::from_principal(principal)?;
+    let mut tx = ctx.begin(&scope).await?;
+    let page = list_in(ctx, &mut tx, principal, space, page).await?;
+    tx.commit().await?;
+    Ok(page)
+}
+
+async fn list_in(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &stube_sdk::Principal,
+    space: Uuid,
+    page: &PageRequest,
+) -> Result<Page<TrashItem>, Problem> {
+    let root = root_of(tx, space).await?;
+    let authz = ctx.authz()?;
+    let view = AuthzView { authz, principal };
+    let Some(chain) = Chain::load(tx, root).await? else {
+        return Err(Problem::core(CoreProblem::NotFound));
+    };
+    if chain.visible(tx, &view).await?.is_none() {
+        return Err(Problem::core(CoreProblem::NotFound));
+    }
+    let op = format!("spaces/{space}/trash");
+    let fingerprint = query_fingerprint(&space)?;
+    let after = page
+        .cursor
+        .as_deref()
+        .map(|cursor| {
+            ctx.cursors()
+                .open(principal, &op, fingerprint, cursor)
+                .and_then(|keyset| {
+                    serde_json::from_value::<TrashKeyset>(keyset).map_err(|e| {
+                        Problem::validation([FieldError::new("/cursor", e.to_string())])
+                    })
+                })
+        })
+        .transpose()?;
+    let limit = i64::from(page.limit());
+    let after_at = after
+        .as_ref()
+        .and_then(|k| OffsetDateTime::parse(&k.trashed_at, &Rfc3339).ok());
+    let after_id = after.as_ref().map_or(Uuid::nil(), |k| k.id);
+    let mut rows: Vec<(Uuid, OffsetDateTime, Option<Uuid>)> = sqlx::query_as(
+        "SELECT id, trashed_at, trashed_by FROM m_files.nodes \
+         WHERE household_id = core.current_household() AND space_id = $1 \
+           AND trashed_at IS NOT NULL AND NOT purging \
+           AND ($2::timestamptz IS NULL OR (trashed_at, id) < ($2, $3)) \
+         ORDER BY trashed_at DESC, id DESC LIMIT $4",
+    )
+    .bind(space)
+    .bind(after_at)
+    .bind(after_id)
+    .bind(limit + 1)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    let more = i64::try_from(rows.len()).unwrap_or(i64::MAX) > limit;
+    if more {
+        rows.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
+    }
+    let next_cursor = if more {
+        rows.last()
+            .map(|last| {
+                let keyset = serde_json::to_value(TrashKeyset {
+                    trashed_at: last.1.format(&Rfc3339).map_err(|e| Problem::internal(&e))?,
+                    id: last.0,
+                })
+                .map_err(|e| Problem::internal(&e))?;
+                ctx.cursors().seal(principal, &op, fingerprint, &keyset)
+            })
+            .transpose()?
+    } else {
+        None
+    };
+    let mut items = Vec::with_capacity(rows.len());
+    for trash in rows {
+        let node = row(tx, trash.0).await?;
+        let object = ObjectRef::new(format!("files/{}", node.1), node.0);
+        if !view
+            .can_view(tx, &[object])
+            .await?
+            .first()
+            .copied()
+            .unwrap_or(false)
+        {
+            continue;
+        }
+        let original_path = original_path(tx, node.3, &view).await?;
+        let purge_at = trash.1 + Duration::days(DEFAULT_RETENTION_DAYS);
+        items.push(TrashItem {
+            node: NodeItem::from_row(node)?,
+            original_path,
+            trashed_at: format_time(trash.1)?,
+            trashed_by: trash.2,
+            purge_at: format_time(purge_at)?,
+        });
+    }
+    Ok(Page { items, next_cursor })
+}
+
+/// `time` as RFC 3339.
+fn format_time(at: OffsetDateTime) -> Result<String, Problem> {
+    at.format(&Rfc3339).map_err(|e| Problem::internal(&e))
+}
+
+/// The keyset of a trash cursor.
+#[derive(Debug, Serialize, Deserialize)]
+struct TrashKeyset {
+    trashed_at: String,
+    id: Uuid,
+}
+
+/// The visible path of `parent`, `…/` cut where its ancestors are invisible.
+async fn original_path(
+    tx: &mut HouseholdTx,
+    parent: Option<Uuid>,
+    view: &AuthzView<'_>,
+) -> Result<String, Problem> {
+    let Some(parent) = parent else {
+        return Ok(String::new());
+    };
+    let Some(chain) = Chain::load(tx, parent).await? else {
+        return Ok(String::new());
+    };
+    let Some(path) = chain.visible(tx, view).await? else {
+        return Ok("…/".to_owned());
+    };
+    let mut names: Vec<&str> = path.nodes().iter().map(|node| node.name.as_str()).collect();
+    names.reverse();
+    let prefix = if path.is_cut() { "…/" } else { "" };
+    Ok(format!("{prefix}{}/", names.join("/")))
+}
+
+/// `POST /trash/{id}/restore`.
+///
+/// # Errors
+///
+/// `not-found` for a missing, never-trashed or invisible node or target, `forbidden`
+/// without `delete` on the node or `edit` on the target, `409 files:name-conflict` for
+/// `fail`, `409 files:too-deep`, `409 files:not-a-folder`, and `validation` for a bad id
+/// or name.
+pub async fn restore(
+    ctx: &ModuleCtx,
+    principal: &stube_sdk::Principal,
+    id: Uuid,
+    request: RestoreNode,
+) -> Result<NodeItem, Problem> {
+    let scope = TxScope::from_principal(principal)?;
+    let mut tx = ctx.begin(&scope).await?;
+    let item = restore_in(ctx, &mut tx, principal, id, request).await?;
+    tx.commit().await?;
+    Ok(item)
+}
+
+async fn restore_in(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &stube_sdk::Principal,
+    id: Uuid,
+    request: RestoreNode,
+) -> Result<NodeItem, Problem> {
+    let not_found = || Problem::core(CoreProblem::NotFound);
+    let node = row(tx, id).await?;
+    let kind = Kind::parse(&node.1)?;
+    let (space, old_parent, stored_name) = (node.2, node.3, node.4.clone());
+    let (trashed, trash_parent): (Option<OffsetDateTime>, Option<Uuid>) = sqlx::query_as(
+        "SELECT trashed_at, trash_parent_id FROM m_files.nodes \
+         WHERE household_id = core.current_household() AND id = $1",
+    )
+    .bind(id)
+    .fetch_one(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    if trashed.is_none() {
+        return Err(not_found());
+    }
+    let authz = ctx.authz()?;
+    let view = AuthzView { authz, principal };
+    allow(authz, tx, principal, "delete", kind_object(kind, id)).await?;
+    let requested = request.parent.as_deref().map(node_id).transpose()?;
+    let target = restore_target(tx, space, trash_parent, requested).await?;
+    check_target(ctx, tx, principal, id, target, &view).await?;
+    let name = Name::parse(&stored_name, "/name")?;
+    let resolved = resolve_name(
+        tx,
+        target,
+        name,
+        Some(id),
+        request.on_conflict.as_on_conflict(),
+        kind == Kind::File,
+    )
+    .await?;
+    let Resolved::Free(name) = resolved else {
+        return Err(Problem::core(CoreProblem::Internal));
+    };
+    let target_space = space_of(tx, target).await?;
+    // Only the restored row may change its space; a folder's descendants would keep the
+    // old space id while becoming reachable under the new one (as for moves).
+    if kind == Kind::Folder && target_space != space {
+        return Err(Problem::module(
+            "files",
+            "cross-space-move",
+            StatusCode::CONFLICT,
+            "A folder cannot be moved into another space",
+        ));
+    }
+    write_restore(tx, principal, id, target, target_space, &name).await?;
+    swap_parent(authz, tx, principal, kind, id, old_parent, target).await?;
+    let root = crate::changes::root_of(tx, target_space).await?;
+    crate::changes::record(
+        ctx,
+        tx,
+        root,
+        &[(node_global(kind, id)?, ChangeKind::Created)],
+    )
+    .await?;
+    item_in(ctx, tx, principal, id).await
+}
+
+/// The space `node` belongs to.
+async fn space_of(tx: &mut HouseholdTx, node: Uuid) -> Result<Uuid, Problem> {
+    let space: Option<(Uuid,)> = sqlx::query_as(
+        "SELECT space_id FROM m_files.nodes \
+         WHERE household_id = core.current_household() AND id = $1",
+    )
+    .bind(node)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    space
+        .map(|(space,)| space)
+        .ok_or_else(|| Problem::core(CoreProblem::NotFound))
+}
+
+/// The folder a restore targets: the request's, the original parent when it is live, else
+/// the space root.
+async fn restore_target(
+    tx: &mut HouseholdTx,
+    space: Uuid,
+    trash_parent: Option<Uuid>,
+    requested: Option<Uuid>,
+) -> Result<Uuid, Problem> {
+    if let Some(parent) = requested {
+        return Ok(parent);
+    }
+    match trash_parent {
+        Some(parent) if Chain::load(tx, parent).await?.is_some_and(|c| c.is_live()) => Ok(parent),
+        _ => root_of(tx, space).await,
+    }
+}
+
+/// Checks that `target` is a live, visible folder the caller may `edit`, and has room.
+async fn check_target(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &stube_sdk::Principal,
+    id: Uuid,
+    target: Uuid,
+    view: &AuthzView<'_>,
+) -> Result<(), Problem> {
+    let not_found = || Problem::core(CoreProblem::NotFound);
+    let Some(chain) = Chain::load(tx, target).await? else {
+        return Err(not_found());
+    };
+    if !chain.is_live() || chain.visible(tx, view).await?.is_none() {
+        return Err(not_found());
+    }
+    if chain.node().kind != Kind::Folder {
+        return Err(Problem::module(
+            "files",
+            "not-a-folder",
+            StatusCode::CONFLICT,
+            "This item is a file, not a folder",
+        ));
+    }
+    allow(ctx.authz()?, tx, principal, "edit", chain.node().object()).await?;
+    chain.check_room_below(subtree_height(tx, id).await?)
+}
+
+/// Clears the trash columns and writes the restored location.
+async fn write_restore(
+    tx: &mut HouseholdTx,
+    principal: &stube_sdk::Principal,
+    id: Uuid,
+    target: Uuid,
+    target_space: Uuid,
+    name: &Name,
+) -> Result<(), Problem> {
+    let account = principal.account_id().map(|account| account.uuid());
+    sqlx::query(
+        "UPDATE m_files.nodes SET parent_id = $2, space_id = $3, name = $4, name_key = $5, \
+           trashed_at = NULL, trashed_by = NULL, trash_parent_id = NULL, trash_name = NULL, \
+           purging = false, version = version + 1, modified_at = now(), modified_by = $6 \
+         WHERE household_id = core.current_household() AND id = $1",
+    )
+    .bind(id)
+    .bind(target)
+    .bind(target_space)
+    .bind(name.as_str())
+    .bind(name.key())
+    .bind(account)
+    .execute(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    Ok(())
+}
+
+/// Moves the node's `parent` tuple to `target` when it changed.
+async fn swap_parent(
+    authz: &dyn stube_sdk::Authz,
+    tx: &mut HouseholdTx,
+    principal: &stube_sdk::Principal,
+    kind: Kind,
+    id: Uuid,
+    old_parent: Option<Uuid>,
+    target: Uuid,
+) -> Result<(), Problem> {
+    if old_parent == Some(target) {
+        return Ok(());
+    }
+    let object = kind_object(kind, id);
+    let remove: Vec<TupleKey> = old_parent
+        .map(|old| {
+            TupleKey::new(
+                object.clone(),
+                "parent",
+                SubjectRef::new("files/folder", old),
+            )
+        })
+        .into_iter()
+        .collect();
+    authz
+        .write(
+            tx,
+            principal,
+            &[TupleWrite::permanent(TupleKey::new(
+                object,
+                "parent",
+                SubjectRef::new("files/folder", target),
+            ))],
+            &remove,
+        )
+        .await?;
+    Ok(())
+}
+
+/// The authorization object of a node.
+fn kind_object(kind: Kind, id: Uuid) -> ObjectRef {
+    ObjectRef::new(kind.type_name(), id)
+}
+
+/// The global ID of a node, for the change log.
+fn node_global(kind: Kind, id: Uuid) -> Result<GlobalId, Problem> {
+    GlobalId::from_parts(crate::MODULE_ID, kind.segment(), id)
+        .map_err(|_| Problem::core(CoreProblem::Internal))
+}
+
+/// `DELETE /nodes/{id}`.
+async fn trash_route(
+    State(ctx): State<ModuleCtx>,
+    principal: HouseholdPrincipal,
+    Path(id): Path<Uuid>,
+    if_match: IfMatch,
+) -> Result<StatusCode, Problem> {
+    trash(&ctx, &principal, id, &if_match).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `GET /spaces/{space_id}/trash`.
+async fn list_route(
+    State(ctx): State<ModuleCtx>,
+    principal: HouseholdPrincipal,
+    Path(space): Path<Uuid>,
+    Query(page): Query<PageRequest>,
+) -> Result<Json<Page<TrashItem>>, Problem> {
+    Ok(Json(list(&ctx, &principal, space, &page).await?))
+}
+
+/// `POST /trash/{id}/restore`.
+async fn restore_route(
+    State(ctx): State<ModuleCtx>,
+    principal: HouseholdPrincipal,
+    Path(id): Path<Uuid>,
+    body: Bytes,
+) -> Result<impl IntoResponse, Problem> {
+    let request: RestoreNode = serde_json::from_slice(&body)
+        .map_err(|e| Problem::validation([FieldError::new("", e.to_string())]))?;
+    Ok(Json(restore(&ctx, &principal, id, request).await?))
+}
+
+/// The trash routes of `/api/files/v1`.
+#[must_use]
+pub fn routes() -> Vec<RouteSpec> {
+    let op = |id: &str| {
+        OperationBuilder::new()
+            .operation_id(Some(id))
+            .tag("files")
+            .build()
+    };
+    vec![
+        RouteSpec::new(
+            1,
+            Method::DELETE,
+            "/nodes/{id}",
+            delete(trash_route),
+            op("trashNode"),
+        ),
+        RouteSpec::new(
+            1,
+            Method::GET,
+            "/spaces/{id}/trash",
+            get(list_route),
+            op("listTrash"),
+        ),
+        RouteSpec::new(
+            1,
+            Method::POST,
+            "/trash/{id}/restore",
+            post(restore_route),
+            op("restoreNode"),
+        ),
+    ]
+}

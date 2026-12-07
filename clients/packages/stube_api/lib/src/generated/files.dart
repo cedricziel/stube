@@ -43,6 +43,10 @@ class FilesApi {
   /// listSpaces
   Future<void> listSpaces() => _client.get<void>('/api/files/v1/spaces');
 
+  /// listTrash
+  Future<void> listTrash({required String id}) =>
+      _client.get<void>('/api/files/v1/spaces/${id}/trash');
+
   /// nodePath
   Future<void> nodePath({required String id}) =>
       _client.get<void>('/api/files/v1/nodes/${id}/path');
@@ -55,9 +59,17 @@ class FilesApi {
   Future<void> replaceFileContent({required String id}) =>
       _client.put<void>('/api/files/v1/files/${id}/content');
 
+  /// restoreNode
+  Future<void> restoreNode({required String id}) =>
+      _client.post<void>('/api/files/v1/trash/${id}/restore');
+
   /// statNode
   Future<void> statNode({required String id}) =>
       _client.get<void>('/api/files/v1/nodes/${id}');
+
+  /// trashNode
+  Future<void> trashNode({required String id}) =>
+      _client.delete<void>('/api/files/v1/nodes/${id}');
 
   /// updateNode
   Future<FilesNode> updateNode({

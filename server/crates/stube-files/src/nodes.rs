@@ -494,7 +494,7 @@ async fn write_node(
 }
 
 /// Answers with the item of `id` as the caller sees it.
-async fn allow(
+pub(crate) async fn allow(
     authz: &dyn Authz,
     tx: &mut HouseholdTx,
     principal: &stube_sdk::Principal,
@@ -509,7 +509,7 @@ async fn allow(
 }
 
 /// How many levels `id`'s subtree has, counting `id` itself.
-async fn subtree_height(tx: &mut HouseholdTx, id: Uuid) -> Result<usize, Problem> {
+pub(crate) async fn subtree_height(tx: &mut HouseholdTx, id: Uuid) -> Result<usize, Problem> {
     let height: Option<i32> = sqlx::query_scalar(
         "WITH RECURSIVE sub AS ( \
            SELECT id, 1 AS height FROM m_files.nodes \
