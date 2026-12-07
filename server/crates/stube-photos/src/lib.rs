@@ -20,7 +20,7 @@ impl Module for Photos {
     }
 
     fn validate_config(&self, section: &serde_json::Value) -> Result<(), ModuleError> {
-        PhotosConfig::parse(section)?.validate().map(drop)
+        PhotosConfig::parse(section)?.validate()
     }
 
     fn start(&self, ctx: ModuleCtx) -> BoxFuture<'_, Result<(), ModuleError>> {

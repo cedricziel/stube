@@ -147,7 +147,7 @@ impl PhotosConfig {
     /// # Errors
     ///
     /// The first out-of-range value or unusable tool path, naming its key.
-    pub fn validate(&self) -> Result<Vec<String>, ModuleError> {
+    pub fn validate(&self) -> Result<(), ModuleError> {
         check_range(
             "header_bytes",
             HEADER_BYTES.contains(&self.header_bytes),
@@ -205,7 +205,7 @@ impl PhotosConfig {
                 "{PREFIX}.map.tile_url: must be an http:// or https:// URL"
             )));
         }
-        Ok(Vec::new())
+        Ok(())
     }
 
     /// The tools a decoder needs that are neither configured nor on `PATH`: warnings from
@@ -345,7 +345,7 @@ mod tests {
         assert_eq!(config.geocoding.dataset, None);
         assert_eq!(config.map.tile_url, None);
         assert_eq!(config.map.attribution, None);
-        assert_eq!(config.validate(), Ok(Vec::new()));
+        assert_eq!(config.validate(), Ok(()));
 
         let config = PhotosConfig::parse(&json!({
             "header_bytes": 8 * 1024 * 1024,
@@ -367,7 +367,7 @@ mod tests {
             assert!(message.contains("between 64MiB and 64GiB"), "{message}");
         }
         let config = PhotosConfig::parse(&json!({"decode_memory": "1GiB"})).unwrap();
-        assert_eq!(config.validate(), Ok(Vec::new()));
+        assert_eq!(config.validate(), Ok(()));
     }
 
     #[test]
