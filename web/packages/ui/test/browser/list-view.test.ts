@@ -155,6 +155,17 @@ describe("ListView", () => {
     expect(screen.getByRole("option", { name: "One" })).toBeTruthy();
   });
 
+  it("opens_at_the_bound_scroll_position", async () => {
+    render(ListHarness, { count: 1000, scrollTop: 4000 });
+    const list = screen.getByRole("listbox");
+    expect(list.scrollTop).toBe(4000);
+    // Rows are 40 px, so row 101 is at the top.
+    await expect
+      .poll(() => screen.queryByRole("option", { name: "File 101" }))
+      .not.toBeNull();
+    expect(screen.queryByRole("option", { name: "File 50" })).toBeNull();
+  });
+
   it("axe_clean", async () => {
     const { container } = render(ListHarness);
     screen.getByRole("listbox").focus();

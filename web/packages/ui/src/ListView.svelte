@@ -4,6 +4,7 @@
 
   let {
     selected = $bindable([]),
+    scrollTop = $bindable(0),
     rowHeight = 40,
     ...rest
   }: CollectionProps<T> & {
@@ -12,4 +13,4 @@
   } = $props();
 </script>
 
-<Collection {...rest} {rowHeight} bind:selected />
+<Collection {...rest} {rowHeight} bind:selected bind:scrollTop />

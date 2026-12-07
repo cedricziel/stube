@@ -4,6 +4,7 @@
 
   let {
     selected = $bindable([]),
+    scrollTop = $bindable(0),
     ...rest
   }: CollectionProps<T> & {
     /** Minimum cell width in px; the grid fits as many columns as the width allows. */
@@ -13,4 +14,4 @@
   } = $props();
 </script>
 
-<Collection {...rest} bind:selected />
+<Collection {...rest} bind:selected bind:scrollTop />

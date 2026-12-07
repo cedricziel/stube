@@ -8,6 +8,7 @@
     label,
     view,
     selected = $bindable([]),
+    scrollTop = $bindable(0),
     sort,
     descending,
     onsort,
@@ -23,6 +24,8 @@
     label: string;
     view: "list" | "grid";
     selected?: readonly string[];
+    /** How far the list is scrolled; a new list opens there. */
+    scrollTop?: number;
     sort: SortKey;
     descending: boolean;
     onsort: (key: SortKey) => void;
@@ -105,7 +108,13 @@
       </div>
     {/if}
     <div class="body">
-      <ListView {...common} bind:selected rowHeight={44} {empty}>
+      <ListView
+        {...common}
+        bind:selected
+        bind:scrollTop
+        rowHeight={44}
+        {empty}
+      >
         {#snippet row(item: FileNode)}
           <div class="row" data-node={item.id}>
             <span class="title">
@@ -126,6 +135,7 @@
       <GridView
         {...common}
         bind:selected
+        bind:scrollTop
         cellWidth={128}
         rowHeight={120}
         {empty}
