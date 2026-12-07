@@ -14,7 +14,7 @@ use stube_sdk::{Capability, Manifest, Module, ModuleCtx, ModulesConfig, Registry
 
 use crate::config::{ConfigError, ConfigSections, CoreConfig, Sources, register_sections};
 use crate::core_module::CoreModule;
-use crate::ctx::{SharedServices, shared_services};
+use crate::ctx::{Engines, SharedServices, shared_services};
 use crate::discovery::Discovery;
 use crate::metrics::Metrics;
 use crate::startup::{self, Health, Readiness, StartupError};
@@ -276,8 +276,7 @@ pub async fn serve(
         ..
     } = loaded;
     let order = registry.resolve(&modules_config)?;
-    let (table, authz, event_types, bundles, manifest_build) =
-        route_table_and_authz(&order, web.shell());
+    let (table, engines, bundles, manifest_build) = route_table_and_authz(&order, web.shell());
     let discovery = discovery(&core, &order)?;
     let listener = tokio::net::TcpListener::bind(core.server.listen).await?;
     tracing::info!(addr = %listener.local_addr()?, "stube listening");
@@ -327,13 +326,7 @@ pub async fn serve(
         }
     };
 
-    let services = shared_services(
-        started,
-        &registry,
-        &modules_config,
-        &metrics,
-        (authz, event_types),
-    );
+    let services = shared_services(started, &registry, &modules_config, &metrics, engines);
     manifest.start(services.db.clone(), manifest_build);
     let mut started = Vec::new();
     let identity = (&core, &identity_config, (&identity_pages, &identity_api));
@@ -486,16 +479,15 @@ fn rate_limits(
     )
 }
 
-/// The route table, the authorization engine, the web bundles and the UI
-/// manifest (with `shell`) of `order`'s contributions; logs undeclared
-/// capabilities and bundle warnings.
+/// The route table, the engines (authorization over the declarations, and the declared
+/// event types), the web bundles and the UI manifest (with `shell`) of `order`'s
+/// contributions; logs undeclared capabilities and bundle warnings.
 fn route_table_and_authz(
     order: &stube_sdk::StartupOrder<'_>,
     shell: &stube_web::Shell,
 ) -> (
     stube_gateway::RouteTable,
-    stube_authz::engine::Engine,
-    stube_jobs::events::EventTypes,
+    Engines,
     stube_web::Bundles,
     stube_web::manifest::ManifestBuild,
 ) {
@@ -528,7 +520,7 @@ fn route_table_and_authz(
         stube_web::manifest::Features::default(),
     );
     let event_types = stube_jobs::events::EventTypes::from_contributions(&collected.contributions);
-    (table, authz, event_types, bundles, manifest)
+    (table, Engines { authz, event_types }, bundles, manifest)
 }
 
 /// `routes` with the gateway behind them, mounted before startup (handlers need their

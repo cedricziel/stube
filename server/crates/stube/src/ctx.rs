@@ -41,6 +41,14 @@ pub(crate) struct SharedServices {
     pub(crate) event_types: Arc<EventTypes>,
 }
 
+/// What the host derives from every module's contributions and hands to [`shared_services`].
+pub(crate) struct Engines {
+    /// The authorization engine over the `authz-type` declarations.
+    pub(crate) authz: Engine,
+    /// Every declared event type, for the `events` service of modules declaring `events`.
+    pub(crate) event_types: EventTypes,
+}
+
 /// Builds the services for the modules in `registry` from what core startup built: the
 /// household-module store needs every compiled-in module and whether the instance enables it.
 pub(crate) fn shared_services(
@@ -48,9 +56,10 @@ pub(crate) fn shared_services(
     registry: &Registry,
     modules_config: &ModulesConfig,
     metrics: &crate::metrics::Metrics,
-    (authz, event_types): (Engine, EventTypes),
+    engines: Engines,
 ) -> SharedServices {
     let crate::startup::Started { db, sealer, blobs } = started;
+    let Engines { authz, event_types } = engines;
     let metrics = metrics.shared();
     let sealer: Arc<dyn Sealer> = Arc::new(sealer);
     let cursors: Arc<dyn Cursors> = Arc::new(SealedCursors::new(Arc::clone(&sealer)));
@@ -249,6 +258,8 @@ mod tests {
         let collected = contributions::collect(&order, &validators).unwrap();
         let authz: Arc<dyn stube_sdk::authz::Authz> =
             Arc::new(super::authz_engine(&collected.contributions).unwrap());
+        let event_types =
+            stube_jobs::events::EventTypes::from_contributions(&collected.contributions);
         let services = super::SharedServices {
             household_modules: Arc::new(HouseholdModulesStore::new(db.clone(), [])),
             db: db.clone(),
@@ -258,9 +269,7 @@ mod tests {
             cursors: cursors(),
             blobs: blob_store(&db, &staging),
             changes: changes(Arc::clone(&authz)),
-            event_types: Arc::new(stube_jobs::events::EventTypes::from_contributions(
-                &collected.contributions,
-            )),
+            event_types: Arc::new(event_types),
         };
 
         let ctx = super::module_ctx(&Notes.manifest(), serde_json::Value::Null, &services).unwrap();
