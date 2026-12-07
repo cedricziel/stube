@@ -93,6 +93,7 @@ impl Module for Files {
                 .open_with("*/*", "/files/file/{id}")
                 .share_target("*/*", "/files/save"),
         );
+        contributions.add(stube_web_embed::bundle!("web/dist"));
         Ok(())
     }
 

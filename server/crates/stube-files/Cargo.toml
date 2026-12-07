@@ -24,11 +24,15 @@ serde_path_to_error = "0.1.20"
 # `timestamptz` and `uuid` columns, whose support lives behind these features.
 sqlx = { workspace = true, features = ["postgres", "time", "uuid"] }
 stube-sdk.workspace = true
+stube-web-embed.workspace = true
 thiserror = "2.0.21"
 time = { version = "0.3.55", features = ["formatting", "macros"] }
 tracing = "0.1.44"
 unicode-normalization = "0.1.26"
 uuid = { workspace = true, features = ["serde"] }
+
+[build-dependencies]
+stube-web-embed.workspace = true
 
 [dev-dependencies]
 bytes = "1.12.2"
@@ -38,6 +42,7 @@ stube-blobs = { workspace = true, features = ["testing"] }
 stube-gateway.workspace = true
 stube-identity.workspace = true
 stube-sdk = { workspace = true, features = ["core-mint"] }
+stube-web.workspace = true
 sqlx = { workspace = true, features = ["postgres", "runtime-tokio", "time", "uuid"] }
 stube-db = { workspace = true, features = ["testing"] }
 tempfile = "3.27.0"
