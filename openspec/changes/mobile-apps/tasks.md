@@ -31,7 +31,7 @@ Requires: client-architecture group 2 ("Design tokens: source and generator"); c
 
 Requires: core-foundation group 13 ("Discovery (`stube`, `clients/packages/stube_core`)")
 
-- [ ] 5.1 `ServerRegistry` (add by URL with `https` default, release/debug origin rules, `public_url` switch prompt, persisted servers); failing tests `adds_https_server_from_bare_host`, `release_build_rejects_plain_http`, `debug_build_accepts_emulator_loopback`, `not_a_stube_server_stores_nothing`, `public_url_mismatch_requires_confirmation`.
+- [x] 5.1 `ServerRegistry` (add by URL with `https` default, release/debug origin rules, `public_url` switch prompt, persisted servers); failing tests `adds_https_server_from_bare_host`, `release_build_rejects_plain_http`, `debug_build_accepts_emulator_loopback`, `not_a_stube_server_stores_nothing`, `public_url_mismatch_requires_confirmation`.
 - [ ] 5.2 OIDC metadata fetch and cache from `links.openid-configuration`, refetched from `public_url` after a confirmed switch, accepted only when `issuer` equals `public_url` and the endpoints are same-origin with it; failing tests `metadata_cached_for_cache_control_lifetime`, `missing_openid_link_is_error`, `confirmed_switch_refetches_metadata_and_sends_no_token_request_to_entered_origin`, `cross_origin_token_endpoint_is_refused`, `issuer_differing_from_public_url_is_refused`.
 
 ## 6. Identity: per-app redirects and app links (amendment A1, scope `server`)

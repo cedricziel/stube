@@ -2,4 +2,7 @@
 library;
 
 export 'src/discovery.dart';
+export 'src/server.dart';
 export 'src/server_info.dart';
+export 'src/server_registry.dart';
+export 'src/server_storage.dart';
