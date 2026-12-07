@@ -4,13 +4,26 @@
 
 pub mod common;
 
+use http::StatusCode;
 use stube_identity::oauth::clients::{
-    APP_CLAIMED_REDIRECT, APP_CLIENT_ID, APP_PRIVATE_USE_REDIRECT, CLI_CLIENT_ID, ClientError,
-    ClientKind, Clients,
+    APP_CLAIMED_REDIRECT, APP_CLIENT_ID, APP_GENERAL_CLAIMED_REDIRECT, APP_PHOTOS_CLAIMED_REDIRECT,
+    APP_PRIVATE_USE_REDIRECT, CLI_CLIENT_ID, ClientError, ClientKind, Clients,
 };
 use stube_identity::oauth::redirect;
+use stube_sdk::{AccountId, HouseholdId};
 
 use common::Fixture;
+use common::oauth::{Browser, app_client, codes, make_instance_admin, params};
+
+/// A member of one household, signed in, as the authorization endpoint sees it.
+async fn member(fx: &Fixture, role: &str) -> (Browser, HouseholdId, AccountId) {
+    let household = fx.household("Home").await;
+    let account = fx.account("alice").await;
+    fx.member(household, account, role).await;
+    let mut browser = Browser::new(fx);
+    browser.sign_in(fx, account).await;
+    (browser, household, account)
+}
 
 async fn seeded(fx: &Fixture) -> Clients {
     let clients = Clients::new(fx.db().clone(), fx.clock.clone());
@@ -78,15 +91,88 @@ async fn stube_app_registers_claimed_https_redirect() {
         APP_CLAIMED_REDIRECT,
         "https://stube.58lab.org/oauth/app-callback"
     );
-    assert_eq!(
-        app.redirect_uris,
-        [APP_CLAIMED_REDIRECT, APP_PRIVATE_USE_REDIRECT]
-    );
     assert!(app.redirect_matches(APP_CLAIMED_REDIRECT));
     // Which redirect is claimed (RFC 8252 §7.2) is recorded with the client.
     assert!(app.is_claimed_redirect(APP_CLAIMED_REDIRECT));
     assert!(!app.is_claimed_redirect(APP_PRIVATE_USE_REDIRECT));
     assert!(!app.redirect_matches("https://stube.58lab.org/oauth/app-callback/"));
+}
+
+#[tokio::test]
+async fn stube_app_registers_per_app_claimed_redirects() {
+    let fx = Fixture::new().await;
+    let clients = seeded(&fx).await;
+    let app = clients.get(APP_CLIENT_ID).await.unwrap().unwrap();
+
+    for redirect in [APP_PHOTOS_CLAIMED_REDIRECT, APP_GENERAL_CLAIMED_REDIRECT] {
+        assert!(
+            app.redirect_uris.iter().any(|uri| uri == redirect),
+            "{redirect} is registered: {:?}",
+            app.redirect_uris
+        );
+        assert!(app.redirect_matches(redirect), "{redirect}");
+        assert!(
+            app.is_claimed_redirect(redirect),
+            "{redirect} is claimed, so the server trusts the app link"
+        );
+        assert!(
+            !app.redirect_matches(&format!("{redirect}/")),
+            "{redirect}/"
+        );
+    }
+    assert_eq!(
+        APP_PHOTOS_CLAIMED_REDIRECT,
+        "https://stube.58lab.org/oauth/app-callback/photos"
+    );
+    assert_eq!(
+        APP_GENERAL_CLAIMED_REDIRECT,
+        "https://stube.58lab.org/oauth/app-callback/general"
+    );
+}
+
+#[tokio::test]
+async fn stube_app_has_no_per_app_private_use_redirect() {
+    let fx = Fixture::new().await;
+    let clients = seeded(&fx).await;
+    let app = clients.get(APP_CLIENT_ID).await.unwrap().unwrap();
+
+    for scheme in ["dev.stube.photos:", "dev.stube.general:"] {
+        assert!(
+            !app.redirect_uris.iter().any(|uri| uri.starts_with(scheme)),
+            "{scheme} is not registered: {:?}",
+            app.redirect_uris
+        );
+        assert!(!app.redirect_matches(&format!("{scheme}/oauth/callback")));
+    }
+    // The one private-use redirect from before the apps claimed paths stays
+    // for desktop builds; it is not a store app's.
+    assert!(app.redirect_matches(APP_PRIVATE_USE_REDIRECT));
+}
+
+#[tokio::test]
+async fn stube_app_admin_scope_refused_on_per_app_redirect() {
+    let fx = Fixture::new().await;
+    app_client(&fx).await;
+    let (browser, _, account) = member(&fx, "owner").await;
+    make_instance_admin(&fx, account).await;
+    // On the app-link host itself these paths are same-origin; the `stube-app`
+    // exclusion alone must refuse them.
+    let mut app_link_host = Browser::at(&fx, "https://stube.58lab.org");
+    app_link_host.cookie.clone_from(&browser.cookie);
+
+    for redirect in [APP_PHOTOS_CLAIMED_REDIRECT, APP_GENERAL_CLAIMED_REDIRECT] {
+        let answer = app_link_host
+            .authorize(&params(APP_CLIENT_ID, redirect, "openid instance:admin"))
+            .await;
+        assert_eq!(answer.status, StatusCode::SEE_OTHER, "{redirect}");
+        assert_eq!(
+            answer.param("error").as_deref(),
+            Some("invalid_scope"),
+            "{redirect}"
+        );
+        assert!(!answer.body.contains("Continue as"), "{redirect}");
+    }
+    assert_eq!(codes(&fx).await.len(), 0);
 }
 
 #[tokio::test]

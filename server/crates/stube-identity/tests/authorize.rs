@@ -6,7 +6,8 @@ pub mod common;
 use http::StatusCode;
 use stube_identity::clock::Clock;
 use stube_identity::oauth::clients::{
-    APP_CLAIMED_REDIRECT, APP_CLIENT_ID, APP_PRIVATE_USE_REDIRECT,
+    APP_CLAIMED_REDIRECT, APP_CLIENT_ID, APP_GENERAL_CLAIMED_REDIRECT, APP_PHOTOS_CLAIMED_REDIRECT,
+    APP_PRIVATE_USE_REDIRECT,
 };
 use stube_sdk::{AccountId, HouseholdId};
 
@@ -355,6 +356,8 @@ async fn stube_app_instance_admin_is_invalid_scope_on_every_redirect() {
         (&browser, APP_PRIVATE_USE_REDIRECT),
         (&browser, APP_CLAIMED_REDIRECT),
         (&app_link_host, APP_CLAIMED_REDIRECT),
+        (&app_link_host, APP_PHOTOS_CLAIMED_REDIRECT),
+        (&app_link_host, APP_GENERAL_CLAIMED_REDIRECT),
     ] {
         let answer = browser
             .authorize(&params(APP_CLIENT_ID, redirect, "openid instance:admin"))
