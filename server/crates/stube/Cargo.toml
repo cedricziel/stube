@@ -10,6 +10,11 @@ publish.workspace = true
 [package.metadata.stube]
 kind = "bin"
 
+# `utoipa` is used only by the derive expansion of `stube_sdk::openapi::ToSchema`:
+# the generated code names the crate, so cargo-machete cannot see a source reference.
+[package.metadata.cargo-machete]
+ignored = ["utoipa"]
+
 [dependencies]
 axum = "0.8.9"
 figment = { version = "0.10.19", features = ["parse-value", "toml"] }
@@ -39,6 +44,7 @@ tracing = "0.1.44"
 tracing-opentelemetry = { version = "0.34.0", default-features = false }
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 url = { version = "2.5.9", features = ["serde"] }
+utoipa = { version = "6.0.0", default-features = false, features = ["macros"] }
 
 [features]
 default = ["files"]
