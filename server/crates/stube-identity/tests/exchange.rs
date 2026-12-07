@@ -447,3 +447,50 @@ async fn audience_change_without_consent_is_refused() {
     .await;
     assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.body);
 }
+
+#[tokio::test]
+async fn mcp_token_cannot_rebind_household_without_mcp_approval() {
+    let s = setup().await;
+    let mcp = format!("{ISSUER}/mcp");
+    let code = code_for(
+        &s.browser,
+        APP_CLIENT_ID,
+        APP_PRIVATE_USE_REDIRECT,
+        "core:read",
+        s.a,
+        &[("resource", &mcp)],
+    )
+    .await;
+    let app = exchange(&s.router, APP_CLIENT_ID, APP_PRIVATE_USE_REDIRECT, &code).await;
+    assert_eq!(app.status, StatusCode::OK, "{:?}", app.body);
+    assert_eq!(s.claims(&app.str("access_token")).await["aud"], mcp);
+    // The MCP approval belongs to A; rebinding to B needs the consent step.
+    let b = s.b.to_string();
+    for (subject, kind) in [
+        (app.str("access_token"), ACCESS),
+        (app.str("refresh_token"), REFRESH),
+    ] {
+        let answer = exchange_token(
+            &s.router,
+            APP_CLIENT_ID,
+            &subject,
+            kind,
+            &[("household", &b)],
+        )
+        .await;
+        assert_error(&answer, "invalid_grant");
+        assert_eq!(answer.str("error_description"), "consent_required");
+        assert!(answer.body.get("access_token").is_none());
+    }
+    // Keeping the household keeps the approval and needs no consent step.
+    let a = s.a.to_string();
+    let answer = exchange_token(
+        &s.router,
+        APP_CLIENT_ID,
+        &app.str("access_token"),
+        ACCESS,
+        &[("household", &a)],
+    )
+    .await;
+    assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.body);
+}
