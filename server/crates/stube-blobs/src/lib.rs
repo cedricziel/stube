@@ -58,7 +58,7 @@ pub fn contribute(
             .into_iter()
             .chain(check::routes(&handle))
             .chain(upload::routes(&handle, max_size))
-            .chain(append::routes(&handle))
+            .chain(append::routes(&handle, max_size))
         {
             contributions.add(route);
         }

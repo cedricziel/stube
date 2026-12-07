@@ -6,7 +6,6 @@
 )]
 
 #[path = "common/inprocess.rs"]
-#[expect(dead_code, reason = "helpers the other test binaries use")]
 mod inprocess;
 #[path = "common/net.rs"]
 mod net;
@@ -55,7 +54,7 @@ struct Fixture {
     db: TestDb,
     dir: TempDir,
     addr: String,
-    _running: inprocess::Running,
+    running: Option<inprocess::Running>,
     household: HouseholdId,
     alice: (AccountId, String),
     bob: (AccountId, String),
@@ -67,11 +66,7 @@ impl Fixture {
     async fn new() -> Self {
         let db = TestDb::new().await.unwrap();
         let dir = TempDir::new().unwrap();
-        let addr = format!("127.0.0.1:{}", net::closed_port());
-        let loaded =
-            server::load(&sources(&base_env(&db, &addr), &dir), vec![Box::new(Notes)]).unwrap();
-        let running = serve(loaded, Router::new());
-        wait_ready(&addr).await;
+        let (addr, running) = launch(&db, &dir).await;
 
         let household = stube_db::households::Households::new(db.db().clone())
             .create("Home")
@@ -80,26 +75,59 @@ impl Fixture {
             .id;
         let alice = add_member(db.db(), household, "alice", "owner").await;
         let bob = add_member(db.db(), household, "bob", "member").await;
-        // One signing key for both tokens: `active` mints a new key when called again.
-        let key = signing_key(&db, &dir).await;
-        let alice_token = token(&key, &addr, alice, Some(household), "core:read core:write");
-        let bob_token = token(&key, &addr, bob, Some(household), "core:read core:write");
-        let alice_read_only = token(&key, &addr, alice, Some(household), "core:read");
         let root_account = add_instance_admin(db.db(), "root").await;
-        let root = token(&key, &addr, root_account, None, "instance:admin");
-        let alice = (alice, alice_token);
-        let bob = (bob, bob_token);
+        let (alice_token, bob_token, alice_read_only, root) =
+            mint(&db, &dir, &addr, household, alice, bob, root_account).await;
         Self {
             db,
             dir,
             addr,
-            _running: running,
+            running: Some(running),
             household,
-            alice,
-            bob,
+            alice: (alice, alice_token),
+            bob: (bob, bob_token),
             alice_read_only,
             root,
         }
+    }
+
+    /// Stops the server and starts a new one on the same database and data directory, as a
+    /// restart after a crash would; the accounts and uploads survive, the tokens are
+    /// reissued for the new address.
+    async fn restart(&mut self) {
+        if let Some(running) = self.running.take() {
+            running.shutdown().await.unwrap();
+        }
+        let (addr, running) = launch(&self.db, &self.dir).await;
+        let (alice, bob, read_only, root) = mint(
+            &self.db,
+            &self.dir,
+            &addr,
+            self.household,
+            self.alice.0,
+            self.bob.0,
+            self.root_account().await,
+        )
+        .await;
+        self.addr = addr;
+        self.running = Some(running);
+        self.alice = (self.alice.0, alice);
+        self.bob = (self.bob.0, bob);
+        self.alice_read_only = read_only;
+        self.root = root;
+    }
+
+    /// The instance administrator's account, by name.
+    async fn root_account(&self) -> AccountId {
+        let mut tx = self.db.db().instance_tx().await.unwrap();
+        let account: AccountId = stube_sdk::db::sqlx::query_scalar(
+            "SELECT id FROM core.accounts WHERE username = 'root'",
+        )
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        account
     }
 
     /// An object no table backs: the authorization schema is all a read consults.
@@ -335,6 +363,37 @@ async fn add_member(db: &Db, household: HouseholdId, name: &str, role: &str) -> 
     .unwrap();
     tx.commit().await.unwrap();
     account
+}
+
+/// A server on `db` with `dir`'s data, once ready.
+async fn launch(db: &TestDb, dir: &TempDir) -> (String, inprocess::Running) {
+    let addr = format!("127.0.0.1:{}", net::closed_port());
+    let mut env = base_env(db, &addr);
+    env.push(("STUBE_SERVER__PUBLIC_URL", format!("http://{addr}")));
+    let loaded = server::load(&sources(&env, dir), vec![Box::new(Notes)]).unwrap();
+    let running = serve(loaded, Router::new());
+    wait_ready(&addr).await;
+    (addr, running)
+}
+
+/// Tokens for the fixture's accounts at `addr`.
+async fn mint(
+    db: &TestDb,
+    dir: &TempDir,
+    addr: &str,
+    household: HouseholdId,
+    alice: AccountId,
+    bob: AccountId,
+    root: AccountId,
+) -> (String, String, String, String) {
+    // One signing key for every token: `active` mints a new key when called again.
+    let key = signing_key(db, dir).await;
+    (
+        token(&key, addr, alice, Some(household), "core:read core:write"),
+        token(&key, addr, bob, Some(household), "core:read core:write"),
+        token(&key, addr, alice, Some(household), "core:read"),
+        token(&key, addr, root, None, "instance:admin"),
+    )
 }
 
 /// The server's active signing key.
@@ -1495,7 +1554,8 @@ async fn staged_bytes_beyond_recorded_offset_are_truncated_on_next_access() {
         .join(fx.household.uuid().to_string())
         .join(format!("{id}.part"));
     std::fs::create_dir_all(staging.parent().unwrap()).unwrap();
-    std::fs::write(&staging, b"garbage").unwrap();
+    // A stale tail longer than the new body: without truncation the hash would differ.
+    std::fs::write(&staging, b"garbage that is much longer than the body").unwrap();
 
     let done = fx.patch(&id, 0, "hello world", true);
 
@@ -1509,14 +1569,20 @@ async fn staged_bytes_beyond_recorded_offset_are_truncated_on_next_access() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn upload_resumed_after_restart_has_correct_blake3() {
-    let fx = Fixture::new().await;
+    let mut fx = Fixture::new().await;
     let id = fx.open_upload(None);
 
-    // Each append opens the staging file afresh, as a restarted server would.
     let first = fx.patch(&id, 0, "hello ", false);
     assert_eq!(first.status, 204, "{}", first.text());
-    let done = fx.patch(&id, 6, "world", true);
 
+    // A new server on the same database and data directory resumes at the acknowledged
+    // offset and completes with the right digest.
+    fx.restart().await;
+    let head = fx.send(&fx.alice, "HEAD", &format!("/api/v1/uploads/{id}"), &[]);
+    assert_eq!(head.status, 204);
+    assert_eq!(head.header("upload-offset"), Some("6"));
+
+    let done = fx.patch(&id, 6, "world", true);
     assert_eq!(done.status, 201, "{}", done.text());
     let doc: serde_json::Value = serde_json::from_slice(&done.body).unwrap();
     assert_eq!(
@@ -1524,6 +1590,19 @@ async fn upload_resumed_after_restart_has_correct_blake3() {
         blake3::hash(b"hello world").to_hex().to_string()
     );
     assert_eq!(doc["size"], 11);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn append_accepts_a_body_past_the_default_rest_limit() {
+    let fx = Fixture::new().await;
+    let id = fx.open_upload(None);
+    let body = "x".repeat(2 * 1024 * 1024);
+
+    let done = fx.patch(&id, 0, &body, true);
+
+    assert_eq!(done.status, 201, "{}", done.text());
+    let doc: serde_json::Value = serde_json::from_slice(&done.body).unwrap();
+    assert_eq!(doc["size"], 2 * 1024 * 1024);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1547,7 +1626,7 @@ async fn concurrent_append_is_409_conflict() {
         .await
         .unwrap();
     tokio::io::AsyncWriteExt::flush(&mut slow).await.unwrap();
-    tokio::time::sleep(Duration::from_millis(150)).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
 
     let second = fx.patch(&id, 0, "x", false);
     assert_eq!(second.status, 409, "{}", second.text());
