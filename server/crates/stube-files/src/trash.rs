@@ -334,9 +334,9 @@ async fn original_path(
 /// # Errors
 ///
 /// `not-found` for a missing, never-trashed or invisible node or target, `forbidden`
-/// without `delete` on the node or `edit` on the target, `409 files:name-conflict` for
-/// `fail`, `409 files:too-deep`, `409 files:not-a-folder`, and `validation` for a bad id
-/// or name.
+/// without `delete` on the node or `edit` on the target, `403 files:read-only` for a
+/// target inside an external subtree, `409 files:name-conflict` for `fail`, `409
+/// files:too-deep`, `409 files:not-a-folder`, and `validation` for a bad id or name.
 pub async fn restore(
     ctx: &ModuleCtx,
     principal: &stube_sdk::Principal,
@@ -378,6 +378,11 @@ async fn restore_in(
     let requested = request.parent.as_deref().map(node_id).transpose()?;
     let target = restore_target(tx, space, trash_parent, requested).await?;
     check_target(ctx, tx, principal, id, target, &view).await?;
+    // An external subtree takes no write, restore included: a restored node below a
+    // mount folder would be a managed, writable pocket inside a read-only tree.
+    if crate::mounts::external_entry(tx, id).await? || crate::mounts::external(tx, target).await? {
+        return Err(crate::mounts::read_only());
+    }
     let name = Name::parse(&stored_name, "/name")?;
     let resolved = resolve_name(
         tx,

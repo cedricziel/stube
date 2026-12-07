@@ -393,6 +393,9 @@ async fn insert_file(
     hash: &BlobHash,
     modified_at: Option<OffsetDateTime>,
 ) -> Result<Uuid, Problem> {
+    if crate::mounts::external(tx, parent).await? {
+        return Err(crate::mounts::read_only());
+    }
     let space: Uuid = sqlx::query_scalar(
         "SELECT space_id FROM m_files.nodes \
          WHERE household_id = core.current_household() AND id = $1",

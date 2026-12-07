@@ -291,6 +291,12 @@ async fn patch_in(
     // The destination is checked for a rename too: the spec requires `edit` there, and
     // it keeps the name-conflict reply from naming a sibling the caller cannot see.
     let space = destination(ctx, tx, principal, id, parent, &view, &locked).await?;
+    // An external subtree never takes a write: renaming or moving one of its entries, or
+    // moving anything into it, is `files:read-only`. The mount folder itself has an
+    // empty external path and stays manageable.
+    if crate::mounts::external_entry(tx, id).await? || crate::mounts::external(tx, parent).await? {
+        return Err(crate::mounts::read_only());
+    }
     // Only the moved row may change (spec "Rename and move"), so a folder cannot cross
     // spaces: its descendants would keep the old space id while becoming visible under
     // the new one. Files have no descendants and move freely.

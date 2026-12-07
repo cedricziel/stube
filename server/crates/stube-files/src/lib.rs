@@ -7,6 +7,7 @@ pub mod config;
 pub mod download;
 pub mod folders;
 pub mod items;
+pub mod mounts;
 pub mod names;
 pub mod nodes;
 pub mod spaces;
@@ -58,6 +59,9 @@ impl Module for Files {
             contributions.add(route);
         }
         for route in download::routes() {
+            contributions.add(route);
+        }
+        for route in mounts::routes() {
             contributions.add(route);
         }
         for route in trash::routes() {
