@@ -57,7 +57,7 @@ pub struct IdentityConfig {
 #[serde(try_from = "RawAppLinks")]
 #[non_exhaustive]
 pub struct AppLinksConfig {
-    /// The apps, in configuration order.
+    /// The apps: the `[[app]]` entries first, then the single-platform tables.
     pub apps: Vec<LinkedApp>,
 }
 
@@ -65,7 +65,8 @@ pub struct AppLinksConfig {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct LinkedApp {
-    /// The path the app claims, such as [`APP_PHOTOS_CALLBACK_PATH`].
+    /// The path the app claims, such as
+    /// [`crate::oauth::clients::APP_PHOTOS_CALLBACK_PATH`].
     pub callback_path: String,
     /// The Android app, when it ships on Android.
     pub android: Option<AndroidApp>,
@@ -132,14 +133,14 @@ impl TryFrom<RawAppLinks> for AppLinksConfig {
         // the code to whichever app it picks, which is what per-app paths exist
         // to prevent.
         for (index, app) in apps.iter().enumerate() {
-            if app.ios.is_none() {
-                continue;
-            }
             if !is_callback_path(&app.callback_path) {
                 return Err(format!(
                     "{:?} is not a callback path such as {APP_CALLBACK_PATH}",
                     app.callback_path
                 ));
+            }
+            if app.ios.is_none() {
+                continue;
             }
             if let Some(other) = apps[..index]
                 .iter()
@@ -157,12 +158,15 @@ impl TryFrom<RawAppLinks> for AppLinksConfig {
     }
 }
 
-/// Whether `path` is an absolute URL path: one segment list, no query or
-/// fragment, no traversal.
+/// Whether `path` is an absolute URL path: one segment list, no wildcard, no
+/// query or fragment, no traversal.
+///
+/// The Apple association file treats `*` as a wildcard across `/`, so a path
+/// that carried one would claim every other app's path.
 fn is_callback_path(path: &str) -> bool {
     path.starts_with('/')
         && !path[1..].is_empty()
-        && !path.contains([' ', '?', '#'])
+        && !path.contains([' ', '*', '?', '#'])
         && !path.split('/').any(|segment| segment == "..")
 }
 
@@ -332,6 +336,10 @@ mod tests {
             serde_json::json!({"ios": [{"team_id": "short", "bundle_id": "dev.stube.app"}]}),
             serde_json::json!({"ios": [{"team_id": "ABCDE12345", "bundle_id": "dev stube"}]}),
             serde_json::json!({"windows": []}),
+            serde_json::json!({"app": [{"callback_path": "/oauth/app-callback/*",
+                "ios": {"team_id": "ABCDE12345", "bundle_id": "dev.stube.app"}}]}),
+            serde_json::json!({"app": [{"callback_path": "photos",
+                "android": {"package": "dev.stube.photos", "sha256_fingerprints": [print]}}]}),
             serde_json::json!({}),
             serde_json::json!({"android": [{"package": "org.58lab.app", "sha256_fingerprints": [print]}]}),
             serde_json::json!({"android": [{"package": "_dev.app", "sha256_fingerprints": [print]}]}),

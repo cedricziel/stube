@@ -4,26 +4,14 @@
 
 pub mod common;
 
+use common::Fixture;
+use common::oauth::{Browser, app_client, codes, make_instance_admin, member, params};
 use http::StatusCode;
 use stube_identity::oauth::clients::{
     APP_CLAIMED_REDIRECT, APP_CLIENT_ID, APP_GENERAL_CLAIMED_REDIRECT, APP_PHOTOS_CLAIMED_REDIRECT,
     APP_PRIVATE_USE_REDIRECT, CLI_CLIENT_ID, ClientError, ClientKind, Clients,
 };
 use stube_identity::oauth::redirect;
-use stube_sdk::{AccountId, HouseholdId};
-
-use common::Fixture;
-use common::oauth::{Browser, app_client, codes, make_instance_admin, params};
-
-/// A member of one household, signed in, as the authorization endpoint sees it.
-async fn member(fx: &Fixture, role: &str) -> (Browser, HouseholdId, AccountId) {
-    let household = fx.household("Home").await;
-    let account = fx.account("alice").await;
-    fx.member(household, account, role).await;
-    let mut browser = Browser::new(fx);
-    browser.sign_in(fx, account).await;
-    (browser, household, account)
-}
 
 async fn seeded(fx: &Fixture) -> Clients {
     let clients = Clients::new(fx.db().clone(), fx.clock.clone());
@@ -104,6 +92,17 @@ async fn stube_app_registers_per_app_claimed_redirects() {
     let clients = seeded(&fx).await;
     let app = clients.get(APP_CLIENT_ID).await.unwrap().unwrap();
 
+    // Exactly the seeded set: a fifth redirect, or a per-app private-use
+    // scheme, would change what the server accepts.
+    assert_eq!(
+        app.redirect_uris,
+        [
+            APP_CLAIMED_REDIRECT,
+            APP_PHOTOS_CLAIMED_REDIRECT,
+            APP_GENERAL_CLAIMED_REDIRECT,
+            APP_PRIVATE_USE_REDIRECT,
+        ]
+    );
     for redirect in [APP_PHOTOS_CLAIMED_REDIRECT, APP_GENERAL_CLAIMED_REDIRECT] {
         assert!(
             app.redirect_uris.iter().any(|uri| uri == redirect),
@@ -165,6 +164,10 @@ async fn stube_app_admin_scope_refused_on_per_app_redirect() {
             .authorize(&params(APP_CLIENT_ID, redirect, "openid instance:admin"))
             .await;
         assert_eq!(answer.status, StatusCode::SEE_OTHER, "{redirect}");
+        assert!(
+            answer.location.as_deref().unwrap().starts_with(redirect),
+            "{redirect}"
+        );
         assert_eq!(
             answer.param("error").as_deref(),
             Some("invalid_scope"),
