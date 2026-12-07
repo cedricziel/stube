@@ -16,6 +16,7 @@ use crate::refs;
 use crate::reservation::Reservation;
 use crate::staging::{StageError, Staged, StagedWriter, staging_path};
 use crate::store::BlobStore;
+use crate::usage::DefaultQuotas;
 
 /// The blob store as module `module` sees it, checking `Grant::Via` with `authz`.
 #[derive(Clone)]
@@ -50,6 +51,25 @@ impl ModuleBlobs {
     #[must_use]
     pub const fn module(&self) -> &'static str {
         self.module
+    }
+
+    /// The quotas for accounts and households without their own.
+    pub(crate) fn quotas(&self) -> DefaultQuotas {
+        self.store.settings().quotas
+    }
+
+    /// The engine `Grant::Via` is checked with.
+    pub(crate) fn authz(&self) -> &dyn Authz {
+        self.authz.as_ref()
+    }
+
+    /// Refuses an owner of another module: a module touches only its own objects' blobs.
+    fn own(&self, owner: &GlobalId) -> Result<(), BlobError> {
+        if owner.module() == self.module {
+            Ok(())
+        } else {
+            Err(BlobError::ForeignOwner)
+        }
     }
 
     async fn put_inner(
@@ -137,13 +157,10 @@ impl Blobs for ModuleBlobs {
         _: &'a BlobHash,
         _: ByteRange,
     ) -> BoxFuture<'a, Result<BlobRead, BlobError>> {
-        let foreign = owner.module() != self.module;
+        let boundary = self.own(owner);
         Box::pin(async move {
-            Err(if foreign {
-                BlobError::ForeignOwner
-            } else {
-                BlobError::NotFound
-            })
+            boundary?;
+            Err(BlobError::NotFound)
         })
     }
 
@@ -156,16 +173,10 @@ impl Blobs for ModuleBlobs {
         grant: Grant<'a>,
         hint: Option<&'a str>,
     ) -> BoxFuture<'a, Result<(), BlobError>> {
-        Box::pin(refs::reference(
-            tx,
-            self.authz.as_ref(),
-            self.module,
-            p,
-            hash,
-            owner,
-            grant,
-            hint,
-        ))
+        Box::pin(async move {
+            self.own(owner)?;
+            refs::reference(self, tx, p, hash, owner, grant, hint).await
+        })
     }
 
     fn release<'a>(
@@ -174,15 +185,9 @@ impl Blobs for ModuleBlobs {
         owner: &'a GlobalId,
         hash: Option<&'a BlobHash>,
     ) -> BoxFuture<'a, Result<u64, BlobError>> {
-        // Releasing arrives with blob-storage task 5.3; the module boundary holds already.
-        let _ = (tx, hash);
-        let foreign = owner.module() != self.module;
         Box::pin(async move {
-            if foreign {
-                Err(BlobError::ForeignOwner)
-            } else {
-                Ok(0)
-            }
+            self.own(owner)?;
+            refs::release(tx, owner, hash).await
         })
     }
 }

@@ -1,45 +1,57 @@
-//! References (design decision 6), in the caller's transaction.
+//! References and their release (design decision 6), in the caller's transaction.
 //!
 //! Every grant is checked at a constant cost, so a failed attach reveals nothing about
 //! who else holds the blob: `Claim` is one key lookup, `Via` one authorization check
 //! plus one key lookup, `Receipt` an in-memory comparison. Any failure is `NotFound`.
+//! A new reference charges the acting account, which must have room for it.
 
-use stube_sdk::authz::{Authz, ObjectRef};
+use sqlx::Acquire;
+use stube_sdk::authz::{AuthzError, ObjectRef};
 use stube_sdk::scope::HouseholdTx;
-use stube_sdk::{BlobError, BlobHash, GlobalId, Grant, Principal};
+use stube_sdk::{BlobError, BlobHash, GlobalId, Grant, Principal, QuotaScope};
+use uuid::Uuid;
 
+use crate::handle::ModuleBlobs;
 use crate::store::charge;
-use crate::usage::backend;
+use crate::usage::{backend, within_quota};
 
-/// Attaches `hash` to `owner` for module `module` (see [`stube_sdk::Blobs::reference`]).
-#[expect(
-    clippy::too_many_arguments,
-    reason = "`Blobs::reference`'s arguments plus the handle's module and engine"
-)]
+/// Hints longer than this many characters are cut, as `core.blob_refs` allows no more.
+const MAX_HINT: usize = 1024;
+
+/// Attaches `hash` to `owner`, an object of `blobs`' module (see
+/// [`stube_sdk::Blobs::reference`]).
 pub(crate) async fn reference(
+    blobs: &ModuleBlobs,
     tx: &mut HouseholdTx,
-    authz: &dyn Authz,
-    module: &str,
     p: &Principal,
     hash: &BlobHash,
     owner: &GlobalId,
     grant: Grant<'_>,
     hint: Option<&str>,
 ) -> Result<(), BlobError> {
-    if owner.module() != module {
-        return Err(BlobError::ForeignOwner);
-    }
     let household = tx.household();
-    if let Grant::Receipt(receipt) = grant
-        && (receipt.module() != module
-            || receipt.household() != household
-            || receipt.hash() != hash)
-    {
-        return Err(BlobError::NotFound);
-    }
+    let account = p.account_id();
+    // Lock the blob row first, so neither GC nor a release can pull it away while the
+    // grant is checked. `NO KEY UPDATE` rather than `SHARE`: two attaches that both
+    // un-mark the row would otherwise deadlock upgrading their shared locks.
+    let unreferenced: Option<bool> = sqlx::query_scalar(
+        "SELECT unreferenced_since IS NOT NULL FROM core.blobs \
+         WHERE household_id = $1 AND hash = $2 AND state = 'present' FOR NO KEY UPDATE",
+    )
+    .bind(household.uuid())
+    .bind(hash.as_bytes().as_slice())
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(backend)?;
+    // The grant is checked whatever the row said, so an unknown hash costs the same
+    // queries as one another member holds.
     let granted = match grant {
-        Grant::Receipt(_) => true,
-        Grant::Claim => match p.account_id() {
+        Grant::Receipt(receipt) => {
+            receipt.module() == blobs.module()
+                && receipt.household() == household
+                && receipt.hash() == hash
+        }
+        Grant::Claim => match account {
             Some(account) => sqlx::query_scalar::<_, i32>(
                 "SELECT 1 FROM core.blob_claims \
                  WHERE household_id = $1 AND hash = $2 AND account_id = $3 \
@@ -55,61 +67,73 @@ pub(crate) async fn reference(
             None => false,
         },
         Grant::Via(via) => {
-            // An undeclared type or permission fails closed, like a denial.
-            let view = authz
-                .check(tx, p, "view", &ObjectRef::from(via))
-                .await
-                .unwrap_or(false);
+            let object = ObjectRef::from(via);
+            let view = match blobs.authz().check(tx, p, "view", &object).await {
+                Ok(view) => view,
+                // An undeclared type or permission fails closed, like a denial.
+                Err(AuthzError::Undeclared { .. }) => false,
+                Err(error) => return Err(BlobError::Backend(error.to_string())),
+            };
             view && references(tx, hash, via).await?
         }
         _ => false,
     };
-    // The blob's own row is read only after the grant, so an unknown hash costs the
-    // same checks as one another member holds.
-    let present: Option<String> = sqlx::query_scalar(
-        "SELECT state FROM core.blobs WHERE household_id = $1 AND hash = $2 FOR SHARE",
-    )
-    .bind(household.uuid())
-    .bind(hash.as_bytes().as_slice())
-    .fetch_optional(tx.conn())
-    .await
-    .map_err(backend)?;
-    if !granted || present.as_deref() != Some("present") {
+    let Some(unreferenced) = unreferenced.filter(|_| granted) else {
         return Err(BlobError::NotFound);
-    }
+    };
 
-    let account = p.account_id().map(|a| a.uuid());
-    sqlx::query(
+    // A savepoint, so an account over its quota leaves the caller's transaction as it was.
+    let mut savepoint = tx.conn().begin().await.map_err(backend)?;
+    // Repeating a reference updates only its hint: the account that made it keeps
+    // paying until it is released.
+    let inserted: bool = sqlx::query_scalar(
         "INSERT INTO core.blob_refs \
          (household_id, hash, owner_module, owner_type, owner_id, account_id, hint) \
          VALUES ($1, $2, $3, $4, $5, $6, $7) \
          ON CONFLICT (household_id, hash, owner_module, owner_type, owner_id) \
-         DO UPDATE SET hint = excluded.hint, account_id = excluded.account_id, \
-                       updated_at = now()",
+         DO UPDATE SET hint = excluded.hint, updated_at = now() \
+         RETURNING xmax = 0",
     )
     .bind(household.uuid())
     .bind(hash.as_bytes().as_slice())
     .bind(owner.module())
     .bind(owner.type_name())
     .bind(owner.uuid())
-    .bind(account)
-    .bind(hint)
-    .execute(tx.conn())
+    .bind(account.map(|a| a.uuid()))
+    .bind(hint.map(clean_hint))
+    .fetch_one(&mut *savepoint)
     .await
     .map_err(backend)?;
-    if let Some(account) = p.account_id() {
-        charge(tx.conn(), household, account, hash).await?;
+    if let Some(account) = account.filter(|_| inserted) {
+        let new = charge(&mut savepoint, household, account, hash).await?;
+        if new && !within_quota(&mut savepoint, household, account, blobs.quotas()).await? {
+            savepoint.rollback().await.map_err(backend)?;
+            return Err(BlobError::InsufficientStorage {
+                scope: QuotaScope::Account,
+            });
+        }
     }
-    sqlx::query(
-        "UPDATE core.blobs SET unreferenced_since = NULL \
-         WHERE household_id = $1 AND hash = $2 AND unreferenced_since IS NOT NULL",
-    )
-    .bind(household.uuid())
-    .bind(hash.as_bytes().as_slice())
-    .execute(tx.conn())
-    .await
-    .map_err(backend)?;
-    Ok(())
+    if unreferenced {
+        sqlx::query(
+            "UPDATE core.blobs SET unreferenced_since = NULL \
+             WHERE household_id = $1 AND hash = $2",
+        )
+        .bind(household.uuid())
+        .bind(hash.as_bytes().as_slice())
+        .execute(&mut *savepoint)
+        .await
+        .map_err(backend)?;
+    }
+    savepoint.commit().await.map_err(backend)
+}
+
+/// `hint` as `core.blob_refs` can store it: NUL, which `text` refuses, becomes `_`, and
+/// the hint is cut to [`MAX_HINT`] characters.
+fn clean_hint(hint: &str) -> String {
+    hint.chars()
+        .take(MAX_HINT)
+        .map(|c| if c == '\0' { '_' } else { c })
+        .collect()
 }
 
 /// Whether `via` references `hash`: one primary-key lookup.
@@ -133,4 +157,101 @@ async fn references(
     .await
     .map_err(backend)?
     .is_some())
+}
+
+/// Removes `owner`'s reference to `hash`, or all of its references (see
+/// [`stube_sdk::Blobs::release`]).
+pub(crate) async fn release(
+    tx: &mut HouseholdTx,
+    owner: &GlobalId,
+    hash: Option<&BlobHash>,
+) -> Result<u64, BlobError> {
+    let household = tx.household().uuid();
+    let only: Option<&[u8]> = hash.map(|h| h.as_bytes().as_slice());
+
+    // Lock the blob rows first, in hash order, so concurrent releases of the same blobs
+    // serialize without deadlocking; the second then sees the first's deletions.
+    let hashes: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT b.hash FROM core.blobs b \
+         WHERE b.household_id = $1 AND b.hash IN ( \
+           SELECT r.hash FROM core.blob_refs r \
+            WHERE r.household_id = $1 AND r.owner_module = $2 AND r.owner_type = $3 \
+              AND r.owner_id = $4 AND ($5::bytea IS NULL OR r.hash = $5)) \
+         ORDER BY b.hash FOR UPDATE OF b",
+    )
+    .bind(household)
+    .bind(owner.module())
+    .bind(owner.type_name())
+    .bind(owner.uuid())
+    .bind(only)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(backend)?;
+    if hashes.is_empty() {
+        return Ok(0);
+    }
+
+    let removed: Vec<(Vec<u8>, Option<Uuid>)> = sqlx::query_as(
+        "DELETE FROM core.blob_refs \
+         WHERE household_id = $1 AND owner_module = $2 AND owner_type = $3 \
+           AND owner_id = $4 AND hash = ANY($5) \
+         RETURNING hash, account_id",
+    )
+    .bind(household)
+    .bind(owner.module())
+    .bind(owner.type_name())
+    .bind(owner.uuid())
+    .bind(&hashes)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(backend)?;
+
+    // New statements, so they see every release committed while this one waited.
+    sqlx::query(
+        "UPDATE core.blobs b SET unreferenced_since = now() \
+         WHERE b.household_id = $1 AND b.hash = ANY($2) AND b.unreferenced_since IS NULL \
+           AND NOT EXISTS (SELECT 1 FROM core.blob_refs r \
+                            WHERE r.household_id = $1 AND r.hash = b.hash)",
+    )
+    .bind(household)
+    .bind(&hashes)
+    .execute(tx.conn())
+    .await
+    .map_err(backend)?;
+
+    let released = removed.len() as u64;
+    let (charged_hashes, accounts): (Vec<Vec<u8>>, Vec<Uuid>) = removed
+        .into_iter()
+        .filter_map(|(hash, account)| account.map(|a| (hash, a)))
+        .unzip();
+    if charged_hashes.is_empty() {
+        return Ok(released);
+    }
+    sqlx::query(
+        "WITH gone AS ( \
+           DELETE FROM core.blob_charges c \
+            USING unnest($2::bytea[], $3::uuid[]) AS x(hash, account_id) \
+            WHERE c.household_id = $1 AND c.hash = x.hash AND c.account_id = x.account_id \
+              AND NOT EXISTS (SELECT 1 FROM core.blob_refs r \
+                               WHERE r.household_id = $1 AND r.hash = c.hash \
+                                 AND r.account_id = c.account_id) \
+              AND NOT EXISTS (SELECT 1 FROM core.blob_claims cl \
+                               WHERE cl.household_id = $1 AND cl.hash = c.hash \
+                                 AND cl.account_id = c.account_id AND cl.expires_at > now()) \
+           RETURNING c.hash, c.account_id), \
+         freed AS ( \
+           SELECT g.account_id, sum(b.size)::bigint AS bytes FROM gone g \
+             JOIN core.blobs b ON b.household_id = $1 AND b.hash = g.hash \
+            GROUP BY g.account_id) \
+         UPDATE core.storage_usage u SET used_bytes = greatest(u.used_bytes - f.bytes, 0) \
+           FROM freed f WHERE u.household_id = $1 AND u.account_id = f.account_id",
+    )
+    .bind(household)
+    .bind(&charged_hashes)
+    .bind(&accounts)
+    .execute(tx.conn())
+    .await
+    .map_err(backend)?;
+
+    Ok(released)
 }

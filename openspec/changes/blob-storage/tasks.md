@@ -35,7 +35,7 @@ Each numbered group is one PR of under ~500 changed lines. This is change 7, and
 
 - [x] 5.1 Implement `reference` with `Grant::{Claim, Via, Receipt}`, the hint upsert and the charge insert; prove with `reference_with_claim_succeeds_in_callers_transaction`, `reference_via_viewable_object_charges_acting_account`, `reference_with_denied_grant_is_not_found` and `reference_twice_keeps_one_row_with_latest_hint`
 - [x] 5.2 Enforce the module boundary and receipt provenance; prove with `reference_and_read_with_foreign_module_owner_fail_foreign_owner` and `receipt_from_other_module_handle_is_rejected`
-- [ ] 5.3 Implement `release` with ordered `FOR UPDATE` and charge removal; prove with `concurrent_release_of_last_two_references_marks_blob_unreferenced`, `release_drops_charge_only_when_account_has_no_ref_or_claim` and `release_rolled_back_with_caller_transaction_keeps_reference`
+- [x] 5.3 Implement `release` with ordered `FOR UPDATE` and charge removal; prove with `concurrent_release_of_last_two_references_marks_blob_unreferenced`, `release_drops_charge_only_when_account_has_no_ref_or_claim` and `release_rolled_back_with_caller_transaction_keeps_reference`
 - [x] 5.4 Prove the member oracle is closed with `dedup_upload_charges_uploader_like_new_content` and `reference_grant_checks_are_constant_count`
 
 ## 6. Blob read endpoint and trait read
