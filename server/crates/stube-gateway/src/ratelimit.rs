@@ -360,6 +360,14 @@ pub(crate) fn with_ip_limit(routes: Router, limits: RateLimits) -> Router {
     routes.layer(middleware::from_fn_with_state(limits, limit_ip))
 }
 
+/// Puts only the per-IP limit around `routes`, before any credential work.
+///
+/// The MCP endpoint mounts outside the route table (mcp-host design D2), so it asks for
+/// the same first gate the gateway applies to every other public request.
+pub fn ip_limited(routes: Router, limits: RateLimits) -> Router {
+    with_ip_limit(routes, limits)
+}
+
 /// Puts the per-principal limits around `routes`; the authentication layer must wrap
 /// it.
 pub(crate) fn with_principal_limit(routes: Router, limits: RateLimits) -> Router {

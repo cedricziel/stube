@@ -260,11 +260,13 @@ fn with_mcp(
     mcp: &stube_mcp::config::McpConfig,
     core: &CoreConfig,
     modules: &[&'static str],
+    late: &stube_mcp::auth::LateRouter,
 ) -> axum::Router {
     if mcp.enabled {
         let origin = core.public_url.origin().ascii_serialization();
+        // The authenticated router is filled once identity provides its verifier.
         routes
-            .nest("/mcp", stube_mcp::endpoint::router(mcp, &origin))
+            .nest_service("/mcp", late.clone())
             .merge(stube_mcp::auth::router(&origin, modules))
     } else {
         routes
@@ -393,11 +395,13 @@ pub async fn serve(
     let (abort, aborted) = tokio::sync::watch::channel(false);
     let (identity_pages, identity_routes) = page_routes(&web, bundles);
     let modules: Vec<&'static str> = order.ids().filter(|id| *id != stube_sdk::CORE_ID).collect();
+    let mcp_late = stube_mcp::auth::LateRouter::default();
     let routes = with_mcp(
         app_routes(&health, identity_routes, &openapi, extra_routes),
         &mcp,
         &core,
         &modules,
+        &mcp_late,
     );
     let (gateway, routes) = with_gateway_routes(routes);
     let app = abortable(
@@ -436,12 +440,14 @@ pub async fn serve(
     manifest.start(services.db.clone(), manifest_build);
     let mut started = Vec::new();
     let identity = (&core, &identity_config, (&identity_pages, &identity_api));
+    let mcp_late_ref = mcp.enabled.then_some((&mcp, &mcp_late, modules.as_slice()));
     let starting = start_identity_and_modules(
         &order,
         &sections,
         &services,
         identity,
         (&table, &gateway, &limits),
+        mcp_late_ref,
         &mut started,
     );
     let start_result = tokio::select! {
@@ -533,6 +539,11 @@ async fn start_identity_and_modules<'a>(
         &LateRouter,
         &stube_gateway::RateLimits,
     ),
+    mcp: Option<(
+        &stube_mcp::config::McpConfig,
+        &stube_mcp::auth::LateRouter,
+        &[&'static str],
+    )>,
     started: &mut Vec<(&'static str, &'a dyn Module)>,
 ) -> Result<Option<(stube_identity::Identity, stube_web::WebSessionSweeper)>, StartupError> {
     let modules = order
@@ -570,6 +581,28 @@ async fn start_identity_and_modules<'a>(
         limits,
         &idempotency,
     ));
+    if let Some((config, late, modules)) = mcp {
+        let origin = core.public_url.origin().ascii_serialization();
+        // The challenge names the read scopes only, as the MCP authorization spec asks.
+        let mut scopes = vec!["core:read".to_owned()];
+        scopes.extend(
+            modules
+                .iter()
+                .filter(|module| **module != stube_sdk::CORE_ID)
+                .map(|module| format!("{module}:read")),
+        );
+        let state = stube_mcp::auth::AuthState::new(
+            identity.token_verifier(stube_identity::tokens::verify::Resource::Mcp),
+            Arc::new(binding),
+            &scopes,
+            &origin,
+        );
+        // The gateway's per-IP bucket first: it must run before any credential work.
+        late.set(stube_gateway::ip_limited(
+            stube_mcp::auth::with_auth(stube_mcp::endpoint::router(config, &origin), state),
+            limits.clone(),
+        ));
+    }
     Ok(Some((identity, sweeper)))
 }
 
