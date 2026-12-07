@@ -105,6 +105,11 @@ The server SHALL preregister the public client `stube-app` (Flutter apps) with t
 - **WHEN** a registration requests `grant_types: ["client_credentials"]`
 - **THEN** the response is 400 with OAuth error `invalid_client_metadata`
 
+#### Scenario: Registered client exchanges its own token
+
+- **WHEN** a registered client presents its own refresh token to the token endpoint with the token-exchange grant
+- **THEN** the exchange is processed, although the client could not register that grant
+
 #### Scenario: Registration flood
 
 - **WHEN** one IP sends an eleventh registration within an hour
