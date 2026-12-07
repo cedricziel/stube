@@ -15,6 +15,10 @@ class CoreApi {
   Future<void> acceptInvitation() =>
       _client.post<void>('/api/v1/invitations/accept');
 
+  /// cancelUpload
+  Future<void> cancelUpload({required String uploadId}) =>
+      _client.delete<void>('/api/v1/uploads/${uploadId}');
+
   /// checkBlobs
   Future<void> checkBlobs() => _client.post<void>('/api/v1/blobs/check');
 

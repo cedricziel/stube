@@ -55,13 +55,13 @@ Each numbered group is one PR of under ~500 changed lines. This is change 7, and
 
 - [x] 8.1 Implement `OPTIONS` and `POST /api/v1/uploads` (empty and complete bodies, `RouteMeta { streaming, idempotency: None, body_limit: max_upload_size, extra_scopes: [core:write] }`, `Upload-Draft-Interop-Version: 11`); prove with `create_empty_upload_returns_201_location_offset_and_limit`, `create_complete_upload_returns_blob_result_without_repr_digest`, `create_without_core_write_is_403` and `create_without_household_is_403_household_required`
 - [x] 8.2 Implement native creation idempotency; prove with `create_retried_with_same_idempotency_key_returns_same_location` and `completed_single_request_retry_replays_completion`
-- [ ] 8.3 Implement HEAD offset retrieval with owner-only access; prove with `head_reports_durable_offset_and_no_store` and `head_by_other_account_is_404`
-- [ ] 8.4 Implement the `max-size` (413) and length-consistency checks; prove with `create_over_max_size_is_413` and `append_past_declared_length_is_400_with_upload_complete_false`
-- [ ] 8.5 Implement DELETE cancellation; prove with `cancel_removes_staging_releases_reservation_and_then_404` and `cancel_by_other_account_is_404`
+- [x] 8.3 Implement HEAD offset retrieval with owner-only access; prove with `head_reports_durable_offset_and_no_store` and `head_by_other_account_is_404`
+- [x] 8.4 Implement the `max-size` (413) and length-consistency checks; prove with `create_over_max_size_is_413` and `create_complete_with_mismatched_length_is_400_with_upload_complete_false` (the append-side proof moves to 9.1, where `PATCH` exists)
+- [x] 8.5 Implement DELETE cancellation; prove with `cancel_removes_staging_releases_reservation_and_then_404` and `cancel_by_other_account_is_404`
 
 ## 9. Resumable uploads: append and digests
 
-- [ ] 9.1 Implement PATCH append with the offset check and the per-upload mutex; prove with `append_advances_offset`, `append_with_wrong_offset_is_409_with_expected_and_provided_offset`, `concurrent_append_is_409_conflict` and `append_with_wrong_media_type_is_415`
+- [ ] 9.1 Implement PATCH append with the offset check and the per-upload mutex; prove with `append_advances_offset`, `append_with_wrong_offset_is_409_with_expected_and_provided_offset`, `concurrent_append_is_409_conflict`, `append_with_wrong_media_type_is_415` and the length check `append_past_declared_length_is_400_with_upload_complete_false`
 - [ ] 9.2 Make offsets durable and recover after a crash; prove with `staged_bytes_beyond_recorded_offset_are_truncated_on_next_access` and `upload_resumed_after_restart_has_correct_blake3`
 - [ ] 9.3 Implement the `Stube-Blake3`, `Repr-Digest` and per-request `Content-Digest` checks; prove with `completion_with_mismatching_blake3_fails_upload_400_digest_mismatch`, `content_digest_mismatch_keeps_previous_offset` and `unsupported_digest_algorithm_is_ignored`
 - [ ] 9.4 Implement append idempotency; prove with `append_retried_with_same_idempotency_key_replays_without_appending`

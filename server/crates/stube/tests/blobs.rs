@@ -1102,3 +1102,175 @@ async fn a_reused_creation_key_with_another_fingerprint_is_422() {
     tx.commit().await.unwrap();
     assert_eq!(blobs, 0);
 }
+
+impl Fixture {
+    /// The upload id in a creation reply's `Location`.
+    fn created_id(reply: &Reply) -> String {
+        reply
+            .header("location")
+            .unwrap()
+            .rsplit('/')
+            .next()
+            .unwrap()
+            .to_owned()
+    }
+
+    /// The household's reserved bytes across both quota levels.
+    async fn reserved_bytes(&self) -> i64 {
+        let mut tx = household_tx(&self.db, self.household).await;
+        let reserved: i64 = stube_sdk::db::sqlx::query_scalar(
+            "SELECT coalesce(sum(reserved_bytes), 0)::bigint FROM core.storage_usage",
+        )
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        reserved
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn head_reports_durable_offset_and_no_store() {
+    let fx = Fixture::new().await;
+    let created = fx.send_body(
+        &fx.alice,
+        "POST",
+        "/api/v1/uploads",
+        &[
+            ("Upload-Complete", "?0".to_owned()),
+            ("Upload-Length", "100".to_owned()),
+        ],
+        None,
+    );
+    assert_eq!(created.status, 201, "{}", created.text());
+    let id = Fixture::created_id(&created);
+
+    let head = fx.send(&fx.alice, "HEAD", &format!("/api/v1/uploads/{id}"), &[]);
+
+    assert_eq!(head.status, 204, "{}", head.text());
+    assert_eq!(head.header("upload-offset"), Some("0"));
+    assert_eq!(head.header("upload-complete"), Some("?0"));
+    assert_eq!(head.header("upload-length"), Some("100"));
+    assert_eq!(head.header("cache-control"), Some("no-store"));
+    assert!(head.header("upload-limit").unwrap().contains("max-age="));
+    assert_eq!(head.header("upload-draft-interop-version"), Some("11"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn head_by_other_account_is_404() {
+    let fx = Fixture::new().await;
+    let created = fx.send_body(
+        &fx.alice,
+        "POST",
+        "/api/v1/uploads",
+        &[("Upload-Complete", "?0".to_owned())],
+        None,
+    );
+    let id = Fixture::created_id(&created);
+
+    let head = fx.send(&fx.bob, "HEAD", &format!("/api/v1/uploads/{id}"), &[]);
+
+    // `HEAD` answers without a body; the problem type is still the content type.
+    assert_eq!(head.status, 404);
+    assert_eq!(
+        head.header("content-type"),
+        Some("application/problem+json")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn create_over_max_size_is_413() {
+    let fx = Fixture::new().await;
+
+    let reply = fx.send_body(
+        &fx.alice,
+        "POST",
+        "/api/v1/uploads",
+        &[
+            ("Upload-Complete", "?0".to_owned()),
+            ("Upload-Length", (1u64 << 62).to_string()),
+        ],
+        None,
+    );
+
+    assert_eq!(reply.status, 413, "{}", reply.text());
+    assert_eq!(fx.upload_count().await, 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn create_complete_with_mismatched_length_is_400_with_upload_complete_false() {
+    let fx = Fixture::new().await;
+
+    let reply = fx.send_json(
+        &fx.alice,
+        "/api/v1/uploads",
+        "hello",
+        &[
+            ("Upload-Complete", "?1".to_owned()),
+            ("Upload-Length", "100".to_owned()),
+        ],
+    );
+
+    assert_eq!(reply.status, 400, "{}", reply.text());
+    assert!(reply.text().contains("inconsistent-upload-length"));
+    assert_eq!(reply.header("upload-complete"), Some("?0"));
+    let mut tx = fx.db.db().instance_tx().await.unwrap();
+    let blobs: i64 = stube_sdk::db::sqlx::query_scalar("SELECT count(*) FROM core.blobs")
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(blobs, 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cancel_removes_staging_releases_reservation_and_then_404() {
+    let fx = Fixture::new().await;
+    let created = fx.send_body(
+        &fx.alice,
+        "POST",
+        "/api/v1/uploads",
+        &[
+            ("Upload-Complete", "?0".to_owned()),
+            ("Upload-Length", "100".to_owned()),
+        ],
+        None,
+    );
+    let id = Fixture::created_id(&created);
+    assert_eq!(fx.reserved_bytes().await, 200, "household and account");
+    let staging = fx
+        .dir
+        .path()
+        .join("data/staging")
+        .join(fx.household.uuid().to_string())
+        .join(format!("{id}.part"));
+    std::fs::create_dir_all(staging.parent().unwrap()).unwrap();
+    std::fs::write(&staging, b"partial").unwrap();
+
+    let cancelled = fx.send(&fx.alice, "DELETE", &format!("/api/v1/uploads/{id}"), &[]);
+
+    assert_eq!(cancelled.status, 204, "{}", cancelled.text());
+    assert!(!staging.exists(), "the staging file outlived the cancel");
+    assert_eq!(fx.reserved_bytes().await, 0);
+    let head = fx.send(&fx.alice, "HEAD", &format!("/api/v1/uploads/{id}"), &[]);
+    assert_eq!(head.status, 404, "{}", head.text());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cancel_by_other_account_is_404() {
+    let fx = Fixture::new().await;
+    let created = fx.send_body(
+        &fx.alice,
+        "POST",
+        "/api/v1/uploads",
+        &[("Upload-Complete", "?0".to_owned())],
+        None,
+    );
+    let id = Fixture::created_id(&created);
+
+    let cancelled = fx.send(&fx.bob, "DELETE", &format!("/api/v1/uploads/{id}"), &[]);
+
+    assert_eq!(cancelled.status, 404, "{}", cancelled.text());
+    let head = fx.send(&fx.alice, "HEAD", &format!("/api/v1/uploads/{id}"), &[]);
+    assert_eq!(head.status, 204, "{}", head.text());
+}
