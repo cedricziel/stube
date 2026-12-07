@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::sync::Arc;
 
 use crate::module::{Capability, MODULE_CONTRACT_VERSION};
 use crate::{Manifest, Module};
@@ -104,7 +105,7 @@ impl ModulesConfig {
 /// The enabled modules in startup order: the core first, then every module after the
 /// modules it requires, ties broken by id.
 pub struct StartupOrder<'a> {
-    modules: Vec<(&'a Manifest, &'a dyn Module)>,
+    modules: Vec<(&'a Manifest, Arc<dyn Module>)>,
 }
 
 impl<'a> StartupOrder<'a> {
@@ -114,8 +115,15 @@ impl<'a> StartupOrder<'a> {
     }
 
     /// Manifests and modules in startup order.
-    pub fn iter(&self) -> impl Iterator<Item = (&'a Manifest, &'a dyn Module)> + '_ {
-        self.modules.iter().copied()
+    pub fn iter(&'a self) -> impl Iterator<Item = (&'a Manifest, &'a dyn Module)> + 'a {
+        self.modules.iter().map(|(m, module)| (*m, &**module))
+    }
+
+    /// The modules in startup order, as handles a 'static service can hold.
+    pub fn handles(&self) -> impl Iterator<Item = (&'static str, Arc<dyn Module>)> + '_ {
+        self.modules
+            .iter()
+            .map(|(m, module)| (m.id, Arc::clone(module)))
     }
 }
 
@@ -172,7 +180,7 @@ fn check_contract(manifest: &Manifest, core: &semver::Version) -> Result<(), Reg
 #[derive(Default)]
 pub struct Registry {
     /// Each module with the manifest it returned at registration.
-    modules: Vec<(Manifest, Box<dyn Module>)>,
+    modules: Vec<(Manifest, Arc<dyn Module>)>,
     /// Names of the capabilities some compiled-in component provides.
     provided: BTreeSet<&'static str>,
 }
@@ -196,7 +204,7 @@ impl Registry {
     pub fn register(&mut self, module: Box<dyn Module>) -> Result<(), RegistryError> {
         let manifest = module.manifest();
         check_id(manifest.id)?;
-        self.insert(manifest, module)
+        self.insert(manifest, Arc::from(module))
     }
 
     /// Registers the core pseudo-module, the only holder of the id `core`.
@@ -220,10 +228,10 @@ impl Registry {
                 reason: "the core pseudo-module starts first and cannot require modules",
             });
         }
-        self.insert(manifest, module)
+        self.insert(manifest, Arc::from(module))
     }
 
-    fn insert(&mut self, manifest: Manifest, module: Box<dyn Module>) -> Result<(), RegistryError> {
+    fn insert(&mut self, manifest: Manifest, module: Arc<dyn Module>) -> Result<(), RegistryError> {
         check_contract(&manifest, &MODULE_CONTRACT_VERSION)?;
         if self.modules.iter().any(|(m, _)| m.id == manifest.id) {
             return Err(RegistryError::Duplicate(manifest.id));
@@ -255,11 +263,11 @@ impl Registry {
         }) {
             return Err(RegistryError::UnknownConfiguredModule(unknown.clone()));
         }
-        let enabled: BTreeMap<&'static str, (&Manifest, &dyn Module)> = self
+        let enabled: BTreeMap<&'static str, (&Manifest, Arc<dyn Module>)> = self
             .modules
             .iter()
             .filter(|(m, _)| config.is_enabled(m.id))
-            .map(|(m, module)| (m.id, (m, &**module)))
+            .map(|(m, module)| (m.id, (m, Arc::clone(module))))
             .collect();
 
         for (manifest, _) in enabled.values() {
@@ -306,7 +314,7 @@ impl Registry {
         let mut order = Vec::with_capacity(enabled.len());
         while let Some((_, id)) = ready.pop_first() {
             waiting.remove(id);
-            order.push(enabled[id]);
+            order.push(enabled[id].clone());
             for (dependent, (m, _)) in &enabled {
                 if m.requires.contains(&id)
                     && let Some(n) = waiting.get_mut(dependent)
@@ -336,7 +344,7 @@ impl Registry {
 /// Walks requirements among the modules left after ordering, all of which wait on a
 /// cycle, from the smallest id until an id repeats; returns that cycle.
 fn find_cycle(
-    enabled: &BTreeMap<&'static str, (&Manifest, &dyn Module)>,
+    enabled: &BTreeMap<&'static str, (&Manifest, Arc<dyn Module>)>,
     waiting: &BTreeMap<&'static str, usize>,
 ) -> Vec<&'static str> {
     let mut path: Vec<&'static str> = Vec::new();

@@ -16,6 +16,7 @@ axum = { version = "0.8.9", default-features = false, features = ["json"] }
 base64.workspace = true
 http = "1.6.0"
 jsonschema = { version = "0.46", default-features = false }
+futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
 rmcp = { version = "~3.12", default-features = false, features = ["server", "transport-streamable-http-server"] }
 serde.workspace = true
 sqlx = { workspace = true, features = ["postgres", "time", "uuid"] }
@@ -25,6 +26,7 @@ stube-gateway.workspace = true
 stube-sdk.workspace = true
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["macros", "rt", "sync", "time"] }
+tokio-util = "0.7"
 tower = { version = "0.5.3", features = ["util"] }
 tracing = "0.1.44"
 uuid.workspace = true

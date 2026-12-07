@@ -1,0 +1,586 @@
+//! The tool-call pipeline (mcp-host design D2 step 8, tasks 5.3 and 5.4): validate the
+//! arguments, dispatch to the owning module, and check that the result matches the tool's
+//! output schema before anything reaches the client.
+
+use std::future::Future;
+use std::panic::AssertUnwindSafe;
+use std::sync::Arc;
+
+use futures_util::FutureExt as _;
+use rmcp::model::{
+    Annotations, CallToolResult, ContentBlock, ErrorData, MetaObject, Role, TextContent,
+};
+use serde_json::Value;
+use stube_sdk::mcp::{OutputTrust, ToolCallCtx};
+use stube_sdk::{BoxFuture, FieldError, Principal, Problem, TxScope};
+
+/// The `_meta` key of the RFC 9457 problem a failed call carries.
+pub const PROBLEM_META: &str = "dev.stube/problem";
+
+/// The `_meta` key marking content the user or an outside party controls (design D11).
+pub const PROVENANCE_META: &str = "dev.stube/provenance";
+
+use crate::catalog::{Catalog, View};
+
+/// What a tool returned: the structured value, and the same value as the mirrored text
+/// block MCP requires next to `structuredContent`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Output {
+    /// The value to send as `structuredContent`.
+    pub structured: Value,
+    /// Its pretty-printed mirror.
+    pub text: String,
+    /// Whether the tool's output is the host's own.
+    pub trust: OutputTrust,
+}
+
+/// Routes a tool call to the module that contributed it.
+pub trait Dispatch: Send + Sync {
+    /// Calls `action` of the module `owner`.
+    fn call<'a>(
+        &'a self,
+        owner: &'a str,
+        action: &'a str,
+        ctx: &'a dyn ToolCallCtx,
+        args: Value,
+    ) -> BoxFuture<'a, Result<Value, Problem>>;
+}
+
+/// Why a call did not produce a result.
+#[derive(Debug, Clone)]
+pub enum PipelineError {
+    /// The tool is not in the request's view: unknown to the client.
+    Unknown(String),
+    /// The tool itself failed.
+    Problem(Problem),
+    /// The dispatch or the output schema failed; the detail is logged, never sent.
+    Internal,
+}
+
+impl std::fmt::Display for PipelineError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unknown(name) => write!(f, "unknown tool `{name}`"),
+            Self::Problem(problem) => f.write_str(problem.type_uri()),
+            Self::Internal => f.write_str("internal error"),
+        }
+    }
+}
+
+impl std::error::Error for PipelineError {}
+
+/// The catalog and the dispatcher a call runs through.
+#[derive(Clone)]
+pub struct Pipeline {
+    catalog: Arc<Catalog>,
+    dispatch: Arc<dyn Dispatch>,
+}
+
+impl std::fmt::Debug for Pipeline {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Pipeline").finish_non_exhaustive()
+    }
+}
+
+impl Pipeline {
+    /// A pipeline over `catalog` that dispatches through `dispatch`.
+    #[must_use]
+    pub fn new(catalog: Arc<Catalog>, dispatch: Arc<dyn Dispatch>) -> Self {
+        Self { catalog, dispatch }
+    }
+
+    /// Calls the tool `name` for `view`, after validating `args` against its input schema
+    /// and its result against the output schema.
+    ///
+    /// # Errors
+    ///
+    /// [`PipelineError::Unknown`] when `view` may not see the tool,
+    /// [`PipelineError::Problem`] with the tool's own problem (or the argument validation),
+    /// and [`PipelineError::Internal`] when the output does not match its schema.
+    pub async fn call(
+        &self,
+        name: &str,
+        view: &View,
+        ctx: &dyn ToolCallCtx,
+        args: Value,
+    ) -> Result<Output, PipelineError> {
+        let entry = self
+            .catalog
+            .resolve(name, view)
+            .ok_or_else(|| PipelineError::Unknown(name.to_owned()))?;
+        let tool = entry.tool().ok_or(PipelineError::Internal)?;
+        if !args.is_object() {
+            return Err(PipelineError::Problem(Problem::validation([
+                FieldError::new("", "the arguments must be a JSON object"),
+            ])));
+        }
+        if let Some(validator) = entry.input() {
+            let errors: Vec<FieldError> = validator
+                .iter_errors(&args)
+                .map(|error| FieldError::new(pointer(&error), error.to_string()))
+                .collect();
+            if !errors.is_empty() {
+                return Err(PipelineError::Problem(Problem::validation(errors)));
+            }
+        }
+        let structured = self
+            .dispatch
+            .call(entry.owner(), &tool.action, ctx, args)
+            .await
+            .map_err(PipelineError::Problem)?;
+        let Some(validator) = entry.output() else {
+            return Err(PipelineError::Internal);
+        };
+        if let Err(error) = validator.validate(&structured) {
+            tracing::error!(%error, tool = name, "a tool result does not match its output schema");
+            return Err(PipelineError::Internal);
+        }
+        let text =
+            serde_json::to_string_pretty(&structured).map_err(|_| PipelineError::Internal)?;
+        Ok(Output {
+            structured,
+            text,
+            trust: tool.output_trust,
+        })
+    }
+}
+
+/// The call context the host hands a module: its principal, the transaction scope the
+/// call runs in, and the request's cancellation token.
+#[derive(Debug, Clone)]
+pub struct CallCtx {
+    principal: Principal,
+    scope: TxScope,
+    cancelled: tokio_util::sync::CancellationToken,
+}
+
+impl CallCtx {
+    /// The context of one call.
+    #[must_use]
+    pub fn new(
+        principal: Principal,
+        scope: TxScope,
+        cancelled: tokio_util::sync::CancellationToken,
+    ) -> Self {
+        Self {
+            principal,
+            scope,
+            cancelled,
+        }
+    }
+}
+
+impl ToolCallCtx for CallCtx {
+    fn principal(&self) -> &Principal {
+        &self.principal
+    }
+
+    fn scope(&self) -> &TxScope {
+        &self.scope
+    }
+
+    fn progress(&self, done: f64, total: Option<f64>, message: Option<&str>) {
+        tracing::debug!(done, ?total, ?message, "tool progress");
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.cancelled.is_cancelled()
+    }
+}
+
+/// The successful result, with the mirrored text block and, for untrusted output, its
+/// provenance and assistant-only audience.
+#[must_use]
+pub fn success(output: &Output) -> CallToolResult {
+    let mut block = TextContent::new(output.text.clone());
+    let mut result = CallToolResult::structured(output.structured.clone());
+    if output.trust == OutputTrust::UserControlled {
+        let sources = provenance_sources(&output.structured);
+        let mut meta = MetaObject::new();
+        meta.insert(
+            PROVENANCE_META.to_owned(),
+            serde_json::json!({"trust": "untrusted", "sources": sources}),
+        );
+        result.meta = Some(meta);
+        let mut annotations = Annotations::default();
+        annotations.audience = Some(vec![Role::Assistant]);
+        block = block.with_annotations(annotations);
+    }
+    result.content = vec![ContentBlock::Text(block)];
+    result
+}
+
+/// The tool-level error result: the problem in the text block and in `_meta`.
+#[must_use]
+pub fn failure(problem: &Problem) -> CallToolResult {
+    let mut result = CallToolResult::error(vec![ContentBlock::text(
+        problem.detail().unwrap_or_else(|| problem.title()),
+    )]);
+    let mut meta = MetaObject::new();
+    meta.insert(
+        PROBLEM_META.to_owned(),
+        serde_json::to_value(problem).unwrap_or(Value::Null),
+    );
+    result.meta = Some(meta);
+    result
+}
+
+/// The JSON-RPC error a pipeline failure becomes, if it is the server's and not the
+/// tool's: an unknown tool is `-32602` and an internal failure is `-32603` (design D2).
+#[must_use]
+pub fn jsonrpc_error(error: &PipelineError) -> Option<ErrorData> {
+    match error {
+        PipelineError::Unknown(name) => Some(ErrorData::invalid_params(
+            format!("Unknown tool: {name}"),
+            None,
+        )),
+        PipelineError::Internal => Some(ErrorData::internal_error("Internal error", None)),
+        PipelineError::Problem(problem) if problem.status().is_server_error() => {
+            Some(ErrorData::internal_error("Internal error", None))
+        }
+        PipelineError::Problem(_) => None,
+    }
+}
+
+/// Runs a call, mapping its outcome to the MCP result: a success with its mirrored block,
+/// a tool-level error for the tool's own problems, and a protocol error for anything the
+/// client cannot act on. A panic is caught, logged, and replaced by a generic `-32603`
+/// (task 5.4).
+///
+/// # Errors
+///
+/// The protocol error for an unknown tool, an internal failure, or a panic.
+pub async fn guarded(
+    call: impl Future<Output = Result<Output, PipelineError>>,
+) -> Result<CallToolResult, ErrorData> {
+    match AssertUnwindSafe(call).catch_unwind().await {
+        Ok(Ok(output)) => Ok(success(&output)),
+        Ok(Err(PipelineError::Problem(problem))) if !problem.status().is_server_error() => {
+            Ok(failure(&problem))
+        }
+        Ok(Err(error)) => Err(jsonrpc_error(&error)
+            .unwrap_or_else(|| ErrorData::internal_error("Internal error", None))),
+        Err(payload) => {
+            let detail = payload
+                .downcast_ref::<&str>()
+                .map(|text| (*text).to_owned())
+                .or_else(|| payload.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "non-string panic".to_owned());
+            tracing::error!(detail, "a tool call panicked");
+            Err(ErrorData::internal_error("Internal error", None))
+        }
+    }
+}
+
+/// The identifiers untrusted output names: every `id` string and `uri` in it.
+fn provenance_sources(value: &Value) -> Vec<String> {
+    fn walk(value: &Value, sources: &mut Vec<String>) {
+        match value {
+            Value::Object(map) => {
+                for (key, value) in map {
+                    if matches!(key.as_str(), "id" | "uri")
+                        && let Some(text) = value.as_str()
+                    {
+                        sources.push(text.to_owned());
+                    }
+                    walk(value, sources);
+                }
+            }
+            Value::Array(items) => {
+                for item in items {
+                    walk(item, sources);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut sources = Vec::new();
+    walk(value, &mut sources);
+    sources
+}
+
+/// The JSON pointer an argument error points at.
+///
+/// `jsonschema` reports a missing required property against the object itself and names
+/// the property only in its message (`"name" is a required property`), so that case is
+/// turned back into the property's pointer.
+fn pointer(error: &jsonschema::ValidationError<'_>) -> String {
+    let instance = error.instance_path().to_string();
+    if !instance.is_empty() {
+        return instance;
+    }
+    if error.schema_path().to_string() == "/required"
+        && let Some(name) = error
+            .to_string()
+            .strip_prefix('"')
+            .and_then(|rest| rest.split('"').next())
+    {
+        return format!("/{}", name.replace('~', "~0").replace('/', "~1"));
+    }
+    String::new()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use stube_sdk::mcp::{ToolAnnotations, ToolSpec};
+    use stube_sdk::principal::Scopes;
+    use stube_sdk::{Jti, Principal, PrincipalKind, TxScope};
+
+    use super::*;
+    use crate::catalog::Entry;
+
+    fn tool() -> ToolSpec {
+        ToolSpec::builder("create", "Create", "Creates an item")
+            .input_schema(serde_json::json!({
+                "type": "object",
+                "properties": {"name": {"type": "string"}},
+                "required": ["name"],
+                "additionalProperties": false,
+            }))
+            .output_schema(serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string"},
+                    "name": {"type": "string"},
+                },
+                "required": ["id", "name"],
+                "additionalProperties": false,
+            }))
+            .annotations(ToolAnnotations::new(false, false, false, false))
+            .build()
+            .unwrap()
+    }
+
+    fn catalog() -> Arc<Catalog> {
+        Arc::new(Catalog::new([("demo_create".to_owned(), tool())]))
+    }
+
+    fn view() -> View {
+        View::new(
+            Scopes::from_iter(["demo:write"]),
+            ["demo".to_owned()].into_iter().collect(),
+            vec!["demo_create".to_owned()],
+        )
+    }
+
+    struct Ctx {
+        principal: Principal,
+        scope: TxScope,
+    }
+
+    impl Ctx {
+        fn new() -> Self {
+            let household = stube_sdk::HouseholdId::new();
+            Self {
+                principal: Principal::mint(
+                    PrincipalKind::Agent,
+                    Jti::new("t"),
+                    Scopes::from_iter(["demo:write"]),
+                )
+                .with_household_id(household)
+                .with_account_id(stube_sdk::AccountId::new()),
+                scope: TxScope::for_job(household, "mcp.demo_create"),
+            }
+        }
+    }
+
+    impl ToolCallCtx for Ctx {
+        fn principal(&self) -> &Principal {
+            &self.principal
+        }
+
+        fn scope(&self) -> &TxScope {
+            &self.scope
+        }
+
+        fn progress(&self, _: f64, _: Option<f64>, _: Option<&str>) {}
+
+        fn is_cancelled(&self) -> bool {
+            false
+        }
+    }
+
+    /// A dispatcher that counts calls and answers what it was told.
+    struct Spy {
+        answer: Value,
+        calls: AtomicUsize,
+    }
+
+    impl Dispatch for Spy {
+        fn call<'a>(
+            &'a self,
+            owner: &'a str,
+            action: &'a str,
+            _: &'a dyn ToolCallCtx,
+            _: Value,
+        ) -> BoxFuture<'a, Result<Value, Problem>> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            let answer = self.answer.clone();
+            Box::pin(async move {
+                assert_eq!(owner, "demo");
+                assert_eq!(action, "create");
+                Ok(answer)
+            })
+        }
+    }
+
+    fn pipeline(answer: Value) -> (Pipeline, Arc<Spy>) {
+        let spy = Arc::new(Spy {
+            answer,
+            calls: AtomicUsize::new(0),
+        });
+        (Pipeline::new(catalog(), spy.clone()), spy)
+    }
+
+    #[tokio::test]
+    async fn invalid_arguments_do_not_dispatch() {
+        let (pipeline, spy) =
+            pipeline(serde_json::json!({"id": "stube:demo:item:x", "name": "Box"}));
+
+        let error = pipeline
+            .call("demo_create", &view(), &Ctx::new(), serde_json::json!({}))
+            .await
+            .unwrap_err();
+
+        let PipelineError::Problem(problem) = error else {
+            panic!("not a problem: {error:?}");
+        };
+        let errors = problem
+            .extensions()
+            .get("errors")
+            .and_then(Value::as_array)
+            .unwrap();
+        assert_eq!(errors[0]["pointer"], "/name");
+        assert_eq!(spy.calls.load(Ordering::SeqCst), 0, "the tool was called");
+    }
+
+    #[tokio::test]
+    async fn result_is_structured_and_mirrored() {
+        let answer = serde_json::json!({"id": "stube:demo:item:x", "name": "Box"});
+        let (pipeline, _) = pipeline(answer.clone());
+
+        let output = pipeline
+            .call(
+                "demo_create",
+                &view(),
+                &Ctx::new(),
+                serde_json::json!({"name": "Box"}),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(output.structured, answer);
+        assert_eq!(output.text, serde_json::to_string_pretty(&answer).unwrap());
+    }
+
+    #[tokio::test]
+    async fn non_conforming_output_is_internal_error() {
+        let (pipeline, _) = pipeline(serde_json::json!({"unexpected": true}));
+
+        let error = pipeline
+            .call(
+                "demo_create",
+                &view(),
+                &Ctx::new(),
+                serde_json::json!({"name": "Box"}),
+            )
+            .await
+            .unwrap_err();
+
+        assert!(matches!(error, PipelineError::Internal), "{error:?}");
+    }
+
+    fn problem_meta(result: &CallToolResult) -> &Value {
+        &result.meta.as_ref().unwrap()[PROBLEM_META]
+    }
+
+    #[test]
+    fn precondition_failed_maps_to_tool_error() {
+        let result = failure(&Problem::core(stube_sdk::CoreProblem::PreconditionFailed));
+
+        assert_eq!(result.is_error, Some(true));
+        assert_eq!(
+            problem_meta(&result)["type"],
+            "urn:stube:problem:precondition-failed"
+        );
+        assert!(
+            result.content[0]
+                .as_text()
+                .is_some_and(|text| !text.text.is_empty()),
+            "{result:?}"
+        );
+    }
+
+    #[test]
+    fn hidden_object_is_not_found() {
+        let result = failure(&Problem::core(stube_sdk::CoreProblem::NotFound));
+
+        assert_eq!(result.is_error, Some(true));
+        assert_eq!(problem_meta(&result)["type"], "urn:stube:problem:not-found");
+    }
+
+    #[test]
+    fn visible_readonly_object_is_forbidden() {
+        let result = failure(&Problem::core(stube_sdk::CoreProblem::Forbidden));
+
+        assert_eq!(result.is_error, Some(true));
+        assert_eq!(problem_meta(&result)["type"], "urn:stube:problem:forbidden");
+    }
+
+    #[test]
+    fn user_controlled_output_carries_provenance() {
+        let output = Output {
+            structured: serde_json::json!({"id": "stube:demo:item:x", "name": "Box"}),
+            text: "{}".to_owned(),
+            trust: OutputTrust::UserControlled,
+        };
+
+        let result = success(&output);
+
+        let provenance = &result.meta.as_ref().unwrap()[PROVENANCE_META];
+        assert_eq!(provenance["trust"], "untrusted");
+        assert_eq!(
+            provenance["sources"],
+            serde_json::json!(["stube:demo:item:x"])
+        );
+        assert_eq!(
+            result.content[0]
+                .as_text()
+                .unwrap()
+                .annotations
+                .as_ref()
+                .unwrap()
+                .audience,
+            Some(vec![Role::Assistant])
+        );
+    }
+
+    #[tokio::test]
+    async fn unknown_tool_is_32602() {
+        let error = jsonrpc_error(&PipelineError::Unknown("demo_nope".to_owned())).unwrap();
+
+        assert_eq!(error.code, rmcp::model::ErrorCode::INVALID_PARAMS);
+        assert!(error.message.contains("demo_nope"));
+    }
+
+    #[tokio::test]
+    async fn panic_hides_detail() {
+        let result = guarded(async { panic!("the secret is in the panic message") }).await;
+
+        let error = result.unwrap_err();
+        assert_eq!(error.code, rmcp::model::ErrorCode::INTERNAL_ERROR);
+        assert!(!error.message.contains("secret"), "{}", error.message);
+    }
+
+    /// The catalog's entries are reachable for the pipeline, which keeps `Entry` useful.
+    #[test]
+    fn the_catalog_exposes_its_entry() {
+        let catalog = catalog();
+        let entry: &Entry = catalog.entry("demo_create").unwrap();
+        assert!(entry.input().is_some());
+        assert!(entry.output().is_some());
+    }
+}

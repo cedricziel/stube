@@ -5,6 +5,7 @@ pub mod core_module;
 mod ctx;
 pub mod discovery;
 pub mod household_modules;
+mod mcp_dispatch;
 pub mod metrics;
 pub mod server;
 pub mod startup;

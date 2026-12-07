@@ -31,6 +31,8 @@ pub struct Entry {
     name: String,
     scopes: Vec<String>,
     tool: Option<ToolSpec>,
+    input: Option<jsonschema::Validator>,
+    output: Option<jsonschema::Validator>,
 }
 
 impl Entry {
@@ -58,6 +60,16 @@ impl Entry {
     #[must_use]
     pub fn tool(&self) -> Option<&ToolSpec> {
         self.tool.as_ref()
+    }
+
+    /// The compiled validator of the tool's input schema, when it came from one.
+    pub(crate) fn input(&self) -> Option<&jsonschema::Validator> {
+        self.input.as_ref()
+    }
+
+    /// The compiled validator of the tool's output schema, when it came from one.
+    pub(crate) fn output(&self) -> Option<&jsonschema::Validator> {
+        self.output.as_ref()
     }
 
     /// Whether this request may see the tool.
@@ -127,6 +139,8 @@ impl Catalog {
                 );
                 let entry = Entry {
                     name: name.clone(),
+                    input: jsonschema::validator_for(&tool.input_schema).ok(),
+                    output: jsonschema::validator_for(&tool.output_schema).ok(),
                     scopes,
                     tool: Some(tool),
                 };
@@ -146,6 +160,8 @@ impl Catalog {
                     name: name.clone(),
                     scopes,
                     tool: None,
+                    input: None,
+                    output: None,
                 };
                 (name, entry)
             })
