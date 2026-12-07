@@ -1,0 +1,110 @@
+//! The contexts that host a module's routes in tests: a [`ModuleCtx`] whose sealer,
+//! household choices and cursors do nothing, and whose module is on everywhere.
+
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+use stube_sdk::ctx::{ModuleCtx, ModuleCtxBuilder, ModuleMetrics, SharedMetrics};
+use stube_sdk::household_modules::HouseholdModules;
+use stube_sdk::sealer::{DerivedKey, KeyOps, SealError, Sealer};
+use stube_sdk::{BoxFuture, CoreProblem, Cursors, HouseholdId, Manifest, Principal, Problem};
+
+/// A sealer that cannot seal: tests that do not exercise sealing get a loud failure.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct NoSealer;
+
+impl Sealer for NoSealer {
+    fn seal(&self, _: &str, _: &[u8], _: &[u8]) -> Result<Vec<u8>, SealError> {
+        Err(SealError::Failed)
+    }
+
+    fn open(&self, _: &str, _: &[u8], _: &[u8]) -> Result<Vec<u8>, SealError> {
+        Err(SealError::Invalid)
+    }
+
+    fn derive(&self, _: &str, _: &[u8]) -> DerivedKey {
+        DerivedKey::new(Arc::new(NoSealer))
+    }
+}
+
+impl KeyOps for NoSealer {
+    fn seal(&self, _: &[u8], _: &[u8]) -> Result<Vec<u8>, SealError> {
+        Err(SealError::Failed)
+    }
+
+    fn open(&self, _: &[u8], _: &[u8]) -> Result<Vec<u8>, SealError> {
+        Err(SealError::Invalid)
+    }
+
+    fn mac(&self, _: &[u8]) -> Vec<u8> {
+        Vec::new()
+    }
+
+    fn verify_mac(&self, _: &[u8], _: &[u8]) -> bool {
+        false
+    }
+}
+
+/// A module registry with every module on.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct AllModulesOn;
+
+impl HouseholdModules for AllModulesOn {
+    fn is_enabled<'a>(
+        &'a self,
+        _: HouseholdId,
+        _: &'a str,
+    ) -> BoxFuture<'a, Result<bool, Problem>> {
+        Box::pin(async { Ok(true) })
+    }
+
+    fn enabled_set(&self, _: HouseholdId) -> BoxFuture<'_, Result<BTreeSet<String>, Problem>> {
+        Box::pin(async { Ok(BTreeSet::new()) })
+    }
+}
+
+/// Cursors that do not seal: every list is a single page.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct NoCursors;
+
+impl Cursors for NoCursors {
+    fn seal(
+        &self,
+        _: &Principal,
+        _: &str,
+        _: [u8; 32],
+        _: &serde_json::Value,
+    ) -> Result<String, Problem> {
+        Err(Problem::core(CoreProblem::Internal))
+    }
+
+    fn open(
+        &self,
+        _: &Principal,
+        _: &str,
+        _: [u8; 32],
+        _: &str,
+    ) -> Result<serde_json::Value, Problem> {
+        Err(Problem::core(CoreProblem::Validation))
+    }
+}
+
+/// A context for a module whose manifest declares no service-backed capability.
+///
+/// # Errors
+///
+/// [`MissingService`](stube_sdk::ctx::MissingService) when the manifest declares a
+/// capability that needs a service; the demo's `mcp` needs none.
+pub fn context(manifest: &Manifest) -> Result<ModuleCtx, stube_sdk::ctx::MissingService> {
+    ModuleCtxBuilder::new(
+        manifest,
+        serde_json::Value::Null,
+        ModuleMetrics::new(manifest.id, Arc::new(SharedMetrics::default())),
+    )
+    // The catalog's own service; `mcp` names no trait the context hands out.
+    .service::<()>(stube_sdk::Capability::Mcp, Arc::new(()))
+    .sealer(Arc::new(NoSealer))
+    .household_modules(Arc::new(AllModulesOn))
+    .cursors(Arc::new(NoCursors))
+    .build()
+}

@@ -1,0 +1,27 @@
+[package]
+name = "stube-testkit"
+description = "Dev-only fakes and the demo module for the core's tests."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[package.metadata.stube]
+kind = "core"
+
+[dependencies]
+axum = { version = "0.8.9", default-features = false, features = ["json"] }
+http = "1.6.0"
+serde.workspace = true
+serde_json.workspace = true
+stube-sdk = { workspace = true, features = ["core-mint"] }
+uuid.workspace = true
+
+[dev-dependencies]
+tokio = { version = "1.54.1", features = ["macros", "rt"] }
+tower = { version = "0.5.3", features = ["util"] }
+
+[lints]
+workspace = true
