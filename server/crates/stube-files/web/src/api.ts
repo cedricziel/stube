@@ -6,10 +6,10 @@ import { type ApiAccess, ProblemError } from "@stube/sdk";
 
 export interface Space {
   readonly id: string;
-  readonly kind: "home" | "shared";
+  readonly kind: "home" | "shared" | "orphaned";
   /** Null for a home space; clients show "Home". */
   readonly name: string | null;
-  /** The space's root folder. */
+  /** The space's root folder, a global id `stube:files:folder:<uuid>`. */
   readonly root: string;
   readonly state: string;
 }

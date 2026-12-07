@@ -30,10 +30,10 @@ pub struct Space {
     pub id: Uuid,
     /// Home, shared or a handed-over home.
     pub kind: SpaceKind,
-    /// The display name.
-    pub name: String,
-    /// The root folder.
-    pub root: Uuid,
+    /// The display name; `None` for the caller's own home, which clients render "Home".
+    pub name: Option<String>,
+    /// The root folder's global ID, `stube:files:folder:<uuid>`.
+    pub root: String,
 }
 
 /// What a space is.
@@ -139,11 +139,18 @@ pub async fn list_in(
     tx: &mut HouseholdTx,
     principal: &Principal,
 ) -> Result<Vec<Space>, Problem> {
+    if principal.kind() == PrincipalKind::Link {
+        // D12: `/spaces` refuses link principals; they are rooted at the linked node.
+        return Err(Problem::core(CoreProblem::Forbidden));
+    }
     ensure_home(ctx, tx, principal).await?;
     let rows: Vec<SpaceRow> = sqlx::query_as(
         "SELECT id, kind, account_id, orphaned_from, name, root_id FROM m_files.spaces \
+         WHERE household_id = core.current_household() \
+           AND (kind = 'shared' OR orphaned_from IS NOT NULL OR account_id = $1) \
          ORDER BY created_at, id",
     )
+    .bind(home_owner(principal))
     .fetch_all(tx.conn())
     .await
     .map_err(|e| Problem::internal(&e))?;
@@ -153,9 +160,9 @@ pub async fn list_in(
         .filter(|(_, shown)| *shown)
         .map(|((id, kind, _account, orphaned, name, root), _)| {
             let (kind, name) = match (kind.as_str(), orphaned, name) {
-                ("home", Some(_), name) => (SpaceKind::Orphaned, orphaned_name(&name)),
-                ("home", None, _) => (SpaceKind::Home, "Home".to_owned()),
-                ("shared", _, name) => (SpaceKind::Shared, name),
+                ("home", Some(_), name) => (SpaceKind::Orphaned, Some(orphaned_name(&name))),
+                ("home", None, _) => (SpaceKind::Home, None),
+                ("shared", _, name) => (SpaceKind::Shared, Some(name)),
                 (other, _, _) => {
                     return Err(Problem::internal(&UnknownKind(other.to_owned())));
                 }
@@ -164,7 +171,7 @@ pub async fn list_in(
                 id,
                 kind,
                 name,
-                root,
+                root: folder_id(root),
             })
         })
         .collect()
@@ -187,12 +194,7 @@ async fn visible_roots(
     let authz = ctx.authz()?;
     let mut visible = Vec::with_capacity(objects.len());
     for page in objects.chunks(stube_sdk::authz::MAX_BATCH) {
-        visible.extend(
-            authz
-                .check_batch(tx, principal, "view", page)
-                .await
-                .map_err(|e| Problem::internal(&e))?,
-        );
+        visible.extend(authz.check_batch(tx, principal, "view", page).await?);
     }
     Ok(visible)
 }
@@ -211,7 +213,8 @@ async fn ensure_home(
     let inserted: Option<(Uuid,)> = sqlx::query_as(
         "INSERT INTO m_files.spaces (household_id, id, kind, account_id, name, name_key, root_id, \
          created_by) VALUES (core.current_household(), $1, 'home', $2, '', '', $3, $2) \
-         ON CONFLICT DO NOTHING RETURNING id",
+         ON CONFLICT (household_id, account_id) WHERE kind = 'home' AND account_id IS NOT NULL \
+         DO NOTHING RETURNING id",
     )
     .bind(id)
     .bind(account)
@@ -234,8 +237,7 @@ async fn ensure_home(
             ))],
             &[],
         )
-        .await
-        .map_err(|e| Problem::internal(&e))?;
+        .await?;
     Ok(())
 }
 
@@ -298,13 +300,12 @@ pub async fn create_in(
             ))],
             &[],
         )
-        .await
-        .map_err(|e| Problem::internal(&e))?;
+        .await?;
     Ok(Space {
         id,
         kind: SpaceKind::Shared,
-        name: name.as_str().to_owned(),
-        root,
+        name: Some(name.as_str().to_owned()),
+        root: folder_id(root),
     })
 }
 
@@ -324,24 +325,40 @@ pub async fn rename(
     let scope = TxScope::from_principal(principal)?;
     let mut tx = ctx.begin(&scope).await?;
     manage(ctx, &mut tx, principal).await?;
-    let (_, root) = shared(&mut tx, id).await?;
     let name = Name::parse(&request.name, "/name")?;
-    sqlx::query(
+    // The update locks the row: a concurrent delete waits, and a space that is gone
+    // answers 404 here instead of a 200 for a row nothing holds.
+    let row: Option<(Uuid,)> = sqlx::query_as(
         "UPDATE m_files.spaces SET name = $2, name_key = $3 \
-         WHERE household_id = core.current_household() AND id = $1",
+         WHERE household_id = core.current_household() AND id = $1 AND kind = 'shared' \
+         RETURNING root_id",
     )
     .bind(id)
     .bind(name.as_str())
     .bind(name.key())
-    .execute(tx.conn())
+    .fetch_optional(tx.conn())
     .await
     .map_err(|e| unique_name(&e))?;
+    let Some((root,)) = row else {
+        return Err(Problem::core(CoreProblem::NotFound));
+    };
+    // The root folder carries the space's name (WebDAV `displayname`, stat).
+    sqlx::query(
+        "UPDATE m_files.nodes SET name = $2, name_key = $3 \
+         WHERE household_id = core.current_household() AND id = $1",
+    )
+    .bind(root)
+    .bind(name.as_str())
+    .bind(name.key())
+    .execute(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
     tx.commit().await?;
     Ok(Space {
         id,
         kind: SpaceKind::Shared,
-        name: name.as_str().to_owned(),
-        root,
+        name: Some(name.as_str().to_owned()),
+        root: folder_id(root),
     })
 }
 
@@ -374,8 +391,7 @@ pub async fn delete_space(ctx: &ModuleCtx, principal: &Principal, id: Uuid) -> R
     }
     ctx.authz()?
         .remove_object(&mut tx, principal, &folder(root))
-        .await
-        .map_err(|e| Problem::internal(&e))?;
+        .await?;
     sqlx::query(
         "DELETE FROM m_files.nodes WHERE household_id = core.current_household() AND space_id = $1",
     )
@@ -398,7 +414,8 @@ pub async fn delete_space(ctx: &ModuleCtx, principal: &Principal, id: Uuid) -> R
 async fn shared(tx: &mut HouseholdTx, id: Uuid) -> Result<(String, Uuid), Problem> {
     let row: Option<(String, Uuid)> = sqlx::query_as(
         "SELECT name, root_id FROM m_files.spaces \
-         WHERE household_id = core.current_household() AND id = $1 AND kind = 'shared'",
+         WHERE household_id = core.current_household() AND id = $1 AND kind = 'shared' \
+         FOR UPDATE",
     )
     .bind(id)
     .fetch_optional(tx.conn())
@@ -437,11 +454,7 @@ async fn manage(
     principal: &Principal,
 ) -> Result<(), Problem> {
     let object = ObjectRef::new("core/household", tx.household().uuid());
-    let allowed = ctx
-        .authz()?
-        .check(tx, principal, "manage", &object)
-        .await
-        .map_err(|e| Problem::internal(&e))?;
+    let allowed = ctx.authz()?.check(tx, principal, "manage", &object).await?;
     if allowed {
         Ok(())
     } else {
@@ -460,6 +473,11 @@ fn home_owner(principal: &Principal) -> Option<Uuid> {
 
 fn folder(id: Uuid) -> ObjectRef {
     ObjectRef::new("files/folder", id)
+}
+
+/// The root folder's global ID, as every node reference uses it.
+fn folder_id(id: Uuid) -> String {
+    crate::tree::global_id(crate::tree::Kind::Folder, id)
 }
 
 fn orphaned_name(name: &str) -> String {
