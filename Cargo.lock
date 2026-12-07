@@ -4014,7 +4014,6 @@ dependencies = [
  "tracing-opentelemetry",
  "tracing-subscriber",
  "url",
- "utoipa",
  "uuid",
 ]
 
@@ -4058,7 +4057,6 @@ dependencies = [
  "nix",
  "object_store",
  "prometheus-client",
- "reqwest",
  "rustls",
  "serde",
  "serde_json",
@@ -4253,7 +4251,6 @@ dependencies = [
  "stube-gateway",
  "stube-identity",
  "stube-sdk",
- "thiserror 2.0.21",
  "tokio",
  "tokio-util",
  "tower",
