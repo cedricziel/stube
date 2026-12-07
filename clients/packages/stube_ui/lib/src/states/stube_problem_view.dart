@@ -13,7 +13,12 @@ import '../theme/tokens.dart';
 /// problem offers one only when its `Retry-After` has passed, counted down on the button.
 class StubeProblemView extends StatefulWidget {
   /// Creates the view; [onRetry] is offered for the problem types that can succeed later.
-  const StubeProblemView({required this.problem, this.onRetry, super.key});
+  const StubeProblemView({
+    required this.problem,
+    this.onRetry,
+    this.now = DateTime.now,
+    super.key,
+  });
 
   /// The problem the server answered.
   final StubeProblem problem;
@@ -21,12 +26,20 @@ class StubeProblemView extends StatefulWidget {
   /// Runs the request again; without it no retry is offered.
   final VoidCallback? onRetry;
 
+  /// Where the countdown reads the time; a test passes a fake.
+  final DateTime Function() now;
+
   @override
   State<StubeProblemView> createState() => _StubeProblemViewState();
 }
 
 class _StubeProblemViewState extends State<StubeProblemView> {
   Timer? _retryAfter;
+
+  /// When the server's `Retry-After` runs out, so a late timer callback cannot stretch it.
+  DateTime? _until;
+
+  /// What is left of the wait.
   Duration _wait = Duration.zero;
 
   @override
@@ -38,7 +51,8 @@ class _StubeProblemViewState extends State<StubeProblemView> {
   @override
   void didUpdateWidget(StubeProblemView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.problem.retryAfter != widget.problem.retryAfter) _startWait();
+    // A new problem starts its own wait, even when it names the same delay.
+    if (!identical(oldWidget.problem, widget.problem)) _startWait();
   }
 
   @override
@@ -49,16 +63,24 @@ class _StubeProblemViewState extends State<StubeProblemView> {
 
   void _startWait() {
     _retryAfter?.cancel();
-    _wait = widget.problem.retryAfter ?? Duration.zero;
-    if (_wait <= Duration.zero) return;
+    _retryAfter = null;
+    final wait = widget.problem.retryAfter ?? Duration.zero;
+    if (wait <= Duration.zero) {
+      // A wait that has already passed, or a nonsensical one, offers the retry at once.
+      _until = null;
+      _wait = Duration.zero;
+      return;
+    }
+    _until = widget.now().add(wait);
+    _wait = wait;
     _retryAfter = Timer.periodic(const Duration(seconds: 1), (timer) {
-      setState(() {
-        _wait -= const Duration(seconds: 1);
-        if (_wait <= Duration.zero) {
-          _wait = Duration.zero;
-          timer.cancel();
-        }
-      });
+      // Read the clock rather than counting ticks: a late callback must not extend the wait.
+      final left = _until!.difference(widget.now());
+      setState(() => _wait = left.isNegative ? Duration.zero : left);
+      if (left <= Duration.zero) {
+        _retryAfter = null;
+        timer.cancel();
+      }
     });
   }
 
