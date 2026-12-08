@@ -133,142 +133,21 @@ pub(crate) async fn authorize_candidates(
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
-    use std::sync::{Mutex, atomic::AtomicUsize};
     use std::time::Duration;
 
     use stube_db::ModuleTxSource;
     use stube_db::households::Households;
     use stube_db::migrate::migrate;
     use stube_db::testing::TestDb;
-    use stube_sdk::authz::{
-        Access, Authz, AuthzError, ListedObjects, ObjectRef, SubjectRef, TupleKey, TupleWrite,
-    };
-    use stube_sdk::{BoxFuture, HouseholdTx, Principal, PrincipalKind, Scopes, TxScope, TxSource};
+    use stube_sdk::authz::ListedObjects;
+    use stube_sdk::{HouseholdTx, Principal, PrincipalKind, Scopes, TxScope, TxSource};
     use time::OffsetDateTime;
     use uuid::Uuid;
 
     use crate::query::Candidate;
+    use crate::testing::Grants;
 
     use super::authorize_candidates;
-
-    #[derive(Default)]
-    struct StubAuthz {
-        grants: Mutex<BTreeMap<Uuid, bool>>,
-        listing: Mutex<Option<ListedObjects>>,
-        checked: AtomicUsize,
-        batch_sizes: Mutex<Vec<usize>>,
-    }
-
-    impl StubAuthz {
-        fn grant(&self, id: Uuid, allowed: bool) {
-            self.grants.lock().unwrap().insert(id, allowed);
-        }
-
-        fn listing(&self, listed: ListedObjects) {
-            *self.listing.lock().unwrap() = Some(listed);
-        }
-
-        fn checked(&self) -> usize {
-            self.checked.load(std::sync::atomic::Ordering::SeqCst)
-        }
-
-        fn batch_sizes(&self) -> Vec<usize> {
-            self.batch_sizes.lock().unwrap().clone()
-        }
-    }
-
-    fn unsupported<'a, T: Send + 'a>() -> BoxFuture<'a, Result<T, AuthzError>> {
-        Box::pin(async { Err(AuthzError::Forbidden) })
-    }
-
-    impl Authz for StubAuthz {
-        fn check<'a>(
-            &'a self,
-            _: &'a mut HouseholdTx,
-            _: &'a Principal,
-            _: &'a str,
-            _: &'a ObjectRef,
-        ) -> BoxFuture<'a, Result<bool, AuthzError>> {
-            unsupported()
-        }
-
-        fn check_batch<'a>(
-            &'a self,
-            _: &'a mut HouseholdTx,
-            _: &'a Principal,
-            _: &'a str,
-            objects: &'a [ObjectRef],
-        ) -> BoxFuture<'a, Result<Vec<bool>, AuthzError>> {
-            Box::pin(async move {
-                self.checked
-                    .fetch_add(objects.len(), std::sync::atomic::Ordering::SeqCst);
-                self.batch_sizes.lock().unwrap().push(objects.len());
-                let grants = self.grants.lock().unwrap();
-                Ok(objects
-                    .iter()
-                    .map(|object| grants.get(&object.id).copied().unwrap_or(false))
-                    .collect())
-            })
-        }
-
-        fn access<'a>(
-            &'a self,
-            _: &'a mut HouseholdTx,
-            _: &'a Principal,
-            _: &'a str,
-            _: &'a ObjectRef,
-        ) -> BoxFuture<'a, Result<Access, AuthzError>> {
-            unsupported()
-        }
-
-        fn list_objects<'a>(
-            &'a self,
-            _: &'a mut HouseholdTx,
-            _: &'a Principal,
-            _: &'a str,
-            _: &'a str,
-            _: Option<&'a str>,
-            _: u16,
-        ) -> BoxFuture<'a, Result<ListedObjects, AuthzError>> {
-            let page = self.listing.lock().unwrap().take().unwrap_or_default();
-            Box::pin(async move { Ok(page) })
-        }
-
-        fn list_subjects<'a>(
-            &'a self,
-            _: &'a mut HouseholdTx,
-            _: &'a ObjectRef,
-            _: &'a str,
-        ) -> BoxFuture<'a, Result<Vec<SubjectRef>, AuthzError>> {
-            unsupported()
-        }
-
-        fn write<'a>(
-            &'a self,
-            _: &'a mut HouseholdTx,
-            _: &'a Principal,
-            _: &'a [TupleWrite],
-            _: &'a [TupleKey],
-        ) -> BoxFuture<'a, Result<(), AuthzError>> {
-            unsupported()
-        }
-
-        fn remove_object<'a>(
-            &'a self,
-            _: &'a mut HouseholdTx,
-            _: &'a Principal,
-            _: &'a ObjectRef,
-        ) -> BoxFuture<'a, Result<(), AuthzError>> {
-            unsupported()
-        }
-
-        fn acl_epoch<'a>(
-            &'a self,
-            _: &'a mut HouseholdTx,
-        ) -> BoxFuture<'a, Result<u64, AuthzError>> {
-            unsupported()
-        }
-    }
 
     async fn transaction() -> (TestDb, HouseholdTx, Principal) {
         let test_db = TestDb::new().await.unwrap();
@@ -310,7 +189,7 @@ mod tests {
 
     async fn authorize(
         tx: &mut HouseholdTx,
-        authz: &StubAuthz,
+        authz: &Grants,
         principal: &Principal,
         lists: &[Vec<Candidate>],
     ) -> Vec<Vec<Candidate>> {
@@ -322,7 +201,7 @@ mod tests {
     #[tokio::test]
     async fn prefilter_switches_after_crossing_threshold() {
         let (_db, mut tx, principal) = transaction().await;
-        let authz = StubAuthz::default();
+        let authz = Grants::default();
         authz.listing(ListedObjects::page(
             vec![Uuid::from_u128(10), Uuid::from_u128(11)],
             None,
@@ -338,7 +217,7 @@ mod tests {
     #[tokio::test]
     async fn hidden_document_not_returned() {
         let (_db, mut tx, principal) = transaction().await;
-        let authz = StubAuthz::default();
+        let authz = Grants::default();
         authz.grant(Uuid::from_u128(2), true);
         let lists = vec![vec![candidate(1), candidate(2)]];
 
@@ -350,7 +229,7 @@ mod tests {
     #[tokio::test]
     async fn revoked_share_hides_document_without_resubmit() {
         let (_db, mut tx, principal) = transaction().await;
-        let authz = StubAuthz::default();
+        let authz = Grants::default();
         let document = candidate(3);
         let lists = vec![vec![document.clone()]];
         authz.grant(document.object_id, true);
@@ -367,7 +246,7 @@ mod tests {
     #[tokio::test]
     async fn hidden_matches_do_not_reorder_visible_results_in_both_modes() {
         let (_db, mut tx, principal) = transaction().await;
-        let authz = StubAuthz::default();
+        let authz = Grants::default();
         for id in [2, 3, 5, 6] {
             authz.grant(Uuid::from_u128(id), true);
         }
@@ -386,7 +265,7 @@ mod tests {
     #[tokio::test]
     async fn post_filter_checks_whole_window() {
         let (_db, mut tx, principal) = transaction().await;
-        let authz = StubAuthz::default();
+        let authz = Grants::default();
         authz.grant(Uuid::from_u128(1_500), true);
         let candidates = (1_u128..=1_500).map(candidate).collect();
 
@@ -400,7 +279,7 @@ mod tests {
     #[tokio::test]
     async fn post_filter_response_meets_floor() {
         let (_db, mut tx, principal) = transaction().await;
-        let authz = StubAuthz::default();
+        let authz = Grants::default();
         let started = std::time::Instant::now();
 
         authorize_candidates(

@@ -190,6 +190,7 @@ pub(crate) fn shared_services(
         &metrics,
         search_config,
         Arc::clone(&authz),
+        Arc::clone(&household_modules),
     ));
     let export_modules = modules
         .iter()
@@ -462,7 +463,12 @@ mod tests {
             store.clone();
         let shared_metrics = SharedMetrics::default();
         let contributions = Arc::new(collected.contributions);
-        let search = test_search(&db, &contributions, &shared_metrics);
+        let search = test_search(
+            &db,
+            &contributions,
+            &shared_metrics,
+            Arc::clone(&household_modules),
+        );
         let objects = crate::objects::Api::new(
             Arc::clone(&contributions),
             Arc::clone(&household_modules),
@@ -576,6 +582,7 @@ mod tests {
         db: &stube_db::Db,
         contributions: &stube_sdk::AllContributions,
         metrics: &SharedMetrics,
+        household_modules: Arc<dyn stube_sdk::household_modules::HouseholdModules>,
     ) -> Arc<stube_search::SearchService> {
         Arc::new(stube_search::SearchService::new(
             db.clone(),
@@ -584,6 +591,7 @@ mod tests {
             metrics,
             &stube_search::SearchConfig::default(),
             Arc::new(NoAuthz),
+            household_modules,
         ))
     }
 
@@ -763,7 +771,12 @@ mod tests {
             store.clone();
         let shared_metrics = SharedMetrics::default();
         let contributions = Arc::new(collected.contributions);
-        let search = test_search(&db, &contributions, &shared_metrics);
+        let search = test_search(
+            &db,
+            &contributions,
+            &shared_metrics,
+            Arc::clone(&household_modules),
+        );
         let objects = crate::objects::Api::new(
             Arc::clone(&contributions),
             Arc::clone(&household_modules),
