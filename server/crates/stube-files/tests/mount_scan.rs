@@ -426,6 +426,15 @@ async fn watch_limit_falls_back_to_periodic_and_sets_metric() {
     // The attachment still shows up for the periodic schedule, which is the fallback.
     assert_eq!(world.state_of(missing).await, "unavailable");
 
+    // A retry against a root that is still absent does not clear the degraded state or
+    // its gauge.
+    let scope = TxScope::for_job(world.household, "files.watch");
+    stube_files::watch::arm_household(&world.ctx, &scope)
+        .await
+        .unwrap();
+    assert!(stube_files::watch::is_degraded(missing));
+    assert_eq!(stube_files::watch::degraded_value(missing), 1);
+
     // Recovery on a valid root resets the gauge, and a later failure sets it again.
     stube_files::watch::degrade_for_test(&world.ctx, world.mount);
     assert_eq!(stube_files::watch::degraded_value(world.mount), 1);
@@ -534,6 +543,66 @@ async fn a_watched_move_between_directories_keeps_the_id_and_moved_event() {
         world.events.of_type(FILE_DELETED).len(),
         0,
         "a move is not a delete and a create"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_watched_rename_keeps_the_id_through_the_queue() {
+    let world = World::new().await;
+    world.write("one/a.txt", b"moved");
+    world.write("two/keep.txt", b"kept");
+    world.scan().await;
+    let before = world.row("one/a.txt").await.unwrap().0;
+
+    std::fs::rename(world.host("one/a.txt"), world.host("two/a.txt")).unwrap();
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        if !stube_files::watch::pending(world.household).is_empty() {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "no watcher recorded the rename within a minute"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    stube_files::scan::periodic(&world.ctx, &world.scope())
+        .await
+        .unwrap();
+    let requests = world.jobs.of_kind(SCAN_JOB);
+    let queued: Vec<serde_json::Value> = requests
+        .iter()
+        .filter_map(|request| serde_json::from_str::<serde_json::Value>(&request.payload).ok())
+        .filter(|payload| payload["mount"] == world.mount.to_string())
+        .collect();
+    assert!(!queued.is_empty(), "the drain queued a scan");
+    for payload in queued {
+        let dir = payload["dir"].as_str();
+        stube_files::scan::scan_attachment(&world.ctx, &world.scope(), world.mount, dir)
+            .await
+            .unwrap();
+    }
+
+    assert_eq!(
+        world.row("two/a.txt").await.unwrap().0,
+        before,
+        "the watched move keeps its row"
+    );
+    assert_eq!(
+        world.events.of_type(FILE_DELETED).len(),
+        0,
+        "a paired rename is not a delete"
+    );
+    assert!(
+        world
+            .events
+            .of_type(FILE_MOVED)
+            .iter()
+            .any(|event| path_of(event).ends_with("two/a.txt")),
+        "{:?}",
+        world.events.published()
     );
 }
 

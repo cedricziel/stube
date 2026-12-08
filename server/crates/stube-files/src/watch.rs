@@ -61,6 +61,9 @@ struct Armed {
     pending: BTreeMap<(HouseholdId, Uuid), BTreeMap<String, u64>>,
     /// The next revision a record gets.
     revision: u64,
+    /// The sequence of platform failures, by attachment; an attempt compares the value it
+    /// saw at its start with the value at insertion.
+    failures: BTreeMap<String, u64>,
     metric: Option<Degraded>,
 }
 
@@ -115,14 +118,13 @@ pub async fn arm_household(ctx: &ModuleCtx, scope: &TxScope) -> Result<(), Probl
 fn arm_one(ctx: &ModuleCtx, household: HouseholdId, mount: Uuid, config_id: &str, root: &Path) {
     let key = (household, mount);
     let global = mount_global(mount);
-    {
-        let mut guard = armed().lock().unwrap_or_else(PoisonError::into_inner);
+    let seen_failures = {
+        let guard = armed().lock().unwrap_or_else(PoisonError::into_inner);
         if guard.watchers.contains_key(&key) {
             return;
         }
-        // This attempt is the recovery: a failure re-marks it.
-        guard.degraded.remove(&global);
-    }
+        guard.failures.get(&global).copied().unwrap_or(0)
+    };
     let (tx, rx) = std::sync::mpsc::channel();
     // The thread reports that its loop started; a degradation seen before this point means
     // the startup failed and must not be cleared by the insertion below.
@@ -172,10 +174,12 @@ fn arm_one(ctx: &ModuleCtx, household: HouseholdId, mount: Uuid, config_id: &str
     // A root that came back, or a limit that lifted, recovers the mount. The check, the
     // insertion and the gauge share the lock with `degrade`, so the two cannot reorder.
     let mut guard = armed().lock().unwrap_or_else(PoisonError::into_inner);
-    if guard.degraded.contains(&global) {
+    // A platform failure during startup bumped the sequence; this attempt failed too.
+    if guard.failures.get(&global).copied().unwrap_or(0) != seen_failures {
         return;
     }
     guard.watchers.insert(key, Running(watcher));
+    guard.degraded.remove(&global);
     if let Some(family) = &guard.metric {
         family
             .get_or_create(&vec![("mount".to_owned(), global)])

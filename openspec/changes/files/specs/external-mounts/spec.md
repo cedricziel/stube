@@ -69,7 +69,7 @@ A principal holding `core/household#manage` and `edit` on a folder can list the 
 
 ### Requirement: Scanning
 
-A scan job SHALL reconcile rows with the disk: new entries become `files/file` or `files/folder` rows pointing at their relative path (no blob) with `created` events; changed size, modification time or inode yield `updated` events with a higher `content_version`; an inode seen at a new path yields `moved`; entries no longer present are deleted with `deleted` events, subject to the loss rules. A move SHALL be recognised by device and inode across the whole mount, so a targeted scan that covers only one end of a move cannot preserve its row; the next scan of a common ancestor or a full scan does. Each transaction SHALL write at most 500 rows and a retried scan SHALL resume where it stopped.
+A scan job SHALL reconcile rows with the disk: new entries become `files/file` or `files/folder` rows pointing at their relative path (no blob) with `created` events; changed size, modification time or inode yield `updated` events with a higher `content_version`; an inode seen at a new path yields `moved`; entries no longer present are deleted with `deleted` events, subject to the loss rules. Each transaction SHALL write at most 500 rows and a retried scan SHALL resume where it stopped.
 
 #### Scenario: Edited file
 

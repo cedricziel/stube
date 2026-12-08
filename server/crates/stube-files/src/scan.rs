@@ -717,16 +717,17 @@ async fn refusal(ctx: &ModuleCtx, scope: &TxScope, mount: Uuid) -> Problem {
 
 /// Whether `generation` still owns `mount`'s scan.
 async fn owns(tx: &mut HouseholdTx, mount: Uuid, generation: i64) -> Result<bool, Problem> {
-    sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM m_files.mounts \
-         WHERE household_id = core.current_household() AND id = $1 \
-           AND scan_generation = $2 AND state = 'scanning')",
+    // The row lock is held to the transaction's commit, so a takeover (`start_scan`)
+    // cannot slip between this check and the batch's writes.
+    let row: Option<(i64, String)> = sqlx::query_as(
+        "SELECT scan_generation, state FROM m_files.mounts \
+         WHERE household_id = core.current_household() AND id = $1 FOR UPDATE",
     )
     .bind(mount)
-    .bind(generation)
-    .fetch_one(tx.conn())
+    .fetch_optional(tx.conn())
     .await
-    .map_err(|error| Problem::internal(&error))
+    .map_err(|error| Problem::internal(&error))?;
+    Ok(row.is_some_and(|(owns, state)| owns == generation && state == "scanning"))
 }
 
 /// The failure of a scan whose generation a newer attempt took over.
@@ -1190,10 +1191,9 @@ async fn reconcile_folder_descendants(
 ) -> Result<(), Problem> {
     loop {
         let mut tx = ctx.begin(scope).await?;
-        if let Err(error) = fence(&mut tx, batch).await {
-            tx.rollback().await?;
-            return Err(error);
-        }
+        // No fence here: this runs inside `write_children`'s transaction, which already
+        // holds the mount row lock; taking it again in this nested transaction would
+        // deadlock against the caller.
         let rows: Vec<(String, Uuid)> = sqlx::query_as(
             "WITH descendants AS ( \
                SELECT id, ext_path FROM m_files.nodes \
