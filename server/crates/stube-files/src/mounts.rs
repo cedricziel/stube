@@ -622,6 +622,12 @@ pub async fn attach(
     let mut tx = ctx.begin(&scope).await?;
     let item = attach_in(ctx, &mut tx, principal, parent, name, &config_id, &mount).await?;
     tx.commit().await?;
+    // Armed after the commit: a rollback must not leave a watcher on a root no attachment
+    // points at. A failure here must not fail the request — the attachment and its first
+    // scan are already committed, and a 5xx would make the retry answer `already-attached`.
+    if let Err(error) = crate::watch::arm_household(ctx, &scope).await {
+        tracing::warn!(problem = %error.type_uri(), "arming the mount watchers after attach failed");
+    }
     Ok(item)
 }
 

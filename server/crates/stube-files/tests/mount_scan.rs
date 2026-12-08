@@ -135,6 +135,69 @@ impl World {
         format!("stube:files:mount:{mount}")
     }
 
+    /// The generation of `mount`'s last full scan, from its stored report.
+    async fn generation(&self) -> i64 {
+        let mut tx = common::begin(self.db.db(), self.household).await;
+        let generation: i64 = sqlx::query_scalar(
+            "SELECT (last_scan->>'generation')::bigint FROM m_files.mounts \
+             WHERE household_id = core.current_household() AND id = $1",
+        )
+        .bind(self.mount)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        generation
+    }
+
+    /// Marks `mount` `scanning` at `generation` with a live lease, as a takeover would.
+    async fn take_over(&self, generation: i64) {
+        let mut tx = common::begin(self.db.db(), self.household).await;
+        sqlx::query(
+            "UPDATE m_files.mounts SET state = 'scanning', scan_generation = $2, \
+               scan_lease_until = now() + interval '5 minutes' \
+             WHERE household_id = core.current_household() AND id = $1",
+        )
+        .bind(self.mount)
+        .bind(generation)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    /// Leaves `mount` `scanning` with a lease that already lapsed, as a crashed attempt
+    /// would.
+    async fn expire_lease(&self, mount: Uuid) {
+        let mut tx = common::begin(self.db.db(), self.household).await;
+        sqlx::query(
+            "UPDATE m_files.mounts SET state = 'scanning', \
+               scan_generation = scan_generation + 1, \
+               scan_lease_until = now() - interval '1 minute' \
+             WHERE household_id = core.current_household() AND id = $1",
+        )
+        .bind(mount)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    /// Holds `mount`'s scan lease for five minutes, as a running attempt does.
+    async fn hold_lease(&self, mount: Uuid) {
+        let mut tx = common::begin(self.db.db(), self.household).await;
+        sqlx::query(
+            "UPDATE m_files.mounts SET state = 'scanning', \
+               scan_lease_until = now() + interval '5 minutes' \
+             WHERE household_id = core.current_household() AND id = $1",
+        )
+        .bind(mount)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
     /// Sets `mount`'s state.
     async fn set_state(&self, mount: Uuid, state: &str) {
         let mut tx = common::begin(self.db.db(), self.household).await;
@@ -272,6 +335,12 @@ impl World {
     }
 }
 
+impl Drop for World {
+    fn drop(&mut self) {
+        stube_files::watch::disarm(self.household);
+    }
+}
+
 /// One external row.
 type Row = (
     Uuid,
@@ -292,6 +361,216 @@ fn path_of(event: &stube_sdk::events::NewEvent) -> String {
     data["path"].as_str().unwrap_or_default().to_owned()
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn new_file_appears_within_a_minute_with_inotify() {
+    let world = World::new().await;
+    world.write("photos/new.jpg", &[0xff, 0xd8, 0xff, 0xe0, 1]);
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        let recorded = stube_files::watch::pending(world.household);
+        if recorded
+            .iter()
+            .any(|(mount, dir, _)| *mount == world.mount && dir == "photos")
+        {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "no watcher recorded the directory by the next tick: {recorded:?}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+
+    // The household's periodic tick turns the record into a targeted scan, and the scan
+    // finds the file.
+    let before = world.jobs.of_kind(SCAN_JOB).len();
+    let queued = stube_files::scan::periodic(&world.ctx, &world.scope())
+        .await
+        .unwrap();
+    assert!(queued >= 1);
+    let requests = world.jobs.of_kind(SCAN_JOB);
+    assert!(
+        requests[before..]
+            .iter()
+            .any(|request| request.payload.contains("photos")),
+        "{requests:?}"
+    );
+    let report =
+        stube_files::scan::scan_attachment(&world.ctx, &world.scope(), world.mount, Some("photos"))
+            .await
+            .unwrap();
+    // The targeted walk starts at `photos`, so it creates that folder too when the first
+    // full scan has not run yet.
+    assert!(report.created >= 1, "{report:?}");
+    assert!(world.row("photos/new.jpg").await.is_some());
+    let created = world.events.of_type(FILE_CREATED);
+    assert!(
+        created
+            .iter()
+            .any(|event| path_of(event).ends_with("photos/new.jpg")),
+        "{:?}",
+        world.events.published()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn watch_limit_falls_back_to_periodic_and_sets_metric() {
+    let world = World::new().await;
+    // `missing` points at a path that is not there, so its watcher cannot start; the
+    // attachment keeps working through the periodic scan instead.
+    let body = serde_json::json!({
+        "config_id": "missing",
+        "parent": format!("stube:files:folder:{}", world.root),
+        "name": "Missing",
+    })
+    .to_string();
+    let (status, item) = call(
+        world.app(&world.owner),
+        Method::POST,
+        "/api/files/v1/mounts",
+        "test",
+        Some("\"attach-watch-falls-back\""),
+        Some(&body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{item}");
+    let missing: Uuid = item["id"]
+        .as_str()
+        .unwrap()
+        .rsplit(':')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+
+    // A root that is not there yet is not a degradation: the recovery check arms the
+    // watcher when it returns.
+    assert!(!stube_files::watch::is_degraded(missing));
+    assert!(!stube_files::watch::is_armed(world.household, missing));
+
+    // A platform that refuses the watch degrades the attachment and sets the gauge.
+    stube_files::watch::degrade_for_test(&world.ctx, missing);
+    assert!(stube_files::watch::is_degraded(missing));
+    assert_eq!(stube_files::watch::degraded_value(missing), 1);
+    assert!(!stube_files::watch::is_armed(world.household, missing));
+    // The attachment still shows up for the periodic schedule, which is the fallback.
+    assert_eq!(world.state_of(missing).await, "unavailable");
+
+    // A retry against a root that is still absent does not clear the degraded state or
+    // its gauge.
+    let scope = TxScope::for_job(world.household, "files.watch");
+    stube_files::watch::arm_household(&world.ctx, &scope)
+        .await
+        .unwrap();
+    assert!(stube_files::watch::is_degraded(missing));
+    assert_eq!(stube_files::watch::degraded_value(missing), 1);
+
+    // Recovery on a valid root resets the gauge, and a later failure sets it again.
+    stube_files::watch::degrade_for_test(&world.ctx, world.mount);
+    assert_eq!(stube_files::watch::degraded_value(world.mount), 1);
+    let scope = TxScope::for_job(world.household, "files.watch");
+    stube_files::watch::disarm(world.household);
+    stube_files::watch::arm_household(&world.ctx, &scope)
+        .await
+        .unwrap();
+    assert!(!stube_files::watch::is_degraded(world.mount));
+    assert_eq!(stube_files::watch::degraded_value(world.mount), 0);
+
+    // A later failure sets both again.
+    stube_files::watch::degrade_for_test(&world.ctx, world.mount);
+    assert!(stube_files::watch::is_degraded(world.mount));
+    assert_eq!(stube_files::watch::degraded_value(world.mount), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn watcher_rearms_after_module_enabled() {
+    let world = World::new().await;
+    assert!(stube_files::watch::is_armed(world.household, world.mount));
+
+    stube_files::watch::disarm(world.household);
+    assert!(!stube_files::watch::is_armed(world.household, world.mount));
+
+    let scope = TxScope::for_job(world.household, "files.watch");
+    stube_files::watch::arm_household(&world.ctx, &scope)
+        .await
+        .unwrap();
+
+    assert!(stube_files::watch::is_armed(world.household, world.mount));
+    assert!(stube_files::watch::is_armed(world.household, world.fresh));
+
+    // The lifecycle subscriber is contributed for both events.
+    let contributions = common::contributions();
+    let subscriber = contributions
+        .get::<stube_sdk::events::EventSubscriber>()
+        .find(|(_, subscriber)| subscriber.name == "files.watcher")
+        .expect("Files watches its own enablement");
+    assert!(
+        subscriber
+            .1
+            .patterns
+            .contains(&"dev.stube.core.module.enabled".to_owned()),
+        "{:?}",
+        subscriber.1.patterns
+    );
+    assert!(
+        subscriber
+            .1
+            .patterns
+            .contains(&"dev.stube.core.module.disabled".to_owned()),
+        "{:?}",
+        subscriber.1.patterns
+    );
+}
+
+/// Delivers a core lifecycle event for `module` to the Files watcher subscriber.
+async fn deliver_lifecycle(world: &World, type_: &str, module: &str) {
+    let tx = common::begin(world.db.db(), world.household).await;
+    let mut delivery = stube_sdk::events::DeliveryTx::household(tx);
+    let envelope = stube_sdk::events::EventEnvelope::new(
+        stube_sdk::events::EventId::new(),
+        world.household,
+        "core",
+        type_,
+        format!("stube:core:household:{}", world.household.uuid())
+            .parse()
+            .unwrap(),
+        serde_json::json!({ "module": module }),
+        time::OffsetDateTime::now_utc(),
+    );
+    stube_sdk::events::EventHandler::handle(&stube_files::watch::Rearm, &mut delivery, &envelope)
+        .await
+        .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn watcher_rearms_on_the_lifecycle_delivery() {
+    let world = World::new().await;
+    // The subscriber handler reads the process context `Files::start` installs.
+    stube_sdk::Module::start(&stube_files::Files, world.ctx.clone())
+        .await
+        .unwrap();
+    stube_files::watch::disarm(world.household);
+    assert!(!stube_files::watch::is_armed(world.household, world.mount));
+
+    deliver_lifecycle(&world, "dev.stube.core.module.enabled", "files").await;
+    assert!(stube_files::watch::is_armed(world.household, world.mount));
+
+    // Another module's enable leaves Files' watchers alone.
+    stube_files::watch::disarm(world.household);
+    deliver_lifecycle(&world, "dev.stube.core.module.enabled", "photos").await;
+    assert!(!stube_files::watch::is_armed(world.household, world.mount));
+
+    // A Files disable stops them.
+    let scope = TxScope::for_job(world.household, "files.watch");
+    stube_files::watch::arm_household(&world.ctx, &scope)
+        .await
+        .unwrap();
+    assert!(stube_files::watch::is_armed(world.household, world.mount));
+    deliver_lifecycle(&world, "dev.stube.core.module.disabled", "files").await;
+    assert!(!stube_files::watch::is_armed(world.household, world.mount));
+}
+
 #[test]
 fn periodic_scan_schedule_is_contributed() {
     let contributions = common::contributions();
@@ -301,7 +580,252 @@ fn periodic_scan_schedule_is_contributed() {
         .find(|(_, job)| job.kind == stube_files::scan::PERIODIC_JOB)
         .expect("Files schedules the periodic scan");
     assert!(schedule.1.per_household);
-    assert_eq!(schedule.1.cron, "*/5 * * * *");
+    assert_eq!(schedule.1.cron, "*/1 * * * *");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_scan_waits_for_the_attempt_holding_the_lease() {
+    let world = World::new().await;
+    world.hold_lease(world.mount).await;
+
+    let scan =
+        stube_files::scan::scan_attachment(&world.ctx, &world.scope(), world.mount, None).await;
+
+    let error = scan.expect_err("a second attempt must not start");
+    assert_eq!(error.type_uri(), "urn:stube:problem:files:scan-busy");
+    assert_eq!(
+        world.state_of(world.mount).await,
+        "scanning",
+        "the running attempt keeps its state"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_watched_move_between_directories_keeps_the_id_and_moved_event() {
+    let world = World::new().await;
+    world.write("one/a.txt", b"moved");
+    world.scan().await;
+    let before = world.row("one/a.txt").await.unwrap().0;
+
+    std::fs::create_dir_all(world.host("two")).unwrap();
+    std::fs::rename(world.host("one/a.txt"), world.host("two/a.txt")).unwrap();
+    // What the watcher queues for a rename that names both ends: their common ancestor.
+    stube_files::scan::scan_attachment(&world.ctx, &world.scope(), world.mount, None)
+        .await
+        .unwrap();
+
+    assert_eq!(world.row("two/a.txt").await.unwrap().0, before, "same row");
+    let moved = world.events.of_type(FILE_MOVED);
+    assert!(
+        moved
+            .iter()
+            .any(|event| path_of(event).ends_with("two/a.txt")),
+        "{:?}",
+        world.events.published()
+    );
+    assert_eq!(
+        world.events.of_type(FILE_DELETED).len(),
+        0,
+        "a move is not a delete and a create"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_watched_rename_keeps_the_id_through_the_queue() {
+    let world = World::new().await;
+    world.write("one/a.txt", b"moved");
+    world.write("two/keep.txt", b"kept");
+    world.scan().await;
+    let before = world.row("one/a.txt").await.unwrap().0;
+    // Let the setup writes' debounce flush, then drop their records; only the rename may
+    // be pending from here on.
+    std::thread::sleep(std::time::Duration::from_millis(2600));
+    let setup = stube_files::watch::pending(world.household);
+    stube_files::watch::forget(world.household, &setup);
+
+    std::fs::rename(world.host("one/a.txt"), world.host("two/a.txt")).unwrap();
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        let recorded = stube_files::watch::pending(world.household);
+        if !recorded.is_empty() {
+            assert!(
+                recorded.iter().all(|(mount, dir, _)| *mount == world.mount
+                    && (dir.is_empty() || dir == "one" || dir == "two")),
+                "the rename is recorded inside the mount: {recorded:?}"
+            );
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "no watcher recorded the rename within a minute"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    let before_requests = world.jobs.of_kind(SCAN_JOB).len();
+    stube_files::scan::periodic(&world.ctx, &world.scope())
+        .await
+        .unwrap();
+    let requests = world.jobs.of_kind(SCAN_JOB);
+    let queued: Vec<Value> = requests[before_requests.min(requests.len())..]
+        .iter()
+        .filter_map(|request| serde_json::from_str::<Value>(&request.payload).ok())
+        .filter(|payload| payload["mount"] == world.mount.to_string())
+        .collect();
+    assert!(!queued.is_empty(), "the drain queued a scan");
+    assert!(
+        queued.iter().any(|payload| payload["dir"].is_null()),
+        "two pending directories coalesce into one scan of their common ancestor: {queued:?}"
+    );
+    for payload in queued {
+        let dir = payload["dir"].as_str();
+        stube_files::scan::scan_attachment(&world.ctx, &world.scope(), world.mount, dir)
+            .await
+            .unwrap();
+    }
+
+    assert_eq!(
+        world.row("two/a.txt").await.unwrap().0,
+        before,
+        "the watched move keeps its row"
+    );
+    assert_eq!(
+        world.events.of_type(FILE_DELETED).len(),
+        0,
+        "a paired rename is not a delete"
+    );
+    assert!(
+        world
+            .events
+            .of_type(FILE_MOVED)
+            .iter()
+            .any(|event| path_of(event).ends_with("two/a.txt")),
+        "{:?}",
+        world.events.published()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_takeover_waits_for_the_fenced_transaction() {
+    let world = World::new().await;
+    // A fenced batch holds the mount row; a takeover cannot change the generation.
+    let mut holder = common::begin(world.db.db(), world.household).await;
+    sqlx::query(
+        "SELECT scan_generation FROM m_files.mounts \
+         WHERE household_id = core.current_household() AND id = $1 FOR UPDATE",
+    )
+    .bind(world.mount)
+    .execute(holder.conn())
+    .await
+    .unwrap();
+    let mut takeover = common::begin(world.db.db(), world.household).await;
+    let blocked = sqlx::query(
+        "SELECT scan_generation FROM m_files.mounts \
+         WHERE household_id = core.current_household() AND id = $1 FOR UPDATE NOWAIT",
+    )
+    .bind(world.mount)
+    .execute(takeover.conn())
+    .await;
+    let error = blocked.expect_err("the takeover must wait for the fence");
+    assert_eq!(
+        error
+            .as_database_error()
+            .and_then(sqlx::error::DatabaseError::code)
+            .as_deref(),
+        Some("55P03"),
+        "{error}"
+    );
+    takeover.rollback().await.unwrap();
+    holder.commit().await.unwrap();
+
+    // Once the fenced transaction commits, the takeover proceeds.
+    let mut takeover = common::begin(world.db.db(), world.household).await;
+    sqlx::query(
+        "SELECT scan_generation FROM m_files.mounts \
+         WHERE household_id = core.current_household() AND id = $1 FOR UPDATE NOWAIT",
+    )
+    .bind(world.mount)
+    .execute(takeover.conn())
+    .await
+    .expect("the lock is free");
+    takeover.commit().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_expired_lease_takeover_waits_for_the_fenced_scan() {
+    let world = World::new().await;
+    world.write("data/a.txt", b"a");
+    world.scan().await;
+    let generation = world.generation().await;
+    world.expire_lease(world.mount).await;
+
+    // An active attempt holds the mount row in a fenced transaction.
+    let holder = stube_files::scan::hold_fence_for_test(
+        &world.ctx,
+        &world.scope(),
+        world.mount,
+        generation + 1,
+    )
+    .await
+    .unwrap();
+    let mut takeover = tokio::spawn(async move { world.scan().await });
+    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(300), &mut takeover)
+            .await
+            .is_err(),
+        "the takeover must wait for the fenced transaction"
+    );
+    holder.commit().await.unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(10), takeover)
+        .await
+        .expect("the takeover proceeds once the fence commits")
+        .expect("the scan succeeds");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_superseded_attempt_writes_nothing() {
+    let world = World::new().await;
+    world.write("data/a.txt", b"a");
+    world.scan().await;
+    let generation = world.generation().await;
+
+    // A newer attempt takes the lease and bumps the generation while the old one is live.
+    world.take_over(generation + 1).await;
+    world.write("data/b.txt", b"b");
+
+    let result = stube_files::scan::scan_with_generation(
+        &world.ctx,
+        &world.scope(),
+        world.mount,
+        Some("data"),
+        generation,
+    )
+    .await;
+
+    let error = result.expect_err("the superseded attempt must stop");
+    assert_eq!(error.type_uri(), "urn:stube:problem:files:scan-superseded");
+    assert!(
+        world.row("data/b.txt").await.is_none(),
+        "the stale attempt must not insert"
+    );
+    assert_eq!(
+        world.state_of(world.mount).await,
+        "scanning",
+        "the takeover keeps the mount"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_expired_lease_allows_a_new_attempt() {
+    let world = World::new().await;
+    world.expire_lease(world.mount).await;
+
+    let report =
+        stube_files::scan::scan_attachment(&world.ctx, &world.scope(), world.mount, None).await;
+
+    assert!(report.is_ok(), "{report:?}");
+    assert_eq!(world.state_of(world.mount).await, "ready");
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -49,8 +49,12 @@ const BATCH: usize = 499;
 /// The jobs a scan runs.
 #[must_use]
 pub fn job_kinds() -> Vec<JobKind> {
+    let mut scan = JobKind::typed(scan_job).lease(Duration::from_secs(300));
+    // A targeted scan that arrives while another attempt runs retries until that
+    // attempt's lease lapses or it finishes.
+    scan.max_attempts = 30;
     vec![
-        JobKind::typed(scan_job).lease(Duration::from_secs(300)),
+        scan,
         JobKind::typed(periodic_job).lease(Duration::from_secs(60)),
     ]
 }
@@ -79,6 +83,16 @@ impl ScanPayload {
     #[must_use]
     pub const fn mount(mount: Uuid) -> Self {
         Self { mount, dir: None }
+    }
+
+    /// One directory `dir` of `mount`, as a watcher reports it. The mount root (`""`) is a
+    /// full scan, so it shares the periodic scan's deduplication.
+    #[must_use]
+    pub fn mount_dir(mount: Uuid, dir: &str) -> Self {
+        Self {
+            mount,
+            dir: (!dir.is_empty()).then(|| dir.to_owned()),
+        }
     }
 
     /// The enqueue request, deduplicated per attachment and scope; a directory named `*`
@@ -151,6 +165,20 @@ async fn scan_job(job: JobCtx, payload: ScanPayload) -> JobOutcome {
             JobOutcome::Done
         }
         Err(problem) => {
+            if problem.type_uri() == "urn:stube:problem:files:scan-superseded" {
+                // A newer attempt owns the mount. Retry this job's own scope under a fresh
+                // generation: the newer attempt may not have covered it.
+                return JobOutcome::Retry {
+                    after: Some(Duration::from_secs(30)),
+                    code: error_code("scan-superseded"),
+                };
+            }
+            if problem.type_uri() == "urn:stube:problem:files:scan-busy" {
+                return JobOutcome::Retry {
+                    after: Some(Duration::from_secs(60)),
+                    code: error_code("scan-busy"),
+                };
+            }
             tracing::warn!(mount = %payload.mount, problem = ?problem, "scan failed");
             JobOutcome::Retry {
                 after: None,
@@ -162,13 +190,22 @@ async fn scan_job(job: JobCtx, payload: ScanPayload) -> JobOutcome {
 
 /// Marks `mount` `ready` again after a failed attempt, unless another attempt or a state
 /// change took it over.
-async fn release(ctx: &ModuleCtx, scope: &TxScope, mount: Uuid) -> Result<(), Problem> {
+async fn release(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    mount: Uuid,
+    generation: i64,
+) -> Result<(), Problem> {
     let mut tx = ctx.begin(scope).await?;
+    // Fenced on the attempt's generation: a newer attempt that took over an expired lease
+    // keeps its state and lease.
     sqlx::query(
-        "UPDATE m_files.mounts SET state = 'ready' \
-         WHERE household_id = core.current_household() AND id = $1 AND state = 'scanning'",
+        "UPDATE m_files.mounts SET state = 'ready', scan_lease_until = NULL \
+         WHERE household_id = core.current_household() AND id = $1 \
+           AND state = 'scanning' AND scan_generation = $2",
     )
     .bind(mount)
+    .bind(generation)
     .execute(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
@@ -350,15 +387,39 @@ struct Attachment {
 ///
 /// `not-found` for an attachment this household does not have, `files:mount-unavailable`
 /// when the directory cannot be read, `internal` on a database failure.
-#[expect(
-    clippy::too_many_lines,
-    reason = "the scan's phases read in one place: permissions, walk, reconciliation, settle"
-)]
 pub async fn scan_attachment(
     ctx: &ModuleCtx,
     scope: &TxScope,
     mount: Uuid,
     dir: Option<&str>,
+) -> Result<Report, Problem> {
+    scan_attempt(ctx, scope, mount, dir, None).await
+}
+
+/// Runs one attempt under the generation the caller supplies, without taking the lease.
+/// Only the lease-overlap test uses it: it plays an attempt whose lease a newer one took
+/// over, so the write fence must refuse everything it does.
+#[doc(hidden)]
+pub async fn scan_with_generation(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    mount: Uuid,
+    dir: Option<&str>,
+    generation: i64,
+) -> Result<Report, Problem> {
+    scan_attempt(ctx, scope, mount, dir, Some(generation)).await
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scan's phases read in one place: permissions, walk, reconciliation, settle"
+)]
+async fn scan_attempt(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    mount: Uuid,
+    dir: Option<&str>,
+    given: Option<i64>,
 ) -> Result<Report, Problem> {
     let config = ctx
         .config::<FilesConfig>()
@@ -385,7 +446,10 @@ pub async fn scan_attachment(
     // Every attempt walks with its own generation: rows a stopped attempt committed stay
     // matched by path (so no second `created` event), while a row whose entry vanished
     // before the retry is no longer "seen" and is deleted by this attempt.
-    let generation = start_scan(ctx, scope, mount, full).await?;
+    let generation = match given {
+        Some(generation) => generation,
+        None => start_scan(ctx, scope, mount, full).await?,
+    };
     // A walk that fails must not leave the attachment `scanning` for good: hand it
     // back to the schedule, which re-enqueues it once its interval elapsed (a
     // scheduled retry is deduplicated against that).
@@ -471,7 +535,7 @@ pub async fn scan_attachment(
     }
     .await;
     if outcome.is_err()
-        && let Err(error) = release(ctx, scope, mount).await
+        && let Err(error) = release(ctx, scope, mount, generation).await
     {
         tracing::warn!(mount = %mount, problem = ?error, "releasing a failed scan failed");
     }
@@ -505,7 +569,12 @@ pub async fn periodic(ctx: &ModuleCtx, scope: &TxScope) -> Result<u64, Problem> 
         .collect();
     let jobs = ctx.jobs().map_err(|error| Problem::internal(&error))?;
     let mut due_count = 0;
+    let mut full_queued: Vec<Uuid> = Vec::new();
     for (mount, config_id, last_scan_at) in rows {
+        // One budget for every scan this tick queues, watched or scheduled.
+        if usize::try_from(due_count).unwrap_or(usize::MAX) >= crate::watch::MAX_SCANS {
+            break;
+        }
         let Some(interval) = intervals.get(config_id.as_str()) else {
             continue;
         };
@@ -518,9 +587,30 @@ pub async fn periodic(ctx: &ModuleCtx, scope: &TxScope) -> Result<u64, Problem> 
         jobs.enqueue(&mut tx, ScanPayload::mount(mount).request())
             .await
             .map_err(|error| Problem::internal(&error))?;
+        full_queued.push(mount);
+        due_count += 1;
+    }
+    // Every tick is also the watcher's safety net: an attachment whose watcher could not
+    // start (or was never armed on this process) is armed here.
+    crate::watch::arm(ctx, &mut tx).await?;
+    // Watchers only record directories; a module cannot mint the scope a household's job
+    // queue needs, so this household-scoped tick turns them into targeted scans (27.1).
+    let watched: Vec<(Uuid, String, u64)> = crate::watch::pending(scope.household())
+        .into_iter()
+        .filter(|(mount, _, _)| !full_queued.contains(mount))
+        .take(
+            crate::watch::MAX_SCANS
+                .saturating_sub(usize::try_from(due_count).unwrap_or(usize::MAX)),
+        )
+        .collect();
+    for (mount, dir, _) in &watched {
+        jobs.enqueue(&mut tx, ScanPayload::mount_dir(*mount, dir).request())
+            .await
+            .map_err(|error| Problem::internal(&error))?;
         due_count += 1;
     }
     tx.commit().await?;
+    crate::watch::forget(scope.household(), &watched);
     Ok(due_count)
 }
 
@@ -587,9 +677,11 @@ async fn start_scan(
     // generations instead of both taking the value they read.
     let generation: Option<i64> = sqlx::query_scalar(
         "UPDATE m_files.mounts SET state = 'scanning', \
-           scan_generation = scan_generation + 1 \
+           scan_generation = scan_generation + 1, \
+           scan_lease_until = now() + interval '10 minutes' \
          WHERE household_id = core.current_household() AND id = $1 \
            AND state NOT IN ('unavailable', 'removal_held', 'detaching') \
+           AND (scan_lease_until IS NULL OR scan_lease_until < now()) \
            AND EXISTS (SELECT 1 FROM unnest($2::text[]) allowed(value) \
              WHERE value = '*' OR value = core.current_household()::text) \
          RETURNING scan_generation",
@@ -616,7 +708,7 @@ async fn start_scan(
     .map_err(|error| Problem::internal(&error))?;
     let Some(generation) = generation else {
         tx.rollback().await?;
-        return Err(Problem::core(CoreProblem::NotFound));
+        return Err(refusal(ctx, scope, mount).await);
     };
     if full {
         sqlx::query(
@@ -632,6 +724,86 @@ async fn start_scan(
     }
     tx.commit().await?;
     Ok(generation)
+}
+
+/// Why `start_scan` could not take `mount`: another attempt holds its lease, or the
+/// attachment is unknown or in a state no scan may start from.
+async fn refusal(ctx: &ModuleCtx, scope: &TxScope, mount: Uuid) -> Problem {
+    let mut tx = match ctx.begin(scope).await {
+        Ok(tx) => tx,
+        Err(error) => return error,
+    };
+    let row: Option<(String, Option<time::OffsetDateTime>)> = sqlx::query_as(
+        "SELECT state, scan_lease_until FROM m_files.mounts \
+         WHERE household_id = core.current_household() AND id = $1",
+    )
+    .bind(mount)
+    .fetch_optional(tx.conn())
+    .await
+    .ok()
+    .flatten();
+    let _ = tx.rollback().await;
+    match row {
+        Some((_, Some(until))) if until > time::OffsetDateTime::now_utc() => Problem::module(
+            "files",
+            "scan-busy",
+            StatusCode::CONFLICT,
+            "A scan of this mount is already running",
+        ),
+        _ => Problem::core(CoreProblem::NotFound),
+    }
+}
+
+/// Whether `generation` still owns `mount`'s scan.
+async fn owns(tx: &mut HouseholdTx, mount: Uuid, generation: i64) -> Result<bool, Problem> {
+    // The row lock is held to the transaction's commit, so a takeover (`start_scan`)
+    // cannot slip between this check and the batch's writes.
+    let row: Option<(i64, String)> = sqlx::query_as(
+        "SELECT scan_generation, state FROM m_files.mounts \
+         WHERE household_id = core.current_household() AND id = $1 FOR UPDATE",
+    )
+    .bind(mount)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    Ok(row.is_some_and(|(owns, state)| owns == generation && state == "scanning"))
+}
+
+/// The failure of a scan whose generation a newer attempt took over.
+fn superseded() -> Problem {
+    Problem::module(
+        "files",
+        "scan-superseded",
+        StatusCode::CONFLICT,
+        "A newer scan took over this mount",
+    )
+}
+
+/// Returns `superseded` once the attempt's generation no longer owns the mount, so a stale
+/// attempt cannot write or delete rows another attempt is reconciling.
+async fn fence(tx: &mut HouseholdTx, batch: &Batch) -> Result<(), Problem> {
+    if owns(tx, batch.mount, batch.generation).await? {
+        Ok(())
+    } else {
+        Err(superseded())
+    }
+}
+
+/// Takes the mount row's lock the way a fenced batch does, and hands back the open
+/// transaction so the overlap test can hold it while a takeover starts.
+#[doc(hidden)]
+pub async fn hold_fence_for_test(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    mount: Uuid,
+    generation: i64,
+) -> Result<HouseholdTx, Problem> {
+    let mut tx = ctx.begin(scope).await?;
+    if !owns(&mut tx, mount, generation).await? {
+        tx.rollback().await?;
+        return Err(superseded());
+    }
+    Ok(tx)
 }
 
 /// Whether `rel` is a mount-relative directory a scan may start at.
@@ -1004,6 +1176,10 @@ async fn write_children(
     report: &mut Report,
 ) -> Result<(), Problem> {
     let mut tx = ctx.begin(scope).await?;
+    if let Err(error) = fence(&mut tx, batch).await {
+        tx.rollback().await?;
+        return Err(error);
+    }
     let mut changes = Vec::new();
     for entry in children {
         if batch
@@ -1071,6 +1247,9 @@ async fn reconcile_folder_descendants(
 ) -> Result<(), Problem> {
     loop {
         let mut tx = ctx.begin(scope).await?;
+        // No fence here: this runs inside `write_children`'s transaction, which already
+        // holds the mount row lock; taking it again in this nested transaction would
+        // deadlock against the caller.
         let rows: Vec<(String, Uuid)> = sqlx::query_as(
             "WITH descendants AS ( \
                SELECT id, ext_path FROM m_files.nodes \
@@ -1223,7 +1402,7 @@ async fn touch(
 ) -> Result<(), Problem> {
     sqlx::query(
         "UPDATE m_files.nodes SET ext_dev = $2, ext_ino = $3, ext_mtime_ns = $4, size = $5, \
-           ext_seen_scan = $6 \
+           ext_seen_scan = greatest(coalesce(ext_seen_scan, $6), $6) \
          WHERE household_id = core.current_household() AND id = $1",
     )
     .bind(id)
@@ -1434,6 +1613,10 @@ async fn delete_rows(
     let mut deleted = 0;
     loop {
         let mut tx = ctx.begin(scope).await?;
+        if let Err(error) = fence(&mut tx, batch).await {
+            tx.rollback().await?;
+            return Err(error);
+        }
         let request = sqlx::query_as::<_, DeleteTuple>(query).bind(batch.mount);
         let request = match how {
             DeleteScope::Unseen => request.bind(batch.generation),
@@ -1497,8 +1680,8 @@ async fn finish(
     // `scan_interval` schedules full scans, so a targeted scan only clears the state.
     let updated = if full {
         sqlx::query(
-            "UPDATE m_files.mounts SET state = 'ready', last_scan_at = now(), \
-               last_scan = $2::jsonb \
+            "UPDATE m_files.mounts SET state = 'ready', scan_lease_until = NULL, \
+               last_scan_at = now(), last_scan = $2::jsonb \
              WHERE household_id = core.current_household() AND id = $1 \
                AND scan_generation = $3 AND state = 'scanning'",
         )
@@ -1511,7 +1694,7 @@ async fn finish(
         .rows_affected()
     } else {
         sqlx::query(
-            "UPDATE m_files.mounts SET state = 'ready' \
+            "UPDATE m_files.mounts SET state = 'ready', scan_lease_until = NULL \
              WHERE household_id = core.current_household() AND id = $1 \
                AND scan_generation = $2 AND state = 'scanning'",
         )

@@ -23,9 +23,11 @@ pub mod subtree;
 pub mod trash;
 pub mod tree;
 pub mod uploads;
+pub mod watch;
 
 use std::sync::Arc;
 
+use stube_sdk::events::EventSubscriber;
 use stube_sdk::jobs::{JobKind, RecurringJob};
 use stube_sdk::snapshot::SnapshotSource;
 use stube_sdk::surface::ClientSurface;
@@ -40,11 +42,18 @@ pub use config::FilesConfig;
 pub const MODULE_ID: &str = "files";
 
 /// The migrations of schema `m_files` (files design D2).
-pub const MIGRATIONS: &[Migration] = &[Migration {
-    version: 1,
-    name: "files",
-    sql: include_str!("../migrations/0001_files.sql"),
-}];
+pub const MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "files",
+        sql: include_str!("../migrations/0001_files.sql"),
+    },
+    Migration {
+        version: 2,
+        name: "mount_scan_lease",
+        sql: include_str!("../migrations/0002_mount_scan_lease.sql"),
+    },
+];
 
 /// The Files module.
 #[derive(Debug, Default, Clone, Copy)]
@@ -116,6 +125,14 @@ impl Module for Files {
             contributions.add(kind);
         }
         contributions.add(subtree::kind());
+        contributions.add(EventSubscriber::new(
+            "files.watcher",
+            [
+                "dev.stube.core.module.enabled",
+                "dev.stube.core.module.disabled",
+            ],
+            Arc::new(watch::Rearm),
+        ));
         contributions.add(
             ClientSurface::new()
                 .nav("Files", "folder")
@@ -146,7 +163,7 @@ impl Module for Files {
         // The scheduler only enqueues attachments whose `scan_interval` elapsed; it runs
         // often enough that the longest interval is never late by much.
         contributions.add(
-            RecurringJob::new(scan::PERIODIC_JOB, scan::PERIODIC_JOB, "*/5 * * * *")
+            RecurringJob::new(scan::PERIODIC_JOB, scan::PERIODIC_JOB, "*/1 * * * *")
                 .per_household(),
         );
         Ok(())

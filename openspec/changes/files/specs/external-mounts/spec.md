@@ -69,12 +69,17 @@ A principal holding `core/household#manage` and `edit` on a folder can list the 
 
 ### Requirement: Scanning
 
-A scan job SHALL reconcile rows with the disk: new entries become `files/file` or `files/folder` rows pointing at their relative path (no blob) with `created` events; changed size, modification time or inode yield `updated` events with a higher `content_version`; an inode seen at a new path yields `moved`; entries no longer present are deleted with `deleted` events, subject to the loss rules. Each transaction SHALL write at most 500 rows and a retried scan SHALL resume where it stopped.
+Scans SHALL reconcile rows with the disk: new entries become `files/file` or `files/folder` rows at their relative path (no blob) with `created` events; size, mtime or inode changes yield `updated` events with a higher `content_version`; an inode at a new path yields `moved`, unless the rename's ends are scanned in separate ticks; missing entries are deleted with `deleted` events under the loss rules. Each transaction SHALL write at most 500 rows and a retried scan SHALL resume where it stopped.
 
 #### Scenario: Edited file
 
 - **WHEN** an existing external file is overwritten with new bytes
 - **THEN** the next scan publishes `dev.stube.files.file.updated` with `changed: ["content"]` and a higher `content_version`
+
+#### Scenario: A watched move between directories
+
+- **WHEN** a file moves between two indexed directories and the watcher has both pending
+- **THEN** it scans their common ancestor, the row keeps its ID and one `dev.stube.files.file.moved` is published, not a delete and a create; if the two ends arrive in separate ticks and only one directory is pending, the scan may publish a delete and a create, and an ID already deleted is not restored
 
 ### Requirement: What a scan skips
 
@@ -92,7 +97,7 @@ Scans SHALL run after attaching (when the root is present), every `scan_interval
 #### Scenario: New photo on the NAS
 
 - **WHEN** a file `2026/IMG_9.jpg` is copied into the mount's directory on a host with inotify
-- **THEN** within a minute a row for it exists and `dev.stube.files.file.created` is published with `origin: "external"` and `blake3: null`
+- **THEN** after the watcher's two-second quiet period the directory is eligible, and a periodic tick queues a targeted `files.mount-scan {dir}` for it — at most 16 scans per household per tick, oldest record first, so a directory over that budget waits for a later tick; one attachment's pending directories first coalesce to their common ancestor, and more than 32 of them become a scan of the mount root — and once that scan runs a row for the file exists and `dev.stube.files.file.created` is published with `origin: "external"` and `blake3: null`
 
 #### Scenario: Rescan without manage
 

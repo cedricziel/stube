@@ -22,6 +22,7 @@ caseless = "0.2.2"
 http = "1.6.0"
 mime_guess = "2.0.5"
 percent-encoding = "2.3.2"
+prometheus-client.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 serde_path_to_error = "0.1.20"
@@ -38,6 +39,7 @@ tracing = "0.1.44"
 utoipa = { version = "6.0.0", default-features = false, features = ["macros"] }
 unicode-normalization = "0.1.26"
 uuid = { workspace = true, features = ["serde"] }
+notify = "8.2.2"
 
 [build-dependencies]
 stube-web-embed.workspace = true
@@ -56,7 +58,7 @@ sqlx = { workspace = true, features = ["postgres", "runtime-tokio", "time", "uui
 stube-db = { workspace = true, features = ["testing"] }
 tempfile = "3.27.0"
 time = "0.3.55"
-tokio = { version = "1.54.1", features = ["macros", "rt", "rt-multi-thread"] }
+tokio = { version = "1.54.1", features = ["macros", "rt", "rt-multi-thread", "time"] }
 tower = { version = "0.5.3", features = ["util"] }
 
 [lints]

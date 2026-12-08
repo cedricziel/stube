@@ -17,6 +17,8 @@ allow = [
     "Apache-2.0",
     "BSD-2-Clause",
     "BSD-3-Clause",
+    # Public-domain dedication; `notify` (the mount watcher) publishes under it.
+    "CC0-1.0",
     "ISC",
     "MIT",
     # Permissive, without the attribution requirement; pulled in by the JSON Schema
