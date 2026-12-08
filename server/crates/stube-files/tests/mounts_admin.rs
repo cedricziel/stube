@@ -14,6 +14,7 @@ use http::{Method, StatusCode};
 use serde_json::{Value, json};
 use stube_db::testing::TestDb;
 use stube_sdk::principal::{Jti, PrincipalKind};
+use stube_sdk::scope::TxScope;
 use stube_sdk::{AccountId, HouseholdId, ModuleCtx, Principal};
 use tempfile::TempDir;
 use time::OffsetDateTime;
@@ -346,4 +347,37 @@ async fn state_at_startup_keeps_what_startup_saw() {
     };
     assert_eq!(entry("gone")["state_at_startup"], "missing", "{body}");
     assert_eq!(entry("media")["state_at_startup"], "present", "{body}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn household_removed_by_admin_becomes_unavailable_within_five_minutes() {
+    let world = World::new(&[]).await;
+    let household = world.household.uuid().to_string();
+    let (status, body) = world.put_households("media", json!([household])).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = world.attach("media").await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(body["state"], "scanning");
+
+    // The admin takes the household off the list; the five-minute recovery pass marks
+    // its attachment unavailable, without deleting anything.
+    let (status, body) = world.put_households("media", json!([])).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let scope = TxScope::from_principal(&world.owner).unwrap();
+    let changed = stube_files::mounts::recover_attachments(&world.ctx, &scope)
+        .await
+        .unwrap();
+    assert_eq!(changed, 1);
+
+    let (status, body) = call(
+        world.app(),
+        Method::GET,
+        "/api/files/v1/mounts",
+        OWNER,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["items"][0]["state"], "unavailable", "{body}");
 }
