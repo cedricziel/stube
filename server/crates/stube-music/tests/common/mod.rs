@@ -9,15 +9,27 @@
 
 use std::sync::Arc;
 
+use bytes::Bytes;
+use futures_util::StreamExt as _;
 use stube_authz::engine::Engine;
+use stube_blobs::ContentService;
+use stube_db::household_modules::{HouseholdModulesStore, ModuleAvailability};
 use stube_db::households::Households;
 use stube_db::migrate::{MigrationSource, migrate};
 use stube_db::testing::TestDb;
 use stube_db::{Db, ModuleTxSource};
-use stube_sdk::authz::AuthzTypeDef;
+use stube_gateway::SealedCursors;
+use stube_sdk::authz::{AuthzTypeDef, ObjectRef, SubjectRef, TupleKey, TupleWrite};
+use stube_sdk::blobs::{ByteRange, RANGE_NOT_SATISFIABLE};
+use stube_sdk::content::{ContentMeta, ContentRead, ContentSource};
+use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics};
 use stube_sdk::principal::{Jti, PrincipalKind, Role, Scopes};
 use stube_sdk::scope::{HouseholdTx, TxScope, TxSource};
-use stube_sdk::{AccountId, HouseholdId, Principal};
+use stube_sdk::time::OffsetDateTime;
+use stube_sdk::{
+    AccountId, BoxFuture, Capability, Contributions, CoreProblem, GlobalId, HouseholdId, Manifest,
+    Module, ModuleCtx, ModuleError, ModulesConfig, Principal, Problem, Registry, SharedMetrics,
+};
 
 /// A database with the core's, Files' and Music's migrations applied.
 pub async fn migrated() -> TestDb {
@@ -102,6 +114,21 @@ pub async fn member(db: &Db, household: HouseholdId, role: &str) -> Principal {
         })
 }
 
+/// Grants `principal` the `viewer` relation on Files' `file` in `household`.
+pub async fn grant(db: &Db, household: HouseholdId, principal: &Principal, file: &GlobalId) {
+    let mut tx = begin(db, household).await;
+    let tuple = TupleWrite::permanent(TupleKey::new(
+        ObjectRef::new("files/file", file.uuid()),
+        "viewer",
+        SubjectRef::new("core/account", principal.account_id().unwrap().uuid()),
+    ));
+    engine()
+        .write(&mut tx, principal, &[tuple], &[])
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+}
+
 /// Every type the server compiles at startup for these tests: the core's built-ins,
 /// Files' and Music's.
 #[must_use]
@@ -131,6 +158,294 @@ pub fn sealer() -> Arc<dyn stube_sdk::sealer::Sealer> {
 #[must_use]
 pub fn engine() -> Engine {
     let schema = stube_authz::schema::compile(types()).unwrap();
-    Engine::new(Arc::new(schema))
-        .with_cursors(Arc::new(stube_gateway::SealedCursors::new(sealer())))
+    Engine::new(Arc::new(schema)).with_cursors(Arc::new(SealedCursors::new(sealer())))
+}
+
+/// The bytes a fake file serves: its content, or the failure an offline mount produces.
+#[derive(Clone, Debug)]
+pub enum Stored {
+    /// The file's bytes.
+    Bytes(Vec<u8>),
+    /// An offline external mount.
+    Offline,
+}
+
+/// Files' content source: the fake files, keyed by household and file uuid as RLS would
+/// scope them.
+#[derive(Clone, Debug, Default)]
+pub struct Files(
+    Arc<std::sync::Mutex<std::collections::BTreeMap<(HouseholdId, uuid::Uuid), Stored>>>,
+    Arc<std::sync::atomic::AtomicU64>,
+);
+
+impl Files {
+    /// Adds a managed file holding `bytes`.
+    #[must_use]
+    pub fn managed(&self, household: HouseholdId, bytes: &[u8]) -> GlobalId {
+        self.add(household, Stored::Bytes(bytes.to_vec()))
+    }
+
+    /// Adds a file whose mount is offline.
+    #[must_use]
+    pub fn offline(&self, household: HouseholdId) -> GlobalId {
+        self.add(household, Stored::Offline)
+    }
+
+    /// The bytes the source has served, over every read.
+    #[must_use]
+    pub fn served(&self) -> u64 {
+        self.1.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn add(&self, household: HouseholdId, stored: Stored) -> GlobalId {
+        let id = GlobalId::from_parts("files", "file", uuid::Uuid::now_v7()).unwrap();
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert((household, id.uuid()), stored);
+        id
+    }
+}
+
+impl Module for Files {
+    fn manifest(&self) -> Manifest {
+        Manifest::new("files", "0.1.0").contract("^1")
+    }
+
+    fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
+        for def in stube_files::authz::types() {
+            contributions.add(def);
+        }
+        contributions.add::<Box<dyn ContentSource>>(Box::new(Source(self.clone())));
+        Ok(())
+    }
+}
+
+struct Source(Files);
+
+impl ContentSource for Source {
+    fn object_type(&self) -> &'static str {
+        "files/file"
+    }
+
+    fn open<'a>(
+        &'a self,
+        _: &'a ModuleCtx,
+        scope: &'a TxScope,
+        id: &'a GlobalId,
+        range: ByteRange,
+    ) -> BoxFuture<'a, Result<ContentRead, Problem>> {
+        let stored = self
+            .0
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&(scope.household(), id.uuid()))
+            .cloned();
+        Box::pin(async move {
+            let bytes = match stored.ok_or_else(|| Problem::core(CoreProblem::NotFound))? {
+                Stored::Bytes(bytes) => bytes,
+                Stored::Offline => {
+                    return Err(Problem::module(
+                        "files",
+                        "mount-unavailable",
+                        http::StatusCode::SERVICE_UNAVAILABLE,
+                        "The mount is offline",
+                    ));
+                }
+            };
+            let size = bytes.len() as u64;
+            let selected = range.resolve(size).ok_or_else(|| {
+                Problem::standard(
+                    RANGE_NOT_SATISFIABLE,
+                    http::StatusCode::RANGE_NOT_SATISFIABLE,
+                    "Range",
+                )
+            })?;
+            let body = Bytes::from(bytes).slice(
+                usize::try_from(selected.start).unwrap()..usize::try_from(selected.end).unwrap(),
+            );
+            self.0
+                .1
+                .fetch_add(body.len() as u64, std::sync::atomic::Ordering::SeqCst);
+            Ok(ContentRead::new(
+                ContentMeta::new(
+                    size,
+                    Some("audio/flac".to_owned()),
+                    "v1".to_owned(),
+                    OffsetDateTime::UNIX_EPOCH,
+                ),
+                selected,
+                Box::pin(futures_util::stream::iter([Ok(body)])),
+            ))
+        })
+    }
+}
+
+/// The core pseudo-module, for the built-in authorization types.
+struct Core;
+
+impl Module for Core {
+    fn manifest(&self) -> Manifest {
+        Manifest::new(stube_sdk::CORE_ID, "0.1.0").contract("^1")
+    }
+
+    fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
+        for def in stube_authz::builtins::builtins() {
+            contributions.add(def);
+        }
+        Ok(())
+    }
+}
+
+/// The content service as the server wires it, with Music's handle and a context to call
+/// the read helpers through.
+#[derive(Debug)]
+pub struct World {
+    /// Music's module context, holding the bound content service.
+    pub music: ModuleCtx,
+}
+
+/// Builds the content service over `files` and Music's manifest.
+#[must_use]
+pub fn world(db: &Db, files: &Files) -> World {
+    let mut registry = Registry::default();
+    registry.register_core(Box::new(Core)).unwrap();
+    registry.register(Box::new(files.clone())).unwrap();
+    registry.register(Box::new(stube_music::Music)).unwrap();
+    for capability in [
+        Capability::Db,
+        Capability::Blobs,
+        Capability::Authz,
+        Capability::Events,
+        Capability::Jobs,
+        Capability::Mcp,
+        Capability::Scratch,
+    ] {
+        registry.provide(capability);
+    }
+    let order = registry.resolve(&ModulesConfig::default()).unwrap();
+    let mut validators = stube_sdk::contributions::Validators::new();
+    stube_gateway::register_validators(&mut validators);
+    stube_authz::validator::AuthzTypeValidator::register(&mut validators).unwrap();
+    let collected = stube_sdk::contributions::collect(&order, &validators).unwrap();
+    let household_modules = Arc::new(HouseholdModulesStore::new(
+        db.clone(),
+        [
+            ModuleAvailability {
+                id: "files".into(),
+                default_enabled: true,
+                instance_enabled: true,
+            },
+            ModuleAvailability {
+                id: "music".into(),
+                default_enabled: true,
+                instance_enabled: true,
+            },
+        ],
+    ));
+    let content = ContentService::new(
+        Arc::new(collected.contributions),
+        &registry.manifests(),
+        household_modules.clone(),
+        Arc::new(engine()),
+        db.clone(),
+        &SharedMetrics::default(),
+    );
+    let sealer = sealer();
+    let metrics = Arc::new(SharedMetrics::default());
+    for (manifest, _) in order.iter() {
+        if manifest.id != "files" {
+            continue;
+        }
+        let ctx = ModuleCtxBuilder::new(
+            manifest,
+            serde_json::Value::Null,
+            ModuleMetrics::new(manifest.id, Arc::clone(&metrics)),
+        )
+        .sealer(Arc::clone(&sealer))
+        .household_modules(household_modules.clone())
+        .cursors(Arc::new(SealedCursors::new(Arc::clone(&sealer))))
+        .build()
+        .unwrap();
+        content.register(&ctx);
+    }
+    let manifest = Manifest::new(stube_music::MODULE_ID, "0.0.0")
+        .contract("^1")
+        .capabilities(&[Capability::Blobs]);
+    let music = ModuleCtxBuilder::new(
+        &manifest,
+        serde_json::Value::Null,
+        ModuleMetrics::new(stube_music::MODULE_ID, metrics),
+    )
+    .sealer(sealer.clone())
+    .household_modules(household_modules)
+    .cursors(Arc::new(SealedCursors::new(sealer)))
+    .service::<dyn stube_sdk::Blobs>(Capability::Blobs, Arc::new(NoBlobs))
+    .content(content.bind(stube_music::MODULE_ID))
+    .build()
+    .unwrap();
+    World { music }
+}
+
+/// The bytes a read yields.
+pub async fn body(read: ContentRead) -> Vec<u8> {
+    read.body
+        .collect::<Vec<_>>()
+        .await
+        .into_iter()
+        .flat_map(|chunk| chunk.unwrap())
+        .collect()
+}
+
+/// A blob store the content tests never call: they read through the content service.
+#[derive(Debug)]
+struct NoBlobs;
+
+fn no_writes() -> stube_sdk::BlobError {
+    stube_sdk::BlobError::Backend("the content tests never write blobs".into())
+}
+
+impl stube_sdk::Blobs for NoBlobs {
+    fn put<'a>(
+        &'a self,
+        _: &'a TxScope,
+        _: stube_sdk::ByteStream,
+        _: Option<stube_sdk::BlobHash>,
+        _: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<(stube_sdk::BlobMeta, stube_sdk::PutReceipt), stube_sdk::BlobError>>
+    {
+        Box::pin(async { Err(no_writes()) })
+    }
+
+    fn read<'a>(
+        &'a self,
+        _: &'a TxScope,
+        _: &'a GlobalId,
+        _: &'a stube_sdk::BlobHash,
+        _: ByteRange,
+    ) -> BoxFuture<'a, Result<stube_sdk::BlobRead, stube_sdk::BlobError>> {
+        Box::pin(async { Err(no_writes()) })
+    }
+
+    fn reference<'a>(
+        &'a self,
+        _: &'a mut HouseholdTx,
+        _: &'a Principal,
+        _: &'a stube_sdk::BlobHash,
+        _: &'a GlobalId,
+        _: stube_sdk::Grant<'a>,
+        _: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<(), stube_sdk::BlobError>> {
+        Box::pin(async { Err(no_writes()) })
+    }
+
+    fn release<'a>(
+        &'a self,
+        _: &'a mut HouseholdTx,
+        _: &'a GlobalId,
+        _: Option<&'a stube_sdk::BlobHash>,
+    ) -> BoxFuture<'a, Result<u64, stube_sdk::BlobError>> {
+        Box::pin(async { Err(no_writes()) })
+    }
 }
