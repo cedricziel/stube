@@ -27,7 +27,6 @@ use stube_sdk::ctx::{ModuleCtx, ModuleCtxBuilder, ModuleMetrics, SharedMetrics};
 use stube_sdk::events::{Events, NewEvent};
 use stube_sdk::household_modules::HouseholdModules;
 use stube_sdk::jobs::{EnqueueRequest, JobError, JobId, Jobs, ScheduleId, ScheduleRequest};
-use stube_sdk::jobs::Jobs;
 use stube_sdk::principal::{Jti, PrincipalKind, Role, Scopes};
 use stube_sdk::scope::{HouseholdTx, TxScope, TxSource};
 use stube_sdk::sealer::{DerivedKey, KeyOps, SealError, Sealer};
@@ -235,12 +234,52 @@ pub fn context_with_section(
         Arc::new(FixedSettings::default()),
         Arc::new(FakeJobs::default()),
     )
+}
+
 /// [`context_with_section`] with the settings and jobs services a job reads.
+#[must_use]
 pub fn context_with_services(
+    db: &Db,
+    blobs: Arc<dyn Blobs>,
+    section: serde_json::Value,
     settings: Arc<dyn Settings>,
     jobs: Arc<dyn Jobs>,
 ) -> ModuleCtx {
-    context_with_recorders(db, blobs, section).0
+    let events = Arc::new(RecordedEvents::default());
+    let manifest: Manifest = stube_files::Files.manifest();
+    // The admin listing reports each mount path's presence as startup found it.
+    if let Ok(config) = stube_files::FilesConfig::parse(&section) {
+        stube_files::mounts::record_presence(&config);
+    }
+    // Bound as the host binds it, so a job scope may remove the module's own objects.
+    let authz: Arc<dyn Authz> = Arc::new(stube_authz::ModuleAuthz::new(
+        Arc::new(engine()),
+        stube_files::MODULE_ID,
+    ));
+    ModuleCtxBuilder::new(
+        &manifest,
+        section,
+        ModuleMetrics::new(stube_files::MODULE_ID, Arc::new(SharedMetrics::default())),
+    )
+    .tx_source(Arc::new(
+        ModuleTxSource::new(db.clone(), stube_files::MODULE_ID).unwrap(),
+    ))
+    .service::<dyn Authz>(Capability::Authz, Arc::clone(&authz))
+    .service::<dyn Blobs>(Capability::Blobs, blobs)
+    .service::<dyn Events>(Capability::Events, events)
+    .service::<dyn Jobs>(Capability::Jobs, jobs)
+    .content(Arc::new(NoContent))
+    .changes(Arc::new(PgChanges::new(
+        sealer(),
+        Arc::new(AuthzEpoch::new(authz)),
+    )))
+    .instance_settings(Arc::new(MemoryInstanceSettings::default()))
+    .sealer(Arc::new(PlainSealer))
+    .household_modules(Arc::new(AllModules))
+    .cursors(Arc::new(stube_gateway::SealedCursors::new(sealer())))
+    .settings(settings)
+    .build()
+    .unwrap()
 }
 
 /// [`context_with_section`] with the event recorder and job queue it publishes to, for
@@ -258,12 +297,10 @@ pub fn context_with_recorders(
     if let Ok(config) = stube_files::FilesConfig::parse(&section) {
         stube_files::mounts::record_presence(&config);
     }
-    // Bound as the host binds it, so a job scope may remove the module's own objects.
     let authz: Arc<dyn Authz> = Arc::new(stube_authz::ModuleAuthz::new(
         Arc::new(engine()),
         stube_files::MODULE_ID,
     ));
-    ModuleCtxBuilder::new(
     let events_service: Arc<dyn Events> = events.clone();
     let jobs_service: Arc<dyn Jobs> = jobs.clone();
     let ctx = ModuleCtxBuilder::new(
@@ -276,7 +313,6 @@ pub fn context_with_recorders(
     ))
     .service::<dyn Authz>(Capability::Authz, Arc::clone(&authz))
     .service::<dyn Blobs>(Capability::Blobs, blobs)
-    .service::<dyn Jobs>(Capability::Jobs, jobs)
     .service::<dyn Events>(Capability::Events, events_service)
     .service::<dyn Jobs>(Capability::Jobs, jobs_service)
     .content(Arc::new(NoContent))
@@ -288,7 +324,7 @@ pub fn context_with_recorders(
     .sealer(Arc::new(PlainSealer))
     .household_modules(Arc::new(AllModules))
     .cursors(Arc::new(stube_gateway::SealedCursors::new(sealer())))
-    .settings(settings)
+    .settings(Arc::new(FixedSettings::default()))
     .build()
     .unwrap();
     (ctx, events, jobs)
@@ -342,12 +378,12 @@ impl Events for RecordedEvents {
 
 /// The jobs a context enqueued, in order.
 #[derive(Debug, Default)]
-pub struct RecordedJobs(std::sync::Mutex<Vec<stube_sdk::jobs::EnqueueRequest>>);
+pub struct RecordedJobs(std::sync::Mutex<Vec<EnqueueRequest>>);
 
 impl RecordedJobs {
     /// The requests enqueued so far.
     #[must_use]
-    pub fn enqueued(&self) -> Vec<stube_sdk::jobs::EnqueueRequest> {
+    pub fn enqueued(&self) -> Vec<EnqueueRequest> {
         self.0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -356,7 +392,7 @@ impl RecordedJobs {
 
     /// The requests of `kind`.
     #[must_use]
-    pub fn of_kind(&self, kind: &str) -> Vec<stube_sdk::jobs::EnqueueRequest> {
+    pub fn of_kind(&self, kind: &str) -> Vec<EnqueueRequest> {
         self.enqueued()
             .into_iter()
             .filter(|request| request.kind == kind)
@@ -368,36 +404,36 @@ impl Jobs for RecordedJobs {
     fn enqueue<'a>(
         &'a self,
         _: &'a mut HouseholdTx,
-        req: stube_sdk::jobs::EnqueueRequest,
-    ) -> BoxFuture<'a, Result<stube_sdk::jobs::JobId, stube_sdk::jobs::JobError>> {
+        req: EnqueueRequest,
+    ) -> BoxFuture<'a, Result<JobId, JobError>> {
         self.0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push(req);
-        Box::pin(async { Ok(stube_sdk::jobs::JobId::new()) })
+        Box::pin(async { Ok(JobId::new()) })
     }
 
     fn cancel<'a>(
         &'a self,
         _: &'a mut HouseholdTx,
-        _: stube_sdk::jobs::JobId,
-    ) -> BoxFuture<'a, Result<(), stube_sdk::jobs::JobError>> {
+        _: JobId,
+    ) -> BoxFuture<'a, Result<(), JobError>> {
         Box::pin(async { Ok(()) })
     }
 
     fn upsert_schedule<'a>(
         &'a self,
         _: &'a mut HouseholdTx,
-        _: stube_sdk::jobs::ScheduleRequest,
-    ) -> BoxFuture<'a, Result<stube_sdk::jobs::ScheduleId, stube_sdk::jobs::JobError>> {
-        Box::pin(async { Ok(stube_sdk::jobs::ScheduleId::new()) })
+        _: ScheduleRequest,
+    ) -> BoxFuture<'a, Result<ScheduleId, JobError>> {
+        Box::pin(async { Ok(ScheduleId::new()) })
     }
 
     fn delete_schedule<'a>(
         &'a self,
         _: &'a mut HouseholdTx,
         _: &'a str,
-    ) -> BoxFuture<'a, Result<(), stube_sdk::jobs::JobError>> {
+    ) -> BoxFuture<'a, Result<(), JobError>> {
         Box::pin(async { Ok(()) })
     }
 }
@@ -900,7 +936,7 @@ pub fn app_with_authenticators(
     passwords: Arc<dyn stube_sdk::AppPasswordVerifier>,
     modules: Arc<dyn HouseholdModules>,
 ) -> axum::Router {
-    let table = stube_gateway::RouteTable::build(&contributions()).unwrap();
+    let _table = stube_gateway::RouteTable::build(&contributions()).unwrap();
     let mut registry = stube_sdk::Registry::default();
     registry.provide(Capability::Db);
     registry.provide(Capability::Authz);

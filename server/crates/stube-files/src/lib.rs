@@ -14,8 +14,8 @@ pub mod names;
 pub mod nodes;
 pub mod purge;
 pub mod resolvers;
-pub mod settings;
 pub mod scan;
+pub mod settings;
 pub mod spaces;
 pub mod trash;
 pub mod tree;
@@ -182,7 +182,6 @@ mod tests {
                 Capability::Db,
                 Capability::Authz,
                 Capability::Blobs,
-                Capability::Jobs
                 Capability::Events,
                 Capability::Jobs,
             ]

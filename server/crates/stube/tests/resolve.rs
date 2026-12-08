@@ -382,7 +382,7 @@ fn register_contexts(
                 manifest.id,
                 Arc::new(stube_jobs::KindRegistry::default()),
             )),
-        );
+        )
         .service::<dyn stube_sdk::jobs::Jobs>(Capability::Jobs, Arc::new(NoJobs))
         .service::<dyn stube_sdk::events::Events>(Capability::Events, Arc::new(NoEvents));
         let builder = if manifest
