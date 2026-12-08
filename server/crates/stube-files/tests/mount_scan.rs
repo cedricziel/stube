@@ -156,6 +156,37 @@ impl World {
         paths
     }
 
+    /// The row's parent folder id at `ext_path`.
+    async fn parent_of(&self, ext_path: &str) -> Option<Uuid> {
+        let mut tx = common::begin(self.db.db(), self.household).await;
+        let parent: Option<Uuid> = sqlx::query_scalar(
+            "SELECT parent_id FROM m_files.nodes \
+             WHERE household_id = core.current_household() AND ext_path = $1",
+        )
+        .bind(ext_path)
+        .fetch_optional(tx.conn())
+        .await
+        .unwrap()
+        .flatten();
+        tx.commit().await.unwrap();
+        parent
+    }
+
+    /// The mount row's `last_scan_at`.
+    async fn last_scan_at(&self) -> Option<time::OffsetDateTime> {
+        let mut tx = common::begin(self.db.db(), self.household).await;
+        let at: Option<Option<time::OffsetDateTime>> = sqlx::query_scalar(
+            "SELECT last_scan_at FROM m_files.mounts \
+             WHERE household_id = core.current_household() AND id = $1",
+        )
+        .bind(self.mount)
+        .fetch_optional(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        at.flatten()
+    }
+
     /// The mount row's `(state, last_scan, scan_generation)`.
     async fn state(&self) -> (String, Option<Value>, i64) {
         let mut tx = common::begin(self.db.db(), self.household).await;
@@ -303,9 +334,13 @@ async fn scan_resumes_after_crash_without_duplicates() {
     assert_eq!(report.created, 1, "{report:?}");
     assert_eq!(world.created(), before + 1);
     assert_eq!(world.paths().await, ["", "a.txt", "b.txt"]);
-    assert_eq!(world.state().await.2, generation, "the retry resumed");
-    assert_eq!(world.row("a.txt").await.unwrap().4, Some(generation));
-    assert_eq!(world.row("b.txt").await.unwrap().4, Some(generation));
+    assert_eq!(
+        world.state().await.2,
+        generation + 1,
+        "the retry walks again with its own generation"
+    );
+    assert_eq!(world.row("a.txt").await.unwrap().4, Some(generation + 1));
+    assert_eq!(world.row("b.txt").await.unwrap().4, Some(generation + 1));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -370,6 +405,124 @@ async fn removed_on_host_emits_deleted() {
         deleted[0].subject.to_string(),
         format!("stube:files:file:{id}")
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn second_scan_reuses_the_folder_id_for_new_children() {
+    let world = World::new().await;
+    world.write("photos/one.jpg", b"one");
+    world.scan().await;
+    let photos = world.row("photos").await.unwrap().0;
+    world.write("photos/two.jpg", b"two");
+
+    world.scan().await;
+
+    assert_eq!(world.row("photos").await.unwrap().0, photos);
+    assert_eq!(world.parent_of("photos/two.jpg").await, Some(photos));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn folder_replaced_by_file_removes_its_rows() {
+    let world = World::new().await;
+    world.write("docs/note.txt", b"note");
+    world.scan().await;
+    std::fs::remove_dir_all(world.host("docs")).unwrap();
+    world.write("docs", b"now a file");
+
+    world.scan().await;
+
+    let docs = world.row("docs").await.unwrap();
+    assert_eq!(docs.1, "file");
+    assert_eq!(docs.2, 10);
+    assert!(world.row("docs/note.txt").await.is_none());
+    assert_eq!(world.paths().await, ["", "docs"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn moved_and_edited_file_bumps_content_version() {
+    let world = World::new().await;
+    world.write("old.txt", b"before");
+    world.scan().await;
+    let before = world.row("old.txt").await.unwrap();
+    std::fs::rename(world.host("old.txt"), world.host("new.txt")).unwrap();
+    world.write("new.txt", b"after, and longer");
+
+    world.scan().await;
+
+    let after = world.row("new.txt").await.unwrap();
+    assert_eq!(after.0, before.0, "the same row moved");
+    assert_eq!(after.7, before.7 + 1, "content_version bumped");
+    assert_eq!(world.events.of_type(FILE_MOVED).len(), 1);
+    assert_eq!(world.events.of_type(FILE_UPDATED).len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn targeted_scan_of_an_unknown_directory_scans_the_whole_mount() {
+    let world = World::new().await;
+    world.write("newdir/file.txt", b"new");
+    world.write("other.txt", b"other");
+
+    let report =
+        stube_files::scan::scan_attachment(&world.ctx, &world.scope(), world.mount, Some("newdir"))
+            .await
+            .unwrap();
+
+    assert_eq!(report.created, 3, "{report:?}");
+    assert_eq!(
+        world.paths().await,
+        ["", "newdir", "newdir/file.txt", "other.txt"]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn targeted_scan_refuses_a_symlinked_start() {
+    let world = World::new().await;
+    world.write("photos/one.jpg", b"one");
+    world.scan().await;
+    std::fs::remove_dir_all(world.host("photos")).unwrap();
+    std::os::unix::fs::symlink("/etc", world.host("photos")).unwrap();
+
+    let refused =
+        stube_files::scan::scan_attachment(&world.ctx, &world.scope(), world.mount, Some("photos"))
+            .await;
+
+    assert!(refused.is_err(), "a symlinked start must not be listed");
+    assert_eq!(world.paths().await, ["", "photos", "photos/one.jpg"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn targeted_scan_does_not_move_the_full_scan_clock() {
+    let world = World::new().await;
+    world.write("photos/one.jpg", b"one");
+    world.scan().await;
+    let scanned_at = world.last_scan_at().await;
+    world.write("photos/two.jpg", b"two");
+
+    stube_files::scan::scan_attachment(&world.ctx, &world.scope(), world.mount, Some("photos"))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        world.last_scan_at().await,
+        scanned_at,
+        "the full scan clock"
+    );
+    assert_eq!(world.state().await.0, "ready");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn entries_below_the_depth_limit_are_skipped() {
+    let world = World::new().await;
+    // The mount folder sits one level below the home root, so 32 components below it is
+    // one more than `Chain::load` accepts.
+    let deepest = (1..=32).fold(String::new(), |path, n| format!("{path}n{n}/"));
+    world.write(&format!("{deepest}deep.txt"), b"too deep");
+
+    let report = world.scan().await;
+
+    assert_eq!(report.skipped_too_deep, 1, "{report:?}");
+    assert!(world.row(deepest.trim_end_matches('/')).await.is_none());
+    assert!(world.row(&format!("{deepest}deep.txt")).await.is_none());
 }
 
 /// Attaches configured mount `config_id` as `name` below `parent`; returns its row.
