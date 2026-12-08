@@ -24,8 +24,10 @@ use stube_db::{Db, ModuleTxSource};
 use stube_gateway::{AuthzEpoch, PgChanges};
 use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
 use stube_sdk::ctx::{ModuleCtx, ModuleCtxBuilder, ModuleMetrics, SharedMetrics};
+use stube_sdk::events::{Events, NewEvent};
 use stube_sdk::household_modules::HouseholdModules;
 use stube_sdk::jobs::{EnqueueRequest, JobError, JobId, Jobs, ScheduleId, ScheduleRequest};
+use stube_sdk::jobs::Jobs;
 use stube_sdk::principal::{Jti, PrincipalKind, Role, Scopes};
 use stube_sdk::scope::{HouseholdTx, TxScope, TxSource};
 use stube_sdk::sealer::{DerivedKey, KeyOps, SealError, Sealer};
@@ -233,17 +235,24 @@ pub fn context_with_section(
         Arc::new(FixedSettings::default()),
         Arc::new(FakeJobs::default()),
     )
-}
-
 /// [`context_with_section`] with the settings and jobs services a job reads.
-#[must_use]
 pub fn context_with_services(
-    db: &Db,
-    blobs: Arc<dyn Blobs>,
-    section: serde_json::Value,
     settings: Arc<dyn Settings>,
     jobs: Arc<dyn Jobs>,
 ) -> ModuleCtx {
+    context_with_recorders(db, blobs, section).0
+}
+
+/// [`context_with_section`] with the event recorder and job queue it publishes to, for
+/// tests that assert what a scan published or enqueued.
+#[must_use]
+pub fn context_with_recorders(
+    db: &Db,
+    blobs: Arc<dyn Blobs>,
+    section: serde_json::Value,
+) -> (ModuleCtx, Arc<RecordedEvents>, Arc<RecordedJobs>) {
+    let events = Arc::new(RecordedEvents::default());
+    let jobs = Arc::new(RecordedJobs::default());
     let manifest: Manifest = stube_files::Files.manifest();
     // The admin listing reports each mount path's presence as startup found it.
     if let Ok(config) = stube_files::FilesConfig::parse(&section) {
@@ -255,6 +264,9 @@ pub fn context_with_services(
         stube_files::MODULE_ID,
     ));
     ModuleCtxBuilder::new(
+    let events_service: Arc<dyn Events> = events.clone();
+    let jobs_service: Arc<dyn Jobs> = jobs.clone();
+    let ctx = ModuleCtxBuilder::new(
         &manifest,
         section,
         ModuleMetrics::new(stube_files::MODULE_ID, Arc::new(SharedMetrics::default())),
@@ -265,6 +277,8 @@ pub fn context_with_services(
     .service::<dyn Authz>(Capability::Authz, Arc::clone(&authz))
     .service::<dyn Blobs>(Capability::Blobs, blobs)
     .service::<dyn Jobs>(Capability::Jobs, jobs)
+    .service::<dyn Events>(Capability::Events, events_service)
+    .service::<dyn Jobs>(Capability::Jobs, jobs_service)
     .content(Arc::new(NoContent))
     .changes(Arc::new(PgChanges::new(
         sealer(),
@@ -276,7 +290,116 @@ pub fn context_with_services(
     .cursors(Arc::new(stube_gateway::SealedCursors::new(sealer())))
     .settings(settings)
     .build()
-    .unwrap()
+    .unwrap();
+    (ctx, events, jobs)
+}
+
+/// The event types and events a context published, in order.
+#[derive(Debug, Default)]
+pub struct RecordedEvents(std::sync::Mutex<Vec<NewEvent>>);
+
+impl RecordedEvents {
+    /// The events published so far.
+    #[must_use]
+    pub fn published(&self) -> Vec<NewEvent> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// The events of `type_`.
+    #[must_use]
+    pub fn of_type(&self, type_: &str) -> Vec<NewEvent> {
+        self.published()
+            .into_iter()
+            .filter(|event| event.type_ == type_)
+            .collect()
+    }
+}
+
+impl Events for RecordedEvents {
+    fn publish<'a>(
+        &'a self,
+        _: &'a mut HouseholdTx,
+        ev: NewEvent,
+    ) -> BoxFuture<'a, Result<stube_sdk::events::EventId, stube_sdk::events::EventError>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(ev);
+        Box::pin(async { Ok(stube_sdk::events::EventId::new()) })
+    }
+
+    fn lanes_passed<'a>(
+        &'a self,
+        _: &'a TxScope,
+        _: stube_sdk::events::EventId,
+    ) -> BoxFuture<'a, Result<bool, stube_sdk::events::EventError>> {
+        Box::pin(async { Ok(true) })
+    }
+}
+
+/// The jobs a context enqueued, in order.
+#[derive(Debug, Default)]
+pub struct RecordedJobs(std::sync::Mutex<Vec<stube_sdk::jobs::EnqueueRequest>>);
+
+impl RecordedJobs {
+    /// The requests enqueued so far.
+    #[must_use]
+    pub fn enqueued(&self) -> Vec<stube_sdk::jobs::EnqueueRequest> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// The requests of `kind`.
+    #[must_use]
+    pub fn of_kind(&self, kind: &str) -> Vec<stube_sdk::jobs::EnqueueRequest> {
+        self.enqueued()
+            .into_iter()
+            .filter(|request| request.kind == kind)
+            .collect()
+    }
+}
+
+impl Jobs for RecordedJobs {
+    fn enqueue<'a>(
+        &'a self,
+        _: &'a mut HouseholdTx,
+        req: stube_sdk::jobs::EnqueueRequest,
+    ) -> BoxFuture<'a, Result<stube_sdk::jobs::JobId, stube_sdk::jobs::JobError>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(req);
+        Box::pin(async { Ok(stube_sdk::jobs::JobId::new()) })
+    }
+
+    fn cancel<'a>(
+        &'a self,
+        _: &'a mut HouseholdTx,
+        _: stube_sdk::jobs::JobId,
+    ) -> BoxFuture<'a, Result<(), stube_sdk::jobs::JobError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn upsert_schedule<'a>(
+        &'a self,
+        _: &'a mut HouseholdTx,
+        _: stube_sdk::jobs::ScheduleRequest,
+    ) -> BoxFuture<'a, Result<stube_sdk::jobs::ScheduleId, stube_sdk::jobs::JobError>> {
+        Box::pin(async { Ok(stube_sdk::jobs::ScheduleId::new()) })
+    }
+
+    fn delete_schedule<'a>(
+        &'a self,
+        _: &'a mut HouseholdTx,
+        _: &'a str,
+    ) -> BoxFuture<'a, Result<(), stube_sdk::jobs::JobError>> {
+        Box::pin(async { Ok(()) })
+    }
 }
 
 /// Files' instance settings, held in memory: the real service keeps them in
@@ -778,6 +901,23 @@ pub fn app_with_authenticators(
     modules: Arc<dyn HouseholdModules>,
 ) -> axum::Router {
     let table = stube_gateway::RouteTable::build(&contributions()).unwrap();
+    let mut registry = stube_sdk::Registry::default();
+    registry.provide(Capability::Db);
+    registry.provide(Capability::Authz);
+    registry.provide(Capability::Blobs);
+    registry.provide(Capability::Events);
+    registry.provide(Capability::Jobs);
+    registry.register_core(Box::new(Core)).unwrap();
+    registry.register(Box::new(stube_files::Files)).unwrap();
+    let order = registry
+        .resolve(&stube_sdk::ModulesConfig::default())
+        .unwrap();
+    let mut validators = stube_sdk::Validators::new();
+    stube_gateway::register_validators(&mut validators);
+    stube_authz::validator::AuthzTypeValidator::register(&mut validators).unwrap();
+    stube_web::WebBundleValidator::register(&mut validators).unwrap();
+    let collected = stube_sdk::contributions::collect(&order, &validators).unwrap();
+    let table = stube_gateway::RouteTable::build(&collected.contributions).unwrap();
     let verifiers = stube_gateway::Verifiers::builder()
         .token(verifier)
         .app_password(passwords)

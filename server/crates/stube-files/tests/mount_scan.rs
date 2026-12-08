@@ -1,0 +1,336 @@
+//! External mount scanning (files tasks 26.1 to 26.3, design D14): a scan reconciles the
+//! rows with a host directory, skips what it must not read, resumes after a crash, and
+//! follows changes, moves and removals.
+
+#![expect(clippy::unwrap_used, reason = "fixtures fail the test by panicking")]
+#![expect(
+    dead_code,
+    reason = "the move and route tests land in tasks 26.2 and 26.3"
+)]
+
+pub mod common;
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use common::{
+    FakeBlobs, RecordedEvents, RecordedJobs, context_with_recorders, home, household, member,
+    migrated,
+};
+use serde_json::Value;
+use stube_db::testing::TestDb;
+use stube_sdk::scope::TxScope;
+use stube_sdk::{HouseholdId, ModuleCtx, Principal};
+use tempfile::TempDir;
+use uuid::Uuid;
+
+const SCAN_JOB: &str = "files.mount-scan";
+
+const FILE_CREATED: &str = "dev.stube.files.file.created";
+const FILE_UPDATED: &str = "dev.stube.files.file.updated";
+const FILE_MOVED: &str = "dev.stube.files.file.moved";
+const FILE_DELETED: &str = "dev.stube.files.file.deleted";
+const FOLDER_CREATED: &str = "dev.stube.files.folder.created";
+
+struct World {
+    db: TestDb,
+    household: HouseholdId,
+    owner: Principal,
+    member: Principal,
+    ctx: ModuleCtx,
+    events: Arc<RecordedEvents>,
+    jobs: Arc<RecordedJobs>,
+    space: Uuid,
+    mount: Uuid,
+    /// A second attachment the periodic scan compares against.
+    fresh: Uuid,
+    path: PathBuf,
+    _dir: TempDir,
+    _fresh_dir: TempDir,
+}
+
+impl World {
+    /// A household with two attachments: `media` over the empty temporary directory at
+    /// `path`, and `fresh` over another one.
+    async fn new() -> Self {
+        let db = migrated().await;
+        let household = household(db.db(), "Home").await;
+        let owner = member(db.db(), household, "owner").await;
+        let member = member(db.db(), household, "member").await;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().canonicalize().unwrap();
+        let fresh_dir = tempfile::tempdir().unwrap();
+        let fresh_path = fresh_dir.path().canonicalize().unwrap();
+        let section = serde_json::json!({
+            "external_mounts": {
+                "media": {
+                    "path": path,
+                    "read_only": true,
+                    "households": ["*"],
+                    "scan_interval": "15m",
+                },
+                "fresh": {
+                    "path": fresh_path,
+                    "read_only": true,
+                    "households": ["*"],
+                    "scan_interval": "15m",
+                }
+            }
+        });
+        let (ctx, events, jobs) =
+            context_with_recorders(db.db(), Arc::new(FakeBlobs::default()), section);
+        let (space, root) = home(&ctx, &owner).await;
+        let mount = attach(&ctx, &owner, root, "media", "Media").await;
+        let fresh = attach(&ctx, &owner, root, "fresh", "Fresh").await;
+        Self {
+            db,
+            household,
+            owner,
+            member,
+            ctx,
+            events,
+            jobs,
+            space,
+            mount,
+            fresh,
+            path,
+            _dir: dir,
+            _fresh_dir: fresh_dir,
+        }
+    }
+
+    fn scope(&self) -> TxScope {
+        TxScope::for_job(self.household, SCAN_JOB)
+    }
+
+    /// The host path of the mount-relative `rel`.
+    fn host(&self, rel: &str) -> PathBuf {
+        self.path.join(rel)
+    }
+
+    /// Writes `bytes` at `rel`, creating its parent directories.
+    fn write(&self, rel: &str, bytes: &[u8]) {
+        let path = self.host(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    }
+
+    async fn scan(&self) -> stube_files::scan::Report {
+        stube_files::scan::scan_attachment(&self.ctx, &self.scope(), self.mount, None)
+            .await
+            .unwrap()
+    }
+
+    /// The external row at `ext_path`: `(id, kind, size, ext_ino, ext_seen_scan,
+    /// blob_hash, media_type, content_version)`.
+    async fn row(&self, ext_path: &str) -> Option<Row> {
+        let mut tx = common::begin(self.db.db(), self.household).await;
+        let row = sqlx::query_as(
+            "SELECT id, kind, size, ext_ino, ext_seen_scan, blob_hash, media_type, \
+               content_version, mount_id, space_id \
+             FROM m_files.nodes WHERE household_id = core.current_household() \
+               AND ext_path = $1",
+        )
+        .bind(ext_path)
+        .fetch_optional(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        row
+    }
+
+    /// Every external row's `ext_path`, sorted.
+    async fn paths(&self) -> Vec<String> {
+        let mut tx = common::begin(self.db.db(), self.household).await;
+        let rows: Vec<(String,)> = sqlx::query_as(
+            "SELECT ext_path FROM m_files.nodes WHERE household_id = core.current_household() \
+               AND mount_id = $1 ORDER BY ext_path",
+        )
+        .bind(self.mount)
+        .fetch_all(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let mut paths: Vec<String> = rows.into_iter().map(|(path,)| path).collect();
+        paths.sort();
+        paths
+    }
+
+    /// The mount row's `(state, last_scan, scan_generation)`.
+    async fn state(&self) -> (String, Option<Value>, i64) {
+        let mut tx = common::begin(self.db.db(), self.household).await;
+        let row = sqlx::query_as(
+            "SELECT state, last_scan, scan_generation FROM m_files.mounts \
+             WHERE household_id = core.current_household() AND id = $1",
+        )
+        .bind(self.mount)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        row
+    }
+
+    fn created(&self) -> usize {
+        self.events.of_type(FILE_CREATED).len()
+    }
+}
+
+/// One external row.
+type Row = (
+    Uuid,
+    String,
+    i64,
+    Option<i64>,
+    Option<i64>,
+    Option<Vec<u8>>,
+    Option<String>,
+    i64,
+    Option<Uuid>,
+    Uuid,
+);
+
+/// The `ext_path` an event's data names.
+fn path_of(event: &stube_sdk::events::NewEvent) -> String {
+    let data: Value = serde_json::from_str(&event.data).unwrap();
+    data["path"].as_str().unwrap_or_default().to_owned()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn scan_creates_rows_without_blobs_and_created_events() {
+    let world = World::new().await;
+    world.write("photos/one.jpg", &[0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
+    world.write("notes.txt", b"hello");
+    world.write("README", b"no extension");
+
+    let report = world.scan().await;
+
+    assert_eq!(report.created, 4, "{report:?}");
+    assert_eq!(report.skipped_symlinks, 0);
+    assert_eq!(
+        world.paths().await,
+        ["", "README", "notes.txt", "photos", "photos/one.jpg"]
+    );
+    let photo = world.row("photos/one.jpg").await.unwrap();
+    assert_eq!(photo.1, "file");
+    assert_eq!(photo.2, 7, "size");
+    assert!(photo.3.is_some(), "inode");
+    assert!(photo.5.is_none(), "an external file has no blob");
+    assert_eq!(photo.6.as_deref(), Some("image/jpeg"));
+    assert_eq!(photo.8, Some(world.mount));
+    assert_eq!(photo.9, world.space);
+
+    let folder = world.row("photos").await.unwrap();
+    assert_eq!(folder.1, "folder");
+    assert!(folder.5.is_none());
+
+    let created = world.events.of_type(FILE_CREATED);
+    assert_eq!(created.len(), 3, "{:?}", world.events.published());
+    let one = created
+        .iter()
+        .find(|e| path_of(e) == "photos/one.jpg")
+        .unwrap();
+    let data: Value = serde_json::from_str(&one.data).unwrap();
+    assert_eq!(data["origin"], "external");
+    assert_eq!(data["blake3"], Value::Null);
+    assert_eq!(data["mount"], format!("stube:files:mount:{}", world.mount));
+    assert_eq!(world.events.of_type(FOLDER_CREATED).len(), 1);
+    assert_eq!(world.state().await.0, "ready");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn scan_skips_symlink_to_etc() {
+    let world = World::new().await;
+    std::os::unix::fs::symlink("/etc", world.host("etc")).unwrap();
+    world.write("kept.txt", b"kept");
+
+    let report = world.scan().await;
+
+    assert_eq!(report.skipped_symlinks, 1, "{report:?}");
+    assert_eq!(world.paths().await, ["", "kept.txt"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn scan_skips_fifo_and_device_nodes() {
+    let world = World::new().await;
+    // A FIFO and a socket stand in for the special files a scan must skip; a device
+    // node needs CAP_MKNOD, which an unprivileged test does not have, and takes the same
+    // branch as the FIFO.
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(world.host("pipe"))
+            .status()
+            .unwrap()
+            .success()
+    );
+    std::os::unix::net::UnixListener::bind(world.host("socket")).unwrap();
+    world.write("kept.txt", b"kept");
+
+    let report = world.scan().await;
+
+    assert_eq!(report.skipped_special, 2, "{report:?}");
+    assert_eq!(world.paths().await, ["", "kept.txt"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn scan_resumes_after_crash_without_duplicates() {
+    let world = World::new().await;
+    world.write("a.txt", b"first");
+    world.scan().await;
+    world.write("b.txt", b"second");
+    // The committed first attempt stopped before finishing: its generation stays
+    // `partial`, and `a.txt` already carries it.
+    let generation = world.state().await.2;
+    {
+        let mut tx = common::begin(world.db.db(), world.household).await;
+        sqlx::query(
+            "UPDATE m_files.mounts SET last_scan = $2::jsonb WHERE \
+               household_id = core.current_household() AND id = $1",
+        )
+        .bind(world.mount)
+        .bind(format!(
+            "{{\"generation\": {generation}, \"partial\": true}}"
+        ))
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+    let before = world.created();
+
+    let report = world.scan().await;
+
+    assert_eq!(report.created, 1, "{report:?}");
+    assert_eq!(world.created(), before + 1);
+    assert_eq!(world.paths().await, ["", "a.txt", "b.txt"]);
+    assert_eq!(world.state().await.2, generation, "the retry resumed");
+    assert_eq!(world.row("a.txt").await.unwrap().4, Some(generation));
+    assert_eq!(world.row("b.txt").await.unwrap().4, Some(generation));
+}
+
+/// Attaches configured mount `config_id` as `name` below `parent`; returns its row.
+async fn attach(
+    ctx: &ModuleCtx,
+    owner: &Principal,
+    parent: Uuid,
+    config_id: &str,
+    name: &str,
+) -> Uuid {
+    stube_files::mounts::attach(
+        ctx,
+        owner,
+        stube_files::mounts::AttachRequest {
+            config_id: config_id.to_owned(),
+            parent: format!("stube:files:folder:{parent}"),
+            name: name.to_owned(),
+        },
+    )
+    .await
+    .unwrap()
+    .id
+    .rsplit(':')
+    .next()
+    .unwrap()
+    .parse()
+    .unwrap()
+}
