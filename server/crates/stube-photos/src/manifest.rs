@@ -29,10 +29,22 @@ pub fn manifest() -> Manifest {
 
 #[cfg(test)]
 mod tests {
-    use stube_sdk::{ModulesConfig, Registry};
+    use stube_sdk::contributions::{
+        AllContributions, ContributionError, ContributionValidator, collect,
+    };
+    use stube_sdk::surface::ClientSurface;
+    use stube_sdk::{ModulesConfig, Registry, Validators};
 
     use super::*;
     use crate::Photos;
+
+    struct AuthzTypes;
+
+    impl ContributionValidator for AuthzTypes {
+        fn validate(&self, _: &AllContributions) -> Result<(), Vec<ContributionError>> {
+            Ok(())
+        }
+    }
 
     #[test]
     fn declares_expected_capabilities() {
@@ -64,7 +76,7 @@ mod tests {
     }
 
     #[test]
-    fn registry_accepts_photos_module() {
+    fn registry_accepts_photos_module_with_display_surface() {
         let manifest = manifest();
         let mut registry = Registry::default();
         for capability in manifest.capabilities {
@@ -75,5 +87,18 @@ mod tests {
         let order = registry.resolve(&ModulesConfig::default()).unwrap();
 
         assert_eq!(order.ids().collect::<Vec<_>>(), [MODULE_ID]);
+
+        let mut validators = Validators::new();
+        validators
+            .register::<stube_sdk::authz::AuthzTypeDef>(Box::new(AuthzTypes))
+            .unwrap();
+        let collected = collect(&order, &validators).unwrap();
+        let surface = collected
+            .contributions
+            .get::<ClientSurface>()
+            .find(|(module, _)| *module == MODULE_ID)
+            .map(|(_, surface)| surface)
+            .expect("Photos has no client surface");
+        assert_eq!(surface.nav.as_ref().map(|nav| nav.name), Some("Photos"));
     }
 }

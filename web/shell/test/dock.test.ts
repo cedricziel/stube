@@ -10,12 +10,18 @@ const notes: ManifestModule = {
   id: "notes",
   surface: { ...files.surface, nav: { name: "Notes", icon: "files" } },
 };
+const music: ManifestModule = {
+  ...files,
+  id: "music",
+  surface: { ...files.surface, nav: { name: "Music", icon: "music" } },
+  bundle: null,
+};
 const hidden: ManifestModule = {
   ...files,
   id: "sync",
   surface: { ...files.surface, nav: null },
 };
-const modules = [files, notes, hidden];
+const modules = [files, notes, music, hidden];
 
 const ids = (w: Windows, pinned: readonly string[]) =>
   dockItems(modules, pinned, w).map((item) => [
@@ -27,6 +33,14 @@ const ids = (w: Windows, pinned: readonly string[]) =>
 describe("dock", () => {
   it("pins_enabled_apps_with_nav_entries_by_default", () => {
     expect(defaultPinned(modules)).toEqual(["files", "notes"]);
+  });
+
+  it("does_not_show_modules_without_a_web_bundle", () => {
+    expect(
+      dockItems(modules, ["files", "music"], windowsFixture()).map(
+        ({ module }) => module.id,
+      ),
+    ).toEqual(["files"]);
   });
 
   it("running_unpinned_app_appears_until_closed", async () => {

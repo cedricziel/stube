@@ -1,5 +1,5 @@
 //! The Music module (music design D1): a library derived from the audio files in Files,
-//! served over REST, MCP, `OpenSubsonic` and the web desktop. The web UI lives in `web/`.
+//! served over REST, MCP and `OpenSubsonic`.
 
 pub mod authz;
 pub mod config;

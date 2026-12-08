@@ -20,6 +20,14 @@ const photos = {
   surface: { nav: { name: "Photos", icon: "photos" } },
   content_reads: ["files/file"],
 };
+const music = {
+  id: "music",
+  version: "0.1.0",
+  enabled: true,
+  protocols: [],
+  surface: { nav: { name: "Music", icon: "music" } },
+  content_reads: [],
+};
 /** Disabled modules come without a surface, so the row names them by id. */
 const notes = {
   id: "notes",
@@ -37,6 +45,18 @@ const row = async (name: string) => {
 };
 
 describe("Admin: apps", () => {
+  it("keeps_enabled_modules_visible_without_a_web_bundle", async () => {
+    openAdmin({
+      route: "/apps",
+      api: {
+        "GET /api/v1/household/modules": { items: [music] },
+      },
+    });
+    expect(
+      (await screen.findByRole("switch", { name: "Music" })).ariaChecked,
+    ).toBe("true");
+  });
+
   it("shows_content_reads_of_photos", async () => {
     openAdmin({
       route: "/apps",
