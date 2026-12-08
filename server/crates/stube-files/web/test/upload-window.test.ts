@@ -3,6 +3,7 @@ import { fireEvent, waitFor } from "@testing-library/dom";
 import { afterEach, describe, expect, it } from "vitest";
 import { mount } from "../src/index.ts";
 import { uploads } from "../src/upload.ts";
+import { pathId } from "../src/api.ts";
 import {
   HOME,
   SPACES,
@@ -32,12 +33,15 @@ function open(shown = DOCS, server: FakeServer = fakeServer()) {
     route: `/folder/${shown.id}`,
     api: { ...SPACES, ...folder(shown, [], [node(HOME, "")]) },
   });
+  let listingReads = 0;
   const api: ApiAccess = {
-    fetch: (path, init) =>
-      path.startsWith("/api/v1/uploads") ||
+    fetch: (path, init) => {
+      if (path.includes(`/folders/${pathId(shown.id)}/children?`)) listingReads += 1;
+      return path.startsWith("/api/v1/uploads") ||
       (init?.method === "POST" && path.startsWith("/api/files/v1/f"))
         ? server.api.fetch(path, init)
-        : base.api.fetch(path, init),
+        : base.api.fetch(path, init);
+    },
   };
   const handle = mount(el, { ...base, api });
   const loaded = (): Promise<void> =>
@@ -51,7 +55,7 @@ function open(shown = DOCS, server: FakeServer = fakeServer()) {
     await handle.unmount();
   };
   cleanup.push(close);
-  return { el, ctx: base, server, close, loaded };
+  return { el, ctx: base, server, close, loaded, listingReads: () => listingReads };
 }
 
 /** Drops `files` from the operating system onto the loaded folder's contents. */
@@ -90,6 +94,16 @@ describe("Files uploads", () => {
     // The tray showed the batch and ended it.
     expect(ctx.calls.progress.map((p) => p.taskId)).toContain("files-upload");
     expect(ctx.calls.progress.at(-1)?.state).toBeNull();
+  });
+
+  it("reloads_the_open_folder_after_upload_commits", async () => {
+    const window = open();
+    const initialReads = window.listingReads();
+    await drop(window, [fileOf("fresh.bin", 3)]);
+    await waitFor(() => {
+      expect(window.server.files.map((file) => file.name)).toEqual(["fresh.bin"]);
+      expect(window.listingReads()).toBeGreaterThan(initialReads);
+    });
   });
 
   it("pasted_files_upload_into_the_folder", async () => {

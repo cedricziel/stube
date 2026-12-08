@@ -129,6 +129,20 @@ describe("Files views", () => {
     expect(ctx.calls.navigate.at(-1)?.path).toBe(`/folder/${DOCS.id}`);
   });
 
+  it("does_not_repeat_the_current_folder_when_path_includes_it", async () => {
+    const { el } = open(
+      `/folder/${DOCS.id}`,
+      folder(DOCS, [], [HOME_ROOT, DOCS]),
+    );
+    const nav = await waitFor(() => {
+      const found = el.querySelector("nav[aria-label=Breadcrumb]");
+      if (!found?.textContent.includes("Documents")) throw new Error("no crumbs");
+      return found;
+    });
+    expect([...nav.querySelectorAll("li")].map((li) => li.textContent.trim()))
+      .toEqual(["Home", "Documents"]);
+  });
+
   it("sidebar_lists_spaces", async () => {
     const { el, ctx } = open("/", folder(HOME_ROOT, []));
     const family = await waitFor(() => {

@@ -41,6 +41,7 @@ export interface UploadItem {
 export interface UploadHost {
   readonly api: ApiAccess;
   progress(taskId: string, state: ProgressState | null): void;
+  completed?(parent: string): void;
 }
 
 export interface UploadOptions {
@@ -349,7 +350,10 @@ export class UploadQueue {
         signal,
       );
       // A cancel that came too late to stop the creation stays a cancel.
-      if (item.state === "uploading") item.state = "done";
+      if (item.state === "uploading") {
+        item.state = "done";
+        this.#host?.completed?.(parent);
+      }
     } catch (error) {
       if (item.state === "cancelled") {
         this.#discard(item);
