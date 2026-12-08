@@ -135,6 +135,23 @@ impl World {
         format!("stube:files:mount:{mount}")
     }
 
+    /// Leaves `mount` `scanning` with a lease that already lapsed, as a crashed attempt
+    /// would.
+    async fn expire_lease(&self, mount: Uuid) {
+        let mut tx = common::begin(self.db.db(), self.household).await;
+        sqlx::query(
+            "UPDATE m_files.mounts SET state = 'scanning', \
+               scan_generation = scan_generation + 1, \
+               scan_lease_until = now() - interval '1 minute' \
+             WHERE household_id = core.current_household() AND id = $1",
+        )
+        .bind(mount)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
     /// Holds `mount`'s scan lease for five minutes, as a running attempt does.
     async fn hold_lease(&self, mount: Uuid) {
         let mut tx = common::begin(self.db.db(), self.household).await;
@@ -477,6 +494,18 @@ async fn a_scan_waits_for_the_attempt_holding_the_lease() {
         "scanning",
         "the running attempt keeps its state"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_expired_lease_allows_a_new_attempt() {
+    let world = World::new().await;
+    world.expire_lease(world.mount).await;
+
+    let report =
+        stube_files::scan::scan_attachment(&world.ctx, &world.scope(), world.mount, None).await;
+
+    assert!(report.is_ok(), "{report:?}");
+    assert_eq!(world.state_of(world.mount).await, "ready");
 }
 
 #[tokio::test(flavor = "multi_thread")]

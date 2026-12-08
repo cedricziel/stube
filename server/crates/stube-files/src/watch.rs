@@ -116,12 +116,17 @@ fn arm_one(ctx: &ModuleCtx, household: HouseholdId, mount: Uuid, config_id: &str
     let key = (household, mount);
     let global = mount_global(mount);
     {
-        let guard = armed().lock().unwrap_or_else(PoisonError::into_inner);
+        let mut guard = armed().lock().unwrap_or_else(PoisonError::into_inner);
         if guard.watchers.contains_key(&key) {
             return;
         }
+        // This attempt is the recovery: a failure re-marks it.
+        guard.degraded.remove(&global);
     }
     let (tx, rx) = std::sync::mpsc::channel();
+    // The thread reports that its loop started; a degradation seen before this point means
+    // the startup failed and must not be cleared by the insertion below.
+    let (started_tx, started_rx) = std::sync::mpsc::sync_channel::<()>(1);
     let handler = move |result: notify::Result<Event>| {
         let _ = tx.send(result);
     };
@@ -141,16 +146,37 @@ fn arm_one(ctx: &ModuleCtx, household: HouseholdId, mount: Uuid, config_id: &str
     };
     let spawned = std::thread::Builder::new()
         .name(format!("files-watch-{config_id}"))
-        .spawn(move || loop_.run(&rx));
+        .spawn(move || {
+            let _ = started_tx.send(());
+            loop_.run(&rx);
+        });
     if spawned.is_err() {
         tracing::warn!(mount = config_id, "could not start the watcher thread");
+        degrade(
+            Some(ctx),
+            mount,
+            config_id,
+            &notify::Error::generic("the watcher thread did not start"),
+        );
         return;
     }
-    // A root that came back, or a limit that lifted, recovers the mount.
+    if started_rx.recv_timeout(Duration::from_secs(1)).is_err() {
+        degrade(
+            Some(ctx),
+            mount,
+            config_id,
+            &notify::Error::generic("the watcher thread did not start"),
+        );
+        return;
+    }
+    // A root that came back, or a limit that lifted, recovers the mount. The check and
+    // the insertion share the lock with `degrade`, so a startup failure cannot be undone.
     let gauge = {
         let mut guard = armed().lock().unwrap_or_else(PoisonError::into_inner);
+        if guard.degraded.contains(&global) {
+            return;
+        }
         guard.watchers.insert(key, Running(watcher));
-        guard.degraded.remove(&global);
         guard.metric.as_ref().map(|family| {
             family
                 .get_or_create(&vec![("mount".to_owned(), global.clone())])
@@ -394,10 +420,21 @@ impl Debounce {
         if matches!(event.kind, notify::EventKind::Access(_)) {
             return;
         }
-        for path in &event.paths {
-            if let Some(dir) = relative_dir(&self.root, path) {
-                pending.insert(dir, Instant::now());
-            }
+        let dirs: Vec<String> = event
+            .paths
+            .iter()
+            .filter_map(|path| relative_dir(&self.root, path))
+            .collect();
+        let distinct: std::collections::BTreeSet<&String> = dirs.iter().collect();
+        let now = Instant::now();
+        if distinct.len() > 1 {
+            // A rename touches two directories; one scan of their common ancestor sees
+            // both ends and keeps the row's identity and its `moved` event.
+            pending.insert(common_ancestor(&dirs), now);
+            return;
+        }
+        for dir in dirs {
+            pending.insert(dir, now);
         }
     }
 
@@ -414,6 +451,12 @@ impl Debounce {
         if dir.is_empty() {
             dirs.clear();
             dirs.insert(String::new(), revision);
+            return;
+        }
+        // The root covers everything: keep its revision current instead of piling
+        // descendants under it.
+        if let Some(above) = dirs.get_mut("") {
+            *above = revision;
             return;
         }
         if dirs.len() >= MAX_DIRS
@@ -473,6 +516,22 @@ pub fn forget(household: HouseholdId, scans: &[(Uuid, String, u64)]) {
             dirs.remove(dir);
         }
     }
+}
+
+/// The deepest directory that contains every directory in `dirs`.
+fn common_ancestor(dirs: &[String]) -> String {
+    let first = dirs.first().map_or("", String::as_str);
+    let mut common: Vec<&str> = first.split('/').filter(|part| !part.is_empty()).collect();
+    for dir in &dirs[1..] {
+        let other: Vec<&str> = dir.split('/').filter(|part| !part.is_empty()).collect();
+        let keep = common
+            .iter()
+            .zip(other.iter())
+            .take_while(|(above, below)| above == below)
+            .count();
+        common.truncate(keep);
+    }
+    common.join("/")
 }
 
 /// How many path segments `dir` has.
@@ -585,7 +644,57 @@ mod tests {
         forget(household, &[stale]);
         assert_eq!(pending(household).len(), 1);
         forget(household, &scans);
-        assert!(pending(household).is_empty());
+        let remaining = pending(household);
+        assert_eq!(remaining, Vec::new());
+        disarm(household);
+    }
+
+    #[test]
+    fn a_rename_scans_the_common_ancestor() {
+        let debounce = Debounce {
+            household: HouseholdId::new(),
+            mount: Uuid::now_v7(),
+            root: PathBuf::from("/m"),
+        };
+        let mut pending = BTreeMap::new();
+        let rename = Event::new(notify::EventKind::Modify(notify::event::ModifyKind::Name(
+            notify::event::RenameMode::Both,
+        )))
+        .add_path(PathBuf::from("/m/one/a.txt"))
+        .add_path(PathBuf::from("/m/two/a.txt"));
+        debounce.observe(&rename, &mut pending);
+        assert_eq!(pending.keys().next().map(String::as_str), Some(""));
+
+        let same = Event::new(notify::EventKind::Modify(notify::event::ModifyKind::Name(
+            notify::event::RenameMode::Both,
+        )))
+        .add_path(PathBuf::from("/m/one/a.txt"))
+        .add_path(PathBuf::from("/m/one/b.txt"));
+        pending.clear();
+        debounce.observe(&same, &mut pending);
+        assert_eq!(pending.keys().next().map(String::as_str), Some("one"));
+        assert_eq!(common_ancestor(&["a/x".to_owned(), "a/y".to_owned()]), "a");
+        disarm(debounce.household);
+    }
+
+    #[test]
+    fn a_root_marker_keeps_its_bound_and_latest_revision() {
+        let household = HouseholdId::new();
+        let mount = Uuid::now_v7();
+        let debounce = Debounce {
+            household,
+            mount,
+            root: PathBuf::from("/m"),
+        };
+        debounce.record("dir0");
+        debounce.record("");
+        for index in 0..MAX_DIRS {
+            debounce.record(&format!("dir{index}"));
+        }
+        let scans = pending(household);
+        assert_eq!(scans.len(), 1);
+        assert_eq!(scans[0].1, "");
+        assert_eq!(pending(household)[0].2, scans[0].2, "still the newest");
         disarm(household);
     }
 

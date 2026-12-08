@@ -182,13 +182,22 @@ async fn scan_job(job: JobCtx, payload: ScanPayload) -> JobOutcome {
 
 /// Marks `mount` `ready` again after a failed attempt, unless another attempt or a state
 /// change took it over.
-async fn release(ctx: &ModuleCtx, scope: &TxScope, mount: Uuid) -> Result<(), Problem> {
+async fn release(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    mount: Uuid,
+    generation: i64,
+) -> Result<(), Problem> {
     let mut tx = ctx.begin(scope).await?;
+    // Fenced on the attempt's generation: a newer attempt that took over an expired lease
+    // keeps its state and lease.
     sqlx::query(
         "UPDATE m_files.mounts SET state = 'ready', scan_lease_until = NULL \
-         WHERE household_id = core.current_household() AND id = $1 AND state = 'scanning'",
+         WHERE household_id = core.current_household() AND id = $1 \
+           AND state = 'scanning' AND scan_generation = $2",
     )
     .bind(mount)
+    .bind(generation)
     .execute(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
@@ -491,7 +500,7 @@ pub async fn scan_attachment(
     }
     .await;
     if outcome.is_err()
-        && let Err(error) = release(ctx, scope, mount).await
+        && let Err(error) = release(ctx, scope, mount, generation).await
     {
         tracing::warn!(mount = %mount, problem = ?error, "releasing a failed scan failed");
     }
