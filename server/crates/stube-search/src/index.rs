@@ -26,6 +26,7 @@ use uuid::Uuid;
 use crate::SearchConfig;
 use crate::document::StoredDocument;
 use crate::language;
+use crate::query::{Candidate, Filters};
 
 /// The job kind that drains the queue.
 pub const SEARCH_INDEX_JOB: &str = "core.search-index";
@@ -114,6 +115,34 @@ impl SearchService {
             authz,
             db,
         }
+    }
+
+    /// Returns semantic candidates in the transaction's household for one declared space.
+    /// `visible` is the caller-visible object set in pre-filter mode, or `None` when the
+    /// query orchestration will authorize candidates after retrieval.
+    ///
+    /// # Errors
+    ///
+    /// The database failed.
+    pub async fn semantic_candidates(
+        &self,
+        tx: &mut stube_sdk::HouseholdTx,
+        space: &EmbeddingSpace,
+        query_vector: &[f32],
+        filters: &Filters,
+        visible: Option<&[Uuid]>,
+        limit: usize,
+    ) -> Result<Vec<Candidate>, sqlx::Error> {
+        crate::semantic::semantic(
+            tx,
+            space,
+            query_vector,
+            filters,
+            visible,
+            self.config.exact_scan_max,
+            limit,
+        )
+        .await
     }
 
     /// Queues `doc` for the drain, replacing a queued row as D3's merge rule says;
