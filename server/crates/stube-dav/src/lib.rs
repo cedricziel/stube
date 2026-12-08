@@ -74,6 +74,16 @@ mod tests {
     }
 
     #[test]
+    fn xml_with_trailing_content_is_rejected() {
+        let body = d("<D:propfind xmlns:D=\"DAV:\"><D:allprop/></D:propfind><D:propfind/>");
+        assert!(parse_propfind(body.as_bytes()).is_err());
+
+        // Whitespace and a comment after the root are fine.
+        let body = d("<D:propfind xmlns:D=\"DAV:\"><D:propname/></D:propfind> <!-- done -->\n");
+        assert!(parse_propfind(body.as_bytes()).is_ok());
+    }
+
+    #[test]
     fn xml_with_doctype_is_rejected() {
         let body = d("<!DOCTYPE propfind [<!ENTITY x \"boom\">]>\
              <D:propfind xmlns:D=\"DAV:\"><D:allprop/></D:propfind>");

@@ -28,6 +28,7 @@ serde_path_to_error = "0.1.20"
 # Feature only: the module queries through the SDK's `db::sqlx` re-export and decodes
 # `timestamptz` and `uuid` columns, whose support lives behind these features.
 sqlx = { workspace = true, features = ["postgres", "time", "uuid"] }
+stube-dav.workspace = true
 stube-sdk.workspace = true
 stube-web-embed.workspace = true
 thiserror = "2.0.21"
@@ -41,6 +42,7 @@ uuid = { workspace = true, features = ["serde"] }
 stube-web-embed.workspace = true
 
 [dev-dependencies]
+base64.workspace = true
 bytes = "1.12.2"
 futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
 stube-authz.workspace = true

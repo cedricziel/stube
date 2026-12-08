@@ -80,7 +80,7 @@ async fn owned_file(
     Uuid,
 ) {
     let (db, alice, bob, mut tx, space, root) = base().await;
-    let mut blobs = FakeBlobs::default();
+    let blobs = FakeBlobs::default();
     let hash = blobs.store([7; 32], content, Some(media_type));
     let id = file_with_content(
         &mut tx,

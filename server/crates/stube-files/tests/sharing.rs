@@ -123,7 +123,7 @@ async fn link_lists_and_downloads_linked_folder() {
     let alice = member(db.db(), h, "member").await;
     let link = Uuid::now_v7();
     let (folder, _sibling, file, _space) = linked_home(&db, &alice, link).await;
-    let mut blobs = FakeBlobs::default();
+    let blobs = FakeBlobs::default();
     blobs.store([9; 32], b"linked content", Some("text/plain"));
     let blobs = Arc::new(blobs);
     let visitor = link_principal(h, gid(link), read_scopes());

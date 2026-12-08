@@ -4123,6 +4123,7 @@ name = "stube-files"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "base64 0.23.1",
  "bytes",
  "caseless",
  "futures-util",
@@ -4135,6 +4136,7 @@ dependencies = [
  "sqlx",
  "stube-authz",
  "stube-blobs",
+ "stube-dav",
  "stube-db",
  "stube-gateway",
  "stube-identity",

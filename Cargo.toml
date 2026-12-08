@@ -11,6 +11,7 @@ rust-version = "1.90"
 publish = false
 
 [workspace.dependencies]
+stube-dav = { path = "server/crates/stube-dav" }
 stube-authz = { path = "server/crates/stube-authz" }
 stube-blobs = { path = "server/crates/stube-blobs" }
 stube-db = { path = "server/crates/stube-db" }

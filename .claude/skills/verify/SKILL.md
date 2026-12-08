@@ -89,6 +89,7 @@ for module in doc["modules"]:
     assert isinstance(module["protocols"], list), module
 # Files is compiled in by default (the `files` feature).
 assert any(m["id"] == "files" for m in doc["modules"]), doc
+assert "webdav" in next(m for m in doc["modules"] if m["id"] == "files")["protocols"], doc
 # Photos is compiled in by default (the `photos` feature).
 assert any(m["id"] == "photos" for m in doc["modules"]), doc
 print("discovery ok:", doc)
@@ -155,6 +156,9 @@ done
 # The blob read route answers only a signed-in caller, whether the blob exists or not.
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/v1/blobs/$(printf 'ab%.0s' $(seq 32))?via=stube:files:file:0190aa00-0000-7000-8000-000000000001" | grep -q '^401$'
 grep -qi '^content-type: application/problem+json' "$work/h"
+# WebDAV challenges with Basic and Bearer before any content.
+curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X PROPFIND "http://127.0.0.1:$port/dav/files/" | grep -q '^401$'
+test "$(grep -ci '^www-authenticate:' "$work/h")" -eq 2
 # The instance-admin mount API answers a problem, never a listing, without a token.
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/v1/admin/files/mounts" | grep -q '^401$'
 grep -qi '^content-type: application/problem+json' "$work/h"

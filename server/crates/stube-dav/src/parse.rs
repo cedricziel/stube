@@ -274,9 +274,25 @@ pub fn parse_propfind(body: &[u8]) -> Result<PropFind, XmlError> {
             _ => {}
         }
     }
+    end_of_document(&mut reader)?;
     Ok(PropFind {
         mode: mode.unwrap_or(PropFindMode::AllProp),
     })
+}
+
+/// Refuses anything but whitespace, comments and processing instructions after the root
+/// element, so malformed trailing content cannot ride on a well-formed document.
+fn end_of_document(reader: &mut Guarded<'_>) -> Result<(), XmlError> {
+    loop {
+        match reader.next()?.1 {
+            Event::Eof => return Ok(()),
+            Event::Text(text) if text.iter().all(u8::is_ascii_whitespace) => {}
+            Event::Comment(_) | Event::PI(_) => {}
+            _ => {
+                return Err(XmlError::Malformed("content after the root element".into()));
+            }
+        }
+    }
 }
 
 /// The names inside an open `prop` element.

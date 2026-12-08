@@ -4,6 +4,7 @@
 pub mod authz;
 pub mod changes;
 pub mod config;
+pub mod dav;
 pub mod download;
 pub mod folders;
 pub mod items;
@@ -46,6 +47,7 @@ impl Module for Files {
         Manifest::new(MODULE_ID, env!("CARGO_PKG_VERSION"))
             .contract("^1")
             .capabilities(&[Capability::Db, Capability::Authz, Capability::Blobs])
+            .protocols(&["webdav"])
     }
 
     fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
@@ -66,6 +68,9 @@ impl Module for Files {
         }
         for route in mounts::routes() {
             contributions.add(route);
+        }
+        for protocol in dav::protocols() {
+            contributions.add(protocol);
         }
         contributions.add(mounts::instance_settings_schema());
         for route in trash::routes() {
@@ -133,7 +138,7 @@ mod tests {
         assert_eq!(manifest.id, "files");
         assert_eq!(manifest.contract, "^1");
         assert!(manifest.default_enabled);
-        assert_eq!(manifest.protocols, [""; 0]);
+        assert_eq!(manifest.protocols, ["webdav"]);
         assert_eq!(
             manifest.capabilities,
             [Capability::Db, Capability::Authz, Capability::Blobs]

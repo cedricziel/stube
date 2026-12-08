@@ -1,0 +1,306 @@
+//! `PROPFIND` (files task 21.2, design D13): `Depth: 0` and `1`, `allprop`, `propname`
+//! and `prop`, the live properties, the stored dead ones and `stube:id`.
+
+use std::collections::BTreeMap;
+
+use http::StatusCode;
+use stube_dav::{Multistatus, PropFindMode, PropName, PropStat, Property, Response};
+use stube_sdk::db::sqlx;
+use stube_sdk::time::OffsetDateTime;
+use stube_sdk::time::format_description::well_known::Rfc3339;
+use stube_sdk::{ETag, HouseholdTx, ModuleCtx, Principal, Problem, TxScope};
+use uuid::Uuid;
+
+use super::layout::{self, Resource};
+use super::{dav, raw, stube, xml};
+
+/// Serves `PROPFIND` on `segments`.
+pub(super) async fn handle(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    segments: &[String],
+    headers: &http::HeaderMap,
+    body: &[u8],
+) -> axum::response::Response {
+    let depth = match headers
+        .get("depth")
+        .map(|value| value.to_str().map(str::trim))
+    {
+        // RFC 4918 §9.1: an omitted `Depth` means infinity, which this server refuses.
+        None => return finite_depth(),
+        Some(Ok("0")) => Depth::Zero,
+        Some(Ok("1")) => Depth::One,
+        Some(Ok(infinity)) if infinity.eq_ignore_ascii_case("infinity") => return finite_depth(),
+        // A malformed or non-text header is the caller's mistake.
+        Some(_) => return raw(StatusCode::BAD_REQUEST),
+    };
+    let Ok(find) = stube_dav::parse_propfind(body) else {
+        return raw(StatusCode::BAD_REQUEST);
+    };
+    let Ok(scope) = TxScope::from_principal(principal) else {
+        return raw(StatusCode::FORBIDDEN);
+    };
+    let mut tx = match ctx.begin(&scope).await {
+        Ok(tx) => tx,
+        Err(problem) => return raw(status_of(&problem)),
+    };
+    let resource =
+        match layout::resolve(ctx, &mut tx, principal, segments, depth == Depth::One).await {
+            Ok(Some(resource)) => resource,
+            Ok(None) => return raw(StatusCode::NOT_FOUND),
+            Err(problem) => return raw(status_of(&problem)),
+        };
+    let mut ids: Vec<Uuid> = Vec::new();
+    if let Some(node) = &resource.node
+        && let Some(id) = uuid_of(&node.id)
+    {
+        ids.push(id);
+    }
+    for child in &resource.children {
+        if let Some(id) = child.node.as_ref().and_then(|node| uuid_of(&node.id)) {
+            ids.push(id);
+        }
+    }
+    let dead = match dead_properties(&mut tx, &ids).await {
+        Ok(dead) => dead,
+        Err(problem) => return raw(status_of(&problem)),
+    };
+    if tx.commit().await.is_err() {
+        return raw(StatusCode::INTERNAL_SERVER_ERROR);
+    }
+    let mut document = Multistatus::new();
+    document.push(response_of(&resource, &find.mode, &dead));
+    for child in &resource.children {
+        document.push(child_response(child, &find.mode, &dead));
+    }
+    xml(StatusCode::MULTI_STATUS, document.render())
+}
+
+/// The `403` for an infinite-depth `PROPFIND` (RFC 4918 §9.1).
+fn finite_depth() -> axum::response::Response {
+    let body = stube_dav::error_body("propfind-finite-depth").unwrap_or_default();
+    xml(StatusCode::FORBIDDEN, body)
+}
+
+/// How deep a `PROPFIND` goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Depth {
+    /// The resource alone.
+    Zero,
+    /// The resource and its children.
+    One,
+}
+
+/// The stored dead properties of one node.
+type DeadProperties = BTreeMap<Uuid, Vec<(PropName, String)>>;
+
+/// The `dav_props` rows of `ids`, grouped by node.
+async fn dead_properties(tx: &mut HouseholdTx, ids: &[Uuid]) -> Result<DeadProperties, Problem> {
+    if ids.is_empty() {
+        return Ok(DeadProperties::new());
+    }
+    let rows: Vec<(Uuid, String, String, String)> = sqlx::query_as(
+        "SELECT node_id, namespace, name, value FROM m_files.dav_props \
+         WHERE household_id = core.current_household() AND node_id = ANY($1) \
+         ORDER BY namespace, name",
+    )
+    .bind(ids)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    let mut props: DeadProperties = BTreeMap::new();
+    for (id, namespace, name, value) in rows {
+        props
+            .entry(id)
+            .or_default()
+            .push((PropName::new(namespace, name), value));
+    }
+    Ok(props)
+}
+
+/// The `response` of the resource itself.
+fn response_of(resource: &Resource, mode: &PropFindMode, dead: &DeadProperties) -> Response {
+    let href = resource.href.clone();
+    Response::props(
+        href,
+        propstats(
+            &resource.name,
+            resource.node.as_ref(),
+            resource.is_collection(),
+            dead,
+            mode,
+        ),
+    )
+}
+
+/// The `response` of one child.
+fn child_response(child: &layout::Child, mode: &PropFindMode, dead: &DeadProperties) -> Response {
+    Response::props(
+        child.href.clone(),
+        propstats(
+            &child.name,
+            child.node.as_ref(),
+            child.collection,
+            dead,
+            mode,
+        ),
+    )
+}
+
+/// The `propstat`s for one resource: the properties it answers under `200`, and the ones
+/// it does not have under `404`.
+fn propstats(
+    name: &str,
+    node: Option<&crate::items::NodeItem>,
+    collection: bool,
+    dead: &DeadProperties,
+    mode: &PropFindMode,
+) -> Vec<PropStat> {
+    let properties = properties(name, node, collection, dead);
+    match mode {
+        PropFindMode::AllProp => vec![PropStat::ok(
+            properties
+                .into_iter()
+                .map(|(_, property)| property)
+                .collect(),
+        )],
+        PropFindMode::PropName => vec![PropStat::ok(
+            properties
+                .into_iter()
+                .map(|(name, _)| Property::empty(name))
+                .collect(),
+        )],
+        PropFindMode::Prop(wanted) => {
+            let mut found = Vec::new();
+            let mut missing = Vec::new();
+            for wanted in wanted {
+                match properties.iter().find(|(name, _)| name == wanted) {
+                    Some((_, property)) => found.push(property.clone()),
+                    None => missing.push(Property::empty(wanted.clone())),
+                }
+            }
+            let mut stats = Vec::new();
+            if !found.is_empty() {
+                stats.push(PropStat::ok(found));
+            }
+            if !missing.is_empty() {
+                stats.push(PropStat::failed(StatusCode::NOT_FOUND, missing));
+            }
+            stats
+        }
+    }
+}
+
+/// Every property of the resource, in a stable order: the live ones, then the dead ones
+/// stored for its node.
+fn properties(
+    name: &str,
+    node: Option<&crate::items::NodeItem>,
+    collection: bool,
+    dead: &DeadProperties,
+) -> Vec<(PropName, Property)> {
+    let mut properties = live_properties(name, node, collection);
+    if let Some(node) = node
+        && let Some(id) = uuid_of(&node.id)
+        && let Some(stored) = dead.get(&id)
+    {
+        for (name, value) in stored {
+            properties.push((name.clone(), Property::text(name.clone(), value.as_str())));
+        }
+    }
+    properties
+}
+
+/// The live properties of the resource, in a stable order.
+fn live_properties(
+    name: &str,
+    node: Option<&crate::items::NodeItem>,
+    collection: bool,
+) -> Vec<(PropName, Property)> {
+    let mut properties = Vec::new();
+    if collection {
+        properties.push((
+            dav("resourcetype"),
+            Property::xml(dav("resourcetype"), "<D:collection/>"),
+        ));
+    } else {
+        properties.push((dav("resourcetype"), Property::empty(dav("resourcetype"))));
+    }
+    if !name.is_empty() {
+        properties.push((dav("displayname"), Property::text(dav("displayname"), name)));
+    }
+    if let Some(node) = node {
+        if node.kind == "file" {
+            if let Some(size) = node.size {
+                properties.push((
+                    dav("getcontentlength"),
+                    Property::text(dav("getcontentlength"), size.to_string()),
+                ));
+            }
+            if let Some(media_type) = &node.media_type {
+                properties.push((
+                    dav("getcontenttype"),
+                    Property::text(dav("getcontenttype"), media_type.as_str()),
+                ));
+            }
+        }
+        properties.push((dav("getetag"), Property::text(dav("getetag"), etag(node))));
+        properties.push((
+            dav("getlastmodified"),
+            Property::text(dav("getlastmodified"), http_date(node.modified_at)),
+        ));
+        properties.push((
+            dav("creationdate"),
+            Property::text(dav("creationdate"), creation_date(node.created_at)),
+        ));
+        properties.push((stube("id"), Property::text(stube("id"), node.id.as_str())));
+    }
+    // Locks arrive with files task 23; until then the server advertises no lock support
+    // rather than claiming a method it answers with 501.
+    properties.push((dav("supportedlock"), Property::empty(dav("supportedlock"))));
+    properties.push((dav("lockdiscovery"), Property::empty(dav("lockdiscovery"))));
+    properties
+}
+
+/// The `getetag` value of a node: the strong `ETag` of what the node represents, so a
+/// conditional `GET` with it succeeds. A file's representation is its content, whose
+/// validator is the content version; a folder has only its metadata version.
+fn etag(node: &crate::items::NodeItem) -> String {
+    let version = if node.kind == "file" {
+        node.content_version
+    } else {
+        node.version
+    };
+    ETag::strong(u64::try_from(version).unwrap_or_default())
+        .header_value()
+        .to_str()
+        .unwrap_or("\"\"")
+        .to_owned()
+}
+
+/// IMF-fixdate, the `getlastmodified` format of RFC 9110 §5.6.7.
+const IMF_FIXDATE: &[time::format_description::FormatItem<'static>] = time::macros::format_description!(
+    "[weekday repr:short], [day] [month repr:short] [year] [hour]:[minute]:[second] GMT"
+);
+
+/// RFC 9110 IMF-fixdate of `at`.
+fn http_date(at: OffsetDateTime) -> String {
+    at.to_offset(time::UtcOffset::UTC)
+        .format(IMF_FIXDATE)
+        .unwrap_or_else(|_| "Thu, 01 Jan 1970 00:00:00 GMT".to_owned())
+}
+
+/// RFC 3339 `creationdate` of `at`.
+fn creation_date(at: OffsetDateTime) -> String {
+    at.format(&Rfc3339).unwrap_or_default()
+}
+
+/// The node id of a global ID, `stube:files:file:<uuid>` → the uuid.
+fn uuid_of(global: &str) -> Option<Uuid> {
+    Uuid::parse_str(global.rsplit(':').next()?).ok()
+}
+
+/// The status of a problem that escaped into a raw route.
+fn status_of(problem: &Problem) -> StatusCode {
+    problem.status()
+}
