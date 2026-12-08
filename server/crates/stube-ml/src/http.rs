@@ -346,7 +346,7 @@ async fn faces(State(app): State<Arc<App>>, multipart: Multipart) -> Response {
                 error: WireImageError::Unsupported,
             },
             Err(crate::faces::FaceError::Unavailable) => return model_unavailable(),
-            Err(crate::faces::FaceError::Runtime) => {
+            Err(crate::faces::FaceError::Runtime(_)) => {
                 return problem_response(
                     problem(WorkerProblem::Internal, StatusCode::INTERNAL_SERVER_ERROR),
                     StatusCode::INTERNAL_SERVER_ERROR,

@@ -108,7 +108,7 @@ impl InferenceSet {
             [1usize, 3, input_height as usize, input_width as usize],
             input,
         ))
-        .map_err(|_| FaceError::Runtime)?;
+        .map_err(|_| FaceError::Runtime("detector input tensor"))?;
         let candidates = {
             let mut detector = model
                 .detector
@@ -116,7 +116,7 @@ impl InferenceSet {
                 .unwrap_or_else(PoisonError::into_inner);
             let outputs = detector
                 .run(vec![(model.detector_input.as_str(), detector_input)])
-                .map_err(|_| FaceError::Runtime)?;
+                .map_err(|_| FaceError::Runtime("detector session"))?;
             parse_yunet_outputs(&outputs, input_width, input_height)?
         };
         let detections = decode_yunet(
@@ -135,19 +135,19 @@ impl InferenceSet {
             let quality = face_quality(&aligned, &detection.landmarks_px);
             let face_tensor = recognizer_tensor(&aligned, model.recognizer_input_mode);
             let tensor = Tensor::from_array(([1usize, 3, 112, 112], face_tensor))
-                .map_err(|_| FaceError::Runtime)?;
+                .map_err(|_| FaceError::Runtime("recognizer input tensor"))?;
             let mut recognizer = model
                 .recognizer
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
             let outputs = recognizer
                 .run(vec![(model.recognizer_input.as_str(), tensor)])
-                .map_err(|_| FaceError::Runtime)?;
+                .map_err(|_| FaceError::Runtime("recognizer session"))?;
             let (_, values) = outputs
                 .get(model.recognizer_output.as_str())
-                .ok_or(FaceError::Runtime)?
+                .ok_or(FaceError::Runtime("recognizer output missing"))?
                 .try_extract_tensor::<f32>()
-                .map_err(|_| FaceError::Runtime)?;
+                .map_err(|_| FaceError::Runtime("recognizer output tensor"))?;
             let Some(embedding) = normalize(values, model.dimension)? else {
                 continue;
             };
@@ -257,10 +257,11 @@ fn parse_yunet_outputs(
     if let Some(scores) = outputs.get("scores") {
         let (shape, values) = scores
             .try_extract_tensor::<f32>()
-            .map_err(|_| FaceError::Runtime)?;
+            .map_err(|_| FaceError::Runtime("score map tensor"))?;
         if shape.len() == 4 && shape[0] == 1 && shape[1] == 1 {
-            let rows = usize::try_from(shape[2]).map_err(|_| FaceError::Runtime)?;
-            let columns = usize::try_from(shape[3]).map_err(|_| FaceError::Runtime)?;
+            let rows = usize::try_from(shape[2]).map_err(|_| FaceError::Runtime("score rows"))?;
+            let columns =
+                usize::try_from(shape[3]).map_err(|_| FaceError::Runtime("score columns"))?;
             for (index, score) in values.iter().copied().enumerate() {
                 let score = sigmoid(score);
                 if score < 0.9 {
@@ -276,7 +277,7 @@ fn parse_yunet_outputs(
             }
             return Ok(candidates);
         }
-        return Err(FaceError::Runtime);
+        return Err(FaceError::Runtime("score map shape"));
     }
     for stride in YUNET_STRIDES {
         let suffix = stride.to_string();
@@ -288,12 +289,12 @@ fn parse_yunet_outputs(
             || boxes.len() != scores.len() * 4
             || landmarks.len() != scores.len() * 10
         {
-            return Err(FaceError::Runtime);
+            return Err(FaceError::Runtime("YuNet output length"));
         }
         let grid_width = width as usize / stride;
         let grid_height = height as usize / stride;
         if scores.len() != grid_width * grid_height {
-            return Err(FaceError::Runtime);
+            return Err(FaceError::Runtime("YuNet grid shape"));
         }
         for index in 0..scores.len() {
             let score = (scores[index].clamp(0.0, 1.0) * objectness[index].clamp(0.0, 1.0)).sqrt();
@@ -311,7 +312,7 @@ fn parse_yunet_outputs(
             let (landmark_pairs, remainder) =
                 landmarks[index * 10..index * 10 + 10].as_chunks::<2>();
             if !remainder.is_empty() {
-                return Err(FaceError::Runtime);
+                return Err(FaceError::Runtime("YuNet landmark shape"));
             }
             for (point, pair) in points.iter_mut().zip(landmark_pairs) {
                 *point = [
@@ -338,10 +339,12 @@ fn output_values<'a>(
     outputs: &'a ort::session::SessionOutputs<'_>,
     name: &str,
 ) -> Result<&'a [f32], FaceError> {
-    let value = outputs.get(name).ok_or(FaceError::Runtime)?;
+    let value = outputs
+        .get(name)
+        .ok_or(FaceError::Runtime("YuNet output missing"))?;
     let (_, values) = value
         .try_extract_tensor::<f32>()
-        .map_err(|_| FaceError::Runtime)?;
+        .map_err(|_| FaceError::Runtime("YuNet output tensor"))?;
     Ok(values)
 }
 
@@ -585,11 +588,11 @@ fn recognizer_tensor(image: &DynamicImage, mode: RecognizerInputMode) -> Vec<f32
 
 fn normalize(values: &[f32], dimension: usize) -> Result<Option<Vec<f32>>, FaceError> {
     if values.len() != dimension || values.iter().any(|value| !value.is_finite()) {
-        return Err(FaceError::Runtime);
+        return Err(FaceError::Runtime("recognizer embedding shape"));
     }
     let norm = values.iter().map(|value| value * value).sum::<f32>().sqrt();
     if !norm.is_finite() {
-        return Err(FaceError::Runtime);
+        return Err(FaceError::Runtime("recognizer embedding norm"));
     }
     if norm <= f32::EPSILON {
         return Ok(None);
@@ -612,7 +615,7 @@ pub enum FaceError {
     Image(#[from] ImageError),
     /// ONNX Runtime failed or returned invalid output.
     #[error("face model inference failed")]
-    Runtime,
+    Runtime(&'static str),
 }
 
 #[cfg(test)]
