@@ -25,7 +25,7 @@ Each group is one PR (< ~500 changed lines). This is change 8, last in the R1 or
 
 ## 5. Deletion and purges
 
-- [ ] 5.1 Implement `Search::remove`, subscriber `core.search-object-deleted`, the tombstones table and recurring `core.search-purge`; prove with `delete::tests::delete_event_removes_document`, `delete_of_never_indexed_object_succeeds`, `redelivered_delete_is_noop`, `late_index_does_not_resurrect`, `purges_tombstones_after_tombstone_days`.
+- [x] 5.1 Implement `Search::remove`, subscriber `core.search-object-deleted`, the tombstones table and recurring `core.search-purge`; prove with `delete::tests::delete_event_removes_document`, `delete_of_never_indexed_object_succeeds`, `redelivered_delete_is_noop`, `late_index_does_not_resurrect`, `purges_tombstones_after_tombstone_days`.
 - [ ] 5.2 Implement subscriber `core.search-household-deleted` (`InstanceTx`, enqueue only) with the deduplicated instance job `core.search-household-purge` (1,000-row batches over all seven tables), plus `core.search-module-purged` with the batched job `core.search-module-purge`; prove with `purge::tests::deleted_household_leaves_no_rows_even_if_household_jobs_cancelled`, `household_purge_commits_in_batches_of_1000`, `household_purge_enqueued_once_on_redelivery`, `interrupted_purge_resumes`, `module_purge_removes_only_that_module`.
 
 ## 6. Full-text query and household language

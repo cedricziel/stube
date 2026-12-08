@@ -78,6 +78,8 @@ pub struct Loaded {
     scratch: ScratchConfig,
     /// The `[mcp]` section.
     mcp: stube_mcp::config::McpConfig,
+    /// The `[search]` section.
+    search_config: stube_search::SearchConfig,
     /// The embedding spaces every enabled module and query embedder declares.
     search_spaces: stube_search::Spaces,
     /// The search service's handle, filled once the core started.
@@ -172,7 +174,7 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
     let scratch: ScratchConfig = config.section(ScratchConfig::SECTION)?;
     let mcp: stube_mcp::config::McpConfig =
         config.section(stube_mcp::config::McpConfig::SECTION)?;
-    search_config(&config)?;
+    let search_config = search_config(&config)?;
     // Read by the audit prune (authorization group 14); validated now.
     config.section::<stube_authz::AuthzConfig>(stube_authz::AuthzConfig::SECTION)?;
 
@@ -249,6 +251,7 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
         blobs,
         scratch,
         mcp,
+        search_config,
         search_spaces,
         search,
         mcp_catalog,
@@ -646,6 +649,7 @@ pub async fn serve(
         scratch: scratch_config,
         openapi,
         mcp,
+        search_config,
         search_spaces,
         search,
         mcp_catalog,
@@ -739,6 +743,7 @@ pub async fn serve(
         engines,
         Arc::new(scratch),
         schemas,
+        &search_config,
     );
     blobs_api.set(services.blobs.clone());
     set_household_modules_api(&household_modules, &services);

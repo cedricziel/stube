@@ -98,6 +98,10 @@ pub(crate) struct Engines {
     clippy::too_many_lines,
     reason = "building every core service in one sequence keeps their order visible"
 )]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the server's start-up sequence hands over its validated sections one by one"
+)]
 pub(crate) fn shared_services(
     started: crate::startup::Started,
     registry: &Registry,
@@ -106,6 +110,7 @@ pub(crate) fn shared_services(
     engines: Engines,
     scratch: Arc<crate::scratch::ScratchRoot>,
     schemas: CompiledSchemas,
+    search_config: &stube_search::SearchConfig,
 ) -> SharedServices {
     let crate::startup::Started { db, sealer, blobs } = started;
     let Engines {
@@ -189,6 +194,7 @@ pub(crate) fn shared_services(
         Arc::clone(&kind_registry),
         &contributions,
         &metrics,
+        search_config,
     ));
     let export_modules = modules
         .iter()
@@ -461,12 +467,7 @@ mod tests {
             store.clone();
         let shared_metrics = SharedMetrics::default();
         let contributions = Arc::new(collected.contributions);
-        let search = Arc::new(stube_search::SearchService::new(
-            db.clone(),
-            Arc::new(stube_jobs::KindRegistry::default()),
-            &contributions,
-            &shared_metrics,
-        ));
+        let search = test_search(&db, &contributions, &shared_metrics);
         let objects = crate::objects::Api::new(
             Arc::clone(&contributions),
             Arc::clone(&household_modules),
@@ -576,6 +577,20 @@ mod tests {
         );
     }
 
+    fn test_search(
+        db: &stube_db::Db,
+        contributions: &stube_sdk::AllContributions,
+        metrics: &SharedMetrics,
+    ) -> Arc<stube_search::SearchService> {
+        Arc::new(stube_search::SearchService::new(
+            db.clone(),
+            Arc::new(stube_jobs::KindRegistry::default()),
+            contributions,
+            metrics,
+            &stube_search::SearchConfig::default(),
+        ))
+    }
+
     fn cursors() -> Arc<dyn stube_sdk::Cursors> {
         Arc::new(stube_gateway::SealedCursors::new(Arc::new(
             stube_db::sealer::PgSealer::new(stube_db::sealer::KeyRing::generate(1).unwrap().0),
@@ -658,12 +673,7 @@ mod tests {
             store.clone();
         let shared_metrics = SharedMetrics::default();
         let contributions = Arc::new(collected.contributions);
-        let search = Arc::new(stube_search::SearchService::new(
-            db.clone(),
-            Arc::new(stube_jobs::KindRegistry::default()),
-            &contributions,
-            &shared_metrics,
-        ));
+        let search = test_search(&db, &contributions, &shared_metrics);
         let objects = crate::objects::Api::new(
             Arc::clone(&contributions),
             Arc::clone(&household_modules),

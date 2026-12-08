@@ -23,11 +23,15 @@ use stube_sdk::{
 };
 use uuid::Uuid;
 
+use crate::SearchConfig;
 use crate::document::StoredDocument;
 use crate::language;
 
 /// The job kind that drains the queue.
 pub const SEARCH_INDEX_JOB: &str = "core.search-index";
+
+/// The recurring job kind that expires tombstones.
+pub const SEARCH_PURGE_JOB: &str = "core.search-purge";
 
 /// The most rows one drain transaction claims.
 const BATCH: i64 = 200;
@@ -47,7 +51,7 @@ impl ApiHandle {
         let _ = self.0.set(api);
     }
 
-    fn get(&self) -> Option<Arc<SearchService>> {
+    pub(crate) fn get(&self) -> Option<Arc<SearchService>> {
         self.0.get().cloned()
     }
 }
@@ -62,6 +66,8 @@ pub struct SearchService {
     sources: BTreeMap<String, Vec<EmbeddingSpace>>,
     /// Rows the drain could not apply (`stube_search_index_failures_total`).
     failures: Counter,
+    /// The `[search]` section: the tombstone window the purge applies.
+    config: SearchConfig,
 }
 
 impl std::fmt::Debug for SearchService {
@@ -81,6 +87,7 @@ impl SearchService {
         registry: Arc<KindRegistry>,
         contributions: &AllContributions,
         metrics: &SharedMetrics,
+        config: &SearchConfig,
     ) -> Self {
         let sources = contributions
             .get::<SearchSource>()
@@ -99,6 +106,7 @@ impl SearchService {
             registry,
             sources,
             failures,
+            config: config.clone(),
         }
     }
 
@@ -170,6 +178,92 @@ impl SearchService {
             },
         )
         .await
+    }
+
+    /// Queues the removal of an object whose `deleted` event arrived, at
+    /// `i64::MAX` so a late submission can never resurrect it. Types no source
+    /// declares are ignored.
+    ///
+    /// # Errors
+    ///
+    /// [`SearchError::Storage`] when the queue cannot be written.
+    pub(crate) async fn remove_from_event(
+        &self,
+        tx: &mut stube_sdk::HouseholdTx,
+        id: &GlobalId,
+    ) -> Result<(), SearchError> {
+        let kind = format!("{}/{}", id.module(), id.type_name());
+        if !self.sources.contains_key(&kind) {
+            return Ok(());
+        }
+        self.queue(
+            tx,
+            Submission {
+                kind: &kind,
+                object: id.uuid(),
+                revision: i64::MAX,
+                op: "delete",
+                refresh: false,
+                doc: None,
+            },
+        )
+        .await
+    }
+
+    /// Deletes the household's tombstones older than `[search] tombstone_days`.
+    pub(crate) async fn purge_tombstones(&self, ctx: &JobCtx) -> JobOutcome {
+        let Some(household) = ctx.household() else {
+            return JobOutcome::Permanent {
+                code: error_code("payload-invalid"),
+            };
+        };
+        let Some(scope) = ctx.scope() else {
+            return JobOutcome::Permanent {
+                code: error_code("payload-invalid"),
+            };
+        };
+        let mut tx = match self.tx_source.begin(&scope).await {
+            Ok(tx) => tx,
+            Err(problem) => {
+                tracing::warn!(problem = ?problem, "purging search tombstones failed");
+                return JobOutcome::Retry {
+                    after: None,
+                    code: error_code("database-error"),
+                };
+            }
+        };
+        let purged = sqlx::query(
+            "DELETE FROM core.search_tombstones \
+             WHERE household_id = $1 AND deleted_at < now() - make_interval(days => $2)",
+        )
+        .bind(household)
+        .bind(i32::try_from(self.config.tombstone_days).unwrap_or(i32::MAX))
+        .execute(tx.conn())
+        .await;
+        if let Err(error) = purged {
+            tracing::warn!(%error, "purging search tombstones failed");
+            return JobOutcome::Retry {
+                after: None,
+                code: error_code("database-error"),
+            };
+        }
+        if let Err(error) = ctx.complete_in(&mut tx).await {
+            tracing::warn!(%error, "completing the search tombstone purge failed");
+            return JobOutcome::Retry {
+                after: None,
+                code: error_code("database-error"),
+            };
+        }
+        match tx.commit().await {
+            Ok(()) => JobOutcome::Done,
+            Err(problem) => {
+                tracing::warn!(problem = ?problem, "committing the search tombstone purge failed");
+                JobOutcome::Retry {
+                    after: None,
+                    code: error_code("database-error"),
+                }
+            }
+        }
     }
 
     /// The merge of D3.1: a delete wins at equal or higher revision, a queued delete
@@ -702,6 +796,7 @@ pub fn contribute(
             JobKind::new(SEARCH_INDEX_JOB, Arc::new(DrainJob(handle.clone())))
                 .lease(Duration::from_secs(300)),
         );
+        crate::delete::contribute(&handle, contributions);
         Ok(())
     }
 }
@@ -889,6 +984,7 @@ mod tests {
                 registry,
                 &contributions,
                 &SharedMetrics::default(),
+                &SearchConfig::default(),
             ));
             Self {
                 test_db,
