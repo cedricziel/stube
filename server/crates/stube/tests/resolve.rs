@@ -75,6 +75,64 @@ impl ObjectResolver for Resolver {
     }
 }
 
+/// Files declares `jobs` and `events`; resolution never enqueues or publishes.
+struct NoJobs;
+
+impl stube_sdk::jobs::Jobs for NoJobs {
+    fn enqueue<'a>(
+        &'a self,
+        _: &'a mut stube_sdk::HouseholdTx,
+        _: stube_sdk::jobs::EnqueueRequest,
+    ) -> BoxFuture<'a, Result<stube_sdk::jobs::JobId, stube_sdk::jobs::JobError>> {
+        Box::pin(async { Ok(stube_sdk::jobs::JobId::new()) })
+    }
+
+    fn cancel<'a>(
+        &'a self,
+        _: &'a mut stube_sdk::HouseholdTx,
+        _: stube_sdk::jobs::JobId,
+    ) -> BoxFuture<'a, Result<(), stube_sdk::jobs::JobError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn upsert_schedule<'a>(
+        &'a self,
+        _: &'a mut stube_sdk::HouseholdTx,
+        _: stube_sdk::jobs::ScheduleRequest,
+    ) -> BoxFuture<'a, Result<stube_sdk::jobs::ScheduleId, stube_sdk::jobs::JobError>> {
+        Box::pin(async { Ok(stube_sdk::jobs::ScheduleId::new()) })
+    }
+
+    fn delete_schedule<'a>(
+        &'a self,
+        _: &'a mut stube_sdk::HouseholdTx,
+        _: &'a str,
+    ) -> BoxFuture<'a, Result<(), stube_sdk::jobs::JobError>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+/// See [`NoJobs`].
+struct NoEvents;
+
+impl stube_sdk::events::Events for NoEvents {
+    fn publish<'a>(
+        &'a self,
+        _: &'a mut stube_sdk::HouseholdTx,
+        _: stube_sdk::events::NewEvent,
+    ) -> BoxFuture<'a, Result<stube_sdk::events::EventId, stube_sdk::events::EventError>> {
+        Box::pin(async { Ok(stube_sdk::events::EventId::new()) })
+    }
+
+    fn lanes_passed<'a>(
+        &'a self,
+        _: &'a TxScope,
+        _: stube_sdk::events::EventId,
+    ) -> BoxFuture<'a, Result<bool, stube_sdk::events::EventError>> {
+        Box::pin(async { Ok(true) })
+    }
+}
+
 /// Files declares `blobs`, so its context needs a content service; resolution never
 /// reads content.
 struct NoContent;
@@ -179,6 +237,7 @@ fn registry() -> Registry {
     registry.provide(Capability::Authz);
     registry.provide(Capability::Db);
     registry.provide(Capability::Blobs);
+    registry.provide(Capability::Events);
     registry.provide(Capability::Jobs);
     registry.register_core(Box::new(Core)).unwrap();
     registry.register(Box::new(stube_files::Files)).unwrap();
@@ -324,6 +383,8 @@ fn register_contexts(
                 Arc::new(stube_jobs::KindRegistry::default()),
             )),
         );
+        .service::<dyn stube_sdk::jobs::Jobs>(Capability::Jobs, Arc::new(NoJobs))
+        .service::<dyn stube_sdk::events::Events>(Capability::Events, Arc::new(NoEvents));
         let builder = if manifest
             .capabilities
             .iter()
