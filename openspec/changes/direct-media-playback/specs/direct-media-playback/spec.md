@@ -30,6 +30,16 @@ Clients SHALL offer supported Google Cast and AirPlay receivers and preserve ite
 - **WHEN** the same principal retries issuance with the same Idempotency-Key through the API or equivalent MCP tool
 - **THEN** only one live grant is created and both surfaces enforce the same source permission
 
+#### Scenario: Grant requested for an unreadable item
+- **WHEN** a signed-in principal requests a receiver grant for an item they cannot read
+- **THEN** the API returns HTTP 404 with the existing not-found problem type and the MCP tool reports the equivalent not-found error
+- **AND** neither surface issues a token or changes any grant
+
+#### Scenario: Another principal attempts to revoke a grant
+- **WHEN** a signed-in principal requests revocation of another principal’s grant
+- **THEN** the API returns HTTP 404 with the existing not-found problem type and the MCP tool reports the equivalent not-found error
+- **AND** the grant retains its prior state and expiry
+
 #### Scenario: No receiver
 - **WHEN** discovery is unsupported or the receiver cannot reach Stube
 - **THEN** the user can continue playback locally
