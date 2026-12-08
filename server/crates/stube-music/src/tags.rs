@@ -463,6 +463,15 @@ fn read_synced_lyrics_body<R: Read>(
                 } else {
                     frame_body
                 };
+            let prefix_len = if version == 4 {
+                usize::from(frame_flags.grouping_identity.is_some())
+                    + 4 * usize::from(frame_flags.data_length_indicator.is_some())
+            } else {
+                0
+            };
+            let Some(frame_body) = frame_body.get(prefix_len..) else {
+                return None;
+            };
             let Ok(parsed) =
                 SynchronizedTextFrame::parse(frame_body, ParsingMode::BestAttempt, frame_flags)
             else {
@@ -967,6 +976,23 @@ mod tests {
             tags.synced_lyrics.as_deref(),
             Some("[00:01.00]First line\n[00:02.50]Second line")
         );
+    }
+
+    #[test]
+    fn id3v24_sylt_skips_group_and_data_length_prefixes() {
+        let mut payload = vec![3];
+        payload.extend_from_slice(b"eng");
+        payload.extend_from_slice(&[2, 1, 0]);
+        payload.extend_from_slice(b"Line\0");
+        payload.extend_from_slice(&1000_u32.to_be_bytes());
+        let mut frame_payload = vec![7];
+        frame_payload.extend_from_slice(&syncsafe(payload.len()));
+        frame_payload.extend_from_slice(&payload);
+        let mut frame = id3_frame(4, *b"SYLT", &frame_payload);
+        frame[8..10].copy_from_slice(&0x0041_u16.to_be_bytes());
+        let (tags, _) = parse(&mp3(id3(4, &[frame]))).unwrap();
+
+        assert_eq!(tags.synced_lyrics.as_deref(), Some("[00:01.00]Line"));
     }
 
     #[test]
