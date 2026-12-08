@@ -37,28 +37,9 @@ pub(crate) async fn visible_ids(
                 .await
                 .map_err(Problem::from)?;
             if page.all_objects {
-                let seen = u32::try_from(visible.len()).unwrap_or(u32::MAX);
-                let fetch = prefilter_limit.saturating_sub(seen).saturating_add(1);
-                let ids: Vec<Uuid> = sqlx::query_scalar(
-                    "SELECT object_id FROM core.search_documents \
-                     WHERE household_id = $1 AND kind = $2 \
-                     ORDER BY object_id LIMIT $3",
-                )
-                .bind(tx.household())
-                .bind(type_name)
-                .bind(i64::from(fetch))
-                .fetch_all(tx.conn())
-                .await
-                .map_err(|error| Problem::internal(&error))?;
-                for id in ids {
-                    if unique.insert(id) {
-                        visible.push(id);
-                    }
-                }
-                if visible.len() > usize::try_from(prefilter_limit).unwrap_or(usize::MAX) {
-                    return Ok(None);
-                }
-                break;
+                // The module's full object count is unknown, so indexed rows cannot prove
+                // that the visible set fits the pre-filter threshold.
+                return Ok(None);
             }
             for id in page.items {
                 if unique.insert(id) {
@@ -268,32 +249,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn prefilter_indexes_all_object_grants() {
-        let (_db, mut tx, principal) = transaction().await;
-        for id in [Uuid::from_u128(12), Uuid::from_u128(13)] {
-            sqlx::query(
-                "INSERT INTO core.search_documents \
-                 (household_id, object_id, kind, revision, title, body, lang, facets, \
-                  created_at, updated_at, generation, tsv) \
-                 VALUES ($1, $2, 'photos/photo', 1, 'Photo', '', 'simple', '{}', \
-                         now(), now(), 1, to_tsvector('simple', 'Photo'))",
-            )
-            .bind(tx.household())
-            .bind(id)
-            .execute(tx.conn())
-            .await
-            .unwrap();
-        }
-        let authz = Grants::default();
-        authz.listing(ListedObjects::all());
-
-        let visible = super::visible_ids(&mut tx, &authz, &principal, &permissions(), &[], 2)
-            .await
-            .unwrap();
-
-        assert_eq!(visible.unwrap(), [Uuid::from_u128(12), Uuid::from_u128(13)]);
-    }
-
     #[tokio::test]
     async fn prefilter_uses_post_filter_for_unbounded_all_object_grants() {
         let (_db, mut tx, principal) = transaction().await;
