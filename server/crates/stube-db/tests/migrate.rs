@@ -1,6 +1,6 @@
 //! The migration runner against a real database.
 
-use stube_db::migrate::{MigrateError, MigrationSource, migrate};
+use stube_db::migrate::{MigrateError, MigrationSource, migrate, require_current};
 use stube_db::testing::TestDb;
 use stube_sdk::Migration;
 
@@ -189,6 +189,32 @@ async fn refused_start_applies_nothing() {
         "{err}"
     );
     assert!(!table_exists(&test_db, "m_photos.tags").await.unwrap());
+}
+
+#[tokio::test]
+async fn require_current_refuses_a_lagging_schema() {
+    let test_db = TestDb::new().await.unwrap();
+    let sources = [files(&[V1])];
+
+    // Nothing applied, not even the tracking table: refused, not failing on SQL.
+    let err = require_current(test_db.db(), &sources).await.unwrap_err();
+    assert!(
+        matches!(&err, MigrateError::Pending { version: 1, .. }),
+        "{err}"
+    );
+
+    migrate(test_db.db(), &sources).await.unwrap();
+    require_current(test_db.db(), &sources).await.unwrap();
+
+    // A migration this binary carries but the database misses is refused too.
+    let err = require_current(test_db.db(), &[files(&[V1, V2])])
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&err, MigrateError::Pending { version: 2, .. }),
+        "{err}"
+    );
+    assert!(!table_exists(&test_db, "m_files.tags").await.unwrap());
 }
 
 #[tokio::test]

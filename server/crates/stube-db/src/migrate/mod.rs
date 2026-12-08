@@ -156,6 +156,18 @@ pub enum MigrateError {
         /// The recorded version.
         version: i64,
     },
+    /// The database has not applied a migration this binary carries: a process that does
+    /// not migrate, such as `stube worker`, refuses to run ahead of the schema.
+    #[error(
+        "the database is missing migration {source_key} version {version}; start the server \
+         once to apply it"
+    )]
+    Pending {
+        /// The source's tracking key.
+        source_key: String,
+        /// The version that is not applied.
+        version: u32,
+    },
     /// A migration's SQL failed; its changes were rolled back.
     #[error("migration {source_key} version {version} ({name}) failed: {reason}")]
     Failed {
@@ -225,6 +237,46 @@ pub async fn migrate(db: &Db, sources: &[MigrationSource]) -> Result<MigrateRepo
     let result = migrate_locked(&mut conn, sources).await;
     let _ = conn.close().await;
     result
+}
+
+/// Fails when the database has not applied every migration of `sources`, without
+/// applying anything: a process that does not migrate, such as `stube worker`, refuses to
+/// run ahead of the schema (Migration Plan). An edited or unknown recorded migration is
+/// refused as well, exactly as [`migrate`] would.
+///
+/// # Errors
+///
+/// [`MigrateError::Pending`] for the first migration the database misses,
+/// [`MigrateError::UnknownVersion`] or [`MigrateError::ChecksumMismatch`] for a database
+/// this binary does not match, or a failure reading the records.
+pub async fn require_current(db: &Db, sources: &[MigrationSource]) -> Result<(), MigrateError> {
+    for source in sources {
+        source.validate()?;
+    }
+    let mut conn = db.pool().acquire().await?;
+    let bootstrapped: bool =
+        sqlx::query_scalar("SELECT to_regclass('core.schema_migrations') IS NOT NULL")
+            .fetch_one(&mut *conn)
+            .await?;
+    for source in sources {
+        let recorded = if bootstrapped {
+            check_recorded(&mut conn, source).await?
+        } else {
+            HashMap::new()
+        };
+        let missing = source
+            .migrations
+            .iter()
+            .find(|migration| !recorded.contains_key(&db_version(migration)))
+            .map(|migration| migration.version);
+        if let Some(version) = missing {
+            return Err(MigrateError::Pending {
+                source_key: source.key.clone(),
+                version,
+            });
+        }
+    }
+    Ok(())
 }
 
 async fn migrate_locked(

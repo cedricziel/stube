@@ -5,7 +5,6 @@ use std::process::ExitCode;
 
 use stube::config::Sources;
 use stube::server;
-use stube::telemetry::{Redactor, Telemetry};
 use stube_sdk::Module;
 
 /// Exit status for an invalid configuration (before any listener is bound).
@@ -25,27 +24,29 @@ fn modules() -> Vec<Box<dyn Module>> {
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    if std::env::args().nth(1).as_deref() == Some("openapi") {
-        return openapi();
+    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    match args.first().and_then(|arg| arg.to_str()) {
+        Some("openapi") => return openapi(),
+        Some("worker") => return stube::worker::main(args[1..].to_vec(), modules()).await,
+        _ => {}
     }
-    let loaded = Sources::from_process()
-        .map_err(server::LoadError::from)
-        .and_then(|sources| server::load(&sources, modules()));
-    let mut loaded = match loaded {
-        Ok(loaded) => loaded,
+    let sources = match Sources::from_process() {
+        Ok(sources) => sources,
         Err(error) => {
             report_startup_error(&error);
             return ExitCode::from(EXIT_CONFIG);
         }
     };
-    let telemetry = match Telemetry::install(
-        &loaded.core.observability,
-        Redactor::new(std::mem::take(&mut loaded.secrets)),
-    ) {
-        Ok(telemetry) => telemetry,
+    let (loaded, telemetry) = match server::prepare(&sources, modules()) {
+        Ok(prepared) => prepared,
         Err(error) => {
             report_startup_error(&error);
-            return ExitCode::FAILURE;
+            let exit = if matches!(error, server::PrepareError::Load(_)) {
+                ExitCode::from(EXIT_CONFIG)
+            } else {
+                ExitCode::FAILURE
+            };
+            return exit;
         }
     };
     stube::install_panic_hook();
@@ -53,7 +54,7 @@ async fn main() -> ExitCode {
         tracing::warn!(%error, "OTLP exporter unavailable; traces are not exported");
     }
 
-    let exit = match server::serve(loaded, axum::Router::new(), shutdown_signal()).await {
+    let exit = match server::serve(loaded, axum::Router::new(), stube::shutdown_signal()).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             tracing::error!(%error, "server failed");
@@ -93,26 +94,4 @@ fn openapi() -> ExitCode {
 )]
 fn report_startup_error(error: &dyn std::fmt::Display) {
     eprintln!("stube: {error}");
-}
-
-/// Completes on SIGINT or SIGTERM.
-async fn shutdown_signal() {
-    let ctrl_c = tokio::signal::ctrl_c();
-    #[cfg(unix)]
-    {
-        let Ok(mut term) =
-            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-        else {
-            let _ = ctrl_c.await;
-            return;
-        };
-        tokio::select! {
-            _ = ctrl_c => {}
-            _ = term.recv() => {}
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = ctrl_c.await;
-    }
 }

@@ -33,23 +33,32 @@ pub struct Sources {
 }
 
 impl Sources {
+    /// The process environment and working directory, with `--config` as parsed by the
+    /// caller (a subcommand parses its own arguments).
+    #[must_use]
+    pub fn with_config(config_arg: Option<PathBuf>) -> Self {
+        Self {
+            config_arg,
+            env: std::env::vars_os()
+                .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
+                .collect(),
+            cwd: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+        }
+    }
+
     /// Reads the process arguments, environment and working directory.
     ///
     /// # Errors
     ///
     /// [`ConfigError::Argument`] for an unknown or incomplete argument.
     pub fn from_process() -> Result<Self, ConfigError> {
-        Ok(Self {
-            config_arg: parse_args(std::env::args_os().skip(1).map(|arg| {
+        Ok(Self::with_config(parse_args(
+            std::env::args_os().skip(1).map(|arg| {
                 arg.into_string().map_err(|arg| ConfigError::Argument {
                     reason: format!("argument {} is not valid UTF-8", arg.display()),
                 })
-            }))?,
-            env: std::env::vars_os()
-                .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
-                .collect(),
-            cwd: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
-        })
+            }),
+        )?))
     }
 
     /// The configuration file: `--config`, else `STUBE_CONFIG`, else

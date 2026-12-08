@@ -72,7 +72,7 @@ Each group is one PR of under ~500 changed lines. Database tests use the testcon
 ## 7. Worker processes and shutdown
 
 - [x] 7.1 Add the `[jobs]` config section (D11) and make the server's claim loops skip `run_in = "worker"` queues. Prove with failing tests `server_does_not_claim_worker_queues` and `unknown_jobs_key_fails_startup`.
-- [ ] 7.2 Add the `stube worker --queues` subcommand: admin listener only, and it refuses to start on pending migrations. Prove with failing test `worker_claims_only_named_queues` and CLI test `worker_requires_queues_argument`.
+- [x] 7.2 Add the `stube worker --queues` subcommand: admin listener only, and it refuses to start on pending migrations. Prove with failing test `worker_claims_only_named_queues` and CLI test `worker_requires_queues_argument`.
 - [x] 7.3 Add graceful shutdown (D5). Prove with failing tests `sigterm_returns_unfinished_job_to_pending_with_attempt_restored` and `handler_finishing_within_grace_completes_normally`.
 
 ## 8. Household job admin REST
