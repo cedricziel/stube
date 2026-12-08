@@ -93,7 +93,13 @@ export function createApi(env: ApiEnv): ApiAccess {
         throw new TypeError(
           `ctx.api.mediaUrl takes a same-origin path: ${path}`,
         );
-      return new URL(path, env.origin).href;
+      const base = new URL(env.origin);
+      const url = new URL(path, base);
+      if (url.origin !== base.origin)
+        throw new TypeError(
+          `ctx.api.mediaUrl takes a same-origin path: ${path}`,
+        );
+      return url.href;
     },
     async fetch(path, init = {}) {
       if (!isLocalPath(path))

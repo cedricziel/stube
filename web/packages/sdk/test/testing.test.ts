@@ -57,6 +57,7 @@ describe("createTestContext", () => {
     expect(() => ctx.api.mediaUrl("https://evil.example/media")).toThrow(
       TypeError,
     );
+    expect(() => ctx.api.mediaUrl("/\t/evil.example/media")).toThrow(TypeError);
   });
 
   it("starting_route_keeps_its_query", () => {

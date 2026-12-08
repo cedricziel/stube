@@ -227,6 +227,7 @@ describe("ctx.api.mediaUrl", () => {
       "//evil.example/api",
       "api/files/v1/files/42/content",
       "/\\evil.example",
+      "/\t/evil.example/media",
     ])
       expect(() => access.mediaUrl(path)).toThrow(TypeError);
   });

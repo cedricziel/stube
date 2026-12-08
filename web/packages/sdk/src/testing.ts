@@ -144,7 +144,12 @@ export function createTestContext(
           throw new TypeError(
             `ctx.api.mediaUrl takes a same-origin path: ${path}`,
           );
-        return new URL(path, ORIGIN).href;
+        const url = new URL(path, ORIGIN);
+        if (url.origin !== ORIGIN)
+          throw new TypeError(
+            `ctx.api.mediaUrl takes a same-origin path: ${path}`,
+          );
+        return url.href;
       },
       fetch: async (path, init) => {
         const url = new URL(path, ORIGIN);
