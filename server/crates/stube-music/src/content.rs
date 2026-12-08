@@ -11,7 +11,9 @@ use stube_sdk::{CoreProblem, GlobalId, ModuleCtx, Problem, TxScope};
 /// The problem type of an offline external mount, or a file that vanished underneath.
 pub const SOURCE_UNAVAILABLE: &str = "urn:stube:problem:music:source-unavailable";
 
-/// The problem type Files answers for a file on a mount that is offline.
+/// The problem type Files answers for a file on a mount that is offline (files design
+/// D3). The comparison is exact, so a rename on Files' side would silently stop the
+/// mapping below.
 const FILES_MOUNT_UNAVAILABLE: &str = "urn:stube:problem:files:mount-unavailable";
 
 /// How long a client waits before retrying a read from an unavailable source.
@@ -43,7 +45,7 @@ fn mapped(problem: Problem) -> Problem {
         return problem;
     }
     Problem::module(
-        "music",
+        crate::MODULE_ID,
         "source-unavailable",
         StatusCode::SERVICE_UNAVAILABLE,
         "The source is unavailable",

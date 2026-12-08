@@ -164,8 +164,10 @@ pub fn engine() -> Engine {
 /// The bytes a fake file serves: its content, or the failure an offline mount produces.
 #[derive(Clone, Debug)]
 pub enum Stored {
-    /// The file's bytes.
+    /// A file Files stores itself.
     Bytes(Vec<u8>),
+    /// A file on an external mount, which the content service serves the same way.
+    External(Vec<u8>),
     /// An offline external mount.
     Offline,
 }
@@ -183,6 +185,12 @@ impl Files {
     #[must_use]
     pub fn managed(&self, household: HouseholdId, bytes: &[u8]) -> GlobalId {
         self.add(household, Stored::Bytes(bytes.to_vec()))
+    }
+
+    /// Adds a file on an external mount holding `bytes` (files design D3).
+    #[must_use]
+    pub fn external(&self, household: HouseholdId, bytes: &[u8]) -> GlobalId {
+        self.add(household, Stored::External(bytes.to_vec()))
     }
 
     /// Adds a file whose mount is offline.
@@ -244,7 +252,7 @@ impl ContentSource for Source {
             .cloned();
         Box::pin(async move {
             let bytes = match stored.ok_or_else(|| Problem::core(CoreProblem::NotFound))? {
-                Stored::Bytes(bytes) => bytes,
+                Stored::Bytes(bytes) | Stored::External(bytes) => bytes,
                 Stored::Offline => {
                     return Err(Problem::module(
                         "files",

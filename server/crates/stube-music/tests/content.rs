@@ -9,7 +9,7 @@ use common::{Files, body, grant, household, member, migrated, world};
 use http::StatusCode;
 use stube_sdk::CoreProblem;
 use stube_sdk::blobs::ByteRange;
-use stube_sdk::scope::{Actor, TxScope};
+use stube_sdk::scope::TxScope;
 
 #[tokio::test]
 async fn managed_and_external_both_read_by_file_id() {
@@ -19,7 +19,7 @@ async fn managed_and_external_both_read_by_file_id() {
     let alice = member(db, h, "owner").await;
     let files = Files::default();
     let managed = files.managed(h, b"managed-bytes");
-    let external = files.managed(h, b"external-bytes");
+    let external = files.external(h, b"external-bytes");
     let world = world(db, &files);
     let scope = TxScope::from_principal(&alice).unwrap();
     for file in [&managed, &external] {
@@ -75,12 +75,15 @@ async fn foreign_household_file_is_not_found() {
     let world = world(db, &files);
     let scope = TxScope::from_principal(&alice).unwrap();
 
+    // Alice may view that uuid in her own household; only the household binding stops
+    // the read, and no bytes are fetched.
+    grant(db, a, &alice, &theirs).await;
     let problem = stube_music::content::read(&world.music, &scope, &theirs, ByteRange::Full)
         .await
         .unwrap_err();
 
     assert_eq!(problem.type_uri(), CoreProblem::NotFound.type_uri());
-    assert!(matches!(scope.actor(), Actor::Principal(_)));
+    assert_eq!(files.served(), 0);
 }
 
 #[tokio::test]
@@ -108,6 +111,7 @@ async fn request_scope_checks_callers_view() {
         CoreProblem::NotFound.type_uri(),
         "a caller without view reads no bytes"
     );
+    assert_eq!(files.served(), 0);
 
     let read = stube_music::content::read(
         &world.music,
