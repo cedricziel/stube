@@ -12,7 +12,7 @@ use axum::middleware::{self, Next};
 use axum::response::Response;
 use http::HeaderValue;
 use http::header::WWW_AUTHENTICATE;
-use stube_sdk::{CoreProblem, Principal, Problem, ScopeLevel};
+use stube_sdk::{CoreProblem, INSTANCE_ADMIN_SCOPE, Principal, Problem, ScopeLevel};
 
 use crate::errors::rejection;
 use crate::table::RouteEntry;
@@ -25,6 +25,13 @@ pub(crate) fn with_scope_check(routes: Router) -> Router {
 
 /// The scopes a request with `method` to the route of `entry` needs.
 pub(crate) fn required(entry: &RouteEntry, method: &http::Method) -> Vec<String> {
+    // An instance-admin route serves a principal whose token carries no household
+    // scope, so only `instance:admin` (and the route's extra scopes) applies.
+    if entry.instance_admin {
+        return std::iter::once(INSTANCE_ADMIN_SCOPE.to_owned())
+            .chain(entry.meta.extra_scopes.iter().cloned())
+            .collect();
+    }
     let level = match entry.meta.scope.resolve(method) {
         // Only the extra scopes; the handler checks the rest.
         ScopeLevel::ExtraOnly => None,
@@ -40,12 +47,17 @@ pub(crate) fn required(entry: &RouteEntry, method: &http::Method) -> Vec<String>
 }
 
 async fn require_scope(request: Request, next: Next) -> Response {
-    let Some(principal) = request.extensions().get::<Principal>() else {
-        return next.run(request).await;
-    };
     let Some(entry) = request.extensions().get::<Arc<RouteEntry>>() else {
         tracing::error!(route = ?crate::auth::template(&request), "no route entry for a scope check");
         return rejection(Problem::core(CoreProblem::Internal));
+    };
+    let Some(principal) = request.extensions().get::<Principal>() else {
+        // An instance-admin route never serves an anonymous caller, whether its handler
+        // extracts a principal or not.
+        if entry.instance_admin {
+            return crate::auth::challenge(false, None);
+        }
+        return next.run(request).await;
     };
     let missing: Vec<String> = required(entry, request.method())
         .into_iter()

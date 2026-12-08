@@ -16,6 +16,9 @@ const KIND: &str = "openapi";
 /// The security scheme every operation lists its scopes under.
 const SCHEME: &str = "oidc";
 
+/// The tag of instance-admin operations (files design D25).
+const ADMIN_TAG: &str = "admin";
+
 /// The document's error responses, as `(status, description)`.
 const ERRORS: [(&str, &str); 3] = [
     ("401", "Missing or invalid credentials"),
@@ -69,7 +72,16 @@ pub fn compose(
     if !errors.is_empty() {
         return Err(errors);
     }
-    let tags: std::collections::BTreeSet<&str> = routes.iter().map(|route| route.owner).collect();
+    let tags: std::collections::BTreeSet<&str> = routes
+        .iter()
+        .map(|route| {
+            if route.instance_admin {
+                ADMIN_TAG
+            } else {
+                route.owner
+            }
+        })
+        .collect();
     let document = json!({
         "openapi": "3.1.0",
         "info": { "title": "Stube", "version": version },
@@ -88,10 +100,16 @@ pub fn compose(
 /// `op` with the route's tag, scopes, idempotency header, problem responses and
 /// deprecation.
 fn operation(route: &Documented, mut op: Map<String, Value>) -> Value {
-    op.insert("tags".to_owned(), json!([route.owner]));
+    let tag = if route.instance_admin {
+        ADMIN_TAG
+    } else {
+        route.owner
+    };
+    op.insert("tags".to_owned(), json!([tag]));
     let entry = RouteEntry {
         owner: route.owner,
         meta: route.meta.clone(),
+        instance_admin: route.instance_admin,
     };
     op.insert(
         "security".to_owned(),

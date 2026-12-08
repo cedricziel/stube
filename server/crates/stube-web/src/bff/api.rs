@@ -16,8 +16,9 @@ use uuid::Uuid;
 use super::BffServices;
 use super::store::{self, Family, StoreError};
 
-/// Paths under this prefix use the session's admin family, if it has one.
-const ADMIN_PREFIX: &str = "/api/v1/admin/";
+/// The API prefix under which a session uses its admin family: `/api/v<major>/admin/`
+/// (files design D25 mounts module instance-admin routes there).
+const ADMIN_PREFIX: &str = "/api/v";
 /// How many refreshes and sign-outs run at once, process-wide; the pool has
 /// 10 connections by default, and each holds two.
 const MAX_SECOND_CONNECTIONS: usize = 2;
@@ -109,8 +110,8 @@ impl TokenCache {
 }
 
 /// The BFF's [`WebSessionAuthenticator`]: the cached access token of the
-/// session's household family, or of its admin family for paths under
-/// `/api/v1/admin/`, refreshed through identity when it is about to expire.
+/// session's household family, or of its admin family for instance-admin paths
+/// (`/api/v<major>/admin/…`), refreshed through identity when it is about to expire.
 /// Without a usable admin family a session uses its household family there
 /// too, which the route's scope check then refuses.
 #[derive(Debug, Clone)]
@@ -322,7 +323,7 @@ impl WebSessionAuthenticator for WebSessions {
                 .ok_or_else(unauthenticated)?;
             let mut token = None;
             if let Some(admin_sid) = session.admin_sid
-                && path.starts_with(ADMIN_PREFIX)
+                && is_admin_path(path)
             {
                 token = self
                     .access_token(session.id, Family::Admin, admin_sid)
@@ -348,8 +349,48 @@ fn unauthenticated() -> Problem {
     Problem::core(CoreProblem::Unauthenticated)
 }
 
+/// Whether `path` is an instance-admin API path (`/api/v<major>/admin/…`): a web session
+/// serves it with its admin family, whatever the API version.
+fn is_admin_path(path: &str) -> bool {
+    let Some(rest) = path.strip_prefix(ADMIN_PREFIX) else {
+        return false;
+    };
+    let Some((major, rest)) = rest.split_once('/') else {
+        return false;
+    };
+    !major.is_empty()
+        && major.bytes().all(|byte| byte.is_ascii_digit())
+        && rest.starts_with("admin/")
+}
+
 fn store_failed(error: impl Into<StoreError>) -> Problem {
     let error = error.into();
     tracing::error!(%error, "could not use a web session");
     Problem::core(CoreProblem::NotReady)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_admin_path;
+
+    #[test]
+    fn instance_admin_paths_of_any_version_use_the_admin_family() {
+        for path in [
+            "/api/v1/admin/files/mounts",
+            "/api/v2/admin/files/mounts",
+            "/api/v10/admin/photos/albums",
+        ] {
+            assert!(is_admin_path(path), "{path}");
+        }
+        for path in [
+            "/api/v1/admin",
+            "/api/v1/administrators",
+            "/api/v1/files/admin/mounts",
+            "/api/admin/files",
+            "/api/v1/files/mounts",
+            "/api/vX/admin/files/mounts",
+        ] {
+            assert!(!is_admin_path(path), "{path}");
+        }
+    }
 }

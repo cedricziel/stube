@@ -20,6 +20,7 @@ mod ratelimit;
 mod request_id;
 mod scope;
 mod sealed;
+mod step_up;
 mod sweeper;
 mod table;
 mod web_session;
