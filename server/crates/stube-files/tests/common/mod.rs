@@ -1031,6 +1031,7 @@ pub fn contributions() -> stube_sdk::AllContributions {
     registry.provide(Capability::Db);
     registry.provide(Capability::Authz);
     registry.provide(Capability::Blobs);
+    registry.provide(Capability::Events);
     registry.provide(Capability::Jobs);
     registry.register_core(Box::new(Core)).unwrap();
     registry.register(Box::new(stube_files::Files)).unwrap();
