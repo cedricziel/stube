@@ -18,6 +18,7 @@ pub fn migrations() -> MigrationSource {
 }
 
 pub mod config;
+mod delete;
 mod document;
 pub mod index;
 pub mod language;
