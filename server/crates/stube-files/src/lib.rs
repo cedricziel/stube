@@ -67,6 +67,7 @@ impl Module for Files {
         for route in mounts::routes() {
             contributions.add(route);
         }
+        contributions.add(mounts::instance_settings_schema());
         for route in trash::routes() {
             contributions.add(route);
         }

@@ -6,16 +6,22 @@
 //! No response ever carries a host path: configured mounts are identified by their
 //! configuration key and attachments by their global IDs.
 
+use std::collections::BTreeMap;
+
 use axum::Json;
 use axum::extract::{Path, State};
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use http::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
 use stube_sdk::http::HouseholdPrincipal;
 use stube_sdk::openapi::openapi::path::OperationBuilder;
 use stube_sdk::scope::{HouseholdTx, TxScope};
-use stube_sdk::{CoreProblem, HouseholdId, ModuleCtx, Principal, Problem, RouteSpec};
+use stube_sdk::{
+    CoreProblem, FieldError, HouseholdId, InstanceSettingsSchema, ModuleCtx, Principal, Problem,
+    RouteSpec,
+};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -165,6 +171,7 @@ pub async fn available(
 ) -> Result<Vec<AvailableMount>, Problem> {
     let household = managed_household(ctx, principal).await?;
     let config = config(ctx)?;
+    let admin = admin_households(ctx).await?;
     let scope = TxScope::from_principal(principal)?;
     let mut tx = ctx.begin(&scope).await?;
     let attached = attached_ids(&mut tx).await?;
@@ -172,7 +179,12 @@ pub async fn available(
     Ok(config
         .external_mounts
         .iter()
-        .filter(|(_, mount)| allowed(household, mount))
+        .filter(|(config_id, mount)| {
+            allows(
+                household,
+                &effective_households(mount, admin.get(*config_id)),
+            )
+        })
         .map(|(config_id, _)| AvailableMount {
             config_id: config_id.clone(),
             label: config_id.clone(),
@@ -181,12 +193,195 @@ pub async fn available(
         .collect())
 }
 
-/// Whether `household` may attach the configured mount.
-fn allowed(household: HouseholdId, mount: &crate::config::MountConfig) -> bool {
-    mount
-        .households
+/// Whether the households `households` names admit `household`: `["*"]`, or its UUID.
+#[must_use]
+pub fn allows(household: HouseholdId, households: &[String]) -> bool {
+    households
         .iter()
         .any(|entry| entry == "*" || entry.parse::<Uuid>().is_ok_and(|id| id == household.uuid()))
+}
+
+/// The households allowed to attach `mount`: the configured list together with the admin
+/// list of the instance settings, with `["*"]` in either admitting every household (files
+/// design D25).
+fn effective_households(
+    mount: &crate::config::MountConfig,
+    admin: Option<&Vec<String>>,
+) -> Vec<String> {
+    let admin = admin.map_or(&[][..], Vec::as_slice);
+    if mount
+        .households
+        .iter()
+        .chain(admin)
+        .any(|entry| entry == "*")
+    {
+        return vec!["*".to_owned()];
+    }
+    let mut effective = mount.households.clone();
+    for household in admin {
+        if !effective.contains(household) {
+            effective.push(household.clone());
+        }
+    }
+    effective.sort();
+    effective
+}
+
+/// The admin-set household lists per mount id, as the module's instance settings hold them.
+async fn admin_households(ctx: &ModuleCtx) -> Result<BTreeMap<String, Vec<String>>, Problem> {
+    let document = ctx.instance_settings()?.get().await?;
+    Ok(admin_lists(&document))
+}
+
+/// [`admin_households`]'s reading of the document.
+fn admin_lists(document: &Value) -> BTreeMap<String, Vec<String>> {
+    document
+        .get("mounts")
+        .and_then(Value::as_object)
+        .map(|mounts| {
+            mounts
+                .iter()
+                .map(|(id, list)| {
+                    let households = list
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect();
+                    (id.clone(), households)
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The instance settings document of Files: the households an instance admin allows per
+/// configured mount, on top of the configuration (files design D25).
+#[must_use]
+pub fn instance_settings_schema() -> InstanceSettingsSchema {
+    InstanceSettingsSchema::new(serde_json::json!({
+        "type": "object",
+        "properties": {
+            "mounts": {
+                "type": "object",
+                "default": {},
+                "propertyNames": {"pattern": "^[a-z0-9][a-z0-9-]{0,23}$"},
+                "additionalProperties": {
+                    "oneOf": [
+                        {"const": ["*"]},
+                        {
+                            "type": "array",
+                            "items": {
+                                "type": "string",
+                                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                            },
+                            "uniqueItems": true
+                        }
+                    ]
+                }
+            }
+        },
+        "additionalProperties": false
+    }))
+}
+
+/// A configured mount as an instance admin sees it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AdminMount {
+    /// The configuration key.
+    pub id: String,
+    /// The configured host path; only instance admins see it.
+    pub path: String,
+    /// Whether the mount is read-only, which it always is.
+    pub read_only: bool,
+    /// The households the configuration allows.
+    pub configured_households: Vec<String>,
+    /// The households an instance admin added.
+    pub admin_households: Vec<String>,
+    /// Configured and admin-set together; `["*"]` admits everyone.
+    pub effective_households: Vec<String>,
+    /// `present` or `missing`, as the configured path is at startup.
+    pub state_at_startup: &'static str,
+}
+
+/// Every configured mount with the households it allows.
+///
+/// # Errors
+///
+/// `not-ready` before the core provided instance settings, `internal` when its store fails.
+pub async fn admin_list(ctx: &ModuleCtx) -> Result<Vec<AdminMount>, Problem> {
+    let config = config(ctx)?;
+    let admin = admin_households(ctx).await?;
+    Ok(config
+        .external_mounts
+        .iter()
+        .map(|(id, mount)| admin_mount(id, mount, admin.get(id)))
+        .collect())
+}
+
+/// [`AdminMount`] of the configured `mount`.
+fn admin_mount(
+    id: &str,
+    mount: &crate::config::MountConfig,
+    admin: Option<&Vec<String>>,
+) -> AdminMount {
+    AdminMount {
+        id: id.to_owned(),
+        path: mount.path.to_string_lossy().into_owned(),
+        read_only: mount.read_only,
+        configured_households: mount.households.clone(),
+        admin_households: admin.cloned().unwrap_or_default(),
+        effective_households: effective_households(mount, admin),
+        state_at_startup: if mount.path.is_dir() {
+            "present"
+        } else {
+            "missing"
+        },
+    }
+}
+
+/// Replaces the admin-set households of the configured mount `id`; a full-state set, as
+/// the route has no `Idempotency-Key` (files design D25).
+///
+/// # Errors
+///
+/// `not-found` for an unknown mount, `validation` pointing at `/households` for a bad
+/// list, `forbidden` without `instance:admin` (also at the gateway), or `internal`.
+pub async fn admin_set_households(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    id: &str,
+    households: &[String],
+) -> Result<AdminMount, Problem> {
+    let config = config(ctx)?;
+    let mount = config
+        .external_mounts
+        .get(id)
+        .ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
+    if !crate::config::valid_households(households) {
+        return Err(Problem::validation([FieldError::new(
+            "/households",
+            "must be [\"*\"] or lowercase hyphenated household UUIDs",
+        )]));
+    }
+    let settings = ctx.instance_settings()?;
+    let mut document = settings.get().await?;
+    if !document.is_object() {
+        document = Value::Object(serde_json::Map::new());
+    }
+    let object = document
+        .as_object_mut()
+        .ok_or_else(|| Problem::core(CoreProblem::Internal))?;
+    let mounts = object
+        .entry("mounts")
+        .or_insert_with(|| Value::Object(serde_json::Map::new()));
+    let mounts = mounts
+        .as_object_mut()
+        .ok_or_else(|| Problem::core(CoreProblem::Internal))?;
+    mounts.insert(id.to_owned(), serde_json::json!(households));
+    settings.put(principal, &document).await?;
+    Ok(admin_mount(id, mount, Some(&households.to_vec())))
 }
 
 /// The configuration keys the household attached.
@@ -233,10 +428,16 @@ pub async fn attach(
 ) -> Result<MountItem, Problem> {
     let household = managed_household(ctx, principal).await?;
     let config_id = request.config_id.trim().to_owned();
+    let admin = admin_households(ctx).await?;
     let mount = config(ctx)?
         .external_mounts
         .get(&config_id)
-        .filter(|mount| allowed(household, mount))
+        .filter(|mount| {
+            allows(
+                household,
+                &effective_households(mount, admin.get(&config_id)),
+            )
+        })
         .cloned()
         .ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
     let parent = crate::nodes::node_id(&request.parent)?;
@@ -534,7 +735,7 @@ async fn attach_route(
     body: axum::body::Bytes,
 ) -> Result<(StatusCode, Json<MountItem>), Problem> {
     let request: AttachRequest = serde_json::from_slice(&body)
-        .map_err(|e| Problem::validation([stube_sdk::FieldError::new("", e.to_string())]))?;
+        .map_err(|e| Problem::validation([FieldError::new("", e.to_string())]))?;
     Ok((
         StatusCode::CREATED,
         Json(attach(&ctx, &principal, request).await?),
@@ -558,6 +759,37 @@ async fn get_route(
     Path(id): Path<String>,
 ) -> Result<Json<MountItem>, Problem> {
     Ok(Json(show(&ctx, &principal, &id).await?))
+}
+
+/// The body of `PUT /admin/files/mounts/{id}/households`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HouseholdList {
+    /// Household UUIDs, `["*"]` for everyone, or `[]` for the configured list alone.
+    pub households: Vec<String>,
+}
+
+/// `GET /api/v1/admin/files/mounts`.
+async fn admin_list_route(
+    State(ctx): State<ModuleCtx>,
+) -> Result<Json<Mounts<AdminMount>>, Problem> {
+    Ok(Json(Mounts {
+        items: admin_list(&ctx).await?,
+    }))
+}
+
+/// `PUT /api/v1/admin/files/mounts/{id}/households`.
+async fn admin_households_route(
+    State(ctx): State<ModuleCtx>,
+    principal: Principal,
+    Path(id): Path<String>,
+    body: axum::body::Bytes,
+) -> Result<Json<AdminMount>, Problem> {
+    let request: HouseholdList = serde_json::from_slice(&body)
+        .map_err(|e| Problem::validation([FieldError::new("", e.to_string())]))?;
+    Ok(Json(
+        admin_set_households(&ctx, &principal, &id, &request.households).await?,
+    ))
 }
 
 /// The mount routes of `/api/files/v1`.
@@ -592,5 +824,21 @@ pub fn routes() -> Vec<RouteSpec> {
             get(get_route),
             op("getMount"),
         ),
+        RouteSpec::new(
+            1,
+            Method::GET,
+            "/mounts",
+            get(admin_list_route),
+            op("listAdminMounts"),
+        )
+        .with_instance_admin(),
+        RouteSpec::new(
+            1,
+            Method::PUT,
+            "/mounts/{id}/households",
+            put(admin_households_route),
+            op("setAdminMountHouseholds"),
+        )
+        .with_instance_admin(),
     ]
 }
