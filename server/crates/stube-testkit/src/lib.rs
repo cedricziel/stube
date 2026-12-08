@@ -4,3 +4,4 @@
 pub mod demo;
 pub mod fake_files;
 pub mod fakes;
+pub mod media;
