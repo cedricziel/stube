@@ -19,6 +19,7 @@ const MAX_ID3_FRAMES: usize = 4_096;
 const MAX_ID3_PEAK_ALLOCATION: usize = MAX_METADATA_BYTES * 2 + MAX_ID3_FRAMES * 1024;
 const _: () = assert!(MAX_ID3_PEAK_ALLOCATION <= MAX_ALLOCATION);
 const MPEG_HEADER_SEARCH_BYTES: usize = 4096;
+const MAX_MPEG_LEADING_PADDING: usize = 1024;
 
 /// Metadata read from an audio container before normalisation.
 #[expect(
@@ -404,6 +405,42 @@ fn values_with_source(tags: &[&Tag], key: ItemKey) -> (Vec<String>, Option<usize
 }
 
 fn read_synced_lyrics<R: Read + Seek>(source: &mut R) -> (Option<String>, bool) {
+    if source.seek(SeekFrom::Start(0)).is_err() {
+        return (None, true);
+    }
+    let mut leading_padding = 0;
+    loop {
+        let mut byte = [0];
+        if source.read_exact(&mut byte).is_err() {
+            return (None, true);
+        }
+        if byte[0] != 0 {
+            break;
+        }
+        leading_padding += 1;
+        if leading_padding > MAX_MPEG_LEADING_PADDING {
+            return (None, false);
+        }
+    }
+    let Ok(position) = source.stream_position() else {
+        return (None, true);
+    };
+    if source.seek(SeekFrom::Current(-1)).is_err() {
+        return (None, true);
+    }
+    let mut magic = [0; 3];
+    if source.read_exact(&mut magic).is_err() {
+        return (None, true);
+    }
+    if &magic != b"ID3" {
+        if source.seek(SeekFrom::Start(0)).is_err() {
+            return (None, true);
+        }
+        return (None, true);
+    }
+    if position != 1 {
+        return (None, false);
+    }
     if source.seek(SeekFrom::Start(0)).is_err() {
         return (None, true);
     }
@@ -797,14 +834,15 @@ mod tests {
     struct ReadBoundaryCursor {
         inner: Cursor<Vec<u8>>,
         boundary: u64,
-        read_at_boundary: bool,
+        read_crossed_boundary: bool,
     }
 
     impl Read for ReadBoundaryCursor {
         fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
             let start = self.inner.position();
             let read = self.inner.read(buffer)?;
-            self.read_at_boundary |= start == self.boundary && read > 0;
+            let end = start.saturating_add(u64::try_from(read).unwrap_or(u64::MAX));
+            self.read_crossed_boundary |= start <= self.boundary && end > self.boundary;
             Ok(read)
         }
     }
@@ -1076,11 +1114,11 @@ mod tests {
         let mut source = ReadBoundaryCursor {
             inner: Cursor::new(bytes),
             boundary: encrypted_payload_offset,
-            read_at_boundary: false,
+            read_crossed_boundary: false,
         };
 
         assert_eq!(read(&mut source), Err(super::TagReadError));
-        assert!(!source.read_at_boundary);
+        assert!(!source.read_crossed_boundary);
     }
 
     #[test]
@@ -1088,6 +1126,7 @@ mod tests {
         let mut picture = vec![0];
         picture.extend_from_slice(b"image/jpeg\0");
         picture.extend_from_slice(&[3, 0]);
+        picture.extend_from_slice(&[0xff, 0xfb, 0x90, 0x64]);
         picture.resize(20 * 1024 * 1024, 0);
         let picture_frame = id3_frame(4, *b"APIC", &picture);
 
@@ -1099,17 +1138,18 @@ mod tests {
         chapter_payload.extend_from_slice(&child_frame);
         let chapter_frame = id3_frame(4, *b"CHAP", &chapter_payload);
         let payload_offset =
-            u64::try_from(10 + picture_frame.len() + 10 + b"chapter\0".len() + 16 + 10)
+            u64::try_from(1 + 10 + picture_frame.len() + 10 + b"chapter\0".len() + 16 + 10)
                 .expect("test input offset fits in u64");
-        let bytes = mp3(id3(4, &[picture_frame, chapter_frame]));
+        let mut bytes = vec![0];
+        bytes.extend(mp3(id3(4, &[picture_frame, chapter_frame])));
         let mut source = ReadBoundaryCursor {
             inner: Cursor::new(bytes),
             boundary: payload_offset,
-            read_at_boundary: false,
+            read_crossed_boundary: false,
         };
 
         assert!(read(&mut source).is_err());
-        assert!(!source.read_at_boundary);
+        assert!(!source.read_crossed_boundary);
     }
 
     #[test]
