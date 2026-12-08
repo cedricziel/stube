@@ -216,16 +216,27 @@ class TokenManager {
       if (response.statusCode == 400 && json?['error'] == 'invalid_target') {
         return HouseholdSwitch.notAMember;
       }
+      if (response.statusCode == 400 && json?['error'] == 'invalid_grant') {
+        // The family is revoked: the account signs in again.
+        await _secrets.delete(_refreshKey);
+        _forget();
+        _onSignedOut?.call();
+        return HouseholdSwitch.failed;
+      }
       if (response.statusCode != 200) {
         return HouseholdSwitch.failed;
       }
       final rotated = json?['refresh_token'];
-      if (rotated is! String) {
-        return HouseholdSwitch.failed;
-      }
-      await _secrets.write(_refreshKey, rotated);
       final access = json?['access_token'];
+      if (rotated is String) {
+        // The exchange spent the old token, so keep the rotation whatever else
+        // the reply carries.
+        await _secrets.write(_refreshKey, rotated);
+      }
       if (access is! String) {
+        // Without an access token the household cannot be claimed; the next
+        // refresh reads it from the token it now holds.
+        _forget();
         return HouseholdSwitch.failed;
       }
       _accessToken = access;
@@ -233,17 +244,51 @@ class TokenManager {
       _expiresAt = _clock().add(
         Duration(seconds: expiresIn is int && expiresIn > 0 ? expiresIn : 0),
       );
-      _household = unverifiedClaim(access, 'hh') ?? household;
+      _household = unverifiedClaim(access, 'hh') ?? _household;
       return HouseholdSwitch.switched;
     } finally {
       await _release(lock);
     }
   }
 
-  /// Drops the in-memory access token and deletes the stored refresh token.
-  Future<void> signOut() async {
-    await _secrets.delete(_refreshKey);
-    _forget();
+  /// Signs the account out: revokes with [revoke] (best effort) and deletes
+  /// the stored refresh token under the account lock, then forgets the access
+  /// token this isolate holds.
+  ///
+  /// Holding the lock keeps an in-flight [refresh] from writing a rotation
+  /// after the secret is gone. If the lock stays busy past [lockTimeout] the
+  /// secret is still deleted: leaving the device signed in is worse than the
+  /// small window in which that refresh could store its rotation.
+  ///
+  /// Returns whether [revoke] reported success; signing out works offline
+  /// either way.
+  Future<bool> signOut({
+    Future<bool> Function(String refreshToken)? revoke,
+  }) async {
+    File? lock;
+    try {
+      lock = await _lock();
+    } on _LockBusy {
+      lock = null;
+    }
+    try {
+      final stored = await _secrets.read(_refreshKey);
+      var revoked = false;
+      if (stored != null && revoke != null) {
+        try {
+          revoked = await revoke(stored);
+        } on Exception {
+          revoked = false;
+        }
+      }
+      await _secrets.delete(_refreshKey);
+      _forget();
+      return revoked;
+    } finally {
+      if (lock != null) {
+        await _release(lock);
+      }
+    }
   }
 
   String get _refreshKey => refreshTokenKey(_accountKey);

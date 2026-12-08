@@ -33,6 +33,12 @@ class _TokenServer {
   /// Households the account is not a member of.
   Set<String> notAMember = const {};
 
+  /// Answer every exchange with `invalid_grant`, as a revoked family does.
+  bool rejectAll = false;
+
+  /// Leave `access_token` out of a successful answer.
+  bool omitAccessToken = false;
+
   static Future<_TokenServer> start() async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     final tokenServer = _TokenServer._(server);
@@ -44,6 +50,13 @@ class _TokenServer {
         );
         tokenServer.forms.add(form);
         issued++;
+        if (tokenServer.rejectAll) {
+          request.response.statusCode = 400;
+          request.response.headers.contentType = ContentType.json;
+          request.response.write(jsonEncode({'error': 'invalid_grant'}));
+          await request.response.close();
+          continue;
+        }
         if (tokenServer.notAMember.contains(form['household'])) {
           request.response.statusCode = 400;
           request.response.headers.contentType = ContentType.json;
@@ -51,11 +64,12 @@ class _TokenServer {
           await request.response.close();
           continue;
         }
-        final household = form['household'] ?? 'household-a';
+        final household = form['household'] ?? 'stube:core:household:0190a';
         request.response.headers.contentType = ContentType.json;
         request.response.write(
           jsonEncode({
-            'access_token': _accessToken(household),
+            if (!tokenServer.omitAccessToken)
+              'access_token': _accessToken(household),
             'refresh_token': 'refresh-$issued',
             'expires_in': 3600,
             'token_type': 'Bearer',
@@ -100,7 +114,7 @@ void main() {
     );
 
     expect(
-      await manager.switchHousehold('household-b'),
+      await manager.switchHousehold('stube:core:household:0190b'),
       HouseholdSwitch.switched,
     );
 
@@ -108,14 +122,14 @@ void main() {
     expect(form['grant_type'], _exchange);
     expect(form['subject_token'], 'refresh-0');
     expect(form['subject_token_type'], _refreshType);
-    expect(form['household'], 'household-b');
+    expect(form['household'], 'stube:core:household:0190b');
     expect(form['client_id'], 'stube-app');
     expect(
       store.values[_key],
       'refresh-1',
       reason: 'the exchange rotates the refresh token',
     );
-    expect(manager.household, 'household-b');
+    expect(manager.household, 'stube:core:household:0190b');
   });
 
   test('switch_to_left_household_keeps_current', () async {
@@ -130,18 +144,18 @@ void main() {
       lockDirectory: temp,
     );
     await manager.refresh();
-    expect(manager.household, 'household-a');
+    expect(manager.household, 'stube:core:household:0190a');
     final stored = store.values[_key];
-    server.notAMember = {'household-gone'};
+    server.notAMember = {'stube:core:household:0190c'};
 
     expect(
-      await manager.switchHousehold('household-gone'),
+      await manager.switchHousehold('stube:core:household:0190c'),
       HouseholdSwitch.notAMember,
     );
 
     expect(
       manager.household,
-      'household-a',
+      'stube:core:household:0190a',
       reason: 'the current household stays active',
     );
     expect(
@@ -150,6 +164,61 @@ void main() {
       reason: 'a refused switch spends nothing',
     );
     expect(manager.accessToken, isNotNull);
+  });
+
+  test('a_revoked_family_during_a_switch_signs_out', () async {
+    final server = await _TokenServer.start();
+    addTearDown(server.close);
+    server.rejectAll = true;
+    final store = _RecordingStore()..values[_key] = 'refresh-0';
+    var signedOut = 0;
+    final manager = TokenManager(
+      secrets: store,
+      accountKey: 'account-1',
+      tokenEndpoint: server.tokenEndpoint,
+      clientId: 'stube-app',
+      lockDirectory: temp,
+      onSignedOut: () => signedOut++,
+    );
+
+    expect(
+      await manager.switchHousehold('stube:core:household:0190b'),
+      HouseholdSwitch.failed,
+    );
+
+    expect(store.values, isEmpty, reason: 'the dead token is deleted');
+    expect(signedOut, 1);
+    expect(manager.household, isNull);
+  });
+
+  test('a_switch_reply_without_an_access_token_claims_no_household', () async {
+    final server = await _TokenServer.start();
+    addTearDown(server.close);
+    server.omitAccessToken = true;
+    final store = _RecordingStore()..values[_key] = 'refresh-0';
+    final manager = TokenManager(
+      secrets: store,
+      accountKey: 'account-1',
+      tokenEndpoint: server.tokenEndpoint,
+      clientId: 'stube-app',
+      lockDirectory: temp,
+    );
+
+    expect(
+      await manager.switchHousehold('stube:core:household:0190b'),
+      HouseholdSwitch.failed,
+    );
+
+    expect(
+      store.values[_key],
+      'refresh-1',
+      reason: 'the server already spent the old token',
+    );
+    expect(
+      manager.household,
+      isNull,
+      reason: 'the next refresh learns the household from the token',
+    );
   });
 
   test('caches_are_isolated_per_household', () {
