@@ -31,9 +31,23 @@ class FilesApi {
   Future<void> deleteSpace({required String id}) =>
       _client.delete<void>('/api/files/v1/spaces/${id}');
 
+  /// deleteTrashNode
+  Future<PurgeAccepted> deleteTrashNode({required String id}) =>
+      _client.delete<PurgeAccepted>(
+        '/api/files/v1/trash/${id}',
+        decode: (json) => PurgeAccepted.fromJson(json as Map<String, dynamic>),
+      );
+
   /// downloadFile
   Future<void> downloadFile({required String id}) =>
       _client.get<void>('/api/files/v1/files/${id}/content');
+
+  /// emptyTrash
+  Future<PurgeAccepted> emptyTrash({required String id}) =>
+      _client.delete<PurgeAccepted>(
+        '/api/files/v1/spaces/${id}/trash',
+        decode: (json) => PurgeAccepted.fromJson(json as Map<String, dynamic>),
+      );
 
   /// getMount
   Future<void> getMount({required String id}) =>

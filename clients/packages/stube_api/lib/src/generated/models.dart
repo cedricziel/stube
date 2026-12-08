@@ -848,6 +848,17 @@ class Problem {
   };
 }
 
+/// The answer of a permanent delete that a job will finish.
+class PurgeAccepted {
+  const PurgeAccepted({required this.job});
+
+  factory PurgeAccepted.fromJson(Map<String, dynamic> json) =>
+      PurgeAccepted(job: json['job'] as String);
+
+  final String job;
+  Map<String, dynamic> toJson() => {'job': job};
+}
+
 class RecoveryAudit {
   const RecoveryAudit({required this.items, required this.nextCursor});
 

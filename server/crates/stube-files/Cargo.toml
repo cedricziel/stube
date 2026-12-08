@@ -33,6 +33,7 @@ stube-sdk.workspace = true
 stube-web-embed.workspace = true
 thiserror = "2.0.21"
 time = { version = "0.3.55", features = ["formatting", "macros"] }
+tokio = { version = "1.54.1", features = ["macros"] }
 tracing = "0.1.44"
 utoipa = { version = "6.0.0", default-features = false, features = ["macros"] }
 unicode-normalization = "0.1.26"

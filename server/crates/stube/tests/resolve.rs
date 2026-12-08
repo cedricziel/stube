@@ -179,6 +179,7 @@ fn registry() -> Registry {
     registry.provide(Capability::Authz);
     registry.provide(Capability::Db);
     registry.provide(Capability::Blobs);
+    registry.provide(Capability::Jobs);
     registry.register_core(Box::new(Core)).unwrap();
     registry.register(Box::new(stube_files::Files)).unwrap();
     for (module, object_type) in [
@@ -315,6 +316,13 @@ fn register_contexts(
         .service::<dyn stube_sdk::Blobs>(
             Capability::Blobs,
             Arc::new(blobs.clone().for_module(manifest.id, Arc::clone(authz))),
+        )
+        .service::<dyn stube_sdk::Jobs>(
+            Capability::Jobs,
+            Arc::new(stube_jobs::ModuleJobs::new(
+                manifest.id,
+                Arc::new(stube_jobs::KindRegistry::default()),
+            )),
         );
         let builder = if manifest
             .capabilities

@@ -11,12 +11,16 @@ pub mod items;
 pub mod mounts;
 pub mod names;
 pub mod nodes;
+pub mod purge;
 pub mod resolvers;
 pub mod spaces;
 pub mod trash;
 pub mod tree;
 pub mod uploads;
 
+use std::sync::Arc;
+
+use stube_sdk::jobs::JobKind;
 use stube_sdk::surface::ClientSurface;
 use stube_sdk::{
     BoxFuture, Capability, Contributions, Manifest, Migration, Module, ModuleCtx, ModuleError,
@@ -46,7 +50,12 @@ impl Module for Files {
         // advertise WebDAV before it is served (files design D1, amended).
         Manifest::new(MODULE_ID, env!("CARGO_PKG_VERSION"))
             .contract("^1")
-            .capabilities(&[Capability::Db, Capability::Authz, Capability::Blobs])
+            .capabilities(&[
+                Capability::Db,
+                Capability::Authz,
+                Capability::Blobs,
+                Capability::Jobs,
+            ])
             .protocols(&["webdav"])
     }
 
@@ -76,6 +85,9 @@ impl Module for Files {
         for route in trash::routes() {
             contributions.add(route);
         }
+        for route in purge::routes() {
+            contributions.add(route);
+        }
         for route in uploads::routes() {
             contributions.add(route);
         }
@@ -100,6 +112,7 @@ impl Module for Files {
                 .share_target("*/*", "/files/save"),
         );
         contributions.add(stube_web_embed::bundle!("web/dist"));
+        contributions.add(JobKind::new(purge::PURGE_KIND, Arc::new(purge::PurgeJob)));
         Ok(())
     }
 
@@ -116,6 +129,7 @@ impl Module for Files {
 
     fn start(&self, ctx: ModuleCtx) -> BoxFuture<'_, Result<(), ModuleError>> {
         Box::pin(async move {
+            purge::remember_context(&ctx);
             let config: FilesConfig = ctx.config().map_err(|e| ModuleError(e.to_string()))?;
             for warning in config.validate(&config::system_paths())? {
                 tracing::warn!(module = MODULE_ID, "{warning}");
@@ -141,7 +155,12 @@ mod tests {
         assert_eq!(manifest.protocols, ["webdav"]);
         assert_eq!(
             manifest.capabilities,
-            [Capability::Db, Capability::Authz, Capability::Blobs]
+            [
+                Capability::Db,
+                Capability::Authz,
+                Capability::Blobs,
+                Capability::Jobs
+            ]
         );
     }
 
