@@ -292,7 +292,7 @@ fn parse_yunet_outputs(
             return Err(FaceError::Runtime);
         }
         for index in 0..scores.len() {
-            let score = scores[index].clamp(0.0, 1.0) * objectness[index].clamp(0.0, 1.0);
+            let score = (scores[index].clamp(0.0, 1.0) * objectness[index].clamp(0.0, 1.0)).sqrt();
             if score < 0.05 {
                 continue;
             }
