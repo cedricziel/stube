@@ -169,13 +169,13 @@ impl<'a> Guarded<'a> {
 
 /// Whether a resolved name is in the DAV namespace.
 fn is_dav(ns: &ResolveResult<'_>) -> bool {
-    matches!(ns, ResolveResult::Bound(Namespace(uri)) if *uri == DAV.as_bytes())
+    matches!(ns, ResolveResult::Bound(Namespace(uri)) if *uri == DAV)
 }
 
 /// The namespace URI of a resolved name; empty when unbound.
 fn namespace_of(ns: &ResolveResult<'_>) -> String {
     match ns {
-        ResolveResult::Bound(Namespace(uri)) => String::from_utf8_lossy(uri).into_owned(),
+        ResolveResult::Bound(Namespace(uri)) => (*uri).to_owned(),
         _ => String::new(),
     }
 }
@@ -205,7 +205,7 @@ fn expect_root(reader: &mut Guarded<'_>, root: &'static str) -> Result<(), XmlEr
         let (ns, event) = reader.next()?;
         match event {
             Event::Start(element) => {
-                let matches = is_dav(&ns) && element.local_name().as_ref() == root.as_bytes();
+                let matches = is_dav(&ns) && element.local_name().as_ref() == root;
                 if !matches {
                     return Err(XmlError::WrongRoot(root));
                 }
@@ -224,9 +224,7 @@ fn expect_root(reader: &mut Guarded<'_>, root: &'static str) -> Result<(), XmlEr
 
 /// Decodes one text event, resolving only the predefined entities.
 fn text_of(event: &quick_xml::events::BytesText<'_>) -> Result<String, XmlError> {
-    let decoded = event
-        .decode()
-        .map_err(|error| XmlError::Malformed(error.to_string()))?;
+    let decoded = event.xml10_content();
     let unescaped = quick_xml::escape::unescape(&decoded)
         .map_err(|error| XmlError::Malformed(error.to_string()))?;
     Ok(unescaped.into_owned())
@@ -251,23 +249,23 @@ pub fn parse_propfind(body: &[u8]) -> Result<PropFind, XmlError> {
         let (ns, event) = reader.next()?;
         match event {
             Event::Empty(element) if is_dav(&ns) => match element.local_name().as_ref() {
-                b"allprop" => mode = Some(PropFindMode::AllProp),
-                b"propname" => mode = Some(PropFindMode::PropName),
+                "allprop" => mode = Some(PropFindMode::AllProp),
+                "propname" => mode = Some(PropFindMode::PropName),
                 _ => {}
             },
             Event::Start(element) if is_dav(&ns) => match element.local_name().as_ref() {
-                b"allprop" => {
+                "allprop" => {
                     skip_element(&mut reader)?;
                     mode = Some(PropFindMode::AllProp);
                 }
-                b"propname" => {
+                "propname" => {
                     skip_element(&mut reader)?;
                     mode = Some(PropFindMode::PropName);
                 }
-                b"prop" => mode = Some(PropFindMode::Prop(prop_names(&mut reader)?)),
+                "prop" => mode = Some(PropFindMode::Prop(prop_names(&mut reader)?)),
                 _ => skip_element(&mut reader)?,
             },
-            Event::End(element) if is_dav(&ns) && element.local_name().as_ref() == b"propfind" => {
+            Event::End(element) if is_dav(&ns) && element.local_name().as_ref() == "propfind" => {
                 break;
             }
             Event::Eof => return Err(XmlError::Malformed("unexpected end of document".into())),
@@ -286,7 +284,7 @@ fn end_of_document(reader: &mut Guarded<'_>) -> Result<(), XmlError> {
     loop {
         match reader.next()?.1 {
             Event::Eof => return Ok(()),
-            Event::Text(text) if text.iter().all(u8::is_ascii_whitespace) => {}
+            Event::Text(text) if text.trim().is_empty() => {}
             Event::Comment(_) | Event::PI(_) => {}
             _ => {
                 return Err(XmlError::Malformed("content after the root element".into()));
@@ -303,16 +301,16 @@ fn prop_names(reader: &mut Guarded<'_>) -> Result<Vec<PropName>, XmlError> {
         match event {
             Event::Empty(element) => names.push(PropName::new(
                 namespace_of(&ns),
-                String::from_utf8_lossy(element.local_name().as_ref()).into_owned(),
+                element.local_name().as_ref().to_owned(),
             )),
             Event::Start(element) => {
                 names.push(PropName::new(
                     namespace_of(&ns),
-                    String::from_utf8_lossy(element.local_name().as_ref()).into_owned(),
+                    element.local_name().as_ref().to_owned(),
                 ));
                 skip_element(reader)?;
             }
-            Event::End(element) if is_dav(&ns) && element.local_name().as_ref() == b"prop" => {
+            Event::End(element) if is_dav(&ns) && element.local_name().as_ref() == "prop" => {
                 return Ok(names);
             }
             Event::Eof => return Err(XmlError::Malformed("unexpected end of document".into())),
@@ -335,8 +333,8 @@ pub fn parse_proppatch(body: &[u8]) -> Result<PropPatch, XmlError> {
         match event {
             Event::Start(element) if is_dav(&ns) => {
                 let set = match element.local_name().as_ref() {
-                    b"set" => true,
-                    b"remove" => false,
+                    "set" => true,
+                    "remove" => false,
                     _ => {
                         skip_element(&mut reader)?;
                         continue;
@@ -345,7 +343,7 @@ pub fn parse_proppatch(body: &[u8]) -> Result<PropPatch, XmlError> {
                 patch_operations(&mut reader, set, &mut ops)?;
             }
             Event::End(element)
-                if is_dav(&ns) && element.local_name().as_ref() == b"propertyupdate" =>
+                if is_dav(&ns) && element.local_name().as_ref() == "propertyupdate" =>
             {
                 break;
             }
@@ -365,13 +363,13 @@ fn patch_operations(
     loop {
         let (ns, event) = reader.next()?;
         match event {
-            Event::Start(element) if is_dav(&ns) && element.local_name().as_ref() == b"prop" => {
+            Event::Start(element) if is_dav(&ns) && element.local_name().as_ref() == "prop" => {
                 properties(reader, set, ops)?;
                 return Ok(());
             }
             Event::Start(_) | Event::Empty(_) => skip_element(reader)?,
             Event::End(element)
-                if is_dav(&ns) && matches!(element.local_name().as_ref(), b"set" | b"remove") =>
+                if is_dav(&ns) && matches!(element.local_name().as_ref(), "set" | "remove") =>
             {
                 return Ok(());
             }
@@ -391,10 +389,8 @@ fn properties(
         let (ns, event) = reader.next()?;
         match event {
             Event::Empty(element) => {
-                let name = PropName::new(
-                    namespace_of(&ns),
-                    String::from_utf8_lossy(element.local_name().as_ref()).into_owned(),
-                );
+                let name =
+                    PropName::new(namespace_of(&ns), element.local_name().as_ref().to_owned());
                 ops.push(if set {
                     PropPatchOp::Set {
                         name,
@@ -405,10 +401,8 @@ fn properties(
                 });
             }
             Event::Start(element) => {
-                let name = PropName::new(
-                    namespace_of(&ns),
-                    String::from_utf8_lossy(element.local_name().as_ref()).into_owned(),
-                );
+                let name =
+                    PropName::new(namespace_of(&ns), element.local_name().as_ref().to_owned());
                 let value = element_text(reader)?;
                 ops.push(if set {
                     PropPatchOp::Set {
@@ -419,7 +413,7 @@ fn properties(
                     PropPatchOp::Remove { name }
                 });
             }
-            Event::End(element) if is_dav(&ns) && element.local_name().as_ref() == b"prop" => {
+            Event::End(element) if is_dav(&ns) && element.local_name().as_ref() == "prop" => {
                 return Ok(());
             }
             Event::Eof => return Err(XmlError::Malformed("unexpected end of document".into())),
@@ -436,11 +430,7 @@ fn element_text(reader: &mut Guarded<'_>) -> Result<String, XmlError> {
         let (_, event) = reader.next()?;
         match event {
             Event::Text(value) => text.push_str(&text_of(&value)?),
-            Event::CData(value) => text.push_str(
-                &value
-                    .decode()
-                    .map_err(|error| XmlError::Malformed(error.to_string()))?,
-            ),
+            Event::CData(value) => text.push_str(&value.xml10_content()),
             Event::GeneralRef(reference) => {
                 if let Some(character) = reference
                     .resolve_char_ref()
@@ -448,7 +438,7 @@ fn element_text(reader: &mut Guarded<'_>) -> Result<String, XmlError> {
                 {
                     text.push(character);
                 } else {
-                    let name = String::from_utf8_lossy(&reference).into_owned();
+                    let name = reference.xml10_content().into_owned();
                     let resolved = quick_xml::escape::resolve_predefined_entity(&name)
                         .ok_or_else(|| XmlError::Malformed(format!("unknown entity `{name}`")))?;
                     text.push_str(resolved);
@@ -482,11 +472,11 @@ pub fn parse_lock(body: &[u8]) -> Result<LockRequest, XmlError> {
         let (ns, event) = reader.next()?;
         match event {
             Event::Start(element) if is_dav(&ns) => match element.local_name().as_ref() {
-                b"lockscope" => scope = Some(lock_scope(&mut reader)?),
-                b"lockowner" => owner = Some(element_text(&mut reader)?),
+                "lockscope" => scope = Some(lock_scope(&mut reader)?),
+                "lockowner" => owner = Some(element_text(&mut reader)?),
                 _ => skip_element(&mut reader)?,
             },
-            Event::End(element) if is_dav(&ns) && element.local_name().as_ref() == b"lockinfo" => {
+            Event::End(element) if is_dav(&ns) && element.local_name().as_ref() == "lockinfo" => {
                 break;
             }
             Event::Eof => return Err(XmlError::Malformed("unexpected end of document".into())),
@@ -505,14 +495,14 @@ fn lock_scope(reader: &mut Guarded<'_>) -> Result<LockScope, XmlError> {
         let (ns, event) = reader.next()?;
         match event {
             Event::Empty(element) if is_dav(&ns) => match element.local_name().as_ref() {
-                b"exclusive" => return Ok(LockScope::Exclusive),
-                b"shared" => return Ok(LockScope::Shared),
+                "exclusive" => return Ok(LockScope::Exclusive),
+                "shared" => return Ok(LockScope::Shared),
                 _ => {}
             },
             Event::Start(element) if is_dav(&ns) => {
                 let scope = match element.local_name().as_ref() {
-                    b"exclusive" => Some(LockScope::Exclusive),
-                    b"shared" => Some(LockScope::Shared),
+                    "exclusive" => Some(LockScope::Exclusive),
+                    "shared" => Some(LockScope::Shared),
                     _ => None,
                 };
                 skip_element(reader)?;
@@ -520,7 +510,7 @@ fn lock_scope(reader: &mut Guarded<'_>) -> Result<LockScope, XmlError> {
                     return Ok(scope);
                 }
             }
-            Event::End(element) if is_dav(&ns) && element.local_name().as_ref() == b"lockscope" => {
+            Event::End(element) if is_dav(&ns) && element.local_name().as_ref() == "lockscope" => {
                 return Err(XmlError::Malformed("the lockscope is empty".into()));
             }
             Event::Eof => return Err(XmlError::Malformed("unexpected end of document".into())),
