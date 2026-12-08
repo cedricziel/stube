@@ -10,7 +10,7 @@ use axum::routing::{MethodRouter, get};
 use serde_json::{Value, json};
 use stube_sdk::problem::{CoreProblem, Problem};
 
-use crate::config::AppLinksConfig;
+use crate::config::{AppLinksConfig, IosApp};
 use crate::oauth::metadata::public_json;
 
 /// `/.well-known/assetlinks.json` and `/.well-known/apple-app-site-association`
@@ -61,7 +61,21 @@ fn aasa(links: &AppLinksConfig) -> Option<Value> {
             })
         })
         .collect();
-    (!details.is_empty()).then(|| json!({"applinks": {"details": details}}))
+    if details.is_empty() {
+        return None;
+    }
+    // `applinks` delivers the callback path; `webcredentials` is what
+    // `ASWebAuthenticationSession` requires to hand an `https` callback back
+    // to the app (mobile-apps design D2).
+    let app_ids: Vec<String> = links
+        .apps
+        .iter()
+        .filter_map(|app| app.ios.as_ref().map(IosApp::app_id))
+        .collect();
+    Some(json!({
+        "applinks": {"details": details},
+        "webcredentials": {"apps": app_ids},
+    }))
 }
 
 /// Serves `doc` (rendered once; the OSes accept only `application/json`)
