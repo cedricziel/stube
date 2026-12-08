@@ -980,6 +980,19 @@
         ],
         "type": "object"
       },
+      "RescanAccepted": {
+        "description": "The answer of an accepted rescan.",
+        "properties": {
+          "job": {
+            "description": "The scan job the attachment runs.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job"
+        ],
+        "type": "object"
+      },
       "ResolveRequest": {
         "additionalProperties": false,
         "description": "The body of `POST /objects/resolve`.",
@@ -1840,6 +1853,84 @@
           {
             "oidc": [
               "files:read"
+            ]
+          }
+        ],
+        "tags": [
+          "files"
+        ]
+      }
+    },
+    "/api/files/v1/mounts/{id}/scan": {
+      "post": {
+        "operationId": "rescanMount",
+        "parameters": [
+          {
+            "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RescanAccepted"
+                }
+              }
+            },
+            "description": "The scan job the attachment will run"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "files:write"
             ]
           }
         ],

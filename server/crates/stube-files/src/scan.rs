@@ -7,13 +7,22 @@ use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
+use axum::Json;
+use axum::extract::{Path as UrlPath, State};
+use axum::routing::post;
+use http::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
 use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
 use stube_sdk::db::sqlx;
 use stube_sdk::events::NewEvent;
-use stube_sdk::jobs::{EnqueueRequest, ErrorCode, JobCtx, JobKind, JobOutcome, JobPayload};
+use stube_sdk::http::HouseholdPrincipal;
+use stube_sdk::jobs::{EnqueueRequest, ErrorCode, JobCtx, JobId, JobKind, JobOutcome, JobPayload};
+use stube_sdk::openapi::openapi::path::OperationBuilder;
+use stube_sdk::openapi::openapi::{Components, Content, Ref, Response as ApiResponse};
 use stube_sdk::scope::{HouseholdTx, TxScope};
-use stube_sdk::{ChangeKind, CoreProblem, FieldError, GlobalId, ModuleCtx, Problem};
+use stube_sdk::{
+    ChangeKind, CoreProblem, FieldError, GlobalId, ModuleCtx, Principal, Problem, RouteSpec,
+};
 use uuid::Uuid;
 
 use crate::config::FilesConfig;
@@ -149,6 +158,112 @@ async fn scan_job(job: JobCtx, payload: ScanPayload) -> JobOutcome {
             }
         }
     }
+}
+
+/// The answer of an accepted rescan.
+#[derive(Debug, Serialize, stube_sdk::openapi::ToSchema)]
+pub struct RescanAccepted {
+    /// The scan job the attachment runs.
+    pub job: String,
+}
+
+/// Enqueues a full scan of `mount`, deduplicated against a scan that is already waiting.
+///
+/// # Errors
+///
+/// `500 internal` when the jobs service is missing or fails.
+pub(crate) async fn enqueue_scan(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    mount: Uuid,
+) -> Result<JobId, Problem> {
+    ctx.jobs()
+        .map_err(|error| Problem::internal(&error))?
+        .enqueue(tx, ScanPayload::mount(mount).request())
+        .await
+        .map_err(|error| Problem::internal(&error))
+}
+
+/// `POST /mounts/{id}/scan`: queues a full scan of an attachment (files design D14).
+///
+/// # Errors
+///
+/// `forbidden` without `core/household#manage`, `not-found` for an attachment this
+/// household does not have, `internal` when the jobs service or the database fails.
+pub async fn rescan(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    id: &str,
+) -> Result<RescanAccepted, Problem> {
+    crate::mounts::require_manage(ctx, principal).await?;
+    let mount =
+        crate::mounts::mount_uuid(id).ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
+    let scope = TxScope::from_principal(principal)?;
+    let mut tx = ctx.begin(&scope).await?;
+    let row: Option<(Uuid,)> = sqlx::query_as(
+        "SELECT id FROM m_files.mounts \
+         WHERE household_id = core.current_household() AND id = $1",
+    )
+    .bind(mount)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    if row.is_none() {
+        return Err(Problem::core(CoreProblem::NotFound));
+    }
+    let job = enqueue_scan(ctx, &mut tx, mount).await?;
+    tx.commit().await?;
+    Ok(RescanAccepted {
+        job: job.to_string(),
+    })
+}
+
+/// `POST /mounts/{id}/scan`.
+async fn rescan_route(
+    State(ctx): State<ModuleCtx>,
+    principal: HouseholdPrincipal,
+    UrlPath(id): UrlPath<String>,
+) -> Result<(StatusCode, Json<RescanAccepted>), Problem> {
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(rescan(&ctx, &principal, &id).await?),
+    ))
+}
+
+/// The rescan route of `/api/files/v1`.
+#[must_use]
+pub fn routes() -> Vec<RouteSpec> {
+    let accepted = described("The scan job the attachment will run", "RescanAccepted");
+    let op = OperationBuilder::new()
+        .operation_id(Some("rescanMount"))
+        .tag("files")
+        .response("202", accepted)
+        .build();
+    vec![
+        RouteSpec::new(1, Method::POST, "/mounts/{id}/scan", post(rescan_route), op)
+            .with_components(rescan_components()),
+    ]
+}
+
+/// A JSON response naming `name`.
+fn described(description: &str, name: &str) -> ApiResponse {
+    let mut response = ApiResponse::new(description);
+    response.content.insert(
+        "application/json".to_owned(),
+        Content::new(Some(Ref::from_schema_name(name))).into(),
+    );
+    response
+}
+
+/// The schemas the rescan operation references.
+fn rescan_components() -> Components {
+    use stube_sdk::openapi::PartialSchema as _;
+
+    let mut components = Components::new();
+    components
+        .schemas
+        .insert("RescanAccepted".to_owned(), RescanAccepted::schema());
+    components
 }
 
 /// The `files.mount-periodic` handler.
@@ -486,7 +601,7 @@ fn unreadable(path: &Path, error: &std::io::Error) -> Problem {
     Problem::module(
         MODULE,
         "mount-unavailable",
-        http::StatusCode::SERVICE_UNAVAILABLE,
+        StatusCode::SERVICE_UNAVAILABLE,
         "The mount cannot be read",
     )
 }

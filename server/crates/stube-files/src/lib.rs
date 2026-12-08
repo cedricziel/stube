@@ -102,6 +102,9 @@ impl Module for Files {
         for route in changes::routes() {
             contributions.add(route);
         }
+        for route in scan::routes() {
+            contributions.add(route);
+        }
         contributions.add::<Box<dyn ObjectResolver>>(Box::new(resolvers::FileResolver));
         contributions.add::<Box<dyn ObjectResolver>>(Box::new(resolvers::FolderResolver));
         contributions.add::<Box<dyn ObjectResolver>>(Box::new(resolvers::MountResolver));
@@ -140,6 +143,12 @@ impl Module for Files {
         );
         contributions.add(mounts::recover_kind());
         contributions.add(mounts::recover_schedule());
+        // The scheduler only enqueues attachments whose `scan_interval` elapsed; it runs
+        // often enough that the longest interval is never late by much.
+        contributions.add(
+            RecurringJob::new(scan::PERIODIC_JOB, scan::PERIODIC_JOB, "*/5 * * * *")
+                .per_household(),
+        );
         Ok(())
     }
 

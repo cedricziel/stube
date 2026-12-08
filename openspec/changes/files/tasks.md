@@ -198,7 +198,7 @@ Requires: files group 34 ("Core: writes from job and event scopes").
 
 - [x] 26.1 Implement `files.mount-scan` (walk, skip symlinks, special files, other filesystems and non-UTF-8 names, batches of 500, resumable); prove with `scan_creates_rows_without_blobs_and_created_events`, `scan_skips_symlink_to_etc`, `scan_skips_fifo_and_device_nodes` and `scan_resumes_after_crash_without_duplicates`
 - [x] 26.2 Detect changes and moves (`content_version`, inode-based moves); prove with `overwritten_file_emits_updated_content`, `renamed_on_host_emits_moved_with_same_id` and `removed_on_host_emits_deleted`
-- [ ] 26.3 Implement `POST /mounts/{id}/scan` and the periodic scheduler; prove with `member_cannot_rescan`, `rescan_retry_with_same_key_queues_one_job` and `scan_interval_elapsed_enqueues_scan`
+- [x] 26.3 Implement `POST /mounts/{id}/scan` and the periodic scheduler; prove with `member_cannot_rescan`, `rescan_retry_with_same_key_queues_one_job` and `scan_interval_elapsed_enqueues_scan` (amended: the route answers 202 `{job}` and takes no body yet — `accept_new_root` and `confirm_removals` arrive with 27.2 and 27.3; attaching also enqueues the first scan, the half 25.1 deferred until the module job service existed, proven by `attach_enqueues_one_scan_per_attachment`; and `periodic_scan_schedule_is_contributed` pins the every-five-minutes per-household schedule that calls `periodic`)
 
 ## 27. External mounts: watching, loss and detach
 

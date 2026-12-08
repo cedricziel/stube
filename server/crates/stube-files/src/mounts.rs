@@ -148,6 +148,21 @@ pub(crate) async fn external(tx: &mut HouseholdTx, id: Uuid) -> Result<bool, Pro
 
 /// The household `principal`'s token is bound to, once `core/household#manage` holds;
 /// `forbidden` otherwise.
+/// [`managed_household`] for callers that only need the check.
+///
+/// # Errors
+///
+/// `forbidden` without `core/household#manage`.
+pub(crate) async fn require_manage(ctx: &ModuleCtx, principal: &Principal) -> Result<(), Problem> {
+    managed_household(ctx, principal).await.map(drop)
+}
+
+/// The UUID of a `stube:files:mount:<uuid>` attachment ID.
+pub(crate) fn mount_uuid(id: &str) -> Option<Uuid> {
+    id.strip_prefix("stube:files:mount:")
+        .and_then(|raw| Uuid::parse_str(raw).ok())
+}
+
 async fn managed_household(ctx: &ModuleCtx, principal: &Principal) -> Result<HouseholdId, Problem> {
     let scope = TxScope::from_principal(principal)?;
     let household = scope.household();
@@ -664,6 +679,8 @@ async fn attach_in(
     insert_node_and_mount(tx, principal, &attachment).await?;
     write_tuples(ctx, tx, principal, parent, folder_id, mount_id).await?;
     attached(ctx, tx, principal, folder_id, mount_id, state).await?;
+    // D14: attaching starts a scan; the job is deduplicated per attachment.
+    crate::scan::enqueue_scan(ctx, tx, mount_id).await?;
     Ok(MountItem {
         id: global_id_mount(mount_id),
         config_id: config_id.to_owned(),
@@ -893,10 +910,7 @@ fn mount_item(row: MountRow) -> MountItem {
 /// `forbidden` without `manage`, `not-found` for an unknown attachment, or `internal`.
 pub async fn show(ctx: &ModuleCtx, principal: &Principal, id: &str) -> Result<MountItem, Problem> {
     let not_found = || Problem::core(CoreProblem::NotFound);
-    let uuid = id
-        .strip_prefix("stube:files:mount:")
-        .and_then(|raw| Uuid::parse_str(raw).ok())
-        .ok_or_else(not_found)?;
+    let uuid = mount_uuid(id).ok_or_else(not_found)?;
     let scope = TxScope::from_principal(principal)?;
     managed_household(ctx, principal).await?;
     let mut tx = ctx.begin(&scope).await?;

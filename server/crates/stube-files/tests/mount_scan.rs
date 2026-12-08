@@ -14,9 +14,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use common::{
-    FakeBlobs, RecordedEvents, RecordedJobs, context_with_recorders, home, household, member,
-    migrated,
+    FakeBlobs, RecordedEvents, RecordedJobs, app, call, context_with_recorders, home, household,
+    member, migrated,
 };
+use http::{Method, StatusCode};
 use serde_json::Value;
 use stube_db::testing::TestDb;
 use stube_sdk::scope::TxScope;
@@ -113,6 +114,30 @@ impl World {
         let path = self.host(rel);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, bytes).unwrap();
+    }
+
+    fn app(&self, principal: &Principal) -> axum::Router {
+        app(&self.db, self.ctx.clone(), principal.clone(), "test")
+    }
+
+    /// The global ID of an attachment.
+    fn mount_gid(mount: Uuid) -> String {
+        format!("stube:files:mount:{mount}")
+    }
+
+    /// Sets `mount`'s `last_scan_at`.
+    async fn set_last_scan(&self, mount: Uuid, at: time::OffsetDateTime) {
+        let mut tx = common::begin(self.db.db(), self.household).await;
+        sqlx::query(
+            "UPDATE m_files.mounts SET last_scan_at = $2 \
+             WHERE household_id = core.current_household() AND id = $1",
+        )
+        .bind(mount)
+        .bind(at)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
     }
 
     async fn scan(&self) -> stube_files::scan::Report {
@@ -225,6 +250,135 @@ type Row = (
 fn path_of(event: &stube_sdk::events::NewEvent) -> String {
     let data: Value = serde_json::from_str(&event.data).unwrap();
     data["path"].as_str().unwrap_or_default().to_owned()
+}
+
+#[test]
+fn periodic_scan_schedule_is_contributed() {
+    let contributions = common::contributions();
+
+    let schedule = contributions
+        .get::<stube_sdk::jobs::RecurringJob>()
+        .find(|(_, job)| job.kind == stube_files::scan::PERIODIC_JOB)
+        .expect("Files schedules the periodic scan");
+    assert!(schedule.1.per_household);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn member_cannot_rescan() {
+    let world = World::new().await;
+    let before = world.jobs.of_kind(SCAN_JOB).len();
+
+    let (status, body) = call(
+        world.app(&world.member),
+        Method::POST,
+        &format!(
+            "/api/files/v1/mounts/{}/scan",
+            World::mount_gid(world.mount)
+        ),
+        "test",
+        None,
+        Some("{}"),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["type"], "urn:stube:problem:forbidden");
+    assert_eq!(world.jobs.of_kind(SCAN_JOB).len(), before);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn rescan_retry_with_same_key_queues_one_job() {
+    let world = World::new().await;
+    let before = world.jobs.of_kind(SCAN_JOB).len();
+    let path = format!(
+        "/api/files/v1/mounts/{}/scan",
+        World::mount_gid(world.mount)
+    );
+
+    let (status, first) = call(
+        world.app(&world.owner),
+        Method::POST,
+        &path,
+        "test",
+        Some("\"rescan-once\""),
+        Some("{}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{first}");
+    assert!(
+        first["job"]
+            .as_str()
+            .is_some_and(|job| job.starts_with("stube:core:job:"))
+    );
+    let (status, second) = call(
+        world.app(&world.owner),
+        Method::POST,
+        &path,
+        "test",
+        Some("\"rescan-once\""),
+        Some("{}"),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::ACCEPTED, "{second}");
+    assert_eq!(second, first, "the stored 202 is replayed");
+    assert_eq!(world.jobs.of_kind(SCAN_JOB).len(), before + 1);
+    let queued = world.jobs.of_kind(SCAN_JOB);
+    assert!(
+        queued
+            .iter()
+            .any(|request| request.payload.contains(&world.mount.to_string())),
+        "{queued:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn scan_interval_elapsed_enqueues_scan() {
+    let world = World::new().await;
+    let old = time::OffsetDateTime::now_utc() - time::Duration::hours(2);
+    world.set_last_scan(world.mount, old).await;
+    world
+        .set_last_scan(world.fresh, time::OffsetDateTime::now_utc())
+        .await;
+    let before = world.jobs.of_kind(SCAN_JOB).len();
+
+    let queued = stube_files::scan::periodic(&world.ctx, &world.scope())
+        .await
+        .unwrap();
+
+    assert_eq!(queued, 1);
+    let requests = world.jobs.of_kind(SCAN_JOB);
+    assert_eq!(requests.len(), before + 1);
+    let last = requests.last().unwrap();
+    assert!(last.payload.contains(&world.mount.to_string()), "{last:?}");
+    assert!(!last.payload.contains(&world.fresh.to_string()), "{last:?}");
+
+    // A mount scanned inside its interval is not queued again.
+    world
+        .set_last_scan(world.mount, time::OffsetDateTime::now_utc())
+        .await;
+    assert_eq!(
+        stube_files::scan::periodic(&world.ctx, &world.scope())
+            .await
+            .unwrap(),
+        0
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn attach_enqueues_one_scan_per_attachment() {
+    let world = World::new().await;
+
+    let queued = world.jobs.of_kind(SCAN_JOB);
+    assert_eq!(queued.len(), 2, "{queued:?}");
+    for mount in [world.mount, world.fresh] {
+        assert!(
+            queued
+                .iter()
+                .any(|request| request.payload.contains(&mount.to_string())),
+            "no job for {mount}: {queued:?}"
+        );
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
