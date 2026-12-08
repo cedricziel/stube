@@ -59,11 +59,12 @@ impl ApiHandle {
 /// The `Search` service of the core: it queues submissions in the caller's transaction
 /// and drains them for the household.
 pub struct SearchService {
-    tx_source: ModuleTxSource,
-    jobs: ModuleJobs,
-    registry: Arc<KindRegistry>,
+    pub(crate) db: Db,
+    pub(crate) tx_source: ModuleTxSource,
+    pub(crate) jobs: ModuleJobs,
+    pub(crate) registry: Arc<KindRegistry>,
     /// The embedding spaces each `<module>/<type>` declares, by type.
-    sources: BTreeMap<String, Vec<EmbeddingSpace>>,
+    pub(crate) sources: BTreeMap<String, Vec<EmbeddingSpace>>,
     /// Rows the drain could not apply (`stube_search_index_failures_total`).
     failures: Counter,
     /// The `[search]` section: the tombstone window the purge applies.
@@ -101,12 +102,13 @@ impl SearchService {
             failures.clone(),
         );
         Self {
-            tx_source: ModuleTxSource::core(db),
+            tx_source: ModuleTxSource::core(db.clone()),
             jobs: ModuleJobs::new(CORE_ID, registry.clone()),
             registry,
             sources,
             failures,
             config: config.clone(),
+            db,
         }
     }
 
@@ -629,14 +631,16 @@ async fn apply_delete(
         .execute(tx.conn())
         .await?;
     sqlx::query(
-        "INSERT INTO core.search_tombstones AS t (household_id, object_id, revision) \
-         VALUES ($1, $2, $3) \
+        "INSERT INTO core.search_tombstones AS t (household_id, object_id, revision, kind) \
+         VALUES ($1, $2, $3, $4) \
          ON CONFLICT (household_id, object_id) DO UPDATE SET \
-           revision = greatest(t.revision, excluded.revision), deleted_at = now()",
+           revision = greatest(t.revision, excluded.revision), kind = excluded.kind, \
+           deleted_at = now()",
     )
     .bind(household)
     .bind(row.object_id)
     .bind(row.revision)
+    .bind(&row.kind)
     .execute(tx.conn())
     .await?;
     delete_pending(tx, row.object_id).await
@@ -797,6 +801,7 @@ pub fn contribute(
                 .lease(Duration::from_secs(300)),
         );
         crate::delete::contribute(&handle, contributions);
+        crate::purge::contribute(&handle, contributions);
         Ok(())
     }
 }

@@ -35,6 +35,13 @@ impl Db {
 }
 
 impl InstanceTx {
+    /// The transaction, for host code that hands it to a delivery transaction.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn into_transaction(self) -> Transaction<'static, Postgres> {
+        self.tx
+    }
+
     /// The connection, for queries. Never use it for transaction control
     /// (`COMMIT`, `ROLLBACK`): end the transaction with [`Self::commit`] or
     /// [`Self::rollback`].

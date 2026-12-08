@@ -5,11 +5,18 @@ use stube_db::migrate::MigrationSource;
 use stube_sdk::Migration;
 
 /// The migrations of `core/search`, applied after `core/jobs`.
-const MIGRATIONS: [Migration; 1] = [Migration {
-    version: 1,
-    name: "search_activity",
-    sql: include_str!("../migrations/0001_search_activity.sql"),
-}];
+const MIGRATIONS: [Migration; 2] = [
+    Migration {
+        version: 1,
+        name: "search_activity",
+        sql: include_str!("../migrations/0001_search_activity.sql"),
+    },
+    Migration {
+        version: 2,
+        name: "tombstone_kind",
+        sql: include_str!("../migrations/0002_tombstone_kind.sql"),
+    },
+];
 
 /// The search and activity tables' migrations, tracked as `core/search` in schema `core`.
 #[must_use]
@@ -22,6 +29,7 @@ mod delete;
 mod document;
 pub mod index;
 pub mod language;
+mod purge;
 pub mod spaces;
 
 pub use config::{SearchConfig, SearchConfigError};

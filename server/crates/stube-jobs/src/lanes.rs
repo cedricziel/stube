@@ -24,6 +24,12 @@ pub const LEASE: Duration = Duration::from_secs(60);
 /// How long the lane loop sleeps between rounds.
 pub const POLL: Duration = Duration::from_millis(250);
 
+/// The backoff cap of a household delivery, in seconds.
+const HOUSEHOLD_BACKOFF_CAP: i32 = 300;
+
+/// The backoff cap of an instance delivery, in seconds; it never dead-letters.
+const INSTANCE_BACKOFF_CAP: i32 = 900;
+
 /// A lane this runner may advance, fenced by its claim token.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -61,8 +67,8 @@ pub enum DeliverError {
     /// A household transaction could not be opened; the cause is logged.
     #[error("household transaction failed: {}", .0.type_uri())]
     Household(Problem),
-    /// The delivery transaction was not a household one, which only a bug produces.
-    #[error("delivery transaction is not a household transaction")]
+    /// The delivery transaction was not the subscriber's scope, which only a bug produces.
+    #[error("delivery transaction is not the subscriber's scope")]
     Scope,
 }
 
@@ -141,6 +147,20 @@ pub async fn deliver_lane(
     default_off: &[&str],
     lane: &Lane,
 ) -> Result<Delivered, DeliverError> {
+    match sub.subscriber.scope {
+        SubscriberScope::Household => deliver_household_lane(db, sub, default_off, lane).await,
+        SubscriberScope::Instance => deliver_instance_lane(db, sub, lane).await,
+        _ => Err(DeliverError::Scope),
+    }
+}
+
+/// Delivers a household subscriber's lane in the household's own transaction.
+async fn deliver_household_lane(
+    db: &Db,
+    sub: &SubscriberInfo,
+    default_off: &[&str],
+    lane: &Lane,
+) -> Result<Delivered, DeliverError> {
     let source = ModuleTxSource::new(db.clone(), &sub.module)?;
     let mut position = lane.position;
     while position < lane.target {
@@ -179,7 +199,7 @@ pub async fn deliver_lane(
         {
             // Undoes the handler's writes: the transaction never advanced the cursor.
             drop(delivery);
-            record_failure(db, lane, &code).await?;
+            record_failure(db, lane, &code, HOUSEHOLD_BACKOFF_CAP).await?;
             return Ok(Delivered::Failed);
         }
         let Some(mut tx) = delivery.into_household() else {
@@ -210,6 +230,69 @@ pub async fn deliver_lane(
     }
     // At the target the lane is idle: release the claim, so the next matching event is
     // claimable at once instead of after the lease.
+    release(db, lane).await?;
+    Ok(Delivered::Advanced)
+}
+
+/// Delivers an instance-scope subscriber's lane in an instance transaction, so a purge
+/// sees every household's rows. Such a delivery never dead-letters: it retries with a
+/// longer cap, because a skipped purge would leave data behind (R69).
+async fn deliver_instance_lane(
+    db: &Db,
+    sub: &SubscriberInfo,
+    lane: &Lane,
+) -> Result<Delivered, DeliverError> {
+    let mut position = lane.position;
+    while position < lane.target {
+        let tx = db.instance_tx().await?;
+        let mut delivery = DeliveryTx::instance(tx.into_transaction());
+        let Some(event) = next_after(
+            delivery.conn(),
+            lane.household,
+            position,
+            &sub.patterns,
+            lane.target,
+        )
+        .await?
+        else {
+            return Ok(Delivered::Advanced);
+        };
+        if let Err(code) = sub
+            .subscriber
+            .handler
+            .handle(&mut delivery, &event.envelope())
+            .await
+        {
+            drop(delivery);
+            record_failure(db, lane, &code, INSTANCE_BACKOFF_CAP).await?;
+            return Ok(Delivered::Failed);
+        }
+        let Some(mut tx) = delivery.into_instance() else {
+            return Ok(Delivered::LeaseLost);
+        };
+        let advanced = sqlx::query(
+            "UPDATE core.event_lanes SET position = $4, attempt = 0, \
+                    first_failed_at = NULL, error_code = NULL, next_attempt_at = now(), \
+                    lease_expires_at = now() + make_interval(secs => $5) \
+             WHERE subscriber = $1 AND household_id = $2 AND claim_token = $3 \
+               AND position = $6",
+        )
+        .bind(&lane.subscriber)
+        .bind(lane.household)
+        .bind(lane.claim_token)
+        .bind(event.position)
+        .bind(LEASE.as_secs_f64())
+        .bind(position)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        if advanced != 1 {
+            tx.rollback().await?;
+            return Ok(Delivered::LeaseLost);
+        }
+        tx.commit().await?;
+        position = event.position;
+    }
     release(db, lane).await?;
     Ok(Delivered::Advanced)
 }
@@ -247,13 +330,18 @@ async fn read_next(
 
 /// Records that attempt of `lane` failed: the lane backs off (1 s doubling, capped at
 /// 5 min, jittered) and releases its lease.
-async fn record_failure(db: &Db, lane: &Lane, code: &ErrorCode) -> Result<(), stube_db::DbError> {
+async fn record_failure(
+    db: &Db,
+    lane: &Lane,
+    code: &ErrorCode,
+    cap_seconds: i32,
+) -> Result<(), stube_db::DbError> {
     let mut tx = db.instance_tx().await?;
     sqlx::query(
         "UPDATE core.event_lanes SET attempt = attempt + 1, \
                 first_failed_at = coalesce(first_failed_at, now()), error_code = $3, \
                 next_attempt_at = now() + make_interval(secs => \
-                  least(300, power(2, attempt + 1)) * (0.5 + random() / 2)), \
+                  least($5, power(2, attempt + 1)) * (0.5 + random() / 2)), \
                 claim_token = NULL, lease_expires_at = NULL \
          WHERE subscriber = $1 AND household_id = $2 AND claim_token = $4",
     )
@@ -261,6 +349,7 @@ async fn record_failure(db: &Db, lane: &Lane, code: &ErrorCode) -> Result<(), st
     .bind(lane.household)
     .bind(code.as_str())
     .bind(lane.claim_token)
+    .bind(cap_seconds)
     .execute(tx.conn())
     .await?;
     tx.commit().await?;
@@ -325,9 +414,6 @@ async fn claim_all(
         return claimed;
     };
     for sub in subscriptions.iter() {
-        if sub.subscriber.scope != SubscriberScope::Household {
-            continue;
-        }
         match claim_lanes(&mut tx, &sub.subscriber.name, concurrency).await {
             Ok(lanes) => claimed.extend(lanes.into_iter().map(|lane| (sub.clone(), lane))),
             Err(error) => tracing::warn!(%error, "claiming lanes failed"),
