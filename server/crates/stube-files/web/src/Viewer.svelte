@@ -1,7 +1,13 @@
 <script lang="ts">
   import type { ModuleContext } from "@stube/sdk";
   import { Button, Icon, IconButton, ProblemView, Spinner } from "@stube/ui";
-  import { type FileNode, fileContent, getNode, toProblem } from "./api.ts";
+import {
+  type FileNode,
+  fileContent,
+  fileContentUrl,
+  getNode,
+  toProblem,
+} from "./api.ts";
   import { Formats, iconOf } from "./format.ts";
   import { type Preview, previewOf } from "./open.ts";
   import { saveBlob, saveUrl } from "./save.ts";
@@ -32,15 +38,15 @@
         readonly node: FileNode;
         /** Null offers a download only. */
         readonly preview: Preview | null;
-        /** The text for text, an object URL for the rest, null for download only. */
+        /** Text, a buffered object URL, or a native media URL; null for download only. */
         readonly body: string | null;
       };
 
   /**
-   * Larger files are offered as a download, not read into the page: `ctx.api` gives no URL a
-   * media element could stream from, so a preview holds the whole file in memory.
+   * Buffered previews stay bounded. Native media uses the authenticated content route, which
+   * lets the browser request only the ranges needed for playback and seeking.
    */
-  const LIMIT = { text: 1024 * 1024, media: 64 * 1024 * 1024 };
+  const LIMIT = { text: 1024 * 1024, buffered: 64 * 1024 * 1024 };
   let shown = $state.raw<Shown>({ kind: "loading" });
   let downloading = $state(false);
 
@@ -58,11 +64,19 @@
       }
       ctx.window.setTitle(node.name);
       let preview = node.available ? previewOf(node.media_type) : null;
-      const limit = preview === "text" ? LIMIT.text : LIMIT.media;
-      if ((node.size ?? 0) > limit) preview = null;
+      const buffered = preview !== "audio" && preview !== "video";
+      const limit = preview === "text" ? LIMIT.text : LIMIT.buffered;
+      if (buffered && (node.size ?? 0) > limit) preview = null;
       // An unknown type is never read, so nothing of it reaches the page.
       if (preview === null)
         return { kind: "file", node, preview, body: null } as const;
+      if (preview === "audio" || preview === "video")
+        return {
+          kind: "file",
+          node,
+          preview,
+          body: fileContentUrl(ctx.api, id, true),
+        } as const;
       const response = await fileContent(ctx.api, id, true, signal);
       if (preview === "text")
         return {
@@ -91,10 +105,15 @@
   });
 
   /** Saves the file, reusing the bytes a preview already holds. */
-  async function download(node: FileNode, held: string | null): Promise<void> {
+  async function download(
+    node: FileNode,
+    preview: Preview | null,
+    held: string | null,
+  ): Promise<void> {
     downloading = true;
     try {
-      if (held) saveUrl(held, node.name);
+      if (held && (preview === "image" || preview === "pdf"))
+        saveUrl(held, node.name);
       else {
         const response = await fileContent(ctx.api, node.id, false, ctx.signal);
         saveBlob(await response.blob(), node.name);
@@ -141,7 +160,7 @@
         class="download"
         loading={downloading}
         disabled={!node.available}
-        onclick={() => void download(node, url)}
+        onclick={() => void download(node, preview, url)}
       >
         Download
       </Button>
@@ -152,10 +171,10 @@
       {:else if url && preview === "image"}
         <img src={url} alt={node.name} />
       {:else if url && preview === "audio"}
-        <audio src={url} controls></audio>
+        <audio src={url} controls preload="metadata"></audio>
       {:else if url && preview === "video"}
         <!-- svelte-ignore a11y_media_has_caption -->
-        <video src={url} controls></video>
+        <video src={url} controls preload="metadata"></video>
       {:else if url && preview === "pdf"}
         <iframe src={url} title={node.name}></iframe>
       {:else}

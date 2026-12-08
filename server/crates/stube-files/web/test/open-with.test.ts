@@ -1,5 +1,5 @@
 import { fireEvent, waitFor } from "@testing-library/dom";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { mount } from "../src/index.ts";
 import { pathId } from "../src/api.ts";
 import {
@@ -15,6 +15,11 @@ import {
 
 const DOCS = node(folderId(3), "Docs");
 const TRACK = node(fileId(41), "track.flac", { media_type: "audio/flac" });
+const LARGE_VIDEO = node(fileId(44), "home-video.mp4", {
+  media_type: "video/mp4",
+  size: 64 * 1024 * 1024 + 1,
+});
+const PHOTO = node(fileId(45), "photo.jpg", { media_type: "image/jpeg" });
 const ARCHIVE = node(fileId(42), "archive.7z", {
   media_type: "application/x-7z-compressed",
   size: 2048,
@@ -207,13 +212,49 @@ describe("Open with", () => {
   it("explicit_audio_preview_uses_the_files_content_route", async () => {
     const { el, ctx } = open(`/file/${TRACK.id}`, {
       [nodePath(TRACK.id)]: TRACK,
-      [content(TRACK.id)]: () => new Response(new Uint8Array([0x49, 0x44, 0x33])),
     });
+    const mediaUrl = vi.fn((path: string) => `http://stube.test${path}`);
+    Object.assign(ctx.api, { mediaUrl });
     const audio = await found<HTMLAudioElement>(el, "audio[controls]");
 
-    expect(audio.getAttribute("src")).toMatch(/^blob:/);
-    expect(ctx.calls.api).toContain(content(TRACK.id));
+    expect(audio.src).toBe(
+      `http://stube.test${content(TRACK.id).slice("GET ".length)}`,
+    );
+    expect(mediaUrl).toHaveBeenCalledWith(
+      content(TRACK.id).slice("GET ".length),
+    );
+    expect(ctx.calls.api).not.toContain(content(TRACK.id));
     expect(ctx.calls.api.some((path) => path.includes("music"))).toBe(false);
+  });
+
+  it("large_video_seeks_via_partial_content", async () => {
+    const { el, ctx } = open(`/file/${LARGE_VIDEO.id}`, {
+      [nodePath(LARGE_VIDEO.id)]: LARGE_VIDEO,
+    });
+    const mediaUrl = vi.fn((path: string) => `http://stube.test${path}`);
+    Object.assign(ctx.api, { mediaUrl });
+
+    const video = await found<HTMLVideoElement>(el, "video[controls]");
+
+    expect(video.src).toBe(
+      `http://stube.test${content(LARGE_VIDEO.id).slice("GET ".length)}`,
+    );
+    expect(mediaUrl).toHaveBeenCalledWith(
+      content(LARGE_VIDEO.id).slice("GET ".length),
+    );
+    expect(ctx.calls.api).not.toContain(content(LARGE_VIDEO.id));
+  });
+
+  it("basic_image_preview_keeps_the_safe_blob_path", async () => {
+    const { el, ctx } = open(`/file/${PHOTO.id}`, {
+      [nodePath(PHOTO.id)]: PHOTO,
+      [content(PHOTO.id)]: () => new Response(new Uint8Array([0xff, 0xd8])),
+    });
+
+    const image = await found<HTMLImageElement>(el, "img");
+
+    expect(image.src).toMatch(/^blob:/);
+    expect(ctx.calls.api).toContain(content(PHOTO.id));
   });
 
   it("unknown_type_offers_download_only", async () => {

@@ -1,5 +1,5 @@
 /**
- * The web module contract (design D3), version 1.0.0: what a module bundle exports and what
+ * The web module contract (design D3), version 1.1.0: what a module bundle exports and what
  * every host (web shell, share page, mobile webview) hands it.
  */
 
@@ -61,9 +61,11 @@ export interface SessionInfo {
   readonly scopes: readonly string[];
 }
 
-/** Same-origin API access; the host adds credentials, CSRF and idempotency headers. */
+/** Same-origin API access. `fetch` adds credentials, CSRF and idempotency headers. */
 export interface ApiAccess {
   fetch(path: string, init?: RequestInit): Promise<Response>;
+  /** Builds a same-origin URL for native media elements; the server authorizes each request. */
+  mediaUrl(path: string): string;
 }
 
 export interface ThemeState {

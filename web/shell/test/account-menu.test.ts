@@ -22,6 +22,7 @@ function account(
   const reload = vi.fn();
   const assign = vi.fn();
   const api = createApi({
+    origin: "https://stube.test",
     fetch,
     csrfToken: () => "csrf",
     newKey: () => "key-1",

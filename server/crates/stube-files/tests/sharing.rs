@@ -60,7 +60,7 @@ async fn live_link(db: &stube_db::Db, household: HouseholdId, link: Uuid, object
 }
 
 /// A home with a linked folder `F`, a child file, and a sibling folder.
-async fn linked_home(db: &TestDb, alice: &Principal, link: Uuid) -> (Uuid, Uuid, Uuid, Uuid) {
+async fn linked_home(db: &TestDb, alice: &Principal, link: Uuid) -> (Uuid, Uuid, Uuid, Uuid, Uuid) {
     let h = alice.household_id().unwrap();
     let ctx = context(db.db());
     let (space, root) = home(&ctx, alice).await;
@@ -76,6 +76,16 @@ async fn linked_home(db: &TestDb, alice: &Principal, link: Uuid) -> (Uuid, Uuid,
         "note.txt",
         &hash,
         Some("text/plain"),
+        14,
+    )
+    .await;
+    let sibling_file = file_with_content(
+        &mut tx,
+        space,
+        sibling,
+        "private.mp4",
+        &[8; 32],
+        Some("video/mp4"),
         14,
     )
     .await;
@@ -104,6 +114,11 @@ async fn linked_home(db: &TestDb, alice: &Principal, link: Uuid) -> (Uuid, Uuid,
                 stube_sdk::authz::SubjectRef::new("files/folder", folder),
             ),
             (
+                ObjectRef::new("files/file", sibling_file),
+                "parent",
+                stube_sdk::authz::SubjectRef::new("files/folder", sibling),
+            ),
+            (
                 ObjectRef::new("files/folder", folder),
                 "viewer",
                 stube_sdk::authz::SubjectRef::new("core/link", link),
@@ -113,7 +128,7 @@ async fn linked_home(db: &TestDb, alice: &Principal, link: Uuid) -> (Uuid, Uuid,
     .await;
     tx.commit().await.unwrap();
     live_link(db.db(), h, link, folder).await;
-    (folder, sibling, file, space)
+    (folder, sibling, file, sibling_file, space)
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -122,7 +137,7 @@ async fn link_lists_and_downloads_linked_folder() {
     let h = household(db.db(), "A").await;
     let alice = member(db.db(), h, "member").await;
     let link = Uuid::now_v7();
-    let (folder, _sibling, file, _space) = linked_home(&db, &alice, link).await;
+    let (folder, _sibling, file, _, _space) = linked_home(&db, &alice, link).await;
     let blobs = FakeBlobs::default();
     blobs.store([9; 32], b"linked content", Some("text/plain"));
     let blobs = Arc::new(blobs);
@@ -174,7 +189,7 @@ async fn link_cannot_reach_sibling() {
     let h = household(db.db(), "A").await;
     let alice = member(db.db(), h, "member").await;
     let link = Uuid::now_v7();
-    let (_folder, sibling, _file, _space) = linked_home(&db, &alice, link).await;
+    let (_folder, sibling, _file, _, _space) = linked_home(&db, &alice, link).await;
     let visitor = link_principal(h, gid(link), read_scopes());
     let web = app(&db, context(db.db()), visitor, "link");
 
@@ -192,12 +207,53 @@ async fn link_cannot_reach_sibling() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn link_mode_range_read_stays_root_scoped() {
+    let db = migrated().await;
+    let h = household(db.db(), "A").await;
+    let alice = member(db.db(), h, "member").await;
+    let link = Uuid::now_v7();
+    let (_, _, file, sibling_file, _) = linked_home(&db, &alice, link).await;
+    let blobs = FakeBlobs::default();
+    blobs.store([9; 32], b"linked content", Some("text/plain"));
+    blobs.store([8; 32], b"private secret", Some("video/mp4"));
+    let visitor = link_principal(h, gid(link), read_scopes());
+    let web = app(&db, context_with(db.db(), Arc::new(blobs)), visitor, "link");
+
+    let (status, headers, body) = request(
+        web.clone(),
+        Method::GET,
+        &format!("/api/files/v1/files/{file}/content?disposition=inline"),
+        "link",
+        &[("range", "bytes=0-5")],
+    )
+    .await;
+    assert_eq!(status, StatusCode::PARTIAL_CONTENT);
+    assert_eq!(headers[http::header::CONTENT_RANGE], "bytes 0-5/14");
+    assert_eq!(body.as_ref(), b"linked");
+
+    let (status, headers, body) = request(
+        web,
+        Method::GET,
+        &format!("/api/files/v1/files/{sibling_file}/content?disposition=inline"),
+        "link",
+        &[("range", "bytes=0-5")],
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        headers[http::header::CONTENT_TYPE],
+        "application/problem+json"
+    );
+    assert!(!body.windows(6).any(|window| window == b"private"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn link_on_write_route_is_forbidden() {
     let db = migrated().await;
     let h = household(db.db(), "A").await;
     let alice = member(db.db(), h, "member").await;
     let link = Uuid::now_v7();
-    let (folder, _sibling, _file, _space) = linked_home(&db, &alice, link).await;
+    let (folder, _sibling, _file, _, _space) = linked_home(&db, &alice, link).await;
     let visitor = link_principal(h, gid(link), read_scopes());
     let web = app(&db, context(db.db()), visitor, "link");
 
@@ -503,7 +559,7 @@ async fn revoked_link_with_valid_token_is_unauthenticated() {
     let h = household(db.db(), "A").await;
     let alice = member(db.db(), h, "member").await;
     let link = Uuid::now_v7();
-    let (folder, _sibling, _file, _space) = linked_home(&db, &alice, link).await;
+    let (folder, _sibling, _file, _, _space) = linked_home(&db, &alice, link).await;
     let (keys, _) = KeyRing::generate(1).unwrap();
     let sealer: Arc<dyn stube_sdk::sealer::Sealer> = Arc::new(PgSealer::new(keys));
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);

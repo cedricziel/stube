@@ -24,6 +24,7 @@ function setup(
     toasts,
   });
   const api: ApiAccess = {
+    mediaUrl: (path) => `https://stube.test${path}`,
     fetch: (_path, init) => {
       const { ids } = JSON.parse(init?.body as string) as { ids: string[] };
       return Promise.resolve(

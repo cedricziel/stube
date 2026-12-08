@@ -20,6 +20,7 @@ export async function startDesktop(
   theme: ShellTheme,
 ): Promise<void> {
   const shell = createShell(booted, {
+    origin: location.origin,
     fetch: (input, init) => fetch(input, init),
     windowStorage: sessionStorage,
     compact: window.matchMedia(COMPACT_MEDIA).matches,

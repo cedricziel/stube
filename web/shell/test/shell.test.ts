@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { CONTRACT_VERSION } from "@stube/sdk";
 import type { DesktopState } from "../src/desktop/persist.ts";
 import { windowLayoutKey } from "../src/desktop/persist.ts";
 import { shellTheme } from "../src/context/services.ts";
@@ -41,7 +42,7 @@ describe("shell services", () => {
       timeZone: "Europe/Berlin",
       scopes: sessionFixture.scopes,
     });
-    expect(ctx.contractVersion).toBe("1.0.0");
+    expect(ctx.contractVersion).toBe(CONTRACT_VERSION);
     expect(ctx.module).toEqual({ id: "files", version: "0.1.0" });
   });
 

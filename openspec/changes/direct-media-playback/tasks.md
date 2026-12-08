@@ -1,5 +1,5 @@
 ## 1. Direct Files previews
-- [ ] 1.1 Add large_video_seeks_via_partial_content and unauthorized_media_returns_no_bytes. Wire native audio/video to the authenticated content route through the shell SDK. Preserve link restrictions, photo preview and download fallback.
+- [x] 1.1 Add large_video_seeks_via_partial_content and unauthorized_media_returns_no_bytes. Wire native audio/video to the authenticated content route through the shell SDK. Preserve link restrictions, photo preview and download fallback.
 - [ ] 1.2 Verify photo_before_ingestion and mp3_before_indexing in browser tests. Smoke-test upload, play and seek with an empty Music library.
 
 ## 2. Receiver authorization

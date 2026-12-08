@@ -12,6 +12,7 @@ function api(handler: Handler, overrides: Partial<ApiEnv> = {}) {
   const requests: Request[] = [];
   let key = 0;
   const env: ApiEnv = {
+    origin: "https://stube.test",
     fetch: async (input, init) => {
       const request = new Request(new URL(input, "https://stube.test"), init);
       requests.push(request);
@@ -211,6 +212,23 @@ describe("ctx.api.fetch", () => {
     await api(challenge("photos:read"), { reauth }).api.fetch("/api/v1/photos");
     await api(challenge("core:admin"), { reauth }).api.fetch("/api/v1/x");
     expect(reauth).not.toHaveBeenCalled();
+  });
+});
+
+describe("ctx.api.mediaUrl", () => {
+  it("returns_only_same_origin_urls", () => {
+    const { api: access } = api(() => new Response(null));
+
+    expect(access.mediaUrl("/api/files/v1/files/42/content")).toBe(
+      "https://stube.test/api/files/v1/files/42/content",
+    );
+    for (const path of [
+      "https://evil.example/api",
+      "//evil.example/api",
+      "api/files/v1/files/42/content",
+      "/\\evil.example",
+    ])
+      expect(() => access.mediaUrl(path)).toThrow(TypeError);
   });
 });
 

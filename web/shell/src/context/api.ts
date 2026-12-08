@@ -8,6 +8,7 @@ import { ProblemError } from "@stube/sdk";
 import type { Reauth, ReauthPurpose } from "./reauth.ts";
 
 export interface ApiEnv {
+  origin: string;
   fetch(input: string, init?: RequestInit): Promise<Response>;
   csrfToken(): string;
   /** A fresh `Idempotency-Key` header value: a quoted `crypto.randomUUID()` in the browser. */
@@ -87,6 +88,13 @@ export function createApi(env: ApiEnv): ApiAccess {
   }
 
   return {
+    mediaUrl(path) {
+      if (!isLocalPath(path))
+        throw new TypeError(
+          `ctx.api.mediaUrl takes a same-origin path: ${path}`,
+        );
+      return new URL(path, env.origin).href;
+    },
     async fetch(path, init = {}) {
       if (!isLocalPath(path))
         throw new TypeError(`ctx.api.fetch takes a same-origin path: ${path}`);

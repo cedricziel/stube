@@ -102,6 +102,7 @@ describe("api", () => {
     const signal = new AbortController().signal;
     await call(
       {
+        mediaUrl: (path) => `https://stube.test${path}`,
         fetch: (_, init) => {
           seen = init?.signal;
           return Promise.resolve(new Response(null, { status: 204 }));

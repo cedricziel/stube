@@ -135,6 +135,17 @@ export function createTestContext(
       ...options.session,
     },
     api: {
+      mediaUrl: (path) => {
+        if (
+          !path.startsWith("/") ||
+          path.startsWith("//") ||
+          path.includes("\\")
+        )
+          throw new TypeError(
+            `ctx.api.mediaUrl takes a same-origin path: ${path}`,
+          );
+        return new URL(path, ORIGIN).href;
+      },
       fetch: async (path, init) => {
         const url = new URL(path, ORIGIN);
         const request = new Request(url, init);
