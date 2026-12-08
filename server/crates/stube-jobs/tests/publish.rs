@@ -47,6 +47,31 @@ async fn event_count(fx: &Fixture) -> i64 {
 }
 
 #[tokio::test]
+async fn collection_of_type_and_id_is_accepted() {
+    // D11 names a collection `<module>/<type>:<uuid>`; the colon and the UUID are part of
+    // the name, so the validator must not judge it as one id segment.
+    let fx = Fixture::new().await;
+    let a = fx.household("A").await;
+    let events = ModuleEvents::new("files", types());
+    let collection = format!("files/folder:{}", Uuid::now_v7());
+
+    let mut tx = fx.tx("files", a).await;
+    let ev = created().collection(collection.clone(), "state");
+    let id = events.publish(&mut tx, ev).await.unwrap();
+    tx.commit().await.unwrap();
+
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    let stored: Option<String> =
+        sqlx::query_scalar("SELECT collection FROM core.events WHERE id = $1")
+            .bind(id.uuid())
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(stored.as_deref(), Some(collection.as_str()));
+}
+
+#[tokio::test]
 async fn rolled_back_publish_leaves_no_event() {
     let fx = Fixture::new().await;
     let a = fx.household("A").await;

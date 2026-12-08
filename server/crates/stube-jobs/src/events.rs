@@ -14,6 +14,7 @@ use stube_sdk::pattern::TypePattern;
 use stube_sdk::scope::{HouseholdTx, TxScope};
 use stube_sdk::{BoxFuture, CORE_ID, Contributions, GlobalId, HouseholdId, ModuleError};
 use time::OffsetDateTime;
+use uuid::Uuid;
 
 /// Published when a household job goes `dead` (D9); admin-only, never sent to clients.
 pub const DEAD_LETTERED: &str = "dev.stube.core.job.dead-lettered";
@@ -106,10 +107,7 @@ impl Events for ModuleEvents {
             }
             let collection_ok = match (&ev.collection, &ev.collection_state) {
                 (None, None) => true,
-                (Some(collection), Some(_)) => collection
-                    .strip_prefix(self.module)
-                    .and_then(|rest| rest.strip_prefix('/'))
-                    .is_some_and(stube_sdk::ids::is_valid_segment),
+                (Some(collection), Some(_)) => is_collection(self.module, collection),
                 _ => false,
             };
             if !collection_ok {
@@ -129,6 +127,21 @@ impl Events for ModuleEvents {
     ) -> BoxFuture<'a, Result<bool, EventError>> {
         // Answered once lanes exist (task 15.3); until then nothing can claim a pass.
         Box::pin(async { Err(EventError::Internal) })
+    }
+}
+
+/// Whether `collection` is the module's own `<module>/<name>` or `<module>/<type>:<uuid>`
+/// (api-gateway D11).
+fn is_collection(module: &str, collection: &str) -> bool {
+    let Some(rest) = collection
+        .strip_prefix(module)
+        .and_then(|rest| rest.strip_prefix('/'))
+    else {
+        return false;
+    };
+    match rest.split_once(':') {
+        Some((type_, id)) => stube_sdk::ids::is_valid_segment(type_) && Uuid::parse_str(id).is_ok(),
+        None => stube_sdk::ids::is_valid_segment(rest),
     }
 }
 
