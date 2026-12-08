@@ -1,29 +1,67 @@
-//! Index submission (search-and-activity D3.1): `Search::index` and `Search::remove`
-//! validate the document, take the household's shared advisory lock and merge the row
-//! into `core.search_pending`, enqueueing the `core.search-index` job in the caller's
-//! transaction.
+//! Index submission and the drain that applies it (search-and-activity D3).
+//!
+//! `Search::index` and `Search::remove` only queue: they validate the document, take the
+//! shared advisory lock, merge the row into `core.search_pending` and enqueue the
+//! `core.search-index` job in the caller's transaction. The drain applies the queue in
+//! batches, each in its own household transaction and each row in its own savepoint.
 
 use std::collections::BTreeMap;
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
+use prometheus_client::metrics::counter::Counter;
+use stube_db::{Db, ModuleTxSource};
 use stube_jobs::{KindRegistry, ModuleJobs};
 use stube_sdk::contributions::AllContributions;
-use stube_sdk::jobs::{EnqueueRequest, Jobs};
+use stube_sdk::jobs::{EnqueueRequest, ErrorCode, JobCtx, JobHandler, JobKind, JobOutcome, Jobs};
 use stube_sdk::search::{
     EmbeddingSpace, IndexDocument, Search, SearchError, SearchPage, SearchQuery, SearchSource,
 };
-use stube_sdk::{BoxFuture, CORE_ID, CoreProblem, GlobalId, Principal, Problem};
+use stube_sdk::{
+    BoxFuture, CORE_ID, CoreProblem, GlobalId, HouseholdId, Principal, Problem, SharedMetrics,
+    TxSource,
+};
 use uuid::Uuid;
 
 use crate::document::StoredDocument;
+use crate::language;
 
 /// The job kind that drains the queue.
 pub const SEARCH_INDEX_JOB: &str = "core.search-index";
 
-/// The `Search` service of the core: it queues submissions in the caller's transaction.
+/// The most rows one drain transaction claims.
+const BATCH: i64 = 200;
+
+/// The body length the drain retries with when PostgreSQL refuses the whole text as a
+/// `tsvector` (1 MiB).
+const TRUNCATED_BODY: usize = 64 * 1024;
+
+/// The handle the drain job and the core's services share; it is filled once the core
+/// started, like the other core handles.
+#[derive(Debug, Clone, Default)]
+pub struct ApiHandle(Arc<OnceLock<Arc<SearchService>>>);
+
+impl ApiHandle {
+    /// Fills the handle; later calls change nothing.
+    pub fn set(&self, api: Arc<SearchService>) {
+        let _ = self.0.set(api);
+    }
+
+    fn get(&self) -> Option<Arc<SearchService>> {
+        self.0.get().cloned()
+    }
+}
+
+/// The `Search` service of the core: it queues submissions in the caller's transaction
+/// and drains them for the household.
 pub struct SearchService {
+    tx_source: ModuleTxSource,
     jobs: ModuleJobs,
+    registry: Arc<KindRegistry>,
     /// The embedding spaces each `<module>/<type>` declares, by type.
     sources: BTreeMap<String, Vec<EmbeddingSpace>>,
+    /// Rows the drain could not apply (`stube_search_index_failures_total`).
+    failures: Counter,
 }
 
 impl std::fmt::Debug for SearchService {
@@ -36,16 +74,31 @@ impl std::fmt::Debug for SearchService {
 
 impl SearchService {
     /// The service over the search sources in `contributions`, queueing jobs through
-    /// `registry`.
+    /// `registry` and counting failures in `metrics`.
     #[must_use]
-    pub fn new(registry: &KindRegistry, contributions: &AllContributions) -> Self {
+    pub fn new(
+        db: Db,
+        registry: Arc<KindRegistry>,
+        contributions: &AllContributions,
+        metrics: &SharedMetrics,
+    ) -> Self {
         let sources = contributions
             .get::<SearchSource>()
             .map(|(_, source)| (source.type_name.clone(), source.spaces.clone()))
             .collect();
+        let failures = Counter::default();
+        metrics.register(
+            CORE_ID,
+            "stube_search_index_failures",
+            "Search index rows whose application failed.",
+            failures.clone(),
+        );
         Self {
-            jobs: ModuleJobs::new(CORE_ID, std::sync::Arc::new(registry.clone())),
+            tx_source: ModuleTxSource::core(db),
+            jobs: ModuleJobs::new(CORE_ID, registry.clone()),
+            registry,
             sources,
+            failures,
         }
     }
 
@@ -175,6 +228,162 @@ impl SearchService {
             .map(|_| ())
             .map_err(|error| SearchError::Storage(error.to_string()))
     }
+
+    /// Applies the household's queue until it is empty.
+    ///
+    /// # Errors
+    ///
+    /// Never; a failure becomes a retry of the job.
+    pub async fn drain(&self, ctx: JobCtx) -> JobOutcome {
+        loop {
+            match self.drain_batch(&ctx).await {
+                Ok(Progress::More) => {}
+                Ok(Progress::Done) => return JobOutcome::Done,
+                Ok(Progress::Failed) => {
+                    return JobOutcome::Retry {
+                        after: None,
+                        code: error_code("index-failed"),
+                    };
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "draining the search queue failed");
+                    return JobOutcome::Retry {
+                        after: None,
+                        code: error_code("database-error"),
+                    };
+                }
+            }
+        }
+    }
+
+    /// One batch transaction: read the generation, claim rows, apply each in a savepoint,
+    /// and complete the job under the exclusive lock once nothing remains.
+    async fn drain_batch(&self, ctx: &JobCtx) -> Result<Progress, String> {
+        let scope = ctx
+            .scope()
+            .ok_or("the search drain is not an instance job")?;
+        let mut tx = self
+            .tx_source
+            .begin(&scope)
+            .await
+            .map_err(|problem| format!("{problem:?}"))?;
+        let household = tx.household();
+        let (generation, household_lang) = self.generation(&mut tx).await.map_err(db_error)?;
+        let disabled = self.disabled_modules(&mut tx).await.map_err(db_error)?;
+        let rows = claim(&mut tx, household, &disabled)
+            .await
+            .map_err(db_error)?;
+        if rows.is_empty() {
+            sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+                .bind(format!("core.search-index:{household}"))
+                .execute(tx.conn())
+                .await
+                .map_err(db_error)?;
+            let remaining: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM core.search_pending \
+                 WHERE household_id = $1 AND split_part(kind, '/', 1) <> ALL($2)",
+            )
+            .bind(household)
+            .bind(&disabled)
+            .fetch_one(tx.conn())
+            .await
+            .map_err(db_error)?;
+            if remaining == 0 {
+                ctx.complete_in(&mut tx)
+                    .await
+                    .map_err(|error| error.to_string())?;
+                tx.commit().await.map_err(db_problem)?;
+                return Ok(Progress::Done);
+            }
+            tx.commit().await.map_err(db_problem)?;
+            return Ok(Progress::More);
+        }
+
+        let mut failed = false;
+        for row in rows {
+            match apply_row(&mut tx, &row, generation, &household_lang).await {
+                Ok(()) => {}
+                Err(error) => {
+                    failed = true;
+                    self.failures.inc();
+                    tracing::warn!(
+                        object = %row.object_id,
+                        kind = %row.kind,
+                        revision = row.revision,
+                        %error,
+                        "search index row failed"
+                    );
+                }
+            }
+        }
+        tx.commit().await.map_err(db_problem)?;
+        Ok(if failed {
+            Progress::Failed
+        } else {
+            Progress::More
+        })
+    }
+
+    /// The household's generation and language, created at their defaults on first use;
+    /// `FOR SHARE` conflicts with a reindex's bump, so a batch commits before `G` exists
+    /// or reads a `G` that already covers its writes.
+    async fn generation(
+        &self,
+        tx: &mut stube_sdk::HouseholdTx,
+    ) -> Result<(i64, String), sqlx::Error> {
+        sqlx::query(
+            "INSERT INTO core.search_settings (household_id) VALUES ($1) \
+             ON CONFLICT (household_id) DO NOTHING",
+        )
+        .bind(tx.household())
+        .execute(tx.conn())
+        .await?;
+        let (generation, lang): (i64, String) = sqlx::query_as(
+            "SELECT generation, lang::text FROM core.search_settings \
+             WHERE household_id = $1 FOR SHARE",
+        )
+        .bind(tx.household())
+        .fetch_one(tx.conn())
+        .await?;
+        Ok((generation, lang))
+    }
+
+    /// The modules the household disabled: those off by default unless turned on, and
+    /// those turned off.
+    async fn disabled_modules(
+        &self,
+        tx: &mut stube_sdk::HouseholdTx,
+    ) -> Result<Vec<String>, sqlx::Error> {
+        let mut disabled: Vec<String> = self
+            .registry
+            .default_off_modules()
+            .map(str::to_owned)
+            .collect();
+        let overrides: Vec<(String, bool)> = sqlx::query_as(
+            "SELECT module_id, enabled FROM core.household_modules WHERE household_id = $1",
+        )
+        .bind(tx.household())
+        .fetch_all(tx.conn())
+        .await?;
+        for (module, enabled) in overrides {
+            if enabled {
+                disabled.retain(|candidate| candidate != &module);
+            } else if !disabled.contains(&module) {
+                disabled.push(module);
+            }
+        }
+        Ok(disabled)
+    }
+}
+
+/// What a drain batch did.
+enum Progress {
+    /// Rows were applied, or others remain.
+    More,
+    /// Nothing remains; the job completed.
+    Done,
+    /// At least one row failed and stays queued for the next attempt.
+    Failed,
 }
 
 /// One row to merge into `core.search_pending`.
@@ -185,6 +394,254 @@ struct Submission<'a> {
     op: &'static str,
     refresh: bool,
     doc: Option<serde_json::Value>,
+}
+
+/// One claimed pending row.
+struct PendingRow {
+    object_id: Uuid,
+    kind: String,
+    revision: i64,
+    op: String,
+    refresh: bool,
+    doc: Option<serde_json::Value>,
+}
+
+/// Claims up to [`BATCH`] rows of enabled modules, skipping rows another drain holds.
+async fn claim(
+    tx: &mut stube_sdk::HouseholdTx,
+    household: HouseholdId,
+    disabled: &[String],
+) -> Result<Vec<PendingRow>, sqlx::Error> {
+    let rows: Vec<(Uuid, String, i64, String, bool, Option<serde_json::Value>)> = sqlx::query_as(
+        "SELECT object_id, kind, revision, op, refresh, doc FROM core.search_pending \
+         WHERE household_id = $1 AND split_part(kind, '/', 1) <> ALL($2) \
+         ORDER BY queued_at, object_id \
+         FOR UPDATE SKIP LOCKED LIMIT $3",
+    )
+    .bind(household)
+    .bind(disabled)
+    .bind(BATCH)
+    .fetch_all(tx.conn())
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(object_id, kind, revision, op, refresh, doc)| PendingRow {
+            object_id,
+            kind,
+            revision,
+            op,
+            refresh,
+            doc,
+        })
+        .collect())
+}
+
+/// Applies one row in a savepoint: a failed row leaves the batch's other writes and the
+/// row itself for the next attempt. A `tsvector` size error is retried with a truncated
+/// body.
+async fn apply_row(
+    tx: &mut stube_sdk::HouseholdTx,
+    row: &PendingRow,
+    generation: i64,
+    household_lang: &str,
+) -> Result<(), String> {
+    let document = match (&row.doc, row.op.as_str()) {
+        (_, "delete") => None,
+        (Some(doc), _) => Some(
+            serde_json::from_value::<StoredDocument>(doc.clone())
+                .map_err(|error| error.to_string())?,
+        ),
+        (None, _) => return Err("an upsert row carries no document".to_owned()),
+    };
+    sqlx::query("SAVEPOINT stube_search_row")
+        .execute(tx.conn())
+        .await
+        .map_err(db_error)?;
+    let result = apply(tx, row, document.as_ref(), generation, household_lang).await;
+    let result = match result {
+        Err(error)
+            if too_big(&error)
+                && document
+                    .as_ref()
+                    .is_some_and(|doc| doc.body.len() > TRUNCATED_BODY) =>
+        {
+            sqlx::query("ROLLBACK TO SAVEPOINT stube_search_row")
+                .execute(tx.conn())
+                .await
+                .map_err(db_error)?;
+            sqlx::query("SAVEPOINT stube_search_row")
+                .execute(tx.conn())
+                .await
+                .map_err(db_error)?;
+            let truncated = document.as_ref().map(|doc| StoredDocument {
+                body: truncate_utf8(&doc.body).to_owned(),
+                ..doc.clone()
+            });
+            apply(tx, row, truncated.as_ref(), generation, household_lang).await
+        }
+        other => other,
+    };
+    match result {
+        Ok(()) => {
+            sqlx::query("RELEASE SAVEPOINT stube_search_row")
+                .execute(tx.conn())
+                .await
+                .map_err(db_error)?;
+            Ok(())
+        }
+        Err(error) => {
+            let _ = sqlx::query("ROLLBACK TO SAVEPOINT stube_search_row")
+                .execute(tx.conn())
+                .await;
+            Err(error.to_string())
+        }
+    }
+}
+
+/// The D3.2 rules for one row inside its savepoint.
+async fn apply(
+    tx: &mut stube_sdk::HouseholdTx,
+    row: &PendingRow,
+    document: Option<&StoredDocument>,
+    generation: i64,
+    household_lang: &str,
+) -> Result<(), sqlx::Error> {
+    let tombstone: Option<i64> = sqlx::query_scalar(
+        "SELECT revision FROM core.search_tombstones WHERE household_id = $1 AND object_id = $2",
+    )
+    .bind(tx.household())
+    .bind(row.object_id)
+    .fetch_optional(tx.conn())
+    .await?;
+    if tombstone.is_some_and(|removed| removed >= row.revision) {
+        return delete_pending(tx, row.object_id).await;
+    }
+    match document {
+        Some(document) => apply_upsert(tx, row, document, generation, household_lang).await,
+        None => apply_delete(tx, row).await,
+    }
+}
+
+/// A delete removes the document with its embeddings and tombstones the revision, so a
+/// later submission at or below it stays out.
+async fn apply_delete(
+    tx: &mut stube_sdk::HouseholdTx,
+    row: &PendingRow,
+) -> Result<(), sqlx::Error> {
+    let household = tx.household();
+    sqlx::query("DELETE FROM core.search_documents WHERE household_id = $1 AND object_id = $2")
+        .bind(household)
+        .bind(row.object_id)
+        .execute(tx.conn())
+        .await?;
+    sqlx::query(
+        "INSERT INTO core.search_tombstones AS t (household_id, object_id, revision) \
+         VALUES ($1, $2, $3) \
+         ON CONFLICT (household_id, object_id) DO UPDATE SET \
+           revision = greatest(t.revision, excluded.revision), deleted_at = now()",
+    )
+    .bind(household)
+    .bind(row.object_id)
+    .bind(row.revision)
+    .execute(tx.conn())
+    .await?;
+    delete_pending(tx, row.object_id).await
+}
+
+/// An upsert rewrites a missing document, a newer revision or an equal refresh; any
+/// other revision only marks the document live at this generation.
+async fn apply_upsert(
+    tx: &mut stube_sdk::HouseholdTx,
+    row: &PendingRow,
+    document: &StoredDocument,
+    generation: i64,
+    household_lang: &str,
+) -> Result<(), sqlx::Error> {
+    let household = tx.household();
+    let existing: Option<i64> = sqlx::query_scalar(
+        "SELECT revision FROM core.search_documents WHERE household_id = $1 AND object_id = $2",
+    )
+    .bind(household)
+    .bind(row.object_id)
+    .fetch_optional(tx.conn())
+    .await?;
+    let rewrite = match existing {
+        None => true,
+        Some(indexed) => row.revision > indexed || (row.revision == indexed && row.refresh),
+    };
+    if !rewrite {
+        sqlx::query(
+            "UPDATE core.search_documents SET generation = $3 \
+             WHERE household_id = $1 AND object_id = $2",
+        )
+        .bind(household)
+        .bind(row.object_id)
+        .bind(generation)
+        .execute(tx.conn())
+        .await?;
+        return delete_pending(tx, row.object_id).await;
+    }
+
+    let config = language::configuration(document.language.as_deref(), household_lang);
+    sqlx::query(
+        "INSERT INTO core.search_documents \
+           (household_id, object_id, kind, revision, title, body, lang, facets, created_at, \
+            updated_at, generation, tsv) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7::regconfig, $8::jsonb, $9, $10, $11, \
+           setweight(to_tsvector($7::regconfig, $5), 'A') \
+           || setweight(to_tsvector($7::regconfig, $6), 'C') \
+           || setweight(to_tsvector('simple', $5), 'B') \
+           || setweight(to_tsvector('simple', $6), 'D')) \
+         ON CONFLICT (household_id, object_id) DO UPDATE SET \
+           kind = excluded.kind, revision = excluded.revision, title = excluded.title, \
+           body = excluded.body, lang = excluded.lang, facets = excluded.facets, \
+           created_at = excluded.created_at, updated_at = excluded.updated_at, \
+           generation = excluded.generation, tsv = excluded.tsv",
+    )
+    .bind(household)
+    .bind(row.object_id)
+    .bind(&row.kind)
+    .bind(row.revision)
+    .bind(&document.title)
+    .bind(&document.body)
+    .bind(&config)
+    .bind(
+        serde_json::to_value(&document.facets)
+            .map_err(|error| sqlx::Error::Encode(Box::new(error)))?,
+    )
+    .bind(document.created_at)
+    .bind(document.updated_at)
+    .bind(generation)
+    .execute(tx.conn())
+    .await?;
+
+    sqlx::query("DELETE FROM core.search_embeddings WHERE household_id = $1 AND object_id = $2")
+        .bind(household)
+        .bind(row.object_id)
+        .execute(tx.conn())
+        .await?;
+    for embedding in &document.embeddings {
+        sqlx::query(
+            "INSERT INTO core.search_embeddings (household_id, object_id, space, embedding) \
+             VALUES ($1, $2, $3, $4::vector)",
+        )
+        .bind(household)
+        .bind(row.object_id)
+        .bind(&embedding.space)
+        .bind(embedding.literal())
+        .execute(tx.conn())
+        .await?;
+    }
+    delete_pending(tx, row.object_id).await
+}
+
+async fn delete_pending(tx: &mut stube_sdk::HouseholdTx, object: Uuid) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM core.search_pending WHERE household_id = $1 AND object_id = $2")
+        .bind(tx.household())
+        .bind(object)
+        .execute(tx.conn())
+        .await?;
+    Ok(())
 }
 
 impl Search for SearchService {
@@ -215,6 +672,40 @@ impl Search for SearchService {
     }
 }
 
+/// The `core.search-index` handler: it drains with the service in the handle.
+#[derive(Debug)]
+pub struct DrainJob(ApiHandle);
+
+impl JobHandler for DrainJob {
+    fn run(&self, ctx: JobCtx, _payload: String) -> BoxFuture<'static, JobOutcome> {
+        let handle = self.0.clone();
+        Box::pin(async move {
+            let Some(service) = handle.get() else {
+                return JobOutcome::Retry {
+                    after: Some(Duration::from_millis(500)),
+                    code: error_code("not-ready"),
+                };
+            };
+            service.drain(ctx).await
+        })
+    }
+}
+
+/// Contributes the drain job kind.
+pub fn contribute(
+    handle: &ApiHandle,
+) -> impl Fn(&mut stube_sdk::Contributions) -> Result<(), stube_sdk::ModuleError> + Send + Sync + 'static
+{
+    let handle = handle.clone();
+    move |contributions| {
+        contributions.add(
+            JobKind::new(SEARCH_INDEX_JOB, Arc::new(DrainJob(handle.clone())))
+                .lease(Duration::from_secs(300)),
+        );
+        Ok(())
+    }
+}
+
 #[expect(
     clippy::needless_pass_by_value,
     reason = "used as `map_err(storage)`, which passes the error by value"
@@ -223,20 +714,56 @@ fn storage(error: sqlx::Error) -> SearchError {
     SearchError::Storage(error.to_string())
 }
 
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "used as `map_err(db_error)`, which passes the error by value"
+)]
+fn db_error(error: sqlx::Error) -> String {
+    error.to_string()
+}
+
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "used as `map_err(db_problem)`, which passes the error by value"
+)]
+fn db_problem(problem: Problem) -> String {
+    format!("{problem:?}")
+}
+
+fn error_code(code: &'static str) -> ErrorCode {
+    ErrorCode::new(code).unwrap_or(ErrorCode::PANICKED)
+}
+
+/// Whether PostgreSQL refused a text value as too large for a `tsvector`.
+fn too_big(error: &sqlx::Error) -> bool {
+    error
+        .as_database_error()
+        .and_then(sqlx::error::DatabaseError::code)
+        .is_some_and(|code| code == "54000")
+}
+
+/// `body` cut to `TRUNCATED_BODY` bytes on a character boundary.
+fn truncate_utf8(body: &str) -> &str {
+    let mut end = TRUNCATED_BODY.min(body.len());
+    while !body.is_char_boundary(end) {
+        end -= 1;
+    }
+    &body[..end]
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
 
-    use stube_db::ModuleTxSource;
     use stube_db::households::Households;
     use stube_db::migrate::migrate;
     use stube_db::testing::TestDb;
     use stube_sdk::contributions::{self, Validators};
-    use stube_sdk::jobs::{JobHandler, JobKind, JobOutcome};
-    use stube_sdk::search::{DocumentPage, DocumentSource, SearchSource};
+    use stube_sdk::jobs::{JobControl, JobError, JobId, JobKind};
+    use stube_sdk::search::{DocumentPage, DocumentSource, EmbeddingSpace, SearchSource};
     use stube_sdk::{
         BoxFuture, Capability, Contributions, HouseholdTx, Manifest, Module, ModuleError,
-        ModulesConfig, Registry, TxScope, TxSource,
+        ModulesConfig, Problem, Registry, TxScope,
     };
     use time::OffsetDateTime;
 
@@ -284,12 +811,25 @@ mod tests {
     struct Noop;
 
     impl JobHandler for Noop {
-        fn run(
-            &self,
-            _ctx: stube_sdk::jobs::JobCtx,
-            _payload: String,
-        ) -> BoxFuture<'static, JobOutcome> {
+        fn run(&self, _ctx: JobCtx, _payload: String) -> BoxFuture<'static, JobOutcome> {
             Box::pin(async { JobOutcome::Done })
+        }
+    }
+
+    /// A job control that never cancels and completes without the job row.
+    #[derive(Debug)]
+    struct Control;
+
+    impl JobControl for Control {
+        fn cancelled(&self) -> BoxFuture<'static, ()> {
+            Box::pin(std::future::pending())
+        }
+
+        fn complete_in<'a>(
+            &'a self,
+            _tx: &'a mut HouseholdTx,
+        ) -> BoxFuture<'a, Result<(), JobError>> {
+            Box::pin(async { Ok(()) })
         }
     }
 
@@ -314,11 +854,9 @@ mod tests {
     }
 
     struct Fixture {
-        /// Holds the throwaway database alive.
-        _test_db: TestDb,
+        test_db: TestDb,
         service: Arc<SearchService>,
-        tx_source: ModuleTxSource,
-        household: stube_sdk::HouseholdId,
+        household: HouseholdId,
     }
 
     impl Fixture {
@@ -343,20 +881,29 @@ mod tests {
             let mut registry = KindRegistry::from_contributions(&contributions, |_| true);
             registry.register(
                 CORE_ID,
-                JobKind::new(SEARCH_INDEX_JOB, Arc::new(Noop))
-                    .lease(std::time::Duration::from_secs(30)),
+                JobKind::new(SEARCH_INDEX_JOB, Arc::new(Noop)).lease(Duration::from_secs(30)),
             );
-            let service = Arc::new(SearchService::new(&registry, &contributions));
+            let registry = Arc::new(registry);
+            let service = Arc::new(SearchService::new(
+                test_db.db().clone(),
+                registry,
+                &contributions,
+                &SharedMetrics::default(),
+            ));
             Self {
-                tx_source: ModuleTxSource::core(test_db.db().clone()),
-                _test_db: test_db,
+                test_db,
                 service,
                 household,
             }
         }
 
+        fn db(&self) -> &Db {
+            self.test_db.db()
+        }
+
         async fn begin(&self) -> HouseholdTx {
-            self.tx_source
+            self.service
+                .tx_source
                 .begin(&TxScope::for_job(self.household, SEARCH_INDEX_JOB))
                 .await
                 .unwrap()
@@ -408,6 +955,32 @@ mod tests {
                 .unwrap();
             tx.commit().await.unwrap();
             count
+        }
+
+        /// `(revision, title, generation)` of the indexed document.
+        async fn document(&self, object: Uuid) -> Option<(i64, String, i64)> {
+            let mut tx = self.begin().await;
+            let row = sqlx::query_as(
+                "SELECT revision, title, generation FROM core.search_documents \
+                 WHERE object_id = $1",
+            )
+            .bind(object)
+            .fetch_optional(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            row
+        }
+
+        async fn drain(&self) -> JobOutcome {
+            let ctx = JobCtx::new(
+                JobId::new(),
+                SEARCH_INDEX_JOB,
+                Some(self.household),
+                1,
+                Arc::new(Control),
+            );
+            self.service.drain(ctx).await
         }
     }
 
@@ -527,5 +1100,207 @@ mod tests {
         assert!(matches!(error, SearchError::InvalidDocument(_)), "{error}");
         tx.commit().await.unwrap();
         assert_eq!(fixture.pending().await, []);
+    }
+
+    #[tokio::test]
+    async fn stale_revision_is_ignored() {
+        let fixture = Fixture::new().await;
+        let object = Uuid::now_v7();
+
+        fixture.submit(object, 5, "five", false).await.unwrap();
+        assert_eq!(fixture.drain().await, JobOutcome::Done);
+        fixture.submit(object, 4, "four", false).await.unwrap();
+        assert_eq!(fixture.drain().await, JobOutcome::Done);
+
+        let (revision, title, _) = fixture.document(object).await.unwrap();
+        assert_eq!((revision, title.as_str()), (5, "five"));
+    }
+
+    #[tokio::test]
+    async fn refresh_reindexes_equal_revision() {
+        let fixture = Fixture::new().await;
+        let object = Uuid::now_v7();
+
+        fixture.submit(object, 5, "old", false).await.unwrap();
+        fixture.drain().await;
+        fixture.submit(object, 5, "new", true).await.unwrap();
+        fixture.drain().await;
+
+        let (revision, title, _) = fixture.document(object).await.unwrap();
+        assert_eq!((revision, title.as_str()), (5, "new"));
+    }
+
+    #[tokio::test]
+    async fn oversized_tsvector_falls_back_to_truncated_body() {
+        let fixture = Fixture::new().await;
+        let object = Uuid::now_v7();
+        // Larger than any submission may be, as a queue row can be after a version
+        // change; the drain is what has to survive it.
+        let body = (0..100_000)
+            .map(|index| format!("{index:05}abcdefghijklmno"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let document = StoredDocument::from(&IndexDocument::new(
+            GlobalId::from_parts(MODULE, "note", object).unwrap(),
+            1,
+            "long",
+            &body,
+            at(),
+            at(),
+        ));
+        let mut tx = fixture.begin().await;
+        sqlx::query(
+            "INSERT INTO core.search_pending \
+               (household_id, object_id, kind, revision, op, doc) \
+             VALUES ($1, $2, 'notes/note', 1, 'upsert', $3::jsonb)",
+        )
+        .bind(fixture.household)
+        .bind(object)
+        .bind(serde_json::to_value(&document).unwrap())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        assert_eq!(fixture.drain().await, JobOutcome::Done);
+
+        let mut tx = fixture.begin().await;
+        let (title, length): (String, i32) =
+            sqlx::query_as("SELECT title, length(body)::int FROM core.search_documents")
+                .fetch_one(tx.conn())
+                .await
+                .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(title, "long");
+        assert!(length <= 65_536, "body kept {length} bytes");
+    }
+
+    #[tokio::test]
+    async fn submission_during_final_check_is_not_stranded() {
+        let fixture = Fixture::new().await;
+        let object = Uuid::now_v7();
+
+        // A completed drain: the job row is done, so a new submission must not dedup
+        // into it and be buried.
+        assert_eq!(fixture.drain().await, JobOutcome::Done);
+        let mut tx = fixture.begin().await;
+        sqlx::query("UPDATE core.jobs SET state = 'succeeded', finished_at = now()")
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+
+        fixture.submit(object, 1, "late", false).await.unwrap();
+        assert_eq!(fixture.jobs().await, 1);
+        assert_eq!(fixture.drain().await, JobOutcome::Done);
+
+        assert!(fixture.document(object).await.is_some());
+    }
+
+    #[tokio::test]
+    async fn drain_started_before_run_stamps_new_generation() {
+        let fixture = Fixture::new().await;
+        let object = Uuid::now_v7();
+        // A previous batch already created the settings row.
+        let mut setup = fixture.begin().await;
+        fixture.service.generation(&mut setup).await.unwrap();
+        setup.commit().await.unwrap();
+
+        let mut tx = fixture.begin().await;
+        let (generation, lang) = fixture.service.generation(&mut tx).await.unwrap();
+        assert_eq!(generation, 1);
+
+        // A reindex starts while this batch holds the settings row: its bump waits.
+        let db = fixture.db().clone();
+        let household = fixture.household;
+        let mut bump = tokio::spawn(async move {
+            let mut tx = ModuleTxSource::core(db)
+                .begin(&TxScope::for_job(household, "core.search-reindex"))
+                .await
+                .unwrap();
+            sqlx::query(
+                "UPDATE core.search_settings SET generation = generation + 1 \
+                 WHERE household_id = $1",
+            )
+            .bind(household)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+        });
+        assert!(
+            tokio::time::timeout(Duration::from_millis(200), &mut bump)
+                .await
+                .is_err(),
+            "the reindex bump must wait for the running batch"
+        );
+
+        let row = PendingRow {
+            object_id: object,
+            kind: "notes/note".to_owned(),
+            revision: 1,
+            op: "upsert".to_owned(),
+            refresh: false,
+            doc: Some(
+                serde_json::to_value(StoredDocument::from(&note(object, 1, "early"))).unwrap(),
+            ),
+        };
+        apply_row(&mut tx, &row, generation, &lang).await.unwrap();
+        tx.commit().await.unwrap();
+        bump.await.unwrap();
+
+        let (_, _, stamped) = fixture.document(object).await.unwrap();
+        assert_eq!(stamped, generation);
+        let mut tx = fixture.begin().await;
+        let current: i64 = sqlx::query_scalar(
+            "SELECT generation FROM core.search_settings WHERE household_id = $1",
+        )
+        .bind(fixture.household)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(current, generation + 1);
+    }
+
+    #[tokio::test]
+    async fn disabled_module_rows_stay_queued() {
+        let fixture = Fixture::new().await;
+        let object = Uuid::now_v7();
+        let mut tx = fixture.begin().await;
+        sqlx::query(
+            "INSERT INTO core.household_modules (household_id, module_id, enabled) \
+             VALUES ($1, $2, false)",
+        )
+        .bind(fixture.household)
+        .bind(MODULE)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        // The module is disabled, so the row queues and the drain leaves it alone.
+        fixture.submit(object, 1, "disabled", false).await.unwrap();
+        assert_eq!(fixture.drain().await, JobOutcome::Done);
+        assert_eq!(fixture.pending().await, [(1, "upsert".into(), false)]);
+        assert!(fixture.document(object).await.is_none());
+
+        let mut tx = fixture.begin().await;
+        sqlx::query(
+            "UPDATE core.household_modules SET enabled = true \
+             WHERE household_id = $1 AND module_id = $2",
+        )
+        .bind(fixture.household)
+        .bind(MODULE)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        // Re-enabling makes the queued row indexable without a resubmit.
+        fixture.submit(object, 2, "enabled", false).await.unwrap();
+        assert_eq!(fixture.drain().await, JobOutcome::Done);
+        let (revision, title, _) = fixture.document(object).await.unwrap();
+        assert_eq!((revision, title.as_str()), (2, "enabled"));
     }
 }

@@ -12,6 +12,7 @@ publish.workspace = true
 kind = "core"
 
 [dependencies]
+prometheus-client.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sqlx = { workspace = true, features = ["json", "postgres", "time", "uuid"] }
@@ -20,6 +21,7 @@ stube-jobs.workspace = true
 stube-sdk = { workspace = true, features = ["core-mint"] }
 thiserror = "2.0.21"
 time = { version = "0.3.55", features = ["serde"] }
+tracing = "0.1.44"
 uuid.workspace = true
 
 [dev-dependencies]

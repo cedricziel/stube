@@ -55,6 +55,22 @@ pub(crate) struct StoredEmbedding {
     pub(crate) vector: Vec<f32>,
 }
 
+impl StoredEmbedding {
+    /// The vector as pgvector's text input, `[0.1,-0.2,…]`.
+    pub(crate) fn literal(&self) -> String {
+        let mut literal = String::with_capacity(self.vector.len() * 10 + 2);
+        literal.push('[');
+        for (index, component) in self.vector.iter().enumerate() {
+            if index > 0 {
+                literal.push(',');
+            }
+            literal.push_str(&component.to_string());
+        }
+        literal.push(']');
+        literal
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -79,7 +95,7 @@ mod tests {
         assert_eq!(stored.language.as_deref(), Some("de-DE"));
         assert_eq!(stored.facets["year"], ["2025", "2026"]);
         assert_eq!(stored.embeddings[0].space, "clip-vit-b32");
-        assert_eq!(stored.embeddings[0].vector, [0.5, -1.0]);
+        assert_eq!(stored.embeddings[0].literal(), "[0.5,-1]");
     }
 
     #[test]

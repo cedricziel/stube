@@ -60,6 +60,8 @@ pub(crate) struct SharedServices {
     pub(crate) content: ContentService,
     /// The object resolver service behind `POST /objects/resolve`.
     pub(crate) objects: crate::objects::Api,
+    /// The search index service behind `ctx.search()` and the drain job.
+    pub(crate) search: Arc<stube_search::SearchService>,
     /// Every job kind, for modules declaring `jobs` and the export jobs.
     pub(crate) kind_registry: Arc<KindRegistry>,
     /// The export service behind `/exports` and its jobs, once the core built it.
@@ -182,6 +184,12 @@ pub(crate) fn shared_services(
         stube_sdk::CORE_ID,
         Arc::clone(&kind_registry),
     ));
+    let search = Arc::new(stube_search::SearchService::new(
+        db.clone(),
+        Arc::clone(&kind_registry),
+        &contributions,
+        &metrics,
+    ));
     let export_modules = modules
         .iter()
         .map(|module| crate::exports::ExportModule {
@@ -218,6 +226,7 @@ pub(crate) fn shared_services(
         event_types,
         content,
         objects,
+        search,
         kind_registry,
         exports: Some(exports),
         export_contexts,
@@ -250,6 +259,8 @@ pub(crate) fn module_ctx(
     section: Value,
     services: &SharedServices,
 ) -> Result<ModuleCtx, StartupError> {
+    let concrete: Arc<stube_search::SearchService> = Arc::clone(&services.search);
+    let search: Arc<dyn stube_sdk::Search> = concrete;
     let mut builder = ModuleCtxBuilder::new(
         manifest,
         section,
@@ -268,6 +279,8 @@ pub(crate) fn module_ctx(
         Arc::clone(&services.instance_settings),
     )))
     .cursors(Arc::clone(&services.cursors))
+    // Kept only when the manifest declares `search`.
+    .search(search)
     // Kept only when the manifest declares `db`.
     .changes(Arc::clone(&services.changes))
     // Kept only when the manifest declares `blobs`.
@@ -416,6 +429,7 @@ mod tests {
         registry.provide(Capability::Events);
         registry.provide(Capability::Jobs);
         registry.provide(Capability::Mcp);
+        registry.provide(Capability::Search);
         registry
             .register_core(Box::new(crate::server::core_module(
                 &stube_identity::api::ApiHandle::default(),
@@ -426,6 +440,7 @@ mod tests {
                 &crate::exports::ApiHandle::default(),
                 &stube_authz::http::ApiHandle::default(),
                 &crate::objects::ApiHandle::default(),
+                &stube_search::ApiHandle::default(),
                 stube_blobs::BlobsConfig::default().max_upload_size.0,
             )))
             .unwrap();
@@ -446,6 +461,12 @@ mod tests {
             store.clone();
         let shared_metrics = SharedMetrics::default();
         let contributions = Arc::new(collected.contributions);
+        let search = Arc::new(stube_search::SearchService::new(
+            db.clone(),
+            Arc::new(stube_jobs::KindRegistry::default()),
+            &contributions,
+            &shared_metrics,
+        ));
         let objects = crate::objects::Api::new(
             Arc::clone(&contributions),
             Arc::clone(&household_modules),
@@ -477,6 +498,7 @@ mod tests {
             event_types: Arc::new(event_types),
             content,
             objects,
+            search,
             kind_registry: Arc::new(stube_jobs::KindRegistry::default()),
             exports: None,
             export_contexts: crate::exports::Contexts::default(),
@@ -636,6 +658,12 @@ mod tests {
             store.clone();
         let shared_metrics = SharedMetrics::default();
         let contributions = Arc::new(collected.contributions);
+        let search = Arc::new(stube_search::SearchService::new(
+            db.clone(),
+            Arc::new(stube_jobs::KindRegistry::default()),
+            &contributions,
+            &shared_metrics,
+        ));
         let objects = crate::objects::Api::new(
             Arc::clone(&contributions),
             Arc::clone(&household_modules),
@@ -668,6 +696,7 @@ mod tests {
             event_types: Arc::new(stube_jobs::events::EventTypes::default()),
             content,
             objects,
+            search,
             kind_registry: Arc::new(stube_jobs::KindRegistry::default()),
             exports: None,
             export_contexts: crate::exports::Contexts::default(),
