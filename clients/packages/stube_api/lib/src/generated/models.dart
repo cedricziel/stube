@@ -292,6 +292,17 @@ class CreatedServiceAccount {
   };
 }
 
+/// The answer of an accepted detach.
+class DetachAccepted {
+  const DetachAccepted({required this.job});
+
+  factory DetachAccepted.fromJson(Map<String, dynamic> json) =>
+      DetachAccepted(job: json['job'] as String);
+
+  final String job;
+  Map<String, dynamic> toJson() => {'job': job};
+}
+
 class Discovery {
   const Discovery({
     this.links,

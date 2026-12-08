@@ -159,6 +159,10 @@ impl Module for Files {
                 .per_household(),
         );
         contributions.add(mounts::recover_kind());
+        contributions.add(JobKind::new(
+            mounts::DETACH_KIND,
+            Arc::new(mounts::DetachJob),
+        ));
         contributions.add(mounts::recover_schedule());
         // The scheduler only enqueues attachments whose `scan_interval` elapsed; it runs
         // often enough that the longest interval is never late by much.

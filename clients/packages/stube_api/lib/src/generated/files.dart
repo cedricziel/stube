@@ -38,6 +38,13 @@ class FilesApi {
         decode: (json) => PurgeAccepted.fromJson(json as Map<String, dynamic>),
       );
 
+  /// detachMount
+  Future<DetachAccepted> detachMount({required String id}) =>
+      _client.delete<DetachAccepted>(
+        '/api/files/v1/mounts/${id}',
+        decode: (json) => DetachAccepted.fromJson(json as Map<String, dynamic>),
+      );
+
   /// downloadFile
   Future<void> downloadFile({required String id}) =>
       _client.get<void>('/api/files/v1/files/${id}/content');

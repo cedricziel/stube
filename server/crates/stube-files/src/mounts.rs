@@ -13,13 +13,15 @@ use std::time::Duration;
 
 use axum::Json;
 use axum::extract::{Path, State};
-use axum::routing::{get, post, put};
+use axum::routing::{delete, get, post, put};
 use http::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
 use stube_sdk::http::HouseholdPrincipal;
-use stube_sdk::jobs::{ErrorCode, JobCtx, JobKind, JobOutcome, JobPayload, RecurringJob};
+use stube_sdk::jobs::{
+    EnqueueRequest, ErrorCode, JobCtx, JobHandler, JobKind, JobOutcome, JobPayload, RecurringJob,
+};
 use stube_sdk::openapi::openapi::path::{OperationBuilder, Parameter, ParameterIn};
 use stube_sdk::openapi::openapi::request_body::RequestBody;
 use stube_sdk::openapi::openapi::response::Response;
@@ -27,14 +29,14 @@ use stube_sdk::openapi::openapi::schema::{ObjectBuilder, Schema, Type};
 use stube_sdk::openapi::openapi::{Components, Content, Ref, Required};
 use stube_sdk::scope::{HouseholdTx, TxScope};
 use stube_sdk::{
-    ChangeKind, CoreProblem, FieldError, HouseholdId, InstanceSettingsSchema, ModuleCtx, Principal,
-    Problem, RouteSpec,
+    BoxFuture, ChangeKind, CoreProblem, FieldError, GlobalId, HouseholdId, InstanceSettingsSchema,
+    ModuleCtx, Principal, Problem, RouteSpec,
 };
 use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::config::FilesConfig;
-use crate::events;
+use crate::events::{self, Verb};
 use crate::names::Name;
 use crate::tree::{Chain, Kind, OnConflict, Resolved, global_id, resolve_name};
 
@@ -556,6 +558,57 @@ pub async fn recover_attachments(ctx: &ModuleCtx, scope: &TxScope) -> Result<usi
         .map_err(|e| Problem::internal(&e))?;
         changed += usize::try_from(updated.rows_affected()).unwrap_or_default();
     }
+    // A root that comes back with the identity it was attached with re-enables the
+    // attachment and starts a full scan; a different identity waits for an admin (D14).
+    let unavailable: Vec<(Uuid, String, Option<i64>, Option<i64>)> = sqlx::query_as(
+        "SELECT id, config_id, root_dev, root_ino FROM m_files.mounts \
+         WHERE household_id = core.current_household() AND state = 'unavailable' \
+           AND created_at < $1",
+    )
+    .bind(cutoff)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    for (id, config_id, root_dev, root_ino) in unavailable {
+        let effective = config
+            .external_mounts
+            .get(&config_id)
+            .map_or_else(Vec::new, |mount| {
+                effective_households(mount, admin.get(&config_id))
+            });
+        if !allows(household, &effective) {
+            continue;
+        }
+        let Some(spec) = config.external_mounts.get(&config_id) else {
+            continue;
+        };
+        let Some((dev, ino)) = root_identity(spec) else {
+            continue;
+        };
+        let (Some(root_dev), Some(root_ino)) = (root_dev, root_ino) else {
+            continue;
+        };
+        if i64::try_from(dev).unwrap_or(i64::MAX) != root_dev
+            || i64::try_from(ino).unwrap_or(i64::MAX) != root_ino
+        {
+            continue;
+        }
+        let updated = sqlx::query(
+            "UPDATE m_files.mounts SET state = 'ready', unavailable_since = NULL, \
+               scan_lease_until = NULL, scan_generation = scan_generation + 1 \
+             WHERE household_id = core.current_household() AND id = $1 \
+               AND state = 'unavailable'",
+        )
+        .bind(id)
+        .execute(tx.conn())
+        .await
+        .map_err(|e| Problem::internal(&e))?;
+        if updated.rows_affected() == 0 {
+            continue;
+        }
+        crate::scan::enqueue_scan(ctx, &mut tx, id).await?;
+        changed += 1;
+    }
     tx.commit().await?;
     Ok(changed)
 }
@@ -811,6 +864,265 @@ async fn insert_node_and_mount(
     Ok(())
 }
 
+/// The job kind that deletes a detached attachment's rows.
+pub const DETACH_KIND: &str = "files.mount-detach";
+
+/// What a `files.mount-detach` run deletes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DetachPayload {
+    /// The attachment to remove.
+    pub mount: Uuid,
+}
+
+impl JobPayload for DetachPayload {
+    const KIND: &'static str = DETACH_KIND;
+}
+
+/// The answer of an accepted detach.
+#[derive(Debug, Serialize, stube_sdk::openapi::ToSchema)]
+pub struct DetachAccepted {
+    /// The job that deletes the attachment's rows.
+    pub job: String,
+}
+
+/// `DELETE /mounts/{id}`: detaches an attachment and queues the deletion of its rows.
+///
+/// # Errors
+///
+/// `forbidden` without `core/household#manage`, `not-found` for an attachment this
+/// household does not have, `internal` when the jobs service or the database fails.
+pub async fn detach(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    id: &str,
+) -> Result<DetachAccepted, Problem> {
+    require_manage(ctx, principal).await?;
+    let mount = mount_uuid(id).ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
+    let scope = TxScope::from_principal(principal)?;
+    let mut tx = ctx.begin(&scope).await?;
+    let state: Option<(String,)> = sqlx::query_as(
+        "SELECT state FROM m_files.mounts \
+         WHERE household_id = core.current_household() AND id = $1",
+    )
+    .bind(mount)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    if state.is_none() {
+        return Err(Problem::core(CoreProblem::NotFound));
+    }
+    sqlx::query(
+        "UPDATE m_files.mounts SET state = 'detaching', scan_lease_until = NULL \
+         WHERE household_id = core.current_household() AND id = $1",
+    )
+    .bind(mount)
+    .execute(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    let payload = serde_json::to_string(&DetachPayload { mount })
+        .map_err(|error| Problem::internal(&error))?;
+    let job = ctx
+        .jobs()
+        .map_err(|error| Problem::internal(&error))?
+        .enqueue(
+            &mut tx,
+            EnqueueRequest::new(DETACH_KIND, payload).dedup_key(format!("mount-detach:{mount}")),
+        )
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+    tx.commit().await?;
+    Ok(DetachAccepted {
+        job: job.to_string(),
+    })
+}
+
+/// `DELETE /mounts/{id}`.
+async fn detach_route(
+    State(ctx): State<ModuleCtx>,
+    principal: HouseholdPrincipal,
+    Path(id): Path<String>,
+) -> Result<(StatusCode, Json<DetachAccepted>), Problem> {
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(detach(&ctx, &principal, &id).await?),
+    ))
+}
+
+/// Deletes up to 500 rows of a detaching attachment, deepest first, with their `deleted`
+/// events and tuples; on the last batch it removes the mount and publishes
+/// `mount.deleted`. Returns `true` when nothing is left. The host directory is never
+/// touched (D14).
+///
+/// # Errors
+///
+/// The failures of the transaction, the events service, authorization or the database.
+pub async fn detach_step(ctx: &ModuleCtx, scope: &TxScope, mount: Uuid) -> Result<bool, Problem> {
+    let mut tx = ctx.begin(scope).await?;
+    let rows: Vec<(Uuid, String, Uuid)> = sqlx::query_as(
+        "SELECT id, kind, space_id FROM m_files.nodes \
+         WHERE household_id = core.current_household() AND mount_id = $1 \
+         ORDER BY length(ext_path) DESC, id LIMIT 500",
+    )
+    .bind(mount)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    if rows.is_empty() {
+        let folder: Option<(Uuid,)> = sqlx::query_as(
+            "SELECT folder_id FROM m_files.mounts \
+             WHERE household_id = core.current_household() AND id = $1",
+        )
+        .bind(mount)
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+        let Some((folder,)) = folder else {
+            tx.commit().await?;
+            return Ok(true);
+        };
+        sqlx::query(
+            "DELETE FROM m_files.mounts \
+             WHERE household_id = core.current_household() AND id = $1",
+        )
+        .bind(mount)
+        .execute(tx.conn())
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+        events::mount(
+            ctx,
+            &mut tx,
+            events::MOUNT_DELETED,
+            mount,
+            folder,
+            "deleted",
+        )
+        .await?;
+        tx.commit().await?;
+        return Ok(true);
+    }
+    let authz = ctx.authz()?;
+    let mut ids = Vec::with_capacity(rows.len());
+    let mut changes: BTreeMap<Uuid, Vec<(GlobalId, ChangeKind)>> = BTreeMap::new();
+    for (id, kind, space) in rows {
+        let kind = Kind::parse(&kind)?;
+        let data = events::NodeData::load(&mut tx, id).await?;
+        events::publish(
+            ctx,
+            &mut tx,
+            None,
+            &data,
+            events::verb(kind, Verb::Deleted),
+            &[],
+        )
+        .await?;
+        authz
+            .remove_object_scoped(&mut tx, scope, &ObjectRef::new(kind.type_name(), id))
+            .await?;
+        changes.entry(space).or_default().push((
+            GlobalId::from_parts(crate::MODULE_ID, kind.segment(), id)
+                .map_err(|error| Problem::internal(&error))?,
+            ChangeKind::Destroyed,
+        ));
+        ids.push(id);
+    }
+    sqlx::query(
+        "DELETE FROM m_files.nodes \
+         WHERE household_id = core.current_household() AND id = ANY($1)",
+    )
+    .bind(&ids)
+    .execute(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    let mut by_collection: BTreeMap<Uuid, Vec<(GlobalId, ChangeKind)>> = BTreeMap::new();
+    for (space, entries) in changes {
+        let root = crate::changes::root_of(&mut tx, space).await?;
+        by_collection.entry(root).or_default().extend(entries);
+    }
+    for (root, entries) in by_collection {
+        crate::changes::record(ctx, &mut tx, root, &entries).await?;
+    }
+    tx.commit().await?;
+    Ok(false)
+}
+
+/// Runs `files.mount-detach` jobs.
+#[derive(Debug)]
+pub struct DetachJob;
+
+impl JobHandler for DetachJob {
+    fn run(&self, ctx: JobCtx, payload: String) -> BoxFuture<'static, JobOutcome> {
+        Box::pin(async move {
+            let Ok(payload) = serde_json::from_str::<DetachPayload>(&payload) else {
+                return JobOutcome::Permanent {
+                    code: ErrorCode::PAYLOAD_INVALID,
+                };
+            };
+            let Some(scope) = ctx.scope() else {
+                return JobOutcome::Permanent {
+                    code: ErrorCode::new("not-household").unwrap_or(ErrorCode::PANICKED),
+                };
+            };
+            let Some(module) = crate::jobs::module_context() else {
+                return retry("not-ready");
+            };
+            let mut cancelled = std::pin::pin!(ctx.cancelled());
+            loop {
+                tokio::select! {
+                    () = &mut cancelled => {
+                        return JobOutcome::Retry { after: None, code: ErrorCode::CANCELLED };
+                    }
+                    step = detach_step(module, &scope, payload.mount) => match step {
+                        Ok(true) => return JobOutcome::Done,
+                        Ok(false) => {}
+                        Err(error) => {
+                            tracing::warn!(?error, mount = %payload.mount, "detach failed");
+                            return retry("detach-failed");
+                        }
+                    },
+                }
+            }
+        })
+    }
+}
+
+/// A failure worth another attempt.
+fn retry(slug: &'static str) -> JobOutcome {
+    JobOutcome::Retry {
+        after: None,
+        code: ErrorCode::new(slug).unwrap_or(ErrorCode::PANICKED),
+    }
+}
+
+/// The root's current `(device, inode)` as the attachment's configured mount reports it.
+pub(crate) async fn root_identity_of(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    mount: Uuid,
+) -> Result<Option<(i64, i64)>, Problem> {
+    let config = config(ctx)?;
+    let config_id: Option<String> = sqlx::query_scalar(
+        "SELECT config_id FROM m_files.mounts \
+         WHERE household_id = core.current_household() AND id = $1",
+    )
+    .bind(mount)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    let Some(config_id) = config_id else {
+        return Ok(None);
+    };
+    let Some(spec) = config.external_mounts.get(&config_id) else {
+        return Ok(None);
+    };
+    Ok(root_identity(spec).map(|(dev, ino)| {
+        (
+            i64::try_from(dev).unwrap_or(i64::MAX),
+            i64::try_from(ino).unwrap_or(i64::MAX),
+        )
+    }))
+}
+
 /// The mount folder's `parent` tuple and the mount's `folder` relation.
 async fn write_tuples(
     ctx: &ModuleCtx,
@@ -1016,6 +1328,32 @@ fn parse_households(body: &[u8]) -> Result<Vec<String>, Problem> {
     Ok(households)
 }
 
+/// The detach operation.
+fn detach_operation() -> stube_sdk::openapi::openapi::path::Operation {
+    OperationBuilder::new()
+        .operation_id(Some("detachMount"))
+        .tag("files")
+        .response(
+            "202",
+            described(
+                "The job that deletes the attachment's rows",
+                "DetachAccepted",
+            ),
+        )
+        .build()
+}
+
+/// The schemas the detach operation references.
+fn detach_components() -> Components {
+    use stube_sdk::openapi::PartialSchema as _;
+
+    let mut components = Components::new();
+    components
+        .schemas
+        .insert("DetachAccepted".to_owned(), DetachAccepted::schema());
+    components
+}
+
 /// `GET /api/v1/admin/files/mounts`.
 async fn admin_list_route(State(ctx): State<ModuleCtx>) -> Result<Json<AdminMounts>, Problem> {
     Ok(Json(admin_list(&ctx).await?))
@@ -1066,6 +1404,14 @@ pub fn routes() -> Vec<RouteSpec> {
             get(get_route),
             op("getMount"),
         ),
+        RouteSpec::new(
+            1,
+            Method::DELETE,
+            "/mounts/{id}",
+            delete(detach_route),
+            detach_operation(),
+        )
+        .with_components(detach_components()),
         RouteSpec::new(
             1,
             Method::GET,

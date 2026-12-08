@@ -76,13 +76,30 @@ pub struct ScanPayload {
     /// A mount-relative directory, or `None` for the whole mount.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dir: Option<String>,
+    /// The removal count an admin confirmed, so this run may delete past the guard.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confirm_removals: Option<u64>,
 }
 
 impl ScanPayload {
     /// The whole mount `mount`.
     #[must_use]
     pub const fn mount(mount: Uuid) -> Self {
-        Self { mount, dir: None }
+        Self {
+            mount,
+            dir: None,
+            confirm_removals: None,
+        }
+    }
+
+    /// The full scan of `mount` an admin confirmed `removals` for.
+    #[must_use]
+    pub const fn confirmed(mount: Uuid, removals: u64) -> Self {
+        Self {
+            mount,
+            dir: None,
+            confirm_removals: Some(removals),
+        }
     }
 
     /// One directory `dir` of `mount`, as a watcher reports it. The mount root (`""`) is a
@@ -92,6 +109,7 @@ impl ScanPayload {
         Self {
             mount,
             dir: (!dir.is_empty()).then(|| dir.to_owned()),
+            confirm_removals: None,
         }
     }
 
@@ -99,13 +117,19 @@ impl ScanPayload {
     /// must not share the full scan's key.
     #[must_use]
     pub fn request(&self) -> EnqueueRequest {
-        let scope = match self.dir.as_deref() {
-            Some(dir) => format!("dir:{dir}"),
-            None => "full".to_owned(),
+        let scope = match (self.confirm_removals, self.dir.as_deref()) {
+            (Some(removals), _) => format!("confirm:{removals}"),
+            (None, Some(dir)) => format!("dir:{dir}"),
+            (None, None) => "full".to_owned(),
         };
         EnqueueRequest::new(
             SCAN_JOB,
-            serde_json::json!({"mount": self.mount, "dir": self.dir}).to_string(),
+            serde_json::json!({
+                "mount": self.mount,
+                "dir": self.dir,
+                "confirm_removals": self.confirm_removals,
+            })
+            .to_string(),
         )
         .dedup_key(format!("scan:{}:{scope}", self.mount))
     }
@@ -159,7 +183,16 @@ async fn scan_job(job: JobCtx, payload: ScanPayload) -> JobOutcome {
             code: error_code("not-household"),
         };
     };
-    match scan_attachment(ctx, &scope, payload.mount, payload.dir.as_deref()).await {
+    match scan_attempt(
+        ctx,
+        &scope,
+        payload.mount,
+        payload.dir.as_deref(),
+        None,
+        payload.confirm_removals.is_some(),
+    )
+    .await
+    {
         Ok(report) => {
             tracing::debug!(mount = %payload.mount, ?report, "scan finished");
             JobOutcome::Done
@@ -213,11 +246,28 @@ async fn release(
     Ok(())
 }
 
+/// The columns the rescan decision reads.
+type MountRow = (String, Option<i64>, Option<i64>, Option<i64>);
+
 /// The answer of an accepted rescan.
 #[derive(Debug, Serialize, stube_sdk::openapi::ToSchema)]
 pub struct RescanAccepted {
     /// The scan job the attachment runs.
     pub job: String,
+}
+
+/// Enqueues the full scan of `mount` that an admin confirmed `removals` for.
+async fn enqueue_confirmed(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    mount: Uuid,
+    removals: u64,
+) -> Result<JobId, Problem> {
+    ctx.jobs()
+        .map_err(|error| Problem::internal(&error))?
+        .enqueue(tx, ScanPayload::confirmed(mount, removals).request())
+        .await
+        .map_err(|error| Problem::internal(&error))
 }
 
 /// Enqueues a full scan of `mount`, deduplicated against a scan that is already waiting.
@@ -249,28 +299,74 @@ pub async fn rescan(
     ctx: &ModuleCtx,
     principal: &Principal,
     id: &str,
+    request: &RescanRequest,
 ) -> Result<RescanAccepted, Problem> {
     crate::mounts::require_manage(ctx, principal).await?;
     let mount =
         crate::mounts::mount_uuid(id).ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
     let scope = TxScope::from_principal(principal)?;
     let mut tx = ctx.begin(&scope).await?;
-    let row: Option<(String,)> = sqlx::query_as(
-        "SELECT state FROM m_files.mounts \
+    // (state, held_removals, root_dev, root_ino)
+    let row: Option<MountRow> = sqlx::query_as(
+        "SELECT state, held_removals, root_dev, root_ino FROM m_files.mounts \
          WHERE household_id = core.current_household() AND id = $1",
     )
     .bind(mount)
     .fetch_optional(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
-    let Some((state,)) = row else {
+    let Some((state, held, _, _)) = row else {
         return Err(Problem::core(CoreProblem::NotFound));
     };
+    if let Some(removals) = request.confirm_removals {
+        // A confirmed count is applied by a full scan that skips the guard.
+        if state != "removal_held" || held != i64::try_from(removals).ok() {
+            return Err(Problem::module(
+                "files",
+                "removal-count-changed",
+                StatusCode::CONFLICT,
+                "The held removal count changed",
+            ));
+        }
+        sqlx::query(
+            "UPDATE m_files.mounts SET state = 'ready', held_removals = NULL, \
+               scan_lease_until = NULL \
+             WHERE household_id = core.current_household() AND id = $1",
+        )
+        .bind(mount)
+        .execute(tx.conn())
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+        let job = enqueue_confirmed(ctx, &mut tx, mount, removals).await?;
+        tx.commit().await?;
+        return Ok(RescanAccepted {
+            job: job.to_string(),
+        });
+    }
     match state.as_str() {
-        // A detaching attachment is on its way out; it is not a rescan target.
         "detaching" => return Err(Problem::core(CoreProblem::NotFound)),
-        // `start_scan` refuses these, so a queued job could never run (D14: the recovery
-        // check or the removal confirmation is what moves them on).
+        "unavailable" if request.accept_new_root == Some(true) => {
+            let Some((dev, ino)) = crate::mounts::root_identity_of(ctx, &mut tx, mount).await?
+            else {
+                return Err(not_ready());
+            };
+            sqlx::query(
+                "UPDATE m_files.mounts SET state = 'ready', root_dev = $2, root_ino = $3, \
+                   unavailable_since = NULL, scan_lease_until = NULL \
+                 WHERE household_id = core.current_household() AND id = $1",
+            )
+            .bind(mount)
+            .bind(dev)
+            .bind(ino)
+            .execute(tx.conn())
+            .await
+            .map_err(|error| Problem::internal(&error))?;
+            let job = enqueue_scan(ctx, &mut tx, mount).await?;
+            tx.commit().await?;
+            return Ok(RescanAccepted {
+                job: job.to_string(),
+            });
+        }
         "unavailable" | "removal_held" => return Err(not_ready()),
         _ => {}
     }
@@ -292,14 +388,27 @@ fn not_ready() -> Problem {
 }
 
 /// `POST /mounts/{id}/scan`.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RescanRequest {
+    /// Accept the root's new (device, inode) after the dataset was recreated.
+    #[serde(default)]
+    pub accept_new_root: Option<bool>,
+    /// Confirm the exact removal count an earlier scan held.
+    #[serde(default)]
+    pub confirm_removals: Option<u64>,
+}
+
 async fn rescan_route(
     State(ctx): State<ModuleCtx>,
     principal: HouseholdPrincipal,
     UrlPath(id): UrlPath<String>,
+    body: Option<Json<RescanRequest>>,
 ) -> Result<(StatusCode, Json<RescanAccepted>), Problem> {
+    let request = body.map_or_else(RescanRequest::default, |Json(request)| request);
     Ok((
         StatusCode::ACCEPTED,
-        Json(rescan(&ctx, &principal, &id).await?),
+        Json(rescan(&ctx, &principal, &id, &request).await?),
     ))
 }
 
@@ -393,12 +502,22 @@ pub async fn scan_attachment(
     mount: Uuid,
     dir: Option<&str>,
 ) -> Result<Report, Problem> {
-    scan_attempt(ctx, scope, mount, dir, None).await
+    scan_attempt(ctx, scope, mount, dir, None, false).await
 }
 
 /// Runs one attempt under the generation the caller supplies, without taking the lease.
 /// Only the lease-overlap test uses it: it plays an attempt whose lease a newer one took
 /// over, so the write fence must refuse everything it does.
+/// Runs one attempt as the admin-confirmed removal run, for the guard tests.
+#[doc(hidden)]
+pub async fn scan_confirmed(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    mount: Uuid,
+) -> Result<Report, Problem> {
+    scan_attempt(ctx, scope, mount, None, None, true).await
+}
+
 #[doc(hidden)]
 pub async fn scan_with_generation(
     ctx: &ModuleCtx,
@@ -407,7 +526,7 @@ pub async fn scan_with_generation(
     dir: Option<&str>,
     generation: i64,
 ) -> Result<Report, Problem> {
-    scan_attempt(ctx, scope, mount, dir, Some(generation)).await
+    scan_attempt(ctx, scope, mount, dir, Some(generation), false).await
 }
 
 #[expect(
@@ -420,6 +539,7 @@ async fn scan_attempt(
     mount: Uuid,
     dir: Option<&str>,
     given: Option<i64>,
+    confirmed: bool,
 ) -> Result<Report, Problem> {
     let config = ctx
         .config::<FilesConfig>()
@@ -450,6 +570,12 @@ async fn scan_attempt(
         Some(generation) => generation,
         None => start_scan(ctx, scope, mount, full).await?,
     };
+    // A full walk checks the root first: a missing, empty or replaced root means the
+    // dataset went away, and nothing may be deleted on that evidence (D14).
+    if full && given.is_none() && !root_usable(ctx, scope, mount, mount_config).await? {
+        mark_unavailable(ctx, scope, mount, generation).await?;
+        return Ok(Report::default());
+    }
     // A walk that fails must not leave the attachment `scanning` for good: hand it
     // back to the schedule, which re-enqueues it once its interval elapsed (a
     // scheduled retry is deduplicated against that).
@@ -527,6 +653,10 @@ async fn scan_attempt(
             for chunk in children.chunks(BATCH) {
                 write_children(ctx, scope, &batch, parent_id, chunk, &view, &mut report).await?;
             }
+        }
+        // A full scan that would delete much of the mount waits for an admin.
+        if full && !confirmed && hold_removals(ctx, scope, mount, generation).await? {
+            return Ok(report);
         }
         report.deleted +=
             remove_unseen(ctx, scope, &batch, (!full).then_some(start.as_str())).await?;
@@ -804,6 +934,151 @@ pub async fn hold_fence_for_test(
         return Err(superseded());
     }
     Ok(tx)
+}
+
+/// Whether `mount`'s root is still the dataset the attachment was made against: it is
+/// there, it is the recorded directory, and it is not empty while rows exist (D14).
+async fn root_usable(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    mount: Uuid,
+    config: &crate::config::MountConfig,
+) -> Result<bool, Problem> {
+    let Ok(metadata) = std::fs::metadata(&config.path) else {
+        return Ok(false);
+    };
+    if !metadata.is_dir() {
+        return Ok(false);
+    }
+    let mut tx = ctx.begin(scope).await?;
+    let stored: Option<(Option<i64>, Option<i64>)> = sqlx::query_as(
+        "SELECT root_dev, root_ino FROM m_files.mounts \
+         WHERE household_id = core.current_household() AND id = $1",
+    )
+    .bind(mount)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    let rows: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM m_files.nodes \
+         WHERE household_id = core.current_household() AND mount_id = $1 \
+           AND origin = 'external' AND ext_path <> ''",
+    )
+    .bind(mount)
+    .fetch_one(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    tx.commit().await?;
+    let Some((Some(dev), Some(ino))) = stored else {
+        // An attachment made before the identity was recorded is not refused.
+        return Ok(true);
+    };
+    if i64::try_from(device_of(&metadata)).ok() != Some(dev) || inode(&metadata) != ino {
+        return Ok(false);
+    }
+    let empty =
+        std::fs::read_dir(&config.path).map_or(true, |mut entries| entries.next().is_none());
+    Ok(!(rows > 0 && empty))
+}
+
+/// Marks `mount` `unavailable` for this attempt, keeping every row (D14).
+async fn mark_unavailable(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    mount: Uuid,
+    generation: i64,
+) -> Result<(), Problem> {
+    let mut tx = ctx.begin(scope).await?;
+    let updated = sqlx::query(
+        "UPDATE m_files.mounts SET state = 'unavailable', \
+           unavailable_since = coalesce(unavailable_since, now()), scan_lease_until = NULL \
+         WHERE household_id = core.current_household() AND id = $1 \
+           AND state = 'scanning' AND scan_generation = $2",
+    )
+    .bind(mount)
+    .bind(generation)
+    .execute(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?
+    .rows_affected();
+    if updated > 0 {
+        let data = serde_json::json!({"id": mount_id(mount), "state": "unavailable"});
+        ctx.events()
+            .map_err(|error| Problem::internal(&error))?
+            .publish(
+                &mut tx,
+                NewEvent::new(MOUNT_UPDATED, mount_object(mount)?, data.to_string()),
+            )
+            .await
+            .map_err(|error| Problem::internal(&error))?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Holds a full scan's removals when it would delete more than 25 % and more than 100
+/// rows; `true` when the removals are held (D14).
+async fn hold_removals(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    mount: Uuid,
+    generation: i64,
+) -> Result<bool, Problem> {
+    let mut tx = ctx.begin(scope).await?;
+    let candidates: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM m_files.nodes \
+         WHERE household_id = core.current_household() AND mount_id = $1 \
+           AND origin = 'external' AND ext_path <> '' \
+           AND (ext_seen_scan IS NULL OR ext_seen_scan < $2)",
+    )
+    .bind(mount)
+    .bind(generation)
+    .fetch_one(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    let total: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM m_files.nodes \
+         WHERE household_id = core.current_household() AND mount_id = $1 \
+           AND origin = 'external' AND ext_path <> ''",
+    )
+    .bind(mount)
+    .fetch_one(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    if candidates <= 100 || candidates * 4 <= total {
+        tx.rollback().await?;
+        return Ok(false);
+    }
+    let updated = sqlx::query(
+        "UPDATE m_files.mounts SET state = 'removal_held', held_removals = $3, \
+           scan_lease_until = NULL \
+         WHERE household_id = core.current_household() AND id = $1 \
+           AND state = 'scanning' AND scan_generation = $2",
+    )
+    .bind(mount)
+    .bind(generation)
+    .bind(candidates)
+    .execute(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?
+    .rows_affected();
+    if updated > 0 {
+        let data = serde_json::json!({
+            "id": mount_id(mount),
+            "state": "removal_held",
+            "held_removals": candidates,
+        });
+        ctx.events()
+            .map_err(|error| Problem::internal(&error))?
+            .publish(
+                &mut tx,
+                NewEvent::new(MOUNT_UPDATED, mount_object(mount)?, data.to_string()),
+            )
+            .await
+            .map_err(|error| Problem::internal(&error))?;
+    }
+    tx.commit().await?;
+    Ok(updated > 0)
 }
 
 /// Whether `rel` is a mount-relative directory a scan may start at.
