@@ -19,8 +19,8 @@ use stube_files::events::{
     FILE_CREATED, FILE_MOVED, FILE_RESTORED, FILE_TRASHED, FOLDER_CREATED, event_types,
 };
 use stube_files::snapshot::FilesSnapshot;
-use stube_sdk::db::sqlx;
 use stube_files::subtree::{self, SyncRequest};
+use stube_sdk::db::sqlx;
 use stube_sdk::scope::TxScope;
 use stube_sdk::snapshot::SnapshotSource;
 use stube_sdk::{BlobHash, HouseholdId, ModuleCtx, Principal, SyncState};
@@ -328,7 +328,10 @@ async fn upload_publishes_one_created_event_with_blake3() {
 
     // The event names its space's collection with the state *after* the change (D10).
     let event = created[0].clone();
-    let collection = event.collection.clone().expect("a request names a collection");
+    let collection = event
+        .collection
+        .clone()
+        .expect("a request names a collection");
     assert_eq!(collection, format!("files/folder:{}", world.root));
     let state = event.collection_state.clone().expect("and its state");
     let mut tx = begin(world.db.db(), world.household).await;
@@ -407,8 +410,7 @@ async fn cross_space_move_publishes_for_both_collections() {
     let id = world.upload("trip.txt", b"x").await;
     let (_, family) = world.shared_space("Family").await;
 
-    let body =
-        serde_json::json!({ "parent": format!("stube:files:folder:{family}") }).to_string();
+    let body = serde_json::json!({ "parent": format!("stube:files:folder:{family}") }).to_string();
     let (status, _, response) = send(
         world.app(&world.alice),
         Method::PATCH,
@@ -438,7 +440,10 @@ async fn cross_space_move_publishes_for_both_collections() {
     ];
     expected.sort();
     assert_eq!(collections, expected);
-    assert_eq!(world.data(FILE_MOVED)[0]["changed"], serde_json::json!(["parent"]));
+    assert_eq!(
+        world.data(FILE_MOVED)[0]["changed"],
+        serde_json::json!(["parent"])
+    );
 }
 
 #[tokio::test]
