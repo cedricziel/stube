@@ -13,6 +13,8 @@ use lofty::{
 const MAX_ALLOCATION: usize = 64 * 1024 * 1024;
 const MAX_METADATA_BYTES: usize = MAX_ALLOCATION / 2;
 const MAX_PICTURE: usize = 20 * 1024 * 1024;
+const MAX_SYNCED_LYRICS_BYTES: usize = 65_536;
+const MPEG_HEADER_SEARCH_BYTES: usize = 4096;
 
 /// Metadata read from an audio container before normalisation.
 #[expect(
@@ -385,9 +387,22 @@ fn read_synced_lyrics<R: Read + Seek>(source: &mut R) -> Option<String> {
     }
     let mut body = vec![0; size];
     source.read_exact(&mut body).ok()?;
-    let mut offset = if header[5] & 0x40 != 0 {
+    if header[3] == 4 && header[5] & 0x10 != 0 {
+        source.seek(SeekFrom::Current(10)).ok()?;
+    }
+    read_synced_lyrics_body(&body, header[3], header[5], source)
+}
+
+fn read_synced_lyrics_body<R: Read>(
+    body: &[u8],
+    version: u8,
+    header_flags: u8,
+    source: &mut R,
+) -> Option<String> {
+    let (mut mpeg_samples_per_frame, mut checked_mpeg_frame) = (None, false);
+    let mut offset = if header_flags & 0x40 != 0 {
         let length_bytes: [u8; 4] = body.get(..4)?.try_into().ok()?;
-        let length = if header[3] == 4 {
+        let length = if version == 4 {
             syncsafe_size(&length_bytes)?
         } else {
             usize::try_from(u32::from_be_bytes(length_bytes))
@@ -406,7 +421,7 @@ fn read_synced_lyrics<R: Read + Seek>(source: &mut R) -> Option<String> {
         if frame_header[..4].iter().all(|byte| *byte == 0) {
             break;
         }
-        let frame_size = if header[3] == 4 {
+        let frame_size = if version == 4 {
             syncsafe_size(&frame_header[4..8])?
         } else {
             usize::try_from(u32::from_be_bytes(frame_header[4..8].try_into().ok()?)).ok()?
@@ -417,7 +432,7 @@ fn read_synced_lyrics<R: Read + Seek>(source: &mut R) -> Option<String> {
         }
         if &frame_header[..4] == b"SYLT" {
             let flags = u16::from_be_bytes(frame_header[8..10].try_into().ok()?);
-            let frame_flags = if header[3] == 4 {
+            let frame_flags = if version == 4 {
                 FrameFlags::parse_id3v24(flags)
             } else {
                 FrameFlags::parse_id3v23(flags)
@@ -425,35 +440,111 @@ fn read_synced_lyrics<R: Read + Seek>(source: &mut R) -> Option<String> {
             if frame_flags.compression || frame_flags.encryption.is_some() {
                 return None;
             }
-            let parsed = SynchronizedTextFrame::parse(
+            let Ok(parsed) = SynchronizedTextFrame::parse(
                 &body[offset + 10..frame_end],
                 ParsingMode::BestAttempt,
                 frame_flags,
-            )
-            .ok()?;
+            ) else {
+                offset = frame_end;
+                continue;
+            };
             if parsed.content_type != SyncTextContentType::Lyrics || parsed.content.is_empty() {
-                return None;
+                offset = frame_end;
+                continue;
             }
-            return parsed
-                .content
-                .iter()
-                .map(|(timestamp, text)| {
-                    let millis = match parsed.timestamp_format {
-                        TimestampFormat::MS => *timestamp,
-                        TimestampFormat::MPEG => timestamp.saturating_mul(1000) / 75,
-                    };
-                    format!(
-                        "[{:02}:{:02}.{:02}]{text}",
-                        millis / 60_000,
-                        millis / 1000 % 60,
-                        millis / 10 % 100
-                    )
-                })
-                .reduce(|all, line| format!("{all}\n{line}"));
+            let mut lyrics = String::new();
+            for (timestamp, text) in &parsed.content {
+                let millis = match parsed.timestamp_format {
+                    TimestampFormat::MS => u64::from(*timestamp),
+                    TimestampFormat::MPEG => {
+                        if !checked_mpeg_frame {
+                            mpeg_samples_per_frame = mpeg_frame_sample_count(source);
+                            checked_mpeg_frame = true;
+                        }
+                        let (samples, sample_rate) = mpeg_samples_per_frame?;
+                        u64::from(*timestamp)
+                            .saturating_mul(u64::from(samples))
+                            .saturating_mul(1000)
+                            / u64::from(sample_rate)
+                    }
+                };
+                let prefix = format!(
+                    "[{:02}:{:02}.{:02}]",
+                    millis / 60_000,
+                    millis / 1000 % 60,
+                    millis / 10 % 100
+                );
+                let newline_bytes = usize::from(!lyrics.is_empty());
+                if lyrics.len() + newline_bytes + prefix.len() + text.len()
+                    > MAX_SYNCED_LYRICS_BYTES
+                {
+                    break;
+                }
+                if !lyrics.is_empty() {
+                    lyrics.push('\n');
+                }
+                lyrics.push_str(&prefix);
+                lyrics.push_str(text);
+            }
+            return (!lyrics.is_empty()).then_some(lyrics);
         }
         offset = frame_end;
     }
     None
+}
+
+fn mpeg_frame_sample_count<R: Read>(source: &mut R) -> Option<(u32, u32)> {
+    let mut buffer = [0; MPEG_HEADER_SEARCH_BYTES + 3];
+    let mut length = 0;
+    let mut searched = 0;
+    while searched < MPEG_HEADER_SEARCH_BYTES {
+        let count = source.read(&mut buffer[length..]).ok()?;
+        if count == 0 {
+            return None;
+        }
+        length += count;
+        searched += count;
+        for header in buffer[..length].windows(4) {
+            let bits = u32::from_be_bytes(header.try_into().ok()?);
+            if let Some(frame) = parse_mpeg_frame_header(bits) {
+                return Some(frame);
+            }
+        }
+        let overlap = length.min(3);
+        buffer.copy_within(length - overlap..length, 0);
+        length = overlap;
+    }
+    None
+}
+
+fn parse_mpeg_frame_header(header: u32) -> Option<(u32, u32)> {
+    let version = (header >> 19) & 0b11;
+    let layer = (header >> 17) & 0b11;
+    let bitrate_index = (header >> 12) & 0b1111;
+    let sample_rate_index = (header >> 10) & 0b11;
+    if header >> 21 != 0x7ff
+        || version == 0b01
+        || layer == 0
+        || bitrate_index == 0
+        || bitrate_index == 0b1111
+        || sample_rate_index == 0b11
+    {
+        return None;
+    }
+    let base_sample_rate = [44_100, 48_000, 32_000][usize::try_from(sample_rate_index).ok()?];
+    let sample_rate = match version {
+        0b11 => base_sample_rate,
+        0b10 => base_sample_rate / 2,
+        0b00 => base_sample_rate / 4,
+        _ => return None,
+    };
+    let samples_per_frame = match (version, layer) {
+        (_, 0b11) => 384,
+        (0b11, _) => 1152,
+        (_, 0b01) => 576,
+        _ => 1152,
+    };
+    Some((samples_per_frame, sample_rate))
 }
 
 fn syncsafe_size(bytes: &[u8]) -> Option<usize> {
@@ -715,6 +806,63 @@ mod tests {
             tags.synced_lyrics.as_deref(),
             Some("[00:01.00]First line\n[00:02.50]Second line")
         );
+    }
+
+    #[test]
+    fn id3_synchronized_lyrics_skip_non_lyrics_frames() {
+        let sylt = |content_type: u8, descriptor: &[u8], text: &[u8]| {
+            let mut payload = vec![3];
+            payload.extend_from_slice(b"eng");
+            payload.extend_from_slice(&[2, content_type]);
+            payload.extend_from_slice(descriptor);
+            payload.push(0);
+            payload.extend_from_slice(text);
+            payload.push(0);
+            payload.extend_from_slice(&1000_u32.to_be_bytes());
+            id3_frame(4, *b"SYLT", &payload)
+        };
+        let frames = [
+            sylt(0, b"other", b"Not lyrics"),
+            sylt(1, b"lyrics", b"Actual lyrics"),
+        ];
+
+        let lyrics = super::read_synced_lyrics(&mut Cursor::new(mp3(id3(4, &frames))));
+
+        assert_eq!(lyrics.as_deref(), Some("[00:01.00]Actual lyrics"));
+    }
+
+    #[test]
+    fn id3_mpeg_sync_timestamps_use_audio_frame_duration() {
+        let mut payload = vec![3];
+        payload.extend_from_slice(b"eng");
+        payload.extend_from_slice(&[1, 1, 0]);
+        payload.extend_from_slice(b"Line\0");
+        payload.extend_from_slice(&75_u32.to_be_bytes());
+
+        let lyrics = super::read_synced_lyrics(&mut Cursor::new(mp3(id3(
+            4,
+            &[id3_frame(4, *b"SYLT", &payload)],
+        ))));
+
+        assert_eq!(lyrics.as_deref(), Some("[00:01.95]Line"));
+    }
+
+    #[test]
+    fn id3_synchronized_lyrics_output_is_bounded_while_building() {
+        let mut payload = vec![3];
+        payload.extend_from_slice(b"eng");
+        payload.extend_from_slice(&[2, 1, 0]);
+        for _ in 0..1_500 {
+            payload.extend_from_slice(&[b'x'; 50]);
+            payload.push(0);
+            payload.extend_from_slice(&1_u32.to_be_bytes());
+        }
+        let bytes = mp3(id3(4, &[id3_frame(4, *b"SYLT", &payload)]));
+
+        let lyrics = super::read_synced_lyrics(&mut Cursor::new(bytes)).unwrap();
+
+        assert!(lyrics.len() <= 65_536);
+        assert!(lyrics.lines().count() < 1_500);
     }
 
     #[test]
