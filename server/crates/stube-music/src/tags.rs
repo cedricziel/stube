@@ -14,6 +14,7 @@ const MAX_ALLOCATION: usize = 64 * 1024 * 1024;
 const MAX_METADATA_BYTES: usize = MAX_ALLOCATION / 2;
 const MAX_PICTURE: usize = 20 * 1024 * 1024;
 const MAX_SYNCED_LYRICS_BYTES: usize = 65_536;
+const MAX_SYNCED_LYRICS_ENTRIES: usize = 8_192;
 const MPEG_HEADER_SEARCH_BYTES: usize = 4096;
 
 /// Metadata read from an audio container before normalisation.
@@ -472,6 +473,10 @@ fn read_synced_lyrics_body<R: Read>(
             let Some(frame_body) = frame_body.get(prefix_len..) else {
                 return None;
             };
+            let Some(frame_body) = bound_synced_text_payload(frame_body) else {
+                offset = frame_end;
+                continue;
+            };
             let Ok(parsed) =
                 SynchronizedTextFrame::parse(frame_body, ParsingMode::BestAttempt, frame_flags)
             else {
@@ -535,6 +540,40 @@ fn decode_unsynchronisation(bytes: &[u8]) -> Vec<u8> {
         previous_was_ff = byte == 0xff;
     }
     decoded
+}
+
+fn bound_synced_text_payload(payload: &[u8]) -> Option<&[u8]> {
+    let encoding = *payload.first()?;
+    let mut position = terminated_text_end(payload, 6, encoding)?;
+    let mut entries = 0;
+    while position < payload.len() {
+        let text_end = terminated_text_end(payload, position, encoding)?;
+        let entry_end = text_end.checked_add(4)?;
+        if entry_end > payload.len() {
+            return None;
+        }
+        position = entry_end;
+        entries += 1;
+        if entries == MAX_SYNCED_LYRICS_ENTRIES {
+            return Some(&payload[..position]);
+        }
+    }
+    Some(payload)
+}
+
+fn terminated_text_end(payload: &[u8], start: usize, encoding: u8) -> Option<usize> {
+    let text = payload.get(start..)?;
+    match encoding {
+        0 | 3 => text
+            .iter()
+            .position(|byte| *byte == 0)
+            .map(|offset| start + offset + 1),
+        1 | 2 => text
+            .chunks_exact(2)
+            .position(|pair| pair == [0, 0])
+            .map(|offset| start + offset * 2 + 2),
+        _ => None,
+    }
 }
 
 fn mpeg_frame_sample_count<R: Read>(source: &mut R) -> Option<(u32, u32)> {
@@ -1071,6 +1110,21 @@ mod tests {
 
         assert!(lyrics.len() <= 65_536);
         assert!(lyrics.lines().count() < 1_500);
+    }
+
+    #[test]
+    fn sylt_payload_is_bounded_before_entry_materialization() {
+        let mut payload = vec![3];
+        payload.extend_from_slice(b"eng");
+        payload.extend_from_slice(&[2, 1, 0, 0]);
+        for _ in 0..10_000 {
+            payload.extend_from_slice(b"x\0");
+            payload.extend_from_slice(&1_u32.to_be_bytes());
+        }
+
+        let bounded = super::bound_synced_text_payload(&payload).unwrap();
+
+        assert!(bounded.len() < payload.len());
     }
 
     #[test]
