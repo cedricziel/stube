@@ -7,4 +7,4 @@
 - [ ] 1.5 Use the existing match password from 1Password and a Stube-scoped write credential for any required match update; request a missing credential through the secure secret flow. Never reuse another app's deploy key or print a secret.
 - [x] 1.6 Update `.claude/skills/verify/SKILL.md` with isolated Fastlane lane and unsigned iOS build checks; prove with `scripts/tests/test_fastlane_config.py::test_verify_skill_covers_mobile_builds`.
 - [x] 1.7 Run the Fastlane lane checks and unsigned iOS builds for Photos and General. Run signed local archives only if the existing team certificate and new profiles are available. Do not upload or submit.
-- [ ] 1.8 Run `make check` and the project `verify` skill; record any host or credential limit without exposing secret values.
+- [x] 1.8 Run `make check` and the project `verify` skill; record any host or credential limit without exposing secret values.
