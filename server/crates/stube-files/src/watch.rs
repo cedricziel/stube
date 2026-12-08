@@ -217,6 +217,10 @@ fn degrade(ctx: Option<&ModuleCtx>, mount: Uuid, config_id: &str, error: &notify
             .filter_map(|key| guard.watchers.remove(&key))
             .collect();
         guard.pending.retain(|(_, owner), _| *owner != mount);
+        // Every platform failure advances the sequence under this same lock, so an
+        // attempt that started before it can detect that its startup failed.
+        let failure = guard.failures.values().copied().max().unwrap_or(0) + 1;
+        guard.failures.insert(global.clone(), failure);
         let fresh = guard.degraded.insert(global.clone());
         if fresh && let Some(family) = &guard.metric {
             family

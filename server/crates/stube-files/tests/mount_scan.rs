@@ -445,6 +445,11 @@ async fn watch_limit_falls_back_to_periodic_and_sets_metric() {
         .unwrap();
     assert!(!stube_files::watch::is_degraded(world.mount));
     assert_eq!(stube_files::watch::degraded_value(world.mount), 0);
+
+    // A later failure sets both again.
+    stube_files::watch::degrade_for_test(&world.ctx, world.mount);
+    assert!(stube_files::watch::is_degraded(world.mount));
+    assert_eq!(stube_files::watch::degraded_value(world.mount), 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]
