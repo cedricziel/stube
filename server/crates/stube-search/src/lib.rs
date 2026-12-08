@@ -18,7 +18,10 @@ pub fn migrations() -> MigrationSource {
 }
 
 pub mod config;
+mod document;
+pub mod index;
 pub mod spaces;
 
 pub use config::{SearchConfig, SearchConfigError};
+pub use index::{SEARCH_INDEX_JOB, SearchService};
 pub use spaces::{QueryEmbedderValidator, Spaces, SpacesError};

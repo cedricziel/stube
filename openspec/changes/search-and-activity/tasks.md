@@ -20,7 +20,7 @@ Each group is one PR (< ~500 changed lines). This is change 8, last in the R1 or
 
 ## 4. Index submission and drain
 
-- [ ] 4.1 Implement `Search::index` (pending upsert under the shared advisory lock, enqueue `core.search-index` with dedup key `drain`); prove with `index::tests::rolled_back_transaction_queues_nothing`, `coalesces_to_highest_revision`, `burst_enqueues_one_job`, `queued_delete_wins_over_equal_or_lower_upsert`, `refresh_does_not_replace_newer_queued_upsert`, `remove_replaces_queued_upsert_at_equal_revision`.
+- [x] 4.1 Implement `Search::index` (pending upsert under the shared advisory lock, enqueue `core.search-index` with dedup key `drain`); prove with `index::tests::rolled_back_transaction_queues_nothing`, `coalesces_to_highest_revision`, `burst_enqueues_one_job`, `queued_delete_wins_over_equal_or_lower_upsert`, `refresh_does_not_replace_newer_queued_upsert`, `remove_replaces_queued_upsert_at_equal_revision`.
 - [ ] 4.2 Implement the drain job (D3 rules, per-row savepoints, generation stamping, locked final check, disabled-module skip); prove with `index::tests::stale_revision_is_ignored`, `refresh_reindexes_equal_revision`, `oversized_tsvector_falls_back_to_truncated_body`, `submission_during_final_check_is_not_stranded`, `drain_started_before_run_stamps_new_generation`, `language::tests::maps_bcp47_primary_subtag`.
 
 ## 5. Deletion and purges

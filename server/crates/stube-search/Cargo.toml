@@ -13,17 +13,19 @@ kind = "core"
 
 [dependencies]
 serde.workspace = true
+serde_json.workspace = true
 sqlx = { workspace = true, features = ["json", "postgres", "time", "uuid"] }
 stube-db.workspace = true
+stube-jobs.workspace = true
 stube-sdk = { workspace = true, features = ["core-mint"] }
 thiserror = "2.0.21"
+time = { version = "0.3.55", features = ["serde"] }
+uuid.workspace = true
 
 [dev-dependencies]
-serde_json.workspace = true
 sqlx = { workspace = true, features = ["json", "postgres", "runtime-tokio", "time", "uuid"] }
 stube-db = { workspace = true, features = ["testing"] }
-tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread"] }
-uuid.workspace = true
+tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "time"] }
 
 [lints]
 workspace = true
