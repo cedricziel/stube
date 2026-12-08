@@ -18,7 +18,7 @@ fn modules() -> Vec<Box<dyn Module>> {
         #[cfg(feature = "music")]
         Box::new(stube_music::Music),
         #[cfg(feature = "photos")]
-        Box::new(stube_photos::Photos),
+        Box::new(stube_photos::Photos::default()),
     ]
 }
 

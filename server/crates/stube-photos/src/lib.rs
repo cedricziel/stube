@@ -4,6 +4,7 @@
 
 pub mod authz;
 pub mod config;
+pub mod ingest;
 pub mod manifest;
 pub mod meta;
 pub mod migrations;
@@ -11,14 +12,16 @@ pub mod surface;
 #[cfg(test)]
 mod test_support;
 
+use std::sync::{Arc, OnceLock};
+
 use stube_sdk::{BoxFuture, Contributions, Manifest, Migration, Module, ModuleCtx, ModuleError};
 
 pub use config::PhotosConfig;
 pub use manifest::MODULE_ID;
 
 /// The Photos module.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct Photos;
+#[derive(Debug, Default, Clone)]
+pub struct Photos(Arc<OnceLock<ModuleCtx>>);
 
 impl Module for Photos {
     fn manifest(&self) -> Manifest {
@@ -29,6 +32,7 @@ impl Module for Photos {
         for def in authz::types() {
             contributions.add(def);
         }
+        ingest::contribute(contributions, self.0.clone());
         contributions.add(surface::surface());
         Ok(())
     }
@@ -43,6 +47,7 @@ impl Module for Photos {
 
     fn start(&self, ctx: ModuleCtx) -> BoxFuture<'_, Result<(), ModuleError>> {
         Box::pin(async move {
+            let _ = self.0.set(ctx.clone());
             let config: PhotosConfig = ctx.config().map_err(|e| ModuleError(e.to_string()))?;
             // Warnings wait for `start`: logging is not set up while the server loads.
             for warning in config.tool_warnings() {

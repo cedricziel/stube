@@ -82,7 +82,7 @@ mod tests {
         for capability in manifest.capabilities {
             registry.provide(*capability);
         }
-        registry.register(Box::new(Photos)).unwrap();
+        registry.register(Box::new(Photos::default())).unwrap();
 
         let order = registry.resolve(&ModulesConfig::default()).unwrap();
 
