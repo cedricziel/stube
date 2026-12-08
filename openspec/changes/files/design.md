@@ -228,7 +228,7 @@ Copies never carry shares: the new nodes inherit from their new parent only.
 
 ### D10. Events and the snapshot source
 
-Declared `EventType`s, all `client_visible: false` with `read_permission: "view"`. Their data carries the full space-relative `path` and the `parent` ID, which server-side subscribers (Photos, Music) need, but a member who can view one nested node must not learn the names or IDs of ancestors they cannot view, and the SSE hub forwards stored data unchanged. Clients therefore get only `StateChange` (driven by `collection`, which does not need `client_visible`) and read the node through `/changes` and stat, which apply the visible-ancestor rule (D27):
+Declared `EventType`s, all `client_visible: false` and therefore without a `read_permission` (the SDK refuses one on a type no client may receive). Their data carries the full space-relative `path` and the `parent` ID, which server-side subscribers (Photos, Music) need, but a member who can view one nested node must not learn the names or IDs of ancestors they cannot view, and the SSE hub forwards stored data unchanged. Clients therefore get only `StateChange` (driven by `collection`, which does not need `client_visible`) and read the node through `/changes` and stat, which apply the visible-ancestor rule (D27):
 
 | type                                                 | when                                                       |
 | ---------------------------------------------------- | ---------------------------------------------------------- |
@@ -262,7 +262,7 @@ Folder event `data`, for every folder verb:
 ```
 
 `name` and `path` always hold the values after the change, so a rename's `updated` event carries the new name and path. `old_path` and `old_parent` are present on `moved` (and `old_path` on a rename, which is `updated` with `changed: ["name"]`); a subscriber rewrites every stored path that starts with `old_path + "/"`. Folder events carry no descendants; that rewrite rule is what keeps Photos' and Music's folder paths current after a rename or move of an ancestor.
-- `subject_version` = the row's `version`; `collection` = `files/folder:<space root uuid>` and `collection_state` = the new `/changes` state (D11), so SSE `StateChange` works.
+- `subject_version` = the row's `version`; `collection` = `files/folder:<space root uuid>` and `collection_state` = the new `/changes` state (D11), so SSE `StateChange` works. A state is sealed for one principal, so a request transaction names both and a job (scan, subtree sync, purge) has no principal and names neither; the SSE hub reads the collection from the event and seals its own state per client.
 - **Subtree sync job** `files.subtree-sync {folder}` (dedup `subtree:<folder>`) walks the subtree in batches of 500 files per transaction, bumps each file's `version`, and publishes `trashed` or `restored` according to the file's current liveness (`live` in data), plus search removal or reindex. Because it reads current state, a trash quickly followed by a restore converges. Ancestor moves enqueue it only for search reindex (no events), and a debounced `files.blob-hints` job refreshes blob reference hints.
 - **Snapshot source** for prefix `dev.stube.files.file`: pages live files (managed and external) in `(id)` order with an opaque `after` = last UUID, 500 per page; record data equals the `created` data above. Folder events have no snapshot source (no subscriber needs one).
 - **Consumed:** `dev.stube.core.membership.removed` (D20), `dev.stube.core.module.enabled` for `files` (re-arm watchers, D14).

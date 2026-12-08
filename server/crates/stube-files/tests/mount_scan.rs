@@ -265,7 +265,14 @@ async fn scan_creates_rows_without_blobs_and_created_events() {
     assert_eq!(data["origin"], "external");
     assert_eq!(data["blake3"], Value::Null);
     assert_eq!(data["mount"], format!("stube:files:mount:{}", world.mount));
-    assert_eq!(world.events.of_type(FOLDER_CREATED).len(), 1);
+    // The two attachments' mount folders published their own `created` events (D14),
+    // and the scan found the one folder below this mount.
+    assert_eq!(
+        world.events.of_type(FOLDER_CREATED).len(),
+        3,
+        "{:?}",
+        world.events.published()
+    );
     assert_eq!(world.state().await.0, "ready");
 }
 

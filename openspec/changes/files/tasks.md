@@ -95,9 +95,9 @@ Requires: jobs-and-events group 6 ("Recurring jobs"), files group 34 ("Core: wri
 
 Requires: jobs-and-events group 11 ("Event outbox"), jobs-and-events group 21 ("Snapshot backfill").
 
-- [ ] 12.1 Declare the `EventType`s (not client-visible, `view`) and publish them in every mutating transaction with `subject_version` and collection state; prove with `file_event_types_are_not_client_visible`, `upload_publishes_one_created_event_with_blake3`, `failed_move_publishes_nothing` and `event_stream_hides_private_uploads_from_other_members`
-- [ ] 12.2 Implement `files.subtree-sync` (per-file `trashed`/`restored` by current state, version bump, batches); prove with `trashing_folder_emits_trashed_for_each_file`, `trash_then_restore_converges_to_restored` and `subtree_sync_resumes_after_crash`
-- [ ] 12.3 Contribute the `SnapshotSource` for `dev.stube.files.file`; prove with `backfill_delivers_all_live_files_before_live_events`, `snapshot_excludes_trashed_files` and `snapshot_pages_are_stable_under_concurrent_inserts`
+- [x] 12.1 Declare the `EventType`s (not client-visible, `view`) and publish them in every mutating transaction with `subject_version` and collection state; prove with `file_event_types_are_not_client_visible`, `upload_publishes_one_created_event_with_blake3`, `failed_move_publishes_nothing` and `event_stream_hides_private_uploads_from_other_members` (amended: no Files type is client-visible at all — the permission is `view` in design D10 but the data holds paths — so the last test pins the declaration the SSE hub of jobs-and-events group 16 filters on; job-scope transactions publish no collection state, as D10 now says)
+- [x] 12.2 Implement `files.subtree-sync` (per-file `trashed`/`restored` by current state, version bump, batches); prove with `trashing_folder_emits_trashed_for_each_file`, `trash_then_restore_converges_to_restored` and `subtree_sync_resumes_after_crash`
+- [x] 12.3 Contribute the `SnapshotSource` for `dev.stube.files.file`; prove with `backfill_delivers_all_live_files_before_live_events`, `snapshot_excludes_trashed_files` and `snapshot_pages_are_stable_under_concurrent_inserts`
 
 ## 13. Changes sync
 

@@ -14,11 +14,12 @@ use stube_sdk::openapi::openapi::path::OperationBuilder;
 use stube_sdk::time::format_description::well_known::Rfc3339;
 use stube_sdk::time::{Duration, OffsetDateTime};
 use stube_sdk::{
-    ChangeKind, CoreProblem, ETag, FieldError, GlobalId, HouseholdTx, IfMatch, ModuleCtx, Page,
-    PageRequest, Problem, RouteSpec, TxScope, query_fingerprint,
+    ChangeKind, CoreProblem, ETag, FieldError, HouseholdTx, IfMatch, ModuleCtx, Page, PageRequest,
+    Problem, RouteSpec, TxScope, query_fingerprint,
 };
 use uuid::Uuid;
 
+use crate::events::{self, Verb};
 use crate::items::NodeItem;
 use crate::names::Name;
 use crate::nodes::{allow, item_in, node_id, row, subtree_height};
@@ -112,15 +113,14 @@ async fn trash_in(
         return Err(not_trashable());
     }
     allow(authz, tx, principal, "delete", chain.node().object()).await?;
-    let (origin, trashed, version, space): (String, Option<OffsetDateTime>, i64, Uuid) =
-        sqlx::query_as(
-            "SELECT origin, trashed_at, version, space_id FROM m_files.nodes \
-             WHERE household_id = core.current_household() AND id = $1",
-        )
-        .bind(id)
-        .fetch_one(tx.conn())
-        .await
-        .map_err(|e| Problem::internal(&e))?;
+    let (origin, trashed, version): (String, Option<OffsetDateTime>, i64) = sqlx::query_as(
+        "SELECT origin, trashed_at, version FROM m_files.nodes \
+         WHERE household_id = core.current_household() AND id = $1",
+    )
+    .bind(id)
+    .fetch_one(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
     if origin == "external" {
         return Err(Problem::module(
             "files",
@@ -145,15 +145,22 @@ async fn trash_in(
     .execute(tx.conn())
     .await
     .map_err(|e| Problem::internal(&e))?;
-    // One entry for the node itself: descendants are implied by its subtree (D11).
-    let root = crate::changes::root_of(tx, space).await?;
-    crate::changes::record(
+    let kind = chain.node().kind;
+    let (root, gid) = events::node(
         ctx,
         tx,
-        root,
-        &[(node_global(chain.node().kind, id)?, ChangeKind::Destroyed)],
+        Some(principal),
+        events::verb(kind, Verb::Trashed),
+        id,
+        &[],
     )
     .await?;
+    // One entry for the node itself: descendants are implied by its subtree (D11).
+    crate::changes::record(ctx, tx, root, &[(gid, ChangeKind::Destroyed)]).await?;
+    // Every file below a trashed folder gets its own event, in batches (D10).
+    if kind == Kind::Folder {
+        crate::subtree::enqueue(ctx, tx, id).await?;
+    }
     Ok(())
 }
 
@@ -423,14 +430,19 @@ async fn restore_in(
     }
     write_restore(tx, principal, id, target, target_space, &name).await?;
     swap_parent(authz, tx, principal, kind, id, old_parent, target).await?;
-    let root = crate::changes::root_of(tx, target_space).await?;
-    crate::changes::record(
+    let (root, gid) = events::node(
         ctx,
         tx,
-        root,
-        &[(node_global(kind, id)?, ChangeKind::Created)],
+        Some(principal),
+        events::verb(kind, Verb::Restored),
+        id,
+        &[],
     )
     .await?;
+    crate::changes::record(ctx, tx, root, &[(gid, ChangeKind::Created)]).await?;
+    if kind == Kind::Folder {
+        crate::subtree::enqueue(ctx, tx, id).await?;
+    }
     item_in(ctx, tx, principal, id).await
 }
 
@@ -564,12 +576,6 @@ async fn swap_parent(
 /// The authorization object of a node.
 fn kind_object(kind: Kind, id: Uuid) -> ObjectRef {
     ObjectRef::new(kind.type_name(), id)
-}
-
-/// The global ID of a node, for the change log.
-fn node_global(kind: Kind, id: Uuid) -> Result<GlobalId, Problem> {
-    GlobalId::from_parts(crate::MODULE_ID, kind.segment(), id)
-        .map_err(|_| Problem::core(CoreProblem::Internal))
 }
 
 /// `DELETE /nodes/{id}`.

@@ -13,8 +13,8 @@ use stube_sdk::openapi::openapi::path::OperationBuilder;
 use stube_sdk::time::OffsetDateTime;
 use stube_sdk::time::format_description::well_known::Rfc3339;
 use stube_sdk::{
-    CoreProblem, HouseholdTx, ModuleCtx, Page, PageRequest, Problem, RouteSpec, TxScope,
-    query_fingerprint,
+    ChangeKind, CoreProblem, HouseholdTx, ModuleCtx, Page, PageRequest, Problem, RouteSpec,
+    TxScope, query_fingerprint,
 };
 use uuid::Uuid;
 
@@ -437,6 +437,7 @@ pub async fn create_in(
         return Err(Problem::internal(&UnexpectedReplace));
     };
     let id = insert_folder(ctx, tx, principal, parent, &name).await?;
+    created(ctx, tx, principal, id).await?;
     Ok((
         StatusCode::CREATED,
         NodeItem::from_row(crate::nodes::row(tx, id).await?)?,
@@ -493,7 +494,28 @@ async fn descend_or_create(
     else {
         return Err(Problem::internal(&UnexpectedReplace));
     };
-    insert_folder(ctx, tx, principal, parent, &name).await
+    let id = insert_folder(ctx, tx, principal, parent, &name).await?;
+    created(ctx, tx, principal, id).await?;
+    Ok(id)
+}
+
+/// Publishes a new folder's `created` event and records it in its space's changes.
+async fn created(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &stube_sdk::Principal,
+    id: Uuid,
+) -> Result<(), Problem> {
+    let (root, gid) = crate::events::node(
+        ctx,
+        tx,
+        Some(principal),
+        crate::events::FOLDER_CREATED,
+        id,
+        &[],
+    )
+    .await?;
+    crate::changes::record(ctx, tx, root, &[(gid, ChangeKind::Created)]).await
 }
 
 /// Inserts an empty managed folder `name` below `parent` and writes its `parent` tuple.

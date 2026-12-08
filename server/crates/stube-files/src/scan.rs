@@ -10,13 +10,17 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
 use stube_sdk::db::sqlx;
-use stube_sdk::events::{EventType, NewEvent};
+use stube_sdk::events::NewEvent;
 use stube_sdk::jobs::{EnqueueRequest, ErrorCode, JobCtx, JobKind, JobOutcome, JobPayload};
 use stube_sdk::scope::{HouseholdTx, TxScope};
 use stube_sdk::{ChangeKind, CoreProblem, FieldError, GlobalId, ModuleCtx, Problem};
 use uuid::Uuid;
 
 use crate::config::FilesConfig;
+use crate::events::{
+    FILE_CREATED, FILE_DELETED, FILE_MOVED, FILE_UPDATED, FOLDER_CREATED, FOLDER_DELETED,
+    FOLDER_MOVED, MOUNT_UPDATED,
+};
 use crate::names::name_key;
 use crate::tree::{Kind, global_id};
 
@@ -32,41 +36,6 @@ pub const PERIODIC_JOB: &str = "files.mount-periodic";
 /// The most node rows one scan transaction writes: one less than the limit, because the
 /// batch also marks its parent directory seen.
 const BATCH: usize = 499;
-
-/// The event type of a file the scan found.
-pub const FILE_CREATED: &str = "dev.stube.files.file.created";
-/// The event type of a file whose content changed on the host.
-pub const FILE_UPDATED: &str = "dev.stube.files.file.updated";
-/// The event type of a file whose host path changed.
-pub const FILE_MOVED: &str = "dev.stube.files.file.moved";
-/// The event type of a file whose host entry is gone.
-pub const FILE_DELETED: &str = "dev.stube.files.file.deleted";
-/// The event type of a folder the scan found.
-pub const FOLDER_CREATED: &str = "dev.stube.files.folder.created";
-/// The event type of a folder whose host path changed.
-pub const FOLDER_MOVED: &str = "dev.stube.files.folder.moved";
-/// The event type of a folder whose host entry is gone.
-pub const FOLDER_DELETED: &str = "dev.stube.files.folder.deleted";
-/// The event type of an attachment's state or scan result.
-pub const MOUNT_UPDATED: &str = "dev.stube.files.mount.updated";
-
-/// The event types a scan publishes; server-only, never client-visible (D7).
-#[must_use]
-pub fn event_types() -> Vec<EventType> {
-    [
-        FILE_CREATED,
-        FILE_UPDATED,
-        FILE_MOVED,
-        FILE_DELETED,
-        FOLDER_CREATED,
-        FOLDER_MOVED,
-        FOLDER_DELETED,
-        MOUNT_UPDATED,
-    ]
-    .into_iter()
-    .map(EventType::new)
-    .collect()
-}
 
 /// The jobs a scan runs.
 #[must_use]
