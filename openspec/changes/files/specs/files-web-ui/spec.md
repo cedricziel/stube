@@ -125,7 +125,7 @@ Arrow keys SHALL move focus, Home and End jump, Shift extend and Ctrl or Cmd tog
 
 ### Requirement: Open with
 
-Opening a folder SHALL navigate into it; opening a file SHALL ask the shell to open its global ID, which picks the module whose `open_with` matches the file's media type (Photos for images, Music for audio) and falls back to Files' own viewer, which shows text, PDF, images, audio and video using the inline download, and offers a download for every other type. An "Open with" menu SHALL list every enabled module that accepts the media type and that the session is authorized to open in a built web bundle.
+Files SHALL navigate into opened folders and send a file's global ID to shell dispatch. The shell SHALL select a session-authorized module with a built web bundle that accepts the file's media type, or fall back to Files. Files SHALL preview text, PDF, images, audio and video from inline downloads and offer downloads for other types. The "Open with" menu SHALL list every enabled, authorized module with a built web bundle that accepts the media type.
 
 #### Scenario: Open a song
 
