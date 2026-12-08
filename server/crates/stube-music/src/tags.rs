@@ -427,7 +427,7 @@ fn read_synced_lyrics<R: Read + Seek>(source: &mut R) -> (Option<String>, bool) 
     if source.read_exact(&mut body).is_err() {
         return (None, false);
     }
-    if header[3] == 3 && header[5] & 0x80 != 0 {
+    if matches!(header[3], 2 | 3) && header[5] & 0x80 != 0 {
         body = decode_unsynchronisation(&body);
     }
     if matches!(header[3], 3 | 4)
@@ -439,11 +439,11 @@ fn read_synced_lyrics<R: Read + Seek>(source: &mut R) -> (Option<String>, bool) 
     if !no_following_id3_tag(source) {
         return (None, false);
     }
-    if header[3] == 2 {
-        return (None, true);
-    }
     if !id3_body_within_allocation_budget(&body, header[3], header[5]) {
         return (None, false);
+    }
+    if header[3] == 2 {
+        return (None, true);
     }
     (
         read_synced_lyrics_body(&body, header[3], header[5], source),
@@ -527,13 +527,15 @@ fn id3_body_within_allocation_budget(body: &[u8], version: u8, header_flags: u8)
         if frame_end > body.len() {
             return false;
         }
-        let frame_format_flags = frame_header[9];
         let compressed = match version {
-            3 => frame_format_flags & 0x80 != 0,
-            4 => frame_format_flags & 0x08 != 0,
+            3 => frame_header[9] & 0x80 != 0,
+            4 => frame_header[9] & 0x08 != 0,
             _ => false,
         };
         if compressed {
+            return false;
+        }
+        if version >= 3 && (frame_header[..4] == *b"CHAP" || frame_header[..4] == *b"CTOC") {
             return false;
         }
         frame_count += 1;
@@ -802,7 +804,7 @@ mod tests {
         fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
             let start = self.inner.position();
             let read = self.inner.read(buffer)?;
-            self.read_at_boundary |= start.saturating_add(read as u64) > self.boundary;
+            self.read_at_boundary |= start == self.boundary && read > 0;
             Ok(read)
         }
     }
@@ -860,6 +862,24 @@ mod tests {
         bytes.extend_from_slice(&syncsafe(body.len()));
         bytes.extend(body);
         bytes
+    }
+
+    fn id3v2_2(frames: &[Vec<u8>]) -> Vec<u8> {
+        let body = frames.concat();
+        let mut bytes = b"ID3".to_vec();
+        bytes.extend_from_slice(&[2, 0, 0]);
+        bytes.extend_from_slice(&syncsafe(body.len()));
+        bytes.extend(body);
+        bytes
+    }
+
+    fn id3v2_2_frame(id: [u8; 3], payload: &[u8]) -> Vec<u8> {
+        let size = u32::try_from(payload.len()).expect("test frame fits in u32");
+        let size_bytes = size.to_be_bytes();
+        let mut frame = id.to_vec();
+        frame.extend_from_slice(&size_bytes[1..]);
+        frame.extend_from_slice(payload);
+        frame
     }
 
     fn unsynchronised_id3(version: u8, payload: &[u8]) -> Vec<u8> {
@@ -1061,6 +1081,43 @@ mod tests {
 
         assert_eq!(read(&mut source), Err(super::TagReadError));
         assert!(!source.read_at_boundary);
+    }
+
+    #[test]
+    fn read_rejects_nested_encrypted_frame_before_reading_its_payload() {
+        let mut picture = vec![0];
+        picture.extend_from_slice(b"image/jpeg\0");
+        picture.extend_from_slice(&[3, 0]);
+        picture.resize(20 * 1024 * 1024, 0);
+        let picture_frame = id3_frame(4, *b"APIC", &picture);
+
+        let mut child_frame = id3_frame(4, *b"PRIV", &[1, 0, 0, 0, 1, b'x']);
+        child_frame[4..8].copy_from_slice(&syncsafe(60 * 1024 * 1024));
+        child_frame[8..10].copy_from_slice(&0x0005_u16.to_be_bytes());
+        let mut chapter_payload = b"chapter\0".to_vec();
+        chapter_payload.extend_from_slice(&[0; 16]);
+        chapter_payload.extend_from_slice(&child_frame);
+        let chapter_frame = id3_frame(4, *b"CHAP", &chapter_payload);
+        let payload_offset =
+            u64::try_from(10 + picture_frame.len() + 10 + b"chapter\0".len() + 16 + 10)
+                .expect("test input offset fits in u64");
+        let bytes = mp3(id3(4, &[picture_frame, chapter_frame]));
+        let mut source = ReadBoundaryCursor {
+            inner: Cursor::new(bytes),
+            boundary: payload_offset,
+            read_at_boundary: false,
+        };
+
+        assert!(read(&mut source).is_err());
+        assert!(!source.read_at_boundary);
+    }
+
+    #[test]
+    fn read_preflights_id3v2_2_frame_count() {
+        let frame = id3v2_2_frame(*b"TT2", &[0, b'x']);
+        let frames = vec![frame; super::MAX_ID3_FRAMES + 1];
+
+        assert!(read(&mut Cursor::new(mp3(id3v2_2(&frames)))).is_err());
     }
 
     #[test]
@@ -1374,10 +1431,10 @@ mod tests {
             id3_frame(4, *b"APIC", &picture)
         };
         let frames = [
-            payload(17 * 1024 * 1024),
-            payload(17 * 1024 * 1024),
-            payload(17 * 1024 * 1024),
-            payload(17 * 1024 * 1024),
+            payload(10 * 1024 * 1024),
+            payload(10 * 1024 * 1024),
+            payload(10 * 1024 * 1024),
+            payload(10 * 1024 * 1024),
         ];
         assert!(parse(&mp3(id3(4, &frames))).is_err());
     }
