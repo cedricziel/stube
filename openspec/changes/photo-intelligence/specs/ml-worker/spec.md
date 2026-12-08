@@ -103,7 +103,7 @@ Requests to `/v1/info`, `/v1/models`, `/v1/image-embeddings`, `/v1/text-embeddin
 
 ### Requirement: Model catalog pins production metadata
 
-The worker SHALL ship `models.lock` giving each model key (`<id>@<version>`), task, dimension, thresholds, SPDX licence, and each file's URL, size and SHA-256. Only MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause and MIT AND Apache-2.0 licence expressions SHALL be accepted. The composite expression records a face model's distinct detector and recogniser licences.
+The worker SHALL ship `models.lock` with each model's key, task, dimension, thresholds, SPDX licence, and each file's pinned URL, size and SHA-256. Image-text rows SHALL include context length, resize/crop policy and RGB mean/std. Licences SHALL be MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause or MIT AND Apache-2.0; face composite licences record each component's distinct licence.
 
 #### Scenario: Catalog licence gate
 

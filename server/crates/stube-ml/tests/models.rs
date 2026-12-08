@@ -29,7 +29,7 @@ fn catalog(entries: &[(&str, &str, &str)]) -> Catalog {
     for (key, name, profiles) in entries {
         let _ = write!(
             models,
-            "[[model]]\nkey = \"{key}\"\ntask = \"image-text\"\ndimension = 16\ninput = 32\nlicence = \"MIT\"\nmemory_estimate_mib = 1\nprofiles = [{profiles}]\nfiles = [{{ name = \"{name}\", url = \"https://github.com/cedricziel/stube/releases/download/models-2027.1/{name}\", size = 4, sha256 = \"{hash}\" }}]\n"
+            "[[model]]\nkey = \"{key}\"\ntask = \"image-text\"\ndimension = 16\ninput = 32\ncontext_length = 16\nresize = \"exact\"\ncrop = \"none\"\nmean = [0.5, 0.5, 0.5]\nstd = [0.5, 0.5, 0.5]\nlicence = \"MIT\"\nmemory_estimate_mib = 1\nprofiles = [{profiles}]\nfiles = [{{ name = \"{name}\", url = \"https://github.com/cedricziel/stube/releases/download/models-2027.1/{name}\", size = 4, sha256 = \"{hash}\" }}]\n"
         );
     }
     Catalog::parse(&models).unwrap()

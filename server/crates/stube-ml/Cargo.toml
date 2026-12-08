@@ -12,7 +12,9 @@ publish.workspace = true
 kind = "bin"
 
 [dependencies]
-axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio"] }
+axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "multipart", "tokio"] }
+image = { version = "0.25.9", default-features = false, features = ["jpeg", "png", "webp"] }
+kamadak-exif = "0.6.1"
 ort = { version = "=2.0.0-rc.11", default-features = false, features = ["copy-dylibs", "download-binaries", "std", "tls-native"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "stream"] }
 rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
@@ -23,6 +25,7 @@ serde_json.workspace = true
 stube-ml-proto.workspace = true
 subtle = "2.6.1"
 thiserror = "2.0.21"
+tokenizers = { version = "0.22.2", default-features = false, features = ["onig"] }
 tokio = { version = "1.54.1", features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "signal", "time"] }
 toml = "1.2.3"
 tracing = "0.1.44"

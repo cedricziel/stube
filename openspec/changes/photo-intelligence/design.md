@@ -130,6 +130,8 @@ Thresholds per face model live in the catalog and are calibrated in task 7.3 on 
 
 ONNX exports for the image-text models are not published upstream in a stable form, so the project exports them once with a pinned, reproducible script (`tools/ml-export/`, dev-only: pinned `open_clip`, `transformers`, `onnx` versions, opset 17, fixed seeds, text towers dynamically quantised to INT8, image towers FP32) and publishes the files as assets of a GitHub release `models-YYYY.N` of the Stube repository, together with the upstream licence and a `NOTICE` naming the source revision. YuNet and SFace are fetched from the OpenCV Zoo repository at a pinned commit, AuraFace from its Hugging Face repository at a pinned revision. Every URL in `models.lock` contains an immutable revision.
 
+Each `image-text` catalog row also records `context_length`, `resize`, `crop`, `mean` and `std`; inference must not infer these from a model key. CLIP uses context length 128 (the exported ONNX input length), shortest-edge resize, center crop, and the OpenCLIP RGB mean/std. SigLIP 2 uses context length 64, exact 224×224 resize, no crop, and mean/std `[0.5, 0.5, 0.5]`. The tiny CLIP fixture uses context length 16, exact resize, no crop, and `[0.5, 0.5, 0.5]` for both mean and std. Image decoding applies EXIF orientation before resize and validates encoded bytes and header dimensions before allocating pixels.
+
 ```toml
 # models.lock (embedded in stube-ml-proto; excerpt; hashes recorded by task 3.1)
 [[model]]
@@ -137,6 +139,11 @@ key = "clip-xlmr-b32@1"
 task = "image-text"
 dimension = 512
 input = 224
+context_length = 128
+resize = "shortest-edge"
+crop = "center"
+mean = [0.48145466, 0.4578275, 0.40821073]
+std = [0.26862954, 0.26130258, 0.27577711]
 licence = "MIT"
 source = "https://huggingface.co/laion/CLIP-ViT-B-32-xlm-roberta-base-laion5B-s13B-b90k"
 memory_estimate_mib = 900
