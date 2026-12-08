@@ -1408,6 +1408,7 @@ fn data(
         "mount": batch.mount_gid,
         "content_version": content_version,
         "live": true,
+        "changed": [],
     })
 }
 

@@ -7,7 +7,7 @@ use serde_json::{Map, Value};
 use stube_sdk::db::sqlx;
 use stube_sdk::events::{EventType, NewEvent};
 use stube_sdk::time::OffsetDateTime;
-use stube_sdk::{CoreProblem, GlobalId, HouseholdTx, ModuleCtx, Principal, Problem};
+use stube_sdk::{ChangeKind, CoreProblem, GlobalId, HouseholdTx, ModuleCtx, Principal, Problem};
 use uuid::Uuid;
 
 use crate::items::hex;
@@ -321,32 +321,33 @@ fn path_of(chain: &Chain) -> String {
     names.join("/")
 }
 
-/// Publishes `type_` about `id` with `changed`, in the caller's transaction; answers the
-/// node's global ID and its space root, for the change log.
+/// Records `id` in its space's changes with `change` and publishes `type_` about it, in
+/// the caller's transaction. The change goes first, so the event's state covers it (D10,
+/// D11).
 ///
 /// # Errors
 ///
-/// As [`NodeData::load`], plus `internal` when the events or change services are missing.
+/// As [`NodeData::load`], plus `internal` when the change log, the events service or the
+/// transaction fails.
 pub async fn node(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
     principal: Option<&Principal>,
     type_: &str,
+    change: ChangeKind,
     id: Uuid,
     changed: &[&str],
-) -> Result<(Uuid, GlobalId), Problem> {
+) -> Result<(), Problem> {
     let data = NodeData::load(tx, id).await?;
-    publish(ctx, tx, principal, &data, type_, changed).await?;
-    Ok((data.root, data.global()?))
+    crate::changes::record(ctx, tx, data.root, &[(data.global()?, change)]).await?;
+    publish(ctx, tx, principal, &data, type_, changed).await
 }
 
-/// Publishes `type_` about `data` (files design D10). A request names its space's
-/// collection and the new state, so the SSE hub can send `StateChange`; a job has no
-/// principal to seal a state for and names none.
+/// Publishes `type_` about `data` in its own space's collection (files design D10).
 ///
 /// # Errors
 ///
-/// `internal` when the events service is missing or fails, or the change service fails.
+/// As [`publish_in`].
 pub async fn publish(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
@@ -355,10 +356,29 @@ pub async fn publish(
     type_: &str,
     changed: &[&str],
 ) -> Result<(), Problem> {
+    publish_in(ctx, tx, principal, data, type_, changed, data.root).await
+}
+
+/// Publishes `type_` about `data`, naming `collection`'s space root and its state. A
+/// request names both so the SSE hub can send `StateChange`; a job has no principal to
+/// seal a state for and names none.
+///
+/// # Errors
+///
+/// `internal` when the events service is missing or fails, or the change service fails.
+pub async fn publish_in(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: Option<&Principal>,
+    data: &NodeData,
+    type_: &str,
+    changed: &[&str],
+    collection: Uuid,
+) -> Result<(), Problem> {
     let mut event = NewEvent::new(type_, data.global()?, data.data(changed).to_string())
         .subject_version(data.version);
     if let Some(principal) = principal {
-        let collection = crate::changes::collection(data.root);
+        let collection = crate::changes::collection(collection);
         let state = crate::changes::service(ctx)?
             .state(tx, principal, &collection)
             .await?;

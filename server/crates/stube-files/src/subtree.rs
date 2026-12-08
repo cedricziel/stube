@@ -2,6 +2,7 @@
 //! verb for every file below it, in batches, according to each file's current state. A
 //! trash that is reverted before the job runs therefore converges on `restored`.
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -101,17 +102,22 @@ pub async fn step(
         return Ok(None);
     }
     let ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
-    sqlx::query(
+    // The versions the pump committed, not `row.version + 1`: a concurrent writer may have
+    // bumped the row between the batch's `SELECT` and this `UPDATE`.
+    let bumped: Vec<(Uuid, i64)> = sqlx::query_as(
         "UPDATE m_files.nodes SET version = version + 1 \
-          WHERE household_id = core.current_household() AND id = ANY($1)",
+          WHERE household_id = core.current_household() AND id = ANY($1) \
+          RETURNING id, version",
     )
     .bind(&ids)
-    .execute(tx.conn())
+    .fetch_all(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
+    let versions: HashMap<Uuid, i64> = bumped.into_iter().collect();
     for row in &rows {
         let live = folder_live && !row.trashed;
-        let data = row.data(root, &folder_path, live);
+        let version = versions.get(&row.id).copied().unwrap_or(row.version);
+        let data = row.data(root, &folder_path, live, version);
         let verb = if live { Verb::Restored } else { Verb::Trashed };
         events::publish(
             ctx,
@@ -160,8 +166,8 @@ struct SubtreeRow {
 }
 
 impl SubtreeRow {
-    /// The file's event data, `live` as the caller decided.
-    fn data(&self, root: Uuid, folder_path: &str, live: bool) -> NodeData {
+    /// The file's event data, `live` and `version` as the caller decided.
+    fn data(&self, root: Uuid, folder_path: &str, live: bool, version: i64) -> NodeData {
         let path = if folder_path.is_empty() {
             self.rel.clone()
         } else {
@@ -182,7 +188,7 @@ impl SubtreeRow {
             blake3: self.blob_hash.as_deref().map(hex),
             mount: self.mount,
             content_version: self.content_version,
-            version: self.version + 1,
+            version,
             live,
         }
     }

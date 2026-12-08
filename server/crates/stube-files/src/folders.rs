@@ -499,23 +499,23 @@ async fn descend_or_create(
     Ok(id)
 }
 
-/// Publishes a new folder's `created` event and records it in its space's changes.
+/// Records a new folder in its space's changes and publishes its `created` event.
 async fn created(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
     principal: &stube_sdk::Principal,
     id: Uuid,
 ) -> Result<(), Problem> {
-    let (root, gid) = crate::events::node(
+    crate::events::node(
         ctx,
         tx,
         Some(principal),
         crate::events::FOLDER_CREATED,
+        ChangeKind::Created,
         id,
         &[],
     )
-    .await?;
-    crate::changes::record(ctx, tx, root, &[(gid, ChangeKind::Created)]).await
+    .await
 }
 
 /// Inserts an empty managed folder `name` below `parent` and writes its `parent` tuple.

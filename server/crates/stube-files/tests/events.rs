@@ -19,10 +19,11 @@ use stube_files::events::{
     FILE_CREATED, FILE_MOVED, FILE_RESTORED, FILE_TRASHED, FOLDER_CREATED, event_types,
 };
 use stube_files::snapshot::FilesSnapshot;
+use stube_sdk::db::sqlx;
 use stube_files::subtree::{self, SyncRequest};
 use stube_sdk::scope::TxScope;
 use stube_sdk::snapshot::SnapshotSource;
-use stube_sdk::{BlobHash, HouseholdId, ModuleCtx, Principal};
+use stube_sdk::{BlobHash, HouseholdId, ModuleCtx, Principal, SyncState};
 use uuid::Uuid;
 
 /// The bearer token every test app accepts.
@@ -138,6 +139,44 @@ impl World {
         );
         let item: Value = serde_json::from_slice(&response).unwrap();
         uuid_of(item["id"].as_str().unwrap())
+    }
+
+    /// A shared space `name` whose root `alice` owns.
+    async fn shared_space(&self, name: &str) -> (Uuid, Uuid) {
+        let (space, root) = (Uuid::now_v7(), Uuid::now_v7());
+        let mut tx = begin(self.db.db(), self.household).await;
+        sqlx::query(
+            "INSERT INTO m_files.spaces \
+               (household_id, id, kind, name, name_key, root_id) \
+             VALUES (core.current_household(), $1, 'shared', $2, $3, $4)",
+        )
+        .bind(space)
+        .bind(name)
+        .bind(stube_files::names::name_key(name))
+        .bind(root)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO m_files.nodes \
+               (household_id, id, kind, space_id, name, name_key, origin) \
+             VALUES (core.current_household(), $1, 'folder', $2, $3, $4, 'managed')",
+        )
+        .bind(root)
+        .bind(space)
+        .bind(name)
+        .bind(stube_files::names::name_key(name))
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        common::grant(
+            &mut tx,
+            &self.alice,
+            vec![(folder_object(root), "owner", account_of(&self.alice))],
+        )
+        .await;
+        tx.commit().await.unwrap();
+        (space, root)
     }
 
     async fn trash(&self, id: Uuid) {
@@ -286,6 +325,32 @@ async fn upload_publishes_one_created_event_with_blake3() {
     assert_eq!(data["space"], world.space.to_string());
     assert_eq!(data["parent"], format!("stube:files:folder:{}", world.root));
     assert!(data["content_version"].as_i64().unwrap() >= 1);
+
+    // The event names its space's collection with the state *after* the change (D10).
+    let event = created[0].clone();
+    let collection = event.collection.clone().expect("a request names a collection");
+    assert_eq!(collection, format!("files/folder:{}", world.root));
+    let state = event.collection_state.clone().expect("and its state");
+    let mut tx = begin(world.db.db(), world.household).await;
+    let set = world
+        .ctx
+        .changes()
+        .unwrap()
+        .since(
+            &mut tx,
+            &world.alice,
+            &collection,
+            &SyncState::new(state),
+            500,
+            &stube_files::changes::FilesChangeFilter::new(world.ctx.authz().unwrap()),
+        )
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert!(
+        set.created.is_empty() && set.updated.is_empty() && set.destroyed.is_empty(),
+        "the state covers the upload: {set:?}"
+    );
 }
 
 #[tokio::test]
@@ -310,6 +375,70 @@ async fn failed_move_publishes_nothing() {
     assert_eq!(world.events.published().len(), before);
     assert_eq!(world.of_type(FILE_MOVED).len(), 0);
     assert_eq!(world.of_type(FILE_CREATED).len(), 2);
+}
+
+#[tokio::test]
+async fn rename_publishes_updated_with_name_change() {
+    let world = World::new().await;
+    let id = world.upload("old.txt", b"x").await;
+
+    let body = serde_json::json!({ "name": "new.txt" }).to_string();
+    let (status, _, _) = send(
+        world.app(&world.alice),
+        Method::PATCH,
+        &format!("/api/files/v1/nodes/{id}"),
+        TOKEN,
+        &[("content-type", "application/json")],
+        Some(body.as_bytes()),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK);
+    let updated = world.data(stube_files::events::FILE_UPDATED);
+    assert_eq!(updated.len(), 1, "{:?}", world.events.published());
+    assert_eq!(updated[0]["name"], "new.txt");
+    assert_eq!(updated[0]["path"], "new.txt");
+    assert_eq!(updated[0]["changed"], serde_json::json!(["name"]));
+}
+
+#[tokio::test]
+async fn cross_space_move_publishes_for_both_collections() {
+    let world = World::new().await;
+    let id = world.upload("trip.txt", b"x").await;
+    let (_, family) = world.shared_space("Family").await;
+
+    let body =
+        serde_json::json!({ "parent": format!("stube:files:folder:{family}") }).to_string();
+    let (status, _, response) = send(
+        world.app(&world.alice),
+        Method::PATCH,
+        &format!("/api/files/v1/nodes/{id}"),
+        TOKEN,
+        &[("content-type", "application/json")],
+        Some(body.as_bytes()),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&response)
+    );
+
+    let moved = world.of_type(FILE_MOVED);
+    assert_eq!(moved.len(), 2, "{:?}", world.events.published());
+    let mut collections: Vec<String> = moved
+        .iter()
+        .map(|event| event.collection.clone().expect("a collection"))
+        .collect();
+    collections.sort();
+    let mut expected = vec![
+        format!("files/folder:{}", world.root),
+        format!("files/folder:{family}"),
+    ];
+    expected.sort();
+    assert_eq!(collections, expected);
+    assert_eq!(world.data(FILE_MOVED)[0]["changed"], serde_json::json!(["parent"]));
 }
 
 #[tokio::test]
@@ -507,8 +636,10 @@ async fn backfill_delivers_all_live_files_before_live_events() {
 async fn snapshot_excludes_trashed_files() {
     let world = World::new().await;
     let kept = world.upload("kept.jpg", b"kept").await;
-    let trashed = world.upload("gone.jpg", b"gone").await;
-    world.trash(trashed).await;
+    let photos = world.folder(world.root, "Photos").await;
+    let hash = world.storage.upload(&world.alice, b"gone", None).await;
+    world.upload_with("gone.jpg", &hash, photos).await;
+    world.trash(photos).await;
     let snapshot = world.snapshot().await;
 
     assert_eq!(snapshot.len(), 1, "{snapshot:?}");

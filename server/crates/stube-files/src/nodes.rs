@@ -404,19 +404,15 @@ async fn changed(
         fields.push("name");
     }
     let gid = data.global()?;
-    events::publish(
-        ctx,
-        tx,
-        Some(principal),
-        &data,
-        events::verb(data.kind, verb),
-        &fields,
-    )
-    .await?;
+    // Recorded before publishing, so the event's state covers its own change (D10).
+    let old_root = if moved && old_space != new_space {
+        Some(crate::changes::root_of(tx, old_space).await?)
+    } else {
+        None
+    };
     let mut by_collection: std::collections::BTreeMap<Uuid, Vec<(GlobalId, ChangeKind)>> =
         std::collections::BTreeMap::new();
-    if moved && old_space != new_space {
-        let old_root = crate::changes::root_of(tx, old_space).await?;
+    if let Some(old_root) = old_root {
         by_collection
             .entry(old_root)
             .or_default()
@@ -431,10 +427,32 @@ async fn changed(
             .or_default()
             .push((gid, ChangeKind::Updated));
     }
-    for (root, entries) in by_collection {
-        crate::changes::record(ctx, tx, root, &entries).await?;
+    for (root, entries) in &by_collection {
+        crate::changes::record(ctx, tx, *root, entries).await?;
     }
-    Ok(())
+    if let Some(old_root) = old_root {
+        // Both spaces have a client that must resync: the one that lost the file and the
+        // one that gained it (files design D10, D11).
+        events::publish_in(
+            ctx,
+            tx,
+            Some(principal),
+            &data,
+            events::verb(data.kind, verb),
+            &fields,
+            old_root,
+        )
+        .await?;
+    }
+    events::publish(
+        ctx,
+        tx,
+        Some(principal),
+        &data,
+        events::verb(data.kind, verb),
+        &fields,
+    )
+    .await
 }
 
 /// One node row held under `FOR UPDATE`.

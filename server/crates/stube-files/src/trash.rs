@@ -146,17 +146,17 @@ async fn trash_in(
     .await
     .map_err(|e| Problem::internal(&e))?;
     let kind = chain.node().kind;
-    let (root, gid) = events::node(
+    // One entry for the node itself: descendants are implied by its subtree (D11).
+    events::node(
         ctx,
         tx,
         Some(principal),
         events::verb(kind, Verb::Trashed),
+        ChangeKind::Destroyed,
         id,
         &[],
     )
     .await?;
-    // One entry for the node itself: descendants are implied by its subtree (D11).
-    crate::changes::record(ctx, tx, root, &[(gid, ChangeKind::Destroyed)]).await?;
     // Every file below a trashed folder gets its own event, in batches (D10).
     if kind == Kind::Folder {
         crate::subtree::enqueue(ctx, tx, id).await?;
@@ -430,16 +430,16 @@ async fn restore_in(
     }
     write_restore(tx, principal, id, target, target_space, &name).await?;
     swap_parent(authz, tx, principal, kind, id, old_parent, target).await?;
-    let (root, gid) = events::node(
+    events::node(
         ctx,
         tx,
         Some(principal),
         events::verb(kind, Verb::Restored),
+        ChangeKind::Created,
         id,
         &[],
     )
     .await?;
-    crate::changes::record(ctx, tx, root, &[(gid, ChangeKind::Created)]).await?;
     if kind == Kind::Folder {
         crate::subtree::enqueue(ctx, tx, id).await?;
     }

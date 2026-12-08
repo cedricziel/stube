@@ -685,16 +685,16 @@ async fn attached(
     mount_id: Uuid,
     state: &str,
 ) -> Result<(), Problem> {
-    let (root, gid) = events::node(
+    events::node(
         ctx,
         tx,
         Some(principal),
         events::FOLDER_CREATED,
+        ChangeKind::Created,
         folder_id,
         &[],
     )
     .await?;
-    crate::changes::record(ctx, tx, root, &[(gid, ChangeKind::Created)]).await?;
     events::mount(ctx, tx, events::MOUNT_CREATED, mount_id, folder_id, state).await
 }
 

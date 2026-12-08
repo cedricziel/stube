@@ -542,24 +542,20 @@ async fn published(
     id: Uuid,
     verb: Verb,
 ) -> Result<(), Problem> {
-    let changed: &[&str] = match verb {
-        Verb::Created => &[],
-        _ => &["content"],
+    let (changed, change): (&[&str], ChangeKind) = match verb {
+        Verb::Created => (&[], ChangeKind::Created),
+        _ => (&["content"], ChangeKind::Updated),
     };
-    let (root, gid) = events::node(
+    events::node(
         ctx,
         tx,
         Some(principal),
         events::verb(Kind::File, verb),
+        change,
         id,
         changed,
     )
-    .await?;
-    let kind = match verb {
-        Verb::Created => ChangeKind::Created,
-        _ => ChangeKind::Updated,
-    };
-    crate::changes::record(ctx, tx, root, &[(gid, kind)]).await
+    .await
 }
 
 /// The file a create left in the pre-settlement state: same parent and name, same blob, no
