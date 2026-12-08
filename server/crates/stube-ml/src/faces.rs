@@ -129,7 +129,9 @@ impl InferenceSet {
         );
         let mut faces = Vec::with_capacity(detections.len());
         for detection in detections {
-            let aligned = align_face(&image, &detection.landmarks_px).ok_or(FaceError::Runtime)?;
+            let Some(aligned) = align_face(&image, &detection.landmarks_px) else {
+                continue;
+            };
             let quality = face_quality(&aligned, &detection.landmarks_px);
             let face_tensor = recognizer_tensor(&aligned, model.recognizer_input_mode);
             let tensor = Tensor::from_array(([1usize, 3, 112, 112], face_tensor))
