@@ -331,7 +331,6 @@ Version 1 still accepts the legacy `windows`, `order` and `focused` fields so ex
   ],
   "order": ["w_0190…"],
   "focused": "w_0190…"
-  "focused": "w_0190…"
 }
 ```
 
