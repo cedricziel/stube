@@ -13,6 +13,7 @@ use prometheus_client::metrics::counter::Counter;
 use stube_db::{Db, ModuleTxSource};
 use stube_jobs::{KindRegistry, ModuleJobs};
 use stube_sdk::contributions::AllContributions;
+use stube_sdk::household_modules::HouseholdModules;
 use stube_sdk::jobs::{EnqueueRequest, ErrorCode, JobCtx, JobHandler, JobKind, JobOutcome, Jobs};
 use stube_sdk::search::{
     EmbeddingSpace, IndexDocument, Search, SearchError, SearchMode, SearchPage, SearchQuery,
@@ -67,6 +68,9 @@ pub struct SearchService {
     pub(crate) registry: Arc<KindRegistry>,
     /// The embedding spaces each `<module>/<type>` declares, by type.
     pub(crate) sources: BTreeMap<String, Vec<EmbeddingSpace>>,
+    /// The permission each indexed object type requires for search visibility.
+    source_permissions: BTreeMap<String, String>,
+    household_modules: Arc<dyn HouseholdModules>,
     /// Rows the drain could not apply (`stube_search_index_failures_total`).
     failures: Counter,
     /// The `[search]` section: the tombstone window the purge applies.
@@ -94,10 +98,15 @@ impl SearchService {
         metrics: &SharedMetrics,
         config: &SearchConfig,
         authz: Arc<dyn stube_sdk::authz::Authz>,
+        household_modules: Arc<dyn HouseholdModules>,
     ) -> Self {
         let sources = contributions
             .get::<SearchSource>()
             .map(|(_, source)| (source.type_name.clone(), source.spaces.clone()))
+            .collect();
+        let source_permissions = contributions
+            .get::<SearchSource>()
+            .map(|(_, source)| (source.type_name.clone(), source.permission.clone()))
             .collect();
         let failures = Counter::default();
         metrics.register(
@@ -111,6 +120,8 @@ impl SearchService {
             jobs: ModuleJobs::new(CORE_ID, registry.clone()),
             registry,
             sources,
+            source_permissions,
+            household_modules,
             failures,
             config: config.clone(),
             authz,
@@ -142,6 +153,73 @@ impl SearchService {
             visible,
             self.config.exact_scan_max,
             limit,
+        )
+        .await
+    }
+
+    /// Lists the caller's visible typed objects when their set fits `prefilter_limit`.
+    /// `None` means query orchestration must authorize retrieved candidates afterward.
+    /// `types` is the already narrowed set of source types.
+    ///
+    /// # Errors
+    ///
+    /// The authorization engine or database failed.
+    pub async fn prefilter_visible_objects(
+        &self,
+        tx: &mut stube_sdk::HouseholdTx,
+        principal: &Principal,
+        types: &[String],
+    ) -> Result<Option<Vec<(String, Uuid)>>, Problem> {
+        let permissions = self.authorized_source_permissions(principal).await?;
+        crate::authz::visible_ids(
+            tx,
+            self.authz.as_ref(),
+            principal,
+            &permissions,
+            types,
+            self.config.prefilter_limit,
+        )
+        .await
+    }
+
+    /// Checks every retrieved candidate and preserves each list's ranking among visible
+    /// objects. The post-filter response is padded to the configured minimum duration.
+    ///
+    /// # Errors
+    ///
+    /// The authorization engine failed.
+    pub async fn authorize_candidates(
+        &self,
+        tx: &mut stube_sdk::HouseholdTx,
+        principal: &Principal,
+        lists: &[Vec<Candidate>],
+    ) -> Result<Vec<Vec<Candidate>>, Problem> {
+        let permissions = self.authorized_source_permissions(principal).await?;
+        crate::authz::authorize_candidates(
+            tx,
+            self.authz.as_ref(),
+            principal,
+            &permissions,
+            lists,
+            Duration::from_millis(u64::from(self.config.post_filter_floor_ms)),
+        )
+        .await
+    }
+
+    /// Returns only sources covered by `core:read`, the module's `:read` scope and
+    /// the household's current module enablement.
+    ///
+    /// # Errors
+    ///
+    /// The caller lacks `core:read`, has no household, or module state lookup failed.
+    pub async fn authorized_source_permissions(
+        &self,
+        principal: &Principal,
+    ) -> Result<BTreeMap<String, String>, Problem> {
+        crate::scopes::authorized_source_permissions(
+            principal,
+            self.household_modules.as_ref(),
+            &self.source_permissions,
         )
         .await
     }
@@ -1052,6 +1130,7 @@ mod tests {
                 &SharedMetrics::default(),
                 &SearchConfig::default(),
                 Arc::new(crate::testing::Grants::default()),
+                Arc::new(crate::testing::EnabledModules::for_sources(&contributions)),
             ));
             Self {
                 test_db,

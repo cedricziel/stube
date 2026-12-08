@@ -24,6 +24,7 @@ pub fn migrations() -> MigrationSource {
     MigrationSource::core("search", &MIGRATIONS)
 }
 
+mod authz;
 pub mod config;
 mod delete;
 mod document;
@@ -32,6 +33,7 @@ pub mod language;
 mod purge;
 pub mod query;
 mod rank;
+mod scopes;
 mod semantic;
 pub mod settings;
 pub mod spaces;
