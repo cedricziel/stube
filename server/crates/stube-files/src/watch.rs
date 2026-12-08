@@ -59,6 +59,9 @@ struct Armed {
     /// Directories an event touched, by attachment and directory, waiting for the next
     /// drain; the value is the revision the directory was recorded at.
     pending: BTreeMap<(HouseholdId, Uuid), BTreeMap<String, u64>>,
+    /// The revision an attachment's oldest pending record arrived at, kept while any
+    /// record waits so a busy attachment cannot be starved by later records.
+    oldest: BTreeMap<(HouseholdId, Uuid), u64>,
     /// The next revision a record gets.
     revision: u64,
     /// The sequence of platform failures, by attachment; an attempt compares the value it
@@ -223,6 +226,7 @@ fn degrade(ctx: Option<&ModuleCtx>, mount: Uuid, config_id: &str, error: &notify
             .filter_map(|key| guard.watchers.remove(&key))
             .collect();
         guard.pending.retain(|(_, owner), _| *owner != mount);
+        guard.oldest.retain(|(_, owner), _| *owner != mount);
         // Every platform failure advances the sequence under this same lock, so an
         // attempt that started before it can detect that its startup failed.
         let failure = guard.failures.values().copied().max().unwrap_or(0) + 1;
@@ -348,6 +352,7 @@ pub fn disarm(household: HouseholdId) {
             .copied()
             .collect();
         guard.pending.retain(|(owner, _), _| *owner != household);
+        guard.oldest.retain(|(owner, _), _| *owner != household);
         keys.into_iter()
             .filter_map(|key| guard.watchers.remove(&key))
             .collect::<Vec<_>>()
@@ -485,10 +490,12 @@ impl Debounce {
         let mut guard = armed().lock().unwrap_or_else(PoisonError::into_inner);
         guard.revision += 1;
         let revision = guard.revision;
-        let dirs = guard
-            .pending
-            .entry((self.household, self.mount))
-            .or_default();
+        let key = (self.household, self.mount);
+        let empty = guard.pending.get(&key).is_none_or(BTreeMap::is_empty);
+        if empty {
+            guard.oldest.insert(key, revision);
+        }
+        let dirs = guard.pending.entry(key).or_default();
         if dir.is_empty() {
             dirs.clear();
             dirs.insert(String::new(), revision);
@@ -550,11 +557,17 @@ pub fn pending(household: HouseholdId) -> Vec<(Uuid, String, u64)> {
         if entries.is_empty() {
             continue;
         }
-        let oldest = entries
-            .iter()
-            .map(|(_, revision)| *revision)
-            .min()
-            .unwrap_or(0);
+        let oldest = guard
+            .oldest
+            .get(&(household, mount))
+            .copied()
+            .unwrap_or_else(|| {
+                entries
+                    .iter()
+                    .map(|(_, revision)| *revision)
+                    .min()
+                    .unwrap_or(0)
+            });
         let revision = entries
             .iter()
             .map(|(_, revision)| *revision)
@@ -597,6 +610,7 @@ pub fn forget(household: HouseholdId, scans: &[(Uuid, String, u64)]) {
         });
         if dirs.is_empty() {
             guard.pending.remove(&(household, *mount));
+            guard.oldest.remove(&(household, *mount));
         }
     }
 }
@@ -609,7 +623,15 @@ fn record_local(pending: &mut BTreeMap<String, Instant>, dir: &str, now: Instant
         pending.insert(String::new(), now);
         return;
     }
-    if pending.len() >= MAX_DIRS && !pending.keys().any(|above| is_below(dir, above)) {
+    // A covering ancestor (including the root marker) absorbs the change: refresh its
+    // timestamp instead of adding a descendant, so the map stays bounded.
+    if let Some(above) = pending.keys().find(|above| is_below(dir, above)).cloned()
+        && let Some(at) = pending.get_mut(&above)
+    {
+        *at = now;
+        return;
+    }
+    if pending.len() >= MAX_DIRS {
         pending.clear();
         pending.insert(String::new(), now);
         return;
@@ -776,6 +798,41 @@ mod tests {
         debounce.observe(&created, &mut pending);
         assert_eq!(pending.keys().next().map(String::as_str), Some("a"));
         disarm(debounce.household);
+    }
+
+    #[test]
+    fn the_oldest_pending_attachment_goes_first() {
+        let household = HouseholdId::new();
+        let (first, second) = (Uuid::now_v7(), Uuid::now_v7());
+        let debounce = |mount| Debounce {
+            household,
+            mount,
+            root: PathBuf::from("/m"),
+        };
+        debounce(first).record("a");
+        debounce(second).record("a");
+        // The first attachment records again; its oldest pending revision still orders it
+        // ahead of the one that recorded later, so repeated records cannot starve it.
+        debounce(first).record("b");
+        let scans = pending(household);
+        assert_eq!(scans.len(), 2);
+        assert_eq!(scans[0].0, first, "the older record is served first");
+        disarm(household);
+    }
+
+    #[test]
+    fn the_local_map_stays_bounded_after_the_root_fallback() {
+        let mut pending = BTreeMap::new();
+        let now = Instant::now();
+        for index in 0..(MAX_DIRS + 5) {
+            record_local(&mut pending, &format!("dir{index}"), now);
+        }
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending.keys().next().map(String::as_str), Some(""));
+        for index in 0..(MAX_DIRS + 5) {
+            record_local(&mut pending, &format!("dir{index}/deep"), now);
+        }
+        assert_eq!(pending.len(), 1, "the root marker absorbs descendants");
     }
 
     #[test]
