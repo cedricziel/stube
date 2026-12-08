@@ -232,6 +232,24 @@ mod tests {
         app_with(Vec::new(), &stube_sdk::ModulesConfig::default())
     }
 
+    /// The compiled-in modules must resolve against the capabilities this binary
+    /// provides; a module declaring one it does not provide would abort startup.
+    #[cfg(feature = "photos")]
+    #[test]
+    fn compiled_in_photos_resolves_with_the_core() {
+        let (registry, _) = server::registry_with_core(
+            vec![Box::new(stube_photos::Photos)],
+            stube_blobs::BlobsConfig::default().max_upload_size.0,
+        )
+        .unwrap();
+
+        let order = registry
+            .resolve(&stube_sdk::ModulesConfig::default())
+            .unwrap();
+
+        assert_eq!(order.ids().collect::<Vec<_>>(), ["core", "photos"]);
+    }
+
     #[tokio::test]
     async fn discovery_document_lists_enabled_modules() {
         let app = app_with(vec![Box::new(Files)], &stube_sdk::ModulesConfig::default());

@@ -89,6 +89,8 @@ for module in doc["modules"]:
     assert isinstance(module["protocols"], list), module
 # Files is compiled in by default (the `files` feature).
 assert any(m["id"] == "files" for m in doc["modules"]), doc
+# Photos is compiled in by default (the `photos` feature).
+assert any(m["id"] == "photos" for m in doc["modules"]), doc
 print("discovery ok:", doc)
 '
 grep -qi '^cache-control: public, max-age=300' "$work/discovery-headers"

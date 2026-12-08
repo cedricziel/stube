@@ -1,0 +1,36 @@
+//! The Photos module (photos design D1): a household photo and video library over the
+//! bytes Files holds. It stores metadata, never originals, and reads every original
+//! through the core's content service (design D2).
+
+pub mod config;
+pub mod manifest;
+
+use stube_sdk::{BoxFuture, Manifest, Module, ModuleCtx, ModuleError};
+
+pub use config::PhotosConfig;
+pub use manifest::MODULE_ID;
+
+/// The Photos module.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Photos;
+
+impl Module for Photos {
+    fn manifest(&self) -> Manifest {
+        manifest::manifest()
+    }
+
+    fn validate_config(&self, section: &serde_json::Value) -> Result<(), ModuleError> {
+        PhotosConfig::parse(section)?.validate()
+    }
+
+    fn start(&self, ctx: ModuleCtx) -> BoxFuture<'_, Result<(), ModuleError>> {
+        Box::pin(async move {
+            let config: PhotosConfig = ctx.config().map_err(|e| ModuleError(e.to_string()))?;
+            // Warnings wait for `start`: logging is not set up while the server loads.
+            for warning in config.tool_warnings() {
+                tracing::warn!(module = MODULE_ID, "{warning}");
+            }
+            Ok(())
+        })
+    }
+}

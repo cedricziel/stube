@@ -1,0 +1,79 @@
+//! The Photos manifest (design D1).
+
+use stube_sdk::{Capability, Manifest};
+
+/// The module id, also the `<module>` segment of the global IDs Photos mints.
+pub const MODULE_ID: &str = "photos";
+
+/// The object types whose content Photos reads through the core's content service: every
+/// original, managed or on an external mount (design D2).
+pub const CONTENT_READS: &[&str] = &["files/file"];
+
+/// The `photos` manifest.
+#[must_use]
+pub fn manifest() -> Manifest {
+    Manifest::new(MODULE_ID, env!("CARGO_PKG_VERSION"))
+        .contract("^1")
+        .content_reads(CONTENT_READS)
+        .capabilities(&[
+            Capability::Db,
+            Capability::Blobs,
+            Capability::Events,
+            Capability::Mcp,
+            Capability::Authz,
+            Capability::Scratch,
+        ])
+        .default_enabled(true)
+        .secret_keys(&[])
+}
+
+#[cfg(test)]
+mod tests {
+    use stube_sdk::{ModulesConfig, Registry};
+
+    use super::*;
+    use crate::Photos;
+
+    #[test]
+    fn declares_expected_capabilities() {
+        let manifest = manifest();
+
+        assert_eq!(manifest.id, "photos");
+        assert_eq!(manifest.version, env!("CARGO_PKG_VERSION"));
+        assert_eq!(manifest.contract, "^1");
+        assert!(manifest.default_enabled);
+        assert_eq!(manifest.requires, [""; 0]);
+        assert_eq!(manifest.protocols, [""; 0]);
+        assert_eq!(manifest.secret_keys, [""; 0]);
+        // Every original is read through the content service, never by referencing the
+        // file's blob (design D2).
+        assert_eq!(manifest.content_reads, CONTENT_READS);
+        // Readings and edits arrive as Files events, so Photos never needs outbound
+        // mail, notifications or HTTP hosts.
+        assert_eq!(
+            manifest.capabilities,
+            [
+                Capability::Db,
+                Capability::Blobs,
+                Capability::Events,
+                Capability::Mcp,
+                Capability::Authz,
+                Capability::Scratch,
+            ]
+        );
+    }
+
+    #[test]
+    fn registry_accepts_photos_module() {
+        let manifest = manifest();
+        let mut registry = Registry::default();
+        for capability in manifest.capabilities {
+            registry.provide(*capability);
+        }
+        registry.register(Box::new(Photos)).unwrap();
+
+        let order = registry.resolve(&ModulesConfig::default()).unwrap();
+
+        assert_eq!(order.ids().collect::<Vec<_>>(), [MODULE_ID]);
+    }
+}
