@@ -306,6 +306,11 @@ fn alt_text(node: &Node) -> Option<String> {
         .iter()
         .filter(|child| child.ns == ns::RDF && child.local == "li")
         .collect();
+    if items.is_empty() {
+        // Some writers put the text directly in `dc:description`, without an alt.
+        let text = clean(&list.text);
+        return (!text.is_empty()).then_some(text);
+    }
     let item = items
         .iter()
         .find(|item| item.attribute(ns::XML, "lang").as_deref() == Some("x-default"))
@@ -672,6 +677,19 @@ mod tests {
                 height: 0.2
             }
         );
+    }
+
+    #[test]
+    fn reads_description_without_alt() {
+        let packet = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF
+          xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+          <rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/">
+            <dc:description>Plain caption</dc:description>
+          </rdf:Description></rdf:RDF></x:xmpmeta>"#;
+
+        let metadata = parse(packet.as_bytes()).unwrap();
+
+        assert_eq!(metadata.description.as_deref(), Some("Plain caption"));
     }
 
     #[test]
