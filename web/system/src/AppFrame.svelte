@@ -3,6 +3,7 @@
   generics="S extends { readonly path: string; readonly label: string }"
 >
   import type { ModuleContext } from "@stube/sdk";
+  import { tokens } from "@stube/tokens";
   import type { Snippet } from "svelte";
 
   let {
@@ -20,6 +21,23 @@
     children: Snippet;
   } = $props();
 
+  let container: HTMLElement;
+  let narrow = $state(false);
+
+  $effect(() => {
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry)
+        narrow =
+          entry.contentRect.width <
+          Number.parseFloat(tokens.light["breakpoint-compact"]);
+    });
+    observer.observe(container);
+    return () => {
+      observer.disconnect();
+    };
+  });
+
   function go(event: MouseEvent, section: S): void {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
       return;
@@ -28,30 +46,37 @@
   }
 </script>
 
-<div class="frame">
-  <nav aria-label={label}>
-    <ul>
-      {#each sections as section (section.path)}
-        <li>
-          <a
-            href={ctx.basePath + section.path}
-            aria-current={section === current ? "page" : undefined}
-            onclick={(event) => {
-              go(event, section);
-            }}
-          >
-            {section.label}
-          </a>
-        </li>
-      {/each}
-    </ul>
-  </nav>
-  <div class="content">
-    {@render children()}
+<div class="frame-container" bind:this={container}>
+  <div class="frame" class:compact={narrow}>
+    <nav aria-label={label}>
+      <ul>
+        {#each sections as section (section.path)}
+          <li>
+            <a
+              href={ctx.basePath + section.path}
+              aria-current={section === current ? "page" : undefined}
+              onclick={(event) => {
+                go(event, section);
+              }}
+            >
+              {section.label}
+            </a>
+          </li>
+        {/each}
+      </ul>
+    </nav>
+    <div class="content">
+      {@render children()}
+    </div>
   </div>
 </div>
 
 <style>
+  .frame-container {
+    block-size: 100%;
+    inline-size: 100%;
+  }
+
   .frame {
     display: grid;
     grid-template-columns: minmax(10rem, 14rem) 1fr;
@@ -107,5 +132,26 @@
 
   .content > :global(h2:first-child) {
     margin-block: 0 var(--space-4);
+  }
+
+  .frame.compact {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .frame.compact nav {
+    border-block-end: 1px solid var(--line);
+    border-inline-end: 0;
+    max-block-size: min(12rem, 35%);
+  }
+
+  .frame.compact ul {
+    display: flex;
+    flex-wrap: wrap;
+  }
+
+  .frame.compact .content {
+    min-inline-size: 0;
+    padding: var(--space-4);
   }
 </style>

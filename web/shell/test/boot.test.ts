@@ -9,6 +9,9 @@ function env(
 ) {
   const calls: string[] = [];
   const stored = new Map<string, string>();
+  const windowStorage = new Map<string, string>([
+    ["stube-window-layout:v1:account-a:home", "layout"],
+  ]);
   const assign = vi.fn<(url: string) => void>();
   const e: BootEnv = {
     fetch: (input, init) => {
@@ -25,9 +28,18 @@ function env(
       getItem: (key) => stored.get(key) ?? null,
       setItem: (key, value) => stored.set(key, value),
     },
+    windowStorage: {
+      getItem: (key) => windowStorage.get(key) ?? null,
+      setItem: (key, value) => windowStorage.set(key, value),
+      removeItem: (key) => windowStorage.delete(key),
+      key: (index) => [...windowStorage.keys()][index] ?? null,
+      get length() {
+        return windowStorage.size;
+      },
+    },
     now: () => now,
   };
-  return { env: e, calls, assign, stored };
+  return { env: e, calls, assign, stored, windowStorage };
 }
 
 const json = (body: unknown) => () => Response.json(body);
@@ -48,6 +60,12 @@ describe("boot", () => {
       "/bff/login?return_to=%2Fapp%2Ffiles%2Ffolder%2Fstube%3Afiles%3Afolder%3A0190%3Fview%3Dgrid%23top",
     );
     expect(t.calls).toEqual(["/bff/session"]);
+  });
+
+  it("clears_tab_windows_when_the_signed_in_session_is_missing", async () => {
+    const t = env({ "/bff/session": unauthenticated }, "https://stube.test/");
+    await boot(t.env);
+    expect(t.windowStorage.size).toBe(0);
   });
 
   it("keeps_root_notification_query", async () => {

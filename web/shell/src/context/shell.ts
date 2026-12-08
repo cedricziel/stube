@@ -23,8 +23,10 @@ import { openDeepLink } from "../desktop/deeplink.ts";
 import { SYSTEM_MODULES } from "../system.ts";
 import {
   type DesktopState,
+  type WindowLayoutStorage,
   defaultState,
   loadDesktop,
+  loadWindowLayout,
   Persistence,
   type PersistenceOptions,
   restoreDesktop,
@@ -32,6 +34,8 @@ import {
 
 export interface ShellEnv {
   readonly fetch: (input: string, init?: RequestInit) => Promise<Response>;
+  readonly windowStorage: WindowLayoutStorage;
+  readonly compact: boolean;
   /** The system settings; the stored desktop preferences go on top once loaded. */
   readonly theme: ShellTheme;
   readonly openPopup: (url: string) => { readonly closed: boolean } | null;
@@ -77,7 +81,12 @@ export interface Shell {
 
 export function createShell(booted: Booted, env: ShellEnv): Shell {
   const toasts = new Toasts();
-  const windows = new Windows({ area: env.area, newId: env.newId, toasts });
+  const windows = new Windows({
+    area: env.area,
+    compact: env.compact,
+    newId: env.newId,
+    toasts,
+  });
   const modules = () => booted.manifest.modules;
   /** What windows can show: modules and system apps. */
   const openable = () => [...booted.manifest.modules, ...SYSTEM_MODULES];
@@ -160,7 +169,7 @@ export function createShell(booted: Booted, env: ShellEnv): Shell {
   const appearance: ShellAppearance = {
     current: () => appearanceOf(desktop ?? defaultState(modules())),
     get saved() {
-      return persistence !== null;
+      return persistence?.savesPreferences ?? false;
     },
     set(change) {
       desktop = withAppearance(desktop ?? defaultState(modules()), change);
@@ -180,6 +189,7 @@ export function createShell(booted: Booted, env: ShellEnv): Shell {
     reload: env.reload,
     assign: env.assign,
     mayLeave: () => windows.mayLeave(),
+    windowStorage: env.windowStorage,
   });
 
   return {
@@ -204,8 +214,29 @@ export function createShell(booted: Booted, env: ShellEnv): Shell {
         : ctx;
     },
     async loadDesktop() {
-      const stored = await loadDesktop(api);
-      if (!stored) return (desktop = defaultState(modules()));
+      const windowSession = {
+        storage: env.windowStorage,
+        accountId: session.account_id,
+        householdId: session.household_id,
+      };
+      const stored = await loadDesktop(api, { session: windowSession });
+      if (!stored) {
+        desktop = {
+          ...defaultState(modules()),
+          ...loadWindowLayout(windowSession),
+        };
+        restoreDesktop(windows, desktop, openable());
+        persistence = new Persistence({
+          api,
+          windows,
+          state: desktop,
+          document: env.document,
+          session: windowSession,
+          savePreferences: false,
+        });
+        persistence.start();
+        return desktop;
+      }
       desktop = stored;
       env.theme.prefer(stored.preferences);
       restoreDesktop(windows, stored, openable());
@@ -214,8 +245,8 @@ export function createShell(booted: Booted, env: ShellEnv): Shell {
         windows,
         state: stored,
         document: env.document,
+        session: windowSession,
       });
-      persistence.paused = windows.compact;
       persistence.start();
       return stored;
     },
@@ -225,10 +256,6 @@ export function createShell(booted: Booted, env: ShellEnv): Shell {
     setCompact(value) {
       if (value === windows.compact) return;
       windows.setCompact(value);
-      if (!persistence) return;
-      persistence.paused = value;
-      // What changed on the phone, such as windows opened there, is saved now.
-      if (!value) void persistence.save();
     },
     async openLocation(href) {
       pendingLink = returnTarget(href);

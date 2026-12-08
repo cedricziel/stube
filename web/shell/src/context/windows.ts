@@ -38,6 +38,7 @@ export interface OpenOptions {
 
 export interface WindowsOptions {
   readonly area: wm.Size;
+  readonly compact?: boolean;
   /** `w_<uuidv7>`. */
   newId(): string;
   readonly toasts: Toasts;
@@ -86,7 +87,11 @@ export class Windows {
   /** Modules that left the manifest; their new windows open turned off. */
   readonly #turnedOff = new Set<string>();
   readonly #listeners = new Map<string, Listeners>();
-  #compact = false;
+  #compact: boolean;
+  #resizeRestore: {
+    readonly area: wm.Size;
+    readonly windows: readonly wm.WindowState[];
+  } | null = null;
   #replacing = false;
   readonly #changes = new Set<() => void>();
   /** Last reported `[focused, state]` per window, to fire `onStateChange` only on change. */
@@ -103,11 +108,20 @@ export class Windows {
   constructor(options: WindowsOptions) {
     this.#options = options;
     this.#desktop = wm.createDesktop(options.area);
+    this.#compact = options.compact ?? false;
   }
 
   get desktop(): wm.Desktop {
     this.#track();
     return this.#desktop;
+  }
+
+  /** The unclamped geometry used for tab-session persistence during a viewport shrink. */
+  get layoutDesktop(): wm.Desktop {
+    const saved = this.#resizeRestore;
+    return saved
+      ? { ...this.#desktop, area: saved.area, windows: saved.windows }
+      : this.#desktop;
   }
 
   get(id: string): WindowEntry | undefined {
@@ -217,7 +231,29 @@ export class Windows {
       });
     }
     const { area } = this.#desktop;
-    this.#setDesktop(wm.setArea({ area, windows }, area));
+    const restored = { area, windows };
+    this.#setDesktop(this.#compact ? restored : wm.setArea(restored, area));
+  }
+
+  /** Applies a viewport resize while retaining the geometry to restore when the area grows. */
+  resizeArea(area: wm.Size): void {
+    if (this.#compact) return;
+    let base = this.#desktop;
+    const saved = this.#resizeRestore;
+    if (
+      saved &&
+      area.width >= saved.area.width &&
+      area.height >= saved.area.height
+    ) {
+      base = { ...base, area: saved.area, windows: saved.windows };
+      this.#resizeRestore = null;
+    } else if (
+      !saved &&
+      (area.width < base.area.width || area.height < base.area.height)
+    ) {
+      this.#resizeRestore = { area: base.area, windows: base.windows };
+    }
+    this.#setDesktop(wm.setArea(base, area), false);
   }
 
   focus(id: string): void {
@@ -366,6 +402,17 @@ export class Windows {
 
   setCompact(compact: boolean): void {
     if (compact === this.#compact) return;
+    if (compact && !this.#resizeRestore) {
+      this.#resizeRestore = {
+        area: this.#desktop.area,
+        windows: this.#desktop.windows,
+      };
+    } else if (!compact && !this.#resizeRestore) {
+      this.#resizeRestore = {
+        area: geometryExtent(this.#desktop.windows),
+        windows: this.#desktop.windows,
+      };
+    }
     this.#compact = compact;
     // Window handles report the new presentation through their state listeners.
     for (const listeners of this.#listeners.values())
@@ -431,8 +478,9 @@ export class Windows {
     this.#emit();
   }
 
-  #setDesktop(desktop: wm.Desktop): void {
+  #setDesktop(desktop: wm.Desktop, clearResizeRestore = true): void {
     this.#desktop = desktop;
+    if (clearResizeRestore) this.#resizeRestore = null;
     // Focusing another window ends a keyboard move or resize where it is.
     if (this.#adjust && wm.focused(desktop)?.id !== this.#adjust.id)
       this.#adjust = null;
@@ -450,4 +498,17 @@ export class Windows {
   #emit(): void {
     for (const cb of this.#changes) cb();
   }
+}
+
+function geometryExtent(windows: readonly wm.WindowState[]): wm.Size {
+  return windows.reduce(
+    (area, window) => {
+      const rect = window.snapped?.restore ?? window.rect;
+      return {
+        width: Math.max(area.width, rect.x + rect.width),
+        height: Math.max(area.height, rect.y + rect.height),
+      };
+    },
+    { width: 1, height: 1 },
+  );
 }

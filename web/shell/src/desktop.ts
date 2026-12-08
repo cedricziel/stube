@@ -21,6 +21,8 @@ export async function startDesktop(
 ): Promise<void> {
   const shell = createShell(booted, {
     fetch: (input, init) => fetch(input, init),
+    windowStorage: sessionStorage,
+    compact: window.matchMedia(COMPACT_MEDIA).matches,
     theme,
     openPopup: (url) => window.open(url, "stube-sign-in", "popup"),
     channel: (name) => new BroadcastChannel(name),

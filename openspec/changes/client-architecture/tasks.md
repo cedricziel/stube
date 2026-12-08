@@ -311,3 +311,12 @@ Requires: files group 33 ("Core: content reads declaration and `read_for`")
 
 - [ ] 41.1 `content_reads` on each module entry of the UI manifest; prove with failing tests `tests/ui_manifest.rs::lists_content_reads_from_module_manifest` and `tests/ui_manifest.rs::content_reads_empty_when_undeclared`.
 - [ ] 41.2 The household Apps admin shows each app's `content_reads` as the apps whose content it may read; prove with failing tests `admin/apps.test.ts::shows_content_reads_of_photos` and `admin/apps.test.ts::no_content_line_when_empty`.
+
+## 42. Tab-scoped desktop layout and responsive system navigation
+
+Requires: client-architecture group 11 ("Desktop state"); client-architecture group 30 ("Settings app"); client-architecture group 31 ("Admin app: household")
+
+- [x] 42.1 Split window layout into signed-in tab session state and keep dock/appearance preferences account-persistent; prove with failing tests `persist.test.ts::layout_is_scoped_to_tab_and_identity_and_survives_reload`, `persist.test.ts::legacy_server_layout_is_ignored`, `persist.test.ts::server_persists_only_dock_and_appearance`, `account-menu.test.ts::sign_out_clears_session_layout`, and `boot.test.ts::clears_tab_windows_when_the_signed_in_session_is_missing`.
+- [x] 42.2 Restore desktop geometry after temporary viewport clamps and across wide→narrow→wide changes; prove with failing tests `context.test.ts::desktop_geometry_returns_after_narrow_resize` and `persist.test.ts::viewport_clamp_does_not_replace_tab_geometry`.
+- [x] 42.3 Adapt shared Admin/Settings navigation to the app window width while preserving its navigation landmark, current-page state and keyboard access; prove with failing browser tests `browser/admin-layout.test.ts::navigation_uses_full_window_width_when_narrow` and `browser/admin-layout.test.ts::navigation_stays_keyboard_accessible_when_narrow`.
+- [x] 42.4 Run `make web-check`, `openspec validate`, and the project `verify` skill; record the exact tested commit in the PR.

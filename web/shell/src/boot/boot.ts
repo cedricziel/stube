@@ -3,12 +3,17 @@
  * from either sends the browser to sign-in with the current deep link as the return target.
  */
 import type { Manifest, Session } from "./types.ts";
+import {
+  clearWindowLayouts,
+  type WindowLayoutStorage,
+} from "../desktop/persist.ts";
 
 export interface BootEnv {
   fetch(input: string, init?: RequestInit): Promise<Response>;
   readonly location: { readonly href: string; assign(url: string): void };
   /** Remembers the last sign-in redirect across it (session storage). */
   readonly storage: Pick<Storage, "getItem" | "setItem">;
+  readonly windowStorage: WindowLayoutStorage;
   now(): number;
 }
 
@@ -71,6 +76,7 @@ export async function boot(env: BootEnv): Promise<Booted | null> {
       ? SIGNED_OUT
       : await getJson<Manifest>(env, "/api/v1/ui/manifest");
   if (session === SIGNED_OUT || manifest === SIGNED_OUT) {
+    clearWindowLayouts(env.windowStorage);
     const last = Number(env.storage.getItem(REDIRECT_KEY));
     if (env.now() - last < REDIRECT_LOOP_MS)
       throw new BootError(

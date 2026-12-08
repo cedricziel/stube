@@ -32,7 +32,7 @@
     const observer = new ResizeObserver(([entry]) => {
       if (!entry || compact) return;
       const { width, height } = entry.contentRect;
-      windows.update((d) => wm.setArea(d, { width, height }));
+      windows.resizeArea({ width, height });
     });
     observer.observe(area);
     return () => {

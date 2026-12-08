@@ -2,7 +2,7 @@
 
 ## Purpose
 
-The web desktop is the one place where people use Stube in a browser: a windowed desktop with a dock and launcher, several apps open at once, a layout that is kept per account, and a compact one-app-at-a-time mode on phones.
+The web desktop is the one place where people use Stube in a browser: a windowed desktop with a dock and launcher, several apps open at once, window layout kept per tab and signed-in identity for the tab's session, account-persistent dock and appearance preferences, and a compact one-app-at-a-time mode on phones.
 
 ## ADDED Requirements
 
@@ -155,24 +155,53 @@ The account menu SHALL list the households the account belongs to and SHALL swit
 - **WHEN** a member of households A and B chooses B in the account menu
 - **THEN** the session is bound to B, the page reloads, and the dock shows B's apps
 
-### Requirement: Desktop state is kept per account and household
+### Requirement: Dock and appearance preferences are kept per account and household
 
-`GET /api/v1/ui/desktop` and `PUT /api/v1/ui/desktop` SHALL read and replace the caller's desktop state (windows with app, route and geometry, stacking order, focused window, dock and appearance preferences) in the current household. Only `User` principals SHALL use them.
+`GET /api/v1/ui/desktop` and `PUT /api/v1/ui/desktop` SHALL read and replace the caller's dock and appearance preferences in the current household. Only `User` principals SHALL use them. For version 1 compatibility, the server MAY return legacy `windows`, `order` and `focused` fields; the shell SHALL ignore those fields and SHALL write them empty.
 
-#### Scenario: Restore after reload
+#### Scenario: Preferences persist across tabs and sessions
 
-- **WHEN** a member arranges three windows, waits two seconds and reloads the page
-- **THEN** the same three windows reappear with their routes, positions, sizes and stacking order
+- **WHEN** a member changes dock pins or appearance preferences and reloads or opens another tab
+- **THEN** the same preferences are loaded from the account's household desktop state
+
+### Requirement: Window layout is scoped to the signed-in tab session
+
+Open-window layout SHALL live in the current browser tab's session storage, scoped to the signed-in account and household, and SHALL survive reloads in that tab only. The shell SHALL clear that tab's layout after sign-out or when boot discovers there is no signed-in session.
+
+#### Scenario: Window layout survives reload in its tab
+
+- **WHEN** a member opens and arranges three windows, waits two seconds and reloads the same tab while signed in to the same account and household
+- **THEN** those windows reappear with their routes, positions, sizes and stacking order
+
+#### Scenario: A new tab starts with no open windows
+
+- **WHEN** a member opens the shell in a new tab in the same account and household
+- **THEN** no windows are restored in that tab while the account-persistent dock and appearance preferences are loaded
+
+#### Scenario: A different identity does not inherit tab layout
+
+- **WHEN** the current tab signs in to another account or switches households
+- **THEN** it starts with no windows from the previous identity
+
+#### Scenario: Sign-out starts a clean tab session
+
+- **WHEN** a member signs out and signs in again in the same tab
+- **THEN** no windows from the previous signed-in session are restored
+
+#### Scenario: Legacy server layout is ignored
+
+- **WHEN** the server returns a version 1 desktop state containing windows saved by an older shell
+- **THEN** the shell restores no windows from that response and continues to load its tab-scoped layout
 
 #### Scenario: Nothing stored yet
 
 - **WHEN** a member who never saved a desktop calls `GET /api/v1/ui/desktop`
 - **THEN** the response is 200 with no windows and the enabled apps with navigation entries pinned
 
-#### Scenario: Other household
+#### Scenario: Other household preferences
 
 - **WHEN** the member switches to household B
-- **THEN** the desktop shows B's stored state, not A's
+- **THEN** the desktop loads B's dock and appearance preferences, not A's, and starts with no windows
 
 #### Scenario: Share-link principal
 
@@ -241,9 +270,27 @@ When a household is deleted, its desktop states SHALL be deleted; when a members
 - **WHEN** household H is deleted
 - **THEN** no desktop state row of H remains after its purge
 
+### Requirement: Window geometry returns after a narrow viewport
+
+When a desktop viewport narrows and then widens in the same tab, the shell SHALL restore the window geometry saved before the temporary shrink. A temporary clamp made only to keep a title bar reachable SHALL NOT replace the tab's saved geometry.
+
+#### Scenario: Desktop width returns after a narrow resize
+
+- **WHEN** a member arranges a window on a wide viewport, narrows the same tab, then widens it again without moving or resizing the window
+- **THEN** the window returns to its prior position and size, re-clamped only if the viewport is still smaller than that geometry
+
+### Requirement: System-app navigation adapts to its window
+
+Admin and Settings navigation SHALL use the width of the app window, not the browser viewport, to choose its layout. At narrow widths the navigation SHALL use the available content width, retain its labelled navigation landmark and current-page state, and keep every destination keyboard reachable.
+
+#### Scenario: Narrow Admin window
+
+- **WHEN** Admin is open in a narrow desktop window
+- **THEN** its navigation moves above the content, uses the full window width, and remains keyboard accessible with the current section identified
+
 ### Requirement: Phones get one full-screen app at a time
 
-Below the compact breakpoint (720 CSS px) the shell SHALL show one app full screen, offer an app switcher, tray and launcher in a bottom bar, map back navigation to browser history, and neither save nor apply the desktop layout.
+Below the compact breakpoint (720 CSS px) the shell SHALL show one app full screen, offer an app switcher, tray and launcher in a bottom bar, map back navigation to browser history, and neither save nor apply desktop window geometry.
 
 #### Scenario: Phone width
 

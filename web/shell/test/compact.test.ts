@@ -124,7 +124,7 @@ describe("compact mode", () => {
     expect(ctx.window.presentation).toBe("fullscreen");
   });
 
-  it("does_not_save_desktop", async () => {
+  it("keeps_window_layout_in_the_tab_session", async () => {
     vi.useFakeTimers();
     const stored: DesktopState = {
       v: 1,
@@ -141,20 +141,18 @@ describe("compact mode", () => {
           : Response.json(stored),
       ),
     );
-    const { shell } = shellFixture(fetch);
+    const { shell, windowStorage } = shellFixture(fetch);
     shell.setCompact(true);
     await shell.loadDesktop();
     shell.windows.open(filesFixture());
     await vi.advanceTimersByTimeAsync(5000);
     expect(fetch).toHaveBeenCalledTimes(1);
+    expect(windowStorage.length).toBe(1);
 
-    // Back at desktop width, the windows opened on the phone are kept.
     shell.setCompact(false);
     await vi.advanceTimersByTimeAsync(2000);
-    expect(fetch).toHaveBeenLastCalledWith(
-      "/api/v1/ui/desktop",
-      expect.objectContaining({ method: "PUT" }),
-    );
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(shell.windows.entries()).toHaveLength(1);
   });
 
   it("appearance_saves_on_the_phone_without_the_layout", async () => {

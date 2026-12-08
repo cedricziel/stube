@@ -281,7 +281,7 @@ State lives in the shell (Svelte 5 runes) and is serialised into the desktop sta
 
 The window state machine is a pure TypeScript module (`web/shell/src/wm/`) with unit tests; Svelte components only render it.
 
-### D8. Desktop state
+### D8. Desktop preferences and tab-scoped windows
 
 ```sql
 -- core/web migration 2
@@ -296,11 +296,26 @@ SELECT core.enable_tenant_isolation('core.web_desktops');
 SELECT core.enable_instance_scope('core.web_desktops', ARRAY['SELECT','DELETE']);   -- household purge
 ```
 
-State document (JSON Schema checked by the server, `v` = 1):
+Account-persistent state document (JSON Schema checked by the server, `v` = 1):
 
 ```json
 {
   "v": 1,
+  "windows": [],
+  "order": [],
+  "focused": null,
+  "dock": { "pinned": ["files", "photos", "music"], "position": "bottom" },
+  "preferences": { "theme": "system", "contrast": "system", "motion": "system" }
+}
+```
+
+Version 1 still accepts the legacy `windows`, `order` and `focused` fields so existing rows remain readable and old clients can be retired without a migration. The shell ignores legacy window fields and writes them empty. Open windows use this tab-session document instead:
+
+```json
+{
+  "v": 1,
+  "account": "<account id>",
+  "household": "<household id>",
   "windows": [
     {
       "id": "w_0190…",
@@ -315,9 +330,7 @@ State document (JSON Schema checked by the server, `v` = 1):
     }
   ],
   "order": ["w_0190…"],
-  "focused": "w_0190…",
-  "dock": { "pinned": ["files", "photos", "music"], "position": "bottom" },
-  "preferences": { "theme": "system", "contrast": "system", "motion": "system" }
+  "focused": "w_0190…"
 }
 ```
 
@@ -326,8 +339,10 @@ State document (JSON Schema checked by the server, `v` = 1):
 - `GET /api/v1/ui/desktop`: `core:read`, `User` principals; 200 with the stored state and `ETag: "<version>"`, or 200 with the default state (pinned = enabled modules with nav entries) and no row written.
 - `PUT /api/v1/ui/desktop`: `core:write`, `User`; replaces the state and answers 204 with the new `ETag`; optional `If-Match`; `RouteMeta.idempotency = Replay`; body limit 64 KiB (413 `payload-too-large`); schema violations 400 `validation` with pointers.
 - REST-only (proposal). Per (household, account) because the module set differs per household.
-- The shell saves 2 s after the last change and on `visibilitychange` to hidden (with `fetch(..., { keepalive: true })`), unconditionally (last writer wins between tabs; layout is not worth a merge UI). Compact mode never saves (D15).
-- On load, windows of apps that are no longer in the manifest are dropped; geometry is re-clamped. When the state cannot be read, (an error, or no answer within 5 s), the shell starts with the default state and does not save for the rest of the page's life, so it never overwrites a layout it did not read. A smaller viewport re-clamps windows without saving; the next change saves the layout as shown.
+- Dock and appearance preferences save to `/api/v1/ui/desktop` 2 s after the last change and on `visibilitychange` to hidden, with `fetch(..., { keepalive: true })`; the server document always writes empty `windows` and `order` and a null `focused` value. These preferences remain per account and household.
+- The shell stores open windows in `sessionStorage` under a versioned key that includes the signed-in account and household. The browser's tab boundary scopes the layout; a same-tab reload restores it, while a new tab starts empty. A sign-out or missing session clears the tab-scoped layout. A household switch or a different account starts empty for that identity. The shell drops windows of apps no longer in the manifest.
+- When the server state cannot be read (an error, or no answer within 5 s), the shell uses defaults and does not save preferences for the rest of the page's life. An unreadable or inaccessible session layout starts empty without blocking preference loading or saving.
+- Viewport-only clamps are temporary: the shell keeps the pre-shrink geometry in the tab's session state and restores it when the same tab grows wide enough again. Compact mode leaves desktop geometry untouched; windows opened there receive their default geometry when the tab returns to desktop width.
 - Purge: subscriber on `dev.stube.core.household.deleted` deletes the household's rows (`InstanceTx`); subscriber on `dev.stube.core.membership.removed` deletes the departed account's row in that household (`HouseholdTx`).
 
 ### D9. Dock, launcher and global search
@@ -393,7 +408,7 @@ When the viewport is narrower than `size.breakpoint-compact` (720 px), checked w
 - One app is shown full screen (`window.presentation = "fullscreen"`); a bottom bar holds Home (the launcher as a full page), an app switcher listing open windows (several windows of one module are listed separately), the tray and the account menu; the mini-player host sits above the bottom bar.
 - Each app navigation pushes a history entry, so the browser and system back gestures go back inside the app and then to the switcher. On the desktop the URL reflects the focused window with `replaceState`.
 - Drag and drop between windows is unavailable; "Send to…" (D13) is the path.
-- The window layout is never saved (dock and preference changes from Settings are, with the stored layout unchanged), and its geometry is left alone: the windows it stores become the switcher list in MRU order, as open windows do when the viewport shrinks, and the phone's screen does not clamp them. Switching from compact to desktop width shows the stored layout plus windows opened in compact mode at default geometry, and saves that.
+- The server-persistent window layout is never read or written in compact mode; dock and preference changes from Settings still save. The tab-scoped layout remains available as the switcher list in MRU order, and the phone's screen does not clamp its geometry. Switching from compact to desktop width restores the saved geometry plus windows opened in compact mode at default geometry, then saves the resulting tab layout.
 - Touch targets use `size.touch-target`.
 
 ### D16. Browser sessions (BFF)
