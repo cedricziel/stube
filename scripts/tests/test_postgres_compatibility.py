@@ -49,6 +49,7 @@ class PostgresCompatibilityTests(unittest.TestCase):
     def test_restore_checks_tenant_specific_rows_and_denies_other_ids(self):
         restore = RESTORE.read_text()
         for marker in (
+            "--no-comments --exit-on-error",
             "owner_id = :'own_object'",
             "owner_id = :'other_object'",
             "title = :'own_title' AND body = :'own_body'",
