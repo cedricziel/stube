@@ -80,6 +80,8 @@ pub struct Loaded {
     mcp: stube_mcp::config::McpConfig,
     /// The embedding spaces every enabled module and query embedder declares.
     search_spaces: stube_search::Spaces,
+    /// The search service's handle, filled once the core started.
+    search: stube_search::ApiHandle,
     /// Every contributed MCP tool, by its full name.
     mcp_catalog: McpCatalog,
     /// The `OpenAPI` document the instance serves, for its enabled modules.
@@ -184,6 +186,7 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
         exports,
         authz_http,
         objects,
+        search,
     ) = handles;
     let scratch_modules: Vec<&'static str> = registry
         .manifests()
@@ -247,6 +250,7 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
         scratch,
         mcp,
         search_spaces,
+        search,
         mcp_catalog,
         openapi,
         schemas,
@@ -375,6 +379,7 @@ type CoreHandles = (
     crate::exports::ApiHandle,
     stube_authz::http::ApiHandle,
     crate::objects::ApiHandle,
+    stube_search::ApiHandle,
 );
 
 /// A registry with the core's capabilities provided and its pseudo-module registered,
@@ -390,6 +395,7 @@ pub(crate) fn registry_with_core(
     registry.provide(Capability::Events);
     registry.provide(Capability::Jobs);
     registry.provide(Capability::Mcp);
+    registry.provide(Capability::Search);
     registry.provide(Capability::Scratch);
     let identity_api = stube_identity::api::ApiHandle::default();
     let manifest = stube_web::manifest::ManifestHandle::default();
@@ -399,6 +405,7 @@ pub(crate) fn registry_with_core(
     let exports = crate::exports::ApiHandle::default();
     let authz_http = stube_authz::http::ApiHandle::default();
     let objects = crate::objects::ApiHandle::default();
+    let search = stube_search::ApiHandle::default();
     registry.register_core(Box::new(core_module(
         &identity_api,
         &manifest,
@@ -408,6 +415,7 @@ pub(crate) fn registry_with_core(
         &exports,
         &authz_http,
         &objects,
+        &search,
         blobs_max,
     )))?;
     for module in modules {
@@ -424,6 +432,7 @@ pub(crate) fn registry_with_core(
             exports,
             authz_http,
             objects,
+            search,
         ),
     ))
 }
@@ -502,6 +511,7 @@ pub(crate) fn core_module(
     exports: &crate::exports::ApiHandle,
     authz_http: &stube_authz::http::ApiHandle,
     objects: &crate::objects::ApiHandle,
+    search: &stube_search::ApiHandle,
     blobs_max: u64,
 ) -> CoreModule {
     CoreModule::new()
@@ -518,6 +528,7 @@ pub(crate) fn core_module(
         .with_part("settings", crate::settings::contribute(settings))
         .with_part("exports", crate::exports::contribute(exports))
         .with_part("objects", crate::objects::contribute(objects))
+        .with_part("search", stube_search::contribute(search))
         .with_part("mcp", stube_mcp::contribute)
         .with_tools(crate::core_module::CoreTools::new(
             identity_api.clone(),
@@ -636,6 +647,7 @@ pub async fn serve(
         openapi,
         mcp,
         search_spaces,
+        search,
         mcp_catalog,
         schemas,
         ..
@@ -735,6 +747,7 @@ pub async fn serve(
         exports.set(api.clone());
     }
     objects.set(services.objects.clone());
+    search.set(Arc::clone(&services.search));
     manifest.start(services.db.clone(), manifest_build);
     let mut started = Vec::new();
     let identity = (&core, &identity_config, (&identity_pages, &identity_api));
