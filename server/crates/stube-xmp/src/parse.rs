@@ -152,20 +152,8 @@ fn document(body: &[u8]) -> Document {
                     attach(&mut stack, &mut root, node);
                 }
             }
-            Event::Text(text) => match text.decode() {
-                Ok(text) => append(&mut stack, &text),
-                Err(cause) => {
-                    error = Some(ParseError::Malformed(cause.to_string()));
-                    break;
-                }
-            },
-            Event::CData(text) => match text.decode() {
-                Ok(text) => append(&mut stack, &text),
-                Err(cause) => {
-                    error = Some(ParseError::Malformed(cause.to_string()));
-                    break;
-                }
-            },
+            Event::Text(text) => append(&mut stack, &text.xml10_content()),
+            Event::CData(text) => append(&mut stack, &text.xml10_content()),
             Event::GeneralRef(reference) => match resolve(&reference) {
                 Ok(Some(character)) => append(&mut stack, &character.to_string()),
                 Ok(None) => {}
@@ -212,7 +200,7 @@ fn resolve(reference: &quick_xml::events::BytesRef<'_>) -> Result<Option<char>, 
     {
         return Ok(Some(character));
     }
-    let name = String::from_utf8_lossy(reference.as_ref()).into_owned();
+    let name = reference.xml10_content().into_owned();
     match quick_xml::escape::resolve_predefined_entity(&name) {
         Some(resolved) => Ok(resolved.chars().next()),
         None => Err(ParseError::Malformed(format!("unknown entity `{name}`"))),
@@ -225,12 +213,12 @@ fn element(reader: &NsReader<&[u8]>, ns: &str, start: &BytesStart<'_>) -> Result
     for attribute in start.attributes() {
         let attribute = attribute.map_err(|cause| ParseError::Malformed(cause.to_string()))?;
         let key = attribute.key;
-        if key.as_ref() == b"xmlns" || key.as_ref().starts_with(b"xmlns:") {
+        if key.as_ref() == "xmlns" || key.as_ref().starts_with("xmlns:") {
             continue;
         }
         let (resolved, local) = reader.resolver().resolve_attribute(key);
         let value = attribute
-            .decoded_and_normalized_value(quick_xml::XmlVersion::Implicit1_0, reader.decoder())
+            .normalized_value(quick_xml::XmlVersion::Implicit1_0)
             .map_err(|cause| ParseError::Malformed(cause.to_string()))?;
         attributes.push((namespace(&resolved), local_name(local), clean(&value)));
     }
@@ -246,16 +234,14 @@ fn element(reader: &NsReader<&[u8]>, ns: &str, start: &BytesStart<'_>) -> Result
 /// The URI of a resolved namespace; empty when the name has none.
 fn namespace(ns: &ResolveResult<'_>) -> String {
     match ns {
-        ResolveResult::Bound(quick_xml::name::Namespace(uri)) => {
-            String::from_utf8_lossy(uri).into_owned()
-        }
+        ResolveResult::Bound(quick_xml::name::Namespace(uri)) => (*uri).to_owned(),
         ResolveResult::Unbound | ResolveResult::Unknown(_) => String::new(),
     }
 }
 
 /// The local name of an element or attribute.
 fn local_name(name: LocalName<'_>) -> String {
-    String::from_utf8_lossy(name.as_ref()).into_owned()
+    name.as_ref().to_owned()
 }
 
 /// The first node named `namespace`/`local` at or below `node`, without descending into a

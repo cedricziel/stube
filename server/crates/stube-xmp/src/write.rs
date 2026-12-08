@@ -311,18 +311,18 @@ mod tests {
                     assert!(
                         !matches!(ns, ResolveResult::Unbound),
                         "element {:?} has no namespace",
-                        String::from_utf8_lossy(element.name().as_ref())
+                        element.name().as_ref().to_owned()
                     );
                     for attribute in element.attributes() {
                         let attribute = attribute.unwrap();
-                        if attribute.key.as_ref().starts_with(b"xmlns") {
+                        if attribute.key.as_ref().starts_with("xmlns") {
                             continue;
                         }
                         let (resolved, _) = reader.resolver().resolve_attribute(attribute.key);
                         assert!(
                             !matches!(resolved, ResolveResult::Unbound),
                             "attribute {:?} has no namespace",
-                            String::from_utf8_lossy(attribute.key.as_ref())
+                            attribute.key.as_ref().to_owned()
                         );
                     }
                 }

@@ -187,7 +187,7 @@ mod tests {
             let (ns, event) = reader.read_resolved_event().unwrap();
             match event {
                 Event::Start(element) | Event::Empty(element) => {
-                    if element.local_name().as_ref() == b"multistatus" {
+                    if element.local_name().as_ref() == "multistatus" {
                         multistatus = true;
                     }
                 }
