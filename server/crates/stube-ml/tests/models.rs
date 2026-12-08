@@ -1,4 +1,4 @@
-//! Startup verification and the test-model gate (photo-intelligence tasks 3.3 and 3.4).
+//! Model startup verification and the test-model gate.
 
 #![expect(clippy::unwrap_used, reason = "tests fail by panicking")]
 
@@ -94,4 +94,38 @@ async fn test_models_refused_by_default() {
     );
 
     assert_eq!(models::resolve(&catalog, &models, true).unwrap().len(), 1);
+}
+
+#[test]
+fn tiny_models_load_and_verify() {
+    let catalog = Catalog::parse(include_str!("models/test-models.lock")).unwrap();
+    catalog.validate().unwrap();
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/models");
+    let verified = models::verify(&root, &entries(&catalog));
+
+    for model in &catalog.models {
+        assert_eq!(
+            verified.state(&model.key),
+            ModelState::Ready,
+            "{}",
+            model.key
+        );
+        assert!(
+            model.files.iter().map(|file| file.size).sum::<u64>() < 200_000,
+            "{} exceeds the tiny-model size limit",
+            model.key
+        );
+        for file in &model.files {
+            let path = ModelSet::model_file(&root, &model.key, &file.name);
+            if path
+                .extension()
+                .is_some_and(|extension| extension.to_string_lossy().eq_ignore_ascii_case("onnx"))
+            {
+                ort::session::Session::builder()
+                    .unwrap()
+                    .commit_from_file(path)
+                    .unwrap();
+            }
+        }
+    }
 }

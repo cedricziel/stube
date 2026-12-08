@@ -30,7 +30,7 @@ Requires: core-foundation group 4 ("Manifest and registry (`stube-sdk`)").
 
 ## 4. Image and text embedding inference (`stube-ml`)
 
-- [ ] 4.1 Generate and commit the tiny test models with `tools/ml-export/tiny.py` and a test catalog; prove with failing test `tests/models.rs::tiny_models_load_and_verify`
+- [x] 4.1 Generate and commit the tiny test models with `tools/ml-export/tiny.py` and a test catalog; prove with failing test `tests/models.rs::tiny_models_load_and_verify`
 - [ ] 4.2 Decode images with limits (32 MiB, 50 MP from the header, EXIF orientation) and per-model preprocessing (resize, centre crop, normalisation constants from the catalog); prove with failing tests `preprocess::tests::bomb_rejected_before_decode`, `preprocess::tests::exif_orientation_applied`, `preprocess::tests::clip_normalisation_matches_reference_tensor`
 - [ ] 4.3 Run image towers through ONNX Runtime sessions and return L2-normalised embeddings with per-image errors; prove with failing tests `tests/http.rs::image_batch_returns_one_result_per_image`, `tests/http.rs::corrupt_image_fails_alone`, `tests/http.rs::unknown_model_is_404_problem`, `tests/http.rs::too_many_images_is_413`
 - [ ] 4.4 Tokenise with `tokenizers` from `tokenizer.json`, truncate to the context length, run text towers; prove with failing tests `tests/http.rs::text_embeddings_share_space_with_images` (tiny model fixture with a known nearest image), `tests/http.rs::empty_text_is_400_with_pointer`
