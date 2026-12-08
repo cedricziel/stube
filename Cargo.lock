@@ -4471,6 +4471,7 @@ dependencies = [
 name = "stube-search"
 version = "0.1.0"
 dependencies = [
+ "http",
  "prometheus-client",
  "serde",
  "serde_json",

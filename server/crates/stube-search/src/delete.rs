@@ -237,6 +237,7 @@ mod tests {
                 &contributions,
                 &SharedMetrics::default(),
                 &SearchConfig::default(),
+                Arc::new(crate::testing::Grants::default()),
             ));
             let handle = ApiHandle::default();
             handle.set(Arc::clone(&service));

@@ -23,6 +23,35 @@ const BUILT_IN: [(&str, &str); 17] = [
     ("tr", "turkish"),
 ];
 
+/// The configurations a household may choose, `simple` (the default) first: the distinct
+/// built-in targets plus `simple`, which discovery advertises (D8).
+pub const LANGUAGES: [&str; 16] = [
+    "simple",
+    "danish",
+    "dutch",
+    "english",
+    "finnish",
+    "french",
+    "german",
+    "hungarian",
+    "italian",
+    "norwegian",
+    "portuguese",
+    "romanian",
+    "russian",
+    "spanish",
+    "swedish",
+    "turkish",
+];
+
+/// The advertised configuration `language` names, or `None` when Stube does not support
+/// it. The names are the PostgreSQL configurations, not BCP 47 tags: a settings write
+/// takes `german`, while a document declares `de`.
+#[must_use]
+pub fn parse(language: &str) -> Option<&'static str> {
+    LANGUAGES.iter().copied().find(|known| *known == language)
+}
+
 /// The configuration `tag` maps to, or `household` when it is absent or unsupported.
 ///
 /// `household` is already a configuration name (`simple`, `english`, …).
@@ -60,6 +89,17 @@ mod tests {
         assert_eq!(configuration(Some("nb-NO"), "simple"), "norwegian");
         assert_eq!(configuration(Some("sv"), "simple"), "swedish");
         assert_eq!(configuration(Some("tr-TR"), "simple"), "turkish");
+    }
+
+    #[test]
+    fn advertises_every_built_in_configuration_and_refuses_the_rest() {
+        for (_, configuration) in BUILT_IN {
+            assert_eq!(parse(configuration), Some(configuration), "{configuration}");
+        }
+        assert_eq!(parse("simple"), Some("simple"));
+        for bad in ["", "klingon", "German", "de"] {
+            assert_eq!(parse(bad), None, "{bad}");
+        }
     }
 
     #[test]
