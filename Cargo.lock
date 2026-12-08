@@ -4980,6 +4980,7 @@ dependencies = [
  "stube-files",
  "stube-gateway",
  "stube-identity",
+ "stube-jobs",
  "stube-sdk",
  "stube-search",
  "tokio",

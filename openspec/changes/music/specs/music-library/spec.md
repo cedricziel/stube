@@ -346,7 +346,7 @@ The module SHALL contribute search sources for `music/track`, `music/album`, `mu
 
 ### Requirement: Library events
 
-The module SHALL emit `dev.stube.music.track|album|artist|playlist.created|updated|deleted` CloudEvents in the changing transaction, client-visible with read permission `view`, carrying ids and counts but no titles, with `subject_version` equal to the object's revision.
+The module SHALL emit `dev.stube.music.track|album|artist|playlist.created|updated|deleted` CloudEvents in the changing transaction, client-visible with read permission `view`, carrying ids but no titles or child counts, with `subject_version` equal to the object's revision.
 
 #### Scenario: Client notified of a new album
 
