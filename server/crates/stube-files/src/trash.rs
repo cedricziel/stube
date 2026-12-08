@@ -111,7 +111,7 @@ async fn trash_in(
     if !chain.is_live() || chain.visible(tx, &view).await?.is_none() {
         return Err(not_found());
     }
-    if chain.node().parent.is_none() || is_mount_folder(tx, id).await? {
+    if chain.node().parent.is_none() || subtree_contains_mount(tx, id).await? {
         return Err(not_trashable());
     }
     allow(authz, tx, principal, "delete", chain.node().object()).await?;
@@ -170,17 +170,24 @@ fn not_trashable() -> Problem {
     )
 }
 
-/// Whether `id` is a mount folder.
-async fn is_mount_folder(tx: &mut HouseholdTx, id: Uuid) -> Result<bool, Problem> {
-    let found: Option<i32> = sqlx::query_scalar(
-        "SELECT 1 FROM m_files.mounts \
-         WHERE household_id = core.current_household() AND folder_id = $1",
+/// Whether `id`'s subtree holds a mount folder: trashing one would leave a mount row
+/// without its folder (and purge would then delete the attached entries).
+async fn subtree_contains_mount(tx: &mut HouseholdTx, id: Uuid) -> Result<bool, Problem> {
+    sqlx::query_scalar(
+        "WITH RECURSIVE sub AS ( \
+           SELECT id, 0 AS depth FROM m_files.nodes \
+            WHERE household_id = core.current_household() AND id = $1 \
+           UNION ALL \
+           SELECT n.id, s.depth + 1 FROM sub s JOIN m_files.nodes n \
+             ON n.household_id = core.current_household() AND n.parent_id = s.id \
+            WHERE s.depth < $2) \
+         SELECT EXISTS (SELECT 1 FROM m_files.mounts m JOIN sub ON sub.id = m.folder_id)",
     )
     .bind(id)
-    .fetch_optional(tx.conn())
+    .bind(i64::try_from(crate::tree::MAX_DEPTH + 1).unwrap_or(i64::MAX))
+    .fetch_one(tx.conn())
     .await
-    .map_err(|e| Problem::internal(&e))?;
-    Ok(found.is_some())
+    .map_err(|e| Problem::internal(&e))
 }
 
 /// `GET /spaces/{space_id}/trash`.
@@ -365,15 +372,17 @@ async fn restore_in(
     let node = row(tx, id).await?;
     let kind = Kind::parse(&node.1)?;
     let (space, old_parent, stored_name) = (node.2, node.3, node.4.clone());
-    let (trashed, trash_parent): (Option<OffsetDateTime>, Option<Uuid>) = sqlx::query_as(
-        "SELECT trashed_at, trash_parent_id FROM m_files.nodes \
-         WHERE household_id = core.current_household() AND id = $1",
-    )
-    .bind(id)
-    .fetch_one(tx.conn())
-    .await
-    .map_err(|e| Problem::internal(&e))?;
-    if trashed.is_none() {
+    let (trashed, purging, trash_parent): (Option<OffsetDateTime>, bool, Option<Uuid>) =
+        sqlx::query_as(
+            "SELECT trashed_at, purging, trash_parent_id FROM m_files.nodes \
+             WHERE household_id = core.current_household() AND id = $1 FOR UPDATE",
+        )
+        .bind(id)
+        .fetch_one(tx.conn())
+        .await
+        .map_err(|e| Problem::internal(&e))?;
+    // A node whose permanent delete was accepted is already being deleted.
+    if trashed.is_none() || purging {
         return Err(not_found());
     }
     let authz = ctx.authz()?;

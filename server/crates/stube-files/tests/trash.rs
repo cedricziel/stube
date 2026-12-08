@@ -1,13 +1,17 @@
-//! Trash, restore and purge (files tasks 11.1 and 11.2, design D9).
+//! Trash, restore and purge (files tasks 11.1 to 11.3, design D9).
 
 pub mod common;
 
+use std::sync::Arc;
+
 use common::{
-    account_of, app, begin, call, context, grant, home, household, linked_file, linked_folder,
-    member, migrated, space as new_space,
+    FakeJobs, Storage, account_of, app, begin, call, context, context_with_services, grant, home,
+    household, linked_file, linked_folder, member, migrated, space as new_space,
 };
 use http::{Method, StatusCode};
+use stube_files::purge::PurgeRequest;
 use stube_sdk::authz::ObjectRef;
+use stube_sdk::scope::TxScope;
 use uuid::Uuid;
 
 fn file_gid(id: Uuid) -> String {
@@ -559,4 +563,577 @@ async fn restore_across_spaces_for_a_file_moves_space() {
             .unwrap()
     };
     assert_eq!(restored_space, other_space);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn permanent_delete_revokes_share_links() {
+    let db = migrated().await;
+    let h = household(db.db(), "A").await;
+    let alice = member(db.db(), h, "member").await;
+    let ctx = context(db.db());
+    let (space, root) = home(&ctx, &alice).await;
+    let folder = {
+        let mut tx = begin(db.db(), h).await;
+        let folder = linked_folder(&mut tx, &alice, space, root, "Linked").await;
+        tx.commit().await.unwrap();
+        folder
+    };
+    let app = app(&db, ctx, alice.clone(), "test");
+    let (status, _) = call(
+        app.clone(),
+        Method::DELETE,
+        &format!("/api/files/v1/nodes/{folder}"),
+        "test",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let link = Uuid::now_v7();
+    {
+        let mut tx = db.db().instance_tx().await.unwrap();
+        sqlx::query(
+            "INSERT INTO core.share_links (id, household_id, object_type, object_id, relation, \
+               token_hash, expires_at, created_by) \
+             VALUES ($1, $2, 'files/folder', $3, 'viewer', $4, now() + interval '1 day', $5)",
+        )
+        .bind(link)
+        .bind(h)
+        .bind(folder)
+        .bind([7u8; 32].to_vec())
+        .bind(alice.account_id().unwrap().uuid())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    let (status, body) = call(
+        app,
+        Method::DELETE,
+        &format!("/api/files/v1/trash/{folder}"),
+        "test",
+        None,
+        None,
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let (rows, revoked): (i64, i64) = {
+        let mut tx = begin(db.db(), h).await;
+        let rows = sqlx::query_scalar("SELECT count(*) FROM m_files.nodes WHERE id = $1")
+            .bind(folder)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+        let revoked = sqlx::query_scalar(
+            "SELECT count(*) FROM core.share_links WHERE id = $1 AND revoked_at IS NOT NULL",
+        )
+        .bind(link)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        (rows, revoked)
+    };
+    assert_eq!(rows, 0, "the folder row is gone");
+    assert_eq!(revoked, 1, "its share link was revoked");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn permanent_delete_without_delete_is_forbidden() {
+    let db = migrated().await;
+    let h = household(db.db(), "A").await;
+    let alice = member(db.db(), h, "member").await;
+    let bob = member(db.db(), h, "member").await;
+    let ctx = context(db.db());
+    let (space, root) = home(&ctx, &bob).await;
+    let file = {
+        let mut tx = begin(db.db(), h).await;
+        let folder = linked_folder(&mut tx, &bob, space, root, "Shared").await;
+        let file = linked_file(&mut tx, &bob, space, folder, "theirs.txt").await;
+        grant(
+            &mut tx,
+            &bob,
+            vec![(
+                ObjectRef::new("files/folder", folder),
+                "viewer",
+                account_of(&alice),
+            )],
+        )
+        .await;
+        tx.commit().await.unwrap();
+        file
+    };
+    let bob_app = app(&db, ctx.clone(), bob, "bob");
+    let (status, _) = call(
+        bob_app,
+        Method::DELETE,
+        &format!("/api/files/v1/nodes/{file}"),
+        "bob",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let alice_app = app(&db, ctx, alice, "alice");
+
+    let (status, body) = call(
+        alice_app,
+        Method::DELETE,
+        &format!("/api/files/v1/trash/{file}"),
+        "alice",
+        None,
+        None,
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["type"], "urn:stube:problem:forbidden");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn empty_trash_of_20000_nodes_returns_202_and_hides_items() {
+    let db = migrated().await;
+    let h = household(db.db(), "A").await;
+    let alice = member(db.db(), h, "member").await;
+    let jobs = Arc::new(FakeJobs::default());
+    let ctx = context_with_services(
+        db.db(),
+        Arc::new(common::FakeBlobs::default()),
+        serde_json::Value::Null,
+        jobs.clone(),
+    );
+    let (space, root) = home(&ctx, &alice).await;
+    let folder = {
+        let mut tx = begin(db.db(), h).await;
+        let folder = linked_folder(&mut tx, &alice, space, root, "Big").await;
+        let ids: Vec<Uuid> = (0..19_999).map(|_| Uuid::now_v7()).collect();
+        sqlx::query(
+            "INSERT INTO m_files.nodes (household_id, id, kind, space_id, parent_id, name, \
+               name_key, origin, blob_hash, size) \
+             SELECT core.current_household(), u, 'file', $1, $2, 'f' || u, 'f' || u, 'managed', \
+               $3, 1 FROM unnest($4::uuid[]) AS u",
+        )
+        .bind(space)
+        .bind(folder)
+        .bind([0_u8; 32].to_vec())
+        .bind(&ids)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        folder
+    };
+    let app = app(&db, ctx, alice, "test");
+    let (status, _) = call(
+        app.clone(),
+        Method::DELETE,
+        &format!("/api/files/v1/nodes/{folder}"),
+        "test",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, body) = call(
+        app.clone(),
+        Method::GET,
+        &format!("/api/files/v1/spaces/{space}/trash"),
+        "test",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["items"].as_array().unwrap().len(), 1, "{body}");
+
+    let (status, body) = call(
+        app.clone(),
+        Method::DELETE,
+        &format!("/api/files/v1/spaces/{space}/trash"),
+        "test",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    assert!(
+        body["job"]
+            .as_str()
+            .is_some_and(|job| job.starts_with("stube:core:job:"))
+    );
+
+    let (status, body) = call(
+        app,
+        Method::GET,
+        &format!("/api/files/v1/spaces/{space}/trash"),
+        "test",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["items"].as_array().unwrap().len(), 0, "{body}");
+    let purging: bool = {
+        let mut tx = begin(db.db(), h).await;
+        let purging = sqlx::query_scalar("SELECT purging FROM m_files.nodes WHERE id = $1")
+            .bind(folder)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        purging
+    };
+    assert!(purging, "the accepted root is marked purging");
+    let enqueued = jobs.enqueued();
+    assert_eq!(enqueued.len(), 1);
+    assert_eq!(enqueued[0].kind, stube_files::purge::PURGE_KIND);
+    assert_eq!(enqueued[0].payload, "{}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn permanent_delete_of_a_live_node_is_not_found() {
+    let db = migrated().await;
+    let h = household(db.db(), "A").await;
+    let alice = member(db.db(), h, "member").await;
+    let ctx = context(db.db());
+    let (space, root) = home(&ctx, &alice).await;
+    let file = {
+        let mut tx = begin(db.db(), h).await;
+        let file = linked_file(&mut tx, &alice, space, root, "live.txt").await;
+        tx.commit().await.unwrap();
+        file
+    };
+    let app = app(&db, ctx, alice, "test");
+
+    let (status, body) = call(
+        app,
+        Method::DELETE,
+        &format!("/api/files/v1/trash/{file}"),
+        "test",
+        None,
+        None,
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn restore_after_permanent_delete_is_not_found() {
+    let db = migrated().await;
+    let h = household(db.db(), "A").await;
+    let alice = member(db.db(), h, "member").await;
+    let ctx = context(db.db());
+    let (space, root) = home(&ctx, &alice).await;
+    let (folder, earlier) = {
+        let mut tx = begin(db.db(), h).await;
+        let folder = linked_folder(&mut tx, &alice, space, root, "Big").await;
+        let earlier = linked_file(&mut tx, &alice, space, folder, "earlier.txt").await;
+        let ids: Vec<Uuid> = (0..600).map(|_| Uuid::now_v7()).collect();
+        sqlx::query(
+            "INSERT INTO m_files.nodes (household_id, id, kind, space_id, parent_id, name, \
+               name_key, origin, blob_hash, size) \
+             SELECT core.current_household(), u, 'file', $1, $2, 'f' || u, 'f' || u, 'managed', \
+               $3, 1 FROM unnest($4::uuid[]) AS u",
+        )
+        .bind(space)
+        .bind(folder)
+        .bind([0_u8; 32].to_vec())
+        .bind(&ids)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        (folder, earlier)
+    };
+    let app = app(&db, ctx, alice, "test");
+    // An explicitly trashed child is accepted with the parent and hidden with it.
+    let (status, _) = call(
+        app.clone(),
+        Method::DELETE,
+        &format!("/api/files/v1/nodes/{earlier}"),
+        "test",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = call(
+        app.clone(),
+        Method::DELETE,
+        &format!("/api/files/v1/nodes/{folder}"),
+        "test",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, body) = call(
+        app.clone(),
+        Method::DELETE,
+        &format!("/api/files/v1/trash/{folder}"),
+        "test",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let (status, body) = call(
+        app.clone(),
+        Method::GET,
+        &format!("/api/files/v1/spaces/{space}/trash"),
+        "test",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["items"].as_array().unwrap().len(),
+        0,
+        "the accepted child is hidden with its parent: {body}"
+    );
+
+    let (status, body) = call(
+        app,
+        Method::POST,
+        &format!("/api/files/v1/trash/{folder}/restore"),
+        "test",
+        None,
+        Some("{}"),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn empty_trash_without_delete_is_forbidden() {
+    let db = migrated().await;
+    let h = household(db.db(), "A").await;
+    let alice = member(db.db(), h, "member").await;
+    let bob = member(db.db(), h, "member").await;
+    let ctx = context(db.db());
+    let (space, _root) = {
+        let mut tx = begin(db.db(), h).await;
+        let (space, root) = new_space(&mut tx).await;
+        grant(
+            &mut tx,
+            &bob,
+            vec![
+                (
+                    ObjectRef::new("files/folder", root),
+                    "editor",
+                    account_of(&bob),
+                ),
+                (
+                    ObjectRef::new("files/folder", root),
+                    "viewer",
+                    account_of(&alice),
+                ),
+            ],
+        )
+        .await;
+        tx.commit().await.unwrap();
+        (space, root)
+    };
+    let app = app(&db, ctx, alice, "alice");
+
+    let (status, body) = call(
+        app,
+        Method::DELETE,
+        &format!("/api/files/v1/spaces/{space}/trash"),
+        "alice",
+        None,
+        None,
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["type"], "urn:stube:problem:forbidden");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn empty_trash_retry_returns_same_job() {
+    let db = migrated().await;
+    let h = household(db.db(), "A").await;
+    let alice = member(db.db(), h, "member").await;
+    let ctx = context(db.db());
+    let (space, root) = home(&ctx, &alice).await;
+    let file = {
+        let mut tx = begin(db.db(), h).await;
+        let file = linked_file(&mut tx, &alice, space, root, "old.txt").await;
+        tx.commit().await.unwrap();
+        file
+    };
+    let app = app(&db, ctx, alice, "test");
+    let (status, _) = call(
+        app.clone(),
+        Method::DELETE,
+        &format!("/api/files/v1/nodes/{file}"),
+        "test",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let path = format!("/api/files/v1/spaces/{space}/trash");
+
+    let (first_status, first) = call(
+        app.clone(),
+        Method::DELETE,
+        &path,
+        "test",
+        Some("\"empty-1\""),
+        None,
+    )
+    .await;
+    let (second_status, second) = call(
+        app,
+        Method::DELETE,
+        &path,
+        "test",
+        Some("\"empty-1\""),
+        None,
+    )
+    .await;
+
+    assert_eq!(first_status, StatusCode::ACCEPTED, "{first}");
+    assert_eq!(second_status, first_status);
+    assert_eq!(second, first);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn trashing_a_folder_with_a_mount_is_not_trashable() {
+    let db = migrated().await;
+    let h = household(db.db(), "A").await;
+    let alice = member(db.db(), h, "member").await;
+    let ctx = context(db.db());
+    let (space, root) = home(&ctx, &alice).await;
+    let (folder, mount_folder) = {
+        let mut tx = begin(db.db(), h).await;
+        let folder = linked_folder(&mut tx, &alice, space, root, "Attached").await;
+        let mount_folder = common::folder(&mut tx, space, folder, "Music").await;
+        sqlx::query(
+            "INSERT INTO m_files.mounts (household_id, id, config_id, folder_id, state, \
+               created_by) VALUES (core.current_household(), $1, 'music', $2, 'ready', $3)",
+        )
+        .bind(Uuid::now_v7())
+        .bind(mount_folder)
+        .bind(alice.account_id().unwrap().uuid())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        (folder, mount_folder)
+    };
+    let _ = mount_folder;
+    let app = app(&db, ctx, alice, "test");
+
+    let (status, body) = call(
+        app,
+        Method::DELETE,
+        &format!("/api/files/v1/nodes/{folder}"),
+        "test",
+        None,
+        None,
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["type"], "urn:stube:problem:files:not-trashable");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn purge_job_resumes_after_crash() {
+    let db = migrated().await;
+    let h = household(db.db(), "A").await;
+    let alice = member(db.db(), h, "member").await;
+    let storage = Storage::unlimited(db.db());
+    let ctx = context_with_services(
+        db.db(),
+        storage.handle(),
+        serde_json::Value::Null,
+        Arc::new(FakeJobs::default()),
+    );
+    let (space, root) = home(&ctx, &alice).await;
+    let folder = {
+        let mut tx = begin(db.db(), h).await;
+        let folder = linked_folder(&mut tx, &alice, space, root, "Big").await;
+        let ids: Vec<Uuid> = (0..1_200).map(|_| Uuid::now_v7()).collect();
+        sqlx::query(
+            "INSERT INTO m_files.nodes (household_id, id, kind, space_id, parent_id, name, \
+               name_key, origin, blob_hash, size) \
+             SELECT core.current_household(), u, 'file', $1, $2, 'f' || u, 'f' || u, 'managed', \
+               $3, 1 FROM unnest($4::uuid[]) AS u",
+        )
+        .bind(space)
+        .bind(folder)
+        .bind([0_u8; 32].to_vec())
+        .bind(&ids)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        folder
+    };
+    let app = app(&db, ctx.clone(), alice, "test");
+    let (status, _) = call(
+        app.clone(),
+        Method::DELETE,
+        &format!("/api/files/v1/nodes/{folder}"),
+        "test",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, body) = call(
+        app,
+        Method::DELETE,
+        &format!("/api/files/v1/trash/{folder}"),
+        "test",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let scope = TxScope::for_job(h, stube_files::purge::PURGE_KIND);
+    let request = PurgeRequest { root: Some(folder) };
+
+    let done = stube_files::purge::purge_step(&ctx, &scope, &request)
+        .await
+        .unwrap();
+    let after_crash: i64 = {
+        let mut tx = begin(db.db(), h).await;
+        sqlx::query_scalar("SELECT count(*) FROM m_files.nodes WHERE parent_id = $1")
+            .bind(folder)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap()
+    };
+    assert!(!done, "one batch cannot finish 1200 nodes");
+    assert!(
+        after_crash > 0 && after_crash < 1_200,
+        "{after_crash} nodes left"
+    );
+    for _ in 0..10 {
+        if stube_files::purge::purge_step(&ctx, &scope, &request)
+            .await
+            .unwrap()
+        {
+            break;
+        }
+    }
+    let left: i64 = {
+        let mut tx = begin(db.db(), h).await;
+        sqlx::query_scalar("SELECT count(*) FROM m_files.nodes WHERE id = $1 OR parent_id = $1")
+            .bind(folder)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap()
+    };
+    assert_eq!(left, 0, "the resumed job deleted the whole subtree");
 }

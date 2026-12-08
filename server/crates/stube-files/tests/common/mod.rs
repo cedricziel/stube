@@ -25,6 +25,7 @@ use stube_gateway::{AuthzEpoch, PgChanges};
 use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
 use stube_sdk::ctx::{ModuleCtx, ModuleCtxBuilder, ModuleMetrics, SharedMetrics};
 use stube_sdk::household_modules::HouseholdModules;
+use stube_sdk::jobs::{EnqueueRequest, JobError, JobId, Jobs, ScheduleId, ScheduleRequest};
 use stube_sdk::principal::{Jti, PrincipalKind, Role, Scopes};
 use stube_sdk::scope::{HouseholdTx, TxScope, TxSource};
 use stube_sdk::sealer::{DerivedKey, KeyOps, SealError, Sealer};
@@ -224,12 +225,27 @@ pub fn context_with_section(
     blobs: Arc<dyn Blobs>,
     section: serde_json::Value,
 ) -> ModuleCtx {
+    context_with_services(db, blobs, section, Arc::new(FakeJobs::default()))
+}
+
+/// [`context_with_section`] with the settings and jobs services a job reads.
+#[must_use]
+pub fn context_with_services(
+    db: &Db,
+    blobs: Arc<dyn Blobs>,
+    section: serde_json::Value,
+    jobs: Arc<dyn Jobs>,
+) -> ModuleCtx {
     let manifest: Manifest = stube_files::Files.manifest();
     // The admin listing reports each mount path's presence as startup found it.
     if let Ok(config) = stube_files::FilesConfig::parse(&section) {
         stube_files::mounts::record_presence(&config);
     }
-    let authz: Arc<dyn Authz> = Arc::new(engine());
+    // Bound as the host binds it, so a job scope may remove the module's own objects.
+    let authz: Arc<dyn Authz> = Arc::new(stube_authz::ModuleAuthz::new(
+        Arc::new(engine()),
+        stube_files::MODULE_ID,
+    ));
     ModuleCtxBuilder::new(
         &manifest,
         section,
@@ -240,6 +256,7 @@ pub fn context_with_section(
     ))
     .service::<dyn Authz>(Capability::Authz, Arc::clone(&authz))
     .service::<dyn Blobs>(Capability::Blobs, blobs)
+    .service::<dyn Jobs>(Capability::Jobs, jobs)
     .content(Arc::new(NoContent))
     .changes(Arc::new(PgChanges::new(
         sealer(),
@@ -351,6 +368,57 @@ fn merge_patch(target: &mut serde_json::Value, patch: &serde_json::Value) {
 
 /// The bytes and media type stored under one hash.
 type Stored = BTreeMap<BlobHash, (Vec<u8>, Option<String>)>;
+
+/// Records what a handler enqueues instead of running a job service.
+#[derive(Debug, Default)]
+pub struct FakeJobs {
+    enqueued: std::sync::Mutex<Vec<EnqueueRequest>>,
+}
+
+impl FakeJobs {
+    /// The requests enqueued so far.
+    #[must_use]
+    pub fn enqueued(&self) -> Vec<EnqueueRequest> {
+        self.enqueued.lock().unwrap().clone()
+    }
+}
+
+impl Jobs for FakeJobs {
+    fn enqueue<'a>(
+        &'a self,
+        _: &'a mut HouseholdTx,
+        req: EnqueueRequest,
+    ) -> BoxFuture<'a, Result<JobId, JobError>> {
+        Box::pin(async move {
+            self.enqueued.lock().unwrap().push(req);
+            Ok(JobId::new())
+        })
+    }
+
+    fn cancel<'a>(
+        &'a self,
+        _: &'a mut HouseholdTx,
+        _: JobId,
+    ) -> BoxFuture<'a, Result<(), JobError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn upsert_schedule<'a>(
+        &'a self,
+        _: &'a mut HouseholdTx,
+        _: ScheduleRequest,
+    ) -> BoxFuture<'a, Result<ScheduleId, JobError>> {
+        Box::pin(async { Ok(ScheduleId::new()) })
+    }
+
+    fn delete_schedule<'a>(
+        &'a self,
+        _: &'a mut HouseholdTx,
+        _: &'a str,
+    ) -> BoxFuture<'a, Result<(), JobError>> {
+        Box::pin(async { Ok(()) })
+    }
+}
 
 /// Blob content held in memory, shared by every context of one test.
 #[derive(Debug, Default)]
@@ -675,6 +743,7 @@ pub fn app_with_authenticators(
     registry.provide(Capability::Db);
     registry.provide(Capability::Authz);
     registry.provide(Capability::Blobs);
+    registry.provide(Capability::Jobs);
     registry.register_core(Box::new(Core)).unwrap();
     registry.register(Box::new(stube_files::Files)).unwrap();
     let order = registry

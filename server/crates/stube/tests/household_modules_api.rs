@@ -706,6 +706,7 @@ async fn files_listing() -> (
     registry.provide(stube_sdk::Capability::Db);
     registry.provide(stube_sdk::Capability::Authz);
     registry.provide(stube_sdk::Capability::Blobs);
+    registry.provide(stube_sdk::Capability::Jobs);
     registry.provide(stube_sdk::Capability::Events);
     registry
         .register_core(Box::new(Core(handle.clone())))

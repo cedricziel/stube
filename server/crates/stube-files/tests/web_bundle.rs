@@ -1,6 +1,7 @@
 //! The Files web UI is contributed as a `WebBundle` (files task 28.4).
 
 use stube_sdk::contributions::collect;
+use stube_sdk::jobs::JobKind;
 use stube_sdk::web::WebBundle;
 use stube_sdk::{
     Capability, Contributions, Manifest, Module, ModuleError, ModulesConfig, Registry, Validators,
@@ -28,6 +29,7 @@ fn contributes_the_files_web_bundle() {
     registry.provide(Capability::Db);
     registry.provide(Capability::Authz);
     registry.provide(Capability::Blobs);
+    registry.provide(Capability::Jobs);
     registry.register_core(Box::new(Core)).unwrap();
     registry.register(Box::new(stube_files::Files)).unwrap();
     let order = registry.resolve(&ModulesConfig::default()).unwrap();
@@ -58,4 +60,28 @@ fn contributes_the_files_web_bundle() {
         "the entry `{}` is embedded",
         bundle.meta.entry
     );
+}
+
+#[test]
+fn contributes_the_purge_job() {
+    let mut registry = Registry::default();
+    registry.provide(Capability::Db);
+    registry.provide(Capability::Authz);
+    registry.provide(Capability::Blobs);
+    registry.provide(Capability::Jobs);
+    registry.register_core(Box::new(Core)).unwrap();
+    registry.register(Box::new(stube_files::Files)).unwrap();
+    let order = registry.resolve(&ModulesConfig::default()).unwrap();
+    let mut validators = Validators::new();
+    stube_gateway::register_validators(&mut validators);
+    stube_authz::validator::AuthzTypeValidator::register(&mut validators).unwrap();
+    stube_web::WebBundleValidator::register(&mut validators).unwrap();
+    let collected = collect(&order, &validators).unwrap();
+
+    let kinds: Vec<(&str, &str)> = collected
+        .contributions
+        .get::<JobKind>()
+        .map(|(module, kind)| (module, kind.kind.as_str()))
+        .collect();
+    assert!(kinds.contains(&("files", stube_files::purge::PURGE_KIND)));
 }
