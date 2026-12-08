@@ -61,7 +61,7 @@ Requires: identity group 14 ("Token verifier, revocation, introspection")
 
 Requires: identity group 17 ("Token exchange and service accounts"); identity group 21 ("`/api/v1/me` endpoints")
 
-- [ ] 9.1 `switchHousehold` by token exchange under the refresh lock; caches keyed by (server, account, household); failing tests `switch_exchanges_refresh_token_with_household`, `switch_to_left_household_keeps_current`, `caches_are_isolated_per_household`.
+[x] 9.1 `switchHousehold` by token exchange under the refresh lock; caches keyed by (server, account, household); failing tests `switch_exchanges_refresh_token_with_household`, `switch_to_left_household_keeps_current`, `caches_are_isolated_per_household`.
 - [ ] 9.2 `signOut` (revoke best effort, delete secret, clear webview cookies and cancel scheduled work via registered hooks, keep ledger, confirm before deleting caches); failing tests `sign_out_offline_deletes_secret`, `sign_out_invokes_backup_cancel_and_webview_clear_hooks`, `sign_out_keeps_backup_ledger`.
 
 ## 10. stube_core: local store and changes sync (scope `sdk`)

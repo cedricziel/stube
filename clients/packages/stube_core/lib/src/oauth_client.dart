@@ -5,6 +5,7 @@ import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 import 'package:jose_plus/jose.dart';
 
+import 'jwt_claims.dart';
 import 'openid_metadata.dart';
 import 'server.dart';
 
@@ -405,7 +406,7 @@ class OAuthClient {
         sessionId: claims.sid ?? '',
         name: name is String ? name : null,
         email: email is String ? email : null,
-        household: _claim(accessToken, 'hh'),
+        household: unverifiedClaim(accessToken, 'hh'),
       ),
     );
   }
@@ -513,27 +514,4 @@ class OAuthClient {
   static String _challenge(String verifier) => base64Url
       .encode(sha256.convert(ascii.encode(verifier)).bytes)
       .replaceAll('=', '');
-
-  /// A claim of the access token's payload; the client decodes, the server
-  /// verifies.
-  static String? _claim(String token, String name) {
-    final parts = token.split('.');
-    if (parts.length != 3) {
-      return null;
-    }
-    try {
-      final payload = jsonDecode(
-        utf8.decode(base64Url.decode(base64Url.normalize(parts[1]))),
-      );
-      if (payload is Map<String, dynamic>) {
-        final value = payload[name];
-        if (value is String) {
-          return value;
-        }
-      }
-    } on FormatException {
-      return null;
-    }
-    return null;
-  }
 }

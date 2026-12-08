@@ -5,6 +5,7 @@ import 'dart:math';
 
 import 'package:http/http.dart' as http;
 
+import 'jwt_claims.dart';
 import 'secret_store.dart';
 
 /// Refreshes one account's access token under an OS file lock.
@@ -56,6 +57,11 @@ class TokenManager {
   /// How long a refresh request may take before it is treated as lost.
   static const _timeout = Duration(seconds: 30);
 
+  static const _exchangeGrant =
+      'urn:ietf:params:oauth:grant-type:token-exchange';
+  static const _refreshTokenType =
+      'urn:ietf:params:oauth:token-type:refresh_token';
+
   final SecretStore _secrets;
   final String _accountKey;
   final Uri _tokenEndpoint;
@@ -69,6 +75,10 @@ class TokenManager {
 
   String? _accessToken;
   DateTime? _expiresAt;
+  String? _household;
+
+  /// The household the current access token is bound to, from its `hh` claim.
+  String? get household => _household;
 
   /// The access token this isolate holds; never persisted.
   String? get accessToken => _accessToken;
@@ -154,7 +164,77 @@ class TokenManager {
       _expiresAt = _clock().add(
         Duration(seconds: expiresIn is int && expiresIn > 0 ? expiresIn : 0),
       );
+      _household = unverifiedClaim(access, 'hh') ?? _household;
       return access;
+    } finally {
+      await _release(lock);
+    }
+  }
+
+  /// Exchanges the stored refresh token for one bound to [household].
+  ///
+  /// Runs under the same account lock as [refresh]. A household the account is
+  /// not (or no longer) a member of leaves everything as it was: the server
+  /// spends no token, so the current household and tokens stay.
+  Future<HouseholdSwitch> switchHousehold(String household) async {
+    final File lock;
+    try {
+      lock = await _lock();
+    } on _LockBusy {
+      return HouseholdSwitch.failed;
+    }
+    try {
+      final stored = await _secrets.read(_refreshKey);
+      if (stored == null) {
+        _forget();
+        return HouseholdSwitch.failed;
+      }
+      final http.Response response;
+      try {
+        response = await _http
+            .post(
+              _tokenEndpoint,
+              headers: const {
+                'accept': 'application/json',
+                'content-type': 'application/x-www-form-urlencoded',
+              },
+              body: {
+                'grant_type': _exchangeGrant,
+                'subject_token': stored,
+                'subject_token_type': _refreshTokenType,
+                'household': household,
+                'client_id': _clientId,
+              },
+            )
+            .timeout(_timeout);
+      } on http.ClientException {
+        return HouseholdSwitch.failed;
+      } on TimeoutException {
+        return HouseholdSwitch.failed;
+      }
+      final json = _json(response);
+      if (response.statusCode == 400 && json?['error'] == 'invalid_target') {
+        return HouseholdSwitch.notAMember;
+      }
+      if (response.statusCode != 200) {
+        return HouseholdSwitch.failed;
+      }
+      final rotated = json?['refresh_token'];
+      if (rotated is! String) {
+        return HouseholdSwitch.failed;
+      }
+      await _secrets.write(_refreshKey, rotated);
+      final access = json?['access_token'];
+      if (access is! String) {
+        return HouseholdSwitch.failed;
+      }
+      _accessToken = access;
+      final expiresIn = json?['expires_in'];
+      _expiresAt = _clock().add(
+        Duration(seconds: expiresIn is int && expiresIn > 0 ? expiresIn : 0),
+      );
+      _household = unverifiedClaim(access, 'hh') ?? household;
+      return HouseholdSwitch.switched;
     } finally {
       await _release(lock);
     }
@@ -171,6 +251,7 @@ class TokenManager {
   void _forget() {
     _accessToken = null;
     _expiresAt = null;
+    _household = null;
   }
 
   /// The exclusive account lock, held until the refresh is done.
@@ -254,6 +335,19 @@ class TokenManager {
 
   static bool _isInvalidGrant(http.Response response) =>
       _json(response)?['error'] == 'invalid_grant';
+}
+
+/// What a household switch did.
+enum HouseholdSwitch {
+  /// The tokens now belong to the requested household.
+  switched,
+
+  /// The account is not (or no longer) a member of that household; the current
+  /// household stays active and no token was spent.
+  notAMember,
+
+  /// The switch could not be completed; the current household stays active.
+  failed,
 }
 
 /// Another holder did not release the account lock in time.
