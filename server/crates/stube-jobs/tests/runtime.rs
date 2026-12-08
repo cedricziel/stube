@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use common::{Done, Fixture};
 use stube_jobs::KindRegistry;
-use stube_jobs::config::{JobsConfig, QueueConfig, RunIn};
-use stube_jobs::runtime::{Role, Runtime};
+use stube_jobs::config::{JobsConfig, QueueConfig};
+use stube_jobs::runtime::{Role, Runtime, served_queues};
 use stube_jobs::subscriptions::Subscriptions;
 use stube_sdk::SharedMetrics;
 use stube_sdk::jobs::{JobId, JobKind};
@@ -27,13 +27,9 @@ async fn two_queues() -> Fixture {
 /// The configuration that moves `ml` to a worker, everything else default.
 fn ml_on_a_worker() -> JobsConfig {
     let mut config = JobsConfig::default();
-    config.queues.insert(
-        "ml".into(),
-        QueueConfig {
-            concurrency: 1,
-            run_in: RunIn::Worker,
-        },
-    );
+    config
+        .queues
+        .insert("ml".into(), QueueConfig::on_a_worker(1));
     config
 }
 
@@ -63,6 +59,32 @@ async fn wait_for(fx: &Fixture, id: JobId, state: &str) {
         );
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
+}
+
+#[test]
+fn served_queues_follow_the_role() {
+    let mut registry = KindRegistry::default();
+    registry.register("files", JobKind::new("files.thumbnail", Arc::new(Done)));
+    registry.register("ml", JobKind::new("ml.embed", Arc::new(Done)).queue("ml"));
+    let mut config = JobsConfig::default();
+    config
+        .queues
+        .insert("ml".into(), QueueConfig::on_a_worker(1));
+
+    assert_eq!(
+        served_queues(&registry, &config, &Role::Server),
+        [("default".to_owned(), 4)]
+    );
+
+    // `--concurrency` overrides the queue's own value, and a repeated queue claims once.
+    let worker = Role::Worker {
+        queues: vec!["ml".into(), "ml".into()],
+        concurrency: Some(2),
+    };
+    assert_eq!(
+        served_queues(&registry, &config, &worker),
+        [("ml".to_owned(), 2)]
+    );
 }
 
 #[tokio::test]

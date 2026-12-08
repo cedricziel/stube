@@ -226,6 +226,12 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
     };
     let subscriptions = subscriptions(&collected.contributions, &registry)?;
     let kinds = Arc::new(kind_registry(&collected.contributions, &registry));
+    jobs.validate_queues(kinds.queues())
+        .map_err(|error| ConfigError::Invalid {
+            origin: config.origin(&error.key, None),
+            key: error.key,
+            reason: error.reason.to_owned(),
+        })?;
     // The table's own checks across kinds: a well-known claim needs a protocol route.
     let table = stube_gateway::RouteTable::build(&collected.contributions)
         .map_err(LoadError::Contributions)?;
@@ -799,6 +805,7 @@ pub async fn serve(
         &modules_config,
         &metrics,
         engines,
+        kinds,
         Arc::new(scratch),
         schemas,
         &search_config,
@@ -856,7 +863,7 @@ pub async fn serve(
     // The job and event loops (D5, D11): every queue configured `run_in = "serve"`.
     let jobs = stube_jobs::runtime::Runtime::start(
         services.db.clone(),
-        &kinds,
+        &services.kind_registry,
         subscriptions,
         &services.metrics,
         &jobs_config,

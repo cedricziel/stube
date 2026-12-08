@@ -268,10 +268,12 @@ async fn record_failure(db: &Db, lane: &Lane, code: &ErrorCode) -> Result<(), st
 }
 
 /// Runs the delivery loop until `stop` turns true: claims up to `concurrency` lanes per
-/// household subscriber, delivers them, and sleeps `poll` between rounds.
+/// household subscriber, delivers them up to `concurrency` at a time, and sleeps `poll`
+/// between rounds.
 pub async fn run_lanes(
     db: Db,
     subscriptions: Arc<Subscriptions>,
+    concurrency: usize,
     poll: Duration,
     mut stop: watch::Receiver<bool>,
 ) {
@@ -285,10 +287,12 @@ pub async fn run_lanes(
         if *stop.borrow() {
             return;
         }
-        for (sub, lane) in claim_all(&db, &subscriptions, 4).await {
+        let batch = i64::try_from(concurrency).unwrap_or(i64::MAX);
+        let mut lanes = tokio::task::JoinSet::new();
+        for (sub, lane) in claim_all(&db, &subscriptions, batch).await {
             let db = db.clone();
             let default_off = Arc::clone(&default_off);
-            let task = tokio::spawn(async move {
+            lanes.spawn(async move {
                 let off: Vec<&str> = default_off.iter().map(String::as_str).collect();
                 match deliver_lane(&db, &sub, &off, &lane).await {
                     Ok(Delivered::Failed) => tracing::warn!(
@@ -305,8 +309,8 @@ pub async fn run_lanes(
                     ),
                 }
             });
-            let _ = task.await;
         }
+        while lanes.join_next().await.is_some() {}
         tokio::select! {
             () = tokio::time::sleep(poll) => {}
             changed = stop.changed() => if changed.is_err() || *stop.borrow() { return },

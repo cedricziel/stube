@@ -2,6 +2,7 @@
 //! serves, the maintenance loop every process runs, and, in the server only, the event
 //! loops. The server and `stube worker` differ only in the [`Role`] they start with.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use stube_db::Db;
@@ -52,13 +53,19 @@ pub fn served_queues(
         Role::Worker {
             queues,
             concurrency,
-        } => queues
-            .iter()
-            .map(|queue| {
-                let settings = config.queue(queue);
-                (queue.clone(), concurrency.unwrap_or(settings.concurrency))
-            })
-            .collect(),
+        } => {
+            // `--queues ml,ml` must not run two loops over one queue and double its
+            // permits.
+            let mut seen = BTreeSet::new();
+            queues
+                .iter()
+                .filter(|queue| seen.insert(queue.as_str()))
+                .map(|queue| {
+                    let settings = config.queue(queue);
+                    (queue.clone(), concurrency.unwrap_or(settings.concurrency))
+                })
+                .collect()
+        }
     }
 }
 
@@ -113,7 +120,13 @@ impl Runtime {
                 REFRESH,
                 stopped.clone(),
             ));
-            tokio::spawn(run_lanes(db, subscriptions, POLL, stopped));
+            tokio::spawn(run_lanes(
+                db,
+                subscriptions,
+                config.events.lane_concurrency,
+                POLL,
+                stopped,
+            ));
         }
         Self { stop }
     }

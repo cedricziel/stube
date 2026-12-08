@@ -744,6 +744,7 @@ fn spawn_runtime(fx: &Fixture, subs: Arc<Subscriptions>) -> RuntimeHandles {
     let lanes = tokio::spawn(run_lanes(
         fx.db().clone(),
         subs,
+        4,
         Duration::from_millis(50),
         stopped,
     ));

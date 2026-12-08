@@ -2,7 +2,7 @@
 //! overrides that decide where a queue runs, and the retention and stream limits the
 //! event and client-event loops read.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use serde::{Deserialize, Deserializer, de};
@@ -36,8 +36,8 @@ impl JobsConfig {
         self.queues.get(queue).copied().unwrap_or_default()
     }
 
-    /// Checks what types alone cannot: at least one job per loop, and a hard retention
-    /// limit no shorter than the soft one.
+    /// Checks what types alone cannot: at least one job per loop, a retention long
+    /// enough to be useful, and a hard retention limit no shorter than the soft one.
     ///
     /// # Errors
     ///
@@ -69,6 +69,13 @@ impl JobsConfig {
                 "must be at least 1",
             ));
         }
+        if self.events.retention < MIN_RETENTION {
+            return Err(invalid(
+                "jobs.events.retention",
+                "STUBE_JOBS__EVENTS__RETENTION",
+                "must keep events for at least 1h, or a resume after a deploy finds nothing",
+            ));
+        }
         if self.events.max_retention < self.events.retention {
             return Err(invalid(
                 "jobs.events.max_retention",
@@ -92,7 +99,38 @@ impl JobsConfig {
         }
         Ok(())
     }
+
+    /// Fails when `queues` (the queues a job kind is registered on) does not contain
+    /// every `[jobs.queues.<q>]` name. A typo would leave the real queue in the server
+    /// while the worker claims the misspelt one, so both processes claim it (D11).
+    ///
+    /// # Errors
+    ///
+    /// [`JobsConfigError`] naming the unknown queue.
+    pub fn validate_queues<'a>(
+        &'a self,
+        queues: impl IntoIterator<Item = &'a str>,
+    ) -> Result<(), JobsConfigError> {
+        let known: BTreeSet<&str> = queues.into_iter().collect();
+        for queue in self.queues.keys() {
+            if !known.contains(queue.as_str()) {
+                return Err(invalid_owned(
+                    format!("jobs.queues.{queue}"),
+                    format!(
+                        "STUBE_JOBS__QUEUES__{}__CONCURRENCY",
+                        queue.to_uppercase().replace('-', "_")
+                    ),
+                    "no compiled-in module runs a job kind on this queue",
+                ));
+            }
+        }
+        Ok(())
+    }
 }
+
+/// The shortest retention worth configuring: a resume after a deploy must still find its
+/// events.
+const MIN_RETENTION: Duration = Duration::from_secs(3600);
 
 impl Default for JobsConfig {
     fn default() -> Self {
@@ -112,6 +150,7 @@ const MAX_SHUTDOWN_GRACE: Duration = Duration::from_secs(300);
 /// `[jobs.queues.<q>]`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(default)]
+#[non_exhaustive]
 pub struct QueueConfig {
     /// How many jobs of the queue this process runs at once.
     pub concurrency: usize,
@@ -119,12 +158,29 @@ pub struct QueueConfig {
     pub run_in: RunIn,
 }
 
-impl Default for QueueConfig {
-    fn default() -> Self {
+impl QueueConfig {
+    /// The settings of a queue the server claims with `concurrency` jobs in flight.
+    #[must_use]
+    pub fn served(concurrency: usize) -> Self {
         Self {
-            concurrency: 4,
+            concurrency,
             run_in: RunIn::Serve,
         }
+    }
+
+    /// The settings of a queue a `stube worker` claims with `concurrency` jobs in flight.
+    #[must_use]
+    pub fn on_a_worker(concurrency: usize) -> Self {
+        Self {
+            concurrency,
+            run_in: RunIn::Worker,
+        }
+    }
+}
+
+impl Default for QueueConfig {
+    fn default() -> Self {
+        Self::served(4)
     }
 }
 
@@ -142,6 +198,7 @@ pub enum RunIn {
 /// `[jobs.events]`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default)]
+#[non_exhaustive]
 pub struct EventsConfig {
     /// How long an event is kept while every subscriber is past it.
     #[serde(deserialize_with = "deserialize_duration")]
@@ -166,6 +223,7 @@ impl Default for EventsConfig {
 /// `[jobs.sse]`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default)]
+#[non_exhaustive]
 pub struct SseConfig {
     /// How many event streams the instance serves at once.
     pub max_connections: usize,
@@ -202,28 +260,33 @@ fn invalid_owned(key: String, var: String, reason: &'static str) -> JobsConfigEr
     JobsConfigError { key, var, reason }
 }
 
+/// Durations as `0` or `<integer><unit>`, the units the server's and the blob
+/// configuration accept: `250ms`, `30s`, `15m`, `2h`, `7d`.
 fn deserialize_duration<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Duration, D::Error> {
     let text = String::deserialize(deserializer)?;
     parse_duration(&text).ok_or_else(|| {
         de::Error::invalid_value(
             de::Unexpected::Str(&text),
-            &"a duration such as 30s, 15m, 7d",
+            &"a duration such as 0, 250ms, 30s, 15m or 7d",
         )
     })
 }
 
 fn parse_duration(text: &str) -> Option<Duration> {
+    if text == "0" {
+        return Some(Duration::ZERO);
+    }
     let split = text.find(|c: char| !c.is_ascii_digit())?;
     let (number, unit) = text.split_at(split);
     let number: u64 = number.parse().ok()?;
-    let seconds = match unit {
-        "s" => 1,
-        "m" => 60,
-        "h" => 3600,
-        "d" => 86_400,
-        _ => return None,
-    };
-    number.checked_mul(seconds).map(Duration::from_secs)
+    match unit {
+        "ms" => number.checked_mul(1).map(Duration::from_millis),
+        "s" => number.checked_mul(1000).map(Duration::from_millis),
+        "m" => number.checked_mul(60_000).map(Duration::from_millis),
+        "h" => number.checked_mul(3_600_000).map(Duration::from_millis),
+        "d" => number.checked_mul(86_400_000).map(Duration::from_millis),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -245,7 +308,9 @@ mod tests {
     }
 
     #[test]
-    fn durations_take_seconds_minutes_hours_and_days() {
+    fn durations_take_every_unit_and_zero() {
+        assert_eq!(parse_duration("0"), Some(Duration::ZERO));
+        assert_eq!(parse_duration("250ms"), Some(Duration::from_millis(250)));
         assert_eq!(parse_duration("30s"), Some(Duration::from_secs(30)));
         assert_eq!(parse_duration("15m"), Some(Duration::from_secs(900)));
         assert_eq!(parse_duration("2h"), Some(Duration::from_secs(7_200)));
@@ -256,7 +321,7 @@ mod tests {
     }
 
     #[test]
-    fn a_zero_concurrency_or_short_hard_limit_is_refused() {
+    fn a_zero_concurrency_or_short_retention_is_refused() {
         let mut config = JobsConfig::default();
         config.queues.insert(
             "ml".into(),
@@ -269,8 +334,25 @@ mod tests {
         assert_eq!(error.key, "jobs.queues.ml.concurrency");
 
         let mut config = JobsConfig::default();
+        config.events.retention = Duration::from_secs(60);
+        let error = config.validate().unwrap_err();
+        assert_eq!(error.key, "jobs.events.retention");
+
+        let mut config = JobsConfig::default();
         config.events.max_retention = Duration::from_secs(1);
         let error = config.validate().unwrap_err();
         assert_eq!(error.key, "jobs.events.max_retention");
+    }
+
+    #[test]
+    fn a_queue_no_kind_runs_on_is_refused() {
+        let mut config = JobsConfig::default();
+        config
+            .queues
+            .insert("mI".into(), QueueConfig::on_a_worker(1));
+
+        let error = config.validate_queues(["default", "ml"]).unwrap_err();
+        assert_eq!(error.key, "jobs.queues.mI");
+        config.validate_queues(["default", "ml", "mI"]).unwrap();
     }
 }
