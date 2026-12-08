@@ -123,7 +123,13 @@ pub fn read<R: Read + Seek>(source: &mut R) -> Result<(TrackTags, AudioProps), T
             .map_err(|_| TagReadError)?;
         0
     };
-    let synced_lyrics = read_synced_lyrics(&mut budgeted);
+    let remaining = budgeted.remaining;
+    drop(budgeted);
+    let synced_lyrics = read_synced_lyrics(source);
+    let mut budgeted = AggregateReader {
+        inner: &mut *source,
+        remaining,
+    };
     budgeted
         .seek(SeekFrom::Start(file_start))
         .map_err(|_| TagReadError)?;
@@ -464,12 +470,8 @@ fn read_synced_lyrics_body<R: Read>(
                 } else {
                     frame_body
                 };
-            let prefix_len = if version == 4 {
-                usize::from(frame_flags.grouping_identity.is_some())
-                    + 4 * usize::from(frame_flags.data_length_indicator.is_some())
-            } else {
-                0
-            };
+            let prefix_len = usize::from(frame_flags.grouping_identity.is_some())
+                + 4 * usize::from(version == 4 && frame_flags.data_length_indicator.is_some());
             let Some(frame_body) = frame_body.get(prefix_len..) else {
                 return None;
             };
@@ -1030,6 +1032,22 @@ mod tests {
         let mut frame = id3_frame(4, *b"SYLT", &frame_payload);
         frame[8..10].copy_from_slice(&0x0041_u16.to_be_bytes());
         let (tags, _) = parse(&mp3(id3(4, &[frame]))).unwrap();
+
+        assert_eq!(tags.synced_lyrics.as_deref(), Some("[00:01.00]Line"));
+    }
+
+    #[test]
+    fn id3v23_sylt_skips_group_prefix() {
+        let mut payload = vec![0];
+        payload.extend_from_slice(b"eng");
+        payload.extend_from_slice(&[2, 1, 0]);
+        payload.extend_from_slice(b"Line\0");
+        payload.extend_from_slice(&1000_u32.to_be_bytes());
+        let mut frame_payload = vec![7];
+        frame_payload.extend_from_slice(&payload);
+        let mut frame = id3_frame(3, *b"SYLT", &frame_payload);
+        frame[8..10].copy_from_slice(&0x0020_u16.to_be_bytes());
+        let (tags, _) = parse(&mp3(id3(3, &[frame]))).unwrap();
 
         assert_eq!(tags.synced_lyrics.as_deref(), Some("[00:01.00]Line"));
     }
