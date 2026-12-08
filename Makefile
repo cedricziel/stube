@@ -14,6 +14,7 @@ machete:
 
 architecture:
 	python3 -m unittest discover -s scripts/tests
+	python3 -m unittest discover -s tools/ml-export -p 'test_*.py'
 	python3 scripts/check-architecture.py
 
 # Deployment inputs (distribution design D2): image pins and runtime packages.

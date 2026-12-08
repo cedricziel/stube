@@ -13,12 +13,13 @@ input = 224
 licence = "MIT"
 memory_estimate_mib = 900
 profiles = ["default"]
-source = "https://huggingface.co/laion/CLIP-ViT-B-32-xlm-roberta-base-laion5B-s13B-b90k"
+source = "https://huggingface.co/laion/CLIP-ViT-B-32-xlm-roberta-base-laion5B-s13B-b90k/tree/506d40eb551f4801a1c27fc20a31c7b8f590deda"
 files = [
   { name = "visual.onnx",    url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/clip-xlmr-b32-visual.onnx", size = 1, sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
   { name = "textual.onnx",   url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/clip-xlmr-b32-textual.onnx", size = 1, sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
   { name = "tokenizer.json", url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/clip-xlmr-b32-tokenizer.json", size = 1, sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
   { name = "LICENSE",        url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/clip-xlmr-b32-LICENSE", size = 1, sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
+  { name = "NOTICE",         url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/clip-xlmr-b32-NOTICE", size = 1, sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
 ]
 
 [[model]]
@@ -29,12 +30,13 @@ input = 224
 licence = "Apache-2.0"
 memory_estimate_mib = 1200
 profiles = ["quality"]
-source = "https://huggingface.co/google/siglip2-base-patch16-224"
+source = "https://huggingface.co/google/siglip2-base-patch16-224/tree/75de2d55ec2d0b4efc50b3e9ad70dba96a7b2fa2"
 files = [
   { name = "visual.onnx",    url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/siglip2-b16-visual.onnx", size = 1, sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
   { name = "textual.onnx",   url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/siglip2-b16-textual.onnx", size = 1, sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
   { name = "tokenizer.json", url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/siglip2-b16-tokenizer.json", size = 1, sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
   { name = "LICENSE",        url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/siglip2-b16-LICENSE", size = 1, sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
+  { name = "NOTICE",         url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/siglip2-b16-NOTICE", size = 1, sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
 ]
 
 [[model]]
@@ -42,15 +44,16 @@ key = "faces-yunet-sface@1"
 task = "face"
 dimension = 128
 input = 640
-licence = "MIT"
+licence = "MIT AND Apache-2.0"
 memory_estimate_mib = 60
 profiles = ["default"]
-source = "https://github.com/opencv/opencv_zoo"
+source = "https://github.com/opencv/opencv_zoo/tree/48b10fa505aeb51fbd127fc60a5c660040e823b7"
 index_name = "ml_faces_hnsw_sface"
 files = [
-  { name = "detector.onnx",   url = "https://github.com/opencv/opencv_zoo/raw/8fbc0b1e2f4a1f6f7d3e0f4a6c4d6a7f8e9d0c1b/models/face_detection_yunet/face_detection_yunet_2023mar.onnx", size = 1, sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
-  { name = "recognizer.onnx", url = "https://github.com/opencv/opencv_zoo/raw/8fbc0b1e2f4a1f6f7d3e0f4a6c4d6a7f8e9d0c1b/models/face_recognition_sface/face_recognition_sface_2021dec.onnx", size = 1, sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
-  { name = "LICENSE",         url = "https://github.com/opencv/opencv_zoo/raw/8fbc0b1e2f4a1f6f7d3e0f4a6c4d6a7f8e9d0c1b/LICENSE", size = 1, sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
+  { name = "detector.onnx",         url = "https://media.githubusercontent.com/media/opencv/opencv_zoo/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_detection_yunet/face_detection_yunet_2023mar.onnx", size = 1, sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
+  { name = "recognizer.onnx",       url = "https://media.githubusercontent.com/media/opencv/opencv_zoo/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_recognition_sface/face_recognition_sface_2021dec.onnx", size = 1, sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
+  { name = "detector-LICENSE",      url = "https://raw.githubusercontent.com/opencv/opencv_zoo/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_detection_yunet/LICENSE", size = 1, sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
+  { name = "recognizer-LICENSE",    url = "https://raw.githubusercontent.com/opencv/opencv_zoo/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_recognition_sface/LICENSE", size = 1, sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
 ]
 
 [model.thresholds]
@@ -66,15 +69,16 @@ key = "faces-yunet-auraface@1"
 task = "face"
 dimension = 512
 input = 640
-licence = "Apache-2.0"
+licence = "MIT AND Apache-2.0"
 memory_estimate_mib = 220
 profiles = ["quality"]
-source = "https://huggingface.co/fal/AuraFace-v1"
+source = "https://huggingface.co/fal/AuraFace-v1/tree/af6d057c9b0ec4071d4c49c80e3539258798b609"
 index_name = "ml_faces_hnsw_auraface"
 files = [
-  { name = "detector.onnx",   url = "https://github.com/opencv/opencv_zoo/raw/8fbc0b1e2f4a1f6f7d3e0f4a6c4d6a7f8e9d0c1b/models/face_detection_yunet/face_detection_yunet_2023mar.onnx", size = 1, sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
-  { name = "recognizer.onnx", url = "https://huggingface.co/fal/AuraFace-v1/resolve/8fbc0b1e2f4a1f6f7d3e0f4a6c4d6a7f8e9d0c1b/glintr100.onnx", size = 1, sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
-  { name = "LICENSE",         url = "https://huggingface.co/fal/AuraFace-v1/resolve/8fbc0b1e2f4a1f6f7d3e0f4a6c4d6a7f8e9d0c1b/LICENSE", size = 1, sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
+  { name = "detector.onnx",      url = "https://media.githubusercontent.com/media/opencv/opencv_zoo/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_detection_yunet/face_detection_yunet_2023mar.onnx", size = 1, sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
+  { name = "recognizer.onnx",    url = "https://huggingface.co/fal/AuraFace-v1/resolve/af6d057c9b0ec4071d4c49c80e3539258798b609/glintr100.onnx", size = 1, sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
+  { name = "detector-LICENSE",   url = "https://raw.githubusercontent.com/opencv/opencv_zoo/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_detection_yunet/LICENSE", size = 1, sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
+  { name = "recognizer-LICENSE", url = "https://huggingface.co/fal/AuraFace-v1/resolve/af6d057c9b0ec4071d4c49c80e3539258798b609/LICENSE.md", size = 1, sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
 ]
 
 [model.thresholds]
