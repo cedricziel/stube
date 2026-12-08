@@ -1,0 +1,196 @@
+//! `WebDAV` read methods (files tasks 21.1 to 21.3, design D13): the `/dav/files/` layout,
+//! `OPTIONS`, `PROPFIND` and `GET`/`HEAD`.
+//!
+//! The layout is `/dav/files/` (the collection of spaces) → `home/` for the caller's own
+//! home and `spaces/<shared space name>/` for household spaces and handed-over homes.
+//! Every answer is a `WebDAV` one: raw status codes and `207 Multistatus` bodies, never a
+//! problem document.
+
+mod propfind;
+mod read;
+
+use axum::Extension;
+use axum::body::Bytes;
+use axum::extract::State;
+use axum::response::{IntoResponse, Response};
+use axum::routing::any;
+use http::header::{ALLOW, CONTENT_LENGTH, CONTENT_TYPE};
+use http::{HeaderMap, HeaderValue, Method, StatusCode};
+use percent_encoding::percent_decode_str;
+use stube_sdk::{IfMatch, IfNoneMatch, ModuleCtx, Principal, ProtocolSpec};
+
+/// The mount prefix of the protocol routes.
+pub const PREFIX: &str = "/dav/files";
+
+/// The `DAV:` namespace, re-exported for the submodules.
+pub use stube_dav::DAV;
+/// The namespace of the `stube:` properties.
+pub const STUBE_NS: &str = "https://stube.dev/ns";
+
+/// The protocol routes of `/dav/files/`.
+#[must_use]
+pub fn protocols() -> Vec<ProtocolSpec> {
+    vec![
+        ProtocolSpec::new("/dav/files/{*path}", any(handle)),
+        // `/dav/files/` itself has no wildcard remainder.
+        ProtocolSpec::new("/dav/files/", any(handle)),
+    ]
+}
+
+/// The methods this module serves.
+const ALLOWED: &str = "OPTIONS, PROPFIND, GET, HEAD";
+
+/// The conditional headers of a `WebDAV` download.
+#[derive(Debug, Clone)]
+pub struct Conditions {
+    /// `If-Match`.
+    pub if_match: IfMatch,
+    /// `If-None-Match`.
+    pub if_none_match: IfNoneMatch,
+}
+
+impl<S: Send + Sync> axum::extract::FromRequestParts<S> for Conditions {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(
+        parts: &mut http::request::Parts,
+        state: &S,
+    ) -> Result<Self, Self::Rejection> {
+        let if_match = IfMatch::from_request_parts(parts, state)
+            .await
+            .unwrap_or_else(|never| match never {});
+        let if_none_match = IfNoneMatch::from_request_parts(parts, state)
+            .await
+            .unwrap_or_else(|never| match never {});
+        Ok(Self {
+            if_match,
+            if_none_match,
+        })
+    }
+}
+
+/// Serves one `WebDAV` request.
+async fn handle(
+    State(ctx): State<ModuleCtx>,
+    Extension(principal): Extension<Principal>,
+    method: Method,
+    uri: http::Uri,
+    headers: HeaderMap,
+    conditions: Conditions,
+    body: Bytes,
+) -> Response {
+    let Some(segments) = segments(uri.path()) else {
+        return raw(StatusCode::NOT_FOUND);
+    };
+    match method.as_str() {
+        "OPTIONS" => options(),
+        "PROPFIND" => propfind::handle(&ctx, &principal, &segments, &headers, &body).await,
+        "GET" | "HEAD" => {
+            read::handle(
+                &ctx,
+                &principal,
+                &segments,
+                &headers,
+                &conditions,
+                method == Method::HEAD,
+            )
+            .await
+        }
+        _ => {
+            let mut response = raw(StatusCode::METHOD_NOT_ALLOWED);
+            response
+                .headers_mut()
+                .insert(ALLOW, HeaderValue::from_static(ALLOWED));
+            response
+        }
+    }
+}
+
+/// The decoded segments below [`PREFIX`]: `/dav/files/home/a%20b.txt` →
+/// `["home", "a b.txt"]`.
+fn segments(path: &str) -> Option<Vec<String>> {
+    let rest = path.strip_prefix(PREFIX)?;
+    let rest = rest.strip_prefix('/').unwrap_or(rest);
+    rest.split('/')
+        .filter(|segment| !segment.is_empty())
+        .map(|segment| {
+            percent_decode_str(segment)
+                .decode_utf8()
+                .ok()
+                .map(std::borrow::Cow::into_owned)
+        })
+        .collect()
+}
+
+/// The percent-encoding of one path segment: unreserved characters stay as they are.
+fn encode(segment: &str) -> String {
+    const UNRESERVED: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC
+        .remove(b'-')
+        .remove(b'.')
+        .remove(b'_')
+        .remove(b'~');
+    percent_encoding::utf8_percent_encode(segment, UNRESERVED).to_string()
+}
+
+/// `OPTIONS`: the DAV compliance classes and the methods this module serves.
+fn options() -> Response {
+    let mut response = StatusCode::OK.into_response();
+    let headers = response.headers_mut();
+    headers.insert("dav", HeaderValue::from_static("1, 2"));
+    headers.insert("ms-author-via", HeaderValue::from_static("DAV"));
+    headers.insert(ALLOW, HeaderValue::from_static(ALLOWED));
+    headers.insert(CONTENT_LENGTH, HeaderValue::from_static("0"));
+    response
+}
+
+/// A raw status answer with no body (design D13: `WebDAV` errors are not problem
+/// documents).
+fn raw(status: StatusCode) -> Response {
+    status.into_response()
+}
+
+/// An XML body with its status.
+fn xml(status: StatusCode, body: String) -> Response {
+    (
+        status,
+        [(CONTENT_TYPE, "application/xml; charset=utf-8")],
+        body,
+    )
+        .into_response()
+}
+
+/// The `DAV:` property name `name`.
+fn dav(name: &str) -> stube_dav::PropName {
+    stube_dav::PropName::new(DAV, name)
+}
+
+/// The `stube:` property name `name`.
+fn stube(name: &str) -> stube_dav::PropName {
+    stube_dav::PropName::new(STUBE_NS, name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn segments_decode_and_strip_the_prefix() {
+        assert_eq!(segments("/dav/files/"), Some(vec![]));
+        assert_eq!(segments("/dav/files"), Some(vec![]));
+        assert_eq!(
+            segments("/dav/files/home/Docs/a%20b.txt"),
+            Some(vec![
+                "home".to_owned(),
+                "Docs".to_owned(),
+                "a b.txt".to_owned()
+            ])
+        );
+        assert_eq!(segments("/api/files/v1"), None);
+    }
+
+    #[test]
+    fn encode_keeps_unreserved_characters() {
+        assert_eq!(encode("a b-c_d.e~f"), "a%20b-c_d.e~f");
+        assert_eq!(encode("Familie & Co"), "Familie%20%26%20Co");
+    }
+}

@@ -349,18 +349,22 @@ fn merge_patch(target: &mut serde_json::Value, patch: &serde_json::Value) {
     }
 }
 
-/// Blob content held in memory: `read` serves what [`store`](Self::store) put, and every
-/// write fails because a download never writes.
+/// The bytes and media type stored under one hash.
+type Stored = BTreeMap<BlobHash, (Vec<u8>, Option<String>)>;
+
+/// Blob content held in memory, shared by every context of one test.
 #[derive(Debug, Default)]
 pub struct FakeBlobs {
-    files: BTreeMap<BlobHash, (Vec<u8>, Option<String>)>,
+    files: std::sync::Mutex<Stored>,
 }
 
 impl FakeBlobs {
     /// Stores `bytes` under the arbitrary `hash` and returns the `bytea` a node row keeps.
-    pub fn store(&mut self, hash: [u8; 32], bytes: &[u8], media_type: Option<&str>) -> Vec<u8> {
+    pub fn store(&self, hash: [u8; 32], bytes: &[u8], media_type: Option<&str>) -> Vec<u8> {
         let hash = BlobHash::from_bytes(hash);
         self.files
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(hash, (bytes.to_vec(), media_type.map(str::to_owned)));
         hash.as_bytes().to_vec()
     }
@@ -389,7 +393,11 @@ impl Blobs for FakeBlobs {
         range: ByteRange,
     ) -> BoxFuture<'a, Result<BlobRead, BlobError>> {
         Box::pin(async move {
-            let (bytes, media_type) = self.files.get(hash).ok_or(BlobError::NotFound)?;
+            let files = self
+                .files
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let (bytes, media_type) = files.get(hash).ok_or(BlobError::NotFound)?;
             let size = u64::try_from(bytes.len()).unwrap_or_default();
             let Some(selected) = range.resolve(size) else {
                 return Err(BlobError::RangeNotSatisfiable { size });
@@ -618,11 +626,50 @@ pub fn app_with_tokens(db: &TestDb, ctx: ModuleCtx, tokens: &[(&str, Principal)]
     )
 }
 
+/// The same app, accepting each `(token, principal)` pair and app passwords `passwords`.
+pub fn app_with_tokens_and_passwords(
+    db: &TestDb,
+    ctx: ModuleCtx,
+    tokens: &[(&str, Principal)],
+    passwords: Arc<dyn stube_sdk::AppPasswordVerifier>,
+) -> axum::Router {
+    app_with_authenticators(
+        db,
+        ctx,
+        Arc::new(MultiToken(
+            tokens
+                .iter()
+                .map(|(token, principal)| ((*token).to_owned(), principal.clone()))
+                .collect(),
+        )),
+        passwords,
+        Arc::new(AllModules),
+    )
+}
+
 /// The same app, authenticated by `verifier`.
 pub fn app_with_verifier(
     db: &TestDb,
     ctx: ModuleCtx,
     verifier: Arc<dyn stube_sdk::TokenVerifier>,
+) -> axum::Router {
+    app_with_authenticators(
+        db,
+        ctx,
+        verifier,
+        Arc::new(NoAppPasswords),
+        Arc::new(AllModules),
+    )
+}
+
+/// The same app, accepting app passwords `passwords` too (protocol routes) and with
+/// `modules` deciding which modules a household has on.
+pub fn app_with_authenticators(
+    db: &TestDb,
+    ctx: ModuleCtx,
+    verifier: Arc<dyn stube_sdk::TokenVerifier>,
+    passwords: Arc<dyn stube_sdk::AppPasswordVerifier>,
+    modules: Arc<dyn HouseholdModules>,
 ) -> axum::Router {
     let mut registry = stube_sdk::Registry::default();
     registry.provide(Capability::Db);
@@ -641,10 +688,10 @@ pub fn app_with_verifier(
     let table = stube_gateway::RouteTable::build(&collected.contributions).unwrap();
     let verifiers = stube_gateway::Verifiers::builder()
         .token(verifier)
-        .app_password(Arc::new(NoAppPasswords))
+        .app_password(passwords)
         .build()
         .unwrap();
-    let binding = stube_gateway::HouseholdBinding::new(db.db().clone(), Arc::new(AllModules));
+    let binding = stube_gateway::HouseholdBinding::new(db.db().clone(), modules);
     let limits = stube_gateway::RateLimits::new(
         &stube_gateway::RateLimitConfig::default(),
         Arc::new(|_, _| Some(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST))),
@@ -652,13 +699,61 @@ pub fn app_with_verifier(
     let idempotency: Arc<dyn stube_sdk::Idempotency> = Arc::new(
         stube_gateway::PgIdempotency::new(db.db().clone(), Arc::new(PlainSealer)).unwrap(),
     );
-    table.router(
+    stube_gateway::with_error_rendering(table.router(
         &move |_| ctx.clone(),
         &verifiers,
         &binding,
         &limits,
         &idempotency,
-    )
+    ))
+}
+
+/// Accepts `username` with `password` and answers `principal`; anything else is
+/// `401 unauthenticated`, as identity does for an unknown app password.
+#[derive(Debug, Clone)]
+pub struct OnePassword {
+    /// The accepted username.
+    pub username: String,
+    /// Its password.
+    pub password: String,
+    /// The principal the password authenticates.
+    pub principal: Principal,
+}
+
+impl stube_sdk::AppPasswordVerifier for OnePassword {
+    fn verify<'a>(
+        &'a self,
+        username: &'a str,
+        password: &'a str,
+    ) -> BoxFuture<'a, Result<Principal, Problem>> {
+        let accepted = username == self.username && password == self.password;
+        let principal = self.principal.clone();
+        Box::pin(async move {
+            if accepted {
+                Ok(principal)
+            } else {
+                Err(Problem::core(stube_sdk::CoreProblem::Unauthenticated))
+            }
+        })
+    }
+}
+
+/// Files is off for every household.
+#[derive(Debug, Clone, Copy)]
+pub struct NoModules;
+
+impl HouseholdModules for NoModules {
+    fn is_enabled<'a>(
+        &'a self,
+        _: HouseholdId,
+        _: &'a str,
+    ) -> BoxFuture<'a, Result<bool, Problem>> {
+        Box::pin(async { Ok(false) })
+    }
+
+    fn enabled_set(&self, _: HouseholdId) -> BoxFuture<'_, Result<BTreeSet<String>, Problem>> {
+        Box::pin(async { Ok(BTreeSet::new()) })
+    }
 }
 
 /// The core pseudo-module the gateway needs in the registry.
@@ -700,7 +795,19 @@ impl stube_sdk::TokenVerifier for FixedToken {
 }
 
 /// Accepts each of several bearer tokens and answers with its principal.
-struct MultiToken(BTreeMap<String, Principal>);
+#[derive(Debug, Clone)]
+pub struct MultiToken(BTreeMap<String, Principal>);
+
+/// A token verifier accepting each `(token, principal)` pair.
+#[must_use]
+pub fn tokens(pairs: &[(&str, Principal)]) -> MultiToken {
+    MultiToken(
+        pairs
+            .iter()
+            .map(|(token, principal)| ((*token).to_owned(), principal.clone()))
+            .collect(),
+    )
+}
 
 impl stube_sdk::TokenVerifier for MultiToken {
     fn verify<'a>(&'a self, bearer: &'a str) -> BoxFuture<'a, Result<Principal, Problem>> {
@@ -712,7 +819,8 @@ impl stube_sdk::TokenVerifier for MultiToken {
 }
 
 /// Rejects every app password.
-struct NoAppPasswords;
+#[derive(Debug, Clone, Copy)]
+pub struct NoAppPasswords;
 
 impl stube_sdk::AppPasswordVerifier for NoAppPasswords {
     fn verify<'a>(&'a self, _: &'a str, _: &'a str) -> BoxFuture<'a, Result<Principal, Problem>> {
@@ -934,4 +1042,34 @@ pub async fn send(
         .await
         .unwrap();
     (status, headers, body)
+}
+
+/// One request with exactly `headers` (no bearer token added), returning status, headers
+/// and body text.
+pub async fn send_raw(
+    app: axum::Router,
+    method: http::Method,
+    path: &str,
+    headers: &[(&str, &str)],
+) -> (http::StatusCode, http::HeaderMap, String) {
+    use tower::ServiceExt as _;
+
+    let mut request = http::Request::builder().method(method).uri(path);
+    for (name, value) in headers {
+        request = request.header(*name, *value);
+    }
+    let response = app
+        .oneshot(request.body(axum::body::Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let status = response.status();
+    let headers = response.headers().clone();
+    let bytes = axum::body::to_bytes(response.into_body(), 16 << 20)
+        .await
+        .unwrap();
+    (
+        status,
+        headers,
+        String::from_utf8_lossy(&bytes).into_owned(),
+    )
 }
