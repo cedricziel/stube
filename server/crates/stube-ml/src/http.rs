@@ -176,13 +176,13 @@ async fn parse_image_form(mut multipart: Multipart) -> Result<ImageForm, Respons
                 model = Some(read_model_field(&mut field).await?);
             }
             Some("image") => {
-                images.push(read_image_field(&mut field).await?);
-                if images.len() > MAX_BATCH {
+                if images.len() == MAX_BATCH {
                     let mut body =
                         problem(WorkerProblem::BatchTooLarge, StatusCode::PAYLOAD_TOO_LARGE);
                     body.max_batch = Some(MAX_BATCH);
                     return Err(problem_response(body, StatusCode::PAYLOAD_TOO_LARGE));
                 }
+                images.push(read_image_field(&mut field).await?);
             }
             Some(_) => return Err(validation_problem("/", "unexpected multipart field")),
             None => return Err(validation_problem("/", "multipart field has no name")),
