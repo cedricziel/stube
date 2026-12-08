@@ -70,20 +70,26 @@ class _FileStore implements SecretStore {
   }
 }
 
-/// A token endpoint that rotates and records what it was sent.
+/// A token endpoint that rotates, records what it was sent, and refuses a
+/// token it already spent, as identity does (no grace period).
 class _TokenServer {
-  _TokenServer._(this._server);
+  _TokenServer._(this._server, this.current);
 
   final HttpServer _server;
+
+  /// The only refresh token that still works.
+  String current;
   final requests = <String>[];
+  int rejections = 0;
 
   static Future<_TokenServer> start({
+    String initial = 'refresh-0',
     int Function(int request)? status,
-    String Function(String refreshToken)? body,
+    Map<String, Object?> Function(String refreshToken)? body,
     bool dropResponse = false,
   }) async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    final tokenServer = _TokenServer._(server);
+    final tokenServer = _TokenServer._(server, initial);
     var issued = 0;
     unawaited(() async {
       await for (final request in server) {
@@ -99,18 +105,33 @@ class _TokenServer {
         }
         issued++;
         final code = status?.call(issued) ?? 200;
+        if (code == 200 && presented != tokenServer.current) {
+          // Reuse of a spent token: identity revokes the family.
+          tokenServer.rejections++;
+          request.response.statusCode = 400;
+          request.response.headers.contentType = ContentType.json;
+          request.response.write(jsonEncode({'error': 'invalid_grant'}));
+          await request.response.close();
+          continue;
+        }
         request.response.statusCode = code;
         request.response.headers.contentType = ContentType.json;
+        if (code != 200) {
+          request.response.write(jsonEncode({'error': 'invalid_grant'}));
+          await request.response.close();
+          continue;
+        }
+        tokenServer.current = 'refresh-$issued';
         request.response.write(
-          code == 200
-              ? body?.call(presented) ??
-                    jsonEncode({
-                      'access_token': 'access-$issued',
-                      'refresh_token': 'refresh-$issued',
-                      'expires_in': 3600,
-                      'token_type': 'Bearer',
-                    })
-              : jsonEncode({'error': 'invalid_grant'}),
+          jsonEncode(
+            body?.call(presented) ??
+                {
+                  'access_token': 'access-$issued',
+                  'refresh_token': 'refresh-$issued',
+                  'expires_in': 3600,
+                  'token_type': 'Bearer',
+                },
+          ),
         );
         await request.response.close();
       }
@@ -147,7 +168,8 @@ void main() {
   });
 
   test('refresh_token_is_never_written_to_shared_preferences', () async {
-    final store = _RecordingStore()..values['stube.refresh.account-1'] = 'r1';
+    final store = _RecordingStore()
+      ..values['stube.refresh.account-1'] = 'refresh-0';
     final server = await _TokenServer.start();
     addTearDown(server.close);
     final manager = TokenManager(
@@ -176,7 +198,8 @@ void main() {
   });
 
   test('access_token_is_not_persisted', () async {
-    final store = _RecordingStore()..values['stube.refresh.account-1'] = 'r1';
+    final store = _RecordingStore()
+      ..values['stube.refresh.account-1'] = 'refresh-0';
     final server = await _TokenServer.start();
     addTearDown(server.close);
     final manager = TokenManager(
@@ -234,13 +257,105 @@ void main() {
       reason: 'never the already rotated token',
     );
     expect(
+      server.rejections,
+      0,
+      reason: 'a reuse would revoke the family and sign the person out',
+    );
+    expect(
       await _FileStore(store.path).read('stube.refresh.account-1'),
       'refresh-2',
     );
   });
 
+  test('a_busy_lock_refreshes_nothing_and_returns', () async {
+    final store = _RecordingStore()
+      ..values['stube.refresh.account-1'] = 'refresh-0';
+    final server = await _TokenServer.start();
+    addTearDown(server.close);
+    // Another isolate holds the account lock.
+    final lock = File(
+      '${temp.path}/${base64Url.encode(utf8.encode('account-1')).replaceAll('=', '')}.lock',
+    )..writeAsStringSync('another-owner');
+    addTearDown(() {
+      if (lock.existsSync()) {
+        lock.deleteSync();
+      }
+    });
+    final manager = TokenManager(
+      secrets: store,
+      accountKey: 'account-1',
+      tokenEndpoint: server.tokenEndpoint,
+      clientId: 'stube-app',
+      lockDirectory: temp,
+      lockTimeout: const Duration(milliseconds: 150),
+    );
+
+    expect(await manager.refresh(), isNull);
+
+    expect(server.requests, isEmpty, reason: 'a held lock is not stolen');
+    expect(store.values['stube.refresh.account-1'], 'refresh-0');
+    expect(lock.existsSync(), isTrue, reason: 'the holder still owns it');
+  });
+
+  test('a_leftover_lock_is_cleared_at_start', () async {
+    final store = _RecordingStore()
+      ..values['stube.refresh.account-1'] = 'refresh-0';
+    final server = await _TokenServer.start();
+    addTearDown(server.close);
+    final manager = TokenManager(
+      secrets: store,
+      accountKey: 'account-1',
+      tokenEndpoint: server.tokenEndpoint,
+      clientId: 'stube-app',
+      lockDirectory: temp,
+      lockTimeout: const Duration(milliseconds: 100),
+    );
+    // A process that died mid-refresh left its lock behind.
+    File(
+      '${temp.path}/${base64Url.encode(utf8.encode('account-1')).replaceAll('=', '')}.lock',
+    ).writeAsStringSync('dead-owner');
+    expect(await manager.refresh(), isNull);
+
+    await manager.clearLock();
+
+    expect(await manager.refresh(), 'access-1');
+  });
+
+  test('a_rotation_without_expires_in_is_still_stored', () async {
+    final store = _RecordingStore()
+      ..values['stube.refresh.account-1'] = 'refresh-0';
+    final server = await _TokenServer.start(
+      body: (refreshToken) => {
+        'access_token': 'access-1',
+        'refresh_token': 'refresh-1',
+        'token_type': 'Bearer',
+      },
+    );
+    addTearDown(server.close);
+    final manager = TokenManager(
+      secrets: store,
+      accountKey: 'account-1',
+      tokenEndpoint: server.tokenEndpoint,
+      clientId: 'stube-app',
+      lockDirectory: temp,
+    );
+
+    expect(await manager.refresh(), 'access-1');
+
+    expect(
+      store.values['stube.refresh.account-1'],
+      'refresh-1',
+      reason: 'the old token is spent, so losing the rotation ends the session',
+    );
+    // Without a lifetime the token is not trusted past this call.
+    await manager.accessTokenFor();
+    expect(server.requests, hasLength(2));
+    expect(server.requests[1], 'refresh-1');
+  });
+
   test('lost_refresh_response_keeps_stored_token', () async {
-    final store = _RecordingStore()..values['stube.refresh.account-1'] = 'r1';
+    final store = _RecordingStore()
+      ..values['stube.refresh.account-1'] = 'refresh-0';
     final server = await _TokenServer.start(dropResponse: true);
     addTearDown(server.close);
     final manager = TokenManager(
@@ -253,13 +368,14 @@ void main() {
 
     expect(await manager.refresh(), isNull);
 
-    expect(store.values['stube.refresh.account-1'], 'r1');
+    expect(store.values['stube.refresh.account-1'], 'refresh-0');
     expect(store.writes, isEmpty);
     expect(manager.accessToken, isNull);
   });
 
   test('invalid_grant_marks_account_signed_out', () async {
-    final store = _RecordingStore()..values['stube.refresh.account-1'] = 'r1';
+    final store = _RecordingStore()
+      ..values['stube.refresh.account-1'] = 'refresh-0';
     final server = await _TokenServer.start(status: (issued) => 400);
     addTearDown(server.close);
     var signedOut = 0;

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:http/http.dart' as http;
 
@@ -25,6 +26,7 @@ class TokenManager {
     DateTime Function()? clock,
     void Function()? onSignedOut,
     Duration leeway = const Duration(seconds: 60),
+    Duration lockTimeout = const Duration(seconds: 40),
   }) => TokenManager._(
     secrets,
     accountKey,
@@ -35,6 +37,7 @@ class TokenManager {
     clock ?? DateTime.now,
     onSignedOut,
     leeway,
+    lockTimeout,
   );
 
   TokenManager._(
@@ -47,6 +50,7 @@ class TokenManager {
     this._clock,
     this._onSignedOut,
     this._leeway,
+    this._lockTimeout,
   );
 
   /// How long a refresh request may take before it is treated as lost.
@@ -61,6 +65,7 @@ class TokenManager {
   final DateTime Function() _clock;
   final void Function()? _onSignedOut;
   final Duration _leeway;
+  final Duration _lockTimeout;
 
   String? _accessToken;
   DateTime? _expiresAt;
@@ -89,7 +94,12 @@ class TokenManager {
   /// Returns null when the account is signed out or the request failed; a
   /// failed request keeps the stored token, so the next attempt uses it again.
   Future<String?> refresh() async {
-    final lock = await _lock();
+    final File lock;
+    try {
+      lock = await _lock();
+    } on _LockBusy {
+      return null;
+    }
     try {
       final stored = await _secrets.read(_refreshKey);
       if (stored == null) {
@@ -128,16 +138,22 @@ class TokenManager {
         return null;
       }
       final json = _json(response);
-      final access = json?['access_token'];
       final rotated = json?['refresh_token'];
-      final expiresIn = json?['expires_in'];
-      if (access is! String || rotated is! String || expiresIn is! int) {
+      if (rotated is! String) {
         return null;
       }
-      // Durable before use: the next request may already need the rotation.
+      // Durable before anything else: the server has already spent the old
+      // token, so losing the rotation would end the session.
       await _secrets.write(_refreshKey, rotated);
+      final access = json?['access_token'];
+      if (access is! String) {
+        return null;
+      }
+      final expiresIn = json?['expires_in'];
       _accessToken = access;
-      _expiresAt = _clock().add(Duration(seconds: expiresIn));
+      _expiresAt = _clock().add(
+        Duration(seconds: expiresIn is int && expiresIn > 0 ? expiresIn : 0),
+      );
       return access;
     } finally {
       await _release(lock);
@@ -162,42 +178,68 @@ class TokenManager {
   /// The lock is a file created with `exclusive: true`: the OS makes that
   /// atomic, and unlike `RandomAccessFile.lock` it also serialises isolates of
   /// one process, which is where the UI and background engines run.
+  ///
+  /// A lock is never taken from its holder on a timer: a holder that was
+  /// suspended past a threshold may still resume and spend the token, so
+  /// stealing the lock would rotate twice and revoke the family. Waiting is
+  /// bounded instead, and a lock left by a dead process is cleared with
+  /// [clearLock] once at app start.
   Future<File> _lock() async {
-    final name = base64Url.encode(utf8.encode(_accountKey)).replaceAll('=', '');
-    final file = File('${_lockDirectory.path}/$name.lock');
+    await _lockDirectory.create(recursive: true);
+    final file = File('${_lockDirectory.path}/$_lockName.lock');
+    final owner = _randomOwner();
+    final deadline = DateTime.now().add(_lockTimeout);
     while (true) {
       try {
         await file.create(exclusive: true);
+        await file.writeAsString(owner);
+        _owner = owner;
         return file;
       } on FileSystemException {
-        if (await _isStale(file)) {
-          // A holder that died left it behind; a refresh never takes minutes.
-          await file.delete();
-          continue;
+        if (DateTime.now().isAfter(deadline)) {
+          // Someone else holds it; the caller gets no token this time.
+          throw const _LockBusy();
         }
         await Future<void>.delayed(const Duration(milliseconds: 25));
       }
     }
   }
 
-  /// A lock older than this was left by a process that died.
-  static const _staleAfter = Duration(minutes: 2);
-
-  static Future<bool> _isStale(File file) async {
+  /// Deletes this account's lock file.
+  ///
+  /// Call once at app start, before any refresh: a lock file that survived a
+  /// previous process is dead, and this process has not taken one yet. Never
+  /// call it while a refresh may be in flight.
+  Future<void> clearLock() async {
     try {
-      final stat = await file.stat();
-      return stat.type == FileSystemEntityType.file &&
-          DateTime.now().difference(stat.modified) > _staleAfter;
+      await File('${_lockDirectory.path}/$_lockName.lock').delete();
     } on FileSystemException {
-      return false;
+      // No lock to clear.
     }
   }
 
-  static Future<void> _release(File file) async {
+  String get _lockName =>
+      base64Url.encode(utf8.encode(_accountKey)).replaceAll('=', '');
+
+  String? _owner;
+
+  static String _randomOwner() {
+    final random = Random.secure();
+    return [
+      for (var i = 0; i < 16; i++)
+        random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+    ].join();
+  }
+
+  /// Deletes [file] only if this manager still owns it.
+  Future<void> _release(File file) async {
     try {
+      if (await file.readAsString() != _owner) {
+        return;
+      }
       await file.delete();
     } on FileSystemException {
-      // Already gone: a stale-lock sweep took it, which is harmless.
+      // Already gone.
     }
   }
 
@@ -212,4 +254,9 @@ class TokenManager {
 
   static bool _isInvalidGrant(http.Response response) =>
       _json(response)?['error'] == 'invalid_grant';
+}
+
+/// Another holder did not release the account lock in time.
+final class _LockBusy implements Exception {
+  const _LockBusy();
 }
