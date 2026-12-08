@@ -1,11 +1,12 @@
 //! The Music module (music design D1): a library derived from the audio files in Files,
 //! served over REST, MCP, `OpenSubsonic` and the web desktop. The web UI lives in `web/`.
 
+pub mod authz;
 pub mod config;
 pub mod manifest;
 pub mod migrations;
 
-use stube_sdk::{BoxFuture, Manifest, Migration, Module, ModuleCtx, ModuleError};
+use stube_sdk::{BoxFuture, Contributions, Manifest, Migration, Module, ModuleCtx, ModuleError};
 
 pub use config::MusicConfig;
 
@@ -19,6 +20,13 @@ pub struct Music;
 impl Module for Music {
     fn manifest(&self) -> Manifest {
         manifest::manifest()
+    }
+
+    fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
+        for def in authz::types() {
+            contributions.add(def);
+        }
+        Ok(())
     }
 
     fn migrations(&self) -> &'static [Migration] {
