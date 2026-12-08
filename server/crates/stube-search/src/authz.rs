@@ -161,9 +161,13 @@ mod tests {
     }
 
     fn candidate(id: u128) -> Candidate {
+        candidate_of("photos/photo", id)
+    }
+
+    fn candidate_of(kind: &str, id: u128) -> Candidate {
         Candidate {
             object_id: Uuid::from_u128(id),
-            kind: "photos/photo".to_owned(),
+            kind: kind.to_owned(),
             updated_at: OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap(),
         }
     }
@@ -249,7 +253,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[tokio::test]
     async fn prefilter_uses_post_filter_for_unbounded_all_object_grants() {
         let (_db, mut tx, principal) = transaction().await;
         let id = Uuid::from_u128(14);
@@ -273,6 +276,30 @@ mod tests {
             .unwrap();
 
         assert!(visible.is_none());
+    }
+
+    #[tokio::test]
+    async fn prefilter_does_not_transfer_visibility_across_types() {
+        let (_db, mut tx, principal) = transaction().await;
+        let id = Uuid::from_u128(15);
+        let authz = Grants::default();
+        authz.listings([
+            ListedObjects::page(vec![id], None),
+            ListedObjects::page(Vec::new(), None),
+        ]);
+        let permissions = BTreeMap::from([
+            ("notes/note".to_owned(), "view".to_owned()),
+            ("photos/photo".to_owned(), "view".to_owned()),
+        ]);
+        let candidates = vec![vec![candidate_of("notes/note", 15), candidate(15)]];
+
+        let visible_ids = super::visible_ids(&mut tx, &authz, &principal, &permissions, &[], 2)
+            .await
+            .unwrap()
+            .unwrap();
+        let filtered = filter_by_ids(&candidates, &visible_ids);
+
+        assert_eq!(filtered, [vec![candidate_of("notes/note", 15)]]);
     }
 
     #[tokio::test]
