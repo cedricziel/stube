@@ -148,7 +148,9 @@ impl InferenceSet {
                 .ok_or(FaceError::Runtime)?
                 .try_extract_tensor::<f32>()
                 .map_err(|_| FaceError::Runtime)?;
-            let embedding = normalize(values, model.dimension)?;
+            let Some(embedding) = normalize(values, model.dimension)? else {
+                continue;
+            };
             faces.push(Face {
                 box_: detection.box_normalized,
                 landmarks: detection.landmarks_normalized,
@@ -581,15 +583,18 @@ fn recognizer_tensor(image: &DynamicImage, mode: RecognizerInputMode) -> Vec<f32
     output
 }
 
-fn normalize(values: &[f32], dimension: usize) -> Result<Vec<f32>, FaceError> {
+fn normalize(values: &[f32], dimension: usize) -> Result<Option<Vec<f32>>, FaceError> {
     if values.len() != dimension || values.iter().any(|value| !value.is_finite()) {
         return Err(FaceError::Runtime);
     }
     let norm = values.iter().map(|value| value * value).sum::<f32>().sqrt();
-    if norm <= f32::EPSILON || !norm.is_finite() {
+    if !norm.is_finite() {
         return Err(FaceError::Runtime);
     }
-    Ok(values.iter().map(|value| value / norm).collect())
+    if norm <= f32::EPSILON {
+        return Ok(None);
+    }
+    Ok(Some(values.iter().map(|value| value / norm).collect()))
 }
 
 fn sigmoid(value: f32) -> f32 {
