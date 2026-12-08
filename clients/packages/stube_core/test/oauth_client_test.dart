@@ -98,6 +98,31 @@ const _photosApp = OAuthApp(
 String _base64Url(List<int> bytes) =>
     base64UrlEncode(bytes).replaceAll('=', '');
 
+Map<String, Object?> _claims({
+  String issuer = _issuer,
+  String audience = _clientId,
+  String? nonce,
+  DateTime? expiry,
+}) => {
+  'iss': issuer,
+  'aud': audience,
+  'sub': _subject,
+  'sid': 'session-1',
+  'exp':
+      (expiry ?? DateTime.now().add(const Duration(minutes: 10)))
+          .millisecondsSinceEpoch ~/
+      1000,
+  'nonce': ?nonce,
+};
+
+/// `header.payload`, the JWS signing input.
+String _signingInput(
+  Map<String, Object?> header,
+  Map<String, Object?> payload,
+) =>
+    '${_base64Url(utf8.encode(jsonEncode(header)))}.'
+    '${_base64Url(utf8.encode(jsonEncode(payload)))}';
+
 /// A signed ID token, as the token endpoint would mint it.
 String _idToken(
   JsonWebKey key, {
@@ -106,23 +131,26 @@ String _idToken(
   String? nonce,
   DateTime? expiry,
 }) {
-  final header = {'alg': 'RS256', 'typ': 'JWT', 'kid': key.keyId};
-  final payload = {
-    'iss': issuer,
-    'aud': audience,
-    'sub': _subject,
-    'sid': 'session-1',
-    'exp':
-        (expiry ?? DateTime.now().add(const Duration(minutes: 10)))
-            .millisecondsSinceEpoch ~/
-        1000,
-    'nonce': ?nonce,
-  };
-  final signingInput =
-      '${_base64Url(utf8.encode(jsonEncode(header)))}.'
-      '${_base64Url(utf8.encode(jsonEncode(payload)))}';
-  final signature = key.sign(utf8.encode(signingInput), algorithm: 'RS256');
-  return '$signingInput.${_base64Url(signature)}';
+  final input = _signingInput({
+    'alg': 'RS256',
+    'typ': 'JWT',
+    'kid': key.keyId,
+  }, _claims(issuer: issuer, audience: audience, nonce: nonce, expiry: expiry));
+  final signature = key.sign(utf8.encode(input), algorithm: 'RS256');
+  return '$input.${_base64Url(signature)}';
+}
+
+/// An ID token with a header `alg` the client must refuse.
+String _unsignedToken(String alg, Map<String, Object?> payload) =>
+    '${_signingInput({'alg': alg}, payload)}.';
+
+/// An HS256 token keyed with the server's public key, the classic confusion
+/// attack against an RS256-only accept list.
+String _hmacToken(JsonWebKey key, Map<String, Object?> payload) {
+  final input = _signingInput({'alg': 'HS256'}, payload);
+  final secret = utf8.encode(jsonEncode(key.toJson()));
+  final mac = Hmac(sha256, secret).convert(utf8.encode(input));
+  return '$input.${_base64Url(mac.bytes)}';
 }
 
 /// The access token's payload; the client only decodes it.
@@ -166,11 +194,19 @@ class _Flow {
   final _FakeBrowser browser;
   final OAuthClient client;
 
-  /// Answers with a well-formed callback carrying [state] from the request.
-  Uri callbackFor(Uri authorizationUrl, {String? iss, String code = 'code-1'}) {
-    final state = authorizationUrl.queryParameters['state']!;
-    return Uri.parse('$_callback?code=$code&state=$state')
-        .replace(queryParameters: {'code': code, 'state': state, 'iss': ?iss});
+  /// Answers with a well-formed callback carrying `state` and `iss`.
+  Uri callbackFor(
+    Uri authorizationUrl, {
+    String iss = _issuer,
+    String code = 'code-1',
+  }) {
+    return Uri.parse(_callback).replace(
+      queryParameters: {
+        'code': code,
+        'state': authorizationUrl.queryParameters['state']!,
+        'iss': iss,
+      },
+    );
   }
 }
 
@@ -277,14 +313,46 @@ void main() {
   });
 
   test('wrong_iss_makes_no_token_request', () async {
+    for (final iss in ['https://other.example', '']) {
+      final flow = _flow(key: key);
+      flow.browser.respond = (url) => Uri.parse(_callback).replace(
+        queryParameters: {
+          'code': 'code-1',
+          'state': url.queryParameters['state']!,
+          if (iss.isNotEmpty) 'iss': iss,
+        },
+      );
+
+      final result = await flow.client.signIn();
+
+      expect(
+        result,
+        isA<SignInFailed>(),
+        reason: 'iss ${iss.isEmpty ? 'absent' : iss}',
+      );
+      expect((result as SignInFailed).problem, SignInProblem.issuerMismatch);
+      expect(flow.server.tokenRequests, 0);
+    }
+  });
+
+  test('callback_on_another_path_is_refused', () async {
     final flow = _flow(key: key);
     flow.browser.respond = (url) =>
-        flow.callbackFor(url, iss: 'https://other.example');
+        Uri.parse(_callback.replaceFirst('/photos', '/general')).replace(
+          queryParameters: {
+            'code': 'code-1',
+            'state': url.queryParameters['state']!,
+            'iss': _issuer,
+          },
+        );
 
     final result = await flow.client.signIn();
 
-    expect(result, isA<SignInFailed>());
-    expect((result as SignInFailed).problem, SignInProblem.issuerMismatch);
+    expect(
+      (result as SignInFailed).problem,
+      SignInProblem.authorizationFailed,
+      reason: 'the code went to the other app',
+    );
     expect(flow.server.tokenRequests, 0);
   });
 
@@ -313,9 +381,62 @@ void main() {
     expect(await good.client.signIn(), isA<SignInSucceeded>());
   });
 
+  test('foreign_or_malformed_id_tokens_are_rejected', () async {
+    final cases = <String, String Function(String nonce)>{
+      'alg none': (nonce) => _unsignedToken('none', _claims(nonce: nonce)),
+      'hmac with the public key': (nonce) =>
+          _hmacToken(key, _claims(nonce: nonce)),
+      'tampered signature': (nonce) {
+        final token = _idToken(key, nonce: nonce);
+        final parts = token.split('.');
+        final first = parts[2][0];
+        parts[2] = '${first == 'A' ? 'B' : 'A'}${parts[2].substring(1)}';
+        return parts.join('.');
+      },
+      'wrong audience': (nonce) =>
+          _idToken(key, nonce: nonce, audience: 'another-client'),
+      'wrong issuer': (nonce) =>
+          _idToken(key, nonce: nonce, issuer: 'https://other.example'),
+      'expired': (nonce) => _idToken(
+        key,
+        nonce: nonce,
+        expiry: DateTime.now().subtract(const Duration(minutes: 1)),
+      ),
+    };
+
+    for (final entry in cases.entries) {
+      final flow = _flow(key: key);
+      flow.browser.respond = (url) {
+        flow.server.tokenResponse = _tokens(
+          key,
+          nonce: url.queryParameters['nonce'],
+        );
+        flow.server.tokenResponse['id_token'] = entry.value(
+          url.queryParameters['nonce']!,
+        );
+        return flow.callbackFor(url);
+      };
+
+      final result = await flow.client.signIn();
+
+      expect(result, isA<SignInFailed>(), reason: entry.key);
+      expect(
+        (result as SignInFailed).problem,
+        SignInProblem.invalidIdToken,
+        reason: entry.key,
+      );
+    }
+  });
+
   test('access_denied_stores_nothing', () async {
     final flow = _flow(key: key);
-    flow.browser.callback = Uri.parse('$_callback?error=access_denied&state=x');
+    flow.browser.respond = (url) => Uri.parse(_callback).replace(
+      queryParameters: {
+        'error': 'access_denied',
+        'state': url.queryParameters['state']!,
+        'iss': _issuer,
+      },
+    );
 
     final result = await flow.client.signIn();
 

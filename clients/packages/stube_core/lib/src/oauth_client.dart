@@ -248,8 +248,34 @@ class OAuthClient {
     if (callback == null) {
       return const SignInCancelled();
     }
+    // The code is only usable when it came back to this app's own claimed
+    // path; another origin got the redirect.
+    if (callback.scheme != app.redirectUri.scheme ||
+        callback.host != app.redirectUri.host ||
+        callback.path != app.redirectUri.path) {
+      return const SignInFailed(
+        SignInProblem.authorizationFailed,
+        'Sign-in failed, try again',
+      );
+    }
 
+    // `state` and `iss` are checked before the error branch: a callback that
+    // names another attempt or another issuer is a mix-up, whatever it says.
     final params = callback.queryParameters;
+    if (params['state'] != state) {
+      return const SignInFailed(
+        SignInProblem.stateMismatch,
+        'Sign-in failed, try again',
+      );
+    }
+    // RFC 9207: the server advertises and sends `iss`; a callback without it,
+    // or with another issuer, is refused.
+    if (params['iss'] != metadata.issuer.toString()) {
+      return const SignInFailed(
+        SignInProblem.issuerMismatch,
+        'Sign-in failed, try again',
+      );
+    }
     final error = params['error'];
     if (error != null) {
       return error == 'access_denied'
@@ -261,20 +287,6 @@ class OAuthClient {
               SignInProblem.authorizationFailed,
               'Sign-in failed, try again',
             );
-    }
-    if (params['state'] != state) {
-      return const SignInFailed(
-        SignInProblem.stateMismatch,
-        'Sign-in failed, try again',
-      );
-    }
-    // RFC 9207: a callback that names another issuer is a mix-up attempt.
-    final iss = params['iss'];
-    if (iss != null && iss != metadata.issuer.toString()) {
-      return const SignInFailed(
-        SignInProblem.issuerMismatch,
-        'Sign-in failed, try again',
-      );
     }
     final code = params['code'];
     if (code == null) {
@@ -363,15 +375,19 @@ class OAuthClient {
     }
 
     final expiresIn = decoded['expires_in'];
+    if (expiresIn is! int || expiresIn <= 0) {
+      return const SignInFailed(
+        SignInProblem.tokenRequestFailed,
+        'Sign-in failed, try again',
+      );
+    }
     final refreshToken = decoded['refresh_token'];
     final scope = decoded['scope'];
     return SignInSucceeded(
       tokens: TokenSet(
         accessToken: accessToken,
         refreshToken: refreshToken is String ? refreshToken : null,
-        expiresAt: _clock().add(
-          Duration(seconds: expiresIn is int ? expiresIn : 0),
-        ),
+        expiresAt: _clock().add(Duration(seconds: expiresIn)),
         scopes: scope is String ? scope.split(' ') : _scope(),
       ),
       account: SignedInAccount(
