@@ -101,10 +101,8 @@ fn extract(exif: &Exif) -> ExifMeta {
         lens: text(exif, ExifTag::LensModel),
         f_number: decimal(exif, ExifTag::FNumber),
         exposure_s: decimal(exif, ExifTag::ExposureTime),
-        iso: number::<u32>(exif, ExifTag::ISOSpeedRatings)
-            .or_else(|| number::<u16>(exif, ExifTag::ISOSpeedRatings).map(u32::from)),
-        focal_mm: decimal(exif, ExifTag::FocalLengthIn35mmFilm)
-            .or_else(|| number::<u32>(exif, ExifTag::FocalLengthIn35mmFilm).map(f64::from)),
+        iso: number::<u32>(exif, ExifTag::ISOSpeedRatings),
+        focal_mm: decimal(exif, ExifTag::FocalLengthIn35mmFilm),
     }
 }
 
