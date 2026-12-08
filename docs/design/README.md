@@ -35,6 +35,10 @@ Two colours come from that room. The glaze of the stove tiles is a deep green-te
 
 **Two themes: Day (light) and Evening (dark).** Day comes first and is the fallback. Stube follows the OS setting by default, and people can pin one in Settings. Evening is warm dark brown, not blue-black.
 
+The sign-in screen in Evening uses teal for the passkey action. Password and recovery options sit below it.
+
+![Stube sign-in screen in the Evening theme with passkey, password, and recovery options](../screenshots/sign-in.png)
+
 **Contrast is verified by script.** Every text and ground pair named in a token's usage note is checked in both themes. Text needs at least 4.5:1. Control borders (`line-strong`), the focus ring and glow marks need at least 3:1. Examples: `ink` on `surface` is 15.1:1 in Day and 14.6:1 in Evening. `ink-muted` on `surface-sunken` is 6.2:1. In Evening, `ink-muted` on `surface-raised` is 6.9:1.
 
 **Status colours start from the Okabe-Ito colour-blind-safe set, darkened for text.** Every status also carries an icon and a word. Colour is never the only signal.
