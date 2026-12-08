@@ -19,8 +19,8 @@ Requires: core-foundation group 8 ("`stube-db`: tenancy and transactions"), auth
 
 ## 3. stube-xmp helper crate (scope `photos`)
 
-- [x] 3.1 Create `server/crates/stube-xmp` (`kind = "helper"`) parsing XMP packets and sidecars (dc, exif, xmp, photoshop, MWG regions) with size and depth limits; prove with `parse::tests::reads_lightroom_sidecar`, `reads_darktable_sidecar`, `reads_mwg_face_regions`, `truncates_packet_over_limit`, `rejects_entity_expansion`.
-- [ ] 3.2 Add the writer producing the D5 sidecar; prove with `write::tests::round_trips_description_date_gps_rating_regions`, `output_is_valid_rdf_xml`, `escapes_user_text`.
+- [ ] 3.1 Create `server/crates/stube-xmp` (`kind = "helper"`) parsing XMP packets and sidecars (dc, exif, xmp, photoshop, MWG regions) with size and depth limits; prove with `parse::tests::reads_lightroom_sidecar`, `reads_darktable_sidecar`, `reads_mwg_face_regions`, `truncates_packet_over_limit`, `rejects_entity_expansion`.
+- [x] 3.2 Add the writer producing the D5 sidecar; prove with `write::tests::round_trips_description_date_gps_rating_regions`, `output_is_valid_rdf_xml`, `escapes_user_text`.
 
 ## 4. Metadata parsers and capture-time precedence
 

@@ -10,10 +10,12 @@
 //! error; a DTD is refused, because XMP never needs one and entity expansion is an attack.
 
 pub mod parse;
+pub mod write;
 
 use time::{PrimitiveDateTime, UtcOffset};
 
 pub use parse::{ParseError, parse};
+pub use write::render;
 
 /// The most bytes of an XMP packet that are read (design D4).
 pub const MAX_PACKET_BYTES: usize = 1 << 20;
