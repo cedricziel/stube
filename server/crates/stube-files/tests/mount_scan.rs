@@ -42,6 +42,7 @@ struct World {
     events: Arc<RecordedEvents>,
     jobs: Arc<RecordedJobs>,
     space: Uuid,
+    root: Uuid,
     mount: Uuid,
     /// A second attachment the periodic scan compares against.
     fresh: Uuid,
@@ -75,6 +76,14 @@ impl World {
                     "read_only": true,
                     "households": ["*"],
                     "scan_interval": "15m",
+                },
+                // A configured path that is not there: attaching it is supported and
+                // leaves the attachment `unavailable` (D14).
+                "missing": {
+                    "path": path.join("absent"),
+                    "read_only": true,
+                    "households": ["*"],
+                    "scan_interval": "15m",
                 }
             }
         });
@@ -92,6 +101,7 @@ impl World {
             events,
             jobs,
             space,
+            root,
             mount,
             fresh,
             path,
@@ -123,6 +133,36 @@ impl World {
     /// The global ID of an attachment.
     fn mount_gid(mount: Uuid) -> String {
         format!("stube:files:mount:{mount}")
+    }
+
+    /// Sets `mount`'s state.
+    async fn set_state(&self, mount: Uuid, state: &str) {
+        let mut tx = common::begin(self.db.db(), self.household).await;
+        sqlx::query(
+            "UPDATE m_files.mounts SET state = $2 \
+             WHERE household_id = core.current_household() AND id = $1",
+        )
+        .bind(mount)
+        .bind(state)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    /// The state of `mount`.
+    async fn state_of(&self, mount: Uuid) -> String {
+        let mut tx = common::begin(self.db.db(), self.household).await;
+        let state: String = sqlx::query_scalar(
+            "SELECT state FROM m_files.mounts \
+             WHERE household_id = core.current_household() AND id = $1",
+        )
+        .bind(mount)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        state
     }
 
     /// Sets `mount`'s `last_scan_at`.
@@ -261,6 +301,145 @@ fn periodic_scan_schedule_is_contributed() {
         .find(|(_, job)| job.kind == stube_files::scan::PERIODIC_JOB)
         .expect("Files schedules the periodic scan");
     assert!(schedule.1.per_household);
+    assert_eq!(schedule.1.cron, "*/5 * * * *");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn rescan_of_an_unavailable_mount_is_conflict() {
+    let world = World::new().await;
+    world.set_state(world.mount, "unavailable").await;
+    let before = world.jobs.of_kind(SCAN_JOB).len();
+
+    let (status, body) = call(
+        world.app(&world.owner),
+        Method::POST,
+        &format!(
+            "/api/files/v1/mounts/{}/scan",
+            World::mount_gid(world.mount)
+        ),
+        "test",
+        Some("\"rescan-unavailable\""),
+        Some("{}"),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["type"], "urn:stube:problem:files:mount-not-ready");
+    assert_eq!(world.jobs.of_kind(SCAN_JOB).len(), before);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn rescan_of_a_detaching_mount_is_not_found() {
+    let world = World::new().await;
+    world.set_state(world.mount, "detaching").await;
+    let before = world.jobs.of_kind(SCAN_JOB).len();
+
+    let (status, body) = call(
+        world.app(&world.owner),
+        Method::POST,
+        &format!(
+            "/api/files/v1/mounts/{}/scan",
+            World::mount_gid(world.mount)
+        ),
+        "test",
+        Some("\"rescan-detaching\""),
+        Some("{}"),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert_eq!(body["type"], "urn:stube:problem:not-found");
+    assert_eq!(world.jobs.of_kind(SCAN_JOB).len(), before);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn rescan_of_an_unknown_mount_is_not_found() {
+    let world = World::new().await;
+
+    let (status, body) = call(
+        world.app(&world.owner),
+        Method::POST,
+        &format!(
+            "/api/files/v1/mounts/{}/scan",
+            World::mount_gid(Uuid::now_v7())
+        ),
+        "test",
+        None,
+        Some("{}"),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert_eq!(body["type"], "urn:stube:problem:not-found");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn attach_to_a_missing_root_does_not_queue_a_scan() {
+    let world = World::new().await;
+    let before = world.jobs.of_kind(SCAN_JOB).len();
+    let body = serde_json::json!({
+        "config_id": "missing",
+        "parent": format!("stube:files:folder:{}", world.root),
+        "name": "Missing",
+    })
+    .to_string();
+
+    let (status, body) = call(
+        world.app(&world.owner),
+        Method::POST,
+        "/api/files/v1/mounts",
+        "test",
+        Some("\"attach-missing\""),
+        Some(&body),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(body["state"], "unavailable", "{body}");
+    assert_eq!(
+        world.jobs.of_kind(SCAN_JOB).len(),
+        before,
+        "a scan that cannot start is not queued"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn failed_scan_hands_the_attachment_back_to_the_schedule() {
+    let world = World::new().await;
+    let body = serde_json::json!({
+        "config_id": "missing",
+        "parent": format!("stube:files:folder:{}", world.root),
+        "name": "Missing",
+    })
+    .to_string();
+    let (status, item) = call(
+        world.app(&world.owner),
+        Method::POST,
+        "/api/files/v1/mounts",
+        "test",
+        Some("\"attach-missing-scan\""),
+        Some(&body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{item}");
+    let missing: Uuid = item["id"]
+        .as_str()
+        .unwrap()
+        .rsplit(':')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    world.set_state(missing, "scanning").await;
+
+    let scan = stube_files::scan::scan_attachment(&world.ctx, &world.scope(), missing, None).await;
+
+    assert!(scan.is_err(), "the configured root is not there");
+    assert_eq!(
+        world.state_of(missing).await,
+        "ready",
+        "the schedule must get a failed attachment back"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -336,6 +515,8 @@ async fn rescan_retry_with_same_key_queues_one_job() {
 async fn scan_interval_elapsed_enqueues_scan() {
     let world = World::new().await;
     let old = time::OffsetDateTime::now_utc() - time::Duration::hours(2);
+    world.set_state(world.mount, "ready").await;
+    world.set_state(world.fresh, "ready").await;
     world.set_last_scan(world.mount, old).await;
     world
         .set_last_scan(world.fresh, time::OffsetDateTime::now_utc())
@@ -353,10 +534,19 @@ async fn scan_interval_elapsed_enqueues_scan() {
     assert!(last.payload.contains(&world.mount.to_string()), "{last:?}");
     assert!(!last.payload.contains(&world.fresh.to_string()), "{last:?}");
 
-    // A mount scanned inside its interval is not queued again.
+    // A mount scanned inside its interval is not queued again, and one the scan cannot
+    // start on is left to its recovery or removal confirmation.
     world
         .set_last_scan(world.mount, time::OffsetDateTime::now_utc())
         .await;
+    assert_eq!(
+        stube_files::scan::periodic(&world.ctx, &world.scope())
+            .await
+            .unwrap(),
+        0
+    );
+    world.set_state(world.mount, "unavailable").await;
+    world.set_last_scan(world.mount, old).await;
     assert_eq!(
         stube_files::scan::periodic(&world.ctx, &world.scope())
             .await
