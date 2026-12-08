@@ -38,6 +38,7 @@ const ALBUM = "stube:photos:album:0190aa00-0000-7000-8000-00000000000a";
 function setup(
   visible: Record<string, unknown> = {},
   adjust: (m: ManifestModule) => ManifestModule = (m) => m,
+  extraModules: ManifestModule[] = [],
 ) {
   let n = 0;
   const toasts = new Toasts();
@@ -62,7 +63,7 @@ function setup(
   };
   const { objects, openModule } = createObjects({
     api,
-    modules: () => modules.map(adjust),
+    modules: () => [...modules, ...extraModules].map(adjust),
     windows,
     toasts,
   });
@@ -139,6 +140,26 @@ describe("ctx.objects", () => {
     });
     await objects.open(FILE);
     expect(opened()).toEqual([["photos", `/photos/view/${FILE}`]]);
+  });
+
+  it("falls_back_to_files_when_music_advertises_without_a_bundle", async () => {
+    const { objects, opened } = setup(
+      {
+        [FILE]: summary(
+          FILE,
+          "files/file",
+          `/files/file/${FILE}`,
+          "audio/mpeg",
+        ),
+      },
+      (module) =>
+        module.id === "music" ? { ...module, bundle: null } : module,
+      [app("music", [["audio/*", "/music/track/{id}"]])],
+    );
+
+    await objects.open(FILE);
+
+    expect(opened()).toEqual([["files", `/files/file/${FILE}`]]);
   });
 
   it("ref_with_deep_link_skips_resolution", async () => {

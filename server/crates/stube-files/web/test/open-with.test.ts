@@ -22,10 +22,35 @@ const ARCHIVE = node(fileId(42), "archive.7z", {
 const NOTES = node(fileId(43), "notes.txt", { media_type: "text/plain" });
 const content = (id: string): string =>
   `GET /api/files/v1/files/${pathId(id)}/content?disposition=inline`;
+const HOUSEHOLD_MODULES = "GET /api/v1/household/modules";
+const UI_MANIFEST = "GET /api/v1/ui/manifest";
+const HOME_CHANGES =
+  "GET /api/files/v1/spaces/sp_home/changes?since=s1&max_changes=500";
+
+function manifestModule(
+  id: string,
+  name: string,
+  mime: string,
+  route: string,
+  options: { bundle?: boolean; authorized?: boolean } = {},
+) {
+  return {
+    id,
+    version: "0.1.0",
+    authorized: options.authorized ?? true,
+    bundle: options.bundle === false ? null : {},
+    surface: {
+      nav: { name, icon: id },
+      routes: [route],
+      open_with: [{ mime, route }],
+      share_targets: [],
+    },
+  };
+}
 
 /** Files, Music and Photos are enabled; each says which types it opens. */
 const MODULES = {
-  "GET /api/v1/household/modules": {
+  [HOUSEHOLD_MODULES]: {
     items: [
       {
         id: "files",
@@ -64,6 +89,20 @@ const MODULES = {
         },
       },
     ],
+  },
+  [UI_MANIFEST]: {
+    modules: [
+      manifestModule("files", "Files", "*/*", "/files/file/{id}"),
+      manifestModule("music", "Music", "audio/*", "/music/track/{id}"),
+      manifestModule("photos", "Photos", "image/*", "/photos/file/{id}"),
+    ],
+  },
+  [HOME_CHANGES]: {
+    created: [],
+    updated: [],
+    destroyed: [],
+    new_state: "s1",
+    has_more: false,
   },
 };
 
@@ -121,6 +160,60 @@ describe("Open with", () => {
         { moduleId: "music", path: `/track/${TRACK.id}` },
       ]);
     });
+  });
+
+  it("hides_unbuilt_and_unauthorized_openers_but_keeps_files_preview", async () => {
+    const manifest = {
+      modules: [
+        manifestModule("files", "Files", "*/*", "/files/file/{id}"),
+        manifestModule("music", "Music", "audio/*", "/music/track/{id}", {
+          bundle: false,
+        }),
+        manifestModule(
+          "restricted",
+          "Restricted",
+          "audio/*",
+          "/restricted/track/{id}",
+          { authorized: false },
+        ),
+      ],
+    };
+    const { el, ctx } = open(`/folder/${DOCS.id}`, {
+      ...folder(DOCS, [TRACK], [node(HOME, "")]),
+      [UI_MANIFEST]: manifest,
+    });
+    const list = await found<HTMLElement>(el, "[role=listbox] [data-node]");
+
+    fireEvent.click(list);
+    const menu = await waitFor(() => {
+      const items = [
+        ...el.querySelectorAll<HTMLElement>("[role=menu] [role=menuitem]"),
+      ].filter((item) => item.closest("[aria-label='Open with']"));
+      if (items.length === 0) throw new Error("no Open with menu");
+      return items;
+    });
+    expect(menu.map((item) => item.textContent.trim())).toEqual(["Files"]);
+    expect(ctx.calls.api).toContain(UI_MANIFEST);
+    expect(ctx.calls.api).not.toContain(HOUSEHOLD_MODULES);
+
+    menu[0]?.click();
+    await waitFor(() => {
+      expect(ctx.calls.openModule).toEqual([
+        { moduleId: "files", path: `/file/${TRACK.id}` },
+      ]);
+    });
+  });
+
+  it("explicit_audio_preview_uses_the_files_content_route", async () => {
+    const { el, ctx } = open(`/file/${TRACK.id}`, {
+      [nodePath(TRACK.id)]: TRACK,
+      [content(TRACK.id)]: () => new Response(new Uint8Array([0x49, 0x44, 0x33])),
+    });
+    const audio = await found<HTMLAudioElement>(el, "audio[controls]");
+
+    expect(audio.getAttribute("src")).toMatch(/^blob:/);
+    expect(ctx.calls.api).toContain(content(TRACK.id));
+    expect(ctx.calls.api.some((path) => path.includes("music"))).toBe(false);
   });
 
   it("unknown_type_offers_download_only", async () => {

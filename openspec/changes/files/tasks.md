@@ -236,6 +236,7 @@ Requires: client-architecture group 38 ("Public share page")
 - [x] 30.2 Implement the sharing panel through `/api/v1/shares` and `/api/v1/share-links`; prove with `create_link_shows_url_once` and `share_actions_hidden_without_share_permission`
 - [x] 30.3 Implement link mode and the phone layout; prove with `link_mode_is_read_only_rooted_at_link` and `phone_back_returns_to_parent_with_scroll_position`
 - [x] 30.4 Implement phone selection by long press and an action sheet for the selection; prove with `long_press_selects_and_opens_action_sheet`
+- [x] 30.5 List only authorized modules with built web bundles in "Open with"; prove with `hides_unbuilt_and_unauthorized_openers_but_keeps_files_preview`, `explicit_audio_preview_uses_the_files_content_route` and `falls_back_to_files_when_music_advertises_without_a_bundle`
 
 ## 31. OpenAPI and Dart client
 
