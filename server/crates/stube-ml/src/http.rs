@@ -13,8 +13,8 @@ use axum::{Json, Router};
 use serde_json::json;
 use stube_ml_proto::catalog::{ModelKey, Task};
 use stube_ml_proto::wire::{
-    Health, ImageEmbeddings, ImageError as WireImageError, ImageResult, Models, Problem, Ready,
-    TextEmbeddings, TextEmbeddingsRequest, WorkerProblem,
+    FaceResult, Faces, Health, ImageEmbeddings, ImageError as WireImageError, ImageResult, Models,
+    Problem, Ready, TextEmbeddings, TextEmbeddingsRequest, WorkerProblem,
 };
 
 use crate::auth::Token;
@@ -47,6 +47,10 @@ pub fn router(app: Arc<App>) -> Router {
             post(image_embeddings).layer(DefaultBodyLimit::max(600 * 1024 * 1024)),
         )
         .route("/v1/text-embeddings", post(text_embeddings))
+        .route(
+            "/v1/faces",
+            post(faces).layer(DefaultBodyLimit::max(600 * 1024 * 1024)),
+        )
         .route_layer(axum::middleware::from_fn_with_state(
             Arc::clone(&app),
             crate::auth::require_bearer,
@@ -283,6 +287,79 @@ async fn text_embeddings(
             StatusCode::INTERNAL_SERVER_ERROR,
         ),
     }
+}
+
+async fn faces(State(app): State<Arc<App>>, multipart: Multipart) -> Response {
+    let form = match parse_image_form(multipart).await {
+        Ok(form) => form,
+        Err(response) => return response,
+    };
+    let Some(key) = form.model.and_then(|model| model.parse::<ModelKey>().ok()) else {
+        return validation_problem("/model", "model must be a catalog key");
+    };
+    if form.images.is_empty() {
+        return validation_problem("/image", "at least one image is required");
+    }
+    let Some(entry) = app
+        .models
+        .entries()
+        .iter()
+        .find(|entry| entry.key == key && entry.task == Task::Face)
+    else {
+        return model_unavailable();
+    };
+    if app.models.state(&entry.key) != stube_ml_proto::wire::ModelState::Ready {
+        return model_unavailable();
+    }
+    let Some(inference) = &app.inference else {
+        return model_unavailable();
+    };
+    let mut results = Vec::with_capacity(form.images.len());
+    for bytes in form.images {
+        let Some(bytes) = bytes else {
+            results.push(FaceResult::Failed {
+                error: WireImageError::TooLarge,
+            });
+            continue;
+        };
+        let result = match inference.faces(&key, &bytes) {
+            Ok((width, height, faces)) => FaceResult::Faces {
+                width,
+                height,
+                faces,
+            },
+            Err(crate::faces::FaceError::Image(
+                crate::preprocess::ImageError::TooLarge
+                | crate::preprocess::ImageError::TooManyBytes,
+            )) => FaceResult::Failed {
+                error: WireImageError::TooLarge,
+            },
+            Err(crate::faces::FaceError::Image(crate::preprocess::ImageError::Invalid)) => {
+                FaceResult::Failed {
+                    error: WireImageError::Invalid,
+                }
+            }
+            Err(crate::faces::FaceError::Image(
+                crate::preprocess::ImageError::Unsupported
+                | crate::preprocess::ImageError::InvalidConfig,
+            )) => FaceResult::Failed {
+                error: WireImageError::Unsupported,
+            },
+            Err(crate::faces::FaceError::Unavailable) => return model_unavailable(),
+            Err(crate::faces::FaceError::Runtime(_)) => {
+                return problem_response(
+                    problem(WorkerProblem::Internal, StatusCode::INTERNAL_SERVER_ERROR),
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                );
+            }
+        };
+        results.push(result);
+    }
+    Json(Faces {
+        model: key,
+        results,
+    })
+    .into_response()
 }
 
 const MAX_BATCH: usize = 16;

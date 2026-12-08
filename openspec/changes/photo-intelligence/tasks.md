@@ -37,9 +37,9 @@ Requires: core-foundation group 4 ("Manifest and registry (`stube-sdk`)").
 
 ## 5. Face detection and face embeddings (`stube-ml`)
 
-- [ ] 5.1 Run YuNet on a 640 px longest-edge input, decode boxes and landmarks, apply `min_score` and `min_size_px`, normalise to [0, 1]; prove with failing tests `faces::tests::two_people_fixture_yields_two_boxes` (committed YuNet), `faces::tests::mountain_fixture_yields_none`
-- [ ] 5.2 Align faces on five landmarks to 112 × 112 (similarity transform), compute the quality score, run the recogniser and normalise; prove with failing tests `faces::tests::alignment_matches_reference_crop`, `faces::tests::blurred_face_has_lower_quality`
-- [ ] 5.3 Serve `/v1/faces`; prove with failing tests `tests/http.rs::faces_response_has_box_landmarks_and_embedding`, `tests/http.rs::face_model_required_for_faces_route`
+- [x] 5.1 Run YuNet on a 640 px longest-edge input, decode boxes and landmarks, apply `min_score` and `min_size_px`, normalise to [0, 1]; prove with failing tests `faces::tests::two_people_fixture_yields_two_boxes` (committed YuNet), `faces::tests::mountain_fixture_yields_none`
+- [x] 5.2 Align faces on five landmarks to 112 × 112 (similarity transform), compute the quality score, run the recogniser and normalise; prove with failing tests `faces::tests::alignment_matches_reference_crop`, `faces::tests::blurred_face_has_lower_quality`
+- [x] 5.3 Serve `/v1/faces`; prove with failing tests `tests/http.rs::faces_response_has_box_landmarks_and_embedding`, `tests/http.rs::face_model_required_for_faces_route`
 
 ## 6. Batching, backpressure and memory limits (`stube-ml`)
 

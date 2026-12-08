@@ -13,6 +13,8 @@ The database comes from `STUBE_TEST_DATABASE_URL` (an admin URL; a database and 
 set -euo pipefail
 cargo build -q -p stube
 bin="$(cd "${CARGO_TARGET_DIR:-target}/debug" && pwd)/stube"
+cargo build -q -p stube-ml
+ml_bin="$(cd "${CARGO_TARGET_DIR:-target}/debug" && pwd)/stube-ml"
 work=$(mktemp -d)
 free_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
 port=$(free_port)
@@ -21,8 +23,10 @@ name="stube_verify_$(date +%s)_$$"
 password=$(python3 -c 'import secrets; print(secrets.token_hex(16))')
 container=""
 pid=""
+ml_pid=""
 cleanup() {
   [ -n "$pid" ] && { kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; }
+  [ -n "$ml_pid" ] && { kill "$ml_pid" 2>/dev/null || true; wait "$ml_pid" 2>/dev/null || true; }
   if [ -n "$container" ]; then
     docker rm -f "$container" >/dev/null 2>&1 || true
   elif [ -n "${STUBE_TEST_DATABASE_URL:-}" ]; then
@@ -59,6 +63,17 @@ admin_db_psql "$name" "CREATE EXTENSION IF NOT EXISTS vector"
 # From the empty work directory and without STUBE_CONFIG, so no developer
 # stube.toml (app links, modules) leaks into the run.
 cd "$work"
+mkdir -p "$work/ml-models"
+python3 -c 'import secrets; print(secrets.token_urlsafe(32))' >"$work/ml-token"
+chmod 600 "$work/ml-token"
+ml_port=$(free_port)
+env -u STUBE_CONFIG \
+STUBE_ML_LISTEN="127.0.0.1:$ml_port" \
+STUBE_ML_TOKEN_FILE="$work/ml-token" \
+STUBE_ML_MODEL_DIR="$work/ml-models" \
+STUBE_ML_MODELS=faces-yunet-sface@1 \
+RUST_LOG=warn "$ml_bin" serve >"$work/ml.log" 2>&1 &
+ml_pid=$!
 env -u STUBE_CONFIG \
 STUBE_SERVER__LISTEN=127.0.0.1:$port \
 STUBE_OBSERVABILITY__ADMIN_LISTEN=127.0.0.1:$admin_port \
@@ -73,6 +88,20 @@ print(u.urlunsplit(p._replace(netloc=f"{name}:{password}@{host}", path="/" + nam
 RUST_LOG=warn "$bin" >"$work/server.log" 2>&1 &
 pid=$!
 cd - >/dev/null
+
+for _ in $(seq 100); do curl -sf "http://127.0.0.1:$ml_port/healthz" >/dev/null && break; sleep 0.1; done
+curl -sf "http://127.0.0.1:$ml_port/healthz" | grep -q '"status":"live"'
+printf 'invalid image' >"$work/not-image"
+ml_status=$(curl -s -o "$work/ml-faces-response" -w '%{http_code}' \
+  -H "Authorization: Bearer $(cat "$work/ml-token")" \
+  -F 'model=faces-yunet-sface@1' -F "image=@$work/not-image" \
+  "http://127.0.0.1:$ml_port/v1/faces")
+test "$ml_status" = 404
+python3 - "$work/ml-faces-response" <<'PY'
+import json, sys
+doc = json.load(open(sys.argv[1]))
+assert doc["type"] == "urn:stube:problem:ml-worker:model-unavailable", doc
+PY
 
 for _ in $(seq 300); do curl -sf "http://127.0.0.1:$port/readyz" >/dev/null && break; sleep 0.1; done
 curl -sf "http://127.0.0.1:$port/readyz" | grep -q '"status":"ready"' || { cat "$work/server.log"; exit 1; }

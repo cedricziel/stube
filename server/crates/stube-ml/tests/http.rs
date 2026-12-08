@@ -121,6 +121,27 @@ fn tiny_app() -> Router {
     }))
 }
 
+fn tiny_face_app(include_face: bool) -> Router {
+    let catalog =
+        stube_ml_proto::catalog::Catalog::parse(include_str!("models/test-models.lock")).unwrap();
+    let entries: Vec<_> = catalog
+        .models
+        .iter()
+        .filter(|model| include_face || model.task == Task::ImageText)
+        .collect();
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/models");
+    let models = stube_ml::models::verify(&root, &entries);
+    let (inference, errors) = InferenceSet::load(&entries, &root);
+    assert!(errors.is_empty(), "{errors:?}");
+    router(Arc::new(App {
+        models,
+        inference: Some(inference),
+        token: Token::from_bytes(TOKEN.as_bytes().to_vec()),
+        metrics: Metrics::new(),
+        version: "0.1.0".to_owned(),
+    }))
+}
+
 fn png(color: [u8; 3]) -> Vec<u8> {
     use image::ImageEncoder as _;
     let pixels = image::RgbImage::from_pixel(32, 32, image::Rgb(color));
@@ -257,6 +278,59 @@ async fn inference_routes_need_token() {
 
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     assert_eq!(response.headers()["www-authenticate"], "Bearer");
+}
+
+#[tokio::test]
+async fn faces_response_has_box_landmarks_and_embedding() {
+    use image::ImageEncoder as _;
+
+    let mut image = image::RgbImage::from_pixel(32, 32, image::Rgb([0, 0, 0]));
+    for (x0, x1) in [(0, 8), (16, 24)] {
+        for y in 0..8 {
+            for x in x0..x1 {
+                image.put_pixel(x, y, image::Rgb([0, 0, 255]));
+            }
+        }
+    }
+    let mut bytes = Vec::new();
+    image::codecs::png::PngEncoder::new(&mut bytes)
+        .write_image(&image, 32, 32, image::ExtendedColorType::Rgb8)
+        .unwrap();
+    let (content_type, body) = multipart("test-tiny-face@1", &[bytes]);
+    let (status, _, body) = post(tiny_face_app(true), "/v1/faces", &content_type, body).await;
+    let response = json(&body);
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(response["results"][0]["width"], 32);
+    let faces = response["results"][0]["faces"].as_array().unwrap();
+    assert_eq!(faces.len(), 2);
+    for face in faces {
+        assert_eq!(face["box"].as_array().unwrap().len(), 4);
+        assert_eq!(face["landmarks"].as_array().unwrap().len(), 5);
+        assert_eq!(face["embedding"].as_array().unwrap().len(), 16);
+        assert!(face["score"].as_f64().unwrap() >= 0.9);
+        assert!((0.0..=1.0).contains(&face["quality"].as_f64().unwrap()));
+        let embedding: Vec<f32> = serde_json::from_value(face["embedding"].clone()).unwrap();
+        let norm = embedding
+            .iter()
+            .map(|value| value * value)
+            .sum::<f32>()
+            .sqrt();
+        assert!((norm - 1.0).abs() < 1e-3);
+    }
+}
+
+#[tokio::test]
+async fn face_model_required_for_faces_route() {
+    let image = png([0, 0, 255]);
+    let (content_type, body) = multipart("test-tiny-face@1", &[image]);
+    let (status, _, body) = post(tiny_face_app(false), "/v1/faces", &content_type, body).await;
+
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        json(&body)["type"],
+        "urn:stube:problem:ml-worker:model-unavailable"
+    );
 }
 
 #[tokio::test]

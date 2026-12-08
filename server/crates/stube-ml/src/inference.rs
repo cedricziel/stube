@@ -33,6 +33,7 @@ struct ImageTextModel {
 /// Loaded model sessions, keyed by their complete catalog key.
 pub struct InferenceSet {
     models: BTreeMap<ModelKey, ImageTextModel>,
+    faces: crate::faces::InferenceSet,
 }
 
 impl std::fmt::Debug for InferenceSet {
@@ -40,6 +41,7 @@ impl std::fmt::Debug for InferenceSet {
         formatter
             .debug_struct("InferenceSet")
             .field("models", &self.models.keys())
+            .field("faces", &self.faces)
             .finish()
     }
 }
@@ -61,7 +63,9 @@ impl InferenceSet {
                 Err(error) => errors.push((entry.key.clone(), error.to_string())),
             }
         }
-        (Self { models }, errors)
+        let (faces, face_errors) = crate::faces::InferenceSet::load(entries, model_dir);
+        errors.extend(face_errors);
+        (Self { models, faces }, errors)
     }
 
     /// Runs one image through the selected model.
@@ -155,6 +159,19 @@ impl InferenceSet {
             .chunks_exact(model.dimension)
             .map(|vector| normalize(vector, model.dimension))
             .collect()
+    }
+
+    /// Detects and embeds faces in an image using the selected face model.
+    ///
+    /// # Errors
+    ///
+    /// Returns an image error or an ONNX/model output error.
+    pub fn faces(
+        &self,
+        key: &ModelKey,
+        bytes: &[u8],
+    ) -> Result<(u32, u32, Vec<stube_ml_proto::wire::Face>), crate::faces::FaceError> {
+        self.faces.faces(key, bytes)
     }
 }
 

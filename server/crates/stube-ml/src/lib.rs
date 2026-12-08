@@ -3,6 +3,7 @@
 
 pub mod auth;
 pub mod config;
+pub mod faces;
 pub mod fetch;
 pub mod healthcheck;
 pub mod http;
