@@ -983,6 +983,27 @@ class RescanAccepted {
   Map<String, dynamic> toJson() => {'job': job};
 }
 
+/// `POST /mounts/{id}/scan`.
+class RescanRequest {
+  const RescanRequest({this.acceptNewRoot, this.confirmRemovals});
+
+  factory RescanRequest.fromJson(Map<String, dynamic> json) => RescanRequest(
+    acceptNewRoot: json['accept_new_root'] == null
+        ? null
+        : json['accept_new_root'] as bool,
+    confirmRemovals: json['confirm_removals'] == null
+        ? null
+        : json['confirm_removals'] as int,
+  );
+
+  final bool? acceptNewRoot;
+  final int? confirmRemovals;
+  Map<String, dynamic> toJson() => {
+    if (acceptNewRoot != null) 'accept_new_root': acceptNewRoot!,
+    if (confirmRemovals != null) 'confirm_removals': confirmRemovals!,
+  };
+}
+
 /// The body of `POST /objects/resolve`.
 class ResolveRequest {
   const ResolveRequest({required this.ids});

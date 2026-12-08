@@ -927,6 +927,7 @@ async fn attach_to_a_missing_root_does_not_queue_a_scan() {
     );
 }
 
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn failed_scan_hands_the_attachment_back_to_the_schedule() {
     let world = World::new().await;

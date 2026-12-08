@@ -249,6 +249,54 @@ async fn unmounted_dataset_marks_unavailable_without_deletes() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn empty_root_marks_unavailable_without_deletes() {
+    let world = World::new().await;
+    world.write("a.txt", b"a");
+    world.write("dir/b.txt", b"b");
+    world.scan().await;
+    let rows = world.rows().await;
+
+    // The dataset is unmounted but its mount point remains: an ordinary empty directory
+    // with the same identity must not be taken as "everything was deleted".
+    for entry in std::fs::read_dir(&world.path).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            std::fs::remove_dir_all(&path).unwrap();
+        } else {
+            std::fs::remove_file(&path).unwrap();
+        }
+    }
+    world.scan().await;
+
+    assert_eq!(world.state().await, "unavailable");
+    assert_eq!(world.rows().await, rows, "no row is deleted");
+    assert_eq!(
+        world.events.of_type("dev.stube.files.file.deleted").len(),
+        0
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn confirmed_run_reholds_when_the_count_changed() {
+    let world = held_world(200, 130).await;
+    let (status, body) = world.rescan(r#"{"confirm_removals": 130}"#).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+
+    // Ten more files disappear between the confirmation and the run.
+    for index in 130..140 {
+        std::fs::remove_file(world.host(&format!("data/{index:04}.txt"))).unwrap();
+    }
+    let report = stube_files::scan::scan_confirmed(&world.ctx, &world.scope(), world.mount, 130)
+        .await
+        .unwrap();
+
+    assert_eq!(report.deleted, 0, "nothing is deleted on a changed count");
+    assert_eq!(world.state().await, "removal_held");
+    assert_eq!(world.held().await, Some(140));
+    assert_eq!(world.rows().await, 202);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn unavailable_download_is_503_with_retry_after() {
     let world = World::new().await;
     world.write("a.txt", b"hello");
@@ -384,7 +432,7 @@ async fn confirm_with_wrong_count_is_removal_count_changed() {
     assert_eq!(world.state().await, "ready");
 
     // The confirmed run deletes the held removals.
-    let report = stube_files::scan::scan_confirmed(&world.ctx, &world.scope(), world.mount)
+    let report = stube_files::scan::scan_confirmed(&world.ctx, &world.scope(), world.mount, 130)
         .await
         .unwrap();
     assert_eq!(report.deleted, 130, "{report:?}");
@@ -458,6 +506,53 @@ async fn detach_deletes_rows_with_events_and_keeps_host_dir() {
         "the host directory is untouched"
     );
     assert!(world.host("dir/b.txt").is_file());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn member_cannot_detach() {
+    let world = World::new().await;
+    let (status, _, body) = call_with(
+        world.app(&world.member),
+        Method::DELETE,
+        &format!("/api/files/v1/mounts/{}", world.mount_gid()),
+        TOKEN,
+        Some("\"member-detach\""),
+        &[],
+        None,
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(world.state().await, "scanning");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn member_cannot_accept_new_root() {
+    let world = World::new().await;
+    let mut tx = common::begin(world.db.db(), world.household).await;
+    sqlx::query(
+        "UPDATE m_files.mounts SET state = 'unavailable' \
+         WHERE household_id = core.current_household() AND id = $1",
+    )
+    .bind(world.mount)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    let (status, _, body) = call_with(
+        world.app(&world.member),
+        Method::POST,
+        &format!("/api/files/v1/mounts/{}/scan", world.mount_gid()),
+        TOKEN,
+        Some("\"member-accept\""),
+        &[],
+        Some(r#"{"accept_new_root": true}"#),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(world.state().await, "unavailable");
 }
 
 #[tokio::test(flavor = "multi_thread")]

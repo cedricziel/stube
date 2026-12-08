@@ -585,21 +585,27 @@ pub async fn recover_attachments(ctx: &ModuleCtx, scope: &TxScope) -> Result<usi
         let Some((dev, ino)) = root_identity(spec) else {
             continue;
         };
-        let (Some(root_dev), Some(root_ino)) = (root_dev, root_ino) else {
-            continue;
-        };
-        if i64::try_from(dev).unwrap_or(i64::MAX) != root_dev
-            || i64::try_from(ino).unwrap_or(i64::MAX) != root_ino
+        let current = (
+            i64::try_from(dev).unwrap_or(i64::MAX),
+            i64::try_from(ino).unwrap_or(i64::MAX),
+        );
+        // A root that was absent at attach recorded no identity; adopt it. A recorded
+        // identity must match, or only an admin may accept the new one.
+        if let (Some(root_dev), Some(root_ino)) = (root_dev, root_ino)
+            && (root_dev, root_ino) != current
         {
             continue;
         }
         let updated = sqlx::query(
             "UPDATE m_files.mounts SET state = 'ready', unavailable_since = NULL, \
-               scan_lease_until = NULL, scan_generation = scan_generation + 1 \
+               root_dev = $2, root_ino = $3, scan_lease_until = NULL, \
+               scan_generation = scan_generation + 1 \
              WHERE household_id = core.current_household() AND id = $1 \
                AND state = 'unavailable'",
         )
         .bind(id)
+        .bind(current.0)
+        .bind(current.1)
         .execute(tx.conn())
         .await
         .map_err(|e| Problem::internal(&e))?;
@@ -851,8 +857,8 @@ async fn insert_node_and_mount(
     .bind(config_id)
     .bind(folder_id)
     .bind(state)
-    .bind(root_dev.and_then(|dev| i64::try_from(dev).ok()))
-    .bind(root_ino.and_then(|ino| i64::try_from(ino).ok()))
+    .bind(root_dev.map(|dev| i64::try_from(dev).unwrap_or(i64::MAX)))
+    .bind(root_ino.map(|ino| i64::try_from(ino).unwrap_or(i64::MAX)))
     .bind(principal.account_id().map(|account| account.uuid()))
     .execute(tx.conn())
     .await
@@ -1186,7 +1192,8 @@ pub async fn list(ctx: &ModuleCtx, principal: &Principal) -> Result<Vec<MountIte
     managed_household(ctx, principal).await?;
     let mut tx = ctx.begin(&scope).await?;
     let rows: Vec<MountRow> = sqlx::query_as(
-        "SELECT id, config_id, folder_id, state, held_removals, last_scan_at \
+        "SELECT id, config_id, folder_id, state, held_removals, last_scan_at, \
+                root_dev, root_ino \
            FROM m_files.mounts WHERE household_id = core.current_household() \
           ORDER BY created_at, id",
     )
@@ -1194,7 +1201,7 @@ pub async fn list(ctx: &ModuleCtx, principal: &Principal) -> Result<Vec<MountIte
     .await
     .map_err(|e| Problem::internal(&e))?;
     tx.rollback().await?;
-    Ok(rows.into_iter().map(mount_item).collect())
+    Ok(rows.into_iter().map(|row| mount_item(ctx, row)).collect())
 }
 
 /// One attachment row.
@@ -1205,18 +1212,38 @@ type MountRow = (
     String,
     Option<i64>,
     Option<OffsetDateTime>,
+    Option<i64>,
+    Option<i64>,
 );
 
 /// [`MountRow`] as the API shows it.
-fn mount_item(row: MountRow) -> MountItem {
-    let (id, config_id, folder_id, state, held_removals, last_scan_at) = row;
+fn mount_item(ctx: &ModuleCtx, row: MountRow) -> MountItem {
+    let (id, config_id, folder_id, state, held_removals, last_scan_at, root_dev, root_ino) = row;
+    // The banner offers the new disk when the attachment is unavailable and the root
+    // present now is not the one it was attached with.
+    let current = config(ctx)
+        .ok()
+        .and_then(|config| {
+            config
+                .external_mounts
+                .get(&config_id)
+                .and_then(root_identity)
+        })
+        .map(|(dev, ino)| {
+            (
+                i64::try_from(dev).unwrap_or(i64::MAX),
+                i64::try_from(ino).unwrap_or(i64::MAX),
+            )
+        });
+    let root_changed =
+        state == "unavailable" && current.is_some_and(|now| root_dev.zip(root_ino) != Some(now));
     MountItem {
         id: global_id_mount(id),
         config_id,
         folder: global_id(Kind::Folder, folder_id),
         state,
         held_removals,
-        root_changed: false,
+        root_changed,
         last_scan_at: last_scan_at.map(|at| {
             at.format(&time::format_description::well_known::Rfc3339)
                 .unwrap_or_default()
@@ -1236,7 +1263,8 @@ pub async fn show(ctx: &ModuleCtx, principal: &Principal, id: &str) -> Result<Mo
     managed_household(ctx, principal).await?;
     let mut tx = ctx.begin(&scope).await?;
     let row: Option<MountRow> = sqlx::query_as(
-        "SELECT id, config_id, folder_id, state, held_removals, last_scan_at \
+        "SELECT id, config_id, folder_id, state, held_removals, last_scan_at, \
+                root_dev, root_ino \
            FROM m_files.mounts \
           WHERE household_id = core.current_household() AND id = $1",
     )
@@ -1245,7 +1273,7 @@ pub async fn show(ctx: &ModuleCtx, principal: &Principal, id: &str) -> Result<Mo
     .await
     .map_err(|e| Problem::internal(&e))?;
     tx.rollback().await?;
-    row.map(mount_item).ok_or_else(not_found)
+    row.map(|row| mount_item(ctx, row)).ok_or_else(not_found)
 }
 
 /// `POST /mounts`.
@@ -1340,6 +1368,7 @@ fn detach_operation() -> stube_sdk::openapi::openapi::path::Operation {
                 "DetachAccepted",
             ),
         )
+        .response("404", Response::new("No such attachment"))
         .build()
 }
 

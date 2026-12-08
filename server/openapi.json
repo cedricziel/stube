@@ -1006,6 +1006,29 @@
         ],
         "type": "object"
       },
+      "RescanRequest": {
+        "additionalProperties": false,
+        "description": "`POST /mounts/{id}/scan`.",
+        "properties": {
+          "accept_new_root": {
+            "description": "Accept the root's new (device, inode) after the dataset was recreated; the scan\nthen also accepts a root that is empty.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "confirm_removals": {
+            "description": "Confirm the exact removal count an earlier scan held.",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "ResolveRequest": {
         "additionalProperties": false,
         "description": "The body of `POST /objects/resolve`.",
@@ -1872,6 +1895,9 @@
             },
             "description": "Missing scope or permission"
           },
+          "404": {
+            "description": "No such attachment"
+          },
           "422": {
             "content": {
               "application/problem+json": {
@@ -1964,6 +1990,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RescanRequest"
+              }
+            }
+          },
+          "required": false
+        },
         "responses": {
           "202": {
             "content": {

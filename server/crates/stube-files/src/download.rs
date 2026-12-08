@@ -184,7 +184,7 @@ pub async fn download(
     if !allowed {
         return Err(not_found());
     }
-    if mount_state.is_some_and(|state| state != "ready") {
+    if mount_state.is_some_and(|state| state == "unavailable" || state == "detaching") {
         return Err(Problem::module(
             "files",
             "mount-unavailable",
