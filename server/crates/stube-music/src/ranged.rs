@@ -14,7 +14,7 @@ use std::io::{self, Read, Seek, SeekFrom};
 use bytes::Bytes;
 use futures_util::StreamExt as _;
 use stube_sdk::blobs::{ByteRange, RANGE_NOT_SATISFIABLE};
-use stube_sdk::{GlobalId, ModuleCtx, Problem, TxScope};
+use stube_sdk::{CoreProblem, GlobalId, ModuleCtx, Problem, TxScope};
 use tokio::runtime::Handle;
 
 /// The size of the blocks the adapter reads and caches.
@@ -24,7 +24,7 @@ pub const BLOCK_SIZE: u64 = 256 * 1024;
 pub const MAX_READS: u32 = 64;
 
 /// How many fetched blocks stay cached.
-const CACHED_BLOCKS: usize = 16;
+const BLOCK_CACHE_BLOCKS: u64 = 16;
 
 /// The error a source returns once it reached [`MAX_READS`].
 const CAP_EXCEEDED: &str = "too many range reads";
@@ -53,7 +53,7 @@ pub fn problem(error: &io::Error) -> Option<&Problem> {
 
 fn io_error(problem: Problem) -> io::Error {
     let kind = match problem.type_uri() {
-        "urn:stube:problem:not-found" => io::ErrorKind::NotFound,
+        uri if uri == CoreProblem::NotFound.type_uri() => io::ErrorKind::NotFound,
         _ => io::ErrorKind::Other,
     };
     io::Error::new(kind, ProblemError(problem))
@@ -83,6 +83,11 @@ impl RangedSource {
     /// The content service's problem, as an [`io::Error`]: `not-found`, `forbidden`,
     /// [`crate::content::SOURCE_UNAVAILABLE`] and so on. Call [`problem`] to tell them
     /// apart.
+    ///
+    /// # Panics
+    ///
+    /// Outside a Tokio runtime ([`Handle::current`]). [`Read`] and [`Seek`] block on that
+    /// runtime and must not be called from an async context.
     pub async fn open(ctx: ModuleCtx, scope: TxScope, file: GlobalId) -> io::Result<Self> {
         let mut source = Self {
             ctx,
@@ -121,6 +126,10 @@ impl RangedSource {
     }
 
     /// The content validator the file's bytes are keyed on.
+    ///
+    /// It is read when the file is opened, so a file replaced mid-parse can mix blocks; a
+    /// caller that needs a stable version revalidates with this etag and reopens. An empty
+    /// file has no validator and reports `""`, which callers must not key a cache on.
     #[must_use]
     pub fn etag(&self) -> &str {
         &self.etag
@@ -152,10 +161,17 @@ impl RangedSource {
                     .map_err(io_error)
             })?
             .body;
-        let mut bytes = Vec::new();
+        let expected = usize::try_from(end - start).unwrap_or(usize::MAX);
+        let mut bytes = Vec::with_capacity(expected);
         while let Some(chunk) = handle.block_on(stream.next()) {
             let chunk = chunk?;
             bytes.extend_from_slice(&chunk);
+        }
+        if bytes.len() != expected {
+            return Err(io::Error::other(format!(
+                "the source returned {} bytes for a {expected}-byte read",
+                bytes.len()
+            )));
         }
         let chunks = bytes.chunks(usize::try_from(BLOCK_SIZE).unwrap_or(usize::MAX));
         for (block, chunk) in (first..).zip(chunks) {
@@ -168,7 +184,7 @@ impl RangedSource {
         if self.blocks.insert(block, bytes).is_none() {
             self.order.push(block);
         }
-        while self.order.len() > CACHED_BLOCKS {
+        while self.order.len() > usize::try_from(BLOCK_CACHE_BLOCKS).unwrap_or(usize::MAX) {
             let oldest = self.order.remove(0);
             self.blocks.remove(&oldest);
         }
@@ -181,15 +197,17 @@ impl Read for RangedSource {
             return Ok(0);
         }
         let end = (self.position + buf.len() as u64).min(self.size);
-        let first = self.position / BLOCK_SIZE;
-        let last = (end - 1) / BLOCK_SIZE;
-        if (first..=last).any(|block| !self.blocks.contains_key(&block)) {
-            self.fetch(first, last)?;
-        }
+        let last_needed = (end - 1) / BLOCK_SIZE;
         let mut written = 0;
         let mut position = self.position;
         while position < end {
             let block = position / BLOCK_SIZE;
+            if !self.blocks.contains_key(&block) {
+                // Fetch a run no longer than the cache, so the block just fetched is still
+                // cached when the copy below reaches it.
+                let run_end = last_needed.min(block + BLOCK_CACHE_BLOCKS - 1);
+                self.fetch(block, run_end)?;
+            }
             let offset = usize::try_from(position % BLOCK_SIZE).unwrap_or(0);
             let bytes = self
                 .blocks

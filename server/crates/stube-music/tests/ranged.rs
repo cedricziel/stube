@@ -62,7 +62,7 @@ fn walk(mut source: RangedSource) -> (Vec<u8>, u32) {
     (picture, source.range_reads())
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn tag_parse_of_large_flac_reads_under_5_mib() {
     let test_db = migrated().await;
     let db = test_db.db();
@@ -90,7 +90,7 @@ async fn tag_parse_of_large_flac_reads_under_5_mib() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn read_cap_exceeded_is_error() {
     let test_db = migrated().await;
     let db = test_db.db();
@@ -98,7 +98,8 @@ async fn read_cap_exceeded_is_error() {
     let alice = member(db, h, "owner").await;
     let files = Files::default();
     // 80 blocks: more uncached blocks than one source may fetch.
-    let file = files.managed(h, &vec![0_u8; 80 * BLOCK_SIZE as usize]);
+    let blocks = usize::try_from(BLOCK_SIZE).unwrap();
+    let file = files.managed(h, &vec![0_u8; 80 * blocks]);
     let world = world(db, &files);
     grant(db, h, &alice, &file).await;
     let scope = TxScope::from_principal(&alice).unwrap();
@@ -108,16 +109,53 @@ async fn read_cap_exceeded_is_error() {
 
     let error = tokio::task::spawn_blocking(move || {
         let mut source = source;
-        for block in 1..=68_u64 {
+        // The probe counted as the first read, so blocks 1 to 63 finish the budget and
+        // block 64 is the first one refused.
+        for block in 1..=63_u64 {
             source.seek(SeekFrom::Start(block * BLOCK_SIZE)).unwrap();
             let mut byte = [0_u8; 1];
             source.read_exact(&mut byte)?;
         }
-        Ok::<(), std::io::Error>(())
+        source.seek(SeekFrom::Start(64 * BLOCK_SIZE)).unwrap();
+        let mut byte = [0_u8; 1];
+        source.read_exact(&mut byte)
     })
     .await
     .unwrap()
     .unwrap_err();
 
-    assert!(error.to_string().contains("range reads"), "{error}");
+    assert_eq!(error.to_string(), "too many range reads");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn large_read_crosses_block_boundaries() {
+    let test_db = migrated().await;
+    let db = test_db.db();
+    let h = household(db, "A").await;
+    let alice = member(db, h, "owner").await;
+    let files = Files::default();
+    let bytes: Vec<u8> = (0..20 * 1024 * 1024)
+        .map(|i| u8::try_from(i % 251).unwrap())
+        .collect();
+    let file = files.managed(h, &bytes);
+    let world = world(db, &files);
+    grant(db, h, &alice, &file).await;
+    let scope = TxScope::from_principal(&alice).unwrap();
+    let source = RangedSource::open(world.music.clone(), scope, file)
+        .await
+        .unwrap();
+    let start = BLOCK_SIZE - 10;
+
+    let read = tokio::task::spawn_blocking(move || {
+        let mut source = source;
+        source.seek(SeekFrom::Start(start)).unwrap();
+        let mut buf = vec![0_u8; 5 * 1024 * 1024];
+        source.read_exact(&mut buf).unwrap();
+        buf
+    })
+    .await
+    .unwrap();
+
+    let start = usize::try_from(start).unwrap();
+    assert_eq!(read, bytes[start..start + read.len()]);
 }
