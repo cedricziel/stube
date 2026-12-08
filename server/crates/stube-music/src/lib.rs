@@ -6,6 +6,8 @@ pub mod config;
 pub mod content;
 pub mod manifest;
 pub mod migrations;
+/// Normalisation for metadata extracted from audio containers.
+pub mod normalise;
 pub mod ranged;
 pub mod resolve;
 pub mod settings;
