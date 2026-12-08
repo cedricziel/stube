@@ -3,6 +3,7 @@
 
 pub mod authz;
 pub mod config;
+pub mod content;
 pub mod manifest;
 pub mod migrations;
 pub mod resolve;

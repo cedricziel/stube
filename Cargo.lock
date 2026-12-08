@@ -4311,6 +4311,10 @@ dependencies = [
 name = "stube-music"
 version = "0.1.0"
 dependencies = [
+ "axum",
+ "bytes",
+ "futures-util",
+ "http",
  "serde",
  "serde_json",
  "serde_path_to_error",
@@ -4324,6 +4328,7 @@ dependencies = [
  "stube-sdk",
  "stube-search",
  "tokio",
+ "tracing",
  "uuid",
 ]
 
