@@ -21,7 +21,7 @@ Requires: core-foundation group 3 ("Configuration (`stube`)"); core-foundation g
 Requires: core-foundation group 7 ("`stube-db`: pool and migration runner"); core-foundation group 12 ("Module lifecycle in the server (`stube`)").
 
 - [x] 3.1 Create `server/crates/stube-music` (`kind = "module"`, feature `music` in `stube`), the manifest of D2, `validate_config` for `[modules.music]` (D17); add the `music` commit scope to CLAUDE.md and `openspec/config.yaml`; prove with `manifest::tests::declares_capabilities_and_protocol`, `config::tests::cache_larger_than_scratch_quota_is_rejected`, and the architecture check passing with only `stube-sdk` as an internal dependency.
-- [ ] 3.2 Add migration `0001_music.sql` (D4) using only `core.enable_tenant_isolation`; prove with `migrations::tests::every_table_has_tenant_isolation`, `migrations::tests::passes_schema_only_lexer`, and the core startup invariant check on a migrated database.
+- [x] 3.2 Add migration `0001_music.sql` (D4) using only `core.enable_tenant_isolation`; prove with `migrations::tests::every_table_has_tenant_isolation`, `migrations::tests::passes_schema_only_lexer`, and the core startup invariant check on a migrated database.
 
 ## 4. Authorization types, resolvers, client surface and settings
 

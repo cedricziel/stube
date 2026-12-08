@@ -3,8 +3,9 @@
 
 pub mod config;
 pub mod manifest;
+pub mod migrations;
 
-use stube_sdk::{BoxFuture, Manifest, Module, ModuleCtx, ModuleError};
+use stube_sdk::{BoxFuture, Manifest, Migration, Module, ModuleCtx, ModuleError};
 
 pub use config::MusicConfig;
 
@@ -18,6 +19,10 @@ pub struct Music;
 impl Module for Music {
     fn manifest(&self) -> Manifest {
         manifest::manifest()
+    }
+
+    fn migrations(&self) -> &'static [Migration] {
+        migrations::MIGRATIONS
     }
 
     fn validate_config(&self, section: &serde_json::Value) -> Result<(), ModuleError> {
