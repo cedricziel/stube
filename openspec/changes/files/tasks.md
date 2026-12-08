@@ -164,7 +164,7 @@ Requires: api-gateway group 3 ("stube-gateway: route table and mounts (scope `se
 
 - [x] 21.1 Register `ProtocolSpec`s under `/dav/files/` with `Bearer | AppPassword` and raw errors; implement the layout and `OPTIONS`; prove with `options_advertises_dav_1_2_and_ms_author_via` and `unknown_app_password_is_401_with_basic_and_bearer_challenges`
 - [x] 21.2 Implement `PROPFIND` (Depth 0/1, live and dead properties, `stube:id`), refusing infinity; prove with `depth_1_lists_visible_children_with_rest_etags`, `depth_infinity_is_403_propfind_finite_depth` and `propfind_on_invisible_space_is_404`
-- [ ] 21.3 Implement `GET`/`HEAD` through the REST download path; prove with `dav_get_range_matches_rest_range` and `dav_on_disabled_module_is_404`
+- [x] 21.3 Implement `GET`/`HEAD` through the REST download path; prove with `dav_get_range_matches_rest_range` and `dav_on_disabled_module_is_404`
 
 ## 22. WebDAV write methods
 

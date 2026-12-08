@@ -9,17 +9,24 @@ use std::sync::Arc;
 
 use base64::Engine as _;
 use common::{
-    FakeBlobs, OnePassword, app_with_tokens_and_passwords, call, context_with, file_with_content,
-    household, linked_folder, member, migrated, request, send, send_raw,
+    FakeBlobs, OnePassword, app_with_authenticators, app_with_tokens_and_passwords, call,
+    context_with, file_with_content, household, linked_folder, member, migrated, request, send,
+    send_raw, tokens,
 };
 use http::{Method, StatusCode, header};
 use serde_json::json;
 use stube_db::testing::TestDb;
+use stube_sdk::household_modules::HouseholdModules;
 use stube_sdk::{HouseholdId, ModuleCtx, Principal};
 use uuid::Uuid;
 
 const OWNER: &str = "owner-token";
 const GUEST: &str = "guest-token";
+
+/// `PROPFIND`, which `http::Method` does not name.
+fn propfind() -> Method {
+    Method::from_bytes(b"PROPFIND").unwrap()
+}
 
 /// The `DAV:propfind` body asking for every property.
 const ALLPROP: &str = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\
@@ -139,11 +146,6 @@ impl World {
     }
 }
 
-/// `PROPFIND`, which `http::Method` does not name.
-fn propfind() -> Method {
-    Method::from_bytes(b"PROPFIND").unwrap()
-}
-
 #[tokio::test(flavor = "multi_thread")]
 async fn options_advertises_dav_1_2_and_ms_author_via() {
     let world = World::new().await;
@@ -175,7 +177,7 @@ async fn unknown_app_password_is_401_with_basic_and_bearer_challenges() {
 
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     let challenges: Vec<String> = headers
-        .get_all(http::header::WWW_AUTHENTICATE)
+        .get_all(header::WWW_AUTHENTICATE)
         .iter()
         .map(|value| value.to_str().unwrap().to_owned())
         .collect();
@@ -263,4 +265,86 @@ async fn propfind_on_invisible_space_is_404() {
 
     let (status, body) = world.propfind("/dav/files/spaces/Family/", "0").await;
     assert_eq!(status, StatusCode::MULTI_STATUS, "{body}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn dav_get_range_matches_rest_range() {
+    let world = World::new().await;
+    let id = world.file(world.root, "note.txt", b"hello webdav").await;
+
+    let range = [("range", "bytes=2-5")];
+    let (rest_status, rest_headers, rest_body) = send(
+        world.app(),
+        Method::GET,
+        &format!("/api/files/v1/files/{id}/content"),
+        OWNER,
+        &range,
+        None,
+    )
+    .await;
+    let (dav_status, dav_headers, dav_body) = send(
+        world.app(),
+        Method::GET,
+        "/dav/files/home/note.txt",
+        OWNER,
+        &range,
+        None,
+    )
+    .await;
+
+    assert_eq!(rest_status, StatusCode::PARTIAL_CONTENT);
+    assert_eq!(dav_status, rest_status, "{dav_headers:?} {dav_body:?}");
+    assert_eq!(dav_body, rest_body);
+    assert_eq!(
+        dav_headers[header::CONTENT_RANGE],
+        rest_headers[header::CONTENT_RANGE]
+    );
+    assert_eq!(
+        dav_headers[header::CONTENT_TYPE],
+        rest_headers[header::CONTENT_TYPE]
+    );
+
+    // `HEAD` answers the headers of the full download and no body.
+    let (head_status, head_headers, head_body) = send(
+        world.app(),
+        Method::HEAD,
+        "/dav/files/home/note.txt",
+        OWNER,
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(head_status, StatusCode::OK);
+    assert!(head_body.is_empty());
+    assert_eq!(head_headers[header::CONTENT_LENGTH], "12");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn dav_on_disabled_module_is_404() {
+    let world = World::new().await;
+    let app = app_with_authenticators(
+        &world.db,
+        world.ctx.clone(),
+        Arc::new(tokens(&[(OWNER, world.owner.clone())])),
+        Arc::new(common::NoAppPasswords),
+        {
+            let modules: Arc<dyn HouseholdModules> = Arc::new(common::NoModules);
+            modules
+        },
+    );
+
+    let (status, headers, body) = send(
+        app,
+        propfind(),
+        "/dav/files/",
+        OWNER,
+        &[("depth", "0")],
+        Some(ALLPROP.as_bytes()),
+    )
+    .await;
+
+    // A protocol route answers a bare 404: the module looks uninstalled.
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(body.is_empty());
+    assert!(headers.get(header::CONTENT_TYPE).is_none());
 }
