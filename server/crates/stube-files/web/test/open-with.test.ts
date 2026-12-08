@@ -245,6 +245,27 @@ describe("Open with", () => {
     expect(ctx.calls.api).not.toContain(content(LARGE_VIDEO.id));
   });
 
+  it.each([
+    { file: TRACK, tag: "audio" },
+    { file: LARGE_VIDEO, tag: "video" },
+  ])("native $tag failure_offers_retry_and_download", async ({ file, tag }) => {
+    const { el } = open(`/file/${file.id}`, {
+      [nodePath(file.id)]: file,
+    });
+    const media = await found<HTMLMediaElement>(el, `${tag}[controls]`);
+
+    fireEvent.error(media);
+    const alert = await found<HTMLElement>(el, '[role="alert"]');
+    expect(alert.textContent).toContain("preview could not be loaded");
+    expect(el.querySelector("button.download")).not.toBeNull();
+
+    fireEvent.click(await found<HTMLButtonElement>(el, "button.retry-preview"));
+    await waitFor(() => {
+      const retried = el.querySelector(`${tag}[controls]`);
+      if (!retried || retried === media) throw new Error("media did not retry");
+    });
+  });
+
   it("basic_image_preview_keeps_the_safe_blob_path", async () => {
     const { el, ctx } = open(`/file/${PHOTO.id}`, {
       [nodePath(PHOTO.id)]: PHOTO,

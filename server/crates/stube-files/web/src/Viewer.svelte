@@ -1,13 +1,13 @@
 <script lang="ts">
   import type { ModuleContext } from "@stube/sdk";
   import { Button, Icon, IconButton, ProblemView, Spinner } from "@stube/ui";
-import {
-  type FileNode,
-  fileContent,
-  fileContentUrl,
-  getNode,
-  toProblem,
-} from "./api.ts";
+  import {
+    type FileNode,
+    fileContent,
+    fileContentUrl,
+    getNode,
+    toProblem,
+  } from "./api.ts";
   import { Formats, iconOf } from "./format.ts";
   import { type Preview, previewOf } from "./open.ts";
   import { saveBlob, saveUrl } from "./save.ts";
@@ -49,6 +49,8 @@ import {
   const LIMIT = { text: 1024 * 1024, buffered: 64 * 1024 * 1024 };
   let shown = $state.raw<Shown>({ kind: "loading" });
   let downloading = $state(false);
+  let mediaFailed = $state(false);
+  let mediaRetry = $state(0);
 
   // Each file loads afresh; leaving it cancels its requests and frees its object URL.
   $effect(() => {
@@ -56,6 +58,8 @@ import {
     const signal = AbortSignal.any([ctx.signal, leave.signal]);
     let url: string | null = null;
     shown = { kind: "loading" };
+    mediaFailed = false;
+    mediaRetry = 0;
     void (async () => {
       const node = await getNode(ctx.api, id, signal);
       if (node.kind === "folder") {
@@ -166,15 +170,46 @@ import {
       </Button>
     </header>
     <div class="body">
-      {#if preview === "text"}
+      {#if mediaFailed && (preview === "audio" || preview === "video")}
+        <div class="center" role="alert">
+          <div>
+            <p>This preview could not be loaded. Try again or download the file.</p>
+            <Button
+              class="retry-preview"
+              onclick={() => {
+                mediaFailed = false;
+                mediaRetry += 1;
+              }}>Retry preview</Button
+            >
+          </div>
+        </div>
+      {:else if preview === "text"}
         <pre>{body}</pre>
       {:else if url && preview === "image"}
         <img src={url} alt={node.name} />
       {:else if url && preview === "audio"}
-        <audio src={url} controls preload="metadata"></audio>
+        {#key mediaRetry}
+          <audio
+            src={url}
+            controls
+            preload="metadata"
+            onerror={() => {
+              mediaFailed = true;
+            }}
+          ></audio>
+        {/key}
       {:else if url && preview === "video"}
         <!-- svelte-ignore a11y_media_has_caption -->
-        <video src={url} controls preload="metadata"></video>
+        {#key mediaRetry}
+          <video
+            src={url}
+            controls
+            preload="metadata"
+            onerror={() => {
+              mediaFailed = true;
+            }}
+          ></video>
+        {/key}
       {:else if url && preview === "pdf"}
         <iframe src={url} title={node.name}></iframe>
       {:else}
