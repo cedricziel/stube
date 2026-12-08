@@ -115,6 +115,8 @@ impl Module for Files {
             for warning in config.validate(&config::system_paths())? {
                 tracing::warn!(module = MODULE_ID, "{warning}");
             }
+            // The admin listing reports the mount paths' presence as startup found it.
+            mounts::record_presence(&config);
             Ok(())
         })
     }

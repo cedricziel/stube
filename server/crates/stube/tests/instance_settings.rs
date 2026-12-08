@@ -102,6 +102,10 @@ impl Fixture {
                     &schema(&json!({
                         "greeting": {"type": ["string", "null"], "default": "hi"},
                         "limit": {"type": "integer", "default": 5},
+                        "mounts": {
+                            "type": "object",
+                            "additionalProperties": {"type": "array", "items": {"type": "string"}}
+                        },
                     })),
                 )
                 .unwrap(),
@@ -331,4 +335,35 @@ async fn setting_change_visible_within_five_seconds() {
         reader.instance_settings().unwrap().get().await.unwrap(),
         json!({"greeting": "two", "limit": 2})
     );
+}
+
+#[tokio::test]
+async fn concurrent_patches_keep_every_writer() {
+    let fixture = Fixture::new().await;
+    let admin = instance_admin();
+    let writer = |index: usize| {
+        let ctx = fixture.ctx("notes");
+        let admin = admin.clone();
+        async move {
+            let patch = json!({"mounts": {format!("m{index}"): ["*"]}});
+            ctx.instance_settings()
+                .unwrap()
+                .patch(&admin, &patch)
+                .await
+                .unwrap();
+        }
+    };
+
+    futures_util::future::join_all((0..8).map(writer)).await;
+
+    let document = fixture
+        .ctx("notes")
+        .instance_settings()
+        .unwrap()
+        .get()
+        .await
+        .unwrap();
+    for index in 0..8 {
+        assert_eq!(document["mounts"][format!("m{index}")], json!(["*"]));
+    }
 }

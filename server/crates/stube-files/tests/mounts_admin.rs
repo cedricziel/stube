@@ -31,6 +31,7 @@ struct World {
     path: PathBuf,
     missing: PathBuf,
     _dir: TempDir,
+    _other: TempDir,
 }
 
 impl World {
@@ -42,7 +43,8 @@ impl World {
         let owner = member(db.db(), household, "owner").await;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().canonicalize().unwrap();
-        let missing = path.join("not-mounted");
+        let other = tempfile::tempdir().unwrap();
+        let missing = other.path().canonicalize().unwrap().join("not-mounted");
         let section = json!({
             "external_mounts": {
                 "media": {"path": path, "read_only": true, "households": configured},
@@ -59,6 +61,7 @@ impl World {
             path,
             missing,
             _dir: dir,
+            _other: other,
         }
     }
 
@@ -262,8 +265,15 @@ async fn repeated_put_keeps_same_list() {
 #[tokio::test(flavor = "multi_thread")]
 async fn invalid_households_are_rejected_with_a_pointer() {
     let world = World::new(&[]).await;
+    let other = Uuid::now_v7().to_string();
 
-    for households in [json!(["Family"]), json!(["*", Uuid::now_v7().to_string()])] {
+    for (households, pointer) in [
+        (json!(["Family"]), "/households/0"),
+        (json!(["*", other]), "/households/0"),
+        (json!([other, other]), "/households/1"),
+        (json!(42), "/households"),
+        (json!(["not-a-uuid"]), "/households/0"),
+    ] {
         let (status, body) = world.put_households("media", households.clone()).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{households}: {body}");
         assert_eq!(
@@ -271,5 +281,69 @@ async fn invalid_households_are_rejected_with_a_pointer() {
             "urn:stube:problem:validation",
             "{households}: {body}"
         );
+        assert_eq!(
+            body["errors"][0]["pointer"], pointer,
+            "{households}: {body}"
+        );
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn put_replaces_the_admin_list() {
+    let world = World::new(&[]).await;
+    let (a, b) = (Uuid::now_v7().to_string(), Uuid::now_v7().to_string());
+
+    for (households, expected_admin, expected_effective) in [
+        (json!([a]), json!([a]), json!([a])),
+        (json!([b]), json!([b]), json!([b])),
+        (json!([]), json!([]), json!([])),
+    ] {
+        let (status, body) = world.put_households("media", households).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["admin_households"], expected_admin);
+        let media = world.media().await;
+        assert_eq!(media["admin_households"], expected_admin);
+        assert_eq!(media["effective_households"], expected_effective);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn effective_households_are_unique() {
+    let household = Uuid::now_v7().to_string();
+    let other = Uuid::now_v7().to_string();
+    // The configuration may repeat an entry; the union with the admin list is deduplicated.
+    let world = World::new(&[household.as_str(), household.as_str(), other.as_str()]).await;
+
+    let (status, body) = world.put_households("media", json!([household])).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let media = world.media().await;
+    let effective = media["effective_households"].as_array().unwrap().clone();
+    assert_eq!(effective.len(), 2, "{media}");
+    assert!(effective.contains(&json!(household)), "{media}");
+    assert!(effective.contains(&json!(other)), "{media}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn state_at_startup_keeps_what_startup_saw() {
+    let world = World::new(&[]).await;
+    assert_eq!(world.media().await["state_at_startup"], "present");
+
+    // The directory the configuration names for `gone` appears after startup: the listing
+    // still reports the missing dataset, and the present one that vanished too.
+    std::fs::create_dir(&world.missing).unwrap();
+    std::fs::remove_dir(&world.path).unwrap();
+
+    let (_, body) = world.admin_mounts().await;
+    let entry = |id: &str| {
+        body["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["id"] == id)
+            .cloned()
+            .unwrap()
+    };
+    assert_eq!(entry("gone")["state_at_startup"], "missing", "{body}");
+    assert_eq!(entry("media")["state_at_startup"], "present", "{body}");
 }

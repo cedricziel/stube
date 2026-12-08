@@ -3,6 +3,68 @@
 
 // ignore_for_file: type=lint
 
+/// A configured mount as an instance admin sees it.
+class AdminMount {
+  const AdminMount({
+    required this.adminHouseholds,
+    required this.configuredHouseholds,
+    required this.effectiveHouseholds,
+    required this.id,
+    required this.path,
+    required this.readOnly,
+    required this.stateAtStartup,
+  });
+
+  factory AdminMount.fromJson(Map<String, dynamic> json) => AdminMount(
+    adminHouseholds: (json['admin_households'] as List<dynamic>)
+        .map((item) => item as String)
+        .toList(),
+    configuredHouseholds: (json['configured_households'] as List<dynamic>)
+        .map((item) => item as String)
+        .toList(),
+    effectiveHouseholds: (json['effective_households'] as List<dynamic>)
+        .map((item) => item as String)
+        .toList(),
+    id: json['id'] as String,
+    path: json['path'] as String,
+    readOnly: json['read_only'] as bool,
+    stateAtStartup: json['state_at_startup'] as String,
+  );
+
+  final List<String> adminHouseholds;
+  final List<String> configuredHouseholds;
+  final List<String> effectiveHouseholds;
+  final String id;
+  final String path;
+  final bool readOnly;
+  final String stateAtStartup;
+  Map<String, dynamic> toJson() => {
+    'admin_households': adminHouseholds.map((item) => item).toList(),
+    'configured_households': configuredHouseholds.map((item) => item).toList(),
+    'effective_households': effectiveHouseholds.map((item) => item).toList(),
+    'id': id,
+    'path': path,
+    'read_only': readOnly,
+    'state_at_startup': stateAtStartup,
+  };
+}
+
+/// The body of `GET /api/v1/admin/files/mounts`.
+class AdminMounts {
+  const AdminMounts({required this.items});
+
+  factory AdminMounts.fromJson(Map<String, dynamic> json) => AdminMounts(
+    items: (json['items'] as List<dynamic>)
+        .map((item) => AdminMount.fromJson(item as Map<String, dynamic>))
+        .toList(),
+  );
+
+  final List<AdminMount> items;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+  };
+}
+
 /// Which roles a household audience covers.
 enum Audience {
   members('members'),
@@ -438,6 +500,22 @@ class FilesPatchNode {
     if (name != null) 'name': name!,
     if (onConflict != null) 'on_conflict': onConflict!,
     if (parent != null) 'parent': parent!,
+  };
+}
+
+/// The body of `PUT /admin/files/mounts/{id}/households`.
+class HouseholdList {
+  const HouseholdList({required this.households});
+
+  factory HouseholdList.fromJson(Map<String, dynamic> json) => HouseholdList(
+    households: (json['households'] as List<dynamic>)
+        .map((item) => item as String)
+        .toList(),
+  );
+
+  final List<String> households;
+  Map<String, dynamic> toJson() => {
+    'households': households.map((item) => item).toList(),
   };
 }
 

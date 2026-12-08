@@ -4,6 +4,7 @@
 // ignore_for_file: type=lint
 
 import '../runtime/stube_client.dart';
+import 'models.dart';
 
 class AdminApi {
   const AdminApi(this._client);
@@ -11,10 +12,18 @@ class AdminApi {
   final StubeClient _client;
 
   /// listAdminMounts
-  Future<void> listAdminMounts() =>
-      _client.get<void>('/api/v1/admin/files/mounts');
+  Future<AdminMounts> listAdminMounts() => _client.get<AdminMounts>(
+    '/api/v1/admin/files/mounts',
+    decode: (json) => AdminMounts.fromJson(json as Map<String, dynamic>),
+  );
 
   /// setAdminMountHouseholds
-  Future<void> setAdminMountHouseholds({required String id}) =>
-      _client.put<void>('/api/v1/admin/files/mounts/${id}/households');
+  Future<AdminMount> setAdminMountHouseholds({
+    required String id,
+    required HouseholdList body,
+  }) => _client.put<AdminMount>(
+    '/api/v1/admin/files/mounts/${id}/households',
+    body: body.toJson(),
+    decode: (json) => AdminMount.fromJson(json as Map<String, dynamic>),
+  );
 }

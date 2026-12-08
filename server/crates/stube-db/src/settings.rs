@@ -157,7 +157,7 @@ impl SettingsStore {
 
 /// Applies RFC 7396: object members merge recursively, a null member removes the key, and
 /// anything else replaces the target.
-fn merge_patch(target: &mut Value, patch: &Value) {
+pub(crate) fn merge_patch(target: &mut Value, patch: &Value) {
     let Value::Object(members) = patch else {
         *target = patch.clone();
         return;

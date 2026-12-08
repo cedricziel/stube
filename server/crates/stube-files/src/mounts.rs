@@ -7,6 +7,8 @@
 //! configuration key and attachments by their global IDs.
 
 use std::collections::BTreeMap;
+use std::path::{Path as FsPath, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -16,7 +18,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
 use stube_sdk::http::HouseholdPrincipal;
-use stube_sdk::openapi::openapi::path::OperationBuilder;
+use stube_sdk::openapi::openapi::path::{OperationBuilder, Parameter, ParameterIn};
+use stube_sdk::openapi::openapi::request_body::RequestBody;
+use stube_sdk::openapi::openapi::response::Response;
+use stube_sdk::openapi::openapi::schema::{ObjectBuilder, Schema, Type};
+use stube_sdk::openapi::openapi::{Components, Content, Ref, Required};
 use stube_sdk::scope::{HouseholdTx, TxScope};
 use stube_sdk::{
     CoreProblem, FieldError, HouseholdId, InstanceSettingsSchema, ModuleCtx, Principal, Problem,
@@ -218,13 +224,23 @@ fn effective_households(
         return vec!["*".to_owned()];
     }
     let mut effective = mount.households.clone();
-    for household in admin {
-        if !effective.contains(household) {
-            effective.push(household.clone());
-        }
-    }
+    effective.extend(admin.iter().cloned());
     effective.sort();
+    effective.dedup();
     effective
+}
+
+/// The index of the first entry of `households` that is neither `*` alone nor a
+/// lowercase hyphenated household UUID.
+fn invalid_household(households: &[String]) -> Option<usize> {
+    if households == ["*"] {
+        return None;
+    }
+    households.iter().position(|entry| {
+        !entry
+            .parse::<Uuid>()
+            .is_ok_and(|id| id.hyphenated().to_string() == *entry)
+    })
 }
 
 /// The admin-set household lists per mount id, as the module's instance settings hold them.
@@ -287,7 +303,7 @@ pub fn instance_settings_schema() -> InstanceSettingsSchema {
 }
 
 /// A configured mount as an instance admin sees it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, stube_sdk::openapi::ToSchema)]
 pub struct AdminMount {
     /// The configuration key.
     pub id: String,
@@ -301,8 +317,15 @@ pub struct AdminMount {
     pub admin_households: Vec<String>,
     /// Configured and admin-set together; `["*"]` admits everyone.
     pub effective_households: Vec<String>,
-    /// `present` or `missing`, as the configured path is at startup.
-    pub state_at_startup: &'static str,
+    /// `present` or `missing`, as the configured path was when the module started.
+    pub state_at_startup: String,
+}
+
+/// The body of `GET /api/v1/admin/files/mounts`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, stube_sdk::openapi::ToSchema)]
+pub struct AdminMounts {
+    /// The configured mounts.
+    pub items: Vec<AdminMount>,
 }
 
 /// Every configured mount with the households it allows.
@@ -310,14 +333,45 @@ pub struct AdminMount {
 /// # Errors
 ///
 /// `not-ready` before the core provided instance settings, `internal` when its store fails.
-pub async fn admin_list(ctx: &ModuleCtx) -> Result<Vec<AdminMount>, Problem> {
+pub async fn admin_list(ctx: &ModuleCtx) -> Result<AdminMounts, Problem> {
     let config = config(ctx)?;
     let admin = admin_households(ctx).await?;
-    Ok(config
-        .external_mounts
-        .iter()
-        .map(|(id, mount)| admin_mount(id, mount, admin.get(id)))
-        .collect())
+    Ok(AdminMounts {
+        items: config
+            .external_mounts
+            .iter()
+            .map(|(id, mount)| admin_mount(id, mount, admin.get(id)))
+            .collect(),
+    })
+}
+
+/// Whether each configured path existed when the module started, by path. The admin
+/// listing reports the state startup validation saw, so a dataset mounted afterwards does
+/// not hide that it was missing then (files design D25).
+static PRESENCE: Mutex<Option<BTreeMap<PathBuf, &'static str>>> = Mutex::new(None);
+
+/// Records whether each configured path exists now, as startup does once.
+pub fn record_presence(config: &FilesConfig) {
+    let mut presence = PRESENCE.lock().unwrap_or_else(PoisonError::into_inner);
+    let presence = presence.get_or_insert_with(BTreeMap::new);
+    for mount in config.external_mounts.values() {
+        let state = if mount.path.is_dir() {
+            "present"
+        } else {
+            "missing"
+        };
+        presence.insert(mount.path.clone(), state);
+    }
+}
+
+/// The state of `path` when [`record_presence`] last saw it, or now when it was never
+/// recorded (a context built without a startup).
+fn startup_state(path: &FsPath) -> &'static str {
+    let presence = PRESENCE.lock().unwrap_or_else(PoisonError::into_inner);
+    presence
+        .as_ref()
+        .and_then(|presence| presence.get(path).copied())
+        .unwrap_or(if path.is_dir() { "present" } else { "missing" })
 }
 
 /// [`AdminMount`] of the configured `mount`.
@@ -333,11 +387,7 @@ fn admin_mount(
         configured_households: mount.households.clone(),
         admin_households: admin.cloned().unwrap_or_default(),
         effective_households: effective_households(mount, admin),
-        state_at_startup: if mount.path.is_dir() {
-            "present"
-        } else {
-            "missing"
-        },
+        state_at_startup: startup_state(&mount.path).to_owned(),
     }
 }
 
@@ -359,29 +409,19 @@ pub async fn admin_set_households(
         .external_mounts
         .get(id)
         .ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
-    if !crate::config::valid_households(households) {
+    if let Some(index) = invalid_household(households) {
         return Err(Problem::validation([FieldError::new(
-            "/households",
-            "must be [\"*\"] or lowercase hyphenated household UUIDs",
+            format!("/households/{index}"),
+            "must be `*` alone or a lowercase hyphenated household UUID",
         )]));
     }
-    let settings = ctx.instance_settings()?;
-    let mut document = settings.get().await?;
-    if !document.is_object() {
-        document = Value::Object(serde_json::Map::new());
-    }
-    let object = document
-        .as_object_mut()
-        .ok_or_else(|| Problem::core(CoreProblem::Internal))?;
-    let mounts = object
-        .entry("mounts")
-        .or_insert_with(|| Value::Object(serde_json::Map::new()));
-    let mounts = mounts
-        .as_object_mut()
-        .ok_or_else(|| Problem::core(CoreProblem::Internal))?;
-    mounts.insert(id.to_owned(), serde_json::json!(households));
-    settings.put(principal, &document).await?;
-    Ok(admin_mount(id, mount, Some(&households.to_vec())))
+    // One merge patch in the store's transaction: a concurrent change to another mount's
+    // list is never lost to a stale read.
+    let stored = ctx
+        .instance_settings()?
+        .patch(principal, &serde_json::json!({"mounts": {id: households}}))
+        .await?;
+    Ok(admin_mount(id, mount, admin_lists(&stored).get(id)))
 }
 
 /// The configuration keys the household attached.
@@ -762,20 +802,55 @@ async fn get_route(
 }
 
 /// The body of `PUT /admin/files/mounts/{id}/households`.
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Deserialize, stube_sdk::openapi::ToSchema)]
 pub struct HouseholdList {
     /// Household UUIDs, `["*"]` for everyone, or `[]` for the configured list alone.
     pub households: Vec<String>,
 }
 
+/// Parses a [`HouseholdList`] body, pointing at the member that is wrong.
+fn parse_households(body: &[u8]) -> Result<Vec<String>, Problem> {
+    let invalid =
+        |pointer: String, detail: &str| Problem::validation([FieldError::new(pointer, detail)]);
+    let value: Value =
+        serde_json::from_slice(body).map_err(|error| invalid(String::new(), &error.to_string()))?;
+    let Value::Object(mut members) = value else {
+        return Err(invalid(String::new(), "must be an object"));
+    };
+    if let Some(key) = members.keys().find(|key| key.as_str() != "households") {
+        return Err(invalid(
+            format!("/{key}"),
+            "is not a member of this request",
+        ));
+    }
+    let Some(value) = members.remove("households") else {
+        return Err(invalid("/households".to_owned(), "is required"));
+    };
+    let Value::Array(items) = value else {
+        return Err(invalid("/households".to_owned(), "must be an array"));
+    };
+    let mut households: Vec<String> = Vec::with_capacity(items.len());
+    for (index, item) in items.into_iter().enumerate() {
+        let Value::String(entry) = item else {
+            return Err(invalid(format!("/households/{index}"), "must be a string"));
+        };
+        if households.contains(&entry) {
+            return Err(invalid(format!("/households/{index}"), "is listed twice"));
+        }
+        households.push(entry);
+    }
+    if let Some(index) = invalid_household(&households) {
+        return Err(invalid(
+            format!("/households/{index}"),
+            "must be `*` alone or a lowercase hyphenated household UUID",
+        ));
+    }
+    Ok(households)
+}
+
 /// `GET /api/v1/admin/files/mounts`.
-async fn admin_list_route(
-    State(ctx): State<ModuleCtx>,
-) -> Result<Json<Mounts<AdminMount>>, Problem> {
-    Ok(Json(Mounts {
-        items: admin_list(&ctx).await?,
-    }))
+async fn admin_list_route(State(ctx): State<ModuleCtx>) -> Result<Json<AdminMounts>, Problem> {
+    Ok(Json(admin_list(&ctx).await?))
 }
 
 /// `PUT /api/v1/admin/files/mounts/{id}/households`.
@@ -785,10 +860,9 @@ async fn admin_households_route(
     Path(id): Path<String>,
     body: axum::body::Bytes,
 ) -> Result<Json<AdminMount>, Problem> {
-    let request: HouseholdList = serde_json::from_slice(&body)
-        .map_err(|e| Problem::validation([FieldError::new("", e.to_string())]))?;
+    let households = parse_households(&body)?;
     Ok(Json(
-        admin_set_households(&ctx, &principal, &id, &request.households).await?,
+        admin_set_households(&ctx, &principal, &id, &households).await?,
     ))
 }
 
@@ -829,16 +903,96 @@ pub fn routes() -> Vec<RouteSpec> {
             Method::GET,
             "/mounts",
             get(admin_list_route),
-            op("listAdminMounts"),
+            admin_list_operation(),
         )
-        .with_instance_admin(),
+        .with_instance_admin()
+        .with_components(admin_components()),
         RouteSpec::new(
             1,
             Method::PUT,
             "/mounts/{id}/households",
             put(admin_households_route),
-            op("setAdminMountHouseholds"),
+            admin_set_operation(),
         )
-        .with_instance_admin(),
+        .with_instance_admin()
+        .with_components(admin_components()),
     ]
+}
+
+/// `GET /api/v1/admin/files/mounts`.
+fn admin_list_operation() -> stube_sdk::openapi::openapi::path::Operation {
+    OperationBuilder::new()
+        .operation_id(Some("listAdminMounts"))
+        .tag("admin")
+        .response(
+            "200",
+            described(
+                "Every configured mount with its configured, admin-set and effective households",
+                "AdminMounts",
+            ),
+        )
+        .build()
+}
+
+/// `PUT /api/v1/admin/files/mounts/{id}/households`.
+fn admin_set_operation() -> stube_sdk::openapi::openapi::path::Operation {
+    OperationBuilder::new()
+        .operation_id(Some("setAdminMountHouseholds"))
+        .tag("admin")
+        .parameter(mount_parameter())
+        .request_body(Some(households_body()))
+        .response(
+            "200",
+            described("The mount with its new admin-set households", "AdminMount"),
+        )
+        .build()
+}
+
+/// The `{id}` path parameter of the admin routes: a mount's configuration key.
+fn mount_parameter() -> Parameter {
+    let mut parameter = Parameter::new("id");
+    parameter.parameter_in = ParameterIn::Path;
+    parameter.required = Required::True;
+    parameter.description = Some("The mount's configuration key".to_owned());
+    parameter.schema =
+        Some(Schema::Object(ObjectBuilder::new().schema_type(Type::String).build()).into());
+    parameter
+}
+
+/// The documented `{"households": […]}` request body.
+fn households_body() -> RequestBody {
+    let mut body = RequestBody::new();
+    body.required = Some(Required::True);
+    body.content.insert(
+        "application/json".to_owned(),
+        Content::new(Some(Ref::from_schema_name("HouseholdList"))).into(),
+    );
+    body
+}
+
+/// A JSON response carrying the schema `name`.
+fn described(description: &str, name: &str) -> Response {
+    let mut response = Response::new(description);
+    response.content.insert(
+        "application/json".to_owned(),
+        Content::new(Some(Ref::from_schema_name(name))).into(),
+    );
+    response
+}
+
+/// The schemas the admin operations reference.
+fn admin_components() -> Components {
+    use stube_sdk::openapi::PartialSchema as _;
+
+    let mut components = Components::new();
+    components
+        .schemas
+        .insert("AdminMount".to_owned(), AdminMount::schema());
+    components
+        .schemas
+        .insert("AdminMounts".to_owned(), AdminMounts::schema());
+    components
+        .schemas
+        .insert("HouseholdList".to_owned(), HouseholdList::schema());
+    components
 }

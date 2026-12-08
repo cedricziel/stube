@@ -94,6 +94,56 @@ impl InstanceSettingsStore {
             .get(module)
             .ok_or_else(|| Problem::core(CoreProblem::NotFound))
     }
+
+    /// Applies the JSON Merge Patch `patch` (RFC 7396) to the document of `module` in one
+    /// transaction and returns the stored document. Writers of one module's document
+    /// serialize on a transaction-scoped advisory lock, so a patch never loses another
+    /// writer's member.
+    ///
+    /// # Errors
+    ///
+    /// `not-found` for a module without a schema, `validation` pointing at each invalid
+    /// member of the merged document, `not_ready` when the pool is exhausted, `internal`
+    /// when the database fails.
+    pub async fn patch(
+        &self,
+        db: &Db,
+        module: &str,
+        patch: &Value,
+        updated_by: AccountId,
+    ) -> Result<Value, Problem> {
+        let compiled = self.module(module)?;
+        let mut tx = db.instance_tx().await.map_err(|e| problem(&e))?;
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))")
+            .bind(format!("core.module_instance_settings:{module}"))
+            .execute(tx.conn())
+            .await
+            .map_err(|e| problem(&e.into()))?;
+        let stored: Option<Value> = sqlx::query_scalar(
+            "SELECT value FROM core.module_instance_settings WHERE module_id = $1",
+        )
+        .bind(module)
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(|e| problem(&e.into()))?;
+        let mut document = compiled.effective(stored.as_ref());
+        crate::settings::merge_patch(&mut document, patch);
+        compiled.validate(&document).map_err(Problem::validation)?;
+        sqlx::query(
+            "INSERT INTO core.module_instance_settings (module_id, value, updated_by) \
+             VALUES ($1, $2, $3) \
+             ON CONFLICT (module_id) DO UPDATE \
+             SET value = EXCLUDED.value, updated_at = now(), updated_by = EXCLUDED.updated_by",
+        )
+        .bind(module)
+        .bind(&document)
+        .bind(updated_by)
+        .execute(tx.conn())
+        .await
+        .map_err(|e| problem(&e.into()))?;
+        tx.commit().await.map_err(|e| problem(&e))?;
+        Ok(document)
+    }
 }
 
 /// Pool exhaustion is overload (`not-ready`, retryable); anything else is logged and
