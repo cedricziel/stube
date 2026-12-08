@@ -14,8 +14,8 @@ Requires: core-foundation group 4 ("Manifest and registry (`stube-sdk`)"), core-
 
 Requires: core-foundation group 8 ("`stube-db`: tenancy and transactions"), authorization group 2 ("Schema compiler, built-ins and configuration"), files group 6 ("Authorization types and spaces").
 
-- [ ] 2.1 Add migration `0001_photos.sql` (assets, overrides, account state, derivatives, sidecar tables; D18) using only the core helpers; prove with `migrations::tests::photos_tables_enforce_tenant_rls`, `asset_unique_per_file`, and the core-foundation startup invariant check passing.
-- [ ] 2.2 Contribute the `photos/asset` and `photos/album` `AuthzTypeDef`s (D7; no `photos/person`, no `owner` tuple on assets); prove with `authz::tests::library_follows_file_view`, `album_viewer_sees_items`, `admin_cannot_view_private_album`, `link_viewer_sees_only_album_items`, `asset_link_viewer_sees_only_that_asset`, `asset_share_follows_file_share`, `no_person_type_contributed`.
+- [x] 2.1 Add migration `0001_photos.sql` (assets, overrides, account state, derivatives, sidecar tables; D18) using only the core helpers; prove with `migrations::tests::photos_tables_enforce_tenant_rls`, `asset_unique_per_file`, and the core-foundation startup invariant check passing.
+- [x] 2.2 Contribute the `photos/asset` and `photos/album` `AuthzTypeDef`s (D7; no `photos/person`, no `owner` tuple on assets); prove with `authz::tests::library_follows_file_view`, `album_viewer_sees_items`, `admin_cannot_view_private_album`, `link_viewer_sees_only_album_items`, `asset_link_viewer_sees_only_that_asset`, `asset_share_follows_file_share`, `no_person_type_contributed`. Amended: `photos/asset#viewer` accepts `S::SHAREES_AND_LINK` rather than only `core/link`, because authorization refuses a share role that does not accept every sharee; the only share Photos creates on an asset is still a single-asset link.
 
 ## 3. stube-xmp helper crate (scope `photos`)
 

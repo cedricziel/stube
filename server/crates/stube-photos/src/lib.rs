@@ -2,10 +2,14 @@
 //! bytes Files holds. It stores metadata, never originals, and reads every original
 //! through the core's content service (design D2).
 
+pub mod authz;
 pub mod config;
 pub mod manifest;
+pub mod migrations;
+#[cfg(test)]
+mod test_support;
 
-use stube_sdk::{BoxFuture, Manifest, Module, ModuleCtx, ModuleError};
+use stube_sdk::{BoxFuture, Contributions, Manifest, Migration, Module, ModuleCtx, ModuleError};
 
 pub use config::PhotosConfig;
 pub use manifest::MODULE_ID;
@@ -17,6 +21,17 @@ pub struct Photos;
 impl Module for Photos {
     fn manifest(&self) -> Manifest {
         manifest::manifest()
+    }
+
+    fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
+        for def in authz::types() {
+            contributions.add(def);
+        }
+        Ok(())
+    }
+
+    fn migrations(&self) -> &'static [Migration] {
+        migrations::MIGRATIONS
     }
 
     fn validate_config(&self, section: &serde_json::Value) -> Result<(), ModuleError> {

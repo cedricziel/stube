@@ -1,0 +1,119 @@
+//! Schema `m_photos` (design D18).
+
+use stube_sdk::Migration;
+
+/// The migrations of schema `m_photos`. Photo-intelligence appends its own after these
+/// through the `PhotoIntelligence` hook (design D13).
+pub const MIGRATIONS: &[Migration] = &[Migration {
+    version: 1,
+    name: "photos",
+    sql: include_str!("../migrations/0001_photos.sql"),
+}];
+
+#[cfg(test)]
+mod tests {
+    use sqlx::AssertSqlSafe;
+    use uuid::Uuid;
+
+    use crate::test_support::{begin, household, migrated};
+
+    /// Every table the migration creates; the RLS test writes one row into each.
+    const TABLES: [&str; 6] = [
+        "m_photos.assets",
+        "m_photos.asset_overrides",
+        "m_photos.asset_account_state",
+        "m_photos.derivatives",
+        "m_photos.sidecar_files",
+        "m_photos.stube_sidecars",
+    ];
+
+    /// Inserts an asset for `file_id`; returns its id or the database error.
+    async fn insert_asset(
+        tx: &mut stube_sdk::HouseholdTx,
+        file_id: Uuid,
+    ) -> Result<Uuid, sqlx::Error> {
+        let id = Uuid::now_v7();
+        sqlx::query(
+            "INSERT INTO m_photos.assets (household_id, id, file_id, content_version, origin, \
+             kind, media_type, size, file_name, folder_path, state, taken_local, taken_at, \
+             taken_source) VALUES (core.current_household(), $1, $2, 1, 'managed', 'photo', \
+             'image/jpeg', 4, 'a.jpg', 'Photos', 'pending', now(), now(), 'mtime')",
+        )
+        .bind(id)
+        .bind(file_id)
+        .execute(tx.conn())
+        .await
+        .map(|_| id)
+    }
+
+    /// One row in each of the six tables, in `home`'s own transaction.
+    async fn fill(db: &stube_db::Db, home: stube_sdk::HouseholdId) {
+        let mut tx = begin(db, home).await;
+        let asset = insert_asset(&mut tx, Uuid::now_v7()).await.unwrap();
+        for statement in [
+            "INSERT INTO m_photos.asset_overrides (household_id, asset_id, updated_by) \
+             VALUES (core.current_household(), $1, $1)",
+            "INSERT INTO m_photos.asset_account_state (household_id, asset_id, account_id, \
+             favourite) VALUES (core.current_household(), $1, $1, true)",
+            "INSERT INTO m_photos.derivatives (household_id, asset_id, variant, format, \
+             blob_hash, width, height, bytes) VALUES (core.current_household(), $1, 'thumb', \
+             'webp', 'aa', 16, 16, 100)",
+            "INSERT INTO m_photos.sidecar_files (household_id, file_id, content_version, \
+             folder_path, stem, full_name) VALUES (core.current_household(), $1, 1, \
+             'Photos', 'a', 'a.jpg.xmp')",
+            "INSERT INTO m_photos.stube_sidecars (household_id, asset_id, blob_hash, revision) \
+             VALUES (core.current_household(), $1, 'bb', 1)",
+        ] {
+            sqlx::query(statement)
+                .bind(asset)
+                .execute(tx.conn())
+                .await
+                .unwrap();
+        }
+        tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn photos_tables_enforce_tenant_rls() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        stube_db::invariants::check_schema(db).await.unwrap();
+        let a = household(db, "A").await;
+        let b = household(db, "B").await;
+        fill(db, a).await;
+        fill(db, b).await;
+
+        for me in [a, b] {
+            let mut tx = begin(db, me).await;
+            for table in TABLES {
+                // `table` comes from the constant list above.
+                let seen: Vec<Uuid> = sqlx::query_scalar(AssertSqlSafe(format!(
+                    "SELECT DISTINCT household_id FROM {table}"
+                )))
+                .fetch_all(tx.conn())
+                .await
+                .unwrap();
+                assert_eq!(seen, [me.uuid()], "{table}");
+            }
+            tx.commit().await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn asset_unique_per_file() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let mut tx = begin(db, home).await;
+        let file = Uuid::now_v7();
+        insert_asset(&mut tx, file).await.unwrap();
+
+        let error = insert_asset(&mut tx, file).await.unwrap_err();
+
+        let constraint = error
+            .as_database_error()
+            .and_then(|e| e.constraint())
+            .unwrap_or_default();
+        assert!(constraint.contains("file_id"), "{constraint}");
+    }
+}
