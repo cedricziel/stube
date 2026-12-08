@@ -69,6 +69,8 @@ pub struct SearchService {
     failures: Counter,
     /// The `[search]` section: the tombstone window the purge applies.
     config: SearchConfig,
+    /// The authorization engine the settings checks read (D8).
+    pub(crate) authz: Arc<dyn stube_sdk::authz::Authz>,
 }
 
 impl std::fmt::Debug for SearchService {
@@ -89,6 +91,7 @@ impl SearchService {
         contributions: &AllContributions,
         metrics: &SharedMetrics,
         config: &SearchConfig,
+        authz: Arc<dyn stube_sdk::authz::Authz>,
     ) -> Self {
         let sources = contributions
             .get::<SearchSource>()
@@ -108,6 +111,7 @@ impl SearchService {
             sources,
             failures,
             config: config.clone(),
+            authz,
             db,
         }
     }
@@ -990,6 +994,7 @@ mod tests {
                 &contributions,
                 &SharedMetrics::default(),
                 &SearchConfig::default(),
+                Arc::new(crate::testing::Grants::default()),
             ));
             Self {
                 test_db,

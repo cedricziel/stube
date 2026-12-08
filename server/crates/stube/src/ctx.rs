@@ -189,6 +189,7 @@ pub(crate) fn shared_services(
         &contributions,
         &metrics,
         search_config,
+        Arc::clone(&authz),
     ));
     let export_modules = modules
         .iter()
@@ -582,7 +583,102 @@ mod tests {
             contributions,
             metrics,
             &stube_search::SearchConfig::default(),
+            Arc::new(NoAuthz),
         ))
+    }
+
+    /// An engine that grants nothing: these tests never query the index.
+    #[derive(Debug)]
+    struct NoAuthz;
+
+    impl stube_sdk::authz::Authz for NoAuthz {
+        fn check<'a>(
+            &'a self,
+            _: &'a mut stube_sdk::HouseholdTx,
+            _: &'a Principal,
+            _: &'a str,
+            _: &'a ObjectRef,
+        ) -> stube_sdk::BoxFuture<'a, Result<bool, stube_sdk::authz::AuthzError>> {
+            Box::pin(async { Ok(false) })
+        }
+
+        fn check_batch<'a>(
+            &'a self,
+            _: &'a mut stube_sdk::HouseholdTx,
+            _: &'a Principal,
+            _: &'a str,
+            objects: &'a [ObjectRef],
+        ) -> stube_sdk::BoxFuture<'a, Result<Vec<bool>, stube_sdk::authz::AuthzError>> {
+            // Every object is denied, positionally, as `check` would answer.
+            Box::pin(async move { Ok(vec![false; objects.len()]) })
+        }
+
+        fn access<'a>(
+            &'a self,
+            _: &'a mut stube_sdk::HouseholdTx,
+            _: &'a Principal,
+            _: &'a str,
+            _: &'a ObjectRef,
+        ) -> stube_sdk::BoxFuture<'a, Result<stube_sdk::authz::Access, stube_sdk::authz::AuthzError>>
+        {
+            unsupported()
+        }
+
+        fn list_objects<'a>(
+            &'a self,
+            _: &'a mut stube_sdk::HouseholdTx,
+            _: &'a Principal,
+            _: &'a str,
+            _: &'a str,
+            _: Option<&'a str>,
+            _: u16,
+        ) -> stube_sdk::BoxFuture<
+            'a,
+            Result<stube_sdk::authz::ListedObjects, stube_sdk::authz::AuthzError>,
+        > {
+            unsupported()
+        }
+
+        fn list_subjects<'a>(
+            &'a self,
+            _: &'a mut stube_sdk::HouseholdTx,
+            _: &'a ObjectRef,
+            _: &'a str,
+        ) -> stube_sdk::BoxFuture<'a, Result<Vec<SubjectRef>, stube_sdk::authz::AuthzError>>
+        {
+            unsupported()
+        }
+
+        fn write<'a>(
+            &'a self,
+            _: &'a mut stube_sdk::HouseholdTx,
+            _: &'a Principal,
+            _: &'a [TupleWrite],
+            _: &'a [TupleKey],
+        ) -> stube_sdk::BoxFuture<'a, Result<(), stube_sdk::authz::AuthzError>> {
+            unsupported()
+        }
+
+        fn remove_object<'a>(
+            &'a self,
+            _: &'a mut stube_sdk::HouseholdTx,
+            _: &'a Principal,
+            _: &'a ObjectRef,
+        ) -> stube_sdk::BoxFuture<'a, Result<(), stube_sdk::authz::AuthzError>> {
+            unsupported()
+        }
+
+        fn acl_epoch<'a>(
+            &'a self,
+            _: &'a mut stube_sdk::HouseholdTx,
+        ) -> stube_sdk::BoxFuture<'a, Result<u64, stube_sdk::authz::AuthzError>> {
+            unsupported()
+        }
+    }
+
+    fn unsupported<'a, T: Send + 'a>()
+    -> stube_sdk::BoxFuture<'a, Result<T, stube_sdk::authz::AuthzError>> {
+        Box::pin(async { Err(stube_sdk::authz::AuthzError::Invalid(Vec::new())) })
     }
 
     fn cursors() -> Arc<dyn stube_sdk::Cursors> {

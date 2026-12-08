@@ -12,6 +12,7 @@ publish.workspace = true
 kind = "core"
 
 [dependencies]
+http = "1.6.0"
 prometheus-client.workspace = true
 serde.workspace = true
 serde_json.workspace = true
