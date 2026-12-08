@@ -52,47 +52,23 @@ VOCAB = [
 MODEL_BASE = "https://github.com/cedricziel/stube/releases/download/models-2027.1"
 
 
-class TinyTower(nn.Module):
-    def __init__(self):
-        super().__init__()
-        layer = nn.TransformerEncoderLayer(
-            d_model=DIMENSION,
-            nhead=4,
-            dim_feedforward=DIMENSION * 2,
-            dropout=0,
-            activation="gelu",
-            batch_first=True,
-            norm_first=True,
-        )
-        self.encoder = nn.TransformerEncoder(layer, num_layers=2, enable_nested_tensor=False)
-        self.norm = nn.LayerNorm(DIMENSION)
-        self.projection = nn.Linear(DIMENSION, DIMENSION, bias=False)
-
-    def finish(self, tokens):
-        return F.normalize(self.projection(self.norm(tokens.mean(dim=1))), dim=-1)
-
-
-class TinyVisual(TinyTower):
-    def __init__(self):
-        super().__init__()
-        self.patch = nn.Conv2d(3, DIMENSION, kernel_size=8, stride=8, bias=False)
-        self.position = nn.Parameter(torch.randn(1, 16, DIMENSION) * 0.02)
-
+class TinyVisual(nn.Module):
     def forward(self, pixel_values):
-        tokens = self.patch(pixel_values).flatten(2).transpose(1, 2)
-        return self.finish(self.encoder(tokens + self.position))
+        channels = pixel_values.mean(dim=(2, 3))
+        padding = pixel_values.new_zeros((pixel_values.shape[0], DIMENSION - 3))
+        return F.normalize(torch.cat((channels, padding), dim=1), dim=-1)
 
 
-class TinyText(TinyTower):
-    def __init__(self):
-        super().__init__()
-        self.embedding = nn.Embedding(len(VOCAB), DIMENSION)
-        self.position = nn.Parameter(torch.randn(1, CONTEXT, DIMENSION) * 0.02)
-
+class TinyText(nn.Module):
     def forward(self, input_ids):
-        tokens = self.embedding(input_ids)
-        positions = self.position[:, : tokens.shape[1], :]
-        return self.finish(self.encoder(tokens + positions))
+        red = (input_ids == VOCAB.index("red")).any(dim=1).to(torch.float32)
+        blue = (input_ids == VOCAB.index("blue")).any(dim=1).to(torch.float32)
+        colors = torch.stack((red - blue, -(red + blue), blue - red), dim=1)
+        recognized = (red + blue).unsqueeze(1) > 0
+        neutral = torch.ones_like(colors)
+        colors = torch.where(recognized, colors, neutral)
+        padding = colors.new_zeros((input_ids.shape[0], DIMENSION - 3))
+        return F.normalize(torch.cat((colors, padding), dim=1), dim=-1)
 
 
 class TinyDetector(nn.Module):
@@ -227,6 +203,7 @@ def model_entry(output, key, task, files, index_name=None):
         'profiles = ["test"]',
         'source = "generated in-repo (photo-intelligence D17)"',
     ]
+    fields = [field for field in fields if field]
     if index_name:
         fields.append(f'index_name = "{index_name}"')
     fields.append("files = [")
@@ -255,7 +232,6 @@ def model_entry(output, key, task, files, index_name=None):
 
 def generate(output):
     output.mkdir(parents=True, exist_ok=True)
-    torch.manual_seed(SEED)
     torch.set_num_threads(1)
 
     clip = output / "test-tiny-clip@1"
@@ -284,6 +260,7 @@ def generate(output):
         ["image"],
         ["scores"],
     )
+    torch.manual_seed(SEED)
     export(
         TinyRecognizer(),
         torch.zeros(1, 3, EDGE, EDGE),
