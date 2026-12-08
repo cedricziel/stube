@@ -621,6 +621,36 @@ async fn replaced_folder_with_a_moved_out_child_reconciles_both() {
     assert!(world.row("docs/note.txt").await.is_none());
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn device_change_at_the_same_path_is_a_content_change() {
+    let world = World::new().await;
+    world.write("notes.txt", b"same bytes");
+    world.scan().await;
+    let before = world.row("notes.txt").await.unwrap();
+    // The same path now resolves to another device with the same inode, size and mtime:
+    // the row's bytes are stale even though every other field matches.
+    {
+        let mut tx = common::begin(world.db.db(), world.household).await;
+        sqlx::query(
+            "UPDATE m_files.nodes SET ext_dev = ext_dev + 1 \
+             WHERE household_id = core.current_household() AND ext_path = 'notes.txt'",
+        )
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    let report = world.scan().await;
+
+    assert_eq!(report.updated, 1, "{report:?}");
+    assert_eq!(
+        world.row("notes.txt").await.unwrap().7,
+        before.7 + 1,
+        "content_version"
+    );
+}
+
 /// Attaches configured mount `config_id` as `name` below `parent`; returns its row.
 async fn attach(
     ctx: &ModuleCtx,
