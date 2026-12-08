@@ -16,11 +16,12 @@ use stube_sdk::openapi::openapi::{
     Components, Content, ObjectBuilder, Ref, RefOr, Required, Response as ApiResponse, Schema, Type,
 };
 use stube_sdk::{
-    CoreProblem, ETag, FieldError, GlobalId, HouseholdTx, IfMatch, IfNoneMatch, ModuleCtx, Problem,
-    RouteSpec, TxScope,
+    ChangeKind, CoreProblem, ETag, FieldError, GlobalId, HouseholdTx, IfMatch, IfNoneMatch,
+    ModuleCtx, Problem, RouteSpec, TxScope,
 };
 use uuid::Uuid;
 
+use crate::events::{self, Verb};
 use crate::items::{NODE_COLUMNS, NodeItem, NodeRow};
 use crate::names::Name;
 use crate::tree::{AuthzView, Chain, Kind, OnConflict, Resolved, global_id, resolve_name};
@@ -333,6 +334,7 @@ async fn patch_in(
     let Resolved::Free(name) = resolved else {
         return Err(Problem::core(CoreProblem::Internal));
     };
+    let renamed = name.as_str() != chain.node().name;
     write_node(tx, principal, id, parent, space, &name).await?;
     if moved {
         let object = chain.node().object();
@@ -353,7 +355,104 @@ async fn patch_in(
             )
             .await?;
     }
+    changed(
+        ctx,
+        tx,
+        principal,
+        id,
+        Patch {
+            moved,
+            renamed,
+            old_space: source.space,
+            new_space: space,
+        },
+    )
+    .await?;
     item_in(ctx, tx, principal, id).await
+}
+
+/// How a patch changed a node: its event and the collections it is recorded in.
+struct Patch {
+    moved: bool,
+    renamed: bool,
+    old_space: Uuid,
+    new_space: Uuid,
+}
+
+/// Publishes the `moved` or `updated` event of a patched node and records it in the
+/// changes of every space it left or entered (files design D10, D11).
+async fn changed(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &stube_sdk::Principal,
+    id: Uuid,
+    patch: Patch,
+) -> Result<(), Problem> {
+    let Patch {
+        moved,
+        renamed,
+        old_space,
+        new_space,
+    } = patch;
+    let data = events::NodeData::load(tx, id).await?;
+    let verb = if moved { Verb::Moved } else { Verb::Updated };
+    let mut fields: Vec<&str> = Vec::new();
+    if moved {
+        fields.push("parent");
+    }
+    if renamed {
+        fields.push("name");
+    }
+    let gid = data.global()?;
+    // Recorded before publishing, so the event's state covers its own change (D10).
+    let old_root = if moved && old_space != new_space {
+        Some(crate::changes::root_of(tx, old_space).await?)
+    } else {
+        None
+    };
+    let mut by_collection: std::collections::BTreeMap<Uuid, Vec<(GlobalId, ChangeKind)>> =
+        std::collections::BTreeMap::new();
+    if let Some(old_root) = old_root {
+        by_collection
+            .entry(old_root)
+            .or_default()
+            .push((gid.clone(), ChangeKind::Destroyed));
+        by_collection
+            .entry(data.root)
+            .or_default()
+            .push((gid, ChangeKind::Created));
+    } else {
+        by_collection
+            .entry(data.root)
+            .or_default()
+            .push((gid, ChangeKind::Updated));
+    }
+    for (root, entries) in &by_collection {
+        crate::changes::record(ctx, tx, *root, entries).await?;
+    }
+    if let Some(old_root) = old_root {
+        // Both spaces have a client that must resync: the one that lost the file and the
+        // one that gained it (files design D10, D11).
+        events::publish_in(
+            ctx,
+            tx,
+            Some(principal),
+            &data,
+            events::verb(data.kind, verb),
+            &fields,
+            old_root,
+        )
+        .await?;
+    }
+    events::publish(
+        ctx,
+        tx,
+        Some(principal),
+        &data,
+        events::verb(data.kind, verb),
+        &fields,
+    )
+    .await
 }
 
 /// One node row held under `FOR UPDATE`.

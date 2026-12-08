@@ -787,9 +787,14 @@ async fn empty_trash_of_20000_nodes_returns_202_and_hides_items() {
         purging
     };
     assert!(purging, "the accepted root is marked purging");
-    let enqueued = jobs.enqueued();
+    // Trashing the folder also enqueued its subtree events (D10); this assertion is
+    // about the purge.
+    let enqueued: Vec<_> = jobs
+        .enqueued()
+        .into_iter()
+        .filter(|request| request.kind == stube_files::purge::PURGE_KIND)
+        .collect();
     assert_eq!(enqueued.len(), 1);
-    assert_eq!(enqueued[0].kind, stube_files::purge::PURGE_KIND);
     assert_eq!(enqueued[0].payload, "{}");
 }
 

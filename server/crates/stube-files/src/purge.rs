@@ -22,6 +22,7 @@ use stube_sdk::{
 };
 use uuid::Uuid;
 
+use crate::events::{self, Verb};
 use crate::jobs::module_context;
 use crate::nodes::allow;
 use crate::spaces::root_of;
@@ -262,7 +263,22 @@ async fn delete_batch(
     })?;
     let mut changes: BTreeMap<Uuid, Vec<(GlobalId, ChangeKind)>> = BTreeMap::new();
     let mut ids = Vec::with_capacity(rows.len());
+    let principal = match scope.actor() {
+        Actor::Principal(principal) => Some(principal.as_ref()),
+        _ => None,
+    };
     for (id, kind, space, blob_hash) in rows {
+        // The row is still here: the `deleted` event carries its last state (D10).
+        let data = events::NodeData::load(tx, id).await?;
+        events::publish(
+            ctx,
+            tx,
+            principal,
+            &data,
+            events::verb(kind, Verb::Deleted),
+            &[],
+        )
+        .await?;
         let object = ObjectRef::new(kind.type_name(), id);
         match scope.actor() {
             Actor::Principal(principal) => authz.remove_object(tx, principal, &object).await?,

@@ -6,6 +6,7 @@ pub mod changes;
 pub mod config;
 pub mod dav;
 pub mod download;
+pub mod events;
 pub mod folders;
 pub mod items;
 mod jobs;
@@ -16,7 +17,9 @@ pub mod purge;
 pub mod resolvers;
 pub mod scan;
 pub mod settings;
+pub mod snapshot;
 pub mod spaces;
+pub mod subtree;
 pub mod trash;
 pub mod tree;
 pub mod uploads;
@@ -24,6 +27,7 @@ pub mod uploads;
 use std::sync::Arc;
 
 use stube_sdk::jobs::{JobKind, RecurringJob};
+use stube_sdk::snapshot::SnapshotSource;
 use stube_sdk::surface::ClientSurface;
 use stube_sdk::{
     BoxFuture, Capability, Contributions, Manifest, Migration, Module, ModuleCtx, ModuleError,
@@ -101,12 +105,14 @@ impl Module for Files {
         contributions.add::<Box<dyn ObjectResolver>>(Box::new(resolvers::FileResolver));
         contributions.add::<Box<dyn ObjectResolver>>(Box::new(resolvers::FolderResolver));
         contributions.add::<Box<dyn ObjectResolver>>(Box::new(resolvers::MountResolver));
-        for event_type in scan::event_types() {
+        for event_type in events::event_types() {
             contributions.add(event_type);
         }
+        contributions.add::<Box<dyn SnapshotSource>>(Box::new(snapshot::FilesSnapshot));
         for kind in scan::job_kinds() {
             contributions.add(kind);
         }
+        contributions.add(subtree::kind());
         contributions.add(
             ClientSurface::new()
                 .nav("Files", "folder")

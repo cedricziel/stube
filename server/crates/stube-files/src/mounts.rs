@@ -27,13 +27,14 @@ use stube_sdk::openapi::openapi::schema::{ObjectBuilder, Schema, Type};
 use stube_sdk::openapi::openapi::{Components, Content, Ref, Required};
 use stube_sdk::scope::{HouseholdTx, TxScope};
 use stube_sdk::{
-    CoreProblem, FieldError, HouseholdId, InstanceSettingsSchema, ModuleCtx, Principal, Problem,
-    RouteSpec,
+    ChangeKind, CoreProblem, FieldError, HouseholdId, InstanceSettingsSchema, ModuleCtx, Principal,
+    Problem, RouteSpec,
 };
 use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::config::FilesConfig;
+use crate::events;
 use crate::names::Name;
 use crate::tree::{Chain, Kind, OnConflict, Resolved, global_id, resolve_name};
 
@@ -662,6 +663,7 @@ async fn attach_in(
     };
     insert_node_and_mount(tx, principal, &attachment).await?;
     write_tuples(ctx, tx, principal, parent, folder_id, mount_id).await?;
+    attached(ctx, tx, principal, folder_id, mount_id, state).await?;
     Ok(MountItem {
         id: global_id_mount(mount_id),
         config_id: config_id.to_owned(),
@@ -671,6 +673,29 @@ async fn attach_in(
         root_changed: false,
         last_scan_at: None,
     })
+}
+
+/// Publishes the mount folder's `created` event and the mount's, and records the folder in
+/// its space's changes (files design D10).
+async fn attached(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    folder_id: Uuid,
+    mount_id: Uuid,
+    state: &str,
+) -> Result<(), Problem> {
+    events::node(
+        ctx,
+        tx,
+        Some(principal),
+        events::FOLDER_CREATED,
+        ChangeKind::Created,
+        folder_id,
+        &[],
+    )
+    .await?;
+    events::mount(ctx, tx, events::MOUNT_CREATED, mount_id, folder_id, state).await
 }
 
 /// The root's `(device, inode)` as the configured path reports it, if it exists.

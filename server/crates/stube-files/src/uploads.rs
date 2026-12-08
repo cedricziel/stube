@@ -20,11 +20,13 @@ use stube_sdk::http::HouseholdPrincipal;
 use stube_sdk::openapi::openapi::path::OperationBuilder;
 use stube_sdk::time::OffsetDateTime;
 use stube_sdk::{
-    BlobHash, BlobMeta, ByteRange, ByteStream, CoreProblem, ETag, FieldError, GlobalId, Grant,
-    HouseholdTx, IdError, IfMatch, ModuleCtx, Principal, Problem, RouteMeta, RouteSpec, TxScope,
+    BlobHash, BlobMeta, ByteRange, ByteStream, ChangeKind, CoreProblem, ETag, FieldError, GlobalId,
+    Grant, HouseholdTx, IdError, IfMatch, ModuleCtx, Principal, Problem, RouteMeta, RouteSpec,
+    TxScope,
 };
 use uuid::Uuid;
 
+use crate::events::{self, Verb};
 use crate::items::NodeItem;
 use crate::names::Name;
 use crate::tree::{Chain, Kind, OnConflict, Resolved, global_id, resolve_name};
@@ -98,11 +100,12 @@ pub async fn create(
             &hash,
             version,
             request.media_type.as_deref(),
+            Verb::Created,
         )
         .await?;
         return Ok((StatusCode::OK, item));
     }
-    let (status, id) =
+    let (status, id, verb) =
         match resolve_name(&mut tx, parent, name, None, request.on_conflict, true).await? {
             Resolved::Free(name) => {
                 let id = insert_file(
@@ -128,7 +131,7 @@ pub async fn create(
                     None,
                 )
                 .await?;
-                (StatusCode::CREATED, id)
+                (StatusCode::CREATED, id, Verb::Created)
             }
             Resolved::Replace(existing) => {
                 let file = writable_file(ctx, &mut tx, principal, existing).await?;
@@ -147,7 +150,7 @@ pub async fn create(
                     file.previous.as_ref(),
                 )
                 .await?;
-                (StatusCode::OK, existing)
+                (StatusCode::OK, existing, Verb::Updated)
             }
         };
     let version = content_version(&mut tx, id).await?;
@@ -160,6 +163,7 @@ pub async fn create(
         &hash,
         version,
         request.media_type.as_deref(),
+        verb,
     )
     .await?;
     Ok((status, item))
@@ -213,6 +217,7 @@ pub async fn replace(
         &hash,
         version,
         request.media_type.as_deref(),
+        Verb::Updated,
     )
     .await
 }
@@ -251,7 +256,9 @@ pub async fn write(
 
     let mut tx = ctx.begin(&scope).await?;
     let chain = editable_parent(ctx, &mut tx, principal, parent).await?;
-    let (status, id) = match resolve_name(&mut tx, parent, name, None, on_conflict, true).await? {
+    let (status, id, verb) = match resolve_name(&mut tx, parent, name, None, on_conflict, true)
+        .await?
+    {
         Resolved::Free(name) => {
             let id = insert_file(ctx, &mut tx, principal, parent, &name, &meta.hash, None).await?;
             let hint = hint(&mut tx, &chain, name.as_str()).await?;
@@ -267,7 +274,7 @@ pub async fn write(
                 None,
             )
             .await?;
-            (StatusCode::CREATED, id)
+            (StatusCode::CREATED, id, Verb::Created)
         }
         Resolved::Replace(existing) => {
             let file = writable_file(ctx, &mut tx, principal, existing).await?;
@@ -286,12 +293,13 @@ pub async fn write(
                 file.previous.as_ref(),
             )
             .await?;
-            (StatusCode::OK, existing)
+            (StatusCode::OK, existing, Verb::Updated)
         }
     };
     // The store already returned the metadata, so this is the only write it needs.
     let version = content_version(&mut tx, id).await?;
     store_meta(&mut tx, id, &meta, version, media_type).await?;
+    published(ctx, &mut tx, principal, id, verb).await?;
     let item = NodeItem::from_row(crate::nodes::row(&mut tx, id).await?)?;
     tx.commit().await?;
     Ok((status, item))
@@ -502,6 +510,10 @@ async fn attach(
 ///
 /// `not-found` when the file is gone or invisible to `principal`, `internal` on a store
 /// failure.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one call site each for the create and replace routes"
+)]
 pub async fn settle(
     ctx: &ModuleCtx,
     scope: &TxScope,
@@ -510,13 +522,40 @@ pub async fn settle(
     hash: &BlobHash,
     version: i64,
     requested: Option<&str>,
+    verb: Verb,
 ) -> Result<NodeItem, Problem> {
     let meta = blob_meta(ctx, scope, id, hash).await?;
     let mut tx = ctx.begin(scope).await?;
     store_meta(&mut tx, id, &meta, version, requested).await?;
+    published(ctx, &mut tx, principal, id, verb).await?;
     let item = crate::nodes::item_in(ctx, &mut tx, principal, id).await?;
     tx.commit().await?;
     Ok(item)
+}
+
+/// Publishes a file's event for `verb` and records it in its space's changes: content that
+/// committed in the same transaction as its change and event (files design D7, D10).
+async fn published(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    id: Uuid,
+    verb: Verb,
+) -> Result<(), Problem> {
+    let (changed, change): (&[&str], ChangeKind) = match verb {
+        Verb::Created => (&[], ChangeKind::Created),
+        _ => (&["content"], ChangeKind::Updated),
+    };
+    events::node(
+        ctx,
+        tx,
+        Some(principal),
+        events::verb(Kind::File, verb),
+        change,
+        id,
+        changed,
+    )
+    .await
 }
 
 /// The file a create left in the pre-settlement state: same parent and name, same blob, no

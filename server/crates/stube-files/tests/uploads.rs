@@ -660,6 +660,7 @@ async fn stale_settlement_keeps_the_newer_content_metadata() {
         &hash,
         1,
         Some("text/plain"),
+        stube_files::events::Verb::Created,
     )
     .await
     .expect("a same-hash settlement still reads the blob");
