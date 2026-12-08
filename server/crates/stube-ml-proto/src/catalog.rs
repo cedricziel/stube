@@ -10,7 +10,13 @@ use serde::{Deserialize, Serialize};
 use url::Url;
 
 /// The licences a model may be distributed under (design D5).
-pub const ALLOWED_LICENCES: [&str; 4] = ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause"];
+pub const ALLOWED_LICENCES: [&str; 5] = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "MIT AND Apache-2.0",
+];
 
 /// What a model does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -220,7 +226,7 @@ impl Catalog {
             let key = model.key.to_string();
             if !ALLOWED_LICENCES.contains(&model.licence.as_str()) {
                 errors.push(format!(
-                    "{key}: licence `{}` is not one of {}",
+                    "{key}: licence `{}` is not one of the approved SPDX expressions: {}",
                     model.licence,
                     ALLOWED_LICENCES.join(", ")
                 ));
@@ -414,6 +420,17 @@ mod tests {
             found.iter().any(|error| error.contains("pinned")),
             "{found:?}"
         );
+    }
+
+    #[test]
+    fn allows_composite_face_licences() {
+        let model = entry(
+            Task::Face,
+            "MIT AND Apache-2.0",
+            "https://github.com/cedricziel/stube/releases/download/models-2027.1/a.onnx",
+        );
+
+        assert_eq!(errors(vec![model]), Vec::<String>::new());
     }
 
     #[test]
