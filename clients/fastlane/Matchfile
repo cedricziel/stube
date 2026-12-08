@@ -1,0 +1,11 @@
+git_url("git@github.com:cedricziel/certificates.git")
+git_branch("master")
+storage_mode("git")
+type("appstore")
+team_id("WPW3QSLZ2F")
+certificate_id("WPW3QSLZ2F")
+app_identifier([
+  "dev.stube.photos",
+  "dev.stube.general",
+])
+readonly(true)

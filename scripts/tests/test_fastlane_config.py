@@ -1,0 +1,116 @@
+import json
+import re
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+FASTFILE = ROOT / "clients" / "fastlane" / "Fastfile"
+GEMFILE = ROOT / "clients" / "Gemfile"
+FVMRC = ROOT / "clients" / ".fvmrc"
+RUBY_VERSION = ROOT / "clients" / ".ruby-version"
+MATCHFILE = ROOT / "clients" / "fastlane" / "Matchfile"
+APPS = {
+    "photos": "dev.stube.photos",
+    "general": "dev.stube.general",
+}
+
+
+class FastlaneConfigTest(unittest.TestCase):
+    def test_build_lanes_match_runner_targets(self):
+        self.assertTrue(FASTFILE.is_file(), "clients/fastlane/Fastfile is missing")
+        fastfile = FASTFILE.read_text()
+
+        for app, bundle_id in APPS.items():
+            with self.subTest(app=app):
+                self.assertRegex(fastfile, rf"lane\s+:{app}\b")
+                self.assertIn(bundle_id, fastfile)
+                self.assertIn(f"{app}_unsigned", fastfile)
+                project = ROOT / "clients" / "apps" / app / "ios/Runner.xcodeproj/project.pbxproj"
+                self.assertIn(bundle_id, project.read_text())
+                self.assertIn(f"apps/{app}/ios/Runner.xcworkspace", fastfile)
+
+    def test_build_tool_versions_are_pinned(self):
+        self.assertIn('ruby "4.0.10"', GEMFILE.read_text())
+        self.assertIn('gem "fastlane", "2.240.1"', GEMFILE.read_text())
+        self.assertEqual("4.0.10", RUBY_VERSION.read_text().strip())
+        self.assertEqual("3.50.1", json.loads(FVMRC.read_text())["flutter"])
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        self.assertIn('flutter-version: "3.50.1"', workflow)
+
+    def test_flutter_commands_run_from_the_selected_app_root(self):
+        fastfile = FASTFILE.read_text()
+
+        self.assertIn('CLIENTS_DIR = File.expand_path("..", __dir__)', fastfile)
+        self.assertIn('Dir.chdir(File.join(CLIENTS_DIR, "apps/#{name}"))', fastfile)
+
+    def test_release_lanes_are_readonly(self):
+        self.assertTrue(FASTFILE.is_file(), "clients/fastlane/Fastfile is missing")
+        fastfile = FASTFILE.read_text()
+
+        self.assertRegex(
+            fastfile,
+            r"match\(\s*type:\s*['\"]appstore['\"],\s*readonly:\s*true",
+        )
+
+    def test_release_lanes_do_not_upload(self):
+        self.assertTrue(FASTFILE.is_file(), "clients/fastlane/Fastfile is missing")
+        fastfile = FASTFILE.read_text()
+
+        for action in ("deliver", "upload_to_app_store", "pilot", "upload_to_testflight"):
+            with self.subTest(action=action):
+                self.assertNotRegex(fastfile, rf"(?m)^\s*{action}\s*(?:\(|$)")
+
+    def test_match_targets_the_existing_team_and_apps(self):
+        matchfile = MATCHFILE.read_text()
+
+        self.assertIn("git@github.com:cedricziel/certificates.git", matchfile)
+        self.assertIn('team_id("WPW3QSLZ2F")', matchfile)
+        self.assertIn('certificate_id("WPW3QSLZ2F")', matchfile)
+        for bundle_id in APPS.values():
+            with self.subTest(bundle_id=bundle_id):
+                self.assertIn(bundle_id, matchfile)
+
+    def test_profile_setup_checks_for_existing_certificate_before_writing(self):
+        self.assertTrue(FASTFILE.is_file(), "clients/fastlane/Fastfile is missing")
+        fastfile = FASTFILE.read_text()
+        setup = fastfile.split("lane :setup_signing do", 1)[1]
+
+        self.assertIn("verify_existing_distribution_identity\n", setup)
+        self.assertLess(
+            setup.index("verify_existing_distribution_identity\n"),
+            setup.index("readonly: false"),
+        )
+        self.assertRegex(
+            fastfile,
+            re.compile(
+                r"private_lane\s+:verify_existing_distribution_identity do.*?"
+                r"match\(\s*type:\s*['\"]appstore['\"],\s*readonly:\s*true,.*?"
+                r"skip_provisioning_profiles:\s*true.*?end",
+                re.DOTALL,
+            ),
+        )
+        self.assertNotIn("match_nuke", fastfile)
+        self.assertNotIn("nuke!", fastfile)
+        self.assertRegex(
+            fastfile,
+            r"lane\s+:check_signing do\s+verify_existing_distribution_identity\b",
+        )
+
+    def test_signing_preflight_checks_team_certificate_files_in_match_storage(self):
+        fastfile = FASTFILE.read_text()
+        preflight = fastfile.split(
+            "private_lane :verify_existing_distribution_identity do", 1
+        )[1].split("lane :check_signing do", 1)[0]
+
+        self.assertIn("certs/distribution/#{TEAM_ID}", preflight)
+        self.assertIn('[".cer", ".p12"]', preflight)
+        self.assertLess(preflight.index("git"), preflight.index("match("))
+
+    def test_verify_skill_covers_mobile_builds(self):
+        skill = (ROOT / ".claude/skills/verify/SKILL.md").read_text()
+        self.assertIn("bundle exec fastlane", skill)
+        self.assertIn("--no-codesign", skill)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,30 @@
+## Why
+
+Stube has two iOS Flutter apps, but no shared Fastlane setup. Release builds depend on each Mac's automatic-signing state, and the repository has no repeatable way to select the confirmed Apple team or sync signing assets.
+
+## What Changes
+
+- Add a locked Fastlane bundle with separate build lanes for Photos and General.
+- Configure match for the existing bundle IDs and the confirmed Apple Developer team `WPW3QSLZ2F`.
+- Register the missing App IDs and create App Store Connect records named `Stube Photos` and `Stube Personal Cloud`. Enable Associated Domains because both apps already declare `applinks` and `webcredentials`.
+- Keep routine signing reads in match's read-only mode. Add only missing profiles to the existing match repository, preserve current certificates and profiles, and never run `match nuke`.
+- Document required credentials by name and source. Keep all secret values out of the repository and logs.
+- Build signed IPA artifacts locally. Do not upload or submit them.
+
+The app identities remain `Photos` (`dev.stube.photos`) and `General` (`dev.stube.general`). The App Store Connect listing names are `Stube Photos` and `Stube Personal Cloud`; those names do not change the apps' on-device display names. A website domain is not required for these bundle IDs. App Groups and Keychain Sharing stay out of scope because neither app currently shares its container or Keychain items with the other.
+
+No REST endpoints or MCP tools change. Apple code signing and App Store Connect are platform conventions; no RFC, W3C recommendation, or IETF standard fits this tooling change. This change adds no user-facing app behavior, so `.openspec.yaml` sets `skip_specs: true`.
+
+## Capabilities
+
+### New Capabilities
+
+None. This change adds developer tooling and Apple account records only.
+
+### Modified Capabilities
+
+None.
+
+## Impact
+
+The change affects the Flutter workspace under `clients/`, the Apple Developer team `WPW3QSLZ2F`, and the existing private match repository `cedricziel/certificates`. The App Store Connect records are `Stube Photos` (Apple ID `6844763827`) and `Stube Personal Cloud` (Apple ID `6844764430`). It adds no API, server, or module surface. It does not change Android signing, bundle IDs, app-link domains, or app behavior. App-link work stays outside this change. It does not upload or submit an app.
