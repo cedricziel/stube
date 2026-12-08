@@ -83,6 +83,14 @@ pub fn decode_and_preprocess(
     bytes: &[u8],
     config: &PreprocessConfig,
 ) -> Result<ImageTensor, ImageError> {
+    decode_and_preprocess_with_pixel_limit(bytes, config, MAX_IMAGE_PIXELS)
+}
+
+fn decode_and_preprocess_with_pixel_limit(
+    bytes: &[u8],
+    config: &PreprocessConfig,
+    max_pixels: u64,
+) -> Result<ImageTensor, ImageError> {
     if bytes.len() > MAX_IMAGE_BYTES {
         return Err(ImageError::TooManyBytes);
     }
@@ -106,7 +114,7 @@ pub fn decode_and_preprocess(
         return Err(ImageError::Unsupported);
     }
     let (width, height) = reader.into_dimensions().map_err(|_| ImageError::Invalid)?;
-    if u64::from(width) * u64::from(height) > MAX_IMAGE_PIXELS {
+    if u64::from(width) * u64::from(height) > max_pixels {
         return Err(ImageError::TooLarge);
     }
 
@@ -176,14 +184,28 @@ mod tests {
 
     #[test]
     fn bomb_rejected_before_decode() {
-        let png_header = [
-            137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0x75, 0x30, 0, 0,
-            0x75, 0x30, 8, 2, 0, 0, 0, 0xe9, 0x45, 0x6f, 0xed,
-        ];
+        let pixels = image::RgbImage::from_pixel(2, 2, image::Rgb([20, 40, 60]));
+        let mut png = Vec::new();
+        image::codecs::png::PngEncoder::new(&mut png)
+            .write_image(&pixels, 2, 2, image::ExtendedColorType::Rgb8)
+            .unwrap();
+        let idat = png
+            .windows(4)
+            .position(|chunk| chunk == b"IDAT")
+            .expect("encoded PNG has an IDAT chunk");
+        png[idat + 4] ^= 0xff;
 
         assert_eq!(
-            decode_and_preprocess(&png_header, &config(224)).unwrap_err(),
+            decode_and_preprocess_with_pixel_limit(&png, &config(224), 3).unwrap_err(),
             ImageError::TooLarge
+        );
+    }
+
+    #[test]
+    fn malformed_image_is_invalid() {
+        assert_eq!(
+            decode_and_preprocess(b"not an image", &config(224)).unwrap_err(),
+            ImageError::Invalid
         );
     }
 
