@@ -101,9 +101,23 @@ Requests to `/v1/info`, `/v1/models`, `/v1/image-embeddings`, `/v1/text-embeddin
 - **WHEN** two fixture photos of the same person and one of a different person are posted
 - **THEN** the cosine distance between the same person's two embeddings is below the catalog's `assign_distance` for the model, and both distances to the other person are above it
 
-### Requirement: Model catalog with pinned checksums
+### Requirement: Model catalog pins production metadata
 
-The worker SHALL ship a catalog (`models.lock`) giving each model key (`<id>@<version>`) its task, dimension, thresholds, SPDX licence, and each file's URL, size and SHA-256. Only MIT, Apache-2.0, BSD-2-Clause and BSD-3-Clause licences SHALL be accepted. `stube-ml fetch-models` SHALL download to temporary files and verify size and SHA-256 before renaming them into place, with licence files next to the weights. `stube-ml serve` SHALL verify each configured file and refuse any that differs.
+The worker SHALL ship `models.lock` giving each model key (`<id>@<version>`), task, dimension, thresholds, SPDX licence, and each file's URL, size and SHA-256. Only MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause and MIT AND Apache-2.0 licence expressions SHALL be accepted. The composite expression records a face model's distinct detector and recogniser licences.
+
+#### Scenario: Catalog licence gate
+
+- **WHEN** a catalog entry with licence `LicenseRef-insightface-noncommercial` is added
+- **THEN** the catalog test fails naming the entry
+
+#### Scenario: Composite face-model licences
+
+- **WHEN** a face model combines a YuNet detector under MIT with an SFace or AuraFace recogniser under Apache-2.0
+- **THEN** the catalog accepts the SPDX expression `MIT AND Apache-2.0`
+
+### Requirement: Model fetching verifies files
+
+`stube-ml fetch-models` SHALL download configured files to temporary files, verify size and SHA-256 before renaming them into place, and install the associated licence files beside the model weights.
 
 #### Scenario: Fetch verifies downloads
 
@@ -115,20 +129,19 @@ The worker SHALL ship a catalog (`models.lock`) giving each model key (`<id>@<ve
 - **WHEN** `/models` already holds every selected model with the expected digests
 - **THEN** `fetch-models` makes no network request and exits 0
 
-#### Scenario: Tampered model file
-
-- **WHEN** a byte of an installed `textual.onnx` is changed and the worker starts
-- **THEN** `GET /readyz` returns 503 with problem type `urn:stube:problem:ml-worker:checksum-mismatch` naming the model key, and requests for that model return 404 `urn:stube:problem:ml-worker:model-unavailable`
-
 #### Scenario: Offline install
 
 - **WHEN** an administrator copies the verified files into the model directory on a machine without internet access and starts the worker
 - **THEN** the worker loads them without any network access
 
-#### Scenario: Catalog licence gate
+### Requirement: Model startup verifies installed files
 
-- **WHEN** a catalog entry with licence `LicenseRef-insightface-noncommercial` is added
-- **THEN** the catalog test fails naming the entry
+`stube-ml serve` SHALL verify each configured file and refuse any that differs from its catalog entry.
+
+#### Scenario: Tampered model file
+
+- **WHEN** a byte of an installed `textual.onnx` is changed and the worker starts
+- **THEN** `GET /readyz` returns 503 with problem type `urn:stube:problem:ml-worker:checksum-mismatch` naming the model key, and requests for that model return 404 `urn:stube:problem:ml-worker:model-unavailable`
 
 ### Requirement: Info and model listing
 
