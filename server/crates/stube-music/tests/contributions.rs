@@ -1,0 +1,108 @@
+//! Music's contributions pass the server's startup validation (music task 4.2): the
+//! authorization types, the four object resolvers, the client surface and the settings
+//! schema compile together with the core's built-ins and the Files types that
+//! `track.source` names.
+
+use stube_sdk::authz::AuthzTypeDef;
+use stube_sdk::contributions::collect;
+use stube_sdk::settings::SettingsSchema;
+use stube_sdk::surface::ClientSurface;
+use stube_sdk::{
+    Capability, Contributions, Manifest, Module, ModuleError, ModulesConfig, ObjectResolver,
+    Registry, Validators,
+};
+
+/// The core pseudo-module, for the built-in authorization types.
+struct Core;
+
+impl Module for Core {
+    fn manifest(&self) -> Manifest {
+        Manifest::new(stube_sdk::CORE_ID, "0.1.0").contract("^1")
+    }
+
+    fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
+        for def in stube_authz::builtins::builtins() {
+            contributions.add(def);
+        }
+        Ok(())
+    }
+}
+
+/// Files' authorization types, which `music/track`'s `source` relation names.
+struct FilesTypes;
+
+impl Module for FilesTypes {
+    fn manifest(&self) -> Manifest {
+        Manifest::new("files", "0.1.0").contract("^1")
+    }
+
+    fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
+        for def in stube_files::authz::types() {
+            contributions.add(def);
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn contributions_pass_startup_validation() {
+    let mut registry = Registry::default();
+    for capability in [
+        Capability::Db,
+        Capability::Blobs,
+        Capability::Authz,
+        Capability::Events,
+        Capability::Jobs,
+        Capability::Mcp,
+        Capability::Scratch,
+    ] {
+        registry.provide(capability);
+    }
+    registry.register_core(Box::new(Core)).unwrap();
+    registry.register(Box::new(FilesTypes)).unwrap();
+    registry.register(Box::new(stube_music::Music)).unwrap();
+    let order = registry.resolve(&ModulesConfig::default()).unwrap();
+
+    let mut validators = Validators::new();
+    stube_gateway::register_validators(&mut validators);
+    stube_authz::validator::AuthzTypeValidator::register(&mut validators).unwrap();
+    let collected = collect(&order, &validators).unwrap();
+
+    let types: Vec<&AuthzTypeDef> = collected
+        .contributions
+        .get::<AuthzTypeDef>()
+        .filter(|(module, _)| *module == stube_music::MODULE_ID)
+        .map(|(_, def)| def)
+        .collect();
+    assert_eq!(types.len(), 4, "Music contributes four types");
+
+    let resolvers: Vec<_> = collected
+        .contributions
+        .get::<Box<dyn ObjectResolver>>()
+        .filter(|(module, _)| *module == stube_music::MODULE_ID)
+        .map(|(_, resolver)| resolver.object_type())
+        .collect();
+    assert_eq!(
+        resolvers,
+        [
+            "music/track",
+            "music/album",
+            "music/artist",
+            "music/playlist"
+        ]
+    );
+
+    let surfaces: Vec<_> = collected
+        .contributions
+        .get::<ClientSurface>()
+        .filter(|(module, _)| *module == stube_music::MODULE_ID)
+        .collect();
+    assert_eq!(surfaces.len(), 1, "Music contributes one surface");
+
+    let schemas: Vec<_> = collected
+        .contributions
+        .get::<SettingsSchema>()
+        .filter(|(module, _)| *module == stube_music::MODULE_ID)
+        .collect();
+    assert_eq!(schemas.len(), 1, "Music contributes one settings schema");
+}

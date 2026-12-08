@@ -16,12 +16,18 @@ serde.workspace = true
 serde_json.workspace = true
 serde_path_to_error = "0.1.20"
 stube-sdk.workspace = true
+uuid.workspace = true
 
 [dev-dependencies]
 sqlx = { workspace = true, features = ["postgres", "runtime-tokio"] }
+stube-authz.workspace = true
+stube-blobs = { workspace = true, features = ["testing"] }
 stube-db = { workspace = true, features = ["testing"] }
+stube-files.workspace = true
+stube-gateway.workspace = true
+stube-identity.workspace = true
 stube-search.workspace = true
-uuid = { workspace = true, features = ["v7"] }
+stube-sdk = { workspace = true, features = ["core-mint"] }
 tokio = { version = "1.54.1", features = ["macros", "rt", "rt-multi-thread"] }
 
 [lints]
