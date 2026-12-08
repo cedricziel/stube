@@ -284,7 +284,7 @@ fn end_of_document(reader: &mut Guarded<'_>) -> Result<(), XmlError> {
     loop {
         match reader.next()?.1 {
             Event::Eof => return Ok(()),
-            Event::Text(text) if text.trim().is_empty() => {}
+            Event::Text(text) if text.bytes().all(|byte| byte.is_ascii_whitespace()) => {}
             Event::Comment(_) | Event::PI(_) => {}
             _ => {
                 return Err(XmlError::Malformed("content after the root element".into()));
