@@ -295,6 +295,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn prefilter_uses_post_filter_for_unbounded_all_object_grants() {
+        let (_db, mut tx, principal) = transaction().await;
+        let id = Uuid::from_u128(14);
+        sqlx::query(
+            "INSERT INTO core.search_documents \
+             (household_id, object_id, kind, revision, title, body, lang, facets, \
+              created_at, updated_at, generation, tsv) \
+             VALUES ($1, $2, 'photos/photo', 1, 'Photo', '', 'simple', '{}', \
+                     now(), now(), 1, to_tsvector('simple', 'Photo'))",
+        )
+        .bind(tx.household())
+        .bind(id)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        let authz = Grants::default();
+        authz.listing(ListedObjects::all());
+
+        let visible = super::visible_ids(&mut tx, &authz, &principal, &permissions(), &[], 2)
+            .await
+            .unwrap();
+
+        assert!(visible.is_none());
+    }
+
+    #[tokio::test]
     async fn hidden_document_not_returned() {
         let (_db, mut tx, principal) = transaction().await;
         let authz = Grants::default();
