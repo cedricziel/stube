@@ -27,6 +27,7 @@ stube-sdk = { path = "server/crates/stube-sdk" }
 stube-search = { path = "server/crates/stube-search" }
 stube-web = { path = "server/crates/stube-web" }
 stube-web-embed = { path = "server/crates/stube-web-embed" }
+stube-xmp = { path = "server/crates/stube-xmp" }
 base64 = "0.23.1"
 prometheus-client = "0.26.0"
 serde = { version = "1.0.229", features = ["derive"] }

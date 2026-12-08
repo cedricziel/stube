@@ -1,0 +1,356 @@
+//! EXIF metadata of an image (design D4), parsed by `nom-exif` from the first bytes of the
+//! original.
+
+use bytes::Bytes;
+use nom_exif::{Exif, ExifTag, MediaParser, MediaSource};
+
+use crate::meta::{Geo, Taken, TakenSource};
+
+/// Why an image's metadata could not be read.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum ParseError {
+    /// The bytes are not an image `nom-exif` knows, or its EXIF is malformed.
+    #[error("the image metadata could not be read: {0}")]
+    Malformed(String),
+    /// The image carries no EXIF.
+    #[error("the image carries no EXIF")]
+    NoExif,
+}
+
+/// What Photos takes from an image's EXIF (design D4).
+#[derive(Debug, Clone, Default, PartialEq)]
+#[non_exhaustive]
+pub struct ExifMeta {
+    /// `DateTimeOriginal` with `OffsetTimeOriginal` when present.
+    pub taken: Option<Taken>,
+    /// `CreateDate`/`DateTimeDigitized`, the second capture-time candidate.
+    pub created: Option<Taken>,
+    /// The GPS coordinates.
+    pub geo: Option<Geo>,
+    /// `GPSDateStamp` and `GPSTimeStamp`, one instant in UTC.
+    pub gps_stamp: Option<::time::PrimitiveDateTime>,
+    /// The displayed width, after orientation.
+    pub width: Option<u32>,
+    /// The displayed height, after orientation.
+    pub height: Option<u32>,
+    /// The EXIF orientation, 1 to 8.
+    pub orientation: Option<u16>,
+    /// `ImageDescription`.
+    pub description: Option<String>,
+    /// `Make`.
+    pub make: Option<String>,
+    /// `Model`.
+    pub model: Option<String>,
+    /// `LensModel`.
+    pub lens: Option<String>,
+    /// `FNumber`.
+    pub f_number: Option<f64>,
+    /// `ExposureTime` in seconds.
+    pub exposure_s: Option<f64>,
+    /// `ISOSpeedRatings`.
+    pub iso: Option<u32>,
+    /// `FocalLengthIn35mmFilm`.
+    pub focal_mm: Option<f64>,
+}
+
+/// Reads an image's EXIF from the first bytes of the original (design D4's header limit).
+///
+/// # Errors
+///
+/// [`ParseError::Malformed`] when the bytes are not an image `nom-exif` can parse,
+/// [`ParseError::NoExif`] when the image has no EXIF block.
+pub fn parse(bytes: &[u8]) -> Result<ExifMeta, ParseError> {
+    let head = &bytes[..bytes.len().min(crate::meta::HEADER_BYTES)];
+    let source = MediaSource::from_memory(Bytes::copy_from_slice(head))
+        .map_err(|error| ParseError::Malformed(error.to_string()))?;
+    let iter = MediaParser::new()
+        .parse_exif(source)
+        .map_err(|error| match error {
+            nom_exif::Error::ExifNotFound => ParseError::NoExif,
+            other => ParseError::Malformed(other.to_string()),
+        })?;
+    let exif: Exif = iter.into();
+    if exif.entries().next().is_none() && exif.gps_info().is_none() {
+        return Err(ParseError::NoExif);
+    }
+    Ok(extract(&exif))
+}
+
+/// The fields Photos keeps, from the parsed EXIF.
+fn extract(exif: &Exif) -> ExifMeta {
+    let orientation = number::<u16>(exif, ExifTag::Orientation);
+    let width = number::<u32>(exif, ExifTag::ImageWidth)
+        .or_else(|| number::<u32>(exif, ExifTag::ExifImageWidth));
+    let height = number::<u32>(exif, ExifTag::ImageHeight)
+        .or_else(|| number::<u32>(exif, ExifTag::ExifImageHeight));
+    // Design D4 stores dimensions as displayed: a quarter or half turn swaps them, and
+    // the half turn is symmetric.
+    let turned = matches!(orientation, Some(5..=8));
+    ExifMeta {
+        taken: timestamp(exif, ExifTag::DateTimeOriginal),
+        created: timestamp(exif, ExifTag::CreateDate),
+        geo: exif.gps_info().and_then(crate::meta::geo_from_gps),
+        gps_stamp: gps_stamp(exif),
+        width: if turned { height } else { width },
+        height: if turned { width } else { height },
+        orientation,
+        description: text(exif, ExifTag::ImageDescription),
+        make: text(exif, ExifTag::Make),
+        model: text(exif, ExifTag::Model),
+        lens: text(exif, ExifTag::LensModel),
+        f_number: decimal(exif, ExifTag::FNumber),
+        exposure_s: decimal(exif, ExifTag::ExposureTime),
+        iso: number::<u32>(exif, ExifTag::ISOSpeedRatings),
+        focal_mm: decimal(exif, ExifTag::FocalLengthIn35mmFilm),
+    }
+}
+
+/// A text tag, trimmed; blank values state nothing.
+fn text(exif: &Exif, tag: ExifTag) -> Option<String> {
+    let value = exif.get(tag)?.as_str()?.trim();
+    (!value.is_empty()).then(|| value.to_owned())
+}
+
+/// A numeric tag of any integer width.
+fn number<T: TryFrom<u64>>(exif: &Exif, tag: ExifTag) -> Option<T> {
+    let value = exif.get(tag)?;
+    let raw = value
+        .as_u64()
+        .or_else(|| value.as_u32().map(u64::from))
+        .or_else(|| value.as_u16().map(u64::from))
+        .or_else(|| value.as_i64().and_then(|v| u64::try_from(v).ok()))?;
+    T::try_from(raw).ok()
+}
+
+/// A tag that states a number, rational or plain.
+fn decimal(exif: &Exif, tag: ExifTag) -> Option<f64> {
+    let value = exif.get(tag)?;
+    value
+        .as_f64()
+        .or_else(|| value.as_urational().and_then(|rational| rational.to_f64()))
+        .or_else(|| value.as_irational().and_then(|rational| rational.to_f64()))
+        .or_else(|| value.as_u32().map(f64::from))
+        .or_else(|| value.as_u16().map(f64::from))
+}
+
+/// A datetime tag as Photos stores capture times.
+fn timestamp(exif: &Exif, tag: ExifTag) -> Option<Taken> {
+    crate::meta::taken_from(exif.get(tag)?.as_datetime()?, TakenSource::Exif)
+}
+
+/// One field of a clock, rounded from the rational the tag states.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "the value is checked to lie in 0..60 before it is rounded"
+)]
+fn clock_part(value: f64) -> Option<u8> {
+    let rounded = value.round();
+    if !(0.0..60.0).contains(&rounded) {
+        return None;
+    }
+    Some(rounded as u8)
+}
+
+/// `GPSDateStamp` and `GPSTimeStamp` as the UTC instant they state.
+fn gps_stamp(exif: &Exif) -> Option<::time::PrimitiveDateTime> {
+    let date = text(exif, ExifTag::GPSDateStamp)?;
+    let clock = exif.get(ExifTag::GPSTimeStamp)?;
+    let parts: Vec<f64> = match clock.as_urational_slice() {
+        Some(parts) => parts
+            .iter()
+            .filter_map(nom_exif::URational::to_f64)
+            .collect(),
+        None => clock
+            .as_str()?
+            .split(':')
+            .filter_map(|part| part.trim().parse::<f64>().ok())
+            .collect(),
+    };
+    let [hour, minute, second] = parts.as_slice() else {
+        return None;
+    };
+    let mut date_parts = date.split(':').filter_map(|part| part.parse::<u32>().ok());
+    let (year, month, day) = (date_parts.next()?, date_parts.next()?, date_parts.next()?);
+    Some(::time::PrimitiveDateTime::new(
+        ::time::Date::from_calendar_date(
+            i32::try_from(year).ok()?,
+            ::time::Month::try_from(u8::try_from(month).ok()?).ok()?,
+            u8::try_from(day).ok()?,
+        )
+        .ok()?,
+        ::time::Time::from_hms(
+            clock_part(*hour)?,
+            clock_part(*minute)?,
+            clock_part(*second)?,
+        )
+        .ok()?,
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use stube_testkit::media::{TiffValue, jpeg_with_exif, tiff};
+
+    use super::*;
+
+    /// IFD0 tags a phone writes.
+    fn phone_ifd0(description: &str) -> Vec<(u16, TiffValue)> {
+        use stube_testkit::media::tag;
+        vec![
+            (tag::MAKE, TiffValue::Ascii("Google".into())),
+            (tag::MODEL, TiffValue::Ascii("Pixel 8".into())),
+            (tag::IMAGE_DESCRIPTION, TiffValue::Ascii(description.into())),
+        ]
+    }
+
+    /// The Exif sub-IFD of a phone photo taken at 10:15 with an offset.
+    fn phone_exif() -> Vec<(u16, TiffValue)> {
+        use stube_testkit::media::tag;
+        vec![
+            (
+                tag::DATE_TIME_ORIGINAL,
+                TiffValue::Ascii("2026:07:04 10:15:00".into()),
+            ),
+            (tag::OFFSET_TIME_ORIGINAL, TiffValue::Ascii("+02:00".into())),
+            (
+                tag::LENS_MODEL,
+                TiffValue::Ascii("Pixel 8 back camera".into()),
+            ),
+            (tag::F_NUMBER, TiffValue::Rational(18, 10)),
+            (tag::EXPOSURE_TIME, TiffValue::Rational(1, 120)),
+            (tag::ISO, TiffValue::Short(100)),
+            (tag::FOCAL_35MM, TiffValue::Short(24)),
+            (tag::EXIF_IMAGE_WIDTH, TiffValue::Long(4032)),
+            (tag::EXIF_IMAGE_HEIGHT, TiffValue::Long(3024)),
+        ]
+    }
+
+    /// The GPS sub-IFD of the same photo: Bled, 250 m up.
+    fn bled_gps() -> Vec<(u16, TiffValue)> {
+        use stube_testkit::media::tag;
+        vec![
+            (tag::GPS_LATITUDE_REF, TiffValue::Ascii("N".into())),
+            (
+                tag::GPS_LATITUDE,
+                TiffValue::Rationals(vec![(46, 1), (26, 1), (30, 1)]),
+            ),
+            (tag::GPS_LONGITUDE_REF, TiffValue::Ascii("E".into())),
+            (
+                tag::GPS_LONGITUDE,
+                TiffValue::Rationals(vec![(14, 1), (30, 1), (12, 1)]),
+            ),
+            (tag::GPS_ALTITUDE_REF, TiffValue::Bytes(vec![0])),
+            (tag::GPS_ALTITUDE, TiffValue::Rational(250, 1)),
+            (tag::GPS_DATE_STAMP, TiffValue::Ascii("2026:07:04".into())),
+            (
+                tag::GPS_TIME_STAMP,
+                TiffValue::Rationals(vec![(8, 1), (15, 1), (0, 1)]),
+            ),
+        ]
+    }
+
+    #[test]
+    fn pixel_jpeg_with_offset() {
+        let jpeg = jpeg_with_exif(&tiff(phone_ifd0(""), phone_exif(), bled_gps()));
+
+        let meta = parse(&jpeg).unwrap();
+
+        let taken = meta.taken.unwrap();
+        assert_eq!(taken.source, TakenSource::Exif);
+        assert_eq!(taken.local.to_string(), "2026-07-04 10:15:00.0");
+        assert_eq!(
+            taken.offset.map(::time::UtcOffset::whole_minutes),
+            Some(120)
+        );
+        assert_eq!(meta.make.as_deref(), Some("Google"));
+        assert_eq!(meta.model.as_deref(), Some("Pixel 8"));
+        assert_eq!(meta.f_number, Some(1.8));
+        assert_eq!(meta.exposure_s, Some(1.0 / 120.0));
+        assert_eq!(meta.iso, Some(100));
+        assert_eq!(meta.focal_mm, Some(24.0));
+        assert_eq!(meta.width, Some(4032));
+        assert_eq!(meta.height, Some(3024));
+        let geo = meta.geo.unwrap();
+        assert!((geo.latitude - 46.441_666_7).abs() < 1e-6, "{geo:?}");
+        assert!((geo.longitude - 14.503_333_3).abs() < 1e-6, "{geo:?}");
+        assert_eq!(geo.altitude, Some(250.0));
+        assert_eq!(
+            meta.gps_stamp.map(|stamp| stamp.to_string()),
+            Some("2026-07-04 8:15:00.0".to_owned())
+        );
+    }
+
+    #[test]
+    fn iphone_heic() {
+        use stube_testkit::media::tag;
+        let mut ifd0 = phone_ifd0("");
+        ifd0.push((tag::ORIENTATION, TiffValue::Short(6)));
+        ifd0.push((tag::IMAGE_WIDTH, TiffValue::Long(3024)));
+        ifd0.push((tag::IMAGE_HEIGHT, TiffValue::Long(4032)));
+        let heic = stube_testkit::media::heic_with_exif(&tiff(ifd0, phone_exif(), vec![]));
+
+        let meta = parse(&heic).unwrap();
+
+        assert_eq!(meta.model.as_deref(), Some("Pixel 8"));
+        assert_eq!(meta.orientation, Some(6));
+        // Orientation 6 is a quarter turn: dimensions are stored as displayed (D4).
+        assert_eq!(meta.width, Some(4032));
+        assert_eq!(meta.height, Some(3024));
+        assert_eq!(
+            meta.taken
+                .unwrap()
+                .offset
+                .map(::time::UtcOffset::whole_hours),
+            Some(2)
+        );
+    }
+
+    #[test]
+    fn nikon_nef() {
+        use stube_testkit::media::tag;
+        let nef = tiff(
+            vec![
+                (tag::MAKE, TiffValue::Ascii("NIKON CORPORATION".into())),
+                (tag::MODEL, TiffValue::Ascii("NIKON Z 6".into())),
+            ],
+            vec![(
+                tag::DATE_TIME_ORIGINAL,
+                TiffValue::Ascii("2019:05:01 08:00:00".into()),
+            )],
+            vec![
+                (tag::GPS_LATITUDE_REF, TiffValue::Ascii("S".into())),
+                (
+                    tag::GPS_LATITUDE,
+                    TiffValue::Rationals(vec![(33, 1), (51, 1), (36, 1)]),
+                ),
+                (tag::GPS_LONGITUDE_REF, TiffValue::Ascii("E".into())),
+                (
+                    tag::GPS_LONGITUDE,
+                    TiffValue::Rationals(vec![(151, 1), (12, 1), (36, 1)]),
+                ),
+            ],
+        );
+
+        let meta = parse(&nef).unwrap();
+
+        assert_eq!(meta.make.as_deref(), Some("NIKON CORPORATION"));
+        assert_eq!(meta.model.as_deref(), Some("NIKON Z 6"));
+        assert_eq!(meta.taken.unwrap().local.date().to_string(), "2019-05-01");
+        let geo = meta.geo.unwrap();
+        assert!(geo.latitude < 0.0, "{geo:?}");
+        assert!(geo.longitude > 0.0, "{geo:?}");
+    }
+
+    #[test]
+    fn image_without_exif_is_no_exif() {
+        assert_eq!(parse(&jpeg_with_exif(&[])).unwrap_err(), ParseError::NoExif);
+        assert!(parse(b"not an image").is_err());
+    }
+
+    #[test]
+    fn header_limit_is_four_mib() {
+        assert_eq!(crate::meta::HEADER_BYTES, 4 * 1024 * 1024);
+    }
+}

@@ -5,6 +5,7 @@
 pub mod authz;
 pub mod config;
 pub mod manifest;
+pub mod meta;
 pub mod migrations;
 #[cfg(test)]
 mod test_support;

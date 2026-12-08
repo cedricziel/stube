@@ -12,10 +12,16 @@ publish.workspace = true
 kind = "module"
 
 [dependencies]
+bytes = "1.12.2"
+chrono = { version = "0.4.45", default-features = false, features = ["std"] }
+nom-exif = "3.8.0"
 serde.workspace = true
 serde_json.workspace = true
 serde_path_to_error = "0.1.20"
 stube-sdk.workspace = true
+thiserror = "2.0.21"
+stube-xmp.workspace = true
+time = { version = "0.3.55", features = ["formatting", "macros", "parsing"] }
 tracing = "0.1.44"
 
 [dev-dependencies]
