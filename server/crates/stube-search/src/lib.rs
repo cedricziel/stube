@@ -30,8 +30,10 @@ mod document;
 pub mod index;
 pub mod language;
 mod purge;
+pub mod query;
 pub mod spaces;
 
 pub use config::{SearchConfig, SearchConfigError};
 pub use index::{ApiHandle, DrainJob, SEARCH_INDEX_JOB, SearchService, contribute};
+pub use query::{Candidate, Filters};
 pub use spaces::{QueryEmbedderValidator, Spaces, SpacesError};

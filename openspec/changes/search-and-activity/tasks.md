@@ -30,7 +30,7 @@ Each group is one PR (< ~500 changed lines). This is change 8, last in the R1 or
 
 ## 6. Full-text query and household language
 
-- [ ] 6.1 Implement lexical candidates, filters (type, facet, time) and browse ordering in pre-filter form; prove with `query::tests::stems_in_household_language`, `matches_exact_token_across_languages`, `facet_filter_ands_keys_ors_values`, `browse_orders_by_updated_at`.
+- [x] 6.1 Implement lexical candidates, filters (type, facet, time) and browse ordering in pre-filter form; prove with `query::tests::stems_in_household_language`, `matches_exact_token_across_languages`, `facet_filter_ands_keys_ors_values`, `browse_orders_by_updated_at`.
 - [ ] 6.2 Implement the settings service (read with `view`, write with `manage`, reindex trigger); prove with `settings::tests::unknown_language_is_unsupported_language_problem`, `member_cannot_change_language`, `changing_language_starts_reindex`.
 
 ## 7. Semantic search and fusion
