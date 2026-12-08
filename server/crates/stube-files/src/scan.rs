@@ -789,6 +789,23 @@ async fn fence(tx: &mut HouseholdTx, batch: &Batch) -> Result<(), Problem> {
     }
 }
 
+/// Takes the mount row's lock the way a fenced batch does, and hands back the open
+/// transaction so the overlap test can hold it while a takeover starts.
+#[doc(hidden)]
+pub async fn hold_fence_for_test(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    mount: Uuid,
+    generation: i64,
+) -> Result<HouseholdTx, Problem> {
+    let mut tx = ctx.begin(scope).await?;
+    if !owns(&mut tx, mount, generation).await? {
+        tx.rollback().await?;
+        return Err(superseded());
+    }
+    Ok(tx)
+}
+
 /// Whether `rel` is a mount-relative directory a scan may start at.
 fn relative_dir(dir: &str) -> Result<String, Problem> {
     let path = Path::new(dir);

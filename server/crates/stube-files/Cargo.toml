@@ -58,7 +58,7 @@ sqlx = { workspace = true, features = ["postgres", "runtime-tokio", "time", "uui
 stube-db = { workspace = true, features = ["testing"] }
 tempfile = "3.27.0"
 time = "0.3.55"
-tokio = { version = "1.54.1", features = ["macros", "rt", "rt-multi-thread"] }
+tokio = { version = "1.54.1", features = ["macros", "rt", "rt-multi-thread", "time"] }
 tower = { version = "0.5.3", features = ["util"] }
 
 [lints]

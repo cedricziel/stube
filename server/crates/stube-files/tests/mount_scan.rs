@@ -752,6 +752,38 @@ async fn a_takeover_waits_for_the_fenced_transaction() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_expired_lease_takeover_waits_for_the_fenced_scan() {
+    let world = World::new().await;
+    world.write("data/a.txt", b"a");
+    world.scan().await;
+    let generation = world.generation().await;
+    world.expire_lease(world.mount).await;
+
+    // An active attempt holds the mount row in a fenced transaction.
+    let holder = stube_files::scan::hold_fence_for_test(
+        &world.ctx,
+        &world.scope(),
+        world.mount,
+        generation + 1,
+    )
+    .await
+    .unwrap();
+    let mut takeover = tokio::spawn(async move { world.scan().await });
+    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(300), &mut takeover)
+            .await
+            .is_err(),
+        "the takeover must wait for the fenced transaction"
+    );
+    holder.commit().await.unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(10), takeover)
+        .await
+        .expect("the takeover proceeds once the fence commits")
+        .expect("the scan succeeds");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_superseded_attempt_writes_nothing() {
     let world = World::new().await;
     world.write("data/a.txt", b"a");

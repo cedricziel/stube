@@ -76,6 +76,11 @@ Scans SHALL reconcile rows with the disk: new entries become `files/file` or `fi
 - **WHEN** an existing external file is overwritten with new bytes
 - **THEN** the next scan publishes `dev.stube.files.file.updated` with `changed: ["content"]` and a higher `content_version`
 
+#### Scenario: A watched move between directories
+
+- **WHEN** a file moves between two indexed directories and the watcher has both pending
+- **THEN** it scans their common ancestor, the row keeps its ID and one `dev.stube.files.file.moved` is published, not a delete and a create; if the two ends arrive in separate ticks and only one directory is pending, the scan may publish a delete and a create, and an ID already deleted is not restored
+
 ### Requirement: What a scan skips
 
 Scans SHALL never follow symlinks and SHALL skip entries that are neither regular files nor directories, directories on another filesystem when `one_filesystem` is true, and names that are not valid UTF-8, counting each kind in `last_scan`.
