@@ -1,10 +1,24 @@
 <script lang="ts">
   import type { ModuleContext } from "@stube/sdk";
-  import { Button, Dialog, ProgressBar, TextField } from "@stube/ui";
+  import {
+    Button,
+    Dialog,
+    ProgressBar,
+    StatGrid,
+    Table,
+    TextField,
+    type TableColumn,
+    type TableSort,
+  } from "@stube/ui";
   import { call, explain, listAll } from "../api.ts";
   import { bytes, GB } from "../format.ts";
   import Loaded from "../Loaded.svelte";
-  import type { AccountQuota, Member } from "./api.ts";
+  import type {
+    AccountQuota,
+    Member,
+    StorageLevel,
+    StorageUsage,
+  } from "./api.ts";
 
   let { ctx }: { ctx: ModuleContext } = $props();
 
@@ -18,6 +32,8 @@
   }
 
   let accounts: Account[] = $state([]);
+  /** The household's physical usage; null without household-management permission. */
+  let household: StorageLevel | null = $state(null);
   /** The account whose quota is being changed. */
   let editing: Account | null = $state(null);
   let gigabytes = $state("");
@@ -40,12 +56,106 @@
   );
   /** Digits with at most one decimal separator of the person's locale, no grouping. */
   const pattern = $derived(new RegExp(`^\\d+(?:[${decimal}]\\d+)?$`));
+  const collator = $derived(new Intl.Collator(ctx.session.locale));
+
+  const columns: TableColumn<Account>[] = [
+    {
+      id: "name",
+      header: "Account",
+      render: (account) => account.name,
+      priority: 1,
+    },
+    {
+      id: "used",
+      header: "Used",
+      align: "end",
+      render: (account) =>
+        account.used_bytes === null ? "—" : size(account.used_bytes),
+    },
+    {
+      id: "reserved",
+      header: "Reserved",
+      align: "end",
+      render: (account) => size(account.reserved_bytes),
+    },
+    {
+      id: "limit",
+      header: "Quota",
+      align: "end",
+      render: (account) =>
+        account.limit_bytes === null ? "No limit" : size(account.limit_bytes),
+    },
+  ];
+
+  /** The default sort is explicit: account name, ascending. */
+  let sort: TableSort = $state({ column: "name", direction: "ascending" });
+
+  const sorted = $derived.by(() => {
+    const column = sort?.column ?? "name";
+    const direction = sort?.direction === "descending" ? -1 : 1;
+    return [...accounts].sort((left, right) => {
+      let result: number;
+      switch (column) {
+        case "used":
+          result = (left.used_bytes ?? 0) - (right.used_bytes ?? 0);
+          break;
+        case "reserved":
+          result = left.reserved_bytes - right.reserved_bytes;
+          break;
+        case "limit": {
+          const leftLimit = left.limit_bytes ?? Number.POSITIVE_INFINITY;
+          const rightLimit = right.limit_bytes ?? Number.POSITIVE_INFINITY;
+          result =
+            leftLimit === rightLimit ? 0 : leftLimit < rightLimit ? -1 : 1;
+          break;
+        }
+        default:
+          result = collator.compare(left.name, right.name);
+      }
+      // Name keeps the order deterministic when two values are equal.
+      if (result === 0) result = collator.compare(left.name, right.name);
+      return result * direction;
+    });
+  });
+
+  const totalUsed = $derived(
+    accounts.reduce((sum, account) => sum + (account.used_bytes ?? 0), 0),
+  );
+  const totalReserved = $derived(
+    accounts.reduce((sum, account) => sum + account.reserved_bytes, 0),
+  );
+  const summary = $derived({
+    scope: `Total of ${String(accounts.length)} loaded account${accounts.length === 1 ? "" : "s"}`,
+    cells: {
+      name: "",
+      used: size(totalUsed),
+      reserved: size(totalReserved),
+      limit: "",
+    },
+  });
+  const householdStats = $derived.by(() => {
+    const level = household;
+    if (!level) return [];
+    return [
+      { label: "Household used", value: size(level.used_bytes) },
+      { label: "Reserved for uploads", value: size(level.reserved_bytes) },
+      {
+        label: "Household quota",
+        value:
+          level.limit_bytes === null ? "No limit" : size(level.limit_bytes),
+      },
+    ];
+  });
 
   async function load(): Promise<void> {
-    const [quotas, members] = await Promise.all([
+    const [quotas, members, usage] = await Promise.all([
       listAll<AccountQuota>(ctx.api, "/storage/quotas", ctx.signal),
       listAll<Member>(ctx.api, "/household/members", ctx.signal),
+      call<StorageUsage>(ctx.api, "GET", "/storage/usage", {
+        signal: ctx.signal,
+      }),
     ]);
+    household = usage.data.household;
     // Rows come from the members, so someone without a quota entry can still get one.
     const byAccount = new Map(quotas.map((q) => [q.account_id, q]));
     accounts = members.map((m) => {
@@ -58,15 +168,6 @@
         reserved_bytes: quota?.reserved_bytes ?? 0,
       };
     });
-  }
-
-  function usage(account: Account): string {
-    const { used_bytes: used, limit_bytes: limit } = account;
-    if (limit === null)
-      return used === null ? "No limit" : `${size(used)} · No limit`;
-    return used === null
-      ? `Limit ${size(limit)}`
-      : `${size(used)} of ${size(limit)}`;
   }
 
   function edit(account: Account): void {
@@ -131,35 +232,50 @@
   {#if failure}
     <p class="error" role="alert">{failure}</p>
   {/if}
-  <ul class="list">
-    {#each accounts as account (account.account_id)}
-      <li class="row">
-        <div class="text">
-          <span class="type-body-strong">{account.name}</span>
-          <span class="type-meta">{usage(account)}</span>
+  <div class="content">
+    {#if householdStats.length}
+      <StatGrid columns={3} stats={householdStats} />
+    {/if}
+    {#snippet cellContent(column: TableColumn<Account>, account: Account)}
+      {#if column.id === "used"}
+        <div class="used">
+          <span>
+            {account.used_bytes === null ? "—" : size(account.used_bytes)}
+          </span>
           {#if account.limit_bytes !== null && account.used_bytes !== null}
             <ProgressBar
               label="Storage of {account.name}"
               value={account.used_bytes / account.limit_bytes}
             />
           {/if}
-          {#if account.reserved_bytes > 0}
-            <span class="type-meta muted">
-              {size(account.reserved_bytes)} reserved for uploads
-            </span>
-          {/if}
         </div>
-        <Button
-          aria-label="Change quota of {account.name}"
-          onclick={() => {
-            edit(account);
-          }}
-        >
-          Change quota
-        </Button>
-      </li>
-    {/each}
-  </ul>
+      {:else}
+        {column.render(account)}
+      {/if}
+    {/snippet}
+    {#snippet quotaAction(account: Account)}
+      <Button
+        aria-label="Change quota of {account.name}"
+        onclick={() => {
+          edit(account);
+        }}
+      >
+        Change quota
+      </Button>
+    {/snippet}
+    <Table
+      label="Storage quotas"
+      {columns}
+      rows={sorted}
+      {sort}
+      onSortChange={(value: TableSort) => (sort = value)}
+      {summary}
+      rowKey={(account: Account) => account.account_id}
+      cell={cellContent}
+      actions={quotaAction}
+      actionHeader="Manage"
+    />
+  </div>
 </Loaded>
 
 <Dialog
@@ -203,29 +319,14 @@
 </Dialog>
 
 <style>
-  .list {
+  .content {
     display: grid;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-
-  .row {
-    display: flex;
     gap: var(--space-4);
-    align-items: center;
-    padding-block: var(--space-3);
-    border-block-end: 1px solid var(--line);
   }
 
-  .text {
+  .used {
     display: grid;
-    flex: 1;
     gap: var(--space-1);
-  }
-
-  .muted {
-    color: var(--ink-muted);
   }
 
   .error {

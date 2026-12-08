@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { axeViolations } from "./axe.ts";
 import TableHarness from "./TableHarness.svelte";
+import TableOptionsHarness from "./TableOptionsHarness.svelte";
 import Stat from "../src/Stat.svelte";
 import StatGrid from "../src/StatGrid.svelte";
 
@@ -101,6 +102,18 @@ describe("Table", () => {
     expect(screen.getByText("Loading more…").getAttribute("aria-busy")).toBe(
       "true",
     );
+  });
+
+  it("hides selection and filters unless asked and renders rich cells and row actions", () => {
+    render(TableOptionsHarness);
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(screen.queryByRole("searchbox")).toBeNull();
+    expect(screen.getByRole("columnheader", { name: "Manage" })).toBeTruthy();
+    expect(screen.getByTestId("rich-cell").textContent).toBe("name:Alpha");
+    expect(screen.getByRole("button", { name: "Open Alpha" })).toBeTruthy();
+    expect(
+      screen.getByRole("rowheader", { name: "Total of 1 loaded" }),
+    ).toBeTruthy();
   });
 
   it("is axe clean", async () => {

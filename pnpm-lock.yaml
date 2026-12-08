@@ -405,12 +405,18 @@ importers:
       '@testing-library/user-event':
         specifier: 14.6.13
         version: 14.6.13(@testing-library/dom@10.4.2)
+      '@vitest/browser-playwright':
+        specifier: 5.1.2
+        version: 5.1.2(playwright@1.65.1)(vite@8.4.1(@types/node@26.6.11))(vitest@5.1.2)
       axe-core:
         specifier: 4.14.1
         version: 4.14.1
       jsdom:
         specifier: 31.0.1
         version: 31.0.1(@noble/hashes@2.0.1)
+      playwright:
+        specifier: 1.65.1
+        version: 1.65.1
       svelte:
         specifier: 'catalog:'
         version: 5.60.2(@typescript-eslint/types@8.74.0)

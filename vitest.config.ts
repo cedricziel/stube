@@ -31,6 +31,7 @@ export default defineConfig({
       "web/system/vitest.config.ts",
       "server/crates/*/web/vitest.config.ts",
       "web/packages/ui/vitest.browser.config.ts",
+      "web/system/vitest.browser.config.ts",
       "web/shell/vitest.browser.config.ts",
     ],
   },

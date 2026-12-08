@@ -1,8 +1,7 @@
 <script lang="ts" generics="T">
   import type { Snippet } from "svelte";
-  import type { TableColumn } from "./types.ts";
+  import type { TableColumn, TableSort } from "./types.ts";
 
-  type Sort = { column: string; direction: "ascending" | "descending" } | null;
   let {
     label,
     columns,
@@ -21,12 +20,15 @@
     onLoadMore,
     hasMore = false,
     onExport,
+    cell,
+    actions,
+    actionHeader = "Actions",
   }: {
     label: string;
     columns: readonly TableColumn<T>[];
     rows: readonly T[];
-    sort?: Sort;
-    onSortChange?: (sort: Sort) => void;
+    sort?: TableSort;
+    onSortChange?: (sort: TableSort) => void;
     filters?: Readonly<Record<string, string>>;
     onFiltersChange?: (filters: Record<string, string>) => void;
     selection?: readonly string[];
@@ -39,7 +41,24 @@
     onLoadMore?: () => void;
     hasMore?: boolean;
     onExport?: () => void;
+    /** A rich cell for every column; return `column.render(row)` for the text cells. */
+    cell?: Snippet<[TableColumn<T>, T]>;
+    /** A trailing cell per row for row-scoped actions; the table supplies the header. */
+    actions?: Snippet<[T]>;
+    /** The trailing column's header; only used with `actions`. */
+    actionHeader?: string;
   } = $props();
+  // Selection and the filter row only appear when the screen asks for them.
+  const selectable = $derived(onSelectionChange !== undefined);
+  const filterable = $derived(
+    columns.some((column) => column.filter !== undefined),
+  );
+  const detailColumns = $derived(
+    columns.filter((column) => (column.priority ?? 99) !== 1),
+  );
+  const span = $derived(
+    columns.length + (selectable ? 1 : 0) + (actions ? 1 : 0),
+  );
   let timer: ReturnType<typeof setTimeout>;
   let sentinel: HTMLElement;
   $effect(() => {
@@ -83,7 +102,7 @@
 
 <section class="frame" aria-label={label}>
   <div class="actions">
-    {#if selection.length}<span role="status">
+    {#if selectable && selection.length}<span role="status">
         {selection.length} selected
       </span>{/if}
     {#if onExport}<button type="button" onclick={onExport}>
@@ -101,7 +120,7 @@
       <caption>{label}</caption>
       <thead>
         <tr>
-          <th scope="col">Select</th>
+          {#if selectable}<th scope="col">Select</th>{/if}
           {#each columns as column (column.id)}
             <th
               scope="col"
@@ -119,71 +138,94 @@
                 </button>{:else}{column.header}{/if}
             </th>
           {/each}
-        </tr><tr class="filters">
-          <td></td>{#each columns as column (column.id)}<td
-              data-priority={column.priority ?? 99}
-            >
-              {#if column.filter}<label>
-                  <span class="visually-hidden">
-                    Filter {column.header}
-                  </span><input
-                    type={column.filter === "number" ? "number" : "search"}
-                    value={filters[column.id] ?? ""}
-                    oninput={(event) => {
-                      filter(column.id, event.currentTarget.value);
-                    }}
-                  />
-                </label>{/if}
-            </td>{/each}
+          {#if actions}<th scope="col">{actionHeader}</th>{/if}
         </tr>
+        {#if filterable}<tr class="filters">
+            {#if selectable}<td
+              ></td>{/if}{#each columns as column (column.id)}<td
+                data-priority={column.priority ?? 99}
+              >
+                {#if column.filter}<label>
+                    <span class="visually-hidden">
+                      Filter {column.header}
+                    </span><input
+                      type={column.filter === "number" ? "number" : "search"}
+                      value={filters[column.id] ?? ""}
+                      oninput={(event) => {
+                        filter(column.id, event.currentTarget.value);
+                      }}
+                    />
+                  </label>{/if}
+              </td>{/each}{#if actions}<td></td>{/if}
+          </tr>{/if}
       </thead>
       <tbody>
         {#if error}<tr>
-            <td colspan={columns.length + 1}>{@render error()}</td>
+            <td colspan={span}>{@render error()}</td>
           </tr>
         {:else if loading && rows.length === 0}<tr>
-            <td colspan={columns.length + 1} aria-busy="true">Loading…</td>
+            <td colspan={span} aria-busy="true">Loading…</td>
           </tr>
         {:else if rows.length === 0}<tr>
-            <td colspan={columns.length + 1}>
+            <td colspan={span}>
               {#if empty}{@render empty()}{:else}No results{/if}
             </td>
           </tr>
         {:else}{#each rows as row (rowKey(row))}<tr>
-              <td>
-                <input
-                  aria-label="Select row"
-                  type="checkbox"
-                  checked={selection.includes(rowKey(row))}
-                  onchange={() => {
-                    toggle(rowKey(row));
-                  }}
-                />
-              </td>{#each columns as column (column.id)}<td
+              {#if selectable}<td>
+                  <input
+                    aria-label="Select row"
+                    type="checkbox"
+                    checked={selection.includes(rowKey(row))}
+                    onchange={() => {
+                      toggle(rowKey(row));
+                    }}
+                  />
+                </td>{/if}{#each columns as column (column.id)}<td
                   data-priority={column.priority ?? 99}
                   class="align-{column.align ?? 'start'}"
                 >
-                  {column.render(row)}
+                  {#if cell}{@render cell(column, row)}{:else}{column.render(
+                      row,
+                    )}{/if}
                 </td>{/each}
-            </tr>{/each}{/if}
+              {#if actions}<td>{@render actions(row)}</td>{/if}
+            </tr>
+            {#if detailColumns.length}
+              <tr class="detail">
+                <td colspan={span}>
+                  <dl>
+                    {#each detailColumns as column (column.id)}
+                      <div>
+                        <dt>{column.header}</dt>
+                        <dd>
+                          {#if cell}{@render cell(
+                              column,
+                              row,
+                            )}{:else}{column.render(row)}{/if}
+                        </dd>
+                      </div>
+                    {/each}
+                  </dl>
+                </td>
+              </tr>
+            {/if}{/each}{/if}
         {#if loading && rows.length > 0}<tr>
-            <td colspan={columns.length + 1} aria-busy="true">Loading more…</td>
+            <td colspan={span} aria-busy="true">Loading more…</td>
           </tr>{/if}
         <tr bind:this={sentinel} class="sentinel">
-          <td colspan={columns.length + 1}>
-            {hasMore ? "Loading more results" : ""}
-          </td>
+          <td colspan={span}>{hasMore ? "Loading more results" : ""}</td>
         </tr>
       </tbody>
       {#if summary}<tfoot>
           <tr>
-            <th scope="row" colspan="2">
+            <th scope="row" colspan={selectable ? 2 : 1}>
               {summary.scope}
             </th>{#each columns as column (column.id)}<td
                 class="align-{column.align ?? 'start'}"
               >
                 {summary.cells[column.id] ?? "0"}
-              </td>{/each}
+              </td>{/each}{#if actions}<td></td>{/if}
           </tr>
         </tfoot>{/if}
     </table>
@@ -265,7 +307,30 @@
   .sentinel {
     height: var(--space-2);
   }
+  .detail {
+    display: none;
+  }
+  .detail dl {
+    display: grid;
+    gap: var(--space-1);
+    margin: 0;
+  }
+  .detail dl div {
+    display: flex;
+    gap: var(--space-2);
+    align-items: baseline;
+  }
+  .detail dt {
+    font: var(--type-meta);
+    color: var(--ink-muted);
+  }
+  .detail dd {
+    margin: 0;
+  }
   @media (max-width: 720px) {
+    .detail {
+      display: table-row;
+    }
     th[data-priority]:not([data-priority="1"]),
     td[data-priority]:not([data-priority="1"]) {
       display: none;

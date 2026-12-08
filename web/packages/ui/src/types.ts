@@ -48,12 +48,19 @@ export interface BreadcrumbItem {
 /** A stat value: a number is locale-formatted, a string is shown as given. */
 export type StatValue = number | string;
 
+/** The sort `Table` reports to `onSortChange`; `null` means the rows keep their given order. */
+export type TableSort = {
+  column: string;
+  direction: "ascending" | "descending";
+} | null;
+
 /** A column in `Table`; `T` is the row type. */
 export interface TableColumn<T> {
   id: string;
   header: string;
   sortable?: boolean;
   align?: "start" | "end" | "center";
+  /** Text cell content; the table's `cell` snippet can render a richer cell instead. */
   render: (row: T) => string;
   filter?: "text" | "number";
   priority?: number;

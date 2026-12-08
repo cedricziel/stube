@@ -59,6 +59,7 @@ When `Table` is built (or extended), it carries the whole behaviour once, so eve
 - **Selection and bulk actions.** Selection is keyboard-reachable, announces the count, and bulk actions render in the `Toolbar` above the table. "Select all" means the current filter, not just the loaded page, and says which.
 - **Export.** One action, exporting the current filter and sort. CSV by default; add JSON only when a consumer needs it. Large exports stream from the server rather than truncating silently in the browser, and the filename follows `<resource>-<yyyy-mm-dd>.csv`.
 - **States.** Loading, empty (with the action that creates the first row), and error (`ProblemView`, retry) render inside the table's own frame so the layout does not jump.
+- **Rich cells and row actions.** A string cell cannot show a `ProgressBar` or a button; the table takes a `cell` snippet for richer content and an `actions` snippet for row-scoped controls. A screen supplies those snippets instead of adding a hand-built column.
 - **Responsive.** Below the narrow breakpoint, priority columns stay and the rest collapse into a detail row; do not introduce horizontal scrolling on a phone. Reuse `ListView`'s compact layout rather than a second table implementation.
 - **Accessibility.** Real table semantics (`<table>`, `<caption>`, `scope`), header buttons with `aria-sort`, and roving focus or natural tab order through the filter row.
 

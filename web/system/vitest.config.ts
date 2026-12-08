@@ -8,6 +8,8 @@ export default defineProject({
     name: "system",
     environment: "jsdom",
     include: ["test/**/*.test.ts"],
+    // jsdom lacks layout and the browser-only APIs some screens use; those tests run in Chromium.
+    exclude: ["test/browser/**"],
     setupFiles: ["test/setup.ts"],
   },
 });
