@@ -610,8 +610,6 @@ pub enum FaceError {
 
 #[cfg(test)]
 mod tests {
-    #![expect(clippy::unwrap_used, reason = "unit tests fail by panicking")]
-
     use super::*;
 
     #[test]
@@ -654,7 +652,7 @@ mod tests {
             .unwrap();
         let (_, _, faces) = inference.faces(&key, &bytes).unwrap();
 
-        assert!(faces.is_empty());
+        assert_eq!(faces.len(), 0);
     }
 
     #[test]
