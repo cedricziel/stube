@@ -961,6 +961,17 @@ class RedeemedToken {
   };
 }
 
+/// The answer of an accepted rescan.
+class RescanAccepted {
+  const RescanAccepted({required this.job});
+
+  factory RescanAccepted.fromJson(Map<String, dynamic> json) =>
+      RescanAccepted(job: json['job'] as String);
+
+  final String job;
+  Map<String, dynamic> toJson() => {'job': job};
+}
+
 /// The body of `POST /objects/resolve`.
 class ResolveRequest {
   const ResolveRequest({required this.ids});

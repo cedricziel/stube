@@ -87,6 +87,13 @@ class FilesApi {
   Future<void> replaceFileContent({required String id}) =>
       _client.put<void>('/api/files/v1/files/${id}/content');
 
+  /// rescanMount
+  Future<RescanAccepted> rescanMount({required String id}) =>
+      _client.post<RescanAccepted>(
+        '/api/files/v1/mounts/${id}/scan',
+        decode: (json) => RescanAccepted.fromJson(json as Map<String, dynamic>),
+      );
+
   /// restoreNode
   Future<void> restoreNode({required String id}) =>
       _client.post<void>('/api/files/v1/trash/${id}/restore');

@@ -166,6 +166,10 @@ curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X PUT \
   -H 'content-type: application/json' -d '{"households":[]}' \
   "http://127.0.0.1:$port/api/v1/admin/files/mounts/media/households" | grep -q '^401$'
 grep -qi '^content-type: application/problem+json' "$work/h"
+# Asking for a mount rescan needs a signed-in household admin too.
+curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X POST \
+  "http://127.0.0.1:$port/api/files/v1/mounts/stube:files:mount:0190aa00-0000-7000-8000-000000000001/scan" | grep -q '^401$'
+grep -qi '^content-type: application/problem+json' "$work/h"
 if grep -qF "$password" "$work/server.log"; then echo "database password leaked into the log"; exit 1; fi
 echo "verify: ok"
 ```
