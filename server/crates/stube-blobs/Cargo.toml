@@ -24,7 +24,7 @@ futures-util = { version = "0.3.34", default-features = false, features = ["std"
 http = "1.6.0"
 # `aws-base` with ring rather than `aws`, whose aws-lc-rs needs a C toolchain (as for
 # identity's egress client and sqlx).
-nix = { version = "0.31.4", features = ["fs"] }
+nix = { version = "0.32.0", features = ["fs"] }
 object_store = { version = "0.14.2", features = ["aws-base", "reqwest", "ring"] }
 prometheus-client.workspace = true
 rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
