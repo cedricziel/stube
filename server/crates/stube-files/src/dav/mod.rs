@@ -18,7 +18,7 @@ use axum::routing::any;
 use http::header::{ALLOW, CONTENT_LENGTH, CONTENT_TYPE};
 use http::{HeaderMap, HeaderValue, Method, StatusCode};
 use percent_encoding::percent_decode_str;
-use stube_sdk::{IfMatch, IfNoneMatch, ModuleCtx, Principal, ProtocolSpec};
+use stube_sdk::{IfMatch, IfNoneMatch, ModuleCtx, Principal, PrincipalKind, ProtocolSpec};
 
 /// The mount prefix of the protocol routes.
 pub const PREFIX: &str = "/dav/files";
@@ -80,6 +80,11 @@ async fn handle(
     conditions: Conditions,
     body: Bytes,
 ) -> Response {
+    // Design D13: links and tokens without a household are refused on every method,
+    // `OPTIONS` included.
+    if principal.kind() == PrincipalKind::Link || principal.household_id().is_none() {
+        return raw(StatusCode::FORBIDDEN);
+    }
     let Some(segments) = segments(uri.path()) else {
         return raw(StatusCode::NOT_FOUND);
     };

@@ -1,11 +1,16 @@
 //! `GET` and `HEAD` over `WebDAV` (files task 21.3, design D13): the REST download path,
 //! ranges and conditional requests included.
 
-use http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use http::header::{ALLOW, CONTENT_LENGTH, CONTENT_TYPE};
+use http::{HeaderValue, StatusCode};
 use stube_sdk::{ModuleCtx, Principal, Problem, TxScope};
 
 use super::layout;
 use super::raw;
+
+/// The methods a collection supports in this group.
+const COLLECTION_METHODS: &str = "OPTIONS, PROPFIND";
 
 /// Serves `GET` or `HEAD` on `segments` through [`crate::download::download`].
 pub(super) async fn handle(
@@ -15,26 +20,31 @@ pub(super) async fn handle(
     headers: &http::HeaderMap,
     conditions: &super::Conditions,
     head: bool,
-) -> axum::response::Response {
+) -> Response {
     let Ok(scope) = TxScope::from_principal(principal) else {
         return raw(StatusCode::FORBIDDEN);
     };
     let mut tx = match ctx.begin(&scope).await {
         Ok(tx) => tx,
-        Err(problem) => return raw(status_of(&problem)),
+        Err(problem) => return raw_problem(&problem),
     };
-    let resource = match layout::resolve(ctx, &mut tx, principal, segments).await {
+    // A download never needs the children.
+    let resource = match layout::resolve(ctx, &mut tx, principal, segments, false).await {
         Ok(Some(resource)) => resource,
-        Ok(None) => {
-            tracing::warn!("dav resolve none");
-            return raw(StatusCode::NOT_FOUND);
-        }
-        Err(problem) => return raw(status_of(&problem)),
+        Ok(None) => return raw(StatusCode::NOT_FOUND),
+        Err(problem) => return raw_problem(&problem),
     };
-    let Some(node) = resource.node.filter(|node| node.kind == "file") else {
-        // A collection has no content; `GET` on one is not a download.
-        return raw(StatusCode::METHOD_NOT_ALLOWED);
+    let Some(node) = resource.node else {
+        return raw(StatusCode::NOT_FOUND);
     };
+    if node.kind != "file" {
+        // A collection has no content; say which methods it does support.
+        let mut response = raw(StatusCode::METHOD_NOT_ALLOWED);
+        response
+            .headers_mut()
+            .insert(ALLOW, HeaderValue::from_static(COLLECTION_METHODS));
+        return response;
+    }
     let Some(id) = node
         .id
         .rsplit(':')
@@ -60,12 +70,25 @@ pub(super) async fn handle(
         Ok(response) => {
             if head {
                 let (parts, _) = response.into_parts();
-                return axum::response::Response::from_parts(parts, axum::body::Body::empty());
+                return Response::from_parts(parts, axum::body::Body::empty());
             }
             response
         }
-        Err(problem) => raw(status_of(&problem)),
+        Err(problem) => raw_problem(&problem),
     }
+}
+
+/// The raw status of a problem a download answers, with the protocol headers it carries
+/// (a `416` keeps `Content-Range: bytes */<size>`) and no problem body.
+fn raw_problem(problem: &Problem) -> Response {
+    let status = status_of(problem);
+    let mut response = problem.clone().into_response();
+    *response.status_mut() = status;
+    let headers = response.headers_mut();
+    headers.remove(CONTENT_TYPE);
+    headers.remove(CONTENT_LENGTH);
+    *response.body_mut() = axum::body::Body::empty();
+    response
 }
 
 /// The raw status of a problem a download answers.
