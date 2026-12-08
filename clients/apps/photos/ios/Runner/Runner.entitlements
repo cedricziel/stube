@@ -4,7 +4,11 @@
 <dict>
 	<key>com.apple.developer.associated-domains</key>
 	<array>
-		<string>applinks:stube.58lab.org</string>
+		<!-- applinks delivers the claimed callback path; webcredentials is
+		     what ASWebAuthenticationSession requires to hand an https callback
+		     back to this app (mobile-apps design D2). -->
+		<string>applinks:$(APP_LINK_DOMAIN)</string>
+		<string>webcredentials:$(APP_LINK_DOMAIN)</string>
 	</array>
 </dict>
 </plist>

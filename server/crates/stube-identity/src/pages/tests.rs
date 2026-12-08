@@ -85,10 +85,13 @@ async fn aasa_names_app_callback_path() {
     assert_eq!(headers[header::CONTENT_TYPE], "application/json");
     assert_eq!(
         doc,
-        json!({"applinks": {"details": [{
-            "appIDs": ["ABCDE12345.dev.stube.app"],
-            "components": [{"/": "/oauth/app-callback"}],
-        }]}})
+        json!({
+            "applinks": {"details": [{
+                "appIDs": ["ABCDE12345.dev.stube.app"],
+                "components": [{"/": "/oauth/app-callback"}],
+            }]},
+            "webcredentials": {"apps": ["ABCDE12345.dev.stube.app"]},
+        })
     );
     assert!(APP_CLAIMED_REDIRECT.ends_with(APP_CALLBACK_PATH));
 
@@ -149,16 +152,22 @@ async fn aasa_maps_each_callback_path_to_one_app() {
     assert_eq!(status, StatusCode::OK, "{doc}");
     assert_eq!(
         doc,
-        json!({"applinks": {"details": [
-            {
-                "appIDs": ["ABCDE12345.dev.stube.photos"],
-                "components": [{"/": APP_PHOTOS_CALLBACK_PATH}],
-            },
-            {
-                "appIDs": ["ABCDE12345.dev.stube.general"],
-                "components": [{"/": APP_GENERAL_CALLBACK_PATH}],
-            },
-        ]}})
+        json!({
+            "applinks": {"details": [
+                {
+                    "appIDs": ["ABCDE12345.dev.stube.photos"],
+                    "components": [{"/": APP_PHOTOS_CALLBACK_PATH}],
+                },
+                {
+                    "appIDs": ["ABCDE12345.dev.stube.general"],
+                    "components": [{"/": APP_GENERAL_CALLBACK_PATH}],
+                },
+            ]},
+            "webcredentials": {"apps": [
+                "ABCDE12345.dev.stube.photos",
+                "ABCDE12345.dev.stube.general",
+            ]},
+        })
     );
     // No path names both apps: the OS can deliver each code to one app only.
     let details = doc["applinks"]["details"].as_array().unwrap();

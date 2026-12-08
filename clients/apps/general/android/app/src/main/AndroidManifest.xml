@@ -44,7 +44,7 @@
                 <category android:name="android.intent.category.BROWSABLE"/>
                 <data
                     android:scheme="https"
-                    android:host="stube.58lab.org"
+                    android:host="${appLinkDomain}"
                     android:path="/oauth/app-callback/general"/>
             </intent-filter>
         </activity>

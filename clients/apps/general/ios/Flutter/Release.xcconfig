@@ -1,1 +1,5 @@
 #include "Generated.xcconfig"
+
+// The app-link domain whose association file names this app (mobile-apps
+// design D2). Override for a self-built app that claims its instance's domain.
+APP_LINK_DOMAIN = stube.58lab.org

@@ -24,6 +24,9 @@ class _FakeBrowser implements BrowserAuthenticator {
   /// The callback to return, or null when the person closes the sheet.
   Uri? callback;
 
+  /// Thrown instead of answering when set, as the plugin can on a failure.
+  Object? failure;
+
   /// Builds the callback from the authorization request; wins over [callback]
   /// when set.
   Uri Function(Uri authorizationUrl)? respond;
@@ -34,6 +37,10 @@ class _FakeBrowser implements BrowserAuthenticator {
   @override
   Future<Uri?> authenticate(Uri authorizationUrl) async {
     opened = authorizationUrl;
+    final failure = this.failure;
+    if (failure != null) {
+      throw failure;
+    }
     return respond?.call(authorizationUrl) ?? callback;
   }
 }
@@ -44,6 +51,9 @@ class _FakeServer {
 
   final JsonWebKey signingKey;
   final requests = <http.BaseRequest>[];
+
+  /// The keys the JWKS answers with; tests may rotate them.
+  late List<JsonWebKey> publishedKeys = [signingKey];
   Map<String, Object?> tokenResponse = const {};
   int tokenRequests = 0;
 
@@ -52,7 +62,7 @@ class _FakeServer {
     switch (request.url.path) {
       case _jwksPath:
         return _json({
-          'keys': [signingKey.toJson()],
+          'keys': [for (final key in publishedKeys) key.toJson()],
         });
       case _tokenPath:
         tokenRequests++;
@@ -130,12 +140,20 @@ String _idToken(
   String audience = _clientId,
   String? nonce,
   DateTime? expiry,
+  Map<String, Object?> extraClaims = const {},
 }) {
-  final input = _signingInput({
-    'alg': 'RS256',
-    'typ': 'JWT',
-    'kid': key.keyId,
-  }, _claims(issuer: issuer, audience: audience, nonce: nonce, expiry: expiry));
+  final input = _signingInput(
+    {'alg': 'RS256', 'typ': 'JWT', 'kid': key.keyId},
+    {
+      ..._claims(
+        issuer: issuer,
+        audience: audience,
+        nonce: nonce,
+        expiry: expiry,
+      ),
+      ...extraClaims,
+    },
+  );
   final signature = key.sign(utf8.encode(input), algorithm: 'RS256');
   return '$input.${_base64Url(signature)}';
 }
@@ -426,6 +444,74 @@ void main() {
         reason: entry.key,
       );
     }
+  });
+
+  test('browser_failure_is_a_failed_sign_in', () async {
+    final flow = _flow(key: key);
+    flow.browser.failure = Exception('the sheet died');
+
+    final result = await flow.client.signIn();
+
+    expect(result, isA<SignInFailed>());
+    expect((result as SignInFailed).problem, SignInProblem.authorizationFailed);
+    expect(flow.server.tokenRequests, 0);
+  });
+
+  test('non_string_profile_claims_are_ignored', () async {
+    final flow = _flow(key: key);
+    flow.browser.respond = (url) {
+      flow.server.tokenResponse = _tokens(
+        key,
+        nonce: url.queryParameters['nonce'],
+      );
+      flow.server.tokenResponse['id_token'] = _idToken(
+        key,
+        nonce: url.queryParameters['nonce'],
+        extraClaims: {'name': 42, 'email': <String>[]},
+      );
+      return flow.callbackFor(url);
+    };
+
+    final result = await flow.client.signIn();
+
+    expect(result, isA<SignInSucceeded>());
+    expect((result as SignInSucceeded).account.name, isNull);
+    expect(result.account.email, isNull);
+  });
+
+  test('a_key_set_fetched_before_rotation_is_refreshed', () async {
+    final next = JsonWebKey.generate('RS256', keyBitLength: 2048);
+    final flow = _flow(key: key);
+    flow.server.publishedKeys = [key];
+    flow.browser.respond = (url) {
+      flow.server.tokenResponse = _tokens(
+        key,
+        nonce: url.queryParameters['nonce'],
+      );
+      // First sign-in verifies against the cached set.
+      return flow.callbackFor(url);
+    };
+    expect(await flow.client.signIn(), isA<SignInSucceeded>());
+
+    // The server starts signing with the next key and publishes it.
+    flow.server.publishedKeys = [key, next];
+    flow.server.tokenResponse['id_token'] = _idToken(
+      next,
+      nonce: 'irrelevant-until-the-callback',
+    );
+    flow.browser.respond = (url) {
+      flow.server.tokenResponse['id_token'] = _idToken(
+        next,
+        nonce: url.queryParameters['nonce'],
+      );
+      return flow.callbackFor(url);
+    };
+
+    expect(
+      await flow.client.signIn(),
+      isA<SignInSucceeded>(),
+      reason: 'a `kid` the cached set does not know triggers one refetch',
+    );
   });
 
   test('access_denied_stores_nothing', () async {

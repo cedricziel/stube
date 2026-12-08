@@ -487,7 +487,7 @@ The `/oauth/*` endpoints SHALL ignore `Idempotency-Key`; replays are handled by 
 
 ### Requirement: App-link association files
 
-The server SHALL serve `/.well-known/assetlinks.json` and `/.well-known/apple-app-site-association` built from `[identity.app_links]` so the first-party apps can claim their `https://stube.58lab.org/oauth/app-callback/<app>` redirects. Each `[[identity.app_links.app]]` entry SHALL name one app and the callback path it claims, one path per store app. The Apple file SHALL list each app only for its own path. `assetlinks.json` SHALL list every configured package.
+The server SHALL serve `/.well-known/assetlinks.json` and `/.well-known/apple-app-site-association` built from `[identity.app_links]` so the first-party apps can claim their `https://stube.58lab.org/oauth/app-callback/<app>` redirects. Each `[[identity.app_links.app]]` entry SHALL name one app and its callback path. The Apple file SHALL list each app only for its own path, and SHALL also publish its ID under `webcredentials`. `assetlinks.json` SHALL list every configured package.
 
 #### Scenario: Configured app links
 
@@ -497,7 +497,7 @@ The server SHALL serve `/.well-known/assetlinks.json` and `/.well-known/apple-ap
 #### Scenario: Two apps with their own paths
 
 - **WHEN** `[identity.app_links]` names the Photos app on `/oauth/app-callback/photos` and the General app on `/oauth/app-callback/general`
-- **THEN** `assetlinks.json` lists both packages and `apple-app-site-association` lists each app id only for its own path
+- **THEN** `assetlinks.json` lists both packages, `apple-app-site-association` lists each app id only for its own path, and both app ids appear under `webcredentials` so `ASWebAuthenticationSession` hands the `https` callback back
 
 #### Scenario: Single-app section from the previous shape
 

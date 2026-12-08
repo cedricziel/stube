@@ -8,7 +8,14 @@ throwaway server.
 
 Everything below needs a person with a device.
 
+**Prerequisite:** the checks under "Sign-in" need the sign-in entrypoint, which
+arrives with the onboarding screen (mobile-apps group 17). Until that lands,
+both apps open a placeholder and the browser flow cannot be started from the
+UI; the automated tests cover the client and the platform declarations.
+
 ## Sign-in (mobile-apps group 7)
+
+Blocked until the onboarding entrypoint (group 17) exists.
 
 - [ ] **passkey and federation sign-in on a device** — sign in to the Photos app
       on a physical iOS 17.4+ device and on a physical Android 10+ device:

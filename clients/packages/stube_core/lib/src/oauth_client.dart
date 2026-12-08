@@ -244,7 +244,15 @@ class OAuthClient {
       },
     );
 
-    final callback = await browser.authenticate(request);
+    final Uri? callback;
+    try {
+      callback = await browser.authenticate(request);
+    } on Exception {
+      return const SignInFailed(
+        SignInProblem.authorizationFailed,
+        'Sign-in failed, try again',
+      );
+    }
     if (callback == null) {
       return const SignInCancelled();
     }
@@ -383,6 +391,8 @@ class OAuthClient {
     }
     final refreshToken = decoded['refresh_token'];
     final scope = decoded['scope'];
+    final name = claims['name'];
+    final email = claims['email'];
     return SignInSucceeded(
       tokens: TokenSet(
         accessToken: accessToken,
@@ -393,8 +403,8 @@ class OAuthClient {
       account: SignedInAccount(
         subject: claims.subject ?? '',
         sessionId: claims.sid ?? '',
-        name: claims['name'] as String?,
-        email: claims['email'] as String?,
+        name: name is String ? name : null,
+        email: email is String ? email : null,
         household: _claim(accessToken, 'hh'),
       ),
     );
@@ -412,13 +422,19 @@ class OAuthClient {
     } on Object {
       return null;
     }
-    final keys = await _jwks(metadata.jwksUri);
-    if (keys == null) {
-      return null;
+    const allowed = ['RS256', 'EdDSA'];
+    var verified = await _verifySignature(token, metadata, allowed);
+    if (!verified) {
+      // The server publishes the next signing key before it signs with it, so
+      // a cached set can miss the `kid` of a fresh token. Fetch once more.
+      verified = await _verifySignature(
+        token,
+        metadata,
+        allowed,
+        refresh: true,
+      );
     }
-    final store = JsonWebKeyStore()..addKeySet(keys);
-    final allowed = ['RS256', 'EdDSA'];
-    if (!await token.verify(store, allowedArguments: allowed)) {
+    if (!verified) {
       return null;
     }
     final claims = token.claims;
@@ -438,10 +454,28 @@ class OAuthClient {
     return claims;
   }
 
-  /// The published keys, fetched once per client lifetime.
-  Future<JsonWebKeySet?> _jwks(Uri url) async {
+  Future<bool> _verifySignature(
+    JsonWebToken token,
+    OpenIdMetadata metadata,
+    List<String> allowed, {
+    bool refresh = false,
+  }) async {
+    final keys = await _jwks(metadata.jwksUri, refresh: refresh);
+    if (keys == null) {
+      return false;
+    }
+    final store = JsonWebKeyStore()..addKeySet(keys);
+    return token.verify(store, allowedArguments: allowed);
+  }
+
+  /// The published keys, reused for an hour and on request.
+  Future<JsonWebKeySet?> _jwks(Uri url, {bool refresh = false}) async {
     final cached = _keySet;
-    if (cached != null) {
+    final fetchedAt = _keySetFetchedAt;
+    if (!refresh &&
+        cached != null &&
+        fetchedAt != null &&
+        _clock().isBefore(fetchedAt.add(_jwksLifetime))) {
       return cached;
     }
     try {
@@ -456,13 +490,19 @@ class OAuthClient {
       if (decoded is! Map<String, dynamic>) {
         return null;
       }
+      _keySetFetchedAt = _clock();
       return _keySet = JsonWebKeySet.fromJson(decoded);
     } on Object {
       return null;
     }
   }
 
+  /// How long a fetched key set is reused; the server rotates keys monthly and
+  /// serves the set with an hour's `Cache-Control`.
+  static const _jwksLifetime = Duration(hours: 1);
+
   JsonWebKeySet? _keySet;
+  DateTime? _keySetFetchedAt;
 
   /// Random bytes, base64url without padding.
   String _randomToken(int bytes) {
