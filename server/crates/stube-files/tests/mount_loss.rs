@@ -336,10 +336,14 @@ async fn root_with_new_identity_waits_for_admin() {
     world.scan().await;
     let rows = world.rows().await;
 
-    // The dataset is recreated: a different directory now sits at the same path.
+    // The dataset is recreated. The replacement is allocated before the old root is
+    // removed, so the file system cannot hand its inode to the new directory and mask
+    // the identity change.
+    let replacement = world.path.with_extension("replacement");
+    std::fs::create_dir(&replacement).unwrap();
+    std::fs::write(replacement.join("new.txt"), b"new").unwrap();
     std::fs::remove_dir_all(&world.path).unwrap();
-    std::fs::create_dir(&world.path).unwrap();
-    world.write("new.txt", b"new");
+    std::fs::rename(&replacement, &world.path).unwrap();
     world.scan().await;
 
     assert_eq!(world.state().await, "unavailable");
