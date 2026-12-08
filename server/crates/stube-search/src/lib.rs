@@ -24,6 +24,7 @@ pub fn migrations() -> MigrationSource {
     MigrationSource::core("search", &MIGRATIONS)
 }
 
+mod authz;
 pub mod config;
 mod delete;
 mod document;
