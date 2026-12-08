@@ -114,8 +114,9 @@ async fn read_cap_exceeded_is_error() {
         for block in 1..=63_u64 {
             source.seek(SeekFrom::Start(block * BLOCK_SIZE)).unwrap();
             let mut byte = [0_u8; 1];
-            source.read_exact(&mut byte)?;
+            source.read_exact(&mut byte).unwrap();
         }
+        assert_eq!(source.range_reads(), 64);
         source.seek(SeekFrom::Start(64 * BLOCK_SIZE)).unwrap();
         let mut byte = [0_u8; 1];
         source.read_exact(&mut byte)
