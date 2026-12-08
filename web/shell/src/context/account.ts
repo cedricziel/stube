@@ -3,6 +3,10 @@
  * to another one, and signing out. Both changes leave the page, so the shell starts afresh.
  */
 import type { ApiAccess } from "@stube/sdk";
+import {
+  clearWindowLayouts,
+  type WindowLayoutStorage,
+} from "../desktop/persist.ts";
 import { expectOk } from "./http.ts";
 
 export interface Household {
@@ -27,6 +31,7 @@ export interface AccountEnv {
   readonly api: ApiAccess;
   readonly reload: () => void;
   readonly assign: (url: string) => void;
+  readonly windowStorage: WindowLayoutStorage;
   /** Asks the open windows' close guards; false when one keeps its window open. */
   readonly mayLeave: () => Promise<boolean>;
 }
@@ -36,6 +41,7 @@ export function createAccount({
   reload,
   assign,
   mayLeave,
+  windowStorage,
 }: AccountEnv): Account {
   return {
     async households() {
@@ -79,6 +85,7 @@ export function createAccount({
         await api.fetch("/bff/logout", { method: "POST" }),
         "signing out",
       );
+      clearWindowLayouts(windowStorage);
       // Boot finds no session at `/` and sends the browser to sign in.
       assign("/");
     },

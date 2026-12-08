@@ -14,6 +14,7 @@ const json = (body: unknown, status = 200) =>
 function account(
   answer: (path: string, init: RequestInit) => Response,
   mayLeave = () => Promise.resolve(true),
+  windowStorage: Storage = sessionStorage,
 ) {
   const fetch = vi.fn((path: string, init: RequestInit = {}) =>
     Promise.resolve(answer(path, init)),
@@ -28,7 +29,7 @@ function account(
     moduleIds: () => [],
   });
   return {
-    account: createAccount({ api, reload, assign, mayLeave }),
+    account: createAccount({ api, reload, assign, mayLeave, windowStorage }),
     fetch,
     reload,
     assign,
@@ -131,15 +132,19 @@ describe("account menu", () => {
     expect(reload).not.toHaveBeenCalled();
   });
 
-  it("sign_out_posts_logout_then_leaves", async () => {
+  it("sign_out_clears_session_layout", async () => {
+    const storage = sessionStorage;
+    storage.clear();
+    storage.setItem("stube-window-layout:v1:account-a:home", "layout");
     const {
       account: acc,
       fetch,
       assign,
-    } = account(() => new Response(null, { status: 204 }));
+    } = account(() => new Response(null, { status: 204 }), undefined, storage);
     await acc.signOut();
     expect(fetch.mock.calls[0]?.[0]).toBe("/bff/logout");
     expect(fetch.mock.calls[0]?.[1]?.method).toBe("POST");
+    expect(storage.length).toBe(0);
     expect(assign).toHaveBeenCalledWith("/");
   });
 });

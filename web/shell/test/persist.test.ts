@@ -70,6 +70,44 @@ const stored = (path: string) => ({
 const puts = (fetch: ReturnType<typeof api>["fetch"]) =>
   fetch.mock.calls.filter(([, init]) => init?.method === "PUT");
 
+class MemoryStorage {
+  #values = new Map<string, string>();
+
+  get length(): number {
+    return this.#values.size;
+  }
+
+  clear(): void {
+    this.#values.clear();
+  }
+
+  getItem(key: string): string | null {
+    return this.#values.get(key) ?? null;
+  }
+
+  key(index: number): string | null {
+    return [...this.#values.keys()][index] ?? null;
+  }
+
+  removeItem(key: string): void {
+    this.#values.delete(key);
+  }
+
+  setItem(key: string, value: string): void {
+    this.#values.set(key, value);
+  }
+}
+
+const windowSession = (
+  storage = new MemoryStorage(),
+  householdId = "home",
+  accountId = "account-a",
+) => ({
+  storage,
+  accountId,
+  householdId,
+});
+
 describe("desktop persistence", () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -80,36 +118,87 @@ describe("desktop persistence", () => {
     vi.restoreAllMocks();
   });
 
-  it("debounces_saves_by_2s", async () => {
+  it("layout_is_scoped_to_tab_and_identity_and_survives_reload", async () => {
     const windows = windowsFixture();
     const { fetch, api: client } = api(
       () => new Response(null, { status: 204 }),
     );
+    const storage = new MemoryStorage();
+    const session = windowSession(storage);
     const persistence = new Persistence({
       api: client,
       windows,
       state: base,
       document: page(),
+      session,
     });
     persistence.start();
 
     windows.open(filesFixture());
-    await vi.advanceTimersByTimeAsync(1500);
-    windows.open(filesFixture(), { newWindow: true });
-    await vi.advanceTimersByTimeAsync(1999);
-    expect(puts(fetch)).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(2000);
+    const server = api(() => json({ ...base, windows: [stored("/legacy")] }));
+    const reloaded = await loadDesktop(server.api, { session });
+    const newTab = await loadDesktop(server.api, {
+      session: windowSession(),
+    });
+    const otherHousehold = await loadDesktop(server.api, {
+      session: windowSession(storage, "garden"),
+    });
+    const otherAccount = await loadDesktop(server.api, {
+      session: windowSession(storage, "home", "account-b"),
+    });
 
-    await vi.advanceTimersByTimeAsync(1);
-    expect(puts(fetch)).toHaveLength(1);
-    const [[path, init]] = puts(fetch) as [[string, RequestInit]];
-    expect(path).toBe("/api/v1/ui/desktop");
+    expect(reloaded?.windows.map((w) => w.id)).toEqual(["w_1"]);
+    expect(newTab?.windows).toEqual([]);
+    expect(otherHousehold?.windows).toEqual([]);
+    expect(otherAccount?.windows).toEqual([]);
+    expect(puts(fetch)).toHaveLength(0);
+  });
+
+  it("legacy_server_layout_is_ignored", async () => {
+    const { api: client } = api(() =>
+      json({ ...base, windows: [stored("/legacy")], order: ["w_stored"] }),
+    );
+
+    await expect(loadDesktop(client)).resolves.toMatchObject({
+      windows: [],
+      order: [],
+      focused: null,
+    });
+  });
+
+  it("server_persists_only_dock_and_appearance", async () => {
+    const windows = windowsFixture();
+    const { fetch, api: client } = api(
+      () => new Response(null, { status: 204 }),
+    );
+    const storage = new MemoryStorage();
+    const session = windowSession(storage);
+    const persistence = new Persistence({
+      api: client,
+      windows,
+      state: base,
+      document: page(),
+      session,
+    });
+    persistence.start();
+    windows.open(filesFixture());
+    persistence.update({
+      ...base,
+      preferences: { ...base.preferences, theme: "light" },
+    });
+    await vi.advanceTimersByTimeAsync(2000);
+
+    const [[, init]] = puts(fetch) as [[string, RequestInit]];
     const body = JSON.parse(init.body as string) as DesktopState;
-    expect(body.windows.map((w) => w.id)).toEqual(["w_1", "w_2"]);
-    expect(body.order).toEqual(["w_2", "w_1"]);
-    expect(body.focused).toBe("w_2");
-    expect(body.dock).toEqual(base.dock);
-    expect(body.preferences).toEqual(base.preferences);
-    expect(new Headers(init.headers).get("X-Stube-CSRF")).toBe("csrf");
+    expect(body).toMatchObject({
+      windows: [],
+      order: [],
+      focused: null,
+      dock: base.dock,
+      preferences: { ...base.preferences, theme: "light" },
+    });
+    expect(storage.length).toBe(1);
   });
 
   it("update_saves_the_new_preferences_after_2s", async () => {
@@ -135,59 +224,33 @@ describe("desktop persistence", () => {
     const body = JSON.parse(init.body as string) as DesktopState;
     expect(body.preferences.theme).toBe("light");
 
-    // Later layout changes keep the new preferences.
+    // Window changes stay in this tab and do not create another server write.
     windows.open(filesFixture());
     await vi.advanceTimersByTimeAsync(2000);
-    const [, [, later]] = puts(fetch) as [unknown, [string, RequestInit]];
-    expect(
-      (JSON.parse(later.body as string) as DesktopState).preferences.theme,
-    ).toBe("light");
+    expect(puts(fetch)).toHaveLength(1);
   });
 
   it("does_not_save_an_unchanged_layout", async () => {
     const windows = windowsFixture();
-    const { fetch, api: client } = api(
-      () => new Response(null, { status: 204 }),
-    );
+    const storage = new MemoryStorage();
     new Persistence({
-      api: client,
+      api: api(() => new Response(null, { status: 204 })).api,
       windows,
       state: base,
       document: page(),
+      session: windowSession(storage),
     }).start();
     const id = windows.open(filesFixture()) ?? "";
     await vi.advanceTimersByTimeAsync(2000);
-    // A title or badge is not part of the stored state.
+    const before = storage.getItem("stube-window-layout:v1:account-a:home");
     windows.setTitle(id, "Holiday");
     await vi.advanceTimersByTimeAsync(2000);
-    expect(puts(fetch)).toHaveLength(1);
+    expect(storage.getItem("stube-window-layout:v1:account-a:home")).toBe(
+      before,
+    );
   });
 
   it("saves_on_visibility_hidden_with_keepalive", async () => {
-    const windows = windowsFixture();
-    const doc = page();
-    const { fetch, api: client } = api(
-      () => new Response(null, { status: 204 }),
-    );
-    new Persistence({
-      api: client,
-      windows,
-      state: base,
-      document: doc,
-    }).start();
-    windows.open(filesFixture());
-
-    doc.hide();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(puts(fetch)).toHaveLength(1);
-    expect(puts(fetch)[0]?.[1]).toMatchObject({ keepalive: true });
-
-    // The debounced save has nothing left to do.
-    await vi.advanceTimersByTimeAsync(2000);
-    expect(puts(fetch)).toHaveLength(1);
-  });
-
-  it("pausing_stops_saving", async () => {
     const windows = windowsFixture();
     const doc = page();
     const { fetch, api: client } = api(
@@ -200,12 +263,36 @@ describe("desktop persistence", () => {
       document: doc,
     });
     persistence.start();
-    persistence.paused = true;
-    windows.open(filesFixture());
-    await vi.advanceTimersByTimeAsync(2000);
+    persistence.update({
+      ...base,
+      preferences: { ...base.preferences, theme: "light" },
+    });
+
     doc.hide();
     await vi.advanceTimersByTimeAsync(0);
-    expect(puts(fetch)).toHaveLength(0);
+    expect(puts(fetch)).toHaveLength(1);
+    expect(puts(fetch)[0]?.[1]).toMatchObject({ keepalive: true });
+
+    // The debounced save has nothing left to do.
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(puts(fetch)).toHaveLength(1);
+  });
+
+  it("saves_the_tab_layout_while_compact", async () => {
+    const windows = windowsFixture();
+    const storage = new MemoryStorage();
+    const persistence = new Persistence({
+      api: api(() => new Response(null, { status: 204 })).api,
+      windows,
+      state: base,
+      document: page(),
+      session: windowSession(storage),
+    });
+    persistence.start();
+    windows.setCompact(true);
+    windows.open(filesFixture());
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(storage.length).toBe(1);
   });
 
   it("restore_keeps_system_app_windows", () => {
@@ -292,25 +379,48 @@ describe("desktop persistence", () => {
     expect(again.desktop.windows).toEqual(windows.desktop.windows);
   });
 
-  it("a_smaller_viewport_alone_does_not_save", async () => {
+  it("viewport_clamp_does_not_replace_tab_geometry", async () => {
     const windows = windowsFixture();
     const { fetch, api: client } = api(
       () => new Response(null, { status: 204 }),
     );
-    restoreDesktop(
-      windows,
-      { ...base, windows: [{ ...stored("/files"), w: 1200 }] },
-      manifestFixture.modules,
+    const storage = new MemoryStorage();
+    const session = windowSession(storage);
+    const saved = {
+      ...base,
+      windows: [{ ...stored("/files"), w: 1200 }],
+      order: ["w_stored"],
+    };
+    storage.setItem(
+      "stube-window-layout:v1:account-a:home",
+      JSON.stringify({
+        v: 1,
+        account: session.accountId,
+        household: session.householdId,
+        windows: saved.windows,
+        order: saved.order,
+        focused: null,
+      }),
     );
-    new Persistence({
+    const persistence = new Persistence({
       api: client,
       windows,
-      state: base,
+      state: { ...base, ...saved },
       document: page(),
-    }).start();
-    windows.update((d) => wm.setArea(d, { width: 900, height: 700 }));
+      session,
+    });
+    restoreDesktop(windows, saved, manifestFixture.modules);
+    persistence.start();
+    windows.resizeArea({ width: 900, height: 700 });
     await vi.advanceTimersByTimeAsync(2000);
     expect(puts(fetch)).toHaveLength(0);
+    windows.resizeArea({ width: 1440, height: 900 });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(windows.desktop.windows[0]?.rect.width).toBe(1200);
+    expect(
+      (await loadDesktop(api(() => json(base)).api, { session }))?.windows[0]
+        ?.w,
+    ).toBe(1200);
   });
 
   it("a_resize_after_a_failed_save_does_not_drop_the_change", async () => {
@@ -351,13 +461,17 @@ describe("desktop persistence", () => {
     fetch.mockImplementationOnce(
       () => new Promise<Response>((resolve) => (answer = resolve)),
     );
-    new Persistence({
+    const persistence = new Persistence({
       api: client,
       windows,
       state: base,
       document: doc,
-    }).start();
-    windows.open(filesFixture());
+    });
+    persistence.start();
+    persistence.update({
+      ...base,
+      preferences: { ...base.preferences, theme: "light" },
+    });
     await vi.advanceTimersByTimeAsync(2000);
     doc.hide();
     answer(new Response(null, { status: 204 }));
@@ -391,7 +505,12 @@ describe("desktop persistence", () => {
 
   it("loads_the_state_or_null_when_unreadable", async () => {
     const state = { ...base, windows: [stored("/files")], order: ["w_stored"] };
-    expect(await loadDesktop(api(() => json(state)).api)).toEqual(state);
+    expect(await loadDesktop(api(() => json(state)).api)).toEqual({
+      ...state,
+      windows: [],
+      order: [],
+      focused: null,
+    });
     expect(
       await loadDesktop(
         api(() =>
@@ -407,8 +526,8 @@ describe("desktop persistence", () => {
       ...state,
       windows: [null, { ...stored("/x"), w: "9" }, stored("/files")],
     };
-    expect((await loadDesktop(api(() => json(broken)).api))?.windows).toEqual([
-      stored("/files"),
-    ]);
+    expect((await loadDesktop(api(() => json(broken)).api))?.windows).toEqual(
+      [],
+    );
   });
 });

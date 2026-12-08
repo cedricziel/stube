@@ -16,6 +16,7 @@ async function start(target: HTMLElement): Promise<void> {
         fetch: (input, init) => fetch(input, init),
         location,
         storage: sessionStorage,
+        windowStorage: sessionStorage,
         now: Date.now,
       }),
       import("./desktop.ts"),

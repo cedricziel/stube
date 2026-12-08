@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DesktopState } from "../src/desktop/persist.ts";
+import { windowLayoutKey } from "../src/desktop/persist.ts";
 import { shellTheme } from "../src/context/services.ts";
 import { SYSTEM_MODULES } from "../src/system.ts";
 import type { SettingsContext } from "@stube/system/settings";
@@ -163,7 +164,7 @@ describe("shell services", () => {
     expect("prefer" in filesContext(shell).theme).toBe(false);
   });
 
-  it("restores_the_stored_desktop_and_saves_changes", async () => {
+  it("restores_tab_windows_and_keeps_server_preferences_separate", async () => {
     vi.useFakeTimers();
     const stored: DesktopState = {
       v: 1,
@@ -192,16 +193,35 @@ describe("shell services", () => {
           : Response.json(stored),
       ),
     );
-    const { shell } = shellWith(fetch);
+    const { shell, windowStorage } = shellWith(fetch);
+    const tabSession = {
+      storage: windowStorage,
+      accountId: sessionFixture.account_id,
+      householdId: sessionFixture.household_id,
+    };
+    windowStorage.setItem(
+      windowLayoutKey(tabSession),
+      JSON.stringify({
+        v: 1,
+        account: tabSession.accountId,
+        household: tabSession.householdId,
+        windows: stored.windows,
+        order: stored.order,
+        focused: stored.focused,
+      }),
+    );
     expect(await shell.loadDesktop()).toEqual(stored);
     expect(shell.windows.deepLink()).toBe("/app/files/folder/x");
 
     shell.windows.minimise("w_a");
     await vi.advanceTimersByTimeAsync(2000);
-    expect(fetch).toHaveBeenLastCalledWith(
+    expect(fetch.mock.calls.map(([path]) => path)).toEqual([
       "/api/v1/ui/desktop",
-      expect.objectContaining({ method: "PUT" }),
-    );
+    ]);
+    const saved = JSON.parse(
+      windowStorage.getItem(windowLayoutKey(tabSession)) ?? "{}",
+    ) as { windows?: { state?: string }[] };
+    expect(saved.windows?.[0]?.state).toBe("minimized");
   });
 
   it("settings_appearance_applies_at_once_and_saves", async () => {
@@ -289,12 +309,14 @@ describe("shell services", () => {
     const fetch = vi.fn(() =>
       Promise.resolve(new Response(null, { status: 404 })),
     );
-    const { shell } = shellWith(fetch);
+    const { shell, windowStorage } = shellWith(fetch);
     const state = await shell.loadDesktop();
     expect(state.dock.pinned).toEqual(["files"]);
+    expect(shell.appearance.saved).toBe(false);
     filesContext(shell);
     await vi.advanceTimersByTimeAsync(2000);
     expect(fetch).toHaveBeenCalledTimes(1);
+    expect(windowStorage.length).toBe(1);
   });
 
   it("a_sign_in_redirect_while_opening_returns_to_the_deep_link", async () => {

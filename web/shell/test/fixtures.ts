@@ -4,6 +4,7 @@ import { shellTheme } from "../src/context/services.ts";
 import { createShell, type ShellEnv } from "../src/context/shell.ts";
 import { Toasts } from "../src/context/toasts.ts";
 import { Windows } from "../src/context/windows.ts";
+import type { WindowLayoutStorage } from "../src/desktop/persist.ts";
 
 export const sessionFixture: Session = {
   account_id: "stube:core:account:0190aa00-0000-7000-8000-000000000001",
@@ -80,11 +81,48 @@ export function media(matching: string[]) {
 }
 
 /** A shell over `fetch` with the fixture session and manifest, on a 1280×800 desktop. */
-export function shellFixture(fetch: ShellEnv["fetch"], { popup = true } = {}) {
+class TestStorage implements WindowLayoutStorage {
+  readonly #items = new Map<string, string>();
+
+  get length(): number {
+    return this.#items.size;
+  }
+
+  getItem(key: string): string | null {
+    return this.#items.get(key) ?? null;
+  }
+
+  key(index: number): string | null {
+    return [...this.#items.keys()][index] ?? null;
+  }
+
+  removeItem(key: string): void {
+    this.#items.delete(key);
+  }
+
+  setItem(key: string, value: string): void {
+    this.#items.set(key, value);
+  }
+}
+
+export function shellFixture(
+  fetch: ShellEnv["fetch"],
+  {
+    popup = true,
+    compact = false,
+    windowStorage = new TestStorage(),
+  }: {
+    popup?: boolean;
+    compact?: boolean;
+    windowStorage?: WindowLayoutStorage;
+  } = {},
+) {
   const channels: { name: string; listeners: ((e: MessageEvent) => void)[] }[] =
     [];
   const env: ShellEnv = {
     fetch,
+    windowStorage,
+    compact,
     theme: shellTheme(media([])),
     openPopup: () => (popup ? { closed: false } : null),
     channel: (name) => {
@@ -109,5 +147,11 @@ export function shellFixture(fetch: ShellEnv["fetch"], { popup = true } = {}) {
     { session: sessionFixture, manifest: manifestFixture },
     env,
   );
-  return { shell, channels, assign: env.assign, theme: env.theme.state };
+  return {
+    shell,
+    channels,
+    assign: env.assign,
+    theme: env.theme.state,
+    windowStorage,
+  };
 }

@@ -1,8 +1,4 @@
-/**
- * Desktop state (design D8): loads the stored layout from `/api/v1/ui/desktop`, restores it, and
- * saves it again 2 s after the last change and when the page is hidden. Last writer wins between
- * tabs.
- */
+/** Window layout is tab-scoped; dock and appearance preferences remain account-persistent. */
 import type { ApiAccess } from "@stube/sdk";
 import type { ManifestModule } from "../boot/types.ts";
 import type { Windows } from "../context/windows.ts";
@@ -58,6 +54,39 @@ export interface DesktopState {
     readonly contrast: string;
     readonly motion: string;
   };
+}
+
+export interface WindowLayoutStorage {
+  readonly length: number;
+  getItem(key: string): string | null;
+  key(index: number): string | null;
+  removeItem(key: string): void;
+  setItem(key: string, value: string): void;
+}
+
+export interface WindowLayoutSession {
+  readonly storage: WindowLayoutStorage;
+  readonly accountId: string;
+  readonly householdId: string;
+}
+
+export interface DesktopLoadOptions {
+  readonly session?: WindowLayoutSession;
+  readonly timeoutMs?: number;
+}
+
+export const WINDOW_LAYOUT_KEY_PREFIX = "stube-window-layout:v1:";
+
+export function windowLayoutKey(session: WindowLayoutSession): string {
+  return `${WINDOW_LAYOUT_KEY_PREFIX}${session.accountId}:${session.householdId}`;
+}
+
+/** Clears every tab-scoped layout when the browser session ends. */
+export function clearWindowLayouts(storage: WindowLayoutStorage): void {
+  for (let at = storage.length - 1; at >= 0; at--) {
+    const key = storage.key(at);
+    if (key?.startsWith(WINDOW_LAYOUT_KEY_PREFIX)) storage.removeItem(key);
+  }
 }
 
 /** What the shell uses when no state could be read: the server's default (design D8). */
@@ -145,17 +174,54 @@ function parse(value: unknown): DesktopState | null {
 /** The stored state, or null when it cannot be read in time. */
 export async function loadDesktop(
   api: ApiAccess,
-  timeoutMs = LOAD_TIMEOUT_MS,
+  options: DesktopLoadOptions = {},
 ): Promise<DesktopState | null> {
   try {
     const response = await api.fetch(PATH, {
       headers: { accept: "application/json" },
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: AbortSignal.timeout(options.timeoutMs ?? LOAD_TIMEOUT_MS),
     });
-    return response.ok ? parse(await response.json()) : null;
+    if (!response.ok) return null;
+    const persistent = parse(await response.json());
+    if (!persistent) return null;
+    const layout = options.session ? loadWindowLayout(options.session) : null;
+    return {
+      ...persistent,
+      windows: layout?.windows ?? [],
+      order: layout?.order ?? [],
+      focused: layout?.focused ?? null,
+    };
   } catch (error) {
     console.error(error);
     return null;
+  }
+}
+
+/** Reads only the layout matching this tab's current account and household. */
+export function loadWindowLayout(
+  session: WindowLayoutSession,
+): Pick<DesktopState, "windows" | "order" | "focused"> {
+  const empty = { windows: [], order: [], focused: null } as const;
+  try {
+    const stored = session.storage.getItem(windowLayoutKey(session));
+    if (!stored) return empty;
+    const value: unknown = JSON.parse(stored);
+    if (!isObject(value)) return empty;
+    if (
+      value["v"] !== 1 ||
+      value["account"] !== session.accountId ||
+      value["household"] !== session.householdId
+    )
+      return empty;
+    const parsed = parse({ ...value, dock: {}, preferences: {} });
+    if (!parsed) return empty;
+    return {
+      windows: parsed.windows,
+      order: parsed.order,
+      focused: parsed.focused,
+    };
+  } catch {
+    return empty;
   }
 }
 
@@ -222,9 +288,9 @@ function toWindowState(
   };
 }
 
-/** The current layout as a desktop state, with `base`'s dock and preferences. */
+/** The current tab layout and `base`'s dock and appearance preferences. */
 export function snapshot(windows: Windows, base: DesktopState): DesktopState {
-  const { desktop } = windows;
+  const desktop = windows.layoutDesktop;
   const states = new Map(desktop.windows.map((w) => [w.id, w]));
   const stored: StoredWindow[] = [];
   for (const entry of windows.entries()) {
@@ -255,29 +321,28 @@ export function snapshot(windows: Windows, base: DesktopState): DesktopState {
 export interface PersistenceOptions {
   readonly api: ApiAccess;
   readonly windows: Windows;
-  /** The state as loaded; its dock and preferences are saved along with the windows. */
+  /** The combined state after merging server preferences with this tab's layout. */
   readonly state: DesktopState;
   readonly document: {
     readonly visibilityState: DocumentVisibilityState;
     addEventListener(type: "visibilitychange", cb: () => void): void;
     removeEventListener(type: "visibilitychange", cb: () => void): void;
   };
+  readonly session?: WindowLayoutSession;
+  readonly savePreferences?: boolean;
 }
 
-/**
- * Saves the layout 2 s after the last change and right away when the page is hidden. Every save
- * uses `keepalive`, so one that is running when the page goes away still arrives.
- */
+/** Saves tab layout and account preferences 2 s after changes and on page hide. */
 export class Persistence {
-  /** Compact mode saves only the dock and preferences, never the layout (design D15). */
-  paused = false;
   readonly #options: PersistenceOptions;
   #state: DesktopState;
   /** The last save failed, so the server lacks a change that the next save must carry. */
   #failed = false;
   /** The layout the server has, or the one it is about to get. */
   #saved: string;
+  #savedLayout: string;
   #area: wm.Size;
+  readonly savesPreferences: boolean;
   #timer: ReturnType<typeof setTimeout> | undefined;
   /** Debounced saves run one at a time, so an older layout never lands after a newer one. */
   #running: Promise<void> = Promise.resolve();
@@ -286,7 +351,9 @@ export class Persistence {
     this.#options = options;
     this.#state = options.state;
     this.#saved = this.#body();
+    this.#savedLayout = this.#layoutBody();
     this.#area = options.windows.desktop.area;
+    this.savesPreferences = options.savePreferences ?? true;
   }
 
   /** Starts watching for changes; returns a function that stops it. */
@@ -295,9 +362,8 @@ export class Persistence {
     const unsubscribe = windows.subscribe(() => {
       const { area } = windows.desktop;
       if (area !== this.#area && this.#timer === undefined && !this.#failed) {
-        // A smaller browser window re-clamps the layout; that alone is no reason to store it.
+        // A viewport-only clamp must not replace the tab's unconstrained geometry.
         this.#area = area;
-        this.#saved = this.#body();
         return;
       }
       this.#area = area;
@@ -332,8 +398,21 @@ export class Persistence {
   async save(): Promise<void> {
     clearTimeout(this.#timer);
     this.#timer = undefined;
+    const layout = this.#layoutBody();
+    if (this.#options.session && layout !== this.#savedLayout) {
+      try {
+        this.#options.session.storage.setItem(
+          windowLayoutKey(this.#options.session),
+          layout,
+        );
+        this.#savedLayout = layout;
+      } catch (error) {
+        console.error(error);
+      }
+    }
+
     const body = this.#body();
-    if (body === this.#saved) return;
+    if (!this.savesPreferences || body === this.#saved) return;
     const before = this.#saved;
     this.#saved = body;
     try {
@@ -347,7 +426,7 @@ export class Persistence {
         throw new Error(`${PATH} answered ${String(response.status)}`);
       if (this.#saved === body) this.#failed = false;
     } catch (error) {
-      // Unless a newer save started, the next change tries again.
+      // Unless a newer save started, the next save tries again.
       if (this.#saved === body) {
         this.#saved = before;
         this.#failed = true;
@@ -356,12 +435,27 @@ export class Persistence {
     }
   }
 
-  /** While paused, the saved layout with the current dock and preferences. */
+  /** The server document contains persistent preferences and no tab-scoped windows. */
   #body(): string {
-    if (!this.paused)
-      return JSON.stringify(snapshot(this.#options.windows, this.#state));
-    const { dock, preferences } = this.#state;
-    const saved = JSON.parse(this.#saved) as DesktopState;
-    return JSON.stringify({ ...saved, dock, preferences });
+    return JSON.stringify({
+      ...this.#state,
+      windows: [],
+      order: [],
+      focused: null,
+    });
+  }
+
+  #layoutBody(): string {
+    const { session } = this.#options;
+    const layout = snapshot(this.#options.windows, this.#state);
+    return JSON.stringify({
+      v: 1,
+      ...(session
+        ? { account: session.accountId, household: session.householdId }
+        : {}),
+      windows: layout.windows,
+      order: layout.order,
+      focused: layout.focused,
+    });
   }
 }

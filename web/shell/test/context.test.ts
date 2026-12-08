@@ -49,6 +49,31 @@ function setup() {
 }
 
 describe("module context", () => {
+  it("desktop_geometry_returns_after_narrow_resize", () => {
+    const { windows } = setup();
+    const id = windows.open(files) ?? "";
+    const original = windows.desktop.windows[0]?.rect;
+
+    windows.resizeArea({ width: 500, height: 300 });
+    expect(windows.desktop.windows[0]?.rect.width).toBeLessThan(
+      original?.width ?? 0,
+    );
+
+    windows.resizeArea({ width: 1440, height: 900 });
+    expect(windows.desktop.windows[0]?.rect).toEqual(original);
+
+    windows.setCompact(true);
+    windows.resizeArea({ width: 390, height: 700 });
+    windows.setCompact(false);
+    windows.resizeArea({ width: 700, height: 700 });
+    expect(windows.desktop.windows[0]?.rect.width).toBeLessThan(
+      original?.width ?? 0,
+    );
+    windows.resizeArea({ width: 1440, height: 900 });
+    expect(windows.desktop.windows[0]?.rect).toEqual(original);
+    expect(windows.entries().map((entry) => entry.id)).toEqual([id]);
+  });
+
   it("route_is_module_relative", () => {
     const { windows, contextOf } = setup();
     const deep = windows.open(files, {
