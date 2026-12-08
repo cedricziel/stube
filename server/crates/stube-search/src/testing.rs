@@ -1,6 +1,6 @@
 //! Test doubles for the search service.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Mutex;
 use std::sync::RwLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -57,7 +57,8 @@ impl HouseholdModules for EnabledModules {
 pub(crate) struct Grants {
     permissions: BTreeSet<&'static str>,
     objects: Mutex<BTreeMap<Uuid, bool>>,
-    listing: Mutex<Option<ListedObjects>>,
+    listing: Mutex<VecDeque<ListedObjects>>,
+    list_calls: Mutex<Vec<(String, Option<String>)>>,
     checked: AtomicUsize,
     batch_sizes: Mutex<Vec<usize>>,
 }
@@ -76,7 +77,15 @@ impl Grants {
     }
 
     pub(crate) fn listing(&self, listed: ListedObjects) {
-        *self.listing.lock().unwrap() = Some(listed);
+        self.listings([listed]);
+    }
+
+    pub(crate) fn listings(&self, pages: impl IntoIterator<Item = ListedObjects>) {
+        *self.listing.lock().unwrap() = pages.into_iter().collect();
+    }
+
+    pub(crate) fn list_calls(&self) -> Vec<(String, Option<String>)> {
+        self.list_calls.lock().unwrap().clone()
     }
 
     pub(crate) fn checked(&self) -> usize {
@@ -137,11 +146,15 @@ impl Authz for Grants {
         _: &'a mut HouseholdTx,
         _: &'a Principal,
         _: &'a str,
-        _: &'a str,
-        _: Option<&'a str>,
+        object_type: &'a str,
+        cursor: Option<&'a str>,
         _: u16,
     ) -> BoxFuture<'a, Result<ListedObjects, AuthzError>> {
-        let listed = self.listing.lock().unwrap().take().unwrap_or_default();
+        self.list_calls
+            .lock()
+            .unwrap()
+            .push((object_type.to_owned(), cursor.map(str::to_owned)));
+        let listed = self.listing.lock().unwrap().pop_front().unwrap_or_default();
         Box::pin(async move { Ok(listed) })
     }
 
