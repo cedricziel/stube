@@ -8,7 +8,7 @@ import shutil
 import urllib.request
 from pathlib import Path
 
-ONNX_OPSET = 17
+ONNX_OPSET = 18
 TEXT_QUANTIZATION = "QInt8"
 SOURCES = {
     "clip": {
@@ -63,8 +63,9 @@ VERSIONS = {
     "torchvision": "0.28.0+cpu",
     "numpy": "2.1.3",
     "open_clip_torch": "2.32.0",
-    "transformers": "4.51.3",
-    "huggingface_hub": "0.30.2",
+    "transformers": "5.10.1",
+    "huggingface_hub": "1.9.2",
+    "tokenizers": "0.22.2",
     "onnx": "1.22.0",
     "onnxruntime": "1.21.1",
 }
@@ -175,7 +176,11 @@ def export_siglip(work, output):
             self.model = model
 
         def forward(self, pixel_values):
-            return self.model.get_image_features(pixel_values=pixel_values)
+            outputs = self.model.get_image_features(
+                pixel_values=pixel_values,
+                interpolate_pos_encoding=True,
+            )
+            return outputs.pooler_output
 
     class TextTower(torch.nn.Module):
         def __init__(self):
@@ -183,22 +188,24 @@ def export_siglip(work, output):
             self.model = model
 
         def forward(self, input_ids, attention_mask):
-            return self.model.get_text_features(
+            outputs = self.model.get_text_features(
                 input_ids=input_ids, attention_mask=attention_mask
             )
+            return outputs.pooler_output
 
+    image_tower = ImageTower().eval()
+    text_tower = TextTower().eval()
     torch.onnx.export(
-        ImageTower(),
+        image_tower,
         (torch.zeros(1, 3, 224, 224),),
         output / "siglip2-b16-visual.onnx",
         input_names=["pixel_values"],
         output_names=["embeddings"],
-        dynamic_axes={"pixel_values": {0: "batch"}, "embeddings": {0: "batch"}},
         opset_version=ONNX_OPSET,
         dynamo=False,
     )
     torch.onnx.export(
-        TextTower(),
+        text_tower,
         (torch.ones(1, 64, dtype=torch.long), torch.ones(1, 64, dtype=torch.long)),
         output / "siglip2-b16-textual-fp32.onnx",
         input_names=["input_ids", "attention_mask"],
@@ -212,6 +219,63 @@ def export_siglip(work, output):
         dynamo=False,
     )
     shutil.copyfile(snapshot / "tokenizer.json", output / "siglip2-b16-tokenizer.json")
+    return torch, image_tower, text_tower, snapshot
+
+
+def validate_siglip_reference(torch, image_tower, text_tower, snapshot, output):
+    import numpy as np
+    import onnxruntime as ort
+    from PIL import Image
+    from transformers import AutoImageProcessor
+    from tokenizers import Tokenizer
+
+    image_session = ort.InferenceSession(
+        str(output / "siglip2-b16-visual.onnx"), providers=["CPUExecutionProvider"]
+    )
+    coordinates = np.linspace(0, 255, 224, dtype=np.uint8)
+    horizontal, vertical = np.meshgrid(coordinates, coordinates)
+    image = Image.fromarray(
+        np.stack((horizontal, vertical, (horizontal // 2 + vertical // 2)), axis=-1)
+    )
+    processor = AutoImageProcessor.from_pretrained(snapshot)
+    pixels = processor(images=image, return_tensors="pt").pixel_values
+    with torch.no_grad():
+        image_reference = image_tower(pixels).cpu().numpy()
+    image_actual = image_session.run(None, {"pixel_values": pixels.numpy()})[0]
+    np.testing.assert_allclose(image_actual, image_reference, rtol=1e-4, atol=1e-5)
+
+    tokenizer = Tokenizer.from_file(str(snapshot / "tokenizer.json"))
+    encodings = [
+        tokenizer.encode("a red car on a quiet road"),
+        tokenizer.encode("two dogs playing in green grass"),
+    ]
+    for encoding in encodings:
+        encoding.truncate(64)
+        encoding.pad(64)
+    input_ids = torch.tensor([encoding.ids for encoding in encodings], dtype=torch.int64)
+    attention_mask = torch.tensor(
+        [encoding.attention_mask for encoding in encodings], dtype=torch.int64
+    )
+    with torch.no_grad():
+        text_reference = text_tower(input_ids, attention_mask).cpu().numpy()
+    text_session = ort.InferenceSession(
+        str(output / "siglip2-b16-textual.onnx"), providers=["CPUExecutionProvider"]
+    )
+    text_actual = text_session.run(
+        None,
+        {"input_ids": input_ids.numpy(), "attention_mask": attention_mask.numpy()},
+    )[0]
+
+    def normalize_embeddings(values):
+        return values / np.linalg.norm(values, axis=-1, keepdims=True)
+
+    text_similarity = np.sum(
+        normalize_embeddings(text_actual) * normalize_embeddings(text_reference), axis=-1
+    )
+    if np.any(text_similarity < 0.99):
+        raise AssertionError(
+            f"quantized SigLIP text embeddings disagree with the reference: {text_similarity}"
+        )
 
 
 def quantize_text(output):
@@ -328,8 +392,9 @@ def export(output):
     work = output / ".work"
     work.mkdir(exist_ok=True)
     export_clip(work, output)
-    export_siglip(work, output)
+    siglip_reference = export_siglip(work, output)
     quantize_text(output)
+    validate_siglip_reference(*siglip_reference, output)
     write_licenses(work, output)
     validate_exports(output)
     names = {

@@ -16,8 +16,8 @@ class ExportConfigTests(unittest.TestCase):
         for source in ml_export.SOURCES.values():
             self.assertRegex(source["revision"], r"^[0-9a-f]{40}$")
 
-    def test_export_uses_opset_17_and_int8_text_towers(self):
-        self.assertEqual(ml_export.ONNX_OPSET, 17)
+    def test_export_uses_opset_18_and_int8_text_towers(self):
+        self.assertEqual(ml_export.ONNX_OPSET, 18)
         self.assertEqual(ml_export.TEXT_QUANTIZATION, "QInt8")
 
     def test_requirements_match_exporter_version_pins(self):
@@ -55,7 +55,7 @@ class ExportConfigTests(unittest.TestCase):
             ml_export.write_metadata(output)
 
             metadata = json.loads((output / "artifacts.json").read_text())
-            self.assertEqual(metadata["opset"], 17)
+            self.assertEqual(metadata["opset"], 18)
             self.assertEqual(metadata["text_quantization"], "QInt8")
             self.assertEqual(
                 metadata["artifacts"],

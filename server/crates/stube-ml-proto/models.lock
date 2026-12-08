@@ -18,11 +18,11 @@ memory_estimate_mib = 900
 profiles = ["default"]
 source = "https://huggingface.co/laion/CLIP-ViT-B-32-xlm-roberta-base-laion5B-s13B-b90k/tree/506d40eb551f4801a1c27fc20a31c7b8f590deda"
 files = [
-  { name = "visual.onnx",    url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/clip-xlmr-b32-visual.onnx", size = 351781429, sha256 = "52d072aa2bc3fae0dc964254ff687237bbef8c068d58406875647907d08a845b" },
-  { name = "textual.onnx",   url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/clip-xlmr-b32-textual.onnx", size = 279168022, sha256 = "d6ad5bfb5d808911ef8989ab948c40bdf45bff196131b65fc17be33d566af722" },
-  { name = "tokenizer.json", url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/clip-xlmr-b32-tokenizer.json", size = 9096718, sha256 = "a898ea75433890f6610f4e470b8ebeb0c21dce5c8dd61f892eb09eb5919d2e2c" },
-  { name = "LICENSE",        url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/clip-xlmr-b32-LICENSE", size = 1229, sha256 = "4a5b4f13ea4792a8211a69f32d2b460b6d520e57cd23c6301e707c76a6e97a55" },
-  { name = "NOTICE",         url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/clip-xlmr-b32-NOTICE", size = 413, sha256 = "bb7d0e2535bb63a5aa708b4c4fb0532d255fa8a8e559133ab16ed8ddb2e2531b" },
+  { name = "visual.onnx",    url = "https://github.com/cedricziel/stube/releases/download/models-2027.2/clip-xlmr-b32-visual.onnx", size = 351781430, sha256 = "76ccbbcf835823dee3bebf5b4c39e793216564286fb225297652f7a570d055ba" },
+  { name = "textual.onnx",   url = "https://github.com/cedricziel/stube/releases/download/models-2027.2/clip-xlmr-b32-textual.onnx", size = 279104527, sha256 = "ee6df808601f4e61f20fe05e8cf13fb23e0cc6c2d1d9d1a13d910117740207ef" },
+  { name = "tokenizer.json", url = "https://github.com/cedricziel/stube/releases/download/models-2027.2/clip-xlmr-b32-tokenizer.json", size = 9096718, sha256 = "a898ea75433890f6610f4e470b8ebeb0c21dce5c8dd61f892eb09eb5919d2e2c" },
+  { name = "LICENSE",        url = "https://github.com/cedricziel/stube/releases/download/models-2027.2/clip-xlmr-b32-LICENSE", size = 1229, sha256 = "4a5b4f13ea4792a8211a69f32d2b460b6d520e57cd23c6301e707c76a6e97a55" },
+  { name = "NOTICE",         url = "https://github.com/cedricziel/stube/releases/download/models-2027.2/clip-xlmr-b32-NOTICE", size = 413, sha256 = "b7f64a6fe5fdc5f4a5f93b299b840ff230b34ebc3424da95f79d6699623250ad" },
 ]
 
 [[model]]
@@ -40,11 +40,11 @@ memory_estimate_mib = 1200
 profiles = ["quality"]
 source = "https://huggingface.co/google/siglip2-base-patch16-224/tree/75de2d55ec2d0b4efc50b3e9ad70dba96a7b2fa2"
 files = [
-  { name = "visual.onnx",    url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/siglip2-b16-visual.onnx", size = 371783477, sha256 = "7beaccf98755b3e3c950129ea94918e7937bf42ffd86119fb07f789daf58da67" },
-  { name = "textual.onnx",   url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/siglip2-b16-textual.onnx", size = 283104919, sha256 = "3ded28ee8dc1e54fc4bb3f750c92eb4d9a8d270a89af1dd024f45f2ec20e45a7" },
-  { name = "tokenizer.json", url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/siglip2-b16-tokenizer.json", size = 34363039, sha256 = "cb9140fae3ac5122c972d37adf83e1248471a38147ad76f8215c8872c6fd8322" },
-  { name = "LICENSE",        url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/siglip2-b16-LICENSE", size = 11356, sha256 = "43070e2d4e532684de521b885f385d0841030efa2b1a20bafb76133a5e1379c1" },
-  { name = "NOTICE",         url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/siglip2-b16-NOTICE", size = 398, sha256 = "eecf6968eaff06db2a8e8d17bed077611b4b86c304599cb019bfacc15d651cc9" },
+  { name = "visual.onnx",    url = "https://github.com/cedricziel/stube/releases/download/models-2027.2/siglip2-b16-visual.onnx", size = 371776361, sha256 = "8d15f43bbdc585650046de336638066412c4f4d8ecb003fd9a7d0aab79003299" },
+  { name = "textual.onnx",   url = "https://github.com/cedricziel/stube/releases/download/models-2027.2/siglip2-b16-textual.onnx", size = 283087143, sha256 = "9033f8e1c025a085220b8c413096385b3d16cdeb73367e1f841ddae5644e076c" },
+  { name = "tokenizer.json", url = "https://github.com/cedricziel/stube/releases/download/models-2027.2/siglip2-b16-tokenizer.json", size = 34363039, sha256 = "cb9140fae3ac5122c972d37adf83e1248471a38147ad76f8215c8872c6fd8322" },
+  { name = "LICENSE",        url = "https://github.com/cedricziel/stube/releases/download/models-2027.2/siglip2-b16-LICENSE", size = 11356, sha256 = "43070e2d4e532684de521b885f385d0841030efa2b1a20bafb76133a5e1379c1" },
+  { name = "NOTICE",         url = "https://github.com/cedricziel/stube/releases/download/models-2027.2/siglip2-b16-NOTICE", size = 398, sha256 = "13677302e843dc10160e1f534753d7aad355335c0a4838de64013d4b76c3aad8" },
 ]
 
 [[model]]
