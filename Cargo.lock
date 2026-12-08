@@ -4348,8 +4348,10 @@ dependencies = [
  "serde_json",
  "sqlx",
  "stube-db",
+ "stube-jobs",
  "stube-sdk",
  "thiserror 2.0.21",
+ "time",
  "tokio",
  "uuid",
 ]
