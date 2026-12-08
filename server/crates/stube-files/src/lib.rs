@@ -13,6 +13,7 @@ pub mod names;
 pub mod nodes;
 pub mod purge;
 pub mod resolvers;
+pub mod settings;
 pub mod spaces;
 pub mod trash;
 pub mod tree;
@@ -20,7 +21,7 @@ pub mod uploads;
 
 use std::sync::Arc;
 
-use stube_sdk::jobs::JobKind;
+use stube_sdk::jobs::{JobKind, RecurringJob};
 use stube_sdk::surface::ClientSurface;
 use stube_sdk::{
     BoxFuture, Capability, Contributions, Manifest, Migration, Module, ModuleCtx, ModuleError,
@@ -112,7 +113,16 @@ impl Module for Files {
                 .share_target("*/*", "/files/save"),
         );
         contributions.add(stube_web_embed::bundle!("web/dist"));
+        contributions.add(settings::schema());
         contributions.add(JobKind::new(purge::PURGE_KIND, Arc::new(purge::PurgeJob)));
+        contributions.add(JobKind::new(
+            purge::RETENTION_KIND,
+            Arc::new(purge::RetentionJob),
+        ));
+        contributions.add(
+            RecurringJob::new(purge::RETENTION_KIND, purge::RETENTION_KIND, "0 3 * * *")
+                .per_household(),
+        );
         Ok(())
     }
 

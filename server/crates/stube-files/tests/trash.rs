@@ -1,12 +1,12 @@
-//! Trash, restore and purge (files tasks 11.1 to 11.3, design D9).
+//! Trash, restore and purge (files tasks 11.1 to 11.4, design D9).
 
 pub mod common;
 
 use std::sync::Arc;
 
 use common::{
-    FakeJobs, Storage, account_of, app, begin, call, context, context_with_services, grant, home,
-    household, linked_file, linked_folder, member, migrated, space as new_space,
+    FakeJobs, FixedSettings, Storage, account_of, app, begin, call, context, context_with_services,
+    grant, home, household, linked_file, linked_folder, member, migrated, space as new_space,
 };
 use http::{Method, StatusCode};
 use stube_files::purge::PurgeRequest;
@@ -702,6 +702,7 @@ async fn empty_trash_of_20000_nodes_returns_202_and_hides_items() {
         db.db(),
         Arc::new(common::FakeBlobs::default()),
         serde_json::Value::Null,
+        Arc::new(FixedSettings::default()),
         jobs.clone(),
     );
     let (space, root) = home(&ctx, &alice).await;
@@ -1056,6 +1057,7 @@ async fn purge_job_resumes_after_crash() {
         db.db(),
         storage.handle(),
         serde_json::Value::Null,
+        Arc::new(FixedSettings::default()),
         Arc::new(FakeJobs::default()),
     );
     let (space, root) = home(&ctx, &alice).await;
@@ -1136,4 +1138,92 @@ async fn purge_job_resumes_after_crash() {
             .unwrap()
     };
     assert_eq!(left, 0, "the resumed job deleted the whole subtree");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn item_older_than_retention_is_purged() {
+    let db = migrated().await;
+    let h = household(db.db(), "A").await;
+    let alice = member(db.db(), h, "member").await;
+    let storage = Storage::unlimited(db.db());
+    let jobs = Arc::new(FakeJobs::default());
+    // Seven days, not the 30-day default: a hard-coded cutoff would keep the old item.
+    let ctx = context_with_services(
+        db.db(),
+        storage.handle(),
+        serde_json::Value::Null,
+        Arc::new(FixedSettings {
+            household: serde_json::json!({"trash_retention_days": 7}),
+        }),
+        jobs.clone(),
+    );
+    let (space, root) = home(&ctx, &alice).await;
+    let (old, fresh) = {
+        let mut tx = begin(db.db(), h).await;
+        let old = linked_file(&mut tx, &alice, space, root, "old.txt").await;
+        let fresh = linked_file(&mut tx, &alice, space, root, "fresh.txt").await;
+        tx.commit().await.unwrap();
+        (old, fresh)
+    };
+    let app = app(&db, ctx.clone(), alice, "test");
+    for id in [old, fresh] {
+        let (status, _) = call(
+            app.clone(),
+            Method::DELETE,
+            &format!("/api/files/v1/nodes/{id}"),
+            "test",
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+    }
+    {
+        let mut tx = begin(db.db(), h).await;
+        sqlx::query(
+            "UPDATE m_files.nodes SET trashed_at = now() - interval '8 days' WHERE id = $1",
+        )
+        .bind(old)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+    let scope = TxScope::for_job(h, stube_files::purge::RETENTION_KIND);
+
+    stube_files::purge::expire(&ctx, &scope).await.unwrap();
+    assert!(
+        jobs.enqueued()
+            .iter()
+            .any(|request| request.kind == stube_files::purge::PURGE_KIND),
+        "the retention run enqueues a purge"
+    );
+    let request = PurgeRequest::default();
+    for _ in 0..5 {
+        if stube_files::purge::purge_step(&ctx, &scope, &request)
+            .await
+            .unwrap()
+        {
+            break;
+        }
+    }
+    let (gone, kept): (i64, i64) = {
+        let mut tx = begin(db.db(), h).await;
+        let gone = sqlx::query_scalar("SELECT count(*) FROM m_files.nodes WHERE id = $1")
+            .bind(old)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+        let kept = sqlx::query_scalar(
+            "SELECT count(*) FROM m_files.nodes WHERE id = $1 AND trashed_at IS NOT NULL",
+        )
+        .bind(fresh)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        (gone, kept)
+    };
+    assert_eq!(gone, 0, "the item past the seven-day retention is purged");
+    assert_eq!(kept, 1, "the item inside it stays in the trash");
 }

@@ -29,6 +29,7 @@ use stube_sdk::jobs::{EnqueueRequest, JobError, JobId, Jobs, ScheduleId, Schedul
 use stube_sdk::principal::{Jti, PrincipalKind, Role, Scopes};
 use stube_sdk::scope::{HouseholdTx, TxScope, TxSource};
 use stube_sdk::sealer::{DerivedKey, KeyOps, SealError, Sealer};
+use stube_sdk::settings::{EffectiveSettings, Settings};
 use stube_sdk::{
     AccountId, Authz, BlobError, BlobHash, BlobMeta, BlobRead, Blobs, BoxFuture, ByteRange,
     ByteStream, Capability, Content, ContentRead, GlobalId, Grant, HouseholdId, Manifest, Module,
@@ -225,7 +226,13 @@ pub fn context_with_section(
     blobs: Arc<dyn Blobs>,
     section: serde_json::Value,
 ) -> ModuleCtx {
-    context_with_services(db, blobs, section, Arc::new(FakeJobs::default()))
+    context_with_services(
+        db,
+        blobs,
+        section,
+        Arc::new(FixedSettings::default()),
+        Arc::new(FakeJobs::default()),
+    )
 }
 
 /// [`context_with_section`] with the settings and jobs services a job reads.
@@ -234,6 +241,7 @@ pub fn context_with_services(
     db: &Db,
     blobs: Arc<dyn Blobs>,
     section: serde_json::Value,
+    settings: Arc<dyn Settings>,
     jobs: Arc<dyn Jobs>,
 ) -> ModuleCtx {
     let manifest: Manifest = stube_files::Files.manifest();
@@ -266,6 +274,7 @@ pub fn context_with_services(
     .sealer(Arc::new(PlainSealer))
     .household_modules(Arc::new(AllModules))
     .cursors(Arc::new(stube_gateway::SealedCursors::new(sealer())))
+    .settings(settings)
     .build()
     .unwrap()
 }
@@ -289,6 +298,21 @@ impl Default for MemoryInstanceSettings {
             )
             .unwrap(),
             value: std::sync::Mutex::new(serde_json::Value::Null),
+        }
+    }
+}
+
+/// The effective settings every test context reports until a test asks otherwise.
+#[derive(Debug, Clone)]
+pub struct FixedSettings {
+    /// The household document.
+    pub household: serde_json::Value,
+}
+
+impl Default for FixedSettings {
+    fn default() -> Self {
+        Self {
+            household: serde_json::json!({"trash_retention_days": stube_files::settings::DEFAULT_RETENTION_DAYS}),
         }
     }
 }
@@ -337,6 +361,20 @@ impl stube_sdk::InstanceSettings for MemoryInstanceSettings {
                 .map_err(Problem::validation)?;
             *self.value.lock().unwrap() = document.clone();
             Ok(document)
+        })
+    }
+}
+
+impl Settings for FixedSettings {
+    fn effective<'a>(
+        &'a self,
+        _: &'a TxScope,
+    ) -> BoxFuture<'a, Result<EffectiveSettings, Problem>> {
+        Box::pin(async {
+            Ok(EffectiveSettings {
+                household: self.household.clone(),
+                account: serde_json::json!({}),
+            })
         })
     }
 }

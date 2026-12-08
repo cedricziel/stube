@@ -1,7 +1,7 @@
 //! The Files web UI is contributed as a `WebBundle` (files task 28.4).
 
 use stube_sdk::contributions::collect;
-use stube_sdk::jobs::JobKind;
+use stube_sdk::jobs::{JobKind, RecurringJob};
 use stube_sdk::web::WebBundle;
 use stube_sdk::{
     Capability, Contributions, Manifest, Module, ModuleError, ModulesConfig, Registry, Validators,
@@ -63,7 +63,7 @@ fn contributes_the_files_web_bundle() {
 }
 
 #[test]
-fn contributes_the_purge_job() {
+fn contributes_the_purge_and_retention_jobs() {
     let mut registry = Registry::default();
     registry.provide(Capability::Db);
     registry.provide(Capability::Authz);
@@ -84,4 +84,14 @@ fn contributes_the_purge_job() {
         .map(|(module, kind)| (module, kind.kind.as_str()))
         .collect();
     assert!(kinds.contains(&("files", stube_files::purge::PURGE_KIND)));
+    assert!(kinds.contains(&("files", stube_files::purge::RETENTION_KIND)));
+
+    let recurring: Vec<_> = collected.contributions.get::<RecurringJob>().collect();
+    assert_eq!(recurring.len(), 1, "one module schedule");
+    let (module, job) = recurring[0];
+    assert_eq!(module, "files");
+    assert_eq!(job.kind, stube_files::purge::RETENTION_KIND);
+    assert!(job.per_household, "the schedule fans out per household");
+    assert_eq!(job.payload, "{}");
+    assert_eq!(job.cron, "0 3 * * *");
 }

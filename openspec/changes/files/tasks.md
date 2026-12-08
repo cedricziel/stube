@@ -89,7 +89,7 @@ Requires: jobs-and-events group 6 ("Recurring jobs"), files group 34 ("Core: wri
 - [x] 11.1 Implement `DELETE /nodes/{id}` to trash and the trash listing; prove with `trashed_folder_hides_descendants`, `space_root_is_not_trashable`, `trash_without_delete_is_forbidden` and `trash_listing_filters_by_view`
 - [x] 11.2 Implement restore (original parent, fallback to root, `rename` default); prove with `restore_returns_to_original_folder`, `restore_falls_back_to_space_root`, `restore_renames_on_conflict` and `restore_retry_with_same_key_restores_once`
 - [x] 11.3 Implement permanent delete and empty trash (`files.purge`, `remove_object`, blob release, `purging` flag); prove with `permanent_delete_revokes_share_links`, `empty_trash_of_20000_nodes_returns_202_and_hides_items` and `purge_job_resumes_after_crash`
-- [ ] 11.4 Implement the `files.trash-retention` recurring job and the setting; prove with `item_older_than_retention_is_purged` and `member_cannot_patch_retention`
+- [x] 11.4 Implement the `files.trash-retention` recurring job and the setting; prove with `item_older_than_retention_is_purged` and `member_cannot_patch_retention`
 
 ## 12. Events and snapshot source
 

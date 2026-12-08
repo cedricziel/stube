@@ -47,6 +47,22 @@ impl Module for Notes {
     }
 }
 
+/// The Files module's household settings schema, contributed without its services.
+struct FilesSettings;
+
+impl Module for FilesSettings {
+    fn manifest(&self) -> Manifest {
+        Manifest::new("files", "0.1.0")
+            .contract("^1")
+            .default_enabled(true)
+    }
+
+    fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
+        contributions.add(stube_files::settings::schema());
+        Ok(())
+    }
+}
+
 /// A module with a settings schema, off for households that have not chosen.
 struct Tasks;
 
@@ -179,6 +195,7 @@ fn api(db: &stube_db::Db, tokens: Tokens) -> Router {
         .unwrap();
     registry.register(Box::new(Notes)).unwrap();
     registry.register(Box::new(Tasks)).unwrap();
+    registry.register(Box::new(FilesSettings)).unwrap();
     let order = registry.resolve(&ModulesConfig::default()).unwrap();
     let mut validators = Validators::new();
     stube_gateway::register_validators(&mut validators);
@@ -254,7 +271,11 @@ fn store(db: &stube_db::Db) -> Arc<stube_db::household_modules::HouseholdModules
         };
     Arc::new(stube_db::household_modules::HouseholdModulesStore::new(
         db.clone(),
-        [availability("notes", true), availability("tasks", false)],
+        [
+            availability("notes", true),
+            availability("tasks", false),
+            availability("files", true),
+        ],
     ))
 }
 
@@ -455,6 +476,35 @@ async fn member_cannot_patch_household_settings() {
     assert_eq!(answer.problem(), "urn:stube:problem:forbidden");
     let read = send(&fx, Method::GET, "/api/v1/settings/notes", "bob", &[], None).await;
     assert_eq!(read.json()["household"]["week_start"], "monday");
+}
+
+#[tokio::test]
+async fn member_cannot_patch_retention() {
+    let fx = fixture().await;
+
+    let answer = send(
+        &fx,
+        Method::PATCH,
+        "/api/v1/settings/files/household",
+        "bob",
+        &[],
+        Some(json!({"trash_retention_days": 7})),
+    )
+    .await;
+
+    assert_eq!(answer.status, StatusCode::FORBIDDEN, "{}", answer.body);
+    assert_eq!(answer.problem(), "urn:stube:problem:forbidden");
+    let read = send(
+        &fx,
+        Method::GET,
+        "/api/v1/settings/files",
+        "alice",
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(read.status, StatusCode::OK, "{}", read.body);
+    assert_eq!(read.json()["household"]["trash_retention_days"], 30);
 }
 
 #[tokio::test]

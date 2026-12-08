@@ -25,9 +25,6 @@ use crate::nodes::{allow, item_in, node_id, row, subtree_height};
 use crate::spaces::root_of;
 use crate::tree::{AuthzView, Chain, Kind, OnConflict, Resolved, ViewCheck, resolve_name};
 
-/// The household's default retention until the settings service lands.
-pub const DEFAULT_RETENTION_DAYS: i64 = 30;
-
 /// One trashed node as `GET /spaces/{id}/trash` returns it.
 #[derive(Debug, Serialize)]
 pub struct TrashItem {
@@ -207,8 +204,11 @@ pub async fn list(
         return Err(Problem::core(CoreProblem::Forbidden));
     }
     let scope = TxScope::from_principal(principal)?;
+    // Read the settings before the listing opens its transaction: the settings service
+    // opens its own, and holding two connections per request would exhaust the pool.
+    let retention = crate::settings::retention_days_or_default(ctx, &scope).await;
     let mut tx = ctx.begin(&scope).await?;
-    let page = list_in(ctx, &mut tx, principal, space, page).await?;
+    let page = list_in(ctx, &mut tx, principal, space, page, retention).await?;
     tx.commit().await?;
     Ok(page)
 }
@@ -219,6 +219,7 @@ async fn list_in(
     principal: &stube_sdk::Principal,
     space: Uuid,
     page: &PageRequest,
+    retention: i64,
 ) -> Result<Page<TrashItem>, Problem> {
     let root = root_of(tx, space).await?;
     let authz = ctx.authz()?;
@@ -295,7 +296,7 @@ async fn list_in(
             continue;
         }
         let original_path = original_path(tx, node.3, &view).await?;
-        let purge_at = trash.1 + Duration::days(DEFAULT_RETENTION_DAYS);
+        let purge_at = trash.1 + Duration::days(retention);
         items.push(TrashItem {
             node: NodeItem::from_row(node)?,
             original_path,
