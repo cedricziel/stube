@@ -108,19 +108,21 @@ pub fn read<R: Read + Seek>(source: &mut R) -> Result<(TrackTags, AudioProps), T
     let mut allocation = GlobalOptions::new();
     allocation.allocation_limit(MAX_ALLOCATION);
     apply_global_options(allocation);
-    let seekable_input_required = crate::normalise::mp4_moov_after_mdat(source);
-    let has_flac_after_id3 = flac_after_id3(source)?;
-    let file_start = if has_flac_after_id3 {
-        source.stream_position().map_err(|_| TagReadError)?
-    } else {
-        source.seek(SeekFrom::Start(0)).map_err(|_| TagReadError)?;
-        0
-    };
-    let synced_lyrics = read_synced_lyrics(source);
     let mut budgeted = AggregateReader {
         inner: &mut *source,
         remaining: MAX_METADATA_BYTES,
     };
+    let seekable_input_required = crate::normalise::mp4_moov_after_mdat(&mut budgeted);
+    let has_flac_after_id3 = flac_after_id3(&mut budgeted)?;
+    let file_start = if has_flac_after_id3 {
+        budgeted.stream_position().map_err(|_| TagReadError)?
+    } else {
+        budgeted
+            .seek(SeekFrom::Start(0))
+            .map_err(|_| TagReadError)?;
+        0
+    };
+    let synced_lyrics = read_synced_lyrics(&mut budgeted);
     budgeted
         .seek(SeekFrom::Start(file_start))
         .map_err(|_| TagReadError)?;
@@ -140,6 +142,7 @@ pub fn read<R: Read + Seek>(source: &mut R) -> Result<(TrackTags, AudioProps), T
     let mut tags = tags;
     tags.synced_lyrics = synced_lyrics.or(tags.synced_lyrics);
     drop(tagged);
+    drop(budgeted);
     source
         .seek(SeekFrom::Start(file_start))
         .map_err(|_| TagReadError)?;
@@ -587,7 +590,7 @@ fn syncsafe_size(bytes: &[u8]) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
-    use std::io::Cursor;
+    use std::io::{Cursor, Read, Seek, SeekFrom};
 
     use crate::{config::MusicConfig, normalise::normalize};
     use lofty::{
@@ -599,6 +602,25 @@ mod tests {
     use super::{TrackTags, extract_tags, read};
 
     const PICTURE_LIMIT: usize = 20 * 1024 * 1024;
+
+    struct CountingCursor {
+        inner: Cursor<Vec<u8>>,
+        bytes_read: usize,
+    }
+
+    impl Read for CountingCursor {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            let read = self.inner.read(buffer)?;
+            self.bytes_read += read;
+            Ok(read)
+        }
+    }
+
+    impl Seek for CountingCursor {
+        fn seek(&mut self, position: SeekFrom) -> std::io::Result<u64> {
+            self.inner.seek(position)
+        }
+    }
 
     fn parse(bytes: &[u8]) -> Result<(TrackTags, super::AudioProps), super::TagReadError> {
         read(&mut Cursor::new(bytes))
@@ -826,6 +848,24 @@ mod tests {
             super::values(&[&preferred], ItemKey::TrackArtists),
             ["Alice", "", "Carol"]
         );
+    }
+
+    #[test]
+    fn mp4_atom_scan_counts_toward_metadata_read_budget() {
+        let atom_count = super::MAX_METADATA_BYTES / 8 + 1;
+        let mut bytes = vec![0; atom_count * 8];
+        for atom in bytes.chunks_exact_mut(8) {
+            atom[..4].copy_from_slice(&8_u32.to_be_bytes());
+            atom[4..].copy_from_slice(b"free");
+        }
+        let mut source = CountingCursor {
+            inner: Cursor::new(bytes),
+            bytes_read: 0,
+        };
+
+        let _ = read(&mut source);
+
+        assert!(source.bytes_read <= super::MAX_METADATA_BYTES);
     }
 
     #[test]
