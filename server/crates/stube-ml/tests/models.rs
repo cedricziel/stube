@@ -110,8 +110,13 @@ fn tiny_models_load_and_verify() {
             "{}",
             model.key
         );
+        assert!(
+            model.files.iter().map(|file| file.size).sum::<u64>() < 200_000,
+            "{} exceeds the tiny-model size limit",
+            model.key
+        );
         for file in &model.files {
-            let path = root.join(model.key.id()).join(&file.name);
+            let path = ModelSet::model_file(&root, &model.key, &file.name);
             if path
                 .extension()
                 .is_some_and(|extension| extension.to_string_lossy().eq_ignore_ascii_case("onnx"))
