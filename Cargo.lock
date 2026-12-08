@@ -4590,6 +4590,7 @@ dependencies = [
  "stube-search",
  "tokio",
  "tracing",
+ "unicode-normalization",
  "uuid",
 ]
 
