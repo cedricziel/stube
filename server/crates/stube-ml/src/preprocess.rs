@@ -178,7 +178,7 @@ mod tests {
     fn bomb_rejected_before_decode() {
         let png_header = [
             137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0x75, 0x30, 0, 0,
-            0x75, 0x30, 8, 2, 0, 0, 0,
+            0x75, 0x30, 8, 2, 0, 0, 0, 0xe9, 0x45, 0x6f, 0xed,
         ];
 
         assert_eq!(
