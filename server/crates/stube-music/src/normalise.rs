@@ -50,25 +50,16 @@ pub fn normalize(mut tags: TrackTags, config: &MusicConfig) -> TrackTags {
         .into_iter()
         .filter_map(|(key, value)| Some((clean(Some(key), 1024)?, clean(Some(value), 1024)?)))
         .collect();
-    if tags.artists.is_empty() || (tags.artists.len() == 1 && !config.artist_separators.is_empty())
-    {
-        tags.artists = tags
-            .artist_credit
-            .as_deref()
-            .or_else(|| tags.artists.first().map(String::as_str))
-            .map(|credit| split_credit(credit, &config.artist_separators))
-            .unwrap_or_default();
-    }
-    if tags.album_artists.is_empty()
-        || (tags.album_artists.len() == 1 && !config.artist_separators.is_empty())
-    {
-        tags.album_artists = tags
-            .album_artist_credit
-            .as_deref()
-            .or_else(|| tags.album_artists.first().map(String::as_str))
-            .map(|credit| split_credit(credit, &config.artist_separators))
-            .unwrap_or_default();
-    }
+    normalize_artist_names(
+        &mut tags.artists,
+        tags.artist_credit.as_deref(),
+        &config.artist_separators,
+    );
+    normalize_artist_names(
+        &mut tags.album_artists,
+        tags.album_artist_credit.as_deref(),
+        &config.artist_separators,
+    );
     if !artist_positions_preserved || tags.mbid_artists.len() != tags.artists.len() {
         tags.mbid_artists.clear();
     }
@@ -107,6 +98,19 @@ pub fn normalize(mut tags: TrackTags, config: &MusicConfig) -> TrackTags {
         tags.synced_lyrics = tags.lyrics.take();
     }
     tags
+}
+
+fn normalize_artist_names(names: &mut Vec<String>, credit: Option<&str>, separators: &[String]) {
+    if names.is_empty() {
+        *names = credit
+            .map(|credit| split_credit(credit, separators))
+            .unwrap_or_default();
+    } else if names.len() == 1
+        && !separators.is_empty()
+        && credit == names.first().map(String::as_str)
+    {
+        *names = split_credit(&names[0], separators);
+    }
 }
 
 /// Moves a leading ignored article to the end of a display sort name.
@@ -344,6 +348,26 @@ mod tests {
     }
 
     #[test]
+    fn configured_separator_preserves_explicit_single_artist_name() {
+        let tags = TrackTags {
+            artist_credit: Some("Display Credit".to_owned()),
+            artists: vec!["Canonical Name".to_owned()],
+            album_artist_credit: Some("Display Album Credit".to_owned()),
+            album_artists: vec!["Canonical Album Name".to_owned()],
+            ..TrackTags::default()
+        };
+        let config = MusicConfig {
+            artist_separators: vec![";".to_owned()],
+            ..MusicConfig::default()
+        };
+
+        let result = normalize(tags, &config);
+
+        assert_eq!(result.artists, ["Canonical Name"]);
+        assert_eq!(result.album_artists, ["Canonical Album Name"]);
+    }
+
+    #[test]
     fn configured_separator_splits_a_reader_populated_single_album_artist() {
         let credit = "Santana feat. Rob Thomas";
         let tags = TrackTags {
@@ -423,10 +447,20 @@ mod tests {
                 "\u{0001}".to_owned(),
                 "Carol\0Dave".to_owned(),
             ],
+            album_artists: vec![
+                "First Album Artist".to_owned(),
+                "\u{0001}".to_owned(),
+                "Second\0Third Album Artist".to_owned(),
+            ],
             mbid_artists: vec![
                 "11111111-1111-4111-8111-111111111111".to_owned(),
                 "22222222-2222-4222-8222-222222222222".to_owned(),
                 "33333333-3333-4333-8333-333333333333".to_owned(),
+            ],
+            mbid_album_artists: vec![
+                "44444444-4444-4444-8444-444444444444".to_owned(),
+                "55555555-5555-4555-8555-555555555555".to_owned(),
+                "66666666-6666-4666-8666-666666666666".to_owned(),
             ],
             ..TrackTags::default()
         };
@@ -435,6 +469,11 @@ mod tests {
 
         assert_eq!(result.artists, ["Alice", "Carol", "Dave"]);
         assert_eq!(result.mbid_artists, Vec::<String>::new());
+        assert_eq!(
+            result.album_artists,
+            ["First Album Artist", "Second", "Third Album Artist"]
+        );
+        assert_eq!(result.mbid_album_artists, Vec::<String>::new());
     }
 
     #[test]
