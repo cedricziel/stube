@@ -73,6 +73,8 @@ pub struct AudioProps {
     pub sample_rate: Option<u32>,
     pub bit_depth: Option<u8>,
     pub channels: Option<u8>,
+    /// Whether MP4 playback needs a seekable input because `moov` follows `mdat`.
+    pub seekable_input_required: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -88,6 +90,7 @@ pub fn read<R: Read + Seek>(source: &mut R) -> Result<(TrackTags, AudioProps), T
     let mut allocation = GlobalOptions::new();
     allocation.allocation_limit(MAX_ALLOCATION);
     apply_global_options(allocation);
+    let seekable_input_required = crate::normalise::mp4_moov_after_mdat(source);
     let options = ParseOptions::new();
     let has_flac_after_id3 = flac_after_id3(source)?;
     let probe = if has_flac_after_id3 {
@@ -188,6 +191,7 @@ pub fn read<R: Read + Seek>(source: &mut R) -> Result<(TrackTags, AudioProps), T
         sample_rate: props.sample_rate(),
         bit_depth: props.bit_depth(),
         channels: props.channels(),
+        seekable_input_required,
     };
     Ok((tags, audio))
 }
