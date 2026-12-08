@@ -209,13 +209,15 @@ mod tests {
     impl Fixture {
         /// The service, granting `permissions` on the household.
         fn service(&self, permissions: &[&'static str]) -> SearchService {
+            let contributions = contributions();
             SearchService::new(
                 self.test_db.db().clone(),
                 Arc::new(KindRegistry::default()),
-                &contributions(),
+                &contributions,
                 &SharedMetrics::default(),
                 &SearchConfig::default(),
                 Arc::new(Grants::allowing(permissions)),
+                Arc::new(crate::testing::EnabledModules::for_sources(&contributions)),
             )
         }
 
