@@ -2,6 +2,7 @@
 library;
 
 export 'src/discovery.dart';
+export 'src/oauth_client.dart';
 export 'src/openid_metadata.dart';
 export 'src/server.dart';
 export 'src/server_info.dart';
