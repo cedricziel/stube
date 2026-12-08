@@ -103,15 +103,19 @@ impl ScanPayload {
         Self { mount, dir: None }
     }
 
-    /// The enqueue request, deduplicated per attachment and directory.
+    /// The enqueue request, deduplicated per attachment and scope; a directory named `*`
+    /// must not share the full scan's key.
     #[must_use]
     pub fn request(&self) -> EnqueueRequest {
-        let dir = self.dir.as_deref().unwrap_or("*");
+        let scope = match self.dir.as_deref() {
+            Some(dir) => format!("dir:{dir}"),
+            None => "full".to_owned(),
+        };
         EnqueueRequest::new(
             SCAN_JOB,
             serde_json::json!({"mount": self.mount, "dir": self.dir}).to_string(),
         )
-        .dedup_key(format!("scan:{}:{dir}", self.mount))
+        .dedup_key(format!("scan:{}:{scope}", self.mount))
     }
 }
 
@@ -238,14 +242,19 @@ pub async fn scan_attachment(
     if !start.is_empty() && !known(ctx, scope, mount, &start).await? {
         start.clear();
     }
-    let full = start.is_empty();
-    let attachment = begin_scan(ctx, scope, mount, full).await?;
+    let attachment = read_attachment(ctx, scope, mount).await?;
     let mount_config = config
         .external_mounts
         .get(&attachment.config_id)
         .ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
     let root = mount_config.path.clone();
-    checked_start(&root, &start)?;
+    checked_start(&root, &start, mount_config.one_filesystem)?;
+    let full = start.is_empty();
+    // Every attempt walks with the next generation: rows a stopped attempt committed stay
+    // matched by path (so no second `created` event), while a row whose entry vanished
+    // before the retry is no longer "seen" and is deleted by this attempt.
+    let generation = attachment.generation + 1;
+    start_scan(ctx, scope, mount, generation, full).await?;
     let budget = crate::tree::MAX_DEPTH.saturating_sub(attachment.depth);
     let (entries, counters) = walk(&root, &start, mount_config.one_filesystem, budget)?;
     let mut rows = rows(ctx, scope, mount, &start).await?;
@@ -253,7 +262,8 @@ pub async fn scan_attachment(
         mount,
         mount_gid: mount_id(mount),
         space_id: attachment.space_id,
-        generation: attachment.generation,
+        generation,
+        silent: Mutex::new(BTreeMap::new()),
     };
     // A path whose host entry changed kind cannot be updated in place: drop the old row
     // (and a replaced folder's descendants, deepest first) before inserting the entry.
@@ -265,11 +275,14 @@ pub async fn scan_attachment(
         })
         .map(|entry| entry.rel.clone())
         .collect();
+    let mut deleted_by_replacement = 0;
     for path in replaced {
-        remove_subtree(ctx, scope, &batch, &path).await?;
-        rows.remove(&path);
+        deleted_by_replacement += remove_subtree(ctx, scope, &batch, &path).await?;
+        let prefix = format!("{path}/");
+        rows.retain(|existing, _| existing != &path && !existing.starts_with(&prefix));
     }
     let walked: BTreeSet<String> = entries.iter().map(|entry| entry.rel.clone()).collect();
+    let rows_view = Rows::new(&rows, &walked);
 
     let mut dirs: BTreeMap<String, Uuid> = BTreeMap::from([(String::new(), attachment.folder_id)]);
     for (path, row) in &rows {
@@ -278,7 +291,12 @@ pub async fn scan_attachment(
         }
     }
     for entry in entries.iter().filter(|entry| entry.kind == Kind::Folder) {
-        dirs.entry(entry.rel.clone()).or_insert_with(Uuid::now_v7);
+        // A folder that only moved keeps its committed id, so its children's inserts use
+        // the row the move commits; only a genuinely new folder gets a fresh id.
+        let id = rows_view
+            .candidate(entry)
+            .map_or_else(Uuid::now_v7, |row| row.id);
+        dirs.entry(entry.rel.clone()).or_insert(id);
     }
     let mut report = Report {
         skipped_symlinks: counters.symlinks,
@@ -286,10 +304,11 @@ pub async fn scan_attachment(
         skipped_other_filesystems: counters.other_filesystems,
         skipped_invalid_names: counters.invalid_names,
         skipped_too_deep: counters.too_deep,
+        deleted: deleted_by_replacement,
         ..Report::default()
     };
     let view = View {
-        rows: &Rows::new(&rows, &walked),
+        rows: &rows_view,
         dirs: &dirs,
     };
     let mut by_parent: BTreeMap<String, Vec<&Entry>> = BTreeMap::new();
@@ -308,10 +327,8 @@ pub async fn scan_attachment(
             write_children(ctx, scope, &batch, parent_id, chunk, &view, &mut report).await?;
         }
     }
-    if full {
-        report.deleted = remove_unseen(ctx, scope, &batch).await?;
-    }
-    finish(ctx, scope, mount, attachment.generation, &report, full).await?;
+    report.deleted += remove_unseen(ctx, scope, &batch, (!full).then_some(start.as_str())).await?;
+    finish(ctx, scope, mount, generation, &report, full).await?;
     Ok(report)
 }
 
@@ -359,13 +376,11 @@ pub async fn periodic(ctx: &ModuleCtx, scope: &TxScope) -> Result<u64, Problem> 
     Ok(queued)
 }
 
-/// Starts a scan: reads the attachment, starts or resumes its generation, marks it
-/// `scanning`.
-async fn begin_scan(
+/// Reads the attachment `mount` without changing it.
+async fn read_attachment(
     ctx: &ModuleCtx,
     scope: &TxScope,
     mount: Uuid,
-    full: bool,
 ) -> Result<Attachment, Problem> {
     let mut tx = ctx.begin(scope).await?;
     let row: Option<(String, Uuid, i64, Uuid)> = sqlx::query_as(
@@ -378,19 +393,37 @@ async fn begin_scan(
     .fetch_optional(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
-    let Some((config_id, folder_id, scan_generation, space_id)) = row else {
+    let Some((config_id, folder_id, generation, space_id)) = row else {
         return Err(Problem::core(CoreProblem::NotFound));
     };
-    // Every attempt walks with its own generation: rows a stopped attempt committed stay
-    // matched by path (so no second `created` event), while a row whose entry vanished
-    // before the retry is no longer "seen" and is deleted by this attempt.
-    let generation = scan_generation + 1;
     let depth = crate::tree::Chain::load(&mut tx, folder_id)
         .await?
         .ok_or_else(|| Problem::core(CoreProblem::NotFound))?
         .depth();
-    // Only a full scan owns the stored report; a targeted one leaves the last completed
-    // reconciliation visible while it marks the mount `scanning`.
+    tx.commit().await?;
+    Ok(Attachment {
+        config_id,
+        folder_id,
+        space_id,
+        generation,
+        depth,
+    })
+}
+
+/// Starts an attempt with the next generation and marks the mount `scanning`; only a
+/// full attempt owns the stored report.
+///
+/// # Errors
+///
+/// `not-found` for an attachment this household does not have, `internal` otherwise.
+async fn start_scan(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    mount: Uuid,
+    generation: i64,
+    full: bool,
+) -> Result<(), Problem> {
+    let mut tx = ctx.begin(scope).await?;
     if full {
         sqlx::query(
             "UPDATE m_files.mounts SET state = 'scanning', scan_generation = $2, \
@@ -414,13 +447,7 @@ async fn begin_scan(
         .map_err(|error| Problem::internal(&error))?;
     }
     tx.commit().await?;
-    Ok(Attachment {
-        config_id,
-        folder_id,
-        space_id,
-        generation,
-        depth,
-    })
+    Ok(())
 }
 
 /// Whether `rel` is a mount-relative directory a scan may start at.
@@ -579,10 +606,11 @@ fn components(rel: &str) -> usize {
 
 /// Rejects a start directory whose components, or any ancestor below the root, are
 /// symlinks or not directories: `read_dir` would otherwise follow one outside the mount.
-fn checked_start(root: &Path, start: &str) -> Result<(), Problem> {
+fn checked_start(root: &Path, start: &str, one_filesystem: bool) -> Result<(), Problem> {
     if start.is_empty() {
         return Ok(());
     }
+    let root_dev = device(root)?;
     let mut prefix = String::new();
     for component in start.split('/') {
         if !prefix.is_empty() {
@@ -594,6 +622,12 @@ fn checked_start(root: &Path, start: &str) -> Result<(), Problem> {
             std::fs::symlink_metadata(&path).map_err(|error| unreadable(&path, &error))?;
         if metadata.file_type().is_symlink() || !metadata.is_dir() {
             return Err(unreadable(&path, &std::io::Error::other("not a directory")));
+        }
+        if one_filesystem && device_of(&metadata) != root_dev {
+            return Err(unreadable(
+                &path,
+                &std::io::Error::other("another filesystem"),
+            ));
         }
     }
     Ok(())
@@ -633,9 +667,11 @@ struct Row {
     mtime_ns: i64,
     size: i64,
     content_version: i64,
+    version: i64,
 }
 
-/// `(ext_path, id, kind, parent_id, ext_ino, ext_mtime_ns, size)`.
+/// `(ext_path, id, kind, parent_id, ext_dev, ext_ino, ext_mtime_ns, size,
+/// content_version, version)`.
 type RowTuple = (
     String,
     Uuid,
@@ -646,9 +682,11 @@ type RowTuple = (
     Option<i64>,
     i64,
     i64,
+    i64,
 );
 
-/// `(ext_path, id, kind, parent_id, ext_dev, ext_ino, size, content_version)`.
+/// `(ext_path, id, kind, parent_id, ext_dev, ext_ino, ext_mtime_ns, size,
+/// content_version, version)`.
 type DeleteTuple = (
     String,
     Uuid,
@@ -656,6 +694,8 @@ type DeleteTuple = (
     Option<Uuid>,
     Option<i64>,
     Option<i64>,
+    Option<i64>,
+    i64,
     i64,
     i64,
 );
@@ -682,6 +722,24 @@ impl<'a> Rows<'a> {
         }
     }
 
+    /// The row `entry` continues, if its filesystem identity is unchanged: same kind,
+    /// device, inode, size and modification time, and its old path is gone.
+    fn candidate(&self, entry: &Entry) -> Option<&'a Row> {
+        if entry.ino == 0 {
+            return None;
+        }
+        self.by_inode
+            .get(&(entry.dev, entry.ino))?
+            .iter()
+            .copied()
+            .find(|row| {
+                row.kind == entry.kind
+                    && (row.kind == Kind::Folder
+                        || (row.size == entry.size && row.mtime_ns == entry.mtime_ns))
+                    && !self.walked.contains(&row.path)
+            })
+    }
+
     /// Whether `id` is still free as a move candidate; the first claim wins.
     fn claim(&self, id: Uuid) -> bool {
         self.claimed
@@ -703,6 +761,8 @@ struct Batch {
     mount_gid: String,
     space_id: Uuid,
     generation: i64,
+    /// Descendants a folder move already reconciled by prefix, by their new path.
+    silent: Mutex<BTreeMap<String, Uuid>>,
 }
 
 async fn rows(
@@ -714,7 +774,7 @@ async fn rows(
     let mut tx = ctx.begin(scope).await?;
     let rows: Vec<RowTuple> = sqlx::query_as(
         "SELECT ext_path, id, kind, parent_id, ext_dev, ext_ino, ext_mtime_ns, size, \
-               content_version FROM m_files.nodes \
+               content_version, version FROM m_files.nodes \
              WHERE household_id = core.current_household() AND mount_id = $1 \
                AND origin = 'external' \
                AND ($2 = '' OR ext_path = $2 OR left(ext_path, length($2) + 1) = $2 || '/')",
@@ -727,7 +787,7 @@ async fn rows(
     tx.commit().await?;
     rows.into_iter()
         .map(
-            |(path, id, kind, parent_id, dev, ino, mtime_ns, size, content_version)| {
+            |(path, id, kind, parent_id, dev, ino, mtime_ns, size, content_version, version)| {
                 Ok((
                     path.clone(),
                     Row {
@@ -740,6 +800,7 @@ async fn rows(
                         mtime_ns: mtime_ns.unwrap_or_default(),
                         size,
                         content_version,
+                        version,
                     },
                 ))
             },
@@ -760,6 +821,14 @@ async fn write_children(
     let mut tx = ctx.begin(scope).await?;
     let mut changes = Vec::new();
     for entry in children {
+        if batch
+            .silent
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains_key(&entry.rel)
+        {
+            continue;
+        }
         let row = view.rows.by_path.get(&entry.rel);
         match row {
             Some(row) => {
@@ -809,16 +878,8 @@ fn changed(row: &Row, entry: &Entry) -> bool {
 
 /// The row whose inode appears at `entry`'s path, when its old path is gone.
 fn moved<'a>(rows: &Rows<'a>, entry: &Entry) -> Option<&'a Row> {
-    if entry.ino == 0 {
-        return None;
-    }
-    rows.by_inode
-        .get(&(entry.dev, entry.ino))?
-        .iter()
-        .copied()
-        .find(|row| {
-            row.kind == entry.kind && !rows.walked.contains(&row.path) && rows.claim(row.id)
-        })
+    let row = rows.candidate(entry)?;
+    rows.claim(row.id).then_some(row)
 }
 
 /// Inserts the row of `entry` and publishes its `created` event.
@@ -949,13 +1010,13 @@ async fn move_row(
     parent_id: Uuid,
     batch: &Batch,
 ) -> Result<(), Problem> {
-    let content_changed = changed(row, entry);
-    let (version, content_version): (i64, i64) = sqlx::query_as(
+    let media_type = (entry.kind == Kind::File).then(|| media_type(&entry.name));
+    let version: i64 = sqlx::query_scalar(
         "UPDATE m_files.nodes SET ext_path = $2, parent_id = $3, name = $4, name_key = $5, \
            ext_dev = $6, ext_ino = $7, ext_mtime_ns = $8, size = $9, ext_seen_scan = $10, \
-           content_version = content_version + $11, version = version + 1, modified_at = now() \
+           media_type = $11, version = version + 1, modified_at = now() \
          WHERE household_id = core.current_household() AND id = $1 \
-         RETURNING version, content_version",
+         RETURNING version",
     )
     .bind(row.id)
     .bind(&entry.rel)
@@ -967,7 +1028,7 @@ async fn move_row(
     .bind(entry.mtime_ns)
     .bind(entry.size)
     .bind(batch.generation)
-    .bind(i64::from(content_changed))
+    .bind(&media_type)
     .fetch_one(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
@@ -990,19 +1051,48 @@ async fn move_row(
         .write_scoped(tx, scope, add, remove)
         .await
         .map_err(|error| Problem::internal(&error))?;
+    if entry.kind == Kind::Folder {
+        // The folder's event carries the rename; its descendants follow it silently, so
+        // subscribers do not receive one move per file below a renamed directory.
+        let moved: Vec<(String, Uuid)> = sqlx::query_as(
+            "UPDATE m_files.nodes SET ext_path = $3 || substr(ext_path, length($2) + 1), \
+               ext_seen_scan = $4 \
+             WHERE household_id = core.current_household() AND mount_id = $1 \
+               AND ext_path LIKE $2 || '/%' \
+             RETURNING ext_path, id",
+        )
+        .bind(batch.mount)
+        .bind(&row.path)
+        .bind(&entry.rel)
+        .bind(batch.generation)
+        .fetch_all(tx.conn())
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+        batch
+            .silent
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .extend(moved);
+    }
     let verb = match entry.kind {
         Kind::File => FILE_MOVED,
         Kind::Folder => FOLDER_MOVED,
     };
-    let mut payload = data(batch, entry, row.id, &entry.rel, parent_id, content_version);
+    let mut payload = data(
+        batch,
+        entry,
+        row.id,
+        &entry.rel,
+        parent_id,
+        row.content_version,
+    );
     payload["from"] = serde_json::json!(row.path);
-    publish(ctx, tx, verb, entry.kind, row.id, version, &payload).await?;
-    if content_changed {
-        let mut payload = data(batch, entry, row.id, &entry.rel, parent_id, content_version);
-        payload["changed"] = serde_json::json!(["content"]);
-        publish(ctx, tx, FILE_UPDATED, entry.kind, row.id, version, &payload).await?;
-    }
-    Ok(())
+    payload["old_path"] = serde_json::json!(row.path);
+    payload["old_parent"] = serde_json::json!(format!(
+        "stube:files:folder:{}",
+        row.parent_id.unwrap_or_default()
+    ));
+    publish(ctx, tx, verb, entry.kind, row.id, version, &payload).await
 }
 
 /// Deletes `row`, its tuples and its `deleted` event.
@@ -1046,24 +1136,39 @@ async fn remove_row(
         Kind::File => FILE_DELETED,
         Kind::Folder => FOLDER_DELETED,
     };
-    publish(ctx, tx, verb, row.kind, row.id, 0, &payload).await
+    publish(ctx, tx, verb, row.kind, row.id, row.version, &payload).await
 }
 
-/// Deletes the rows of a full scan that the walk did not see, deepest first.
-async fn remove_unseen(ctx: &ModuleCtx, scope: &TxScope, batch: &Batch) -> Result<u64, Problem> {
-    delete_rows(
-        ctx,
-        scope,
-        batch,
-        "SELECT ext_path, id, kind, parent_id, ext_dev, ext_ino, size, content_version \
-           FROM m_files.nodes \
-          WHERE household_id = core.current_household() AND mount_id = $1 \
-            AND origin = 'external' AND ext_path <> '' \
-            AND ext_seen_scan IS DISTINCT FROM $2 \
-          ORDER BY length(ext_path) DESC, ext_path DESC LIMIT $3",
-        None,
-    )
-    .await
+/// Deletes the rows the walk did not see: all external rows for a full scan, the walked
+/// directory's rows for a targeted one, deepest first.
+async fn remove_unseen(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    batch: &Batch,
+    below: Option<&str>,
+) -> Result<u64, Problem> {
+    let (query, how) = match below {
+        Some(prefix) => (
+            "SELECT ext_path, id, kind, parent_id, ext_dev, ext_ino, ext_mtime_ns, size, \
+               content_version, version FROM m_files.nodes \
+              WHERE household_id = core.current_household() AND mount_id = $1 \
+                AND origin = 'external' AND ext_path <> $2 \
+                AND left(ext_path, length($2) + 1) = $2 || '/' \
+                AND (ext_seen_scan IS NULL OR ext_seen_scan < $3) \
+              ORDER BY length(ext_path) DESC, ext_path DESC LIMIT $4",
+            DeleteScope::UnseenBelow(prefix),
+        ),
+        None => (
+            "SELECT ext_path, id, kind, parent_id, ext_dev, ext_ino, ext_mtime_ns, size, \
+               content_version, version FROM m_files.nodes \
+              WHERE household_id = core.current_household() AND mount_id = $1 \
+                AND origin = 'external' AND ext_path <> '' \
+                AND (ext_seen_scan IS NULL OR ext_seen_scan < $2) \
+              ORDER BY length(ext_path) DESC, ext_path DESC LIMIT $3",
+            DeleteScope::Unseen,
+        ),
+    };
+    delete_rows(ctx, scope, batch, query, how).await
 }
 
 /// Deletes `path`'s rows and those below it, deepest first; a replaced folder's
@@ -1078,34 +1183,46 @@ async fn remove_subtree(
         ctx,
         scope,
         batch,
-        "SELECT ext_path, id, kind, parent_id, ext_dev, ext_ino, size, content_version \
-           FROM m_files.nodes \
+        "SELECT ext_path, id, kind, parent_id, ext_dev, ext_ino, ext_mtime_ns, size, \
+           content_version, version FROM m_files.nodes \
           WHERE household_id = core.current_household() AND mount_id = $1 \
             AND origin = 'external' \
             AND (ext_path = $2 OR left(ext_path, length($2) + 1) = $2 || '/') \
           ORDER BY length(ext_path) DESC, ext_path DESC LIMIT $3",
-        Some(path),
+        DeleteScope::Subtree(path),
     )
     .await
 }
 
+/// What [`delete_rows`] deletes.
+#[derive(Clone, Copy)]
+enum DeleteScope<'a> {
+    /// Every row the generation did not stamp.
+    Unseen,
+    /// The rows below a walked directory the generation did not stamp.
+    UnseenBelow(&'a str),
+    /// A path and everything below it, whatever the generation.
+    Subtree(&'a str),
+}
+
 /// Deletes the rows `query` selects, at most [`BATCH`] per transaction, with their
-/// tuples, `deleted` events and change records. `query` binds the mount, then `extra`,
-/// then the limit.
+/// tuples, `deleted` events and change records. `query` binds the mount, then the scope
+/// value, then the generation for `UnseenBelow`, then the limit.
 async fn delete_rows(
     ctx: &ModuleCtx,
     scope: &TxScope,
     batch: &Batch,
     query: &'static str,
-    path: Option<&str>,
+    how: DeleteScope<'_>,
 ) -> Result<u64, Problem> {
     let mut deleted = 0;
     loop {
         let mut tx = ctx.begin(scope).await?;
         let request = sqlx::query_as::<_, DeleteTuple>(query).bind(batch.mount);
-        let request = match path {
-            Some(path) => request.bind(path),
-            None => request.bind(batch.generation),
+        let request = match how {
+            DeleteScope::Unseen => request.bind(batch.generation),
+            DeleteScope::UnseenBelow(prefix) => request.bind(prefix).bind(batch.generation),
+            DeleteScope::Subtree(path) => request.bind(path),
         };
         let rows: Vec<DeleteTuple> = request
             .bind(i64::try_from(BATCH).unwrap_or(499))
@@ -1117,7 +1234,8 @@ async fn delete_rows(
             return Ok(deleted);
         }
         let mut changes = Vec::new();
-        for (path, id, kind, parent_id, dev, ino, size, content_version) in rows {
+        for (path, id, kind, parent_id, dev, ino, mtime_ns, size, content_version, version) in rows
+        {
             let kind = Kind::parse(&kind)?;
             let row = Row {
                 id,
@@ -1126,9 +1244,10 @@ async fn delete_rows(
                 parent_id,
                 dev: dev.unwrap_or_default(),
                 ino: ino.unwrap_or_default(),
-                mtime_ns: 0,
+                mtime_ns: mtime_ns.unwrap_or_default(),
                 size,
                 content_version,
+                version,
             };
             remove_row(ctx, &mut tx, scope, &row, batch).await?;
             changes.push((gid(kind, id)?, ChangeKind::Destroyed));

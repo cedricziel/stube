@@ -306,12 +306,14 @@ async fn scan_skips_fifo_and_device_nodes() {
 #[tokio::test(flavor = "multi_thread")]
 async fn scan_resumes_after_crash_without_duplicates() {
     let world = World::new().await;
-    world.write("a.txt", b"first");
+    world.write("a.txt", b"vanishes");
+    world.write("keep.txt", b"kept");
     world.scan().await;
-    world.write("b.txt", b"second");
-    // The committed first attempt stopped before finishing: its generation stays
-    // `partial`, and `a.txt` already carries it.
+    // The stopped attempt committed both rows under its generation, then died before
+    // the sweep; the host removed `a.txt` in between.
     let generation = world.state().await.2;
+    std::fs::remove_file(world.host("a.txt")).unwrap();
+    world.write("b.txt", b"new");
     {
         let mut tx = common::begin(world.db.db(), world.household).await;
         sqlx::query(
@@ -327,20 +329,23 @@ async fn scan_resumes_after_crash_without_duplicates() {
         .unwrap();
         tx.commit().await.unwrap();
     }
-    let before = world.created();
+    let created = world.created();
 
     let report = world.scan().await;
 
+    assert_eq!(world.paths().await, ["", "b.txt", "keep.txt"]);
+    assert_eq!(report.deleted, 1, "{report:?}");
     assert_eq!(report.created, 1, "{report:?}");
-    assert_eq!(world.created(), before + 1);
-    assert_eq!(world.paths().await, ["", "a.txt", "b.txt"]);
+    assert_eq!(
+        world.created(),
+        created + 1,
+        "the kept row is not recreated"
+    );
     assert_eq!(
         world.state().await.2,
         generation + 1,
         "the retry walks again with its own generation"
     );
-    assert_eq!(world.row("a.txt").await.unwrap().4, Some(generation + 1));
-    assert_eq!(world.row("b.txt").await.unwrap().4, Some(generation + 1));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -439,7 +444,7 @@ async fn folder_replaced_by_file_removes_its_rows() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn moved_and_edited_file_bumps_content_version() {
+async fn edited_and_renamed_file_is_replaced() {
     let world = World::new().await;
     world.write("old.txt", b"before");
     world.scan().await;
@@ -450,10 +455,14 @@ async fn moved_and_edited_file_bumps_content_version() {
     world.scan().await;
 
     let after = world.row("new.txt").await.unwrap();
-    assert_eq!(after.0, before.0, "the same row moved");
-    assert_eq!(after.7, before.7 + 1, "content_version bumped");
-    assert_eq!(world.events.of_type(FILE_MOVED).len(), 1);
-    assert_eq!(world.events.of_type(FILE_UPDATED).len(), 1);
+    assert_ne!(after.0, before.0, "content identity is not a move");
+    assert_eq!(world.events.of_type(FILE_MOVED).len(), 0);
+    assert_eq!(
+        world.events.of_type(FILE_CREATED).len(),
+        2,
+        "the first scan and the replacement"
+    );
+    assert_eq!(world.events.of_type(FILE_DELETED).len(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -542,6 +551,74 @@ async fn targeted_scan_of_a_file_that_became_a_folder_scans_the_whole_mount() {
         world.parent_of("notes.txt/inner.txt").await,
         Some(world.row("notes.txt").await.unwrap().0)
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn targeted_scan_removes_a_deleted_child() {
+    let world = World::new().await;
+    world.write("photos/one.jpg", b"one");
+    world.write("photos/gone.jpg", b"gone");
+    world.scan().await;
+    std::fs::remove_file(world.host("photos/gone.jpg")).unwrap();
+
+    stube_files::scan::scan_attachment(&world.ctx, &world.scope(), world.mount, Some("photos"))
+        .await
+        .unwrap();
+
+    assert!(world.row("photos/gone.jpg").await.is_none());
+    assert!(world.row("photos/one.jpg").await.is_some());
+    assert_eq!(world.events.of_type(FILE_DELETED).len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn moved_folder_keeps_its_id_for_new_children() {
+    let world = World::new().await;
+    world.write("old/keep.jpg", b"kept");
+    world.scan().await;
+    let folder = world.row("old").await.unwrap().0;
+    std::fs::rename(world.host("old"), world.host("new")).unwrap();
+    world.write("new/add.txt", b"added");
+
+    world.scan().await;
+
+    assert_eq!(world.row("new").await.unwrap().0, folder);
+    assert_eq!(world.parent_of("new/add.txt").await, Some(folder));
+    assert!(world.row("old").await.is_none());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn renamed_folder_does_not_emit_child_moves() {
+    let world = World::new().await;
+    world.write("old/keep.jpg", b"kept");
+    world.scan().await;
+    let file = world.row("old/keep.jpg").await.unwrap().0;
+    std::fs::rename(world.host("old"), world.host("new")).unwrap();
+
+    world.scan().await;
+
+    assert_eq!(world.row("new/keep.jpg").await.unwrap().0, file);
+    assert!(world.row("old/keep.jpg").await.is_none());
+    assert_eq!(
+        world.events.of_type("dev.stube.files.folder.moved").len(),
+        1
+    );
+    assert_eq!(world.events.of_type(FILE_MOVED).len(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn replaced_folder_with_a_moved_out_child_reconciles_both() {
+    let world = World::new().await;
+    world.write("docs/note.txt", b"note");
+    world.scan().await;
+    std::fs::rename(world.host("docs/note.txt"), world.host("note.txt")).unwrap();
+    std::fs::remove_dir(world.host("docs")).unwrap();
+    world.write("docs", b"replaced");
+
+    world.scan().await;
+
+    assert_eq!(world.row("docs").await.unwrap().1, "file");
+    assert_eq!(world.row("note.txt").await.unwrap().1, "file");
+    assert!(world.row("docs/note.txt").await.is_none());
 }
 
 /// Attaches configured mount `config_id` as `name` below `parent`; returns its row.
