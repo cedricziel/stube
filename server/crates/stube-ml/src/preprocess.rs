@@ -63,8 +63,8 @@ pub enum ImageError {
     /// Header declares more than 50 megapixels.
     #[error("image exceeds 50 megapixels")]
     TooLarge,
-    /// Unsupported or corrupt encoded image.
-    #[error("image is invalid or unsupported")]
+    /// Corrupt or unrecognizable encoded image.
+    #[error("image is invalid")]
     Invalid,
     /// Valid image format is not one of JPEG, PNG or WebP.
     #[error("image format is unsupported")]
@@ -107,9 +107,12 @@ fn decode_and_preprocess_with_pixel_limit(
     let reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|_| ImageError::Invalid)?;
+    let Some(format) = reader.format() else {
+        return Err(ImageError::Invalid);
+    };
     if !matches!(
-        reader.format(),
-        Some(image::ImageFormat::Jpeg | image::ImageFormat::Png | image::ImageFormat::WebP)
+        format,
+        image::ImageFormat::Jpeg | image::ImageFormat::Png | image::ImageFormat::WebP
     ) {
         return Err(ImageError::Unsupported);
     }
@@ -206,6 +209,22 @@ mod tests {
         assert_eq!(
             decode_and_preprocess(b"\x89PNG\r\n\x1a\n", &config(224)).unwrap_err(),
             ImageError::Invalid
+        );
+    }
+
+    #[test]
+    fn unrecognized_bytes_are_invalid() {
+        assert_eq!(
+            decode_and_preprocess(b"broken", &config(224)).unwrap_err(),
+            ImageError::Invalid
+        );
+    }
+
+    #[test]
+    fn recognized_unsupported_formats_are_unsupported() {
+        assert_eq!(
+            decode_and_preprocess(b"GIF89a", &config(224)).unwrap_err(),
+            ImageError::Unsupported
         );
     }
 

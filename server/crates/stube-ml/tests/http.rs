@@ -278,8 +278,10 @@ async fn image_batch_returns_one_result_per_image() {
 
 #[tokio::test]
 async fn corrupt_image_fails_alone() {
-    let (content_type, body) =
-        multipart("test-tiny-clip@1", &[png([255, 0, 0]), b"broken".to_vec()]);
+    let (content_type, body) = multipart(
+        "test-tiny-clip@1",
+        &[png([255, 0, 0]), b"\x89PNG\r\n\x1a\n".to_vec()],
+    );
     let (status, _, body) = post(tiny_app(), "/v1/image-embeddings", &content_type, body).await;
     let response = json(&body);
 
@@ -336,21 +338,36 @@ async fn text_embeddings_share_space_with_images() {
     assert_eq!(images.len(), 2);
     let image_embedding: Vec<f32> = serde_json::from_value(images[0]["embedding"].clone()).unwrap();
     let blue_embedding: Vec<f32> = serde_json::from_value(images[1]["embedding"].clone()).unwrap();
-    let text_embedding: Vec<f32> = serde_json::from_value(texts[0].clone()).unwrap();
-    assert_eq!(image_embedding.len(), text_embedding.len());
-    let red_similarity: f32 = image_embedding
+    let red_text: Vec<f32> = serde_json::from_value(texts[0].clone()).unwrap();
+    let blue_text: Vec<f32> = serde_json::from_value(texts[1].clone()).unwrap();
+    assert_eq!(image_embedding.len(), red_text.len());
+    let red_image_score: f32 = image_embedding
         .iter()
-        .zip(&text_embedding)
+        .zip(&red_text)
         .map(|(left, right)| left * right)
         .sum();
-    let blue_similarity: f32 = blue_embedding
+    let blue_image_score: f32 = blue_embedding
         .iter()
-        .zip(text_embedding)
+        .zip(&red_text)
+        .map(|(left, right)| left * right)
+        .sum();
+    let blue_text_on_red_image: f32 = image_embedding
+        .iter()
+        .zip(&blue_text)
+        .map(|(left, right)| left * right)
+        .sum();
+    let blue_text_score: f32 = blue_embedding
+        .iter()
+        .zip(blue_text)
         .map(|(left, right)| left * right)
         .sum();
     assert!(
-        red_similarity > blue_similarity,
-        "red text should rank the red image first: red={red_similarity}, blue={blue_similarity}"
+        red_image_score > blue_image_score,
+        "red text should rank the red image first: red={red_image_score}, blue={blue_image_score}"
+    );
+    assert!(
+        blue_text_score > blue_text_on_red_image,
+        "blue text should rank the blue image first: blue={blue_text_score}, red={blue_text_on_red_image}"
     );
 }
 
