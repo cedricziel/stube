@@ -622,6 +622,9 @@ pub async fn attach(
     let mut tx = ctx.begin(&scope).await?;
     let item = attach_in(ctx, &mut tx, principal, parent, name, &config_id, &mount).await?;
     tx.commit().await?;
+    // Armed after the commit: a rollback must not leave a watcher on a root no attachment
+    // points at.
+    crate::watch::arm_household(ctx, &scope).await?;
     Ok(item)
 }
 
@@ -684,7 +687,6 @@ async fn attach_in(
     if state == "scanning" {
         crate::scan::enqueue_scan(ctx, tx, mount_id).await?;
     }
-    crate::watch::arm(ctx, tx).await?;
     Ok(MountItem {
         id: global_id_mount(mount_id),
         config_id: config_id.to_owned(),

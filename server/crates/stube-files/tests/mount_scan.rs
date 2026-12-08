@@ -135,6 +135,21 @@ impl World {
         format!("stube:files:mount:{mount}")
     }
 
+    /// Holds `mount`'s scan lease for five minutes, as a running attempt does.
+    async fn hold_lease(&self, mount: Uuid) {
+        let mut tx = common::begin(self.db.db(), self.household).await;
+        sqlx::query(
+            "UPDATE m_files.mounts SET state = 'scanning', \
+               scan_lease_until = now() + interval '5 minutes' \
+             WHERE household_id = core.current_household() AND id = $1",
+        )
+        .bind(mount)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
     /// Sets `mount`'s state.
     async fn set_state(&self, mount: Uuid, state: &str) {
         let mut tx = common::begin(self.db.db(), self.household).await;
@@ -308,7 +323,7 @@ async fn new_file_appears_within_a_minute_with_inotify() {
         let recorded = stube_files::watch::pending(world.household);
         if recorded
             .iter()
-            .any(|(mount, dir)| *mount == world.mount && dir == "photos")
+            .any(|(mount, dir, _)| *mount == world.mount && dir == "photos")
         {
             break;
         }
@@ -445,6 +460,23 @@ fn periodic_scan_schedule_is_contributed() {
         .expect("Files schedules the periodic scan");
     assert!(schedule.1.per_household);
     assert_eq!(schedule.1.cron, "*/1 * * * *");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_scan_waits_for_the_attempt_holding_the_lease() {
+    let world = World::new().await;
+    world.hold_lease(world.mount).await;
+
+    let scan =
+        stube_files::scan::scan_attachment(&world.ctx, &world.scope(), world.mount, None).await;
+
+    let error = scan.expect_err("a second attempt must not start");
+    assert_eq!(error.type_uri(), "urn:stube:problem:files:scan-busy");
+    assert_eq!(
+        world.state_of(world.mount).await,
+        "scanning",
+        "the running attempt keeps its state"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

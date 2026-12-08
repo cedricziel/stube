@@ -56,8 +56,11 @@ struct Armed {
     watchers: BTreeMap<(HouseholdId, Uuid), Running>,
     /// Attachments that gave up watching, by global ID.
     degraded: std::collections::BTreeSet<String>,
-    /// Directories an event touched, by attachment, waiting for the next drain.
-    pending: BTreeMap<(HouseholdId, Uuid), std::collections::BTreeSet<String>>,
+    /// Directories an event touched, by attachment and directory, waiting for the next
+    /// drain; the value is the revision the directory was recorded at.
+    pending: BTreeMap<(HouseholdId, Uuid), BTreeMap<String, u64>>,
+    /// The next revision a record gets.
+    revision: u64,
     metric: Option<Degraded>,
 }
 
@@ -84,6 +87,8 @@ pub async fn arm(ctx: &ModuleCtx, tx: &mut HouseholdTx) -> Result<(), Problem> {
     .await
     .map_err(|error| Problem::internal(&error))?;
     let household = tx.household();
+    // Registered before any watcher runs, so a failure inside a watcher thread can set it.
+    let _ = register_metric(ctx);
     for (mount, config_id) in rows {
         let Some(spec) = config.external_mounts.get(&config_id) else {
             continue;
@@ -169,13 +174,8 @@ fn degrade(ctx: Option<&ModuleCtx>, mount: Uuid, config_id: &str, error: &notify
         return;
     }
     let global = mount_global(mount);
-    tracing::warn!(
-        mount = config_id,
-        %error,
-        "watching the mount failed; relying on the periodic scan"
-    );
     // The watches and fds must go, or the limit that refused this one never frees.
-    let (family, stopped) = {
+    let (family, stopped, fresh) = {
         let mut guard = armed().lock().unwrap_or_else(PoisonError::into_inner);
         let keys: Vec<(HouseholdId, Uuid)> = guard
             .watchers
@@ -189,9 +189,21 @@ fn degrade(ctx: Option<&ModuleCtx>, mount: Uuid, config_id: &str, error: &notify
             .collect();
         guard.pending.retain(|(_, owner), _| *owner != mount);
         let fresh = guard.degraded.insert(global.clone());
-        (if fresh { guard.metric.clone() } else { None }, stopped)
+        (
+            if fresh { guard.metric.clone() } else { None },
+            stopped,
+            fresh,
+        )
     };
     drop(stopped);
+    if !fresh {
+        return;
+    }
+    tracing::warn!(
+        mount = config_id,
+        %error,
+        "watching the mount failed; relying on the periodic scan"
+    );
     let Some(family) = family.or_else(|| ctx.map(register_metric)) else {
         return;
     };
@@ -259,6 +271,11 @@ impl EventHandler for Rearm {
             let Some(household_tx) = tx.household_tx() else {
                 return Ok(());
             };
+            // The producer names the affected module; another module's lifecycle change
+            // says nothing about Files' watchers.
+            if ev.data.get("module").and_then(|module| module.as_str()) != Some(crate::MODULE_ID) {
+                return Ok(());
+            }
             let household = household_tx.household();
             if ev.type_ == "dev.stube.core.module.disabled" {
                 disarm(household);
@@ -370,8 +387,13 @@ impl Debounce {
         }
     }
 
-    /// Records the directory `event` touched, restarting its debounce.
+    /// Records the directory `event` touched, restarting its debounce. Access events
+    /// (opens, closes, reads) are not changes: the scanner's own reads would otherwise
+    /// schedule scans forever.
     fn observe(&self, event: &Event, pending: &mut BTreeMap<String, Instant>) {
+        if matches!(event.kind, notify::EventKind::Access(_)) {
+            return;
+        }
         for path in &event.paths {
             if let Some(dir) = relative_dir(&self.root, path) {
                 pending.insert(dir, Instant::now());
@@ -379,62 +401,75 @@ impl Debounce {
         }
     }
 
-    /// Records `dir` for the household's next drain, keeping the shallowest directories
-    /// when a burst would flood the queue.
+    /// Records `dir` for the household's next drain. A full set falls back to the mount
+    /// root rather than dropping a branch, so no change is lost.
     fn record(&self, dir: &str) {
         let mut guard = armed().lock().unwrap_or_else(PoisonError::into_inner);
+        guard.revision += 1;
+        let revision = guard.revision;
         let dirs = guard
             .pending
             .entry((self.household, self.mount))
             .or_default();
-        dirs.insert(dir.to_owned());
-        while dirs.len() > MAX_DIRS {
-            let deepest = dirs.iter().max_by_key(|dir| depth(dir)).cloned();
-            match deepest {
-                Some(deepest) => {
-                    dirs.remove(&deepest);
-                }
-                None => break,
-            }
+        if dir.is_empty() {
+            dirs.clear();
+            dirs.insert(String::new(), revision);
+            return;
         }
+        if dirs.len() >= MAX_DIRS
+            && !dirs.contains_key(dir)
+            && !dirs.keys().any(|above| is_below(dir, above))
+        {
+            dirs.clear();
+            dirs.insert(String::new(), revision);
+            return;
+        }
+        dirs.insert(dir.to_owned(), revision);
     }
 }
 
 /// The targeted scans `household`'s watchers recorded since the last drain, without taking
-/// them, collapsed to the shallowest directory of each group and capped per tick.
+/// them, collapsed to the shallowest directory of each group and capped per tick. Each
+/// carries the revision it was recorded at.
 #[must_use]
-pub fn pending(household: HouseholdId) -> Vec<(Uuid, String)> {
+pub fn pending(household: HouseholdId) -> Vec<(Uuid, String, u64)> {
     let guard = armed().lock().unwrap_or_else(PoisonError::into_inner);
-    let mut scans: Vec<(Uuid, String)> = guard
+    let mut scans: Vec<(Uuid, String, u64)> = guard
         .pending
         .iter()
         .filter(|((owner, _), _)| *owner == household)
-        .flat_map(|((_, mount), dirs)| dirs.iter().map(move |dir| (*mount, dir.clone())))
+        .flat_map(|((_, mount), dirs)| {
+            dirs.iter()
+                .map(move |(dir, revision)| (*mount, dir.clone(), *revision))
+        })
         .collect();
-    scans.sort_by(|(mount_a, a), (mount_b, b)| {
+    scans.sort_by(|(mount_a, a, _), (mount_b, b, _)| {
         (*mount_a, depth(a), a).cmp(&(*mount_b, depth(b), b))
     });
-    let mut kept: Vec<(Uuid, String)> = Vec::new();
-    for (mount, dir) in scans {
+    let mut kept: Vec<(Uuid, String, u64)> = Vec::new();
+    for (mount, dir, revision) in scans {
         if kept.len() == MAX_SCANS {
             break;
         }
         let covered = kept
             .iter()
-            .any(|(other, above)| *other == mount && is_below(&dir, above));
+            .any(|(other, above, _)| *other == mount && is_below(&dir, above));
         if !covered {
-            kept.push((mount, dir));
+            kept.push((mount, dir, revision));
         }
     }
     kept
 }
 
-/// Forgets the scans [`pending`] returned, after their jobs committed. A scan that failed
-/// to enqueue stays for the next tick, where deduplication folds it into the pending job.
-pub fn forget(household: HouseholdId, scans: &[(Uuid, String)]) {
+/// Forgets the scans [`pending`] returned, after their jobs committed, but only those no
+/// newer event re-recorded meanwhile. A scan that failed to enqueue stays for the next
+/// tick, where deduplication folds it into the pending job.
+pub fn forget(household: HouseholdId, scans: &[(Uuid, String, u64)]) {
     let mut guard = armed().lock().unwrap_or_else(PoisonError::into_inner);
-    for (mount, dir) in scans {
-        if let Some(dirs) = guard.pending.get_mut(&(household, *mount)) {
+    for (mount, dir, revision) in scans {
+        if let Some(dirs) = guard.pending.get_mut(&(household, *mount))
+            && dirs.get(dir) == Some(revision)
+        {
             dirs.remove(dir);
         }
     }
@@ -445,9 +480,11 @@ fn depth(dir: &str) -> usize {
     dir.split('/').filter(|segment| !segment.is_empty()).count()
 }
 
-/// Whether `dir` is `above` or below it.
+/// Whether `dir` is `above` or below it; the mount root (`""`) is above every directory.
 fn is_below(dir: &str, above: &str) -> bool {
-    dir == above || (dir.starts_with(above) && dir.as_bytes().get(above.len()) == Some(&b'/'))
+    above.is_empty()
+        || dir == above
+        || (dir.starts_with(above) && dir.as_bytes().get(above.len()) == Some(&b'/'))
 }
 
 /// The mount-relative directory of `path`: `""` for the root itself, `None` outside it or
@@ -459,7 +496,13 @@ fn relative_dir(root: &Path, path: &Path) -> Option<String> {
     } else {
         rel.parent().unwrap_or_else(|| Path::new(""))
     };
-    Some(dir.to_str()?.replace('\\', "/"))
+    let dir = dir.to_str()?;
+    // A backslash is an ordinary name byte on POSIX; only Windows stores no `/`.
+    Some(if cfg!(windows) {
+        dir.replace('\\', "/")
+    } else {
+        dir.to_owned()
+    })
 }
 
 #[cfg(test)]
@@ -488,6 +531,62 @@ mod tests {
         assert!(is_below("a", "a"));
         assert!(!is_below("ab", "a"));
         assert_eq!(depth("a/b/c"), 3);
+    }
+
+    #[test]
+    fn access_events_are_not_changes() {
+        let debounce = Debounce {
+            household: HouseholdId::new(),
+            mount: Uuid::now_v7(),
+            root: PathBuf::from("/m"),
+        };
+        let mut pending = BTreeMap::new();
+        let read = Event::new(notify::EventKind::Access(notify::event::AccessKind::Read))
+            .add_path(PathBuf::from("/m/a.txt"));
+        debounce.observe(&read, &mut pending);
+        assert!(pending.is_empty(), "a read is not a change");
+
+        let created = Event::new(notify::EventKind::Create(notify::event::CreateKind::File))
+            .add_path(PathBuf::from("/m/a/b.txt"));
+        debounce.observe(&created, &mut pending);
+        assert_eq!(pending.keys().next().map(String::as_str), Some("a"));
+        disarm(debounce.household);
+    }
+
+    #[test]
+    fn the_root_covers_every_directory() {
+        assert!(is_below("a/b", ""));
+        assert!(is_below("", ""));
+        assert!(is_below("photos", ""));
+        assert!(!is_below("ab", "a"));
+    }
+
+    #[test]
+    fn a_full_set_falls_back_to_the_root_and_forget_keeps_newer_records() {
+        let household = HouseholdId::new();
+        let mount = Uuid::now_v7();
+        let debounce = Debounce {
+            household,
+            mount,
+            root: PathBuf::from("/m"),
+        };
+        for index in 0..MAX_DIRS {
+            debounce.record(&format!("dir{index}"));
+        }
+        // One more unrelated directory would be dropped; the root covers them all.
+        debounce.record("overflow");
+        let scans = pending(household);
+        assert_eq!(scans.len(), 1);
+        assert_eq!(scans[0].0, mount);
+        assert_eq!(scans[0].1, "");
+
+        // A record newer than what `pending` observed is not forgotten.
+        let stale = (mount, String::new(), scans[0].2.saturating_sub(1));
+        forget(household, &[stale]);
+        assert_eq!(pending(household).len(), 1);
+        forget(household, &scans);
+        assert!(pending(household).is_empty());
+        disarm(household);
     }
 
     #[test]

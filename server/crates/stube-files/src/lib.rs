@@ -42,11 +42,18 @@ pub use config::FilesConfig;
 pub const MODULE_ID: &str = "files";
 
 /// The migrations of schema `m_files` (files design D2).
-pub const MIGRATIONS: &[Migration] = &[Migration {
-    version: 1,
-    name: "files",
-    sql: include_str!("../migrations/0001_files.sql"),
-}];
+pub const MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "files",
+        sql: include_str!("../migrations/0001_files.sql"),
+    },
+    Migration {
+        version: 2,
+        name: "mount_scan_lease",
+        sql: include_str!("../migrations/0002_mount_scan_lease.sql"),
+    },
+];
 
 /// The Files module.
 #[derive(Debug, Default, Clone, Copy)]
