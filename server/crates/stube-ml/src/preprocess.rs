@@ -86,6 +86,15 @@ pub fn decode_and_preprocess(
     decode_and_preprocess_with_pixel_limit(bytes, config, MAX_IMAGE_PIXELS)
 }
 
+/// Decodes a supported image with its EXIF orientation applied, checking size first.
+///
+/// # Errors
+///
+/// Returns [`ImageError`] for an oversized, unsupported, or invalid image.
+pub fn decode_image(bytes: &[u8]) -> Result<DynamicImage, ImageError> {
+    decode_image_with_pixel_limit(bytes, MAX_IMAGE_PIXELS)
+}
+
 fn decode_and_preprocess_with_pixel_limit(
     bytes: &[u8],
     config: &PreprocessConfig,
@@ -104,28 +113,9 @@ fn decode_and_preprocess_with_pixel_limit(
         return Err(ImageError::InvalidConfig);
     }
 
-    let reader = ImageReader::new(Cursor::new(bytes))
-        .with_guessed_format()
-        .map_err(|_| ImageError::Invalid)?;
-    let Some(format) = reader.format() else {
-        return Err(ImageError::Invalid);
-    };
-    if !matches!(
-        format,
-        image::ImageFormat::Jpeg | image::ImageFormat::Png | image::ImageFormat::WebP
-    ) {
-        return Err(ImageError::Unsupported);
-    }
-    let (width, height) = reader.into_dimensions().map_err(|_| ImageError::Invalid)?;
-    if u64::from(width) * u64::from(height) > max_pixels {
-        return Err(ImageError::TooLarge);
-    }
-
-    let orientation = exif_orientation(bytes);
-    let mut image = reader_no_guesses(bytes)?;
-    image = apply_orientation(image, orientation);
+    let image = decode_image_with_pixel_limit(bytes, max_pixels)?;
     let (source_width, source_height) = (image.width(), image.height());
-    image = match (config.resize, config.crop) {
+    let image = match (config.resize, config.crop) {
         (ResizeMode::Exact, CropMode::None) => {
             image.resize_exact(config.input, config.input, FilterType::CatmullRom)
         }
@@ -150,6 +140,34 @@ fn decode_and_preprocess_with_pixel_limit(
         source_width,
         source_height,
     })
+}
+
+fn decode_image_with_pixel_limit(
+    bytes: &[u8],
+    max_pixels: u64,
+) -> Result<DynamicImage, ImageError> {
+    if bytes.len() > MAX_IMAGE_BYTES {
+        return Err(ImageError::TooManyBytes);
+    }
+    let reader = ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|_| ImageError::Invalid)?;
+    let Some(format) = reader.format() else {
+        return Err(ImageError::Invalid);
+    };
+    if !matches!(
+        format,
+        image::ImageFormat::Jpeg | image::ImageFormat::Png | image::ImageFormat::WebP
+    ) {
+        return Err(ImageError::Unsupported);
+    }
+    let (width, height) = reader.into_dimensions().map_err(|_| ImageError::Invalid)?;
+    if u64::from(width) * u64::from(height) > max_pixels {
+        return Err(ImageError::TooLarge);
+    }
+    let mut image = reader_no_guesses(bytes)?;
+    image = apply_orientation(image, exif_orientation(bytes));
+    Ok(image)
 }
 
 fn reader_no_guesses(bytes: &[u8]) -> Result<DynamicImage, ImageError> {
