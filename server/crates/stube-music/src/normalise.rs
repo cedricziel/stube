@@ -137,7 +137,7 @@ pub fn sort_name(name: &str, ignored_articles: &[String]) -> String {
 pub fn key(value: &str) -> String {
     let mut output = String::new();
     let mut spacing = false;
-    for character in value.nfkc().default_case_fold() {
+    for character in value.nfkc().default_case_fold().nfkc() {
         if character.is_whitespace() {
             spacing = !output.is_empty();
         } else {
@@ -639,5 +639,14 @@ mod tests {
     fn keys_use_nfkc_case_and_collapsed_whitespace() {
         assert_eq!(key("  Café   MIXED "), "café mixed");
         assert_eq!(key("Straße"), "strasse");
+    }
+
+    #[test]
+    fn keys_normalize_case_folded_output_and_are_stable() {
+        let sharp_s_with_mark = key("ß\u{0301}");
+        let expanded_with_mark = key("ss\u{0301}");
+
+        assert_eq!(sharp_s_with_mark, expanded_with_mark);
+        assert_eq!(key(&sharp_s_with_mark), sharp_s_with_mark);
     }
 }
