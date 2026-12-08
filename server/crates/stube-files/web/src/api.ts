@@ -538,27 +538,28 @@ export interface Opener {
   readonly route: string;
 }
 
-interface HouseholdModule {
+interface UiModule {
   readonly id: string;
-  readonly enabled: boolean;
+  readonly authorized: boolean;
+  readonly bundle: object | null;
   readonly surface?: {
     readonly nav?: { readonly name: string } | null;
     readonly open_with: readonly { mime: string; route: string }[];
   };
 }
 
-/** What the household's enabled modules open, in dock order. */
+/** What this session can open in its built web modules, in dock order. */
 export async function listOpeners(
   api: ApiAccess,
   signal: AbortSignal,
 ): Promise<Opener[]> {
-  const { items } = await get<{ items: readonly HouseholdModule[] }>(
+  const { modules } = await get<{ modules: readonly UiModule[] }>(
     api,
-    "/api/v1/household/modules",
+    "/api/v1/ui/manifest",
     signal,
   );
-  return items.flatMap(({ id, enabled, surface }) =>
-    enabled && surface
+  return modules.flatMap(({ id, authorized, bundle, surface }) =>
+    authorized && bundle && surface
       ? surface.open_with.map((entry) => ({
           module: id,
           name: surface.nav?.name ?? id,

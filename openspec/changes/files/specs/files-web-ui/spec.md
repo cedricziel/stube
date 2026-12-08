@@ -125,7 +125,7 @@ Arrow keys SHALL move focus, Home and End jump, Shift extend and Ctrl or Cmd tog
 
 ### Requirement: Open with
 
-Opening a folder SHALL navigate into it; opening a file SHALL ask the shell to open its global ID, which picks the module whose `open_with` matches the file's media type (Photos for images, Music for audio) and falls back to Files' own viewer, which shows text, PDF, images, audio and video using the inline download, and offers a download for every other type. An "Open with" menu SHALL list every enabled module that accepts the media type.
+Opening a folder SHALL navigate into it; opening a file SHALL ask the shell to open its global ID, which picks the module whose `open_with` matches the file's media type (Photos for images, Music for audio) and falls back to Files' own viewer, which shows text, PDF, images, audio and video using the inline download, and offers a download for every other type. An "Open with" menu SHALL list every enabled module that accepts the media type and that the session is authorized to open in a built web bundle.
 
 #### Scenario: Open a song
 
@@ -136,6 +136,11 @@ Opening a folder SHALL navigate into it; opening a file SHALL ask the shell to o
 
 - **WHEN** a user opens `archive.7z`
 - **THEN** Files' viewer offers a download and never renders the content inline
+
+#### Scenario: Unlaunchable opener is omitted
+
+- **WHEN** Music is enabled for audio but has no built web bundle
+- **THEN** the "Open with" menu omits Music and still offers Files' audio preview
 
 ### Requirement: Share and link modes
 
