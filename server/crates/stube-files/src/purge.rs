@@ -1,4 +1,5 @@
-//! Permanent deletion and emptying the trash (files task 11.3, design D9).
+//! Permanent deletion, emptying the trash and the retention job (files tasks 11.3 and
+//! 11.4, design D9).
 
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
@@ -15,7 +16,7 @@ use stube_sdk::http::HouseholdPrincipal;
 use stube_sdk::jobs::{EnqueueRequest, ErrorCode, JobCtx, JobHandler, JobOutcome};
 use stube_sdk::openapi::openapi::path::OperationBuilder;
 use stube_sdk::openapi::openapi::{Components, Content, Ref, Response as ApiResponse};
-use stube_sdk::time::OffsetDateTime;
+use stube_sdk::time::{Duration, OffsetDateTime};
 use stube_sdk::{
     Actor, BlobHash, BoxFuture, ChangeKind, CoreProblem, GlobalId, HouseholdTx, ModuleCtx, Problem,
     RouteSpec, TxScope,
@@ -28,6 +29,9 @@ use crate::tree::{AuthzView, Chain, Kind};
 
 /// The job kind that deletes trashed subtrees.
 pub const PURGE_KIND: &str = "files.purge";
+
+/// The recurring job that enqueues purges past the household's retention.
+pub const RETENTION_KIND: &str = "files.trash-retention";
 
 /// The most nodes one purge transaction deletes, matching the change log's page (D11).
 pub const PURGE_BATCH: usize = 500;
@@ -189,6 +193,42 @@ pub async fn purge_step(
     let deleted = delete_batch(ctx, &mut tx, scope, request.root).await?;
     tx.commit().await?;
     Ok(deleted < PURGE_BATCH)
+}
+
+/// Marks every item past the household's retention `purging` and enqueues one purge.
+///
+/// # Errors
+///
+/// The failures of reading the settings, opening or committing the transaction, the
+/// jobs service and the database.
+pub async fn expire(ctx: &ModuleCtx, scope: &TxScope) -> Result<u64, Problem> {
+    let days = crate::settings::retention_days(ctx, scope).await?;
+    let cutoff = OffsetDateTime::now_utc() - Duration::days(days);
+    let mut tx = ctx.begin(scope).await?;
+    let marked = sqlx::query(
+        "UPDATE m_files.nodes SET purging = true \
+         WHERE household_id = core.current_household() \
+           AND trashed_at IS NOT NULL AND trashed_at < $1 AND NOT purging",
+    )
+    .bind(cutoff)
+    .execute(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?
+    .rows_affected();
+    // Enqueue while any accepted root remains, so a job that died leaves a retry.
+    let purging: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM m_files.nodes \
+         WHERE household_id = core.current_household() \
+           AND trashed_at IS NOT NULL AND purging)",
+    )
+    .fetch_one(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    if marked > 0 || purging {
+        enqueue(ctx, &mut tx, &PurgeRequest::default()).await?;
+    }
+    tx.commit().await?;
+    Ok(marked)
 }
 
 /// Enqueues the purge run that deletes `request`; all-root runs deduplicate against
@@ -461,6 +501,32 @@ impl JobHandler for PurgeJob {
                             return retry("purge-failed");
                         }
                     },
+                }
+            }
+        })
+    }
+}
+
+/// Runs `files.trash-retention` jobs.
+#[derive(Debug)]
+pub struct RetentionJob;
+
+impl JobHandler for RetentionJob {
+    fn run(&self, ctx: JobCtx, _payload: String) -> BoxFuture<'static, JobOutcome> {
+        Box::pin(async move {
+            let Some(scope) = ctx.scope() else {
+                return JobOutcome::Permanent {
+                    code: ErrorCode::PAYLOAD_INVALID,
+                };
+            };
+            let Some(module) = module_context() else {
+                return retry("not-ready");
+            };
+            match expire(module, &scope).await {
+                Ok(_) => JobOutcome::Done,
+                Err(error) => {
+                    tracing::warn!(?error, job = %ctx.job_id(), "retention failed");
+                    retry("retention-failed")
                 }
             }
         })
