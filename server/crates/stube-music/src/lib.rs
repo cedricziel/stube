@@ -4,6 +4,8 @@
 pub mod authz;
 pub mod config;
 pub mod content;
+/// Client-visible library change events.
+pub mod events;
 pub mod manifest;
 pub mod migrations;
 /// Normalisation for metadata extracted from audio containers.
@@ -43,6 +45,9 @@ impl Module for Music {
         contributions.add::<Box<dyn ObjectResolver>>(Box::new(resolve::PlaylistResolver));
         contributions.add(surface::surface());
         contributions.add(settings::schema());
+        for event_type in events::event_types() {
+            contributions.add(event_type);
+        }
         Ok(())
     }
 
@@ -70,6 +75,8 @@ impl Module for Music {
 
 #[cfg(test)]
 mod tests {
+    #![expect(clippy::unwrap_used, reason = "tests fail by panicking")]
+
     use super::*;
 
     #[test]
