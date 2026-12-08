@@ -4573,6 +4573,7 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "bytes",
+ "caseless",
  "futures-util",
  "http",
  "lofty",
@@ -4590,6 +4591,7 @@ dependencies = [
  "stube-search",
  "tokio",
  "tracing",
+ "unicode-normalization",
  "uuid",
 ]
 

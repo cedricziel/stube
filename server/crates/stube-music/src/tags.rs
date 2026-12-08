@@ -12,7 +12,10 @@ const MAX_ALLOCATION: usize = 64 * 1024 * 1024;
 const MAX_PICTURE: usize = 20 * 1024 * 1024;
 
 /// Metadata read from an audio container before normalisation.
-#[allow(missing_docs)]
+#[expect(
+    missing_docs,
+    reason = "The field names mirror the module's tag schema."
+)]
 #[derive(Debug, Default, PartialEq)]
 pub struct TrackTags {
     pub title: Option<String>,
@@ -54,7 +57,10 @@ pub struct TrackTags {
 }
 
 /// An embedded image copied from the parsed tag, before artwork selection.
-#[allow(missing_docs)]
+#[expect(
+    missing_docs,
+    reason = "The field names mirror the parsed picture data."
+)]
 #[derive(Debug, PartialEq)]
 pub struct EmbeddedPicture {
     pub mime: Option<String>,
@@ -64,7 +70,10 @@ pub struct EmbeddedPicture {
 }
 
 /// Audio properties reported by the container parser.
-#[allow(missing_docs)]
+#[expect(
+    missing_docs,
+    reason = "The field names mirror Lofty's audio properties."
+)]
 #[derive(Debug, Default, PartialEq)]
 pub struct AudioProps {
     pub container: Option<String>,
@@ -73,10 +82,12 @@ pub struct AudioProps {
     pub sample_rate: Option<u32>,
     pub bit_depth: Option<u8>,
     pub channels: Option<u8>,
+    /// Whether MP4 playback needs a seekable input because `moov` follows `mdat`.
+    pub seekable_input_required: bool,
 }
 
-#[derive(Debug, PartialEq, Eq)]
 /// A malformed or unsupported audio container.
+#[derive(Debug, PartialEq, Eq)]
 pub struct TagReadError;
 
 /// Reads tags from a seekable source. The caller runs this blocking parser in `spawn_blocking`.
@@ -88,6 +99,7 @@ pub fn read<R: Read + Seek>(source: &mut R) -> Result<(TrackTags, AudioProps), T
     let mut allocation = GlobalOptions::new();
     allocation.allocation_limit(MAX_ALLOCATION);
     apply_global_options(allocation);
+    let seekable_input_required = crate::normalise::mp4_moov_after_mdat(source);
     let options = ParseOptions::new();
     let has_flac_after_id3 = flac_after_id3(source)?;
     let probe = if has_flac_after_id3 {
@@ -98,9 +110,24 @@ pub fn read<R: Read + Seek>(source: &mut R) -> Result<(TrackTags, AudioProps), T
             .map_err(|_| TagReadError)?
     };
     let tagged = probe.options(options).read().map_err(|_| TagReadError)?;
+    let tags = extract_tags(tagged.tags(), tagged.file_type());
+    let props = tagged.properties();
+    let duration_ms = u64::try_from(props.duration().as_millis()).unwrap_or(u64::MAX);
+    let audio = AudioProps {
+        container: Some(format!("{:?}", tagged.file_type()).to_ascii_lowercase()),
+        duration_ms: Some(duration_ms),
+        bitrate_kbps: props.audio_bitrate(),
+        sample_rate: props.sample_rate(),
+        bit_depth: props.bit_depth(),
+        channels: props.channels(),
+        seekable_input_required,
+    };
+    Ok((tags, audio))
+}
 
+fn extract_tags(tag_list: &[Tag], file_type: FileType) -> TrackTags {
     let mut tags = TrackTags::default();
-    let ordered = preferred_tags(tagged.tags(), tagged.file_type());
+    let ordered = preferred_tags(tag_list, file_type);
     tags.title = first(&ordered, ItemKey::TrackTitle);
     tags.title_sort = first(&ordered, ItemKey::TrackTitleSortOrder);
     tags.artist_credit = first(&ordered, ItemKey::TrackArtist);
@@ -180,16 +207,7 @@ pub fn read<R: Read + Seek>(source: &mut R) -> Result<(TrackTags, AudioProps), T
             });
         }
     }
-    let props = tagged.properties();
-    let audio = AudioProps {
-        container: Some(format!("{:?}", tagged.file_type()).to_ascii_lowercase()),
-        duration_ms: Some(props.duration().as_millis().min(u128::from(u64::MAX)) as u64),
-        bitrate_kbps: props.audio_bitrate(),
-        sample_rate: props.sample_rate(),
-        bit_depth: props.bit_depth(),
-        channels: props.channels(),
-    };
-    Ok((tags, audio))
+    tags
 }
 
 fn preferred_tags(tags: &[Tag], file_type: FileType) -> Vec<&Tag> {
@@ -199,9 +217,7 @@ fn preferred_tags(tags: &[Tag], file_type: FileType) -> Vec<&Tag> {
         match file_type {
             FileType::Mp4 => TagType::Mp4Ilst,
             FileType::Mpeg | FileType::Aac => TagType::Id3v2,
-            _ => tags
-                .first()
-                .map_or(TagType::VorbisComments, |tag| tag.tag_type()),
+            _ => tags.first().map_or(TagType::VorbisComments, Tag::tag_type),
         }
     };
     let mut ordered: Vec<_> = tags.iter().collect();
