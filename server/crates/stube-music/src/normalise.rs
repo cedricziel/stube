@@ -264,8 +264,10 @@ mod tests {
 
     #[test]
     fn configured_separator_splits() {
-        let mut config = MusicConfig::default();
-        config.artist_separators = vec![" feat. ".to_owned()];
+        let config = MusicConfig {
+            artist_separators: vec![" feat. ".to_owned()],
+            ..MusicConfig::default()
+        };
         let result = normalize(tags("Santana feat. Rob Thomas"), &config);
         assert_eq!(result.artists, ["Santana", "Rob Thomas"]);
     }
@@ -277,10 +279,9 @@ mod tests {
             mbid_artists: vec!["22222222-2222-4222-8222-222222222222".to_owned()],
             ..TrackTags::default()
         };
-        assert!(
-            normalize(tags, &MusicConfig::default())
-                .mbid_artists
-                .is_empty()
+        assert_eq!(
+            normalize(tags, &MusicConfig::default()).mbid_artists,
+            Vec::<String>::new()
         );
     }
 

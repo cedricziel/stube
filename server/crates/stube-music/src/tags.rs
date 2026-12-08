@@ -287,19 +287,20 @@ mod tests {
 
     fn syncsafe(value: usize) -> [u8; 4] {
         [
-            ((value >> 21) & 0x7f) as u8,
-            ((value >> 14) & 0x7f) as u8,
-            ((value >> 7) & 0x7f) as u8,
-            (value & 0x7f) as u8,
+            u8::try_from((value >> 21) & 0x7f).expect("syncsafe bytes fit in a byte"),
+            u8::try_from((value >> 14) & 0x7f).expect("syncsafe bytes fit in a byte"),
+            u8::try_from((value >> 7) & 0x7f).expect("syncsafe bytes fit in a byte"),
+            u8::try_from(value & 0x7f).expect("syncsafe bytes fit in a byte"),
         ]
     }
 
-    fn id3_frame(version: u8, id: &[u8; 4], payload: &[u8]) -> Vec<u8> {
+    fn id3_frame(version: u8, id: [u8; 4], payload: &[u8]) -> Vec<u8> {
         let mut frame = id.to_vec();
         if version == 4 {
             frame.extend_from_slice(&syncsafe(payload.len()));
         } else {
-            frame.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+            let payload_len = u32::try_from(payload.len()).expect("test frame fits in u32");
+            frame.extend_from_slice(&payload_len.to_be_bytes());
         }
         frame.extend_from_slice(&[0, 0]);
         frame.extend_from_slice(payload);
@@ -315,7 +316,7 @@ mod tests {
         bytes
     }
 
-    fn text_frame(version: u8, id: &[u8; 4], text: &[u8]) -> Vec<u8> {
+    fn text_frame(version: u8, id: [u8; 4], text: &[u8]) -> Vec<u8> {
         let mut payload = vec![if version == 4 { 3 } else { 0 }];
         payload.extend_from_slice(text);
         id3_frame(version, id, &payload)
@@ -333,11 +334,14 @@ mod tests {
     fn vorbis_comments(comments: &[&str]) -> Vec<u8> {
         let vendor = b"stube-test";
         let mut bytes = Vec::new();
-        bytes.extend_from_slice(&(vendor.len() as u32).to_le_bytes());
+        let vendor_len = u32::try_from(vendor.len()).expect("test vendor fits in u32");
+        bytes.extend_from_slice(&vendor_len.to_le_bytes());
         bytes.extend_from_slice(vendor);
-        bytes.extend_from_slice(&(comments.len() as u32).to_le_bytes());
+        let comment_count = u32::try_from(comments.len()).expect("test comments fit in u32");
+        bytes.extend_from_slice(&comment_count.to_le_bytes());
         for comment in comments {
-            bytes.extend_from_slice(&(comment.len() as u32).to_le_bytes());
+            let comment_bytes_len = u32::try_from(comment.len()).expect("test comment fits in u32");
+            bytes.extend_from_slice(&comment_bytes_len.to_le_bytes());
             bytes.extend_from_slice(comment.as_bytes());
         }
         bytes
@@ -349,16 +353,16 @@ mod tests {
         let mut stream_info = [0_u8; 34];
         stream_info[0..2].copy_from_slice(&4096_u16.to_be_bytes());
         stream_info[2..4].copy_from_slice(&4096_u16.to_be_bytes());
-        let properties = (44_100_u64 << 44) | (1 << 41) | (15 << 36) | 44_100;
+        let properties = (44_100_u64 << 44) | (1 << 41) | (15 << 36) | 0xac44;
         stream_info[10..18].copy_from_slice(&properties.to_be_bytes());
         bytes.extend_from_slice(&stream_info);
         let block = vorbis_comments(comments);
         let length = block.len();
         bytes.extend_from_slice(&[
             0x84,
-            (length >> 16) as u8,
-            (length >> 8) as u8,
-            length as u8,
+            u8::try_from(length >> 16).expect("test comment block fits in 24 bits"),
+            u8::try_from((length >> 8) & 0xff).expect("test comment block byte fits"),
+            u8::try_from(length & 0xff).expect("test comment block byte fits"),
         ]);
         bytes.extend_from_slice(&block);
         bytes
@@ -372,7 +376,7 @@ mod tests {
         page.extend_from_slice(&sequence.to_le_bytes());
         page.extend_from_slice(&[0; 4]);
         page.push(1);
-        page.push(packet.len() as u8);
+        page.push(u8::try_from(packet.len()).expect("test packet fits in one page segment"));
         page.extend_from_slice(packet);
         let checksum = ogg_crc(&page);
         page[22..26].copy_from_slice(&checksum.to_le_bytes());
@@ -410,7 +414,7 @@ mod tests {
 
     #[test]
     fn id3v24_nul_separated_artists() {
-        let tags = [text_frame(4, b"TPE1", b"First Artist\0Second Artist")];
+        let tags = [text_frame(4, *b"TPE1", b"First Artist\0Second Artist")];
         let (tags, _) = parse(&mp3(id3(4, &tags))).unwrap();
         assert_eq!(tags.artists, ["First Artist", "Second Artist"]);
     }
@@ -422,7 +426,7 @@ mod tests {
             payload.extend_from_slice(description.as_bytes());
             payload.push(0);
             payload.extend_from_slice(value.as_bytes());
-            id3_frame(3, b"TXXX", &payload)
+            id3_frame(3, *b"TXXX", &payload)
         };
         let frames = [
             user_text(
@@ -475,7 +479,7 @@ mod tests {
 
     #[test]
     fn flac_prefers_vorbis_over_id3() {
-        let frames = [text_frame(4, b"TIT2", b"ID3 title")];
+        let frames = [text_frame(4, *b"TIT2", b"ID3 title")];
         let mut bytes = id3(4, &frames);
         bytes.extend(flac(&["TITLE=Vorbis title", "ARTIST=Vorbis artist"]));
         let (tags, _) = parse(&bytes).unwrap();
@@ -494,8 +498,8 @@ mod tests {
         picture.extend_from_slice(b"image/jpeg\0");
         picture.extend_from_slice(&[3, 0]);
         picture.resize(PICTURE_LIMIT + 32, 0);
-        let frames = [id3_frame(4, b"APIC", &picture)];
+        let frames = [id3_frame(4, *b"APIC", &picture)];
         let (tags, _) = parse(&mp3(id3(4, &frames))).unwrap();
-        assert!(tags.pictures.is_empty());
+        assert_eq!(tags.pictures, Vec::new());
     }
 }
