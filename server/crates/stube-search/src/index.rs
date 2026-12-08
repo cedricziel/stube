@@ -170,11 +170,12 @@ impl SearchService {
         principal: &Principal,
         types: &[String],
     ) -> Result<Option<Vec<Uuid>>, Problem> {
+        let permissions = self.authorized_source_permissions(principal).await?;
         crate::authz::visible_ids(
             tx,
             self.authz.as_ref(),
             principal,
-            &self.source_permissions,
+            &permissions,
             types,
             self.config.prefilter_limit,
         )
@@ -193,11 +194,12 @@ impl SearchService {
         principal: &Principal,
         lists: &[Vec<Candidate>],
     ) -> Result<Vec<Vec<Candidate>>, Problem> {
+        let permissions = self.authorized_source_permissions(principal).await?;
         crate::authz::authorize_candidates(
             tx,
             self.authz.as_ref(),
             principal,
-            &self.source_permissions,
+            &permissions,
             lists,
             Duration::from_millis(u64::from(self.config.post_filter_floor_ms)),
         )

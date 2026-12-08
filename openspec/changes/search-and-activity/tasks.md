@@ -40,7 +40,7 @@ Each group is one PR (< ~500 changed lines). This is change 8, last in the R1 or
 
 ## 8. Authorization filtering, scopes and enablement
 
-- [x] 8.1 Implement pre-filter (`list_objects` up to `prefilter_limit`) and post-filter (`check_batch` over the full `scan_window`, ranks after filtering, response floor); prove with `authz::tests::hidden_document_not_returned`, `revoked_share_hides_document_without_resubmit`, `hidden_matches_do_not_reorder_visible_results` (both modes), `post_filter_checks_whole_window`, `post_filter_response_meets_floor`.
+- [x] 8.1 Implement pre-filter (`list_objects` up to `prefilter_limit`) and post-filter (`check_batch` over the full `scan_window`, ranks after filtering, response floor); prove with `authz::tests::hidden_document_not_returned`, `revoked_share_hides_document_without_resubmit`, `hidden_matches_do_not_reorder_visible_results` (both modes), `prefilter_paginates_and_narrows_types_under_threshold`, `prefilter_indexes_all_object_grants`, `empty_scoped_map_blocks_both_filter_modes`, `post_filter_checks_whole_window`, `post_filter_response_meets_floor`.
 - [x] 8.2 Restrict sources by `core:read`, `<module>:read` and household module enablement; prove with `scopes::tests::files_only_token_sees_only_files`, `missing_core_read_is_forbidden`, `no_module_scope_returns_empty`, `disabled_module_hidden_and_reenabled_visible`.
 
 ## 9. Rendering, facets and cursors
