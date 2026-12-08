@@ -45,3 +45,17 @@ class PostgresCompatibilityTests(unittest.TestCase):
         for table in tables:
             self.assertIn(f"INSERT INTO {table}", fixture)
         self.assertIn("::vector", fixture)
+
+    def test_restore_checks_tenant_specific_rows_and_denies_other_ids(self):
+        restore = RESTORE.read_text()
+        for marker in (
+            "owner_id = :'own_object'",
+            "owner_id = :'other_object'",
+            "title = :'own_title' AND body = :'own_body'",
+            "object_id = :'other_object'",
+            "embedding = :'own_vector'::vector",
+            "id = :'own_job'",
+            "id = :'other_job'",
+            '"$compat_app_role|1|0|1|0|1|0|1|0|1|0"',
+        ):
+            self.assertIn(marker, restore)

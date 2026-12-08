@@ -273,17 +273,50 @@ cat >"$compat_household_query" <<'SQL'
 SET stube.scope = '';
 SET stube.household_id = :'household';
 SELECT current_user,
-  (SELECT count(*) FROM core.blobs),
-  (SELECT count(*) FROM core.blob_refs),
-  (SELECT count(*) FROM core.search_documents),
-  (SELECT count(*) FROM core.search_embeddings WHERE vector_dims(embedding) = 3),
-  (SELECT count(*) FROM core.jobs WHERE kind = 'compatibility.probe' AND state = 'scheduled');
+  (SELECT count(*) FROM core.blobs WHERE hash = decode(:'own_hash', 'hex')),
+  (SELECT count(*) FROM core.blobs WHERE hash = decode(:'other_hash', 'hex')),
+  (SELECT count(*) FROM core.blob_refs WHERE owner_id = :'own_object' AND hash = decode(:'own_hash', 'hex')),
+  (SELECT count(*) FROM core.blob_refs WHERE owner_id = :'other_object'),
+  (SELECT count(*) FROM core.search_documents WHERE object_id = :'own_object' AND title = :'own_title' AND body = :'own_body'),
+  (SELECT count(*) FROM core.search_documents WHERE object_id = :'other_object'),
+  (SELECT count(*) FROM core.search_embeddings WHERE object_id = :'own_object' AND vector_dims(embedding) = 3 AND embedding = :'own_vector'::vector),
+  (SELECT count(*) FROM core.search_embeddings WHERE object_id = :'other_object'),
+  (SELECT count(*) FROM core.jobs WHERE id = :'own_job' AND kind = 'compatibility.probe' AND state = 'scheduled' AND payload->>'fixture' = :'own_fixture'),
+  (SELECT count(*) FROM core.jobs WHERE id = :'other_job');
 SQL
 for compat_household in "$compat_household_one" "$compat_household_two"; do
+  if [[ "$compat_household" == "$compat_household_one" ]]; then
+    compat_own_hash=$(printf 'a1%.0s' {1..32})
+    compat_other_hash=$(printf 'b2%.0s' {1..32})
+    compat_own_object="30000000-0000-7000-8000-000000000003"
+    compat_other_object="50000000-0000-7000-8000-000000000005"
+    compat_own_job="40000000-0000-7000-8000-000000000004"
+    compat_other_job="60000000-0000-7000-8000-000000000006"
+    compat_own_title="First fixture document"
+    compat_own_body="alpha restore record"
+    compat_own_vector="[0.1, 0.2, 0.3]"
+    compat_own_fixture="one"
+  else
+    compat_own_hash=$(printf 'b2%.0s' {1..32})
+    compat_other_hash=$(printf 'a1%.0s' {1..32})
+    compat_own_object="50000000-0000-7000-8000-000000000005"
+    compat_other_object="30000000-0000-7000-8000-000000000003"
+    compat_own_job="60000000-0000-7000-8000-000000000006"
+    compat_other_job="40000000-0000-7000-8000-000000000004"
+    compat_own_title="Second fixture document"
+    compat_own_body="beta restore record"
+    compat_own_vector="[0.4, 0.5, 0.6]"
+    compat_own_fixture="two"
+  fi
   compat_visible=$(docker exec -i -e PGPASSWORD="$compat_app_password" "$compat_target_container_id" \
     psql -qAt -F '|' -v ON_ERROR_STOP=1 -v household="$compat_household" \
+      -v own_hash="$compat_own_hash" -v other_hash="$compat_other_hash" \
+      -v own_object="$compat_own_object" -v other_object="$compat_other_object" \
+      -v own_job="$compat_own_job" -v other_job="$compat_other_job" \
+      -v own_title="$compat_own_title" -v own_body="$compat_own_body" \
+      -v own_vector="$compat_own_vector" -v own_fixture="$compat_own_fixture" \
       -h 127.0.0.1 -U "$compat_app_role" -d "$compat_database" <"$compat_household_query")
-  [[ "$compat_visible" == "$compat_app_role|1|1|1|1|1" ]]
+  [[ "$compat_visible" == "$compat_app_role|1|0|1|0|1|0|1|0|1|0" ]]
 done
 
 compat_role_flags=$(compat_capture_sql "$compat_target_container_id" postgres \
