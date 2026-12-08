@@ -5,6 +5,7 @@
 
 use stube_sdk::authz::AuthzTypeDef;
 use stube_sdk::contributions::collect;
+use stube_sdk::events::EventType;
 use stube_sdk::settings::SettingsSchema;
 use stube_sdk::surface::ClientSurface;
 use stube_sdk::{
@@ -105,4 +106,36 @@ fn contributions_pass_startup_validation() {
         .filter(|(module, _)| *module == stube_music::MODULE_ID)
         .collect();
     assert_eq!(schemas.len(), 1, "Music contributes one settings schema");
+
+    let events: Vec<_> = collected
+        .contributions
+        .get::<EventType>()
+        .filter(|(module, _)| *module == stube_music::MODULE_ID)
+        .map(|(_, event)| event)
+        .collect();
+    assert_eq!(events.len(), 12);
+    let types: Vec<_> = events.iter().map(|event| event.type_.as_str()).collect();
+    assert_eq!(
+        types,
+        [
+            "dev.stube.music.track.created",
+            "dev.stube.music.track.updated",
+            "dev.stube.music.track.deleted",
+            "dev.stube.music.album.created",
+            "dev.stube.music.album.updated",
+            "dev.stube.music.album.deleted",
+            "dev.stube.music.artist.created",
+            "dev.stube.music.artist.updated",
+            "dev.stube.music.artist.deleted",
+            "dev.stube.music.playlist.created",
+            "dev.stube.music.playlist.updated",
+            "dev.stube.music.playlist.deleted",
+        ]
+    );
+    assert!(events.iter().all(|event| event.client_visible));
+    assert!(
+        events
+            .iter()
+            .all(|event| event.read_permission.as_deref() == Some("view"))
+    );
 }
