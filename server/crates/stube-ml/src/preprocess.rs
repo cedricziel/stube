@@ -204,7 +204,7 @@ mod tests {
     #[test]
     fn malformed_image_is_invalid() {
         assert_eq!(
-            decode_and_preprocess(b"not an image", &config(224)).unwrap_err(),
+            decode_and_preprocess(b"\x89PNG\r\n\x1a\n", &config(224)).unwrap_err(),
             ImageError::Invalid
         );
     }
