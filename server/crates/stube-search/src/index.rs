@@ -67,6 +67,8 @@ pub struct SearchService {
     pub(crate) registry: Arc<KindRegistry>,
     /// The embedding spaces each `<module>/<type>` declares, by type.
     pub(crate) sources: BTreeMap<String, Vec<EmbeddingSpace>>,
+    /// The permission each indexed object type requires for search visibility.
+    source_permissions: BTreeMap<String, String>,
     /// Rows the drain could not apply (`stube_search_index_failures_total`).
     failures: Counter,
     /// The `[search]` section: the tombstone window the purge applies.
@@ -99,6 +101,10 @@ impl SearchService {
             .get::<SearchSource>()
             .map(|(_, source)| (source.type_name.clone(), source.spaces.clone()))
             .collect();
+        let source_permissions = contributions
+            .get::<SearchSource>()
+            .map(|(_, source)| (source.type_name.clone(), source.permission.clone()))
+            .collect();
         let failures = Counter::default();
         metrics.register(
             CORE_ID,
@@ -111,6 +117,7 @@ impl SearchService {
             jobs: ModuleJobs::new(CORE_ID, registry.clone()),
             registry,
             sources,
+            source_permissions,
             failures,
             config: config.clone(),
             authz,
@@ -142,6 +149,53 @@ impl SearchService {
             visible,
             self.config.exact_scan_max,
             limit,
+        )
+        .await
+    }
+
+    /// Lists the caller's visible indexed objects when their set fits `prefilter_limit`.
+    /// `None` means query orchestration must authorize retrieved candidates afterward.
+    /// `types` is the already narrowed set of source types.
+    ///
+    /// # Errors
+    ///
+    /// The authorization engine or database failed.
+    pub async fn prefilter_visible_ids(
+        &self,
+        tx: &mut stube_sdk::HouseholdTx,
+        principal: &Principal,
+        types: &[String],
+    ) -> Result<Option<Vec<Uuid>>, Problem> {
+        crate::authz::visible_ids(
+            tx,
+            self.authz.as_ref(),
+            principal,
+            &self.source_permissions,
+            types,
+            self.config.prefilter_limit,
+        )
+        .await
+    }
+
+    /// Checks every retrieved candidate and preserves each list's ranking among visible
+    /// objects. The post-filter response is padded to the configured minimum duration.
+    ///
+    /// # Errors
+    ///
+    /// The authorization engine failed.
+    pub async fn authorize_candidates(
+        &self,
+        tx: &mut stube_sdk::HouseholdTx,
+        principal: &Principal,
+        lists: &[Vec<Candidate>],
+    ) -> Result<Vec<Vec<Candidate>>, Problem> {
+        crate::authz::authorize_candidates(
+            tx,
+            self.authz.as_ref(),
+            principal,
+            &self.source_permissions,
+            lists,
+            Duration::from_millis(u64::from(self.config.post_filter_floor_ms)),
         )
         .await
     }
