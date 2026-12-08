@@ -29,7 +29,7 @@ Requires: authorization group 1 ("Contracts in stube-sdk"); core-foundation grou
 Requires: files group 6 ("Authorization types and spaces").
 
 - [x] 4.1 Contribute `music/track`, `music/album`, `music/artist`, `music/playlist` (D7); prove with `authz::tests::track_visible_iff_source_file_visible`, `authz::tests::album_visible_iff_some_track_visible`, `authz::tests::playlist_editor_cannot_delete`, `authz::tests::types_pass_startup_validation`.
-- [ ] 4.2 Implement the four `ObjectResolver`s, the `ClientSurface` and the account `SettingsSchema`; prove with `resolve::tests::track_summary_has_artist_album_subtitle`, `resolve::tests::invisible_ids_are_not_found`, `surface::tests::open_with_audio_routes_to_play_file`, `settings::tests::max_bitrate_must_be_profile_bitrate`.
+- [x] 4.2 Implement the four `ObjectResolver`s, the `ClientSurface` and the account `SettingsSchema`; prove with `resolve::tests::track_summary_has_artist_album_subtitle`, `resolve::tests::invisible_ids_are_not_found`, `surface::tests::open_with_audio_routes_to_play_file`, `settings::tests::max_bitrate_must_be_profile_bitrate`.
 
 ## 5. Files subscriber and source rows
 

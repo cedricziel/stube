@@ -5,8 +5,13 @@ pub mod authz;
 pub mod config;
 pub mod manifest;
 pub mod migrations;
+pub mod resolve;
+pub mod settings;
+pub mod surface;
 
-use stube_sdk::{BoxFuture, Contributions, Manifest, Migration, Module, ModuleCtx, ModuleError};
+use stube_sdk::{
+    BoxFuture, Contributions, Manifest, Migration, Module, ModuleCtx, ModuleError, ObjectResolver,
+};
 
 pub use config::MusicConfig;
 
@@ -26,6 +31,12 @@ impl Module for Music {
         for def in authz::types() {
             contributions.add(def);
         }
+        contributions.add::<Box<dyn ObjectResolver>>(Box::new(resolve::TrackResolver));
+        contributions.add::<Box<dyn ObjectResolver>>(Box::new(resolve::AlbumResolver));
+        contributions.add::<Box<dyn ObjectResolver>>(Box::new(resolve::ArtistResolver));
+        contributions.add::<Box<dyn ObjectResolver>>(Box::new(resolve::PlaylistResolver));
+        contributions.add(surface::surface());
+        contributions.add(settings::schema());
         Ok(())
     }
 

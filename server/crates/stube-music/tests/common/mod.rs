@@ -55,6 +55,15 @@ pub async fn begin(db: &Db, household: HouseholdId) -> HouseholdTx {
         .unwrap()
 }
 
+/// A transaction of `household` for `scope`.
+pub async fn begin_as(db: &Db, scope: &TxScope) -> HouseholdTx {
+    ModuleTxSource::new(db.clone(), stube_music::MODULE_ID)
+        .unwrap()
+        .begin(scope)
+        .await
+        .unwrap()
+}
+
 /// A user principal with a fresh account and a membership with `role` in `household`.
 pub async fn member(db: &Db, household: HouseholdId, role: &str) -> Principal {
     let account = AccountId::new();
@@ -107,9 +116,21 @@ pub fn types() -> Vec<(&'static str, &'static AuthzTypeDef)> {
         .collect()
 }
 
-/// The authorization engine over the core built-ins and the Files and Music types.
+/// The sealer the engine and the cursors use, once per test binary.
+pub fn sealer() -> Arc<dyn stube_sdk::sealer::Sealer> {
+    static SEALER: std::sync::OnceLock<Arc<dyn stube_sdk::sealer::Sealer>> =
+        std::sync::OnceLock::new();
+    Arc::clone(SEALER.get_or_init(|| {
+        let (ring, _) = stube_db::sealer::KeyRing::generate(1).unwrap();
+        Arc::new(stube_db::sealer::PgSealer::new(ring))
+    }))
+}
+
+/// The authorization engine over the core built-ins and the Files and Music types, with
+/// the cursor service the resolver's `list_objects` fast path needs.
 #[must_use]
 pub fn engine() -> Engine {
     let schema = stube_authz::schema::compile(types()).unwrap();
     Engine::new(Arc::new(schema))
+        .with_cursors(Arc::new(stube_gateway::SealedCursors::new(sealer())))
 }
