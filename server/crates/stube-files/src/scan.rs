@@ -691,6 +691,9 @@ fn changed(row: &Row, entry: &Entry) -> bool {
 
 /// The row whose inode appears at `entry`'s path, when its old path is gone.
 fn moved<'a>(rows: &Rows<'a>, entry: &Entry) -> Option<&'a Row> {
+    if entry.ino == 0 {
+        return None;
+    }
     rows.by_path.values().find(|row| {
         row.kind == entry.kind && row.ino == entry.ino && !rows.walked.contains(&row.path)
     })
