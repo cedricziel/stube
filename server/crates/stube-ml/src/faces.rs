@@ -103,15 +103,16 @@ impl InferenceSet {
             input,
         ))
         .map_err(|_| FaceError::Runtime)?;
-        let mut detector = model
-            .detector
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let outputs = detector
-            .run(vec![(model.detector_input.as_str(), detector_input)])
-            .map_err(|_| FaceError::Runtime)?;
-        let candidates = parse_yunet_outputs(&outputs, input_width, input_height)?;
-        drop(detector);
+        let candidates = {
+            let mut detector = model
+                .detector
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let outputs = detector
+                .run(vec![(model.detector_input.as_str(), detector_input)])
+                .map_err(|_| FaceError::Runtime)?;
+            parse_yunet_outputs(&outputs, input_width, input_height)?
+        };
         let detections = decode_yunet(
             &candidates,
             width,
