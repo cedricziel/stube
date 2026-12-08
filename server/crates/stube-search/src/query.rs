@@ -57,6 +57,9 @@ pub struct Candidate {
 
 type Row = (Uuid, String, OffsetDateTime);
 
+/// The largest post-filter window accepted by the search configuration.
+pub(crate) const MAX_SCAN_WINDOW: usize = 2_000;
+
 /// The lexical list: the household-language tsquery OR the `simple` one, ranked by
 /// `ts_rank_cd`, ties on `updated_at DESC, object_id DESC`. `$1` visible ids, `$2` the
 /// language, `$3` the query, `$4` types, `$5` facets, `$6`/`$7` the `updated_at`
@@ -122,7 +125,7 @@ pub async fn lexical(
         .bind(facets(filters))
         .bind(filters.updated_after)
         .bind(filters.updated_before)
-        .bind(page_limit(limit))
+        .bind(scan_limit(limit))
         .fetch_all(tx.conn())
         .await?;
     Ok(rows.into_iter().map(candidate).collect())
@@ -172,15 +175,19 @@ pub async fn household_language(tx: &mut HouseholdTx) -> Result<String, sqlx::Er
     Ok(language.unwrap_or_else(|| "simple".to_owned()))
 }
 
-/// The row limit as a bind parameter, never above the contract's ceiling: D5 keeps at
-/// most `MAX_LIMIT` candidates of a list.
-fn page_limit(limit: usize) -> i64 {
+/// A browse page's row limit as a bind parameter, within the public page ceiling.
+pub(crate) fn page_limit(limit: usize) -> i64 {
     i64::try_from(limit.clamp(1, MAX_LIMIT as usize)).unwrap_or(1)
+}
+
+/// Candidate retrieval limit, including the larger post-filter scan window.
+pub(crate) fn scan_limit(limit: usize) -> i64 {
+    i64::try_from(limit.clamp(1, MAX_SCAN_WINDOW)).unwrap_or(1)
 }
 
 /// `filters.facets` as the JSONB the statements read: one array of accepted values per
 /// key.
-fn facets(filters: &Filters) -> serde_json::Value {
+pub(crate) fn facets(filters: &Filters) -> serde_json::Value {
     serde_json::Value::Object(
         filters
             .facets
@@ -329,6 +336,13 @@ mod tests {
 
     fn at(seconds: i64) -> OffsetDateTime {
         OffsetDateTime::from_unix_timestamp(1_700_000_000 + seconds).unwrap()
+    }
+
+    #[test]
+    fn scan_limit_covers_post_filter_window() {
+        assert_eq!(scan_limit(500), 500);
+        assert_eq!(scan_limit(usize::MAX), 2_000);
+        assert_eq!(scan_limit(0), 1);
     }
 
     #[tokio::test]
