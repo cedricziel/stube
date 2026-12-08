@@ -11,10 +11,13 @@ use lofty::{
 };
 
 const MAX_ALLOCATION: usize = 64 * 1024 * 1024;
-const MAX_METADATA_BYTES: usize = MAX_ALLOCATION / 2;
+const MAX_METADATA_BYTES: usize = MAX_ALLOCATION * 3 / 8;
 const MAX_PICTURE: usize = 20 * 1024 * 1024;
 const MAX_SYNCED_LYRICS_BYTES: usize = 65_536;
 const MAX_SYNCED_LYRICS_ENTRIES: usize = 8_192;
+const MAX_ID3_FRAMES: usize = 4_096;
+const MAX_ID3_PEAK_ALLOCATION: usize = MAX_METADATA_BYTES * 2 + MAX_ID3_FRAMES * 1024;
+const _: () = assert!(MAX_ID3_PEAK_ALLOCATION <= MAX_ALLOCATION);
 const MPEG_HEADER_SEARCH_BYTES: usize = 4096;
 
 /// Metadata read from an audio container before normalisation.
@@ -131,7 +134,10 @@ pub fn read<R: Read + Seek>(source: &mut R) -> Result<(TrackTags, AudioProps), T
             budgeted.remaining,
         )
     };
-    let synced_lyrics = read_synced_lyrics(source);
+    let (synced_lyrics, id3_safe) = read_synced_lyrics(source);
+    if !id3_safe {
+        return Err(TagReadError);
+    }
     let (mut tags, file_type) = {
         let mut budgeted = AggregateReader {
             inner: &mut *source,
@@ -397,26 +403,116 @@ fn values_with_source(tags: &[&Tag], key: ItemKey) -> (Vec<String>, Option<usize
         .unwrap_or_default()
 }
 
-fn read_synced_lyrics<R: Read + Seek>(source: &mut R) -> Option<String> {
-    source.seek(SeekFrom::Start(0)).ok()?;
-    let mut header = [0; 10];
-    source.read_exact(&mut header).ok()?;
-    if &header[..3] != b"ID3" || !matches!(header[3], 3 | 4) {
-        return None;
+fn read_synced_lyrics<R: Read + Seek>(source: &mut R) -> (Option<String>, bool) {
+    if source.seek(SeekFrom::Start(0)).is_err() {
+        return (None, true);
     }
-    let size = syncsafe_size(&header[6..10])?;
+    let mut header = [0; 10];
+    if source.read_exact(&mut header).is_err() {
+        return (None, true);
+    }
+    if &header[..3] != b"ID3" || !matches!(header[3], 3 | 4) {
+        return (None, true);
+    }
+    let Some(size) = syncsafe_size(&header[6..10]) else {
+        return (None, false);
+    };
     if size > MAX_METADATA_BYTES {
-        return None;
+        return (None, false);
     }
     let mut body = vec![0; size];
-    source.read_exact(&mut body).ok()?;
+    if source.read_exact(&mut body).is_err() {
+        return (None, false);
+    }
     if header[3] == 3 && header[5] & 0x80 != 0 {
         body = decode_unsynchronisation(&body);
     }
-    if header[3] == 4 && header[5] & 0x10 != 0 {
-        source.seek(SeekFrom::Current(10)).ok()?;
+    if header[3] == 4 && header[5] & 0x10 != 0 && source.seek(SeekFrom::Current(10)).is_err() {
+        return (None, false);
     }
-    read_synced_lyrics_body(&body, header[3], header[5], source)
+    if !id3_body_within_allocation_budget(&body, header[3], header[5]) {
+        return (None, false);
+    }
+    (
+        read_synced_lyrics_body(&body, header[3], header[5], source),
+        true,
+    )
+}
+
+fn id3_body_within_allocation_budget(body: &[u8], version: u8, header_flags: u8) -> bool {
+    let mut offset = if header_flags & 0x40 != 0 {
+        let Some(length_bytes) = body.get(..4) else {
+            return false;
+        };
+        let length = if version == 4 {
+            let Some(length) = syncsafe_size(length_bytes) else {
+                return false;
+            };
+            length
+        } else {
+            let Ok(length_bytes) = <[u8; 4]>::try_from(length_bytes) else {
+                return false;
+            };
+            let Ok(length) = usize::try_from(u32::from_be_bytes(length_bytes)) else {
+                return false;
+            };
+            let Some(length) = length.checked_add(4) else {
+                return false;
+            };
+            length
+        };
+        if length > body.len() {
+            return false;
+        }
+        length
+    } else {
+        0
+    };
+    let mut frame_count = 0;
+    while offset.checked_add(10).is_some_and(|end| end <= body.len()) {
+        let frame_header = &body[offset..offset + 10];
+        if frame_header[..4].iter().all(|byte| *byte == 0) {
+            break;
+        }
+        let frame_size = if version == 4 {
+            let Some(size) = syncsafe_size(&frame_header[4..8]) else {
+                return false;
+            };
+            size
+        } else {
+            let Ok(size_bytes) = <[u8; 4]>::try_from(&frame_header[4..8]) else {
+                return false;
+            };
+            let Ok(size) = usize::try_from(u32::from_be_bytes(size_bytes)) else {
+                return false;
+            };
+            size
+        };
+        let Some(frame_end) = offset
+            .checked_add(10)
+            .and_then(|start| start.checked_add(frame_size))
+        else {
+            return false;
+        };
+        if frame_end > body.len() {
+            return false;
+        }
+        let frame_format_flags = frame_header[9];
+        let compressed = match version {
+            3 => frame_format_flags & 0x80 != 0,
+            4 => frame_format_flags & 0x08 != 0,
+            _ => false,
+        };
+        if compressed {
+            return false;
+        }
+        frame_count += 1;
+        if frame_count > MAX_ID3_FRAMES {
+            return false;
+        }
+        offset = frame_end;
+    }
+    body[offset..].iter().all(|byte| *byte == 0)
 }
 
 fn read_synced_lyrics_body<R: Read>(
@@ -874,6 +970,40 @@ mod tests {
     }
 
     #[test]
+    fn id3_allocation_preflight_rejects_encrypted_frame_overrun() {
+        let mut frame = id3_frame(4, *b"PRIV", &[]);
+        frame[4..8].copy_from_slice(&syncsafe(super::MAX_METADATA_BYTES));
+        frame[8..10].copy_from_slice(&0x0005_u16.to_be_bytes());
+
+        assert!(!super::id3_body_within_allocation_budget(&frame, 4, 0));
+    }
+
+    #[test]
+    fn read_rejects_id3_frames_exceeding_the_tag_body() {
+        let mut frame = id3_frame(4, *b"PRIV", &[]);
+        frame[4..8].copy_from_slice(&syncsafe(super::MAX_METADATA_BYTES));
+        frame[8..10].copy_from_slice(&0x0005_u16.to_be_bytes());
+
+        assert_eq!(parse(&mp3(id3(4, &[frame]))), Err(super::TagReadError));
+    }
+
+    #[test]
+    fn id3_allocation_preflight_bounds_frame_count() {
+        let empty_frame = id3_frame(4, *b"PRIV", &[]);
+        let body = empty_frame.repeat(super::MAX_ID3_FRAMES + 1);
+
+        assert!(!super::id3_body_within_allocation_budget(&body, 4, 0));
+    }
+
+    #[test]
+    fn id3_allocation_preflight_rejects_compressed_frames() {
+        let mut frame = id3_frame(4, *b"PRIV", &[1, 2, 3, 4, 5]);
+        frame[8..10].copy_from_slice(&0x0009_u16.to_be_bytes());
+
+        assert!(!super::id3_body_within_allocation_budget(&frame, 4, 0));
+    }
+
+    #[test]
     fn preferred_id3v2_artist_does_not_merge_id3v1_fallback() {
         let mut bytes = mp3(id3(4, &[text_frame(4, *b"TPE1", b"Current")]));
         let mut id3v1 = [0_u8; 128];
@@ -1079,8 +1209,9 @@ mod tests {
             sylt(1, b"lyrics", b"Actual lyrics"),
         ];
 
-        let lyrics = super::read_synced_lyrics(&mut Cursor::new(mp3(id3(4, &frames))));
+        let (lyrics, safe) = super::read_synced_lyrics(&mut Cursor::new(mp3(id3(4, &frames))));
 
+        assert!(safe);
         assert_eq!(lyrics.as_deref(), Some("[00:01.00]Actual lyrics"));
     }
 
@@ -1092,11 +1223,12 @@ mod tests {
         payload.extend_from_slice(b"Line\0");
         payload.extend_from_slice(&75_u32.to_be_bytes());
 
-        let lyrics = super::read_synced_lyrics(&mut Cursor::new(mp3(id3(
+        let (lyrics, safe) = super::read_synced_lyrics(&mut Cursor::new(mp3(id3(
             4,
             &[id3_frame(4, *b"SYLT", &payload)],
         ))));
 
+        assert!(safe);
         assert_eq!(lyrics.as_deref(), Some("[00:01.95]Line"));
     }
 
@@ -1133,7 +1265,9 @@ mod tests {
         }
         let bytes = mp3(id3(4, &[id3_frame(4, *b"SYLT", &payload)]));
 
-        let lyrics = super::read_synced_lyrics(&mut Cursor::new(bytes)).unwrap();
+        let (lyrics, safe) = super::read_synced_lyrics(&mut Cursor::new(bytes));
+        assert!(safe);
+        let lyrics = lyrics.unwrap();
 
         assert!(lyrics.len() <= 65_536);
         assert!(lyrics.lines().count() < 1_500);
