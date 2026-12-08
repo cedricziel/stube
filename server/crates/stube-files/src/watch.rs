@@ -175,7 +175,7 @@ fn arm_one(ctx: &ModuleCtx, household: HouseholdId, mount: Uuid, config_id: &str
     // insertion and the gauge share the lock with `degrade`, so the two cannot reorder.
     let mut guard = armed().lock().unwrap_or_else(PoisonError::into_inner);
     // A platform failure during startup bumped the sequence; this attempt failed too.
-    if guard.failures.get(&global).copied().unwrap_or(0) != seen_failures {
+    if !may_insert(&guard, &global, seen_failures) {
         return;
     }
     guard.watchers.insert(key, Running(watcher));
@@ -237,6 +237,12 @@ fn degrade(ctx: Option<&ModuleCtx>, mount: Uuid, config_id: &str, error: &notify
             "watching the mount failed; relying on the periodic scan"
         );
     }
+}
+
+/// Whether an attempt that saw `seen` platform failures may record its watcher, under the
+/// lock: a failure in between means its startup failed too.
+fn may_insert(guard: &Armed, mount: &str, seen: u64) -> bool {
+    guard.failures.get(mount).copied().unwrap_or(0) == seen
 }
 
 /// Registers the gauge family once and keeps it.
@@ -474,39 +480,6 @@ impl Debounce {
     }
 }
 
-/// The targeted scans `household`'s watchers recorded since the last drain, without taking
-/// them, collapsed to the shallowest directory of each group and capped per tick. Each
-/// carries the revision it was recorded at.
-#[must_use]
-pub fn pending(household: HouseholdId) -> Vec<(Uuid, String, u64)> {
-    let guard = armed().lock().unwrap_or_else(PoisonError::into_inner);
-    let mut scans: Vec<(Uuid, String, u64)> = guard
-        .pending
-        .iter()
-        .filter(|((owner, _), _)| *owner == household)
-        .flat_map(|((_, mount), dirs)| {
-            dirs.iter()
-                .map(move |(dir, revision)| (*mount, dir.clone(), *revision))
-        })
-        .collect();
-    scans.sort_by(|(mount_a, a, _), (mount_b, b, _)| {
-        (*mount_a, depth(a), a).cmp(&(*mount_b, depth(b), b))
-    });
-    let mut kept: Vec<(Uuid, String, u64)> = Vec::new();
-    for (mount, dir, revision) in scans {
-        if kept.len() == MAX_SCANS {
-            break;
-        }
-        let covered = kept
-            .iter()
-            .any(|(other, above, _)| *other == mount && is_below(&dir, above));
-        if !covered {
-            kept.push((mount, dir, revision));
-        }
-    }
-    kept
-}
-
 /// How many directories one attachment stores for the next drain, per household.
 #[doc(hidden)]
 #[must_use]
@@ -521,22 +494,75 @@ pub fn stored_count(household: HouseholdId) -> usize {
         .sum()
 }
 
-/// Forgets the scans [`pending`] returned, after their jobs committed, but only those no
-/// newer event re-recorded meanwhile. A scan that failed to enqueue stays for the next
-/// tick, where deduplication folds it into the pending job.
+/// The scans `household`'s watchers recorded since the last drain, without taking them.
+/// An attachment with more than one pending directory is scanned once at their common
+/// ancestor, so a move is seen at both ends even when the platform reports it as two
+/// separate events; the list is capped per tick.
+#[must_use]
+pub fn pending(household: HouseholdId) -> Vec<(Uuid, String, u64)> {
+    let guard = armed().lock().unwrap_or_else(PoisonError::into_inner);
+    let mut by_mount: BTreeMap<Uuid, Vec<(String, u64)>> = BTreeMap::new();
+    for ((owner, mount), dirs) in &guard.pending {
+        if *owner != household {
+            continue;
+        }
+        by_mount
+            .entry(*mount)
+            .or_default()
+            .extend(dirs.iter().map(|(dir, revision)| (dir.clone(), *revision)));
+    }
+    let mut scans: Vec<(Uuid, String, u64)> = Vec::new();
+    for (mount, entries) in by_mount {
+        if entries.is_empty() {
+            continue;
+        }
+        let revision = entries
+            .iter()
+            .map(|(_, revision)| *revision)
+            .max()
+            .unwrap_or(0);
+        let dir = if entries.len() == 1 {
+            entries[0].0.clone()
+        } else {
+            let dirs: Vec<String> = entries.into_iter().map(|(dir, _)| dir).collect();
+            common_ancestor(&dirs)
+        };
+        scans.push((mount, dir, revision));
+    }
+    scans.sort_by(|(mount_a, a, _), (mount_b, b, _)| {
+        (*mount_a, depth(a), a).cmp(&(*mount_b, depth(b), b))
+    });
+    scans.truncate(MAX_SCANS);
+    scans
+}
+
+/// Forgets the scans [`pending`] returned, after their jobs committed: an exact record
+/// only when its revision is still current, and every directory covered by a coalesced
+/// ancestor scan. A scan that failed to enqueue stays for the next tick, where
+/// deduplication folds it into the pending job.
 pub fn forget(household: HouseholdId, scans: &[(Uuid, String, u64)]) {
     let mut guard = armed().lock().unwrap_or_else(PoisonError::into_inner);
     for (mount, dir, revision) in scans {
-        if let Some(dirs) = guard.pending.get_mut(&(household, *mount))
-            && dirs.get(dir) == Some(revision)
-        {
-            dirs.remove(dir);
+        let Some(dirs) = guard.pending.get_mut(&(household, *mount)) else {
+            continue;
+        };
+        let exact = dirs.get(dir) == Some(revision);
+        // A coalesced ancestor is not itself stored; its scan covers its descendants.
+        let coalesced = !dirs.contains_key(dir) && dirs.len() > 1;
+        if exact || coalesced {
+            dirs.retain(|stored, _| !is_below(stored, dir));
+        }
+        if dirs.is_empty() {
+            guard.pending.remove(&(household, *mount));
         }
     }
 }
 
 /// The deepest directory that contains every directory in `dirs`.
 fn common_ancestor(dirs: &[String]) -> String {
+    if dirs.len() <= 1 {
+        return dirs.first().cloned().unwrap_or_default();
+    }
     let first = dirs.first().map_or("", String::as_str);
     let mut common: Vec<&str> = first.split('/').filter(|part| !part.is_empty()).collect();
     for dir in &dirs[1..] {
@@ -607,6 +633,39 @@ mod tests {
         assert!(is_below("a", "a"));
         assert!(!is_below("ab", "a"));
         assert_eq!(depth("a/b/c"), 3);
+    }
+
+    #[test]
+    fn two_directories_of_one_attachment_scan_their_common_ancestor() {
+        let household = HouseholdId::new();
+        let mount = Uuid::now_v7();
+        let debounce = Debounce {
+            household,
+            mount,
+            root: PathBuf::from("/m"),
+        };
+        debounce.record("one");
+        debounce.record("two");
+        let scans = pending(household);
+        assert_eq!(scans.len(), 1);
+        assert_eq!(scans[0].1, "", "one scan covers both ends of a move");
+        disarm(household);
+    }
+
+    #[test]
+    fn a_failure_between_the_snapshot_and_the_insertion_blocks_the_watcher() {
+        let global = mount_global(Uuid::now_v7());
+        let mut guard = Armed::default();
+        let seen = guard.failures.get(&global).copied().unwrap_or(0);
+
+        // `degrade` bumps the sequence under the lock while the attempt is starting.
+        guard.failures.insert(global.clone(), 1);
+        assert!(
+            !may_insert(&guard, &global, seen),
+            "a failed startup must not insert a watcher or reset the gauge"
+        );
+        // A later attempt snapshots the new value and may insert.
+        assert!(may_insert(&guard, &global, 1));
     }
 
     #[test]

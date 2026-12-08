@@ -135,6 +135,37 @@ impl World {
         format!("stube:files:mount:{mount}")
     }
 
+    /// The generation of `mount`'s last full scan, from its stored report.
+    async fn generation(&self) -> i64 {
+        let mut tx = common::begin(self.db.db(), self.household).await;
+        let generation: i64 = sqlx::query_scalar(
+            "SELECT (last_scan->>'generation')::bigint FROM m_files.mounts \
+             WHERE household_id = core.current_household() AND id = $1",
+        )
+        .bind(self.mount)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        generation
+    }
+
+    /// Marks `mount` `scanning` at `generation` with a live lease, as a takeover would.
+    async fn take_over(&self, generation: i64) {
+        let mut tx = common::begin(self.db.db(), self.household).await;
+        sqlx::query(
+            "UPDATE m_files.mounts SET state = 'scanning', scan_generation = $2, \
+               scan_lease_until = now() + interval '5 minutes' \
+             WHERE household_id = core.current_household() AND id = $1",
+        )
+        .bind(self.mount)
+        .bind(generation)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
     /// Leaves `mount` `scanning` with a lease that already lapsed, as a crashed attempt
     /// would.
     async fn expire_lease(&self, mount: Uuid) {
@@ -558,12 +589,21 @@ async fn a_watched_rename_keeps_the_id_through_the_queue() {
     world.write("two/keep.txt", b"kept");
     world.scan().await;
     let before = world.row("one/a.txt").await.unwrap().0;
+    // Drop whatever the setup writes and scan recorded; only the rename may be pending.
+    let setup = stube_files::watch::pending(world.household);
+    stube_files::watch::forget(world.household, &setup);
 
     std::fs::rename(world.host("one/a.txt"), world.host("two/a.txt")).unwrap();
 
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     loop {
-        if !stube_files::watch::pending(world.household).is_empty() {
+        let recorded = stube_files::watch::pending(world.household);
+        if !recorded.is_empty() {
+            assert!(
+                recorded.iter().all(|(mount, dir, _)| *mount == world.mount
+                    && (dir.is_empty() || dir == "one" || dir == "two")),
+                "the rename is recorded inside the mount: {recorded:?}"
+            );
             break;
         }
         assert!(
@@ -572,11 +612,12 @@ async fn a_watched_rename_keeps_the_id_through_the_queue() {
         );
         std::thread::sleep(std::time::Duration::from_millis(200));
     }
+    let before_requests = world.jobs.of_kind(SCAN_JOB).len();
     stube_files::scan::periodic(&world.ctx, &world.scope())
         .await
         .unwrap();
     let requests = world.jobs.of_kind(SCAN_JOB);
-    let queued: Vec<Value> = requests
+    let queued: Vec<Value> = requests[before_requests.min(requests.len())..]
         .iter()
         .filter_map(|request| serde_json::from_str::<Value>(&request.payload).ok())
         .filter(|payload| payload["mount"] == world.mount.to_string())
@@ -607,6 +648,39 @@ async fn a_watched_rename_keeps_the_id_through_the_queue() {
             .any(|event| path_of(event).ends_with("two/a.txt")),
         "{:?}",
         world.events.published()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_superseded_attempt_writes_nothing() {
+    let world = World::new().await;
+    world.write("data/a.txt", b"a");
+    world.scan().await;
+    let generation = world.generation().await;
+
+    // A newer attempt takes the lease and bumps the generation while the old one is live.
+    world.take_over(generation + 1).await;
+    world.write("data/b.txt", b"b");
+
+    let result = stube_files::scan::scan_with_generation(
+        &world.ctx,
+        &world.scope(),
+        world.mount,
+        Some("data"),
+        generation,
+    )
+    .await;
+
+    let error = result.expect_err("the superseded attempt must stop");
+    assert_eq!(error.type_uri(), "urn:stube:problem:files:scan-superseded");
+    assert!(
+        world.row("data/b.txt").await.is_none(),
+        "the stale attempt must not insert"
+    );
+    assert_eq!(
+        world.state_of(world.mount).await,
+        "scanning",
+        "the takeover keeps the mount"
     );
 }
 

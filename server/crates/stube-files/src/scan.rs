@@ -383,15 +383,39 @@ struct Attachment {
 ///
 /// `not-found` for an attachment this household does not have, `files:mount-unavailable`
 /// when the directory cannot be read, `internal` on a database failure.
-#[expect(
-    clippy::too_many_lines,
-    reason = "the scan's phases read in one place: permissions, walk, reconciliation, settle"
-)]
 pub async fn scan_attachment(
     ctx: &ModuleCtx,
     scope: &TxScope,
     mount: Uuid,
     dir: Option<&str>,
+) -> Result<Report, Problem> {
+    scan_attempt(ctx, scope, mount, dir, None).await
+}
+
+/// Runs one attempt under the generation the caller supplies, without taking the lease.
+/// Only the lease-overlap test uses it: it plays an attempt whose lease a newer one took
+/// over, so the write fence must refuse everything it does.
+#[doc(hidden)]
+pub async fn scan_with_generation(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    mount: Uuid,
+    dir: Option<&str>,
+    generation: i64,
+) -> Result<Report, Problem> {
+    scan_attempt(ctx, scope, mount, dir, Some(generation)).await
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scan's phases read in one place: permissions, walk, reconciliation, settle"
+)]
+async fn scan_attempt(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    mount: Uuid,
+    dir: Option<&str>,
+    given: Option<i64>,
 ) -> Result<Report, Problem> {
     let config = ctx
         .config::<FilesConfig>()
@@ -418,7 +442,10 @@ pub async fn scan_attachment(
     // Every attempt walks with its own generation: rows a stopped attempt committed stay
     // matched by path (so no second `created` event), while a row whose entry vanished
     // before the retry is no longer "seen" and is deleted by this attempt.
-    let generation = start_scan(ctx, scope, mount, full).await?;
+    let generation = match given {
+        Some(generation) => generation,
+        None => start_scan(ctx, scope, mount, full).await?,
+    };
     // A walk that fails must not leave the attachment `scanning` for good: hand it
     // back to the schedule, which re-enqueues it once its interval elapsed (a
     // scheduled retry is deduplicated against that).
