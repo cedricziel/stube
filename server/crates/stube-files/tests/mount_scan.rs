@@ -221,7 +221,7 @@ type Row = (
     Uuid,
 );
 
-/// The `ext_path` an event's data names.
+/// A space-relative path an event's data names.
 fn path_of(event: &stube_sdk::events::NewEvent) -> String {
     let data: Value = serde_json::from_str(&event.data).unwrap();
     data["path"].as_str().unwrap_or_default().to_owned()
@@ -259,7 +259,7 @@ async fn scan_creates_rows_without_blobs_and_created_events() {
     assert_eq!(created.len(), 3, "{:?}", world.events.published());
     let one = created
         .iter()
-        .find(|e| path_of(e) == "photos/one.jpg")
+        .find(|e| path_of(e) == "Media/photos/one.jpg")
         .unwrap();
     let data: Value = serde_json::from_str(&one.data).unwrap();
     assert_eq!(data["origin"], "external");
@@ -387,7 +387,9 @@ async fn renamed_on_host_emits_moved_with_same_id() {
     assert_eq!(moved.0, before.0, "the inode's row moved");
     let events = world.events.of_type(FILE_MOVED);
     assert_eq!(events.len(), 1);
-    assert_eq!(path_of(&events[0]), "new.txt");
+    assert_eq!(path_of(&events[0]), "Media/new.txt");
+    let data: Value = serde_json::from_str(&events[0].data).unwrap();
+    assert_eq!(data["old_path"], "Media/old.txt");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -603,6 +605,65 @@ async fn renamed_folder_does_not_emit_child_moves() {
         1
     );
     assert_eq!(world.events.of_type(FILE_MOVED).len(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn renamed_folder_reconciles_more_than_one_batch_of_descendants_silently() {
+    let world = World::new().await;
+    for index in 0..501 {
+        world.write(&format!("old/{index:04}.txt"), b"content");
+    }
+    world.scan().await;
+    let first = world.row("old/0000.txt").await.unwrap().0;
+    let last = world.row("old/0500.txt").await.unwrap().0;
+    // Model a prior bounded batch committing before an interrupted folder move.
+    let mut tx = common::begin(world.db.db(), world.household).await;
+    sqlx::query(
+        "UPDATE m_files.nodes SET ext_path = 'new/0000.txt' \
+         WHERE household_id = core.current_household() AND mount_id = $1 \
+           AND ext_path = 'old/0000.txt'",
+    )
+    .bind(world.mount)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    std::fs::rename(world.host("old"), world.host("new")).unwrap();
+
+    let report = world.scan().await;
+
+    assert_eq!(report.moved, 1, "{report:?}");
+    assert_eq!(report.created, 0, "{report:?}");
+    assert_eq!(report.deleted, 0, "{report:?}");
+    assert_eq!(world.row("new/0000.txt").await.unwrap().0, first);
+    assert_eq!(world.row("new/0500.txt").await.unwrap().0, last);
+    assert_eq!(
+        world.events.of_type("dev.stube.files.folder.moved").len(),
+        1
+    );
+    assert_eq!(world.events.of_type(FILE_MOVED).len(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn scan_does_not_restore_an_unavailable_mount() {
+    let world = World::new().await;
+    let mut tx = common::begin(world.db.db(), world.household).await;
+    sqlx::query(
+        "UPDATE m_files.mounts SET state = 'unavailable' \
+         WHERE household_id = core.current_household() AND id = $1",
+    )
+    .bind(world.mount)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    assert!(
+        stube_files::scan::scan_attachment(&world.ctx, &world.scope(), world.mount, None)
+            .await
+            .is_err()
+    );
+    assert_eq!(world.state().await.0, "unavailable");
 }
 
 #[tokio::test(flavor = "multi_thread")]
