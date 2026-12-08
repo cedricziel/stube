@@ -500,18 +500,18 @@ fn similarity_transform(source: &[[f32; 2]; 5]) -> Option<(f32, f32, f32, f32)> 
 
 fn face_quality(image: &DynamicImage, landmarks: &[[f32; 2]; 5]) -> f32 {
     let gray = image.to_luma8();
-    let width = gray.width() as i32;
-    let height = gray.height() as i32;
+    let width = gray.width();
+    let height = gray.height();
     let mut sum = 0.0;
     let mut sum_squared = 0.0;
     let mut count = 0.0;
     for y in 1..height - 1 {
         for x in 1..width - 1 {
-            let center = f32::from(gray.get_pixel(x as u32, y as u32)[0]);
-            let laplacian = f32::from(gray.get_pixel((x - 1) as u32, y as u32)[0])
-                + f32::from(gray.get_pixel((x + 1) as u32, y as u32)[0])
-                + f32::from(gray.get_pixel(x as u32, (y - 1) as u32)[0])
-                + f32::from(gray.get_pixel(x as u32, (y + 1) as u32)[0])
+            let center = f32::from(gray.get_pixel(x, y)[0]);
+            let laplacian = f32::from(gray.get_pixel(x - 1, y)[0])
+                + f32::from(gray.get_pixel(x + 1, y)[0])
+                + f32::from(gray.get_pixel(x, y - 1)[0])
+                + f32::from(gray.get_pixel(x, y + 1)[0])
                 - 4.0 * center;
             sum += laplacian;
             sum_squared += laplacian * laplacian;
@@ -519,14 +519,14 @@ fn face_quality(image: &DynamicImage, landmarks: &[[f32; 2]; 5]) -> f32 {
         }
     }
     let variance = (sum_squared / count - (sum / count).powi(2)).max(0.0);
-    let eye_mid = (landmarks[0][0] + landmarks[1][0]) / 2.0;
-    let mouth_mid = (landmarks[3][0] + landmarks[4][0]) / 2.0;
+    let eye_mid = f32::midpoint(landmarks[0][0], landmarks[1][0]);
+    let mouth_mid = f32::midpoint(landmarks[3][0], landmarks[4][0]);
     let eye_span = (landmarks[1][0] - landmarks[0][0]).abs().max(1.0);
     let mouth_span = (landmarks[4][0] - landmarks[3][0]).abs().max(1.0);
     let eye_symmetry = (1.0 - (landmarks[2][0] - eye_mid).abs() / eye_span * 2.0).clamp(0.0, 1.0);
     let mouth_symmetry =
         (1.0 - (landmarks[2][0] - mouth_mid).abs() / mouth_span * 2.0).clamp(0.0, 1.0);
-    let symmetry = (eye_symmetry + mouth_symmetry) / 2.0;
+    let symmetry = f32::midpoint(eye_symmetry, mouth_symmetry);
     (variance / QUALITY_BLUR_REFERENCE).clamp(0.0, 1.0) * (0.5 + 0.5 * symmetry)
 }
 
