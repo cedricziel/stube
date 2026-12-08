@@ -9,6 +9,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path as FsPath, PathBuf};
 use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -18,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
 use stube_sdk::http::HouseholdPrincipal;
+use stube_sdk::jobs::{ErrorCode, JobCtx, JobKind, JobOutcome, JobPayload, RecurringJob};
 use stube_sdk::openapi::openapi::path::{OperationBuilder, Parameter, ParameterIn};
 use stube_sdk::openapi::openapi::request_body::RequestBody;
 use stube_sdk::openapi::openapi::response::Response;
@@ -422,6 +424,117 @@ pub async fn admin_set_households(
         .patch(principal, &serde_json::json!({"mounts": {id: households}}))
         .await?;
     Ok(admin_mount(id, mount, admin_lists(&stored).get(id)))
+}
+
+/// The payload of `files.mount-recover`; the recurring job carries none.
+#[derive(Debug, Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RecoverAttachments {}
+
+impl JobPayload for RecoverAttachments {
+    const KIND: &'static str = "files.mount-recover";
+}
+
+/// The `files.mount-recover` job kind: re-reads the households an admin allows and marks
+/// the attachments of removed households `unavailable` (files design D25, task 36.3).
+#[must_use]
+pub fn recover_kind() -> JobKind {
+    JobKind::typed(move |job: JobCtx, RecoverAttachments {}| {
+        async move {
+            let Some(ctx) = crate::jobs::module_context() else {
+                // The module has not started yet; the next attempt will find it.
+                return JobOutcome::Retry {
+                    after: Some(Duration::from_secs(30)),
+                    code: ErrorCode::new("not-started").unwrap_or(ErrorCode::PANICKED),
+                };
+            };
+            let Some(scope) = job.scope() else {
+                // A per-household schedule always has one.
+                return JobOutcome::Done;
+            };
+            match recover_attachments(ctx, &scope).await {
+                Ok(_) => JobOutcome::Done,
+                Err(problem) => {
+                    tracing::warn!(
+                        module = MODULE,
+                        kind = job.kind(),
+                        problem = ?problem,
+                        "re-reading the mount households failed"
+                    );
+                    JobOutcome::Retry {
+                        after: None,
+                        code: ErrorCode::new("recover-failed").unwrap_or(ErrorCode::PANICKED),
+                    }
+                }
+            }
+        }
+    })
+}
+
+/// The five-minute schedule of [`RecoverAttachments`], one job per household.
+#[must_use]
+pub fn recover_schedule() -> RecurringJob {
+    RecurringJob::new(
+        RecoverAttachments::KIND,
+        RecoverAttachments::KIND,
+        "*/5 * * * *",
+    )
+    .per_household()
+}
+
+/// Marks every attachment of `scope`'s household `unavailable` whose configured mount no
+/// longer allows it, as the instance admin removed it from the admin list; returns how
+/// many rows changed. Attachments created less than five seconds before the pass read the
+/// settings are left to the next pass, so a grant this pass has not seen yet is never
+/// undone by it; rows are never deleted (files design D25).
+///
+/// # Errors
+///
+/// `forbidden` when instance settings are unavailable, `validation` never, or `internal`
+/// on a database failure.
+pub async fn recover_attachments(ctx: &ModuleCtx, scope: &TxScope) -> Result<usize, Problem> {
+    let household = scope.household();
+    let config = config(ctx)?;
+    // The cutoff is fixed before the settings are read, so a slow connection or a cache
+    // that is almost five seconds old cannot widen it: only an attachment created more
+    // than five seconds before this pass read the settings may be revoked. A grant this
+    // pass cannot see yet therefore never undoes the attachment it allowed.
+    let cutoff = OffsetDateTime::now_utc() - time::Duration::seconds(5);
+    let admin = admin_households(ctx).await?;
+    let mut tx = ctx.begin(scope).await?;
+    let rows: Vec<(Uuid, String)> = sqlx::query_as(
+        "SELECT id, config_id FROM m_files.mounts \
+         WHERE household_id = core.current_household() AND state IN ('scanning', 'ready') \
+           AND created_at < $1",
+    )
+    .bind(cutoff)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    let mut changed = 0;
+    for (id, config_id) in rows {
+        let effective = config
+            .external_mounts
+            .get(&config_id)
+            .map_or_else(Vec::new, |mount| {
+                effective_households(mount, admin.get(&config_id))
+            });
+        if allows(household, &effective) {
+            continue;
+        }
+        let updated = sqlx::query(
+            "UPDATE m_files.mounts SET state = 'unavailable', unavailable_since = now() \
+             WHERE household_id = core.current_household() AND id = $1 \
+               AND state IN ('scanning', 'ready')",
+        )
+        .bind(id)
+        .execute(tx.conn())
+        .await
+        .map_err(|e| Problem::internal(&e))?;
+        changed += usize::try_from(updated.rows_affected()).unwrap_or_default();
+    }
+    tx.commit().await?;
+    Ok(changed)
 }
 
 /// The configuration keys the household attached.

@@ -2,7 +2,6 @@
 //! 11.4, design D9).
 
 use std::collections::BTreeMap;
-use std::sync::OnceLock;
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -23,6 +22,7 @@ use stube_sdk::{
 };
 use uuid::Uuid;
 
+use crate::jobs::module_context;
 use crate::nodes::allow;
 use crate::spaces::root_of;
 use crate::tree::{AuthzView, Chain, Kind};
@@ -51,20 +51,6 @@ pub struct PurgeRequest {
 pub struct PurgeAccepted {
     /// The job that deletes the subtree.
     pub job: String,
-}
-
-/// The module context a job handler works in, remembered by [`Files::start`].
-///
-/// [`Files::start`]: crate::Files
-static CONTEXT: OnceLock<ModuleCtx> = OnceLock::new();
-
-/// Remembers `ctx` for the job handlers this module contributes.
-pub(crate) fn remember_context(ctx: &ModuleCtx) {
-    let _ = CONTEXT.set(ctx.clone());
-}
-
-fn module_context() -> Option<&'static ModuleCtx> {
-    CONTEXT.get()
 }
 
 /// `DELETE /trash/{id}`: deletes a trashed node and its subtree permanently.

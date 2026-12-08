@@ -86,11 +86,14 @@ fn contributes_the_purge_and_retention_jobs() {
     assert!(kinds.contains(&("files", stube_files::purge::PURGE_KIND)));
     assert!(kinds.contains(&("files", stube_files::purge::RETENTION_KIND)));
 
-    let recurring: Vec<_> = collected.contributions.get::<RecurringJob>().collect();
-    assert_eq!(recurring.len(), 1, "one module schedule");
+    let recurring: Vec<_> = collected
+        .contributions
+        .get::<RecurringJob>()
+        .filter(|(_, job)| job.kind == stube_files::purge::RETENTION_KIND)
+        .collect();
+    assert_eq!(recurring.len(), 1, "one retention schedule");
     let (module, job) = recurring[0];
     assert_eq!(module, "files");
-    assert_eq!(job.kind, stube_files::purge::RETENTION_KIND);
     assert!(job.per_household, "the schedule fans out per household");
     assert_eq!(job.payload, "{}");
     assert_eq!(job.cron, "0 3 * * *");

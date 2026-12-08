@@ -8,6 +8,7 @@ pub mod dav;
 pub mod download;
 pub mod folders;
 pub mod items;
+mod jobs;
 pub mod mounts;
 pub mod names;
 pub mod nodes;
@@ -123,6 +124,8 @@ impl Module for Files {
             RecurringJob::new(purge::RETENTION_KIND, purge::RETENTION_KIND, "0 3 * * *")
                 .per_household(),
         );
+        contributions.add(mounts::recover_kind());
+        contributions.add(mounts::recover_schedule());
         Ok(())
     }
 
@@ -139,7 +142,7 @@ impl Module for Files {
 
     fn start(&self, ctx: ModuleCtx) -> BoxFuture<'_, Result<(), ModuleError>> {
         Box::pin(async move {
-            purge::remember_context(&ctx);
+            jobs::remember_context(&ctx);
             let config: FilesConfig = ctx.config().map_err(|e| ModuleError(e.to_string()))?;
             for warning in config.validate(&config::system_paths())? {
                 tracing::warn!(module = MODULE_ID, "{warning}");
