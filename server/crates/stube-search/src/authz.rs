@@ -7,8 +7,8 @@ use uuid::Uuid;
 
 use crate::query::Candidate;
 
-/// Lists visible object ids when the caller's visible set fits the configured pre-filter
-/// threshold. `None` means the caller crossed the threshold and must use post-filtering.
+/// Lists visible typed objects when the caller's set fits the pre-filter threshold.
+/// `None` means the caller must use post-filtering.
 pub(crate) async fn visible_ids(
     tx: &mut HouseholdTx,
     authz: &dyn Authz,
@@ -16,7 +16,7 @@ pub(crate) async fn visible_ids(
     permissions: &BTreeMap<String, String>,
     types: &[String],
     prefilter_limit: u32,
-) -> Result<Option<Vec<Uuid>>, Problem> {
+) -> Result<Option<Vec<(String, Uuid)>>, Problem> {
     let mut visible = Vec::new();
     let mut unique = HashSet::new();
     for (type_name, permission) in permissions {
@@ -42,8 +42,9 @@ pub(crate) async fn visible_ids(
                 return Ok(None);
             }
             for id in page.items {
-                if unique.insert(id) {
-                    visible.push(id);
+                let object = (type_name.clone(), id);
+                if unique.insert(object.clone()) {
+                    visible.push(object);
                 }
             }
             if visible.len() > usize::try_from(prefilter_limit).unwrap_or(usize::MAX) {
@@ -176,12 +177,17 @@ mod tests {
         BTreeMap::from([("photos/photo".to_owned(), "view".to_owned())])
     }
 
-    fn filter_by_ids(lists: &[Vec<Candidate>], visible: &[Uuid]) -> Vec<Vec<Candidate>> {
+    fn filter_by_objects(
+        lists: &[Vec<Candidate>],
+        visible: &[(String, Uuid)],
+    ) -> Vec<Vec<Candidate>> {
         lists
             .iter()
             .map(|list| {
                 list.iter()
-                    .filter(|candidate| visible.contains(&candidate.object_id))
+                    .filter(|candidate| {
+                        visible.contains(&(candidate.kind.clone(), candidate.object_id))
+                    })
                     .cloned()
                     .collect()
             })
@@ -242,7 +248,13 @@ mod tests {
         .await
         .unwrap();
 
-        assert_eq!(visible.unwrap(), [Uuid::from_u128(10), Uuid::from_u128(11)]);
+        assert_eq!(
+            visible.unwrap(),
+            [
+                ("photos/photo".to_owned(), Uuid::from_u128(10)),
+                ("photos/photo".to_owned(), Uuid::from_u128(11))
+            ]
+        );
         assert_eq!(
             authz.list_calls(),
             [
@@ -293,11 +305,11 @@ mod tests {
         ]);
         let candidates = vec![vec![candidate_of("notes/note", 15), candidate(15)]];
 
-        let visible_ids = super::visible_ids(&mut tx, &authz, &principal, &permissions, &[], 2)
+        let visible_objects = super::visible_ids(&mut tx, &authz, &principal, &permissions, &[], 2)
             .await
             .unwrap()
             .unwrap();
-        let filtered = filter_by_ids(&candidates, &visible_ids);
+        let filtered = filter_by_objects(&candidates, &visible_objects);
 
         assert_eq!(filtered, [vec![candidate_of("notes/note", 15)]]);
     }
@@ -347,11 +359,12 @@ mod tests {
             vec![candidate(2), candidate(4), candidate(5), candidate(6)],
         ];
 
-        let visible_ids = super::visible_ids(&mut tx, &authz, &principal, &permissions(), &[], 4)
-            .await
-            .unwrap()
-            .unwrap();
-        let prefiltered = filter_by_ids(&lists, &visible_ids);
+        let visible_objects =
+            super::visible_ids(&mut tx, &authz, &principal, &permissions(), &[], 4)
+                .await
+                .unwrap()
+                .unwrap();
+        let prefiltered = filter_by_objects(&lists, &visible_objects);
         let visible = authorize(&mut tx, &authz, &principal, &lists).await;
 
         assert_eq!(visible[0], [candidate(2), candidate(3)]);
