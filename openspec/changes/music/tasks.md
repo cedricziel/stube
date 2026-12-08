@@ -2,6 +2,15 @@
 
 Each group is one PR (< ~500 changed lines). Test names are the failing tests to write first; integration tests use the `stube-db` Postgres harness and the `stube-testkit` fakes. `Requires:` lines cite core and MVP changes and are checked by `make spec-check`; a `TODO-REQUIRES:` line names a group another writer is adding now that is not on origin yet, and becomes a `Requires:` line once it lands. Commit scopes: `core`/`sdk` for the scratch provider, a new `music` scope for the module (added to CLAUDE.md in task 3.1), `ui` for the web bundle.
 
+Task-level dependencies inside Music:
+
+- 5.1 requires the functional `music.index` handler from 8.1.
+- 5.2 requires 10.1 event publication, 10.2 Search contributions, and the functional
+  `music.album-refresh` handler from 8.2.
+- 5.3 requires the functional `music.album-refresh` handler from 8.2.
+
+Keep these task edges narrower than group-level `Requires:` so unrelated status/rescan work does not block ingestion.
+
 ## 1. Scratch contract in stube-sdk
 
 Requires: core-foundation group 4 ("Manifest and registry (`stube-sdk`)"); core-foundation group 6 ("Principal, TxScope and ModuleCtx (`stube-sdk`)").
@@ -71,7 +80,7 @@ Requires: files group 34 ("Core: writes from job and event scopes")
 
 Requires: search-and-activity group 1 ("Search contracts in stube-sdk"); search-and-activity group 4 ("Index submission and drain").
 
-- [ ] 10.1 Declare and publish the `dev.stube.music.*` event types (D13) with revisions as `subject_version` and title-free data; prove with `events::tests::album_created_has_no_title_in_data`, `events::tests::events_commit_with_change_only`, `events::tests::playlist_event_has_no_entry_count`, `events::tests::album_event_has_no_track_count`.
+- [ ] 10.1 Declare the `dev.stube.music.*` event types (D13) and provide a typed publisher that writes title-free data with revisions as `subject_version` in the caller's transaction. Keep event-producing mutation call sites with their functional handlers; prove with `events::tests::track_event_contains_only_global_ids`, `events::tests::album_created_has_no_title_in_data`, `events::tests::events_commit_with_change_only`, `events::tests::playlist_event_has_no_entry_count`, `events::tests::album_event_has_no_track_count`, and `events::tests::rolled_back_library_change_does_not_leave_an_event`.
 - [ ] 10.2 Contribute the four `SearchSource`s with `DocumentSource` paging and submit/remove documents in the changing transactions; prove with `search::tests::track_document_body_has_artists_album_genres`, `search::tests::deleted_track_is_removed`, `search::tests::document_source_pages_all_albums`, `search::tests::album_body_has_no_track_titles`, `search::tests::hidden_track_title_not_in_any_parent_snippet`.
 - [ ] 10.3 Implement the library-status service and job `music.rescan`; prove with `library::tests::status_counts_pending_and_failed_codes`, `library::tests::rescan_reenqueues_every_track_once`.
 
