@@ -53,11 +53,13 @@ pub fn normalize(mut tags: TrackTags, config: &MusicConfig) -> TrackTags {
     normalize_artist_names(
         &mut tags.artists,
         tags.artist_credit.as_deref(),
+        tags.artists_from_credit,
         &config.artist_separators,
     );
     normalize_artist_names(
         &mut tags.album_artists,
         tags.album_artist_credit.as_deref(),
+        tags.album_artists_from_credit,
         &config.artist_separators,
     );
     if !artist_positions_preserved || tags.mbid_artists.len() != tags.artists.len() {
@@ -100,15 +102,17 @@ pub fn normalize(mut tags: TrackTags, config: &MusicConfig) -> TrackTags {
     tags
 }
 
-fn normalize_artist_names(names: &mut Vec<String>, credit: Option<&str>, separators: &[String]) {
+fn normalize_artist_names(
+    names: &mut Vec<String>,
+    credit: Option<&str>,
+    from_credit: bool,
+    separators: &[String],
+) {
     if names.is_empty() {
         *names = credit
             .map(|credit| split_credit(credit, separators))
             .unwrap_or_default();
-    } else if names.len() == 1
-        && !separators.is_empty()
-        && credit == names.first().map(String::as_str)
-    {
+    } else if from_credit && names.len() == 1 && !separators.is_empty() {
         *names = split_credit(&names[0], separators);
     }
 }
@@ -337,6 +341,7 @@ mod tests {
         let tags = TrackTags {
             artist_credit: Some(credit.to_owned()),
             artists: vec![credit.to_owned()],
+            artists_from_credit: true,
             ..TrackTags::default()
         };
         let config = MusicConfig {
@@ -365,6 +370,36 @@ mod tests {
 
         assert_eq!(result.artists, ["Canonical Name"]);
         assert_eq!(result.album_artists, ["Canonical Album Name"]);
+    }
+
+    #[test]
+    fn configured_separator_preserves_explicit_singletons_equal_to_display_credits() {
+        let tags = TrackTags {
+            artist_credit: Some("A; B".to_owned()),
+            artists: vec!["A; B".to_owned()],
+            mbid_artists: vec!["11111111-1111-4111-8111-111111111111".to_owned()],
+            album_artist_credit: Some("C; D".to_owned()),
+            album_artists: vec!["C; D".to_owned()],
+            mbid_album_artists: vec!["22222222-2222-4222-8222-222222222222".to_owned()],
+            ..TrackTags::default()
+        };
+        let config = MusicConfig {
+            artist_separators: vec![";".to_owned()],
+            ..MusicConfig::default()
+        };
+
+        let result = normalize(tags, &config);
+
+        assert_eq!(result.artists, ["A; B"]);
+        assert_eq!(
+            result.mbid_artists,
+            ["11111111-1111-4111-8111-111111111111"]
+        );
+        assert_eq!(result.album_artists, ["C; D"]);
+        assert_eq!(
+            result.mbid_album_artists,
+            ["22222222-2222-4222-8222-222222222222"]
+        );
     }
 
     #[test]
@@ -403,6 +438,7 @@ mod tests {
         let tags = TrackTags {
             album_artist_credit: Some(credit.to_owned()),
             album_artists: vec![credit.to_owned()],
+            album_artists_from_credit: true,
             ..TrackTags::default()
         };
         let config = MusicConfig {

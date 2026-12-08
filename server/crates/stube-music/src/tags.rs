@@ -27,9 +27,13 @@ pub struct TrackTags {
     pub title_sort: Option<String>,
     pub artist_credit: Option<String>,
     pub artists: Vec<String>,
+    /// Whether `artists` came from the single display-credit fallback.
+    pub artists_from_credit: bool,
     pub artist_sorts: Vec<String>,
     pub album_artist_credit: Option<String>,
     pub album_artists: Vec<String>,
+    /// Whether `album_artists` came from the single display-credit fallback.
+    pub album_artists_from_credit: bool,
     pub album_artist_sorts: Vec<String>,
     pub album: Option<String>,
     pub album_sort: Option<String>,
@@ -192,18 +196,22 @@ fn extract_tags(tagged: &mut (impl TaggedFileExt + AudioFile), file_type: FileTy
     tags.title_sort = first(&ordered, ItemKey::TrackTitleSortOrder);
     tags.artist_credit = first(&ordered, ItemKey::TrackArtist);
     let (mut artists, mut artist_source) = values_with_source(&ordered, ItemKey::TrackArtists);
-    if artists.is_empty() {
+    let artists_from_credit = artists.is_empty();
+    if artists_from_credit {
         (artists, artist_source) = values_with_source(&ordered, ItemKey::TrackArtist);
     }
     tags.artists = artists;
+    tags.artists_from_credit = artists_from_credit;
     tags.artist_sorts = values(&ordered, ItemKey::TrackArtistSortOrder);
     tags.album_artist_credit = first(&ordered, ItemKey::AlbumArtist);
     let (mut album_artists, mut album_artist_source) =
         values_with_source(&ordered, ItemKey::AlbumArtists);
-    if album_artists.is_empty() {
+    let album_artists_from_credit = album_artists.is_empty();
+    if album_artists_from_credit {
         (album_artists, album_artist_source) = values_with_source(&ordered, ItemKey::AlbumArtist);
     }
     tags.album_artists = album_artists;
+    tags.album_artists_from_credit = album_artists_from_credit;
     tags.album_artist_sorts = values(&ordered, ItemKey::AlbumArtistSortOrder);
     tags.album = first(&ordered, ItemKey::AlbumTitle);
     tags.album_sort = first(&ordered, ItemKey::AlbumTitleSortOrder);
@@ -557,6 +565,7 @@ fn syncsafe_size(bytes: &[u8]) -> Option<usize> {
 mod tests {
     use std::io::Cursor;
 
+    use crate::{config::MusicConfig, normalise::normalize};
     use lofty::{
         file::{FileType, TaggedFile},
         properties::FileProperties,
@@ -789,6 +798,66 @@ mod tests {
 
         assert_eq!(extracted.artists, ["Current"]);
         assert_eq!(extracted.mbid_artists, Vec::<String>::new());
+    }
+
+    #[test]
+    fn explicit_artist_lists_retain_provenance_when_credits_match() {
+        let mut tag = Tag::new(TagType::Id3v2);
+        for (key, value) in [
+            (ItemKey::TrackArtists, "A; B"),
+            (ItemKey::TrackArtist, "A; B"),
+            (ItemKey::AlbumArtists, "C; D"),
+            (ItemKey::AlbumArtist, "C; D"),
+        ] {
+            tag.push_unchecked(TagItem::new(key, ItemValue::Text(value.to_owned())));
+        }
+        let mut tagged = TaggedFile::new(FileType::Mpeg, FileProperties::default(), vec![tag]);
+
+        let extracted = extract_tags(&mut tagged, FileType::Mpeg);
+
+        assert_eq!(extracted.artists, ["A; B"]);
+        assert_eq!(extracted.album_artists, ["C; D"]);
+        assert!(!extracted.artists_from_credit);
+        assert!(!extracted.album_artists_from_credit);
+
+        let config = MusicConfig {
+            artist_separators: vec![";".to_owned()],
+            ..MusicConfig::default()
+        };
+        let normalized = normalize(extracted, &config);
+
+        assert_eq!(normalized.artists, ["A; B"]);
+        assert_eq!(normalized.album_artists, ["C; D"]);
+    }
+
+    #[test]
+    fn single_artist_credits_are_marked_as_fallback_sources() {
+        let mut tag = Tag::new(TagType::Id3v2);
+        tag.push_unchecked(TagItem::new(
+            ItemKey::TrackArtist,
+            ItemValue::Text("A; B".to_owned()),
+        ));
+        tag.push_unchecked(TagItem::new(
+            ItemKey::AlbumArtist,
+            ItemValue::Text("C; D".to_owned()),
+        ));
+        let mut tagged = TaggedFile::new(FileType::Mpeg, FileProperties::default(), vec![tag]);
+
+        let extracted = extract_tags(&mut tagged, FileType::Mpeg);
+
+        assert_eq!(extracted.artists, ["A; B"]);
+        assert_eq!(extracted.album_artists, ["C; D"]);
+        assert!(extracted.artists_from_credit);
+        assert!(extracted.album_artists_from_credit);
+
+        let config = MusicConfig {
+            artist_separators: vec![";".to_owned()],
+            ..MusicConfig::default()
+        };
+        let normalized = normalize(extracted, &config);
+
+        assert_eq!(normalized.artists, ["A", "B"]);
+        assert_eq!(normalized.album_artists, ["C", "D"]);
     }
 
     #[test]
