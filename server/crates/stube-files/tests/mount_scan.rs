@@ -150,6 +150,21 @@ impl World {
         tx.commit().await.unwrap();
     }
 
+    /// The state of `mount`.
+    async fn state_of(&self, mount: Uuid) -> String {
+        let mut tx = common::begin(self.db.db(), self.household).await;
+        let state: String = sqlx::query_scalar(
+            "SELECT state FROM m_files.mounts \
+             WHERE household_id = core.current_household() AND id = $1",
+        )
+        .bind(mount)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        state
+    }
+
     /// Sets `mount`'s `last_scan_at`.
     async fn set_last_scan(&self, mount: Uuid, at: time::OffsetDateTime) {
         let mut tx = common::begin(self.db.db(), self.household).await;
@@ -314,6 +329,30 @@ async fn rescan_of_an_unavailable_mount_is_conflict() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn rescan_of_a_detaching_mount_is_not_found() {
+    let world = World::new().await;
+    world.set_state(world.mount, "detaching").await;
+    let before = world.jobs.of_kind(SCAN_JOB).len();
+
+    let (status, body) = call(
+        world.app(&world.owner),
+        Method::POST,
+        &format!(
+            "/api/files/v1/mounts/{}/scan",
+            World::mount_gid(world.mount)
+        ),
+        "test",
+        Some("\"rescan-detaching\""),
+        Some("{}"),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert_eq!(body["type"], "urn:stube:problem:not-found");
+    assert_eq!(world.jobs.of_kind(SCAN_JOB).len(), before);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn rescan_of_an_unknown_mount_is_not_found() {
     let world = World::new().await;
 
@@ -361,6 +400,45 @@ async fn attach_to_a_missing_root_does_not_queue_a_scan() {
         world.jobs.of_kind(SCAN_JOB).len(),
         before,
         "a scan that cannot start is not queued"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn failed_scan_hands_the_attachment_back_to_the_schedule() {
+    let world = World::new().await;
+    let body = serde_json::json!({
+        "config_id": "missing",
+        "parent": format!("stube:files:folder:{}", world.root),
+        "name": "Missing",
+    })
+    .to_string();
+    let (status, item) = call(
+        world.app(&world.owner),
+        Method::POST,
+        "/api/files/v1/mounts",
+        "test",
+        Some("\"attach-missing-scan\""),
+        Some(&body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{item}");
+    let missing: Uuid = item["id"]
+        .as_str()
+        .unwrap()
+        .rsplit(':')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    world.set_state(missing, "scanning").await;
+
+    let scan = stube_files::scan::scan_attachment(&world.ctx, &world.scope(), missing, None).await;
+
+    assert!(scan.is_err(), "the configured root is not there");
+    assert_eq!(
+        world.state_of(missing).await,
+        "ready",
+        "the schedule must get a failed attachment back"
     );
 }
 

@@ -31,12 +31,17 @@ Startup SHALL fail before any listener binds when `read_only` is not `true`, the
 
 ### Requirement: Attaching a mount
 
-A principal holding `core/household#manage` and `edit` on a folder SHALL be able to list the mounts allowed for the household with `GET /api/files/v1/mounts/available` and attach one with `POST /api/files/v1/mounts {config_id, parent, name}`, which creates a folder representing the mount and starts a scan. A mount not allowed for the household SHALL answer 404; a second attachment in the same household SHALL answer 409 with problem type `urn:stube:problem:files:already-attached`.
+A principal holding `core/household#manage` and `edit` on a folder can list the mounts allowed for the household with `GET /api/files/v1/mounts/available` and attach one with `POST /api/files/v1/mounts {config_id, parent, name}`, which creates a folder representing the mount and starts a scan when its root is present. A mount not allowed for the household SHALL answer 404; a second attachment in the same household SHALL answer 409 with problem type `urn:stube:problem:files:already-attached`.
 
 #### Scenario: Admin attaches the media library
 
 - **WHEN** an admin of a household listed in mount `media`'s `households` attaches it as `Media` in the `Family` space
 - **THEN** the response is 201 with the mount in `state: "scanning"`, a folder `Media` appears, and every member who can view `Family` can browse `Media` once the scan has run
+
+#### Scenario: Attach a mount whose path is missing
+
+- **WHEN** an admin attaches a configured mount whose path is not present
+- **THEN** the response is 201 with the mount in `state: "unavailable"`, the folder exists, and no scan is queued until the recovery check finds the root
 
 #### Scenario: Mount of another household
 
@@ -82,7 +87,7 @@ Scans SHALL never follow symlinks and SHALL skip entries that are neither regula
 
 ### Requirement: When scans run
 
-Scans SHALL run after attaching, every `scan_interval`, on `POST /mounts/{id}/scan` by a household admin, and per directory after filesystem notifications where `watch` is on and the platform supports them.
+Scans SHALL run after attaching (when the root is present), every `scan_interval`, on `POST /mounts/{id}/scan` by a household admin, and per directory after filesystem notifications where `watch` is on and the platform supports them.
 
 #### Scenario: New photo on the NAS
 

@@ -160,6 +160,22 @@ async fn scan_job(job: JobCtx, payload: ScanPayload) -> JobOutcome {
     }
 }
 
+/// Marks `mount` `ready` again after a failed attempt, unless another attempt or a state
+/// change took it over.
+async fn release(ctx: &ModuleCtx, scope: &TxScope, mount: Uuid) -> Result<(), Problem> {
+    let mut tx = ctx.begin(scope).await?;
+    sqlx::query(
+        "UPDATE m_files.mounts SET state = 'ready' \
+         WHERE household_id = core.current_household() AND id = $1 AND state = 'scanning'",
+    )
+    .bind(mount)
+    .execute(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    tx.commit().await?;
+    Ok(())
+}
+
 /// The answer of an accepted rescan.
 #[derive(Debug, Serialize, stube_sdk::openapi::ToSchema)]
 pub struct RescanAccepted {
@@ -189,7 +205,9 @@ pub(crate) async fn enqueue_scan(
 /// # Errors
 ///
 /// `forbidden` without `core/household#manage`, `not-found` for an attachment this
-/// household does not have, `internal` when the jobs service or the database fails.
+/// household does not have or one that is `detaching`, `409 files:mount-not-ready` for an
+/// `unavailable` or `removal_held` attachment, `internal` when the jobs service or the
+/// database fails.
 pub async fn rescan(
     ctx: &ModuleCtx,
     principal: &Principal,
@@ -332,6 +350,10 @@ struct Attachment {
 ///
 /// `not-found` for an attachment this household does not have, `files:mount-unavailable`
 /// when the directory cannot be read, `internal` on a database failure.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scan's phases read in one place: permissions, walk, reconciliation, settle"
+)]
 pub async fn scan_attachment(
     ctx: &ModuleCtx,
     scope: &TxScope,
@@ -364,82 +386,96 @@ pub async fn scan_attachment(
     // matched by path (so no second `created` event), while a row whose entry vanished
     // before the retry is no longer "seen" and is deleted by this attempt.
     let generation = start_scan(ctx, scope, mount, full).await?;
-    let budget = crate::tree::MAX_DEPTH.saturating_sub(attachment.depth);
-    let (entries, counters) = walk(&root, &start, mount_config.one_filesystem, budget)?;
-    let mut rows = rows(ctx, scope, mount, &start).await?;
-    let batch = Batch {
-        mount,
-        mount_gid: mount_id(mount),
-        space_id: attachment.space_id,
-        space_path: attachment.space_path,
-        generation,
-        silent: Mutex::new(BTreeMap::new()),
-    };
-    // A path whose host entry changed kind cannot be updated in place: drop the old row
-    // (and a replaced folder's descendants, deepest first) before inserting the entry.
-    let replaced: Vec<String> = entries
-        .iter()
-        .filter(|entry| {
-            rows.get(&entry.rel)
-                .is_some_and(|row| row.kind != entry.kind)
-        })
-        .map(|entry| entry.rel.clone())
-        .collect();
-    let mut deleted_by_replacement = 0;
-    for path in replaced {
-        deleted_by_replacement += remove_subtree(ctx, scope, &batch, &path).await?;
-        let prefix = format!("{path}/");
-        rows.retain(|existing, _| existing != &path && !existing.starts_with(&prefix));
-    }
-    let walked: BTreeSet<String> = entries.iter().map(|entry| entry.rel.clone()).collect();
-    let rows_view = Rows::new(&rows, &walked);
-
-    let mut dirs: BTreeMap<String, Uuid> = BTreeMap::from([(String::new(), attachment.folder_id)]);
-    for (path, row) in &rows {
-        if row.kind == Kind::Folder {
-            dirs.insert(path.clone(), row.id);
-        }
-    }
-    for entry in entries.iter().filter(|entry| entry.kind == Kind::Folder) {
-        // A folder that only moved keeps its committed id, so its children's inserts use
-        // the row the move commits; only a genuinely new folder gets a fresh id.
-        let id = rows_view
-            .candidate(entry)
-            .map_or_else(Uuid::now_v7, |row| row.id);
-        dirs.entry(entry.rel.clone()).or_insert(id);
-    }
-    let mut report = Report {
-        skipped_symlinks: counters.symlinks,
-        skipped_special: counters.special,
-        skipped_other_filesystems: counters.other_filesystems,
-        skipped_invalid_names: counters.invalid_names,
-        skipped_too_deep: counters.too_deep,
-        deleted: deleted_by_replacement,
-        ..Report::default()
-    };
-    let view = View {
-        rows: &rows_view,
-        dirs: &dirs,
-    };
-    let mut by_parent: BTreeMap<String, Vec<&Entry>> = BTreeMap::new();
-    for entry in &entries {
-        by_parent
-            .entry(parent_of(&entry.rel).to_owned())
-            .or_default()
-            .push(entry);
-    }
-    for (parent_rel, children) in by_parent {
-        // The parent is committed by an earlier iteration: the walk is breadth-first.
-        let Some(&parent_id) = dirs.get(&parent_rel) else {
-            continue;
+    // A walk that fails must not leave the attachment `scanning` for good: hand it
+    // back to the schedule, which re-enqueues it once its interval elapsed (a
+    // scheduled retry is deduplicated against that).
+    let outcome: Result<Report, Problem> = async {
+        let budget = crate::tree::MAX_DEPTH.saturating_sub(attachment.depth);
+        let (entries, counters) = walk(&root, &start, mount_config.one_filesystem, budget)?;
+        let mut rows = rows(ctx, scope, mount, &start).await?;
+        let batch = Batch {
+            mount,
+            mount_gid: mount_id(mount),
+            space_id: attachment.space_id,
+            space_path: attachment.space_path,
+            generation,
+            silent: Mutex::new(BTreeMap::new()),
         };
-        for chunk in children.chunks(BATCH) {
-            write_children(ctx, scope, &batch, parent_id, chunk, &view, &mut report).await?;
+        // A path whose host entry changed kind cannot be updated in place: drop the old row
+        // (and a replaced folder's descendants, deepest first) before inserting the entry.
+        let replaced: Vec<String> = entries
+            .iter()
+            .filter(|entry| {
+                rows.get(&entry.rel)
+                    .is_some_and(|row| row.kind != entry.kind)
+            })
+            .map(|entry| entry.rel.clone())
+            .collect();
+        let mut deleted_by_replacement = 0;
+        for path in replaced {
+            deleted_by_replacement += remove_subtree(ctx, scope, &batch, &path).await?;
+            let prefix = format!("{path}/");
+            rows.retain(|existing, _| existing != &path && !existing.starts_with(&prefix));
         }
+        let walked: BTreeSet<String> = entries.iter().map(|entry| entry.rel.clone()).collect();
+        let rows_view = Rows::new(&rows, &walked);
+
+        let mut dirs: BTreeMap<String, Uuid> =
+            BTreeMap::from([(String::new(), attachment.folder_id)]);
+        for (path, row) in &rows {
+            if row.kind == Kind::Folder {
+                dirs.insert(path.clone(), row.id);
+            }
+        }
+        for entry in entries.iter().filter(|entry| entry.kind == Kind::Folder) {
+            // A folder that only moved keeps its committed id, so its children's inserts use
+            // the row the move commits; only a genuinely new folder gets a fresh id.
+            let id = rows_view
+                .candidate(entry)
+                .map_or_else(Uuid::now_v7, |row| row.id);
+            dirs.entry(entry.rel.clone()).or_insert(id);
+        }
+        let mut report = Report {
+            skipped_symlinks: counters.symlinks,
+            skipped_special: counters.special,
+            skipped_other_filesystems: counters.other_filesystems,
+            skipped_invalid_names: counters.invalid_names,
+            skipped_too_deep: counters.too_deep,
+            deleted: deleted_by_replacement,
+            ..Report::default()
+        };
+        let view = View {
+            rows: &rows_view,
+            dirs: &dirs,
+        };
+        let mut by_parent: BTreeMap<String, Vec<&Entry>> = BTreeMap::new();
+        for entry in &entries {
+            by_parent
+                .entry(parent_of(&entry.rel).to_owned())
+                .or_default()
+                .push(entry);
+        }
+        for (parent_rel, children) in by_parent {
+            // The parent is committed by an earlier iteration: the walk is breadth-first.
+            let Some(&parent_id) = dirs.get(&parent_rel) else {
+                continue;
+            };
+            for chunk in children.chunks(BATCH) {
+                write_children(ctx, scope, &batch, parent_id, chunk, &view, &mut report).await?;
+            }
+        }
+        report.deleted +=
+            remove_unseen(ctx, scope, &batch, (!full).then_some(start.as_str())).await?;
+        finish(ctx, scope, mount, generation, &report, full).await?;
+        Ok(report)
     }
-    report.deleted += remove_unseen(ctx, scope, &batch, (!full).then_some(start.as_str())).await?;
-    finish(ctx, scope, mount, generation, &report, full).await?;
-    Ok(report)
+    .await;
+    if outcome.is_err()
+        && let Err(error) = release(ctx, scope, mount).await
+    {
+        tracing::warn!(mount = %mount, problem = ?error, "releasing a failed scan failed");
+    }
+    outcome
 }
 
 /// Enqueues a scan of every `ready` attachment whose `scan_interval` elapsed; returns how

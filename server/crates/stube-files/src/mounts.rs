@@ -681,7 +681,7 @@ async fn attach_in(
     attached(ctx, tx, principal, folder_id, mount_id, state).await?;
     // D14: attaching starts a scan; a root that is not there yet attaches `unavailable`
     // and waits for the recovery check to find it before the first scan.
-    if identity.is_some() {
+    if state == "scanning" {
         crate::scan::enqueue_scan(ctx, tx, mount_id).await?;
     }
     Ok(MountItem {
