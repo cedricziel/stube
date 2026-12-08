@@ -54,14 +54,17 @@ The one core addition is the `scratch` provider (D16). It belongs in the core be
 
 ```rust
 Manifest::new("music", env!("CARGO_PKG_VERSION"))
-    .contract("^1.N")                       // N = the minor that contains both `Content` and `Scratch` (D16, F25)
-    .capabilities(&[Db, Blobs, Search, Jobs, Events, Mcp, Authz, Scratch])
+    .contract("^1.1")                       // the minor that contains both `Content` and `Scratch` (D16, F25)
+    .capabilities(&[Db, Blobs, Authz, Events, Jobs, Mcp, Scratch])
+    // `search` joins the list with the group that first uses it: the server provides a
+    // capability only once its change has landed, and a declared capability without a
+    // provider aborts startup (amended at implementation).
     .content_reads(&["files/file"])         // explicit, shown in the household Apps admin (reconciliation F21)
-    .protocols(&["opensubsonic"])
+    .protocols(&[])                         // `opensubsonic` joins with D9, the group that serves it
     .default_enabled(true)
 ```
 
-Contract range (reconciliation F25): each core addition is "the next minor" of `MODULE_CONTRACT_VERSION`, taken in landing order (the first to land is 1.1.0). Music requires the minor that contains both Files' `Content` service and this change's `Scratch` service, whichever lands later; the exact number is filled in when the second of them merges.
+Contract range (reconciliation F25): each core addition is "the next minor" of `MODULE_CONTRACT_VERSION`, taken in landing order (the first to land is 1.1.0). Music requires the minor that contains both Files' `Content` service and this change's `Scratch` service; both landed in 1.1.0, so Music declares `^1.1`. A capability or protocol is declared by the group that first uses it (amended at implementation), as Files does: `search` joins when the server provides it and `opensubsonic` with D9's protocol routes, so discovery and the household Apps admin never advertise what a build does not serve.
 
 No `requires`: Music learns about files only from events (like Photos). No `activity`: library changes are machine-made and would flood the feed; playlist edits are too minor for it in the MVP.
 

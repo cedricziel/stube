@@ -38,6 +38,7 @@ stube-gateway.workspace = true
 stube-identity.workspace = true
 stube-jobs.workspace = true
 stube-mcp.workspace = true
+stube-music = { workspace = true, optional = true }
 stube-photos = { workspace = true, optional = true }
 stube-search.workspace = true
 stube-sdk = { workspace = true, features = ["core-mint"] }
@@ -54,9 +55,11 @@ utoipa = { version = "6.0.0", default-features = false, features = ["macros"] }
 uuid.workspace = true
 
 [features]
-default = ["files", "photos"]
+default = ["files", "music", "photos"]
 # The Files module (files design D1).
 files = ["dep:stube-files"]
+# The Music module (music design D1).
+music = ["dep:stube-music"]
 # The Photos module (photos design D1).
 photos = ["dep:stube-photos"]
 
