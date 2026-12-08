@@ -113,7 +113,7 @@ Refresh tokens SHALL be stored only in the platform keystore with device-only ac
 
 ### Requirement: Refresh is serialised across isolates
 
-Token refresh SHALL hold an exclusive file lock per account, re-read the stored refresh token after acquiring it, store the rotated token durably before using the new access token, and release the lock. A second isolate needing a token SHALL use the token the first one stored instead of refreshing with the old one.
+Token refresh SHALL hold an exclusive lock per account, re-read the stored refresh token after acquiring it, store the rotated token durably before using the new access token, and release the lock. A second isolate needing a token SHALL use the token the first one stored instead of refreshing with the old one.
 
 #### Scenario: UI and background refresh at once
 
