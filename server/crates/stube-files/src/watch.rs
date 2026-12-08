@@ -821,6 +821,39 @@ mod tests {
     }
 
     #[test]
+    fn sustained_churn_does_not_starve_a_quiet_attachment() {
+        let household = HouseholdId::new();
+        let mounts: Vec<Uuid> = (0..=MAX_SCANS).map(|_| Uuid::now_v7()).collect();
+        let debounce = |mount| Debounce {
+            household,
+            mount,
+            root: PathBuf::from("/m"),
+        };
+        for mount in &mounts {
+            debounce(*mount).record("a");
+        }
+
+        // Round one serves the sixteen oldest.
+        let first = pending(household);
+        assert_eq!(first.len(), MAX_SCANS);
+        forget(household, &first);
+        // The busiest sixteen record again; the quiet attachment keeps its older record.
+        for mount in first.iter().map(|(mount, _, _)| *mount) {
+            debounce(mount).record("b");
+        }
+
+        // Round two serves the quiet attachment first instead of starving it forever.
+        let second = pending(household);
+        assert!(
+            second
+                .iter()
+                .any(|(mount, _, _)| *mount == mounts[MAX_SCANS]),
+            "the attachment that waited is served on the next tick: {second:?}"
+        );
+        disarm(household);
+    }
+
+    #[test]
     fn the_local_map_stays_bounded_after_the_root_fallback() {
         let mut pending = BTreeMap::new();
         let now = Instant::now();
