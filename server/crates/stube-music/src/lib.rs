@@ -1,0 +1,54 @@
+//! The Music module (music design D1): a library derived from the audio files in Files,
+//! served over REST, MCP, `OpenSubsonic` and the web desktop. The web UI lives in `web/`.
+
+pub mod config;
+pub mod manifest;
+pub mod migrations;
+
+use stube_sdk::{BoxFuture, Manifest, Migration, Module, ModuleCtx, ModuleError};
+
+pub use config::MusicConfig;
+
+/// The module id, also the `<module>` segment of the global IDs Music mints.
+pub const MODULE_ID: &str = "music";
+
+/// The Music module.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Music;
+
+impl Module for Music {
+    fn manifest(&self) -> Manifest {
+        manifest::manifest()
+    }
+
+    fn migrations(&self) -> &'static [Migration] {
+        migrations::MIGRATIONS
+    }
+
+    fn validate_config(&self, section: &serde_json::Value) -> Result<(), ModuleError> {
+        MusicConfig::parse(section)?.validate()
+    }
+
+    fn start(&self, ctx: ModuleCtx) -> BoxFuture<'_, Result<(), ModuleError>> {
+        Box::pin(async move {
+            let config: MusicConfig = ctx
+                .config()
+                .map_err(|error| ModuleError(error.to_string()))?;
+            config.validate()?;
+            let scratch = ctx
+                .scratch()
+                .map_err(|error| ModuleError(error.to_string()))?;
+            config.check_scratch_quota(scratch.usage().quota)
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_section_is_valid() {
+        assert_eq!(Music.validate_config(&serde_json::json!({})), Ok(()));
+    }
+}

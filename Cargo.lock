@@ -4003,6 +4003,7 @@ dependencies = [
  "stube-identity",
  "stube-jobs",
  "stube-mcp",
+ "stube-music",
  "stube-photos",
  "stube-sdk",
  "stube-search",
@@ -4302,6 +4303,21 @@ dependencies = [
  "tokio",
  "toml 0.8.23",
  "url",
+]
+
+[[package]]
+name = "stube-music"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "serde_path_to_error",
+ "sqlx",
+ "stube-db",
+ "stube-sdk",
+ "stube-search",
+ "tokio",
+ "uuid",
 ]
 
 [[package]]

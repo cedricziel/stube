@@ -75,3 +75,33 @@ fn refused_connection_error_hides_password() {
     assert!(logs.to_lowercase().contains("refused"), "{logs}");
     assert!(!logs.contains("hunter2"), "{logs}");
 }
+
+/// The transcode cache lives in the module's scratch directory, so a cache above its
+/// quota aborts startup naming the key (music design D17).
+#[test]
+fn transcode_cache_above_the_scratch_quota_fails_startup() {
+    let addr = format!("127.0.0.1:{}", closed_port());
+    let test_db = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(stube_db::testing::TestDb::new())
+        .unwrap();
+    let (mut command, _dir) = server(&addr, Some(test_db.url()), "30s");
+    command.env("STUBE_MODULES__MUSIC__TRANSCODE_CACHE_BYTES", "8GiB");
+
+    let Output {
+        status,
+        stdout,
+        stderr,
+    } = command.output().unwrap();
+
+    assert!(!status.success(), "{status:?}");
+    let logs = format!(
+        "{}{}",
+        String::from_utf8_lossy(&stdout),
+        String::from_utf8_lossy(&stderr)
+    );
+    assert!(
+        logs.contains("modules.music.transcode_cache_bytes"),
+        "{logs}"
+    );
+}

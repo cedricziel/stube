@@ -41,7 +41,7 @@ operations:
   apply:
     guidance:
       - Work red, green, refactor; write only tests that would catch a real regression, never tests that restate the implementation.
-      - Make one semantic commit per task or smaller, using scopes `core`, `mcp`, `server`, `files`, `photos`, `ml`, `sdk`, `ui`, `app-files`, `app-photos`, `openspec`, `ci` or `deps`.
+      - Make one semantic commit per task or smaller, using scopes `core`, `mcp`, `server`, `files`, `photos`, `music`, `ml`, `sdk`, `ui`, `app-files`, `app-photos`, `openspec`, `ci` or `deps`.
       - Run `make check` before reporting a task done, and the project `verify` skill before reporting the change done.
   archive:
     guidance:

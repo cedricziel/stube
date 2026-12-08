@@ -211,7 +211,12 @@ fn install_tls_provider() {
 /// fails a reservation rather than the request.
 fn available_space(path: &Path) -> u64 {
     nix::sys::statvfs::statvfs(path).map_or(0, |stat| {
-        stat.blocks_available().saturating_mul(stat.fragment_size())
+        // `nix` reports the block counts as `u32` on Apple platforms and as `u64` elsewhere.
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        let blocks = u64::from(stat.blocks_available());
+        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+        let blocks = stat.blocks_available();
+        blocks.saturating_mul(stat.fragment_size())
     })
 }
 

@@ -43,5 +43,5 @@ These rules exist so a third-party module can do anything a first-party one can,
 - Every workspace crate declares `[package.metadata.stube] kind = "core|sdk|helper|module|bin"`; `scripts/check-architecture.py` enforces which kinds may depend on which (modules may use only `sdk` and `helper` crates, never core internals).
 - Lint suppressions must be `#[expect(..., reason = "...")]` (Rust) or a fix; `#[allow]` is denied. Fix violations rather than silencing them.
 - UI work: load the `ui-components` skill (`.claude/skills/ui-components/SKILL.md`) before choosing, extending or adding any component or screen. One shared implementation with variants, never a per-screen copy; tables and stats follow the contracts there.
-- Commit scopes: `core`, `mcp`, `server`, `files`, `photos`, `ml`, `sdk`, `ui`, `app-files`, `app-photos`, `openspec`, `ci`, `deps`.
+- Commit scopes: `core`, `mcp`, `server`, `files`, `photos`, `music`, `ml`, `sdk`, `ui`, `app-files`, `app-photos`, `openspec`, `ci`, `deps`.
 - Pin GitHub Actions to full commit SHAs with the version as a trailing comment.
