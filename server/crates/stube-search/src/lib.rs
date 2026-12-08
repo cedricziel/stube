@@ -31,6 +31,7 @@ pub mod index;
 pub mod language;
 mod purge;
 pub mod query;
+mod rank;
 mod semantic;
 pub mod settings;
 pub mod spaces;

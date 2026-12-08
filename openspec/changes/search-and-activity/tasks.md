@@ -36,7 +36,7 @@ Each group is one PR (< ~500 changed lines). This is change 8, last in the R1 or
 ## 7. Semantic search and fusion
 
 - [x] 7.1 Implement the semantic list with the exact household scan up to `exact_scan_max`, then HNSW with iterative scan, and `max_distance`; prove with `semantic::tests::returns_vector_match_without_shared_words`, `small_household_in_large_space_has_full_recall`, `drops_candidates_beyond_max_distance`.
-- [ ] 7.2 Implement RRF fusion over visible lists and mode selection; prove with `rank::tests::rrf_ranks_document_in_both_lists_first`, `ties_break_by_updated_at_then_id`, `hybrid_falls_back_to_lexical_without_embedder`, `semantic_mode_without_embedder_is_semantic_unavailable_problem`.
+- [x] 7.2 Implement RRF fusion over visible lists and mode selection; prove with `rank::tests::rrf_ranks_document_in_both_lists_first`, `ties_break_by_updated_at_then_id`, `hybrid_falls_back_to_lexical_without_embedder`, `semantic_mode_without_embedder_is_semantic_unavailable_problem`.
 
 ## 8. Authorization filtering, scopes and enablement
 

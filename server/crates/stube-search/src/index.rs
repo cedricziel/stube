@@ -15,7 +15,8 @@ use stube_jobs::{KindRegistry, ModuleJobs};
 use stube_sdk::contributions::AllContributions;
 use stube_sdk::jobs::{EnqueueRequest, ErrorCode, JobCtx, JobHandler, JobKind, JobOutcome, Jobs};
 use stube_sdk::search::{
-    EmbeddingSpace, IndexDocument, Search, SearchError, SearchPage, SearchQuery, SearchSource,
+    EmbeddingSpace, IndexDocument, Search, SearchError, SearchMode, SearchPage, SearchQuery,
+    SearchSource,
 };
 use stube_sdk::{
     BoxFuture, CORE_ID, CoreProblem, GlobalId, HouseholdId, Principal, Problem, SharedMetrics,
@@ -143,6 +144,33 @@ impl SearchService {
             limit,
         )
         .await
+    }
+
+    /// Chooses the requested mode, falling back from hybrid when no embedder is available.
+    ///
+    /// # Errors
+    ///
+    /// `search:semantic-unavailable` when semantic-only mode has no embedder.
+    pub fn select_mode(
+        &self,
+        requested: Option<SearchMode>,
+        embedder_available: bool,
+    ) -> Result<SearchMode, Problem> {
+        crate::rank::select_mode(requested, embedder_available)
+    }
+
+    /// Fuses the ranked lexical and semantic lists using reciprocal rank fusion.
+    #[must_use]
+    pub fn fuse_candidates(
+        &self,
+        lexical: &[Candidate],
+        semantic: &[Candidate],
+        limit: usize,
+    ) -> Vec<(Candidate, f32)> {
+        crate::rank::fuse(lexical, semantic, limit)
+            .into_iter()
+            .map(|ranked| (ranked.candidate, ranked.score))
+            .collect()
     }
 
     /// Queues `doc` for the drain, replacing a queued row as D3's merge rule says;
