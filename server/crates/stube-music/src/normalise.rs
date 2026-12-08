@@ -502,21 +502,25 @@ mod tests {
 
     #[test]
     fn generated_sort_names_stay_within_the_byte_limit() {
-        let long_name = format!("The {}", "é".repeat(510));
+        let long_name = format!("Thé {}", "x".repeat(1019));
         let tags = TrackTags {
             title: Some(long_name.clone()),
             artists: vec![long_name],
             ..TrackTags::default()
         };
+        let config = MusicConfig {
+            ignored_articles: vec!["Thé".to_owned()],
+            ..MusicConfig::default()
+        };
 
-        let result = normalize(tags, &MusicConfig::default());
+        let result = normalize(tags, &config);
         let title_sort = result.title_sort.unwrap();
         let artist_sort = &result.artist_sorts[0];
+        let expected = format!("{}, Th", "x".repeat(1019));
 
-        assert_eq!(title_sort.len(), 1024);
-        assert_eq!(artist_sort.len(), 1024);
-        assert!(title_sort.is_char_boundary(title_sort.len()));
-        assert!(artist_sort.is_char_boundary(artist_sort.len()));
+        assert_eq!(title_sort, expected);
+        assert_eq!(artist_sort, expected.as_str());
+        assert_eq!(title_sort.len(), 1023);
     }
 
     #[test]
