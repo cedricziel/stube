@@ -7,6 +7,7 @@ yanked = "deny"
 ignore = [
     { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained, not vulnerable; reached only through object_store (stube-blobs). Revisit when object_store drops it: https://github.com/cedricziel/stube/issues/164" },
     { id = "RUSTSEC-2026-0542", reason = "humantime is unmaintained, not vulnerable; reached only through object_store (stube-blobs). Revisit when object_store drops it: https://github.com/cedricziel/stube/issues/164" },
+    { id = "RUSTSEC-2024-0436", reason = "paste is a macro-only transitive dependency of Hugging Face tokenizers 0.22.2; cargo-deny reports no safe upgrade. Revisit when tokenizers replaces it." },
 ]
 
 [licenses]

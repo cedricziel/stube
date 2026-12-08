@@ -130,6 +130,8 @@ Thresholds per face model live in the catalog and are calibrated in task 7.3 on 
 
 ONNX exports for the image-text models are not published upstream in a stable form, so the project exports them once with a pinned, reproducible script (`tools/ml-export/`, dev-only: pinned `open_clip`, `transformers`, `onnx` versions, opset 17, fixed seeds, text towers dynamically quantised to INT8, image towers FP32) and publishes the files as assets of a GitHub release `models-YYYY.N` of the Stube repository, together with the upstream licence and a `NOTICE` naming the source revision. YuNet and SFace are fetched from the OpenCV Zoo repository at a pinned commit, AuraFace from its Hugging Face repository at a pinned revision. Every URL in `models.lock` contains an immutable revision.
 
+Each `image-text` catalog row also records `context_length`, `resize`, `crop`, `mean` and `std`; inference must not infer these from a model key. CLIP uses context length 128 (the exported ONNX input length), shortest-edge resize, center crop, and the OpenCLIP RGB mean/std. SigLIP 2 uses context length 64, exact 224×224 resize, no crop, and mean/std `[0.5, 0.5, 0.5]`. The tiny CLIP fixture uses context length 16, exact resize, no crop, and `[0.5, 0.5, 0.5]` for both mean and std. Image decoding applies EXIF orientation before resize and validates encoded bytes and header dimensions before allocating pixels.
+
 ```toml
 # models.lock (embedded in stube-ml-proto; excerpt; hashes recorded by task 3.1)
 [[model]]
@@ -137,6 +139,11 @@ key = "clip-xlmr-b32@1"
 task = "image-text"
 dimension = 512
 input = 224
+context_length = 128
+resize = "shortest-edge"
+crop = "center"
+mean = [0.48145466, 0.4578275, 0.40821073]
+std = [0.26862954, 0.26130258, 0.27577711]
 licence = "MIT"
 source = "https://huggingface.co/laion/CLIP-ViT-B-32-xlm-roberta-base-laion5B-s13B-b90k"
 memory_estimate_mib = 900
@@ -436,7 +443,7 @@ The quality profile is expected at roughly 2 to 3 photos/s for SigLIP 2 on the s
 
 ### D17. Testing
 
-- **Tiny models.** `tools/ml-export/tiny.py` (dev-only) generates `test-tiny-clip` (a 2-layer ViT and a 2-layer text encoder, dimension 16, seeded) and `test-tiny-face` (a fixed-kernel detector that finds the fixture's drawn face markers plus a linear embedder), each < 200 KB, committed under `server/crates/stube-ml/tests/models/` with their SHA-256 in a test catalog. YuNet (MIT, < 1 MB) is committed too for real-detector tests. `make check` runs worker tests against these only.
+- **Tiny models.** `tools/ml-export/tiny.py` (dev-only) generates `test-tiny-clip` (dimension 16, with a deterministic RGB/text color mapping so retrieval tests prove the shared image-text space) and `test-tiny-face` (a fixed-kernel detector that finds the fixture's drawn face markers plus a seeded linear embedder), each < 200 KB, committed under `server/crates/stube-ml/tests/models/` with their SHA-256 in a test catalog. YuNet (MIT, < 1 MB) is committed too for real-detector tests. `make check` runs worker tests against these only.
 - **Golden vectors.** An opt-in CI job `ml-models` (on changes under `server/crates/stube-ml*`, and weekly) fetches the pinned production models (cached by SHA-256) and compares embeddings of 12 fixture images (public-domain photographs from Wikimedia Commons, with their source pages listed in `fixtures/README.md`, including public-domain official portraits for faces) and 6 texts with golden vectors produced by `tools/ml-reference/` using the upstream Python libraries. Tolerance: cosine distance ≤ 0.001 for FP32 towers, ≤ 0.01 for INT8 text towers; plus retrieval assertions (the dog text ranks the dog image first, same-person pairs under `assign_distance`).
 - **FakeWorker.** `stube-ml-proto` feature `testing` provides an axum server implementing the worker API deterministically: image embeddings are derived from a tag embedded in the fixture image's XMP (`stube-test:concept`) mapped to fixed unit vectors; faces from tags `stube-test:faces="id@x,y,w,h;…"` mapped to per-identity unit vectors plus seeded noise. Photos tests (clustering, merge/split, model change carry-over, opt-out) use it, so they are fast and exact.
 - **Clustering fixtures.** Seeded synthetic embedding sets (3, 10 and 200 identities with intra-identity noise, plus outliers) test assign and seed rules, rejection, determinism and re-cluster ID reuse without images.

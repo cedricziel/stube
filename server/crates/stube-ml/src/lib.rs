@@ -6,9 +6,11 @@ pub mod config;
 pub mod fetch;
 pub mod healthcheck;
 pub mod http;
+pub mod inference;
 pub mod logging;
 pub mod metrics;
 pub mod models;
+pub mod preprocess;
 pub mod state;
 
 /// The worker's version.

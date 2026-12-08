@@ -138,6 +138,26 @@ pub struct FaceThresholds {
     pub min_faces: u32,
 }
 
+/// Resize policy for image-text models.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ResizeMode {
+    /// Scale to the input square directly.
+    Exact,
+    /// Scale the shorter edge to input while preserving aspect ratio.
+    ShortestEdge,
+}
+
+/// Crop policy for image-text models.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CropMode {
+    /// Center crop after shortest-edge resize.
+    Center,
+    /// Keep the full image after exact resize.
+    None,
+}
+
 /// One model in the catalog.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -150,6 +170,21 @@ pub struct CatalogEntry {
     pub dimension: usize,
     /// The square input edge, or the longest edge for face models.
     pub input: u32,
+    /// Tokenizer maximum, including special tokens, for image-text models.
+    #[serde(default)]
+    pub context_length: Option<usize>,
+    /// Image scaling policy for image-text models.
+    #[serde(default)]
+    pub resize: Option<ResizeMode>,
+    /// Image cropping policy for image-text models.
+    #[serde(default)]
+    pub crop: Option<CropMode>,
+    /// RGB means in [0, 1] for image-text models.
+    #[serde(default)]
+    pub mean: Option<[f32; 3]>,
+    /// RGB standard deviations for image-text models.
+    #[serde(default)]
+    pub std: Option<[f32; 3]>,
     /// Its SPDX licence.
     pub licence: String,
     /// Rough resident memory when loaded.
@@ -253,6 +288,16 @@ impl Catalog {
             }
             match model.task {
                 Task::Face => {
+                    if model.context_length.is_some()
+                        || model.resize.is_some()
+                        || model.crop.is_some()
+                        || model.mean.is_some()
+                        || model.std.is_some()
+                    {
+                        errors.push(format!(
+                            "{key}: face models cannot have image-text metadata"
+                        ));
+                    }
                     if model.index_name.is_none() {
                         errors.push(format!("{key}: a face model needs an HNSW index name"));
                     }
@@ -261,6 +306,37 @@ impl Catalog {
                     }
                 }
                 Task::ImageText => {
+                    if let Some(context_length) = model.context_length {
+                        if context_length == 0 {
+                            errors.push(format!("{key}: context_length must be positive"));
+                        }
+                        if model.mean.is_none()
+                            || model.std.is_none()
+                            || model.resize.is_none()
+                            || model.crop.is_none()
+                        {
+                            errors.push(format!("{key}: image-text metadata must be complete"));
+                        }
+                        if model
+                            .mean
+                            .is_some_and(|mean| mean.iter().any(|value| !value.is_finite()))
+                            || model.std.is_some_and(|std| {
+                                std.iter().any(|value| !value.is_finite() || *value <= 0.0)
+                            })
+                        {
+                            errors.push(format!("{key}: image normalization constants must be finite and std positive"));
+                        }
+                        if !matches!(
+                            (model.resize, model.crop),
+                            (Some(ResizeMode::Exact), Some(CropMode::None))
+                                | (Some(ResizeMode::ShortestEdge), Some(CropMode::Center))
+                        ) {
+                            errors
+                                .push(format!("{key}: resize and crop policies are incompatible"));
+                        }
+                    } else {
+                        errors.push(format!("{key}: image-text metadata is required"));
+                    }
                     if model.index_name.is_some() {
                         errors.push(format!("{key}: only a face model has an index name"));
                     }
@@ -340,6 +416,11 @@ mod tests {
             task,
             dimension: 16,
             input: 32,
+            context_length: (task == Task::ImageText).then_some(16),
+            resize: (task == Task::ImageText).then_some(ResizeMode::Exact),
+            crop: (task == Task::ImageText).then_some(CropMode::None),
+            mean: (task == Task::ImageText).then_some([0.5; 3]),
+            std: (task == Task::ImageText).then_some([0.5; 3]),
             licence: licence.to_owned(),
             memory_estimate_mib: 1,
             profiles: vec!["default".to_owned()],

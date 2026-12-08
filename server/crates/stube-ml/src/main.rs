@@ -15,7 +15,7 @@ use stube_ml::config::Config;
 use stube_ml::http::{self, App};
 use stube_ml::metrics::Metrics;
 use stube_ml::models;
-use stube_ml::{VERSION, fetch, healthcheck};
+use stube_ml::{VERSION, fetch, healthcheck, inference::InferenceSet};
 use stube_ml_proto::catalog::Catalog;
 
 const USAGE: &str =
@@ -114,8 +114,23 @@ async fn serve(allow_test_models: bool) -> ExitCode {
     };
     let selected: Vec<&stube_ml_proto::catalog::CatalogEntry> =
         keys.iter().filter_map(|key| catalog.get(key)).collect();
-    // Loading the ONNX sessions is group 4's task; verified files count as loaded.
     let models = models::verify(&config.model_dir, &selected);
+    let ready: Vec<_> = selected
+        .iter()
+        .copied()
+        .filter(|entry| models.state(&entry.key) == stube_ml_proto::wire::ModelState::Ready)
+        .collect();
+    let (inference, load_errors) = InferenceSet::load(&ready, &config.model_dir);
+    for entry in ready
+        .iter()
+        .filter(|entry| entry.task == stube_ml_proto::catalog::Task::Face)
+    {
+        models.set_state(&entry.key, stube_ml_proto::wire::ModelState::Loading);
+    }
+    for (key, error) in load_errors {
+        tracing::error!(model = %key, %error, "model could not be loaded");
+        models.set_state(&key, stube_ml_proto::wire::ModelState::Loading);
+    }
     let metrics = Metrics::new();
     for entry in models.entries() {
         metrics.loaded(
@@ -125,6 +140,7 @@ async fn serve(allow_test_models: bool) -> ExitCode {
     }
     let app = Arc::new(App {
         models,
+        inference: Some(inference),
         token,
         metrics,
         version: VERSION.to_owned(),

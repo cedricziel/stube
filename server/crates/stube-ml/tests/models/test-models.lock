@@ -3,13 +3,18 @@ key = "test-tiny-clip@1"
 task = "image-text"
 dimension = 16
 input = 32
+context_length = 16
+resize = "exact"
+crop = "none"
+mean = [0.5, 0.5, 0.5]
+std = [0.5, 0.5, 0.5]
 licence = "MIT"
 memory_estimate_mib = 1
 profiles = ["test"]
 source = "generated in-repo (photo-intelligence D17)"
 files = [
-  { name = "visual.onnx", url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/test-tiny-clip-visual.onnx", size = 78564, sha256 = "85961da848419afd230c1c40c01ef6e630f5dfdaf64b18731a3cb6e67e7adba1" },
-  { name = "textual.onnx", url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/test-tiny-clip-textual.onnx", size = 68118, sha256 = "95d5fc068a1306e08bfcbcc2ab92cc45b77f75618ad4b60dc715740456d77cba" },
+  { name = "visual.onnx", url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/test-tiny-clip-visual.onnx", size = 1420, sha256 = "19b73ca9e174a051750fb8a6c0ab0c1ac4b4d15bc513da85178736969ef5b8a8" },
+  { name = "textual.onnx", url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/test-tiny-clip-textual.onnx", size = 4035, sha256 = "f04eee56a9a189896897f1c03d35e726ea8a5f3a6c000fddfbf6ccb72e75e320" },
   { name = "tokenizer.json", url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/test-tiny-clip-tokenizer.json", size = 2007, sha256 = "5a88fa26d2dc27ab38efcf0a8834869a15e8d9b017017f16fb8eae5c7dff46d1" },
 ]
 
@@ -25,7 +30,7 @@ source = "generated in-repo (photo-intelligence D17)"
 index_name = "ml_faces_hnsw_test_tiny"
 files = [
   { name = "detector.onnx", url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/test-tiny-face-detector.onnx", size = 1060, sha256 = "b45a2ac1e377e43e9a7a51ec29d9c1ea1425c2018c95ad8753deaa4bdfa849dd" },
-  { name = "recognizer.onnx", url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/test-tiny-face-recognizer.onnx", size = 1132, sha256 = "9c82ae5a1b21897bb5d566f40a3e14c7df9a9766de9df84e051893eb1fa05cc9" },
+  { name = "recognizer.onnx", url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/test-tiny-face-recognizer.onnx", size = 1132, sha256 = "07352718338d9c437c24071f744d51015792db2ead929a2e18625a9e6ecbb7cc" },
 ]
 
 [model.thresholds]

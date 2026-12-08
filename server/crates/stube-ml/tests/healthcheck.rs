@@ -29,6 +29,7 @@ fn app_router(state: ModelState) -> Router {
     let states = BTreeMap::from([(entry.key.clone(), state)]);
     serve(Arc::new(App {
         models: ModelSet::with_states(vec![entry], states),
+        inference: None,
         token: Token::from_bytes(b"a-worker-token-of-at-least-32-bytes".to_vec()),
         metrics: Metrics::new(),
         version: "0.1.0".to_owned(),
