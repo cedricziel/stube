@@ -165,6 +165,10 @@ async fn scan_job(job: JobCtx, payload: ScanPayload) -> JobOutcome {
             JobOutcome::Done
         }
         Err(problem) => {
+            if problem.type_uri() == "urn:stube:problem:files:scan-superseded" {
+                // A newer attempt owns the mount; this one must not keep writing.
+                return JobOutcome::Done;
+            }
             if problem.type_uri() == "urn:stube:problem:files:scan-busy" {
                 return JobOutcome::Retry {
                     after: Some(Duration::from_secs(60)),
@@ -711,6 +715,40 @@ async fn refusal(ctx: &ModuleCtx, scope: &TxScope, mount: Uuid) -> Problem {
     }
 }
 
+/// Whether `generation` still owns `mount`'s scan.
+async fn owns(tx: &mut HouseholdTx, mount: Uuid, generation: i64) -> Result<bool, Problem> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM m_files.mounts \
+         WHERE household_id = core.current_household() AND id = $1 \
+           AND scan_generation = $2 AND state = 'scanning')",
+    )
+    .bind(mount)
+    .bind(generation)
+    .fetch_one(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))
+}
+
+/// The failure of a scan whose generation a newer attempt took over.
+fn superseded() -> Problem {
+    Problem::module(
+        "files",
+        "scan-superseded",
+        StatusCode::CONFLICT,
+        "A newer scan took over this mount",
+    )
+}
+
+/// Returns `superseded` once the attempt's generation no longer owns the mount, so a stale
+/// attempt cannot write or delete rows another attempt is reconciling.
+async fn fence(tx: &mut HouseholdTx, batch: &Batch) -> Result<(), Problem> {
+    if owns(tx, batch.mount, batch.generation).await? {
+        Ok(())
+    } else {
+        Err(superseded())
+    }
+}
+
 /// Whether `rel` is a mount-relative directory a scan may start at.
 fn relative_dir(dir: &str) -> Result<String, Problem> {
     let path = Path::new(dir);
@@ -1081,6 +1119,10 @@ async fn write_children(
     report: &mut Report,
 ) -> Result<(), Problem> {
     let mut tx = ctx.begin(scope).await?;
+    if let Err(error) = fence(&mut tx, batch).await {
+        tx.rollback().await?;
+        return Err(error);
+    }
     let mut changes = Vec::new();
     for entry in children {
         if batch
@@ -1148,6 +1190,10 @@ async fn reconcile_folder_descendants(
 ) -> Result<(), Problem> {
     loop {
         let mut tx = ctx.begin(scope).await?;
+        if let Err(error) = fence(&mut tx, batch).await {
+            tx.rollback().await?;
+            return Err(error);
+        }
         let rows: Vec<(String, Uuid)> = sqlx::query_as(
             "WITH descendants AS ( \
                SELECT id, ext_path FROM m_files.nodes \
@@ -1511,6 +1557,10 @@ async fn delete_rows(
     let mut deleted = 0;
     loop {
         let mut tx = ctx.begin(scope).await?;
+        if let Err(error) = fence(&mut tx, batch).await {
+            tx.rollback().await?;
+            return Err(error);
+        }
         let request = sqlx::query_as::<_, DeleteTuple>(query).bind(batch.mount);
         let request = match how {
             DeleteScope::Unseen => request.bind(batch.generation),

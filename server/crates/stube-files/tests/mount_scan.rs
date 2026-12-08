@@ -425,6 +425,17 @@ async fn watch_limit_falls_back_to_periodic_and_sets_metric() {
     assert!(!stube_files::watch::is_armed(world.household, missing));
     // The attachment still shows up for the periodic schedule, which is the fallback.
     assert_eq!(world.state_of(missing).await, "unavailable");
+
+    // Recovery on a valid root resets the gauge, and a later failure sets it again.
+    stube_files::watch::degrade_for_test(&world.ctx, world.mount);
+    assert_eq!(stube_files::watch::degraded_value(world.mount), 1);
+    let scope = TxScope::for_job(world.household, "files.watch");
+    stube_files::watch::disarm(world.household);
+    stube_files::watch::arm_household(&world.ctx, &scope)
+        .await
+        .unwrap();
+    assert!(!stube_files::watch::is_degraded(world.mount));
+    assert_eq!(stube_files::watch::degraded_value(world.mount), 0);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -493,6 +504,36 @@ async fn a_scan_waits_for_the_attempt_holding_the_lease() {
         world.state_of(world.mount).await,
         "scanning",
         "the running attempt keeps its state"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_watched_move_between_directories_keeps_the_id_and_moved_event() {
+    let world = World::new().await;
+    world.write("one/a.txt", b"moved");
+    world.scan().await;
+    let before = world.row("one/a.txt").await.unwrap().0;
+
+    std::fs::create_dir_all(world.host("two")).unwrap();
+    std::fs::rename(world.host("one/a.txt"), world.host("two/a.txt")).unwrap();
+    // What the watcher queues for a rename that names both ends: their common ancestor.
+    stube_files::scan::scan_attachment(&world.ctx, &world.scope(), world.mount, None)
+        .await
+        .unwrap();
+
+    assert_eq!(world.row("two/a.txt").await.unwrap().0, before, "same row");
+    let moved = world.events.of_type(FILE_MOVED);
+    assert!(
+        moved
+            .iter()
+            .any(|event| path_of(event).ends_with("two/a.txt")),
+        "{:?}",
+        world.events.published()
+    );
+    assert_eq!(
+        world.events.of_type(FILE_DELETED).len(),
+        0,
+        "a move is not a delete and a create"
     );
 }
 

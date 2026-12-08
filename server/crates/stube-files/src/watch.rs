@@ -169,22 +169,17 @@ fn arm_one(ctx: &ModuleCtx, household: HouseholdId, mount: Uuid, config_id: &str
         );
         return;
     }
-    // A root that came back, or a limit that lifted, recovers the mount. The check and
-    // the insertion share the lock with `degrade`, so a startup failure cannot be undone.
-    let gauge = {
-        let mut guard = armed().lock().unwrap_or_else(PoisonError::into_inner);
-        if guard.degraded.contains(&global) {
-            return;
-        }
-        guard.watchers.insert(key, Running(watcher));
-        guard.metric.as_ref().map(|family| {
-            family
-                .get_or_create(&vec![("mount".to_owned(), global.clone())])
-                .clone()
-        })
-    };
-    if let Some(gauge) = gauge {
-        gauge.set(0);
+    // A root that came back, or a limit that lifted, recovers the mount. The check, the
+    // insertion and the gauge share the lock with `degrade`, so the two cannot reorder.
+    let mut guard = armed().lock().unwrap_or_else(PoisonError::into_inner);
+    if guard.degraded.contains(&global) {
+        return;
+    }
+    guard.watchers.insert(key, Running(watcher));
+    if let Some(family) = &guard.metric {
+        family
+            .get_or_create(&vec![("mount".to_owned(), global)])
+            .set(0);
     }
 }
 
@@ -200,8 +195,12 @@ fn degrade(ctx: Option<&ModuleCtx>, mount: Uuid, config_id: &str, error: &notify
         return;
     }
     let global = mount_global(mount);
+    // Registered before the state changes, so the gauge can be set under the same lock.
+    if let Some(ctx) = ctx {
+        let _ = register_metric(ctx);
+    }
     // The watches and fds must go, or the limit that refused this one never frees.
-    let (family, stopped, fresh) = {
+    let (stopped, fresh) = {
         let mut guard = armed().lock().unwrap_or_else(PoisonError::into_inner);
         let keys: Vec<(HouseholdId, Uuid)> = guard
             .watchers
@@ -215,27 +214,21 @@ fn degrade(ctx: Option<&ModuleCtx>, mount: Uuid, config_id: &str, error: &notify
             .collect();
         guard.pending.retain(|(_, owner), _| *owner != mount);
         let fresh = guard.degraded.insert(global.clone());
-        (
-            if fresh { guard.metric.clone() } else { None },
-            stopped,
-            fresh,
-        )
+        if fresh && let Some(family) = &guard.metric {
+            family
+                .get_or_create(&vec![("mount".to_owned(), global.clone())])
+                .set(1);
+        }
+        (stopped, fresh)
     };
     drop(stopped);
-    if !fresh {
-        return;
+    if fresh {
+        tracing::warn!(
+            mount = config_id,
+            %error,
+            "watching the mount failed; relying on the periodic scan"
+        );
     }
-    tracing::warn!(
-        mount = config_id,
-        %error,
-        "watching the mount failed; relying on the periodic scan"
-    );
-    let Some(family) = family.or_else(|| ctx.map(register_metric)) else {
-        return;
-    };
-    family
-        .get_or_create(&vec![("mount".to_owned(), global)])
-        .set(1);
 }
 
 /// Registers the gauge family once and keeps it.
@@ -453,9 +446,11 @@ impl Debounce {
             dirs.insert(String::new(), revision);
             return;
         }
-        // The root covers everything: keep its revision current instead of piling
-        // descendants under it.
-        if let Some(above) = dirs.get_mut("") {
+        // A pending ancestor covers this directory: refresh its revision instead of
+        // adding a descendant, so the set can never grow past its ancestor.
+        if let Some(above) = dirs.keys().find(|above| is_below(dir, above)).cloned()
+            && let Some(above) = dirs.get_mut(&above)
+        {
             *above = revision;
             return;
         }
@@ -502,6 +497,20 @@ pub fn pending(household: HouseholdId) -> Vec<(Uuid, String, u64)> {
         }
     }
     kept
+}
+
+/// How many directories one attachment stores for the next drain, per household.
+#[doc(hidden)]
+#[must_use]
+pub fn stored_count(household: HouseholdId) -> usize {
+    armed()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .pending
+        .iter()
+        .filter(|((owner, _), _)| *owner == household)
+        .map(|(_, dirs)| dirs.len())
+        .sum()
 }
 
 /// Forgets the scans [`pending`] returned, after their jobs committed, but only those no
@@ -695,6 +704,29 @@ mod tests {
         assert_eq!(scans.len(), 1);
         assert_eq!(scans[0].1, "");
         assert_eq!(pending(household)[0].2, scans[0].2, "still the newest");
+        disarm(household);
+    }
+
+    #[test]
+    fn a_covering_ancestor_keeps_the_bound_and_latest_revision() {
+        let household = HouseholdId::new();
+        let mount = Uuid::now_v7();
+        let debounce = Debounce {
+            household,
+            mount,
+            root: PathBuf::from("/m"),
+        };
+        debounce.record("album");
+        for index in 0..(MAX_DIRS + 8) {
+            debounce.record(&format!("album/{index}"));
+        }
+        assert_eq!(stored_count(household), 1, "only the ancestor is stored");
+        let scans = pending(household);
+        assert_eq!(scans[0].1, "album");
+        forget(household, &[(mount, "album".to_owned(), scans[0].2 - 1)]);
+        assert_eq!(stored_count(household), 1, "a newer record survives");
+        forget(household, &scans);
+        assert_eq!(stored_count(household), 0);
         disarm(household);
     }
 
