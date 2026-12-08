@@ -92,7 +92,7 @@ Scans SHALL run after attaching (when the root is present), every `scan_interval
 #### Scenario: New photo on the NAS
 
 - **WHEN** a file `2026/IMG_9.jpg` is copied into the mount's directory on a host with inotify
-- **THEN** within a minute a row for it exists and `dev.stube.files.file.created` is published with `origin: "external"` and `blake3: null`
+- **THEN** by the next periodic tick after the watcher's two-second debounce a row for it exists and `dev.stube.files.file.created` is published with `origin: "external"` and `blake3: null`
 
 #### Scenario: Rescan without manage
 

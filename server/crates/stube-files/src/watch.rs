@@ -5,10 +5,11 @@
 //!
 //! A module cannot enumerate other households' attachments, so a watcher is armed in the
 //! household that owns the attachment: by `attach`, by every periodic tick and by the
-//! `module.enabled` delivery of that household. One configured mount attached by two
-//! households therefore has two watchers, one per household's rows.
+//! `module.enabled` delivery of that household. A module also cannot mint the household
+//! scope a job queue needs, so the watcher only records directories; the household's
+//! periodic tick turns them into scans.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::{Mutex, OnceLock, PoisonError};
@@ -26,7 +27,7 @@ use uuid::Uuid;
 
 use crate::config::FilesConfig;
 
-/// The quiet period a directory must have before its scan is enqueued (D14).
+/// The quiet period a directory must have before its scan is recorded (D14).
 pub const DEBOUNCE: Duration = Duration::from_secs(2);
 
 /// How often the loop looks for directories whose debounce elapsed.
@@ -34,6 +35,12 @@ const TICK: Duration = Duration::from_millis(200);
 
 /// The errno Linux reports when a process has used all its inotify watches.
 const ENOSPC: i32 = 28;
+
+/// The most directories one attachment keeps for the next drain.
+const MAX_DIRS: usize = 32;
+
+/// The most targeted scans one household's tick enqueues.
+const MAX_SCANS: usize = 16;
 
 /// The gauge family `stube_files_mount_watch_degraded{mount}`.
 type Degraded = Family<Vec<(String, String)>, Gauge<i64>>;
@@ -47,10 +54,10 @@ struct Running(#[expect(dead_code, reason = "dropping it is the stop signal")] R
 #[derive(Debug, Default)]
 struct Armed {
     watchers: BTreeMap<(HouseholdId, Uuid), Running>,
-    /// Attachments that gave up watching, by global ID, so a re-arm skips them.
-    degraded: BTreeSet<String>,
-    /// Directories an event touched, by attachment, waiting for the next periodic drain.
-    pending: BTreeMap<(HouseholdId, Uuid), BTreeSet<String>>,
+    /// Attachments that gave up watching, by global ID.
+    degraded: std::collections::BTreeSet<String>,
+    /// Directories an event touched, by attachment, waiting for the next drain.
+    pending: BTreeMap<(HouseholdId, Uuid), std::collections::BTreeSet<String>>,
     metric: Option<Degraded>,
 }
 
@@ -88,8 +95,8 @@ pub async fn arm(ctx: &ModuleCtx, tx: &mut HouseholdTx) -> Result<(), Problem> {
     Ok(())
 }
 
-/// Arms the watcher of the household `scope` names, outside a transaction of its own.
-/// Used by the `module.enabled` subscriber, which gets a delivery transaction instead.
+/// Arms the watchers of `scope`'s household outside a transaction of its own, for tests
+/// and for callers without a transaction.
 ///
 /// # Errors
 ///
@@ -99,69 +106,133 @@ pub async fn arm_household(ctx: &ModuleCtx, scope: &TxScope) -> Result<(), Probl
     arm(ctx, &mut tx).await
 }
 
-/// Starts the watcher of `mount` unless it is armed or known to be degraded.
+/// Starts the watcher of `mount` unless it is armed, recovering one that degraded.
 fn arm_one(ctx: &ModuleCtx, household: HouseholdId, mount: Uuid, config_id: &str, root: &Path) {
     let key = (household, mount);
     let global = mount_global(mount);
     {
         let guard = armed().lock().unwrap_or_else(PoisonError::into_inner);
-        if guard.watchers.contains_key(&key) || guard.degraded.contains(&global) {
+        if guard.watchers.contains_key(&key) {
             return;
         }
     }
     let (tx, rx) = std::sync::mpsc::channel();
-    let watcher = notify::recommended_watcher(move |result: notify::Result<Event>| {
+    let handler = move |result: notify::Result<Event>| {
         let _ = tx.send(result);
-    });
-    let mut watcher = match watcher {
+    };
+    // A followed symlink would let an event name a path outside the confined root.
+    let config = notify::Config::default().with_follow_symlinks(false);
+    let mut watcher = match RecommendedWatcher::new(handler, config) {
         Ok(watcher) => watcher,
-        Err(error) => return degrade(ctx, &global, config_id, &error.to_string()),
+        Err(error) => return degrade(Some(ctx), mount, config_id, &error),
     };
     if let Err(error) = watcher.watch(root, RecursiveMode::Recursive) {
-        return degrade(ctx, &global, config_id, &error.to_string());
+        return degrade(Some(ctx), mount, config_id, &error);
     }
     let loop_ = Debounce {
-        ctx: ctx.clone(),
         household,
         mount,
         root: root.to_owned(),
     };
-    let _ = std::thread::Builder::new()
+    let spawned = std::thread::Builder::new()
         .name(format!("files-watch-{config_id}"))
         .spawn(move || loop_.run(&rx));
-    armed()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .watchers
-        .insert(key, Running(watcher));
+    if spawned.is_err() {
+        tracing::warn!(mount = config_id, "could not start the watcher thread");
+        return;
+    }
+    // A root that came back, or a limit that lifted, recovers the mount.
+    let gauge = {
+        let mut guard = armed().lock().unwrap_or_else(PoisonError::into_inner);
+        guard.watchers.insert(key, Running(watcher));
+        guard.degraded.remove(&global);
+        guard.metric.as_ref().map(|family| {
+            family
+                .get_or_create(&vec![("mount".to_owned(), global.clone())])
+                .clone()
+        })
+    };
+    if let Some(gauge) = gauge {
+        gauge.set(0);
+    }
 }
 
-/// Records that `mount` cannot be watched and sets its gauge.
-fn degrade(ctx: &ModuleCtx, mount: &str, config_id: &str, reason: &str) {
+/// Records that `mount` cannot be watched and sets its gauge. An absent root is not a
+/// degradation: the recovery check arms the watcher when it returns (D14).
+fn degrade(ctx: Option<&ModuleCtx>, mount: Uuid, config_id: &str, error: &notify::Error) {
+    if !is_degradation(error) {
+        tracing::debug!(
+            mount = config_id,
+            %error,
+            "the mount root is not there yet; waiting for the recovery check"
+        );
+        return;
+    }
+    let global = mount_global(mount);
     tracing::warn!(
         mount = config_id,
-        %reason,
+        %error,
         "watching the mount failed; relying on the periodic scan"
     );
-    let family = {
+    // The watches and fds must go, or the limit that refused this one never frees.
+    let (family, stopped) = {
         let mut guard = armed().lock().unwrap_or_else(PoisonError::into_inner);
-        if !guard.degraded.insert(mount.to_owned()) {
-            return;
-        }
-        let family = guard.metric.get_or_insert_with(|| {
-            let family = Degraded::default();
-            ctx.metrics().register(
-                "mount_watch_degraded",
-                "Whether a mount's watcher gave up and fell back to the periodic scan",
-                family.clone(),
-            );
-            family
-        });
-        family.clone()
+        let keys: Vec<(HouseholdId, Uuid)> = guard
+            .watchers
+            .keys()
+            .filter(|(_, owner)| *owner == mount)
+            .copied()
+            .collect();
+        let stopped: Vec<Running> = keys
+            .into_iter()
+            .filter_map(|key| guard.watchers.remove(&key))
+            .collect();
+        guard.pending.retain(|(_, owner), _| *owner != mount);
+        let fresh = guard.degraded.insert(global.clone());
+        (if fresh { guard.metric.clone() } else { None }, stopped)
+    };
+    drop(stopped);
+    let Some(family) = family.or_else(|| ctx.map(register_metric)) else {
+        return;
     };
     family
-        .get_or_create(&vec![("mount".to_owned(), mount.to_owned())])
+        .get_or_create(&vec![("mount".to_owned(), global)])
         .set(1);
+}
+
+/// Registers the gauge family once and keeps it.
+fn register_metric(ctx: &ModuleCtx) -> Degraded {
+    let mut guard = armed().lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(family) = &guard.metric {
+        return family.clone();
+    }
+    let family = Degraded::default();
+    ctx.metrics().register(
+        "mount_watch_degraded",
+        "Whether a mount's watcher gave up and fell back to the periodic scan",
+        family.clone(),
+    );
+    guard.metric = Some(family.clone());
+    family
+}
+
+/// Whether `error` means the platform could not watch, rather than the root not being
+/// there yet.
+fn is_degradation(error: &notify::Error) -> bool {
+    match &error.kind {
+        notify::ErrorKind::PathNotFound => false,
+        notify::ErrorKind::Io(error) => error.kind() != std::io::ErrorKind::NotFound,
+        _ => true,
+    }
+}
+
+/// Whether `error` is the platform refusing more watches.
+fn is_enospc(error: &notify::Error) -> bool {
+    match &error.kind {
+        notify::ErrorKind::Io(error) => error.raw_os_error() == Some(ENOSPC),
+        notify::ErrorKind::MaxFilesWatch => true,
+        _ => false,
+    }
 }
 
 /// The global ID of an attachment.
@@ -201,13 +272,23 @@ impl EventHandler for Rearm {
     }
 }
 
-/// Stops every watcher of `household`; dropping a watcher ends its thread.
+/// Stops every watcher of `household`; dropping a watcher ends its thread. The platform
+/// stop happens outside the lock.
 pub fn disarm(household: HouseholdId) {
-    armed()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .watchers
-        .retain(|(owner, _), _| *owner != household);
+    let stopped = {
+        let mut guard = armed().lock().unwrap_or_else(PoisonError::into_inner);
+        let keys: Vec<(HouseholdId, Uuid)> = guard
+            .watchers
+            .keys()
+            .filter(|(owner, _)| *owner == household)
+            .copied()
+            .collect();
+        guard.pending.retain(|(owner, _), _| *owner != household);
+        keys.into_iter()
+            .filter_map(|key| guard.watchers.remove(&key))
+            .collect::<Vec<_>>()
+    };
+    drop(stopped);
 }
 
 /// Whether `mount`'s watcher is armed for `household`.
@@ -241,18 +322,26 @@ pub fn degraded_value(mount: Uuid) -> i64 {
     })
 }
 
-/// The two-second debounce of one attachment's events, and the jobs it enqueues.
+/// Simulates the platform refusing more watches, for the degradation test.
+#[doc(hidden)]
+pub fn degrade_for_test(ctx: &ModuleCtx, mount: Uuid) {
+    degrade(
+        Some(ctx),
+        mount,
+        &mount.to_string(),
+        &notify::Error::new(notify::ErrorKind::MaxFilesWatch),
+    );
+}
+
+/// The two-second debounce of one attachment's events; it records directories, and the
+/// household's periodic tick enqueues them.
 struct Debounce {
-    ctx: ModuleCtx,
     household: HouseholdId,
     mount: Uuid,
     root: PathBuf,
 }
 
 impl Debounce {
-    /// Owns the attachment's thread: it coalesces events per directory and records each
-    /// one once the directory has been quiet for [`DEBOUNCE`]; the household's periodic
-    /// job drains them into targeted scans, because a module cannot mint a work scope.
     fn run(self, rx: &Receiver<notify::Result<Event>>) {
         let mut pending: BTreeMap<String, Instant> = BTreeMap::new();
         loop {
@@ -260,12 +349,7 @@ impl Debounce {
                 Ok(Ok(event)) => self.observe(&event, &mut pending),
                 Ok(Err(error)) => {
                     if is_enospc(&error) {
-                        degrade(
-                            &self.ctx,
-                            &mount_global(self.mount),
-                            &self.mount.to_string(),
-                            "watch limit reached",
-                        );
+                        degrade(None, self.mount, &self.mount.to_string(), &error);
                         return;
                     }
                     tracing::debug!(%error, "a mount watch event failed");
@@ -295,52 +379,79 @@ impl Debounce {
         }
     }
 
-    /// Records `dir` for the household's next drain.
+    /// Records `dir` for the household's next drain, keeping the shallowest directories
+    /// when a burst would flood the queue.
     fn record(&self, dir: &str) {
-        armed()
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        let mut guard = armed().lock().unwrap_or_else(PoisonError::into_inner);
+        let dirs = guard
             .pending
             .entry((self.household, self.mount))
-            .or_default()
-            .insert(dir.to_owned());
+            .or_default();
+        dirs.insert(dir.to_owned());
+        while dirs.len() > MAX_DIRS {
+            let deepest = dirs.iter().max_by_key(|dir| depth(dir)).cloned();
+            match deepest {
+                Some(deepest) => {
+                    dirs.remove(&deepest);
+                }
+                None => break,
+            }
+        }
     }
 }
 
-/// The directories `household`'s watchers recorded since the last drain, without taking
-/// them.
+/// The targeted scans `household`'s watchers recorded since the last drain, without taking
+/// them, collapsed to the shallowest directory of each group and capped per tick.
 #[must_use]
-pub fn recorded(household: HouseholdId) -> Vec<(Uuid, String)> {
+pub fn pending(household: HouseholdId) -> Vec<(Uuid, String)> {
     let guard = armed().lock().unwrap_or_else(PoisonError::into_inner);
-    guard
+    let mut scans: Vec<(Uuid, String)> = guard
         .pending
         .iter()
         .filter(|((owner, _), _)| *owner == household)
         .flat_map(|((_, mount), dirs)| dirs.iter().map(move |dir| (*mount, dir.clone())))
-        .collect()
-}
-
-/// Takes the directories `household`'s watchers recorded since the last drain, ready to
-/// be enqueued as targeted scans.
-#[must_use]
-pub fn drain(household: HouseholdId) -> Vec<(Uuid, String)> {
-    let mut guard = armed().lock().unwrap_or_else(PoisonError::into_inner);
-    let keys: Vec<(HouseholdId, Uuid)> = guard
-        .pending
-        .keys()
-        .filter(|(owner, _)| *owner == household)
-        .copied()
         .collect();
-    let mut drained = Vec::new();
-    for key in keys {
-        if let Some(dirs) = guard.pending.remove(&key) {
-            drained.extend(dirs.into_iter().map(|dir| (key.1, dir)));
+    scans.sort_by(|(mount_a, a), (mount_b, b)| {
+        (*mount_a, depth(a), a).cmp(&(*mount_b, depth(b), b))
+    });
+    let mut kept: Vec<(Uuid, String)> = Vec::new();
+    for (mount, dir) in scans {
+        if kept.len() == MAX_SCANS {
+            break;
+        }
+        let covered = kept
+            .iter()
+            .any(|(other, above)| *other == mount && is_below(&dir, above));
+        if !covered {
+            kept.push((mount, dir));
         }
     }
-    drained
+    kept
 }
 
-/// The mount-relative directory of `path`: `""` for the root itself, `None` outside it.
+/// Forgets the scans [`pending`] returned, after their jobs committed. A scan that failed
+/// to enqueue stays for the next tick, where deduplication folds it into the pending job.
+pub fn forget(household: HouseholdId, scans: &[(Uuid, String)]) {
+    let mut guard = armed().lock().unwrap_or_else(PoisonError::into_inner);
+    for (mount, dir) in scans {
+        if let Some(dirs) = guard.pending.get_mut(&(household, *mount)) {
+            dirs.remove(dir);
+        }
+    }
+}
+
+/// How many path segments `dir` has.
+fn depth(dir: &str) -> usize {
+    dir.split('/').filter(|segment| !segment.is_empty()).count()
+}
+
+/// Whether `dir` is `above` or below it.
+fn is_below(dir: &str, above: &str) -> bool {
+    dir == above || (dir.starts_with(above) && dir.as_bytes().get(above.len()) == Some(&b'/'))
+}
+
+/// The mount-relative directory of `path`: `""` for the root itself, `None` outside it or
+/// for a name the scan could not index.
 fn relative_dir(root: &Path, path: &Path) -> Option<String> {
     let rel = path.strip_prefix(root).ok()?;
     let dir = if path.is_dir() {
@@ -348,16 +459,7 @@ fn relative_dir(root: &Path, path: &Path) -> Option<String> {
     } else {
         rel.parent().unwrap_or_else(|| Path::new(""))
     };
-    Some(dir.to_string_lossy().replace('\\', "/"))
-}
-
-/// Whether `error` is the platform refusing more watches.
-fn is_enospc(error: &notify::Error) -> bool {
-    match &error.kind {
-        notify::ErrorKind::Io(error) => error.raw_os_error() == Some(ENOSPC),
-        notify::ErrorKind::MaxFilesWatch => true,
-        _ => false,
-    }
+    Some(dir.to_str()?.replace('\\', "/"))
 }
 
 #[cfg(test)]
@@ -381,13 +483,25 @@ mod tests {
     }
 
     #[test]
-    fn enospc_is_recognised() {
+    fn a_write_below_a_directory_is_covered_by_it() {
+        assert!(is_below("a/b", "a"));
+        assert!(is_below("a", "a"));
+        assert!(!is_below("ab", "a"));
+        assert_eq!(depth("a/b/c"), 3);
+    }
+
+    #[test]
+    fn enospc_is_recognised_and_a_missing_root_is_not_a_degradation() {
         let full = notify::Error::io(std::io::Error::from_raw_os_error(ENOSPC));
         assert!(is_enospc(&full));
-        assert!(is_enospc(&notify::Error::new(
-            notify::ErrorKind::MaxFilesWatch
-        )));
+        assert!(is_degradation(&full));
+        let max = notify::Error::new(notify::ErrorKind::MaxFilesWatch);
+        assert!(is_enospc(&max));
+        let missing = notify::Error::path_not_found();
+        assert!(!is_degradation(&missing));
+        let gone = notify::Error::io(std::io::Error::from(std::io::ErrorKind::NotFound));
+        assert!(!is_degradation(&gone));
         let denied = notify::Error::io(std::io::Error::from_raw_os_error(13));
-        assert!(!is_enospc(&denied));
+        assert!(is_degradation(&denied));
     }
 }

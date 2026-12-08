@@ -272,6 +272,12 @@ impl World {
     }
 }
 
+impl Drop for World {
+    fn drop(&mut self) {
+        stube_files::watch::disarm(self.household);
+    }
+}
+
 /// One external row.
 type Row = (
     Uuid,
@@ -299,7 +305,7 @@ async fn new_file_appears_within_a_minute_with_inotify() {
 
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     loop {
-        let recorded = stube_files::watch::recorded(world.household);
+        let recorded = stube_files::watch::pending(world.household);
         if recorded
             .iter()
             .any(|(mount, dir)| *mount == world.mount && dir == "photos")
@@ -308,7 +314,7 @@ async fn new_file_appears_within_a_minute_with_inotify() {
         }
         assert!(
             std::time::Instant::now() < deadline,
-            "no watcher recorded the directory within a minute: {recorded:?}"
+            "no watcher recorded the directory by the next tick: {recorded:?}"
         );
         std::thread::sleep(std::time::Duration::from_millis(200));
     }
@@ -335,6 +341,14 @@ async fn new_file_appears_within_a_minute_with_inotify() {
     // full scan has not run yet.
     assert!(report.created >= 1, "{report:?}");
     assert!(world.row("photos/new.jpg").await.is_some());
+    let created = world.events.of_type(FILE_CREATED);
+    assert!(
+        created
+            .iter()
+            .any(|event| path_of(event).ends_with("photos/new.jpg")),
+        "{:?}",
+        world.events.published()
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -367,6 +381,13 @@ async fn watch_limit_falls_back_to_periodic_and_sets_metric() {
         .parse()
         .unwrap();
 
+    // A root that is not there yet is not a degradation: the recovery check arms the
+    // watcher when it returns.
+    assert!(!stube_files::watch::is_degraded(missing));
+    assert!(!stube_files::watch::is_armed(world.household, missing));
+
+    // A platform that refuses the watch degrades the attachment and sets the gauge.
+    stube_files::watch::degrade_for_test(&world.ctx, missing);
     assert!(stube_files::watch::is_degraded(missing));
     assert_eq!(stube_files::watch::degraded_value(missing), 1);
     assert!(!stube_files::watch::is_armed(world.household, missing));
@@ -389,6 +410,29 @@ async fn watcher_rearms_after_module_enabled() {
 
     assert!(stube_files::watch::is_armed(world.household, world.mount));
     assert!(stube_files::watch::is_armed(world.household, world.fresh));
+
+    // The lifecycle subscriber is contributed for both events.
+    let contributions = common::contributions();
+    let subscriber = contributions
+        .get::<stube_sdk::events::EventSubscriber>()
+        .find(|(_, subscriber)| subscriber.name == "files.watcher")
+        .expect("Files watches its own enablement");
+    assert!(
+        subscriber
+            .1
+            .patterns
+            .contains(&"dev.stube.core.module.enabled".to_owned()),
+        "{:?}",
+        subscriber.1.patterns
+    );
+    assert!(
+        subscriber
+            .1
+            .patterns
+            .contains(&"dev.stube.core.module.disabled".to_owned()),
+        "{:?}",
+        subscriber.1.patterns
+    );
 }
 
 #[test]
