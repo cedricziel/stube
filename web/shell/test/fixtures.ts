@@ -120,6 +120,7 @@ export function shellFixture(
   const channels: { name: string; listeners: ((e: MessageEvent) => void)[] }[] =
     [];
   const env: ShellEnv = {
+    origin: "https://stube.test",
     fetch,
     windowStorage,
     compact,

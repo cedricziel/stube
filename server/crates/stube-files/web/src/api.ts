@@ -530,6 +530,16 @@ export async function fileContent(
   });
 }
 
+/** Same-origin URL for a native image, audio or video element. */
+export function fileContentUrl(
+  api: ApiAccess,
+  id: string,
+  inline: boolean,
+): string {
+  const query = inline ? "?disposition=inline" : "";
+  return api.mediaUrl(`${BASE}/files/${pathId(id)}/content${query}`);
+}
+
 /** A module that opens files of `mime` at `route` (core `ClientSurface.open_with`). */
 export interface Opener {
   readonly module: string;

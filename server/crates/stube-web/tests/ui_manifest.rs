@@ -21,7 +21,7 @@ use stube_sdk::surface::ClientSurface;
 use stube_sdk::web::{Runtime, WebBundle, WebBundleMeta, WebFile, WindowDefaults};
 use stube_sdk::{
     AccountId, BoxFuture, GlobalId, HouseholdId, Id, Jti, Manifest, Principal, PrincipalKind,
-    Problem, Role,
+    Problem, Role, WEB_CONTRACT_VERSION,
 };
 use stube_web::Shell;
 use stube_web::manifest::{Features, ManifestBuild, ManifestHandle, ManifestModule};
@@ -197,7 +197,7 @@ async fn member_sees_enabled_modules_with_bundles() {
     assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
     assert_eq!(answer.headers["content-type"], "application/json");
     let manifest = answer.json();
-    assert_eq!(manifest["contract"], "1.0.0");
+    assert_eq!(manifest["contract"], WEB_CONTRACT_VERSION);
     assert!(manifest["build"].as_str().unwrap().starts_with("sha256:"));
     assert_eq!(manifest["household"]["name"], "Ziel");
     // In dock order (by nav name); Notes is off for the household.

@@ -26,6 +26,7 @@ function recorder(): { api: ApiAccess; paths: string[] } {
   return {
     paths,
     api: {
+      mediaUrl: (path) => `https://stube.test${path}`,
       fetch: (path) => {
         paths.push(path);
         return Promise.resolve(

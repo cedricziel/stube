@@ -20,6 +20,9 @@ describe("web contract", () => {
     expectTypeOf<
       ModuleContext["dnd"]["pointerDrag"]
     >().toEqualTypeOf<boolean>();
+    expectTypeOf<ModuleContext["api"]["mediaUrl"]>().toEqualTypeOf<
+      (path: string) => string
+    >();
   });
 
   it("background_context_has_no_window", () => {
@@ -36,7 +39,7 @@ describe("web contract", () => {
   });
 
   it("contract_version_is_string", () => {
-    expectTypeOf<typeof CONTRACT_VERSION>().toEqualTypeOf<"1.0.0">();
+    expectTypeOf<typeof CONTRACT_VERSION>().toEqualTypeOf<"1.1.0">();
     expectTypeOf<typeof CONTRACT_VERSION>().toExtend<string>();
     expectTypeOf<ModuleContext["contractVersion"]>().toEqualTypeOf<string>();
   });
