@@ -39,8 +39,8 @@ const ENOSPC: i32 = 28;
 /// The most directories one attachment keeps for the next drain.
 const MAX_DIRS: usize = 32;
 
-/// The most targeted scans one household's tick enqueues.
-const MAX_SCANS: usize = 16;
+/// The most scans one household's tick enqueues.
+pub const MAX_SCANS: usize = 16;
 
 /// The gauge family `stube_files_mount_watch_degraded{mount}`.
 type Degraded = Family<Vec<(String, String)>, Gauge<i64>>;
@@ -64,6 +64,9 @@ struct Armed {
     /// The sequence of platform failures, by attachment; an attempt compares the value it
     /// saw at its start with the value at insertion.
     failures: BTreeMap<String, u64>,
+    /// How many times a household disarmed its watchers; an attempt that started before
+    /// one refuses to install its watcher.
+    disarms: BTreeMap<HouseholdId, u64>,
     metric: Option<Degraded>,
 }
 
@@ -118,12 +121,15 @@ pub async fn arm_household(ctx: &ModuleCtx, scope: &TxScope) -> Result<(), Probl
 fn arm_one(ctx: &ModuleCtx, household: HouseholdId, mount: Uuid, config_id: &str, root: &Path) {
     let key = (household, mount);
     let global = mount_global(mount);
-    let seen_failures = {
+    let (seen_failures, seen_disarms) = {
         let guard = armed().lock().unwrap_or_else(PoisonError::into_inner);
         if guard.watchers.contains_key(&key) {
             return;
         }
-        guard.failures.get(&global).copied().unwrap_or(0)
+        (
+            guard.failures.get(&global).copied().unwrap_or(0),
+            guard.disarms.get(&household).copied().unwrap_or(0),
+        )
     };
     let (tx, rx) = std::sync::mpsc::channel();
     // The thread reports that its loop started; a degradation seen before this point means
@@ -175,7 +181,7 @@ fn arm_one(ctx: &ModuleCtx, household: HouseholdId, mount: Uuid, config_id: &str
     // insertion and the gauge share the lock with `degrade`, so the two cannot reorder.
     let mut guard = armed().lock().unwrap_or_else(PoisonError::into_inner);
     // A platform failure during startup bumped the sequence; this attempt failed too.
-    if !may_insert(&guard, &global, seen_failures) {
+    if !may_insert(&guard, &global, seen_failures, household, seen_disarms) {
         return;
     }
     guard.watchers.insert(key, Running(watcher));
@@ -241,8 +247,15 @@ fn degrade(ctx: Option<&ModuleCtx>, mount: Uuid, config_id: &str, error: &notify
 
 /// Whether an attempt that saw `seen` platform failures may record its watcher, under the
 /// lock: a failure in between means its startup failed too.
-fn may_insert(guard: &Armed, mount: &str, seen: u64) -> bool {
-    guard.failures.get(mount).copied().unwrap_or(0) == seen
+fn may_insert(
+    guard: &Armed,
+    mount: &str,
+    seen_failures: u64,
+    household: HouseholdId,
+    seen_disarms: u64,
+) -> bool {
+    guard.failures.get(mount).copied().unwrap_or(0) == seen_failures
+        && guard.disarms.get(&household).copied().unwrap_or(0) == seen_disarms
 }
 
 /// Registers the gauge family once and keeps it.
@@ -327,6 +340,7 @@ impl EventHandler for Rearm {
 pub fn disarm(household: HouseholdId) {
     let stopped = {
         let mut guard = armed().lock().unwrap_or_else(PoisonError::into_inner);
+        *guard.disarms.entry(household).or_default() += 1;
         let keys: Vec<(HouseholdId, Uuid)> = guard
             .watchers
             .keys()
@@ -394,6 +408,7 @@ struct Debounce {
 impl Debounce {
     fn run(self, rx: &Receiver<notify::Result<Event>>) {
         let mut pending: BTreeMap<String, Instant> = BTreeMap::new();
+        let mut last_check = Instant::now();
         loop {
             match rx.recv_timeout(TICK) {
                 Ok(Ok(event)) => self.observe(&event, &mut pending),
@@ -408,6 +423,11 @@ impl Debounce {
                 Err(RecvTimeoutError::Disconnected) => return,
             }
             let now = Instant::now();
+            // A burst of events must not walk the whole map for each of them.
+            if now.duration_since(last_check) < TICK {
+                continue;
+            }
+            last_check = now;
             let due: Vec<String> = pending
                 .iter()
                 .filter(|(_, at)| now.duration_since(**at) >= DEBOUNCE)
@@ -424,7 +444,21 @@ impl Debounce {
     /// (opens, closes, reads) are not changes: the scanner's own reads would otherwise
     /// schedule scans forever.
     fn observe(&self, event: &Event, pending: &mut BTreeMap<String, Instant>) {
-        if matches!(event.kind, notify::EventKind::Access(_)) {
+        // The platform dropped events: only a full scan can tell what was missed.
+        if event.need_rescan() {
+            pending.clear();
+            pending.insert(String::new(), Instant::now());
+            return;
+        }
+        // Access events are not changes, except a close after writing: a shared `mmap`
+        // writer produces no modify event, and its close is the only signal.
+        let closed_after_write = matches!(
+            event.kind,
+            notify::EventKind::Access(notify::event::AccessKind::Close(
+                notify::event::AccessMode::Write
+            ))
+        );
+        if matches!(event.kind, notify::EventKind::Access(_)) && !closed_after_write {
             return;
         }
         let dirs: Vec<String> = event
@@ -437,11 +471,11 @@ impl Debounce {
         if distinct.len() > 1 {
             // A rename touches two directories; one scan of their common ancestor sees
             // both ends and keeps the row's identity and its `moved` event.
-            pending.insert(common_ancestor(&dirs), now);
+            record_local(pending, &common_ancestor(&dirs), now);
             return;
         }
         for dir in dirs {
-            pending.insert(dir, now);
+            record_local(pending, &dir, now);
         }
     }
 
@@ -511,11 +545,16 @@ pub fn pending(household: HouseholdId) -> Vec<(Uuid, String, u64)> {
             .or_default()
             .extend(dirs.iter().map(|(dir, revision)| (dir.clone(), *revision)));
     }
-    let mut scans: Vec<(Uuid, String, u64)> = Vec::new();
+    let mut scans: Vec<(u64, Uuid, String, u64)> = Vec::new();
     for (mount, entries) in by_mount {
         if entries.is_empty() {
             continue;
         }
+        let oldest = entries
+            .iter()
+            .map(|(_, revision)| *revision)
+            .min()
+            .unwrap_or(0);
         let revision = entries
             .iter()
             .map(|(_, revision)| *revision)
@@ -527,13 +566,18 @@ pub fn pending(household: HouseholdId) -> Vec<(Uuid, String, u64)> {
             let dirs: Vec<String> = entries.into_iter().map(|(dir, _)| dir).collect();
             common_ancestor(&dirs)
         };
-        scans.push((mount, dir, revision));
+        scans.push((oldest, mount, dir, revision));
     }
-    scans.sort_by(|(mount_a, a, _), (mount_b, b, _)| {
-        (*mount_a, depth(a), a).cmp(&(*mount_b, depth(b), b))
+    // Oldest records first: an attachment over the budget waits for the next tick instead
+    // of being starved by busier ones.
+    scans.sort_by(|(oldest_a, mount_a, a, _), (oldest_b, mount_b, b, _)| {
+        (*oldest_a, *mount_a, depth(a), a).cmp(&(*oldest_b, *mount_b, depth(b), b))
     });
     scans.truncate(MAX_SCANS);
     scans
+        .into_iter()
+        .map(|(_, mount, dir, revision)| (mount, dir, revision))
+        .collect()
 }
 
 /// Forgets the scans [`pending`] returned, after their jobs committed: an exact record
@@ -555,6 +599,22 @@ pub fn forget(household: HouseholdId, scans: &[(Uuid, String, u64)]) {
             guard.pending.remove(&(household, *mount));
         }
     }
+}
+
+/// Records `dir` in the debounce map, falling back to the mount root when the map is
+/// full so a burst is bounded before it reaches the shared state.
+fn record_local(pending: &mut BTreeMap<String, Instant>, dir: &str, now: Instant) {
+    if dir.is_empty() {
+        pending.clear();
+        pending.insert(String::new(), now);
+        return;
+    }
+    if pending.len() >= MAX_DIRS && !pending.keys().any(|above| is_below(dir, above)) {
+        pending.clear();
+        pending.insert(String::new(), now);
+        return;
+    }
+    pending.insert(dir.to_owned(), now);
 }
 
 /// The deepest directory that contains every directory in `dirs`.
@@ -684,12 +744,18 @@ mod tests {
 
         // `degrade` bumps the sequence under the lock while the attempt is starting.
         guard.failures.insert(global.clone(), 1);
+        let household = HouseholdId::new();
         assert!(
-            !may_insert(&guard, &global, seen),
+            !may_insert(&guard, &global, seen, household, 0),
             "a failed startup must not insert a watcher or reset the gauge"
         );
         // A later attempt snapshots the new value and may insert.
-        assert!(may_insert(&guard, &global, 1));
+        assert!(may_insert(&guard, &global, 1, household, 0));
+
+        // A disarm during the startup wait refuses the insertion even without a failure.
+        *guard.disarms.entry(household).or_default() += 1;
+        assert!(!may_insert(&guard, &global, 1, household, 0));
+        assert!(may_insert(&guard, &global, 1, household, 1));
     }
 
     #[test]
@@ -709,6 +775,29 @@ mod tests {
             .add_path(PathBuf::from("/m/a/b.txt"));
         debounce.observe(&created, &mut pending);
         assert_eq!(pending.keys().next().map(String::as_str), Some("a"));
+        disarm(debounce.household);
+    }
+
+    #[test]
+    fn a_write_close_and_a_rescan_are_recorded() {
+        let debounce = Debounce {
+            household: HouseholdId::new(),
+            mount: Uuid::now_v7(),
+            root: PathBuf::from("/m"),
+        };
+        let mut pending = BTreeMap::new();
+        let closed = Event::new(notify::EventKind::Access(notify::event::AccessKind::Close(
+            notify::event::AccessMode::Write,
+        )))
+        .add_path(PathBuf::from("/m/a/b.txt"));
+        debounce.observe(&closed, &mut pending);
+        assert_eq!(pending.keys().next().map(String::as_str), Some("a"));
+
+        pending.clear();
+        let mut rescan = Event::new(notify::EventKind::Any);
+        rescan = rescan.set_flag(notify::event::Flag::Rescan);
+        debounce.observe(&rescan, &mut pending);
+        assert_eq!(pending.keys().next().map(String::as_str), Some(""));
         disarm(debounce.household);
     }
 

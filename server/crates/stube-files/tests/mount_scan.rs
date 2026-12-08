@@ -523,6 +523,54 @@ async fn watcher_rearms_after_module_enabled() {
     );
 }
 
+/// Delivers a core lifecycle event for `module` to the Files watcher subscriber.
+async fn deliver_lifecycle(world: &World, type_: &str, module: &str) {
+    let tx = common::begin(world.db.db(), world.household).await;
+    let mut delivery = stube_sdk::events::DeliveryTx::household(tx);
+    let envelope = stube_sdk::events::EventEnvelope::new(
+        stube_sdk::events::EventId::new(),
+        world.household,
+        "core",
+        type_,
+        format!("stube:core:household:{}", world.household.uuid())
+            .parse()
+            .unwrap(),
+        serde_json::json!({ "module": module }),
+        time::OffsetDateTime::now_utc(),
+    );
+    stube_sdk::events::EventHandler::handle(&stube_files::watch::Rearm, &mut delivery, &envelope)
+        .await
+        .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn watcher_rearms_on_the_lifecycle_delivery() {
+    let world = World::new().await;
+    // The subscriber handler reads the process context `Files::start` installs.
+    stube_sdk::Module::start(&stube_files::Files, world.ctx.clone())
+        .await
+        .unwrap();
+    stube_files::watch::disarm(world.household);
+    assert!(!stube_files::watch::is_armed(world.household, world.mount));
+
+    deliver_lifecycle(&world, "dev.stube.core.module.enabled", "files").await;
+    assert!(stube_files::watch::is_armed(world.household, world.mount));
+
+    // Another module's enable leaves Files' watchers alone.
+    stube_files::watch::disarm(world.household);
+    deliver_lifecycle(&world, "dev.stube.core.module.enabled", "photos").await;
+    assert!(!stube_files::watch::is_armed(world.household, world.mount));
+
+    // A Files disable stops them.
+    let scope = TxScope::for_job(world.household, "files.watch");
+    stube_files::watch::arm_household(&world.ctx, &scope)
+        .await
+        .unwrap();
+    assert!(stube_files::watch::is_armed(world.household, world.mount));
+    deliver_lifecycle(&world, "dev.stube.core.module.disabled", "files").await;
+    assert!(!stube_files::watch::is_armed(world.household, world.mount));
+}
+
 #[test]
 fn periodic_scan_schedule_is_contributed() {
     let contributions = common::contributions();

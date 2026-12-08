@@ -166,8 +166,12 @@ async fn scan_job(job: JobCtx, payload: ScanPayload) -> JobOutcome {
         }
         Err(problem) => {
             if problem.type_uri() == "urn:stube:problem:files:scan-superseded" {
-                // A newer attempt owns the mount; this one must not keep writing.
-                return JobOutcome::Done;
+                // A newer attempt owns the mount. Retry this job's own scope under a fresh
+                // generation: the newer attempt may not have covered it.
+                return JobOutcome::Retry {
+                    after: Some(Duration::from_secs(30)),
+                    code: error_code("scan-superseded"),
+                };
             }
             if problem.type_uri() == "urn:stube:problem:files:scan-busy" {
                 return JobOutcome::Retry {
@@ -567,6 +571,10 @@ pub async fn periodic(ctx: &ModuleCtx, scope: &TxScope) -> Result<u64, Problem> 
     let mut due_count = 0;
     let mut full_queued: Vec<Uuid> = Vec::new();
     for (mount, config_id, last_scan_at) in rows {
+        // One budget for every scan this tick queues, watched or scheduled.
+        if usize::try_from(due_count).unwrap_or(usize::MAX) >= crate::watch::MAX_SCANS {
+            break;
+        }
         let Some(interval) = intervals.get(config_id.as_str()) else {
             continue;
         };
@@ -590,6 +598,10 @@ pub async fn periodic(ctx: &ModuleCtx, scope: &TxScope) -> Result<u64, Problem> 
     let watched: Vec<(Uuid, String, u64)> = crate::watch::pending(scope.household())
         .into_iter()
         .filter(|(mount, _, _)| !full_queued.contains(mount))
+        .take(
+            crate::watch::MAX_SCANS
+                .saturating_sub(usize::try_from(due_count).unwrap_or(usize::MAX)),
+        )
         .collect();
     for (mount, dir, _) in &watched {
         jobs.enqueue(&mut tx, ScanPayload::mount_dir(*mount, dir).request())
