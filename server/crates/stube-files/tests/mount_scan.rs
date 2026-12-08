@@ -292,6 +292,105 @@ fn path_of(event: &stube_sdk::events::NewEvent) -> String {
     data["path"].as_str().unwrap_or_default().to_owned()
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn new_file_appears_within_a_minute_with_inotify() {
+    let world = World::new().await;
+    world.write("photos/new.jpg", &[0xff, 0xd8, 0xff, 0xe0, 1]);
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        let recorded = stube_files::watch::recorded(world.household);
+        if recorded
+            .iter()
+            .any(|(mount, dir)| *mount == world.mount && dir == "photos")
+        {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "no watcher recorded the directory within a minute: {recorded:?}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+
+    // The household's periodic tick turns the record into a targeted scan, and the scan
+    // finds the file.
+    let before = world.jobs.of_kind(SCAN_JOB).len();
+    let queued = stube_files::scan::periodic(&world.ctx, &world.scope())
+        .await
+        .unwrap();
+    assert!(queued >= 1);
+    let requests = world.jobs.of_kind(SCAN_JOB);
+    assert!(
+        requests[before..]
+            .iter()
+            .any(|request| request.payload.contains("photos")),
+        "{requests:?}"
+    );
+    let report =
+        stube_files::scan::scan_attachment(&world.ctx, &world.scope(), world.mount, Some("photos"))
+            .await
+            .unwrap();
+    // The targeted walk starts at `photos`, so it creates that folder too when the first
+    // full scan has not run yet.
+    assert!(report.created >= 1, "{report:?}");
+    assert!(world.row("photos/new.jpg").await.is_some());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn watch_limit_falls_back_to_periodic_and_sets_metric() {
+    let world = World::new().await;
+    // `missing` points at a path that is not there, so its watcher cannot start; the
+    // attachment keeps working through the periodic scan instead.
+    let body = serde_json::json!({
+        "config_id": "missing",
+        "parent": format!("stube:files:folder:{}", world.root),
+        "name": "Missing",
+    })
+    .to_string();
+    let (status, item) = call(
+        world.app(&world.owner),
+        Method::POST,
+        "/api/files/v1/mounts",
+        "test",
+        Some("\"attach-watch-falls-back\""),
+        Some(&body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{item}");
+    let missing: Uuid = item["id"]
+        .as_str()
+        .unwrap()
+        .rsplit(':')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+
+    assert!(stube_files::watch::is_degraded(missing));
+    assert_eq!(stube_files::watch::degraded_value(missing), 1);
+    assert!(!stube_files::watch::is_armed(world.household, missing));
+    // The attachment still shows up for the periodic schedule, which is the fallback.
+    assert_eq!(world.state_of(missing).await, "unavailable");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn watcher_rearms_after_module_enabled() {
+    let world = World::new().await;
+    assert!(stube_files::watch::is_armed(world.household, world.mount));
+
+    stube_files::watch::disarm(world.household);
+    assert!(!stube_files::watch::is_armed(world.household, world.mount));
+
+    let scope = TxScope::for_job(world.household, "files.watch");
+    stube_files::watch::arm_household(&world.ctx, &scope)
+        .await
+        .unwrap();
+
+    assert!(stube_files::watch::is_armed(world.household, world.mount));
+    assert!(stube_files::watch::is_armed(world.household, world.fresh));
+}
+
 #[test]
 fn periodic_scan_schedule_is_contributed() {
     let contributions = common::contributions();
@@ -301,7 +400,7 @@ fn periodic_scan_schedule_is_contributed() {
         .find(|(_, job)| job.kind == stube_files::scan::PERIODIC_JOB)
         .expect("Files schedules the periodic scan");
     assert!(schedule.1.per_household);
-    assert_eq!(schedule.1.cron, "*/5 * * * *");
+    assert_eq!(schedule.1.cron, "*/1 * * * *");
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -23,9 +23,11 @@ pub mod subtree;
 pub mod trash;
 pub mod tree;
 pub mod uploads;
+pub mod watch;
 
 use std::sync::Arc;
 
+use stube_sdk::events::EventSubscriber;
 use stube_sdk::jobs::{JobKind, RecurringJob};
 use stube_sdk::snapshot::SnapshotSource;
 use stube_sdk::surface::ClientSurface;
@@ -116,6 +118,14 @@ impl Module for Files {
             contributions.add(kind);
         }
         contributions.add(subtree::kind());
+        contributions.add(EventSubscriber::new(
+            "files.watcher",
+            [
+                "dev.stube.core.module.enabled",
+                "dev.stube.core.module.disabled",
+            ],
+            Arc::new(watch::Rearm),
+        ));
         contributions.add(
             ClientSurface::new()
                 .nav("Files", "folder")
@@ -146,7 +156,7 @@ impl Module for Files {
         // The scheduler only enqueues attachments whose `scan_interval` elapsed; it runs
         // often enough that the longest interval is never late by much.
         contributions.add(
-            RecurringJob::new(scan::PERIODIC_JOB, scan::PERIODIC_JOB, "*/5 * * * *")
+            RecurringJob::new(scan::PERIODIC_JOB, scan::PERIODIC_JOB, "*/1 * * * *")
                 .per_household(),
         );
         Ok(())

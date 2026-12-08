@@ -81,6 +81,15 @@ impl ScanPayload {
         Self { mount, dir: None }
     }
 
+    /// One directory `dir` of `mount`, as a watcher reports it.
+    #[must_use]
+    pub fn mount_dir(mount: Uuid, dir: &str) -> Self {
+        Self {
+            mount,
+            dir: Some(dir.to_owned()),
+        }
+    }
+
     /// The enqueue request, deduplicated per attachment and scope; a directory named `*`
     /// must not share the full scan's key.
     #[must_use]
@@ -505,6 +514,14 @@ pub async fn periodic(ctx: &ModuleCtx, scope: &TxScope) -> Result<u64, Problem> 
         .collect();
     let jobs = ctx.jobs().map_err(|error| Problem::internal(&error))?;
     let mut due_count = 0;
+    // Watchers only record directories; a module cannot mint the scope a household's job
+    // queue needs, so this household-scoped tick turns them into targeted scans (27.1).
+    for (mount, dir) in crate::watch::drain(scope.household()) {
+        jobs.enqueue(&mut tx, ScanPayload::mount_dir(mount, &dir).request())
+            .await
+            .map_err(|error| Problem::internal(&error))?;
+        due_count += 1;
+    }
     for (mount, config_id, last_scan_at) in rows {
         let Some(interval) = intervals.get(config_id.as_str()) else {
             continue;
@@ -520,6 +537,9 @@ pub async fn periodic(ctx: &ModuleCtx, scope: &TxScope) -> Result<u64, Problem> 
             .map_err(|error| Problem::internal(&error))?;
         due_count += 1;
     }
+    // Every tick is also the watcher's safety net: an attachment whose watcher could not
+    // start (or was never armed on this process) is armed here.
+    crate::watch::arm(ctx, &mut tx).await?;
     tx.commit().await?;
     Ok(due_count)
 }

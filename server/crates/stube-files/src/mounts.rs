@@ -684,6 +684,7 @@ async fn attach_in(
     if state == "scanning" {
         crate::scan::enqueue_scan(ctx, tx, mount_id).await?;
     }
+    crate::watch::arm(ctx, tx).await?;
     Ok(MountItem {
         id: global_id_mount(mount_id),
         config_id: config_id.to_owned(),
