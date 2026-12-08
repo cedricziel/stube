@@ -6,6 +6,7 @@ pub mod config;
 pub mod content;
 pub mod manifest;
 pub mod migrations;
+pub mod ranged;
 pub mod resolve;
 pub mod settings;
 pub mod surface;

@@ -46,7 +46,7 @@ Requires: files group 34 ("Core: writes from job and event scopes")
 Requires: files group 1 ("SDK: object content contract"); files group 2 ("Core: object content service").
 
 - [x] 6.1 Read all content through `ctx.content().read` with `content_reads: ["files/file"]` in the manifest, mapping `files:mount-unavailable` to `source-unavailable`; prove with `content::tests::managed_and_external_both_read_by_file_id`, `content::tests::offline_mount_is_source_unavailable`, `content::tests::foreign_household_file_is_not_found`, `content::tests::request_scope_checks_callers_view`.
-- [ ] 6.2 Implement `RangedSource` (`Read + Seek` over `Content::read`, 256 KiB block cache, 64-read cap); prove with `ranged::tests::tag_parse_of_large_flac_reads_under_5_mib` and `ranged::tests::read_cap_exceeded_is_error`.
+- [x] 6.2 Implement `RangedSource` (`Read + Seek` over `Content::read`, 256 KiB block cache, 64-read cap); prove with `ranged::tests::tag_parse_of_large_flac_reads_under_5_mib` and `ranged::tests::read_cap_exceeded_is_error`.
 
 ## 7. Tag reading and normalisation
 
