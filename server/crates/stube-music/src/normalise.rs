@@ -8,6 +8,10 @@ use unicode_normalization::UnicodeNormalization;
 
 /// Cleans parsed tag values and applies configured artist-credit rules.
 pub fn normalize(mut tags: TrackTags, config: &MusicConfig) -> TrackTags {
+    let raw_artist_count = tags.artists.len();
+    let raw_artist_id_count = tags.mbid_artists.len();
+    let raw_album_artist_count = tags.album_artists.len();
+    let raw_album_artist_id_count = tags.mbid_album_artists.len();
     macro_rules! text_fields { ($($field:ident => $limit:expr),+ $(,)?) => { $(tags.$field = clean(tags.$field, $limit);)+ }; }
     text_fields!(
         title => 1024, title_sort => 1024, artist_credit => 1024,
@@ -16,9 +20,11 @@ pub fn normalize(mut tags: TrackTags, config: &MusicConfig) -> TrackTags {
         disc_total => 1024, disc_subtitle => 1024, date => 1024,
         original_date => 1024, compilation => 1024, mbid_recording => 1024,
         mbid_track => 1024, mbid_release => 1024, mbid_release_group => 1024,
-        lyrics => 65536, synced_lyrics => 65536, comment => 2048,
+        comment => 2048,
         bpm => 1024, explicit => 1024,
     );
+    tags.lyrics = clean_lyrics(tags.lyrics, 65536);
+    tags.synced_lyrics = clean_lyrics(tags.synced_lyrics, 65536);
     macro_rules! list_fields { ($($field:ident),+ $(,)?) => { $(tags.$field = clean_values(tags.$field);)+ }; }
     list_fields!(
         artists,
@@ -33,49 +39,66 @@ pub fn normalize(mut tags: TrackTags, config: &MusicConfig) -> TrackTags {
         labels,
         isrcs
     );
+    let artist_positions_preserved =
+        tags.artists.len() == raw_artist_count && tags.mbid_artists.len() == raw_artist_id_count;
+    let album_artist_positions_preserved = tags.album_artists.len() == raw_album_artist_count
+        && tags.mbid_album_artists.len() == raw_album_artist_id_count;
     tags.replay_gain = tags
         .replay_gain
         .into_iter()
         .filter_map(|(key, value)| Some((clean(Some(key), 1024)?, clean(Some(value), 1024)?)))
         .collect();
-    if tags.artists.is_empty() {
+    if tags.artists.is_empty() || (tags.artists.len() == 1 && !config.artist_separators.is_empty())
+    {
         tags.artists = tags
             .artist_credit
             .as_deref()
+            .or_else(|| tags.artists.first().map(String::as_str))
             .map(|credit| split_credit(credit, &config.artist_separators))
             .unwrap_or_default();
     }
-    if tags.album_artists.is_empty() {
+    if tags.album_artists.is_empty()
+        || (tags.album_artists.len() == 1 && !config.artist_separators.is_empty())
+    {
         tags.album_artists = tags
             .album_artist_credit
             .as_deref()
+            .or_else(|| tags.album_artists.first().map(String::as_str))
             .map(|credit| split_credit(credit, &config.artist_separators))
             .unwrap_or_default();
     }
-    if tags.mbid_artists.len() != tags.artists.len() {
+    if !artist_positions_preserved || tags.mbid_artists.len() != tags.artists.len() {
         tags.mbid_artists.clear();
     }
-    if tags.mbid_album_artists.len() != tags.album_artists.len() {
+    if !album_artist_positions_preserved
+        || tags.mbid_album_artists.len() != tags.album_artists.len()
+    {
         tags.mbid_album_artists.clear();
     }
     if tags.title_sort.is_none() {
         tags.title_sort = tags
             .title
             .as_deref()
-            .map(|title| sort_name(title, &config.ignored_articles));
+            .map(|title| bounded_sort_name(title, &config.ignored_articles));
+    }
+    if tags.album_sort.is_none() {
+        tags.album_sort = tags
+            .album
+            .as_deref()
+            .map(|album| bounded_sort_name(album, &config.ignored_articles));
     }
     if tags.artist_sorts.is_empty() {
         tags.artist_sorts = tags
             .artists
             .iter()
-            .map(|artist| sort_name(artist, &config.ignored_articles))
+            .map(|artist| bounded_sort_name(artist, &config.ignored_articles))
             .collect();
     }
     if tags.album_artist_sorts.is_empty() {
         tags.album_artist_sorts = tags
             .album_artists
             .iter()
-            .map(|artist| sort_name(artist, &config.ignored_articles))
+            .map(|artist| bounded_sort_name(artist, &config.ignored_articles))
             .collect();
     }
     if tags.synced_lyrics.is_none() && tags.lyrics.as_deref().is_some_and(is_lrc) {
@@ -181,10 +204,22 @@ fn mp4_moov_after_mdat_inner<R: Read + Seek>(source: &mut R) -> bool {
 }
 
 fn clean(value: Option<String>, max_bytes: usize) -> Option<String> {
+    clean_text(value, max_bytes, false)
+}
+
+fn clean_lyrics(value: Option<String>, max_bytes: usize) -> Option<String> {
+    clean_text(value, max_bytes, true)
+}
+
+fn clean_text(
+    value: Option<String>,
+    max_bytes: usize,
+    preserve_line_breaks: bool,
+) -> Option<String> {
     let value = value?;
     let mut cleaned = String::new();
     for character in value.split('\0').next()?.chars() {
-        if !character.is_control() || matches!(character, '\n' | '\r' | '\t') {
+        if !character.is_control() || (preserve_line_breaks && matches!(character, '\n' | '\r')) {
             if cleaned.len() + character.len_utf8() > max_bytes {
                 break;
             }
@@ -193,6 +228,10 @@ fn clean(value: Option<String>, max_bytes: usize) -> Option<String> {
     }
     let cleaned = cleaned.trim().to_owned();
     (!cleaned.is_empty()).then_some(cleaned)
+}
+
+fn bounded_sort_name(name: &str, ignored_articles: &[String]) -> String {
+    clean(Some(sort_name(name, ignored_articles)), 1024).unwrap_or_default()
 }
 
 fn clean_values(values: Vec<String>) -> Vec<String> {
@@ -273,6 +312,59 @@ mod tests {
     }
 
     #[test]
+    fn configured_separator_splits_a_reader_populated_single_artist() {
+        let credit = "Santana feat. Rob Thomas";
+        let tags = TrackTags {
+            artist_credit: Some(credit.to_owned()),
+            artists: vec![credit.to_owned()],
+            ..TrackTags::default()
+        };
+        let config = MusicConfig {
+            artist_separators: vec![" feat. ".to_owned()],
+            ..MusicConfig::default()
+        };
+
+        assert_eq!(normalize(tags, &config).artists, ["Santana", "Rob Thomas"]);
+    }
+
+    #[test]
+    fn configured_separator_splits_a_reader_populated_single_album_artist() {
+        let credit = "Santana feat. Rob Thomas";
+        let tags = TrackTags {
+            album_artist_credit: Some(credit.to_owned()),
+            album_artists: vec![credit.to_owned()],
+            ..TrackTags::default()
+        };
+        let config = MusicConfig {
+            artist_separators: vec![" feat. ".to_owned()],
+            ..MusicConfig::default()
+        };
+
+        assert_eq!(
+            normalize(tags, &config).album_artists,
+            ["Santana", "Rob Thomas"]
+        );
+    }
+
+    #[test]
+    fn configured_separator_preserves_explicit_multiple_artists() {
+        let tags = TrackTags {
+            artist_credit: Some("Santana feat. Rob Thomas".to_owned()),
+            artists: vec!["Santana feat.".to_owned(), "Rob Thomas".to_owned()],
+            ..TrackTags::default()
+        };
+        let config = MusicConfig {
+            artist_separators: vec![" feat. ".to_owned()],
+            ..MusicConfig::default()
+        };
+
+        assert_eq!(
+            normalize(tags, &config).artists,
+            ["Santana feat.", "Rob Thomas"]
+        );
+    }
+
+    #[test]
     fn mbid_count_mismatch_is_ignored() {
         let tags = TrackTags {
             artists: vec!["First".to_owned(), "Second".to_owned()],
@@ -286,12 +378,87 @@ mod tests {
     }
 
     #[test]
+    fn cleaning_an_artist_invalidates_its_positional_mbid_pairs() {
+        let tags = TrackTags {
+            artists: vec![
+                "Alice".to_owned(),
+                "\u{0001}".to_owned(),
+                "Carol".to_owned(),
+            ],
+            mbid_artists: vec![
+                "11111111-1111-4111-8111-111111111111".to_owned(),
+                "22222222-2222-4222-8222-222222222222".to_owned(),
+                "\u{0001}".to_owned(),
+            ],
+            ..TrackTags::default()
+        };
+
+        let result = normalize(tags, &MusicConfig::default());
+
+        assert_eq!(result.artists, ["Alice", "Carol"]);
+        assert_eq!(result.mbid_artists, Vec::<String>::new());
+    }
+
+    #[test]
     fn the_beatles_sorts_as_beatles_the() {
         let result = sort_name(
             "The Beatles",
             &["The".to_owned(), "A".to_owned(), "An".to_owned()],
         );
         assert_eq!(result, "Beatles, The");
+    }
+
+    #[test]
+    fn album_sort_falls_back_to_ignored_article() {
+        let tags = TrackTags {
+            album: Some("The Wall".to_owned()),
+            ..TrackTags::default()
+        };
+
+        assert_eq!(
+            normalize(tags, &MusicConfig::default())
+                .album_sort
+                .as_deref(),
+            Some("Wall, The")
+        );
+    }
+
+    #[test]
+    fn generated_sort_names_stay_within_the_byte_limit() {
+        let long_name = format!("The {}", "é".repeat(510));
+        let tags = TrackTags {
+            title: Some(long_name.clone()),
+            artists: vec![long_name],
+            ..TrackTags::default()
+        };
+
+        let result = normalize(tags, &MusicConfig::default());
+        let title_sort = result.title_sort.unwrap();
+        let artist_sort = &result.artist_sorts[0];
+
+        assert_eq!(title_sort.len(), 1024);
+        assert_eq!(artist_sort.len(), 1024);
+        assert!(title_sort.is_char_boundary(title_sort.len()));
+        assert!(artist_sort.is_char_boundary(artist_sort.len()));
+    }
+
+    #[test]
+    fn ordinary_metadata_strips_controls_but_lyrics_keep_line_breaks() {
+        let tags = TrackTags {
+            title: Some("First\tSecond".to_owned()),
+            artists: vec!["First\u{0001}Second".to_owned()],
+            lyrics: Some("[00:01.00]First line\n[00:02.00]Second".to_owned()),
+            ..TrackTags::default()
+        };
+
+        let result = normalize(tags, &MusicConfig::default());
+
+        assert_eq!(result.title.as_deref(), Some("FirstSecond"));
+        assert_eq!(result.artists, ["FirstSecond"]);
+        assert_eq!(
+            result.synced_lyrics.as_deref(),
+            Some("[00:01.00]First line\n[00:02.00]Second")
+        );
     }
 
     #[test]
