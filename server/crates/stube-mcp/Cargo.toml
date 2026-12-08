@@ -15,7 +15,7 @@ kind = "core"
 axum = { version = "0.8.9", default-features = false, features = ["json"] }
 base64.workspace = true
 http = "1.6.0"
-jsonschema = { version = "0.46", default-features = false }
+jsonschema = { version = "0.64", default-features = false }
 futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
 rmcp = { version = "~3.12", default-features = false, features = ["server", "transport-streamable-http-server"] }
 serde.workspace = true
