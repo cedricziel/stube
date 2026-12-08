@@ -873,7 +873,10 @@ async fn write_children(
 /// Whether a file's content differs from its row.
 fn changed(row: &Row, entry: &Entry) -> bool {
     entry.kind == Kind::File
-        && (row.size != entry.size || row.mtime_ns != entry.mtime_ns || row.ino != entry.ino)
+        && (row.size != entry.size
+            || row.mtime_ns != entry.mtime_ns
+            || row.ino != entry.ino
+            || row.dev != entry.dev)
 }
 
 /// The row whose inode appears at `entry`'s path, when its old path is gone.
