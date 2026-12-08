@@ -484,7 +484,9 @@ pub fn recover_schedule() -> RecurringJob {
 
 /// Marks every attachment of `scope`'s household `unavailable` whose configured mount no
 /// longer allows it, as the instance admin removed it from the admin list; returns how
-/// many changed. Rows are never deleted (files design D25).
+/// many rows changed. Attachments created less than five seconds before the pass read the
+/// settings are left to the next pass, so a grant this pass has not seen yet is never
+/// undone by it; rows are never deleted (files design D25).
 ///
 /// # Errors
 ///
@@ -493,12 +495,19 @@ pub fn recover_schedule() -> RecurringJob {
 pub async fn recover_attachments(ctx: &ModuleCtx, scope: &TxScope) -> Result<usize, Problem> {
     let household = scope.household();
     let config = config(ctx)?;
+    // The cutoff is fixed before the settings are read, so a slow connection or a cache
+    // that is almost five seconds old cannot widen it: only an attachment created more
+    // than five seconds before this pass read the settings may be revoked. A grant this
+    // pass cannot see yet therefore never undoes the attachment it allowed.
+    let cutoff = OffsetDateTime::now_utc() - time::Duration::seconds(5);
     let admin = admin_households(ctx).await?;
     let mut tx = ctx.begin(scope).await?;
     let rows: Vec<(Uuid, String)> = sqlx::query_as(
         "SELECT id, config_id FROM m_files.mounts \
-         WHERE household_id = core.current_household() AND state IN ('scanning', 'ready')",
+         WHERE household_id = core.current_household() AND state IN ('scanning', 'ready') \
+           AND created_at < $1",
     )
+    .bind(cutoff)
     .fetch_all(tx.conn())
     .await
     .map_err(|e| Problem::internal(&e))?;
@@ -513,7 +522,7 @@ pub async fn recover_attachments(ctx: &ModuleCtx, scope: &TxScope) -> Result<usi
         if allows(household, &effective) {
             continue;
         }
-        sqlx::query(
+        let updated = sqlx::query(
             "UPDATE m_files.mounts SET state = 'unavailable', unavailable_since = now() \
              WHERE household_id = core.current_household() AND id = $1 \
                AND state IN ('scanning', 'ready')",
@@ -522,7 +531,7 @@ pub async fn recover_attachments(ctx: &ModuleCtx, scope: &TxScope) -> Result<usi
         .execute(tx.conn())
         .await
         .map_err(|e| Problem::internal(&e))?;
-        changed += 1;
+        changed += usize::try_from(updated.rows_affected()).unwrap_or_default();
     }
     tx.commit().await?;
     Ok(changed)

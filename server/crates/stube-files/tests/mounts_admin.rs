@@ -14,7 +14,6 @@ use http::{Method, StatusCode};
 use serde_json::{Value, json};
 use stube_db::testing::TestDb;
 use stube_sdk::principal::{Jti, PrincipalKind};
-use stube_sdk::scope::TxScope;
 use stube_sdk::{AccountId, HouseholdId, ModuleCtx, Principal};
 use tempfile::TempDir;
 use time::OffsetDateTime;
@@ -49,6 +48,7 @@ impl World {
         let section = json!({
             "external_mounts": {
                 "media": {"path": path, "read_only": true, "households": configured},
+                "other": {"path": path, "read_only": true, "households": configured},
                 "gone": {"path": missing, "read_only": true},
             }
         });
@@ -133,8 +133,8 @@ impl World {
             .collect()
     }
 
-    /// `POST /mounts` for `config_id` below the home root.
-    async fn attach(&self, config_id: &str) -> (StatusCode, Value) {
+    /// `POST /mounts` for `config_id` below the home root, named `name`.
+    async fn attach_named(&self, config_id: &str, name: &str) -> (StatusCode, Value) {
         let (_, root) = common::home(&self.ctx, &self.owner).await;
         call(
             self.app(),
@@ -146,12 +146,101 @@ impl World {
                 &json!({
                     "config_id": config_id,
                     "parent": format!("stube:files:folder:{root}"),
-                    "name": "Media",
+                    "name": name,
                 })
                 .to_string(),
             ),
         )
         .await
+    }
+
+    /// `POST /mounts` for `config_id` under the name `Media`.
+    async fn attach(&self, config_id: &str) -> (StatusCode, Value) {
+        self.attach_named(config_id, "Media").await
+    }
+
+    /// Runs the module's contributed `files.mount-recover` handler once, as the host's
+    /// job loop does after `Module::start` remembered the context.
+    async fn recover(&self) {
+        // The kind and its handler as the module contributes them, not a fresh build.
+        let contributions = common::contributions();
+        let (_, kind) = contributions
+            .get::<stube_sdk::jobs::JobKind>()
+            .find(|(_, kind)| kind.kind == "files.mount-recover")
+            .unwrap();
+        let job = stube_sdk::jobs::JobCtx::new(
+            stube_sdk::Id::new(),
+            &kind.kind,
+            Some(self.household),
+            1,
+            Arc::new(Complete),
+        );
+        let outcome = kind.handler.run(job, "{}".to_owned()).await;
+        assert!(
+            matches!(outcome, stube_sdk::jobs::JobOutcome::Done),
+            "{outcome:?}"
+        );
+    }
+
+    /// The `state` and `unavailable_since` of the `config_id` attachment.
+    async fn attachment(&self, config_id: &str) -> (String, Option<OffsetDateTime>) {
+        let mut tx = common::begin(self.db.db(), self.household).await;
+        let row: (String, Option<OffsetDateTime>) = sqlx::query_as(
+            "SELECT state, unavailable_since FROM m_files.mounts \
+             WHERE household_id = core.current_household() AND config_id = $1",
+        )
+        .bind(config_id)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        row
+    }
+
+    /// Sets the `config_id` attachment's `created_at` to now, whatever the setup took.
+    async fn make_fresh(&self, config_id: &str) {
+        let mut tx = common::begin(self.db.db(), self.household).await;
+        sqlx::query(
+            "UPDATE m_files.mounts SET created_at = now() \
+             WHERE household_id = core.current_household() AND config_id = $1",
+        )
+        .bind(config_id)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    /// Sets the `config_id` attachment's `created_at` to `seconds` ago.
+    async fn age(&self, config_id: &str, seconds: i32) {
+        let mut tx = common::begin(self.db.db(), self.household).await;
+        sqlx::query(
+            "UPDATE m_files.mounts SET created_at = now() - make_interval(secs => $2) \
+             WHERE household_id = core.current_household() AND config_id = $1",
+        )
+        .bind(config_id)
+        .bind(f64::from(seconds))
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+}
+
+/// The job control a handler under test runs with: it never completes into a transaction
+/// and never cancels.
+struct Complete;
+
+impl stube_sdk::jobs::JobControl for Complete {
+    fn cancelled(&self) -> stube_sdk::BoxFuture<'static, ()> {
+        Box::pin(std::future::pending())
+    }
+
+    fn complete_in<'a>(
+        &'a self,
+        _tx: &'a mut stube_sdk::HouseholdTx,
+    ) -> stube_sdk::BoxFuture<'a, Result<(), stube_sdk::jobs::JobError>> {
+        Box::pin(async { Ok(()) })
     }
 }
 
@@ -351,33 +440,45 @@ async fn state_at_startup_keeps_what_startup_saw() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn household_removed_by_admin_becomes_unavailable_within_five_minutes() {
+    use stube_sdk::Module as _;
+
     let world = World::new(&[]).await;
     let household = world.household.uuid().to_string();
     let (status, body) = world.put_households("media", json!([household])).await;
     assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = world.put_households("other", json!([household])).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
     let (status, body) = world.attach("media").await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
-    assert_eq!(body["state"], "scanning");
+    let (status, body) = world.attach_named("other", "Other").await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
 
-    // The admin takes the household off the list; the five-minute recovery pass marks
-    // its attachment unavailable, without deleting anything.
+    // The host starts the module, which hands its job handlers this context.
+    stube_files::Files.start(world.ctx.clone()).await.unwrap();
+
+    // The admin takes the household off `media` alone. The attachment is younger than
+    // the settings' five-second visibility bound, so this pass leaves it to the next.
+    world.make_fresh("media").await;
     let (status, body) = world.put_households("media", json!([])).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let scope = TxScope::from_principal(&world.owner).unwrap();
-    let changed = stube_files::mounts::recover_attachments(&world.ctx, &scope)
-        .await
-        .unwrap();
-    assert_eq!(changed, 1);
+    world.recover().await;
+    assert_eq!(world.attachment("media").await.0, "scanning");
 
-    let (status, body) = call(
-        world.app(),
-        Method::GET,
-        "/api/files/v1/mounts",
-        OWNER,
-        None,
-        None,
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["items"][0]["state"], "unavailable", "{body}");
+    world.age("media", 60).await;
+    world.age("other", 60).await;
+    world.recover().await;
+
+    // Only the revoked mount's attachment changed, with the time it happened; the
+    // other mount stays attached.
+    let (state, since) = world.attachment("media").await;
+    assert_eq!(state, "unavailable");
+    let since = since.expect("unavailable_since is set");
+    assert_eq!(world.attachment("other").await.0, "scanning");
+
+    // A second pass changes nothing, so the timestamp stays.
+    world.recover().await;
+    assert_eq!(
+        world.attachment("media").await,
+        ("unavailable".to_owned(), Some(since))
+    );
 }

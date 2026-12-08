@@ -777,22 +777,7 @@ pub fn app_with_authenticators(
     passwords: Arc<dyn stube_sdk::AppPasswordVerifier>,
     modules: Arc<dyn HouseholdModules>,
 ) -> axum::Router {
-    let mut registry = stube_sdk::Registry::default();
-    registry.provide(Capability::Db);
-    registry.provide(Capability::Authz);
-    registry.provide(Capability::Blobs);
-    registry.provide(Capability::Jobs);
-    registry.register_core(Box::new(Core)).unwrap();
-    registry.register(Box::new(stube_files::Files)).unwrap();
-    let order = registry
-        .resolve(&stube_sdk::ModulesConfig::default())
-        .unwrap();
-    let mut validators = stube_sdk::Validators::new();
-    stube_gateway::register_validators(&mut validators);
-    stube_authz::validator::AuthzTypeValidator::register(&mut validators).unwrap();
-    stube_web::WebBundleValidator::register(&mut validators).unwrap();
-    let collected = stube_sdk::contributions::collect(&order, &validators).unwrap();
-    let table = stube_gateway::RouteTable::build(&collected.contributions).unwrap();
+    let table = stube_gateway::RouteTable::build(&contributions()).unwrap();
     let verifiers = stube_gateway::Verifiers::builder()
         .token(verifier)
         .app_password(passwords)
@@ -861,6 +846,28 @@ impl HouseholdModules for NoModules {
     fn enabled_set(&self, _: HouseholdId) -> BoxFuture<'_, Result<BTreeSet<String>, Problem>> {
         Box::pin(async { Ok(BTreeSet::new()) })
     }
+}
+
+/// Every contribution of the core and Files, validated as at startup.
+#[must_use]
+pub fn contributions() -> stube_sdk::AllContributions {
+    let mut registry = stube_sdk::Registry::default();
+    registry.provide(Capability::Db);
+    registry.provide(Capability::Authz);
+    registry.provide(Capability::Blobs);
+    registry.provide(Capability::Jobs);
+    registry.register_core(Box::new(Core)).unwrap();
+    registry.register(Box::new(stube_files::Files)).unwrap();
+    let order = registry
+        .resolve(&stube_sdk::ModulesConfig::default())
+        .unwrap();
+    let mut validators = stube_sdk::Validators::new();
+    stube_gateway::register_validators(&mut validators);
+    stube_authz::validator::AuthzTypeValidator::register(&mut validators).unwrap();
+    stube_web::WebBundleValidator::register(&mut validators).unwrap();
+    stube_sdk::contributions::collect(&order, &validators)
+        .unwrap()
+        .contributions
 }
 
 /// The core pseudo-module the gateway needs in the registry.
