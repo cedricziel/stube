@@ -112,7 +112,10 @@ fn tiny_models_load_and_verify() {
         );
         for file in &model.files {
             let path = root.join(model.key.id()).join(&file.name);
-            if file.name.ends_with(".onnx") {
+            if path
+                .extension()
+                .is_some_and(|extension| extension.to_string_lossy().eq_ignore_ascii_case("onnx"))
+            {
                 ort::session::Session::builder()
                     .unwrap()
                     .commit_from_file(path)
