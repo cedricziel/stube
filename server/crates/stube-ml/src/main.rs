@@ -121,6 +121,12 @@ async fn serve(allow_test_models: bool) -> ExitCode {
         .filter(|entry| models.state(&entry.key) == stube_ml_proto::wire::ModelState::Ready)
         .collect();
     let (inference, load_errors) = InferenceSet::load(&ready, &config.model_dir);
+    for entry in ready
+        .iter()
+        .filter(|entry| entry.task == stube_ml_proto::catalog::Task::Face)
+    {
+        models.set_state(&entry.key, stube_ml_proto::wire::ModelState::Loading);
+    }
     for (key, error) in load_errors {
         tracing::error!(model = %key, %error, "model could not be loaded");
         models.set_state(&key, stube_ml_proto::wire::ModelState::Loading);
