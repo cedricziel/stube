@@ -1,4 +1,9 @@
 version: 2
+registries:
+  pytorch-cpu:
+    type: python-index
+    url: https://download.pytorch.org/whl/cpu
+    replaces-base: false
 updates:
   - package-ecosystem: cargo
     directory: "/"
@@ -15,3 +20,14 @@ updates:
     schedule:
       interval: daily
     assignees: [cedricziel]
+  - package-ecosystem: pip
+    directory: "/tools/ml-export"
+    schedule:
+      interval: daily
+    assignees: [cedricziel]
+    registries: [pytorch-cpu]
+    groups:
+      pytorch-cpu:
+        patterns: ["torch", "torchvision"]
+      hugging-face:
+        patterns: ["transformers", "huggingface-hub", "huggingface_hub"]
