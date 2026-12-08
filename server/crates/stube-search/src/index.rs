@@ -157,19 +157,19 @@ impl SearchService {
         .await
     }
 
-    /// Lists the caller's visible indexed objects when their set fits `prefilter_limit`.
+    /// Lists the caller's visible typed objects when their set fits `prefilter_limit`.
     /// `None` means query orchestration must authorize retrieved candidates afterward.
     /// `types` is the already narrowed set of source types.
     ///
     /// # Errors
     ///
     /// The authorization engine or database failed.
-    pub async fn prefilter_visible_ids(
+    pub async fn prefilter_visible_objects(
         &self,
         tx: &mut stube_sdk::HouseholdTx,
         principal: &Principal,
         types: &[String],
-    ) -> Result<Option<Vec<Uuid>>, Problem> {
+    ) -> Result<Option<Vec<(String, Uuid)>>, Problem> {
         let permissions = self.authorized_source_permissions(principal).await?;
         crate::authz::visible_ids(
             tx,
