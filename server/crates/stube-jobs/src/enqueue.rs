@@ -128,6 +128,22 @@ pub async fn enqueue_instance(
         .map(|inserted| inserted.id)
 }
 
+/// Enqueues an instance job on a connection already bound to instance scope, such as an
+/// instance-scope event delivery; core only.
+///
+/// # Errors
+///
+/// As [`Jobs::enqueue`].
+pub async fn enqueue_instance_in(
+    conn: &mut PgConnection,
+    registry: &KindRegistry,
+    req: EnqueueRequest,
+) -> Result<JobId, JobError> {
+    insert(conn, registry, CORE_ID, None, None, req)
+        .await
+        .map(|inserted| inserted.id)
+}
+
 /// The job an enqueue wrote, or the scheduled or pending duplicate it returned.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Inserted {

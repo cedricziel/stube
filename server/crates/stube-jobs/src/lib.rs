@@ -52,5 +52,5 @@ pub mod sequencer;
 pub mod subscriptions;
 mod wakeup;
 
-pub use enqueue::{ModuleJobs, enqueue_instance};
+pub use enqueue::{ModuleJobs, enqueue_instance, enqueue_instance_in};
 pub use registry::{KindInfo, KindRegistry};

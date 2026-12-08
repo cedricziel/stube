@@ -12,13 +12,14 @@ use std::time::Duration;
 
 use common::Fixture;
 use stube_jobs::events::{EventTypes, ModuleEvents};
-use stube_jobs::lanes::{Lane, claim_lanes, deliver_lane, run_lanes};
+use stube_jobs::lanes::{Delivered, Lane, claim_lanes, deliver_lane, run_lanes};
 use stube_jobs::sequencer::run_sequencer;
 use stube_jobs::subscriptions::{
     Subscriptions, register_subscriptions, route, run_router, touch_subscriptions,
 };
 use stube_sdk::events::{
     DeliveryTx, EventEnvelope, EventHandler, EventSubscriber, EventType, Events, NewEvent,
+    SubscriberScope,
 };
 use stube_sdk::jobs::ErrorCode;
 use stube_sdk::{BoxFuture, CORE_ID, GlobalId, HouseholdId};
@@ -831,4 +832,64 @@ async fn wait_for(mut done: impl FnMut() -> bool, timeout: Duration) -> bool {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     done()
+}
+
+/// Records whether its delivery ran with a household transaction.
+struct ScopeRecorder {
+    household_tx: Arc<Mutex<Vec<bool>>>,
+}
+
+impl EventHandler for ScopeRecorder {
+    fn handle<'a>(
+        &'a self,
+        tx: &'a mut DeliveryTx,
+        _ev: &'a EventEnvelope,
+    ) -> BoxFuture<'a, Result<(), ErrorCode>> {
+        Box::pin(async move {
+            self.household_tx
+                .lock()
+                .unwrap()
+                .push(tx.household_tx().is_some());
+            Ok(())
+        })
+    }
+}
+
+/// An instance-scope subscriber is delivered in an instance transaction, sees the
+/// household's event and advances its lane (search-and-activity D9 prerequisite).
+#[tokio::test]
+async fn instance_subscriber_delivers_in_instance_scope() {
+    let _serial = SERIAL.lock().await;
+    let fx = Fixture::new().await;
+    let household = fx.household("a").await;
+    let household_tx = Arc::new(Mutex::new(Vec::new()));
+    let recorder = Arc::new(ScopeRecorder {
+        household_tx: Arc::clone(&household_tx),
+    });
+    let mut subs = Subscriptions::new();
+    subs.register(
+        CORE_ID,
+        EventSubscriber::new("core.instance-probe", [ENABLED], recorder)
+            .scope(SubscriberScope::Instance),
+    )
+    .unwrap();
+    register(&fx, &subs).await;
+    publish(&fx, household, ENABLED).await;
+    sequence_all(&fx).await;
+    route_all(&fx, &subs).await;
+
+    let lanes = claim(&fx, "core.instance-probe", 1).await;
+    assert_eq!(lanes.len(), 1, "the instance lane is claimable");
+    let subscriber = subs.iter().next().unwrap();
+    let delivered = deliver_lane(fx.db(), subscriber, &[], &lanes[0])
+        .await
+        .unwrap();
+
+    assert_eq!(delivered, Delivered::Advanced);
+    assert_eq!(
+        household_tx.lock().unwrap().as_slice(),
+        [false],
+        "an instance subscriber gets no household transaction"
+    );
+    assert_eq!(lane(&fx, "core.instance-probe", household).await, (1, 1));
 }
