@@ -8,6 +8,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use axum::Json;
+use axum::body::Bytes;
 use axum::extract::{Path as UrlPath, State};
 use axum::routing::post;
 use http::{Method, StatusCode};
@@ -128,6 +129,13 @@ impl ScanPayload {
             confirm_removals: None,
             accept_new_root: None,
         }
+    }
+
+    /// The same request, carrying an accepted empty root forward.
+    #[must_use]
+    pub fn with_accept(mut self, accept: bool) -> Self {
+        self.accept_new_root = if accept { Some(true) } else { None };
+        self
     }
 
     /// The enqueue request, deduplicated per attachment and scope; a directory named `*`
@@ -271,7 +279,7 @@ async fn release(
 }
 
 /// The columns the rescan decision reads.
-type MountRow = (String, Option<i64>, Option<i64>, Option<i64>);
+type MountRow = (String, Option<i64>, Option<i64>, Option<i64>, String);
 
 /// The answer of an accepted rescan.
 #[derive(Debug, Serialize, stube_sdk::openapi::ToSchema)]
@@ -299,10 +307,16 @@ async fn enqueue_confirmed(
     tx: &mut HouseholdTx,
     mount: Uuid,
     removals: u64,
+    accept: bool,
 ) -> Result<JobId, Problem> {
     ctx.jobs()
         .map_err(|error| Problem::internal(&error))?
-        .enqueue(tx, ScanPayload::confirmed(mount, removals).request())
+        .enqueue(
+            tx,
+            ScanPayload::confirmed(mount, removals)
+                .with_accept(accept)
+                .request(),
+        )
         .await
         .map_err(|error| Problem::internal(&error))
 }
@@ -345,14 +359,14 @@ pub async fn rescan(
     let mut tx = ctx.begin(&scope).await?;
     // (state, held_removals, root_dev, root_ino)
     let row: Option<MountRow> = sqlx::query_as(
-        "SELECT state, held_removals, root_dev, root_ino FROM m_files.mounts \
+        "SELECT state, held_removals, root_dev, root_ino, config_id FROM m_files.mounts \
          WHERE household_id = core.current_household() AND id = $1",
     )
     .bind(mount)
     .fetch_optional(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
-    let Some((state, held, _, _)) = row else {
+    let Some((state, held, _, _, config_id)) = row else {
         return Err(Problem::core(CoreProblem::NotFound));
     };
     if let Some(removals) = request.confirm_removals {
@@ -385,7 +399,11 @@ pub async fn rescan(
                 "The held removal count changed",
             ));
         }
-        let job = enqueue_confirmed(ctx, &mut tx, mount, removals).await?;
+        // An accepted, emptied dataset stays accepted through the confirmation.
+        let empty = crate::mounts::mount_path(ctx, &config_id).is_some_and(|path| {
+            std::fs::read_dir(path).map_or(true, |mut entries| entries.next().is_none())
+        });
+        let job = enqueue_confirmed(ctx, &mut tx, mount, removals, empty).await?;
         tx.commit().await?;
         return Ok(RescanAccepted {
             job: job.to_string(),
@@ -457,9 +475,15 @@ async fn rescan_route(
     State(ctx): State<ModuleCtx>,
     principal: HouseholdPrincipal,
     UrlPath(id): UrlPath<String>,
-    body: Option<Json<RescanRequest>>,
+    body: Bytes,
 ) -> Result<(StatusCode, Json<RescanAccepted>), Problem> {
-    let request = body.map_or_else(RescanRequest::default, |Json(request)| request);
+    // A bodyless request (even with a JSON content type) is the default rescan.
+    let request = if body.is_empty() {
+        RescanRequest::default()
+    } else {
+        serde_json::from_slice::<RescanRequest>(&body)
+            .map_err(|error| Problem::validation([FieldError::new("", error.to_string())]))?
+    };
     Ok((
         StatusCode::ACCEPTED,
         Json(rescan(&ctx, &principal, &id, &request).await?),
@@ -481,6 +505,10 @@ pub fn routes() -> Vec<RouteSpec> {
         .tag("files")
         .request_body(Some(request))
         .response("202", accepted)
+        .response(
+            "409",
+            ApiResponse::new("The held removal count changed; fetch the attachment again"),
+        )
         .build();
     vec![
         RouteSpec::new(1, Method::POST, "/mounts/{id}/scan", post(rescan_route), op)
@@ -636,11 +664,27 @@ async fn scan_attempt(
         Some(generation) => generation,
         None => start_scan(ctx, scope, mount, full).await?,
     };
-    // A full walk checks the root first: a missing, empty or replaced root means the
-    // dataset went away, and nothing may be deleted on that evidence (D14).
-    if full && given.is_none() && !root_usable(ctx, scope, mount, mount_config, accepted).await? {
-        mark_unavailable(ctx, scope, mount, generation).await?;
-        return Ok(Report::default());
+    // A walk checks the root first: a missing, empty or replaced root means the dataset
+    // went away, and nothing may be deleted on that evidence (D14). A failed check must
+    // not leave the lease behind.
+    let usable = if full {
+        root_usable(ctx, scope, mount, mount_config, accepted).await
+    } else {
+        root_identity_ok(ctx, scope, mount, mount_config).await
+    };
+    match usable {
+        Ok(true) => {}
+        Ok(false) => {
+            if let Err(error) = mark_unavailable(ctx, scope, mount, generation).await {
+                let _ = release(ctx, scope, mount, generation).await;
+                return Err(error);
+            }
+            return Ok(Report::default());
+        }
+        Err(error) => {
+            let _ = release(ctx, scope, mount, generation).await;
+            return Err(error);
+        }
     }
     // A walk that fails must not leave the attachment `scanning` for good: hand it
     // back to the schedule, which re-enqueues it once its interval elapsed (a
@@ -1054,6 +1098,36 @@ async fn root_usable(
     Ok(!(rows > 0 && empty))
 }
 
+/// Whether `mount`'s root is still the recorded directory, ignoring the empty rule: a
+/// targeted scan must not reconcile a replaced root (D14).
+async fn root_identity_ok(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    mount: Uuid,
+    config: &crate::config::MountConfig,
+) -> Result<bool, Problem> {
+    let Ok(metadata) = std::fs::metadata(&config.path) else {
+        return Ok(false);
+    };
+    if !metadata.is_dir() {
+        return Ok(false);
+    }
+    let mut tx = ctx.begin(scope).await?;
+    let stored: Option<(Option<i64>, Option<i64>)> = sqlx::query_as(
+        "SELECT root_dev, root_ino FROM m_files.mounts \
+         WHERE household_id = core.current_household() AND id = $1",
+    )
+    .bind(mount)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    tx.commit().await?;
+    let Some((Some(dev), Some(ino))) = stored else {
+        return Ok(true);
+    };
+    Ok(i64::try_from(device_of(&metadata)).ok() == Some(dev) && inode(&metadata) == ino)
+}
+
 /// Marks `mount` `unavailable` for this attempt, keeping every row (D14).
 async fn mark_unavailable(
     ctx: &ModuleCtx,
@@ -1131,6 +1205,20 @@ async fn hold_removals(
         tx.rollback().await?;
         return Ok(false);
     }
+    tx.rollback().await?;
+    mark_removal_held(ctx, scope, mount, generation, candidates).await?;
+    Ok(true)
+}
+
+/// Marks `mount` `removal_held` with `count` removals for this attempt.
+async fn mark_removal_held(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    mount: Uuid,
+    generation: i64,
+    count: i64,
+) -> Result<(), Problem> {
+    let mut tx = ctx.begin(scope).await?;
     let updated = sqlx::query(
         "UPDATE m_files.mounts SET state = 'removal_held', held_removals = $3, \
            scan_lease_until = NULL \
@@ -1139,7 +1227,7 @@ async fn hold_removals(
     )
     .bind(mount)
     .bind(generation)
-    .bind(candidates)
+    .bind(count)
     .execute(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?
@@ -1148,7 +1236,7 @@ async fn hold_removals(
         let data = serde_json::json!({
             "id": mount_id(mount),
             "state": "removal_held",
-            "held_removals": candidates,
+            "held_removals": count,
         });
         ctx.events()
             .map_err(|error| Problem::internal(&error))?
@@ -1160,7 +1248,7 @@ async fn hold_removals(
             .map_err(|error| Problem::internal(&error))?;
     }
     tx.commit().await?;
-    Ok(updated > 0)
+    Ok(())
 }
 
 /// Whether `rel` is a mount-relative directory a scan may start at.

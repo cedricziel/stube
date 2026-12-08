@@ -517,6 +517,10 @@ pub fn recover_schedule() -> RecurringJob {
 ///
 /// `forbidden` when instance settings are unavailable, `validation` never, or `internal`
 /// on a database failure.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the pass reads as one report: revocations, then returning roots"
+)]
 pub async fn recover_attachments(ctx: &ModuleCtx, scope: &TxScope) -> Result<usize, Problem> {
     let household = scope.household();
     let config = config(ctx)?;
@@ -594,6 +598,22 @@ pub async fn recover_attachments(ctx: &ModuleCtx, scope: &TxScope) -> Result<usi
         if let (Some(root_dev), Some(root_ino)) = (root_dev, root_ino)
             && (root_dev, root_ino) != current
         {
+            continue;
+        }
+        // An empty root with rows is still the lost dataset; only a root that can be
+        // scanned comes back.
+        let empty =
+            std::fs::read_dir(&spec.path).map_or(true, |mut entries| entries.next().is_none());
+        let rows: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM m_files.nodes \
+             WHERE household_id = core.current_household() AND mount_id = $1 \
+               AND origin = 'external' AND ext_path <> ''",
+        )
+        .bind(id)
+        .fetch_one(tx.conn())
+        .await
+        .map_err(|e| Problem::internal(&e))?;
+        if empty && rows > 0 {
             continue;
         }
         let updated = sqlx::query(
@@ -965,6 +985,20 @@ async fn detach_route(
 /// The failures of the transaction, the events service, authorization or the database.
 pub async fn detach_step(ctx: &ModuleCtx, scope: &TxScope, mount: Uuid) -> Result<bool, Problem> {
     let mut tx = ctx.begin(scope).await?;
+    // The mount row is the per-attachment mutex: a second worker waits here and sees the
+    // row gone once the first committed its final batch.
+    let state: Option<(String,)> = sqlx::query_as(
+        "SELECT state FROM m_files.mounts \
+         WHERE household_id = core.current_household() AND id = $1 FOR UPDATE",
+    )
+    .bind(mount)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    if state.is_none() {
+        tx.commit().await?;
+        return Ok(true);
+    }
     let rows: Vec<(Uuid, String, Uuid)> = sqlx::query_as(
         "SELECT id, kind, space_id FROM m_files.nodes \
          WHERE household_id = core.current_household() AND mount_id = $1 \
@@ -1100,6 +1134,16 @@ fn retry(slug: &'static str) -> JobOutcome {
     }
 }
 
+/// The configured path of `config_id`, when the mount is configured.
+pub(crate) fn mount_path(ctx: &ModuleCtx, config_id: &str) -> Option<PathBuf> {
+    config(ctx).ok().and_then(|config| {
+        config
+            .external_mounts
+            .get(config_id)
+            .map(|mount| mount.path.clone())
+    })
+}
+
 /// The root's current `(device, inode)` as the attachment's configured mount reports it.
 pub(crate) async fn root_identity_of(
     ctx: &ModuleCtx,
@@ -1221,22 +1265,22 @@ fn mount_item(ctx: &ModuleCtx, row: MountRow) -> MountItem {
     let (id, config_id, folder_id, state, held_removals, last_scan_at, root_dev, root_ino) = row;
     // The banner offers the new disk when the attachment is unavailable and the root
     // present now is not the one it was attached with.
-    let current = config(ctx)
-        .ok()
-        .and_then(|config| {
-            config
-                .external_mounts
-                .get(&config_id)
-                .and_then(root_identity)
-        })
-        .map(|(dev, ino)| {
-            (
-                i64::try_from(dev).unwrap_or(i64::MAX),
-                i64::try_from(ino).unwrap_or(i64::MAX),
-            )
-        });
-    let root_changed =
-        state == "unavailable" && current.is_some_and(|now| root_dev.zip(root_ino) != Some(now));
+    let root_changed = state == "unavailable"
+        && config(ctx)
+            .ok()
+            .and_then(|config| {
+                config
+                    .external_mounts
+                    .get(&config_id)
+                    .and_then(root_identity)
+            })
+            .map(|(dev, ino)| {
+                (
+                    i64::try_from(dev).unwrap_or(i64::MAX),
+                    i64::try_from(ino).unwrap_or(i64::MAX),
+                )
+            })
+            .is_some_and(|now| root_dev.zip(root_ino) != Some(now));
     MountItem {
         id: global_id_mount(id),
         config_id,
@@ -1356,11 +1400,23 @@ fn parse_households(body: &[u8]) -> Result<Vec<String>, Problem> {
     Ok(households)
 }
 
+/// The `{id}` path parameter of a mount route: the attachment's global ID.
+fn mount_id_parameter() -> Parameter {
+    let mut parameter = Parameter::new("id");
+    parameter.parameter_in = ParameterIn::Path;
+    parameter.required = Required::True;
+    parameter.description = Some("The attachment's global ID".to_owned());
+    parameter.schema =
+        Some(Schema::Object(ObjectBuilder::new().schema_type(Type::String).build()).into());
+    parameter
+}
+
 /// The detach operation.
 fn detach_operation() -> stube_sdk::openapi::openapi::path::Operation {
     OperationBuilder::new()
         .operation_id(Some("detachMount"))
         .tag("files")
+        .parameter(mount_id_parameter())
         .response(
             "202",
             described(

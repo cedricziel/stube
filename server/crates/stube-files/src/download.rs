@@ -165,8 +165,12 @@ pub async fn download(
         .authz()?
         .check(&mut tx, principal, "view", &object)
         .await?;
-    // An external file of a mount that is `unavailable` (or being held or detached)
-    // answers `503` with a retry hint instead of pretending it is gone (D14).
+    if !allowed {
+        tx.rollback().await?;
+        return Err(not_found());
+    }
+    // An external file of a mount that is `unavailable` (or being detached) answers
+    // `503` with a retry hint instead of pretending it is gone (D14).
     let mount_state: Option<String> = if node.origin == "external" {
         sqlx::query_scalar(
             "SELECT m.state FROM m_files.mounts m JOIN m_files.nodes n \
@@ -181,9 +185,6 @@ pub async fn download(
         None
     };
     tx.rollback().await?;
-    if !allowed {
-        return Err(not_found());
-    }
     if mount_state.is_some_and(|state| state == "unavailable" || state == "detaching") {
         return Err(Problem::module(
             "files",

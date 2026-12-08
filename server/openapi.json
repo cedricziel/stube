@@ -1855,6 +1855,15 @@
         "operationId": "detachMount",
         "parameters": [
           {
+            "description": "The attachment's global ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
             "in": "header",
             "name": "Idempotency-Key",
@@ -2030,6 +2039,9 @@
               }
             },
             "description": "Missing scope or permission"
+          },
+          "409": {
+            "description": "The held removal count changed; fetch the attachment again"
           },
           "422": {
             "content": {
