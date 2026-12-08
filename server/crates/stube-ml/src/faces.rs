@@ -1,4 +1,4 @@
-//! YuNet detection, landmark alignment and face embeddings.
+//! `YuNet` detection, landmark alignment and face embeddings.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -83,6 +83,12 @@ impl InferenceSet {
     /// # Errors
     ///
     /// Returns an image error or an ONNX/model output error.
+    #[expect(
+        clippy::cast_precision_loss,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "Decoded dimensions are capped at 50 megapixels and the positive scale is clamped to at least one pixel."
+    )]
     pub fn faces(&self, key: &ModelKey, bytes: &[u8]) -> Result<(u32, u32, Vec<Face>), FaceError> {
         let model = self.models.get(key).ok_or(FaceError::Unavailable)?;
         let image = decode_image(bytes)?;
@@ -232,6 +238,10 @@ fn detector_tensor(image: &DynamicImage, width: u32, height: u32) -> Vec<f32> {
     output
 }
 
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "YuNet grid indices and strides are bounded by its 640 pixel model input."
+)]
 fn parse_yunet_outputs(
     outputs: &ort::session::SessionOutputs<'_>,
     width: u32,
@@ -294,10 +304,12 @@ fn parse_yunet_outputs(
             let box_width = values[2].exp() * stride as f32;
             let box_height = values[3].exp() * stride as f32;
             let mut points = [[0.0; 2]; 5];
-            for (point, pair) in points
-                .iter_mut()
-                .zip(landmarks[index * 10..index * 10 + 10].chunks_exact(2))
-            {
+            let (landmark_pairs, remainder) =
+                landmarks[index * 10..index * 10 + 10].as_chunks::<2>();
+            if !remainder.is_empty() {
+                return Err(FaceError::Runtime);
+            }
+            for (point, pair) in points.iter_mut().zip(landmark_pairs) {
                 *point = [
                     (column as f32 + pair[0]) * stride as f32,
                     (row as f32 + pair[1]) * stride as f32,
@@ -344,6 +356,10 @@ fn candidate_for_box(box_px: [f32; 4], score: f32) -> Candidate {
     }
 }
 
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "Image dimensions passed here come from the decoder's 50 megapixel limit."
+)]
 fn decode_yunet(
     candidates: &[Candidate],
     original_width: u32,
@@ -435,6 +451,12 @@ fn box_iou(left: [f32; 4], right: [f32; 4]) -> f32 {
     }
 }
 
+#[expect(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "Landmarks and sample coordinates are checked against the bounded source image before nearest-pixel conversion."
+)]
 fn align_face(image: &DynamicImage, landmarks: &[[f32; 2]; 5]) -> Option<DynamicImage> {
     let (a, b, offset_x, offset_y) = similarity_transform(landmarks)?;
     let determinant = a * a + b * b;
@@ -454,7 +476,16 @@ fn align_face(image: &DynamicImage, landmarks: &[[f32; 2]; 5]) -> Option<Dynamic
                 && source_x < source.width() as f32
                 && source_y < source.height() as f32
             {
-                *source.get_pixel(source_x.round() as u32, source_y.round() as u32)
+                *source.get_pixel(
+                    source_x
+                        .round()
+                        .clamp(0.0, source.width().saturating_sub(1) as f32)
+                        as u32,
+                    source_y
+                        .round()
+                        .clamp(0.0, source.height().saturating_sub(1) as f32)
+                        as u32,
+                )
             } else {
                 Rgb([0, 0, 0])
             };
@@ -605,6 +636,8 @@ mod tests {
 
     #[test]
     fn mountain_fixture_yields_none() {
+        use image::ImageEncoder as _;
+
         let (inference, key) = yunet_test_model();
         let image = ImageBuffer::from_fn(320, 240, |x, y| {
             let near_peak = 205 - i32::try_from(x).unwrap() / 3;

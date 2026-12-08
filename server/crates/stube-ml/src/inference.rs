@@ -41,6 +41,7 @@ impl std::fmt::Debug for InferenceSet {
         formatter
             .debug_struct("InferenceSet")
             .field("models", &self.models.keys())
+            .field("faces", &self.faces)
             .finish()
     }
 }
