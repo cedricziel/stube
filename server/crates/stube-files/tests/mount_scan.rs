@@ -525,6 +525,25 @@ async fn entries_below_the_depth_limit_are_skipped() {
     assert!(world.row(&format!("{deepest}deep.txt")).await.is_none());
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn targeted_scan_of_a_file_that_became_a_folder_scans_the_whole_mount() {
+    let world = World::new().await;
+    world.write("notes.txt", b"a file");
+    world.scan().await;
+    std::fs::remove_file(world.host("notes.txt")).unwrap();
+    world.write("notes.txt/inner.txt", b"inside");
+
+    stube_files::scan::scan_attachment(&world.ctx, &world.scope(), world.mount, Some("notes.txt"))
+        .await
+        .unwrap();
+
+    assert_eq!(world.row("notes.txt").await.unwrap().1, "folder");
+    assert_eq!(
+        world.parent_of("notes.txt/inner.txt").await,
+        Some(world.row("notes.txt").await.unwrap().0)
+    );
+}
+
 /// Attaches configured mount `config_id` as `name` below `parent`; returns its row.
 async fn attach(
     ctx: &ModuleCtx,

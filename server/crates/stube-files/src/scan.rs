@@ -599,12 +599,14 @@ fn checked_start(root: &Path, start: &str) -> Result<(), Problem> {
     Ok(())
 }
 
-/// Whether the attachment `mount` has a row at `path`.
+/// Whether the attachment `mount` has an external folder row at `path`; a file row there
+/// means a targeted scan must reconcile the whole mount instead.
 async fn known(ctx: &ModuleCtx, scope: &TxScope, mount: Uuid, path: &str) -> Result<bool, Problem> {
     let mut tx = ctx.begin(scope).await?;
     let found: Option<bool> = sqlx::query_scalar(
         "SELECT true FROM m_files.nodes \
-         WHERE household_id = core.current_household() AND mount_id = $1 AND ext_path = $2",
+         WHERE household_id = core.current_household() AND mount_id = $1 AND ext_path = $2 \
+           AND kind = 'folder'",
     )
     .bind(mount)
     .bind(path)
