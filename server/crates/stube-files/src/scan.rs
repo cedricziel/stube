@@ -351,15 +351,17 @@ pub async fn periodic(ctx: &ModuleCtx, scope: &TxScope) -> Result<u64, Problem> 
 /// `scanning`.
 async fn begin_scan(ctx: &ModuleCtx, scope: &TxScope, mount: Uuid) -> Result<Attachment, Problem> {
     let mut tx = ctx.begin(scope).await?;
-    let row: Option<(String, Uuid, i64, Option<String>)> = sqlx::query_as(
-        "SELECT config_id, folder_id, scan_generation, last_scan::text FROM m_files.mounts \
-         WHERE household_id = core.current_household() AND id = $1",
+    let row: Option<(String, Uuid, i64, Option<String>, Uuid)> = sqlx::query_as(
+        "SELECT m.config_id, m.folder_id, m.scan_generation, m.last_scan::text, n.space_id \
+         FROM m_files.mounts m JOIN m_files.nodes n \
+           ON n.household_id = m.household_id AND n.id = m.folder_id \
+         WHERE m.household_id = core.current_household() AND m.id = $1",
     )
     .bind(mount)
     .fetch_optional(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
-    let Some((config_id, folder_id, scan_generation, last_scan)) = row else {
+    let Some((config_id, folder_id, scan_generation, last_scan, space_id)) = row else {
         return Err(Problem::core(CoreProblem::NotFound));
     };
     let last_scan: Option<serde_json::Value> = last_scan
@@ -381,14 +383,6 @@ async fn begin_scan(ctx: &ModuleCtx, scope: &TxScope, mount: Uuid) -> Result<Att
     } else {
         scan_generation + 1
     };
-    let space_id: Uuid = sqlx::query_scalar(
-        "SELECT space_id FROM m_files.nodes \
-         WHERE household_id = core.current_household() AND id = $1",
-    )
-    .bind(folder_id)
-    .fetch_one(tx.conn())
-    .await
-    .map_err(|error| Problem::internal(&error))?;
     sqlx::query(
         "UPDATE m_files.mounts SET state = 'scanning', scan_generation = $2, \
            last_scan = jsonb_build_object('generation', $2, 'partial', true) \
@@ -600,7 +594,8 @@ async fn rows(
         "SELECT ext_path, id, kind, parent_id, ext_ino, ext_mtime_ns, size \
              FROM m_files.nodes \
              WHERE household_id = core.current_household() AND mount_id = $1 \
-               AND origin = 'external' AND ($2 = '' OR ext_path = $2 OR ext_path LIKE $2 || '/%')",
+               AND origin = 'external' \
+               AND ($2 = '' OR ext_path = $2 OR left(ext_path, length($2) + 1) = $2 || '/')",
     )
     .bind(mount)
     .bind(start)
@@ -680,7 +675,9 @@ async fn write_children(
     mark_seen(&mut tx, parent_id, batch.generation).await?;
     if !changes.is_empty() {
         let root = crate::changes::root_of(&mut tx, batch.space_id).await?;
-        crate::changes::record(ctx, &mut tx, root, &changes).await?;
+        for page in changes.chunks(crate::changes::MAX_PER_TRANSACTION) {
+            crate::changes::record(ctx, &mut tx, root, page).await?;
+        }
     }
     tx.commit().await?;
     Ok(())
@@ -750,7 +747,7 @@ async fn insert(
         Kind::File => FILE_CREATED,
         Kind::Folder => FOLDER_CREATED,
     };
-    let payload = data(batch, entry, id, &entry.rel, parent_id);
+    let payload = data(batch, entry, id, &entry.rel, parent_id, 1);
     publish(ctx, tx, verb, entry.kind, id, 1, &payload).await
 }
 
@@ -762,12 +759,12 @@ async fn update_content(
     row: &Row,
     batch: &Batch,
 ) -> Result<(), Problem> {
-    let version: i64 = sqlx::query_scalar(
+    let (version, content_version): (i64, i64) = sqlx::query_as(
         "UPDATE m_files.nodes SET content_version = content_version + 1, version = version + 1, \
            size = $2, ext_ino = $3, ext_mtime_ns = $4, ext_seen_scan = $5, media_type = $6, \
            modified_at = now() \
          WHERE household_id = core.current_household() AND id = $1 \
-         RETURNING version",
+         RETURNING version, content_version",
     )
     .bind(row.id)
     .bind(entry.size)
@@ -784,6 +781,7 @@ async fn update_content(
         row.id,
         &entry.rel,
         row.parent_id.unwrap_or_default(),
+        content_version,
     );
     payload["changed"] = serde_json::json!(["content"]);
     publish(ctx, tx, FILE_UPDATED, entry.kind, row.id, version, &payload).await
@@ -864,7 +862,7 @@ async fn move_row(
         Kind::File => FILE_MOVED,
         Kind::Folder => FOLDER_MOVED,
     };
-    let mut payload = data(batch, entry, row.id, &entry.rel, parent_id);
+    let mut payload = data(batch, entry, row.id, &entry.rel, parent_id, 1);
     payload["from"] = serde_json::json!(row.path);
     publish(ctx, tx, verb, entry.kind, row.id, version, &payload).await
 }
@@ -902,6 +900,7 @@ async fn remove_row(
         row.id,
         &row.path,
         row.parent_id.unwrap_or_default(),
+        1,
     );
     payload["live"] = serde_json::json!(false);
     let verb = match row.kind {
@@ -1008,7 +1007,14 @@ async fn mark_seen(tx: &mut HouseholdTx, id: Uuid, generation: i64) -> Result<()
 }
 
 /// The `created`/`moved`/`deleted` data of an external node (files-sync requirement).
-fn data(batch: &Batch, entry: &Entry, id: Uuid, path: &str, parent_id: Uuid) -> serde_json::Value {
+fn data(
+    batch: &Batch,
+    entry: &Entry,
+    id: Uuid,
+    path: &str,
+    parent_id: Uuid,
+    content_version: i64,
+) -> serde_json::Value {
     serde_json::json!({
         "id": global_id(entry.kind, id),
         "space": batch.space_id,
@@ -1023,7 +1029,7 @@ fn data(batch: &Batch, entry: &Entry, id: Uuid, path: &str, parent_id: Uuid) -> 
         "origin": "external",
         "blake3": serde_json::Value::Null,
         "mount": batch.mount_gid,
-        "content_version": 1,
+        "content_version": content_version,
         "live": true,
     })
 }
