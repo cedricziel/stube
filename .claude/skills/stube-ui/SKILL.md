@@ -69,7 +69,7 @@ export default defineConfig({
 | `RadioGroup`  | One choice among a few visible options; arrow keys move and select.                                                |
 | `TextField`   | Text input with label, description and error text tied by `aria-describedby`; `pointer` maps problem errors to it. |
 | `Select`      | One choice among many, as a listbox popup.                                                                         |
-| `Table`       | Tabular data with sorting, debounced filters, selection, summary, export and cursor paging.                        |
+| `Table`       | Tabular data with sorting, debounced filters, selection, summary, export, cursor paging, rich cells and row actions. |
 | `Stat`        | One KPI: label, formatted value, optional unit, delta and hint; `card`, `inline` or `compact`.                     |
 | `StatGrid`    | A `2`/`3`/`4`-column grid of `Stat` tiles that wraps on narrow screens.                                            |
 | `Popover`     | Non-modal content anchored to a trigger.                                                                           |

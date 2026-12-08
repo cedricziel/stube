@@ -41,5 +41,6 @@ export type {
   MenuItem,
   StatValue,
   TableColumn,
+  TableSort,
   TriggerProps,
 } from "./types.ts";

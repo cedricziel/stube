@@ -32,6 +32,51 @@ export const members = {
   next_cursor: null,
 };
 
+/** `GET /api/v1/storage/quotas`: one row per member, with one member lacking a quota row. */
+export const quotas = {
+  items: [
+    {
+      account_id: SELF,
+      limit_bytes: null,
+      used_bytes: 3_500_000_000,
+      reserved_bytes: 0,
+    },
+    {
+      account_id: "stube:core:account:00000000-0000-7000-8000-00000000000a",
+      limit_bytes: 1_000_000_000_000,
+      used_bytes: 250_000_000_000,
+      reserved_bytes: 0,
+    },
+    {
+      account_id: "stube:core:account:00000000-0000-7000-8000-00000000000b",
+      limit_bytes: 50_000_000_000,
+      used_bytes: 12_000_000_000,
+      reserved_bytes: 500_000_000,
+    },
+  ],
+};
+
+/** `GET /api/v1/storage/usage`: the caller's account and the household totals. */
+export const usage = {
+  account: {
+    used_bytes: 3_500_000_000,
+    reserved_bytes: 0,
+    limit_bytes: null,
+  },
+  household: {
+    used_bytes: 300_000_000_000,
+    reserved_bytes: 5_000_000_000,
+    limit_bytes: 1_000_000_000_000,
+  },
+};
+
+/** The storage section's API responses. */
+export const storage = {
+  "GET /api/v1/storage/quotas": quotas,
+  "GET /api/v1/household/members": members,
+  "GET /api/v1/storage/usage": usage,
+};
+
 /** Mounts Admin into a fresh element attached to the document, as an `admin` by default. */
 export function openAdmin(options: TestContextOptions = {}) {
   const ctx = createTestContext({

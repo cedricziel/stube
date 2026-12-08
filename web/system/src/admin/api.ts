@@ -60,6 +60,19 @@ export interface AccountQuota {
   readonly reserved_bytes: number;
 }
 
+/** One level of `GET /api/v1/storage/usage`: the caller's account or the household. */
+export interface StorageLevel {
+  readonly used_bytes: number;
+  readonly reserved_bytes: number;
+  readonly limit_bytes: number | null;
+}
+
+/** `GET /api/v1/storage/usage`; `household` is null without `core/household#manage`. */
+export interface StorageUsage {
+  readonly account: StorageLevel;
+  readonly household: StorageLevel | null;
+}
+
 /** A reindex run (search-and-activity, `POST /api/v1/search/reindex`). */
 export interface ReindexRun {
   readonly id: string;
