@@ -386,7 +386,7 @@ fn read_synced_lyrics<R: Read + Seek>(source: &mut R) -> Option<String> {
     source.seek(SeekFrom::Start(0)).ok()?;
     let mut header = [0; 10];
     source.read_exact(&mut header).ok()?;
-    if &header[..3] != b"ID3" || !matches!(header[3], 3 | 4) || header[5] & 0x80 != 0 {
+    if &header[..3] != b"ID3" || !matches!(header[3], 3 | 4) {
         return None;
     }
     let size = syncsafe_size(&header[6..10])?;
@@ -395,6 +395,9 @@ fn read_synced_lyrics<R: Read + Seek>(source: &mut R) -> Option<String> {
     }
     let mut body = vec![0; size];
     source.read_exact(&mut body).ok()?;
+    if header[3] == 3 && header[5] & 0x80 != 0 {
+        body = decode_unsynchronisation(&body);
+    }
     if header[3] == 4 && header[5] & 0x10 != 0 {
         source.seek(SeekFrom::Current(10)).ok()?;
     }
@@ -448,11 +451,18 @@ fn read_synced_lyrics_body<R: Read>(
             if frame_flags.compression || frame_flags.encryption.is_some() {
                 return None;
             }
-            let Ok(parsed) = SynchronizedTextFrame::parse(
-                &body[offset + 10..frame_end],
-                ParsingMode::BestAttempt,
-                frame_flags,
-            ) else {
+            let frame_body = &body[offset + 10..frame_end];
+            let decoded_frame_body;
+            let frame_body =
+                if version == 4 && (header_flags & 0x80 != 0 || frame_flags.unsynchronisation) {
+                    decoded_frame_body = decode_unsynchronisation(frame_body);
+                    decoded_frame_body.as_slice()
+                } else {
+                    frame_body
+                };
+            let Ok(parsed) =
+                SynchronizedTextFrame::parse(frame_body, ParsingMode::BestAttempt, frame_flags)
+            else {
                 offset = frame_end;
                 continue;
             };
@@ -499,6 +509,20 @@ fn read_synced_lyrics_body<R: Read>(
         offset = frame_end;
     }
     None
+}
+
+fn decode_unsynchronisation(bytes: &[u8]) -> Vec<u8> {
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut previous_was_ff = false;
+    for byte in bytes.iter().copied() {
+        if previous_was_ff && byte == 0 {
+            previous_was_ff = false;
+            continue;
+        }
+        decoded.push(byte);
+        previous_was_ff = byte == 0xff;
+    }
+    decoded
 }
 
 fn mpeg_frame_sample_count<R: Read>(source: &mut R) -> Option<(u32, u32)> {
@@ -606,6 +630,34 @@ mod tests {
         let body = frames.concat();
         let mut bytes = b"ID3".to_vec();
         bytes.extend_from_slice(&[version, 0, 0]);
+        bytes.extend_from_slice(&syncsafe(body.len()));
+        bytes.extend(body);
+        bytes
+    }
+
+    fn unsynchronised_id3(version: u8, payload: &[u8]) -> Vec<u8> {
+        let unsynchronise = |bytes: &[u8]| {
+            let mut encoded = Vec::with_capacity(bytes.len());
+            for (index, byte) in bytes.iter().copied().enumerate() {
+                encoded.push(byte);
+                if byte == 0xff
+                    && bytes
+                        .get(index + 1)
+                        .is_some_and(|next| *next == 0 || *next & 0xe0 == 0xe0)
+                {
+                    encoded.push(0);
+                }
+            }
+            encoded
+        };
+        let body = if version == 3 {
+            unsynchronise(&id3_frame(version, *b"SYLT", payload))
+        } else {
+            let encoded_payload = unsynchronise(payload);
+            id3_frame(version, *b"SYLT", &encoded_payload)
+        };
+        let mut bytes = b"ID3".to_vec();
+        bytes.extend_from_slice(&[version, 0, 0x80]);
         bytes.extend_from_slice(&syncsafe(body.len()));
         bytes.extend(body);
         bytes
@@ -914,6 +966,27 @@ mod tests {
         ))));
 
         assert_eq!(lyrics.as_deref(), Some("[00:01.95]Line"));
+    }
+
+    #[test]
+    fn id3_unsynchronised_sylt_is_read_for_v23_and_v24() {
+        let mut payload = vec![0];
+        payload.extend_from_slice(b"eng");
+        payload.extend_from_slice(&[2, 1, 0]);
+        payload.extend_from_slice(&[0xff, 0xe0]);
+        payload.push(0);
+        payload.extend_from_slice(&1000_u32.to_be_bytes());
+
+        for version in [3, 4] {
+            let bytes = mp3(unsynchronised_id3(version, &payload));
+            let (tags, _) = parse(&bytes).unwrap();
+
+            assert_eq!(
+                tags.synced_lyrics.as_deref(),
+                Some("[00:01.00]ÿà"),
+                "ID3v2.{version}"
+            );
+        }
     }
 
     #[test]
