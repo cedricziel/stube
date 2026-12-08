@@ -243,7 +243,7 @@ docker exec -e PGPASSWORD=postgres "$compat_target_container_id" \
 docker cp "$compat_target_container_id:/tmp/stube-compatibility.dump" "$compat_work_dir/database.dump" >/dev/null
 docker exec -i -e PGPASSWORD=postgres "$compat_target_container_id" \
   pg_restore --host=127.0.0.1 --port=5432 --username=postgres --dbname="$compat_database" \
-    --role="$compat_app_role" --no-owner --no-acl --exit-on-error \
+    --role="$compat_app_role" --no-owner --no-acl --no-comments --exit-on-error \
     /tmp/stube-compatibility.dump
 
 compat_capture_sql "$compat_target_container_id" "$compat_database" \
