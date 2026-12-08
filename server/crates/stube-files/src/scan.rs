@@ -217,7 +217,6 @@ struct Attachment {
     config_id: String,
     folder_id: Uuid,
     space_id: Uuid,
-    generation: i64,
     /// The mount folder's depth, so the walk stays within the tree's limit.
     depth: usize,
 }
@@ -250,11 +249,10 @@ pub async fn scan_attachment(
     let root = mount_config.path.clone();
     checked_start(&root, &start, mount_config.one_filesystem)?;
     let full = start.is_empty();
-    // Every attempt walks with the next generation: rows a stopped attempt committed stay
+    // Every attempt walks with its own generation: rows a stopped attempt committed stay
     // matched by path (so no second `created` event), while a row whose entry vanished
     // before the retry is no longer "seen" and is deleted by this attempt.
-    let generation = attachment.generation + 1;
-    start_scan(ctx, scope, mount, generation, full).await?;
+    let generation = start_scan(ctx, scope, mount, full).await?;
     let budget = crate::tree::MAX_DEPTH.saturating_sub(attachment.depth);
     let (entries, counters) = walk(&root, &start, mount_config.one_filesystem, budget)?;
     let mut rows = rows(ctx, scope, mount, &start).await?;
@@ -383,8 +381,8 @@ async fn read_attachment(
     mount: Uuid,
 ) -> Result<Attachment, Problem> {
     let mut tx = ctx.begin(scope).await?;
-    let row: Option<(String, Uuid, i64, Uuid)> = sqlx::query_as(
-        "SELECT m.config_id, m.folder_id, m.scan_generation, n.space_id \
+    let row: Option<(String, Uuid, Uuid)> = sqlx::query_as(
+        "SELECT m.config_id, m.folder_id, n.space_id \
          FROM m_files.mounts m JOIN m_files.nodes n \
            ON n.household_id = m.household_id AND n.id = m.folder_id \
          WHERE m.household_id = core.current_household() AND m.id = $1",
@@ -393,7 +391,7 @@ async fn read_attachment(
     .fetch_optional(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
-    let Some((config_id, folder_id, generation, space_id)) = row else {
+    let Some((config_id, folder_id, space_id)) = row else {
         return Err(Problem::core(CoreProblem::NotFound));
     };
     let depth = crate::tree::Chain::load(&mut tx, folder_id)
@@ -405,7 +403,6 @@ async fn read_attachment(
         config_id,
         folder_id,
         space_id,
-        generation,
         depth,
     })
 }
@@ -420,24 +417,25 @@ async fn start_scan(
     ctx: &ModuleCtx,
     scope: &TxScope,
     mount: Uuid,
-    generation: i64,
     full: bool,
-) -> Result<(), Problem> {
+) -> Result<i64, Problem> {
     let mut tx = ctx.begin(scope).await?;
+    // The increment happens in the row, so two attempts starting together get distinct
+    // generations instead of both taking the value they read.
+    let generation: i64 = sqlx::query_scalar(
+        "UPDATE m_files.mounts SET state = 'scanning', \
+           scan_generation = scan_generation + 1 \
+         WHERE household_id = core.current_household() AND id = $1 \
+         RETURNING scan_generation",
+    )
+    .bind(mount)
+    .fetch_one(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
     if full {
         sqlx::query(
-            "UPDATE m_files.mounts SET state = 'scanning', scan_generation = $2, \
-               last_scan = jsonb_build_object('generation', $2, 'partial', true) \
-             WHERE household_id = core.current_household() AND id = $1",
-        )
-        .bind(mount)
-        .bind(generation)
-        .execute(tx.conn())
-        .await
-        .map_err(|error| Problem::internal(&error))?;
-    } else {
-        sqlx::query(
-            "UPDATE m_files.mounts SET state = 'scanning', scan_generation = $2 \
+            "UPDATE m_files.mounts SET last_scan = \
+               jsonb_build_object('generation', $2, 'partial', true) \
              WHERE household_id = core.current_household() AND id = $1",
         )
         .bind(mount)
@@ -447,7 +445,7 @@ async fn start_scan(
         .map_err(|error| Problem::internal(&error))?;
     }
     tx.commit().await?;
-    Ok(())
+    Ok(generation)
 }
 
 /// Whether `rel` is a mount-relative directory a scan may start at.
