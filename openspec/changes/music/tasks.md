@@ -50,7 +50,7 @@ Requires: files group 1 ("SDK: object content contract"); files group 2 ("Core: 
 
 ## 7. Tag reading and normalisation
 
-- [ ] 7.1 Implement `tags::read` with `lofty` under parse limits in `spawn_blocking`, producing `TrackTags` and `AudioProps`; prove with fixture tests `tags::tests::id3v24_nul_separated_artists`, `tags::tests::id3v23_txxx_musicbrainz_ids`, `tags::tests::vorbis_repeated_artist_and_genre`, `tags::tests::opus_r128_gain`, `tags::tests::mp4_trkn_disk_and_freeform_atoms`, `tags::tests::flac_prefers_vorbis_over_id3`, `tags::tests::corrupt_id3_is_unreadable`, `tags::tests::oversized_picture_is_skipped`.
+- [x] 7.1 Implement `tags::read` with `lofty` under parse limits in `spawn_blocking`, producing `TrackTags` and `AudioProps`; prove with fixture tests `tags::tests::id3v24_nul_separated_artists`, `tags::tests::id3v23_txxx_musicbrainz_ids`, `tags::tests::vorbis_repeated_artist_and_genre`, `tags::tests::opus_r128_gain`, `tags::tests::mp4_trkn_disk_and_freeform_atoms`, `tags::tests::flac_prefers_vorbis_over_id3`, `tags::tests::corrupt_id3_is_unreadable`, `tags::tests::oversized_picture_is_skipped`.
 - [ ] 7.2 Implement normalisation (trim, NUL split, control-character strip, caps, keys, sort names with `ignored_articles`, `artist_separators`, MBID pairing, synced-lyrics detection, `moov`-after-`mdat` detection); prove with `normalise::tests::featuring_not_split_by_default`, `normalise::tests::configured_separator_splits`, `normalise::tests::mbid_count_mismatch_is_ignored`, `normalise::tests::the_beatles_sorts_as_beatles_the`, `normalise::tests::lrc_text_becomes_synced_lyrics`, `normalise::tests::m4a_moov_at_end_requires_seekable_input`.
 
 ## 8. Index job and library assembly

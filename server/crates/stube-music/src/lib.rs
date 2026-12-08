@@ -10,6 +10,8 @@ pub mod ranged;
 pub mod resolve;
 pub mod settings;
 pub mod surface;
+/// Bounded audio tag parsing and extraction.
+pub mod tags;
 
 use stube_sdk::{
     BoxFuture, Contributions, Manifest, Migration, Module, ModuleCtx, ModuleError, ObjectResolver,
