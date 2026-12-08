@@ -368,6 +368,36 @@ mod tests {
     }
 
     #[test]
+    fn differing_display_credits_preserve_explicit_artist_mbid_pairs() {
+        let tags = TrackTags {
+            artist_credit: Some("Bob".to_owned()),
+            artists: vec!["Alice".to_owned()],
+            mbid_artists: vec!["11111111-1111-4111-8111-111111111111".to_owned()],
+            album_artist_credit: Some("Display Album Artist".to_owned()),
+            album_artists: vec!["Canonical Album Artist".to_owned()],
+            mbid_album_artists: vec!["22222222-2222-4222-8222-222222222222".to_owned()],
+            ..TrackTags::default()
+        };
+        let config = MusicConfig {
+            artist_separators: vec![";".to_owned()],
+            ..MusicConfig::default()
+        };
+
+        let result = normalize(tags, &config);
+
+        assert_eq!(result.artists, ["Alice"]);
+        assert_eq!(
+            result.mbid_artists,
+            ["11111111-1111-4111-8111-111111111111"]
+        );
+        assert_eq!(result.album_artists, ["Canonical Album Artist"]);
+        assert_eq!(
+            result.mbid_album_artists,
+            ["22222222-2222-4222-8222-222222222222"]
+        );
+    }
+
+    #[test]
     fn configured_separator_splits_a_reader_populated_single_album_artist() {
         let credit = "Santana feat. Rob Thomas";
         let tags = TrackTags {
