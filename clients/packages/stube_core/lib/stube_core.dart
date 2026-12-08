@@ -2,6 +2,7 @@
 library;
 
 export 'src/discovery.dart';
+export 'src/household_scope.dart';
 export 'src/oauth_client.dart';
 export 'src/openid_metadata.dart';
 export 'src/secret_store.dart';
@@ -9,4 +10,5 @@ export 'src/server.dart';
 export 'src/server_info.dart';
 export 'src/server_registry.dart';
 export 'src/server_storage.dart';
+export 'src/sign_out.dart';
 export 'src/token_manager.dart';
