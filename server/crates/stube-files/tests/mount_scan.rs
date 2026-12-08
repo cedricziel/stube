@@ -589,7 +589,9 @@ async fn a_watched_rename_keeps_the_id_through_the_queue() {
     world.write("two/keep.txt", b"kept");
     world.scan().await;
     let before = world.row("one/a.txt").await.unwrap().0;
-    // Drop whatever the setup writes and scan recorded; only the rename may be pending.
+    // Let the setup writes' debounce flush, then drop their records; only the rename may
+    // be pending from here on.
+    std::thread::sleep(std::time::Duration::from_millis(2600));
     let setup = stube_files::watch::pending(world.household);
     stube_files::watch::forget(world.household, &setup);
 
@@ -623,6 +625,10 @@ async fn a_watched_rename_keeps_the_id_through_the_queue() {
         .filter(|payload| payload["mount"] == world.mount.to_string())
         .collect();
     assert!(!queued.is_empty(), "the drain queued a scan");
+    assert!(
+        queued.iter().any(|payload| payload["dir"].is_null()),
+        "two pending directories coalesce into one scan of their common ancestor: {queued:?}"
+    );
     for payload in queued {
         let dir = payload["dir"].as_str();
         stube_files::scan::scan_attachment(&world.ctx, &world.scope(), world.mount, dir)
@@ -649,6 +655,52 @@ async fn a_watched_rename_keeps_the_id_through_the_queue() {
         "{:?}",
         world.events.published()
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_takeover_waits_for_the_fenced_transaction() {
+    let world = World::new().await;
+    // A fenced batch holds the mount row; a takeover cannot change the generation.
+    let mut holder = common::begin(world.db.db(), world.household).await;
+    sqlx::query(
+        "SELECT scan_generation FROM m_files.mounts \
+         WHERE household_id = core.current_household() AND id = $1 FOR UPDATE",
+    )
+    .bind(world.mount)
+    .execute(holder.conn())
+    .await
+    .unwrap();
+    let mut takeover = common::begin(world.db.db(), world.household).await;
+    let blocked = sqlx::query(
+        "SELECT scan_generation FROM m_files.mounts \
+         WHERE household_id = core.current_household() AND id = $1 FOR UPDATE NOWAIT",
+    )
+    .bind(world.mount)
+    .execute(takeover.conn())
+    .await;
+    let error = blocked.expect_err("the takeover must wait for the fence");
+    assert_eq!(
+        error
+            .as_database_error()
+            .and_then(sqlx::error::DatabaseError::code)
+            .as_deref(),
+        Some("55P03"),
+        "{error}"
+    );
+    takeover.rollback().await.unwrap();
+    holder.commit().await.unwrap();
+
+    // Once the fenced transaction commits, the takeover proceeds.
+    let mut takeover = common::begin(world.db.db(), world.household).await;
+    sqlx::query(
+        "SELECT scan_generation FROM m_files.mounts \
+         WHERE household_id = core.current_household() AND id = $1 FOR UPDATE NOWAIT",
+    )
+    .bind(world.mount)
+    .execute(takeover.conn())
+    .await
+    .expect("the lock is free");
+    takeover.commit().await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]

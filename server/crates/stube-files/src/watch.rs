@@ -546,12 +546,11 @@ pub fn forget(household: HouseholdId, scans: &[(Uuid, String, u64)]) {
         let Some(dirs) = guard.pending.get_mut(&(household, *mount)) else {
             continue;
         };
-        let exact = dirs.get(dir) == Some(revision);
-        // A coalesced ancestor is not itself stored; its scan covers its descendants.
-        let coalesced = !dirs.contains_key(dir) && dirs.len() > 1;
-        if exact || coalesced {
-            dirs.retain(|stored, _| !is_below(stored, dir));
-        }
+        // Remove what this scan covers, but keep records a newer event added after the
+        // snapshot: the queued scan may already have walked past them.
+        dirs.retain(|stored, stored_revision| {
+            !(is_below(stored, dir) && *stored_revision <= *revision)
+        });
         if dirs.is_empty() {
             guard.pending.remove(&(household, *mount));
         }
@@ -633,6 +632,31 @@ mod tests {
         assert!(is_below("a", "a"));
         assert!(!is_below("ab", "a"));
         assert_eq!(depth("a/b/c"), 3);
+    }
+
+    #[test]
+    fn forget_keeps_a_record_added_after_the_snapshot() {
+        let household = HouseholdId::new();
+        let mount = Uuid::now_v7();
+        let debounce = Debounce {
+            household,
+            mount,
+            root: PathBuf::from("/m"),
+        };
+        debounce.record("album");
+        debounce.record("album/new");
+        let snapshot = pending(household);
+        // A change arrives after `pending` took its snapshot.
+        debounce.record("album/later");
+        forget(household, &snapshot);
+        let remaining = pending(household);
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].1, "album");
+        assert!(
+            remaining[0].2 > snapshot[0].2,
+            "the newer revision survives: {remaining:?} vs {snapshot:?}"
+        );
+        disarm(household);
     }
 
     #[test]
