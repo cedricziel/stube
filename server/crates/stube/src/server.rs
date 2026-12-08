@@ -875,8 +875,9 @@ pub async fn serve(
     }
 
     stopped().await;
-    // Stop claiming before the pool closes; running attempts keep their leases.
-    drop(jobs);
+    // Before the pool closes: stop claiming, cancel the handlers, and hand what is still
+    // running back to `pending` within the configured grace (D5).
+    jobs.shutdown(jobs_config.shutdown_grace).await;
     let outcome = finish(server, &abort, core.server.shutdown_timeout).await;
     stop_modules(&started).await;
     drop((identity, sweepers));

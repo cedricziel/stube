@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use common::{Done, Fixture, FnHandler};
 use stube_jobs::KindRegistry;
-use stube_jobs::runner::{finish, retry_delay, run_claimed};
+use stube_jobs::runner::{Running, finish, retry_delay, run_claimed};
 use stube_sdk::jobs::{ErrorCode, JobKind, JobOutcome};
 
 #[test]
@@ -103,11 +103,17 @@ async fn handler_message_never_stored_only_code() {
     let id = fx.pending("files", a, "files.exif").await;
     let job = fx.claim("default", 1).await.remove(0);
 
+    let running = Arc::new(Running::default());
+
+    let cancelled = running.begin(job.claim_token);
+
     run_claimed(
         fx.db().clone(),
         Arc::clone(&fx.registry),
         stube_jobs::metrics::JobMetrics::default(),
         job,
+        cancelled,
+        running,
     )
     .await;
 
