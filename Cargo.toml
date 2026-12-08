@@ -30,7 +30,7 @@ stube-web-embed = { path = "server/crates/stube-web-embed" }
 stube-xmp = { path = "server/crates/stube-xmp" }
 base64 = "0.23.1"
 prometheus-client = "0.26.0"
-serde = { version = "1.0.229", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.154"
 sha2 = "0.11.3"
 sqlx = { version = "0.9.1", default-features = false, features = ["time"] }
