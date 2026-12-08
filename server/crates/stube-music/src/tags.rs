@@ -411,12 +411,15 @@ fn read_synced_lyrics<R: Read + Seek>(source: &mut R) -> (Option<String>, bool) 
     if source.read_exact(&mut header).is_err() {
         return (None, true);
     }
-    if &header[..3] != b"ID3" || !matches!(header[3], 3 | 4) {
+    if &header[..3] != b"ID3" || !matches!(header[3], 2..=4) {
         return (None, true);
     }
     let Some(size) = syncsafe_size(&header[6..10]) else {
         return (None, false);
     };
+    if header[3] == 2 && header[5] & 0x40 != 0 {
+        return (None, false);
+    }
     if size > MAX_METADATA_BYTES {
         return (None, false);
     }
@@ -427,8 +430,17 @@ fn read_synced_lyrics<R: Read + Seek>(source: &mut R) -> (Option<String>, bool) 
     if header[3] == 3 && header[5] & 0x80 != 0 {
         body = decode_unsynchronisation(&body);
     }
-    if header[3] == 4 && header[5] & 0x10 != 0 && source.seek(SeekFrom::Current(10)).is_err() {
+    if matches!(header[3], 3 | 4)
+        && header[5] & 0x10 != 0
+        && source.seek(SeekFrom::Current(10)).is_err()
+    {
         return (None, false);
+    }
+    if !no_following_id3_tag(source) {
+        return (None, false);
+    }
+    if header[3] == 2 {
+        return (None, true);
     }
     if !id3_body_within_allocation_budget(&body, header[3], header[5]) {
         return (None, false);
@@ -437,6 +449,15 @@ fn read_synced_lyrics<R: Read + Seek>(source: &mut R) -> (Option<String>, bool) 
         read_synced_lyrics_body(&body, header[3], header[5], source),
         true,
     )
+}
+
+fn no_following_id3_tag<R: Read + Seek>(source: &mut R) -> bool {
+    let Ok(position) = source.stream_position() else {
+        return false;
+    };
+    let mut prefix = [0; 3];
+    let is_id3 = source.read_exact(&mut prefix).is_ok() && &prefix == b"ID3";
+    source.seek(SeekFrom::Start(position)).is_ok() && !is_id3
 }
 
 fn id3_body_within_allocation_budget(body: &[u8], version: u8, header_flags: u8) -> bool {
@@ -469,9 +490,14 @@ fn id3_body_within_allocation_budget(body: &[u8], version: u8, header_flags: u8)
         0
     };
     let mut frame_count = 0;
-    while offset.checked_add(10).is_some_and(|end| end <= body.len()) {
-        let frame_header = &body[offset..offset + 10];
-        if frame_header[..4].iter().all(|byte| *byte == 0) {
+    let frame_header_size = if version == 2 { 6 } else { 10 };
+    while offset
+        .checked_add(frame_header_size)
+        .is_some_and(|end| end <= body.len())
+    {
+        let frame_header = &body[offset..offset + frame_header_size];
+        let frame_id_size = if version == 2 { 3 } else { 4 };
+        if frame_header[..frame_id_size].iter().all(|byte| *byte == 0) {
             break;
         }
         let frame_size = if version == 4 {
@@ -479,6 +505,10 @@ fn id3_body_within_allocation_budget(body: &[u8], version: u8, header_flags: u8)
                 return false;
             };
             size
+        } else if version == 2 {
+            usize::from(frame_header[3]) << 16
+                | usize::from(frame_header[4]) << 8
+                | usize::from(frame_header[5])
         } else {
             let Ok(size_bytes) = <[u8; 4]>::try_from(&frame_header[4..8]) else {
                 return false;
@@ -489,7 +519,7 @@ fn id3_body_within_allocation_budget(body: &[u8], version: u8, header_flags: u8)
             size
         };
         let Some(frame_end) = offset
-            .checked_add(10)
+            .checked_add(frame_header_size)
             .and_then(|start| start.checked_add(frame_size))
         else {
             return false;
@@ -762,6 +792,27 @@ mod tests {
         bytes_read: usize,
     }
 
+    struct ReadBoundaryCursor {
+        inner: Cursor<Vec<u8>>,
+        boundary: u64,
+        read_at_boundary: bool,
+    }
+
+    impl Read for ReadBoundaryCursor {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            let start = self.inner.position();
+            let read = self.inner.read(buffer)?;
+            self.read_at_boundary |= start.saturating_add(read as u64) > self.boundary;
+            Ok(read)
+        }
+    }
+
+    impl Seek for ReadBoundaryCursor {
+        fn seek(&mut self, position: SeekFrom) -> std::io::Result<u64> {
+            self.inner.seek(position)
+        }
+    }
+
     impl Read for CountingCursor {
         fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
             let read = self.inner.read(buffer)?;
@@ -985,6 +1036,31 @@ mod tests {
         frame[8..10].copy_from_slice(&0x0005_u16.to_be_bytes());
 
         assert_eq!(parse(&mp3(id3(4, &[frame]))), Err(super::TagReadError));
+    }
+
+    #[test]
+    fn read_rejects_second_id3_before_reading_its_encrypted_payload() {
+        let mut picture = vec![0];
+        picture.extend_from_slice(b"image/jpeg\0");
+        picture.extend_from_slice(&[3, 0]);
+        picture.resize(20 * 1024 * 1024, 0);
+        let first = id3(4, &[id3_frame(4, *b"APIC", &picture)]);
+
+        let mut encrypted_frame = id3_frame(4, *b"PRIV", &[]);
+        encrypted_frame[4..8].copy_from_slice(&syncsafe(60 * 1024 * 1024));
+        encrypted_frame[8..10].copy_from_slice(&0x0005_u16.to_be_bytes());
+        let second = id3(4, &[encrypted_frame]);
+        let encrypted_payload_offset =
+            u64::try_from(first.len() + 10 + 10).expect("test input offset fits in u64");
+        let bytes = mp3([first, second].concat());
+        let mut source = ReadBoundaryCursor {
+            inner: Cursor::new(bytes),
+            boundary: encrypted_payload_offset,
+            read_at_boundary: false,
+        };
+
+        assert_eq!(read(&mut source), Err(super::TagReadError));
+        assert!(!source.read_at_boundary);
     }
 
     #[test]
