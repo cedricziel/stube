@@ -4,7 +4,9 @@
 
 A modular, self-hosted home server. Stube has a thin Rust core that owns identity, permissions, storage, jobs and search, and feature modules that plug into it. Flutter apps are the mobile clients, and every capability is also exposed to AI agents over the Model Context Protocol (MCP).
 
-Stube is at an early stage: the core skeleton exists, and Files and Photos are the first planned modules.
+In the web desktop, household administrators can enable modules from **Admin → Apps**.
+
+![Admin window showing the switches for Files, Music, and Photos](docs/screenshots/admin-apps.png)
 
 ## Run it
 
