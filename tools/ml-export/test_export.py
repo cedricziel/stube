@@ -25,6 +25,8 @@ class ExportConfigTests(unittest.TestCase):
         pins = dict(requirement.split("==") for requirement in requirements)
 
         self.assertEqual(pins, ml_export.VERSIONS)
+        self.assertTrue(pins["torch"].endswith("+cpu"))
+        self.assertTrue(pins["torchvision"].endswith("+cpu"))
 
     def test_artifact_names_match_catalog_assets(self):
         self.assertEqual(
