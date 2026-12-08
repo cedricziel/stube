@@ -146,8 +146,6 @@ pub(crate) async fn external(tx: &mut HouseholdTx, id: Uuid) -> Result<bool, Pro
     Ok(external.unwrap_or(false))
 }
 
-/// The household `principal`'s token is bound to, once `core/household#manage` holds;
-/// `forbidden` otherwise.
 /// [`managed_household`] for callers that only need the check.
 ///
 /// # Errors
@@ -163,6 +161,8 @@ pub(crate) fn mount_uuid(id: &str) -> Option<Uuid> {
         .and_then(|raw| Uuid::parse_str(raw).ok())
 }
 
+/// The household `principal`'s token is bound to, once `core/household#manage` holds;
+/// `forbidden` otherwise.
 async fn managed_household(ctx: &ModuleCtx, principal: &Principal) -> Result<HouseholdId, Problem> {
     let scope = TxScope::from_principal(principal)?;
     let household = scope.household();
@@ -679,8 +679,11 @@ async fn attach_in(
     insert_node_and_mount(tx, principal, &attachment).await?;
     write_tuples(ctx, tx, principal, parent, folder_id, mount_id).await?;
     attached(ctx, tx, principal, folder_id, mount_id, state).await?;
-    // D14: attaching starts a scan; the job is deduplicated per attachment.
-    crate::scan::enqueue_scan(ctx, tx, mount_id).await?;
+    // D14: attaching starts a scan; a root that is not there yet attaches `unavailable`
+    // and waits for the recovery check to find it before the first scan.
+    if identity.is_some() {
+        crate::scan::enqueue_scan(ctx, tx, mount_id).await?;
+    }
     Ok(MountItem {
         id: global_id_mount(mount_id),
         config_id: config_id.to_owned(),

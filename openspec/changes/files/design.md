@@ -462,6 +462,7 @@ Behaviour is specified in `files-web-ui`; implementation follows client-architec
 | `urn:stube:problem:files:locked`              | 409    | REST/MCP write to a node WebDAV-locked by another account             |
 | `urn:stube:problem:files:read-only`           | 403    | write into, rename in, trash in or move out of an external subtree    |
 | `urn:stube:problem:files:mount-unavailable`   | 503    | reading from a mount that is `unavailable`; `Retry-After: 300`        |
+| `urn:stube:problem:files:mount-not-ready`     | 409    | `POST /mounts/{id}/scan` for an `unavailable` or `removal_held` attachment before 27.2/27.3 add the recovery and removal-confirmation bodies |
 | `urn:stube:problem:files:already-attached`    | 409    | second attachment of one configured mount in a household              |
 | `urn:stube:problem:files:removal-count-changed` | 409  | `confirm_removals` differs from the held count                        |
 | `urn:stube:problem:validation`                | 400    | invalid name, missing fields, bad `on_conflict`, bad cursor           |

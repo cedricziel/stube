@@ -200,22 +200,40 @@ pub async fn rescan(
         crate::mounts::mount_uuid(id).ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
     let scope = TxScope::from_principal(principal)?;
     let mut tx = ctx.begin(&scope).await?;
-    let row: Option<(Uuid,)> = sqlx::query_as(
-        "SELECT id FROM m_files.mounts \
+    let row: Option<(String,)> = sqlx::query_as(
+        "SELECT state FROM m_files.mounts \
          WHERE household_id = core.current_household() AND id = $1",
     )
     .bind(mount)
     .fetch_optional(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
-    if row.is_none() {
+    let Some((state,)) = row else {
         return Err(Problem::core(CoreProblem::NotFound));
+    };
+    match state.as_str() {
+        // A detaching attachment is on its way out; it is not a rescan target.
+        "detaching" => return Err(Problem::core(CoreProblem::NotFound)),
+        // `start_scan` refuses these, so a queued job could never run (D14: the recovery
+        // check or the removal confirmation is what moves them on).
+        "unavailable" | "removal_held" => return Err(not_ready()),
+        _ => {}
     }
     let job = enqueue_scan(ctx, &mut tx, mount).await?;
     tx.commit().await?;
     Ok(RescanAccepted {
         job: job.to_string(),
     })
+}
+
+/// A mount whose state keeps a scan from starting.
+fn not_ready() -> Problem {
+    Problem::module(
+        "files",
+        "mount-not-ready",
+        StatusCode::CONFLICT,
+        "This mount is not ready to scan",
+    )
 }
 
 /// `POST /mounts/{id}/scan`.
@@ -424,7 +442,9 @@ pub async fn scan_attachment(
     Ok(report)
 }
 
-/// Enqueues a scan of every attachment whose `scan_interval` elapsed; returns how many.
+/// Enqueues a scan of every `ready` attachment whose `scan_interval` elapsed; returns how
+/// many were due. A mount that is `scanning` already has a scan, and `unavailable`,
+/// `removal_held` and `detaching` ones are refused by [`rescan`].
 ///
 /// # Errors
 ///
@@ -436,7 +456,7 @@ pub async fn periodic(ctx: &ModuleCtx, scope: &TxScope) -> Result<u64, Problem> 
     let mut tx = ctx.begin(scope).await?;
     let rows: Vec<(Uuid, String, Option<time::OffsetDateTime>)> = sqlx::query_as(
         "SELECT id, config_id, last_scan_at FROM m_files.mounts \
-         WHERE household_id = core.current_household() AND state <> 'detaching'",
+         WHERE household_id = core.current_household() AND state = 'ready'",
     )
     .fetch_all(tx.conn())
     .await
@@ -448,7 +468,7 @@ pub async fn periodic(ctx: &ModuleCtx, scope: &TxScope) -> Result<u64, Problem> 
         .map(|(id, mount)| (id.as_str(), mount.scan_interval))
         .collect();
     let jobs = ctx.jobs().map_err(|error| Problem::internal(&error))?;
-    let mut queued = 0;
+    let mut due_count = 0;
     for (mount, config_id, last_scan_at) in rows {
         let Some(interval) = intervals.get(config_id.as_str()) else {
             continue;
@@ -462,10 +482,10 @@ pub async fn periodic(ctx: &ModuleCtx, scope: &TxScope) -> Result<u64, Problem> 
         jobs.enqueue(&mut tx, ScanPayload::mount(mount).request())
             .await
             .map_err(|error| Problem::internal(&error))?;
-        queued += 1;
+        due_count += 1;
     }
     tx.commit().await?;
-    Ok(queued)
+    Ok(due_count)
 }
 
 /// Reads the attachment `mount` without changing it.
