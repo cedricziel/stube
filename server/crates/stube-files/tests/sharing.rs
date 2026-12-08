@@ -244,7 +244,12 @@ async fn link_mode_range_read_stays_root_scoped() {
         headers[http::header::CONTENT_TYPE],
         "application/problem+json"
     );
-    assert!(!body.windows(6).any(|window| window == b"private"));
+    let private_prefix = b"privat";
+    assert!(
+        !body
+            .windows(private_prefix.len())
+            .any(|window| window == private_prefix)
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
