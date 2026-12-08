@@ -546,7 +546,6 @@ async fn a_watched_move_between_directories_keeps_the_id_and_moved_event() {
     );
 }
 
-#[cfg(target_os = "linux")]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_watched_rename_keeps_the_id_through_the_queue() {
     let world = World::new().await;
@@ -572,9 +571,9 @@ async fn a_watched_rename_keeps_the_id_through_the_queue() {
         .await
         .unwrap();
     let requests = world.jobs.of_kind(SCAN_JOB);
-    let queued: Vec<serde_json::Value> = requests
+    let queued: Vec<Value> = requests
         .iter()
-        .filter_map(|request| serde_json::from_str::<serde_json::Value>(&request.payload).ok())
+        .filter_map(|request| serde_json::from_str::<Value>(&request.payload).ok())
         .filter(|payload| payload["mount"] == world.mount.to_string())
         .collect();
     assert!(!queued.is_empty(), "the drain queued a scan");
