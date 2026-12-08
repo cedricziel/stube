@@ -8,10 +8,6 @@ use unicode_normalization::UnicodeNormalization;
 
 /// Cleans parsed tag values and applies configured artist-credit rules.
 pub fn normalize(mut tags: TrackTags, config: &MusicConfig) -> TrackTags {
-    let raw_artist_count = tags.artists.len();
-    let raw_artist_id_count = tags.mbid_artists.len();
-    let raw_album_artist_count = tags.album_artists.len();
-    let raw_album_artist_id_count = tags.mbid_album_artists.len();
     macro_rules! text_fields { ($($field:ident => $limit:expr),+ $(,)?) => { $(tags.$field = clean(tags.$field, $limit);)+ }; }
     text_fields!(
         title => 1024, title_sort => 1024, artist_credit => 1024,
@@ -25,24 +21,30 @@ pub fn normalize(mut tags: TrackTags, config: &MusicConfig) -> TrackTags {
     );
     tags.lyrics = clean_lyrics(tags.lyrics, 65536);
     tags.synced_lyrics = clean_lyrics(tags.synced_lyrics, 65536);
+    let (artists, artist_entries_unchanged) = clean_values_with_positions(tags.artists);
+    tags.artists = artists;
+    let (mbid_artists, artist_ids_positions_preserved) =
+        clean_values_with_positions(tags.mbid_artists);
+    tags.mbid_artists = mbid_artists;
+    let (album_artists, album_artist_entries_unchanged) =
+        clean_values_with_positions(tags.album_artists);
+    tags.album_artists = album_artists;
+    let (mbid_album_artists, album_artist_ids_positions_preserved) =
+        clean_values_with_positions(tags.mbid_album_artists);
+    tags.mbid_album_artists = mbid_album_artists;
     macro_rules! list_fields { ($($field:ident),+ $(,)?) => { $(tags.$field = clean_values(tags.$field);)+ }; }
     list_fields!(
-        artists,
         artist_sorts,
-        album_artists,
         album_artist_sorts,
         genres,
         composers,
-        mbid_artists,
-        mbid_album_artists,
         release_types,
         labels,
         isrcs
     );
-    let artist_positions_preserved =
-        tags.artists.len() == raw_artist_count && tags.mbid_artists.len() == raw_artist_id_count;
-    let album_artist_positions_preserved = tags.album_artists.len() == raw_album_artist_count
-        && tags.mbid_album_artists.len() == raw_album_artist_id_count;
+    let artist_positions_preserved = artist_entries_unchanged && artist_ids_positions_preserved;
+    let album_artist_positions_preserved =
+        album_artist_entries_unchanged && album_artist_ids_positions_preserved;
     tags.replay_gain = tags
         .replay_gain
         .into_iter()
@@ -246,6 +248,20 @@ fn clean_values(values: Vec<String>) -> Vec<String> {
         .collect()
 }
 
+fn clean_values_with_positions(values: Vec<String>) -> (Vec<String>, bool) {
+    let mut cleaned = Vec::new();
+    let mut positions_preserved = true;
+    for value in values {
+        let parts: Vec<_> = value
+            .split('\0')
+            .filter_map(|part| clean(Some(part.to_owned()), 1024))
+            .collect();
+        positions_preserved &= parts.len() == 1 && parts[0] == value;
+        cleaned.extend(parts);
+    }
+    (cleaned, positions_preserved)
+}
+
 fn split_credit(credit: &str, separators: &[String]) -> Vec<String> {
     let mut values = clean_values(vec![credit.to_owned()]);
     for separator in separators {
@@ -396,6 +412,28 @@ mod tests {
         let result = normalize(tags, &MusicConfig::default());
 
         assert_eq!(result.artists, ["Alice", "Carol"]);
+        assert_eq!(result.mbid_artists, Vec::<String>::new());
+    }
+
+    #[test]
+    fn dropping_and_splitting_artist_values_invalidates_mbid_pairs() {
+        let tags = TrackTags {
+            artists: vec![
+                "Alice".to_owned(),
+                "\u{0001}".to_owned(),
+                "Carol\0Dave".to_owned(),
+            ],
+            mbid_artists: vec![
+                "11111111-1111-4111-8111-111111111111".to_owned(),
+                "22222222-2222-4222-8222-222222222222".to_owned(),
+                "33333333-3333-4333-8333-333333333333".to_owned(),
+            ],
+            ..TrackTags::default()
+        };
+
+        let result = normalize(tags, &MusicConfig::default());
+
+        assert_eq!(result.artists, ["Alice", "Carol", "Dave"]);
         assert_eq!(result.mbid_artists, Vec::<String>::new());
     }
 

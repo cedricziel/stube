@@ -189,16 +189,19 @@ fn extract_tags(tagged: &mut (impl TaggedFileExt + AudioFile), file_type: FileTy
     tags.title = first(&ordered, ItemKey::TrackTitle);
     tags.title_sort = first(&ordered, ItemKey::TrackTitleSortOrder);
     tags.artist_credit = first(&ordered, ItemKey::TrackArtist);
-    tags.artists = values(&ordered, ItemKey::TrackArtists);
-    if tags.artists.is_empty() {
-        tags.artists = values(&ordered, ItemKey::TrackArtist);
+    let (mut artists, mut artist_source) = values_with_source(&ordered, ItemKey::TrackArtists);
+    if artists.is_empty() {
+        (artists, artist_source) = values_with_source(&ordered, ItemKey::TrackArtist);
     }
+    tags.artists = artists;
     tags.artist_sorts = values(&ordered, ItemKey::TrackArtistSortOrder);
     tags.album_artist_credit = first(&ordered, ItemKey::AlbumArtist);
-    tags.album_artists = values(&ordered, ItemKey::AlbumArtists);
-    if tags.album_artists.is_empty() {
-        tags.album_artists = values(&ordered, ItemKey::AlbumArtist);
+    let (mut album_artists, mut album_artist_source) =
+        values_with_source(&ordered, ItemKey::AlbumArtists);
+    if album_artists.is_empty() {
+        (album_artists, album_artist_source) = values_with_source(&ordered, ItemKey::AlbumArtist);
     }
+    tags.album_artists = album_artists;
     tags.album_artist_sorts = values(&ordered, ItemKey::AlbumArtistSortOrder);
     tags.album = first(&ordered, ItemKey::AlbumTitle);
     tags.album_sort = first(&ordered, ItemKey::AlbumTitleSortOrder);
@@ -216,31 +219,23 @@ fn extract_tags(tagged: &mut (impl TaggedFileExt + AudioFile), file_type: FileTy
     tags.mbid_track = first(&ordered, ItemKey::MusicBrainzTrackId);
     tags.mbid_release = first(&ordered, ItemKey::MusicBrainzReleaseId);
     tags.mbid_release_group = first(&ordered, ItemKey::MusicBrainzReleaseGroupId);
-    tags.mbid_artists = values(&ordered, ItemKey::MusicBrainzArtistId);
-    tags.mbid_album_artists = values(&ordered, ItemKey::MusicBrainzReleaseArtistId);
+    let (mut mbid_artists, artist_id_source) =
+        values_with_source(&ordered, ItemKey::MusicBrainzArtistId);
+    if !mbid_artists.is_empty() && artist_source.is_some() && artist_id_source != artist_source {
+        mbid_artists.clear();
+    }
+    tags.mbid_artists = mbid_artists;
+    let (mut mbid_album_artists, album_artist_id_source) =
+        values_with_source(&ordered, ItemKey::MusicBrainzReleaseArtistId);
+    if !mbid_album_artists.is_empty()
+        && album_artist_source.is_some()
+        && album_artist_id_source != album_artist_source
+    {
+        mbid_album_artists.clear();
+    }
+    tags.mbid_album_artists = mbid_album_artists;
     tags.release_types = values(&ordered, ItemKey::MusicBrainzReleaseType);
-    for (key, name) in [
-        (ItemKey::ReplayGainTrackGain, "replaygain_track_gain"),
-        (ItemKey::ReplayGainTrackPeak, "replaygain_track_peak"),
-        (ItemKey::ReplayGainAlbumGain, "replaygain_album_gain"),
-        (ItemKey::ReplayGainAlbumPeak, "replaygain_album_peak"),
-    ] {
-        tags.replay_gain.extend(
-            values(&ordered, key)
-                .into_iter()
-                .map(|value| (name.to_owned(), value)),
-        );
-    }
-    for (key, name) in [
-        (ItemKey::R128TrackGain, "r128_track_gain"),
-        (ItemKey::R128AlbumGain, "r128_album_gain"),
-    ] {
-        tags.replay_gain.extend(
-            values(&ordered, key)
-                .into_iter()
-                .map(|value| (name.to_owned(), value)),
-        );
-    }
+    tags.replay_gain = replay_gain_values(&ordered);
     tags.lyrics =
         first(&ordered, ItemKey::UnsyncLyrics).or_else(|| first(&ordered, ItemKey::Lyrics));
     tags.labels = values(&ordered, ItemKey::Label);
@@ -249,7 +244,34 @@ fn extract_tags(tagged: &mut (impl TaggedFileExt + AudioFile), file_type: FileTy
     tags.comment = first(&ordered, ItemKey::Comment);
     tags.explicit = first(&ordered, ItemKey::ParentalAdvisory);
     drop(ordered);
-    let mut remaining = MAX_METADATA_BYTES;
+    tags.pictures = extract_pictures(tagged, tag_types, MAX_METADATA_BYTES);
+    tags
+}
+
+fn replay_gain_values(tags: &[&Tag]) -> Vec<(String, String)> {
+    [
+        (ItemKey::ReplayGainTrackGain, "replaygain_track_gain"),
+        (ItemKey::ReplayGainTrackPeak, "replaygain_track_peak"),
+        (ItemKey::ReplayGainAlbumGain, "replaygain_album_gain"),
+        (ItemKey::ReplayGainAlbumPeak, "replaygain_album_peak"),
+        (ItemKey::R128TrackGain, "r128_track_gain"),
+        (ItemKey::R128AlbumGain, "r128_album_gain"),
+    ]
+    .into_iter()
+    .flat_map(|(key, name)| {
+        values(tags, key)
+            .into_iter()
+            .map(move |value| (name.to_owned(), value))
+    })
+    .collect()
+}
+
+fn extract_pictures(
+    tagged: &mut (impl TaggedFileExt + AudioFile),
+    tag_types: Vec<TagType>,
+    mut remaining: usize,
+) -> Vec<EmbeddedPicture> {
+    let mut pictures = Vec::new();
     for tag_type in tag_types {
         let Some(tag) = tagged.tag_mut(tag_type) else {
             continue;
@@ -267,7 +289,7 @@ fn extract_tags(tagged: &mut (impl TaggedFileExt + AudioFile), file_type: FileTy
                 continue;
             }
             remaining -= data.len();
-            tags.pictures.push(EmbeddedPicture {
+            pictures.push(EmbeddedPicture {
                 mime,
                 picture_type,
                 description,
@@ -275,7 +297,7 @@ fn extract_tags(tagged: &mut (impl TaggedFileExt + AudioFile), file_type: FileTy
             });
         }
     }
-    tags
+    pictures
 }
 
 fn preferred_tags(tags: &[Tag], file_type: FileType) -> Vec<&Tag> {
@@ -334,14 +356,18 @@ fn first(tags: &[&Tag], key: ItemKey) -> Option<String> {
 }
 
 fn values(tags: &[&Tag], key: ItemKey) -> Vec<String> {
+    values_with_source(tags, key).0
+}
+
+fn values_with_source(tags: &[&Tag], key: ItemKey) -> (Vec<String>, Option<usize>) {
     tags.iter()
-        .find_map(|tag| {
-            let values: Vec<_> = tag
-                .get_strings(key)
-                .filter(|value| !value.trim().is_empty())
-                .map(str::to_owned)
-                .collect();
-            (!values.is_empty()).then_some(values)
+        .enumerate()
+        .find_map(|(index, tag)| {
+            let values: Vec<_> = tag.get_strings(key).map(str::to_owned).collect();
+            values
+                .iter()
+                .any(|value| !value.trim().is_empty())
+                .then_some((values, Some(index)))
         })
         .unwrap_or_default()
 }
@@ -440,7 +466,13 @@ fn syncsafe_size(bytes: &[u8]) -> Option<usize> {
 mod tests {
     use std::io::Cursor;
 
-    use super::{TrackTags, read};
+    use lofty::{
+        file::{FileType, TaggedFile},
+        properties::FileProperties,
+        tag::{ItemKey, ItemValue, Tag, TagItem, TagType},
+    };
+
+    use super::{TrackTags, extract_tags, read};
 
     const PICTURE_LIMIT: usize = 20 * 1024 * 1024;
 
@@ -620,6 +652,52 @@ mod tests {
         let (tags, _) = parse(&bytes).unwrap();
 
         assert_eq!(tags.artists, ["Current"]);
+    }
+
+    #[test]
+    fn artist_value_selection_preserves_blank_positions() {
+        let mut preferred = Tag::new(TagType::Id3v2);
+        preferred.push_unchecked(TagItem::new(
+            ItemKey::TrackArtists,
+            ItemValue::Text("Alice".to_owned()),
+        ));
+        preferred.push_unchecked(TagItem::new(
+            ItemKey::TrackArtists,
+            ItemValue::Text(String::new()),
+        ));
+        preferred.push_unchecked(TagItem::new(
+            ItemKey::TrackArtists,
+            ItemValue::Text("Carol".to_owned()),
+        ));
+
+        assert_eq!(
+            super::values(&[&preferred], ItemKey::TrackArtists),
+            ["Alice", "", "Carol"]
+        );
+    }
+
+    #[test]
+    fn artist_ids_from_a_different_tag_source_are_discarded() {
+        let mut preferred = Tag::new(TagType::Id3v2);
+        preferred.push_unchecked(TagItem::new(
+            ItemKey::TrackArtists,
+            ItemValue::Text("Current".to_owned()),
+        ));
+        let mut fallback = Tag::new(TagType::Id3v1);
+        fallback.push_unchecked(TagItem::new(
+            ItemKey::MusicBrainzArtistId,
+            ItemValue::Text("11111111-1111-4111-8111-111111111111".to_owned()),
+        ));
+        let mut tagged = TaggedFile::new(
+            FileType::Mpeg,
+            FileProperties::default(),
+            vec![preferred, fallback],
+        );
+
+        let extracted = extract_tags(&mut tagged, FileType::Mpeg);
+
+        assert_eq!(extracted.artists, ["Current"]);
+        assert_eq!(extracted.mbid_artists, Vec::<String>::new());
     }
 
     #[test]
