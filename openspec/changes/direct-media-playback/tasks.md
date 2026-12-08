@@ -4,7 +4,7 @@
 
 ## 2. Receiver authorization
 - [ ] 2.1 Add grant_rechecks_source_access, grant_is_household_and_item_scoped and expired_grant_denies_range. Implement expiring grant storage, receiver reads, redaction and revocation.
-- [ ] 2.2 Add issue_retry_is_idempotent and grant_mcp_matches_rest. Update OpenAPI, generated Dart client and SDK guidance.
+- [ ] 2.2 Add issue_retry_is_idempotent, grant_issuance_has_rest_only_exemption, mcp_exposes_no_receiver_credentials and revoke_mcp_matches_rest. Update OpenAPI, generated Dart client and SDK guidance.
 
 ## 3. Client handoff
 - [ ] 3.1 Add cast_handoff_preserves_position and cast_disconnect_resumes_locally. Integrate Cast sender controls and verify an image, song and video on a reachable receiver.

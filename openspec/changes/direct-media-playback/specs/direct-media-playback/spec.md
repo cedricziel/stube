@@ -26,14 +26,18 @@ Clients SHALL offer supported Google Cast and AirPlay receivers and preserve ite
 - **WHEN** a receiver requests bytes after revocation, expiry or loss of source permission
 - **THEN** the receiver endpoint returns HTTP 404 with the existing not-found problem type and no media bytes
 
-#### Scenario: Retry and tool parity
-- **WHEN** the same principal retries issuance with the same Idempotency-Key through the API or equivalent MCP tool
-- **THEN** only one live grant is created and both surfaces enforce the same source permission
+#### Scenario: Retry issuance
+- **WHEN** the same principal retries issuance with the same Idempotency-Key through the authenticated REST API
+- **THEN** only one live grant is created
+
+#### Scenario: MCP cannot mint receiver credentials
+- **WHEN** an MCP client lists tools or attempts to issue a grant, including under unattended-write approval
+- **THEN** the host exposes no issuance tool, creates no grant and returns no bearer or receive URL through MCP tools or resources
 
 #### Scenario: Grant requested for an unreadable item
 - **WHEN** a signed-in principal requests a receiver grant for an item they cannot read
-- **THEN** the API returns HTTP 404 with the existing not-found problem type and the MCP tool reports the equivalent not-found error
-- **AND** neither surface issues a token or changes any grant
+- **THEN** the API returns HTTP 404 with the existing not-found problem type and grant state remains unchanged
+- **AND** the response contains no token
 
 #### Scenario: Another principal attempts to revoke a grant
 - **WHEN** a signed-in principal requests revocation of another principal’s grant
