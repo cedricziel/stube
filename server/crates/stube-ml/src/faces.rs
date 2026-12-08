@@ -6,6 +6,7 @@ use std::sync::{Mutex, PoisonError};
 
 use image::{DynamicImage, GenericImageView, ImageBuffer, Rgb};
 use ort::session::Session;
+use ort::tensor::TensorElementType;
 use ort::value::Tensor;
 use stube_ml_proto::catalog::{CatalogEntry, FaceThresholds, ModelKey};
 use stube_ml_proto::wire::Face;
@@ -30,6 +31,7 @@ pub struct Model {
     detector_input: String,
     recognizer_input: String,
     recognizer_output: String,
+    recognizer_input_edge: u32,
     dimension: usize,
     input: u32,
     recognizer_input_mode: RecognizerInputMode,
@@ -133,8 +135,13 @@ impl InferenceSet {
                 continue;
             };
             let quality = face_quality(&aligned, &detection.landmarks_px);
-            let face_tensor = recognizer_tensor(&aligned, model.recognizer_input_mode);
-            let tensor = Tensor::from_array(([1usize, 3, 112, 112], face_tensor))
+            let face_tensor = recognizer_tensor(
+                &aligned,
+                model.recognizer_input_mode,
+                model.recognizer_input_edge,
+            );
+            let edge = model.recognizer_input_edge as usize;
+            let tensor = Tensor::from_array(([1usize, 3, edge, edge], face_tensor))
                 .map_err(|_| FaceError::Runtime("recognizer input tensor"))?;
             let mut recognizer = model
                 .recognizer
@@ -209,6 +216,15 @@ fn load_model(entry: &CatalogEntry, model_dir: &Path) -> Result<Model, String> {
         .ok_or_else(|| "recognizer has no output".to_owned())?
         .name()
         .to_owned();
+    let recognizer_input_edge = recognizer_input_edge(&recognizer)?;
+    if recognizer
+        .outputs()
+        .first()
+        .and_then(|output| output.dtype().tensor_type())
+        != Some(TensorElementType::Float32)
+    {
+        return Err("recognizer output must be float32".to_owned());
+    }
     let thresholds = entry
         .thresholds
         .ok_or_else(|| "face thresholds are missing".to_owned())?;
@@ -218,6 +234,7 @@ fn load_model(entry: &CatalogEntry, model_dir: &Path) -> Result<Model, String> {
         detector_input,
         recognizer_input,
         recognizer_output,
+        recognizer_input_edge,
         dimension: entry.dimension,
         input: entry.input,
         recognizer_input_mode: if entry.key.id() == "faces-yunet-auraface" {
@@ -227,6 +244,32 @@ fn load_model(entry: &CatalogEntry, model_dir: &Path) -> Result<Model, String> {
         },
         thresholds,
     })
+}
+
+fn recognizer_input_edge(session: &Session) -> Result<u32, String> {
+    let input = session
+        .inputs()
+        .first()
+        .ok_or_else(|| "recognizer has no input".to_owned())?;
+    if input.dtype().tensor_type() != Some(TensorElementType::Float32) {
+        return Err("recognizer input must be float32".to_owned());
+    }
+    let shape = input
+        .dtype()
+        .tensor_shape()
+        .ok_or_else(|| "recognizer input must be a tensor".to_owned())?;
+    if shape.len() != 4 || shape[1] != 3 {
+        return Err("recognizer input must be NCHW with three channels".to_owned());
+    }
+    let height = shape[2];
+    let width = shape[3];
+    if height > 0 && height == width {
+        return u32::try_from(height).map_err(|_| "recognizer input edge is too large".to_owned());
+    }
+    if height <= 0 && width <= 0 {
+        return Ok(112);
+    }
+    Err("recognizer input must be square".to_owned())
 }
 
 fn detector_tensor(image: &DynamicImage, width: u32, height: u32) -> Vec<f32> {
@@ -568,14 +611,14 @@ fn face_quality(image: &DynamicImage, landmarks: &[[f32; 2]; 5]) -> f32 {
     (variance / QUALITY_BLUR_REFERENCE).clamp(0.0, 1.0) * (0.5 + 0.5 * symmetry)
 }
 
-fn recognizer_tensor(image: &DynamicImage, mode: RecognizerInputMode) -> Vec<f32> {
+fn recognizer_tensor(image: &DynamicImage, mode: RecognizerInputMode, edge: u32) -> Vec<f32> {
     let rgb = image
-        .resize_exact(112, 112, image::imageops::FilterType::CatmullRom)
+        .resize_exact(edge, edge, image::imageops::FilterType::CatmullRom)
         .to_rgb8();
-    let plane = 112 * 112;
+    let plane = edge as usize * edge as usize;
     let mut output = vec![0.0; plane * 3];
     for (x, y, pixel) in rgb.enumerate_pixels() {
-        let index = y as usize * 112 + x as usize;
+        let index = y as usize * edge as usize + x as usize;
         for channel in 0..3 {
             output[channel * plane + index] = match mode {
                 RecognizerInputMode::SFaceBgr => f32::from(pixel[2 - channel]),
