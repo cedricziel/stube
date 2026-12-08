@@ -27,6 +27,7 @@ Requires: core-foundation group 4 ("Manifest and registry (`stube-sdk`)").
 - [x] 3.2 Implement `stube-ml fetch-models` (streamed hashing into `.partial`, fsync, rename, resume by range, licence files, `installed.json`); prove with failing tests `fetch::tests::truncated_download_leaves_no_final_file`, `fetch::tests::hash_mismatch_names_file`, `fetch::tests::verified_files_are_skipped_without_network`, `fetch::tests::earlier_verified_models_survive_a_failure` (against a local test HTTP server)
 - [x] 3.3 Verify every configured file at `serve` startup per model; prove with failing tests `tests/models.rs::tampered_file_marks_model_checksum_mismatch`, `tests/models.rs::other_models_still_serve_when_one_is_bad`
 - [x] 3.4 Refuse `test-tiny-*` models unless `--allow-test-models`; prove with failing test `tests/models.rs::test_models_refused_by_default`
+- [x] 3.5 Re-export the production image-text models with the pinned Transformers 5.10.1 toolchain at opset 18, adapt the SigLIP2 wrapper to its pooled-feature output while preserving worker preprocessing, publish the updated assets and update their production lock entries; prove with failing tests `test_export_uses_opset_18_and_int8_text_towers`, `test_requirements_match_exporter_version_pins`, and `catalog::tests::production_models_have_published_sizes_and_digests`, plus the real export's ONNX Runtime/reference numerical checks
 
 ## 4. Image and text embedding inference (`stube-ml`)
 
