@@ -5,6 +5,25 @@ import 'package:http/http.dart' as http;
 
 import 'stube_problem.dart';
 
+/// Refreshes access tokens and reacts to authentication failures.
+///
+/// `stube_core`'s `TokenManager` implements this; the runtime only needs the
+/// four operations, so `stube_api` stays independent of it.
+abstract interface class AuthHandler {
+  /// The access token to send with the next request, if any.
+  String? get accessToken;
+
+  /// Refreshes once and returns the new access token, or null when the
+  /// account has to sign in again.
+  Future<String?> refresh();
+
+  /// Starts the browser step-up flow (`max_age=0`).
+  Future<void> startStepUp();
+
+  /// Ends the session after authentication failed twice.
+  Future<void> signOut();
+}
+
 /// The HTTP runtime behind the generated operations.
 ///
 /// Every call sends the bearer token when one is configured. Mutations carry an
@@ -18,6 +37,7 @@ class StubeClient {
     required this.baseUrl,
     http.Client? httpClient,
     this.bearerToken,
+    this.auth,
   }) : _http = httpClient ?? http.Client();
 
   /// The server's base URL, without a trailing slash requirement.
@@ -25,6 +45,10 @@ class StubeClient {
 
   /// The bearer token to send, when it returns one.
   final String? Function()? bearerToken;
+
+  /// Refreshes the access token on a 401 `unauthenticated` and reacts to
+  /// `step-up-required`; when set, it supplies the bearer token.
+  final AuthHandler? auth;
 
   final http.Client _http;
 
@@ -166,11 +190,15 @@ class StubeClient {
   }) async {
     final uri = _uri(path, query);
     final unsafe = method != 'GET';
+    // One key for the whole call, so a retry after a refresh is the same
+    // request to the server.
     final key = unsafe ? _quoted(idempotencyKey ?? _uuid4()) : null;
-    final token = bearerToken?.call();
-    _checkTransport(uri, token);
     final encodedBody = body == null ? null : jsonEncode(body);
-    for (var attempt = 0; attempt < 2; attempt++) {
+    var token = _token();
+    var transportRetried = false;
+    var refreshed = false;
+    while (true) {
+      _checkTransport(uri, token);
       final request = http.Request(method, uri);
       if (token != null) {
         request.headers['authorization'] = 'Bearer $token';
@@ -189,13 +217,36 @@ class StubeClient {
       try {
         response = await http.Response.fromStream(await _http.send(request));
       } on http.ClientException {
-        if (unsafe && attempt == 0) {
+        if (unsafe && !transportRetried) {
+          transportRetried = true;
           continue;
         }
         rethrow;
       }
-      if (response.statusCode == 409 && unsafe && attempt == 0) {
+      if (response.statusCode == 409 && unsafe && !transportRetried) {
+        transportRetried = true;
         continue;
+      }
+      if (response.statusCode == 401 && auth != null) {
+        final problem = StubeProblem.fromResponse(response);
+        if (problem.type == 'urn:stube:problem:step-up-required') {
+          await auth!.startStepUp();
+          throw problem;
+        }
+        if (problem.type == 'urn:stube:problem:unauthenticated') {
+          if (refreshed) {
+            await auth!.signOut();
+            throw problem;
+          }
+          final fresh = await auth!.refresh();
+          if (fresh == null) {
+            throw problem;
+          }
+          // Repeat the same request, with the same Idempotency-Key.
+          token = fresh;
+          refreshed = true;
+          continue;
+        }
       }
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw StubeProblem.fromResponse(response);
@@ -218,8 +269,10 @@ class StubeClient {
       }
       return decoded as T;
     }
-    throw StateError('the retry loop returned without a response');
   }
+
+  /// The token to send: the handler's, else the plain callback's.
+  String? _token() => auth?.accessToken ?? bearerToken?.call();
 
   Uri _uri(String path, Map<String, String?>? query) {
     final base = baseUrl.toString().replaceAll(RegExp(r'/+$'), '');

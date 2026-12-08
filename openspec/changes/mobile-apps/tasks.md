@@ -53,9 +53,9 @@ Requires: identity group 12 ("Authorization endpoint, prompt and consent"); iden
 
 Requires: identity group 14 ("Token verifier, revocation, introspection")
 
-- [ ] 8.1 `SecretStore` interface with the Flutter keystore implementation (after-first-unlock, device-only, excluded from backups); failing tests `refresh_token_is_never_written_to_shared_preferences`, `access_token_is_not_persisted`.
-- [ ] 8.2 `TokenManager.refresh` with the per-account file lock, re-read after lock, fsync before use; failing tests `concurrent_isolates_send_one_refresh_request` (two `Isolate.spawn` workers against a fake token endpoint), `lost_refresh_response_keeps_stored_token`, `invalid_grant_marks_account_signed_out`.
-- [ ] 8.3 `stube_api` auth interceptor: refresh once on 401 `unauthenticated` and repeat with the same `Idempotency-Key`; failing tests `expired_token_mutation_retries_with_same_idempotency_key`, `second_401_signs_out`, `step_up_required_starts_max_age_zero_flow`.
+- [x] 8.1 `SecretStore` interface with the Flutter keystore implementation (after-first-unlock, device-only, excluded from backups); failing tests `refresh_token_is_never_written_to_shared_preferences`, `access_token_is_not_persisted`.
+- [x] 8.2 `TokenManager.refresh` with the per-account file lock, re-read after lock, fsync before use; failing tests `concurrent_isolates_send_one_refresh_request` (two `Isolate.spawn` workers against a fake token endpoint), `lost_refresh_response_keeps_stored_token`, `invalid_grant_marks_account_signed_out`.
+[x] 8.3 `stube_api` auth interceptor: refresh once on 401 `unauthenticated` and repeat with the same `Idempotency-Key`; failing tests `expired_token_mutation_retries_with_same_idempotency_key`, `second_401_signs_out`, `step_up_required_starts_max_age_zero_flow`.
 
 ## 9. stube_core: household switching and sign-out (scope `sdk`)
 

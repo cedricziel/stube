@@ -1,5 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Nothing of this app is backed up: the refresh token lives in
+         Keystore-backed storage whose key never leaves the device (design D3). -->
     <application
+        android:allowBackup="false"
         android:label="photos"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">

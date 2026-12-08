@@ -4,12 +4,55 @@
 /// stays pure Dart so its tests run with `dart test`.
 library;
 
+import 'dart:io';
+
 import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_web_auth_2/flutter_web_auth_2.dart';
+import 'package:path_provider/path_provider.dart';
 
 import 'src/oauth_client.dart';
+import 'src/secret_store.dart';
 
 export 'src/oauth_client.dart' show BrowserAuthenticator;
+export 'src/secret_store.dart' show SecretStore;
+
+/// The platform keystore: the iOS Keychain and Android's Keystore-backed
+/// encrypted storage.
+///
+/// Items are readable after the first unlock and never leave the device
+/// (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`), so background work
+/// can read the refresh token while the phone is locked, and a backup restored
+/// on another phone cannot decrypt it.
+class FlutterSecretStore implements SecretStore {
+  /// Creates the store over [storage], which tests may replace.
+  FlutterSecretStore([FlutterSecureStorage? storage])
+    : _storage =
+          storage ??
+          const FlutterSecureStorage(
+            iOptions: IOSOptions(
+              accessibility: KeychainAccessibility.first_unlock_this_device,
+            ),
+          );
+
+  final FlutterSecureStorage _storage;
+
+  @override
+  Future<String?> read(String key) => _storage.read(key: key);
+
+  @override
+  Future<void> write(String key, String value) =>
+      _storage.write(key: key, value: value);
+
+  @override
+  Future<void> delete(String key) => _storage.delete(key: key);
+}
+
+/// The per-app directory the account lock files live in.
+Future<Directory> stubeAuthDirectory() async {
+  final support = await getApplicationSupportDirectory();
+  return Directory('${support.path}/auth').create(recursive: true);
+}
 
 /// Runs sign-in in the platform's authentication browser.
 ///
