@@ -11,9 +11,9 @@ export interface DockItem {
   readonly badge: number | null;
 }
 
-/** The default pins (design D8): every enabled app with a nav entry. */
+/** The default pins (design D8): every enabled web app with a nav entry. */
 export const defaultPinned = (modules: readonly ManifestModule[]): string[] =>
-  modules.filter((m) => m.surface.nav).map((m) => m.id);
+  modules.filter((m) => m.surface.nav && m.bundle).map((m) => m.id);
 
 /** Pinned apps, then running apps that are not pinned. */
 export function dockItems(
@@ -33,11 +33,12 @@ export function dockItems(
   const shown = new Map<string, ManifestModule>();
   for (const id of pinned) {
     const module = modules.find((m) => m.id === id);
-    if (module) shown.set(id, module);
+    if (module?.surface.nav && module.bundle) shown.set(id, module);
   }
   // Running apps in the order of their oldest open window, so focusing never moves an item.
   for (const { module } of windows.entries())
-    if (!shown.has(module.id)) shown.set(module.id, module);
+    if (module.surface.nav && module.bundle && !shown.has(module.id))
+      shown.set(module.id, module);
   return [...shown.values()].map((module) => {
     const list = byApp.get(module.id) ?? [];
     let badge: number | null = null;

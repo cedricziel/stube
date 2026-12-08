@@ -7,6 +7,7 @@ pub mod config;
 pub mod manifest;
 pub mod meta;
 pub mod migrations;
+pub mod surface;
 #[cfg(test)]
 mod test_support;
 
@@ -28,6 +29,7 @@ impl Module for Photos {
         for def in authz::types() {
             contributions.add(def);
         }
+        contributions.add(surface::surface());
         Ok(())
     }
 

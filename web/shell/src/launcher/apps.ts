@@ -25,7 +25,7 @@ export const SYSTEM_APPS: Record<
 export function launcherApps(manifest: Manifest): LauncherApp[] {
   return [
     ...manifest.modules
-      .filter((m) => m.surface.nav)
+      .filter((m) => m.surface.nav && m.bundle)
       .map((m) => ({ id: m.id, name: nameOf(m), icon: iconOf(m), module: m })),
     ...manifest.system_apps.map((app) => {
       const [name, icon] = SYSTEM_APPS[app];

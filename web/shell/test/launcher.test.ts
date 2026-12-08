@@ -18,6 +18,12 @@ const manifest: Manifest = {
       id: "phonebook",
       surface: { ...files.surface, nav: { name: "Phonebook", icon: "user" } },
     },
+    {
+      ...files,
+      id: "music",
+      surface: { ...files.surface, nav: { name: "Music", icon: "music" } },
+      bundle: null,
+    },
     { ...files, id: "sync", surface: { ...files.surface, nav: null } },
   ],
   system_apps: ["search", "settings", "admin"],
@@ -26,7 +32,7 @@ const names = (query: string, m = manifest) =>
   filterApps(launcherApps(m), query).map((app) => app.name);
 
 describe("launcher apps", () => {
-  it("lists_apps_with_nav_entries_then_system_apps", () => {
+  it("lists_bundled_apps_with_nav_entries_then_system_apps", () => {
     expect(names("")).toEqual([
       "Files",
       "Photos",
@@ -35,6 +41,7 @@ describe("launcher apps", () => {
       "Settings",
       "Admin",
     ]);
+    expect(manifest.modules.map((module) => module.id)).toContain("music");
   });
 
   it("filters_apps_by_substring", () => {
