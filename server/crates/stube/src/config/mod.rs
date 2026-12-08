@@ -224,6 +224,10 @@ pub fn register_sections(sections: &mut ConfigSections) {
         stube_search::SearchConfig::SECTION,
         stube_search::SearchConfig::SECRET_KEYS,
     );
+    sections.register::<stube_jobs::config::JobsConfig>(
+        stube_jobs::config::JobsConfig::SECTION,
+        stube_jobs::config::JobsConfig::SECRET_KEYS,
+    );
     sections.register::<stube_authz::AuthzConfig>(
         stube_authz::AuthzConfig::SECTION,
         stube_authz::AuthzConfig::SECRET_KEYS,

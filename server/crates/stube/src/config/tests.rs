@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use serde::Deserialize;
 use tempfile::TempDir;
@@ -151,6 +152,48 @@ fn unknown_search_key_fails_startup() {
     assert_eq!(search.prefilter_limit, 5);
     let err = config.check_unknown().unwrap_err().to_string();
     assert!(err.contains("search.prefilter_limt"), "{err}");
+}
+
+#[test]
+fn unknown_jobs_key_fails_startup() {
+    let fx = fixture().file(
+        "[jobs]\nshutdown_grace = \"45s\"\n\
+         [jobs.queues.ml]\nconcurrency = 2\nrun_in = \"worker\"\n\
+         [jobs.events]\nretention = \"3d\"\n",
+    );
+    let mut sections = ConfigSections::default();
+    register_sections(&mut sections);
+    let config = sections.load(&fx.sources()).unwrap();
+
+    let jobs: stube_jobs::config::JobsConfig = config.section("jobs").unwrap();
+    assert_eq!(jobs.shutdown_grace, Duration::from_secs(45));
+    assert_eq!(jobs.queues["ml"].concurrency, 2);
+    assert_eq!(jobs.queues["ml"].run_in, stube_jobs::config::RunIn::Worker);
+    assert_eq!(jobs.events.retention, Duration::from_secs(3 * 86_400));
+    jobs.validate().unwrap();
+    config.check_unknown().unwrap();
+
+    let fx = fixture().file("[jobs]\nshutdown_gracee = \"45s\"\n");
+    let mut sections = ConfigSections::default();
+    register_sections(&mut sections);
+    let err = sections
+        .load(&fx.sources())
+        .unwrap()
+        .check_unknown()
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("jobs.shutdown_gracee"), "{err}");
+}
+
+#[test]
+fn a_zero_jobs_concurrency_fails_startup() {
+    let fx = fixture().file("[jobs.queues.ml]\nconcurrency = 0\n");
+    let mut sections = ConfigSections::default();
+    register_sections(&mut sections);
+    let config = sections.load(&fx.sources()).unwrap();
+    let jobs: stube_jobs::config::JobsConfig = config.section("jobs").unwrap();
+    let err = jobs.validate().unwrap_err().to_string();
+    assert!(err.contains("jobs.queues.ml.concurrency"), "{err}");
 }
 
 #[test]

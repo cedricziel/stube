@@ -80,6 +80,13 @@ pub struct Loaded {
     mcp: stube_mcp::config::McpConfig,
     /// The `[search]` section.
     search_config: stube_search::SearchConfig,
+    /// The `[jobs]` section.
+    jobs: stube_jobs::config::JobsConfig,
+    /// Every declared event subscriber, with its module's default.
+    subscriptions: Arc<stube_jobs::subscriptions::Subscriptions>,
+    /// Every job kind, for the process loops: a worker starts no modules, so it builds
+    /// no `SharedServices` (D3, D11).
+    kinds: Arc<stube_jobs::KindRegistry>,
     /// The embedding spaces every enabled module and query embedder declares.
     search_spaces: stube_search::Spaces,
     /// The search service's handle, filled once the core started.
@@ -175,6 +182,7 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
     let mcp: stube_mcp::config::McpConfig =
         config.section(stube_mcp::config::McpConfig::SECTION)?;
     let search_config = search_config(&config)?;
+    let jobs = jobs_config(&config)?;
     // Read by the audit prune (authorization group 14); validated now.
     config.section::<stube_authz::AuthzConfig>(stube_authz::AuthzConfig::SECTION)?;
 
@@ -216,7 +224,8 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
         settings: compiled_settings(&collected.contributions)?,
         instance: compiled_instance_settings(&collected.contributions)?,
     };
-    stube_jobs::subscriptions::Subscriptions::from_contributions(&collected.contributions)?;
+    let subscriptions = subscriptions(&collected.contributions, &registry)?;
+    let kinds = Arc::new(kind_registry(&collected.contributions, &registry));
     // The table's own checks across kinds: a well-known claim needs a protocol route.
     let table = stube_gateway::RouteTable::build(&collected.contributions)
         .map_err(LoadError::Contributions)?;
@@ -252,6 +261,9 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
         scratch,
         mcp,
         search_config,
+        jobs,
+        subscriptions,
+        kinds,
         search_spaces,
         search,
         mcp_catalog,
@@ -325,6 +337,49 @@ fn search_config(config: &Config) -> Result<stube_search::SearchConfig, ConfigEr
         reason: error.reason,
     })?;
     Ok(search)
+}
+
+/// The `[jobs]` section, validated: a zero concurrency would claim nothing and a hard
+/// retention limit below the soft one would delete what retention protects.
+fn jobs_config(config: &Config) -> Result<stube_jobs::config::JobsConfig, ConfigError> {
+    let jobs: stube_jobs::config::JobsConfig =
+        config.section(stube_jobs::config::JobsConfig::SECTION)?;
+    jobs.validate().map_err(|error| ConfigError::Invalid {
+        origin: config.origin(&error.key, None),
+        key: error.key,
+        reason: error.reason.to_owned(),
+    })?;
+    Ok(jobs)
+}
+
+/// Every job kind the compiled-in modules declare (D3), with each module's
+/// `default_enabled`, so a household that made no choice sees the module's own default
+/// (R51).
+fn kind_registry(all: &AllContributions, registry: &Registry) -> stube_jobs::KindRegistry {
+    stube_jobs::KindRegistry::from_contributions(all, |id| {
+        registry
+            .manifests()
+            .iter()
+            .find(|manifest| manifest.id == id)
+            .is_some_and(|manifest| manifest.default_enabled)
+    })
+}
+
+/// The declared event subscribers, with each module's `default_enabled` applied, so a
+/// household that made no choice sees the module's own default (R51).
+fn subscriptions(
+    all: &AllContributions,
+    registry: &Registry,
+) -> Result<Arc<stube_jobs::subscriptions::Subscriptions>, LoadError> {
+    let mut subscriptions = stube_jobs::subscriptions::Subscriptions::from_contributions(all)?;
+    for manifest in registry
+        .manifests()
+        .iter()
+        .filter(|manifest| !manifest.default_enabled)
+    {
+        subscriptions.default_off(manifest.id);
+    }
+    Ok(Arc::new(subscriptions))
 }
 
 /// The `[modules.<id>]` sections of the enabled `modules`, and which the instance
@@ -650,6 +705,9 @@ pub async fn serve(
         openapi,
         mcp,
         search_config,
+        jobs: jobs_config,
+        subscriptions,
+        kinds,
         search_spaces,
         search,
         mcp_catalog,
@@ -795,12 +853,23 @@ pub async fn serve(
         );
     }
     let sweepers = stube_gateway::Sweepers::spawn(&services.db);
+    // The job and event loops (D5, D11): every queue configured `run_in = "serve"`.
+    let jobs = stube_jobs::runtime::Runtime::start(
+        services.db.clone(),
+        &kinds,
+        subscriptions,
+        &services.metrics,
+        &jobs_config,
+        &stube_jobs::runtime::Role::Server,
+    );
     if !*signalled.borrow() {
         readiness.set_ready();
         tracing::info!("stube ready");
     }
 
     stopped().await;
+    // Stop claiming before the pool closes; running attempts keep their leases.
+    drop(jobs);
     let outcome = finish(server, &abort, core.server.shutdown_timeout).await;
     stop_modules(&started).await;
     drop((identity, sweepers));

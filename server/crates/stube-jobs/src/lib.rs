@@ -35,6 +35,7 @@ pub fn migrations() -> MigrationSource {
 }
 
 pub mod backfill;
+pub mod config;
 mod enqueue;
 pub mod events;
 pub mod lanes;
@@ -45,6 +46,7 @@ pub mod queue;
 pub mod reaper;
 pub mod registry;
 pub mod runner;
+pub mod runtime;
 pub mod schedule;
 pub mod sequencer;
 pub mod subscriptions;
