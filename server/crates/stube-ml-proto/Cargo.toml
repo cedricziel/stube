@@ -17,7 +17,7 @@ rustls = { version = "0.23.48", default-features = false, features = ["ring", "s
 serde.workspace = true
 serde_json.workspace = true
 thiserror = "2.0.21"
-toml = "0.8.23"
+toml = "1.2.3"
 url = "2.5.9"
 
 [dev-dependencies]
