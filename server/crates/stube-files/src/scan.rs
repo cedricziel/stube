@@ -2,7 +2,7 @@
 //! job that reconciles one attachment's rows with the host directory, the
 //! `files.mount-periodic` job that enqueues due scans, and the rescan route.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::Path;
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -238,12 +238,13 @@ pub async fn scan_attachment(
     let root = mount_config.path.clone();
     let (entries, counters) = walk(&root, &start, mount_config.one_filesystem)?;
     let rows = rows(ctx, scope, mount, &start).await?;
+    let walked: BTreeSet<String> = entries.iter().map(|entry| entry.rel.clone()).collect();
 
     let mut dirs: BTreeMap<String, Uuid> = BTreeMap::from([(String::new(), attachment.folder_id)]);
     dirs.extend(
-        rows.iter()
-            .filter(|(_, row)| row.kind == Kind::Folder)
-            .map(|(path, row)| (path.clone(), row.id)),
+        rows.values()
+            .filter(|row| row.kind == Kind::Folder)
+            .map(|row| (row.path.clone(), row.id)),
     );
     dirs.extend(
         entries
@@ -284,13 +285,19 @@ pub async fn scan_attachment(
                 parent_id,
                 chunk,
                 &View {
-                    rows: &Rows { by_path: &rows },
+                    rows: &Rows {
+                        by_path: &rows,
+                        walked: &walked,
+                    },
                     dirs: &dirs,
                 },
                 &mut report,
             )
             .await?;
         }
+    }
+    if start.is_empty() {
+        report.deleted = remove_unseen(ctx, scope, &batch).await?;
     }
     finish(ctx, scope, mount, attachment.generation, &report).await?;
     Ok(report)
@@ -541,14 +548,31 @@ fn parent_of(rel: &str) -> &str {
 struct Row {
     id: Uuid,
     kind: Kind,
+    path: String,
+    parent_id: Option<Uuid>,
+    ino: i64,
+    mtime_ns: i64,
+    size: i64,
 }
 
-/// `(ext_path, id, kind)`.
-type RowTuple = (String, Uuid, String);
+/// `(ext_path, id, kind, parent_id, ext_ino, ext_mtime_ns, size)`.
+type RowTuple = (
+    String,
+    Uuid,
+    String,
+    Option<Uuid>,
+    Option<i64>,
+    Option<i64>,
+    i64,
+);
+
+/// `(ext_path, id, kind, parent_id, ext_ino, size)` of a row the winnowing may delete.
+type UnseenTuple = (String, Uuid, String, Option<Uuid>, Option<i64>, i64);
 
 /// The rows the scan compares against.
 struct Rows<'a> {
     by_path: &'a BTreeMap<String, Row>,
+    walked: &'a BTreeSet<String>,
 }
 
 /// What one batch reads: the rows, the paths the walk saw and the folder ids.
@@ -585,12 +609,17 @@ async fn rows(
     .map_err(|error| Problem::internal(&error))?;
     tx.commit().await?;
     rows.into_iter()
-        .map(|(path, id, kind)| {
+        .map(|(path, id, kind, parent_id, ino, mtime_ns, size)| {
             Ok((
-                path,
+                path.clone(),
                 Row {
                     id,
                     kind: Kind::parse(&kind)?,
+                    path,
+                    parent_id,
+                    ino: ino.unwrap_or_default(),
+                    mtime_ns: mtime_ns.unwrap_or_default(),
+                    size,
                 },
             ))
         })
@@ -611,17 +640,41 @@ async fn write_children(
     let mut changes = Vec::new();
     for entry in children {
         let row = view.rows.by_path.get(&entry.rel);
-        if let Some(row) = row {
-            touch(&mut tx, entry, row.id, batch.generation).await?;
-        } else {
-            let id = view
-                .dirs
-                .get(&entry.rel)
-                .copied()
-                .unwrap_or_else(Uuid::now_v7);
-            insert(ctx, &mut tx, scope, batch, entry, parent_id, id).await?;
-            report.created += 1;
-            changes.push((gid(entry.kind, id)?, ChangeKind::Created));
+        match row {
+            Some(row) if row.kind == entry.kind => {
+                if changed(row, entry) {
+                    update_content(ctx, &mut tx, entry, row, batch).await?;
+                    report.updated += 1;
+                    changes.push((gid(entry.kind, row.id)?, ChangeKind::Updated));
+                } else {
+                    touch(&mut tx, entry, row.id, batch.generation).await?;
+                }
+            }
+            Some(row) => {
+                remove_row(ctx, &mut tx, scope, row, batch).await?;
+                let id = Uuid::now_v7();
+                insert(ctx, &mut tx, scope, batch, entry, parent_id, id).await?;
+                report.created += 1;
+                changes.push((gid(entry.kind, row.id)?, ChangeKind::Destroyed));
+                changes.push((gid(entry.kind, id)?, ChangeKind::Created));
+            }
+            None => {
+                // The same inode at a path the walk no longer saw: the entry moved.
+                if let Some(row) = moved(view.rows, entry) {
+                    move_row(ctx, &mut tx, scope, entry, row, parent_id, batch).await?;
+                    report.moved += 1;
+                    changes.push((gid(entry.kind, row.id)?, ChangeKind::Updated));
+                } else {
+                    let id = view
+                        .dirs
+                        .get(&entry.rel)
+                        .copied()
+                        .unwrap_or_else(Uuid::now_v7);
+                    insert(ctx, &mut tx, scope, batch, entry, parent_id, id).await?;
+                    report.created += 1;
+                    changes.push((gid(entry.kind, id)?, ChangeKind::Created));
+                }
+            }
         }
     }
     mark_seen(&mut tx, parent_id, batch.generation).await?;
@@ -631,6 +684,19 @@ async fn write_children(
     }
     tx.commit().await?;
     Ok(())
+}
+
+/// Whether a file's content differs from its row.
+fn changed(row: &Row, entry: &Entry) -> bool {
+    entry.kind == Kind::File
+        && (row.size != entry.size || row.mtime_ns != entry.mtime_ns || row.ino != entry.ino)
+}
+
+/// The row whose inode appears at `entry`'s path, when its old path is gone.
+fn moved<'a>(rows: &Rows<'a>, entry: &Entry) -> Option<&'a Row> {
+    rows.by_path.values().find(|row| {
+        row.kind == entry.kind && row.ino == entry.ino && !rows.walked.contains(&row.path)
+    })
 }
 
 /// Inserts the row of `entry` and publishes its `created` event.
@@ -688,6 +754,41 @@ async fn insert(
     publish(ctx, tx, verb, entry.kind, id, 1, &payload).await
 }
 
+/// Bumps a file's `content_version` after it changed on the host.
+async fn update_content(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    entry: &Entry,
+    row: &Row,
+    batch: &Batch,
+) -> Result<(), Problem> {
+    let version: i64 = sqlx::query_scalar(
+        "UPDATE m_files.nodes SET content_version = content_version + 1, version = version + 1, \
+           size = $2, ext_ino = $3, ext_mtime_ns = $4, ext_seen_scan = $5, media_type = $6, \
+           modified_at = now() \
+         WHERE household_id = core.current_household() AND id = $1 \
+         RETURNING version",
+    )
+    .bind(row.id)
+    .bind(entry.size)
+    .bind(entry.ino)
+    .bind(entry.mtime_ns)
+    .bind(batch.generation)
+    .bind(media_type(&entry.name))
+    .fetch_one(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    let mut payload = data(
+        batch,
+        entry,
+        row.id,
+        &entry.rel,
+        row.parent_id.unwrap_or_default(),
+    );
+    payload["changed"] = serde_json::json!(["content"]);
+    publish(ctx, tx, FILE_UPDATED, entry.kind, row.id, version, &payload).await
+}
+
 /// Records the entry's size, inode and mtime without a content change.
 async fn touch(
     tx: &mut HouseholdTx,
@@ -709,6 +810,149 @@ async fn touch(
     .await
     .map_err(|error| Problem::internal(&error))?;
     Ok(())
+}
+
+/// Moves `row` to `entry`'s path and publishes `moved`.
+async fn move_row(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    scope: &TxScope,
+    entry: &Entry,
+    row: &Row,
+    parent_id: Uuid,
+    batch: &Batch,
+) -> Result<(), Problem> {
+    let version: i64 = sqlx::query_scalar(
+        "UPDATE m_files.nodes SET ext_path = $2, parent_id = $3, name = $4, name_key = $5, \
+           ext_ino = $6, ext_mtime_ns = $7, size = $8, ext_seen_scan = $9, version = version + 1, \
+           modified_at = now() \
+         WHERE household_id = core.current_household() AND id = $1 \
+         RETURNING version",
+    )
+    .bind(row.id)
+    .bind(&entry.rel)
+    .bind(parent_id)
+    .bind(&entry.name)
+    .bind(name_key(&entry.name))
+    .bind(entry.ino)
+    .bind(entry.mtime_ns)
+    .bind(entry.size)
+    .bind(batch.generation)
+    .fetch_one(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    let add = [TupleWrite::permanent(TupleKey::new(
+        object(entry.kind, row.id),
+        "parent",
+        SubjectRef::new("files/folder", parent_id),
+    ))];
+    let remove = [TupleKey::new(
+        object(entry.kind, row.id),
+        "parent",
+        SubjectRef::new("files/folder", row.parent_id.unwrap_or(batch.space_id)),
+    )];
+    let (add, remove): (&[TupleWrite], &[TupleKey]) = if row.parent_id == Some(parent_id) {
+        (&[], &[])
+    } else {
+        (&add, &remove)
+    };
+    ctx.authz()?
+        .write_scoped(tx, scope, add, remove)
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+    let verb = match entry.kind {
+        Kind::File => FILE_MOVED,
+        Kind::Folder => FOLDER_MOVED,
+    };
+    let mut payload = data(batch, entry, row.id, &entry.rel, parent_id);
+    payload["from"] = serde_json::json!(row.path);
+    publish(ctx, tx, verb, entry.kind, row.id, version, &payload).await
+}
+
+/// Deletes `row`, its tuples and its `deleted` event.
+async fn remove_row(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    scope: &TxScope,
+    row: &Row,
+    batch: &Batch,
+) -> Result<(), Problem> {
+    ctx.authz()?
+        .remove_object_scoped(tx, scope, &object(row.kind, row.id))
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+    sqlx::query(
+        "DELETE FROM m_files.nodes WHERE household_id = core.current_household() AND id = $1",
+    )
+    .bind(row.id)
+    .execute(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    let entry = Entry {
+        rel: row.path.clone(),
+        name: row.path.rsplit('/').next().unwrap_or_default().to_owned(),
+        kind: row.kind,
+        size: row.size,
+        ino: row.ino,
+        mtime_ns: row.mtime_ns,
+    };
+    let mut payload = data(
+        batch,
+        &entry,
+        row.id,
+        &row.path,
+        row.parent_id.unwrap_or_default(),
+    );
+    payload["live"] = serde_json::json!(false);
+    let verb = match row.kind {
+        Kind::File => FILE_DELETED,
+        Kind::Folder => FOLDER_DELETED,
+    };
+    publish(ctx, tx, verb, row.kind, row.id, 0, &payload).await
+}
+
+/// Deletes the rows of a full scan that the walk did not see, deepest first.
+async fn remove_unseen(ctx: &ModuleCtx, scope: &TxScope, batch: &Batch) -> Result<u64, Problem> {
+    let mut deleted = 0;
+    loop {
+        let mut tx = ctx.begin(scope).await?;
+        let rows: Vec<UnseenTuple> = sqlx::query_as(
+            "SELECT ext_path, id, kind, parent_id, ext_ino, size FROM m_files.nodes \
+             WHERE household_id = core.current_household() AND mount_id = $1 \
+               AND origin = 'external' AND ext_path <> '' \
+               AND ext_seen_scan IS DISTINCT FROM $2 \
+             ORDER BY length(ext_path) DESC, ext_path DESC LIMIT $3",
+        )
+        .bind(batch.mount)
+        .bind(batch.generation)
+        .bind(i64::try_from(BATCH).unwrap_or(500))
+        .fetch_all(tx.conn())
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+        if rows.is_empty() {
+            tx.commit().await?;
+            return Ok(deleted);
+        }
+        let mut changes = Vec::new();
+        for (path, id, kind, parent_id, ino, size) in rows {
+            let kind = Kind::parse(&kind)?;
+            let row = Row {
+                id,
+                kind,
+                path,
+                parent_id,
+                ino: ino.unwrap_or_default(),
+                mtime_ns: 0,
+                size,
+            };
+            remove_row(ctx, &mut tx, scope, &row, batch).await?;
+            changes.push((gid(kind, id)?, ChangeKind::Destroyed));
+            deleted += 1;
+        }
+        let root = crate::changes::root_of(&mut tx, batch.space_id).await?;
+        crate::changes::record(ctx, &mut tx, root, &changes).await?;
+        tx.commit().await?;
+    }
 }
 
 /// Settles the attachment after a walk: `ready`, the report as `last_scan`, and

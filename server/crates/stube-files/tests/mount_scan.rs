@@ -308,6 +308,70 @@ async fn scan_resumes_after_crash_without_duplicates() {
     assert_eq!(world.row("b.txt").await.unwrap().4, Some(generation));
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn overwritten_file_emits_updated_content() {
+    let world = World::new().await;
+    world.write("notes.txt", b"short");
+    world.scan().await;
+    let before = world.row("notes.txt").await.unwrap();
+    world.write("notes.txt", b"a much longer body");
+
+    let report = world.scan().await;
+
+    assert_eq!(report.updated, 1, "{report:?}");
+    let after = world.row("notes.txt").await.unwrap();
+    assert_eq!(after.0, before.0, "the same row");
+    assert_eq!(after.7, before.7 + 1, "content_version");
+    assert_eq!(after.2, 18, "size");
+    let updated = world.events.of_type(FILE_UPDATED);
+    assert_eq!(updated.len(), 1);
+    let data: Value = serde_json::from_str(&updated[0].data).unwrap();
+    assert_eq!(data["changed"], serde_json::json!(["content"]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn renamed_on_host_emits_moved_with_same_id() {
+    let world = World::new().await;
+    world.write("old.txt", b"stable");
+    world.scan().await;
+    let before = world.row("old.txt").await.unwrap();
+    std::fs::rename(world.host("old.txt"), world.host("new.txt")).unwrap();
+
+    let report = world.scan().await;
+
+    assert_eq!(report.moved, 1, "{report:?}");
+    assert_eq!(report.created, 0);
+    assert_eq!(report.deleted, 0);
+    assert!(world.row("old.txt").await.is_none());
+    let moved = world.row("new.txt").await.unwrap();
+    assert_eq!(moved.0, before.0, "the inode's row moved");
+    let events = world.events.of_type(FILE_MOVED);
+    assert_eq!(events.len(), 1);
+    assert_eq!(path_of(&events[0]), "new.txt");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn removed_on_host_emits_deleted() {
+    let world = World::new().await;
+    world.write("gone.txt", b"doomed");
+    world.write("kept.txt", b"kept");
+    world.scan().await;
+    let id = world.row("gone.txt").await.unwrap().0;
+    std::fs::remove_file(world.host("gone.txt")).unwrap();
+
+    let report = world.scan().await;
+
+    assert_eq!(report.deleted, 1, "{report:?}");
+    assert!(world.row("gone.txt").await.is_none());
+    assert_eq!(world.paths().await, ["", "kept.txt"]);
+    let deleted = world.events.of_type(FILE_DELETED);
+    assert_eq!(deleted.len(), 1);
+    assert_eq!(
+        deleted[0].subject.to_string(),
+        format!("stube:files:file:{id}")
+    );
+}
+
 /// Attaches configured mount `config_id` as `name` below `parent`; returns its row.
 async fn attach(
     ctx: &ModuleCtx,
