@@ -196,8 +196,8 @@ Requires: core-foundation group 17 ("Household modules: REST and MCP (`stube`)")
 
 Requires: files group 34 ("Core: writes from job and event scopes").
 
-- [ ] 26.1 Implement `files.mount-scan` (walk, skip symlinks, special files, other filesystems and non-UTF-8 names, batches of 500, resumable); prove with `scan_creates_rows_without_blobs_and_created_events`, `scan_skips_symlink_to_etc`, `scan_skips_fifo_and_device_nodes` and `scan_resumes_after_crash_without_duplicates`
-- [ ] 26.2 Detect changes and moves (`content_version`, inode-based moves); prove with `overwritten_file_emits_updated_content`, `renamed_on_host_emits_moved_with_same_id` and `removed_on_host_emits_deleted`
+- [x] 26.1 Implement `files.mount-scan` (walk, skip symlinks, special files, other filesystems and non-UTF-8 names, batches of 500, resumable); prove with `scan_creates_rows_without_blobs_and_created_events`, `scan_skips_symlink_to_etc`, `scan_skips_fifo_and_device_nodes` and `scan_resumes_after_crash_without_duplicates`
+- [x] 26.2 Detect changes and moves (`content_version`, inode-based moves); prove with `overwritten_file_emits_updated_content`, `renamed_on_host_emits_moved_with_same_id` and `removed_on_host_emits_deleted`
 - [ ] 26.3 Implement `POST /mounts/{id}/scan` and the periodic scheduler; prove with `member_cannot_rescan`, `rescan_retry_with_same_key_queues_one_job` and `scan_interval_elapsed_enqueues_scan`
 
 ## 27. External mounts: watching, loss and detach

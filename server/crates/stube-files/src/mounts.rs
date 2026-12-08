@@ -212,7 +212,7 @@ pub fn allows(household: HouseholdId, households: &[String]) -> bool {
 /// The households allowed to attach `mount`: the configured list together with the admin
 /// list of the instance settings, with `["*"]` in either admitting every household (files
 /// design D25).
-fn effective_households(
+pub(crate) fn effective_households(
     mount: &crate::config::MountConfig,
     admin: Option<&Vec<String>>,
 ) -> Vec<String> {
@@ -249,6 +249,13 @@ fn invalid_household(households: &[String]) -> Option<usize> {
 async fn admin_households(ctx: &ModuleCtx) -> Result<BTreeMap<String, Vec<String>>, Problem> {
     let document = ctx.instance_settings()?.get().await?;
     Ok(admin_lists(&document))
+}
+
+/// The instance-admin household allowlists used by scan workers.
+pub(crate) async fn scan_admin_households(
+    ctx: &ModuleCtx,
+) -> Result<BTreeMap<String, Vec<String>>, Problem> {
+    admin_households(ctx).await
 }
 
 /// [`admin_households`]'s reading of the document.

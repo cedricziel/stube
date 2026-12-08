@@ -14,6 +14,7 @@ pub mod names;
 pub mod nodes;
 pub mod purge;
 pub mod resolvers;
+pub mod scan;
 pub mod settings;
 pub mod spaces;
 pub mod trash;
@@ -56,6 +57,7 @@ impl Module for Files {
                 Capability::Db,
                 Capability::Authz,
                 Capability::Blobs,
+                Capability::Events,
                 Capability::Jobs,
             ])
             .protocols(&["webdav"])
@@ -99,6 +101,12 @@ impl Module for Files {
         contributions.add::<Box<dyn ObjectResolver>>(Box::new(resolvers::FileResolver));
         contributions.add::<Box<dyn ObjectResolver>>(Box::new(resolvers::FolderResolver));
         contributions.add::<Box<dyn ObjectResolver>>(Box::new(resolvers::MountResolver));
+        for event_type in scan::event_types() {
+            contributions.add(event_type);
+        }
+        for kind in scan::job_kinds() {
+            contributions.add(kind);
+        }
         contributions.add(
             ClientSurface::new()
                 .nav("Files", "folder")
@@ -149,6 +157,8 @@ impl Module for Files {
             }
             // The admin listing reports the mount paths' presence as startup found it.
             mounts::record_presence(&config);
+            // The scan and periodic handlers get their context here, not at contribution.
+            scan::install(&ctx);
             Ok(())
         })
     }
@@ -172,7 +182,8 @@ mod tests {
                 Capability::Db,
                 Capability::Authz,
                 Capability::Blobs,
-                Capability::Jobs
+                Capability::Events,
+                Capability::Jobs,
             ]
         );
     }
