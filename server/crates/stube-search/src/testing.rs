@@ -1,17 +1,65 @@
-//! A fake authorization engine for this crate's tests: it answers `check` and refuses
-//! everything else, which is all a service under test needs.
+//! Test doubles for the search service.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Mutex;
+use std::sync::RwLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use stube_sdk::authz::{
     Access, Authz, AuthzError, ListedObjects, ObjectRef, SubjectRef, TupleKey, TupleWrite,
 };
-use stube_sdk::{BoxFuture, HouseholdTx, Principal};
+use stube_sdk::contributions::AllContributions;
+use stube_sdk::household_modules::HouseholdModules;
+use stube_sdk::search::SearchSource;
+use stube_sdk::{BoxFuture, HouseholdId, HouseholdTx, Principal, Problem};
+use uuid::Uuid;
 
-/// An engine that grants exactly the permissions it was built with, on every object.
+#[derive(Debug, Default)]
+pub(crate) struct EnabledModules(RwLock<BTreeSet<String>>);
+
+impl EnabledModules {
+    pub(crate) fn with_ids(modules: &[&str]) -> Self {
+        Self(RwLock::new(
+            modules.iter().map(|module| (*module).to_owned()).collect(),
+        ))
+    }
+
+    pub(crate) fn enable(&self, module: &str) {
+        self.0.write().unwrap().insert(module.to_owned());
+    }
+
+    pub(crate) fn for_sources(contributions: &AllContributions) -> Self {
+        let modules = contributions
+            .get::<SearchSource>()
+            .map(|(module, _)| module.to_owned())
+            .collect();
+        Self(RwLock::new(modules))
+    }
+}
+
+impl HouseholdModules for EnabledModules {
+    fn is_enabled<'a>(
+        &'a self,
+        _: HouseholdId,
+        module: &'a str,
+    ) -> BoxFuture<'a, Result<bool, Problem>> {
+        let enabled = self.0.read().unwrap().contains(module);
+        Box::pin(async move { Ok(enabled) })
+    }
+
+    fn enabled_set(&self, _: HouseholdId) -> BoxFuture<'_, Result<BTreeSet<String>, Problem>> {
+        let enabled = self.0.read().unwrap().clone();
+        Box::pin(async move { Ok(enabled) })
+    }
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct Grants {
     permissions: BTreeSet<&'static str>,
+    objects: Mutex<BTreeMap<Uuid, bool>>,
+    listing: Mutex<Option<ListedObjects>>,
+    checked: AtomicUsize,
+    batch_sizes: Mutex<Vec<usize>>,
 }
 
 impl Grants {
@@ -19,7 +67,24 @@ impl Grants {
     pub(crate) fn allowing(permissions: &[&'static str]) -> Self {
         Self {
             permissions: permissions.iter().copied().collect(),
+            ..Self::default()
         }
+    }
+
+    pub(crate) fn grant(&self, id: Uuid, allowed: bool) {
+        self.objects.lock().unwrap().insert(id, allowed);
+    }
+
+    pub(crate) fn listing(&self, listed: ListedObjects) {
+        *self.listing.lock().unwrap() = Some(listed);
+    }
+
+    pub(crate) fn checked(&self) -> usize {
+        self.checked.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn batch_sizes(&self) -> Vec<usize> {
+        self.batch_sizes.lock().unwrap().clone()
     }
 }
 
@@ -44,9 +109,17 @@ impl Authz for Grants {
         _: &'a mut HouseholdTx,
         _: &'a Principal,
         _: &'a str,
-        _: &'a [ObjectRef],
+        objects: &'a [ObjectRef],
     ) -> BoxFuture<'a, Result<Vec<bool>, AuthzError>> {
-        unsupported()
+        Box::pin(async move {
+            self.checked.fetch_add(objects.len(), Ordering::SeqCst);
+            self.batch_sizes.lock().unwrap().push(objects.len());
+            let grants = self.objects.lock().unwrap();
+            Ok(objects
+                .iter()
+                .map(|object| grants.get(&object.id).copied().unwrap_or(false))
+                .collect())
+        })
     }
 
     fn access<'a>(
@@ -68,7 +141,8 @@ impl Authz for Grants {
         _: Option<&'a str>,
         _: u16,
     ) -> BoxFuture<'a, Result<ListedObjects, AuthzError>> {
-        unsupported()
+        let listed = self.listing.lock().unwrap().take().unwrap_or_default();
+        Box::pin(async move { Ok(listed) })
     }
 
     fn list_subjects<'a>(
