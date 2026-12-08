@@ -6,7 +6,7 @@ Files can preview an uploaded MP3 before Music indexes it, but the web viewer bu
 
 - Keep basic photo viewing and native audio/video controls in Files. Stream seekable originals through the existing authenticated Files content endpoint (HTTP Range, RFC 9110).
 - Add Google Cast and AirPlay on supported web and Flutter clients. Share receiver authorization across Files, Photos and Music. Keep platform discovery and playback controls in clients.
-- Add a short-lived receiver grant for one readable item. Proposed REST endpoints: POST and DELETE /api/v1/media/grants and GET/HEAD /api/v1/media/receive/{token}. Mirror issue/revoke via media.grant and media.revoke MCP tools. Discovery and device selection are local UI actions.
+- Add a short-lived receiver grant for one readable item. Proposed REST endpoints: POST and DELETE /api/v1/media/grants and GET/HEAD /api/v1/media/receive/{token}. Issuance is REST-only under an explicit bearer-minting parity exemption. MCP exposes only media.revoke, which accepts a grant ID. Discovery and device selection are local UI actions.
 
 ## Capabilities
 
