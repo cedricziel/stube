@@ -1,9 +1,7 @@
 # The ML worker's model catalog (photo-intelligence design D5 and D6).
 #
-# Every URL names an immutable revision: a GitHub release tag, a git commit or a
-# Hugging Face revision. The sizes and SHA-256 digests below are placeholders until
-# task 3.1 publishes the artefacts and records the real ones; the licence and pinning
-# gate checks their shape, not their truth.
+# Every production URL names an immutable release tag, git commit or Hugging Face
+# revision. Test model assets remain placeholders until task 4.1 generates them.
 
 [[model]]
 key = "clip-xlmr-b32@1"
@@ -15,11 +13,11 @@ memory_estimate_mib = 900
 profiles = ["default"]
 source = "https://huggingface.co/laion/CLIP-ViT-B-32-xlm-roberta-base-laion5B-s13B-b90k/tree/506d40eb551f4801a1c27fc20a31c7b8f590deda"
 files = [
-  { name = "visual.onnx",    url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/clip-xlmr-b32-visual.onnx", size = 1, sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
-  { name = "textual.onnx",   url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/clip-xlmr-b32-textual.onnx", size = 1, sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
-  { name = "tokenizer.json", url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/clip-xlmr-b32-tokenizer.json", size = 1, sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
-  { name = "LICENSE",        url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/clip-xlmr-b32-LICENSE", size = 1, sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
-  { name = "NOTICE",         url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/clip-xlmr-b32-NOTICE", size = 1, sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
+  { name = "visual.onnx",    url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/clip-xlmr-b32-visual.onnx", size = 351781429, sha256 = "52d072aa2bc3fae0dc964254ff687237bbef8c068d58406875647907d08a845b" },
+  { name = "textual.onnx",   url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/clip-xlmr-b32-textual.onnx", size = 279168022, sha256 = "d6ad5bfb5d808911ef8989ab948c40bdf45bff196131b65fc17be33d566af722" },
+  { name = "tokenizer.json", url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/clip-xlmr-b32-tokenizer.json", size = 9096718, sha256 = "a898ea75433890f6610f4e470b8ebeb0c21dce5c8dd61f892eb09eb5919d2e2c" },
+  { name = "LICENSE",        url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/clip-xlmr-b32-LICENSE", size = 1229, sha256 = "4a5b4f13ea4792a8211a69f32d2b460b6d520e57cd23c6301e707c76a6e97a55" },
+  { name = "NOTICE",         url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/clip-xlmr-b32-NOTICE", size = 413, sha256 = "bb7d0e2535bb63a5aa708b4c4fb0532d255fa8a8e559133ab16ed8ddb2e2531b" },
 ]
 
 [[model]]
@@ -32,11 +30,11 @@ memory_estimate_mib = 1200
 profiles = ["quality"]
 source = "https://huggingface.co/google/siglip2-base-patch16-224/tree/75de2d55ec2d0b4efc50b3e9ad70dba96a7b2fa2"
 files = [
-  { name = "visual.onnx",    url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/siglip2-b16-visual.onnx", size = 1, sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
-  { name = "textual.onnx",   url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/siglip2-b16-textual.onnx", size = 1, sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
-  { name = "tokenizer.json", url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/siglip2-b16-tokenizer.json", size = 1, sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
-  { name = "LICENSE",        url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/siglip2-b16-LICENSE", size = 1, sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
-  { name = "NOTICE",         url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/siglip2-b16-NOTICE", size = 1, sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
+  { name = "visual.onnx",    url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/siglip2-b16-visual.onnx", size = 371783477, sha256 = "7beaccf98755b3e3c950129ea94918e7937bf42ffd86119fb07f789daf58da67" },
+  { name = "textual.onnx",   url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/siglip2-b16-textual.onnx", size = 283104919, sha256 = "3ded28ee8dc1e54fc4bb3f750c92eb4d9a8d270a89af1dd024f45f2ec20e45a7" },
+  { name = "tokenizer.json", url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/siglip2-b16-tokenizer.json", size = 34363039, sha256 = "cb9140fae3ac5122c972d37adf83e1248471a38147ad76f8215c8872c6fd8322" },
+  { name = "LICENSE",        url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/siglip2-b16-LICENSE", size = 11356, sha256 = "43070e2d4e532684de521b885f385d0841030efa2b1a20bafb76133a5e1379c1" },
+  { name = "NOTICE",         url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/siglip2-b16-NOTICE", size = 398, sha256 = "eecf6968eaff06db2a8e8d17bed077611b4b86c304599cb019bfacc15d651cc9" },
 ]
 
 [[model]]
@@ -50,10 +48,10 @@ profiles = ["default"]
 source = "https://github.com/opencv/opencv_zoo/tree/48b10fa505aeb51fbd127fc60a5c660040e823b7"
 index_name = "ml_faces_hnsw_sface"
 files = [
-  { name = "detector.onnx",         url = "https://media.githubusercontent.com/media/opencv/opencv_zoo/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_detection_yunet/face_detection_yunet_2023mar.onnx", size = 1, sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
-  { name = "recognizer.onnx",       url = "https://media.githubusercontent.com/media/opencv/opencv_zoo/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_recognition_sface/face_recognition_sface_2021dec.onnx", size = 1, sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
-  { name = "detector-LICENSE",      url = "https://raw.githubusercontent.com/opencv/opencv_zoo/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_detection_yunet/LICENSE", size = 1, sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
-  { name = "recognizer-LICENSE",    url = "https://raw.githubusercontent.com/opencv/opencv_zoo/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_recognition_sface/LICENSE", size = 1, sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
+  { name = "detector.onnx",         url = "https://media.githubusercontent.com/media/opencv/opencv_zoo/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_detection_yunet/face_detection_yunet_2023mar.onnx", size = 232589, sha256 = "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4" },
+  { name = "recognizer.onnx",       url = "https://media.githubusercontent.com/media/opencv/opencv_zoo/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_recognition_sface/face_recognition_sface_2021dec.onnx", size = 38696353, sha256 = "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79" },
+  { name = "detector-LICENSE",      url = "https://raw.githubusercontent.com/opencv/opencv_zoo/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_detection_yunet/LICENSE", size = 1085, sha256 = "c83b8120c50ccbd4c4f96edf53141bdd566ebb8f8e9227e415326aa1b1aba958" },
+  { name = "recognizer-LICENSE",    url = "https://raw.githubusercontent.com/opencv/opencv_zoo/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_recognition_sface/LICENSE", size = 11358, sha256 = "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30" },
 ]
 
 [model.thresholds]
@@ -75,10 +73,10 @@ profiles = ["quality"]
 source = "https://huggingface.co/fal/AuraFace-v1/tree/af6d057c9b0ec4071d4c49c80e3539258798b609"
 index_name = "ml_faces_hnsw_auraface"
 files = [
-  { name = "detector.onnx",      url = "https://media.githubusercontent.com/media/opencv/opencv_zoo/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_detection_yunet/face_detection_yunet_2023mar.onnx", size = 1, sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
-  { name = "recognizer.onnx",    url = "https://huggingface.co/fal/AuraFace-v1/resolve/af6d057c9b0ec4071d4c49c80e3539258798b609/glintr100.onnx", size = 1, sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
-  { name = "detector-LICENSE",   url = "https://raw.githubusercontent.com/opencv/opencv_zoo/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_detection_yunet/LICENSE", size = 1, sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
-  { name = "recognizer-LICENSE", url = "https://huggingface.co/fal/AuraFace-v1/resolve/af6d057c9b0ec4071d4c49c80e3539258798b609/LICENSE.md", size = 1, sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
+  { name = "detector.onnx",      url = "https://media.githubusercontent.com/media/opencv/opencv_zoo/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_detection_yunet/face_detection_yunet_2023mar.onnx", size = 232589, sha256 = "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4" },
+  { name = "recognizer.onnx",    url = "https://huggingface.co/fal/AuraFace-v1/resolve/af6d057c9b0ec4071d4c49c80e3539258798b609/glintr100.onnx", size = 260694151, sha256 = "a7933ea5330113b01c9b60351d8f4c33003f145d8470ac5f0e52ee2effe25c60" },
+  { name = "detector-LICENSE",   url = "https://raw.githubusercontent.com/opencv/opencv_zoo/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_detection_yunet/LICENSE", size = 1085, sha256 = "c83b8120c50ccbd4c4f96edf53141bdd566ebb8f8e9227e415326aa1b1aba958" },
+  { name = "recognizer-LICENSE", url = "https://huggingface.co/fal/AuraFace-v1/resolve/af6d057c9b0ec4071d4c49c80e3539258798b609/LICENSE.md", size = 12624, sha256 = "609e2cb599f84aaa41d8ef29d8fdb04d164fab22e8d9292ca34a599d0f56a338" },
 ]
 
 [model.thresholds]

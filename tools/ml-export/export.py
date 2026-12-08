@@ -253,10 +253,16 @@ def write_licenses(work, output):
     shutil.copyfile(work / "siglip-LICENSE", output / "siglip2-b16-LICENSE")
     for model, key in (("clip-xlmr-b32", "clip"), ("siglip2-b16", "siglip")):
         source = SOURCES[key]
+        license_source = SOURCES["open_clip_license" if key == "clip" else "siglip_license"]
+        license_url = (
+            f"https://raw.githubusercontent.com/{license_source['repo']}/"
+            f"{license_source['revision']}/LICENSE"
+        )
         notice = (
             f"{model} model weights\n"
             f"Source: https://huggingface.co/{source['repo']}/tree/{source['revision']}\n"
-            f"License: {source['license']}\n"
+            f"Weight license per model card: {source['license']}\n"
+            f"Bundled LICENSE text source: {license_url}\n"
             f"Exporter: tools/ml-export/export.py, ONNX opset {ONNX_OPSET}\n"
             f"Text tower quantization: {TEXT_QUANTIZATION}\n"
         )

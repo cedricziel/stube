@@ -384,6 +384,32 @@ mod tests {
     }
 
     #[test]
+    fn production_models_have_published_sizes_and_digests() {
+        let catalog = Catalog::embedded().unwrap();
+        let placeholder = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+
+        for model in catalog
+            .models
+            .iter()
+            .filter(|model| !model.key.id().starts_with("test-tiny-"))
+        {
+            for file in &model.files {
+                assert!(
+                    file.size > 1,
+                    "{}:{} still has a placeholder size",
+                    model.key,
+                    file.name
+                );
+                assert_ne!(
+                    file.sha256, placeholder,
+                    "{}:{} still has a placeholder digest",
+                    model.key, file.name
+                );
+            }
+        }
+    }
+
+    #[test]
     fn model_key_rejects_missing_version() {
         let error = "clip-xlmr-b32".parse::<ModelKey>().unwrap_err();
 
