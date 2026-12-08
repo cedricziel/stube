@@ -1,0 +1,35 @@
+## ADDED Requirements
+
+### Requirement: Direct local preview
+Files SHALL open authorized supported images, audio and video independently of indexing, with ranged audio/video delivery and native controls.
+
+#### Scenario: Large home video
+- **WHEN** a signed-in user opens a supported video larger than 64 MiB and seeks
+- **THEN** playback uses partial content responses and resumes at the selected time without buffering the whole file first
+
+#### Scenario: Photo before indexing
+- **WHEN** a user opens a readable supported image before Photos ingestion
+- **THEN** Files displays the image directly
+
+#### Scenario: Access denied
+- **WHEN** the current access context cannot read the object
+- **THEN** the existing content authorization response conceals or denies access and returns no media bytes
+
+### Requirement: Receiver handoff
+Clients SHALL offer supported Google Cast and AirPlay receivers and preserve item-scoped authorization when handing off media.
+
+#### Scenario: Start and stop
+- **WHEN** a user selects a compatible receiver for a readable item
+- **THEN** the receiver can display the image or play and seek the media within its authorized lifetime and stopping ends its grant
+
+#### Scenario: Revoked or expired access
+- **WHEN** a receiver requests bytes after revocation, expiry or loss of source permission
+- **THEN** the receiver endpoint returns HTTP 404 with the existing not-found problem type and no media bytes
+
+#### Scenario: Retry and tool parity
+- **WHEN** the same principal retries issuance with the same Idempotency-Key through the API or equivalent MCP tool
+- **THEN** only one live grant is created and both surfaces enforce the same source permission
+
+#### Scenario: No receiver
+- **WHEN** discovery is unsupported or the receiver cannot reach Stube
+- **THEN** the user can continue playback locally
