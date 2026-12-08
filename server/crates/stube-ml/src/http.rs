@@ -86,42 +86,15 @@ async fn models(State(app): State<Arc<App>>) -> Json<Models> {
     Json(app.models.models())
 }
 
-async fn image_embeddings(State(app): State<Arc<App>>, mut multipart: Multipart) -> Response {
-    let mut model_key = None;
-    let mut images = Vec::new();
-    loop {
-        let Ok(next) = multipart.next_field().await else {
-            return validation_problem("/", "malformed multipart body");
-        };
-        let Some(field) = next else { break };
-        match field.name() {
-            Some("model") => {
-                let Ok(value) = field.text().await else {
-                    return validation_problem("/model", "model must be text");
-                };
-                if model_key.replace(value.parse::<ModelKey>()).is_some() {
-                    return validation_problem("/model", "model must appear once");
-                }
-            }
-            Some("image") => {
-                match field.bytes().await {
-                    Ok(bytes) => images.push(bytes),
-                    Err(_) => images.push(axum::body::Bytes::new()),
-                }
-                if images.len() > MAX_BATCH {
-                    let mut body =
-                        problem(WorkerProblem::BatchTooLarge, StatusCode::PAYLOAD_TOO_LARGE);
-                    body.max_batch = Some(MAX_BATCH);
-                    return problem_response(body, StatusCode::PAYLOAD_TOO_LARGE);
-                }
-            }
-            Some(_) => return validation_problem("/", "unexpected multipart field"),
-            None => return validation_problem("/", "multipart field has no name"),
-        }
-    }
-    let Some(Ok(key)) = model_key else {
+async fn image_embeddings(State(app): State<Arc<App>>, multipart: Multipart) -> Response {
+    let form = match parse_image_form(multipart).await {
+        Ok(form) => form,
+        Err(response) => return response,
+    };
+    let Some(key) = form.model.and_then(|model| model.parse::<ModelKey>().ok()) else {
         return validation_problem("/model", "model must be a catalog key");
     };
+    let images = form.images;
     if images.is_empty() {
         return validation_problem("/image", "at least one image is required");
     }
@@ -141,6 +114,12 @@ async fn image_embeddings(State(app): State<Arc<App>>, mut multipart: Multipart)
     };
     let mut results = Vec::with_capacity(images.len());
     for bytes in images {
+        let Some(bytes) = bytes else {
+            results.push(ImageResult::Failed {
+                error: WireImageError::TooLarge,
+            });
+            continue;
+        };
         let result = match inference.image(&key, &bytes) {
             Ok(embedding) => ImageResult::Embedding { embedding },
             Err(InferenceError::Image(
@@ -174,6 +153,86 @@ async fn image_embeddings(State(app): State<Arc<App>>, mut multipart: Multipart)
         results,
     })
     .into_response()
+}
+
+struct ImageForm {
+    model: Option<String>,
+    images: Vec<Option<axum::body::Bytes>>,
+}
+
+async fn parse_image_form(mut multipart: Multipart) -> Result<ImageForm, Response> {
+    let mut model = None;
+    let mut images = Vec::new();
+    loop {
+        let Ok(next) = multipart.next_field().await else {
+            return Err(validation_problem("/", "malformed multipart body"));
+        };
+        let Some(mut field) = next else { break };
+        match field.name() {
+            Some("model") => {
+                if model.is_some() {
+                    return Err(validation_problem("/model", "model must appear once"));
+                }
+                model = Some(read_model_field(&mut field).await?);
+            }
+            Some("image") => {
+                images.push(read_image_field(&mut field).await?);
+                if images.len() > MAX_BATCH {
+                    let mut body =
+                        problem(WorkerProblem::BatchTooLarge, StatusCode::PAYLOAD_TOO_LARGE);
+                    body.max_batch = Some(MAX_BATCH);
+                    return Err(problem_response(body, StatusCode::PAYLOAD_TOO_LARGE));
+                }
+            }
+            Some(_) => return Err(validation_problem("/", "unexpected multipart field")),
+            None => return Err(validation_problem("/", "multipart field has no name")),
+        }
+    }
+    Ok(ImageForm { model, images })
+}
+
+async fn read_model_field(
+    field: &mut axum::extract::multipart::Field<'_>,
+) -> Result<String, Response> {
+    let mut value = Vec::new();
+    loop {
+        let chunk = match field.chunk().await {
+            Ok(Some(chunk)) => chunk,
+            Ok(None) => break,
+            Err(_) => return Err(validation_problem("/model", "model must be text")),
+        };
+        if value.len() + chunk.len() > MAX_MODEL_FIELD_BYTES {
+            return Err(validation_problem("/model", "model key is too long"));
+        }
+        value.extend_from_slice(&chunk);
+    }
+    String::from_utf8(value).map_err(|_| validation_problem("/model", "model must be text"))
+}
+
+async fn read_image_field(
+    field: &mut axum::extract::multipart::Field<'_>,
+) -> Result<Option<axum::body::Bytes>, Response> {
+    let mut bytes = Vec::new();
+    let mut too_large = false;
+    loop {
+        let chunk = match field.chunk().await {
+            Ok(Some(chunk)) => chunk,
+            Ok(None) => break,
+            Err(_) => {
+                return Err(validation_problem("/image", "multipart image is malformed"));
+            }
+        };
+        if too_large {
+            continue;
+        }
+        if bytes.len() + chunk.len() > crate::preprocess::MAX_IMAGE_BYTES {
+            bytes.clear();
+            too_large = true;
+        } else {
+            bytes.extend_from_slice(&chunk);
+        }
+    }
+    Ok((!too_large).then(|| axum::body::Bytes::from(bytes)))
 }
 
 async fn text_embeddings(
@@ -227,6 +286,7 @@ async fn text_embeddings(
 }
 
 const MAX_BATCH: usize = 16;
+const MAX_MODEL_FIELD_BYTES: usize = 256;
 
 fn validation_problem(pointer: &str, detail: &str) -> Response {
     let mut response = (
