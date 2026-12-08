@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use common::{Done, Fixture, FnHandler};
 use stube_jobs::KindRegistry;
-use stube_jobs::runner::{finish, run_queue};
+use stube_jobs::runner::{Running, finish, run_queue};
 use stube_sdk::HouseholdId;
 use stube_sdk::jobs::{EnqueueRequest, ErrorCode, JobError, JobId, JobKind, JobOutcome, Jobs};
 use tokio::sync::watch;
@@ -102,6 +102,7 @@ async fn cancel_running_job_ends_cancelled_within_one_heartbeat() {
         stube_jobs::metrics::JobMetrics::default(),
         "default".into(),
         1,
+        Arc::new(Running::default()),
         stopped,
     ));
     while fx.job(id).await.0 != "running" {

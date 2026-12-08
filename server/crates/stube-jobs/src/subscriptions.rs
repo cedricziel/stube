@@ -397,7 +397,46 @@ pub async fn module_enabled(
 #[cfg(test)]
 mod tests {
     use super::validate_backfill_sources;
+    use std::sync::Arc;
+
+    use super::Subscriptions;
+
+    use stube_sdk::events::{DeliveryTx, EventEnvelope, EventHandler, EventSubscriber};
+    use stube_sdk::jobs::ErrorCode;
     use stube_sdk::pattern::TypePattern;
+
+    /// A subscriber that does nothing; the tests here never deliver.
+    #[derive(Debug)]
+    struct Noop;
+
+    impl EventHandler for Noop {
+        fn handle<'a>(
+            &'a self,
+            _tx: &'a mut DeliveryTx,
+            _ev: &'a EventEnvelope,
+        ) -> stube_sdk::BoxFuture<'a, Result<(), ErrorCode>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    #[test]
+    fn default_off_marks_a_module_for_households_without_a_choice() {
+        let mut subscriptions = Subscriptions::new();
+        subscriptions
+            .register(
+                "files",
+                EventSubscriber::new("files.indexer", ["dev.stube.files.**"], Arc::new(Noop)),
+            )
+            .unwrap();
+        assert!(subscriptions.get("files.indexer").unwrap().default_enabled);
+
+        subscriptions.default_off("files");
+        assert!(!subscriptions.get("files.indexer").unwrap().default_enabled);
+        assert_eq!(
+            subscriptions.default_off_modules().collect::<Vec<_>>(),
+            ["files"]
+        );
+    }
 
     #[test]
     fn backfill_subscriber_without_snapshot_source_rejected() {

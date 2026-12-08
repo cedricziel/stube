@@ -3,8 +3,10 @@
 //! `(id, claim_token)`, so a stale attempt can never complete or fail a job another claim
 //! owns, even in the same process.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use sqlx::PgConnection;
@@ -200,6 +202,140 @@ impl From<Problem> for RecordError {
 /// The longest delay a handler may ask for in `Retry { after }`.
 pub const MAX_RETRY_DELAY: Duration = Duration::from_secs(24 * 3600);
 
+/// The attempts one process runs, so its shutdown can cancel them and hand what is still
+/// running back to `pending` (D5).
+#[derive(Debug)]
+pub struct Running {
+    state: Mutex<State>,
+    /// The attempts still running, so a shutdown can wait for them.
+    live: watch::Sender<usize>,
+}
+
+#[derive(Debug, Default)]
+struct State {
+    /// The cancellation channel of every attempt this process claimed, by claim token.
+    /// Entries stay after their attempt ends: the shutdown's update is fenced on the
+    /// token and `state = 'running'`, so a finished attempt is simply not matched.
+    claims: BTreeMap<Uuid, watch::Sender<bool>>,
+    /// The subset of `claims` still running.
+    live: BTreeSet<Uuid>,
+    shutting_down: bool,
+}
+
+impl Default for Running {
+    fn default() -> Self {
+        let (live, _) = watch::channel(0);
+        Self {
+            state: Mutex::default(),
+            live,
+        }
+    }
+}
+
+impl Running {
+    /// Registers attempt `token` and returns the channel its `cancelled()` fires on. A
+    /// claim made while shutting down is cancelled at once. Call this before spawning the
+    /// attempt, so a shutdown that runs meanwhile already knows about it.
+    pub fn begin(&self, token: Uuid) -> watch::Receiver<bool> {
+        let (cancel, cancelled) = watch::channel(false);
+        let live = {
+            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            if state.shutting_down {
+                cancel.send_replace(true);
+            }
+            state.claims.insert(token, cancel);
+            state.live.insert(token);
+            state.live.len()
+        };
+        let _ = self.live.send_replace(live);
+        cancelled
+    }
+
+    /// Attempt `token` ended.
+    pub fn finish(&self, token: Uuid) {
+        let live = {
+            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            state.live.remove(&token);
+            state.live.len()
+        };
+        let _ = self.live.send_replace(live);
+    }
+
+    /// Fires `cancelled()` for attempt `token`, so its handler stops early.
+    pub fn cancel(&self, token: Uuid) {
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(cancel) = state.claims.get(&token) {
+            cancel.send_replace(true);
+        }
+    }
+
+    /// Fires `cancelled()` for every running attempt and for every attempt this process
+    /// claims from now on.
+    pub fn cancel_all(&self) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.shutting_down = true;
+        for cancel in state.claims.values() {
+            cancel.send_replace(true);
+        }
+    }
+
+    /// Every claim token this process made, running or not.
+    #[must_use]
+    pub fn tokens(&self) -> Vec<Uuid> {
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.claims.keys().copied().collect()
+    }
+
+    /// Resolves once no attempt is running. A new attempt starts the wait again.
+    pub async fn wait_idle(&self) {
+        let mut live = self.live.subscribe();
+        let _ = live.wait_for(|live| *live == 0).await;
+    }
+}
+
+/// Returns the attempts `tokens` to `pending`, undoing the claim's attempt increment and
+/// clearing the claim token, so a stale attempt cannot complete the job (D5). Attempts
+/// that ended or moved on meanwhile do not match.
+///
+/// # Errors
+///
+/// The database failed.
+pub async fn return_unfinished(db: &Db, tokens: &[Uuid]) -> Result<u64, stube_db::DbError> {
+    if tokens.is_empty() {
+        return Ok(0);
+    }
+    let mut tx = db.instance_tx().await?;
+    let returned = sqlx::query(
+        "UPDATE core.jobs SET state = 'pending', attempt = greatest(attempt - 1, 0), \
+                claim_token = NULL, lease_expires_at = NULL, updated_at = now() \
+         WHERE claim_token = ANY($1) AND state = 'running'",
+    )
+    .bind(tokens)
+    .execute(tx.conn())
+    .await?;
+    tx.commit().await?;
+    Ok(returned.rows_affected())
+}
+
+/// Deregisters an attempt when its task ends, however it ends, so a shutdown never waits
+/// for a finished handler.
+struct Claim {
+    running: Arc<Running>,
+    token: Uuid,
+}
+
+impl Claim {
+    fn tracked(running: Arc<Running>, token: Uuid) -> Self {
+        Self { running, token }
+    }
+}
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        self.running.finish(self.token);
+    }
+}
+
 /// The delay before the next attempt after failed attempt `attempt` (D5): the handler's
 /// `after` (at most [`MAX_RETRY_DELAY`]) or `min(1 h, 10 s · 2^(attempt − 1))`, times a
 /// jitter factor `0.5 + unit / 2` for `unit` in `[0, 1)`, so retries of a burst spread out.
@@ -287,14 +423,21 @@ impl JobControl for Control {
 /// Runs one claimed attempt to its end: calls the handler, heartbeats every
 /// `lease / 3`, and records the outcome fenced on the claim token. When a heartbeat
 /// finds the claim lost, `cancelled()` fires and the outcome is dropped.
-pub async fn run_claimed(db: Db, registry: Arc<KindRegistry>, metrics: JobMetrics, job: Claimed) {
+pub async fn run_claimed(
+    db: Db,
+    registry: Arc<KindRegistry>,
+    metrics: JobMetrics,
+    job: Claimed,
+    cancelled: watch::Receiver<bool>,
+    running: Arc<Running>,
+) {
+    let _claim = Claim::tracked(Arc::clone(&running), job.claim_token);
     let Some(info) = registry.get(&job.kind) else {
         // The claim only takes known kinds.
         tracing::error!(job.id = %job.id, kind = %job.kind, "claimed a job without a handler");
         return;
     };
     let lease = info.kind.lease;
-    let (cancel, cancelled) = watch::channel(false);
     let completed = Arc::new(AtomicBool::new(false));
     let control = Arc::new(Control {
         id: job.id,
@@ -332,7 +475,7 @@ pub async fn run_claimed(db: Db, registry: Arc<KindRegistry>, metrics: JobMetric
                     Ok(Some(cancel_requested)) => {
                         last_beat = tokio::time::Instant::now();
                         if cancel_requested {
-                            cancel.send_replace(true);
+                            running.cancel(job.claim_token);
                         }
                         false
                     }
@@ -347,7 +490,7 @@ pub async fn run_claimed(db: Db, registry: Arc<KindRegistry>, metrics: JobMetric
                 if lost {
                     metrics.record_run(&job.kind, "lost");
                     tracing::warn!(job.id = %job.id, "job lease lost; dropping its outcome");
-                    cancel.send_replace(true);
+                    running.cancel(job.claim_token);
                     handler.abort();
                     return;
                 }
@@ -377,6 +520,7 @@ pub async fn run_queue(
     metrics: JobMetrics,
     queue: String,
     concurrency: usize,
+    running: Arc<Running>,
     mut stop: watch::Receiver<bool>,
 ) {
     let permits = Arc::new(Semaphore::new(concurrency));
@@ -406,8 +550,11 @@ pub async fn run_queue(
             let db = db.clone();
             let registry = Arc::clone(&registry);
             let metrics = metrics.clone();
+            // Before spawning: a shutdown that runs meanwhile must know the attempt.
+            let cancelled = running.begin(job.claim_token);
+            let running = Arc::clone(&running);
             tokio::spawn(async move {
-                run_claimed(db, registry, metrics, job).await;
+                run_claimed(db, registry, metrics, job, cancelled, running).await;
                 drop(permit);
             });
         }

@@ -16,6 +16,7 @@ pub mod settings;
 pub mod startup;
 pub mod telemetry;
 mod verifiers;
+pub mod worker;
 
 use std::any::Any;
 
@@ -130,6 +131,28 @@ pub(crate) fn with_problem_handling(router: Router) -> Router {
 /// secrets redacted.
 fn internal_problem_for_panic(_panic: Box<dyn Any + Send + 'static>) -> Response {
     Problem::core(CoreProblem::Internal).into_response()
+}
+
+/// Completes on SIGINT or SIGTERM, which the server and `stube worker` both stop on.
+pub async fn shutdown_signal() {
+    let ctrl_c = tokio::signal::ctrl_c();
+    #[cfg(unix)]
+    {
+        let Ok(mut term) =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        else {
+            let _ = ctrl_c.await;
+            return;
+        };
+        tokio::select! {
+            _ = ctrl_c => {}
+            _ = term.recv() => {}
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = ctrl_c.await;
+    }
 }
 
 /// Replaces the default panic hook, which prints the panic message to stderr, with one

@@ -109,6 +109,69 @@ impl fmt::Debug for Loaded {
     }
 }
 
+/// What a process needs from a resolved configuration when it starts no modules of its
+/// own, such as `stube worker` (D11).
+impl Loaded {
+    /// The `[jobs]` section.
+    #[must_use]
+    pub fn jobs(&self) -> &stube_jobs::config::JobsConfig {
+        &self.jobs
+    }
+
+    /// Every job kind the compiled-in modules declare.
+    #[must_use]
+    pub fn kinds(&self) -> &Arc<stube_jobs::KindRegistry> {
+        &self.kinds
+    }
+
+    /// Every declared event subscriber.
+    #[must_use]
+    pub fn subscriptions(&self) -> Arc<stube_jobs::subscriptions::Subscriptions> {
+        Arc::clone(&self.subscriptions)
+    }
+
+    /// The migrations of every enabled module, in startup order.
+    ///
+    /// # Errors
+    ///
+    /// Modules that do not fit together; [`load`] refused those first.
+    pub fn module_migrations(&self) -> Result<Vec<MigrationSource>, stube_sdk::RegistryError> {
+        let order = self.registry.resolve(&self.modules_config)?;
+        Ok(module_migrations(&order))
+    }
+}
+
+/// Loads the configuration and starts telemetry: what the server and `stube worker` do
+/// before serving, so their logs, traces and metrics look alike.
+///
+/// # Errors
+///
+/// An invalid configuration or modules that do not fit together, or a tracing subscriber
+/// that is already installed.
+pub fn prepare(
+    sources: &Sources,
+    modules: Vec<Box<dyn Module>>,
+) -> Result<(Loaded, crate::telemetry::Telemetry), PrepareError> {
+    let mut loaded = load(sources, modules)?;
+    let telemetry = crate::telemetry::Telemetry::install(
+        &loaded.core.observability,
+        crate::telemetry::Redactor::new(std::mem::take(&mut loaded.secrets)),
+    )?;
+    Ok((loaded, telemetry))
+}
+
+/// Why a process stopped before it bound a listener.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum PrepareError {
+    /// The configuration or the modules are invalid.
+    #[error(transparent)]
+    Load(#[from] LoadError),
+    /// A tracing subscriber is already installed.
+    #[error("{0}")]
+    Telemetry(#[from] tracing_subscriber::util::TryInitError),
+}
+
 /// Why the configuration or the set of modules cannot be served; reported before
 /// anything is bound.
 #[derive(Debug, thiserror::Error)]
@@ -226,6 +289,12 @@ pub fn load(sources: &Sources, modules: Vec<Box<dyn Module>>) -> Result<Loaded, 
     };
     let subscriptions = subscriptions(&collected.contributions, &registry)?;
     let kinds = Arc::new(kind_registry(&collected.contributions, &registry));
+    jobs.validate_queues(kinds.queues())
+        .map_err(|error| ConfigError::Invalid {
+            origin: config.origin(&error.key, None),
+            key: error.key,
+            reason: error.reason.to_owned(),
+        })?;
     // The table's own checks across kinds: a well-known claim needs a protocol route.
     let table = stube_gateway::RouteTable::build(&collected.contributions)
         .map_err(LoadError::Contributions)?;
@@ -799,6 +868,7 @@ pub async fn serve(
         &modules_config,
         &metrics,
         engines,
+        kinds,
         Arc::new(scratch),
         schemas,
         &search_config,
@@ -856,7 +926,7 @@ pub async fn serve(
     // The job and event loops (D5, D11): every queue configured `run_in = "serve"`.
     let jobs = stube_jobs::runtime::Runtime::start(
         services.db.clone(),
-        &kinds,
+        &services.kind_registry,
         subscriptions,
         &services.metrics,
         &jobs_config,
@@ -868,8 +938,9 @@ pub async fn serve(
     }
 
     stopped().await;
-    // Stop claiming before the pool closes; running attempts keep their leases.
-    drop(jobs);
+    // Before the pool closes: stop claiming, cancel the handlers, and hand what is still
+    // running back to `pending` within the configured grace (D5).
+    jobs.shutdown(jobs_config.shutdown_grace).await;
     let outcome = finish(server, &abort, core.server.shutdown_timeout).await;
     stop_modules(&started).await;
     drop((identity, sweepers));
@@ -1292,14 +1363,14 @@ impl tower::Service<axum::extract::Request> for LateRouter {
 
 /// The admin listener: `/metrics`, `/healthz` and `/readyz` from the start, without the
 /// readiness gate.
-struct Admin {
+pub(crate) struct Admin {
     stop: tokio::sync::watch::Sender<bool>,
     task: tokio::task::JoinHandle<std::io::Result<()>>,
 }
 
 impl Admin {
     /// Binds and serves it, unless `observability.admin_enabled` is off.
-    async fn bind(
+    pub(crate) async fn bind(
         core: &CoreConfig,
         metrics: &Arc<Metrics>,
         health: &Arc<Health>,
@@ -1322,7 +1393,7 @@ impl Admin {
     }
 
     /// Stops it gracefully and waits for it.
-    async fn shutdown(admin: Option<Self>) {
+    pub(crate) async fn shutdown(admin: Option<Self>) {
         if let Some(admin) = admin {
             let _ = admin.stop.send(true);
             let _ = admin.task.await;

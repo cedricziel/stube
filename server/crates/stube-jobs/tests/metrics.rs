@@ -7,7 +7,7 @@ use std::sync::Arc;
 use common::{Done, Fixture, FnHandler};
 use stube_jobs::KindRegistry;
 use stube_jobs::metrics::JobMetrics;
-use stube_jobs::runner::run_claimed;
+use stube_jobs::runner::{Running, run_claimed};
 use stube_sdk::SharedMetrics;
 use stube_sdk::jobs::{ErrorCode, JobKind, JobOutcome};
 
@@ -40,11 +40,15 @@ async fn job_run_increments_runs_total_with_outcome_label() {
 
     for job in fx.claim("default", 2).await {
         metrics.observe_claim("default", job.waited);
+        let running = Arc::new(Running::default());
+        let cancelled = running.begin(job.claim_token);
         run_claimed(
             fx.db().clone(),
             Arc::clone(&fx.registry),
             metrics.clone(),
             job,
+            cancelled,
+            running,
         )
         .await;
     }

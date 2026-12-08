@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use common::{Done, Fixture, FnHandler};
 use stube_db::ModuleTxSource;
-use stube_jobs::runner::{finish, heartbeat, run_claimed, run_queue};
+use stube_jobs::runner::{Running, finish, heartbeat, run_claimed, run_queue};
 use stube_jobs::{KindRegistry, ModuleJobs};
 use stube_sdk::jobs::{EnqueueRequest, JobError, JobKind, JobOutcome, Jobs};
 use stube_sdk::scope::TxSource;
@@ -88,6 +88,7 @@ async fn heartbeat_keeps_long_job_leased() {
         stube_jobs::metrics::JobMetrics::default(),
         "default".into(),
         2,
+        Arc::new(Running::default()),
         stopped,
     ));
 
@@ -163,11 +164,17 @@ async fn complete_in_commits_result_and_success_atomically() {
     let id = fx.pending("files", a, "files.chain").await;
     let job = fx.claim("default", 1).await.remove(0);
 
+    let running = Arc::new(Running::default());
+
+    let cancelled = running.begin(job.claim_token);
+
     run_claimed(
         fx.db().clone(),
         Arc::clone(&fx.registry),
         stube_jobs::metrics::JobMetrics::default(),
         job,
+        cancelled,
+        running,
     )
     .await;
 
@@ -195,11 +202,15 @@ async fn complete_in_after_lost_lease_rolls_back_handler_tx() {
     let a = fx.household("A").await;
     let id = fx.pending("files", a, "files.chain").await;
     let job = fx.claim("default", 1).await.remove(0);
+    let running = Arc::new(Running::default());
+    let cancelled = running.begin(job.claim_token);
     let run = tokio::spawn(run_claimed(
         fx.db().clone(),
         Arc::clone(&fx.registry),
         stube_jobs::metrics::JobMetrics::default(),
         job,
+        cancelled,
+        running,
     ));
 
     // Another claim takes the job over before the handler finishes.
@@ -314,6 +325,7 @@ async fn claim_loop_ends_when_stop_sender_is_dropped() {
         stube_jobs::metrics::JobMetrics::default(),
         "default".into(),
         1,
+        Arc::new(Running::default()),
         stopped,
     ));
     tokio::time::sleep(Duration::from_millis(200)).await;

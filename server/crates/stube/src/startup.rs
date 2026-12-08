@@ -124,6 +124,12 @@ impl Health {
         })))
     }
 
+    /// The schema is current: the server migrated it, or a worker found it already
+    /// applied.
+    pub(crate) fn migrations_current(&self) {
+        self.migrations_applied.store(true, Ordering::Release);
+    }
+
     /// The database, once startup created the pool.
     #[must_use]
     pub fn db(&self) -> Option<&Db> {
@@ -241,31 +247,11 @@ pub async fn start(
     module_sources: Vec<migrate::MigrationSource>,
     blobs: &stube_blobs::BlobsConfig,
 ) -> Result<Started, StartupError> {
-    let settings = DbSettings {
-        url: core.database_url.expose().to_owned(),
-        max_connections: core.database.max_connections,
-        acquire_timeout: core.database.connect_timeout,
-    };
-    let db = Db::connect_lazy(&settings)?;
-    let _ = health.db.set(db.clone());
-    wait_for_database(&db, core.database.connect_timeout).await?;
-    invariants::check_role(&db).await?;
-    let mut sources = vec![
-        stube_db::core_migrations(),
-        stube_identity::migrations(),
-        // After identity: `core.web_sessions` references `core.accounts`.
-        stube_web::migrations(),
-        // After identity: its hooks attach to `core.memberships`.
-        stube_authz::migrations(),
-        stube_jobs::migrations(),
-        stube_search::migrations(),
-        stube_gateway::migrations(),
-        stube_blobs::migrations(),
-        stube_mcp::migrations(),
-    ];
+    let db = connect(core, health).await?;
+    let mut sources = core_migration_sources();
     sources.extend(module_sources);
     migrate::migrate(&db, &sources).await?;
-    health.migrations_applied.store(true, Ordering::Release);
+    health.migrations_current();
     invariants::check_schema(&db).await?;
 
     let data_dir = &core.server.data_dir;
@@ -283,6 +269,65 @@ pub async fn start(
         db,
         sealer: stube_db::sealer::PgSealer::new(ring),
     })
+}
+
+/// Connects to the database of `core` and waits for it, without migrating anything.
+///
+/// # Errors
+///
+/// The pool cannot be created, the database did not answer within
+/// `database.connect_timeout`, or its role is unsafe.
+pub async fn connect(core: &CoreConfig, health: &Health) -> Result<Db, StartupError> {
+    let settings = DbSettings {
+        url: core.database_url.expose().to_owned(),
+        max_connections: core.database.max_connections,
+        acquire_timeout: core.database.connect_timeout,
+    };
+    let db = Db::connect_lazy(&settings)?;
+    let _ = health.db.set(db.clone());
+    wait_for_database(&db, core.database.connect_timeout).await?;
+    invariants::check_role(&db).await?;
+    Ok(db)
+}
+
+/// The migrations the core crates own, in application order.
+fn core_migration_sources() -> Vec<migrate::MigrationSource> {
+    vec![
+        stube_db::core_migrations(),
+        stube_identity::migrations(),
+        // After identity: `core.web_sessions` references `core.accounts`.
+        stube_web::migrations(),
+        // After identity: its hooks attach to `core.memberships`.
+        stube_authz::migrations(),
+        stube_jobs::migrations(),
+        stube_search::migrations(),
+        stube_gateway::migrations(),
+        stube_blobs::migrations(),
+        stube_mcp::migrations(),
+    ]
+}
+
+/// Connects to the database and checks that its schema is current, without migrating it:
+/// the server owns migrations, so a process that does not, such as `stube worker`,
+/// refuses to start while a migration is behind (Migration Plan).
+///
+/// # Errors
+///
+/// [`connect`]'s errors, [`StartupError::Migrate`] for the first pending or mismatched
+/// migration, and [`StartupError::Invariant`] when a table the schema should have is
+/// missing.
+pub async fn connect_current(
+    core: &CoreConfig,
+    health: &Health,
+    module_sources: Vec<migrate::MigrationSource>,
+) -> Result<Db, StartupError> {
+    let db = connect(core, health).await?;
+    let mut sources = core_migration_sources();
+    sources.extend(module_sources);
+    migrate::require_current(&db, &sources).await?;
+    health.migrations_current();
+    invariants::check_schema(&db).await?;
+    Ok(db)
 }
 
 /// What the core part of startup built.

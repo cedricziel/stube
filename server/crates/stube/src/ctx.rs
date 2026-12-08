@@ -108,6 +108,7 @@ pub(crate) fn shared_services(
     modules_config: &ModulesConfig,
     metrics: &crate::metrics::Metrics,
     engines: Engines,
+    kind_registry: Arc<KindRegistry>,
     scratch: Arc<crate::scratch::ScratchRoot>,
     schemas: CompiledSchemas,
     search_config: &stube_search::SearchConfig,
@@ -178,13 +179,6 @@ pub(crate) fn shared_services(
         db.clone(),
         &metrics,
     );
-    let kind_registry = Arc::new(KindRegistry::from_contributions(&contributions, |id| {
-        registry
-            .manifests()
-            .iter()
-            .find(|manifest| manifest.id == id)
-            .is_some_and(|manifest| manifest.default_enabled)
-    }));
     let jobs: Arc<dyn Jobs> = Arc::new(ModuleJobs::new(
         stube_sdk::CORE_ID,
         Arc::clone(&kind_registry),

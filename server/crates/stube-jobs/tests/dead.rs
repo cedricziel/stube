@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use common::{Done, Fixture};
 use stube_jobs::KindRegistry;
-use stube_jobs::runner::{finish, run_claimed};
+use stube_jobs::runner::{Running, finish, run_claimed};
 use stube_sdk::jobs::{ErrorCode, JobId, JobKind, JobOutcome, JobPayload, typed_handler};
 
 async fn outcome_of_one_attempt(fx: &Fixture, outcome: &JobOutcome) {
@@ -108,11 +108,17 @@ async fn invalid_payload_dead_after_one_attempt() {
     let id = fx.pending("files", a, Thumbnail::KIND).await;
     let job = fx.claim("default", 1).await.remove(0);
 
+    let running = Arc::new(Running::default());
+
+    let cancelled = running.begin(job.claim_token);
+
     run_claimed(
         fx.db().clone(),
         Arc::clone(&fx.registry),
         stube_jobs::metrics::JobMetrics::default(),
         job,
+        cancelled,
+        running,
     )
     .await;
 
