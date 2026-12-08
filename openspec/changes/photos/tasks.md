@@ -147,7 +147,8 @@ Requires: api-gateway group 13 ("OpenAPI document (scope `server`)"), api-gatewa
 
 Requires: client-architecture group 4 ("`@stube/sdk`: contract and helpers"), client-architecture group 7 ("`WebBundle` contribution and `stube-web-embed`"), client-architecture group 17 ("Shell implementation of `ModuleContext`").
 
-- [ ] 21.1 Scaffold `server/crates/stube-photos/web` (Svelte 5, Vite, TypeScript, SDK package from the import map) exporting `mount`/`unmount`, using only `ModuleContext` members (`ctx.window.setTitle`, `ctx.objects.open`, `ctx.route`, `ctx.navigate`, …), and embed the built bundle; prove with `web/tests/mount.test.ts` `mounts_and_unmounts_cleanly`, `two_windows_independent`, `sets_title_through_ctx_window`, and `bundle::tests::bundle_served_with_hash`.
+- [x] 21.1a Scaffold `server/crates/stube-photos/web` as a buildable Svelte 5, Vite and TypeScript workspace package, exporting `mount`/`unmount` and using only `ModuleContext`; keep it unregistered until the timeline is ready. Prove with `web/tests/mount.test.ts` `mounts_and_unmounts_cleanly`, `two_windows_independent` and `sets_title_through_ctx_window`.
+- [ ] 21.1b After 21.2, embed the built bundle and register its launcher. Prove with `bundle::tests::bundle_served_with_hash` and a launcher registration test.
 - [ ] 21.2 Implement the timeline (bucket layout, lazy loading, ThumbHash, etag revalidation on focus and events) and the month scrubber with keyboard support; prove with `timeline.test.ts` `lays_out_unloaded_months_from_counts`, `scrub_loads_only_target_and_neighbours`, `event_refreshes_month_by_etag`, `end_and_pageup_move_focus`, and a Playwright test `timeline_scrubs_100k_fixture`.
 
 ## 22. Web UI: viewer, selection and albums (scope `ui`)
