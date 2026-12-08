@@ -1,14 +1,17 @@
 use std::io::{Read, Seek, SeekFrom};
 
 use lofty::{
+    config::ParsingMode,
     config::{GlobalOptions, ParseOptions, apply_global_options},
     file::{AudioFile, FileType, TaggedFileExt},
+    id3::v2::{FrameFlags, SyncTextContentType, SynchronizedTextFrame, TimestampFormat},
     picture::PictureType,
     probe::Probe,
     tag::{ItemKey, Tag, TagType},
 };
 
 const MAX_ALLOCATION: usize = 64 * 1024 * 1024;
+const MAX_METADATA_BYTES: usize = MAX_ALLOCATION / 2;
 const MAX_PICTURE: usize = 20 * 1024 * 1024;
 
 /// Metadata read from an audio container before normalisation.
@@ -100,21 +103,49 @@ pub fn read<R: Read + Seek>(source: &mut R) -> Result<(TrackTags, AudioProps), T
     allocation.allocation_limit(MAX_ALLOCATION);
     apply_global_options(allocation);
     let seekable_input_required = crate::normalise::mp4_moov_after_mdat(source);
-    let options = ParseOptions::new();
     let has_flac_after_id3 = flac_after_id3(source)?;
-    let probe = if has_flac_after_id3 {
-        Probe::new(source).set_file_type(FileType::Flac)
+    let file_start = if has_flac_after_id3 {
+        source.stream_position().map_err(|_| TagReadError)?
     } else {
-        Probe::new(source)
+        source.seek(SeekFrom::Start(0)).map_err(|_| TagReadError)?;
+        0
+    };
+    let synced_lyrics = read_synced_lyrics(source);
+    let mut budgeted = AggregateReader {
+        inner: &mut *source,
+        remaining: MAX_METADATA_BYTES,
+    };
+    budgeted
+        .seek(SeekFrom::Start(file_start))
+        .map_err(|_| TagReadError)?;
+    let probe = if has_flac_after_id3 {
+        Probe::new(&mut budgeted).set_file_type(FileType::Flac)
+    } else {
+        Probe::new(&mut budgeted)
             .guess_file_type()
             .map_err(|_| TagReadError)?
     };
-    let tagged = probe.options(options).read().map_err(|_| TagReadError)?;
-    let tags = extract_tags(tagged.tags(), tagged.file_type());
-    let props = tagged.properties();
+    let mut tagged = probe
+        .options(ParseOptions::new().read_properties(false))
+        .read()
+        .map_err(|_| TagReadError)?;
+    let file_type = tagged.file_type();
+    let tags = extract_tags(&mut tagged, file_type);
+    let mut tags = tags;
+    tags.synced_lyrics = synced_lyrics.or(tags.synced_lyrics);
+    drop(tagged);
+    source
+        .seek(SeekFrom::Start(file_start))
+        .map_err(|_| TagReadError)?;
+    let props_tagged = Probe::new(&mut *source)
+        .set_file_type(file_type)
+        .options(ParseOptions::new().read_tags(false))
+        .read()
+        .map_err(|_| TagReadError)?;
+    let props = props_tagged.properties();
     let duration_ms = u64::try_from(props.duration().as_millis()).unwrap_or(u64::MAX);
     let audio = AudioProps {
-        container: Some(format!("{:?}", tagged.file_type()).to_ascii_lowercase()),
+        container: Some(format!("{file_type:?}").to_ascii_lowercase()),
         duration_ms: Some(duration_ms),
         bitrate_kbps: props.audio_bitrate(),
         sample_rate: props.sample_rate(),
@@ -125,9 +156,36 @@ pub fn read<R: Read + Seek>(source: &mut R) -> Result<(TrackTags, AudioProps), T
     Ok((tags, audio))
 }
 
-fn extract_tags(tag_list: &[Tag], file_type: FileType) -> TrackTags {
+struct AggregateReader<'a, R> {
+    inner: &'a mut R,
+    remaining: usize,
+}
+
+impl<R: Read> Read for AggregateReader<'_, R> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        if self.remaining == 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "metadata allocation budget exceeded",
+            ));
+        }
+        let length = buffer.len().min(self.remaining);
+        let read = self.inner.read(&mut buffer[..length])?;
+        self.remaining -= read;
+        Ok(read)
+    }
+}
+
+impl<R: Seek> Seek for AggregateReader<'_, R> {
+    fn seek(&mut self, position: SeekFrom) -> std::io::Result<u64> {
+        self.inner.seek(position)
+    }
+}
+
+fn extract_tags(tagged: &mut (impl TaggedFileExt + AudioFile), file_type: FileType) -> TrackTags {
     let mut tags = TrackTags::default();
-    let ordered = preferred_tags(tag_list, file_type);
+    let tag_types: Vec<_> = tagged.tag_types().collect();
+    let ordered = preferred_tags(tagged.tags(), file_type);
     tags.title = first(&ordered, ItemKey::TrackTitle);
     tags.title_sort = first(&ordered, ItemKey::TrackTitleSortOrder);
     tags.artist_credit = first(&ordered, ItemKey::TrackArtist);
@@ -190,20 +248,30 @@ fn extract_tags(tag_list: &[Tag], file_type: FileType) -> TrackTags {
     tags.bpm = first(&ordered, ItemKey::Bpm).or_else(|| first(&ordered, ItemKey::IntegerBpm));
     tags.comment = first(&ordered, ItemKey::Comment);
     tags.explicit = first(&ordered, ItemKey::ParentalAdvisory);
-    for tag in &ordered {
-        for picture in tag
-            .pictures()
-            .iter()
-            .filter(|picture| picture.data().len() <= MAX_PICTURE)
-        {
+    drop(ordered);
+    let mut remaining = MAX_METADATA_BYTES;
+    for tag_type in tag_types {
+        let Some(tag) = tagged.tag_mut(tag_type) else {
+            continue;
+        };
+        while tag.picture_count() > 0 {
+            let picture = tag.remove_picture(0);
+            let mime = picture.mime_type().map(ToString::to_string);
+            let picture_type = match picture.pic_type() {
+                PictureType::CoverFront => "front".to_owned(),
+                other => format!("{other:?}").to_ascii_lowercase(),
+            };
+            let description = picture.description().unwrap_or_default().to_owned();
+            let data = picture.into_data();
+            if data.len() > MAX_PICTURE || data.len() > remaining {
+                continue;
+            }
+            remaining -= data.len();
             tags.pictures.push(EmbeddedPicture {
-                mime: picture.mime_type().map(ToString::to_string),
-                picture_type: match picture.pic_type() {
-                    PictureType::CoverFront => "front".to_owned(),
-                    other => format!("{other:?}").to_ascii_lowercase(),
-                },
-                description: picture.description().unwrap_or_default().to_owned(),
-                data: picture.data().to_vec(),
+                mime,
+                picture_type,
+                description,
+                data,
             });
         }
     }
@@ -267,10 +335,105 @@ fn first(tags: &[&Tag], key: ItemKey) -> Option<String> {
 
 fn values(tags: &[&Tag], key: ItemKey) -> Vec<String> {
     tags.iter()
-        .flat_map(|tag| tag.get_strings(key))
-        .filter(|value| !value.trim().is_empty())
-        .map(str::to_owned)
-        .collect()
+        .find_map(|tag| {
+            let values: Vec<_> = tag
+                .get_strings(key)
+                .filter(|value| !value.trim().is_empty())
+                .map(str::to_owned)
+                .collect();
+            (!values.is_empty()).then_some(values)
+        })
+        .unwrap_or_default()
+}
+
+fn read_synced_lyrics<R: Read + Seek>(source: &mut R) -> Option<String> {
+    source.seek(SeekFrom::Start(0)).ok()?;
+    let mut header = [0; 10];
+    source.read_exact(&mut header).ok()?;
+    if &header[..3] != b"ID3" || !matches!(header[3], 3 | 4) || header[5] & 0x80 != 0 {
+        return None;
+    }
+    let size = syncsafe_size(&header[6..10])?;
+    if size > MAX_METADATA_BYTES {
+        return None;
+    }
+    let mut body = vec![0; size];
+    source.read_exact(&mut body).ok()?;
+    let mut offset = if header[5] & 0x40 != 0 {
+        let length_bytes: [u8; 4] = body.get(..4)?.try_into().ok()?;
+        let length = if header[3] == 4 {
+            syncsafe_size(&length_bytes)?
+        } else {
+            usize::try_from(u32::from_be_bytes(length_bytes))
+                .ok()?
+                .checked_add(4)?
+        };
+        if length > body.len() {
+            return None;
+        }
+        length
+    } else {
+        0
+    };
+    while offset.checked_add(10)? <= body.len() {
+        let frame_header = &body[offset..offset + 10];
+        if frame_header[..4].iter().all(|byte| *byte == 0) {
+            break;
+        }
+        let frame_size = if header[3] == 4 {
+            syncsafe_size(&frame_header[4..8])?
+        } else {
+            usize::try_from(u32::from_be_bytes(frame_header[4..8].try_into().ok()?)).ok()?
+        };
+        let frame_end = offset.checked_add(10)?.checked_add(frame_size)?;
+        if frame_end > body.len() || frame_size > MAX_METADATA_BYTES {
+            return None;
+        }
+        if &frame_header[..4] == b"SYLT" {
+            let flags = u16::from_be_bytes(frame_header[8..10].try_into().ok()?);
+            let frame_flags = if header[3] == 4 {
+                FrameFlags::parse_id3v24(flags)
+            } else {
+                FrameFlags::parse_id3v23(flags)
+            };
+            if frame_flags.compression || frame_flags.encryption.is_some() {
+                return None;
+            }
+            let parsed = SynchronizedTextFrame::parse(
+                &body[offset + 10..frame_end],
+                ParsingMode::BestAttempt,
+                frame_flags,
+            )
+            .ok()?;
+            if parsed.content_type != SyncTextContentType::Lyrics || parsed.content.is_empty() {
+                return None;
+            }
+            return parsed
+                .content
+                .iter()
+                .map(|(timestamp, text)| {
+                    let millis = match parsed.timestamp_format {
+                        TimestampFormat::MS => *timestamp,
+                        TimestampFormat::MPEG => timestamp.saturating_mul(1000) / 75,
+                    };
+                    format!(
+                        "[{:02}:{:02}.{:02}]{text}",
+                        millis / 60_000,
+                        millis / 1000 % 60,
+                        millis / 10 % 100
+                    )
+                })
+                .reduce(|all, line| format!("{all}\n{line}"));
+        }
+        offset = frame_end;
+    }
+    None
+}
+
+fn syncsafe_size(bytes: &[u8]) -> Option<usize> {
+    bytes.iter().try_fold(0_usize, |size, byte| {
+        (byte & 0x80 == 0).then_some((size << 7) | usize::from(*byte))
+    })
 }
 
 #[cfg(test)]
@@ -444,6 +607,54 @@ mod tests {
             Some("11111111-1111-4111-8111-111111111111")
         );
         assert_eq!(tags.mbid_artists, ["22222222-2222-4222-8222-222222222222"]);
+    }
+
+    #[test]
+    fn preferred_id3v2_artist_does_not_merge_id3v1_fallback() {
+        let mut bytes = mp3(id3(4, &[text_frame(4, *b"TPE1", b"Current")]));
+        let mut id3v1 = [0_u8; 128];
+        id3v1[..3].copy_from_slice(b"TAG");
+        id3v1[33..36].copy_from_slice(b"Old");
+        bytes.extend_from_slice(&id3v1);
+
+        let (tags, _) = parse(&bytes).unwrap();
+
+        assert_eq!(tags.artists, ["Current"]);
+    }
+
+    #[test]
+    fn id3_synchronized_lyrics_are_extracted() {
+        let mut payload = vec![3];
+        payload.extend_from_slice(b"eng");
+        payload.extend_from_slice(&[2, 1, 0]);
+        payload.extend_from_slice(b"First line\0");
+        payload.extend_from_slice(&1000_u32.to_be_bytes());
+        payload.extend_from_slice(b"Second line\0");
+        payload.extend_from_slice(&2500_u32.to_be_bytes());
+        let (tags, _) = parse(&mp3(id3(4, &[id3_frame(4, *b"SYLT", &payload)]))).unwrap();
+
+        assert_eq!(
+            tags.synced_lyrics.as_deref(),
+            Some("[00:01.00]First line\n[00:02.50]Second line")
+        );
+    }
+
+    #[test]
+    fn extracted_picture_payloads_obey_an_aggregate_budget() {
+        let payload = |size: usize| {
+            let mut picture = vec![0];
+            picture.extend_from_slice(b"image/jpeg\0");
+            picture.extend_from_slice(&[3, 0]);
+            picture.resize(size, 0);
+            id3_frame(4, *b"APIC", &picture)
+        };
+        let frames = [
+            payload(17 * 1024 * 1024),
+            payload(17 * 1024 * 1024),
+            payload(17 * 1024 * 1024),
+            payload(17 * 1024 * 1024),
+        ];
+        assert!(parse(&mp3(id3(4, &frames))).is_err());
     }
 
     #[test]
