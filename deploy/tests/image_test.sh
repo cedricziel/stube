@@ -13,6 +13,8 @@ ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 RUN_ID=stube-image-test-$$
 LABEL=dev.stube.test=image
 FAILED=()
+VOLUME_NAME=
+STARTED_SERVER=
 
 cleanup() {
   docker ps -aq --filter "label=$LABEL" --filter "name=$RUN_ID" | xargs -r docker rm -f >/dev/null
@@ -36,23 +38,37 @@ print(d["major"], d["image"] + ":" + d["tag"] + "@" + d["digest"])' "$ROOT/deplo
 # Each test then creates its own database, because the first start records its key there.
 start_database() {
   if docker inspect "$RUN_ID-db" >/dev/null 2>&1; then
+    wait_database
     return 0
   fi
   docker network create --label "$LABEL" "$RUN_ID" >/dev/null 2>&1 || true
   docker run -d --name "$RUN_ID-db" --label "$LABEL" --network "$RUN_ID" --network-alias db \
     -e POSTGRES_PASSWORD=admin "$DATABASE_IMAGE" >/dev/null
+  wait_database
+  docker exec "$RUN_ID-db" psql -q -U postgres -d postgres -v ON_ERROR_STOP=1 \
+    -c "CREATE ROLE stube LOGIN PASSWORD 'stube' NOSUPERUSER NOBYPASSRLS NOCREATEROLE" >/dev/null
+}
+
+wait_database() {
   for _ in $(seq 60); do
-    docker exec "$RUN_ID-db" pg_isready -U postgres -q 2>/dev/null && break
+    # pg_isready also sees Docker's temporary init server; wait for its final exec.
+    if docker exec "$RUN_ID-db" sh -c '[ "$(cat /proc/1/comm)" = postgres ]' >/dev/null 2>&1 &&
+      docker exec "$RUN_ID-db" pg_isready -U postgres -d postgres -q 2>/dev/null &&
+      docker exec "$RUN_ID-db" psql -q -U postgres -d postgres -v ON_ERROR_STOP=1 \
+        -c 'SELECT 1' >/dev/null 2>&1; then
+      return 0
+    fi
     sleep 1
   done
-  docker exec "$RUN_ID-db" psql -q -U postgres -v ON_ERROR_STOP=1 \
-    -c "CREATE ROLE stube LOGIN PASSWORD 'stube' NOSUPERUSER NOBYPASSRLS NOCREATEROLE" >/dev/null
+  docker logs "$RUN_ID-db" 2>&1 | tail -n 20 >&2
+  fail "$RUN_ID-db did not reach stable readiness"
 }
 
 # Creates database $1 that the role `stube` may use.
 new_database() {
   start_database
   docker exec "$RUN_ID-db" psql -q -U postgres -v ON_ERROR_STOP=1 \
+    -d postgres \
     -c "CREATE DATABASE $1" \
     -c "REVOKE TEMP ON DATABASE $1 FROM PUBLIC" \
     -c "GRANT CONNECT, CREATE ON DATABASE $1 TO stube" >/dev/null
@@ -61,11 +77,10 @@ new_database() {
 
 volume() {
   docker volume create --label "$LABEL" "$RUN_ID-$1" >/dev/null
-  echo "$RUN_ID-$1"
+  VOLUME_NAME=$RUN_ID-$1
 }
 
-# Runs the server detached on database $1 with the given extra `docker run` options;
-# prints the container name.
+# Starts the server container for database $1 with extra `docker run` options.
 start_server() {
   local name=$RUN_ID-server-$1 database=$1
   shift
@@ -74,7 +89,7 @@ start_server() {
     -e "STUBE_DATABASE__URL=postgres://stube:stube@db:5432/$database" \
     -e STUBE_SERVER__PUBLIC_URL=https://stube.test \
     "$@" "$IMAGE" >/dev/null
-  echo "$name"
+  STARTED_SERVER=$name
 }
 
 wait_ready() {
@@ -136,9 +151,14 @@ test_pg_dump_major_matches_pinned_database() {
 }
 
 test_starts_read_only_with_cap_drop_all() {
-  local server
-  server=$(start_server read_only --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
-    -v "$(volume data):/data" -v "$(volume keys):/keys")
+  local data keys server
+  volume data
+  data=$VOLUME_NAME
+  volume keys
+  keys=$VOLUME_NAME
+  start_server read_only --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
+    -v "$data:/data" -v "$keys:/keys"
+  server=$STARTED_SERVER
   wait_ready "$server"
   if docker exec -u 0 "$server" sh -c ': > /usr/local/bin/x' 2>/dev/null; then
     fail "wrote /usr/local/bin/x on a read-only root"
@@ -148,12 +168,15 @@ test_starts_read_only_with_cap_drop_all() {
 
 test_runs_as_arbitrary_non_root_user_on_owned_volumes() {
   local data keys server
-  data=$(volume data-568)
-  keys=$(volume keys-568)
+  volume data-568
+  data=$VOLUME_NAME
+  volume keys-568
+  keys=$VOLUME_NAME
   # `nocopy`: an empty volume is otherwise re-seeded from the image on every mount,
   # which resets its root to the image's 10001 owner.
   docker run --rm --user 0 --entrypoint chown -v "$data:/data:nocopy" -v "$keys:/keys:nocopy" "$IMAGE" 568:568 /data /keys
-  server=$(start_server user_568 --user 568:568 --read-only --tmpfs /tmp -v "$data:/data:nocopy" -v "$keys:/keys:nocopy")
+  start_server user_568 --user 568:568 --read-only --tmpfs /tmp -v "$data:/data:nocopy" -v "$keys:/keys:nocopy"
+  server=$STARTED_SERVER
   wait_ready "$server"
   local mode
   mode=$(docker exec "$server" stat -c '%a %u' /keys/master.key)
@@ -213,9 +236,9 @@ ALL_TESTS=(
 if [ $# -gt 0 ]; then TESTS=("$@"); else TESTS=("${ALL_TESTS[@]}"); fi
 for test in "${TESTS[@]}"; do
   echo "--- $test"
-  # A subshell outside any condition, so `set -e` stays in force inside the test.
+  # Keep each test fail-fast while collecting failures from the others.
   set +e
-  ("$test")
+  (set -e; "$test")
   status=$?
   set -e
   if [ $status -ne 0 ]; then
