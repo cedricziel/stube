@@ -24,7 +24,7 @@ Requires: core-foundation group 8 ("`stube-db`: tenancy and transactions"), auth
 
 ## 4. Metadata parsers and capture-time precedence
 
-- [ ] 4.1 Implement `meta::exif` and `meta::video` on `nom-exif` (JPEG, HEIF/AVIF, PNG, TIFF/RAW, ISO BMFF, Matroska) with the 4 MiB header limit; prove with fixture tests `exif::tests::iphone_heic`, `pixel_jpeg_with_offset`, `nikon_nef`, `video::tests::iphone_mov_location_and_creationdate`, `mp4_moov_at_end_needs_ranged_read`.
+- [x] 4.1 Implement `meta::exif` and `meta::video` on `nom-exif` (JPEG, HEIF/AVIF, PNG, TIFF/RAW, ISO BMFF, Matroska) with the 4 MiB header limit; prove with fixture tests `exif::tests::iphone_heic`, `pixel_jpeg_with_offset`, `nikon_nef`, `video::tests::iphone_mov_location_and_creationdate`, `mp4_moov_at_end_needs_ranged_read`.
 - [x] 4.2 Implement `meta::time` (D4 candidates, GPS-derived offset, filename patterns) and field precedence; prove with `time::tests::offset_from_exif`, `offset_from_gps_time`, `filename_pattern_pixel`, `mtime_fallback`, `precedence::tests::sidecar_beats_embedded`, `override_beats_all`, `camera_junk_description_ignored`.
 
 ## 5. Ingestion subscriber and asset lifecycle
