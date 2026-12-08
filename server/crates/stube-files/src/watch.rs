@@ -611,6 +611,11 @@ pub fn forget(household: HouseholdId, scans: &[(Uuid, String, u64)]) {
         if dirs.is_empty() {
             guard.pending.remove(&(household, *mount));
             guard.oldest.remove(&(household, *mount));
+        } else {
+            // Served: the records a newer event added keep their own (newer) priority, so
+            // this attachment moves behind the ones that have waited longer.
+            let remaining = dirs.values().copied().min().unwrap_or(0);
+            guard.oldest.insert((household, *mount), remaining);
         }
     }
 }
@@ -833,22 +838,37 @@ mod tests {
             debounce(*mount).record("a");
         }
 
-        // Round one serves the sixteen oldest.
+        // Round one serves the sixteen oldest; the seventeenth waits.
         let first = pending(household);
         assert_eq!(first.len(), MAX_SCANS);
-        forget(household, &first);
-        // The busiest sixteen record again; the quiet attachment keeps its older record.
-        for mount in first.iter().map(|(mount, _, _)| *mount) {
-            debounce(mount).record("b");
-        }
-
-        // Round two serves the quiet attachment first instead of starving it forever.
-        let second = pending(household);
         assert!(
-            second
+            !first
                 .iter()
                 .any(|(mount, _, _)| *mount == mounts[MAX_SCANS]),
-            "the attachment that waited is served on the next tick: {second:?}"
+            "the seventeenth is over the budget"
+        );
+        // A served attachment records again during the tick. Its new record survives, but
+        // its priority must advance to it, not stay ahead of the one that has waited.
+        let served = first[0].0;
+        debounce(served).record("during-the-tick");
+        forget(household, &first);
+        let second = pending(household);
+        assert_eq!(
+            second.first().map(|(mount, _, _)| *mount),
+            Some(mounts[MAX_SCANS]),
+            "the attachment that waited is served next: {second:?}"
+        );
+
+        // The rest of the served attachments record again; the waiting one still comes
+        // first on the following tick, so the same sixteen cannot starve it.
+        for mount in first.iter().skip(1).map(|(mount, _, _)| *mount) {
+            debounce(mount).record("b");
+        }
+        let third = pending(household);
+        assert_eq!(
+            third.first().map(|(mount, _, _)| *mount),
+            Some(mounts[MAX_SCANS]),
+            "sustained churn does not starve it: {third:?}"
         );
         disarm(household);
     }
