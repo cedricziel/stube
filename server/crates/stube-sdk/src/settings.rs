@@ -304,6 +304,16 @@ pub trait InstanceSettings: Send + Sync {
         principal: &'a crate::Principal,
         value: &'a Value,
     ) -> BoxFuture<'a, Result<Value, Problem>>;
+
+    /// Applies a JSON Merge Patch (RFC 7396) to the module's own document in one store
+    /// transaction, so a concurrent patch of another member is never lost, and returns
+    /// the stored document. Only an `instance:admin` principal may write; the merged
+    /// document must match the module's [`InstanceSettingsSchema`].
+    fn patch<'a>(
+        &'a self,
+        principal: &'a crate::Principal,
+        patch: &'a Value,
+    ) -> BoxFuture<'a, Result<Value, Problem>>;
 }
 
 /// Checks that every contributed schema compiles and its defaults validate.

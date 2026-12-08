@@ -67,6 +67,7 @@ impl Module for Files {
         for route in mounts::routes() {
             contributions.add(route);
         }
+        contributions.add(mounts::instance_settings_schema());
         for route in trash::routes() {
             contributions.add(route);
         }
@@ -114,6 +115,8 @@ impl Module for Files {
             for warning in config.validate(&config::system_paths())? {
                 tracing::warn!(module = MODULE_ID, "{warning}");
             }
+            // The admin listing reports the mount paths' presence as startup found it.
+            mounts::record_presence(&config);
             Ok(())
         })
     }

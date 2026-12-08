@@ -4148,6 +4148,7 @@ dependencies = [
  "tower",
  "tracing",
  "unicode-normalization",
+ "utoipa",
  "uuid",
 ]
 

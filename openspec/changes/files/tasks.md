@@ -280,8 +280,8 @@ Requires: api-gateway group 3 ("stube-gateway: route table and mounts (scope `se
 
 Requires: files group 35 ("Core: instance-admin routes and module instance settings"), files group 25 ("External mounts: attach and administration").
 
-- [ ] 36.1 Narrow the mount id rule to `^[a-z0-9][a-z0-9-]{0,23}$` and make `households` optional (default none); prove with `mount_id_longer_than_24_fails_validation` and `mount_without_households_is_allowed_for_nobody`
-- [ ] 36.2 Implement `GET /api/v1/admin/files/mounts` and `PUT /api/v1/admin/files/mounts/{id}/households` with the `InstanceSettingsSchema`; prove with `instance_admin_lists_mounts_with_effective_households`, `put_households_lets_household_attach`, `household_admin_on_instance_mount_route_is_forbidden`, `put_households_for_unknown_mount_is_not_found` and `repeated_put_keeps_same_list`
+- [x] 36.1 Narrow the mount id rule to `^[a-z0-9][a-z0-9-]{0,23}$` and make `households` optional (default none); prove with `mount_id_longer_than_24_fails_validation` and `mount_without_households_is_allowed_for_nobody`
+- [x] 36.2 Implement `GET /api/v1/admin/files/mounts` and `PUT /api/v1/admin/files/mounts/{id}/households` with the `InstanceSettingsSchema`; prove with `instance_admin_lists_mounts_with_effective_households`, `put_households_lets_household_attach`, `household_admin_on_instance_mount_route_is_forbidden`, `put_households_for_unknown_mount_is_not_found` and `repeated_put_keeps_same_list`
 - [ ] 36.3 Make `files.mount-recover` re-read effective households and mark removed households' attachments `unavailable`; prove with `household_removed_by_admin_becomes_unavailable_within_five_minutes`
 
 ## 37. Notifications

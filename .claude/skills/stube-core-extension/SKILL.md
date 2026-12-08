@@ -24,7 +24,7 @@ The contract is defined in `openspec/changes/core-foundation/design.md` (or `ope
 - **Problem type** (D8): core slugs live in the problem-details registry with a fixed status. Module-specific errors use `Problem::module`, not new core slugs.
 - **Config** (D9): each crate registers its own TOML section; unknown keys fail startup.
 - **Instance-admin route** (files D25): a `RouteSpec` marked with `with_instance_admin()` mounts at `/api/v<major>/admin/<module>/…`, requires `instance:admin` with step-up on unsafe methods, binds no household, ignores `Idempotency-Key` and is documented under the `admin` tag. Only `GET`, `PUT` and `DELETE` are accepted; an unsafe one must be a full-state set.
-- **Instance settings** (files D25): a module contributes an `InstanceSettingsSchema` (one JSON Schema 2020-12 document whose defaults startup validates) and reads and writes its own document through `ctx.instance_settings()`: `get` (cached 5 s) from any scope, `put` only for an `instance:admin` principal, validated with a pointer per invalid member. Rows live in `core.module_instance_settings` in instance scope, which no module transaction reaches.
+- **Instance settings** (files D25): a module contributes an `InstanceSettingsSchema` (one JSON Schema 2020-12 document whose defaults startup validates) and reads and writes its own document through `ctx.instance_settings()`: `get` (cached 5 s) from any scope, `put` (a full document) and `patch` (an atomic RFC 7396 update) only for an `instance:admin` principal, validated with a pointer per invalid member. Rows live in `core.module_instance_settings` in instance scope, which no module transaction reaches.
 
 ## Crate rules
 

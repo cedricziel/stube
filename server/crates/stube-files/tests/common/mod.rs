@@ -225,6 +225,10 @@ pub fn context_with_section(
     section: serde_json::Value,
 ) -> ModuleCtx {
     let manifest: Manifest = stube_files::Files.manifest();
+    // The admin listing reports each mount path's presence as startup found it.
+    if let Ok(config) = stube_files::FilesConfig::parse(&section) {
+        stube_files::mounts::record_presence(&config);
+    }
     let authz: Arc<dyn Authz> = Arc::new(engine());
     ModuleCtxBuilder::new(
         &manifest,
@@ -241,11 +245,108 @@ pub fn context_with_section(
         sealer(),
         Arc::new(AuthzEpoch::new(authz)),
     )))
+    .instance_settings(Arc::new(MemoryInstanceSettings::default()))
     .sealer(Arc::new(PlainSealer))
     .household_modules(Arc::new(AllModules))
     .cursors(Arc::new(stube_gateway::SealedCursors::new(sealer())))
     .build()
     .unwrap()
+}
+
+/// Files' instance settings, held in memory: the real service keeps them in
+/// `core.module_instance_settings` (files design D25), which needs the whole `stube`
+/// binary; here the same schema validates them, so a module test sees the module's
+/// behavior exactly.
+#[derive(Debug)]
+pub struct MemoryInstanceSettings {
+    compiled: stube_sdk::CompiledInstanceSettings,
+    value: std::sync::Mutex<serde_json::Value>,
+}
+
+impl Default for MemoryInstanceSettings {
+    fn default() -> Self {
+        Self {
+            compiled: stube_sdk::CompiledInstanceSettings::compile(
+                stube_files::MODULE_ID,
+                &stube_files::mounts::instance_settings_schema(),
+            )
+            .unwrap(),
+            value: std::sync::Mutex::new(serde_json::Value::Null),
+        }
+    }
+}
+
+impl stube_sdk::InstanceSettings for MemoryInstanceSettings {
+    fn get(&self) -> BoxFuture<'_, Result<serde_json::Value, Problem>> {
+        Box::pin(async move {
+            let stored = self.value.lock().unwrap().clone();
+            Ok(self
+                .compiled
+                .effective((!stored.is_null()).then_some(&stored)))
+        })
+    }
+
+    fn put<'a>(
+        &'a self,
+        principal: &'a Principal,
+        value: &'a serde_json::Value,
+    ) -> BoxFuture<'a, Result<serde_json::Value, Problem>> {
+        Box::pin(async move {
+            if !principal.is_instance_admin() {
+                return Err(Problem::core(stube_sdk::CoreProblem::Forbidden));
+            }
+            self.compiled.validate(value).map_err(Problem::validation)?;
+            *self.value.lock().unwrap() = value.clone();
+            Ok(self.compiled.merged(value))
+        })
+    }
+
+    fn patch<'a>(
+        &'a self,
+        principal: &'a Principal,
+        patch: &'a serde_json::Value,
+    ) -> BoxFuture<'a, Result<serde_json::Value, Problem>> {
+        Box::pin(async move {
+            if !principal.is_instance_admin() {
+                return Err(Problem::core(stube_sdk::CoreProblem::Forbidden));
+            }
+            let stored = self.value.lock().unwrap().clone();
+            let mut document = self
+                .compiled
+                .effective((!stored.is_null()).then_some(&stored));
+            merge_patch(&mut document, patch);
+            self.compiled
+                .validate(&document)
+                .map_err(Problem::validation)?;
+            *self.value.lock().unwrap() = document.clone();
+            Ok(document)
+        })
+    }
+}
+
+/// RFC 7396: object members merge recursively, a null member removes the key, and
+/// anything else replaces the target.
+fn merge_patch(target: &mut serde_json::Value, patch: &serde_json::Value) {
+    let serde_json::Value::Object(members) = patch else {
+        *target = patch.clone();
+        return;
+    };
+    if !target.is_object() {
+        *target = serde_json::Value::Object(serde_json::Map::new());
+    }
+    let serde_json::Value::Object(target) = target else {
+        return;
+    };
+    for (key, value) in members {
+        if value.is_null() {
+            target.remove(key);
+        } else {
+            merge_patch(
+                target.entry(key.clone()).or_insert(serde_json::Value::Null),
+                value,
+            );
+        }
+    }
 }
 
 /// Blob content held in memory: `read` serves what [`store`](Self::store) put, and every
@@ -503,6 +604,20 @@ pub fn app(db: &TestDb, ctx: ModuleCtx, principal: Principal, token: &str) -> ax
     app_with_verifier(db, ctx, Arc::new(FixedToken(token.to_owned(), principal)))
 }
 
+/// The same app, accepting each `(token, principal)` pair.
+pub fn app_with_tokens(db: &TestDb, ctx: ModuleCtx, tokens: &[(&str, Principal)]) -> axum::Router {
+    app_with_verifier(
+        db,
+        ctx,
+        Arc::new(MultiToken(
+            tokens
+                .iter()
+                .map(|(token, principal)| ((*token).to_owned(), principal.clone()))
+                .collect(),
+        )),
+    )
+}
+
 /// The same app, authenticated by `verifier`.
 pub fn app_with_verifier(
     db: &TestDb,
@@ -580,6 +695,18 @@ impl stube_sdk::TokenVerifier for FixedToken {
             } else {
                 Err(Problem::core(stube_sdk::CoreProblem::Unauthenticated))
             }
+        })
+    }
+}
+
+/// Accepts each of several bearer tokens and answers with its principal.
+struct MultiToken(BTreeMap<String, Principal>);
+
+impl stube_sdk::TokenVerifier for MultiToken {
+    fn verify<'a>(&'a self, bearer: &'a str) -> BoxFuture<'a, Result<Principal, Problem>> {
+        let found = self.0.get(bearer).cloned();
+        Box::pin(async move {
+            found.ok_or_else(|| Problem::core(stube_sdk::CoreProblem::Unauthenticated))
         })
     }
 }

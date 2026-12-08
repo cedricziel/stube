@@ -213,7 +213,7 @@ fn check_path(
 }
 
 /// `["*"]`, or household UUIDs in the form household ids render in.
-fn valid_households(households: &[String]) -> bool {
+pub(crate) fn valid_households(households: &[String]) -> bool {
     households == ["*"]
         || households
             .iter()
@@ -422,6 +422,36 @@ mod tests {
             let config = mounts(&json!({ id: {"path": path, "read_only": true}}));
             assert!(error(&config, &[]).contains("mount ids match"), "{id}");
         }
+    }
+
+    #[test]
+    fn mount_id_longer_than_24_fails_validation() {
+        let (_dir, path) = real_dir();
+        let longest = "a".repeat(24);
+        let too_long = "a".repeat(25);
+
+        let config = mounts(&json!({ longest.clone(): {"path": path, "read_only": true}}));
+        assert_eq!(config.validate(&[]), Ok(Vec::new()), "{longest}");
+
+        let config = mounts(&json!({ too_long.clone(): {"path": path, "read_only": true}}));
+        let message = error(&config, &[]);
+        assert!(message.contains("mount ids match"), "{too_long}: {message}");
+        assert!(
+            message.contains(&format!("external_mounts.{too_long}")),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn mount_without_households_is_allowed_for_nobody() {
+        let (_dir, path) = real_dir();
+        let config = mounts(&json!({"media": {"path": path, "read_only": true}}));
+
+        assert_eq!(config.validate(&[]), Ok(Vec::new()));
+        let media = &config.external_mounts["media"];
+        assert_eq!(media.households, Vec::<String>::new());
+        let household = stube_sdk::HouseholdId::new();
+        assert!(!crate::mounts::allows(household, &media.households));
     }
 
     #[test]

@@ -110,6 +110,27 @@ impl stube_sdk::InstanceSettings for ModuleInstanceSettings {
             Ok(stored)
         })
     }
+
+    fn patch<'a>(
+        &'a self,
+        principal: &'a Principal,
+        patch: &'a Value,
+    ) -> BoxFuture<'a, Result<Value, Problem>> {
+        Box::pin(async move {
+            if !principal.is_instance_admin() {
+                return Err(Problem::core(CoreProblem::Forbidden));
+            }
+            let updated_by = principal
+                .account_id()
+                .ok_or_else(|| Problem::core(CoreProblem::Forbidden))?;
+            let stored = self
+                .store
+                .patch(&self.db, self.module, patch, updated_by)
+                .await?;
+            self.remember((self.now)(), &stored);
+            Ok(stored)
+        })
+    }
 }
 
 #[cfg(test)]

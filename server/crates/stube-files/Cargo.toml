@@ -11,6 +11,11 @@ publish.workspace = true
 [package.metadata.stube]
 kind = "module"
 
+# `utoipa` is used only by the derive expansion of `stube_sdk::openapi::ToSchema`:
+# the generated code names the crate, so cargo-machete cannot see a source reference.
+[package.metadata.cargo-machete]
+ignored = ["utoipa"]
+
 [dependencies]
 axum = { version = "0.8.9", default-features = false, features = ["json", "query"] }
 caseless = "0.2.2"
@@ -28,6 +33,7 @@ stube-web-embed.workspace = true
 thiserror = "2.0.21"
 time = { version = "0.3.55", features = ["formatting", "macros"] }
 tracing = "0.1.44"
+utoipa = { version = "6.0.0", default-features = false, features = ["macros"] }
 unicode-normalization = "0.1.26"
 uuid = { workspace = true, features = ["serde"] }
 
