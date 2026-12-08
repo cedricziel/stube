@@ -656,6 +656,24 @@ mod tests {
     }
 
     #[test]
+    fn detection_below_catalog_score_is_omitted() {
+        let thresholds = FaceThresholds {
+            min_score: 0.9,
+            min_size_px: 2,
+            min_quality: 0.2,
+            assign_distance: 0.55,
+            cluster_distance: 0.5,
+            min_faces: 3,
+        };
+        let candidate = candidate_for_box([100.0, 100.0, 80.0, 80.0], 0.89);
+
+        assert_eq!(
+            decode_yunet(&[candidate], 640, 640, 640, 640, thresholds).len(),
+            0
+        );
+    }
+
+    #[test]
     fn alignment_matches_reference_crop() {
         let image = reference_alignment_image();
         let aligned = align_face(&image, &reference_landmarks()).unwrap();
