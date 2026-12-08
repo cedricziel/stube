@@ -210,7 +210,7 @@ export async function getPath(
     `${BASE}/nodes/${pathId(id)}/path`,
     signal,
   );
-  return items;
+  return items.filter((node) => node.id !== id);
 }
 
 /** The account's Files settings (files design D17). */

@@ -97,7 +97,21 @@
   const admin = untrack(() => isAdmin(ctx.session));
   // Uploads go through the window that opened last; they keep going once it closes.
   untrack(() => {
-    uploads.attach(ctx);
+    uploads.attach({
+      api: ctx.api,
+      progress: (taskId, state) => {
+        ctx.progress(taskId, state);
+      },
+      completed: (parent) => {
+        if (view.kind !== "folder" || view.folder.id !== parent) return;
+        void listChildren(ctx.api, parent, ctx.signal).then(({ items, state }) => {
+          if (view.kind === "folder" && view.folder.id === parent)
+            view = { ...view, items, state };
+        }).catch((error: unknown) => {
+          if (!ctx.signal.aborted) console.error(error);
+        });
+      },
+    });
   });
 
   let route = $state(untrack(() => ctx.route));
