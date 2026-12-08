@@ -6,6 +6,7 @@
 //! Every answer is a `WebDAV` one: raw status codes and `207 Multistatus` bodies, never a
 //! problem document.
 
+mod layout;
 mod propfind;
 mod read;
 
