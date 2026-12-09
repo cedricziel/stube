@@ -254,6 +254,23 @@ mod tests {
         tx.commit().await.unwrap();
     }
 
+    async fn insert_folder_image(fixture: &Fixture, file_id: Uuid, space: Uuid, path: &str) {
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        sqlx::query(
+            "INSERT INTO m_music.folder_images \
+             (household_id, file_id, file_version, space_id, folder_id, folder_path, role, priority, size) \
+             VALUES (core.current_household(), $1, 1, $2, $3, $4, 'album', 0, 100)",
+        )
+        .bind(file_id)
+        .bind(space)
+        .bind(Uuid::now_v7())
+        .bind(path)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
     async fn seed_track(fixture: &Fixture) -> Uuid {
         deliver(fixture, &fixture.event).await.unwrap();
         let mut tx = common::begin(fixture.db.db(), fixture.household).await;
@@ -745,6 +762,9 @@ mod tests {
         let fixture = fixture("Rain.flac", "audio/flac").await;
         let id = seed_track(&fixture).await;
         set_track_folder_path(&fixture, "Old/Child").await;
+        let image_id = Uuid::now_v7();
+        let space = Uuid::parse_str(fixture.event.data["space"].as_str().unwrap()).unwrap();
+        insert_folder_image(&fixture, image_id, space, "Old/Child").await;
         let folder_id = Uuid::now_v7();
         let updated = folder_event(
             &fixture,
@@ -760,6 +780,10 @@ mod tests {
             "SELECT folder_path FROM m_music.tracks WHERE household_id=core.current_household() AND id=$1",
         ).bind(id).fetch_one(tx.conn()).await.unwrap();
         assert_eq!(path, "Renamed/Child");
+        let image_path = sqlx::query_scalar::<_, String>(
+            "SELECT folder_path FROM m_music.folder_images WHERE household_id=core.current_household() AND file_id=$1",
+        ).bind(image_id).fetch_one(tx.conn()).await.unwrap();
+        assert_eq!(image_path, "Renamed/Child");
         tx.commit().await.unwrap();
     }
 
@@ -769,6 +793,9 @@ mod tests {
         let id = seed_track(&fixture).await;
         set_track_folder_path(&fixture, "Old/Child").await;
         insert_track_markers(&fixture, id).await;
+        let image_id = Uuid::now_v7();
+        let space = Uuid::parse_str(fixture.event.data["space"].as_str().unwrap()).unwrap();
+        insert_folder_image(&fixture, image_id, space, "Old/Child").await;
         let folder_id = Uuid::now_v7();
         let deleted = folder_event(
             &fixture,
@@ -780,12 +807,13 @@ mod tests {
         deliver(&fixture, &deleted).await.unwrap();
 
         let mut tx = common::begin(fixture.db.db(), fixture.household).await;
-        let remaining = sqlx::query_as::<_, (bool, bool, bool)>(
+        let remaining = sqlx::query_as::<_, (bool, bool, bool, bool)>(
             "SELECT EXISTS (SELECT 1 FROM m_music.tracks WHERE household_id=core.current_household() AND id=$1), \
              EXISTS (SELECT 1 FROM m_music.playlist_entries WHERE household_id=core.current_household() AND track_id=$1), \
-             EXISTS (SELECT 1 FROM core.authz_tuples WHERE household_id=core.current_household() AND object_type='music/track' AND object_id=$1)",
-        ).bind(id).fetch_one(tx.conn()).await.unwrap();
-        assert_eq!(remaining, (false, false, false));
+             EXISTS (SELECT 1 FROM core.authz_tuples WHERE household_id=core.current_household() AND object_type='music/track' AND object_id=$1), \
+             EXISTS (SELECT 1 FROM m_music.folder_images WHERE household_id=core.current_household() AND file_id=$2)",
+        ).bind(id).bind(image_id).fetch_one(tx.conn()).await.unwrap();
+        assert_eq!(remaining, (false, false, false, false));
         tx.commit().await.unwrap();
     }
 }
