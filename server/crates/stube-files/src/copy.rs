@@ -22,7 +22,7 @@ use stube_sdk::openapi::openapi::{
 };
 use stube_sdk::{
     BlobHash, ByteRange, ChangeKind, CoreProblem, FieldError, GlobalId, Grant, HouseholdTx,
-    ModuleCtx, Principal, Problem, RouteSpec, TxScope,
+    ModuleCtx, Principal, Problem, PutReceipt, RouteSpec, TxScope,
 };
 use uuid::Uuid;
 
@@ -82,6 +82,12 @@ impl<'row> sqlx::FromRow<'row, sqlx::postgres::PgRow> for CopyRow {
 struct CopyBatchRow {
     source: CopyRow,
     destination_parent: Uuid,
+}
+
+struct CopyBatchContext<'a> {
+    scope: &'a TxScope,
+    space: Uuid,
+    receipts: BTreeMap<BlobHash, PutReceipt>,
 }
 
 impl<'row> sqlx::FromRow<'row, sqlx::postgres::PgRow> for CopyBatchRow {
@@ -538,13 +544,17 @@ pub async fn step(
         return Ok(true);
     };
     let count = rows.len();
+    let mut batch = CopyBatchContext {
+        scope,
+        space,
+        receipts: BTreeMap::new(),
+    };
     for batch_row in rows {
         let name = Name::parse(&batch_row.source.name, "/name")?;
         let id = copy_node_scoped(
             ctx,
             &mut tx,
-            scope,
-            space,
+            &mut batch,
             batch_row.destination_parent,
             &batch_row.source,
             &name,
@@ -612,8 +622,7 @@ async fn copy_batch(
 async fn copy_node_scoped(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
-    scope: &TxScope,
-    space: Uuid,
+    batch: &mut CopyBatchContext<'_>,
     parent: Uuid,
     source: &CopyRow,
     name: &Name,
@@ -636,7 +645,7 @@ async fn copy_node_scoped(
     )
     .bind(id)
     .bind(kind.segment())
-    .bind(space)
+    .bind(batch.space)
     .bind(parent)
     .bind(name.as_str())
     .bind(name.key())
@@ -652,7 +661,9 @@ async fn copy_node_scoped(
         "parent",
         SubjectRef::new("files/folder", parent),
     ));
-    ctx.authz()?.write_scoped(tx, scope, &[tuple], &[]).await?;
+    ctx.authz()?
+        .write_scoped(tx, batch.scope, &[tuple], &[])
+        .await?;
     if let Some(hash) = hash {
         let source_gid = GlobalId::from_parts("files", "file", source.id)
             .map_err(|error| Problem::internal(&error))?;
@@ -662,14 +673,26 @@ async fn copy_node_scoped(
             tracing::error!(%error, "the blob store is unavailable");
             Problem::core(CoreProblem::Internal)
         })?;
-        let read = blobs
-            .read(scope, &source_gid, &hash, ByteRange::Full)
-            .await?;
-        let (meta, receipt) = blobs
-            .put(scope, read.body, Some(hash), source.media_type.as_deref())
-            .await?;
+        if let std::collections::btree_map::Entry::Vacant(entry) = batch.receipts.entry(hash) {
+            let read = blobs
+                .read(batch.scope, &source_gid, &hash, ByteRange::Full)
+                .await?;
+            let (_, receipt) = blobs
+                .put(
+                    batch.scope,
+                    read.body,
+                    Some(hash),
+                    source.media_type.as_deref(),
+                )
+                .await?;
+            entry.insert(receipt);
+        }
+        let receipt = batch
+            .receipts
+            .get(&hash)
+            .ok_or_else(|| Problem::internal(&MissingCopyReceipt))?;
         blobs
-            .reference_scoped(tx, scope, &meta.hash, &owner, &receipt, Some(name.as_str()))
+            .reference_scoped(tx, batch.scope, &hash, &owner, receipt, Some(name.as_str()))
             .await?;
     }
     Ok(id)
@@ -837,6 +860,10 @@ struct MissingCopiedParent;
 #[derive(Debug, thiserror::Error)]
 #[error("copy root was not produced")]
 struct MissingCopiedRoot;
+
+#[derive(Debug, thiserror::Error)]
+#[error("blob receipt missing after storing a copied blob")]
+struct MissingCopyReceipt;
 
 #[cfg(test)]
 mod tests {
