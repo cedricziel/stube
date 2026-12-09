@@ -1622,10 +1622,12 @@ mod tests {
         album_id: Uuid,
         hidden_tracks: usize,
     ) {
-        let track_ids: Vec<_> = (1..=hidden_tracks + 1)
-            .map(|id| Uuid::from_u128(u128::from(id)))
+        let mut tracks: Vec<_> = (0..=hidden_tracks)
+            .map(|_| (Uuid::now_v7(), Uuid::now_v7()))
             .collect();
-        let file_ids: Vec<_> = (0..track_ids.len()).map(|_| Uuid::now_v7()).collect();
+        tracks.sort_unstable_by_key(|(track_id, _)| *track_id);
+        let track_ids: Vec<_> = tracks.iter().map(|(track_id, _)| *track_id).collect();
+        let file_ids: Vec<_> = tracks.iter().map(|(_, file_id)| *file_id).collect();
         let mut tx = common::begin(fixture.db.db(), fixture.household).await;
         sqlx::query(
             "INSERT INTO m_music.album_artists (household_id,album_id,position,artist_id) \
@@ -1661,8 +1663,8 @@ mod tests {
                     .push_bind(title.clone())
                     .push_bind(title.clone())
                     .push("lower(")
-                    .push_bind(title)
-                    .push(")")
+                    .push_bind_unseparated(title)
+                    .push_unseparated(")")
                     .push_bind(album_id);
             });
             query.build().execute(tx.conn()).await.unwrap();
