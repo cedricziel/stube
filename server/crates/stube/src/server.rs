@@ -243,8 +243,10 @@ pub enum WorkerContextError {
     /// A module rejected its capability-bound worker context.
     #[error("module `{module}` worker context: {source}")]
     Module {
+        /// Module identifier from the loaded registry.
         module: &'static str,
         #[source]
+        /// Error returned by the module's worker-context hook.
         source: ModuleError,
     },
 }
