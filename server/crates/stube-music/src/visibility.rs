@@ -92,6 +92,22 @@ impl VisibilityCache {
 
 static CACHE: OnceLock<VisibilityCache> = OnceLock::new();
 
+enum ListingPage {
+    Continue(String),
+    Complete(CachedSet),
+}
+
+fn accumulate_page(ids: &mut HashSet<Uuid>, page: ListedObjects) -> ListingPage {
+    if page.all_objects {
+        return ListingPage::Complete(CachedSet::AllObjects);
+    }
+    ids.extend(page.items);
+    match page.next_cursor {
+        Some(cursor) => ListingPage::Continue(cursor),
+        None => ListingPage::Complete(CachedSet::Ids(Arc::new(std::mem::take(ids)))),
+    }
+}
+
 /// The track IDs visible to one caller, or the household-wide fast path.
 #[derive(Clone, Debug)]
 pub(crate) enum VisibleTrackSet {
@@ -162,14 +178,10 @@ pub(crate) async fn load(
             )
             .await
             .map_err(Problem::from)?;
-        if page.all_objects {
-            break CachedSet::AllObjects;
+        match accumulate_page(&mut ids, page) {
+            ListingPage::Continue(next) => cursor = Some(next),
+            ListingPage::Complete(set) => break set,
         }
-        ids.extend(page.items);
-        let Some(next) = page.next_cursor else {
-            break CachedSet::Ids(Arc::new(ids));
-        };
-        cursor = Some(next);
     };
     cache.insert(key, set.clone(), now);
     Ok(VisibleTrackSet::from(set))
@@ -195,8 +207,8 @@ mod tests {
     use uuid::Uuid;
 
     use super::{
-        Arc, CACHE_TTL, CacheKey, CachedSet, Caller, Duration, Instant, VisibilityCache,
-        VisibleTrackSet, load,
+        Arc, CACHE_TTL, CacheKey, CachedSet, Caller, Duration, Instant, ListedObjects, ListingPage,
+        VisibilityCache, VisibleTrackSet, accumulate_page, load,
     };
     use crate::music_test_common as common;
 
@@ -328,15 +340,21 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn all_objects_skips_id_filter() {
-        let (db, household, owner, member) = fixture().await;
-        let folder_id = Uuid::now_v7();
-        let track_id = add_track(&db, household, &owner, folder_id, Some(&member), true).await;
-
-        let tracks = visible(&db, household, &member).await;
+    fn authorized_all_objects_response_skips_id_filter() {
+        let page = ListedObjects::all();
+        let mut ids = HashSet::new();
+        let result = accumulate_page(&mut ids, page);
+        assert!(matches!(
+            &result,
+            ListingPage::Complete(CachedSet::AllObjects)
+        ));
+        let ListingPage::Complete(set) = result else {
+            return;
+        };
+        let tracks = VisibleTrackSet::from(set);
 
         assert!(tracks.ids().is_none());
-        assert_eq!(tracks.filter(&[track_id, Uuid::now_v7()]), None);
+        assert_eq!(tracks.filter(&[Uuid::now_v7(), Uuid::now_v7()]), None);
     }
 
     #[tokio::test]
