@@ -593,7 +593,7 @@ async fn copy_batch(
              FROM source_tree JOIN m_files.nodes child \
                ON child.household_id = core.current_household() AND child.parent_id = source_tree.id \
               AND child.origin = 'managed' AND child.trashed_at IS NULL \
-            WHERE source_tree.kind = 'folder' AND source_tree.depth < 32), \
+            WHERE source_tree.kind = 'folder' AND source_tree.depth < 32) \
          SELECT source_tree.id, source_tree.kind, source_tree.parent_id, source_tree.name, \
                 source_tree.origin, source_tree.blob_hash, source_tree.media_type, \
                 source_tree.size, source_tree.depth, \
