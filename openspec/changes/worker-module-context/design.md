@@ -12,7 +12,8 @@ See `proposal.md` for motivation and `specs/jobs/worker-module-context/spec.md` 
 
 - Factor startup so the worker can validate current migrations and open the same sealer/blob dependencies used by `SharedServices` without running migrations. Keep `startup::start` as the migration-owning server path; workers continue to reject stale schemas.
 - Determine context recipients from registered job-kind owners intersected with the worker's configured queues. Build each context with the existing `module_ctx` capability-binding path. Do not initialize contexts for unrelated modules.
-- Add a default no-op asynchronous `Module::worker_context_ready(ModuleCtx)` hook. Call it after service construction and before `Runtime::start`; never call `start` or `stop` for these recipients. A hook error aborts worker startup and names the module.
+- Add a default no-op `Module::worker_context_ready(ModuleCtx)` hook. Call it after service construction and before `Runtime::start`; never call `start` or `stop` for these recipients. A hook error aborts worker startup and names the module.
+- Give selected modules that declare `scratch` a unique worker-only scratch root below the configured scratch directory. Remove that root when worker services drop; never reset or share the server's per-module scratch directory or quota counters.
 - Express the additive hook in the SDK's WIT-facing module contract and increment its minor contract version. Update the contract fixture and compatibility tests in the same commit. Existing modules retain source compatibility through the default implementation.
 - Keep `JobCtx` unchanged. The callback gives modules the same retained-context pattern available in server startup without placing `ModuleCtx` into every job invocation or widening job-handler authority.
 

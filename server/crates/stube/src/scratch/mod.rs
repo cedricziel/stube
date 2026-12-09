@@ -24,6 +24,7 @@ pub(crate) use self::config::ScratchConfig;
 /// The root of every module's scratch directory.
 pub(crate) struct ScratchRoot {
     modules: BTreeMap<&'static str, Arc<ModuleScratch>>,
+    worker_root: Option<PathBuf>,
 }
 
 impl ScratchRoot {
@@ -40,11 +41,38 @@ impl ScratchRoot {
         modules: impl IntoIterator<Item = &'static str>,
     ) -> Result<Self, ScratchStartupError> {
         let root = config.dir(data_dir);
+        Self::prepare_under(config, root, modules, None).await
+    }
+
+    /// Builds private scratch directories for a worker without touching the server's
+    /// module scratch directories.
+    pub(crate) async fn prepare_worker(
+        config: &ScratchConfig,
+        data_dir: &Path,
+        modules: impl IntoIterator<Item = &'static str>,
+    ) -> Result<Self, ScratchStartupError> {
+        let workers = config.dir(data_dir).join(".workers");
+        prepare_root(&workers).await?;
+        let root = workers.join(uuid::Uuid::now_v7().to_string());
+        Self::prepare_under(config, root.clone(), modules, Some(root)).await
+    }
+
+    async fn prepare_under(
+        config: &ScratchConfig,
+        root: PathBuf,
+        modules: impl IntoIterator<Item = &'static str>,
+        worker_root: Option<PathBuf>,
+    ) -> Result<Self, ScratchStartupError> {
         prepare_root(&root).await?;
         let mut prepared = BTreeMap::new();
         for id in modules {
             let dir = root.join(id);
-            reset_dir(&dir).await?;
+            if let Err(error) = reset_dir(&dir).await {
+                if let Some(worker_root) = &worker_root {
+                    let _ = std::fs::remove_dir_all(worker_root);
+                }
+                return Err(error);
+            }
             prepared.insert(
                 id,
                 Arc::new(ModuleScratch {
@@ -54,7 +82,10 @@ impl ScratchRoot {
                 }),
             );
         }
-        Ok(Self { modules: prepared })
+        Ok(Self {
+            modules: prepared,
+            worker_root,
+        })
     }
 
     /// A root with no modules, for tests that declare no `scratch` capability.
@@ -62,6 +93,7 @@ impl ScratchRoot {
     pub(crate) fn empty() -> Self {
         Self {
             modules: BTreeMap::new(),
+            worker_root: None,
         }
     }
 
@@ -71,6 +103,14 @@ impl ScratchRoot {
             let scratch: Arc<dyn Scratch> = Arc::<ModuleScratch>::clone(module);
             scratch
         })
+    }
+}
+
+impl Drop for ScratchRoot {
+    fn drop(&mut self) {
+        if let Some(root) = &self.worker_root {
+            let _ = std::fs::remove_dir_all(root);
+        }
     }
 }
 

@@ -5,7 +5,7 @@ description: Launch a throwaway Stube server, exercise its HTTP endpoints, and c
 
 # Verify Stube
 
-Runs a disposable server on a free local port, against a throwaway PostgreSQL database and a temporary data directory, with no access to user data. The database role is not a superuser and cannot create temporary tables, as in production. The script waits for `/readyz`, checks the endpoints that exist today, and cleans up even when a check fails.
+Runs a disposable server and worker on free local ports, against a throwaway PostgreSQL database and a temporary data directory, with no access to user data. The database role is not a superuser and cannot create temporary tables, as in production. The script waits for both processes to become healthy, checks the endpoints that exist today, and cleans up even when a check fails.
 
 The database comes from `STUBE_TEST_DATABASE_URL` (an admin URL; a database and role are created and dropped) when it is set, otherwise from a `pgvector/pgvector:pg16` Docker container that is removed afterwards. Either way `psql` runs inside a client that is available: the local one, or the container's. The admin connection installs pgvector in the new database first, the superuser step `core/search` needs, before the non-superuser role starts.
 
@@ -24,9 +24,11 @@ password=$(python3 -c 'import secrets; print(secrets.token_hex(16))')
 container=""
 pid=""
 ml_pid=""
+worker_pid=""
 cleanup() {
   [ -n "$pid" ] && { kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; }
   [ -n "$ml_pid" ] && { kill "$ml_pid" 2>/dev/null || true; wait "$ml_pid" 2>/dev/null || true; }
+  [ -n "$worker_pid" ] && { kill "$worker_pid" 2>/dev/null || true; wait "$worker_pid" 2>/dev/null || true; }
   if [ -n "$container" ]; then
     docker rm -f "$container" >/dev/null 2>&1 || true
   elif [ -n "${STUBE_TEST_DATABASE_URL:-}" ]; then
@@ -106,6 +108,24 @@ PY
 for _ in $(seq 300); do curl -sf "http://127.0.0.1:$port/readyz" >/dev/null && break; sleep 0.1; done
 curl -sf "http://127.0.0.1:$port/readyz" | grep -q '"status":"ready"' || { cat "$work/server.log"; exit 1; }
 curl -sf "http://127.0.0.1:$port/healthz" | grep -q '"status":"ok"'
+# A worker opens contexts for owners of its selected queues and starts no public API.
+worker_admin_port=$(free_port)
+cd "$work"
+env -u STUBE_CONFIG \
+STUBE_OBSERVABILITY__ADMIN_LISTEN="127.0.0.1:$worker_admin_port" \
+STUBE_SERVER__DATA_DIR="$work/data" \
+STUBE_DATABASE__URL="$(python3 -c '
+import sys, urllib.parse as u
+url, name, password = sys.argv[1:]
+p = u.urlsplit(url)
+host = p.netloc.rsplit("@", 1)[-1]
+print(u.urlunsplit(p._replace(netloc=f"{name}:{password}@{host}", path="/" + name)))
+' "$admin_url" "$name" "$password")" \
+RUST_LOG=warn "$bin" worker --queues default >"$work/worker.log" 2>&1 &
+worker_pid=$!
+cd - >/dev/null
+for _ in $(seq 100); do curl -sf "http://127.0.0.1:$worker_admin_port/healthz" >/dev/null && break; sleep 0.1; done
+curl -sf "http://127.0.0.1:$worker_admin_port/healthz" | grep -q '"status":"ok"' || { cat "$work/worker.log"; exit 1; }
 curl -sf -D "$work/discovery-headers" "http://127.0.0.1:$port/.well-known/stube" | python3 -c '
 import json, sys
 doc = json.load(sys.stdin)

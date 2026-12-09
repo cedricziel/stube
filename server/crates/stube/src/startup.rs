@@ -254,6 +254,15 @@ pub async fn start(
     health.migrations_current();
     invariants::check_schema(&db).await?;
 
+    open_services(db, core, blobs).await
+}
+
+/// Opens the instance key and blob backend over an already-connected database.
+async fn open_services(
+    db: Db,
+    core: &CoreConfig,
+    blobs: &stube_blobs::BlobsConfig,
+) -> Result<Started, StartupError> {
     let data_dir = &core.server.data_dir;
     std::fs::create_dir_all(data_dir)
         .map_err(|e| StartupError::DataDir(data_dir.display().to_string(), e.kind()))?;
@@ -269,6 +278,23 @@ pub async fn start(
         db,
         sealer: stube_db::sealer::PgSealer::new(ring),
     })
+}
+
+/// Connects to a current database and opens core services without applying migrations.
+/// Used by worker processes; the server remains the sole migration owner.
+///
+/// # Errors
+///
+/// The database is unavailable or behind, the schema is invalid, or the key/blob
+/// services cannot be opened.
+pub async fn start_current(
+    core: &CoreConfig,
+    health: &Health,
+    module_sources: Vec<migrate::MigrationSource>,
+    blobs: &stube_blobs::BlobsConfig,
+) -> Result<Started, StartupError> {
+    let db = connect_current(core, health, module_sources).await?;
+    open_services(db, core, blobs).await
 }
 
 /// Connects to the database of `core` and waits for it, without migrating anything.
