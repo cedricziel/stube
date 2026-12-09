@@ -1,0 +1,8 @@
+package stube:core@1.4.0;
+
+interface module-lifecycle {
+  resource module-context;
+
+  // The host calls this before dispatching jobs in a separate worker process.
+  worker-context-ready: func(ctx: borrow<module-context>);
+}

@@ -11,6 +11,7 @@ const DOCUMENTS: &[(&str, &str)] = &[
     ("events", include_str!("../wit/events.wit")),
     ("manifest", include_str!("../wit/manifest.wit")),
     ("mcp", include_str!("../wit/mcp.wit")),
+    ("module", include_str!("../wit/module.wit")),
     ("scratch", include_str!("../wit/scratch.wit")),
     ("search", include_str!("../wit/search.wit")),
 ];
@@ -98,6 +99,22 @@ mod tests {
         assert!(interfaces.iter().any(|name| name == "event-handler"));
         assert!(source.contains("resource tx-scope;"));
         assert!(source.contains("tx-scope: borrow<tx-scope>"));
+    }
+
+    #[test]
+    fn worker_context_hook_is_in_the_module_wit_contract() {
+        let (_, source) = DOCUMENTS
+            .iter()
+            .find(|(name, _)| *name == "module")
+            .copied()
+            .unwrap();
+        let (resolve, package) = parse("module", source);
+        assert!(
+            interfaces(&resolve, package)
+                .iter()
+                .any(|name| name == "module-lifecycle")
+        );
+        assert!(source.contains("worker-context-ready"));
     }
 
     #[test]

@@ -823,10 +823,10 @@ impl fmt::Debug for ModuleCtxBuilder {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Manifest;
     use crate::blobs::{
         BlobError, BlobHash, BlobMeta, BlobRead, ByteRange, ByteStream, Grant, PutReceipt,
     };
+    use crate::{Manifest, Module};
 
     struct NoSealer;
 
@@ -909,6 +909,30 @@ mod tests {
 
     fn test_cursors() -> Arc<dyn Cursors> {
         Arc::new(NoCursors)
+    }
+
+    struct ContextOnlyModule;
+
+    impl Module for ContextOnlyModule {
+        fn manifest(&self) -> Manifest {
+            Manifest::new("notes", "0.1.0")
+        }
+    }
+
+    #[test]
+    fn worker_context_ready_defaults_to_noop() {
+        let context = ModuleCtxBuilder::new(
+            &ContextOnlyModule.manifest(),
+            serde_json::Value::Null,
+            metrics("notes"),
+        )
+        .sealer(test_sealer())
+        .household_modules(test_household_modules())
+        .cursors(test_cursors())
+        .build()
+        .unwrap();
+
+        assert!(ContextOnlyModule.worker_context_ready(context).is_ok());
     }
 
     #[test]
