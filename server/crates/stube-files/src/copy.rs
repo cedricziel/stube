@@ -40,7 +40,6 @@ pub struct CopyRequest {
     pub on_conflict: OnConflict,
 }
 
-#[derive(sqlx::FromRow)]
 struct CopyRow {
     id: Uuid,
     kind: String,
@@ -51,6 +50,24 @@ struct CopyRow {
     media_type: Option<String>,
     size: i64,
     depth: i32,
+}
+
+impl<'row> sqlx::FromRow<'row, sqlx::postgres::PgRow> for CopyRow {
+    fn from_row(row: &'row sqlx::postgres::PgRow) -> Result<Self, sqlx::Error> {
+        use sqlx::Row as _;
+
+        Ok(Self {
+            id: row.try_get("id")?,
+            kind: row.try_get("kind")?,
+            parent: row.try_get("parent_id")?,
+            name: row.try_get("name")?,
+            origin: row.try_get("origin")?,
+            blob_hash: row.try_get("blob_hash")?,
+            media_type: row.try_get("media_type")?,
+            size: row.try_get("size")?,
+            depth: row.try_get("depth")?,
+        })
+    }
 }
 
 struct CopyPlan {
