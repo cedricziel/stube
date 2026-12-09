@@ -41,7 +41,9 @@ class FastlaneConfigTest(unittest.TestCase):
         fastfile = FASTFILE.read_text()
 
         self.assertIn('CLIENTS_DIR = File.expand_path("..", __dir__)', fastfile)
+        self.assertIn('FLUTTER_BIN = File.join(CLIENTS_DIR, ".fvm/flutter_sdk/bin/flutter")', fastfile)
         self.assertIn('Dir.chdir(File.join(CLIENTS_DIR, "apps/#{name}"))', fastfile)
+        self.assertIn("CODE_SIGN_IDENTITY='Apple Distribution'", fastfile)
 
     def test_release_lanes_are_readonly(self):
         self.assertTrue(FASTFILE.is_file(), "clients/fastlane/Fastfile is missing")
@@ -65,10 +67,17 @@ class FastlaneConfigTest(unittest.TestCase):
 
         self.assertIn("git@github.com:cedricziel/certificates.git", matchfile)
         self.assertIn('team_id("WPW3QSLZ2F")', matchfile)
-        self.assertIn('certificate_id("WPW3QSLZ2F")', matchfile)
+        self.assertIn('certificate_id("7ZC3Y58BX8")', matchfile)
+        self.assertIn('api_key_path(ENV["ASC_API_KEY_PATH"])', matchfile)
         for bundle_id in APPS.values():
             with self.subTest(bundle_id=bundle_id):
                 self.assertIn(bundle_id, matchfile)
+
+    def test_match_uses_a_private_key_path_from_the_environment(self):
+        self.assertIn(
+            'git_private_key(ENV["MATCH_GIT_PRIVATE_KEY"])',
+            MATCHFILE.read_text(),
+        )
 
     def test_profile_setup_checks_for_existing_certificate_before_writing(self):
         self.assertTrue(FASTFILE.is_file(), "clients/fastlane/Fastfile is missing")
@@ -102,7 +111,8 @@ class FastlaneConfigTest(unittest.TestCase):
             "private_lane :verify_existing_distribution_identity do", 1
         )[1].split("lane :check_signing do", 1)[0]
 
-        self.assertIn("certs/distribution/#{TEAM_ID}", preflight)
+        self.assertIn("certs/distribution/#{MATCH_CERTIFICATE_ID}", preflight)
+        self.assertIn('MATCH_CERTIFICATE_ID = "7ZC3Y58BX8"', fastfile)
         self.assertIn('[".cer", ".p12"]', preflight)
         self.assertLess(preflight.index("git"), preflight.index("match("))
 

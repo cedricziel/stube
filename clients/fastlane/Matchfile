@@ -3,9 +3,11 @@ git_branch("master")
 storage_mode("git")
 type("appstore")
 team_id("WPW3QSLZ2F")
-certificate_id("WPW3QSLZ2F")
+certificate_id("7ZC3Y58BX8")
 app_identifier([
   "dev.stube.photos",
   "dev.stube.general",
 ])
 readonly(true)
+git_private_key(ENV["MATCH_GIT_PRIVATE_KEY"]) if ENV["MATCH_GIT_PRIVATE_KEY"]
+api_key_path(ENV["ASC_API_KEY_PATH"]) if ENV["ASC_API_KEY_PATH"]

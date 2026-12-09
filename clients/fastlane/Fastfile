@@ -3,8 +3,10 @@ require "tmpdir"
 default_platform(:ios)
 
 TEAM_ID = "WPW3QSLZ2F"
+MATCH_CERTIFICATE_ID = "7ZC3Y58BX8"
 MATCH_REPO_URL = "git@github.com:cedricziel/certificates.git"
 CLIENTS_DIR = File.expand_path("..", __dir__)
+FLUTTER_BIN = File.join(CLIENTS_DIR, ".fvm/flutter_sdk/bin/flutter")
 APPS = {
   photos: {
     bundle_id: "dev.stube.photos",
@@ -42,7 +44,7 @@ platform :ios do
     match(
       type: "appstore",
       readonly: true,
-      certificate_id: TEAM_ID,
+      certificate_id: MATCH_CERTIFICATE_ID,
       app_identifier: app[:bundle_id],
     )
 
@@ -64,7 +66,7 @@ platform :ios do
         "DEVELOPMENT_TEAM=#{TEAM_ID}",
         "PRODUCT_BUNDLE_IDENTIFIER=#{app[:bundle_id]}",
         "CODE_SIGN_STYLE=Manual",
-        "CODE_SIGN_IDENTITY=Apple Distribution",
+        "CODE_SIGN_IDENTITY='Apple Distribution'",
         "PROVISIONING_PROFILE_SPECIFIER='match AppStore #{app[:bundle_id]}'",
       ].join(" "),
     )
@@ -76,8 +78,7 @@ platform :ios do
 
     Dir.chdir(File.join(CLIENTS_DIR, "apps/#{name}")) do
       sh(
-        "fvm",
-        "flutter",
+        FLUTTER_BIN,
         "build",
         "ios",
         "--release",
@@ -92,12 +93,11 @@ platform :ios do
     app_directory = File.join(CLIENTS_DIR, "apps/#{name}")
 
     Dir.chdir(app_directory) do
-      sh("fvm", "flutter", "pub", "get", "--enforce-lockfile")
+      sh(FLUTTER_BIN, "pub", "get", "--enforce-lockfile")
       next unless options[:configure_ios]
 
       sh(
-        "fvm",
-        "flutter",
+        FLUTTER_BIN,
         "build",
         "ios",
         "--release",
@@ -121,16 +121,16 @@ platform :ios do
         log: false,
       )
 
-      certificate = File.join(directory, "certs/distribution/#{TEAM_ID}")
+      certificate = File.join(directory, "certs/distribution/#{MATCH_CERTIFICATE_ID}")
       unless [".cer", ".p12"].all? { |extension| File.file?("#{certificate}#{extension}") }
-        UI.user_error!("The match repository lacks the Apple Distribution certificate for team #{TEAM_ID}.")
+        UI.user_error!("The match repository lacks Apple Distribution certificate #{MATCH_CERTIFICATE_ID} for team #{TEAM_ID}.")
       end
     end
 
     match(
       type: "appstore",
       readonly: true,
-      certificate_id: TEAM_ID,
+      certificate_id: MATCH_CERTIFICATE_ID,
       app_identifier: APPS.values.map { |app| app[:bundle_id] },
       skip_provisioning_profiles: true,
     )
@@ -148,7 +148,7 @@ platform :ios do
         type: "appstore",
         app_identifier: app[:bundle_id],
         readonly: false,
-        certificate_id: TEAM_ID,
+        certificate_id: MATCH_CERTIFICATE_ID,
       )
     end
   end

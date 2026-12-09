@@ -4,9 +4,9 @@ See proposal.md for the motivation and scope.
 
 Photos and General each have one iOS `Runner` target and a shared `Runner` scheme. Their bundle IDs are `dev.stube.photos` and `dev.stube.general`. Both entitlements declare Associated Domains for `stube.58lab.org`, using `applinks` and `webcredentials`.
 
-The authenticated Apple Developer account and the local Apple Distribution certificate both identify team `WPW3QSLZ2F`. The team has App IDs and App Store Connect records for both apps: `Stube Photos` (Apple ID `6844763827`) and `Stube Personal Cloud` (Apple ID `6844764430`). The private match repository already holds assets for other apps, but has no distribution certificate for the Stube team or provisioning profiles for either Stube bundle ID. Its configured deploy keys are read-only, and no Stube-specific key is present.
+The Apple Developer team is `WPW3QSLZ2F`. App Store Connect has records for `dev.stube.photos` (`Stube Photos`, Apple ID `6844763827`) and `dev.stube.general` (`Stube Personal Cloud`, Apple ID `6844764430`). The match repository already held the team's Apple Distribution certificate under certificate ID `7ZC3Y58BX8`. The signing setup added App Store profiles for both bundle IDs and encrypted them in the existing repository. A repository-scoped deploy key is stored in the Fastlane 1Password vault.
 
-The Mac has Xcode 27.2, Flutter 3.47.6, and Homebrew Ruby 4.0.10. CI pins Flutter 3.50.1. macOS system Ruby is 2.6.10 and is too old for current Fastlane guidance.
+The Mac has Xcode 27.2 and Homebrew Ruby 4.0.10. The project pins Flutter 3.50.1 in `clients/.fvmrc`; the Fastlane lanes call that SDK through `clients/.fvm/flutter_sdk`. macOS system Ruby is 2.6.10 and is too old for current Fastlane guidance.
 
 ## Goals / Non-Goals
 
@@ -49,15 +49,14 @@ Do not create an App Group for Keychain credentials. `stube_core` stores refresh
 
 ### Keep credentials external
 
-Read `MATCH_PASSWORD` from the existing 1Password item at runtime. Use a Stube-specific credential for write access to the match repository; do not reuse another app's deploy key. If no such credential is available, request it through the secure secret flow. Do not put credential values in Fastlane files, GitHub logs, or shell history.
+Read `MATCH_PASSWORD`, the repository-scoped SSH key, and the App Store Connect API key from the existing 1Password items. Store the three values as repository Actions secrets for the signed archive workflow. Materialize the key and API JSON into mode-0600 temporary files at runtime. Do not reuse another app's deploy key or print a credential.
 
-Use the authenticated App Store Connect browser session only for registering the app records. Do not add an App Store Connect API key to the repository because these lanes do not upload or submit builds.
+Use the authenticated App Store Connect browser session to confirm the app records. Use the existing API key only for profile management at runtime; do not add it to the repository. These lanes do not upload or submit builds.
 
 No database, tables, CloudEvents, REST routes, MCP tools, or app data formats change. Build products stay under ignored local `build/` directories. No migration is needed. Roll back by removing the Fastlane files and any newly added Stube-only profile files; do not delete or revoke existing certificates or profiles.
 
 ## Risks / Trade-offs
 
-- [The existing match repository may not contain the active team's distribution identity] → Inspect its encrypted asset metadata before the first write. Stop if the certificate is absent or mismatched.
-- [The Stube-scoped write key is missing] → Request a dedicated credential through the secure secret flow. Do not use another app's key.
-- [The host Flutter version differs from CI] → Use the CI-pinned Flutter 3.50.1 for release validation and report if it cannot be installed or selected.
+- [The host Flutter or Ruby version may differ from the project pins] → Install Flutter 3.50.1 with FVM and use the pinned Ruby from `clients/.ruby-version`.
+- [A signed archive could accidentally reach App Store Connect] → The build lanes create local archives only and contain no upload or submission actions.
 - [An Apple bundle ID may be unavailable outside this team] → Let the Developer portal report the collision. Do not rename a bundle ID automatically.
