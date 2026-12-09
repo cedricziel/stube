@@ -5432,7 +5432,7 @@
             "description": "Optional state filter or paging value",
             "in": "query",
             "name": "state",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -5441,7 +5441,7 @@
             "description": "Optional queue filter or paging value",
             "in": "query",
             "name": "queue",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -5450,7 +5450,7 @@
             "description": "Optional kind filter or paging value",
             "in": "query",
             "name": "kind",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -5459,7 +5459,7 @@
             "description": "Optional cursor filter or paging value",
             "in": "query",
             "name": "cursor",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -5468,7 +5468,7 @@
             "description": "Optional limit filter or paging value",
             "in": "query",
             "name": "limit",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "integer"
             }

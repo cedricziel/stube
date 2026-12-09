@@ -48,11 +48,11 @@ class CoreApi {
 
   /// coreListJobs
   Future<JobPage> coreListJobs({
-    required String state,
-    required String queue,
-    required String kind,
-    required String cursor,
-    required int limit,
+    String? state,
+    String? queue,
+    String? kind,
+    String? cursor,
+    int? limit,
   }) => _client.get<JobPage>(
     '/api/v1/jobs',
     query: {
@@ -67,11 +67,11 @@ class CoreApi {
 
   /// coreListJobs, all pages.
   Stream<JobItem> coreListJobsAll({
-    required String state,
-    required String queue,
-    required String kind,
-    required String cursor,
-    required int limit,
+    String? state,
+    String? queue,
+    String? kind,
+    String? cursor,
+    int? limit,
   }) => _client.pages(
     '/api/v1/jobs',
     query: {
