@@ -1190,6 +1190,109 @@
         ],
         "type": "object"
       },
+      "PhotosTimelineBucket": {
+        "properties": {
+          "count": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "etag": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "count",
+          "etag"
+        ],
+        "type": "object"
+      },
+      "PhotosTimelineBucketContents": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PhotosTimelineBucketItem"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "PhotosTimelineBucketItem": {
+        "properties": {
+          "duration_ms": {
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "favourite": {
+            "type": "boolean"
+          },
+          "h": {
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "taken_local": {
+            "type": "string"
+          },
+          "thumb_v": {
+            "type": "string"
+          },
+          "thumbhash": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "w": {
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "taken_local",
+          "kind",
+          "favourite",
+          "thumb_v"
+        ],
+        "type": "object"
+      },
+      "PhotosTimelineBucketList": {
+        "properties": {
+          "buckets": {
+            "items": {
+              "$ref": "#/components/schemas/PhotosTimelineBucket"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "buckets"
+        ],
+        "type": "object"
+      },
       "Problem": {
         "additionalProperties": true,
         "description": "An RFC 9457 problem document; extension members vary by type.",
@@ -4249,6 +4352,159 @@
         ],
         "tags": [
           "music"
+        ]
+      }
+    },
+    "/api/photos/v1/timeline/buckets": {
+      "get": {
+        "operationId": "listTimelineBuckets",
+        "parameters": [
+          {
+            "description": "timeline, favourites, archive or hidden",
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "photo or video",
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhotosTimelineBucketList"
+                }
+              }
+            },
+            "description": "Month buckets"
+          },
+          "304": {
+            "description": "The bucket list has not changed"
+          },
+          "400": {
+            "description": "The view or kind is invalid"
+          },
+          "401": {
+            "description": "Recent authentication is required"
+          },
+          "403": {
+            "description": "The principal cannot read a timeline"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          },
+          "503": {
+            "description": "The visible library exceeds the configured limit"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "photos:read"
+            ]
+          }
+        ],
+        "tags": [
+          "photos"
+        ]
+      }
+    },
+    "/api/photos/v1/timeline/buckets/{key}": {
+      "get": {
+        "operationId": "getTimelineBucket",
+        "parameters": [
+          {
+            "description": "The local month in YYYY-MM form",
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "timeline, favourites, archive or hidden",
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "photo or video",
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhotosTimelineBucketContents"
+                }
+              }
+            },
+            "description": "Assets in the requested month"
+          },
+          "304": {
+            "description": "The month has not changed"
+          },
+          "400": {
+            "description": "The month, view or kind is invalid"
+          },
+          "401": {
+            "description": "Recent authentication is required"
+          },
+          "403": {
+            "description": "The principal cannot read a timeline"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          },
+          "503": {
+            "description": "The visible library exceeds the configured limit"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "photos:read"
+            ]
+          }
+        ],
+        "tags": [
+          "photos"
         ]
       }
     },
@@ -9425,6 +9681,9 @@
     },
     {
       "name": "music"
+    },
+    {
+      "name": "photos"
     }
   ]
 }

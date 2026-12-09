@@ -1129,6 +1129,114 @@ class ObjectDto {
   };
 }
 
+class PhotosTimelineBucket {
+  const PhotosTimelineBucket({
+    required this.count,
+    required this.etag,
+    required this.key,
+  });
+
+  factory PhotosTimelineBucket.fromJson(Map<String, dynamic> json) =>
+      PhotosTimelineBucket(
+        count: json['count'] as int,
+        etag: json['etag'] as String,
+        key: json['key'] as String,
+      );
+
+  final int count;
+  final String etag;
+  final String key;
+  Map<String, dynamic> toJson() => {'count': count, 'etag': etag, 'key': key};
+}
+
+class PhotosTimelineBucketContents {
+  const PhotosTimelineBucketContents({required this.items});
+
+  factory PhotosTimelineBucketContents.fromJson(Map<String, dynamic> json) =>
+      PhotosTimelineBucketContents(
+        items: (json['items'] as List<dynamic>)
+            .map(
+              (item) => PhotosTimelineBucketItem.fromJson(
+                item as Map<String, dynamic>,
+              ),
+            )
+            .toList(),
+      );
+
+  final List<PhotosTimelineBucketItem> items;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+  };
+}
+
+class PhotosTimelineBucketItem {
+  const PhotosTimelineBucketItem({
+    this.durationMs,
+    required this.favourite,
+    this.h,
+    required this.id,
+    required this.kind,
+    required this.takenLocal,
+    required this.thumbV,
+    this.thumbhash,
+    this.w,
+  });
+
+  factory PhotosTimelineBucketItem.fromJson(
+    Map<String, dynamic> json,
+  ) => PhotosTimelineBucketItem(
+    durationMs: json['duration_ms'] == null ? null : json['duration_ms'] as int,
+    favourite: json['favourite'] as bool,
+    h: json['h'] == null ? null : json['h'] as int,
+    id: json['id'] as String,
+    kind: json['kind'] as String,
+    takenLocal: json['taken_local'] as String,
+    thumbV: json['thumb_v'] as String,
+    thumbhash: json['thumbhash'] == null ? null : json['thumbhash'] as String,
+    w: json['w'] == null ? null : json['w'] as int,
+  );
+
+  final int? durationMs;
+  final bool favourite;
+  final int? h;
+  final String id;
+  final String kind;
+  final String takenLocal;
+  final String thumbV;
+  final String? thumbhash;
+  final int? w;
+  Map<String, dynamic> toJson() => {
+    if (durationMs != null) 'duration_ms': durationMs!,
+    'favourite': favourite,
+    if (h != null) 'h': h!,
+    'id': id,
+    'kind': kind,
+    'taken_local': takenLocal,
+    'thumb_v': thumbV,
+    if (thumbhash != null) 'thumbhash': thumbhash!,
+    if (w != null) 'w': w!,
+  };
+}
+
+class PhotosTimelineBucketList {
+  const PhotosTimelineBucketList({required this.buckets});
+
+  factory PhotosTimelineBucketList.fromJson(Map<String, dynamic> json) =>
+      PhotosTimelineBucketList(
+        buckets: (json['buckets'] as List<dynamic>)
+            .map(
+              (item) =>
+                  PhotosTimelineBucket.fromJson(item as Map<String, dynamic>),
+            )
+            .toList(),
+      );
+
+  final List<PhotosTimelineBucket> buckets;
+  Map<String, dynamic> toJson() => {
+    'buckets': buckets.map((item) => item.toJson()).toList(),
+  };
+}
+
 /// An RFC 9457 problem document; extension members vary by type.
 class Problem {
   const Problem({

@@ -75,7 +75,34 @@ pub async fn bucket_list(
     kind: Option<AssetKind>,
     max_library_set: u32,
 ) -> Result<BucketList, Problem> {
+    bucket_list_with_ids(tx, authz, principal, view, kind, max_library_set)
+        .await
+        .map(|(list, _)| list)
+}
+
+/// Lists the caller's buckets and returns the authorization set used for both the list
+/// and a subsequent contents query in the same transaction.
+pub(crate) async fn bucket_list_with_ids(
+    tx: &mut HouseholdTx,
+    authz: &dyn Authz,
+    principal: &Principal,
+    view: TimelineView,
+    kind: Option<AssetKind>,
+    max_library_set: u32,
+) -> Result<(BucketList, Vec<Uuid>), Problem> {
     let ids = library_ids(tx, authz, principal, max_library_set).await?;
+    let list = bucket_list_for_ids(tx, authz, principal, view, kind, &ids).await?;
+    Ok((list, ids))
+}
+
+async fn bucket_list_for_ids(
+    tx: &mut HouseholdTx,
+    authz: &dyn Authz,
+    principal: &Principal,
+    view: TimelineView,
+    kind: Option<AssetKind>,
+    ids: &[Uuid],
+) -> Result<BucketList, Problem> {
     let account_id = principal.account_id().map(|id| id.uuid());
     let authz_revision = authz.acl_epoch(tx).await.map_err(Problem::from)?;
     let (photos_revision, state_revision): (i64, i64) = sqlx::query_as(
@@ -112,7 +139,7 @@ pub async fn bucket_list(
         authz_revision,
         photos_revision,
         state_revision,
-        visible_ids: &ids,
+        visible_ids: ids,
     });
     let shared_cacheable = transaction_id.is_none();
     let cached = if shared_cacheable {
@@ -123,7 +150,7 @@ pub async fn bucket_list(
     if let Some(result) = cached {
         return Ok(result);
     }
-    let grouped = aggregate_buckets(tx, &ids, account_id, kind_name, view_name).await?;
+    let grouped = aggregate_buckets(tx, ids, account_id, kind_name, view_name).await?;
     let buckets: Vec<Bucket> = grouped
         .iter()
         .map(|(key, count, members)| Bucket {

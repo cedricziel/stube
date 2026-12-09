@@ -134,6 +134,8 @@ assert doc["openapi"].startswith("3.1."), doc
 assert doc["info"]["version"], doc
 assert doc["paths"]["/.well-known/stube"]["get"], doc
 assert "/api/openapi.json" not in doc["paths"], doc
+assert doc["paths"]["/api/photos/v1/timeline/buckets"]["get"]["operationId"] == "listTimelineBuckets", doc
+assert doc["paths"]["/api/photos/v1/timeline/buckets/{key}"]["get"]["operationId"] == "getTimelineBucket", doc
 PY
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/does-not-exist" | grep -q '^404$'
 grep -qi '^content-type: application/problem+json' "$work/h"
@@ -208,6 +210,13 @@ curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X PUT \
   -H 'content-type: application/json' -d '{"households":[]}' \
   "http://127.0.0.1:$port/api/v1/admin/files/mounts/media/households" | grep -q '^401$'
 grep -qi '^content-type: application/problem+json' "$work/h"
+# The Photos timeline routes are registered, documented, and require a signed-in caller.
+for path in \
+  /api/photos/v1/timeline/buckets \
+  /api/photos/v1/timeline/buckets/2026-07; do
+  curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port$path" | grep -q '^401$'
+  grep -qi '^content-type: application/problem+json' "$work/h"
+done
 # Asking for a mount rescan needs a signed-in household admin too.
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X POST \
   "http://127.0.0.1:$port/api/files/v1/mounts/stube:files:mount:0190aa00-0000-7000-8000-000000000001/scan" | grep -q '^401$'
