@@ -79,7 +79,7 @@ Requires: search-and-activity group 1 ("Search contracts in stube-sdk"); search-
 
 Requires: api-gateway group 3 ("stube-gateway: route table and mounts (scope `server`)"); api-gateway group 11 ("Sealed cursors (scope `server`)"); authorization group 6 ("Listing").
 
-- [x] 11.1 Implement the visible-track set (`list_objects` with `all_objects` fast path, 60 s cache keyed by ACL epoch); prove with `visibility::tests::all_objects_skips_id_filter`, `visibility::tests::acl_epoch_change_invalidates_cache`, `visibility::tests::private_folder_tracks_hidden_from_other_member`.
+- [x] 11.1 Implement the visible-track set (`list_objects` with `all_objects` fast path, 60 s cache keyed by ACL epoch); prove with `visibility::tests::authorized_all_objects_response_skips_id_filter`, `visibility::tests::acl_epoch_change_invalidates_cache`, `visibility::tests::private_folder_tracks_hidden_from_other_member`.
 - [ ] 11.2 Add `GET /tracks`, `/tracks/{id}`, `/tracks/{id}/lyrics`, `/albums`, `/albums/{id}`, `/artists`, `/artists/{id}`, `/genres`, `/library` and `POST /library/rescan` with filters, sorts, cursors and OpenAPI operations; prove with `http::tests::album_detail_lists_discs_and_tracks`, `http::tests::invisible_track_is_404`, `http::tests::missing_music_scope_is_403`, `http::tests::invalid_sort_is_validation_with_pointer`, `http::tests::tracks_filter_by_file_global_id`, `http::tests::rescan_by_member_is_forbidden`, `http::tests::rescan_retry_replays_same_job`, `http::tests::household_required_for_instance_admin_token`, `http::tests::album_counts_and_genres_are_per_caller`.
 
 ## 12. Library MCP tools and parity
