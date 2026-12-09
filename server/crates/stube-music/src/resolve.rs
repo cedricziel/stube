@@ -199,11 +199,7 @@ async fn visible(
     let Some(caller) = caller else {
         return Ok(tracks.iter().copied().collect());
     };
-    let visible = crate::visibility::load(authz, tx, caller).await?;
-    match visible.filter(tracks) {
-        Some(ids) => Ok(ids.into_iter().collect()),
-        None => Ok(tracks.iter().copied().collect()),
-    }
+    crate::visibility::candidates(authz, tx, caller, tracks).await
 }
 
 fn summary(

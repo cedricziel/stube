@@ -2,16 +2,71 @@
 
 use std::collections::HashSet;
 
-use stube_sdk::authz::{Authz, ListedObjects};
+use stube_sdk::authz::{Authz, MAX_BATCH, ObjectRef};
 use stube_sdk::scope::HouseholdTx;
 use stube_sdk::{CoreProblem, Principal, Problem};
 use uuid::Uuid;
 
+/// Check only the distinct candidates in one resolver request. Never retain this set
+/// across requests: structural Files moves do not advance the ACL epoch.
+///
+/// # Errors
+///
+/// Returns authorization or household errors from the current transaction.
+pub(crate) async fn candidates(
+    authz: &dyn Authz,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    candidates: &[Uuid],
+) -> Result<HashSet<Uuid>, Problem> {
+    let household = principal
+        .household_id()
+        .ok_or_else(|| Problem::core(CoreProblem::HouseholdRequired))?;
+    if tx.household() != household {
+        return Err(Problem::core(CoreProblem::Forbidden));
+    }
+    if candidates.is_empty() {
+        return Ok(HashSet::new());
+    }
+
+    let distinct: Vec<Uuid> = candidates
+        .iter()
+        .copied()
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    let mut visible = HashSet::new();
+    for chunk in distinct.chunks(MAX_BATCH) {
+        let objects: Vec<ObjectRef> = chunk
+            .iter()
+            .copied()
+            .map(|id| ObjectRef::new("music/track", id))
+            .collect();
+        let allowed = authz
+            .check_batch(tx, principal, "view", &objects)
+            .await
+            .map_err(Problem::from)?;
+        visible.extend(
+            chunk
+                .iter()
+                .copied()
+                .zip(allowed)
+                .filter_map(|(id, allowed)| allowed.then_some(id)),
+        );
+    }
+    Ok(visible)
+}
+
+#[cfg(test)]
+use stube_sdk::authz::ListedObjects;
+
+#[cfg(test)]
 enum ListingPage {
     Continue(String),
     Complete(VisibleTrackSet),
 }
 
+#[cfg(test)]
 fn accumulate_page(ids: &mut HashSet<Uuid>, page: ListedObjects) -> ListingPage {
     if page.all_objects {
         return ListingPage::Complete(VisibleTrackSet::AllObjects);
@@ -24,6 +79,7 @@ fn accumulate_page(ids: &mut HashSet<Uuid>, page: ListedObjects) -> ListingPage 
 }
 
 /// The track IDs visible to one caller, or the household-wide fast path.
+#[cfg(test)]
 #[derive(Clone, Debug)]
 pub(crate) enum VisibleTrackSet {
     /// Every live Music track is visible; reads need no ID filter.
@@ -32,6 +88,7 @@ pub(crate) enum VisibleTrackSet {
     Ids(HashSet<Uuid>),
 }
 
+#[cfg(test)]
 impl VisibleTrackSet {
     /// The caller-visible IDs, or `None` when the query should skip the ID filter.
     #[must_use]
@@ -62,6 +119,7 @@ impl VisibleTrackSet {
 /// # Errors
 ///
 /// Returns the authorization or household problem from the current transaction.
+#[cfg(test)]
 pub(crate) async fn load(
     authz: &dyn Authz,
     tx: &mut HouseholdTx,
