@@ -39,17 +39,6 @@ use crate::net;
 /// The MCP client id the fixture's approval names.
 pub const CLIENT: &str = "parity";
 
-/// Every tool the fixture's approval snapshot names: the demo's and the core's.
-pub const APPROVED: [&str; 7] = [
-    "demo_get",
-    "demo_create",
-    "demo_rename",
-    "demo_delete",
-    "core_whoami",
-    "core_list_households",
-    "core_resolve",
-];
-
 /// A running server with one household, one account and the demo module.
 pub struct Fixture {
     db: TestDb,
@@ -166,7 +155,7 @@ impl Fixture {
             "demo:read".to_owned(),
             "demo:write".to_owned(),
         ])
-        .bind(APPROVED.map(str::to_owned).to_vec())
+        .bind(tool_names())
         .execute(tx.conn())
         .await
         .unwrap();
@@ -258,6 +247,34 @@ impl Fixture {
             ("MCP-Protocol-Version".to_owned(), "2026-07-28".to_owned()),
             ("Mcp-Method".to_owned(), "tools/call".to_owned()),
             ("Mcp-Name".to_owned(), tool.to_owned()),
+            ("Content-Length".to_owned(), body.len().to_string()),
+        ];
+        request(&self.addr, "POST", "/mcp", &headers, Some(&body))
+    }
+
+    /// Lists the tools visible to this MCP client with `token`.
+    pub fn mcp_list(&self, token: &str) -> Reply {
+        let body = json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/list",
+            "params": {
+                "_meta": {
+                    "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                    "io.modelcontextprotocol/clientCapabilities": {},
+                },
+            },
+        })
+        .to_string();
+        let headers = vec![
+            ("Authorization".to_owned(), format!("Bearer {token}")),
+            ("Content-Type".to_owned(), "application/json".to_owned()),
+            (
+                "Accept".to_owned(),
+                "application/json, text/event-stream".to_owned(),
+            ),
+            ("MCP-Protocol-Version".to_owned(), "2026-07-28".to_owned()),
+            ("Mcp-Method".to_owned(), "tools/list".to_owned()),
             ("Content-Length".to_owned(), body.len().to_string()),
         ];
         request(&self.addr, "POST", "/mcp", &headers, Some(&body))
