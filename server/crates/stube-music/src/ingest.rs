@@ -1093,10 +1093,8 @@ async fn handle_file_visibility(
         write_source(ctx, tx, scope, file.event, file.file_id, track_id).await?;
         if live {
             enqueue_index(ctx, tx, file.event, file.file_id, false).await?;
-            if was_trashed != Some(false) {
-                let version = revision(tx, track_id).await?;
-                publish_track_event(ctx, tx, file.event, track_id, TRACK_CREATED, version).await?;
-            }
+            let version = revision(tx, track_id).await?;
+            publish_track_event(ctx, tx, file.event, track_id, TRACK_CREATED, version).await?;
         } else if was_trashed == Some(false) {
             let version = revision(tx, track_id).await?;
             publish_track_event(ctx, tx, file.event, track_id, TRACK_DELETED, version).await?;
