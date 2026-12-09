@@ -3,14 +3,18 @@
 
 #![expect(clippy::unwrap_used, reason = "tests fail by panicking")]
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 pub mod common;
 
 use common::{begin, begin_as, engine, member, migrated};
 use stube_music::resolve::{Kind, summaries};
-use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
+use stube_sdk::authz::{
+    Access, Authz, AuthzError, ListedObjects, ObjectRef, SubjectRef, TupleKey, TupleWrite,
+};
 use stube_sdk::principal::Role;
-use stube_sdk::scope::{HouseholdTx, TxScope};
-use stube_sdk::{GlobalId, ObjectSummary};
+use stube_sdk::scope::{HouseholdTx, TxScope, TxSource};
+use stube_sdk::{BoxFuture, GlobalId, ObjectSummary, Principal};
 use uuid::Uuid;
 
 /// A household, its transaction, and the ids of one album, artist, track and playlist.
@@ -458,6 +462,177 @@ async fn summaries_as(
     );
     tx.commit().await.unwrap();
     summary
+}
+
+struct CountingAuthz {
+    inner: stube_authz::engine::Engine,
+    check_batch_calls: AtomicUsize,
+    list_objects_calls: AtomicUsize,
+}
+
+impl Authz for CountingAuthz {
+    fn check<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        principal: &'a Principal,
+        permission: &'a str,
+        object: &'a ObjectRef,
+    ) -> BoxFuture<'a, Result<bool, AuthzError>> {
+        Box::pin(self.inner.check(tx, principal, permission, object))
+    }
+
+    fn check_batch<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        principal: &'a Principal,
+        permission: &'a str,
+        objects: &'a [ObjectRef],
+    ) -> BoxFuture<'a, Result<Vec<bool>, AuthzError>> {
+        self.check_batch_calls.fetch_add(1, Ordering::SeqCst);
+        Box::pin(self.inner.check_batch(tx, principal, permission, objects))
+    }
+
+    fn access<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        principal: &'a Principal,
+        required: &'a str,
+        object: &'a ObjectRef,
+    ) -> BoxFuture<'a, Result<Access, AuthzError>> {
+        Box::pin(self.inner.access(tx, principal, required, object))
+    }
+
+    fn list_objects<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        principal: &'a Principal,
+        permission: &'a str,
+        type_name: &'a str,
+        cursor: Option<&'a str>,
+        limit: u16,
+    ) -> BoxFuture<'a, Result<ListedObjects, AuthzError>> {
+        self.list_objects_calls.fetch_add(1, Ordering::SeqCst);
+        Box::pin(
+            self.inner
+                .list_objects(tx, principal, permission, type_name, cursor, limit),
+        )
+    }
+
+    fn list_subjects<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        object: &'a ObjectRef,
+        permission: &'a str,
+    ) -> BoxFuture<'a, Result<Vec<SubjectRef>, AuthzError>> {
+        Box::pin(self.inner.list_subjects(tx, object, permission))
+    }
+
+    fn write<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        actor: &'a Principal,
+        add: &'a [TupleWrite],
+        remove: &'a [TupleKey],
+    ) -> BoxFuture<'a, Result<(), AuthzError>> {
+        Box::pin(self.inner.write(tx, actor, add, remove))
+    }
+
+    fn remove_object<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        actor: &'a Principal,
+        object: &'a ObjectRef,
+    ) -> BoxFuture<'a, Result<(), AuthzError>> {
+        Box::pin(self.inner.remove_object(tx, actor, object))
+    }
+
+    fn acl_epoch<'a>(&'a self, tx: &'a mut HouseholdTx) -> BoxFuture<'a, Result<u64, AuthzError>> {
+        Box::pin(self.inner.acl_epoch(tx))
+    }
+}
+
+#[tokio::test]
+async fn playlist_summary_checks_only_supplied_tracks() {
+    let test_db = migrated().await;
+    let db = test_db.db();
+    let h = common::household(db, "A").await;
+    let alice = member(db, h, "owner").await;
+    let bob = member(db, h, "member").await;
+    let job = TxScope::for_job(h, "music.test");
+    let mut tx = begin_as(db, &job).await;
+    let library = library(&mut tx).await;
+    let visible_file: (Uuid,) = sqlx::query_as("SELECT file_id FROM m_music.tracks WHERE id = $1")
+        .bind(library.track)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+    grant_files(
+        &mut tx,
+        &alice,
+        &bob,
+        &[(library.track, visible_file.0)],
+        &[],
+    )
+    .await;
+    let empty_playlist = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO m_music.playlists (household_id, id, owner_account_id, name) \
+         VALUES (core.current_household(), $1, $2, 'Empty')",
+    )
+    .bind(empty_playlist)
+    .bind(bob.account_id().unwrap().uuid())
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    let authz = CountingAuthz {
+        inner: engine(),
+        check_batch_calls: AtomicUsize::new(0),
+        list_objects_calls: AtomicUsize::new(0),
+    };
+    let scope = TxScope::from_principal(&bob).unwrap();
+    let playlist = {
+        let mut tx = begin_as(db, &scope).await;
+        let result = only(
+            summaries(
+                &authz,
+                &mut tx,
+                &scope,
+                Kind::Playlist,
+                &[id("playlist", library.playlist)],
+            )
+            .await
+            .unwrap(),
+        );
+        tx.commit().await.unwrap();
+        result
+    };
+
+    assert_eq!(playlist.subtitle.as_deref(), Some("1 track"));
+    assert_eq!(authz.check_batch_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(authz.list_objects_calls.load(Ordering::SeqCst), 0);
+
+    let empty = {
+        let mut tx = begin_as(db, &scope).await;
+        let result = only(
+            summaries(
+                &authz,
+                &mut tx,
+                &scope,
+                Kind::Playlist,
+                &[id("playlist", empty_playlist)],
+            )
+            .await
+            .unwrap(),
+        );
+        tx.commit().await.unwrap();
+        result
+    };
+
+    assert_eq!(empty.subtitle.as_deref(), Some("0 tracks"));
+    assert_eq!(authz.check_batch_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(authz.list_objects_calls.load(Ordering::SeqCst), 0);
 }
 
 /// The artist's album count and the playlist's entry count are per caller (design D7):
