@@ -49,7 +49,7 @@ Photos never references or reads Files' blobs directly.
 
 ### D3. Ingestion
 
-Subscriber `photos.files` (household scope, `backfill: true`; content access comes from the manifest's `content_reads`, D1), patterns `dev.stube.files.file.*` and `dev.stube.files.folder.*`. The handler runs in the delivery `HouseholdTx` and only writes rows and enqueues jobs; it never reads bytes.
+Two household subscribers share a handler: `photos.files` matches only `dev.stube.files.file.snapshot` and has `backfill: true`; `photos.files.live` matches live `dev.stube.files.file.created` events without backfill. This keeps live event types separate from the Files snapshot source. Content access comes from the manifest's `content_reads` (D1). The handler runs in the delivery `HouseholdTx` and only writes rows and enqueues jobs; it never reads bytes.
 
 Accepted files (by `data.media_type`, falling back to the extension when the type is `application/octet-stream`):
 

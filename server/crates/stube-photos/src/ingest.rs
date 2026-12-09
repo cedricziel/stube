@@ -16,21 +16,31 @@ use time::format_description::well_known::Rfc3339;
 use uuid::Uuid;
 
 const FILE_SUBSCRIBER: &str = "photos.files";
+const LIVE_FILE_SUBSCRIBER: &str = "photos.files.live";
 const ASSET_CREATED: &str = "dev.stube.photos.asset.created";
 
 /// Contributes the Files event subscriber and the asset creation event type.
 pub(crate) fn contribute(contributions: &mut Contributions, context: Arc<OnceLock<ModuleCtx>>) {
     contributions.add(EventType::new(ASSET_CREATED));
-    contributions.add(file_subscriber(context));
+    contributions.add(file_subscriber(Arc::clone(&context)));
+    contributions.add(live_file_subscriber(context));
 }
 
 fn file_subscriber(context: Arc<OnceLock<ModuleCtx>>) -> EventSubscriber {
     EventSubscriber::new(
         FILE_SUBSCRIBER,
-        ["dev.stube.files.file.*", "dev.stube.files.folder.*"],
+        ["dev.stube.files.file.snapshot"],
         Arc::new(FilesEvents(context)),
     )
     .backfill()
+}
+
+fn live_file_subscriber(context: Arc<OnceLock<ModuleCtx>>) -> EventSubscriber {
+    EventSubscriber::new(
+        LIVE_FILE_SUBSCRIBER,
+        ["dev.stube.files.file.created"],
+        Arc::new(FilesEvents(context)),
+    )
 }
 
 #[derive(Debug)]
@@ -129,10 +139,10 @@ async fn insert_file(
 ) -> Result<Option<Uuid>, sqlx::Error> {
     let mut data: FileData = serde_json::from_value(event.data.clone())
         .map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
-    if event.type_ == "dev.stube.files.file.snapshot" {
-        if let Some(version) = event.subject_version {
-            data.content_version = version;
-        }
+    if event.type_ == "dev.stube.files.file.snapshot"
+        && let Some(version) = event.subject_version
+    {
+        data.content_version = version;
     }
     if is_sidecar(&data.name, &data.media_type) {
         let (folder, stem) = split_stem(&data.path);
@@ -726,20 +736,16 @@ mod tests {
     }
 
     #[test]
-    fn subscriber_requests_file_snapshot_backfill() {
-        let subscriber = file_subscriber(Arc::new(OnceLock::new()));
+    fn snapshot_backfill_is_separate_from_live_file_events() {
+        let context = Arc::new(OnceLock::new());
+        let subscriber = file_subscriber(Arc::clone(&context));
+        let live_subscriber = super::live_file_subscriber(context);
 
         assert_eq!(subscriber.name, "photos.files");
         assert!(subscriber.backfill);
-        assert!(
-            subscriber
-                .patterns
-                .contains(&"dev.stube.files.file.*".to_owned())
-        );
-        assert!(
-            subscriber
-                .patterns
-                .contains(&"dev.stube.files.folder.*".to_owned())
-        );
+        assert_eq!(subscriber.patterns, ["dev.stube.files.file.snapshot"]);
+        assert_eq!(live_subscriber.name, "photos.files.live");
+        assert!(!live_subscriber.backfill);
+        assert_eq!(live_subscriber.patterns, ["dev.stube.files.file.created"]);
     }
 }
