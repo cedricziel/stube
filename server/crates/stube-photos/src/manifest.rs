@@ -33,7 +33,7 @@ mod tests {
         AllContributions, ContributionError, ContributionValidator, collect,
     };
     use stube_sdk::surface::ClientSurface;
-    use stube_sdk::{ModulesConfig, Registry, Validators};
+    use stube_sdk::{ModulesConfig, Registry, RouteSpec, Validators};
 
     use super::*;
     use crate::Photos;
@@ -41,6 +41,14 @@ mod tests {
     struct AuthzTypes;
 
     impl ContributionValidator for AuthzTypes {
+        fn validate(&self, _: &AllContributions) -> Result<(), Vec<ContributionError>> {
+            Ok(())
+        }
+    }
+
+    struct RestRoutes;
+
+    impl ContributionValidator for RestRoutes {
         fn validate(&self, _: &AllContributions) -> Result<(), Vec<ContributionError>> {
             Ok(())
         }
@@ -91,6 +99,9 @@ mod tests {
         let mut validators = Validators::new();
         validators
             .register::<stube_sdk::authz::AuthzTypeDef>(Box::new(AuthzTypes))
+            .unwrap();
+        validators
+            .register::<RouteSpec>(Box::new(RestRoutes))
             .unwrap();
         let collected = collect(&order, &validators).unwrap();
         let surface = collected
