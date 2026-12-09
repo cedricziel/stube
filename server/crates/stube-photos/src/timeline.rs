@@ -711,6 +711,6 @@ mod tests {
             .await
             .unwrap();
 
-        assert!(favourites.buckets.is_empty());
+        assert_eq!(favourites.buckets, Vec::<super::Bucket>::new());
     }
 }
