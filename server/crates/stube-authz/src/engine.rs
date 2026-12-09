@@ -1233,10 +1233,13 @@ impl TraceNode {
     reason = "tests follow the spec's names: H, X, A, B"
 )]
 mod tests {
+    use std::sync::Arc;
+
     use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
     use stube_sdk::{HouseholdId, HouseholdTx, Principal};
     use uuid::Uuid;
 
+    use crate::consistency::{MAX_LISTED_SET_BYTES, TxAuthz};
     use crate::test_support::{Fixture, link_principal, test_schema, user};
 
     fn group() -> ObjectRef {
@@ -1268,6 +1271,60 @@ mod tests {
 
     fn as_subject(o: &ObjectRef) -> SubjectRef {
         SubjectRef::new(o.type_name.clone(), o.id)
+    }
+
+    #[test]
+    fn candidate_cache_counts_retained_subject_set_membership() {
+        fn subjects(first_id: u128, count: u128) -> Arc<super::SubjectSet> {
+            let subjects = (first_id..first_id.saturating_add(count))
+                .map(|id| {
+                    SubjectRef::new("core/group", Uuid::from_u128(id)).with_relation("member")
+                })
+                .collect();
+            Arc::new(super::SubjectSet {
+                subjects,
+                ..super::SubjectSet::default()
+            })
+        }
+
+        let mut authz = TxAuthz::default();
+        let first = subjects(1, 50_000);
+        let empty_candidates: Arc<[Uuid]> = Arc::from([]);
+        authz.cache_listed_set(
+            1,
+            Arc::clone(&first),
+            "files/folder",
+            "viewer",
+            Arc::clone(&empty_candidates),
+        );
+
+        assert!(authz.listed_set_bytes > 3 * 1024 * 1024);
+        assert!(
+            authz
+                .listed_set(1, &first, "files/folder", "viewer")
+                .is_some()
+        );
+
+        let second = subjects(100_000, 20_000);
+        authz.cache_listed_set(
+            1,
+            Arc::clone(&second),
+            "files/folder",
+            "viewer",
+            empty_candidates,
+        );
+
+        assert!(authz.listed_set_bytes <= MAX_LISTED_SET_BYTES);
+        assert!(
+            authz
+                .listed_set(1, &first, "files/folder", "viewer")
+                .is_none()
+        );
+        assert!(
+            authz
+                .listed_set(1, &second, "files/folder", "viewer")
+                .is_some()
+        );
     }
 
     /// A parent chain of `n` folders, root first.

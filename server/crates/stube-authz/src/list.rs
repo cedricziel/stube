@@ -13,7 +13,7 @@ use uuid::Uuid;
 #[cfg(test)]
 use std::sync::{Mutex, OnceLock};
 
-use crate::consistency::{CACHE_TTL, Snapshot, TxAuthz};
+use crate::consistency::{CACHE_TTL, SUBJECT_SET_ENTRY_BYTES, Snapshot, TxAuthz};
 use crate::engine::{Engine, MAX_DEPTH, SubjectSet, role_relation};
 use crate::schema::{CompiledSchema, HOUSEHOLD};
 use crate::write::internal;
@@ -66,7 +66,13 @@ impl SetCache {
             moka::sync::Cache::builder()
                 .weigher(|key: &SetKey, set: &Arc<[Uuid]>| {
                     // The key holds the whole subject set; weigh it with the IDs.
-                    let key_bytes = key.3.iter().count() * 64 + key.4.len() + key.5.len();
+                    let key_bytes = key
+                        .3
+                        .iter()
+                        .count()
+                        .saturating_mul(SUBJECT_SET_ENTRY_BYTES)
+                        .saturating_add(key.4.len())
+                        .saturating_add(key.5.len());
                     u32::try_from(set.len() * 16 + key_bytes + 256).unwrap_or(u32::MAX)
                 })
                 .max_capacity(SET_CACHE_BYTES)

@@ -62,6 +62,8 @@ struct ListedSetKey {
 
 /// Maximum candidate memory retained by one transaction's paginated listings.
 pub(crate) const MAX_LISTED_SET_BYTES: usize = 4 * 1024 * 1024;
+/// Approximate bytes retained for each subject-set member in a listing cache key.
+pub(crate) const SUBJECT_SET_ENTRY_BYTES: usize = 64;
 
 impl TxAuthz {
     pub(crate) fn listed_set(
@@ -89,8 +91,19 @@ impl TxAuthz {
         permission: &str,
         set: Arc<[Uuid]>,
     ) {
-        let key_bytes = type_name.len() + permission.len() + 128;
-        let bytes = set.len().saturating_mul(size_of::<Uuid>()) + key_bytes;
+        let subject_bytes = subjects
+            .iter()
+            .count()
+            .saturating_mul(SUBJECT_SET_ENTRY_BYTES);
+        let key_bytes = type_name
+            .len()
+            .saturating_add(permission.len())
+            .saturating_add(128);
+        let bytes = set
+            .len()
+            .saturating_mul(size_of::<Uuid>())
+            .saturating_add(subject_bytes)
+            .saturating_add(key_bytes);
         if bytes > MAX_LISTED_SET_BYTES {
             return;
         }
