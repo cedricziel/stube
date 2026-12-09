@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::time::{Duration, Instant};
 
 use stube_sdk::authz::{Authz, MAX_BATCH, ObjectRef};
@@ -116,6 +116,70 @@ pub(crate) async fn authorize_candidates(
         .collect())
 }
 
+/// Checks one browse batch without applying the response-time floor. The caller can
+/// fetch further keyset batches before padding the completed response once.
+pub(crate) async fn authorize_batch(
+    tx: &mut HouseholdTx,
+    authz: &dyn Authz,
+    principal: &Principal,
+    permissions: &BTreeMap<String, String>,
+    candidates: &[Candidate],
+) -> Result<Vec<Candidate>, Problem> {
+    let mut visible = BTreeSet::new();
+    let mut by_type = BTreeMap::<String, BTreeSet<Uuid>>::new();
+    for candidate in candidates {
+        if permissions.contains_key(&candidate.kind) {
+            by_type
+                .entry(candidate.kind.clone())
+                .or_default()
+                .insert(candidate.object_id);
+        }
+    }
+    for (type_name, ids) in by_type {
+        let permission = &permissions[&type_name];
+        let objects: Vec<_> = ids
+            .iter()
+            .map(|id| ObjectRef::new(type_name.clone(), *id))
+            .collect();
+        for batch in objects.chunks(MAX_BATCH) {
+            let grants = authz
+                .check_batch(tx, principal, permission, batch)
+                .await
+                .map_err(Problem::from)?;
+            visible.extend(
+                batch
+                    .iter()
+                    .zip(&grants)
+                    .filter(|(_, granted)| **granted)
+                    .map(|(object, _)| (type_name.clone(), object.id)),
+            );
+        }
+    }
+    Ok(candidates
+        .iter()
+        .filter(|candidate| visible.contains(&(candidate.kind.clone(), candidate.object_id)))
+        .cloned()
+        .collect())
+}
+
+/// Keeps only candidates whose complete typed ID appears in a pre-authorized list.
+pub(crate) fn retain_prefiltered_candidates(
+    lists: Vec<Vec<Candidate>>,
+    visible: &[(String, Uuid)],
+) -> Vec<Vec<Candidate>> {
+    let visible: BTreeSet<_> = visible.iter().cloned().collect();
+    lists
+        .into_iter()
+        .map(|list| {
+            list.into_iter()
+                .filter(|candidate| {
+                    visible.contains(&(candidate.kind.clone(), candidate.object_id))
+                })
+                .collect()
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
@@ -133,7 +197,7 @@ mod tests {
     use crate::query::Candidate;
     use crate::testing::Grants;
 
-    use super::authorize_candidates;
+    use super::{authorize_candidates, retain_prefiltered_candidates};
 
     async fn transaction() -> (TestDb, HouseholdTx, Principal) {
         let test_db = TestDb::new().await.unwrap();
@@ -175,6 +239,21 @@ mod tests {
 
     fn permissions() -> BTreeMap<String, String> {
         BTreeMap::from([("photos/photo".to_owned(), "view".to_owned())])
+    }
+
+    #[test]
+    fn prefilter_keeps_the_complete_typed_id() {
+        let id = Uuid::from_u128(42);
+        let candidates = vec![vec![
+            candidate_of("files/file", 42),
+            candidate_of("photos/photo", 42),
+        ]];
+
+        let filtered =
+            retain_prefiltered_candidates(candidates, &[("photos/photo".to_owned(), id)]);
+
+        assert_eq!(filtered[0].len(), 1);
+        assert_eq!(filtered[0][0].kind, "photos/photo");
     }
 
     fn filter_by_objects(

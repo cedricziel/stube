@@ -5,8 +5,8 @@
 //! `core.search-index` job in the caller's transaction. The drain applies the queue in
 //! batches, each in its own household transaction and each row in its own savepoint.
 
-use std::collections::BTreeMap;
-use std::sync::{Arc, OnceLock};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, OnceLock, RwLock};
 use std::time::Duration;
 
 use prometheus_client::metrics::counter::Counter;
@@ -16,13 +16,14 @@ use stube_sdk::contributions::AllContributions;
 use stube_sdk::household_modules::HouseholdModules;
 use stube_sdk::jobs::{EnqueueRequest, ErrorCode, JobCtx, JobHandler, JobKind, JobOutcome, Jobs};
 use stube_sdk::search::{
-    EmbeddingSpace, IndexDocument, Search, SearchError, SearchMode, SearchPage, SearchQuery,
-    SearchSource,
+    EmbeddingSpace, IndexDocument, QueryEmbedder, Search, SearchError, SearchHit, SearchMode,
+    SearchPage, SearchQuery, SearchSource,
 };
 use stube_sdk::{
-    BoxFuture, CORE_ID, CoreProblem, GlobalId, HouseholdId, Principal, Problem, SharedMetrics,
-    TxSource,
+    BoxFuture, CORE_ID, CoreProblem, Cursors, GlobalId, HouseholdId, ModuleCtx, ObjectResolver,
+    ObjectSummary, Principal, Problem, SharedMetrics, TxScope, TxSource,
 };
+use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use uuid::Uuid;
 
 use crate::SearchConfig;
@@ -59,6 +60,35 @@ impl ApiHandle {
     }
 }
 
+struct QueryRuntime {
+    contributions: Arc<AllContributions>,
+    cursors: Arc<dyn Cursors>,
+    contexts: RwLock<BTreeMap<&'static str, ModuleCtx>>,
+}
+
+struct QueryCandidates {
+    ranked: bool,
+    mode: SearchMode,
+    lists: Vec<Vec<Candidate>>,
+    candidates: Vec<Candidate>,
+    browse_exhausted: bool,
+    visible_pairs: BTreeSet<(String, Uuid)>,
+    facets_exact: bool,
+    facet_ids: Vec<Uuid>,
+}
+
+struct QueryContext<'a> {
+    runtime: &'a QueryRuntime,
+    principal: &'a Principal,
+    scope: &'a TxScope,
+    query: &'a SearchQuery,
+    filters: &'a Filters,
+    language: &'a str,
+    visible: Option<&'a [(String, Uuid)]>,
+    cursor: Option<&'a crate::cursor::SearchCursor>,
+    limit: usize,
+}
+
 /// The `Search` service of the core: it queues submissions in the caller's transaction
 /// and drains them for the household.
 pub struct SearchService {
@@ -77,6 +107,7 @@ pub struct SearchService {
     config: SearchConfig,
     /// The authorization engine the settings checks read (D8).
     pub(crate) authz: Arc<dyn stube_sdk::authz::Authz>,
+    query_runtime: OnceLock<Arc<QueryRuntime>>,
 }
 
 impl std::fmt::Debug for SearchService {
@@ -125,7 +156,41 @@ impl SearchService {
             failures,
             config: config.clone(),
             authz,
+            query_runtime: OnceLock::new(),
             db,
+        }
+    }
+
+    /// Installs the contributions and sealed cursors used by the query endpoint.
+    #[must_use]
+    pub fn with_query_services(
+        self,
+        contributions: Arc<AllContributions>,
+        cursors: Arc<dyn Cursors>,
+    ) -> Self {
+        let _ = self.query_runtime.set(Arc::new(QueryRuntime {
+            contributions,
+            cursors,
+            contexts: RwLock::new(BTreeMap::new()),
+        }));
+        self
+    }
+
+    /// Registers the started module context needed by its object resolver.
+    pub fn register_context(&self, ctx: &ModuleCtx) {
+        let Some(runtime) = self.query_runtime.get() else {
+            return;
+        };
+        if runtime
+            .contributions
+            .get::<Box<dyn ObjectResolver>>()
+            .any(|(module, _)| module == ctx.module_id())
+        {
+            runtime
+                .contexts
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(ctx.module_id(), ctx.clone());
         }
     }
 
@@ -249,6 +314,475 @@ impl SearchService {
             .into_iter()
             .map(|ranked| (ranked.candidate, ranked.score))
             .collect()
+    }
+
+    async fn execute_query(
+        &self,
+        principal: &Principal,
+        query: SearchQuery,
+    ) -> Result<SearchPage, Problem> {
+        let runtime = self
+            .query_runtime
+            .get()
+            .ok_or_else(|| Problem::core(CoreProblem::NotReady))?;
+        let cursor = crate::cursor::open(runtime.cursors.as_ref(), principal, &query)?;
+        let scope = TxScope::from_principal(principal)?;
+        let mut tx = self.tx_source.begin(&scope).await?;
+        let language = crate::query::household_language(&mut tx)
+            .await
+            .map_err(|error| Problem::internal(&error))?;
+        let filters = Filters::from(&query);
+        let visible = self
+            .prefilter_visible_objects(&mut tx, principal, &filters.types)
+            .await?;
+        let limit = usize::try_from(query.page_size()).unwrap_or(20);
+        let context = QueryContext {
+            runtime,
+            principal,
+            scope: &scope,
+            query: &query,
+            filters: &filters,
+            language: &language,
+            visible: visible.as_deref(),
+            cursor: cursor.as_ref(),
+            limit,
+        };
+        let results = self.collect_candidates(&mut tx, &context).await?;
+        let (facets, facets_exact) = self.query_facets(&mut tx, &context, &results).await?;
+        self.render_results(&mut tx, &context, results, facets, facets_exact)
+            .await
+    }
+
+    async fn collect_candidates(
+        &self,
+        tx: &mut stube_sdk::HouseholdTx,
+        context: &QueryContext<'_>,
+    ) -> Result<QueryCandidates, Problem> {
+        let principal = context.principal;
+        let runtime = context.runtime;
+        let query = context.query;
+        let visible = context.visible;
+        let visible_ids = visible.map(|objects| {
+            objects
+                .iter()
+                .map(|(_, object_id)| *object_id)
+                .collect::<Vec<_>>()
+        });
+        let ranked = !query.text.trim().is_empty();
+        let embedder = runtime
+            .contributions
+            .get::<Box<dyn QueryEmbedder>>()
+            .find(|(_, embedder)| {
+                query
+                    .space
+                    .as_ref()
+                    .is_none_or(|space| embedder.space().name == *space)
+            })
+            .map(|(_, embedder)| embedder.as_ref());
+        let mode = if ranked {
+            self.select_mode(query.mode, embedder.is_some())?
+        } else {
+            SearchMode::Lexical
+        };
+        let (lists, browse_exhausted) = if ranked {
+            (
+                self.ranked_candidates(tx, context, mode, embedder).await?,
+                false,
+            )
+        } else {
+            self.browse_candidates(tx, context).await?
+        };
+        let already_authorized = !ranked && visible.is_none();
+        let lists = if let Some(visible) = visible {
+            crate::authz::retain_prefiltered_candidates(lists, visible)
+        } else if already_authorized {
+            lists
+        } else {
+            self.authorize_candidates(tx, principal, &lists).await?
+        };
+        let candidates: Vec<_> = lists.iter().flatten().cloned().collect();
+        let mut visible_pairs: BTreeSet<_> = visible.into_iter().flatten().cloned().collect();
+        if visible.is_none() {
+            visible_pairs.extend(
+                candidates
+                    .iter()
+                    .map(|candidate| (candidate.kind.clone(), candidate.object_id)),
+            );
+        }
+        let facets_exact = visible.is_some() && (!ranked || matches!(mode, SearchMode::Lexical));
+        let facet_ids = if facets_exact {
+            visible_ids.unwrap_or_default()
+        } else {
+            candidates
+                .iter()
+                .map(|candidate| candidate.object_id)
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect()
+        };
+        Ok(QueryCandidates {
+            ranked,
+            mode,
+            lists,
+            candidates,
+            browse_exhausted,
+            visible_pairs,
+            facets_exact,
+            facet_ids,
+        })
+    }
+
+    async fn ranked_candidates(
+        &self,
+        tx: &mut stube_sdk::HouseholdTx,
+        context: &QueryContext<'_>,
+        mode: SearchMode,
+        embedder: Option<&dyn QueryEmbedder>,
+    ) -> Result<Vec<Vec<Candidate>>, Problem> {
+        let query = context.query;
+        let filters = context.filters;
+        let language = context.language;
+        let visible_ids = context.visible.map(|objects| {
+            objects
+                .iter()
+                .map(|(_, object_id)| *object_id)
+                .collect::<Vec<_>>()
+        });
+        let candidate_limit = if visible_ids.is_some() {
+            200
+        } else {
+            usize::try_from(self.config.scan_window).unwrap_or(usize::MAX)
+        };
+        let lexical = if matches!(mode, SearchMode::Lexical | SearchMode::Hybrid) {
+            crate::query::lexical_candidates(
+                tx,
+                language,
+                &query.text,
+                filters,
+                visible_ids.as_deref(),
+                candidate_limit,
+            )
+            .await
+            .map_err(|error| Problem::internal(&error))?
+        } else {
+            Vec::new()
+        };
+        let semantic = if matches!(mode, SearchMode::Semantic | SearchMode::Hybrid) {
+            let embedder = embedder.ok_or_else(|| {
+                Problem::module(
+                    "search",
+                    "semantic-unavailable",
+                    http::StatusCode::BAD_REQUEST,
+                    "Semantic search unavailable",
+                )
+            })?;
+            let vector = embedder
+                .embed_query(&query.text)
+                .await
+                .map_err(|error| Problem::internal(&error))?;
+            self.semantic_candidates(
+                tx,
+                &embedder.space(),
+                &vector,
+                filters,
+                visible_ids.as_deref(),
+                candidate_limit,
+            )
+            .await
+            .map_err(|error| Problem::internal(&error))?
+        } else {
+            Vec::new()
+        };
+        Ok(vec![lexical, semantic])
+    }
+
+    async fn browse_candidates(
+        &self,
+        tx: &mut stube_sdk::HouseholdTx,
+        context: &QueryContext<'_>,
+    ) -> Result<(Vec<Vec<Candidate>>, bool), Problem> {
+        let after = match context.cursor {
+            None => None,
+            Some(crate::cursor::SearchCursor::Browse { updated_at, id }) => Some((
+                OffsetDateTime::parse(updated_at, &Rfc3339)
+                    .map_err(|_| crate::cursor::invalid_cursor())?,
+                Uuid::parse_str(id).map_err(|_| crate::cursor::invalid_cursor())?,
+            )),
+            Some(crate::cursor::SearchCursor::Ranked { .. }) => {
+                return Err(crate::cursor::invalid_cursor());
+            }
+        };
+        let visible_ids: Option<Vec<_>> = context
+            .visible
+            .map(|objects| objects.iter().map(|(_, id)| *id).collect());
+        if visible_ids.is_some() {
+            let window = usize::try_from(self.config.scan_window).unwrap_or(usize::MAX);
+            let candidates = crate::query::browse_candidates(
+                tx,
+                context.filters,
+                visible_ids.as_deref(),
+                after,
+                window,
+            )
+            .await
+            .map_err(|error| Problem::internal(&error))?;
+            let more = candidates.len() >= window;
+            return Ok((vec![candidates], more));
+        }
+        let started = std::time::Instant::now();
+        let budget = usize::try_from(self.config.check_budget).unwrap_or(usize::MAX);
+        let batch_size = context.limit.saturating_mul(4).max(1);
+        let permissions = self
+            .authorized_source_permissions(context.principal)
+            .await?;
+        let mut scan_after = after;
+        let mut checked = 0_usize;
+        let mut candidates = Vec::new();
+        let mut more = false;
+        loop {
+            let remaining = budget.saturating_sub(checked);
+            if remaining == 0 {
+                more = true;
+                break;
+            }
+            let fetch_limit = batch_size.min(remaining);
+            let batch =
+                crate::query::browse_candidates(tx, context.filters, None, scan_after, fetch_limit)
+                    .await
+                    .map_err(|error| Problem::internal(&error))?;
+            if batch.is_empty() {
+                break;
+            }
+            let full_batch = batch.len() == fetch_limit;
+            if let Some(last) = batch.last() {
+                scan_after = Some((last.updated_at, last.object_id));
+            }
+            checked = checked.saturating_add(batch.len());
+            candidates.extend(
+                crate::authz::authorize_batch(
+                    tx,
+                    self.authz.as_ref(),
+                    context.principal,
+                    &permissions,
+                    &batch,
+                )
+                .await?,
+            );
+            if candidates.len() >= batch_size {
+                more = full_batch;
+                break;
+            }
+            if !full_batch {
+                break;
+            }
+        }
+        if let Some(remaining) = Duration::from_millis(u64::from(self.config.post_filter_floor_ms))
+            .checked_sub(started.elapsed())
+        {
+            tokio::time::sleep(remaining).await;
+        }
+        Ok((vec![candidates], more))
+    }
+
+    async fn query_facets(
+        &self,
+        tx: &mut stube_sdk::HouseholdTx,
+        context: &QueryContext<'_>,
+        candidates: &QueryCandidates,
+    ) -> Result<(Vec<stube_sdk::search::FacetValues>, bool), Problem> {
+        let query = context.query;
+        let facet_query = if matches!(candidates.mode, SearchMode::Hybrid | SearchMode::Semantic) {
+            ""
+        } else {
+            query.text.as_str()
+        };
+        let documents = if query.facets.is_empty() {
+            Vec::new()
+        } else {
+            crate::facets::documents(
+                tx,
+                context.filters,
+                Some(&candidates.facet_ids),
+                context.language,
+                facet_query,
+            )
+            .await
+            .map_err(|error| Problem::internal(&error))?
+        };
+        Ok(crate::facets::counts(
+            &query.facets,
+            &documents,
+            &candidates.visible_pairs,
+            candidates.facets_exact,
+        ))
+    }
+
+    async fn render_results(
+        &self,
+        tx: &mut stube_sdk::HouseholdTx,
+        context: &QueryContext<'_>,
+        results: QueryCandidates,
+        facets: Vec<stube_sdk::search::FacetValues>,
+        facets_exact: bool,
+    ) -> Result<SearchPage, Problem> {
+        let runtime = context.runtime;
+        let principal = context.principal;
+        let scope = context.scope;
+        let query = context.query;
+        let language = context.language;
+        let limit = context.limit;
+        let previous_shown = match (results.ranked, context.cursor) {
+            (true, Some(crate::cursor::SearchCursor::Ranked { shown })) => shown.clone(),
+            (true, None) | (false, None | Some(crate::cursor::SearchCursor::Browse { .. })) => {
+                Vec::new()
+            }
+            (true, Some(crate::cursor::SearchCursor::Browse { .. }))
+            | (false, Some(crate::cursor::SearchCursor::Ranked { .. })) => {
+                return Err(crate::cursor::invalid_cursor());
+            }
+        };
+        let ordered = if results.ranked {
+            self.fuse_candidates(&results.lists[0], &results.lists[1], 200)
+        } else {
+            results
+                .candidates
+                .into_iter()
+                .map(|candidate| (candidate, 0.0))
+                .collect()
+        };
+        let snippets = crate::query::snippets(
+            tx,
+            language,
+            &query.text,
+            &ordered
+                .iter()
+                .map(|(candidate, _)| candidate.clone())
+                .collect::<Vec<_>>(),
+        )
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+        let render_candidates: Vec<_> = ordered
+            .iter()
+            .map(|(candidate, score)| crate::render::RenderCandidate {
+                candidate: (*candidate).clone(),
+                score: *score,
+                snippet: snippets
+                    .get(&candidate.object_id)
+                    .cloned()
+                    .unwrap_or_default(),
+            })
+            .collect();
+        let eligible: Vec<_> = render_candidates
+            .iter()
+            .filter_map(|candidate| {
+                Some(crate::cursor::RankedItem {
+                    id: global_id(&candidate.candidate)?,
+                    value: candidate.clone(),
+                })
+            })
+            .collect();
+        let render_candidates = if results.ranked {
+            crate::cursor::ranked_page(&eligible, &previous_shown, 200)
+                .0
+                .into_iter()
+                .map(|item| item.value)
+                .collect()
+        } else {
+            render_candidates
+        };
+        let ids: Vec<_> = render_candidates
+            .iter()
+            .filter_map(|candidate| global_id(&candidate.candidate))
+            .collect();
+        let summaries = self.resolve_summaries(runtime, scope, &ids).await?;
+        let rendered = crate::render::render_page(&render_candidates, &summaries, ids.len());
+        let has_more_rendered = rendered.len() > limit;
+        let page_hits: Vec<_> = rendered.into_iter().take(limit).collect();
+        let mut displayed = previous_shown;
+        displayed.extend(page_hits.iter().map(|hit| crate::cursor::id_hash(&hit.id)));
+        let has_more = if results.ranked {
+            has_more_rendered && displayed.len() < 200
+        } else {
+            (has_more_rendered || results.browse_exhausted) && !page_hits.is_empty()
+        };
+        let next_cursor = crate::cursor::next_cursor(
+            runtime.cursors.as_ref(),
+            principal,
+            query,
+            results.ranked,
+            &displayed,
+            &page_hits,
+            has_more,
+        )?;
+        let items = page_hits
+            .into_iter()
+            .map(|hit| SearchHit::new(hit.id, hit.snippet, hit.score, hit.summary.updated_at))
+            .collect();
+        Ok(SearchPage::new(items, next_cursor, facets, facets_exact))
+    }
+
+    async fn resolve_summaries(
+        &self,
+        runtime: &QueryRuntime,
+        scope: &TxScope,
+        ids: &[GlobalId],
+    ) -> Result<Vec<ObjectSummary>, Problem> {
+        let mut by_type = BTreeMap::<String, Vec<GlobalId>>::new();
+        for id in ids {
+            by_type
+                .entry(format!("{}/{}", id.module(), id.type_name()))
+                .or_default()
+                .push(id.clone());
+        }
+        let mut summaries = BTreeMap::<GlobalId, ObjectSummary>::new();
+        for (type_name, group) in by_type {
+            let Some((module, resolver)) = runtime
+                .contributions
+                .get::<Box<dyn ObjectResolver>>()
+                .find(|(_, resolver)| resolver.object_type() == type_name)
+            else {
+                continue;
+            };
+            let context = runtime
+                .contexts
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(module)
+                .cloned()
+                .ok_or_else(|| Problem::core(CoreProblem::NotReady))?;
+            match resolver.resolve(&context, scope, &group).await {
+                Ok(found) => {
+                    for summary in found {
+                        if group.iter().any(|id| id == &summary.id) {
+                            summaries.insert(summary.id.clone(), summary);
+                        }
+                    }
+                }
+                Err(error) if error.type_uri() == CoreProblem::NotFound.type_uri() => {
+                    for id in &group {
+                        match resolver
+                            .resolve(&context, scope, std::slice::from_ref(id))
+                            .await
+                        {
+                            Ok(found) => {
+                                for summary in found {
+                                    if summary.id == *id {
+                                        summaries.insert(summary.id.clone(), summary);
+                                    }
+                                }
+                            }
+                            Err(error) if error.type_uri() == CoreProblem::NotFound.type_uri() => {}
+                            Err(error) => return Err(error),
+                        }
+                    }
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(ids
+            .iter()
+            .filter_map(|id| summaries.get(id).cloned())
+            .collect())
     }
 
     /// Queues `doc` for the drain, replacing a queued row as D3's merge rule says;
@@ -901,11 +1435,10 @@ impl Search for SearchService {
 
     fn query<'a>(
         &'a self,
-        _p: &'a Principal,
-        _q: SearchQuery,
+        principal: &'a Principal,
+        query: SearchQuery,
     ) -> BoxFuture<'a, Result<SearchPage, Problem>> {
-        // Group 6 of this change implements lexical queries; no route reaches this yet.
-        Box::pin(async { Err(Problem::core(CoreProblem::Internal)) })
+        Box::pin(self.execute_query(principal, query))
     }
 }
 
@@ -971,6 +1504,11 @@ fn db_problem(problem: Problem) -> String {
 
 fn error_code(code: &'static str) -> ErrorCode {
     ErrorCode::new(code).unwrap_or(ErrorCode::PANICKED)
+}
+
+fn global_id(candidate: &Candidate) -> Option<GlobalId> {
+    let (module, type_name) = candidate.kind.split_once('/')?;
+    GlobalId::from_parts(module, type_name, candidate.object_id).ok()
 }
 
 /// Whether PostgreSQL refused a text value as too large for a `tsvector`.

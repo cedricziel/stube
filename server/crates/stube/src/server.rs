@@ -1496,6 +1496,7 @@ async fn start_module(
     let section = sections.get(manifest.id).cloned().unwrap_or(Value::Null);
     let ctx = crate::ctx::module_ctx(manifest, section, services)?;
     services.objects.register(&ctx);
+    services.search.register_context(&ctx);
     services.export_contexts.register(&ctx);
     module
         .start(ctx.clone())
