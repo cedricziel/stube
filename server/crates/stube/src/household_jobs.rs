@@ -138,6 +138,11 @@ fn format_time(time: stube_sdk::time::OffsetDateTime) -> Result<String, Problem>
 }
 
 /// The household's jobs, without their private payloads.
+///
+/// # Errors
+///
+/// Returns a problem when the principal lacks household access, a query parameter or
+/// cursor is invalid, or the database or cursor sealer fails.
 pub async fn list(
     ctx: &ModuleCtx,
     principal: &Principal,
@@ -226,6 +231,11 @@ pub async fn list(
 }
 
 /// One household job, hidden when the caller cannot manage the household.
+///
+/// # Errors
+///
+/// Returns `household-required` without a household and `not-found` when the caller
+/// cannot manage the household or the job is outside it.
 pub async fn get_job(ctx: &ModuleCtx, principal: &Principal, id: Uuid) -> Result<JobItem, Problem> {
     let mut tx = household_tx(ctx, principal).await?;
     require_manage(ctx, principal, &mut tx, true).await?;
@@ -246,11 +256,21 @@ pub async fn get_job(ctx: &ModuleCtx, principal: &Principal, id: Uuid) -> Result
 }
 
 /// Retry a dead or cancelled job, resetting its attempt and error metadata.
+///
+/// # Errors
+///
+/// Returns `not-found` for a job outside the household and `conflict` when its state or
+/// deduplication key prevents retrying.
 pub async fn retry(ctx: &ModuleCtx, principal: &Principal, id: Uuid) -> Result<JobItem, Problem> {
     mutate(ctx, principal, id, Mutation::Retry).await
 }
 
 /// Cancel a scheduled, pending or running job.
+///
+/// # Errors
+///
+/// Returns `not-found` for a job outside the household and `conflict` when its state
+/// does not allow cancellation.
 pub async fn cancel(ctx: &ModuleCtx, principal: &Principal, id: Uuid) -> Result<JobItem, Problem> {
     mutate(ctx, principal, id, Mutation::Cancel).await
 }
@@ -508,6 +528,10 @@ fn components() -> Components {
 }
 
 /// Adds the household job routes to the core contribution set.
+///
+/// # Errors
+///
+/// Returns a module error if any route conflicts with an existing contribution.
 pub fn contribute(
     contributions: &mut stube_sdk::Contributions,
 ) -> Result<(), stube_sdk::ModuleError> {
