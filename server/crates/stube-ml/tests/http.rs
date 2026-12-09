@@ -16,7 +16,7 @@ use stube_ml::http::{App, router};
 use stube_ml::inference::InferenceSet;
 use stube_ml::metrics::Metrics;
 use stube_ml::state::{ModelEntry, ModelSet};
-use stube_ml_proto::catalog::Task;
+use stube_ml_proto::catalog::{ModelKey, Task};
 use stube_ml_proto::wire::{FileDigest, ModelState, TextEmbeddingsRequest};
 use tower::ServiceExt as _;
 
@@ -413,7 +413,7 @@ async fn full_queue_is_503_with_retry_after() {
 #[tokio::test]
 async fn unloaded_model_reloads_on_next_request() {
     let app = tiny_face_app_state(true);
-    let key = "test-tiny-face@1".parse().unwrap();
+    let key: ModelKey = "test-tiny-face@1".parse().unwrap();
     let unloaded = app
         .inference
         .as_ref()
