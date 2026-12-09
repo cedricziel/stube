@@ -141,6 +141,11 @@ After the safe opener is implemented, a member SHALL be able to copy an external
 - **WHEN** a member copies an external photo into their home
 - **THEN** the copy is a managed file with a blob, and the external file is unchanged
 
+#### Scenario: Copy a folder with external descendants
+
+- **WHEN** after the safe opener is implemented, a member copies a managed folder containing an attached mount or external file
+- **THEN** each external file is read through the safe opener into a managed blob, and no host path is opened directly
+
 ### Requirement: Mount loss
 
 When the mount root is missing, unreadable, empty although the last scan found entries, or has another device and inode than at attach, the attachment SHALL become `unavailable` without deleting any row; listings SHALL show its rows with `available: false`, reads SHALL answer 503 with problem type `urn:stube:problem:files:mount-unavailable` and `Retry-After`, and the server SHALL check every five minutes for the root to return.

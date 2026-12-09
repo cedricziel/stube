@@ -10,12 +10,88 @@ use common::{
 };
 use http::{Method, StatusCode};
 use serde_json::Value;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use stube_db::testing::TestDb;
 use stube_sdk::authz::ObjectRef;
 use stube_sdk::db::sqlx;
+use stube_sdk::{
+    BlobError, BlobHash, BlobMeta, BlobRead, Blobs, BoxFuture, ByteRange, ByteStream, GlobalId,
+    Grant, HouseholdTx, Principal, PutReceipt, TxScope,
+};
 use uuid::Uuid;
 
 const FILES: &str = "/api/files/v1/files";
+
+#[derive(Default)]
+struct BlobCalls {
+    puts: AtomicUsize,
+    reads: AtomicUsize,
+}
+
+struct CountedBlobs {
+    inner: Arc<dyn Blobs>,
+    calls: Arc<BlobCalls>,
+}
+
+impl Blobs for CountedBlobs {
+    fn put<'a>(
+        &'a self,
+        scope: &'a TxScope,
+        body: ByteStream,
+        expect: Option<BlobHash>,
+        media_type: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<(BlobMeta, PutReceipt), BlobError>> {
+        self.calls.puts.fetch_add(1, Ordering::Relaxed);
+        self.inner.put(scope, body, expect, media_type)
+    }
+
+    fn read<'a>(
+        &'a self,
+        scope: &'a TxScope,
+        owner: &'a GlobalId,
+        hash: &'a BlobHash,
+        range: ByteRange,
+    ) -> BoxFuture<'a, Result<BlobRead, BlobError>> {
+        self.calls.reads.fetch_add(1, Ordering::Relaxed);
+        self.inner.read(scope, owner, hash, range)
+    }
+
+    fn reference<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        principal: &'a Principal,
+        hash: &'a BlobHash,
+        owner: &'a GlobalId,
+        grant: Grant<'a>,
+        hint: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<(), BlobError>> {
+        self.inner
+            .reference(tx, principal, hash, owner, grant, hint)
+    }
+
+    fn reference_scoped<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        scope: &'a TxScope,
+        hash: &'a BlobHash,
+        owner: &'a GlobalId,
+        receipt: &'a PutReceipt,
+        hint: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<(), BlobError>> {
+        self.inner
+            .reference_scoped(tx, scope, hash, owner, receipt, hint)
+    }
+
+    fn release<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        owner: &'a GlobalId,
+        hash: Option<&'a BlobHash>,
+    ) -> BoxFuture<'a, Result<u64, BlobError>> {
+        self.inner.release(tx, owner, hash)
+    }
+}
 
 fn folder_gid(id: Uuid) -> String {
     format!("stube:files:folder:{id}")
@@ -30,12 +106,13 @@ struct World {
     storage: Storage,
     ctx: stube_sdk::ModuleCtx,
     household: stube_sdk::HouseholdId,
-    alice: stube_sdk::Principal,
-    bob: stube_sdk::Principal,
+    alice: Principal,
+    bob: Principal,
     alice_space: Uuid,
     alice_root: Uuid,
     bob_space: Uuid,
     bob_root: Uuid,
+    blob_calls: Arc<BlobCalls>,
 }
 
 impl World {
@@ -45,7 +122,12 @@ impl World {
         let alice = member(db.db(), household, "member").await;
         let bob = member(db.db(), household, "member").await;
         let storage = Storage::unlimited(db.db());
-        let ctx = context_with(db.db(), storage.handle());
+        let blob_calls = Arc::new(BlobCalls::default());
+        let blobs: Arc<dyn Blobs> = Arc::new(CountedBlobs {
+            inner: storage.handle(),
+            calls: Arc::clone(&blob_calls),
+        });
+        let ctx = context_with(db.db(), blobs);
         let (alice_space, alice_root) = home(&ctx, &alice).await;
         let (bob_space, bob_root) = home(&ctx, &bob).await;
         Self {
@@ -59,16 +141,17 @@ impl World {
             alice_root,
             bob_space,
             bob_root,
+            blob_calls,
         }
     }
 
-    fn app(&self, principal: &stube_sdk::Principal) -> axum::Router {
+    fn app(&self, principal: &Principal) -> axum::Router {
         app(&self.db, self.ctx.clone(), principal.clone(), "test")
     }
 
     async fn create_file(
         &self,
-        principal: &stube_sdk::Principal,
+        principal: &Principal,
         parent: Uuid,
         name: &str,
         bytes: &[u8],
@@ -98,7 +181,7 @@ impl World {
 
     async fn copy(
         &self,
-        principal: &stube_sdk::Principal,
+        principal: &Principal,
         source: Uuid,
         parent: Uuid,
         name: &str,
@@ -143,6 +226,8 @@ async fn file_copy_shares_blob_without_new_bytes() {
     assert_eq!(status, StatusCode::CREATED, "{copy}");
     assert_ne!(node_id(&copy), source_id);
     assert_eq!(copy["blake3"], source["blake3"]);
+    assert_eq!(world.blob_calls.puts.load(Ordering::Relaxed), 0);
+    assert_eq!(world.blob_calls.reads.load(Ordering::Relaxed), 0);
     let hash: Vec<u8> = {
         let mut tx = begin(world.db.db(), world.household).await;
         let hash = sqlx::query_scalar(
@@ -185,6 +270,7 @@ async fn copy_does_not_carry_shares() {
         .create_file(&world.bob, world.bob_root, "shared.txt", b"private copy")
         .await;
     let source_id = node_id(&source);
+    let carol = member(world.db.db(), world.household, "member").await;
     {
         let mut tx = begin(world.db.db(), world.household).await;
         grant(
@@ -193,7 +279,7 @@ async fn copy_does_not_carry_shares() {
             vec![(
                 ObjectRef::new("files/file", source_id),
                 "viewer",
-                account_of(&world.alice),
+                account_of(&carol),
             )],
         )
         .await;
@@ -212,7 +298,17 @@ async fn copy_does_not_carry_shares() {
 
     assert_eq!(status, StatusCode::CREATED, "{copy}");
     let (status, problem) = call(
-        world.app(&world.bob),
+        world.app(&carol),
+        Method::GET,
+        &format!("/api/files/v1/nodes/{source_id}"),
+        "test",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{problem}");
+    let (status, problem) = call(
+        world.app(&carol),
         Method::GET,
         &format!("/api/files/v1/nodes/{}", node_id(&copy)),
         "test",
@@ -221,6 +317,64 @@ async fn copy_does_not_carry_shares() {
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{problem}");
+}
+
+#[tokio::test]
+async fn copy_retry_with_same_key_returns_same_node() {
+    let world = World::new().await;
+    let source = world
+        .create_file(&world.alice, world.alice_root, "source.txt", b"bytes")
+        .await;
+    let source_id = node_id(&source);
+
+    let (first_status, first) = world
+        .copy(
+            &world.alice,
+            source_id,
+            world.alice_root,
+            "copy.txt",
+            "copy-replay",
+        )
+        .await;
+    let (replay_status, replay) = world
+        .copy(
+            &world.alice,
+            source_id,
+            world.alice_root,
+            "copy.txt",
+            "copy-replay",
+        )
+        .await;
+
+    assert_eq!(first_status, StatusCode::CREATED, "{first}");
+    assert_eq!(replay_status, StatusCode::CREATED, "{replay}");
+    assert_eq!(node_id(&first), node_id(&replay));
+    let count: i64 = {
+        let mut tx = begin(world.db.db(), world.household).await;
+        let count = sqlx::query_scalar(
+            "SELECT count(*) FROM m_files.nodes WHERE household_id = core.current_household() \
+             AND parent_id = $1 AND name = 'copy.txt'",
+        )
+        .bind(world.alice_root)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        count
+    };
+    assert_eq!(count, 1);
+
+    let (status, problem) = world
+        .copy(
+            &world.alice,
+            source_id,
+            world.alice_root,
+            "different.txt",
+            "copy-replay",
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{problem}");
+    assert_eq!(problem["type"], "urn:stube:problem:idempotency-key-reused");
 }
 
 #[tokio::test]
@@ -354,4 +508,82 @@ async fn copy_into_view_only_folder_is_forbidden() {
         .await;
 
     assert_eq!(status, StatusCode::FORBIDDEN, "{problem}");
+    assert_eq!(problem["type"], "urn:stube:problem:forbidden");
+}
+
+#[tokio::test]
+async fn copy_folder_with_external_descendant_is_read_only() {
+    let world = World::new().await;
+    let source_folder = {
+        let mut tx = begin(world.db.db(), world.household).await;
+        let folder = common::linked_folder(
+            &mut tx,
+            &world.alice,
+            world.alice_space,
+            world.alice_root,
+            "source",
+        )
+        .await;
+        let external_file = Uuid::now_v7();
+        sqlx::query(
+            "INSERT INTO m_files.nodes (household_id, id, kind, space_id, parent_id, name, \
+             name_key, origin, mount_id, ext_path, size) VALUES \
+             (core.current_household(), $1, 'file', $2, $3, 'photo.jpg', 'photo.jpg', \
+             'external', $4, 'nested/photo.jpg', 10)",
+        )
+        .bind(external_file)
+        .bind(world.alice_space)
+        .bind(folder)
+        .bind(Uuid::now_v7())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        world
+            .ctx
+            .authz()
+            .unwrap()
+            .write(
+                &mut tx,
+                &world.alice,
+                &[stube_sdk::authz::TupleWrite::permanent(
+                    stube_sdk::authz::TupleKey::new(
+                        ObjectRef::new("files/file", external_file),
+                        "parent",
+                        stube_sdk::authz::SubjectRef::new("files/folder", folder),
+                    ),
+                )],
+                &[],
+            )
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        folder
+    };
+
+    let (status, problem) = world
+        .copy(
+            &world.alice,
+            source_folder,
+            world.alice_root,
+            "copy-with-mount",
+            "copy-external-descendant",
+        )
+        .await;
+
+    assert_eq!(status, StatusCode::FORBIDDEN, "{problem}");
+    assert_eq!(problem["type"], "urn:stube:problem:files:read-only");
+    let count: i64 = {
+        let mut tx = begin(world.db.db(), world.household).await;
+        let count = sqlx::query_scalar(
+            "SELECT count(*) FROM m_files.nodes WHERE household_id = core.current_household() \
+             AND parent_id = $1 AND name = 'copy-with-mount'",
+        )
+        .bind(world.alice_root)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        count
+    };
+    assert_eq!(count, 0);
 }

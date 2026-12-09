@@ -267,7 +267,7 @@ Moving a node into itself or one of its descendants SHALL fail with 409 and prob
 
 ### Requirement: Copy
 
-`POST /api/files/v1/nodes/{id}/copy {parent, name?, on_conflict?}` SHALL copy a managed file or folder the caller can view into a folder where it holds `edit`. Managed file copies SHALL share the source blob without copying bytes. Copies SHALL NOT carry the source's shares. `files_copy` SHALL behave the same. External-file copies are specified under External mounts and are implemented with the safe opener in task 24.3.
+`POST /api/files/v1/nodes/{id}/copy {parent, name?, on_conflict?}` SHALL copy a managed file or folder the caller can view into a folder where it holds `edit`. Managed file copies SHALL share the source blob without reading or writing blob bytes. Copies SHALL NOT carry the source's shares. `files_copy` SHALL behave the same. Until task 24.3, a folder containing any external descendant SHALL fail with 403 `urn:stube:problem:files:read-only` without creating a destination; task 24.3 adds support through the safe opener. External-file copies are specified under External mounts and are implemented with the safe opener in task 24.3.
 
 #### Scenario: Copy a file
 
@@ -288,6 +288,11 @@ Moving a node into itself or one of its descendants SHALL fail with 409 and prob
 
 - **WHEN** the client repeats the copy with the same `Idempotency-Key`
 - **THEN** the stored response is returned and only one copy exists
+
+#### Scenario: Folder copy with external descendants before safe opener support
+
+- **WHEN** a member copies a managed folder containing an attached mount or external file before task 24.3
+- **THEN** the response is 403 with problem type `urn:stube:problem:files:read-only` and no destination folder is created
 
 #### Scenario: REST and MCP copy alike
 
