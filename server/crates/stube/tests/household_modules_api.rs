@@ -86,7 +86,8 @@ impl Module for Core {
 
     fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
         stube_authz::builtins::contribute(contributions)?;
-        stube::household_modules::contribute(&self.0)(contributions)
+        stube::household_modules::contribute(&self.0)(contributions)?;
+        stube::household_jobs::contribute(contributions)
     }
 }
 
@@ -822,6 +823,103 @@ async fn cursor_from_other_filter_rejected() {
 
     assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{}", answer.body);
     assert_eq!(answer.problem(), "urn:stube:problem:validation");
+}
+
+#[tokio::test]
+async fn retry_dead_job_resets_attempts() {
+    let fx = fixture().await;
+    let id = insert_job(&fx.db, fx.household, "dead").await;
+
+    let answer = send(
+        &fx,
+        Method::POST,
+        &format!("/api/v1/jobs/{id}/retry"),
+        "alice",
+        &[("idempotency-key", "\"retry-dead\"")],
+        None,
+    )
+    .await;
+
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    assert_eq!(answer.json()["state"], "pending");
+    assert_eq!(answer.json()["attempt"], 0);
+    assert!(answer.json()["error_code"].is_null());
+}
+
+#[tokio::test]
+async fn retry_running_job_is_409_conflict() {
+    let fx = fixture().await;
+    let id = insert_job(&fx.db, fx.household, "running").await;
+
+    let answer = send(
+        &fx,
+        Method::POST,
+        &format!("/api/v1/jobs/{id}/retry"),
+        "alice",
+        &[("idempotency-key", "\"retry-running\"")],
+        None,
+    )
+    .await;
+
+    assert_eq!(answer.status, StatusCode::CONFLICT, "{}", answer.body);
+    assert_eq!(answer.problem(), "urn:stube:problem:conflict");
+}
+
+#[tokio::test]
+async fn retry_replayed_with_same_idempotency_key_returns_first_response() {
+    let fx = fixture().await;
+    let id = insert_job(&fx.db, fx.household, "dead").await;
+    let path = format!("/api/v1/jobs/{id}/retry");
+    let key = [("idempotency-key", "\"retry-replay\"")];
+
+    let first = send(&fx, Method::POST, &path, "alice", &key, None).await;
+    let replay = send(&fx, Method::POST, &path, "alice", &key, None).await;
+
+    assert_eq!(first.status, StatusCode::OK, "{}", first.body);
+    assert_eq!(replay.status, StatusCode::OK, "{}", replay.body);
+    assert_eq!(replay.json(), first.json());
+}
+
+#[tokio::test]
+async fn cancel_replayed_with_same_idempotency_key_returns_first_response() {
+    let fx = fixture().await;
+    let id = insert_job(&fx.db, fx.household, "pending").await;
+    let path = format!("/api/v1/jobs/{id}/cancel");
+    let key = [("idempotency-key", "\"cancel-replay\"")];
+
+    let first = send(&fx, Method::POST, &path, "alice", &key, None).await;
+    let replay = send(&fx, Method::POST, &path, "alice", &key, None).await;
+
+    assert_eq!(first.status, StatusCode::OK, "{}", first.body);
+    assert_eq!(replay.status, StatusCode::OK, "{}", replay.body);
+    assert_eq!(replay.json(), first.json());
+}
+
+#[tokio::test]
+async fn member_cancel_is_404_and_job_unchanged() {
+    let fx = fixture().await;
+    let id = insert_job(&fx.db, fx.household, "pending").await;
+
+    let answer = send(
+        &fx,
+        Method::POST,
+        &format!("/api/v1/jobs/{id}/cancel"),
+        "bob",
+        &[("idempotency-key", "\"member-cancel\"")],
+        None,
+    )
+    .await;
+
+    assert_eq!(answer.status, StatusCode::NOT_FOUND, "{}", answer.body);
+    assert_eq!(answer.problem(), "urn:stube:problem:not-found");
+    let mut tx = fx.db.instance_tx().await.unwrap();
+    let state: String = sqlx::query_scalar("SELECT state::text FROM core.jobs WHERE id = $1")
+        .bind(id)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(state, "pending");
 }
 
 /// The Files module's `ClientSurface` reaches the household listing unchanged, so the
