@@ -1,6 +1,7 @@
 //! Background indexing for Files-derived tracks.
 
 use std::io::{self, Read, Seek, SeekFrom};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
@@ -79,6 +80,7 @@ struct IndexTrack {
     file_name: String,
     folder_path: String,
     trashed: bool,
+    content_etag: Option<String>,
 }
 
 struct ParsedTags {
@@ -103,9 +105,6 @@ struct IndexedTrack {
 
 async fn run(ctx: &ModuleCtx, scope: &TxScope, payload: IndexPayload) -> JobOutcome {
     let file_id = payload.file_id;
-    if !payload.reparse {
-        return refresh_fallbacks(ctx, scope, file_id).await;
-    }
     let track = match load_track(ctx, scope, file_id).await {
         Ok(Some(track)) => track,
         Ok(None) => return JobOutcome::Done,
@@ -113,6 +112,9 @@ async fn run(ctx: &ModuleCtx, scope: &TxScope, payload: IndexPayload) -> JobOutc
     };
     if track.trashed {
         return JobOutcome::Done;
+    }
+    if !payload.reparse && track.content_etag.is_some() {
+        return refresh_fallbacks(ctx, scope, file_id).await;
     }
     let parsed = match read_tags(ctx, scope, &track).await {
         Ok(parsed) => parsed,
@@ -140,8 +142,8 @@ async fn load_track(
         tracing::warn!(?problem, %file_id, "could not open Music index read transaction");
         retry("database-unavailable")
     })?;
-    let row = sqlx::query_as::<_, (i64, String, String, bool)>(
-        "SELECT file_version, file_name, folder_path, trashed_at IS NOT NULL \
+    let row = sqlx::query_as::<_, (i64, String, String, bool, Option<String>)>(
+        "SELECT file_version, file_name, folder_path, trashed_at IS NOT NULL, content_etag \
          FROM m_music.tracks WHERE household_id = core.current_household() AND file_id = $1",
     )
     .bind(file_id)
@@ -151,7 +153,7 @@ async fn load_track(
         tracing::warn!(%error, %file_id, "could not read Music track for indexing");
         retry("database-unavailable")
     })?;
-    let Some((version, file_name, folder_path, trashed)) = row else {
+    let Some((version, file_name, folder_path, trashed, content_etag)) = row else {
         return Ok(None);
     };
     tx.commit().await.map_err(|problem| {
@@ -164,6 +166,7 @@ async fn load_track(
         file_name,
         folder_path,
         trashed,
+        content_etag,
     }))
 }
 
@@ -178,32 +181,14 @@ async fn read_tags(
             code: code("invalid-file-id"),
         }
     })?;
-    let ctx = ctx.clone();
-    let scope = scope.clone();
-    let file_id = track.file_id;
-    let parse = async move {
-        let source = crate::ranged::RangedSource::open(ctx, scope, file)
-            .await
-            .map_err(ParseFailure::Source)?;
-        let etag = source.etag().to_owned();
-        let problem = Arc::new(Mutex::new(None));
-        let result = tokio::task::spawn_blocking(move || {
-            let mut source = TrackedSource { source, problem };
-            let result = crate::tags::read(&mut source);
-            let problem = source
-                .problem
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .clone();
-            (result, etag, problem)
-        })
-        .await
-        .map_err(ParseFailure::Join)?;
-        Ok::<_, ParseFailure>(result)
-    };
-    let (result, etag, source_problem) = match tokio::time::timeout(PARSE_TIMEOUT, parse).await {
-        Ok(Ok(parsed)) => parsed,
-        Ok(Err(ParseFailure::Source(error))) => {
+    let source = match tokio::time::timeout(
+        PARSE_TIMEOUT,
+        crate::ranged::RangedSource::open(ctx.clone(), scope.clone(), file),
+    )
+    .await
+    {
+        Ok(Ok(source)) => source,
+        Ok(Err(error)) => {
             if crate::ranged::problem(&error)
                 .is_some_and(|problem| problem.type_uri() == SOURCE_UNAVAILABLE)
             {
@@ -212,14 +197,45 @@ async fn read_tags(
             tracing::warn!(%error, %file_id, "Music content read failed");
             return Err(retry("content-read-failed"));
         }
-        Ok(Err(ParseFailure::Join(error))) => {
+        Err(_) => return Err(retry("tag-parser-timeout")),
+    };
+    let etag = source.etag().to_owned();
+    let source_failure = Arc::new(AtomicBool::new(false));
+    let source_problem = Arc::new(Mutex::new(None));
+    let failed = Arc::clone(&source_failure);
+    let problem = Arc::clone(&source_problem);
+    let mut worker = tokio::task::spawn_blocking(move || {
+        let mut source = TrackedSource {
+            source,
+            failed,
+            problem,
+        };
+        crate::tags::read(&mut source)
+    });
+    let result = match tokio::time::timeout(PARSE_TIMEOUT, &mut worker).await {
+        Ok(Ok(result)) => result,
+        Ok(Err(error)) => {
             tracing::warn!(%error, %file_id, "Music tag parser failed");
             return Err(retry("tag-parser-failed"));
         }
-        Err(_) => return Err(retry("tag-parser-timeout")),
+        Err(_) => {
+            if let Err(error) = worker.await {
+                tracing::warn!(%error, %file_id, "Music tag parser failed after timeout");
+            }
+            return Err(retry("tag-parser-timeout"));
+        }
     };
-    if source_problem.is_some_and(|problem| problem.type_uri() == SOURCE_UNAVAILABLE) {
-        return Err(retry_after(SOURCE_RETRY, "source-unavailable"));
+    if source_failure.load(Ordering::SeqCst) {
+        if source_problem
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .is_some_and(|problem| problem.type_uri() == SOURCE_UNAVAILABLE)
+        {
+            return Err(retry_after(SOURCE_RETRY, "source-unavailable"));
+        }
+        tracing::warn!(%file_id, "Music content read failed during tag parsing");
+        return Err(retry("content-read-failed"));
     }
     Ok(ParsedTags { etag, result })
 }
@@ -576,19 +592,19 @@ async fn refresh_fallbacks(ctx: &ModuleCtx, scope: &TxScope, file_id: Uuid) -> J
     }
 }
 
-enum ParseFailure {
-    Source(io::Error),
-    Join(tokio::task::JoinError),
-}
-
 struct TrackedSource {
     source: crate::ranged::RangedSource,
+    failed: Arc<AtomicBool>,
     problem: Arc<Mutex<Option<Problem>>>,
 }
 
 impl Read for TrackedSource {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         self.source.read(buffer).inspect_err(|error| {
+            if error.kind() == io::ErrorKind::InvalidData {
+                return;
+            }
+            self.failed.store(true, Ordering::SeqCst);
             if let Some(problem) = crate::ranged::problem(error) {
                 *self.problem.lock().unwrap_or_else(PoisonError::into_inner) =
                     Some(problem.clone());
@@ -600,6 +616,10 @@ impl Read for TrackedSource {
 impl Seek for TrackedSource {
     fn seek(&mut self, position: SeekFrom) -> io::Result<u64> {
         self.source.seek(position).inspect_err(|error| {
+            if error.kind() == io::ErrorKind::InvalidData {
+                return;
+            }
+            self.failed.store(true, Ordering::SeqCst);
             if let Some(problem) = crate::ranged::problem(error) {
                 *self.problem.lock().unwrap_or_else(PoisonError::into_inner) =
                     Some(problem.clone());
@@ -725,6 +745,7 @@ mod tests {
     enum ContentBehavior {
         Bytes(Vec<u8>),
         Unavailable,
+        FailsAfterFirstRead(Vec<u8>),
         BumpVersion {
             bytes: Vec<u8>,
             db: Db,
@@ -735,6 +756,7 @@ mod tests {
     struct TestContent {
         behavior: ContentBehavior,
         bumped: AtomicBool,
+        reads: std::sync::atomic::AtomicUsize,
     }
 
     impl TestContent {
@@ -742,6 +764,7 @@ mod tests {
             Self {
                 behavior,
                 bumped: AtomicBool::new(false),
+                reads: std::sync::atomic::AtomicUsize::new(0),
             }
         }
     }
@@ -756,6 +779,12 @@ mod tests {
             Box::pin(async move {
                 let bytes = match &self.behavior {
                     ContentBehavior::Bytes(bytes) | ContentBehavior::BumpVersion { bytes, .. } => {
+                        bytes.clone()
+                    }
+                    ContentBehavior::FailsAfterFirstRead(bytes) => {
+                        if self.reads.fetch_add(1, Ordering::SeqCst) > 0 {
+                            return Err(Problem::core(CoreProblem::Internal));
+                        }
                         bytes.clone()
                     }
                     ContentBehavior::Unavailable => {
@@ -897,6 +926,25 @@ mod tests {
         bytes
     }
 
+    fn flac_with_padding(padding: usize) -> Vec<u8> {
+        let picture = b"PICTURE-BLOCK";
+        let mut file = b"fLaC".to_vec();
+        file.extend([0x00, 0x00, 0x00, 34]);
+        file.extend([0_u8; 34]);
+        let length = u32::try_from(padding).unwrap();
+        file.extend([
+            0x01,
+            u8::try_from((length >> 16) & 0xff).unwrap(),
+            u8::try_from((length >> 8) & 0xff).unwrap(),
+            u8::try_from(length & 0xff).unwrap(),
+        ]);
+        file.extend(std::iter::repeat_n(0_u8, padding));
+        file.extend([0x86, 0x00, 0x00, u8::try_from(picture.len()).unwrap()]);
+        file.extend(picture);
+        file.extend([0_u8; 1024]);
+        file
+    }
+
     async fn track_state(
         db: &Db,
         scope: &TxScope,
@@ -988,6 +1036,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn default_payload_parses_a_new_pending_track() {
+        let db = database().await;
+        let household = common::household(db.db(), "index default payload").await;
+        let (file_id, scope) = insert_track(db.db(), household).await;
+        let content = Arc::new(TestContent::new(ContentBehavior::Bytes(wav())));
+
+        let outcome = run(
+            &context(db.db(), content),
+            &scope,
+            IndexPayload {
+                file_id,
+                reparse: false,
+            },
+        )
+        .await;
+
+        assert!(matches!(outcome, JobOutcome::Done));
+        assert_eq!(track_state(db.db(), &scope, file_id).await.0, "indexed");
+    }
+
+    #[tokio::test]
     async fn unreadable_tags_index_as_failed_but_playable() {
         let db = database().await;
         let household = common::household(db.db(), "index unreadable").await;
@@ -1024,5 +1093,29 @@ mod tests {
             matches!(outcome, JobOutcome::Retry { code, .. } if code.as_str() == "source-unavailable")
         );
         assert_eq!(track_state(db.db(), &scope, file_id).await.0, "pending");
+    }
+
+    #[tokio::test]
+    async fn later_content_read_failure_retries_without_persisting_fallbacks() {
+        let db = database().await;
+        let household = common::household(db.db(), "index later read failure").await;
+        let (file_id, scope) = insert_track(db.db(), household).await;
+        let content = Arc::new(TestContent::new(ContentBehavior::FailsAfterFirstRead(
+            flac_with_padding(2 * 1024 * 1024),
+        )));
+
+        let outcome = run(
+            &context(db.db(), content),
+            &scope,
+            IndexPayload::new(file_id, true),
+        )
+        .await;
+
+        assert!(
+            matches!(outcome, JobOutcome::Retry { code, .. } if code.as_str() == "content-read-failed")
+        );
+        let state = track_state(db.db(), &scope, file_id).await;
+        assert_eq!(state.0, "pending");
+        assert_eq!(state.3, None);
     }
 }

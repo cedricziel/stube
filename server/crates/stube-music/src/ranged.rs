@@ -9,7 +9,9 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::future::Future;
 use std::io::{self, Read, Seek, SeekFrom};
+use std::time::Duration;
 
 use bytes::Bytes;
 use futures_util::StreamExt as _;
@@ -25,6 +27,9 @@ pub const MAX_READS: u32 = 64;
 
 /// How many fetched blocks stay cached.
 const BLOCK_CACHE_BLOCKS: u64 = 16;
+
+/// Maximum time one content-service read or body chunk may block a parser thread.
+const RANGE_READ_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// The error a source returns once it reached [`MAX_READS`].
 const CAP_EXCEEDED: &str = "too many range reads";
@@ -144,7 +149,7 @@ impl RangedSource {
     /// Fetches blocks `first..=last` in one range read.
     fn fetch(&mut self, first: u64, last: u64) -> io::Result<()> {
         if self.reads >= MAX_READS {
-            return Err(io::Error::other(CAP_EXCEEDED));
+            return Err(io::Error::new(io::ErrorKind::InvalidData, CAP_EXCEEDED));
         }
         self.reads += 1;
         let start = first * BLOCK_SIZE;
@@ -154,16 +159,19 @@ impl RangedSource {
             last: end - 1,
         };
         let handle = self.handle.clone();
-        let mut stream = handle
-            .block_on(async {
-                crate::content::read(&self.ctx, &self.scope, &self.file, range)
-                    .await
-                    .map_err(io_error)
-            })?
-            .body;
+        let read = block_on_timeout(
+            &handle,
+            crate::content::read(&self.ctx, &self.scope, &self.file, range),
+            RANGE_READ_TIMEOUT,
+        )?
+        .map_err(io_error)?;
+        if read.meta.etag != self.etag {
+            return Err(io::Error::other("source changed during ranged read"));
+        }
+        let mut stream = read.body;
         let expected = usize::try_from(end - start).unwrap_or(usize::MAX);
         let mut bytes = Vec::with_capacity(expected);
-        while let Some(chunk) = handle.block_on(stream.next()) {
+        while let Some(chunk) = block_on_timeout(&handle, stream.next(), RANGE_READ_TIMEOUT)? {
             let chunk = chunk?;
             bytes.extend_from_slice(&chunk);
         }
@@ -189,6 +197,18 @@ impl RangedSource {
             self.blocks.remove(&oldest);
         }
     }
+}
+
+fn block_on_timeout<F: Future>(
+    handle: &Handle,
+    future: F,
+    timeout: Duration,
+) -> io::Result<F::Output> {
+    handle.block_on(async {
+        tokio::time::timeout(timeout, future)
+            .await
+            .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "content read timed out"))
+    })
 }
 
 impl Read for RangedSource {
@@ -256,4 +276,29 @@ async fn body(read: stube_sdk::content::ContentRead) -> io::Result<Bytes> {
         bytes.extend_from_slice(&chunk?);
     }
     Ok(Bytes::from(bytes))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::ErrorKind;
+
+    use super::block_on_timeout;
+    use tokio::runtime::Handle;
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn stalled_content_read_expires() {
+        let handle = Handle::current();
+        let error = tokio::task::spawn_blocking(move || {
+            block_on_timeout(
+                &handle,
+                tokio::time::sleep(std::time::Duration::from_millis(50)),
+                std::time::Duration::from_millis(5),
+            )
+            .unwrap_err()
+        })
+        .await
+        .unwrap();
+
+        assert_eq!(error.kind(), ErrorKind::TimedOut);
+    }
 }
