@@ -11,6 +11,10 @@ publish.workspace = true
 [package.metadata.stube]
 kind = "core"
 
+# reqwest enables TLS for object_store and is used through that crate's transport.
+[package.metadata.cargo-machete]
+ignored = ["reqwest"]
+
 [features]
 # Test-only constructors (`Backend::from_parts`, `Backend::in_memory`).
 testing = []
