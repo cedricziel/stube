@@ -13,7 +13,7 @@ mod tests {
     use stube_sdk::HouseholdId;
     use stube_sdk::db::sqlx;
     use stube_sdk::events::{DeliveryTx, EventEnvelope, EventHandler, EventId};
-    use stube_sdk::scope::TxScope;
+    use stube_sdk::scope::{TxScope, TxSource};
     use stube_sdk::snapshot::SnapshotSource;
     use uuid::Uuid;
 

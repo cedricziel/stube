@@ -443,7 +443,7 @@ pub fn world(db: &Db, files: &Files) -> World {
             stube_music::MODULE_ID,
         )),
     )
-    .service::<dyn Jobs>(Capability::Jobs, Arc::clone(&jobs))
+    .service::<dyn Jobs>(Capability::Jobs, jobs.clone())
     .service::<dyn stube_sdk::Blobs>(Capability::Blobs, Arc::new(NoBlobs))
     .content(content.bind(stube_music::MODULE_ID))
     .build()
