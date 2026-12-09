@@ -217,7 +217,7 @@ pub struct AlbumTrack {
     pub artists: Vec<ArtistCredit>,
 }
 
-#[derive(Debug, Serialize, stube_sdk::openapi::ToSchema)]
+#[derive(Clone, Debug, Serialize, stube_sdk::openapi::ToSchema)]
 /// An artist credit attached to an album track.
 pub struct ArtistCredit {
     /// The stable global artist ID.
@@ -569,7 +569,7 @@ pub async fn detail_track_in(
 }
 
 fn parse_file_filter(value: &str) -> Result<Uuid, Problem> {
-    let file: GlobalId = value.parse().map_err(|error| {
+    let file: GlobalId = value.parse::<GlobalId>().map_err(|error| {
         Problem::validation([stube_sdk::FieldError::new("/file", error.to_string())])
     })?;
     if file.module() != "files" || file.type_name() != "file" {
