@@ -572,7 +572,10 @@ pub(crate) mod tests {
     };
     use uuid::Uuid;
 
-    use super::file_subscriber;
+    use super::{
+        FILE_DELETED, FILE_MOVED, FILE_RESTORED, FILE_TRASHED, FILE_UPDATED, FOLDER_DELETED,
+        FOLDER_MOVED, FOLDER_RESTORED, FOLDER_TRASHED, FOLDER_UPDATED, file_subscriber,
+    };
     use crate::test_support::{begin, begin_event, household, migrated};
 
     #[derive(Debug, Default)]
