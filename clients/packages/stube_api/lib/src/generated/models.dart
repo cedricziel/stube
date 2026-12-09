@@ -928,6 +928,89 @@ class HouseholdList {
   };
 }
 
+/// A safe job summary. The payload is intentionally absent.
+class JobItem {
+  const JobItem({
+    required this.attempt,
+    required this.createdAt,
+    this.errorCode,
+    this.finishedAt,
+    required this.id,
+    required this.kind,
+    required this.maxAttempts,
+    required this.priority,
+    required this.queue,
+    required this.runAt,
+    required this.state,
+    required this.updatedAt,
+  });
+
+  factory JobItem.fromJson(Map<String, dynamic> json) => JobItem(
+    attempt: json['attempt'] as int,
+    createdAt: json['created_at'] as String,
+    errorCode: json['error_code'] == null ? null : json['error_code'] as String,
+    finishedAt: json['finished_at'] == null
+        ? null
+        : json['finished_at'] as String,
+    id: json['id'] as String,
+    kind: json['kind'] as String,
+    maxAttempts: json['max_attempts'] as int,
+    priority: json['priority'] as int,
+    queue: json['queue'] as String,
+    runAt: json['run_at'] as String,
+    state: json['state'] as String,
+    updatedAt: json['updated_at'] as String,
+  );
+
+  final int attempt;
+  final String createdAt;
+  final String? errorCode;
+  final String? finishedAt;
+  final String id;
+  final String kind;
+  final int maxAttempts;
+  final int priority;
+  final String queue;
+  final String runAt;
+  final String state;
+  final String updatedAt;
+  Map<String, dynamic> toJson() => {
+    'attempt': attempt,
+    'created_at': createdAt,
+    if (errorCode != null) 'error_code': errorCode!,
+    if (finishedAt != null) 'finished_at': finishedAt!,
+    'id': id,
+    'kind': kind,
+    'max_attempts': maxAttempts,
+    'priority': priority,
+    'queue': queue,
+    'run_at': runAt,
+    'state': state,
+    'updated_at': updatedAt,
+  };
+}
+
+/// One page of household jobs.
+class JobPage {
+  const JobPage({required this.items, this.nextCursor});
+
+  factory JobPage.fromJson(Map<String, dynamic> json) => JobPage(
+    items: (json['items'] as List<dynamic>)
+        .map((item) => JobItem.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    nextCursor: json['next_cursor'] == null
+        ? null
+        : json['next_cursor'] as String,
+  );
+
+  final List<JobItem> items;
+  final String? nextCursor;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    if (nextCursor != null) 'next_cursor': nextCursor!,
+  };
+}
+
 class JoinRule {
   const JoinRule({
     this.claim,
