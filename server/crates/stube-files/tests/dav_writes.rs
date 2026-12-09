@@ -1,4 +1,4 @@
-//! WebDAV writes (files task 22.1, design D13).
+//! `WebDAV` writes (files task 22.1, design D13).
 
 #![expect(clippy::unwrap_used, reason = "test fixtures fail by panicking")]
 
@@ -186,7 +186,7 @@ async fn put_over_quota_is_507() {
         "{}",
         String::from_utf8_lossy(&body)
     );
-    assert!(world.children(world.root).await.is_empty());
+    assert_eq!(world.children(world.root).await, Vec::<Value>::new());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -209,7 +209,7 @@ async fn mkcol_with_missing_parent_is_409() {
         "{}",
         String::from_utf8_lossy(&body)
     );
-    assert!(world.children(world.root).await.is_empty());
+    assert_eq!(world.children(world.root).await, Vec::<Value>::new());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -228,5 +228,5 @@ async fn read_only_app_password_cannot_mkcol() {
     .await;
 
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
-    assert!(world.children(world.root).await.is_empty());
+    assert_eq!(world.children(world.root).await, Vec::<Value>::new());
 }
