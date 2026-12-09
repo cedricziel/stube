@@ -42,15 +42,22 @@ RUN cargo auditable build --release --locked -p stube \
 
 FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS runtime
 # Equals [database] major in deploy/image/versions.toml (checked by scripts/check-deploy.py).
-ARG PG_MAJOR=17
+ARG PG_MAJOR=19
 ARG VERSION=dev
 ARG REVISION=unknown
 ARG SOURCE_URL=https://github.com/cedricziel/stube
 COPY deploy/image/runtime-packages.txt /tmp/runtime-packages.txt
+# Trixie's default repository does not carry the matching PostgreSQL client major.
+ADD --checksum=sha256:0144068502a1eddd2a0280ede10ef607d1ec592ce819940991203941564e8e76 https://www.postgresql.org/media/keys/ACCC4CF8.asc /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc
 # The package list is split into words on purpose.
 # hadolint ignore=SC2046
 RUN apt-get update \
+ && install -d /usr/share/postgresql-common/pgdg \
+ && printf 'Types: deb\nURIs: https://apt.postgresql.org/pub/repos/apt\nSuites: trixie-pgdg\nArchitectures: %s\nComponents: main\nSigned-By: /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc\n' \
+      "$(dpkg --print-architecture)" >/etc/apt/sources.list.d/pgdg.sources \
+ && apt-get update \
  && apt-get install -y --no-install-recommends $(sed 's/#.*//' /tmp/runtime-packages.txt) postgresql-client-${PG_MAJOR} \
+ && apt-get purge -y --auto-remove curl \
  && rm -rf /var/lib/apt/lists/* /tmp/runtime-packages.txt \
  && useradd --uid 10001 --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin stube \
  && install -d -o 10001 -g 10001 -m 0750 /data /backups /models \

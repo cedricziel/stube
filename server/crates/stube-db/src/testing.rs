@@ -1,7 +1,7 @@
 //! A throwaway database per test.
 //!
 //! Uses the server named by `STUBE_TEST_DATABASE_URL` (an admin URL) when
-//! set, else starts a `pgvector/pgvector:pg16` container with the `docker`
+//! set, else starts a `pgvector/pgvector:0.8.7-pg19-trixie` container with the `docker`
 //! command (removed again when the test ends). Each [`TestDb`]
 //! creates its own database and a login role that is neither superuser nor
 //! `BYPASSRLS` and has no `TEMP` privilege, and drops both when dropped.
@@ -191,7 +191,7 @@ async fn start_container() -> Result<(String, String), DbError> {
         "POSTGRES_PASSWORD=postgres",
         "--publish",
         "127.0.0.1::5432",
-        "pgvector/pgvector:pg16",
+        "pgvector/pgvector:0.8.7-pg19-trixie",
     ])?;
     let address = match docker(&["port", &id, "5432/tcp"]) {
         Ok(address) => address,
