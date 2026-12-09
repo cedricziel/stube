@@ -13,7 +13,7 @@ use http::{Method, StatusCode};
 use serde_json::Value;
 use stube_db::testing::TestDb;
 use stube_files::{tree::OnConflict, uploads};
-use stube_sdk::authz::ObjectRef;
+use stube_sdk::authz::{ObjectRef, SubjectRef};
 use stube_sdk::{HouseholdId, ModuleCtx, Principal};
 use uuid::Uuid;
 
@@ -29,8 +29,8 @@ struct World {
     read_only: Principal,
     ctx: ModuleCtx,
     _storage: Storage,
-    space: Uuid,
     root: Uuid,
+    viewer_root: Uuid,
 }
 
 impl World {
@@ -45,7 +45,8 @@ impl World {
             |bytes| Storage::with_account_quota(db.db(), bytes),
         );
         let ctx = context_with(db.db(), storage.handle());
-        let (space, root) = common::home(&ctx, &owner).await;
+        let (_, root) = common::home(&ctx, &owner).await;
+        let (_, viewer_root) = common::home(&ctx, &viewer).await;
         Self {
             db,
             household,
@@ -54,8 +55,8 @@ impl World {
             read_only,
             ctx,
             _storage: storage,
-            space,
             root,
+            viewer_root,
         }
     }
 
@@ -77,11 +78,15 @@ impl World {
     }
 
     async fn children(&self, parent: Uuid) -> Vec<Value> {
+        self.children_as(parent, OWNER).await
+    }
+
+    async fn children_as(&self, parent: Uuid, token: &str) -> Vec<Value> {
         let (status, _, body) = common::send(
             self.app(),
             Method::GET,
             &format!("/api/files/v1/folders/{parent}/children"),
-            OWNER,
+            token,
             &[],
             None,
         )
@@ -94,23 +99,27 @@ impl World {
     }
 
     async fn share_viewer_folder(&self, name: &str) -> Uuid {
+        let (space, root) = common::home(&self.ctx, &self.viewer).await;
         let mut tx = common::begin(self.db.db(), self.household).await;
-        let folder = common::linked_folder(&mut tx, &self.owner, self.space, self.root, name).await;
+        let folder = common::linked_folder(&mut tx, &self.viewer, space, root, name).await;
+        common::revoke(
+            &mut tx,
+            &self.viewer,
+            vec![(
+                ObjectRef::new("files/folder", folder),
+                "parent",
+                SubjectRef::new("files/folder", root),
+            )],
+        )
+        .await;
         common::grant(
             &mut tx,
-            &self.owner,
-            vec![
-                (
-                    ObjectRef::new("files/folder", self.root),
-                    "viewer",
-                    common::account_of(&self.viewer),
-                ),
-                (
-                    ObjectRef::new("files/folder", folder),
-                    "viewer",
-                    common::account_of(&self.viewer),
-                ),
-            ],
+            &self.viewer,
+            vec![(
+                ObjectRef::new("files/folder", folder),
+                "viewer",
+                common::account_of(&self.viewer),
+            )],
         )
         .await;
         tx.commit().await.unwrap();
@@ -187,7 +196,7 @@ async fn put_by_viewer_is_403() {
     );
     assert!(
         world
-            .children(world.root)
+            .children_as(world.viewer_root, VIEWER)
             .await
             .iter()
             .all(|item| item["name"] != "private.txt")
