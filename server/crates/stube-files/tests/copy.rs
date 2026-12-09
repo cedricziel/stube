@@ -890,6 +890,36 @@ async fn large_copy_skips_external_descendants_attached_after_acceptance() {
 }
 
 #[tokio::test]
+async fn large_copy_does_not_skip_unmapped_same_name_destination() {
+    let world = World::new().await;
+    let source = world.create_file_folder(world.alice_root, 501).await;
+    let (status, response) = world
+        .copy(
+            &world.alice,
+            source,
+            world.alice_root,
+            "copy-with-collision",
+            "copy-with-collision",
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{response}");
+    let target = node_id(&response["folder"]);
+    world
+        .create_file(&world.alice, target, "file-0000.txt", b"caller-created")
+        .await;
+    let payload: stube_files::copy::CopyPayload =
+        serde_json::from_str(&world.jobs.of_kind("files.copy-tree")[0].payload).unwrap();
+    let scope = TxScope::for_job(world.household, "files.copy-tree");
+
+    assert!(
+        stube_files::copy::step(&world.ctx, &scope, &payload)
+            .await
+            .is_err()
+    );
+    assert_eq!(world.child_count(target).await, 1);
+}
+
+#[tokio::test]
 async fn copy_retry_with_same_key_returns_same_job() {
     let world = World::new().await;
     let source = world.create_file_folder(world.alice_root, 501).await;
@@ -921,7 +951,7 @@ async fn copy_retry_with_same_key_returns_same_job() {
 }
 
 #[tokio::test]
-async fn copy_tree_job_resumes_after_crash() {
+async fn copy_tree_job_retries_committed_batch_without_duplicates() {
     let world = World::new().await;
     let source = world.create_file_folder(world.alice_root, 501).await;
     let (status, response) = world
@@ -954,7 +984,7 @@ async fn copy_tree_job_resumes_after_crash() {
             .await
             .unwrap()
     );
-    assert_eq!(world.child_count(payload.target).await, 500);
+    assert_eq!(world.child_count(payload.target).await, 501);
     assert!(
         stube_files::copy::step(&world.ctx, &scope, &payload)
             .await
