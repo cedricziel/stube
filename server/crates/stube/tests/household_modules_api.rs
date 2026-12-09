@@ -1,6 +1,5 @@
-//! `GET` and `PUT /api/v1/household/modules` (core-foundation design D14) behind the
-//! gateway, with its scope, household binding and idempotency layers; tokens are fakes
-//! the gateway verifies by name.
+//! Household-module and job-admin REST routes behind the gateway, with its scope,
+//! household binding and idempotency layers; tokens are fakes verified by name.
 
 #![expect(clippy::unwrap_used, reason = "tests fail by panicking")]
 
@@ -28,6 +27,7 @@ use stube_sdk::{
     PrincipalKind, Problem, Registry, Role, TokenVerifier, Validators,
 };
 use tower::ServiceExt as _;
+use uuid::Uuid;
 
 /// A module with a navigation entry, on for households that have not chosen.
 struct Notes;
@@ -113,6 +113,7 @@ struct Fixture {
     _db: TestDb,
     db: stube_db::Db,
     api: Router,
+    household: HouseholdId,
 }
 
 /// Household A with Alice (admin) and Bob (member); tokens `alice`, `bob` and `link`.
@@ -141,6 +142,7 @@ async fn fixture() -> Fixture {
         _db: test_db,
         db,
         api,
+        household: a,
     }
 }
 
@@ -293,7 +295,9 @@ fn tokens(a: HouseholdId, alice: AccountId, bob: AccountId) -> Tokens {
         Principal::mint(
             PrincipalKind::User,
             Jti::new(format!("{account}-{role:?}")),
-            ["core:read", "core:write"].into_iter().collect(),
+            ["core:read", "core:write", "core:admin"]
+                .into_iter()
+                .collect(),
         )
         .with_account_id(account)
         .with_household_id(a)
@@ -311,7 +315,36 @@ fn tokens(a: HouseholdId, alice: AccountId, bob: AccountId) -> Tokens {
             )
             .with_household_id(a),
         ),
+        (
+            "instance-admin",
+            Principal::mint(
+                PrincipalKind::User,
+                Jti::new("instance-admin"),
+                ["core:read", "core:admin", "instance:admin"]
+                    .into_iter()
+                    .collect(),
+            ),
+        ),
     ]))
+}
+
+async fn insert_job(db: &stube_db::Db, household: HouseholdId, state: &str) -> Uuid {
+    let id = Uuid::now_v7();
+    let mut tx = db.instance_tx().await.unwrap();
+    sqlx::query(
+        "INSERT INTO core.jobs \
+         (id, household_id, queue, kind, module, payload, state, attempt, error_code) \
+         VALUES ($1, $2, 'default', 'files.thumbnail', 'files', \
+                 '{\"private_name\":\"secret.jpg\"}', $3::core.job_state, 4, 'failed')",
+    )
+    .bind(id)
+    .bind(household)
+    .bind(state)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    id
 }
 
 async fn account(db: &stube_db::Db, username: &str) -> AccountId {
@@ -664,6 +697,131 @@ async fn idempotent_retry_replays() {
             "notes".to_owned()
         )]
     );
+}
+
+#[tokio::test]
+async fn admin_lists_only_own_household_dead_jobs_without_payload() {
+    let fx = fixture().await;
+    let household_a = Households::new(fx.db.clone()).create("B").await.unwrap().id;
+    let own_dead = insert_job(&fx.db, fx.household, "dead").await;
+    insert_job(&fx.db, fx.household, "pending").await;
+    insert_job(&fx.db, household_a, "dead").await;
+
+    let answer = send(
+        &fx,
+        Method::GET,
+        "/api/v1/jobs?state=dead",
+        "alice",
+        &[],
+        None,
+    )
+    .await;
+
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    let items = answer.json()["items"].as_array().cloned().unwrap();
+    assert_eq!(items.len(), 1, "{}", answer.body);
+    assert_eq!(items[0]["id"], own_dead.to_string());
+    assert_eq!(items[0]["state"], "dead");
+    assert!(items[0].get("payload").is_none(), "{}", answer.body);
+}
+
+#[tokio::test]
+async fn member_list_is_403_forbidden() {
+    let fx = fixture().await;
+
+    let answer = send(&fx, Method::GET, "/api/v1/jobs", "bob", &[], None).await;
+
+    assert_eq!(answer.status, StatusCode::FORBIDDEN, "{}", answer.body);
+    assert_eq!(answer.problem(), "urn:stube:problem:forbidden");
+}
+
+#[tokio::test]
+async fn token_without_household_is_403_household_required() {
+    let fx = fixture().await;
+
+    let answer = send(
+        &fx,
+        Method::GET,
+        "/api/v1/jobs",
+        "instance-admin",
+        &[],
+        None,
+    )
+    .await;
+
+    assert_eq!(answer.status, StatusCode::FORBIDDEN, "{}", answer.body);
+    assert_eq!(answer.problem(), "urn:stube:problem:household-required");
+}
+
+#[tokio::test]
+async fn other_household_job_is_404_not_found() {
+    let fx = fixture().await;
+    let household_b = Households::new(fx.db.clone()).create("B").await.unwrap().id;
+    let foreign = insert_job(&fx.db, household_b, "dead").await;
+
+    let answer = send(
+        &fx,
+        Method::GET,
+        &format!("/api/v1/jobs/{foreign}"),
+        "alice",
+        &[],
+        None,
+    )
+    .await;
+
+    assert_eq!(answer.status, StatusCode::NOT_FOUND, "{}", answer.body);
+    assert_eq!(answer.problem(), "urn:stube:problem:not-found");
+}
+
+#[tokio::test]
+async fn member_get_is_404_not_found() {
+    let fx = fixture().await;
+    let own = insert_job(&fx.db, fx.household, "dead").await;
+
+    let answer = send(
+        &fx,
+        Method::GET,
+        &format!("/api/v1/jobs/{own}"),
+        "bob",
+        &[],
+        None,
+    )
+    .await;
+
+    assert_eq!(answer.status, StatusCode::NOT_FOUND, "{}", answer.body);
+    assert_eq!(answer.problem(), "urn:stube:problem:not-found");
+}
+
+#[tokio::test]
+async fn cursor_from_other_filter_rejected() {
+    let fx = fixture().await;
+    insert_job(&fx.db, fx.household, "dead").await;
+    insert_job(&fx.db, fx.household, "dead").await;
+    insert_job(&fx.db, fx.household, "pending").await;
+
+    let first = send(
+        &fx,
+        Method::GET,
+        "/api/v1/jobs?state=dead&limit=1",
+        "alice",
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(first.status, StatusCode::OK, "{}", first.body);
+    let cursor = first.json()["next_cursor"].as_str().unwrap().to_owned();
+    let answer = send(
+        &fx,
+        Method::GET,
+        &format!("/api/v1/jobs?state=pending&limit=1&cursor={cursor}"),
+        "alice",
+        &[],
+        None,
+    )
+    .await;
+
+    assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{}", answer.body);
+    assert_eq!(answer.problem(), "urn:stube:problem:validation");
 }
 
 /// The Files module's `ClientSurface` reaches the household listing unchanged, so the
