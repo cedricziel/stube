@@ -167,6 +167,107 @@ mod tests {
         result
     }
 
+    fn file_event(
+        fixture: &Fixture,
+        type_: &str,
+        version: i64,
+        changes: serde_json::Value,
+    ) -> EventEnvelope {
+        let mut event = fixture.event.clone();
+        event.id = EventId::new();
+        event.type_ = type_.into();
+        event.subject_version = Some(version);
+        for (key, value) in changes.as_object().into_iter().flatten() {
+            event.data[key] = value.clone();
+        }
+        event
+    }
+
+    fn folder_event(
+        fixture: &Fixture,
+        type_: &str,
+        id: Uuid,
+        data: serde_json::Value,
+    ) -> EventEnvelope {
+        let subject = GlobalId::from_parts("files", "folder", id).unwrap();
+        let mut event = EventEnvelope::new(
+            EventId::new(),
+            fixture.household,
+            "files",
+            type_,
+            subject,
+            data,
+            fixture.event.time,
+        );
+        event.subject_version = Some(2);
+        event
+    }
+
+    fn folder_data(
+        fixture: &Fixture,
+        folder_id: Uuid,
+        path: &str,
+        old_path: &str,
+    ) -> serde_json::Value {
+        serde_json::json!({
+            "id": format!("stube:files:folder:{folder_id}"),
+            "space": fixture.event.data["space"],
+            "parent": fixture.event.data["parent"],
+            "name": path.rsplit('/').next().unwrap_or(path),
+            "path": path,
+            "old_path": old_path,
+            "old_parent": fixture.event.data["parent"],
+            "changed": ["name", "path"],
+        })
+    }
+
+    async fn set_track_folder_path(fixture: &Fixture, path: &str) {
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        sqlx::query("UPDATE m_music.tracks SET folder_path=$2 WHERE household_id=core.current_household() AND file_id=$1")
+            .bind(fixture.file_id).bind(path).execute(tx.conn()).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    async fn insert_track_at_path(
+        fixture: &Fixture,
+        id: Uuid,
+        file_id: Uuid,
+        space: Uuid,
+        path: &str,
+    ) {
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        sqlx::query(
+            "INSERT INTO m_music.tracks \
+             (household_id, id, file_id, file_version, space_id, folder_id, size, mime, folder_path, \
+              file_name, state, title, sort_title, title_key) \
+             VALUES (core.current_household(), $1, $2, 1, $3, $4, 48, 'audio/flac', $5, \
+                     'Rain.flac', 'indexed', 'Rain', 'Rain', 'rain')",
+        )
+        .bind(id)
+        .bind(file_id)
+        .bind(space)
+        .bind(Uuid::now_v7())
+        .bind(path)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    async fn seed_track(fixture: &Fixture) -> Uuid {
+        deliver(fixture, &fixture.event).await.unwrap();
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        let id = sqlx::query_scalar::<_, Uuid>(
+            "SELECT id FROM m_music.tracks WHERE household_id = core.current_household() AND file_id = $1",
+        )
+        .bind(fixture.file_id)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        id
+    }
+
     #[tokio::test]
     async fn snapshot_creates_pending_track() {
         let fixture = fixture("01 - Rain.flac", "audio/flac").await;
@@ -374,6 +475,318 @@ mod tests {
 
         assert!(deliver(&fixture, &event).await.is_err());
         assert_eq!(fixture.world.jobs.of_kind("music.index").len(), 0);
+    }
+
+    #[tokio::test]
+    async fn file_rename_updates_path_without_reparse() {
+        let fixture = fixture("Rain.flac", "audio/flac").await;
+        let id = seed_track(&fixture).await;
+        let rename = file_event(
+            &fixture,
+            "dev.stube.files.file.updated",
+            2,
+            serde_json::json!({"name":"New Rain.flac", "path":"Live/New Rain.flac", "changed":["name"]}),
+        );
+
+        deliver(&fixture, &rename).await.unwrap();
+
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        let row = sqlx::query_as::<_, (Uuid, String, String, String, i64)>(
+            "SELECT id, file_name, folder_path, title, revision FROM m_music.tracks \
+             WHERE household_id = core.current_household() AND file_id = $1",
+        )
+        .bind(fixture.file_id)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        assert_eq!(
+            row,
+            (
+                id,
+                "New Rain.flac".into(),
+                "Live".into(),
+                "New Rain".into(),
+                1
+            )
+        );
+        tx.commit().await.unwrap();
+        let jobs = fixture.world.jobs.of_kind("music.index");
+        assert_eq!(jobs.len(), 2);
+        assert!(
+            !serde_json::from_str::<IndexPayload>(&jobs[1].payload)
+                .unwrap()
+                .reparse
+        );
+    }
+
+    #[tokio::test]
+    async fn move_keeps_track_id() {
+        let fixture = fixture("Rain.flac", "audio/flac").await;
+        let id = seed_track(&fixture).await;
+        let new_space = Uuid::now_v7();
+        let new_parent = Uuid::now_v7();
+        let moved = file_event(
+            &fixture,
+            "dev.stube.files.file.moved",
+            2,
+            serde_json::json!({"space":new_space, "parent":format!("stube:files:folder:{new_parent}"), "path":"Albums/Rain.flac"}),
+        );
+
+        deliver(&fixture, &moved).await.unwrap();
+
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        let row = sqlx::query_as::<_, (Uuid, Uuid, String)>(
+            "SELECT id, space_id, folder_path FROM m_music.tracks \
+             WHERE household_id = core.current_household() AND file_id = $1",
+        )
+        .bind(fixture.file_id)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        assert_eq!(row, (id, new_space, "Albums".into()));
+        tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn trash_hides_track_keeps_annotations_and_entries() {
+        let fixture = fixture("Rain.flac", "audio/flac").await;
+        let id = seed_track(&fixture).await;
+        insert_track_markers(&fixture, id).await;
+        let trash = file_event(
+            &fixture,
+            "dev.stube.files.file.trashed",
+            2,
+            serde_json::json!({"live":false}),
+        );
+
+        deliver(&fixture, &trash).await.unwrap();
+        let published = fixture.world.events.published();
+        assert_eq!(published.len(), 1);
+        assert_eq!(published[0].type_, "dev.stube.music.track.deleted");
+        assert_eq!(published[0].subject_version, Some(2));
+
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        let state = sqlx::query_as::<_, (bool, bool, bool)>(
+            "SELECT trashed_at IS NOT NULL, \
+             EXISTS (SELECT 1 FROM m_music.annotations WHERE household_id=core.current_household() AND object_id=$1), \
+             EXISTS (SELECT 1 FROM m_music.playlist_entries WHERE household_id=core.current_household() AND track_id=$1) \
+             FROM m_music.tracks WHERE household_id=core.current_household() AND id=$1",
+        ).bind(id).fetch_one(tx.conn()).await.unwrap();
+        assert_eq!(state, (true, true, true));
+        tx.commit().await.unwrap();
+    }
+
+    async fn insert_track_markers(fixture: &Fixture, track_id: Uuid) {
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        let account = Uuid::now_v7();
+        let playlist = Uuid::now_v7();
+        sqlx::query("INSERT INTO m_music.annotations (household_id, account_id, object_type, object_id, starred_at) VALUES (core.current_household(), $1, 'track', $2, now())")
+            .bind(account).bind(track_id).execute(tx.conn()).await.unwrap();
+        sqlx::query("INSERT INTO m_music.playlists (household_id, id, owner_account_id, name) VALUES (core.current_household(), $1, $2, 'Saved')")
+            .bind(playlist).bind(account).execute(tx.conn()).await.unwrap();
+        sqlx::query("INSERT INTO m_music.playlist_entries (household_id, playlist_id, entry_id, position, track_id) VALUES (core.current_household(), $1, $2, 0, $3)")
+            .bind(playlist).bind(Uuid::now_v7()).bind(track_id).execute(tx.conn()).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn restore_brings_back_same_id_and_stars() {
+        let fixture = fixture("Rain.flac", "audio/flac").await;
+        let id = seed_track(&fixture).await;
+        insert_track_markers(&fixture, id).await;
+        let trash = file_event(
+            &fixture,
+            "dev.stube.files.file.trashed",
+            2,
+            serde_json::json!({"live":false}),
+        );
+        let restore = file_event(
+            &fixture,
+            "dev.stube.files.file.restored",
+            3,
+            serde_json::json!({"live":true}),
+        );
+        deliver(&fixture, &trash).await.unwrap();
+        deliver(&fixture, &restore).await.unwrap();
+        let published = fixture.world.events.published();
+        assert_eq!(
+            published
+                .iter()
+                .map(|event| event.type_.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "dev.stube.music.track.deleted",
+                "dev.stube.music.track.created"
+            ]
+        );
+
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        let row = sqlx::query_as::<_, (Uuid, bool, bool)>(
+            "SELECT id, trashed_at IS NULL, EXISTS (SELECT 1 FROM m_music.annotations WHERE household_id=core.current_household() AND object_id=$1) \
+             FROM m_music.tracks WHERE household_id=core.current_household() AND id=$1",
+        ).bind(id).fetch_one(tx.conn()).await.unwrap();
+        assert_eq!(row, (id, true, true));
+        tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn trash_then_restore_out_of_order_converges() {
+        let fixture = fixture("Rain.flac", "audio/flac").await;
+        seed_track(&fixture).await;
+        let trash = file_event(
+            &fixture,
+            "dev.stube.files.file.trashed",
+            2,
+            serde_json::json!({"live":false}),
+        );
+        let restore = file_event(
+            &fixture,
+            "dev.stube.files.file.restored",
+            3,
+            serde_json::json!({"live":true}),
+        );
+        deliver(&fixture, &restore).await.unwrap();
+        deliver(&fixture, &trash).await.unwrap();
+
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        let row = sqlx::query_as::<_, (bool, i64)>(
+            "SELECT trashed_at IS NULL, file_version FROM m_music.tracks WHERE household_id=core.current_household() AND file_id=$1",
+        ).bind(fixture.file_id).fetch_one(tx.conn()).await.unwrap();
+        assert_eq!(row, (true, 3));
+        tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn delete_removes_track_entries_annotations_and_tuples() {
+        let fixture = fixture("Rain.flac", "audio/flac").await;
+        let id = seed_track(&fixture).await;
+        insert_track_markers(&fixture, id).await;
+        let deleted = file_event(
+            &fixture,
+            "dev.stube.files.file.deleted",
+            2,
+            serde_json::json!({"live":false}),
+        );
+
+        deliver(&fixture, &deleted).await.unwrap();
+        assert_eq!(
+            fixture.world.events.published()[0].type_,
+            "dev.stube.music.track.deleted"
+        );
+
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        let remaining = sqlx::query_as::<_, (bool, bool, bool, bool)>(
+            "SELECT EXISTS (SELECT 1 FROM m_music.tracks WHERE household_id=core.current_household() AND id=$1), \
+             EXISTS (SELECT 1 FROM m_music.playlist_entries WHERE household_id=core.current_household() AND track_id=$1), \
+             EXISTS (SELECT 1 FROM m_music.annotations WHERE household_id=core.current_household() AND object_id=$1), \
+             EXISTS (SELECT 1 FROM core.authz_tuples WHERE household_id=core.current_household() AND object_type='music/track' AND object_id=$1)",
+        ).bind(id).fetch_one(tx.conn()).await.unwrap();
+        assert_eq!(remaining, (false, false, false, false));
+        tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn delete_keeps_play_meta_without_track() {
+        let fixture = fixture("Rain.flac", "audio/flac").await;
+        let id = seed_track(&fixture).await;
+        let play_id = Uuid::now_v7();
+        let account = Uuid::now_v7();
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        sqlx::query("INSERT INTO m_music.plays (household_id, id, account_id, track_id, played_at, meta) VALUES (core.current_household(), $1, $2, $3, now(), '{\"title\":\"Rain\"}')")
+            .bind(play_id).bind(account).bind(id).execute(tx.conn()).await.unwrap();
+        tx.commit().await.unwrap();
+        let deleted = file_event(
+            &fixture,
+            "dev.stube.files.file.deleted",
+            2,
+            serde_json::json!({"live":false}),
+        );
+
+        deliver(&fixture, &deleted).await.unwrap();
+
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        let row = sqlx::query_as::<_, (Option<Uuid>, serde_json::Value)>(
+            "SELECT track_id, meta FROM m_music.plays WHERE household_id=core.current_household() AND id=$1",
+        ).bind(play_id).fetch_one(tx.conn()).await.unwrap();
+        assert_eq!(row, (None, serde_json::json!({"title":"Rain"})));
+        tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn folder_move_rewrites_prefix_in_space_only() {
+        let fixture = fixture("Rain.flac", "audio/flac").await;
+        let id = seed_track(&fixture).await;
+        set_track_folder_path(&fixture, "Old/Child").await;
+        let other_space = Uuid::now_v7();
+        let other_id = Uuid::now_v7();
+        let other_file = Uuid::now_v7();
+        insert_track_at_path(&fixture, other_id, other_file, other_space, "Old/Child").await;
+        let folder_id = Uuid::now_v7();
+        let moved = folder_event(
+            &fixture,
+            "dev.stube.files.folder.moved",
+            folder_id,
+            folder_data(&fixture, folder_id, "New", "Old"),
+        );
+
+        deliver(&fixture, &moved).await.unwrap();
+
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        let paths = sqlx::query_as::<_, (Uuid, String)>(
+            "SELECT id, folder_path FROM m_music.tracks WHERE household_id=core.current_household() AND id=ANY($1) ORDER BY id",
+        ).bind(vec![id, other_id]).fetch_all(tx.conn()).await.unwrap();
+        assert!(paths.contains(&(id, "New/Child".into())));
+        assert!(paths.contains(&(other_id, "Old/Child".into())));
+        tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn folder_rename_rewrites_prefix() {
+        let fixture = fixture("Rain.flac", "audio/flac").await;
+        let id = seed_track(&fixture).await;
+        set_track_folder_path(&fixture, "Old/Child").await;
+        let folder_id = Uuid::now_v7();
+        let updated = folder_event(
+            &fixture,
+            "dev.stube.files.folder.updated",
+            folder_id,
+            folder_data(&fixture, folder_id, "Renamed", "Old"),
+        );
+
+        deliver(&fixture, &updated).await.unwrap();
+
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        let path = sqlx::query_scalar::<_, String>(
+            "SELECT folder_path FROM m_music.tracks WHERE household_id=core.current_household() AND id=$1",
+        ).bind(id).fetch_one(tx.conn()).await.unwrap();
+        assert_eq!(path, "Renamed/Child");
+        tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn folder_delete_removes_subtree_rows() {
+        let fixture = fixture("Rain.flac", "audio/flac").await;
+        let id = seed_track(&fixture).await;
+        set_track_folder_path(&fixture, "Old/Child").await;
+        insert_track_markers(&fixture, id).await;
+        let folder_id = Uuid::now_v7();
+        let deleted = folder_event(
+            &fixture,
+            "dev.stube.files.folder.deleted",
+            folder_id,
+            folder_data(&fixture, folder_id, "Old", "Old"),
+        );
+
+        deliver(&fixture, &deleted).await.unwrap();
+
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        let remaining = sqlx::query_as::<_, (bool, bool, bool)>(
+            "SELECT EXISTS (SELECT 1 FROM m_music.tracks WHERE household_id=core.current_household() AND id=$1), \
+             EXISTS (SELECT 1 FROM m_music.playlist_entries WHERE household_id=core.current_household() AND track_id=$1), \
+             EXISTS (SELECT 1 FROM core.authz_tuples WHERE household_id=core.current_household() AND object_type='music/track' AND object_id=$1)",
+        ).bind(id).fetch_one(tx.conn()).await.unwrap();
+        assert_eq!(remaining, (false, false, false));
+        tx.commit().await.unwrap();
     }
 }
 use serde::Deserialize;
