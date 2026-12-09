@@ -827,6 +827,24 @@ async fn member_get_is_404_not_found() {
 }
 
 #[tokio::test]
+async fn malformed_job_id_is_a_validation_problem() {
+    let fx = fixture().await;
+
+    let answer = send(
+        &fx,
+        Method::GET,
+        "/api/v1/jobs/not-a-uuid",
+        "alice",
+        &[],
+        None,
+    )
+    .await;
+
+    assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{}", answer.body);
+    assert_eq!(answer.problem(), "urn:stube:problem:validation");
+}
+
+#[tokio::test]
 async fn cursor_from_other_filter_rejected() {
     let fx = fixture().await;
     insert_job(&fx.db, fx.household, "dead").await;
