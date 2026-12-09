@@ -144,7 +144,7 @@ impl InferenceSet {
         let now = Instant::now();
         let mut models = BTreeMap::new();
         let mut errors = Vec::new();
-        let mut eligible = Vec::new();
+        let mut eligible: Vec<&CatalogEntry> = Vec::new();
         for entry in entries {
             match memory.load(
                 entry.key.clone(),
