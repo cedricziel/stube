@@ -212,7 +212,7 @@ c.add(AuthzTypeDef::new("mount")
 `POST /nodes/{id}/copy {parent, name?, on_conflict?}`:
 
 - **Managed file** → new node, same blob, `Blobs::reference(…, Grant::Via(source_gid))` (no bytes move; the acting account is charged as blob-storage decides). 201.
-- **External file** → bytes through the opener into `Blobs::put`, then `Grant::Receipt`. 201 when the file is ≤ 64 MiB, otherwise 202 with a job.
+- **External file** (task 24.3) → bytes through the safe opener into `Blobs::put`, then `Grant::Receipt`; the external source remains unchanged.
 - **Folder** with ≤ 500 live descendants (counted with a bounded recursive query) → copied in the request transaction, 201. Larger → the top folder is created in the request transaction and a `files.copy-tree` job (dedup key `copy:<new folder id>`) copies the rest in batches of 500 nodes per transaction; response 202 `{folder, job}`. The copy is visible while it fills; each batch records changes and publishes `created` events. The job needs no per-node permission check: `view` on the source folder, checked in the request, implies `view` on every descendant, because Files' permissions are unions inherited through `parent` and nothing below a folder can deny them. A revocation while the job runs does not stop it (bounded by the job's run time). The job writes `parent` tuples through `Authz::write_scoped` and attaches managed content by reading the source blob and storing it again with `Blobs::put` (server-side dedup keeps one copy) plus `Grant::Receipt` through `Blobs::reference_scoped` (D24); such job copies are charged to the household, not the requesting account.
 
 Copies never carry shares: the new nodes inherit from their new parent only.

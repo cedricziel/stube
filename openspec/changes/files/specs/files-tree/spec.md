@@ -267,7 +267,7 @@ Moving a node into itself or one of its descendants SHALL fail with 409 and prob
 
 ### Requirement: Copy
 
-`POST /api/files/v1/nodes/{id}/copy {parent, name?, on_conflict?}` SHALL copy a file or folder the caller can view into a folder where it holds `edit`. Managed file copies SHALL share the source blob without copying bytes; copies of external files SHALL store the bytes as a new blob. Copies SHALL NOT carry the source's shares. `files_copy` SHALL behave the same.
+`POST /api/files/v1/nodes/{id}/copy {parent, name?, on_conflict?}` SHALL copy a managed file or folder the caller can view into a folder where it holds `edit`. Managed file copies SHALL share the source blob without copying bytes. Copies SHALL NOT carry the source's shares. `files_copy` SHALL behave the same. External-file copies are specified under External mounts and are implemented with the safe opener in task 24.3.
 
 #### Scenario: Copy a file
 

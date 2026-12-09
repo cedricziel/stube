@@ -125,12 +125,16 @@ Reads of external files SHALL open the stored relative path beneath the mount's 
 
 ### Requirement: External files are read-only
 
-No Files operation SHALL open an external path for writing; creating, replacing, renaming, moving, trashing or deleting external nodes SHALL fail with 403 and problem type `urn:stube:problem:files:read-only`, while copying an external file into managed space SHALL be allowed.
+No Files operation SHALL open an external path for writing; creating, replacing, renaming, moving, trashing or deleting external nodes SHALL fail with 403 and problem type `urn:stube:problem:files:read-only`.
 
 #### Scenario: Rename an external file
 
 - **WHEN** a member with `edit` on the mount folder renames an external file
 - **THEN** the response is 403 with problem type `urn:stube:problem:files:read-only` and the host file keeps its name
+
+### Requirement: External files can be copied into managed space
+
+After the safe opener is implemented, a member SHALL be able to copy an external file into managed space. The copy SHALL read the source through the safe opener, store its bytes as a new managed blob, and leave the external file unchanged.
 
 #### Scenario: Copy into managed space
 
