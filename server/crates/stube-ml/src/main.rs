@@ -120,7 +120,8 @@ async fn serve(allow_test_models: bool) -> ExitCode {
         .copied()
         .filter(|entry| models.state(&entry.key) == stube_ml_proto::wire::ModelState::Ready)
         .collect();
-    let (inference, load_errors) = InferenceSet::load(&ready, &config.model_dir);
+    let (inference, load_errors) =
+        InferenceSet::load_with_config(&ready, &config.model_dir, &config);
     for entry in ready
         .iter()
         .filter(|entry| entry.task == stube_ml_proto::catalog::Task::Face)
@@ -138,12 +139,28 @@ async fn serve(allow_test_models: bool) -> ExitCode {
             models.state(&entry.key) == stube_ml_proto::wire::ModelState::Ready,
         );
     }
+    let inference = Arc::new(inference);
     let app = Arc::new(App {
         models,
         inference: Some(inference),
         token,
         metrics,
         version: VERSION.to_owned(),
+    });
+    let idle_app = Arc::clone(&app);
+    let idle_period = config.idle_unload.max(std::time::Duration::from_millis(1));
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(idle_period);
+        loop {
+            interval.tick().await;
+            if let Some(inference) = &idle_app.inference {
+                for key in inference.unload_idle(std::time::Instant::now()) {
+                    idle_app
+                        .models
+                        .set_state(&key, stube_ml_proto::wire::ModelState::Loading);
+                }
+            }
+        }
     });
     let listener = match tokio::net::TcpListener::bind(&config.listen).await {
         Ok(listener) => listener,

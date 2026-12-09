@@ -80,6 +80,11 @@ impl InferenceSet {
         (Self { models }, errors)
     }
 
+    /// Drops an idle model's ONNX sessions.
+    pub fn unload(&mut self, key: &ModelKey) -> bool {
+        self.models.remove(key).is_some()
+    }
+
     /// Detects, aligns and embeds all qualifying faces in an image.
     ///
     /// # Errors

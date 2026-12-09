@@ -101,6 +101,14 @@ async fn post(
 }
 
 fn tiny_app() -> Router {
+    tiny_app_with_limits(16, 64, std::time::Duration::from_millis(20))
+}
+
+fn tiny_app_with_limits(
+    max_batch: usize,
+    max_queue: usize,
+    batch_wait: std::time::Duration,
+) -> Router {
     let catalog =
         stube_ml_proto::catalog::Catalog::parse(include_str!("models/test-models.lock")).unwrap();
     let entries: Vec<_> = catalog
@@ -110,11 +118,12 @@ fn tiny_app() -> Router {
         .collect();
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/models");
     let models = stube_ml::models::verify(&root, &entries);
-    let (inference, errors) = InferenceSet::load(&entries, &root);
+    let (inference, errors) =
+        InferenceSet::load_with_limits(&entries, &root, max_batch, max_queue, batch_wait);
     assert!(errors.is_empty(), "{errors:?}");
     router(Arc::new(App {
         models,
-        inference: Some(inference),
+        inference: Some(Arc::new(inference)),
         token: Token::from_bytes(TOKEN.as_bytes().to_vec()),
         metrics: Metrics::new(),
         version: "0.1.0".to_owned(),
@@ -135,7 +144,7 @@ fn tiny_face_app(include_face: bool) -> Router {
     assert!(errors.is_empty(), "{errors:?}");
     router(Arc::new(App {
         models,
-        inference: Some(inference),
+        inference: Some(Arc::new(inference)),
         token: Token::from_bytes(TOKEN.as_bytes().to_vec()),
         metrics: Metrics::new(),
         version: "0.1.0".to_owned(),
@@ -348,6 +357,45 @@ async fn image_batch_returns_one_result_per_image() {
         let norm = values.iter().map(|value| value * value).sum::<f32>().sqrt();
         assert!((norm - 1.0).abs() < 1e-3);
     }
+}
+
+#[tokio::test]
+async fn configured_max_batch_is_enforced_and_reported() {
+    let (content_type, body) = multipart("test-tiny-clip@1", &[png([255, 0, 0]), png([0, 0, 255])]);
+    let (status, _, body) = post(
+        tiny_app_with_limits(1, 64, std::time::Duration::from_millis(20)),
+        "/v1/image-embeddings",
+        &content_type,
+        body,
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(json(&body)["max_batch"], 1);
+}
+
+#[tokio::test]
+async fn full_queue_is_503_with_retry_after() {
+    let app = tiny_app_with_limits(16, 1, std::time::Duration::from_millis(250));
+    let (content_type, body) = multipart("test-tiny-clip@1", &[png([255, 0, 0])]);
+    let first_app = app.clone();
+    let first =
+        tokio::spawn(
+            async move { post(first_app, "/v1/image-embeddings", &content_type, body).await },
+        );
+    tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+
+    let (content_type, body) = multipart("test-tiny-clip@1", &[png([0, 0, 255])]);
+    let (status, headers, body) = post(app, "/v1/image-embeddings", &content_type, body).await;
+    let first_result = first.await.unwrap();
+
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(headers["retry-after"], "5");
+    assert_eq!(
+        json(&body)["type"],
+        "urn:stube:problem:ml-worker:overloaded"
+    );
+    assert_eq!(first_result.0, StatusCode::OK);
 }
 
 #[tokio::test]

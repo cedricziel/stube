@@ -1,19 +1,36 @@
 //! ONNX Runtime image and text towers for image-text catalog entries.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-use std::sync::{Mutex, PoisonError};
+use std::sync::Arc;
+use std::sync::{Mutex, PoisonError, RwLock};
+use std::time::{Duration, Instant};
 
+use axum::body::Bytes;
 use ort::session::Session;
 use ort::value::Tensor;
 use stube_ml_proto::catalog::{CatalogEntry, CropMode, ModelKey, ResizeMode, Task};
 use tokenizers::Tokenizer;
 
+use crate::batch::{BatchError, BatchQueue};
 use crate::preprocess::{
     CropMode as DecodeCrop, ImageError, PreprocessConfig, ResizeMode as DecodeResize,
     decode_and_preprocess,
 };
 use crate::state::ModelSet;
+
+type ImageQueue = BatchQueue<Bytes, Vec<f32>, InferenceError>;
+type TextQueue = BatchQueue<String, Vec<f32>, InferenceError>;
+
+#[derive(Clone, Copy)]
+struct InferencePolicy {
+    max_batch: usize,
+    max_queue: usize,
+    batch_wait: Duration,
+    max_memory_mib: u64,
+    idle_unload: Duration,
+    keep_text_warm: bool,
+}
 
 /// A loaded image-text model.
 struct ImageTextModel {
@@ -32,17 +49,29 @@ struct ImageTextModel {
 
 /// Loaded model sessions, keyed by their complete catalog key.
 pub struct InferenceSet {
-    models: BTreeMap<ModelKey, ImageTextModel>,
-    faces: crate::faces::InferenceSet,
+    models: RwLock<BTreeMap<ModelKey, Arc<ImageTextModel>>>,
+    image_queues: RwLock<BTreeMap<ModelKey, ImageQueue>>,
+    text_queues: RwLock<BTreeMap<ModelKey, TextQueue>>,
+    max_batch: usize,
+    memory: crate::memory::MemoryManager,
+    memory_limited: BTreeSet<ModelKey>,
+    faces: RwLock<crate::faces::InferenceSet>,
 }
 
 impl std::fmt::Debug for InferenceSet {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("InferenceSet")
-            .field("models", &self.models.keys())
+            .field(
+                "models",
+                &self
+                    .models
+                    .read()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .keys(),
+            )
             .field("faces", &self.faces)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -52,20 +81,153 @@ impl InferenceSet {
     /// Returns model-specific load failures so callers can keep other verified models ready.
     #[must_use]
     pub fn load(entries: &[&CatalogEntry], model_dir: &Path) -> (Self, Vec<(ModelKey, String)>) {
+        Self::load_with_limits(entries, model_dir, 16, 64, Duration::from_millis(20))
+    }
+
+    /// Loads models with the configured image batch and queue limits.
+    #[must_use]
+    pub fn load_with_limits(
+        entries: &[&CatalogEntry],
+        model_dir: &Path,
+        max_batch: usize,
+        max_queue: usize,
+        batch_wait: Duration,
+    ) -> (Self, Vec<(ModelKey, String)>) {
+        Self::load_with_policy(
+            entries,
+            model_dir,
+            InferencePolicy {
+                max_batch,
+                max_queue,
+                batch_wait,
+                max_memory_mib: 2048,
+                idle_unload: Duration::from_secs(15 * 60),
+                keep_text_warm: true,
+            },
+        )
+    }
+
+    /// Loads models with all runtime and memory limits from configuration.
+    #[must_use]
+    pub fn load_with_config(
+        entries: &[&CatalogEntry],
+        model_dir: &Path,
+        config: &crate::config::Config,
+    ) -> (Self, Vec<(ModelKey, String)>) {
+        Self::load_with_policy(
+            entries,
+            model_dir,
+            InferencePolicy {
+                max_batch: config.max_batch,
+                max_queue: config.max_queue,
+                batch_wait: config.batch_wait,
+                max_memory_mib: config.max_memory_mib,
+                idle_unload: config.idle_unload,
+                keep_text_warm: config.keep_text_warm,
+            },
+        )
+    }
+
+    fn load_with_policy(
+        entries: &[&CatalogEntry],
+        model_dir: &Path,
+        policy: InferencePolicy,
+    ) -> (Self, Vec<(ModelKey, String)>) {
+        let memory = crate::memory::MemoryManager::new(
+            policy.max_memory_mib,
+            policy.idle_unload,
+            policy.keep_text_warm,
+        );
+        let now = Instant::now();
         let mut models = BTreeMap::new();
         let mut errors = Vec::new();
-        for entry in entries.iter().filter(|entry| entry.task == Task::ImageText) {
+        let mut memory_limited = BTreeSet::new();
+        let mut eligible = Vec::new();
+        for entry in entries {
+            match memory.load(
+                entry.key.clone(),
+                entry.task,
+                entry.memory_estimate_mib,
+                now,
+            ) {
+                Ok(evicted) if evicted.is_empty() => eligible.push(*entry),
+                Ok(_) => eligible.push(*entry),
+                Err(crate::memory::MemoryError::MemoryLimit) => {
+                    memory_limited.insert(entry.key.clone());
+                    errors.push((entry.key.clone(), "memory-limit".to_owned()));
+                }
+            }
+        }
+        for entry in eligible
+            .iter()
+            .filter(|entry| entry.task == Task::ImageText)
+        {
             let result = load_model(entry, model_dir);
             match result {
                 Ok(model) => {
-                    models.insert(entry.key.clone(), model);
+                    models.insert(entry.key.clone(), Arc::new(model));
                 }
-                Err(error) => errors.push((entry.key.clone(), error.to_string())),
+                Err(error) => {
+                    memory.unload(&entry.key);
+                    errors.push((entry.key.clone(), error.to_string()));
+                }
             }
         }
-        let (faces, face_errors) = crate::faces::InferenceSet::load(entries, model_dir);
+        let image_queues: BTreeMap<_, _> = models
+            .iter()
+            .map(|(key, model)| {
+                let model = Arc::clone(model);
+                let queue = BatchQueue::new(
+                    policy.max_batch,
+                    policy.max_queue,
+                    policy.batch_wait,
+                    move |images: Vec<Bytes>| {
+                        let model = Arc::clone(&model);
+                        async move { infer_image_batch(&model, &images) }
+                    },
+                );
+                (key.clone(), queue)
+            })
+            .collect();
+        let text_queues: BTreeMap<_, _> = models
+            .iter()
+            .map(|(key, model)| {
+                let model = Arc::clone(model);
+                let queue = BatchQueue::new(
+                    32,
+                    policy.max_queue,
+                    Duration::from_millis(5),
+                    move |texts: Vec<String>| {
+                        let model = Arc::clone(&model);
+                        async move { infer_text_batch(&model, &texts) }
+                    },
+                );
+                (key.clone(), queue)
+            })
+            .collect();
+        let (faces, face_errors) = crate::faces::InferenceSet::load(&eligible, model_dir);
+        for (key, _) in &face_errors {
+            memory.unload(key);
+        }
         errors.extend(face_errors);
-        (Self { models, faces }, errors)
+        (
+            Self {
+                models: RwLock::new(models),
+                image_queues: RwLock::new(image_queues),
+                text_queues: RwLock::new(text_queues),
+                max_batch: policy.max_batch,
+                memory,
+                memory_limited,
+                faces: RwLock::new(faces),
+            },
+            errors,
+        )
+    }
+
+    /// The configured maximum number of images in an HTTP request.
+    #[must_use]
+    pub const fn max_batch(&self) -> usize {
+        self.max_batch
     }
 
     /// Runs one image through the selected model.
@@ -74,7 +236,8 @@ impl InferenceSet {
     ///
     /// Returns an image error or an ONNX/model output error.
     pub fn image(&self, key: &ModelKey, bytes: &[u8]) -> Result<Vec<f32>, InferenceError> {
-        let model = self.models.get(key).ok_or(InferenceError::Unavailable)?;
+        let models = self.models.read().unwrap_or_else(PoisonError::into_inner);
+        let model = models.get(key).ok_or(InferenceError::Unavailable)?;
         let image = decode_and_preprocess(bytes, &model.preprocess)?;
         let input = Tensor::from_array((
             [1usize, 3, model.input as usize, model.input as usize],
@@ -89,76 +252,87 @@ impl InferenceSet {
             .ok_or(InferenceError::Runtime)?
             .try_extract_tensor::<f32>()
             .map_err(|_| InferenceError::Runtime)?;
-        normalize(values, model.dimension)
+        let embedding = normalize(values, model.dimension);
+        self.memory.touch(key, Instant::now());
+        embedding
     }
 
-    /// Runs texts through the selected model, truncating and padding to its catalog context.
+    /// Batches images with concurrent requests for the same model.
     ///
     /// # Errors
     ///
-    /// Returns an error when the model, tokenizer or ONNX output is unavailable or malformed.
-    pub fn texts(&self, key: &ModelKey, texts: &[String]) -> Result<Vec<Vec<f32>>, InferenceError> {
-        let model = self.models.get(key).ok_or(InferenceError::Unavailable)?;
-        let mut ids = Vec::with_capacity(texts.len() * model.context_length);
-        let mut attention = Vec::with_capacity(texts.len() * model.context_length);
-        for text in texts {
-            let encoding = model
-                .tokenizer
-                .encode(text.as_str(), true)
-                .map_err(|_| InferenceError::Tokenizer)?;
-            let mut row: Vec<i64> = encoding
-                .get_ids()
-                .iter()
-                .take(model.context_length)
-                .map(|id| i64::from(*id))
-                .collect();
-            let mut mask: Vec<i64> = encoding
-                .get_attention_mask()
-                .iter()
-                .take(model.context_length)
-                .map(|value| i64::from(*value))
-                .collect();
-            row.resize(model.context_length, 0);
-            mask.resize(model.context_length, 0);
-            ids.extend(row);
-            attention.extend(mask);
+    /// Returns [`BatchError::Overloaded`] when the queue is full,
+    /// [`BatchError::BatchTooLarge`] when `images` exceeds the batch limit, or
+    /// [`BatchError::Closed`] when no queue is available for the model.
+    pub async fn images(
+        &self,
+        key: &ModelKey,
+        images: Vec<Bytes>,
+    ) -> Result<Vec<Result<Vec<f32>, InferenceError>>, BatchError> {
+        let queue = self
+            .image_queues
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(key)
+            .cloned()
+            .ok_or(BatchError::Closed)?;
+        self.memory.touch(key, Instant::now());
+        let result = queue.submit(images).await;
+        self.memory.touch(key, Instant::now());
+        result
+    }
+
+    /// Whether startup refused this model because of the configured memory budget.
+    #[must_use]
+    pub fn memory_limited(&self, key: &ModelKey) -> bool {
+        self.memory_limited.contains(key)
+    }
+
+    /// Drops sessions for idle models and returns the unloaded keys.
+    pub fn unload_idle(&self, now: Instant) -> Vec<ModelKey> {
+        let unloaded = self.memory.unload_idle(now);
+        let mut queues = self
+            .image_queues
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        let mut text_queues = self
+            .text_queues
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        let mut models = self.models.write().unwrap_or_else(PoisonError::into_inner);
+        let mut faces = self.faces.write().unwrap_or_else(PoisonError::into_inner);
+        for key in &unloaded {
+            queues.remove(key);
+            text_queues.remove(key);
+            models.remove(key);
+            faces.unload(key);
         }
-        let input = Tensor::from_array(([texts.len(), model.context_length], ids))
-            .map_err(|_| InferenceError::Runtime)?;
-        let mut session = model.textual.lock().unwrap_or_else(PoisonError::into_inner);
-        let mask = Tensor::from_array(([texts.len(), model.context_length], attention))
-            .map_err(|_| InferenceError::Runtime)?;
-        let mut inputs = Vec::with_capacity(model.text_inputs.len());
-        if let Some(name) = model
-            .text_inputs
-            .iter()
-            .find(|name| name.as_str() == "input_ids")
-        {
-            inputs.push((name.as_str(), input));
-        }
-        if let Some(name) = model
-            .text_inputs
-            .iter()
-            .find(|name| name.as_str() == "attention_mask")
-        {
-            inputs.push((name.as_str(), mask));
-        }
-        if inputs.len() != model.text_inputs.len() {
-            return Err(InferenceError::Runtime);
-        }
-        let outputs = session.run(inputs).map_err(|_| InferenceError::Runtime)?;
-        let (_, values) = outputs
-            .get(model.text_output.as_str())
-            .ok_or(InferenceError::Runtime)?
-            .try_extract_tensor::<f32>()
-            .map_err(|_| InferenceError::Runtime)?;
-        if values.len() != texts.len() * model.dimension {
-            return Err(InferenceError::Runtime);
-        }
-        values
-            .chunks_exact(model.dimension)
-            .map(|vector| normalize(vector, model.dimension))
-            .collect()
+        unloaded
+    }
+
+    /// Batches text requests through a queue separate from image inference.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BatchError::Overloaded`] when the queue is full,
+    /// [`BatchError::BatchTooLarge`] when `texts` exceeds the batch limit, or
+    /// [`BatchError::Closed`] when no queue is available for the model.
+    pub async fn texts(
+        &self,
+        key: &ModelKey,
+        texts: &[String],
+    ) -> Result<Vec<Result<Vec<f32>, InferenceError>>, BatchError> {
+        let queue = self
+            .text_queues
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(key)
+            .cloned()
+            .ok_or(BatchError::Closed)?;
+        self.memory.touch(key, Instant::now());
+        let result = queue.submit(texts.to_vec()).await;
+        self.memory.touch(key, Instant::now());
+        result
     }
 
     /// Detects and embeds faces in an image using the selected face model.
@@ -171,7 +345,14 @@ impl InferenceSet {
         key: &ModelKey,
         bytes: &[u8],
     ) -> Result<(u32, u32, Vec<stube_ml_proto::wire::Face>), crate::faces::FaceError> {
-        self.faces.faces(key, bytes)
+        self.memory.touch(key, Instant::now());
+        let result = self
+            .faces
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .faces(key, bytes);
+        self.memory.touch(key, Instant::now());
+        result
     }
 }
 
@@ -251,6 +432,140 @@ fn load_model(entry: &CatalogEntry, model_dir: &Path) -> Result<ImageTextModel, 
     })
 }
 
+fn infer_text_batch(
+    model: &ImageTextModel,
+    texts: &[String],
+) -> Vec<Result<Vec<f32>, InferenceError>> {
+    match embed_texts(model, texts) {
+        Ok(embeddings) => embeddings.into_iter().map(Ok).collect(),
+        Err(error) => (0..texts.len()).map(|_| Err(error.clone())).collect(),
+    }
+}
+
+fn embed_texts(model: &ImageTextModel, texts: &[String]) -> Result<Vec<Vec<f32>>, InferenceError> {
+    let mut ids = Vec::with_capacity(texts.len() * model.context_length);
+    let mut attention = Vec::with_capacity(texts.len() * model.context_length);
+    for text in texts {
+        let encoding = model
+            .tokenizer
+            .encode(text.as_str(), true)
+            .map_err(|_| InferenceError::Tokenizer)?;
+        let mut row: Vec<i64> = encoding
+            .get_ids()
+            .iter()
+            .take(model.context_length)
+            .map(|id| i64::from(*id))
+            .collect();
+        let mut mask: Vec<i64> = encoding
+            .get_attention_mask()
+            .iter()
+            .take(model.context_length)
+            .map(|value| i64::from(*value))
+            .collect();
+        row.resize(model.context_length, 0);
+        mask.resize(model.context_length, 0);
+        ids.extend(row);
+        attention.extend(mask);
+    }
+    let input = Tensor::from_array(([texts.len(), model.context_length], ids))
+        .map_err(|_| InferenceError::Runtime)?;
+    let mut session = model.textual.lock().unwrap_or_else(PoisonError::into_inner);
+    let mask = Tensor::from_array(([texts.len(), model.context_length], attention))
+        .map_err(|_| InferenceError::Runtime)?;
+    let mut inputs = Vec::with_capacity(model.text_inputs.len());
+    if let Some(name) = model
+        .text_inputs
+        .iter()
+        .find(|name| name.as_str() == "input_ids")
+    {
+        inputs.push((name.as_str(), input));
+    }
+    if let Some(name) = model
+        .text_inputs
+        .iter()
+        .find(|name| name.as_str() == "attention_mask")
+    {
+        inputs.push((name.as_str(), mask));
+    }
+    if inputs.len() != model.text_inputs.len() {
+        return Err(InferenceError::Runtime);
+    }
+    let outputs = session.run(inputs).map_err(|_| InferenceError::Runtime)?;
+    let (_, values) = outputs
+        .get(model.text_output.as_str())
+        .ok_or(InferenceError::Runtime)?
+        .try_extract_tensor::<f32>()
+        .map_err(|_| InferenceError::Runtime)?;
+    if values.len() != texts.len() * model.dimension {
+        return Err(InferenceError::Runtime);
+    }
+    values
+        .chunks_exact(model.dimension)
+        .map(|vector| normalize(vector, model.dimension))
+        .collect()
+}
+
+fn infer_image_batch(
+    model: &ImageTextModel,
+    images: &[Bytes],
+) -> Vec<Result<Vec<f32>, InferenceError>> {
+    let mut results: Vec<Option<Result<Vec<f32>, InferenceError>>> =
+        (0..images.len()).map(|_| None).collect();
+    let mut indices = Vec::new();
+    let mut pixels = Vec::new();
+    for (index, bytes) in images.iter().enumerate() {
+        match decode_and_preprocess(bytes, &model.preprocess) {
+            Ok(image) => {
+                indices.push(index);
+                pixels.extend(image.data);
+            }
+            Err(error) => results[index] = Some(Err(InferenceError::Image(error))),
+        }
+    }
+    if indices.is_empty() {
+        return results
+            .into_iter()
+            .map(|result| result.unwrap_or(Err(InferenceError::Runtime)))
+            .collect();
+    }
+    let batch_size = indices.len();
+    let input = Tensor::from_array((
+        [batch_size, 3, model.input as usize, model.input as usize],
+        pixels,
+    ));
+    let values = match input {
+        Ok(input) => {
+            let mut session = model.visual.lock().unwrap_or_else(PoisonError::into_inner);
+            session
+                .run(vec![(model.image_input.as_str(), input)])
+                .ok()
+                .and_then(|output| {
+                    output
+                        .get(model.image_output.as_str())
+                        .and_then(|value| value.try_extract_tensor::<f32>().ok())
+                        .map(|(_, values)| values.to_vec())
+                })
+        }
+        Err(_) => None,
+    };
+    if let Some(values) = values.filter(|values| values.len() == batch_size * model.dimension) {
+        for (index, vector) in indices
+            .into_iter()
+            .zip(values.chunks_exact(model.dimension))
+        {
+            results[index] = Some(normalize(vector, model.dimension));
+        }
+    } else {
+        for index in indices {
+            results[index] = Some(Err(InferenceError::Runtime));
+        }
+    }
+    results
+        .into_iter()
+        .map(|result| result.unwrap_or(Err(InferenceError::Runtime)))
+        .collect()
+}
+
 fn normalize(values: &[f32], dimension: usize) -> Result<Vec<f32>, InferenceError> {
     if values.len() != dimension || values.iter().any(|value| !value.is_finite()) {
         return Err(InferenceError::Runtime);
@@ -263,7 +578,7 @@ fn normalize(values: &[f32], dimension: usize) -> Result<Vec<f32>, InferenceErro
 }
 
 /// Why an inference request could not be completed.
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, Clone, thiserror::Error)]
 pub enum InferenceError {
     /// Model is not loaded.
     #[error("model is not loaded")]
