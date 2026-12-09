@@ -1262,7 +1262,7 @@ mod tests {
     }
 
     fn engine() -> super::Engine {
-        super::Engine::new(std::sync::Arc::new(test_schema()))
+        super::Engine::new(Arc::new(test_schema()))
     }
 
     fn folder() -> ObjectRef {
