@@ -183,6 +183,7 @@ impl Module for Files {
             RecurringJob::new(scan::PERIODIC_JOB, scan::PERIODIC_JOB, "*/1 * * * *")
                 .per_household(),
         );
+        contributions.add(copy::job_kind());
         Ok(())
     }
 
@@ -206,7 +207,8 @@ impl Module for Files {
             }
             // The admin listing reports the mount paths' presence as startup found it.
             mounts::record_presence(&config);
-            // The scan and periodic handlers get their context here, not at contribution.
+            // Background handlers get their context here, not at contribution.
+            copy::install(&ctx);
             scan::install(&ctx);
             Ok(())
         })

@@ -302,6 +302,20 @@ impl World {
         }
         folder
     }
+
+    async fn child_count(&self, parent: Uuid) -> i64 {
+        let mut tx = begin(self.db.db(), self.household).await;
+        let count = sqlx::query_scalar(
+            "SELECT count(*) FROM m_files.nodes \
+             WHERE household_id = core.current_household() AND parent_id = $1",
+        )
+        .bind(parent)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        count
+    }
 }
 
 async fn add_mount_with_external_file(world: &World, parent: Uuid) {
@@ -384,6 +398,8 @@ async fn file_copy_shares_blob_without_new_bytes() {
         .create_file(&world.alice, world.alice_root, "source.txt", b"same bytes")
         .await;
     let source_id = node_id(&source);
+    world.blob_calls.puts.store(0, Ordering::Relaxed);
+    world.blob_calls.reads.store(0, Ordering::Relaxed);
 
     let (status, copy) = world
         .copy(
@@ -753,7 +769,15 @@ async fn copy_of_2000_files_returns_202_and_completes() {
 
     assert_eq!(status, StatusCode::ACCEPTED, "{response}");
     assert!(response["job"].is_string(), "{response}");
-    assert_eq!(world.jobs.of_kind("files.copy-tree").len(), 1);
+    let jobs = world.jobs.of_kind("files.copy-tree");
+    assert_eq!(jobs.len(), 1);
+    let payload: stube_files::copy::CopyPayload = serde_json::from_str(&jobs[0].payload).unwrap();
+    let scope = TxScope::for_job(world.household, "files.copy-tree");
+    while !stube_files::copy::step(&world.ctx, &scope, &payload)
+        .await
+        .unwrap()
+    {}
+    assert_eq!(world.child_count(node_id(&response["folder"])).await, 2000);
 }
 
 #[tokio::test]
@@ -785,4 +809,42 @@ async fn copy_retry_with_same_key_returns_same_job() {
     assert_eq!(first["job"], replay["job"]);
     assert_eq!(first["folder"]["id"], replay["folder"]["id"]);
     assert_eq!(world.jobs.of_kind("files.copy-tree").len(), 1);
+}
+
+#[tokio::test]
+async fn copy_tree_job_resumes_after_crash() {
+    let world = World::new().await;
+    let source = world.create_file_folder(world.alice_root, 501).await;
+    let (status, response) = world
+        .copy(
+            &world.alice,
+            source,
+            world.alice_root,
+            "copy-resume",
+            "copy-resume",
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{response}");
+    let jobs = world.jobs.of_kind("files.copy-tree");
+    let payload: stube_files::copy::CopyPayload = serde_json::from_str(&jobs[0].payload).unwrap();
+    let scope = TxScope::for_job(world.household, "files.copy-tree");
+
+    assert!(
+        !stube_files::copy::step(&world.ctx, &scope, &payload)
+            .await
+            .unwrap()
+    );
+    assert_eq!(world.child_count(payload.target).await, 500);
+    assert!(
+        stube_files::copy::step(&world.ctx, &scope, &payload)
+            .await
+            .unwrap()
+    );
+    assert_eq!(world.child_count(payload.target).await, 501);
+    assert!(
+        stube_files::copy::step(&world.ctx, &scope, &payload)
+            .await
+            .unwrap()
+    );
+    assert_eq!(world.child_count(payload.target).await, 501);
 }

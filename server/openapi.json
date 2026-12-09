@@ -773,6 +773,22 @@
         ],
         "type": "object"
       },
+      "FilesCopyAccepted": {
+        "additionalProperties": false,
+        "properties": {
+          "folder": {
+            "$ref": "#/components/schemas/FilesNode"
+          },
+          "job": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "folder",
+          "job"
+        ],
+        "type": "object"
+      },
       "FilesCopyConflict": {
         "enum": [
           "fail",
@@ -3448,6 +3464,16 @@
               }
             },
             "description": "The copied node"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FilesCopyAccepted"
+                }
+              }
+            },
+            "description": "The folder copy is running as a job"
           },
           "401": {
             "content": {

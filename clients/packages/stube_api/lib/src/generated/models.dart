@@ -718,6 +718,20 @@ class ExportSummary {
   };
 }
 
+class FilesCopyAccepted {
+  const FilesCopyAccepted({required this.folder, required this.job});
+
+  factory FilesCopyAccepted.fromJson(Map<String, dynamic> json) =>
+      FilesCopyAccepted(
+        folder: FilesNode.fromJson(json['folder'] as Map<String, dynamic>),
+        job: json['job'] as String,
+      );
+
+  final FilesNode folder;
+  final String job;
+  Map<String, dynamic> toJson() => {'folder': folder.toJson(), 'job': job};
+}
+
 enum FilesCopyConflict {
   fail('fail'),
   rename('rename');

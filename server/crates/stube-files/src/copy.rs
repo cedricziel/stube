@@ -1,6 +1,8 @@
 //! Copy managed Files nodes.
 
 use std::collections::BTreeMap;
+use std::sync::OnceLock;
+use std::time::Duration;
 
 use axum::Json;
 use axum::body::Bytes;
@@ -8,18 +10,19 @@ use axum::extract::{Path, State};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use http::{Method, StatusCode};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
 use stube_sdk::db::sqlx;
 use stube_sdk::http::HouseholdPrincipal;
+use stube_sdk::jobs::{EnqueueRequest, ErrorCode, JobCtx, JobKind, JobOutcome, JobPayload};
 use stube_sdk::openapi::openapi::path::OperationBuilder;
 use stube_sdk::openapi::openapi::request_body::RequestBody;
 use stube_sdk::openapi::openapi::{
     Components, Content, Ref, RefOr, Required, Response as ApiResponse,
 };
 use stube_sdk::{
-    BlobHash, ChangeKind, CoreProblem, FieldError, GlobalId, Grant, HouseholdTx, ModuleCtx,
-    Principal, Problem, RouteSpec, TxScope,
+    BlobHash, ByteRange, ChangeKind, CoreProblem, FieldError, GlobalId, Grant, HouseholdTx,
+    ModuleCtx, Principal, Problem, RouteSpec, TxScope,
 };
 use uuid::Uuid;
 
@@ -52,8 +55,8 @@ struct CopyRow {
     depth: i32,
 }
 
-impl<'row> sqlx::FromRow<'row, sqlx::postgres::PgRow> for CopyRow {
-    fn from_row(row: &'row sqlx::postgres::PgRow) -> Result<Self, sqlx::Error> {
+impl CopyRow {
+    fn read(row: &sqlx::postgres::PgRow) -> Result<Self, sqlx::Error> {
         use sqlx::Row as _;
 
         Ok(Self {
@@ -70,12 +73,63 @@ impl<'row> sqlx::FromRow<'row, sqlx::postgres::PgRow> for CopyRow {
     }
 }
 
+impl<'row> sqlx::FromRow<'row, sqlx::postgres::PgRow> for CopyRow {
+    fn from_row(row: &'row sqlx::postgres::PgRow) -> Result<Self, sqlx::Error> {
+        Self::read(row)
+    }
+}
+
+struct CopyBatchRow {
+    source: CopyRow,
+    destination_parent: Uuid,
+}
+
+impl<'row> sqlx::FromRow<'row, sqlx::postgres::PgRow> for CopyBatchRow {
+    fn from_row(row: &'row sqlx::postgres::PgRow) -> Result<Self, sqlx::Error> {
+        use sqlx::Row as _;
+
+        Ok(Self {
+            source: CopyRow::read(row)?,
+            destination_parent: row.try_get("destination_parent")?,
+        })
+    }
+}
+
 struct CopyPlan {
     root_source: Uuid,
     destination_parent: Uuid,
     destination_space: Uuid,
     root_name: Name,
     rows: Vec<CopyRow>,
+}
+
+/// A resumable background copy. Completed descendants are found by their source-relative
+/// path below `target`, so a retry needs no mutable cursor.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CopyPayload {
+    /// The live folder being copied.
+    pub source: Uuid,
+    /// The folder created by the request.
+    pub target: Uuid,
+}
+
+impl JobPayload for CopyPayload {
+    const KIND: &'static str = "files.copy-tree";
+}
+
+/// A large folder copy accepted for background work.
+#[derive(Debug, Serialize)]
+pub struct CopyAccepted {
+    /// The destination folder, visible while its descendants are copied.
+    pub folder: NodeItem,
+    /// The job that fills the folder.
+    pub job: String,
+}
+
+enum CopyOutcome {
+    Created(NodeItem),
+    Accepted(CopyAccepted),
 }
 
 /// Copies a visible managed file or a folder of at most 500 nodes.
@@ -86,20 +140,62 @@ struct CopyPlan {
 /// the destination is view-only, `files:read-only` for external sources, destinations or
 /// folder descendants, `files:name-conflict` for a taken name, and validation for a bad
 /// request.
-pub async fn copy(
+async fn copy(
     ctx: &ModuleCtx,
     principal: &Principal,
     id: Uuid,
     request: CopyRequest,
-) -> Result<(StatusCode, NodeItem), Problem> {
+) -> Result<(StatusCode, CopyOutcome), Problem> {
     let scope = TxScope::from_principal(principal)?;
     let mut tx = ctx.begin(&scope).await?;
     let parent = crate::nodes::node_id(&request.parent)?;
     let plan = prepare(ctx, &mut tx, principal, id, parent, &request).await?;
-    let root_id = copy_rows(ctx, &mut tx, principal, plan).await?;
-    let result = crate::nodes::item_in(ctx, &mut tx, principal, root_id).await?;
+    let result = if plan.rows.len() > 500 {
+        let CopyPlan {
+            root_source,
+            destination_parent,
+            destination_space,
+            root_name,
+            rows,
+        } = plan;
+        let root_id = copy_node(
+            ctx,
+            &mut tx,
+            principal,
+            destination_space,
+            destination_parent,
+            &rows[0],
+            &root_name,
+        )
+        .await?;
+        let payload = CopyPayload {
+            source: root_source,
+            target: root_id,
+        };
+        let request = EnqueueRequest::typed(&payload)
+            .map_err(|error| Problem::internal(&error))?
+            .dedup_key(format!("copy:{root_id}"));
+        let job = ctx
+            .jobs()
+            .map_err(|error| Problem::internal(&error))?
+            .enqueue(&mut tx, request)
+            .await
+            .map_err(|error| Problem::internal(&error))?;
+        let folder = crate::nodes::item_in(ctx, &mut tx, principal, root_id).await?;
+        (
+            StatusCode::ACCEPTED,
+            CopyOutcome::Accepted(CopyAccepted {
+                folder,
+                job: job.to_string(),
+            }),
+        )
+    } else {
+        let root_id = copy_rows(ctx, &mut tx, principal, plan).await?;
+        let item = crate::nodes::item_in(ctx, &mut tx, principal, root_id).await?;
+        (StatusCode::CREATED, CopyOutcome::Created(item))
+    };
     tx.commit().await?;
-    Ok((StatusCode::CREATED, result))
+    Ok(result)
 }
 
 async fn prepare(
@@ -143,22 +239,25 @@ async fn prepare(
     if rows.is_empty() {
         return Err(Problem::core(CoreProblem::NotFound));
     }
-    if rows.iter().any(|row| row.origin == "external") {
+    let large = rows.len() > 500;
+    let has_external = if large {
+        contains_external(tx, source_id).await?
+    } else {
+        rows.iter().any(|row| row.origin == "external")
+    };
+    if has_external {
         return Err(crate::mounts::read_only());
     }
-    if rows.len() > 500 {
-        return Err(Problem::module(
-            "files",
-            "copy-too-large",
-            StatusCode::FORBIDDEN,
-            "This folder requires the copy job",
-        ));
-    }
-    let height = rows
-        .iter()
-        .map(|row| usize::try_from(row.depth).unwrap_or_default() + 1)
-        .max()
-        .unwrap_or(1);
+    let height = if large {
+        usize::try_from(subtree_depth(tx, source_id).await?)
+            .unwrap_or_default()
+            .saturating_add(1)
+    } else {
+        rows.iter()
+            .map(|row| usize::try_from(row.depth).unwrap_or_default() + 1)
+            .max()
+            .unwrap_or(1)
+    };
     target_chain.check_room_below(height)?;
     let root_kind = Kind::parse(&rows[0].kind)?;
     let root_name = Name::parse(request.name.as_deref().unwrap_or(&rows[0].name), "/name")?;
@@ -359,6 +458,260 @@ async fn subtree(tx: &mut HouseholdTx, id: Uuid) -> Result<Vec<CopyRow>, Problem
     .map_err(|error| Problem::internal(&error))
 }
 
+async fn contains_external(tx: &mut HouseholdTx, id: Uuid) -> Result<bool, Problem> {
+    sqlx::query_scalar(
+        "WITH RECURSIVE tree AS ( \
+           SELECT id, kind, origin, 0 AS depth FROM m_files.nodes \
+            WHERE household_id = core.current_household() AND id = $1 AND trashed_at IS NULL \
+           UNION ALL \
+           SELECT child.id, child.kind, child.origin, tree.depth + 1 FROM tree \
+             JOIN m_files.nodes child ON child.household_id = core.current_household() \
+               AND child.parent_id = tree.id AND child.trashed_at IS NULL \
+            WHERE tree.kind = 'folder' AND tree.depth < 32) \
+         SELECT COALESCE(bool_or(origin = 'external'), false) FROM tree",
+    )
+    .bind(id)
+    .fetch_one(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))
+}
+
+async fn subtree_depth(tx: &mut HouseholdTx, id: Uuid) -> Result<i32, Problem> {
+    sqlx::query_scalar(
+        "WITH RECURSIVE tree AS ( \
+           SELECT id, kind, 0 AS depth FROM m_files.nodes \
+            WHERE household_id = core.current_household() AND id = $1 AND trashed_at IS NULL \
+           UNION ALL \
+           SELECT child.id, child.kind, tree.depth + 1 FROM tree \
+             JOIN m_files.nodes child ON child.household_id = core.current_household() \
+               AND child.parent_id = tree.id AND child.trashed_at IS NULL \
+            WHERE tree.kind = 'folder' AND tree.depth < 32) \
+         SELECT COALESCE(max(depth), 0)::int FROM tree",
+    )
+    .bind(id)
+    .fetch_one(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))
+}
+
+const COPY_BATCH: usize = 500;
+static COPY_CONTEXT: OnceLock<ModuleCtx> = OnceLock::new();
+
+/// Installs the module context used by background copy handlers.
+pub fn install(ctx: &ModuleCtx) {
+    let _ = COPY_CONTEXT.set(ctx.clone());
+}
+
+/// The `files.copy-tree` background job.
+#[must_use]
+pub fn job_kind() -> JobKind {
+    JobKind::typed(copy_job).lease(Duration::from_secs(300))
+}
+
+/// Copies one committed batch of a large folder tree. Since progress is discovered from
+/// relative paths, the same payload safely resumes after a worker crash.
+///
+/// # Errors
+///
+/// `internal` when a database, authorization, event, or blob operation fails.
+pub async fn step(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    request: &CopyPayload,
+) -> Result<bool, Problem> {
+    let mut tx = ctx.begin(scope).await?;
+    let rows = copy_batch(&mut tx, request).await?;
+    if rows.is_empty() {
+        tx.commit().await?;
+        return Ok(true);
+    }
+    let space: Option<Uuid> = sqlx::query_scalar(
+        "SELECT space_id FROM m_files.nodes \
+          WHERE household_id = core.current_household() AND id = $1",
+    )
+    .bind(request.target)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    let Some(space) = space else {
+        tx.commit().await?;
+        return Ok(true);
+    };
+    let count = rows.len();
+    for batch_row in rows {
+        let name = Name::parse(&batch_row.source.name, "/name")?;
+        let id = copy_node_scoped(
+            ctx,
+            &mut tx,
+            scope,
+            space,
+            batch_row.destination_parent,
+            &batch_row.source,
+            &name,
+        )
+        .await?;
+        let kind = Kind::parse(&batch_row.source.kind)?;
+        crate::events::node(
+            ctx,
+            &mut tx,
+            None,
+            crate::events::verb(kind, crate::events::Verb::Created),
+            ChangeKind::Created,
+            id,
+            &[],
+        )
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(count < COPY_BATCH)
+}
+
+async fn copy_batch(
+    tx: &mut HouseholdTx,
+    request: &CopyPayload,
+) -> Result<Vec<CopyBatchRow>, Problem> {
+    sqlx::query_as::<_, CopyBatchRow>(
+        "WITH RECURSIVE source_tree AS ( \
+           SELECT id, kind, parent_id, name, name_key, origin, blob_hash, media_type, size, \
+                  0 AS depth, ARRAY[]::text[] AS path FROM m_files.nodes \
+            WHERE household_id = core.current_household() AND id = $1 \
+           UNION ALL \
+           SELECT child.id, child.kind, child.parent_id, child.name, child.name_key, \
+                  child.origin, child.blob_hash, child.media_type, child.size, \
+                  source_tree.depth + 1, array_append(source_tree.path, child.name_key) \
+             FROM source_tree JOIN m_files.nodes child \
+               ON child.household_id = core.current_household() AND child.parent_id = source_tree.id \
+            WHERE source_tree.kind = 'folder' AND source_tree.depth < 32), \
+         destination_tree AS ( \
+           SELECT id, kind, ARRAY[]::text[] AS path FROM m_files.nodes \
+            WHERE household_id = core.current_household() AND id = $2 \
+           UNION ALL \
+           SELECT child.id, child.kind, array_append(destination_tree.path, child.name_key) \
+             FROM destination_tree JOIN m_files.nodes child \
+               ON child.household_id = core.current_household() \
+              AND child.parent_id = destination_tree.id) \
+         SELECT source_tree.id, source_tree.kind, source_tree.parent_id, source_tree.name, \
+                source_tree.origin, source_tree.blob_hash, source_tree.media_type, \
+                source_tree.size, source_tree.depth, \
+                destination_parent.id AS destination_parent \
+           FROM source_tree \
+           JOIN destination_tree destination_parent \
+             ON destination_parent.path = source_tree.path[1:cardinality(source_tree.path)-1] \
+          WHERE source_tree.id <> $1 AND NOT EXISTS ( \
+              SELECT 1 FROM destination_tree mapped WHERE mapped.path = source_tree.path) \
+          ORDER BY cardinality(source_tree.path), source_tree.path LIMIT $3",
+    )
+    .bind(request.source)
+    .bind(request.target)
+    .bind(i64::try_from(COPY_BATCH).unwrap_or(i64::MAX))
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))
+}
+
+async fn copy_node_scoped(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    scope: &TxScope,
+    space: Uuid,
+    parent: Uuid,
+    source: &CopyRow,
+    name: &Name,
+) -> Result<Uuid, Problem> {
+    let kind = Kind::parse(&source.kind)?;
+    let id = Uuid::now_v7();
+    let hash = source
+        .blob_hash
+        .as_deref()
+        .map(|bytes| {
+            <[u8; 32]>::try_from(bytes)
+                .map(BlobHash::from_bytes)
+                .map_err(|error| Problem::internal(&error))
+        })
+        .transpose()?;
+    sqlx::query(
+        "INSERT INTO m_files.nodes (household_id, id, kind, space_id, parent_id, name, \
+         name_key, origin, blob_hash, media_type, size) \
+         VALUES (core.current_household(), $1, $2, $3, $4, $5, $6, 'managed', $7, $8, $9)",
+    )
+    .bind(id)
+    .bind(kind.segment())
+    .bind(space)
+    .bind(parent)
+    .bind(name.as_str())
+    .bind(name.key())
+    .bind(hash.map(|blob| blob.as_bytes().to_vec()))
+    .bind(&source.media_type)
+    .bind(source.size)
+    .execute(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    let object = ObjectRef::new(kind.type_name(), id);
+    let tuple = TupleWrite::permanent(TupleKey::new(
+        object,
+        "parent",
+        SubjectRef::new("files/folder", parent),
+    ));
+    ctx.authz()?.write_scoped(tx, scope, &[tuple], &[]).await?;
+    if let Some(hash) = hash {
+        let source_gid = GlobalId::from_parts("files", "file", source.id)
+            .map_err(|error| Problem::internal(&error))?;
+        let owner =
+            GlobalId::from_parts("files", "file", id).map_err(|error| Problem::internal(&error))?;
+        let blobs = ctx.blobs().map_err(|error| {
+            tracing::error!(%error, "the blob store is unavailable");
+            Problem::core(CoreProblem::Internal)
+        })?;
+        let read = blobs
+            .read(scope, &source_gid, &hash, ByteRange::Full)
+            .await?;
+        let (meta, receipt) = blobs
+            .put(scope, read.body, Some(hash), source.media_type.as_deref())
+            .await?;
+        blobs
+            .reference_scoped(tx, scope, &meta.hash, &owner, &receipt, Some(name.as_str()))
+            .await?;
+    }
+    Ok(id)
+}
+
+async fn copy_job(ctx: JobCtx, request: CopyPayload) -> JobOutcome {
+    let Some(scope) = ctx.scope() else {
+        return JobOutcome::Permanent {
+            code: ErrorCode::PAYLOAD_INVALID,
+        };
+    };
+    let Some(module) = COPY_CONTEXT.get() else {
+        return copy_retry("not-ready");
+    };
+    let mut cancelled = std::pin::pin!(ctx.cancelled());
+    loop {
+        tokio::select! {
+            () = &mut cancelled => {
+                return JobOutcome::Retry {
+                    after: None,
+                    code: ErrorCode::CANCELLED,
+                };
+            }
+            result = step(module, &scope, &request) => match result {
+                Ok(true) => return JobOutcome::Done,
+                Ok(false) => {}
+                Err(error) => {
+                    tracing::warn!(?error, job = %ctx.job_id(), "copy-tree batch failed");
+                    return copy_retry("copy-tree-failed");
+                }
+            }
+        }
+    }
+}
+
+fn copy_retry(slug: &'static str) -> JobOutcome {
+    JobOutcome::Retry {
+        after: None,
+        code: ErrorCode::new(slug).unwrap_or(ErrorCode::PANICKED),
+    }
+}
+
 async fn copy_route(
     State(ctx): State<ModuleCtx>,
     principal: HouseholdPrincipal,
@@ -367,8 +720,16 @@ async fn copy_route(
 ) -> Result<Response, Problem> {
     let request: CopyRequest = serde_json::from_slice(&body)
         .map_err(|error| Problem::validation([FieldError::new("", error.to_string())]))?;
-    let (status, item) = copy(&ctx, &principal, id, request).await?;
-    Ok((status, Json(item)).into_response())
+    let (status, outcome) = copy(&ctx, &principal, id, request).await?;
+    let body = match outcome {
+        CopyOutcome::Created(item) => {
+            Json(serde_json::to_value(item).map_err(|error| Problem::internal(&error))?)
+        }
+        CopyOutcome::Accepted(accepted) => {
+            Json(serde_json::to_value(accepted).map_err(|error| Problem::internal(&error))?)
+        }
+    };
+    Ok((status, body).into_response())
 }
 
 #[must_use]
@@ -412,6 +773,16 @@ fn copy_operation() -> stube_sdk::openapi::openapi::path::Operation {
                 )
                 .build(),
         )
+        .response(
+            "202",
+            ApiResponse::builder()
+                .description("The folder copy is running as a job")
+                .content(
+                    "application/json",
+                    Content::new(Some(RefOr::Ref(Ref::from_schema_name("FilesCopyAccepted")))),
+                )
+                .build(),
+        )
         .build()
 }
 
@@ -431,6 +802,15 @@ fn copy_components() -> Components {
             "FilesCopyConflict": {
                 "type": "string",
                 "enum": ["fail", "rename"]
+            },
+            "FilesCopyAccepted": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["folder", "job"],
+                "properties": {
+                    "folder": { "$ref": "#/components/schemas/FilesNode" },
+                    "job": { "type": "string" }
+                }
             }
         }
     });
