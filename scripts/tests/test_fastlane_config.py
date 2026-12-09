@@ -87,6 +87,12 @@ class FastlaneConfigTest(unittest.TestCase):
             MATCHFILE.read_text(),
         )
 
+    def test_signed_archive_workflow_decodes_its_ssh_key_secret(self):
+        workflow = (ROOT / ".github/workflows/ios-signing.yml").read_text()
+
+        self.assertIn("MATCH_GIT_PRIVATE_KEY_B64", workflow)
+        self.assertIn("Base64.strict_decode64", workflow)
+
     def test_profile_setup_checks_for_existing_certificate_before_writing(self):
         self.assertTrue(FASTFILE.is_file(), "clients/fastlane/Fastfile is missing")
         fastfile = FASTFILE.read_text()
