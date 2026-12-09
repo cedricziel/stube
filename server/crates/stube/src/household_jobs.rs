@@ -552,8 +552,8 @@ mod tests {
             .into_iter()
             .find(|route| route.path == "/jobs")
             .expect("job list route exists");
-        let parameters = serde_json::to_value(route.op)
-            .expect("job list operation serializes")
+        let operation = serde_json::to_value(route.op).expect("job list operation serializes");
+        let parameters = operation
             .get("parameters")
             .and_then(serde_json::Value::as_array)
             .expect("job list operation has parameters");
