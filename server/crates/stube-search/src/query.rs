@@ -1,7 +1,6 @@
-//! Lexical candidates, filters and browse ordering (D5), in pre-filter form: the caller
-//! passes every object it may view, so ranks, windows and browse order are exact. The
-//! mode selection and the authorization filtering that produce that set arrive with
-//! group 8.
+//! Candidate queries, filters and browse ordering (D5). Queries accept an optional
+//! pre-authorized object set; callers without a bounded set authorize the returned
+//! window afterward.
 
 use std::collections::BTreeMap;
 
@@ -68,7 +67,7 @@ const LEXICAL_SQL: &str = "\
   SELECT d.object_id, d.kind, d.updated_at FROM core.search_documents d, \
     (SELECT websearch_to_tsquery($2::regconfig, $3) \
             || websearch_to_tsquery('simple', $3) AS tsq) q \
-  WHERE d.object_id = ANY($1) AND d.tsv @@ q.tsq \
+  WHERE ($1::uuid[] IS NULL OR d.object_id = ANY($1)) AND d.tsv @@ q.tsq \
     AND (cardinality($4::text[]) = 0 OR d.kind = ANY($4)) \
     AND NOT EXISTS ( \
           SELECT 1 FROM jsonb_each($5::jsonb) AS f(key, values) \
@@ -85,7 +84,7 @@ const LEXICAL_SQL: &str = "\
 /// `updated_at` and `object_id`, `$8` the limit.
 const BROWSE_SQL: &str = "\
   SELECT d.object_id, d.kind, d.updated_at FROM core.search_documents d \
-  WHERE d.object_id = ANY($1) \
+  WHERE ($1::uuid[] IS NULL OR d.object_id = ANY($1)) \
     AND (cardinality($2::text[]) = 0 OR d.kind = ANY($2)) \
     AND NOT EXISTS ( \
           SELECT 1 FROM jsonb_each($3::jsonb) AS f(key, values) \
@@ -114,7 +113,27 @@ pub async fn lexical(
     visible: &[Uuid],
     limit: usize,
 ) -> Result<Vec<Candidate>, sqlx::Error> {
-    if query.trim().is_empty() || visible.is_empty() {
+    lexical_candidates(
+        tx,
+        lang,
+        query,
+        filters,
+        Some(visible),
+        usize::try_from(page_limit(limit)).unwrap_or(1),
+    )
+    .await
+}
+
+/// Retrieves the lexical list, optionally constrained to a pre-authorized object set.
+pub(crate) async fn lexical_candidates(
+    tx: &mut HouseholdTx,
+    lang: &str,
+    query: &str,
+    filters: &Filters,
+    visible: Option<&[Uuid]>,
+    limit: usize,
+) -> Result<Vec<Candidate>, sqlx::Error> {
+    if query.trim().is_empty() || visible.is_some_and(<[Uuid]>::is_empty) {
         return Ok(Vec::new());
     }
     let rows: Vec<Row> = sqlx::query_as(LEXICAL_SQL)
@@ -144,7 +163,25 @@ pub async fn browse(
     after: Option<(OffsetDateTime, Uuid)>,
     limit: usize,
 ) -> Result<Vec<Candidate>, sqlx::Error> {
-    if visible.is_empty() {
+    browse_candidates(
+        tx,
+        filters,
+        Some(visible),
+        after,
+        usize::try_from(page_limit(limit)).unwrap_or(1),
+    )
+    .await
+}
+
+/// Retrieves the browse list, optionally constrained to a pre-authorized object set.
+pub(crate) async fn browse_candidates(
+    tx: &mut HouseholdTx,
+    filters: &Filters,
+    visible: Option<&[Uuid]>,
+    after: Option<(OffsetDateTime, Uuid)>,
+    limit: usize,
+) -> Result<Vec<Candidate>, sqlx::Error> {
+    if visible.is_some_and(<[Uuid]>::is_empty) {
         return Ok(Vec::new());
     }
     let rows: Vec<Row> = sqlx::query_as(BROWSE_SQL)
@@ -155,7 +192,7 @@ pub async fn browse(
         .bind(filters.updated_before)
         .bind(after.map(|(updated_at, _)| updated_at))
         .bind(after.map(|(_, object_id)| object_id))
-        .bind(page_limit(limit))
+        .bind(scan_limit(limit))
         .fetch_all(tx.conn())
         .await?;
     Ok(rows.into_iter().map(candidate).collect())
@@ -173,6 +210,59 @@ pub async fn household_language(tx: &mut HouseholdTx) -> Result<String, sqlx::Er
             .fetch_optional(tx.conn())
             .await?;
     Ok(language.unwrap_or_else(|| "simple".to_owned()))
+}
+
+/// Builds snippets from at most the first 16 KiB of each indexed body.
+pub(crate) async fn snippets(
+    tx: &mut HouseholdTx,
+    lang: &str,
+    query: &str,
+    candidates: &[Candidate],
+) -> Result<BTreeMap<Uuid, String>, sqlx::Error> {
+    let ids: Vec<_> = candidates
+        .iter()
+        .map(|candidate| candidate.object_id)
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    if ids.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let rows: Vec<(Uuid, String)> = sqlx::query_as(
+        "SELECT object_id, body FROM core.search_documents \
+         WHERE household_id = $1 AND object_id = ANY($2)",
+    )
+    .bind(tx.household())
+    .bind(ids)
+    .fetch_all(tx.conn())
+    .await?;
+    let bodies: Vec<_> = rows
+        .into_iter()
+        .map(|(object_id, body)| {
+            let mut end = body.len().min(16 * 1024);
+            while !body.is_char_boundary(end) {
+                end -= 1;
+            }
+            serde_json::json!({"object_id": object_id.to_string(), "body": &body[..end]})
+        })
+        .collect();
+    let snippets: Vec<(Uuid, String)> = sqlx::query_as(
+        "SELECT input.object_id, \
+         CASE WHEN $3::text = '' THEN left(input.body, 300) \
+         ELSE ts_headline($2::regconfig, input.body, \
+           websearch_to_tsquery($2::regconfig, $3) || websearch_to_tsquery('simple', $3), \
+           'MaxFragments=2,MaxWords=20,MinWords=5') END \
+         FROM jsonb_to_recordset($1::jsonb) AS input(object_id uuid, body text)",
+    )
+    .bind(serde_json::Value::Array(bodies))
+    .bind(lang)
+    .bind(query)
+    .fetch_all(tx.conn())
+    .await?;
+    Ok(snippets
+        .into_iter()
+        .map(|(id, snippet)| (id, snippet.chars().take(300).collect()))
+        .collect())
 }
 
 /// A browse page's row limit as a bind parameter, within the public page ceiling.
@@ -574,5 +664,39 @@ mod tests {
             fx.ids(&Filters::default(), Some((at(10), middle))).await,
             [oldest]
         );
+    }
+
+    #[tokio::test]
+    async fn browse_scan_uses_window_beyond_public_page_limit() {
+        let fx = Fixture::new().await;
+        let mut tx = fx.begin().await;
+        let updated_at = at(0);
+        for value in 1..=u128::from(MAX_LIMIT) + 1 {
+            sqlx::query(
+                "INSERT INTO core.search_documents \
+                 (household_id, object_id, kind, revision, title, body, lang, facets, \
+                  created_at, updated_at, generation, tsv) \
+                 VALUES ($1, $2, 'notes/note', 1, 'title', 'body', 'simple', '{}', \
+                         $3, $3, 1, to_tsvector('simple', 'body'))",
+            )
+            .bind(fx.household)
+            .bind(Uuid::from_u128(value))
+            .bind(updated_at)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        }
+
+        let candidates = browse_candidates(
+            &mut tx,
+            &Filters::default(),
+            None,
+            None,
+            usize::try_from(MAX_LIMIT).unwrap() + 1,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(candidates.len(), usize::try_from(MAX_LIMIT).unwrap() + 1);
     }
 }
