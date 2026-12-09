@@ -12,10 +12,9 @@ use common::{Done, Fixture, FnHandler};
 use stube_db::ModuleTxSource;
 use stube_jobs::runner::{Running, finish, finish_to, heartbeat, run_claimed, run_queue};
 use stube_jobs::{KindRegistry, ModuleJobs};
-use stube_sdk::jobs::{EnqueueRequest, JobError, JobKind, JobOutcome, Jobs};
+use stube_sdk::jobs::{EnqueueRequest, JobError, JobId, JobKind, JobOutcome, Jobs};
 use stube_sdk::scope::TxSource;
 use tokio::sync::{Notify, watch};
-use uuid::Uuid;
 
 fn registry(kinds: Vec<JobKind>) -> KindRegistry {
     let mut registry = KindRegistry::default();
@@ -339,7 +338,7 @@ async fn newer_running_retry_keeps_newer_work_when_older_duplicate_is_scheduled(
 
     assert_eq!(result.as_deref(), Some("scheduled"));
     let mut tx = fx.db().instance_tx().await.unwrap();
-    let rows: Vec<(Uuid, String, Option<String>)> = sqlx::query_as(
+    let rows: Vec<(JobId, String, Option<String>)> = sqlx::query_as(
         "SELECT id, state::text, error_code FROM core.jobs WHERE id = ANY($1) ORDER BY id",
     )
     .bind(vec![older, newer])
