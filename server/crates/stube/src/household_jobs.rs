@@ -189,25 +189,34 @@ pub async fn list(
             "must be between 1 and 100",
         )]));
     }
-    let rows: Vec<JobRecord> = stube_sdk::db::sqlx::query_as(
+    let mut statement = stube_sdk::db::sqlx::QueryBuilder::<stube_sdk::db::sqlx::Postgres>::new(
         "SELECT id, kind, queue, state::text AS state, priority, attempt, max_attempts, \
-           run_at, created_at, updated_at, finished_at, error_code \
-         FROM core.jobs WHERE household_id = $1 \
-           AND ($2::uuid IS NULL OR id < $2) \
-           AND ($3::text IS NULL OR state::text = $3) \
-           AND ($4::text IS NULL OR queue = $4) \
-           AND ($5::text IS NULL OR kind = $5) \
-         ORDER BY id DESC LIMIT $6",
-    )
-    .bind(tx.household())
-    .bind(query.cursor.as_ref().map(|_| after))
-    .bind(&query.state)
-    .bind(&query.queue)
-    .bind(&query.kind)
-    .bind(i64::from(limit) + 1)
-    .fetch_all(tx.conn())
-    .await
-    .map_err(|error| Problem::internal(&error))?;
+         run_at, created_at, updated_at, finished_at, error_code \
+         FROM core.jobs WHERE household_id = ",
+    );
+    statement.push_bind(tx.household());
+    if query.cursor.is_some() {
+        statement.push(" AND id < ").push_bind(after);
+    }
+    if let Some(state) = query.state.as_deref() {
+        statement
+            .push(" AND state = ")
+            .push_bind(state)
+            .push("::core.job_state");
+    }
+    if let Some(queue) = query.queue.as_deref() {
+        statement.push(" AND queue = ").push_bind(queue);
+    }
+    if let Some(kind) = query.kind.as_deref() {
+        statement.push(" AND kind = ").push_bind(kind);
+    }
+    let rows: Vec<JobRecord> = statement
+        .push(" ORDER BY id DESC LIMIT ")
+        .push_bind(i64::from(limit) + 1)
+        .build_query_as()
+        .fetch_all(tx.conn())
+        .await
+        .map_err(|error| Problem::internal(&error))?;
 
     let mut rows = rows;
     let next_cursor = if rows.len() > limit as usize {
