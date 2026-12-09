@@ -73,7 +73,6 @@ pub struct JobPage {
     pub next_cursor: Option<String>,
 }
 
-#[derive(stube_sdk::db::sqlx::FromRow)]
 struct JobRecord {
     id: Uuid,
     kind: String,
@@ -87,6 +86,29 @@ struct JobRecord {
     updated_at: stube_sdk::time::OffsetDateTime,
     finished_at: Option<stube_sdk::time::OffsetDateTime>,
     error_code: Option<String>,
+}
+
+impl<'r> stube_sdk::db::sqlx::FromRow<'r, stube_sdk::db::sqlx::postgres::PgRow> for JobRecord {
+    fn from_row(
+        row: &'r stube_sdk::db::sqlx::postgres::PgRow,
+    ) -> Result<Self, stube_sdk::db::sqlx::Error> {
+        use stube_sdk::db::sqlx::Row as _;
+
+        Ok(Self {
+            id: row.try_get("id")?,
+            kind: row.try_get("kind")?,
+            queue: row.try_get("queue")?,
+            state: row.try_get("state")?,
+            priority: row.try_get("priority")?,
+            attempt: row.try_get("attempt")?,
+            max_attempts: row.try_get("max_attempts")?,
+            run_at: row.try_get("run_at")?,
+            created_at: row.try_get("created_at")?,
+            updated_at: row.try_get("updated_at")?,
+            finished_at: row.try_get("finished_at")?,
+            error_code: row.try_get("error_code")?,
+        })
+    }
 }
 
 impl TryFrom<JobRecord> for JobItem {
@@ -204,7 +226,7 @@ pub async fn list(
 }
 
 /// One household job, hidden when the caller cannot manage the household.
-pub async fn get(ctx: &ModuleCtx, principal: &Principal, id: Uuid) -> Result<JobItem, Problem> {
+pub async fn get_job(ctx: &ModuleCtx, principal: &Principal, id: Uuid) -> Result<JobItem, Problem> {
     let mut tx = household_tx(ctx, principal).await?;
     require_manage(ctx, principal, &mut tx, true).await?;
     let item: Option<JobRecord> = stube_sdk::db::sqlx::query_as(
@@ -364,7 +386,7 @@ async fn get_route(
     principal: HouseholdPrincipal,
     Path(id): Path<Uuid>,
 ) -> Result<Json<JobItem>, Problem> {
-    Ok(Json(get(&ctx, &principal, id).await?))
+    Ok(Json(get_job(&ctx, &principal, id).await?))
 }
 
 async fn retry_route(
@@ -387,14 +409,7 @@ async fn cancel_route(
 pub fn routes() -> Vec<RouteSpec> {
     let mut id = stube_sdk::openapi::openapi::path::Parameter::new("id");
     id.parameter_in = stube_sdk::openapi::openapi::path::ParameterIn::Path;
-    id.schema = Some(
-        stube_sdk::openapi::openapi::schema::Schema::Object(
-            stube_sdk::openapi::openapi::schema::ObjectBuilder::new()
-                .schema_type(stube_sdk::openapi::openapi::schema::Type::String)
-                .build(),
-        )
-        .into(),
-    );
+    id.schema = Some(Schema::Object(ObjectBuilder::new().schema_type(Type::String).build()).into());
     let components = components();
     let list_op = ["state", "queue", "kind", "cursor", "limit"]
         .into_iter()
