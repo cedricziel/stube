@@ -1,7 +1,7 @@
 // Activity host interface (search-and-activity design D1). The calling module and the
 // household transaction are implicit in the host call context, so a WASM module cannot
 // record activities for anyone else.
-package stube:core@1.2.0;
+package stube:core@1.3.0;
 
 interface activity-types {
   // ActivityStreams 2.0 verbs a module may record.

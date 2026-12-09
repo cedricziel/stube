@@ -197,6 +197,22 @@ impl Blobs for ModuleBlobs {
         })
     }
 
+    fn reference_from_scoped<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        scope: &'a TxScope,
+        hash: &'a BlobHash,
+        source: &'a GlobalId,
+        owner: &'a GlobalId,
+        hint: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<(), BlobError>> {
+        Box::pin(async move {
+            self.own(source)?;
+            self.own(owner)?;
+            refs::reference_from_scoped(self, tx, scope, hash, source, owner, hint).await
+        })
+    }
+
     fn release<'a>(
         &'a self,
         tx: &'a mut HouseholdTx,

@@ -135,6 +135,23 @@ impl Fixture {
         result
     }
 
+    /// Transfers `hash` from `source` to `target` using a job or event scope.
+    async fn reference_from_scoped(
+        &self,
+        scope: &TxScope,
+        hash: &BlobHash,
+        source: &GlobalId,
+        target: &GlobalId,
+    ) -> Result<(), BlobError> {
+        let mut tx = common::tx(self.db(), self.household).await;
+        let result = self
+            .blobs("files")
+            .reference_from_scoped(&mut tx, scope, hash, source, target, Some("a/b.txt"))
+            .await;
+        tx.commit().await.unwrap();
+        result
+    }
+
     /// Runs `sql` with `$1` bound to `account` in the household and commits.
     async fn exec(&self, sql: &'static str, account: Uuid) {
         let mut tx = common::tx(self.db(), self.household).await;
@@ -681,5 +698,91 @@ async fn retried_job_reference_is_idempotent() {
     fx.reference_scoped(&receipt, &owner).await.unwrap();
     fx.reference_scoped(&receipt, &owner).await.unwrap();
 
+    assert_eq!(fx.refs().await.len(), 1);
+}
+
+#[tokio::test]
+async fn job_reference_transfer_reuses_existing_reference_and_is_idempotent() {
+    let fx = Fixture::new().await;
+    let scope = TxScope::for_job(fx.household, "files.copy-tree");
+    let receipt = fx.put_job("files", b"copied once").await;
+    let source = file();
+    let target = file();
+    fx.reference_scoped(&receipt, &source).await.unwrap();
+
+    fx.reference_from_scoped(&scope, receipt.hash(), &source, &target)
+        .await
+        .unwrap();
+    fx.reference_from_scoped(&scope, receipt.hash(), &source, &target)
+        .await
+        .unwrap();
+    let event_target = file();
+    let event_scope = TxScope::for_event(fx.household, "files.file.created");
+    fx.reference_from_scoped(&event_scope, receipt.hash(), &source, &event_target)
+        .await
+        .unwrap();
+
+    assert_eq!(fx.refs().await.len(), 3);
+    let household_charge: i64 = fx
+        .scalar("SELECT used_bytes FROM core.storage_usage WHERE account_id IS NULL")
+        .await;
+    assert_eq!(household_charge, 11);
+}
+
+#[tokio::test]
+async fn job_reference_transfer_requires_source_reference() {
+    let fx = Fixture::new().await;
+    let scope = TxScope::for_job(fx.household, "files.copy-tree");
+    let receipt = fx.put_job("files", b"unattached").await;
+
+    let error = fx
+        .reference_from_scoped(&scope, receipt.hash(), &file(), &file())
+        .await
+        .unwrap_err();
+
+    assert_eq!(error, BlobError::NotFound);
+    assert_eq!(fx.refs().await, []);
+}
+
+#[tokio::test]
+async fn job_reference_transfer_rejects_request_and_foreign_household_scopes() {
+    let fx = Fixture::new().await;
+    let receipt = fx.put_job("files", b"scoped").await;
+    let source = file();
+    let target = file();
+    fx.reference_scoped(&receipt, &source).await.unwrap();
+    let request = TxScope::from_principal(&fx.member()).unwrap();
+    let foreign_household = common::household(fx.db(), "Other").await;
+
+    for scope in [
+        request,
+        TxScope::for_job(foreign_household, "files.copy-tree"),
+    ] {
+        let error = fx
+            .reference_from_scoped(&scope, receipt.hash(), &source, &target)
+            .await
+            .unwrap_err();
+        assert_eq!(error, BlobError::NotFound);
+    }
+    assert_eq!(fx.refs().await.len(), 1);
+}
+
+#[tokio::test]
+async fn job_reference_transfer_rejects_foreign_module_owners() {
+    let fx = Fixture::new().await;
+    let scope = TxScope::for_job(fx.household, "files.copy-tree");
+    let receipt = fx.put_job("files", b"private").await;
+    let source = file();
+    let target = file();
+    fx.reference_scoped(&receipt, &source).await.unwrap();
+    let foreign = GlobalId::from_parts("photos", "photo", Uuid::now_v7()).unwrap();
+
+    for (source, target) in [(&foreign, &target), (&source, &foreign)] {
+        let error = fx
+            .reference_from_scoped(&scope, receipt.hash(), source, target)
+            .await
+            .unwrap_err();
+        assert_eq!(error, BlobError::ForeignOwner);
+    }
     assert_eq!(fx.refs().await.len(), 1);
 }
