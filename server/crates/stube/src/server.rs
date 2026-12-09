@@ -178,12 +178,8 @@ impl Loaded {
             .map(|(manifest, _)| manifest.id)
             .collect::<Vec<_>>();
         let scratch = Arc::new(
-            crate::scratch::ScratchRoot::prepare_worker(
-                &scratch_config,
-                &core.server.data_dir,
-                scratch_modules,
-            )
-            .await?,
+            ScratchRoot::prepare_worker(&scratch_config, &core.server.data_dir, scratch_modules)
+                .await?,
         );
         let (_, engines, _, _) = route_table_and_authz(&order, web.shell());
         let started =
@@ -228,17 +224,23 @@ pub(crate) struct WorkerServices {
     pub(crate) kinds: Arc<stube_jobs::KindRegistry>,
     pub(crate) subscriptions: Arc<stube_jobs::subscriptions::Subscriptions>,
     pub(crate) jobs: stube_jobs::config::JobsConfig,
-    _scratch: Arc<crate::scratch::ScratchRoot>,
+    _scratch: Arc<ScratchRoot>,
 }
 
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum WorkerContextError {
+/// Why a worker could not initialize its selected modules.
+#[non_exhaustive]
+pub enum WorkerContextError {
+    /// The database or its schema failed startup checks.
     #[error(transparent)]
     Startup(#[from] StartupError),
+    /// Enabled modules do not fit the public SDK contract.
     #[error(transparent)]
     Registry(#[from] stube_sdk::RegistryError),
+    /// The worker-only scratch root could not be prepared.
     #[error(transparent)]
     Scratch(#[from] ScratchStartupError),
+    /// A module rejected its capability-bound worker context.
     #[error("module `{module}` worker context: {source}")]
     Module {
         module: &'static str,
