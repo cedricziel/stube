@@ -319,7 +319,7 @@ impl Engine {
             return Ok(Some(set));
         }
         #[cfg(test)]
-        record_reverse_walk(household.uuid());
+        Self::record_reverse_walk(household.uuid());
         let mut walk = ReverseWalk::new(self.schema(), household, subjects);
         let target = (type_name.to_owned(), permission.to_owned());
         let holders = walk.run(tx.conn(), &target).await?;
@@ -839,7 +839,7 @@ mod tests {
             .await
             .unwrap();
         // As `Engine::write` does: the transaction stays out of the shared caches.
-        tx.state::<crate::consistency::TxAuthz>().mark_dirty();
+        tx.state::<TxAuthz>().mark_dirty();
     }
 
     /// Every page of a listing, followed to the end; `None` for `all_objects`.
