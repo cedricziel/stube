@@ -1108,6 +1108,11 @@ mod tests {
     };
     use uuid::Uuid;
 
+    // Password work uses a process-wide semaphore in production. Keep tests that
+    // exercise it from consuming one another's two-second queue budget.
+    static PASSWORD_TEST_LOCK: std::sync::LazyLock<tokio::sync::Mutex<()>> =
+        std::sync::LazyLock::new(|| tokio::sync::Mutex::new(()));
+
     use super::{
         LinkQuery, LinkRequest, LinkStore, RedeemRequest, create, list, redeem, redeemable, revoke,
     };
@@ -1321,6 +1326,7 @@ mod tests {
 
     #[tokio::test]
     async fn link_password_is_hashed_not_stored_plain() {
+        let _password_guard = PASSWORD_TEST_LOCK.lock().await;
         let fx = Fixture::new().await;
         let h = fx.household("H").await;
         let f = folder();
@@ -1839,6 +1845,7 @@ mod tests {
 
     #[tokio::test]
     async fn missing_or_wrong_password_401_with_www_authenticate() {
+        let _password_guard = PASSWORD_TEST_LOCK.lock().await;
         let fx = Fixture::new().await;
         let h = fx.household("H").await;
         let f = folder();
@@ -1869,6 +1876,7 @@ mod tests {
 
     #[tokio::test]
     async fn sixth_attempt_429_with_retry_after() {
+        let _password_guard = PASSWORD_TEST_LOCK.lock().await;
         let fx = Fixture::new().await;
         let h = fx.household("H").await;
         let f = folder();
@@ -1895,6 +1903,7 @@ mod tests {
 
     #[tokio::test]
     async fn twenty_concurrent_wrong_passwords_verify_at_most_five() {
+        let _password_guard = PASSWORD_TEST_LOCK.lock().await;
         let fx = Fixture::new().await;
         let h = fx.household("H").await;
         let f = folder();
@@ -1935,6 +1944,7 @@ mod tests {
 
     #[tokio::test]
     async fn queue_overflow_429() {
+        let _password_guard = PASSWORD_TEST_LOCK.lock().await;
         let fx = Fixture::new().await;
         let h = fx.household("H").await;
         let f = folder();

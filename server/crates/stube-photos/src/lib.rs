@@ -12,6 +12,7 @@ pub mod migrations;
 pub mod surface;
 #[cfg(test)]
 mod test_support;
+pub mod timeline;
 
 use std::sync::{Arc, OnceLock};
 
