@@ -26,6 +26,8 @@ pub mod settings;
 pub mod surface;
 /// Bounded audio tag parsing and extraction.
 pub mod tags;
+/// Authorization-aware visible-track sets for Music library reads.
+pub mod visibility;
 
 use stube_sdk::{
     BoxFuture, Contributions, Manifest, Migration, Module, ModuleCtx, ModuleError, ObjectResolver,

@@ -3,13 +3,18 @@
 
 #![expect(clippy::unwrap_used, reason = "tests fail by panicking")]
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 pub mod common;
 
 use common::{begin, begin_as, engine, member, migrated};
 use stube_music::resolve::{Kind, summaries};
-use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
+use stube_sdk::authz::{
+    Access, Authz, AuthzError, ListedObjects, ObjectRef, SubjectRef, TupleKey, TupleWrite,
+};
+use stube_sdk::principal::Role;
 use stube_sdk::scope::{HouseholdTx, TxScope};
-use stube_sdk::{GlobalId, ObjectSummary};
+use stube_sdk::{BoxFuture, GlobalId, ObjectSummary, Principal};
 use uuid::Uuid;
 
 /// A household, its transaction, and the ids of one album, artist, track and playlist.
@@ -17,6 +22,7 @@ struct Library {
     album: Uuid,
     artist: Uuid,
     track: Uuid,
+    file: Uuid,
     playlist: Uuid,
 }
 
@@ -25,6 +31,7 @@ async fn library(tx: &mut HouseholdTx) -> Library {
     let album = Uuid::now_v7();
     let artist = Uuid::now_v7();
     let track = Uuid::now_v7();
+    let file = Uuid::now_v7();
     let playlist = Uuid::now_v7();
     let (space, folder) = (Uuid::now_v7(), Uuid::now_v7());
     sqlx::query(
@@ -60,7 +67,7 @@ async fn library(tx: &mut HouseholdTx) -> Library {
          'Music', 'cherub.flac', 'indexed', 'Cherub', 'cherub', 'cherub', $5)",
     )
     .bind(track)
-    .bind(Uuid::now_v7())
+    .bind(file)
     .bind(space)
     .bind(folder)
     .bind(album)
@@ -99,6 +106,7 @@ async fn library(tx: &mut HouseholdTx) -> Library {
         album,
         artist,
         track,
+        file,
         playlist,
     }
 }
@@ -373,8 +381,8 @@ async fn same_album_track(
 /// and `hidden` shared with `alice` only.
 async fn grant_files(
     tx: &mut HouseholdTx,
-    alice: &stube_sdk::Principal,
-    bob: &stube_sdk::Principal,
+    alice: &Principal,
+    bob: &Principal,
     visible: &[(Uuid, Uuid)],
     hidden: &[(Uuid, Uuid)],
 ) {
@@ -407,6 +415,224 @@ async fn grant_files(
         })
         .collect();
     engine().write(tx, alice, &add, &[]).await.unwrap();
+}
+
+async fn grant_folder_tracks(
+    tx: &mut HouseholdTx,
+    owner: &Principal,
+    folder_id: Uuid,
+    audience: SubjectRef,
+    tracks: &[(Uuid, Uuid)],
+) {
+    let folder = ObjectRef::new("files/folder", folder_id);
+    let mut tuples = vec![
+        TupleWrite::permanent(TupleKey::new(
+            folder.clone(),
+            "owner",
+            SubjectRef::new("core/account", owner.account_id().unwrap().uuid()),
+        )),
+        TupleWrite::permanent(TupleKey::new(folder, "viewer", audience)),
+    ];
+    for (track, file) in tracks {
+        tuples.push(TupleWrite::permanent(TupleKey::new(
+            ObjectRef::new("files/file", *file),
+            "parent",
+            SubjectRef::new("files/folder", folder_id),
+        )));
+        tuples.push(TupleWrite::permanent(TupleKey::new(
+            ObjectRef::new("music/track", *track),
+            "source",
+            SubjectRef::new("files/file", *file),
+        )));
+    }
+    engine().write(tx, owner, &tuples, &[]).await.unwrap();
+}
+
+async fn summaries_as(
+    db: &stube_db::Db,
+    scope: &TxScope,
+    kind: Kind,
+    object: GlobalId,
+) -> ObjectSummary {
+    let mut tx = begin_as(db, scope).await;
+    let summary = only(
+        summaries(&engine(), &mut tx, scope, kind, &[object])
+            .await
+            .unwrap(),
+    );
+    tx.commit().await.unwrap();
+    summary
+}
+
+struct CountingAuthz {
+    inner: stube_authz::engine::Engine,
+    check_batch_calls: AtomicUsize,
+    list_objects_calls: AtomicUsize,
+}
+
+impl Authz for CountingAuthz {
+    fn check<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        principal: &'a Principal,
+        permission: &'a str,
+        object: &'a ObjectRef,
+    ) -> BoxFuture<'a, Result<bool, AuthzError>> {
+        Box::pin(self.inner.check(tx, principal, permission, object))
+    }
+
+    fn check_batch<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        principal: &'a Principal,
+        permission: &'a str,
+        objects: &'a [ObjectRef],
+    ) -> BoxFuture<'a, Result<Vec<bool>, AuthzError>> {
+        self.check_batch_calls.fetch_add(1, Ordering::SeqCst);
+        Box::pin(self.inner.check_batch(tx, principal, permission, objects))
+    }
+
+    fn access<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        principal: &'a Principal,
+        required: &'a str,
+        object: &'a ObjectRef,
+    ) -> BoxFuture<'a, Result<Access, AuthzError>> {
+        Box::pin(self.inner.access(tx, principal, required, object))
+    }
+
+    fn list_objects<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        principal: &'a Principal,
+        permission: &'a str,
+        type_name: &'a str,
+        cursor: Option<&'a str>,
+        limit: u16,
+    ) -> BoxFuture<'a, Result<ListedObjects, AuthzError>> {
+        self.list_objects_calls.fetch_add(1, Ordering::SeqCst);
+        Box::pin(
+            self.inner
+                .list_objects(tx, principal, permission, type_name, cursor, limit),
+        )
+    }
+
+    fn list_subjects<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        object: &'a ObjectRef,
+        permission: &'a str,
+    ) -> BoxFuture<'a, Result<Vec<SubjectRef>, AuthzError>> {
+        Box::pin(self.inner.list_subjects(tx, object, permission))
+    }
+
+    fn write<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        actor: &'a Principal,
+        add: &'a [TupleWrite],
+        remove: &'a [TupleKey],
+    ) -> BoxFuture<'a, Result<(), AuthzError>> {
+        Box::pin(self.inner.write(tx, actor, add, remove))
+    }
+
+    fn remove_object<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        actor: &'a Principal,
+        object: &'a ObjectRef,
+    ) -> BoxFuture<'a, Result<(), AuthzError>> {
+        Box::pin(self.inner.remove_object(tx, actor, object))
+    }
+
+    fn acl_epoch<'a>(&'a self, tx: &'a mut HouseholdTx) -> BoxFuture<'a, Result<u64, AuthzError>> {
+        Box::pin(self.inner.acl_epoch(tx))
+    }
+}
+
+#[tokio::test]
+async fn playlist_summary_checks_only_supplied_tracks() {
+    let test_db = migrated().await;
+    let db = test_db.db();
+    let h = common::household(db, "A").await;
+    let alice = member(db, h, "owner").await;
+    let bob = member(db, h, "member").await;
+    let job = TxScope::for_job(h, "music.test");
+    let mut tx = begin_as(db, &job).await;
+    let library = library(&mut tx).await;
+    let visible_file: (Uuid,) = sqlx::query_as("SELECT file_id FROM m_music.tracks WHERE id = $1")
+        .bind(library.track)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+    grant_files(
+        &mut tx,
+        &alice,
+        &bob,
+        &[(library.track, visible_file.0)],
+        &[],
+    )
+    .await;
+    let empty_playlist = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO m_music.playlists (household_id, id, owner_account_id, name) \
+         VALUES (core.current_household(), $1, $2, 'Empty')",
+    )
+    .bind(empty_playlist)
+    .bind(bob.account_id().unwrap().uuid())
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    let authz = CountingAuthz {
+        inner: engine(),
+        check_batch_calls: AtomicUsize::new(0),
+        list_objects_calls: AtomicUsize::new(0),
+    };
+    let scope = TxScope::from_principal(&bob).unwrap();
+    let playlist = {
+        let mut tx = begin_as(db, &scope).await;
+        let result = only(
+            summaries(
+                &authz,
+                &mut tx,
+                &scope,
+                Kind::Playlist,
+                &[id("playlist", library.playlist)],
+            )
+            .await
+            .unwrap(),
+        );
+        tx.commit().await.unwrap();
+        result
+    };
+
+    assert_eq!(playlist.subtitle.as_deref(), Some("1 track"));
+    assert_eq!(authz.check_batch_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(authz.list_objects_calls.load(Ordering::SeqCst), 0);
+
+    let empty = {
+        let mut tx = begin_as(db, &scope).await;
+        let result = only(
+            summaries(
+                &authz,
+                &mut tx,
+                &scope,
+                Kind::Playlist,
+                &[id("playlist", empty_playlist)],
+            )
+            .await
+            .unwrap(),
+        );
+        tx.commit().await.unwrap();
+        result
+    };
+
+    assert_eq!(empty.subtitle.as_deref(), Some("0 tracks"));
+    assert_eq!(authz.check_batch_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(authz.list_objects_calls.load(Ordering::SeqCst), 0);
 }
 
 /// The artist's album count and the playlist's entry count are per caller (design D7):
@@ -465,6 +691,157 @@ async fn counts_cover_only_tracks_the_caller_may_view() {
         .unwrap(),
     );
     assert_eq!(playlist.subtitle.as_deref(), Some("2 tracks"));
+}
+
+#[tokio::test]
+async fn guest_summaries_exclude_member_only_tracks() {
+    let test_db = migrated().await;
+    let db = test_db.db();
+    let h = common::household(db, "A").await;
+    let owner = member(db, h, "owner").await;
+    let member_principal = member(db, h, "member").await;
+    let guest = member_principal.clone().with_membership_role(Role::Guest);
+    let mut tx = begin(db, h).await;
+    let library = library(&mut tx).await;
+    let guest_visible = second_album(&mut tx, library.artist, library.playlist).await;
+    let member_folder = Uuid::now_v7();
+    let guest_folder = Uuid::now_v7();
+    grant_folder_tracks(
+        &mut tx,
+        &owner,
+        member_folder,
+        SubjectRef::new("core/household", h.uuid()).with_relation("edit"),
+        &[(library.track, library.file)],
+    )
+    .await;
+    grant_folder_tracks(
+        &mut tx,
+        &owner,
+        guest_folder,
+        SubjectRef::new("core/household", h.uuid()).with_relation("view"),
+        &[guest_visible],
+    )
+    .await;
+    tx.commit().await.unwrap();
+
+    let member_scope = TxScope::from_principal(&member_principal).unwrap();
+    assert_eq!(
+        summaries_as(
+            db,
+            &member_scope,
+            Kind::Playlist,
+            id("playlist", library.playlist),
+        )
+        .await
+        .subtitle
+        .as_deref(),
+        Some("2 tracks")
+    );
+
+    let guest_scope = TxScope::from_principal(&guest).unwrap();
+    assert_eq!(
+        summaries_as(
+            db,
+            &guest_scope,
+            Kind::Playlist,
+            id("playlist", library.playlist),
+        )
+        .await
+        .subtitle
+        .as_deref(),
+        Some("1 track")
+    );
+    assert_eq!(
+        summaries_as(db, &guest_scope, Kind::Artist, id("artist", library.artist),)
+            .await
+            .subtitle
+            .as_deref(),
+        Some("1 album")
+    );
+}
+
+#[tokio::test]
+async fn playlist_and_artist_counts_update_after_structural_file_move() {
+    let test_db = migrated().await;
+    let db = test_db.db();
+    let h = common::household(db, "A").await;
+    let owner = member(db, h, "owner").await;
+    let viewer = member(db, h, "member").await;
+    let mut tx = begin(db, h).await;
+    let library = library(&mut tx).await;
+    let second = second_album(&mut tx, library.artist, library.playlist).await;
+    let old_folder = Uuid::now_v7();
+    grant_folder_tracks(
+        &mut tx,
+        &owner,
+        old_folder,
+        SubjectRef::new("core/account", viewer.account_id().unwrap().uuid()),
+        &[(library.track, library.file), second],
+    )
+    .await;
+    let new_folder = Uuid::now_v7();
+    engine()
+        .write(
+            &mut tx,
+            &owner,
+            &[TupleWrite::permanent(TupleKey::new(
+                ObjectRef::new("files/folder", new_folder),
+                "owner",
+                SubjectRef::new("core/account", owner.account_id().unwrap().uuid()),
+            ))],
+            &[],
+        )
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let scope = TxScope::from_principal(&viewer).unwrap();
+    assert_eq!(
+        summaries_as(db, &scope, Kind::Playlist, id("playlist", library.playlist),)
+            .await
+            .subtitle
+            .as_deref(),
+        Some("2 tracks")
+    );
+    assert_eq!(
+        summaries_as(db, &scope, Kind::Artist, id("artist", library.artist),)
+            .await
+            .subtitle
+            .as_deref(),
+        Some("2 albums")
+    );
+
+    let mut tx = begin(db, h).await;
+    let old_parent = TupleKey::new(
+        ObjectRef::new("files/file", library.file),
+        "parent",
+        SubjectRef::new("files/folder", old_folder),
+    );
+    let add = [TupleWrite::permanent(TupleKey::new(
+        ObjectRef::new("files/file", library.file),
+        "parent",
+        SubjectRef::new("files/folder", new_folder),
+    ))];
+    engine()
+        .write(&mut tx, &owner, &add, &[old_parent])
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    assert_eq!(
+        summaries_as(db, &scope, Kind::Playlist, id("playlist", library.playlist),)
+            .await
+            .subtitle
+            .as_deref(),
+        Some("1 track")
+    );
+    assert_eq!(
+        summaries_as(db, &scope, Kind::Artist, id("artist", library.artist),)
+            .await
+            .subtitle
+            .as_deref(),
+        Some("1 album")
+    );
 }
 
 /// A live track keeps its album resolvable even next to a trashed sibling, and a trashed
