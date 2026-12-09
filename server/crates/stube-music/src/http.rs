@@ -769,7 +769,7 @@ pub async fn list_genres_in(
         ctx,
         principal,
         fingerprint,
-        after,
+        after.as_ref(),
         counts,
         usize::try_from(query.page.limit()).unwrap_or(usize::MAX),
     )
@@ -851,14 +851,14 @@ fn genre_page(
     ctx: &ModuleCtx,
     principal: &Principal,
     fingerprint: [u8; 32],
-    after: Option<GenreCursor>,
+    after: Option<&GenreCursor>,
     counts: BTreeMap<(String, String), GenreCounts>,
     limit: usize,
 ) -> Result<GenrePage, Problem> {
     let mut items: Vec<_> = counts
         .into_iter()
         .filter(|((name_key, name), _)| {
-            after.as_ref().is_none_or(|cursor| {
+            after.is_none_or(|cursor| {
                 (name_key.as_str(), name.as_str())
                     > (cursor.name_key.as_str(), cursor.name.as_str())
             })
