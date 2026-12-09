@@ -45,8 +45,22 @@ async fn album_refresh_job(job: JobCtx, _: AlbumRefreshPayload) -> JobOutcome {
 }
 
 /// Rebuilds albums, artists, track credits and their authorization tuples.
-pub async fn run(_ctx: &ModuleCtx, _scope: &TxScope, _payload: AlbumRefreshPayload) -> JobOutcome {
-    JobOutcome::Done
+pub async fn run(ctx: &ModuleCtx, scope: &TxScope, _payload: AlbumRefreshPayload) -> JobOutcome {
+    let Ok(tx) = ctx.begin(scope).await else {
+        return JobOutcome::Retry {
+            after: None,
+            code: stube_sdk::jobs::ErrorCode::new("database-unavailable")
+                .unwrap_or(stube_sdk::jobs::ErrorCode::PANICKED),
+        };
+    };
+    match tx.commit().await {
+        Ok(()) => JobOutcome::Done,
+        Err(_) => JobOutcome::Retry {
+            after: None,
+            code: stube_sdk::jobs::ErrorCode::new("database-unavailable")
+                .unwrap_or(stube_sdk::jobs::ErrorCode::PANICKED),
+        },
+    }
 }
 
 #[cfg(test)]
