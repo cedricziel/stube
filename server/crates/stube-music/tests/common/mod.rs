@@ -2,7 +2,6 @@
 //! transactions and the authorization engine started as the server starts it.
 
 #![expect(
-    clippy::unwrap_used,
     clippy::missing_panics_doc,
     reason = "fixtures fail the test by panicking"
 )]

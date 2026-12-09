@@ -699,12 +699,6 @@ fn code(slug: &'static str) -> ErrorCode {
 
 #[cfg(test)]
 mod tests {
-    #![expect(
-        clippy::unwrap_used,
-        clippy::missing_panics_doc,
-        reason = "the test fixtures fail by panicking"
-    )]
-
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
 
