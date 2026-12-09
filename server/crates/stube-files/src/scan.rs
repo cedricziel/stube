@@ -131,6 +131,13 @@ impl ScanPayload {
         }
     }
 
+    /// The same request, carrying a held directory scope forward.
+    #[must_use]
+    pub fn with_dir(mut self, dir: Option<String>) -> Self {
+        self.dir = dir;
+        self
+    }
+
     /// The same request, carrying an accepted empty root forward.
     #[must_use]
     pub fn with_accept(mut self, accept: bool) -> Self {
@@ -279,7 +286,15 @@ async fn release(
 }
 
 /// The columns the rescan decision reads.
-type MountRow = (String, Option<i64>, Option<i64>, Option<i64>, String);
+type MountRow = (
+    String,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+    String,
+    Option<String>,
+    bool,
+);
 
 /// The answer of an accepted rescan.
 #[derive(Debug, Serialize, stube_sdk::openapi::ToSchema)]
@@ -307,6 +322,7 @@ async fn enqueue_confirmed(
     tx: &mut HouseholdTx,
     mount: Uuid,
     removals: u64,
+    scope: Option<String>,
     accept: bool,
 ) -> Result<JobId, Problem> {
     ctx.jobs()
@@ -314,6 +330,7 @@ async fn enqueue_confirmed(
         .enqueue(
             tx,
             ScanPayload::confirmed(mount, removals)
+                .with_dir(scope)
                 .with_accept(accept)
                 .request(),
         )
@@ -346,6 +363,10 @@ pub(crate) async fn enqueue_scan(
 /// household does not have or one that is `detaching`, `409 files:mount-not-ready` for an
 /// `unavailable` or `removal_held` attachment, `internal` when the jobs service or the
 /// database fails.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the rescan decision reads as one ladder: confirmation, root acceptance, plain rescan"
+)]
 pub async fn rescan(
     ctx: &ModuleCtx,
     principal: &Principal,
@@ -359,14 +380,16 @@ pub async fn rescan(
     let mut tx = ctx.begin(&scope).await?;
     // (state, held_removals, root_dev, root_ino)
     let row: Option<MountRow> = sqlx::query_as(
-        "SELECT state, held_removals, root_dev, root_ino, config_id FROM m_files.mounts \
-         WHERE household_id = core.current_household() AND id = $1",
+        "SELECT state, held_removals, root_dev, root_ino, config_id, held_scope, \
+                root_accepted \
+           FROM m_files.mounts \
+          WHERE household_id = core.current_household() AND id = $1",
     )
     .bind(mount)
     .fetch_optional(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
-    let Some((state, held, _, _, config_id)) = row else {
+    let Some((state, held, _, _, _config_id, held_scope, root_accepted)) = row else {
         return Err(Problem::core(CoreProblem::NotFound));
     };
     if let Some(removals) = request.confirm_removals {
@@ -381,7 +404,7 @@ pub async fn rescan(
         }
         let updated = sqlx::query(
             "UPDATE m_files.mounts SET state = 'ready', held_removals = NULL, \
-               scan_lease_until = NULL \
+               held_scope = NULL, scan_lease_until = NULL \
              WHERE household_id = core.current_household() AND id = $1 \
                AND state = 'removal_held' AND held_removals = $2",
         )
@@ -399,11 +422,15 @@ pub async fn rescan(
                 "The held removal count changed",
             ));
         }
-        // An accepted, emptied dataset stays accepted through the confirmation.
-        let empty = crate::mounts::mount_path(ctx, &config_id).is_some_and(|path| {
-            std::fs::read_dir(path).map_or(true, |mut entries| entries.next().is_none())
-        });
-        let job = enqueue_confirmed(ctx, &mut tx, mount, removals, empty).await?;
+        let job = enqueue_confirmed(
+            ctx,
+            &mut tx,
+            mount,
+            removals,
+            held_scope.clone(),
+            root_accepted,
+        )
+        .await?;
         tx.commit().await?;
         return Ok(RescanAccepted {
             job: job.to_string(),
@@ -418,7 +445,8 @@ pub async fn rescan(
             };
             let updated = sqlx::query(
                 "UPDATE m_files.mounts SET state = 'ready', root_dev = $2, root_ino = $3, \
-                   unavailable_since = NULL, scan_lease_until = NULL \
+                   root_accepted = true, unavailable_since = NULL, \
+                   scan_lease_until = NULL \
                  WHERE household_id = core.current_household() AND id = $1 \
                    AND state = 'unavailable'",
             )
@@ -507,13 +535,25 @@ pub fn routes() -> Vec<RouteSpec> {
         .response("202", accepted)
         .response(
             "409",
-            ApiResponse::new("The held removal count changed; fetch the attachment again"),
+            problem_response(
+                "The attachment is not ready to scan, or the held removal count changed;                  fetch the attachment again",
+            ),
         )
         .build();
     vec![
         RouteSpec::new(1, Method::POST, "/mounts/{id}/scan", post(rescan_route), op)
             .with_components(rescan_components()),
     ]
+}
+
+/// A problem response for `description`.
+fn problem_response(description: &str) -> ApiResponse {
+    let mut response = ApiResponse::new(description);
+    response.content.insert(
+        "application/problem+json".to_owned(),
+        Content::new(Some(Ref::from_schema_name("Problem"))).into(),
+    );
+    response
 }
 
 /// A JSON response naming `name`.
@@ -655,7 +695,6 @@ async fn scan_attempt(
         return Err(Problem::core(CoreProblem::NotFound));
     }
     let root = mount_config.path.clone();
-    checked_start(&root, &start, mount_config.one_filesystem)?;
     let full = start.is_empty();
     // Every attempt walks with its own generation: rows a stopped attempt committed stay
     // matched by path (so no second `created` event), while a row whose entry vanished
@@ -690,6 +729,19 @@ async fn scan_attempt(
     // back to the schedule, which re-enqueues it once its interval elapsed (a
     // scheduled retry is deduplicated against that).
     let outcome: Result<Report, Problem> = async {
+        // The root passed its checks above; a refused start below releases the lease
+        // through the shared failure path.
+        checked_start(&root, &start, mount_config.one_filesystem)?;
+        // The guard divides by the index as it was before this attempt added anything.
+        let baseline: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM m_files.nodes \
+             WHERE household_id = core.current_household() AND mount_id = $1 \
+               AND origin = 'external' AND ext_path <> ''",
+        )
+        .bind(mount)
+        .fetch_one(ctx.begin(scope).await?.conn())
+        .await
+        .map_err(|error| Problem::internal(&error))?;
         let budget = crate::tree::MAX_DEPTH.saturating_sub(attachment.depth);
         let (entries, counters) = walk(&root, &start, mount_config.one_filesystem, budget)?;
         let mut rows = rows(ctx, scope, mount, &start).await?;
@@ -767,7 +819,7 @@ async fn scan_attempt(
         // A scan that would delete much of the mount waits for an admin; a confirmed run
         // may delete exactly the count that was held.
         let below = (!full).then_some(start.as_str());
-        if hold_removals(ctx, scope, mount, generation, below, confirmed).await? {
+        if hold_removals(ctx, scope, mount, generation, below, baseline, confirmed).await? {
             return Ok(report);
         }
         report.deleted +=
@@ -1082,11 +1134,9 @@ async fn root_usable(
     .await
     .map_err(|error| Problem::internal(&error))?;
     tx.commit().await?;
-    let Some((Some(dev), Some(ino))) = stored else {
-        // An attachment made before the identity was recorded is not refused.
-        return Ok(true);
-    };
-    if i64::try_from(device_of(&metadata)).ok() != Some(dev) || inode(&metadata) != ino {
+    if let Some((Some(dev), Some(ino))) = stored
+        && (i64::try_from(device_of(&metadata)).ok() != Some(dev) || inode(&metadata) != ino)
+    {
         return Ok(false);
     }
     if accepted {
@@ -1171,6 +1221,7 @@ async fn hold_removals(
     mount: Uuid,
     generation: i64,
     below: Option<&str>,
+    baseline: i64,
     confirmed: Option<u64>,
 ) -> Result<bool, Problem> {
     let mut tx = ctx.begin(scope).await?;
@@ -1187,26 +1238,17 @@ async fn hold_removals(
     .fetch_one(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
-    let total: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM m_files.nodes \
-         WHERE household_id = core.current_household() AND mount_id = $1 \
-           AND origin = 'external' AND ext_path <> ''",
-    )
-    .bind(mount)
-    .fetch_one(tx.conn())
-    .await
-    .map_err(|error| Problem::internal(&error))?;
     let hold = match confirmed {
         // A confirmed run may delete exactly what was held; anything else is held again.
         Some(confirmed) => i64::try_from(confirmed).ok() != Some(candidates),
-        None => candidates > 100 && candidates * 4 > total,
+        None => candidates > 100 && candidates * 4 > baseline,
     };
     if !hold {
         tx.rollback().await?;
         return Ok(false);
     }
     tx.rollback().await?;
-    mark_removal_held(ctx, scope, mount, generation, candidates).await?;
+    mark_removal_held(ctx, scope, mount, generation, candidates, below).await?;
     Ok(true)
 }
 
@@ -1217,17 +1259,19 @@ async fn mark_removal_held(
     mount: Uuid,
     generation: i64,
     count: i64,
+    held_scope: Option<&str>,
 ) -> Result<(), Problem> {
     let mut tx = ctx.begin(scope).await?;
     let updated = sqlx::query(
         "UPDATE m_files.mounts SET state = 'removal_held', held_removals = $3, \
-           scan_lease_until = NULL \
+           held_scope = $4, scan_lease_until = NULL \
          WHERE household_id = core.current_household() AND id = $1 \
            AND state = 'scanning' AND scan_generation = $2",
     )
     .bind(mount)
     .bind(generation)
     .bind(count)
+    .bind(held_scope)
     .execute(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?

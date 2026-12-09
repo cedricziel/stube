@@ -2041,7 +2041,14 @@
             "description": "Missing scope or permission"
           },
           "409": {
-            "description": "The held removal count changed; fetch the attachment again"
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The attachment is not ready to scan, or the held removal count changed;                  fetch the attachment again"
           },
           "422": {
             "content": {

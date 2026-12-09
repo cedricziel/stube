@@ -513,6 +513,24 @@ async fn detach_deletes_rows_with_events_and_keeps_host_dir() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn detach_requires_an_idempotency_key() {
+    let world = World::new().await;
+    let (status, _, body) = call_with(
+        world.app(&world.owner),
+        Method::DELETE,
+        &format!("/api/files/v1/mounts/{}", world.mount_gid()),
+        TOKEN,
+        None,
+        &[],
+        None,
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(world.state().await, "scanning");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn member_cannot_detach() {
     let world = World::new().await;
     let (status, _, body) = call_with(

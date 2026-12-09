@@ -589,6 +589,14 @@ pub async fn recover_attachments(ctx: &ModuleCtx, scope: &TxScope) -> Result<usi
         let Some((dev, ino)) = root_identity(spec) else {
             continue;
         };
+        // A file where the root belongs is not a returning dataset, and neither is a
+        // directory the process cannot read.
+        let Ok(metadata) = std::fs::metadata(&spec.path) else {
+            continue;
+        };
+        if !metadata.is_dir() || std::fs::read_dir(&spec.path).is_err() {
+            continue;
+        }
         let current = (
             i64::try_from(dev).unwrap_or(i64::MAX),
             i64::try_from(ino).unwrap_or(i64::MAX),
@@ -968,7 +976,16 @@ async fn detach_route(
     State(ctx): State<ModuleCtx>,
     principal: HouseholdPrincipal,
     Path(id): Path<String>,
+    headers: http::HeaderMap,
 ) -> Result<(StatusCode, Json<DetachAccepted>), Problem> {
+    // Detach is queued work whose retry must find the same job, so the design requires
+    // the key instead of best-effort replay (D14).
+    if !headers.contains_key("idempotency-key") {
+        return Err(Problem::validation([FieldError::new(
+            "/Idempotency-Key",
+            "is required to detach",
+        )]));
+    }
     Ok((
         StatusCode::ACCEPTED,
         Json(detach(&ctx, &principal, &id).await?),
@@ -1134,16 +1151,6 @@ fn retry(slug: &'static str) -> JobOutcome {
     }
 }
 
-/// The configured path of `config_id`, when the mount is configured.
-pub(crate) fn mount_path(ctx: &ModuleCtx, config_id: &str) -> Option<PathBuf> {
-    config(ctx).ok().and_then(|config| {
-        config
-            .external_mounts
-            .get(config_id)
-            .map(|mount| mount.path.clone())
-    })
-}
-
 /// The root's current `(device, inode)` as the attachment's configured mount reports it.
 pub(crate) async fn root_identity_of(
     ctx: &ModuleCtx,
@@ -1266,21 +1273,23 @@ fn mount_item(ctx: &ModuleCtx, row: MountRow) -> MountItem {
     // The banner offers the new disk when the attachment is unavailable and the root
     // present now is not the one it was attached with.
     let root_changed = state == "unavailable"
-        && config(ctx)
-            .ok()
-            .and_then(|config| {
-                config
-                    .external_mounts
-                    .get(&config_id)
-                    .and_then(root_identity)
-            })
-            .map(|(dev, ino)| {
-                (
-                    i64::try_from(dev).unwrap_or(i64::MAX),
-                    i64::try_from(ino).unwrap_or(i64::MAX),
-                )
-            })
-            .is_some_and(|now| root_dev.zip(root_ino) != Some(now));
+        && root_dev.zip(root_ino).is_some_and(|stored| {
+            config(ctx)
+                .ok()
+                .and_then(|config| {
+                    config
+                        .external_mounts
+                        .get(&config_id)
+                        .and_then(root_identity)
+                })
+                .map(|(dev, ino)| {
+                    (
+                        i64::try_from(dev).unwrap_or(i64::MAX),
+                        i64::try_from(ino).unwrap_or(i64::MAX),
+                    )
+                })
+                .is_some_and(|now| stored != now)
+        });
     MountItem {
         id: global_id_mount(id),
         config_id,
