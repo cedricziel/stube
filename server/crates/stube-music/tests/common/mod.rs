@@ -402,22 +402,7 @@ pub fn world(db: &Db, files: &Files) -> World {
     );
     let sealer = sealer();
     let metrics = Arc::new(SharedMetrics::default());
-    for (manifest, _) in order.iter() {
-        if manifest.id != "files" {
-            continue;
-        }
-        let ctx = ModuleCtxBuilder::new(
-            manifest,
-            serde_json::Value::Null,
-            ModuleMetrics::new(manifest.id, Arc::clone(&metrics)),
-        )
-        .sealer(Arc::clone(&sealer))
-        .household_modules(household_modules.clone())
-        .cursors(Arc::new(SealedCursors::new(Arc::clone(&sealer))))
-        .build()
-        .unwrap();
-        content.register(&ctx);
-    }
+    register_files_content(&content, &household_modules, &metrics, &sealer);
     let jobs = Arc::new(RecordedJobs::default());
     let events = Arc::new(RecordedEvents::default());
     let manifest = Manifest::new(stube_music::MODULE_ID, "0.0.0")
@@ -459,6 +444,27 @@ pub fn world(db: &Db, files: &Files) -> World {
         jobs,
         events,
     }
+}
+
+fn register_files_content(
+    content: &ContentService,
+    household_modules: &Arc<HouseholdModulesStore>,
+    metrics: &Arc<SharedMetrics>,
+    sealer: &Arc<dyn stube_sdk::sealer::Sealer>,
+) {
+    let files = Files::default();
+    let manifest = files.manifest();
+    let ctx = ModuleCtxBuilder::new(
+        &manifest,
+        serde_json::Value::Null,
+        ModuleMetrics::new("files", Arc::clone(metrics)),
+    )
+    .sealer(Arc::clone(sealer))
+    .household_modules(Arc::clone(household_modules))
+    .cursors(Arc::new(SealedCursors::new(Arc::clone(sealer))))
+    .build()
+    .unwrap();
+    content.register(&ctx);
 }
 
 /// An Events fake that records client-visible publications.
