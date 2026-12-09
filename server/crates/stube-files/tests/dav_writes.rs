@@ -99,11 +99,18 @@ impl World {
         common::grant(
             &mut tx,
             &self.owner,
-            vec![(
-                ObjectRef::new("files/folder", folder),
-                "viewer",
-                common::account_of(&self.viewer),
-            )],
+            vec![
+                (
+                    ObjectRef::new("files/folder", self.root),
+                    "viewer",
+                    common::account_of(&self.viewer),
+                ),
+                (
+                    ObjectRef::new("files/folder", folder),
+                    "viewer",
+                    common::account_of(&self.viewer),
+                ),
+            ],
         )
         .await;
         tx.commit().await.unwrap();
