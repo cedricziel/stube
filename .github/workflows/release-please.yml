@@ -14,6 +14,10 @@ jobs:
     runs-on: ubuntu-latest
     env:
       RELEASE_PLEASE_TOKEN_AVAILABLE: ${{ secrets.RELEASE_PLEASE_TOKEN != '' }}
+    outputs:
+      release_created: ${{ steps.release.outputs.release_created }}
+      tag_name: ${{ steps.release.outputs.tag_name }}
+      version: ${{ steps.release.outputs.version }}
     steps:
       - id: release
         uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
@@ -44,3 +48,57 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_BRANCH: ${{ fromJSON(steps.release.outputs.pr).headBranchName }}
         run: gh workflow run ci.yml --ref "$RELEASE_BRANCH" -f release_validation=true
+  testflight:
+    needs: release-please
+    if: needs.release-please.outputs.release_created == 'true'
+    runs-on: xcode-27
+    timeout-minutes: 180
+    permissions:
+      contents: read
+    env:
+      MATCH_PASSWORD: ${{ secrets.MATCH_PASSWORD }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.release-please.outputs.tag_name }}
+
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          flutter-version: "3.50.1"
+          channel: stable
+          cache: true
+
+      - name: Link the pinned Flutter SDK
+        run: |
+          mkdir -p clients/.fvm
+          ln -s "$FLUTTER_ROOT" clients/.fvm/flutter_sdk
+
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1
+        with:
+          ruby-version-file: clients/.ruby-version
+          bundler-cache: true
+          working-directory: clients
+
+      - name: Prepare signing credentials
+        env:
+          MATCH_GIT_PRIVATE_KEY_B64: ${{ secrets.MATCH_GIT_PRIVATE_KEY_B64 }}
+          ASC_API_KEY_JSON_DATA: ${{ secrets.ASC_API_KEY_JSON }}
+        run: |
+          set -euo pipefail
+          test -n "$MATCH_PASSWORD"
+          test -n "$MATCH_GIT_PRIVATE_KEY_B64"
+          test -n "$ASC_API_KEY_JSON_DATA"
+          umask 077
+          key_file="$RUNNER_TEMP/match_ssh_key"
+          api_file="$RUNNER_TEMP/asc_api_key.json"
+          ruby -rbase64 -e 'File.binwrite(ARGV.fetch(0), Base64.strict_decode64(ENV.fetch("MATCH_GIT_PRIVATE_KEY_B64")))' "$key_file"
+          printf '%s' "$ASC_API_KEY_JSON_DATA" > "$api_file"
+          printf 'MATCH_GIT_PRIVATE_KEY=%s\n' "$key_file" >> "$GITHUB_ENV"
+          printf 'ASC_API_KEY_PATH=%s\n' "$api_file" >> "$GITHUB_ENV"
+          printf 'GIT_SSH_COMMAND=ssh -i "%s" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new\n' "$key_file" >> "$GITHUB_ENV"
+
+      - name: Build and upload internal TestFlight builds
+        working-directory: clients
+        env:
+          RELEASE_VERSION: ${{ needs.release-please.outputs.version }}
+        run: bundle exec fastlane ios testflight version:"$RELEASE_VERSION"

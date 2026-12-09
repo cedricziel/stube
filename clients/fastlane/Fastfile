@@ -35,11 +35,52 @@ platform :ios do
     build_unsigned_app(app: :general)
   end
 
+  lane :testflight do |options|
+    version = options.fetch(:version)
+    unless version.match?(/\A\d+\.\d+\.\d+\z/)
+      UI.user_error!("Release version must use MAJOR.MINOR.PATCH")
+    end
+
+    APPS.each do |name, app|
+      build_number = latest_testflight_build_number(
+        api_key_path: ENV.fetch("ASC_API_KEY_PATH"),
+        app_identifier: app[:bundle_id],
+        version: version,
+        initial_build_number: 0,
+        team_id: TEAM_ID,
+      ) + 1
+
+      ipa_path = build_signed_app(
+        app: name,
+        version: version,
+        build_number: build_number,
+      )
+
+      upload_to_testflight(
+        api_key_path: ENV.fetch("ASC_API_KEY_PATH"),
+        app_identifier: app[:bundle_id],
+        app_platform: "ios",
+        ipa: ipa_path,
+        app_version: version,
+        build_number: build_number,
+        distribute_external: false,
+        skip_submission: false,
+        skip_waiting_for_build_processing: false,
+        submit_beta_review: false,
+      )
+    end
+  end
+
   private_lane :build_signed_app do |options|
     name = options.fetch(:app).to_s
     app = APPS.fetch(name.to_sym)
 
-    prepare_flutter_project(app: name, configure_ios: true)
+    prepare_flutter_project(
+      app: name,
+      configure_ios: true,
+      version: options[:version],
+      build_number: options[:build_number],
+    )
 
     match(
       type: "appstore",
@@ -68,7 +109,9 @@ platform :ios do
         "CODE_SIGN_STYLE=Manual",
         "CODE_SIGN_IDENTITY='Apple Distribution'",
         "PROVISIONING_PROFILE_SPECIFIER='match AppStore #{app[:bundle_id]}'",
-      ].join(" "),
+        ("FLUTTER_BUILD_NAME=#{options[:version]}" if options[:version]),
+        ("FLUTTER_BUILD_NUMBER=#{options[:build_number]}" if options[:build_number]),
+      ].compact.join(" "),
     )
   end
 
@@ -96,14 +139,17 @@ platform :ios do
       sh(FLUTTER_BIN, "pub", "get", "--enforce-lockfile")
       next unless options[:configure_ios]
 
-      sh(
+      command = [
         FLUTTER_BIN,
         "build",
         "ios",
         "--release",
         "--config-only",
         "--no-codesign",
-      )
+      ]
+      command.concat(["--build-name", options[:version]]) if options[:version]
+      command.concat(["--build-number", options[:build_number].to_s]) if options[:build_number]
+      sh(*command)
     end
   end
 

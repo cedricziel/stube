@@ -62,13 +62,50 @@ class FastlaneConfigTest(unittest.TestCase):
             r"match\(\s*type:\s*['\"]appstore['\"],\s*readonly:\s*true",
         )
 
-    def test_release_lanes_do_not_upload(self):
+    def test_local_archive_lanes_do_not_upload(self):
         self.assertTrue(FASTFILE.is_file(), "clients/fastlane/Fastfile is missing")
         fastfile = FASTFILE.read_text()
+        local_lanes = fastfile.split("lane :testflight do", 1)[0]
 
         for action in ("deliver", "upload_to_app_store", "pilot", "upload_to_testflight"):
             with self.subTest(action=action):
-                self.assertNotRegex(fastfile, rf"(?m)^\s*{action}\s*(?:\(|$)")
+                self.assertNotRegex(local_lanes, rf"(?m)^\s*{action}\s*(?:\(|$)")
+
+    def test_testflight_release_uses_release_version_and_next_build_number(self):
+        fastfile = FASTFILE.read_text()
+        release_lane = fastfile.split("lane :testflight do", 1)[1].split(
+            "private_lane :build_signed_app", 1
+        )[0]
+
+        self.assertIn("options.fetch(:version)", release_lane)
+        self.assertIn("latest_testflight_build_number(", release_lane)
+        self.assertIn("initial_build_number: 0", release_lane)
+        self.assertIn("build_number: build_number", release_lane)
+        self.assertIn("upload_to_testflight(", release_lane)
+
+    def test_testflight_upload_stays_internal(self):
+        fastfile = FASTFILE.read_text()
+        release_lane = fastfile.split("lane :testflight do", 1)[1].split(
+            "private_lane :build_signed_app", 1
+        )[0]
+
+        self.assertIn("distribute_external: false", release_lane)
+        self.assertIn("submit_beta_review: false", release_lane)
+        self.assertIn("skip_waiting_for_build_processing: false", release_lane)
+
+    def test_release_please_runs_testflight_only_for_a_new_release(self):
+        workflow = (ROOT / ".github/workflows/release-please.yml").read_text()
+
+        self.assertIn("release_created: ${{ steps.release.outputs.release_created }}", workflow)
+        self.assertIn("tag_name: ${{ steps.release.outputs.tag_name }}", workflow)
+        self.assertIn("version: ${{ steps.release.outputs.version }}", workflow)
+        self.assertIn("needs: release-please", workflow)
+        self.assertIn(
+            "if: needs.release-please.outputs.release_created == 'true'", workflow
+        )
+        self.assertIn(
+            'fastlane ios testflight version:"$RELEASE_VERSION"', workflow
+        )
 
     def test_match_targets_the_existing_team_and_apps(self):
         matchfile = MATCHFILE.read_text()
