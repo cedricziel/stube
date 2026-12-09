@@ -623,27 +623,49 @@ mod tests {
         let db = migrated().await;
         let home = household(db.db(), "A").await;
         let alice = member(db.db(), home, "owner").await;
-        let mut tx = begin(db.db(), home).await;
-        let asset_id = asset(&mut tx, &alice, Uuid::now_v7(), "2026-07-04 10:15:00").await;
-        let before = buckets(&mut tx, &alice, TimelineView::Timeline, 1000)
+        let asset_id = {
+            let mut setup = begin(db.db(), home).await;
+            let asset_id = asset(&mut setup, &alice, Uuid::now_v7(), "2026-07-04 10:15:00").await;
+            setup.commit().await.unwrap();
+            asset_id
+        };
+
+        let mut initial_reader = begin(db.db(), home).await;
+        let before = buckets(&mut initial_reader, &alice, TimelineView::Timeline, 1000)
             .await
             .unwrap();
+        let after_first_aggregate = aggregate_calls(home.uuid());
+        assert_eq!(after_first_aggregate, 1);
+        initial_reader.commit().await.unwrap();
+
+        let mut cache_hit_reader = begin(db.db(), home).await;
+        let cached = buckets(&mut cache_hit_reader, &alice, TimelineView::Timeline, 1000)
+            .await
+            .unwrap();
+        assert_eq!(cached, before);
+        assert_eq!(aggregate_calls(home.uuid()), after_first_aggregate);
+        cache_hit_reader.commit().await.unwrap();
+
+        let mut update = begin(db.db(), home).await;
         sqlx::query(
             "UPDATE m_photos.assets SET taken_local = '2026-08-04 10:15:00', \
              revision = revision + 1 WHERE household_id = core.current_household() AND id = $1",
         )
         .bind(asset_id)
-        .execute(tx.conn())
+        .execute(update.conn())
         .await
         .unwrap();
+        update.commit().await.unwrap();
 
-        let after = buckets(&mut tx, &alice, TimelineView::Timeline, 1000)
+        let mut updated_reader = begin(db.db(), home).await;
+        let after = buckets(&mut updated_reader, &alice, TimelineView::Timeline, 1000)
             .await
             .unwrap();
 
         assert_eq!(before.buckets[0].key, "2026-07");
         assert_eq!(after.buckets[0].key, "2026-08");
         assert_ne!(before.etag, after.etag);
+        assert_eq!(aggregate_calls(home.uuid()), after_first_aggregate + 1);
     }
 
     #[tokio::test]
