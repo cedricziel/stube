@@ -887,19 +887,6 @@ pub async fn detail_artist_in(
     if principal.household_id() != Some(tx.household()) {
         return Err(Problem::core(CoreProblem::Forbidden));
     }
-    ctx.authz()?
-        .access(tx, principal, "view", &ObjectRef::new("music/artist", id))
-        .await
-        .map_err(Problem::from)?
-        .require()?;
-    let name = sqlx::query_scalar::<_, String>(
-        "SELECT name FROM m_music.artists WHERE household_id=core.current_household() AND id=$1",
-    )
-    .bind(id)
-    .fetch_optional(tx.conn())
-    .await
-    .map_err(|error| Problem::internal(&error))?
-    .ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
     let credits = artist_track_credits(tx, &[id]).await?;
     let track_ids: Vec<_> = credits.iter().map(|credit| credit.track_id).collect();
     let allowed = visibility::candidates(ctx.authz()?, tx, principal, &track_ids).await?;
@@ -910,6 +897,14 @@ pub async fn detail_artist_in(
     if visible.is_empty() {
         return Err(Problem::core(CoreProblem::NotFound));
     }
+    let name = sqlx::query_scalar::<_, String>(
+        "SELECT name FROM m_music.artists WHERE household_id=core.current_household() AND id=$1",
+    )
+    .bind(id)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?
+    .ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
     let track_count = visible
         .iter()
         .map(|credit| credit.track_id)
@@ -1628,7 +1623,7 @@ mod tests {
         hidden_tracks: usize,
     ) {
         let track_ids: Vec<_> = (1..=hidden_tracks + 1)
-            .map(|id| Uuid::from_u128(u128::try_from(id).unwrap()))
+            .map(|id| Uuid::from_u128(u128::from(id)))
             .collect();
         let file_ids: Vec<_> = (0..track_ids.len()).map(|_| Uuid::now_v7()).collect();
         let mut tx = common::begin(fixture.db.db(), fixture.household).await;
@@ -1891,6 +1886,10 @@ mod tests {
         let artist = seed_artist(&fixture, "Late Visible Artist").await;
         let album = seed_artist_album(&fixture, "Late Visible Album").await;
         seed_artist_tracks_past_authz_cutoff(&fixture, artist, album, 2_001).await;
+
+        let page = artist_page(&fixture, None).await;
+        assert_eq!(page.items.len(), 1);
+        assert_eq!(page.items[0].track_count, 1);
 
         let mut tx = common::begin(fixture.db.db(), fixture.household).await;
         let detail = detail_artist_in(&fixture.world.music, &mut tx, &fixture.caller, artist)
