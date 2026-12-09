@@ -73,93 +73,51 @@ async fn index_job(job: JobCtx, payload: IndexPayload) -> JobOutcome {
     run(ctx, &scope, payload).await
 }
 
+struct IndexTrack {
+    file_id: Uuid,
+    version: i64,
+    file_name: String,
+    folder_path: String,
+    trashed: bool,
+}
+
+struct ParsedTags {
+    etag: String,
+    result: Result<(crate::tags::TrackTags, crate::tags::AudioProps), crate::tags::TagReadError>,
+}
+
+struct IndexedTrack {
+    file_id: Uuid,
+    version: i64,
+    etag: String,
+    tags: crate::tags::TrackTags,
+    audio: Option<crate::tags::AudioProps>,
+    state: &'static str,
+    error_code: Option<&'static str>,
+    tag_status: &'static str,
+    title: String,
+    sort_title: String,
+    title_key: String,
+    tag_metadata: String,
+}
+
 async fn run(ctx: &ModuleCtx, scope: &TxScope, payload: IndexPayload) -> JobOutcome {
     let file_id = payload.file_id;
     if !payload.reparse {
         return refresh_fallbacks(ctx, scope, file_id).await;
     }
-    let mut initial_tx = match ctx.begin(scope).await {
-        Ok(tx) => tx,
-        Err(problem) => {
-            tracing::warn!(?problem, %file_id, "could not open Music index read transaction");
-            return retry("database-unavailable");
-        }
-    };
-    let row = match sqlx::query_as::<_, (i64, String, String, bool)>(
-        "SELECT file_version, file_name, folder_path, trashed_at IS NOT NULL \
-         FROM m_music.tracks WHERE household_id = core.current_household() AND file_id = $1",
-    )
-    .bind(file_id)
-    .fetch_optional(initial_tx.conn())
-    .await
-    {
-        Ok(Some(row)) => row,
+    let track = match load_track(ctx, scope, file_id).await {
+        Ok(Some(track)) => track,
         Ok(None) => return JobOutcome::Done,
-        Err(problem) => {
-            tracing::warn!(?problem, %file_id, "could not read Music track for indexing");
-            return retry("database-unavailable");
-        }
+        Err(outcome) => return outcome,
     };
-    if let Err(problem) = initial_tx.commit().await {
-        tracing::warn!(?problem, %file_id, "could not close Music index read transaction");
-        return retry("database-unavailable");
-    }
-    let (version, file_name, folder_path, trashed) = row;
-    if trashed {
+    if track.trashed {
         return JobOutcome::Done;
     }
-
-    let file = match GlobalId::from_parts("files", "file", file_id) {
-        Ok(file) => file,
-        Err(error) => {
-            tracing::error!(%error, %file_id, "Music track has an invalid Files id");
-            return JobOutcome::Permanent {
-                code: code("invalid-file-id"),
-            };
-        }
+    let parsed = match read_tags(ctx, scope, &track).await {
+        Ok(parsed) => parsed,
+        Err(outcome) => return outcome,
     };
-    let ctx_for_parse = ctx.clone();
-    let scope_for_parse = scope.clone();
-    let parse = async move {
-        let source = crate::ranged::RangedSource::open(ctx_for_parse, scope_for_parse, file)
-            .await
-            .map_err(ParseFailure::Source)?;
-        let etag = source.etag().to_owned();
-        let problem = Arc::new(Mutex::new(None));
-        let parse = tokio::task::spawn_blocking(move || {
-            let mut source = TrackedSource { source, problem };
-            let parsed = crate::tags::read(&mut source);
-            let size = source.source.size();
-            let problem = source
-                .problem
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .clone();
-            (parsed, size, etag, problem)
-        })
-        .await
-        .map_err(ParseFailure::Join)?;
-        Ok::<_, ParseFailure>(parse)
-    };
-    let (parsed, _size, etag, source_problem) =
-        match tokio::time::timeout(PARSE_TIMEOUT, parse).await {
-            Ok(Ok(parsed)) => parsed,
-            Ok(Err(ParseFailure::Source(error))) => {
-                if crate::ranged::problem(&error)
-                    .is_some_and(|problem| problem.type_uri() == SOURCE_UNAVAILABLE)
-                {
-                    return retry_after(SOURCE_RETRY, "source-unavailable");
-                }
-                tracing::warn!(%error, %file_id, "Music content read failed");
-                return retry("content-read-failed");
-            }
-            Ok(Err(ParseFailure::Join(error))) => {
-                tracing::warn!(%error, %file_id, "Music tag parser failed");
-                return retry("tag-parser-failed");
-            }
-            Err(_) => return retry("tag-parser-timeout"),
-        };
-
     let config = match ctx.config::<MusicConfig>() {
         Ok(config) => config,
         Err(error) => {
@@ -169,20 +127,113 @@ async fn run(ctx: &ModuleCtx, scope: &TxScope, payload: IndexPayload) -> JobOutc
             };
         }
     };
-    if let Some(problem) = source_problem
-        && problem.type_uri() == SOURCE_UNAVAILABLE
-    {
-        return retry_after(SOURCE_RETRY, "source-unavailable");
+    let indexed = prepare_index(track, parsed, &config);
+    persist_index(ctx, scope, indexed).await
+}
+
+async fn load_track(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    file_id: Uuid,
+) -> Result<Option<IndexTrack>, JobOutcome> {
+    let mut tx = ctx.begin(scope).await.map_err(|problem| {
+        tracing::warn!(?problem, %file_id, "could not open Music index read transaction");
+        retry("database-unavailable")
+    })?;
+    let row = sqlx::query_as::<_, (i64, String, String, bool)>(
+        "SELECT file_version, file_name, folder_path, trashed_at IS NOT NULL \
+         FROM m_music.tracks WHERE household_id = core.current_household() AND file_id = $1",
+    )
+    .bind(file_id)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|error| {
+        tracing::warn!(%error, %file_id, "could not read Music track for indexing");
+        retry("database-unavailable")
+    })?;
+    let Some((version, file_name, folder_path, trashed)) = row else {
+        return Ok(None);
+    };
+    tx.commit().await.map_err(|problem| {
+        tracing::warn!(?problem, %file_id, "could not close Music index read transaction");
+        retry("database-unavailable")
+    })?;
+    Ok(Some(IndexTrack {
+        file_id,
+        version,
+        file_name,
+        folder_path,
+        trashed,
+    }))
+}
+
+async fn read_tags(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    track: &IndexTrack,
+) -> Result<ParsedTags, JobOutcome> {
+    let file = GlobalId::from_parts("files", "file", track.file_id).map_err(|error| {
+        tracing::error!(%error, file_id = %track.file_id, "Music track has an invalid Files id");
+        JobOutcome::Permanent {
+            code: code("invalid-file-id"),
+        }
+    })?;
+    let ctx = ctx.clone();
+    let scope = scope.clone();
+    let file_id = track.file_id;
+    let parse = async move {
+        let source = crate::ranged::RangedSource::open(ctx, scope, file)
+            .await
+            .map_err(ParseFailure::Source)?;
+        let etag = source.etag().to_owned();
+        let problem = Arc::new(Mutex::new(None));
+        let result = tokio::task::spawn_blocking(move || {
+            let mut source = TrackedSource { source, problem };
+            let result = crate::tags::read(&mut source);
+            let problem = source
+                .problem
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone();
+            (result, etag, problem)
+        })
+        .await
+        .map_err(ParseFailure::Join)?;
+        Ok::<_, ParseFailure>(result)
+    };
+    let (result, etag, source_problem) = match tokio::time::timeout(PARSE_TIMEOUT, parse).await {
+        Ok(Ok(parsed)) => parsed,
+        Ok(Err(ParseFailure::Source(error))) => {
+            if crate::ranged::problem(&error)
+                .is_some_and(|problem| problem.type_uri() == SOURCE_UNAVAILABLE)
+            {
+                return Err(retry_after(SOURCE_RETRY, "source-unavailable"));
+            }
+            tracing::warn!(%error, %file_id, "Music content read failed");
+            return Err(retry("content-read-failed"));
+        }
+        Ok(Err(ParseFailure::Join(error))) => {
+            tracing::warn!(%error, %file_id, "Music tag parser failed");
+            return Err(retry("tag-parser-failed"));
+        }
+        Err(_) => return Err(retry("tag-parser-timeout")),
+    };
+    if source_problem.is_some_and(|problem| problem.type_uri() == SOURCE_UNAVAILABLE) {
+        return Err(retry_after(SOURCE_RETRY, "source-unavailable"));
     }
-    let (mut tags, audio, unreadable) = match parsed {
+    Ok(ParsedTags { etag, result })
+}
+
+fn prepare_index(track: IndexTrack, parsed: ParsedTags, config: &MusicConfig) -> IndexedTrack {
+    let (mut tags, audio, unreadable) = match parsed.result {
         Ok((tags, audio)) => (
-            crate::normalise::normalize(tags, &config),
+            crate::normalise::normalize(tags, config),
             Some(audio),
             false,
         ),
         Err(_) => (crate::tags::TrackTags::default(), None, true),
     };
-    let fallback = fallback_metadata(&format!("{folder_path}/{file_name}"));
+    let fallback = fallback_metadata(&format!("{}/{}", track.folder_path, track.file_name));
     let had_metadata = has_metadata(&tags);
     let fallback_title = tags.title.is_none();
     let fallback_album = tags.album.is_none();
@@ -204,20 +255,18 @@ async fn run(ctx: &ModuleCtx, scope: &TxScope, payload: IndexPayload) -> JobOutc
     } else {
         "none"
     };
-    let state = if unreadable { "failed" } else { "indexed" };
-    let error_code = unreadable.then_some("tags-unreadable");
-    let title = tags.title.as_deref().unwrap_or(&fallback.title);
+    let title = tags.title.as_deref().unwrap_or(&fallback.title).to_owned();
     let sort_title = tags
         .title_sort
         .clone()
-        .unwrap_or_else(|| crate::normalise::sort_name(title, &config.ignored_articles));
-    let title_key = crate::normalise::key(title);
+        .unwrap_or_else(|| crate::normalise::sort_name(&title, &config.ignored_articles));
+    let title_key = crate::normalise::key(&title);
     let album = tags.album.as_deref().unwrap_or(&fallback.album);
     let album_sort = tags
         .album_sort
         .clone()
         .unwrap_or_else(|| crate::normalise::sort_name(album, &config.ignored_articles));
-    let metadata = serde_json::json!({
+    let tag_metadata = serde_json::json!({
         "_fallback_title": fallback_title,
         "_fallback_album": fallback_album,
         "_fallback_artist": fallback_artist,
@@ -244,51 +293,85 @@ async fn run(ctx: &ModuleCtx, scope: &TxScope, payload: IndexPayload) -> JobOutc
         "original_date": tags.original_date,
         "genres": tags.genres,
     });
-    let (duration_ms, bitrate, sample_rate, bit_depth, channels, container, seekable) = audio
-        .map(|audio| {
-            (
-                i32::try_from(audio.duration_ms.unwrap_or_default()).ok(),
-                audio
-                    .bitrate_kbps
-                    .and_then(|value| i32::try_from(value).ok()),
-                audio
-                    .sample_rate
-                    .and_then(|value| i32::try_from(value).ok()),
-                audio.bit_depth.map(i16::from),
-                audio.channels.map(i16::from),
-                audio.container,
-                audio.seekable_input_required,
-            )
-        })
-        .unwrap_or((None, None, None, None, None, None, false));
+    IndexedTrack {
+        file_id: track.file_id,
+        version: track.version,
+        etag: parsed.etag,
+        tags,
+        audio,
+        state: if unreadable { "failed" } else { "indexed" },
+        error_code: unreadable.then_some("tags-unreadable"),
+        tag_status,
+        title,
+        sort_title,
+        title_key,
+        tag_metadata: tag_metadata.to_string(),
+    }
+}
 
+async fn persist_index(ctx: &ModuleCtx, scope: &TxScope, indexed: IndexedTrack) -> JobOutcome {
     let mut tx = match ctx.begin(scope).await {
         Ok(tx) => tx,
         Err(problem) => {
-            tracing::warn!(?problem, %file_id, "could not open Music index transaction");
+            tracing::warn!(?problem, file_id = %indexed.file_id, "could not open Music index transaction");
             return retry("database-unavailable");
         }
     };
     let current_version = match sqlx::query_scalar::<_, i64>(
         "SELECT file_version FROM m_music.tracks \
-         WHERE household_id = core.current_household() AND file_id = $1 \
-         FOR UPDATE",
+         WHERE household_id = core.current_household() AND file_id = $1 FOR UPDATE",
     )
-    .bind(file_id)
+    .bind(indexed.file_id)
     .fetch_optional(tx.conn())
     .await
     {
         Ok(Some(version)) => version,
         Ok(None) => return JobOutcome::Done,
         Err(error) => {
-            tracing::warn!(%error, %file_id, "could not lock Music track after indexing");
+            tracing::warn!(%error, file_id = %indexed.file_id, "could not lock Music track after indexing");
             return retry("database-unavailable");
         }
     };
-    if current_version != version {
+    if current_version != indexed.version {
         return JobOutcome::Done;
     }
-    let result = sqlx::query(
+    match write_indexed_track(tx.conn(), indexed).await {
+        Ok(1) => match tx.commit().await {
+            Ok(()) => JobOutcome::Done,
+            Err(problem) => {
+                tracing::warn!(?problem, "could not commit Music index update");
+                retry("database-unavailable")
+            }
+        },
+        Ok(_) => JobOutcome::Done,
+        Err(error) => {
+            tracing::warn!(%error, "could not update Music track metadata");
+            retry("database-unavailable")
+        }
+    }
+}
+
+async fn write_indexed_track(
+    conn: &mut sqlx::PgConnection,
+    indexed: IndexedTrack,
+) -> Result<u64, sqlx::Error> {
+    let IndexedTrack {
+        file_id,
+        version,
+        etag,
+        tags,
+        audio,
+        state,
+        error_code,
+        tag_status,
+        title,
+        sort_title,
+        title_key,
+        tag_metadata,
+    } = indexed;
+    let (duration_ms, bitrate, sample_rate, bit_depth, channels, container, seekable) =
+        audio_columns(audio);
+    sqlx::query(
         "UPDATE m_music.tracks SET content_etag = $1, state = $2, error_code = $3, \
          tag_status = $4, container = $5, codec = NULL, duration_ms = $6, bitrate_kbps = $7, \
          sample_rate = $8, bit_depth = $9, channels = $10, seekable_input_required = $11, \
@@ -352,25 +435,40 @@ async fn run(ctx: &ModuleCtx, scope: &TxScope, payload: IndexPayload) -> JobOutc
     )
     .bind(lyrics_json(tags.lyrics, tags.synced_lyrics).map(|value| value.to_string()))
     .bind(explicit(tags.explicit.as_deref()))
-    .bind(metadata.to_string())
+    .bind(tag_metadata)
     .bind(file_id)
     .bind(version)
-    .execute(tx.conn())
-    .await;
-    match result {
-        Ok(result) if result.rows_affected() == 1 => match tx.commit().await {
-            Ok(()) => JobOutcome::Done,
-            Err(problem) => {
-                tracing::warn!(?problem, %file_id, "could not commit Music index update");
-                retry("database-unavailable")
-            }
-        },
-        Ok(_) => JobOutcome::Done,
-        Err(error) => {
-            tracing::warn!(%error, %file_id, "could not update Music track metadata");
-            retry("database-unavailable")
-        }
-    }
+    .execute(conn)
+    .await
+    .map(|result| result.rows_affected())
+}
+
+fn audio_columns(
+    audio: Option<crate::tags::AudioProps>,
+) -> (
+    Option<i32>,
+    Option<i32>,
+    Option<i32>,
+    Option<i16>,
+    Option<i16>,
+    Option<String>,
+    bool,
+) {
+    audio.map_or((None, None, None, None, None, None, false), |audio| {
+        (
+            i32::try_from(audio.duration_ms.unwrap_or_default()).ok(),
+            audio
+                .bitrate_kbps
+                .and_then(|value| i32::try_from(value).ok()),
+            audio
+                .sample_rate
+                .and_then(|value| i32::try_from(value).ok()),
+            audio.bit_depth.map(i16::from),
+            audio.channels.map(i16::from),
+            audio.container,
+            audio.seekable_input_required,
+        )
+    })
 }
 
 async fn refresh_fallbacks(ctx: &ModuleCtx, scope: &TxScope, file_id: Uuid) -> JobOutcome {
