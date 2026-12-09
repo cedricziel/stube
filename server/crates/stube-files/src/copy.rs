@@ -109,8 +109,8 @@ struct CopyPlan {
     rows: Vec<CopyRow>,
 }
 
-/// A resumable background copy. Completed descendants are found by their source-relative
-/// path below `target`, so a retry needs no mutable cursor.
+/// A resumable background copy. Durable source-to-target rows make each committed batch
+/// safe to retry without copying caller-created nodes with matching names.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct CopyPayload {
@@ -174,6 +174,7 @@ async fn copy(
             &root_name,
         )
         .await?;
+        record_copy_node(&mut tx, root_id, root_source, root_id).await?;
         let payload = CopyPayload {
             source: root_source,
             target: root_id,
@@ -514,8 +515,8 @@ pub fn job_kind() -> JobKind {
     JobKind::typed(copy_job).lease(Duration::from_secs(300))
 }
 
-/// Copies one committed batch of a large folder tree. Since progress is discovered from
-/// relative paths, the same payload safely resumes after a worker crash.
+/// Copies one committed batch of a large folder tree. Durable source-to-target rows let
+/// the same payload resume after a worker crash.
 ///
 /// # Errors
 ///
@@ -543,7 +544,6 @@ pub async fn step(
         tx.commit().await?;
         return Ok(true);
     };
-    let count = rows.len();
     let mut batch = CopyBatchContext {
         scope,
         space,
@@ -560,6 +560,7 @@ pub async fn step(
             &name,
         )
         .await?;
+        record_copy_node(&mut tx, request.target, batch_row.source.id, id).await?;
         let kind = Kind::parse(&batch_row.source.kind)?;
         crate::events::node(
             ctx,
@@ -573,7 +574,7 @@ pub async fn step(
         .await?;
     }
     tx.commit().await?;
-    Ok(count < COPY_BATCH)
+    Ok(false)
 }
 
 async fn copy_batch(
@@ -582,34 +583,30 @@ async fn copy_batch(
 ) -> Result<Vec<CopyBatchRow>, Problem> {
     sqlx::query_as::<_, CopyBatchRow>(
         "WITH RECURSIVE source_tree AS ( \
-           SELECT id, kind, parent_id, name, name_key, origin, blob_hash, media_type, size, \
-                  0 AS depth, ARRAY[]::text[] AS path FROM m_files.nodes \
+           SELECT id, kind, parent_id, name, origin, blob_hash, media_type, size, \
+                  0 AS depth FROM m_files.nodes \
             WHERE household_id = core.current_household() AND id = $1 \
+              AND origin = 'managed' AND trashed_at IS NULL \
            UNION ALL \
-           SELECT child.id, child.kind, child.parent_id, child.name, child.name_key, \
-                  child.origin, child.blob_hash, child.media_type, child.size, \
-                  source_tree.depth + 1, array_append(source_tree.path, child.name_key) \
+           SELECT child.id, child.kind, child.parent_id, child.name, child.origin, \
+                  child.blob_hash, child.media_type, child.size, source_tree.depth + 1 \
              FROM source_tree JOIN m_files.nodes child \
                ON child.household_id = core.current_household() AND child.parent_id = source_tree.id \
+              AND child.origin = 'managed' AND child.trashed_at IS NULL \
             WHERE source_tree.kind = 'folder' AND source_tree.depth < 32), \
-         destination_tree AS ( \
-           SELECT id, kind, ARRAY[]::text[] AS path FROM m_files.nodes \
-            WHERE household_id = core.current_household() AND id = $2 \
-           UNION ALL \
-           SELECT child.id, child.kind, array_append(destination_tree.path, child.name_key) \
-             FROM destination_tree JOIN m_files.nodes child \
-               ON child.household_id = core.current_household() \
-              AND child.parent_id = destination_tree.id) \
          SELECT source_tree.id, source_tree.kind, source_tree.parent_id, source_tree.name, \
                 source_tree.origin, source_tree.blob_hash, source_tree.media_type, \
                 source_tree.size, source_tree.depth, \
-                destination_parent.id AS destination_parent \
+                parent_copy.target_id AS destination_parent \
            FROM source_tree \
-           JOIN destination_tree destination_parent \
-             ON destination_parent.path = source_tree.path[1:cardinality(source_tree.path)-1] \
+           JOIN m_files.copy_nodes parent_copy \
+             ON parent_copy.household_id = core.current_household() \
+            AND parent_copy.target_root = $2 AND parent_copy.source_id = source_tree.parent_id \
           WHERE source_tree.id <> $1 AND NOT EXISTS ( \
-              SELECT 1 FROM destination_tree mapped WHERE mapped.path = source_tree.path) \
-          ORDER BY cardinality(source_tree.path), source_tree.path LIMIT $3",
+              SELECT 1 FROM m_files.copy_nodes mapped \
+               WHERE mapped.household_id = core.current_household() \
+                 AND mapped.target_root = $2 AND mapped.source_id = source_tree.id) \
+          ORDER BY source_tree.depth, source_tree.name, source_tree.id LIMIT $3",
     )
     .bind(request.source)
     .bind(request.target)
@@ -617,6 +614,25 @@ async fn copy_batch(
     .fetch_all(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))
+}
+
+async fn record_copy_node(
+    tx: &mut HouseholdTx,
+    target_root: Uuid,
+    source: Uuid,
+    target: Uuid,
+) -> Result<(), Problem> {
+    sqlx::query(
+        "INSERT INTO m_files.copy_nodes (household_id, target_root, source_id, target_id) \
+         VALUES (core.current_household(), $1, $2, $3)",
+    )
+    .bind(target_root)
+    .bind(source)
+    .bind(target)
+    .execute(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    Ok(())
 }
 
 async fn copy_node_scoped(

@@ -60,6 +60,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "mount_removal_plan",
         sql: include_str!("../migrations/0003_mount_removal_plan.sql"),
     },
+    Migration {
+        version: 4,
+        name: "copy_nodes",
+        sql: include_str!("../migrations/0004_copy_nodes.sql"),
+    },
 ];
 
 /// The Files module.
