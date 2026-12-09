@@ -434,6 +434,28 @@ pub trait Blobs: Send + Sync {
         Box::pin(async { Err(BlobError::NotFound) })
     }
 
+    /// [`Blobs::reference_scoped`] using an existing reference owned by this module as
+    /// proof. The source and target must both belong to this handle's module.
+    ///
+    /// # Errors
+    ///
+    /// [`BlobError::NotFound`] when the scope is not a job or event scope for the
+    /// transaction household, the source does not reference `hash`, or the blob is
+    /// unavailable; [`BlobError::ForeignOwner`] when either owner belongs to another
+    /// module.
+    fn reference_from_scoped<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        scope: &'a TxScope,
+        hash: &'a BlobHash,
+        source: &'a GlobalId,
+        owner: &'a GlobalId,
+        hint: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<(), BlobError>> {
+        let _ = (tx, scope, hash, source, owner, hint);
+        Box::pin(async { Err(BlobError::NotFound) })
+    }
+
     /// Removes `owner`'s reference to `hash`, or all of its references with `None`, in
     /// the caller's transaction; returns how many were removed.
     ///
@@ -466,6 +488,7 @@ mod tests {
             "interface blobs {",
             "reference: func(hash: blob-hash, owner: string, grant: grant, hint: option<string>)",
             "reference-scoped: func(hash: blob-hash, owner: string, receipt: borrow<put-receipt>,",
+            "reference-from-scoped: func(hash: blob-hash, source: string, owner: string,",
             "release: func(owner: string, hash: option<blob-hash>) -> result<u64, blob-error>;",
         ] {
             assert!(BLOBS_WIT.contains(item), "blobs.wit lacks `{item}`");

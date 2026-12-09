@@ -103,6 +103,30 @@ pub(crate) async fn reference_scoped(
     attach(blobs, tx, hash, owner, None, hint, unreferenced).await
 }
 
+/// [`reference_scoped`] using a reference from another object as proof.
+pub(crate) async fn reference_from_scoped(
+    blobs: &ModuleBlobs,
+    tx: &mut HouseholdTx,
+    scope: &TxScope,
+    hash: &BlobHash,
+    source: &GlobalId,
+    owner: &GlobalId,
+    hint: Option<&str>,
+) -> Result<(), BlobError> {
+    if scope.household() != tx.household()
+        || !matches!(scope.actor(), Actor::Job(_) | Actor::Event(_))
+    {
+        return Err(BlobError::NotFound);
+    }
+    let Some(unreferenced) = lock_blob(tx, hash).await? else {
+        return Err(BlobError::NotFound);
+    };
+    if !references(tx, hash, source).await? {
+        return Err(BlobError::NotFound);
+    }
+    attach(blobs, tx, hash, owner, None, hint, unreferenced).await
+}
+
 /// Locks the blob row first, so neither GC nor a release can pull it away while the
 /// grant is checked. `NO KEY UPDATE` rather than `SHARE`: two attaches that both
 /// un-mark the row would otherwise deadlock upgrading their shared locks. `None` when
