@@ -426,6 +426,7 @@ pub fn world(db: &Db, files: &Files) -> World {
             Capability::Db,
             Capability::Blobs,
             Capability::Authz,
+            Capability::Events,
             Capability::Jobs,
         ])
         .content_reads(&["files/file"]);
