@@ -6,9 +6,15 @@
 //! nested elements, and a document type declaration is refused, so a request can
 //! neither expand entities nor exhaust the stack.
 
+pub mod headers;
 pub mod parse;
 pub mod write;
 
+pub use headers::{
+    Depth, Destination, HeaderError, IfCondition, IfHeader, IfList, IfTerm, Overwrite,
+    TaggedIfList, Timeout, parse_depth, parse_destination, parse_if, parse_overwrite,
+    parse_timeout,
+};
 pub use parse::{
     LockRequest, LockScope, PropFind, PropFindMode, PropName, PropPatch, PropPatchOp,
     PropertyValue, XmlError, parse_lock, parse_propfind, parse_proppatch,
@@ -206,5 +212,95 @@ mod tests {
         assert!(body.contains("<D:propfind-finite-depth/>"));
         assert!(error_body("has space").is_none());
         assert!(error_body("").is_none());
+    }
+
+    #[test]
+    fn depth_rejects_unknown_values() {
+        assert_eq!(parse_depth(Some("0")), Ok(Depth::Zero));
+        assert_eq!(parse_depth(Some("1")), Ok(Depth::One));
+        assert_eq!(parse_depth(Some("infinity")), Ok(Depth::Infinity));
+        assert!(parse_depth(Some("2")).is_err());
+    }
+
+    #[test]
+    fn destination_rejects_other_host() {
+        let request_origin = http::Uri::from_static("https://files.example.test");
+        assert_eq!(
+            parse_destination(
+                "https://evil.example.test/dav/files/home/photo.jpg",
+                &request_origin,
+            ),
+            Err(HeaderError::ForeignHost)
+        );
+    }
+
+    #[test]
+    fn destination_accepts_same_host_files_path() {
+        let request_origin = http::Uri::from_static("https://files.example.test");
+        let destination = parse_destination(
+            "https://files.example.test/dav/files/home/photo.jpg",
+            &request_origin,
+        )
+        .unwrap();
+        assert_eq!(destination.0.path(), "/dav/files/home/photo.jpg");
+    }
+
+    #[test]
+    fn if_header_parses_tagged_and_untagged_lists() {
+        let untagged = parse_if("(<urn:uuid:lock-a> [\"v1\"]) (Not <urn:uuid:lock-b>)").unwrap();
+        assert_eq!(
+            untagged,
+            IfHeader::Untagged(vec![
+                IfList(vec![
+                    IfCondition {
+                        negated: false,
+                        term: IfTerm::StateToken("urn:uuid:lock-a".into()),
+                    },
+                    IfCondition {
+                        negated: false,
+                        term: IfTerm::EntityTag("\"v1\"".into()),
+                    },
+                ]),
+                IfList(vec![IfCondition {
+                    negated: true,
+                    term: IfTerm::StateToken("urn:uuid:lock-b".into()),
+                }]),
+            ])
+        );
+
+        let tagged = parse_if(
+            "<https://files.example.test/dav/files/a> (<urn:uuid:lock-a>) \
+             <https://files.example.test/dav/files/b> (Not [\"old\"])",
+        )
+        .unwrap();
+        assert_eq!(
+            tagged,
+            IfHeader::Tagged(vec![
+                TaggedIfList {
+                    resource: "https://files.example.test/dav/files/a".into(),
+                    lists: vec![IfList(vec![IfCondition {
+                        negated: false,
+                        term: IfTerm::StateToken("urn:uuid:lock-a".into()),
+                    }])],
+                },
+                TaggedIfList {
+                    resource: "https://files.example.test/dav/files/b".into(),
+                    lists: vec![IfList(vec![IfCondition {
+                        negated: true,
+                        term: IfTerm::EntityTag("\"old\"".into()),
+                    }])],
+                },
+            ])
+        );
+    }
+
+    #[test]
+    fn overwrite_and_timeout_parse_protocol_values() {
+        assert_eq!(parse_overwrite(None), Ok(Overwrite::Yes));
+        assert_eq!(parse_overwrite(Some("F")), Ok(Overwrite::No));
+        assert_eq!(parse_overwrite(Some("t")), Ok(Overwrite::Yes));
+        assert_eq!(parse_timeout(None).unwrap().as_secs(), 600);
+        assert_eq!(parse_timeout(Some("Second-7200")).unwrap().as_secs(), 3600);
+        assert_eq!(parse_timeout(Some("Infinite")).unwrap().as_secs(), 3600);
     }
 }

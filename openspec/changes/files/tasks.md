@@ -25,7 +25,7 @@ Requires: core-foundation group 12 ("Module lifecycle in the server (`stube`)"),
 
 - [x] 3.1 Create `server/crates/stube-files` (`kind = "module"`), the `files` Cargo feature (default on) in `stube`, and the manifest of design D1; prove with `manifest_declares_provided_capabilities` and the architecture check passing (capabilities and the `webdav` protocol are added by the group that first uses them, design D1)
 - [x] 3.2 Parse `[modules.files]` including `external_mounts.<id>` with `validate_config` (id syntax, absolute canonical path, `read_only = true`, households list, durations, forbidden overlaps); prove with `writable_mount_fails_validation_naming_key`, `mount_inside_blob_path_fails_validation`, `relative_mount_path_fails_validation` and `missing_mount_path_only_warns`
-- [ ] 3.3 Create `server/crates/stube-dav` (`kind = "helper"`) with `Depth`, `Overwrite`, `Destination`, `Timeout` and `If` header parsers; prove with `if_header_parses_tagged_and_untagged_lists`, `destination_rejects_other_host` and `depth_rejects_unknown_values`
+- [x] 3.3 Add `Depth`, `Overwrite`, `Destination`, `Timeout` and `If` header parsers to `stube-dav`; prove with `if_header_parses_tagged_and_untagged_lists`, `destination_rejects_other_host`, `destination_accepts_same_host_files_path`, `depth_rejects_unknown_values` and `overwrite_and_timeout_parse_protocol_values`
 
 ## 4. Schema and row-level security
 
