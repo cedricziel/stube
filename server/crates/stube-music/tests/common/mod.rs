@@ -167,7 +167,7 @@ pub enum Stored {
     Bytes(Vec<u8>),
     /// A file on an external mount, which the content service serves the same way.
     External(Vec<u8>),
-    /// A managed file whose ETag can change between range reads.
+    /// A managed file whose `ETag` can change between range reads.
     Versioned(Vec<u8>, String),
     /// An offline external mount.
     Offline,
