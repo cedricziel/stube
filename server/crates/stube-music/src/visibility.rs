@@ -339,7 +339,7 @@ mod tests {
         result
     }
 
-    #[tokio::test]
+    #[test]
     fn authorized_all_objects_response_skips_id_filter() {
         let page = ListedObjects::all();
         let mut ids = HashSet::new();
