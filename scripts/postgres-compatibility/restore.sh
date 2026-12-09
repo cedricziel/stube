@@ -15,6 +15,8 @@ if [[ ! -x "$compat_binary" ]]; then
   exit 2
 fi
 
+compat_binary="$(cd "$(dirname "$compat_binary")" && pwd)/$(basename "$compat_binary")"
+
 if ! command -v docker >/dev/null || ! command -v curl >/dev/null; then
   echo "the PostgreSQL compatibility check needs Docker and curl" >&2
   exit 2
@@ -63,22 +65,30 @@ compat_cleanup() {
     kill "$compat_server_pid" 2>/dev/null || true
     wait "$compat_server_pid" 2>/dev/null || true
   fi
-  docker ps -aq --filter "label=dev.stube.postgres-compatibility=$compat_run_id" \
-    | while IFS= read -r compat_container_to_remove; do
-        [[ -z "$compat_container_to_remove" ]] || docker rm -f "$compat_container_to_remove" >/dev/null 2>&1 || true
-      done
-  docker network ls -q --filter "label=dev.stube.postgres-compatibility=$compat_run_id" \
-    | while IFS= read -r compat_network_to_remove; do
-        [[ -z "$compat_network_to_remove" ]] || docker network rm "$compat_network_to_remove" >/dev/null 2>&1 || true
-      done
-  compat_cleanup_failed=0
-  if docker ps -aq --filter "label=dev.stube.postgres-compatibility=$compat_run_id" | grep -q .; then
+  local compat_cleanup_failed=0
+  local compat_filter="label=dev.stube.postgres-compatibility=$compat_run_id"
+  local compat_ids compat_id
+  if compat_ids=$(docker ps -aq --filter "$compat_filter"); then
+    for compat_id in $compat_ids; do
+      docker rm -fv "$compat_id" >/dev/null || compat_cleanup_failed=1
+    done
+  else
     compat_cleanup_failed=1
   fi
-  if docker network ls -q --filter "label=dev.stube.postgres-compatibility=$compat_run_id" | grep -q .; then
+  if compat_ids=$(docker network ls -q --filter "$compat_filter"); then
+    for compat_id in $compat_ids; do
+      docker network rm "$compat_id" >/dev/null || compat_cleanup_failed=1
+    done
+  else
     compat_cleanup_failed=1
   fi
-  rm -rf "$compat_work_dir"
+  if ! compat_ids=$(docker ps -aq --filter "$compat_filter") || [[ -n "$compat_ids" ]]; then
+    compat_cleanup_failed=1
+  fi
+  if ! compat_ids=$(docker network ls -q --filter "$compat_filter") || [[ -n "$compat_ids" ]]; then
+    compat_cleanup_failed=1
+  fi
+  rm -rf "$compat_work_dir" || compat_cleanup_failed=1
   if [[ "$compat_cleanup_failed" == 0 ]]; then
     echo "postgres compatibility cleanup: ok"
   else
@@ -134,7 +144,9 @@ compat_start_server() {
   mkdir -p "$compat_work_dir/$compat_instance-work" "$compat_data_dir"
   (
     cd "$compat_work_dir/$compat_instance-work"
-    env -u STUBE_CONFIG \
+    for compat_var in ${!STUBE_@}; do unset "$compat_var"; done
+    exec env \
+      STUBE_OBSERVABILITY__ADMIN_LISTEN=127.0.0.1:0 \
       STUBE_SERVER__LISTEN="127.0.0.1:$compat_port" \
       STUBE_SERVER__PUBLIC_URL="http://127.0.0.1:$compat_port" \
       STUBE_SERVER__DATA_DIR="$compat_data_dir" \
