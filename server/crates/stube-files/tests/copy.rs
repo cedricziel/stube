@@ -276,11 +276,18 @@ async fn copy_does_not_carry_shares() {
         grant(
             &mut tx,
             &world.bob,
-            vec![(
-                ObjectRef::new("files/file", source_id),
-                "viewer",
-                account_of(&carol),
-            )],
+            vec![
+                (
+                    ObjectRef::new("files/file", source_id),
+                    "viewer",
+                    account_of(&world.alice),
+                ),
+                (
+                    ObjectRef::new("files/file", source_id),
+                    "viewer",
+                    account_of(&carol),
+                ),
+            ],
         )
         .await;
         tx.commit().await.unwrap();
