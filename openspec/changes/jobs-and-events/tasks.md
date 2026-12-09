@@ -92,6 +92,9 @@ Each group is one PR of under ~500 changed lines. Database tests use the testcon
   - `cancel_replayed_with_same_idempotency_key_returns_first_response`
   - `member_cancel_is_404_and_job_unchanged`
   - `retry_deduplication_conflict_is_409_and_keeps_jobs_unchanged`
+  - `retry_conflicts_when_newer_same_key_is_running`
+  - `retry_denied_for_member_leaves_job_metadata_unchanged`
+  - `newer_running_retry_keeps_newer_work_when_older_duplicate_is_scheduled`
   - `cancel_does_not_commit_when_job_response_cannot_be_formatted`
 
 ## 9. Instance job admin REST and client
