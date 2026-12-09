@@ -87,7 +87,7 @@ impl Module for Core {
     fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
         stube_authz::builtins::contribute(contributions)?;
         stube::household_modules::contribute(&self.0)(contributions)?;
-        stube::household_jobs::contribute(contributions)
+        Ok(())
     }
 }
 
