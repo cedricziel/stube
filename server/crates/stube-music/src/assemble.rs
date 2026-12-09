@@ -68,7 +68,7 @@ pub(crate) async fn remove_track_relations(
     .fetch_all(tx.conn())
     .await
     .map_err(|_| error_code("database-unavailable"))?;
-    let mut tuples = Vec::with_capacity(artists.len() + if album.is_some() { 1 } else { 0 });
+    let mut tuples = Vec::with_capacity(artists.len() + usize::from(album.is_some()));
     if let Some(album_id) = album {
         tuples.push(relation("music/album", album_id, track_id));
         let album_artists = sqlx::query_scalar::<_, Uuid>(
@@ -103,14 +103,12 @@ async fn album_refresh_job(job: JobCtx, _: AlbumRefreshPayload) -> JobOutcome {
     let Some(ctx) = crate::index::module_context() else {
         return JobOutcome::Retry {
             after: Some(Duration::from_millis(500)),
-            code: stube_sdk::jobs::ErrorCode::new("not-ready")
-                .unwrap_or(stube_sdk::jobs::ErrorCode::PANICKED),
+            code: ErrorCode::new("not-ready").unwrap_or(ErrorCode::PANICKED),
         };
     };
     let Some(scope) = job.scope() else {
         return JobOutcome::Permanent {
-            code: stube_sdk::jobs::ErrorCode::new("not-household")
-                .unwrap_or(stube_sdk::jobs::ErrorCode::PANICKED),
+            code: ErrorCode::new("not-household").unwrap_or(ErrorCode::PANICKED),
         };
     };
     run(ctx, &scope, AlbumRefreshPayload::default()).await
@@ -118,13 +116,11 @@ async fn album_refresh_job(job: JobCtx, _: AlbumRefreshPayload) -> JobOutcome {
 
 /// Rebuilds albums, artists, track credits and their authorization tuples.
 pub async fn run(ctx: &ModuleCtx, scope: &TxScope, _payload: AlbumRefreshPayload) -> JobOutcome {
-    let config = match ctx.config::<crate::config::MusicConfig>() {
-        Ok(config) => config,
-        Err(_) => return permanent("invalid-config"),
+    let Ok(config) = ctx.config::<crate::config::MusicConfig>() else {
+        return permanent("invalid-config");
     };
-    let mut tx = match ctx.begin(scope).await {
-        Ok(tx) => tx,
-        Err(_) => return retry("database-unavailable"),
+    let Ok(mut tx) = ctx.begin(scope).await else {
+        return retry("database-unavailable");
     };
     if refresh(ctx, &mut tx, scope, &config).await.is_err() {
         return retry("database-unavailable");
@@ -318,7 +314,7 @@ fn track_from_metadata(
 ) -> Track {
     let artists = credits(
         metadata.artists,
-        metadata.artist_sorts,
+        &metadata.artist_sorts,
         metadata.mbid_artists,
         metadata.artist_credit.as_deref(),
         "Unknown Artist",
@@ -327,7 +323,7 @@ fn track_from_metadata(
     );
     let album_artists = credits(
         metadata.album_artists,
-        metadata.album_artist_sorts,
+        &metadata.album_artist_sorts,
         metadata.mbid_album_artists,
         None,
         "",
@@ -420,7 +416,7 @@ fn track_from_metadata(
 
 fn credits(
     names: Vec<String>,
-    sorts: Vec<String>,
+    sorts: &[String],
     mbids: Vec<String>,
     credit_name: Option<&str>,
     fallback: &str,
