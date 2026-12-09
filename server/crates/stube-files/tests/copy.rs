@@ -15,9 +15,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use stube_db::testing::TestDb;
 use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
 use stube_sdk::db::sqlx;
+use stube_sdk::jobs::{JobControl, JobCtx, JobError, JobId, JobOutcome};
 use stube_sdk::{
     BlobError, BlobHash, BlobMeta, BlobRead, Blobs, BoxFuture, ByteRange, ByteStream, GlobalId,
-    Grant, HouseholdTx, Principal, PutReceipt, TxScope,
+    Grant, HouseholdTx, Module, Principal, PutReceipt, TxScope,
 };
 use uuid::Uuid;
 
@@ -1011,4 +1012,53 @@ async fn copy_tree_job_retries_committed_batch_without_duplicates() {
             .unwrap()
     );
     assert_eq!(world.child_count(payload.target).await, 501);
+}
+
+struct NeverCancelled;
+
+impl JobControl for NeverCancelled {
+    fn cancelled(&self) -> BoxFuture<'static, ()> {
+        Box::pin(std::future::pending())
+    }
+
+    fn complete_in<'a>(&'a self, _: &'a mut HouseholdTx) -> BoxFuture<'a, Result<(), JobError>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+#[tokio::test]
+async fn copy_tree_job_runs_after_worker_context_ready() {
+    let world = World::new().await;
+    let source = world.create_file_folder(world.alice_root, 501).await;
+    let (status, response) = world
+        .copy(
+            &world.alice,
+            source,
+            world.alice_root,
+            "worker-copy",
+            "copy-worker-context",
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{response}");
+    let job = world.jobs.of_kind("files.copy-tree").remove(0);
+
+    stube_files::Files
+        .worker_context_ready(world.ctx.clone())
+        .unwrap();
+    let outcome = stube_files::copy::job_kind()
+        .handler
+        .run(
+            JobCtx::new(
+                JobId::new(),
+                "files.copy-tree",
+                Some(world.household),
+                1,
+                Arc::new(NeverCancelled),
+            ),
+            job.payload,
+        )
+        .await;
+
+    assert_eq!(outcome, JobOutcome::Done);
+    assert_eq!(world.child_count(node_id(&response["folder"])).await, 501);
 }
