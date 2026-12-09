@@ -69,6 +69,24 @@
         ],
         "type": "object"
       },
+      "AlbumCredit": {
+        "description": "An album reference embedded in track responses.",
+        "properties": {
+          "id": {
+            "description": "Stable global album ID.",
+            "type": "string"
+          },
+          "title": {
+            "description": "Album title.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ],
+        "type": "object"
+      },
       "AlbumDetail": {
         "description": "A caller-visible album with tracks grouped by disc.",
         "properties": {
@@ -1676,6 +1694,214 @@
         },
         "required": [
           "enabled"
+        ],
+        "type": "object"
+      },
+      "TrackDetail": {
+        "description": "Caller-visible track metadata and its Files source.",
+        "properties": {
+          "album": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AlbumCredit",
+                "description": "Album, when this track has been assembled into one."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "artists": {
+            "description": "Ordered artist credits.",
+            "items": {
+              "$ref": "#/components/schemas/ArtistCredit"
+            },
+            "type": "array"
+          },
+          "bitrate_kbps": {
+            "description": "Bitrate in kilobits per second when known.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "codec": {
+            "description": "Codec when known.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "disc": {
+            "description": "Disc number when known.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "duration_ms": {
+            "description": "Duration when known.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "file": {
+            "description": "Stable global ID of the Files source.",
+            "type": "string"
+          },
+          "file_name": {
+            "description": "Source file name.",
+            "type": "string"
+          },
+          "genres": {
+            "description": "Genres from the source tags.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "id": {
+            "description": "The stable global track ID.",
+            "type": "string"
+          },
+          "mime": {
+            "description": "Source media type.",
+            "type": "string"
+          },
+          "revision": {
+            "description": "Current track revision.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "size": {
+            "description": "Source size in bytes.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "title": {
+            "description": "Track title.",
+            "type": "string"
+          },
+          "track": {
+            "description": "Track number when known.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "year": {
+            "description": "Release year when known.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "file",
+          "file_name",
+          "mime",
+          "size",
+          "genres",
+          "revision",
+          "artists"
+        ],
+        "type": "object"
+      },
+      "TrackPage": {
+        "description": "A page of caller-visible track summaries.",
+        "properties": {
+          "items": {
+            "description": "This page's tracks.",
+            "items": {
+              "$ref": "#/components/schemas/TrackSummary"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "description": "Sealed cursor for the next page, when more tracks remain.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "TrackSummary": {
+        "description": "One caller-visible track in a paginated response.",
+        "properties": {
+          "album": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AlbumCredit",
+                "description": "Album, when this track has been assembled into one."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "artists": {
+            "description": "Ordered artist credits.",
+            "items": {
+              "$ref": "#/components/schemas/ArtistCredit"
+            },
+            "type": "array"
+          },
+          "duration_ms": {
+            "description": "Duration when known.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "file": {
+            "description": "Stable global ID of the Files source.",
+            "type": "string"
+          },
+          "file_name": {
+            "description": "Source file name.",
+            "type": "string"
+          },
+          "id": {
+            "description": "The stable global track ID.",
+            "type": "string"
+          },
+          "mime": {
+            "description": "Source media type.",
+            "type": "string"
+          },
+          "size": {
+            "description": "Source size in bytes.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "title": {
+            "description": "Track title.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "file",
+          "file_name",
+          "mime",
+          "size",
+          "artists"
         ],
         "type": "object"
       }
@@ -3539,6 +3765,176 @@
               }
             },
             "description": "The album is missing or not visible"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "music:read"
+            ]
+          }
+        ],
+        "tags": [
+          "music"
+        ]
+      }
+    },
+    "/api/music/v1/tracks": {
+      "get": {
+        "operationId": "listTracks",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "file",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrackPage"
+                }
+              }
+            },
+            "description": "The caller-visible album data"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The file filter is invalid"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "music:read"
+            ]
+          }
+        ],
+        "tags": [
+          "music"
+        ]
+      }
+    },
+    "/api/music/v1/tracks/{id}": {
+      "get": {
+        "operationId": "getTrack",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrackDetail"
+                }
+              }
+            },
+            "description": "The caller-visible album data"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The track is missing or not visible"
           },
           "429": {
             "content": {
