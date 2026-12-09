@@ -340,6 +340,7 @@ mod tests {
         let scope = TxScope::for_job(fixture.household, "music.index");
         let outcome = crate::index::run(&fixture.world.music, &scope, payload).await;
         assert!(matches!(outcome, stube_sdk::jobs::JobOutcome::Done));
+        assert_eq!(fixture.world.jobs.of_kind("music.album-refresh").len(), 1);
         let mut tx = common::begin(fixture.db.db(), fixture.household).await;
         let state = sqlx::query_as::<_, (String, Option<String>)>(
             "SELECT state, error_code FROM m_music.tracks \
@@ -1096,6 +1097,7 @@ async fn handle_file_visibility(
             let version = revision(tx, track_id).await?;
             publish_track_event(ctx, tx, file.event, track_id, TRACK_CREATED, version).await?;
         } else if was_trashed == Some(false) {
+            crate::assemble::enqueue(ctx, tx).await?;
             let version = revision(tx, track_id).await?;
             publish_track_event(ctx, tx, file.event, track_id, TRACK_DELETED, version).await?;
         }
@@ -1308,6 +1310,7 @@ async fn remove_track(
     trashed: bool,
     track_revision: i64,
 ) -> Result<(), ErrorCode> {
+    crate::assemble::remove_track_relations(ctx, tx, scope, track_id).await?;
     ctx.authz()
         .map_err(|error| {
             tracing::warn!(?error, event.id = %event.id, "Music authorization service unavailable");
@@ -1334,6 +1337,7 @@ async fn remove_track(
                 code("database-unavailable")
             })?;
     }
+    crate::assemble::enqueue(ctx, tx).await?;
     if !trashed {
         publish_track_event(
             ctx,
@@ -1392,17 +1396,19 @@ async fn handle_folder(
     {
         return Ok(());
     }
-    rewrite_folder_prefix(tx, event, data.space, &data.old_path, &data.path).await
+    rewrite_folder_prefix(ctx, tx, event, data.space, &data.old_path, &data.path).await
 }
 
 async fn rewrite_folder_prefix(
+    ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
     event: &EventEnvelope,
     space: Uuid,
     old_path: &str,
     new_path: &str,
 ) -> Result<(), ErrorCode> {
-    for query in [
+    let mut tracks_changed = false;
+    for (index, query) in [
         "UPDATE m_music.tracks SET folder_path=$3 || substring(folder_path FROM length($2)+1), \
            revision=revision+1, updated_at=now() \
          WHERE household_id=core.current_household() AND space_id=$1 \
@@ -1410,8 +1416,11 @@ async fn rewrite_folder_prefix(
         "UPDATE m_music.folder_images SET folder_path=$3 || substring(folder_path FROM length($2)+1) \
          WHERE household_id=core.current_household() AND space_id=$1 \
            AND (folder_path=$2 OR left(folder_path,length($2)+1)=$2 || '/')",
-    ] {
-        sqlx::query(query)
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let result = sqlx::query(query)
             .bind(space)
             .bind(old_path)
             .bind(new_path)
@@ -1421,6 +1430,12 @@ async fn rewrite_folder_prefix(
                 tracing::warn!(%error, event.id = %event.id, "Music folder path update failed");
                 code("database-unavailable")
             })?;
+        if index == 0 {
+            tracks_changed = result.rows_affected() > 0;
+        }
+    }
+    if tracks_changed {
+        crate::assemble::enqueue(ctx, tx).await?;
     }
     Ok(())
 }

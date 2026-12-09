@@ -356,13 +356,18 @@ async fn persist_index(ctx: &ModuleCtx, scope: &TxScope, indexed: IndexedTrack) 
         return JobOutcome::Done;
     }
     match write_indexed_track(tx.conn(), indexed).await {
-        Ok(1) => match tx.commit().await {
-            Ok(()) => JobOutcome::Done,
-            Err(problem) => {
-                tracing::warn!(?problem, "could not commit Music index update");
-                retry("database-unavailable")
+        Ok(1) => {
+            if crate::assemble::enqueue(ctx, &mut tx).await.is_err() {
+                return retry("album-refresh-enqueue-failed");
             }
-        },
+            match tx.commit().await {
+                Ok(()) => JobOutcome::Done,
+                Err(problem) => {
+                    tracing::warn!(?problem, "could not commit Music index update");
+                    retry("database-unavailable")
+                }
+            }
+        }
         Ok(_) => JobOutcome::Done,
         Err(error) => {
             tracing::warn!(%error, "could not update Music track metadata");
@@ -582,13 +587,18 @@ async fn refresh_fallbacks(ctx: &ModuleCtx, scope: &TxScope, file_id: Uuid) -> J
     .execute(tx.conn())
     .await;
     match result {
-        Ok(_) => match tx.commit().await {
-            Ok(()) => JobOutcome::Done,
-            Err(problem) => {
-                tracing::warn!(?problem, %file_id, "could not commit Music fallback refresh");
-                retry("database-unavailable")
+        Ok(_) => {
+            if crate::assemble::enqueue(ctx, &mut tx).await.is_err() {
+                return retry("album-refresh-enqueue-failed");
             }
-        },
+            match tx.commit().await {
+                Ok(()) => JobOutcome::Done,
+                Err(problem) => {
+                    tracing::warn!(?problem, %file_id, "could not commit Music fallback refresh");
+                    retry("database-unavailable")
+                }
+            }
+        }
         Err(error) => {
             tracing::warn!(%error, %file_id, "could not update Music fallback metadata");
             retry("database-unavailable")
@@ -875,8 +885,11 @@ mod tests {
     }
 
     fn context(db: &Db, content: Arc<dyn Content>) -> stube_sdk::ModuleCtx {
-        let manifest = Manifest::new(crate::MODULE_ID, env!("CARGO_PKG_VERSION"))
-            .capabilities(&[Capability::Db, Capability::Blobs]);
+        let manifest = Manifest::new(crate::MODULE_ID, env!("CARGO_PKG_VERSION")).capabilities(&[
+            Capability::Db,
+            Capability::Blobs,
+            Capability::Jobs,
+        ]);
         let seal = common::sealer();
         let household_modules = Arc::new(HouseholdModulesStore::new(
             db.clone(),
@@ -902,6 +915,10 @@ mod tests {
             ModuleTxSource::new(db.clone(), crate::MODULE_ID).unwrap(),
         ))
         .service::<dyn stube_sdk::Blobs>(Capability::Blobs, Arc::new(common::NoBlobs))
+        .service::<dyn stube_sdk::jobs::Jobs>(
+            Capability::Jobs,
+            Arc::new(common::RecordedJobs::default()),
+        )
         .content(content)
         .sealer(Arc::clone(&seal))
         .household_modules(household_modules)
