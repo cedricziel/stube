@@ -28,6 +28,8 @@ nix = { workspace = true, features = ["fs"] }
 object_store = { workspace = true, features = ["aws-base", "reqwest", "ring"] }
 prometheus-client.workspace = true
 rustls = { workspace = true, default-features = false, features = ["ring", "std", "tls12"] }
+# The object_store reqwest transport needs TLS for S3; reuse this crate's ring provider.
+reqwest = { workspace = true, default-features = false, features = ["rustls-no-provider"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

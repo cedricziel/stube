@@ -14,7 +14,7 @@ Only features that define common Stube data types belong in `[workspace.dependen
 
 `stube-sdk` enables `sqlx/time` because it re-exports SQLx for modules and exposes `time::OffsetDateTime` in that contract. A module that uses the SDK's SQLx re-export can therefore bind and decode Stube timestamps. Keep that feature with the SDK dependency rather than enabling it for every direct SQLx user.
 
-Keep other features beside their consumers. For example, `stube-blobs` selects the S3-compatible `object_store` backend and ring. `stube-ml` selects ONNX downloads, native TLS, and the `onig` tokenizer backend. `stube` selects the OTLP gRPC and ring TLS features. Test-only features belong in dev-dependencies.
+Keep other features beside their consumers. For example, `stube-blobs` selects the S3-compatible `object_store` backend, reqwest's no-provider TLS feature, and the ring provider. Its direct reqwest feature is required because the object-store dependency's `aws-base` feature does not activate TLS on its own. `stube-ml` selects ONNX downloads, native TLS, and the `onig` tokenizer backend. `stube` selects the OTLP gRPC and ring TLS features. Test-only features belong in dev-dependencies.
 
 The self-dependencies in `stube-blobs`, `stube-db`, and `stube-identity` are deliberate. Cargo uses them to enable each crate's `testing` feature for its own tests. Keep these `path = "."` entries in dev-dependencies.
 
