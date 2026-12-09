@@ -18,7 +18,7 @@ ignored = ["utoipa"]
 
 [dependencies]
 axum = { version = "0.8.9", default-features = false, features = ["json", "query"] }
-async_zip = { version = "0.0.19", default-features = false, features = ["tokio"] }
+async_zip = { package = "astral_async_zip", version = "0.0.24", default-features = false, features = ["tokio"] }
 bytes = "1.12.2"
 caseless = "0.2.2"
 futures-util = { version = "0.3.34", default-features = false, features = ["std"] }

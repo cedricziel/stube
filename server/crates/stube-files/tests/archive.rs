@@ -6,7 +6,7 @@ pub mod common;
 
 use std::sync::Arc;
 
-use async_zip::base::read1::seek::ZipArchiveReader;
+use async_zip::base::read::seek::ZipFileReader;
 use common::{
     FakeBlobs, account_of, app, begin, context_with, file_with_content, folder, grant, household,
     member, migrated, request, space,
@@ -41,15 +41,16 @@ fn archive_path(id: Uuid) -> String {
 }
 
 async fn zip_entries(bytes: Vec<u8>) -> Vec<(String, Vec<u8>)> {
-    let mut archive = ZipArchiveReader::open(Cursor::new(bytes)).await.unwrap();
+    let mut archive = ZipFileReader::new(Cursor::new(bytes)).await.unwrap();
     let names: Vec<String> = archive
-        .cdrs()
+        .file()
+        .entries()
         .iter()
-        .map(|entry| String::from_utf8(entry.insecure_file_name.as_bytes().to_vec()).unwrap())
+        .map(|entry| String::from_utf8(entry.filename().as_bytes().to_vec()).unwrap())
         .collect();
     let mut entries = Vec::with_capacity(names.len());
     for (index, name) in names.into_iter().enumerate() {
-        let mut reader = archive.file(index).await.unwrap();
+        let mut reader = archive.reader_with_entry(index).await.unwrap();
         let mut contents = Vec::new();
         reader.read_to_end(&mut contents).await.unwrap();
         entries.push((name, contents));

@@ -461,3 +461,42 @@ pub fn routes() -> Vec<RouteSpec> {
         .with_meta(meta),
     ]
 }
+
+#[cfg(test)]
+mod tests {
+    #![expect(clippy::unwrap_used, reason = "small ZIP byte fixtures are infallible")]
+
+    use super::*;
+
+    #[tokio::test]
+    async fn streamed_zip64_descriptor_contains_actual_eight_byte_sizes() {
+        let (writer, mut reader) = tokio::io::duplex(64 * 1024);
+        let producer = tokio::spawn(async move {
+            let mut zip = BaseZipFileWriter::with_tokio(writer);
+            let mut entry = zip
+                .write_entry_stream(zip_entry("note.txt", OffsetDateTime::now_utc()))
+                .await
+                .unwrap();
+            entry.write_all(b"archive bytes").await.unwrap();
+            entry.close().await.unwrap();
+            zip.close().await.unwrap();
+        });
+        let mut bytes = Vec::new();
+        reader.read_to_end(&mut bytes).await.unwrap();
+        producer.await.unwrap();
+
+        let name_length = usize::from(u16::from_le_bytes(bytes[26..28].try_into().unwrap()));
+        let extra_length = usize::from(u16::from_le_bytes(bytes[28..30].try_into().unwrap()));
+        let data_start = 30 + name_length + extra_length;
+        let data_end = data_start + b"archive bytes".len();
+        assert_eq!(&bytes[data_end..data_end + 4], b"PK\x07\x08");
+        assert_eq!(
+            u64::from_le_bytes(bytes[data_end + 8..data_end + 16].try_into().unwrap()),
+            13
+        );
+        assert_eq!(
+            u64::from_le_bytes(bytes[data_end + 16..data_end + 24].try_into().unwrap()),
+            13
+        );
+    }
+}
