@@ -59,7 +59,9 @@ pub enum AssetKind {
 }
 
 /// Lists the caller's buckets. The authorization set is deliberately resolved on every
-/// call so a Files share change is reflected without requiring a Photos event.
+/// call so a Files share change is reflected without requiring a Photos event. A
+/// transaction with an assigned XID bypasses the shared cache so uncommitted state is
+/// neither read from nor published to it.
 ///
 /// # Errors
 ///
@@ -87,6 +89,11 @@ pub async fn bucket_list(
     .fetch_one(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
+    let transaction_id: Option<String> =
+        sqlx::query_scalar("SELECT pg_current_xact_id_if_assigned()::text")
+            .fetch_one(tx.conn())
+            .await
+            .map_err(|error| Problem::internal(&error))?;
     let view_name = match view {
         TimelineView::Timeline => "timeline",
         TimelineView::Favourites => "favourites",
@@ -107,8 +114,11 @@ pub async fn bucket_list(
         state_revision,
         &ids,
     );
-    if let Some(result) = cache_get(&cache_key) {
-        return Ok(result);
+    let shared_cacheable = transaction_id.is_none();
+    if shared_cacheable {
+        if let Some(result) = cache_get(&cache_key) {
+            return Ok(result);
+        }
     }
     let grouped: Vec<(String, i64, String)> = if ids.is_empty() {
         Vec::new()
@@ -159,7 +169,9 @@ pub async fn bucket_list(
         buckets,
         etag: strong_etag(&hasher.finalize().to_hex()[..]),
     };
-    cache_put(cache_key, result.clone());
+    if shared_cacheable {
+        cache_put(cache_key, result.clone());
+    }
     Ok(result)
 }
 
@@ -574,8 +586,10 @@ mod tests {
         let db = migrated().await;
         let home = household(db.db(), "A").await;
         let alice = member(db.db(), home, "owner").await;
+        let mut setup = begin(db.db(), home).await;
+        asset(&mut setup, &alice, Uuid::now_v7(), "2026-07-04 10:15:00").await;
+        setup.commit().await.unwrap();
         let mut tx = begin(db.db(), home).await;
-        asset(&mut tx, &alice, Uuid::now_v7(), "2026-07-04 10:15:00").await;
 
         let first = buckets(&mut tx, &alice, TimelineView::Timeline, 1000)
             .await
@@ -616,5 +630,73 @@ mod tests {
         assert_eq!(before.buckets[0].key, "2026-07");
         assert_eq!(after.buckets[0].key, "2026-08");
         assert_ne!(before.etag, after.etag);
+    }
+
+    #[tokio::test]
+    async fn rolled_back_state_is_not_cached_when_revision_is_reused() {
+        let db = migrated().await;
+        let home = household(db.db(), "A").await;
+        let alice = member(db.db(), home, "owner").await;
+        let asset_id = {
+            let mut tx = begin(db.db(), home).await;
+            let id = asset(&mut tx, &alice, Uuid::now_v7(), "2026-07-04 10:15:00").await;
+            tx.commit().await.unwrap();
+            id
+        };
+
+        let mut rolled_back = begin(db.db(), home).await;
+        sqlx::query(
+            "INSERT INTO m_photos.asset_account_state \
+             (household_id, asset_id, account_id, favourite) \
+             VALUES (core.current_household(), $1, $2, true)",
+        )
+        .bind(asset_id)
+        .bind(alice.account_id().unwrap().uuid())
+        .execute(rolled_back.conn())
+        .await
+        .unwrap();
+        let rolled_back_revision: i64 = sqlx::query_scalar(
+            "SELECT revision FROM m_photos.account_state_revisions \
+             WHERE household_id = core.current_household() AND account_id = $1",
+        )
+        .bind(alice.account_id().unwrap().uuid())
+        .fetch_one(rolled_back.conn())
+        .await
+        .unwrap();
+        let uncommitted = buckets(&mut rolled_back, &alice, TimelineView::Favourites, 1000)
+            .await
+            .unwrap();
+        assert_eq!(uncommitted.buckets[0].count, 1);
+        assert_eq!(rolled_back_revision, 1);
+        rolled_back.rollback().await.unwrap();
+
+        let mut committed = begin(db.db(), home).await;
+        sqlx::query(
+            "INSERT INTO m_photos.asset_account_state \
+             (household_id, asset_id, account_id, archived) \
+             VALUES (core.current_household(), $1, $2, true)",
+        )
+        .bind(asset_id)
+        .bind(alice.account_id().unwrap().uuid())
+        .execute(committed.conn())
+        .await
+        .unwrap();
+        let committed_revision: i64 = sqlx::query_scalar(
+            "SELECT revision FROM m_photos.account_state_revisions \
+             WHERE household_id = core.current_household() AND account_id = $1",
+        )
+        .bind(alice.account_id().unwrap().uuid())
+        .fetch_one(committed.conn())
+        .await
+        .unwrap();
+        assert_eq!(committed_revision, rolled_back_revision);
+        committed.commit().await.unwrap();
+
+        let mut reader = begin(db.db(), home).await;
+        let favourites = buckets(&mut reader, &alice, TimelineView::Favourites, 1000)
+            .await
+            .unwrap();
+
+        assert!(favourites.buckets.is_empty());
     }
 }
