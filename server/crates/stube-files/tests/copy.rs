@@ -83,6 +83,19 @@ impl Blobs for CountedBlobs {
             .reference_scoped(tx, scope, hash, owner, receipt, hint)
     }
 
+    fn reference_from_scoped<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        scope: &'a TxScope,
+        hash: &'a BlobHash,
+        source: &'a GlobalId,
+        owner: &'a GlobalId,
+        hint: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<(), BlobError>> {
+        self.inner
+            .reference_from_scoped(tx, scope, hash, source, owner, hint)
+    }
+
     fn release<'a>(
         &'a self,
         tx: &'a mut HouseholdTx,
