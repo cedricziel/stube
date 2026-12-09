@@ -927,40 +927,23 @@ async fn attach_to_a_missing_root_does_not_queue_a_scan() {
     );
 }
 
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn failed_scan_hands_the_attachment_back_to_the_schedule() {
     let world = World::new().await;
-    let body = serde_json::json!({
-        "config_id": "missing",
-        "parent": format!("stube:files:folder:{}", world.root),
-        "name": "Missing",
-    })
-    .to_string();
-    let (status, item) = call(
-        world.app(&world.owner),
-        Method::POST,
-        "/api/files/v1/mounts",
-        "test",
-        Some("\"attach-missing-scan\""),
-        Some(&body),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CREATED, "{item}");
-    let missing: Uuid = item["id"]
-        .as_str()
-        .unwrap()
-        .rsplit(':')
-        .next()
-        .unwrap()
-        .parse()
-        .unwrap();
-    world.set_state(missing, "scanning").await;
+    world.write("sub/a.txt", b"a");
+    world.scan().await;
+    // A directory that is no longer safe to start at makes a targeted walk fail.
+    std::fs::remove_dir_all(world.host("sub")).unwrap();
+    std::os::unix::fs::symlink("/etc", world.host("sub")).unwrap();
 
-    let scan = stube_files::scan::scan_attachment(&world.ctx, &world.scope(), missing, None).await;
+    let scan =
+        stube_files::scan::scan_attachment(&world.ctx, &world.scope(), world.mount, Some("sub"))
+            .await;
 
-    assert!(scan.is_err(), "the configured root is not there");
+    assert!(scan.is_err(), "the walk refuses the symlinked start");
     assert_eq!(
-        world.state_of(missing).await,
+        world.state_of(world.mount).await,
         "ready",
         "the schedule must get a failed attachment back"
     );

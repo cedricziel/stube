@@ -38,6 +38,13 @@ class FilesApi {
         decode: (json) => PurgeAccepted.fromJson(json as Map<String, dynamic>),
       );
 
+  /// detachMount
+  Future<DetachAccepted> detachMount({required String id}) =>
+      _client.delete<DetachAccepted>(
+        '/api/files/v1/mounts/${id}',
+        decode: (json) => DetachAccepted.fromJson(json as Map<String, dynamic>),
+      );
+
   /// downloadFile
   Future<void> downloadFile({required String id}) =>
       _client.get<void>('/api/files/v1/files/${id}/content');
@@ -88,11 +95,14 @@ class FilesApi {
       _client.put<void>('/api/files/v1/files/${id}/content');
 
   /// rescanMount
-  Future<RescanAccepted> rescanMount({required String id}) =>
-      _client.post<RescanAccepted>(
-        '/api/files/v1/mounts/${id}/scan',
-        decode: (json) => RescanAccepted.fromJson(json as Map<String, dynamic>),
-      );
+  Future<RescanAccepted> rescanMount({
+    required String id,
+    RescanRequest? body,
+  }) => _client.post<RescanAccepted>(
+    '/api/files/v1/mounts/${id}/scan',
+    body: body?.toJson(),
+    decode: (json) => RescanAccepted.fromJson(json as Map<String, dynamic>),
+  );
 
   /// restoreNode
   Future<void> restoreNode({required String id}) =>

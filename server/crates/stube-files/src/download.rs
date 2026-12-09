@@ -8,7 +8,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use http::header::{
     ACCEPT_RANGES, CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_RANGE,
-    CONTENT_SECURITY_POLICY, CONTENT_TYPE, ETAG, IF_RANGE, LAST_MODIFIED,
+    CONTENT_SECURITY_POLICY, CONTENT_TYPE, ETAG, IF_RANGE, LAST_MODIFIED, RETRY_AFTER,
 };
 use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_encode};
@@ -140,6 +140,10 @@ async fn download_route(
 /// object the caller cannot see is `404`), `412 precondition-failed` for a stale
 /// `If-Match`, `416 blobs:range-not-satisfiable` for a range outside the content,
 /// `validation` for an unknown `disposition`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the download's phases read in one place: authorization, conditions, range, headers"
+)]
 pub async fn download(
     ctx: &ModuleCtx,
     principal: &Principal,
@@ -156,20 +160,45 @@ pub async fn download(
     let (Some(node), true) = (node, live) else {
         return Err(not_found());
     };
-    // A folder has no content, and an external file's bytes are read through the mount
-    // opener (files task 24.3), which this route does not have.
-    let Some(hash) = node.hash().filter(|_| node.kind == Kind::File) else {
-        return Err(not_found());
-    };
     let object = node_object(id);
     let allowed = ctx
         .authz()?
         .check(&mut tx, principal, "view", &object)
         .await?;
-    tx.rollback().await?;
     if !allowed {
+        tx.rollback().await?;
         return Err(not_found());
     }
+    // An external file of a mount that is `unavailable` (or being detached) answers
+    // `503` with a retry hint instead of pretending it is gone (D14).
+    let mount_state: Option<String> = if node.origin == "external" {
+        sqlx::query_scalar(
+            "SELECT m.state FROM m_files.mounts m JOIN m_files.nodes n \
+               ON n.household_id = m.household_id AND n.mount_id = m.id \
+             WHERE m.household_id = core.current_household() AND n.id = $1",
+        )
+        .bind(id)
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(|error| Problem::internal(&error))?
+    } else {
+        None
+    };
+    tx.rollback().await?;
+    if mount_state.is_some_and(|state| state == "unavailable" || state == "detaching") {
+        return Err(Problem::module(
+            "files",
+            "mount-unavailable",
+            StatusCode::SERVICE_UNAVAILABLE,
+            "This mount is unavailable",
+        )
+        .with_header(RETRY_AFTER, HeaderValue::from_static("300")));
+    }
+    // A folder has no content, and an available external file's bytes are read through
+    // the mount opener (files task 24.3), which this route does not have yet.
+    let Some(hash) = node.hash().filter(|_| node.kind == Kind::File) else {
+        return Err(not_found());
+    };
 
     // The query is validated after the permission check, like the conditions below: a
     // caller who cannot see the file gets `404`, never `400`.

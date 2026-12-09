@@ -292,6 +292,17 @@ class CreatedServiceAccount {
   };
 }
 
+/// The answer of an accepted detach.
+class DetachAccepted {
+  const DetachAccepted({required this.job});
+
+  factory DetachAccepted.fromJson(Map<String, dynamic> json) =>
+      DetachAccepted(job: json['job'] as String);
+
+  final String job;
+  Map<String, dynamic> toJson() => {'job': job};
+}
+
 class Discovery {
   const Discovery({
     this.links,
@@ -970,6 +981,27 @@ class RescanAccepted {
 
   final String job;
   Map<String, dynamic> toJson() => {'job': job};
+}
+
+/// `POST /mounts/{id}/scan`.
+class RescanRequest {
+  const RescanRequest({this.acceptNewRoot, this.confirmRemovals});
+
+  factory RescanRequest.fromJson(Map<String, dynamic> json) => RescanRequest(
+    acceptNewRoot: json['accept_new_root'] == null
+        ? null
+        : json['accept_new_root'] as bool,
+    confirmRemovals: json['confirm_removals'] == null
+        ? null
+        : json['confirm_removals'] as int,
+  );
+
+  final bool? acceptNewRoot;
+  final int? confirmRemovals;
+  Map<String, dynamic> toJson() => {
+    if (acceptNewRoot != null) 'accept_new_root': acceptNewRoot!,
+    if (confirmRemovals != null) 'confirm_removals': confirmRemovals!,
+  };
 }
 
 /// The body of `POST /objects/resolve`.

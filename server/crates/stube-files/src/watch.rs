@@ -360,6 +360,17 @@ pub fn disarm(household: HouseholdId) {
     drop(stopped);
 }
 
+/// Stops `mount`'s watcher for `household`; the thread ends when the watcher drops.
+pub fn disarm_attachment(household: HouseholdId, mount: Uuid) {
+    let stopped = {
+        let mut guard = armed().lock().unwrap_or_else(PoisonError::into_inner);
+        guard.pending.remove(&(household, mount));
+        guard.oldest.remove(&(household, mount));
+        guard.watchers.remove(&(household, mount))
+    };
+    drop(stopped);
+}
+
 /// Whether `mount`'s watcher is armed for `household`.
 #[must_use]
 pub fn is_armed(household: HouseholdId, mount: Uuid) -> bool {
