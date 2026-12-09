@@ -501,6 +501,13 @@ mod tests {
     use super::{AlbumsQuery, detail_in, list_in};
     use crate::music_test_common as common;
 
+    #[test]
+    fn track_list_and_detail_routes_are_registered() {
+        let routes = super::routes();
+        assert!(routes.iter().any(|route| route.path == "/tracks"));
+        assert!(routes.iter().any(|route| route.path == "/tracks/{id}"));
+    }
+
     struct Fixture {
         db: TestDb,
         household: HouseholdId,
