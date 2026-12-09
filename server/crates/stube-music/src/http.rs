@@ -974,6 +974,13 @@ mod tests {
         assert!(routes.iter().any(|route| route.path == "/tracks/{id}"));
     }
 
+    #[test]
+    fn artist_list_and_detail_routes_are_registered() {
+        let routes = super::routes();
+        assert!(routes.iter().any(|route| route.path == "/artists"));
+        assert!(routes.iter().any(|route| route.path == "/artists/{id}"));
+    }
+
     struct Fixture {
         db: TestDb,
         household: HouseholdId,
