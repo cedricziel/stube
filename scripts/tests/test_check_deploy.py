@@ -127,6 +127,20 @@ class ComposeTest(unittest.TestCase):
             set(self.config["services"]), {"db", "upgrade", "stube", "ml-models", "ml", "backup", "geo-data"}
         )
 
+    def test_database_volume_can_target_a_verified_major_upgrade_copy(self) -> None:
+        config = check_deploy.render_compose(
+            {"STUBE_SERVER__PUBLIC_URL": PUBLIC_URL, "STUBE_DB_VOLUME_NAME": "ix-stube-pg19-rehearsal_target_data"}
+        )
+        self.assertEqual(config["volumes"]["db"]["name"], "ix-stube-pg19-rehearsal_target_data")
+
+    def test_database_data_path_is_pinned_for_major_version_changes(self) -> None:
+        def use_image_default_path(config: dict) -> None:
+            config["services"]["db"]["environment"].pop("PGDATA")
+
+        errors = self.errors(use_image_default_path)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("PGDATA", errors[0])
+
     def test_missing_public_url_fails_before_start(self) -> None:
         with self.assertRaises(check_deploy.ComposeError) as raised:
             check_deploy.render_compose({"STUBE_SERVER__PUBLIC_URL": ""})

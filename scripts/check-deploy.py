@@ -187,6 +187,8 @@ def check_compose(config: dict) -> list[str]:
     for name, service in services.items():
         where = f"compose: service `{name}`"
         if name == "db":
+            if (service.get("environment") or {}).get("PGDATA") != "/var/lib/postgresql/data":
+                errors.append(f"{where} must pin PGDATA to /var/lib/postgresql/data for the existing database volume")
             if "no-new-privileges:true" not in (service.get("security_opt") or []):
                 errors.append(f"{where} lacks security_opt no-new-privileges:true")
             if service.get("stop_signal") != "SIGINT" or service.get("stop_grace_period") != "1m0s":
