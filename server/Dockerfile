@@ -52,7 +52,10 @@ ADD --checksum=sha256:0144068502a1eddd2a0280ede10ef607d1ec592ce81994099120394156
 # The package list is split into words on purpose.
 # hadolint ignore=SC2046
 RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates \
+ && update-ca-certificates \
  && install -d /usr/share/postgresql-common/pgdg \
+ && chmod 0644 /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc \
  && printf 'Types: deb\nURIs: https://apt.postgresql.org/pub/repos/apt\nSuites: trixie-pgdg\nArchitectures: %s\nComponents: main\nSigned-By: /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc\n' \
       "$(dpkg --print-architecture)" >/etc/apt/sources.list.d/pgdg.sources \
  && apt-get update \
