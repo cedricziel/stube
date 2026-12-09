@@ -104,21 +104,24 @@ pub async fn bucket_list(
         AssetKind::Photo => "photo",
         AssetKind::Video => "video",
     });
-    let cache_key = fingerprint(
-        tx.household().uuid(),
-        account_id,
-        view_name,
-        kind_name,
+    let cache_key = fingerprint(CacheFingerprint {
+        household: tx.household().uuid(),
+        account: account_id,
+        view: view_name,
+        kind: kind_name,
         authz_revision,
         photos_revision,
         state_revision,
-        &ids,
-    );
+        visible_ids: &ids,
+    });
     let shared_cacheable = transaction_id.is_none();
-    if shared_cacheable {
-        if let Some(result) = cache_get(&cache_key) {
-            return Ok(result);
-        }
+    let cached = if shared_cacheable {
+        cache_get(&cache_key)
+    } else {
+        None
+    };
+    if let Some(result) = cached {
+        return Ok(result);
     }
     let grouped: Vec<(String, i64, String)> = if ids.is_empty() {
         Vec::new()
@@ -230,27 +233,29 @@ fn strong_etag(hex: &str) -> String {
     format!("\"{hex}\"")
 }
 
-fn fingerprint(
+struct CacheFingerprint<'a> {
     household: Uuid,
     account: Option<Uuid>,
-    view: &str,
-    kind: Option<&str>,
+    view: &'a str,
+    kind: Option<&'a str>,
     authz_revision: u64,
     photos_revision: i64,
     state_revision: i64,
-    visible_ids: &[Uuid],
-) -> String {
+    visible_ids: &'a [Uuid],
+}
+
+fn fingerprint(input: CacheFingerprint<'_>) -> String {
     let mut hasher = blake3::Hasher::new();
-    hasher.update(household.as_bytes());
-    if let Some(account) = account {
+    hasher.update(input.household.as_bytes());
+    if let Some(account) = input.account {
         hasher.update(account.as_bytes());
     }
-    hasher.update(view.as_bytes());
-    hasher.update(kind.unwrap_or_default().as_bytes());
-    hasher.update(&authz_revision.to_be_bytes());
-    hasher.update(&photos_revision.to_be_bytes());
-    hasher.update(&state_revision.to_be_bytes());
-    for id in visible_ids {
+    hasher.update(input.view.as_bytes());
+    hasher.update(input.kind.unwrap_or_default().as_bytes());
+    hasher.update(&input.authz_revision.to_be_bytes());
+    hasher.update(&input.photos_revision.to_be_bytes());
+    hasher.update(&input.state_revision.to_be_bytes());
+    for id in input.visible_ids {
         hasher.update(id.as_bytes());
     }
     hasher.finalize().to_hex().to_string()
