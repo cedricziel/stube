@@ -565,4 +565,41 @@ mod tests {
             assert_eq!(parameter["required"], false);
         }
     }
+
+    #[test]
+    fn job_admin_documents_problem_responses_and_uuid_path_parameter() {
+        let routes = routes();
+        let operation = |path: &str, method: &str| {
+            let route = routes
+                .iter()
+                .find(|route| route.path == path && route.method.as_str() == method)
+                .expect("job admin route exists");
+            serde_json::to_value(&route.op).expect("job admin operation serializes")
+        };
+        let assert_problem_response = |operation: &serde_json::Value, status: &str| {
+            assert_eq!(
+                operation["responses"][status]["content"]["application/problem+json"]["schema"]["$ref"],
+                "#/components/schemas/Problem",
+                "{status} response is an RFC 9457 problem"
+            );
+        };
+
+        let list = operation("/jobs", "GET");
+        assert_problem_response(&list, "400");
+
+        let get = operation("/jobs/{id}", "GET");
+        assert_problem_response(&get, "400");
+        assert_problem_response(&get, "404");
+        assert_eq!(get["parameters"][0]["schema"]["format"], "uuid");
+
+        let retry = operation("/jobs/{id}/retry", "POST");
+        assert_problem_response(&retry, "400");
+        assert_problem_response(&retry, "404");
+        assert_problem_response(&retry, "409");
+
+        let cancel = operation("/jobs/{id}/cancel", "POST");
+        assert_problem_response(&cancel, "400");
+        assert_problem_response(&cancel, "404");
+        assert_problem_response(&cancel, "409");
+    }
 }
