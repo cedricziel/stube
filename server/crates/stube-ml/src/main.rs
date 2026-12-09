@@ -131,6 +131,11 @@ async fn serve(allow_test_models: bool) -> ExitCode {
         };
         models.set_state(&key, state);
     }
+    for entry in &ready {
+        if inference.is_loaded(&entry.key) {
+            models.set_state(&entry.key, stube_ml_proto::wire::ModelState::Ready);
+        }
+    }
     let metrics = Metrics::new();
     for entry in models.entries() {
         metrics.loaded(
