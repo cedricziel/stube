@@ -609,7 +609,7 @@ mod tests {
     };
     use uuid::Uuid;
 
-    use super::{INDEX_JOB, IndexPayload, fallback_metadata, run};
+    use super::{INDEX_JOB, IndexPayload, run};
 
     use crate::music_test_common as common;
 

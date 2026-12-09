@@ -5,7 +5,7 @@
 extern crate self as stube_music;
 #[cfg(test)]
 #[path = "../tests/common/mod.rs"]
-mod music_test_common;
+pub mod music_test_common;
 
 pub mod authz;
 pub mod config;
