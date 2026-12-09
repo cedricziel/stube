@@ -5,15 +5,15 @@
 pub mod common;
 
 use common::{
-    Storage, account_of, app, begin, call, context_with, grant, home, household, linked_file,
-    member, migrated,
+    RecordedJobs, Storage, account_of, app, begin, call, context_with_recorders, grant, home,
+    household, linked_file, member, migrated,
 };
 use http::{Method, StatusCode};
 use serde_json::Value;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use stube_db::testing::TestDb;
-use stube_sdk::authz::ObjectRef;
+use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
 use stube_sdk::db::sqlx;
 use stube_sdk::{
     BlobError, BlobHash, BlobMeta, BlobRead, Blobs, BoxFuture, ByteRange, ByteStream, GlobalId,
@@ -113,6 +113,7 @@ struct World {
     bob_space: Uuid,
     bob_root: Uuid,
     blob_calls: Arc<BlobCalls>,
+    jobs: Arc<RecordedJobs>,
 }
 
 impl World {
@@ -127,7 +128,7 @@ impl World {
             inner: storage.handle(),
             calls: Arc::clone(&blob_calls),
         });
-        let ctx = context_with(db.db(), blobs);
+        let (ctx, _, jobs) = context_with_recorders(db.db(), blobs, Value::Null);
         let (alice_space, alice_root) = home(&ctx, &alice).await;
         let (bob_space, bob_root) = home(&ctx, &bob).await;
         Self {
@@ -142,6 +143,7 @@ impl World {
             bob_space,
             bob_root,
             blob_calls,
+            jobs,
         }
     }
 
@@ -203,6 +205,102 @@ impl World {
         )
         .await
     }
+
+    async fn create_folder(&self, parent: Uuid, name: &str) -> Uuid {
+        let body = serde_json::json!({"parent": folder_gid(parent), "name": name}).to_string();
+        let (status, response) = call(
+            self.app(&self.alice),
+            Method::POST,
+            "/api/files/v1/folders",
+            "test",
+            Some("copy-large-folder"),
+            Some(&body),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{response}");
+        node_id(&response)
+    }
+
+    async fn create_2000_file_folder(&self, parent: Uuid) -> Uuid {
+        let folder = self.create_folder(parent, "large-source").await;
+        let seed = self
+            .create_file(&self.alice, folder, "file-0000.txt", b"copy source")
+            .await;
+        let seed_id = node_id(&seed);
+        let source_global = GlobalId::from_parts("files", "file", seed_id).unwrap();
+        let hash: Vec<u8> = {
+            let mut tx = begin(self.db.db(), self.household).await;
+            let hash = sqlx::query_scalar(
+                "SELECT blob_hash FROM m_files.nodes WHERE household_id = core.current_household() AND id = $1",
+            )
+            .bind(seed_id)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            hash
+        };
+        let blob = BlobHash::from_bytes(hash.try_into().unwrap());
+        let account = self.alice.account_id().unwrap().uuid();
+        let space = self.alice_space;
+        let blobs = self.ctx.blobs().unwrap();
+        for start in (1..2000).step_by(500) {
+            let end = (start + 500).min(2000);
+            let ids: Vec<_> = (start..end).map(|_| Uuid::now_v7()).collect();
+            let names: Vec<_> = (start..end)
+                .map(|index| format!("file-{index:04}.txt"))
+                .collect();
+            let mut tx = begin(self.db.db(), self.household).await;
+            sqlx::query(
+                "INSERT INTO m_files.nodes (household_id, id, kind, space_id, parent_id, name, \
+                 name_key, origin, blob_hash, media_type, size, created_by, modified_by) \
+                 SELECT core.current_household(), files.id, 'file', $3, $4, files.name, \
+                 files.name, 'managed', $5, 'text/plain', 11, $6, $6 \
+                 FROM unnest($1::uuid[], $2::text[]) AS files(id, name)",
+            )
+            .bind(&ids)
+            .bind(&names)
+            .bind(space)
+            .bind(folder)
+            .bind(blob.as_bytes().to_vec())
+            .bind(account)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+            let tuples: Vec<_> = ids
+                .iter()
+                .map(|id| {
+                    TupleWrite::permanent(TupleKey::new(
+                        ObjectRef::new("files/file", *id),
+                        "parent",
+                        SubjectRef::new("files/folder", folder),
+                    ))
+                })
+                .collect();
+            self.ctx
+                .authz()
+                .unwrap()
+                .write(&mut tx, &self.alice, &tuples, &[])
+                .await
+                .unwrap();
+            for (id, name) in ids.iter().zip(&names) {
+                let owner = GlobalId::from_parts("files", "file", *id).unwrap();
+                blobs
+                    .reference(
+                        &mut tx,
+                        &self.alice,
+                        &blob,
+                        &owner,
+                        Grant::Via(&source_global),
+                        Some(name),
+                    )
+                    .await
+                    .unwrap();
+            }
+            tx.commit().await.unwrap();
+        }
+        folder
+    }
 }
 
 async fn add_mount_with_external_file(world: &World, parent: Uuid) {
@@ -255,20 +353,20 @@ async fn add_mount_with_external_file(world: &World, parent: Uuid) {
             &mut tx,
             &admin,
             &[
-                stube_sdk::authz::TupleWrite::permanent(stube_sdk::authz::TupleKey::new(
+                TupleWrite::permanent(TupleKey::new(
                     ObjectRef::new("files/folder", mount_folder),
                     "parent",
-                    stube_sdk::authz::SubjectRef::new("files/folder", parent),
+                    SubjectRef::new("files/folder", parent),
                 )),
-                stube_sdk::authz::TupleWrite::permanent(stube_sdk::authz::TupleKey::new(
+                TupleWrite::permanent(TupleKey::new(
                     ObjectRef::new("files/mount", mount_id),
                     "folder",
-                    stube_sdk::authz::SubjectRef::new("files/folder", mount_folder),
+                    SubjectRef::new("files/folder", mount_folder),
                 )),
-                stube_sdk::authz::TupleWrite::permanent(stube_sdk::authz::TupleKey::new(
+                TupleWrite::permanent(TupleKey::new(
                     ObjectRef::new("files/file", external_file),
                     "parent",
-                    stube_sdk::authz::SubjectRef::new("files/folder", mount_folder),
+                    SubjectRef::new("files/folder", mount_folder),
                 )),
             ],
             &[],
@@ -635,4 +733,24 @@ async fn copy_folder_with_external_descendant_is_read_only() {
         count
     };
     assert_eq!(count, 0);
+}
+
+#[tokio::test]
+async fn copy_of_2000_files_returns_202_and_completes() {
+    let world = World::new().await;
+    let source = world.create_2000_file_folder(world.alice_root).await;
+
+    let (status, response) = world
+        .copy(
+            &world.alice,
+            source,
+            world.alice_root,
+            "large-copy",
+            "copy-2000-files",
+        )
+        .await;
+
+    assert_eq!(status, StatusCode::ACCEPTED, "{response}");
+    assert!(response["job"].is_string(), "{response}");
+    assert_eq!(world.jobs.of_kind("files.copy-tree").len(), 1);
 }
