@@ -3,6 +3,8 @@
 //! schema compile together with the core's built-ins and the Files types that
 //! `track.source` names.
 
+use std::collections::BTreeSet;
+
 use stube_sdk::authz::AuthzTypeDef;
 use stube_sdk::contributions::collect;
 use stube_sdk::jobs::JobKind;
@@ -119,11 +121,20 @@ fn contributions_pass_startup_validation() {
         .filter(|(module, _)| *module == stube_music::MODULE_ID)
         .map(|(_, job)| job)
         .collect();
-    assert_eq!(jobs.len(), 1, "Music contributes the index job");
-    assert_eq!(jobs[0].kind, stube_music::index::INDEX_JOB);
-    assert_eq!(jobs[0].queue, "media");
-    assert_eq!(jobs[0].lease, std::time::Duration::from_secs(300));
-    assert_eq!(jobs[0].max_attempts, 5);
+    let job_kinds: BTreeSet<_> = jobs.iter().map(|job| job.kind.as_str()).collect();
+    assert_eq!(
+        job_kinds,
+        BTreeSet::from([
+            stube_music::assemble::ALBUM_REFRESH_JOB,
+            stube_music::index::INDEX_JOB,
+        ]),
+        "Music contributes its index and album refresh jobs"
+    );
+    assert!(jobs.iter().all(|job| {
+        job.queue == "media"
+            && job.lease == std::time::Duration::from_secs(300)
+            && job.max_attempts == 5
+    }));
 
     let subscribers: Vec<_> = collected
         .contributions
