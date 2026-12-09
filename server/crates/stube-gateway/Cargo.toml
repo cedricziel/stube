@@ -12,17 +12,17 @@ publish.workspace = true
 kind = "core"
 
 [dependencies]
-axum = { version = "0.8.9", default-features = false, features = ["matched-path"] }
+axum = { workspace = true, default-features = false, features = ["matched-path"] }
 base64.workspace = true
 # `catch_unwind`: a panicking request discards its idempotency record; `stream`: a
 # response too large to store is sent on from what was read.
-futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
-http = "1.6.0"
-http-body-util = "0.1.5"
+futures-util = { workspace = true, default-features = false, features = ["std"] }
+http = { workspace = true }
+http-body-util = { workspace = true }
 # The router axum uses, at the same version: validation inserts every template, so a
 # route axum would refuse fails startup with an error instead of a panic.
-matchit = "0.9.2"
-percent-encoding = "2.3.2"
+matchit = { workspace = true }
+percent-encoding = { workspace = true }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -30,27 +30,27 @@ sqlx = { workspace = true, features = ["derive", "postgres", "uuid"] }
 stube-db.workspace = true
 # `IdemTicket::new`: the idempotency store issues tickets.
 stube-sdk = { workspace = true, features = ["core-mint"] }
-subtle = "2.6.1"
-thiserror = "2.0.21"
-time = { version = "0.3.55", features = ["formatting", "macros"] }
-tokio = { version = "1.54.1", features = ["rt", "time"] }
-tower = { version = "0.5.3", features = ["util"] }
-tower-http = { version = "0.7.1", features = ["catch-panic", "compression-br", "compression-gzip", "compression-zstd", "cors"] }
-tracing = "0.1.44"
-uuid.workspace = true
+subtle = { workspace = true }
+thiserror = { workspace = true }
+time = { workspace = true, features = ["formatting", "macros"] }
+tokio = { workspace = true, features = ["rt", "time"] }
+tower = { workspace = true, features = ["util"] }
+tower-http = { workspace = true, features = ["catch-panic", "compression-br", "compression-gzip", "compression-zstd", "cors"] }
+tracing = { workspace = true }
+uuid = { workspace = true, features = ["v7"] }
 
 [dev-dependencies]
 # The JSON extractor, whose text rejections the error rendering replaces.
-axum = { version = "0.8.9", default-features = false, features = ["json", "matched-path", "query"] }
-http-body-util = { version = "0.1.5", features = ["channel"] }
+axum = { workspace = true, default-features = false, features = ["json", "matched-path", "query"] }
+http-body-util = { workspace = true, features = ["channel"] }
 # Trusted proxy networks for identity's client IP rule, which the IP limit uses.
-ipnet = "2.12.3"
+ipnet = { workspace = true }
 stube-authz.workspace = true
 stube-db = { workspace = true, features = ["testing"] }
 # Its migrations create `core.memberships`, which the household binding reads.
 stube-identity.workspace = true
-tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "test-util"] }
-tower = { version = "0.5.3", features = ["util"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util"] }
+tower = { workspace = true, features = ["util"] }
 
 [lints]
 workspace = true

@@ -12,7 +12,7 @@ publish.workspace = true
 kind = "core"
 
 [dependencies]
-http = "1.6.0"
+http = { workspace = true }
 prometheus-client.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -20,17 +20,17 @@ sqlx = { workspace = true, features = ["json", "postgres", "time", "uuid"] }
 stube-db.workspace = true
 stube-jobs.workspace = true
 stube-sdk = { workspace = true, features = ["core-mint"] }
-thiserror = "2.0.21"
-time = { version = "0.3.55", features = ["serde"] }
-tokio = { version = "1.54.1", features = ["time"] }
-tracing = "0.1.44"
-uuid.workspace = true
+thiserror = { workspace = true }
+time = { workspace = true, features = ["serde"] }
+tokio = { workspace = true, features = ["time"] }
+tracing = { workspace = true }
+uuid = { workspace = true, features = ["v7"] }
 
 [dev-dependencies]
 sqlx = { workspace = true, features = ["json", "postgres", "runtime-tokio", "time", "uuid"] }
 stube-authz.workspace = true
 stube-db = { workspace = true, features = ["testing"] }
-tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "time"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
 
 [lints]
 workspace = true

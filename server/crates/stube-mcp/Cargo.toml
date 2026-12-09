@@ -12,32 +12,32 @@ publish.workspace = true
 kind = "core"
 
 [dependencies]
-axum = { version = "0.8.9", default-features = false, features = ["json"] }
+axum = { workspace = true, default-features = false, features = ["json"] }
 base64.workspace = true
-http = "1.6.0"
-jsonschema = { version = "0.64", default-features = false }
-futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
-rmcp = { version = "~3.12", default-features = false, features = ["server", "transport-streamable-http-server"] }
+http = { workspace = true }
+jsonschema = { workspace = true, default-features = false }
+futures-util = { workspace = true, default-features = false, features = ["std"] }
+rmcp = { workspace = true, default-features = false, features = ["server", "transport-streamable-http-server"] }
 serde.workspace = true
 sqlx = { workspace = true, features = ["postgres", "time", "uuid"] }
 serde_json.workspace = true
 stube-db.workspace = true
 stube-gateway.workspace = true
 stube-sdk.workspace = true
-tokio = { version = "1.54.1", features = ["macros", "rt", "sync", "time"] }
-tokio-util = "0.7"
-tower = { version = "0.5.3", features = ["util"] }
-tracing = "0.1.44"
-uuid.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+tokio-util = { workspace = true }
+tower = { workspace = true, features = ["util"] }
+tracing = { workspace = true }
+uuid = { workspace = true, features = ["v7"] }
 
 [dev-dependencies]
 sqlx = { workspace = true, features = ["postgres", "runtime-tokio", "time", "uuid"] }
 stube-db = { workspace = true, features = ["testing"] }
 stube-identity.workspace = true
-uuid.workspace = true
-futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
+uuid = { workspace = true, features = ["v7"] }
+futures-util = { workspace = true, default-features = false, features = ["std"] }
 serde_json.workspace = true
-tower = { version = "0.5.3", features = ["util"] }
+tower = { workspace = true, features = ["util"] }
 
 [lints]
 workspace = true

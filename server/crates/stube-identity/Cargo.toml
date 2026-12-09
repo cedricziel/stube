@@ -16,41 +16,41 @@ kind = "core"
 testing = []
 
 [dependencies]
-argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "password-hash"] }
-askama = { version = "0.16.1", default-features = false, features = ["derive", "std"] }
-axum = { version = "0.8.9", default-features = false, features = ["form", "json", "query", "tokio"] }
+argon2 = { workspace = true, default-features = false, features = ["alloc", "password-hash"] }
+askama = { workspace = true, default-features = false, features = ["derive", "std"] }
+axum = { workspace = true, default-features = false, features = ["form", "json", "query", "tokio"] }
 base64.workspace = true
-ed25519-dalek = { version = "3.0.0", features = ["alloc", "pkcs8"] }
-getrandom = { version = "0.4.3", features = ["sys_rng"] }
-hmac = "0.13.0"
-http = "1.6.0"
-if-addrs = "0.15.0"
-ipnet = { version = "2.12.3", features = ["serde"] }
-reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }
-rsa = { version = "0.10.0", features = ["pkcs1v15"] }
-rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
-rustls-native-certs = "0.8.5"
+ed25519-dalek = { workspace = true, features = ["alloc", "pkcs8"] }
+getrandom = { workspace = true, features = ["sys_rng"] }
+hmac = { workspace = true }
+http = { workspace = true }
+if-addrs = { workspace = true }
+ipnet = { workspace = true, features = ["serde"] }
+reqwest = { workspace = true, default-features = false, features = ["rustls-no-provider"] }
+rsa = { workspace = true, features = ["pkcs1v15"] }
+rustls = { workspace = true, default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = { workspace = true }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 sqlx = { workspace = true, features = ["derive", "ipnet", "json", "postgres", "time", "uuid"] }
 stube-db.workspace = true
 stube-sdk = { workspace = true, features = ["core-mint"] }
-subtle = "2.6.1"
-thiserror = "2.0.21"
-time = { version = "0.3.55", features = ["formatting", "macros"] }
-tokio = { version = "1.54.1", features = ["net", "rt", "sync", "time"] }
-totp-rs = { version = "6.0.0", default-features = false, features = ["otpauth", "zeroize"] }
-tower-http = { version = "0.7.1", default-features = false, features = ["cors"] }
-tracing = "0.1.44"
-url = "2.5.9"
-uuid.workspace = true
-webauthn-rs = { version = "0.6.2", features = ["danger-allow-state-serialisation", "conditional-ui"] }
+subtle = { workspace = true }
+thiserror = { workspace = true }
+time = { workspace = true, features = ["formatting", "macros"] }
+tokio = { workspace = true, features = ["net", "rt", "sync", "time"] }
+totp-rs = { workspace = true, default-features = false, features = ["otpauth", "zeroize"] }
+tower-http = { workspace = true, default-features = false, features = ["cors"] }
+tracing = { workspace = true }
+url = { workspace = true }
+uuid = { workspace = true, features = ["v7"] }
+webauthn-rs = { workspace = true, features = ["danger-allow-state-serialisation", "conditional-ui"] }
 zeroize.workspace = true
 
 [dev-dependencies]
-http-body-util = "0.1.5"
-p256 = { version = "0.14.0", default-features = false, features = ["ecdsa", "std"] }
+http-body-util = { workspace = true }
+p256 = { workspace = true, default-features = false, features = ["ecdsa", "std"] }
 serde_json.workspace = true
 sqlx = { workspace = true, features = ["postgres", "runtime-tokio", "uuid"] }
 stube-authz.workspace = true
@@ -58,10 +58,10 @@ stube-db = { workspace = true, features = ["testing"] }
 # The integration tests use the `testing` helpers; enable them always.
 stube-identity = { path = ".", features = ["testing"] }
 stube-sdk = { workspace = true, features = ["core-mint"] }
-tempfile = "3.27.0"
-tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread"] }
-tower = { version = "0.5.3", features = ["util"] }
-uuid.workspace = true
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+tower = { workspace = true, features = ["util"] }
+uuid = { workspace = true, features = ["v7"] }
 
 [lints]
 workspace = true

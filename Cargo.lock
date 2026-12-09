@@ -4820,6 +4820,7 @@ dependencies = [
  "nix 0.32.0",
  "object_store",
  "prometheus-client",
+ "reqwest",
  "rustls",
  "serde",
  "serde_json",
