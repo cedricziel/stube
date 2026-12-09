@@ -11,7 +11,7 @@ use stube_sdk::http::HouseholdPrincipal;
 use stube_sdk::openapi::openapi::path::OperationBuilder;
 use stube_sdk::openapi::openapi::response::Response;
 use stube_sdk::openapi::openapi::schema::{ObjectBuilder, Schema, Type};
-use stube_sdk::openapi::openapi::{Components, Content, Ref};
+use stube_sdk::openapi::openapi::{Components, Content, Ref, Required};
 use stube_sdk::time;
 use stube_sdk::{CoreProblem, ModuleCtx, Principal, Problem, RouteMeta, RouteSpec, TxScope};
 use time::format_description::well_known::Rfc3339;
@@ -495,6 +495,7 @@ pub fn routes() -> Vec<RouteSpec> {
 fn query_parameter(name: &str) -> stube_sdk::openapi::openapi::path::Parameter {
     let mut parameter = stube_sdk::openapi::openapi::path::Parameter::new(name);
     parameter.parameter_in = stube_sdk::openapi::openapi::path::ParameterIn::Query;
+    parameter.required = Required::False;
     parameter.description = Some(format!("Optional {name} filter or paging value"));
     let schema_type = if name == "limit" {
         Type::Integer
