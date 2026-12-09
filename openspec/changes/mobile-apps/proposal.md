@@ -2,7 +2,7 @@
 
 ## Why
 
-The MVP promises families two phone apps: a Photos app that backs up the camera roll in the background, and a General app that hosts the household's other modules (Files, Music and whatever the household enables later). Today `clients/` holds one pure-Dart package, `stube_core`, with a discovery parser. The core changes give the apps everything they need on the server side: an OIDC provider with passkeys and federation (identity), a generated Dart client (api-gateway), JMAP-style `/changes` and an SSE event stream (api-gateway, jobs-and-events), resumable uploads with a dedupe check (blob-storage) and household module surfaces (core-foundation). Without a client change, every app would re-implement sign-in, token refresh, sync cursors and upload resumption, and the General app would need its own UI per module, which contradicts the "module ships its UI once" principle of the web desktop.
+The MVP gives families two mobile apps for phones and tablets: a Photos app that backs up the camera roll in the background, and a General app that hosts the household's other modules (Files, Music and whatever the household enables later). Today `clients/` holds one pure-Dart package, `stube_core`, with a discovery parser. The core changes give the apps everything they need on the server side: an OIDC provider with passkeys and federation (identity), a generated Dart client (api-gateway), JMAP-style `/changes` and an SSE event stream (api-gateway, jobs-and-events), resumable uploads with a dedupe check (blob-storage) and household module surfaces (core-foundation). Without a client change, every app would re-implement sign-in, token refresh, sync cursors and upload resumption, and the General app would need its own UI per module, which contradicts the "module ships its UI once" principle of the web desktop.
 
 ## What Changes
 
@@ -13,12 +13,13 @@ The MVP promises families two phone apps: a Photos app that backs up the camera 
   - `stube_photos` (new, Flutter): the photo library UI (timeline, albums, viewer, search, share) on the photos module API. It implements `NativeModule` for module id `photos`, so the Photos app and the General app share one implementation.
 - **Photos app** (`clients/apps/photos`): onboarding (server, sign-in, library permission, device name, backup policy), camera-roll backup on iOS and Android into Files (`Photos/<device name>/` in the uploader's home space) through the resumable upload API, with local and server-side dedupe by BLAKE3, battery and network policies, progress and errors; the `stube_photos` library screens.
 - **General app** (`clients/apps/general`): signs in like the Photos app, builds its navigation from the household's `ClientSurface`s, opens each module natively when its package is compiled in and otherwise in the webview bridge, handles deep links in the web URL scheme (`<public_url>/app/<module>/<route>`), receives Android share intents for declared share targets, and lists every hosted module with its metadata (App Store guideline 4.7).
+- **iPad-first layouts** adapt to the available window width. In General, Files presents a folder browser with details and operations, and Music presents its library and Now Playing. The shared Photos UI presents a grid and viewer in either app. Wide layouts use the extra space for related panes. Compact windows use the same routes, selection, and playback state. Touch, keyboard, pointer, and VoiceOver cover the primary workflows.
 - **Store constraints** made explicit: guideline 4.7 rules for HTML5 module bundles, Play's photo and video permission policy and foreground-service declarations, iOS background execution (background `URLSession`, `BGTaskScheduler`, `BGContinuedProcessingTask`) and Android background limits (WorkManager, user-initiated data transfer jobs).
-- **Testing**: widget tests for every screen state, golden tests for `stube_ui`, and `integration_test` suites on the iOS Simulator and Android Emulator in CI against a throwaway server.
+- **Testing**: widget tests for every screen state, golden tests for `stube_ui`, and `integration_test` suites on iPad and iPhone simulators and the Android Emulator in CI against a throwaway server. The iPad suite covers compact and wide layouts and live resize.
 
 - **Identity amendments implemented here** (two small groups in `stube-identity`): per-app claimed `https` callback paths for `stube-app` and several apps in `[identity.app_links]` (A1), and optional `/app/*` deep-link paths in the Apple association file (A2).
 
-REST endpoints and MCP tools: this change adds none. It consumes the core endpoints, client-architecture's UI manifest and webview handoff, and the photos and files module APIs. A1 and A2 change only seeded client data and `/.well-known` files outside `/api`.
+REST endpoints and MCP tools: this change adds none. It consumes the core endpoints, client-architecture's UI manifest and webview handoff, and the Photos, Files, and Music module APIs. A1 and A2 change only seeded client data and `/.well-known` files outside `/api`.
 
 ## Standards
 
@@ -35,10 +36,10 @@ REST endpoints and MCP tools: this change adds none. It consumes the core endpoi
 - Push notifications through APNs or FCM: they would route household data through Apple or Google. The apps sync on open and in background windows, and backup does not need push.
 - "Free up space" (deleting backed-up originals from the phone), shared-library backup, and background backup of the iCloud Shared Library or other people's shared albums.
 - A map view in the Photos app: map tiles need a tile source, and choosing one (self-hosted or third-party, with location leakage) belongs to the photos module and client-architecture. The map stays available in the web desktop and in the General app's photos webview if the photos web bundle offers it.
-- Native Flutter packages for Files and Music in the MVP; both are hosted through the webview bridge. Background music playback in the General app is best-effort (see design Risks); OpenSubsonic apps cover mobile music listening.
+- Dedicated native Files or Music clients are separate changes. General hosts their web bundles and keeps the Music player alive during foreground use. OpenSubsonic apps cover mobile music listening outside General.
 - An iOS share extension; Android share intents only.
 - Offline edits: mutations need a connection, except the backup queue, which is inherently deferred.
-- Desktop Flutter targets and tablet-specific layouts beyond the adaptive scaffold.
+- Desktop Flutter targets.
 - App signing and store release (reconciliation F36): builds come from CI artifacts. The store-compliance work (privacy manifest, permission declarations, guideline 4.7 checklist) is in scope so that a later release needs no code change.
 - "Open in app" from the web desktop, a server URL QR code, and household ordering of navigation entries (reconciliation F29).
 - `instance:admin` in the apps: identity refuses it for `stube-app`; instance administration stays in the web desktop.
@@ -50,10 +51,10 @@ REST endpoints and MCP tools: this change adds none. It consumes the core endpoi
 
 - `mobile-auth`: server discovery and registry, sign-in through the platform browser with PKCE, token storage and refresh, household switching, sign-out.
 - `mobile-sync`: persisted `/changes` states and bucket ETags, event-stream-driven sync, full resync on 410, offline state and media cache.
-- `mobile-design-system`: `stube_ui` theme from generated tokens, shared components, accessibility and problem display.
+- `mobile-design-system`: `stube_ui` theme from generated tokens, shared components, width-based layout, accessibility and problem display.
 - `photo-backup`: camera-roll backup into Files with dedupe, policies, background scheduling on both platforms, progress and errors.
-- `photos-app`: onboarding, timeline, albums, viewer, search and share in the Photos app and the `stube_photos` package.
-- `mobile-module-hosting`: the `NativeModule` contract, the webview bridge implementing `ModuleContext`, contract-version checks, and guideline 4.7 rules.
+- `photos-app`: onboarding, adaptive timeline and viewer, albums, search and share in the Photos app and the `stube_photos` package.
+- `mobile-module-hosting`: the `NativeModule` contract, the webview bridge implementing `ModuleContext`, contract-version checks, resize-safe Files and Music workflows, and guideline 4.7 rules.
 - `general-app`: navigation from `ClientSurface`, module index, deep links and share targets.
 
 ### Modified Capabilities

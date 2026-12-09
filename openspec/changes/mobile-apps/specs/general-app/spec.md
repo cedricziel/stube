@@ -8,12 +8,17 @@ Defines the General app's shell: navigation built from the household's module su
 
 ### Requirement: Navigation comes from ClientSurface
 
-The General app SHALL build its destinations from the `surface.nav` entries of the modules returned by `GET /api/v1/household/modules`, showing up to four in a bottom bar plus "More" on phones and all of them in a navigation rail on wide screens, and SHALL refresh them when the household's module list changes.
+The General app SHALL build its destinations from the `surface.nav` entries of the modules returned by `GET /api/v1/household/modules`, and SHALL refresh them when the household's module list changes. The current window width SHALL determine the layout. Compact windows SHALL use the bottom bar with the existing "More" overflow. Wide windows SHALL show the destinations in a navigation rail. Resizing SHALL preserve the selected destination, module route, and back stack.
 
 #### Scenario: Household with three modules
 
 - **WHEN** files, photos and music are enabled with nav entries
 - **THEN** the bottom bar shows Files, Photos and Music with their icons, and Settings
+
+#### Scenario: An iPad window changes width
+
+- **WHEN** a signed-in person resizes the General app from wide to compact in iPad multitasking and then widens it again
+- **THEN** the rail becomes the bottom bar and returns, while the same module and route remain open and Back follows the previous history
 
 #### Scenario: Module disabled while the app is open
 

@@ -50,12 +50,17 @@ Gives both Flutter apps and native module packages one look and one set of acces
 
 ### Requirement: Components are accessible
 
-Every interactive `stube_ui` component SHALL have a semantics label, a touch target of at least 48 by 48 logical pixels, text contrast meeting WCAG 2.2 AA for its token roles, support text scaling to 200% without clipping, and honour reduce-motion.
+Every interactive `stube_ui` component SHALL have a semantics label, a touch target of at least 48 by 48 logical pixels, text contrast meeting WCAG 2.2 AA for its token roles, support text scaling to 200% without clipping, and honour reduce-motion. Primary workflows SHALL support touch, keyboard, and pointer input with visible focus and action controls. Resizing SHALL preserve the focused control by identity where it is still visible, or move focus to the corresponding visible control. Screen readers SHALL announce selection changes and relevant playback state.
 
 #### Scenario: Screen reader on the media grid
 
 - **WHEN** a screen reader focuses a photo in `StubeMediaGrid`
 - **THEN** it announces the capture date and "video" for videos, and selection mode announces the selected state
+
+#### Scenario: Keyboard and pointer in a resized window
+
+- **WHEN** the person traverses the app with Tab, navigates a collection with arrows, activates a control with Enter or Space, and dismisses a sheet with Escape after resizing
+- **THEN** focus remains visible or returns to the control that opened the sheet, and the same actions are available from pointer clicks and visible touch controls
 
 #### Scenario: Large text
 

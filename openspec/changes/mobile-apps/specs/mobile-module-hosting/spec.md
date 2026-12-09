@@ -172,3 +172,36 @@ A module that starts a background surface through `ctx.background.start` SHALL g
 
 - **WHEN** the music bundle starts its mini-player surface and the person switches to Files with the app in the foreground
 - **THEN** playback continues and the mini-player bar stays visible above the navigation
+
+### Requirement: Hosted Files preserves its browser and operations across resize
+
+The Files bundle SHALL show space navigation, breadcrumbs, folder contents, and authorized details with a preview or open action where supported. Compact windows SHALL display one pane at a time with an action sheet. Wide windows SHALL show the folder and selected item's details together when they fit. Create folder, upload, download, rename, move, and trash SHALL use existing Files actions in either layout. Resizing SHALL keep the folder history, scroll anchor, selection, and in-progress uploads.
+
+#### Scenario: Inspect and move a file on iPad
+
+- **WHEN** a person opens a folder, selects a file, and resizes from a wide window with details to a compact window and back
+- **THEN** the same folder and selection are present, details follow the layout, and the person can move the selected file once without restarting an active upload
+
+#### Scenario: File operation retried across resize
+
+- **WHEN** the response to a move is lost and the app retries with the same `Idempotency-Key` after resizing
+- **THEN** Files shows one completed move and the request has one effect
+
+#### Scenario: Selected file cannot be moved
+
+- **WHEN** a read-only viewer reaches the move action or a move request receives 403 `urn:stube:problem:forbidden`
+- **THEN** the action is unavailable or shows the existing problem, and the file stays in place
+
+### Requirement: Hosted Music keeps one playback session across layouts
+
+Music in General SHALL offer album and track browsing, a Now Playing view with artwork, title, artist, elapsed time, play/pause, skip, and seek where supported. The library SHALL let people play or queue a track, and the queue SHALL show track order and offer the existing reorder and remove actions. Compact windows SHALL open Now Playing from the mini-player. Wide windows SHALL place Now Playing alongside the library when both fit. Both presentations SHALL use the same foreground playback session. Resizing SHALL preserve the library route, current track, playback position and state, and queue order.
+
+#### Scenario: Resize while listening
+
+- **WHEN** a person plays a track, adds another to the queue, resizes General through compact and wide widths, and switches to Files with General still active
+- **THEN** the same session plays on without seeking or restarting, the queue keeps its order, and the mini-player still controls that session
+
+#### Scenario: An item in the queue loses access
+
+- **WHEN** the stream for a queued item returns 404 `urn:stube:problem:not-found` or the Music scope returns 403 `urn:stube:problem:forbidden`
+- **THEN** the player follows the existing authorization error handling, and resizing does not restore denied audio or metadata
