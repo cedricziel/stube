@@ -1,0 +1,751 @@
+//! Files event ingestion (photos design D3).
+
+use std::str::FromStr;
+use std::sync::{Arc, OnceLock};
+
+use serde::Deserialize;
+use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
+use stube_sdk::blobs::BlobHash;
+use stube_sdk::db::sqlx;
+use stube_sdk::events::{
+    DeliveryTx, EventEnvelope, EventHandler, EventSubscriber, EventType, NewEvent,
+};
+use stube_sdk::jobs::ErrorCode;
+use stube_sdk::{BoxFuture, Contributions, GlobalId, HouseholdTx, ModuleCtx};
+use time::format_description::well_known::Rfc3339;
+use uuid::Uuid;
+
+const FILE_SUBSCRIBER: &str = "photos.files";
+const LIVE_FILE_SUBSCRIBER: &str = "photos.files.live";
+const ASSET_CREATED: &str = "dev.stube.photos.asset.created";
+
+/// Contributes the Files event subscriber and the asset creation event type.
+pub(crate) fn contribute(contributions: &mut Contributions, context: Arc<OnceLock<ModuleCtx>>) {
+    contributions.add(EventType::new(ASSET_CREATED));
+    contributions.add(file_subscriber(Arc::clone(&context)));
+    contributions.add(live_file_subscriber(context));
+}
+
+fn file_subscriber(context: Arc<OnceLock<ModuleCtx>>) -> EventSubscriber {
+    EventSubscriber::new(
+        FILE_SUBSCRIBER,
+        ["dev.stube.files.file.snapshot"],
+        Arc::new(FilesEvents(context)),
+    )
+    .backfill()
+}
+
+fn live_file_subscriber(context: Arc<OnceLock<ModuleCtx>>) -> EventSubscriber {
+    EventSubscriber::new(
+        LIVE_FILE_SUBSCRIBER,
+        ["dev.stube.files.file.created"],
+        Arc::new(FilesEvents(context)),
+    )
+}
+
+#[derive(Debug)]
+struct FilesEvents(Arc<OnceLock<ModuleCtx>>);
+
+impl EventHandler for FilesEvents {
+    fn handle<'a>(
+        &'a self,
+        delivery: &'a mut DeliveryTx,
+        event: &'a EventEnvelope,
+    ) -> BoxFuture<'a, Result<(), ErrorCode>> {
+        Box::pin(async move {
+            let Some(ctx) = self.0.get() else {
+                return Err(error_code("not-ready"));
+            };
+            if !ctx
+                .household_modules()
+                .is_enabled(event.household, crate::MODULE_ID)
+                .await
+                .map_err(|_| error_code("module-state"))?
+            {
+                return Ok(());
+            }
+            if !(event.type_ == "dev.stube.files.file.created"
+                || event.type_ == "dev.stube.files.file.snapshot")
+            {
+                return Ok(());
+            }
+            let Some(scope) = delivery.household_scope().cloned() else {
+                return Err(error_code("wrong-scope"));
+            };
+            let Some(tx) = delivery.household_tx() else {
+                return Err(error_code("wrong-scope"));
+            };
+            let Some(asset_id) = insert_file(tx, &event.subject, event)
+                .await
+                .map_err(|error| {
+                    tracing::warn!(%error, "Photos could not index a Files event");
+                    error_code("photos-storage")
+                })?
+            else {
+                return Ok(());
+            };
+            let tuple = TupleWrite::permanent(TupleKey::new(
+                ObjectRef::new("photos/asset", asset_id),
+                "source",
+                SubjectRef::new("files/file", event.subject.uuid()),
+            ));
+            ctx.authz()
+                .map_err(|_| error_code("authorization"))?
+                .write_scoped(tx, &scope, &[tuple], &[])
+                .await
+                .map_err(|error| {
+                    tracing::warn!(%error, "Photos could not write an asset source tuple");
+                    error_code("authorization")
+                })?;
+            let subject = GlobalId::from_parts("photos", "asset", asset_id)
+                .map_err(|_| error_code("invalid-id"))?;
+            let data = serde_json::json!({"file_id": event.subject}).to_string();
+            ctx.events()
+                .map_err(|_| error_code("events-unavailable"))?
+                .publish(
+                    tx,
+                    NewEvent::new(ASSET_CREATED, subject, data).subject_version(1),
+                )
+                .await
+                .map_err(|error| {
+                    tracing::warn!(%error, "Photos could not publish asset.created");
+                    error_code("event-publish")
+                })?;
+            Ok(())
+        })
+    }
+}
+
+fn error_code(code: &'static str) -> ErrorCode {
+    ErrorCode::new(code).unwrap_or(ErrorCode::PANICKED)
+}
+
+#[derive(Debug, Deserialize)]
+struct FileData {
+    name: String,
+    path: String,
+    media_type: String,
+    size: i64,
+    origin: String,
+    blake3: Option<String>,
+    content_version: i64,
+    modified_at: String,
+}
+
+async fn insert_file(
+    tx: &mut HouseholdTx,
+    file: &GlobalId,
+    event: &EventEnvelope,
+) -> Result<Option<Uuid>, sqlx::Error> {
+    let mut data: FileData = serde_json::from_value(event.data.clone())
+        .map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
+    if event.type_ == "dev.stube.files.file.snapshot"
+        && let Some(version) = event.subject_version
+    {
+        data.content_version = version;
+    }
+    if is_sidecar(&data.name, &data.media_type) {
+        let (folder, stem) = split_stem(&data.path);
+        let asset_id: Option<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM m_photos.assets WHERE household_id = $1 AND folder_path = $2 \
+             AND kind = 'photo' \
+             AND lower(regexp_replace(file_name, '\\.[^.]*$', '')) = lower($3) \
+             ORDER BY id LIMIT 1",
+        )
+        .bind(tx.household())
+        .bind(folder)
+        .bind(stem)
+        .fetch_optional(tx.conn())
+        .await?;
+        sqlx::query(
+            "INSERT INTO m_photos.sidecar_files \
+             (household_id, file_id, content_version, folder_path, stem, full_name, asset_id) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7) \
+             ON CONFLICT (household_id, file_id) DO UPDATE SET \
+               content_version = EXCLUDED.content_version, folder_path = EXCLUDED.folder_path, \
+               stem = EXCLUDED.stem, full_name = EXCLUDED.full_name, asset_id = EXCLUDED.asset_id",
+        )
+        .bind(tx.household())
+        .bind(file.uuid())
+        .bind(data.content_version)
+        .bind(folder)
+        .bind(stem)
+        .bind(&data.name)
+        .bind(asset_id)
+        .execute(tx.conn())
+        .await?;
+        return Ok(None);
+    }
+    let Some(kind) = media_kind(&data.media_type, &data.name) else {
+        return Ok(None);
+    };
+    let hash = if data.origin == "managed" {
+        data.blake3
+            .as_deref()
+            .map(BlobHash::from_str)
+            .transpose()
+            .map_err(|error| sqlx::Error::Protocol(error.to_string()))?
+            .map(|hash| hash.as_bytes().to_vec())
+    } else {
+        None
+    };
+    let (folder, _) = split_stem(&data.path);
+    let modified_at = time::OffsetDateTime::parse(&data.modified_at, &Rfc3339)
+        .map_err(|error| sqlx::Error::Protocol(error.to_string()))?;
+    let inserted: Option<Uuid> = sqlx::query_scalar(
+        "INSERT INTO m_photos.assets AS current \
+         (household_id, id, file_id, content_version, file_etag, origin, kind, media_type, size, \
+          file_name, folder_path, content_blake3, state, taken_local, taken_at, taken_source) \
+         VALUES ($1, $2, $3, $4, NULL, $5, $6, $7, $8, $9, $10, $11, 'pending', \
+          $12, $12, 'mtime') \
+         ON CONFLICT (household_id, file_id) DO NOTHING \
+         RETURNING id",
+    )
+    .bind(tx.household())
+    .bind(Uuid::now_v7())
+    .bind(file.uuid())
+    .bind(data.content_version)
+    .bind(&data.origin)
+    .bind(kind)
+    .bind(&data.media_type)
+    .bind(data.size)
+    .bind(&data.name)
+    .bind(folder)
+    .bind(hash)
+    .bind(modified_at)
+    .fetch_optional(tx.conn())
+    .await?;
+    if let Some(asset_id) = inserted {
+        let (_, stem) = split_stem(&data.path);
+        sqlx::query(
+            "UPDATE m_photos.sidecar_files SET asset_id = $3 \
+             WHERE household_id = $1 AND folder_path = $2 AND lower(stem) = lower($4)",
+        )
+        .bind(tx.household())
+        .bind(folder)
+        .bind(asset_id)
+        .bind(stem)
+        .execute(tx.conn())
+        .await?;
+    }
+    Ok(inserted)
+}
+
+fn is_sidecar(name: &str, media_type: &str) -> bool {
+    media_type == "application/rdf+xml" || name.to_ascii_lowercase().ends_with(".xmp")
+}
+
+fn split_stem(path: &str) -> (&str, &str) {
+    let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
+    let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+    (folder, stem)
+}
+
+fn media_kind(media_type: &str, name: &str) -> Option<&'static str> {
+    let kind = match media_type {
+        "image/jpeg"
+        | "image/png"
+        | "image/webp"
+        | "image/avif"
+        | "image/heic"
+        | "image/heif"
+        | "image/gif"
+        | "image/tiff"
+        | "image/x-adobe-dng"
+        | "image/x-canon-cr2"
+        | "image/x-canon-cr3"
+        | "image/x-nikon-nef"
+        | "image/x-sony-arw"
+        | "image/x-fuji-raf"
+        | "image/x-olympus-orf"
+        | "image/x-panasonic-rw2" => "photo",
+        "video/mp4" | "video/quicktime" | "video/x-matroska" | "video/webm" | "video/3gpp"
+        | "video/x-msvideo" => "video",
+        "application/octet-stream" => return extension_kind(name),
+        _ => return None,
+    };
+    Some(kind)
+}
+
+fn extension_kind(name: &str) -> Option<&'static str> {
+    let extension = name.rsplit_once('.')?.1.to_ascii_lowercase();
+    match extension.as_str() {
+        "jpg" | "jpeg" | "png" | "webp" | "avif" | "heic" | "heif" | "gif" | "tif" | "tiff"
+        | "dng" | "cr2" | "cr3" | "nef" | "arw" | "raf" | "orf" | "rw2" => Some("photo"),
+        "mp4" | "mov" | "mkv" | "webm" | "3gp" | "avi" => Some("video"),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+    use std::sync::{Arc, Mutex, OnceLock};
+
+    use serde_json::json;
+    use stube_sdk::GlobalId;
+    use stube_sdk::authz::Authz;
+    use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics, SharedMetrics};
+    use stube_sdk::events::{EventId, Events, NewEvent};
+    use stube_sdk::household_modules::HouseholdModules;
+    use stube_sdk::{
+        BoxFuture, Capability, EventEnvelope, Manifest, ModuleCtx, Problem, time::OffsetDateTime,
+    };
+    use uuid::Uuid;
+
+    use super::file_subscriber;
+    use crate::test_support::{begin, begin_event, household, migrated};
+
+    #[derive(Debug, Default)]
+    struct EventRecorder(Mutex<Vec<NewEvent>>);
+
+    impl Events for EventRecorder {
+        fn publish<'a>(
+            &'a self,
+            _: &'a mut stube_sdk::HouseholdTx,
+            event: NewEvent,
+        ) -> BoxFuture<'a, Result<EventId, stube_sdk::events::EventError>> {
+            Box::pin(async move {
+                self.0.lock().unwrap().push(event);
+                Ok(EventId::new())
+            })
+        }
+
+        fn lanes_passed<'a>(
+            &'a self,
+            _: &'a stube_sdk::TxScope,
+            _: EventId,
+        ) -> BoxFuture<'a, Result<bool, stube_sdk::events::EventError>> {
+            Box::pin(async { Ok(true) })
+        }
+    }
+
+    #[derive(Debug, Clone, Copy)]
+    struct TestModules(bool);
+
+    impl HouseholdModules for TestModules {
+        fn is_enabled<'a>(
+            &'a self,
+            _: stube_sdk::HouseholdId,
+            _: &'a str,
+        ) -> BoxFuture<'a, Result<bool, Problem>> {
+            let enabled = self.0;
+            Box::pin(async move { Ok(enabled) })
+        }
+
+        fn enabled_set(
+            &self,
+            _: stube_sdk::HouseholdId,
+        ) -> BoxFuture<'_, Result<BTreeSet<String>, Problem>> {
+            Box::pin(async { Ok(BTreeSet::new()) })
+        }
+    }
+
+    fn handler(enabled: bool, events: Arc<EventRecorder>) -> Arc<dyn super::EventHandler> {
+        let manifest =
+            Manifest::new("photos", "0.1.0").capabilities(&[Capability::Events, Capability::Authz]);
+        let metrics = ModuleMetrics::new("photos", Arc::new(SharedMetrics::default()));
+        let authz: Arc<dyn Authz> = Arc::new(stube_authz::ModuleAuthz::new(
+            Arc::new(crate::test_support::engine()),
+            "photos",
+        ));
+        let events_service: Arc<dyn Events> = events;
+        let ctx: ModuleCtx = ModuleCtxBuilder::new(&manifest, serde_json::Value::Null, metrics)
+            .service(Capability::Authz, authz)
+            .service(Capability::Events, events_service)
+            .sealer(Arc::new(stube_testkit::fakes::NoSealer))
+            .household_modules(Arc::new(TestModules(enabled)))
+            .cursors(Arc::new(stube_testkit::fakes::NoCursors))
+            .build()
+            .unwrap();
+        let context = Arc::new(OnceLock::new());
+        context.set(ctx).unwrap();
+        file_subscriber(context).handler
+    }
+
+    fn file_event(
+        household: stube_sdk::HouseholdId,
+        file: &GlobalId,
+        media_type: &str,
+        origin: &str,
+        event_type: &str,
+    ) -> EventEnvelope {
+        EventEnvelope::new(
+            EventId::new(),
+            household,
+            "files",
+            event_type,
+            file.clone(),
+            json!({
+                "id": file,
+                "space": Uuid::nil(),
+                "parent": Uuid::nil(),
+                "name": "IMG_0001.jpg",
+                "path": "Camera/IMG_0001.jpg",
+                "media_type": media_type,
+                "size": 123,
+                "modified_at": "2026-01-02T03:04:05Z",
+                "origin": origin,
+                "blake3": if origin == "managed" { Some("0000000000000000000000000000000000000000000000000000000000000000") } else { None },
+                "content_version": 1,
+                "live": false,
+                "changed": []
+            }),
+            OffsetDateTime::now_utc(),
+        )
+    }
+
+    fn sidecar_event(household: stube_sdk::HouseholdId, file: &GlobalId) -> EventEnvelope {
+        EventEnvelope::new(
+            EventId::new(),
+            household,
+            "files",
+            "dev.stube.files.file.created",
+            file.clone(),
+            json!({
+                "id": file,
+                "space": Uuid::nil(),
+                "parent": Uuid::nil(),
+                "name": "IMG_0001.xmp",
+                "path": "Camera/IMG_0001.xmp",
+                "media_type": "application/rdf+xml",
+                "size": 80,
+                "modified_at": "2026-01-02T03:04:05Z",
+                "origin": "managed",
+                "blake3": null,
+                "content_version": 1,
+                "live": false,
+                "changed": []
+            }),
+            OffsetDateTime::now_utc(),
+        )
+    }
+
+    async fn deliver(db: &stube_db::Db, handler: &dyn super::EventHandler, event: &EventEnvelope) {
+        let (tx, scope) = begin_event(db, event.household, &event.id.to_string()).await;
+        let mut delivery = stube_sdk::DeliveryTx::household(tx, scope);
+        handler.handle(&mut delivery, event).await.unwrap();
+        delivery.into_household().unwrap().commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn created_event_makes_pending_asset() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let file = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
+        let recorder = Arc::new(EventRecorder::default());
+        let handler = handler(true, recorder.clone());
+        let event = file_event(
+            home,
+            &file,
+            "image/jpeg",
+            "managed",
+            "dev.stube.files.file.created",
+        );
+
+        deliver(db, handler.as_ref(), &event).await;
+
+        let mut tx = begin(db, home).await;
+
+        let row: (String, String, String, String, Option<Vec<u8>>) = sqlx::query_as(
+            "SELECT state, kind, file_name, folder_path, content_blake3 \
+             FROM m_photos.assets WHERE household_id = $1 AND file_id = $2",
+        )
+        .bind(home)
+        .bind(file.uuid())
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        assert_eq!(
+            (
+                row.0.as_str(),
+                row.1.as_str(),
+                row.2.as_str(),
+                row.3.as_str()
+            ),
+            ("pending", "photo", "IMG_0001.jpg", "Camera")
+        );
+        assert_eq!(row.4, Some(vec![0; 32]));
+        let source_count: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM core.authz_tuples WHERE household_id = $1 \
+             AND object_type = 'photos/asset' AND relation = 'source' AND subject_id = $2",
+        )
+        .bind(home)
+        .bind(file.uuid())
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        assert_eq!(source_count, 1);
+        tx.commit().await.unwrap();
+        let created = recorder.0.lock().unwrap();
+        assert_eq!(created.len(), 1);
+        assert_eq!(created[0].type_, super::ASSET_CREATED);
+    }
+
+    #[tokio::test]
+    async fn snapshot_backfill_indexes_existing_files() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let file = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
+        let handler = handler(true, Arc::new(EventRecorder::default()));
+        let mut event = file_event(
+            home,
+            &file,
+            "image/jpeg",
+            "managed",
+            "dev.stube.files.file.snapshot",
+        );
+        event = event.with_snapshot().with_subject_version(Some(7));
+
+        deliver(db, handler.as_ref(), &event).await;
+
+        let mut tx = begin(db, home).await;
+        let version: i64 = sqlx::query_scalar(
+            "SELECT content_version FROM m_photos.assets WHERE household_id = $1 AND file_id = $2",
+        )
+        .bind(home)
+        .bind(file.uuid())
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        assert_eq!(version, 7);
+        tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn redelivery_is_idempotent() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let file = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
+        let recorder = Arc::new(EventRecorder::default());
+        let handler = handler(true, recorder.clone());
+        let event = file_event(
+            home,
+            &file,
+            "image/jpeg",
+            "managed",
+            "dev.stube.files.file.created",
+        );
+
+        deliver(db, handler.as_ref(), &event).await;
+        deliver(db, handler.as_ref(), &event).await;
+
+        let mut tx = begin(db, home).await;
+        let count: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM m_photos.assets WHERE household_id = $1 AND file_id = $2",
+        )
+        .bind(home)
+        .bind(file.uuid())
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        assert_eq!(count, 1);
+        tx.commit().await.unwrap();
+        assert_eq!(recorder.0.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn non_media_ignored() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let file = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
+        let recorder = Arc::new(EventRecorder::default());
+        let handler = handler(true, recorder.clone());
+        let event = file_event(
+            home,
+            &file,
+            "application/pdf",
+            "managed",
+            "dev.stube.files.file.created",
+        );
+
+        deliver(db, handler.as_ref(), &event).await;
+
+        let mut tx = begin(db, home).await;
+        let count: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM m_photos.assets WHERE household_id = $1")
+                .bind(home)
+                .fetch_one(tx.conn())
+                .await
+                .unwrap();
+        assert_eq!(count, 0);
+        tx.commit().await.unwrap();
+        assert!(recorder.0.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn external_file_indexed() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let file = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
+        let handler = handler(true, Arc::new(EventRecorder::default()));
+        let event = file_event(
+            home,
+            &file,
+            "image/jpeg",
+            "external",
+            "dev.stube.files.file.created",
+        );
+
+        deliver(db, handler.as_ref(), &event).await;
+
+        let mut tx = begin(db, home).await;
+        let row: (String, Option<Vec<u8>>) = sqlx::query_as(
+            "SELECT origin, content_blake3 FROM m_photos.assets \
+             WHERE household_id = $1 AND file_id = $2",
+        )
+        .bind(home)
+        .bind(file.uuid())
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        assert_eq!(row.0, "external");
+        assert_eq!(row.1, None);
+        tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn disabled_module_creates_nothing() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let file = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
+        let recorder = Arc::new(EventRecorder::default());
+        let handler = handler(false, recorder.clone());
+        let event = file_event(
+            home,
+            &file,
+            "image/jpeg",
+            "managed",
+            "dev.stube.files.file.created",
+        );
+
+        deliver(db, handler.as_ref(), &event).await;
+
+        let mut tx = begin(db, home).await;
+        let count: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM m_photos.assets WHERE household_id = $1")
+                .bind(home)
+                .fetch_one(tx.conn())
+                .await
+                .unwrap();
+        assert_eq!(count, 0);
+        tx.commit().await.unwrap();
+        assert!(recorder.0.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn no_owner_tuple_written() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let file = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
+        let handler = handler(true, Arc::new(EventRecorder::default()));
+        let event = file_event(
+            home,
+            &file,
+            "image/jpeg",
+            "managed",
+            "dev.stube.files.file.created",
+        );
+
+        deliver(db, handler.as_ref(), &event).await;
+
+        let mut tx = begin(db, home).await;
+        let count: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM core.authz_tuples WHERE household_id = $1 \
+             AND object_type = 'photos/asset' AND relation = 'owner'",
+        )
+        .bind(home)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        assert_eq!(count, 0);
+        tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn sidecar_pairs_when_image_is_already_indexed() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let image = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
+        let sidecar = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
+        let handler = handler(true, Arc::new(EventRecorder::default()));
+        let image_event = file_event(
+            home,
+            &image,
+            "image/jpeg",
+            "managed",
+            "dev.stube.files.file.created",
+        );
+
+        deliver(db, handler.as_ref(), &image_event).await;
+        deliver(db, handler.as_ref(), &sidecar_event(home, &sidecar)).await;
+
+        let mut tx = begin(db, home).await;
+        let paired: Option<Uuid> = sqlx::query_scalar(
+            "SELECT asset_id FROM m_photos.sidecar_files \
+             WHERE household_id = $1 AND file_id = $2",
+        )
+        .bind(home)
+        .bind(sidecar.uuid())
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        assert!(paired.is_some());
+        tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn sidecar_pairs_when_image_arrives_later() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let image = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
+        let sidecar = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
+        let handler = handler(true, Arc::new(EventRecorder::default()));
+
+        deliver(db, handler.as_ref(), &sidecar_event(home, &sidecar)).await;
+        let image_event = file_event(
+            home,
+            &image,
+            "image/jpeg",
+            "managed",
+            "dev.stube.files.file.created",
+        );
+        deliver(db, handler.as_ref(), &image_event).await;
+
+        let mut tx = begin(db, home).await;
+        let paired: Option<Uuid> = sqlx::query_scalar(
+            "SELECT asset_id FROM m_photos.sidecar_files \
+             WHERE household_id = $1 AND file_id = $2",
+        )
+        .bind(home)
+        .bind(sidecar.uuid())
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        assert!(paired.is_some());
+        tx.commit().await.unwrap();
+    }
+
+    #[test]
+    fn snapshot_backfill_is_separate_from_live_file_events() {
+        let context = Arc::new(OnceLock::new());
+        let subscriber = file_subscriber(Arc::clone(&context));
+        let live_subscriber = super::live_file_subscriber(context);
+
+        assert_eq!(subscriber.name, "photos.files");
+        assert!(subscriber.backfill);
+        assert_eq!(subscriber.patterns, ["dev.stube.files.file.snapshot"]);
+        assert_eq!(live_subscriber.name, "photos.files.live");
+        assert!(!live_subscriber.backfill);
+        assert_eq!(live_subscriber.patterns, ["dev.stube.files.file.created"]);
+    }
+}

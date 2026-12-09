@@ -23,6 +23,8 @@ thiserror = { workspace = true }
 stube-xmp.workspace = true
 time = { workspace = true, features = ["formatting", "macros", "parsing"] }
 tracing = { workspace = true }
+sqlx = { workspace = true, features = ["postgres", "time", "uuid"] }
+uuid.workspace = true
 
 [dev-dependencies]
 sqlx = { workspace = true, features = ["postgres", "runtime-tokio", "uuid"] }
