@@ -84,12 +84,15 @@ Each group is one PR of under ~500 changed lines. Database tests use the testcon
   - `other_household_job_is_404_not_found`
   - `member_get_is_404_not_found`
   - `cursor_from_other_filter_rejected`
+  - `household_job_listing_indexes_match_filter_and_order`
 - [x] 8.2 Add `POST …/retry` and `…/cancel` with `Idempotency: Replay`. Prove with failing tests:
   - `retry_dead_job_resets_attempts`
   - `retry_running_job_is_409_conflict`
   - `retry_replayed_with_same_idempotency_key_returns_first_response`
   - `cancel_replayed_with_same_idempotency_key_returns_first_response`
   - `member_cancel_is_404_and_job_unchanged`
+  - `retry_deduplication_conflict_is_409_and_keeps_jobs_unchanged`
+  - `cancel_does_not_commit_when_job_response_cannot_be_formatted`
 
 ## 9. Instance job admin REST and client
 
