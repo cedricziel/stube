@@ -205,19 +205,27 @@ impl Module for Files {
 
     fn start(&self, ctx: ModuleCtx) -> BoxFuture<'_, Result<(), ModuleError>> {
         Box::pin(async move {
-            jobs::remember_context(&ctx);
+            install_job_context(&ctx);
             let config: FilesConfig = ctx.config().map_err(|e| ModuleError(e.to_string()))?;
             for warning in config.validate(&config::system_paths())? {
                 tracing::warn!(module = MODULE_ID, "{warning}");
             }
             // The admin listing reports the mount paths' presence as startup found it.
             mounts::record_presence(&config);
-            // Background handlers get their context here, not at contribution.
-            copy::install(&ctx);
-            scan::install(&ctx);
             Ok(())
         })
     }
+
+    fn worker_context_ready(&self, ctx: ModuleCtx) -> Result<(), ModuleError> {
+        install_job_context(&ctx);
+        Ok(())
+    }
+}
+
+fn install_job_context(ctx: &ModuleCtx) {
+    jobs::remember_context(ctx);
+    copy::install(ctx);
+    scan::install(ctx);
 }
 
 #[cfg(test)]
