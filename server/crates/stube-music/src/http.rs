@@ -1621,6 +1621,88 @@ mod tests {
         tx.commit().await.unwrap();
     }
 
+    async fn seed_artist_tracks_past_authz_cutoff(
+        fixture: &Fixture,
+        artist_id: Uuid,
+        album_id: Uuid,
+        hidden_tracks: usize,
+    ) {
+        let track_ids: Vec<_> = (1..=hidden_tracks + 1)
+            .map(|id| Uuid::from_u128(u128::try_from(id).unwrap()))
+            .collect();
+        let file_ids: Vec<_> = (0..track_ids.len()).map(|_| Uuid::now_v7()).collect();
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        sqlx::query(
+            "INSERT INTO m_music.album_artists (household_id,album_id,position,artist_id) \
+             VALUES (core.current_household(),$1,0,$2)",
+        )
+        .bind(album_id)
+        .bind(artist_id)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+
+        for start in (0..track_ids.len()).step_by(500) {
+            let end = (start + 500).min(track_ids.len());
+            let mut query = sqlx::QueryBuilder::<sqlx::Postgres>::new(
+                "INSERT INTO m_music.tracks \
+                 (household_id,id,file_id,file_version,space_id,folder_id,size,mime,folder_path,\
+                  file_name,state,title,sort_title,title_key,album_id) ",
+            );
+            query.push_values(start..end, |mut values, index| {
+                let title = format!("Cutoff Track {index:04}");
+                values
+                    .push("core.current_household()")
+                    .push_bind(track_ids[index])
+                    .push_bind(file_ids[index])
+                    .push("1")
+                    .push_bind(Uuid::now_v7())
+                    .push_bind(Uuid::now_v7())
+                    .push("128")
+                    .push("'audio/flac'")
+                    .push("'Music'")
+                    .push_bind(format!("{title}.flac"))
+                    .push("'indexed'")
+                    .push_bind(title.clone())
+                    .push_bind(title.clone())
+                    .push("lower(")
+                    .push_bind(title)
+                    .push(")")
+                    .push_bind(album_id);
+            });
+            query.build().execute(tx.conn()).await.unwrap();
+        }
+
+        let mut tuples: Vec<_> = track_ids
+            .iter()
+            .copied()
+            .map(|track_id| {
+                TupleWrite::permanent(TupleKey::new(
+                    ObjectRef::new("music/artist", artist_id),
+                    "track",
+                    SubjectRef::new("music/track", track_id),
+                ))
+            })
+            .collect();
+        let visible_track = *track_ids.last().unwrap();
+        let visible_file = *file_ids.last().unwrap();
+        tuples.push(TupleWrite::permanent(TupleKey::new(
+            ObjectRef::new("music/track", visible_track),
+            "source",
+            SubjectRef::new("files/file", visible_file),
+        )));
+        tuples.push(TupleWrite::permanent(TupleKey::new(
+            ObjectRef::new("files/file", visible_file),
+            "viewer",
+            SubjectRef::new("core/account", fixture.caller.account_id().unwrap().uuid()),
+        )));
+        common::engine()
+            .write(&mut tx, &fixture.owner, &tuples, &[])
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+
     async fn artist_page(fixture: &Fixture, cursor: Option<String>) -> super::ArtistPage {
         let mut tx = common::begin(fixture.db.db(), fixture.household).await;
         let page = list_artists_in(
@@ -1801,6 +1883,24 @@ mod tests {
             .unwrap_err();
         assert_eq!(problem.status(), http::StatusCode::NOT_FOUND);
         assert_eq!(problem.type_uri(), "urn:stube:problem:not-found");
+    }
+
+    #[tokio::test]
+    async fn artist_detail_finds_visible_credit_after_authz_cutoff() {
+        let fixture = fixture().await;
+        let artist = seed_artist(&fixture, "Late Visible Artist").await;
+        let album = seed_artist_album(&fixture, "Late Visible Album").await;
+        seed_artist_tracks_past_authz_cutoff(&fixture, artist, album, 2_001).await;
+
+        let mut tx = common::begin(fixture.db.db(), fixture.household).await;
+        let detail = detail_artist_in(&fixture.world.music, &mut tx, &fixture.caller, artist)
+            .await
+            .unwrap();
+        assert_eq!(detail.track_count, 1);
+        assert_eq!(detail.album_count, 1);
+        assert_eq!(detail.albums.len(), 1);
+        assert_eq!(detail.albums[0].track_count, 1);
+        tx.commit().await.unwrap();
     }
 
     #[tokio::test]
