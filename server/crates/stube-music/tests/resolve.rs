@@ -604,6 +604,20 @@ async fn playlist_and_artist_counts_update_after_structural_file_move() {
         &[(library.track, library.file), second],
     )
     .await;
+    let new_folder = Uuid::now_v7();
+    engine()
+        .write(
+            &mut tx,
+            &owner,
+            &[TupleWrite::permanent(TupleKey::new(
+                ObjectRef::new("files/folder", new_folder),
+                "owner",
+                SubjectRef::new("core/account", owner.account_id().unwrap().uuid()),
+            ))],
+            &[],
+        )
+        .await
+        .unwrap();
     tx.commit().await.unwrap();
 
     let scope = TxScope::from_principal(&viewer).unwrap();
@@ -622,25 +636,17 @@ async fn playlist_and_artist_counts_update_after_structural_file_move() {
         Some("2 albums")
     );
 
-    let new_folder = Uuid::now_v7();
     let mut tx = begin(db, h).await;
     let old_parent = TupleKey::new(
         ObjectRef::new("files/file", library.file),
         "parent",
         SubjectRef::new("files/folder", old_folder),
     );
-    let add = [
-        TupleWrite::permanent(TupleKey::new(
-            ObjectRef::new("files/folder", new_folder),
-            "owner",
-            SubjectRef::new("core/account", owner.account_id().unwrap().uuid()),
-        )),
-        TupleWrite::permanent(TupleKey::new(
-            ObjectRef::new("files/file", library.file),
-            "parent",
-            SubjectRef::new("files/folder", new_folder),
-        )),
-    ];
+    let add = [TupleWrite::permanent(TupleKey::new(
+        ObjectRef::new("files/file", library.file),
+        "parent",
+        SubjectRef::new("files/folder", new_folder),
+    ))];
     engine()
         .write(&mut tx, &owner, &add, &[old_parent])
         .await
